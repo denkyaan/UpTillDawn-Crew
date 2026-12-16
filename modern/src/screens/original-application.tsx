@@ -1,3 +1,4 @@
+import {QR_LOGIN_RETURN,qrLoginPreference} from "../../../lib/qr-login-continuity.ts"
 import {originalSearchParams} from '../compat/search-params'
 import {Component,Suspense,lazy,startTransition,useEffect,useMemo,useState,type ReactNode,type ComponentType} from 'react'
 import {Navigate,Route,Routes,matchPath,useLocation,useParams} from 'react-router-dom'
@@ -58,6 +59,11 @@ function AuthenticatedRoutes(){
  const [revision,setRevision]=useState(0)
  useEffect(()=>{const refresh=()=>startTransition(()=>setRevision(n=>n+1));window.addEventListener('upt-source-refresh',refresh);return()=>window.removeEventListener('upt-source-refresh',refresh)},[])
  useEffect(()=>{document.body.classList.add('font-sans','antialiased');return()=>document.body.classList.remove('font-sans','antialiased')},[])
+ useEffect(()=>{
+  if(auth.loading||auth.user)return
+  const qr=qrLoginPreference(location.pathname)
+  if(qr)try{window.sessionStorage.setItem(QR_LOGIN_RETURN,qr)}catch{/* Login remains usable without storage. */}
+ },[auth.loading,auth.user,location.pathname])
  // Scope and error state are discarded on identity, role, query or route change.
  const identityKey=[auth.user?.id,auth.roleMode,auth.isOwner].join(':')
  const requestKey=[identityKey,location.key,revision].join(':')
@@ -69,9 +75,8 @@ function AuthenticatedRoutes(){
   return <Route key={path} path={path} element={node}/>
  })}<Route path="*" element={<AppLayout><NotFound/></AppLayout>}/></Routes>,[requestKey])
  if(auth.loading)return <Loading/>
- // The original proxy redirects these protected entry URLs to /login and
- // clears the query before a page runs for an anonymous visitor. Once a
- // session exists, keep the page's original signed QR and Maker checks.
+ // The QR location is only a return preference; the original page still
+ // validates the signed session and resolves the resource after login.
  const godModeTarget=godModeEntryRedirect(location.pathname,{signedIn:!!auth.user,owner:auth.isOwner})
  if(godModeTarget)return <Navigate to={godModeTarget} replace/>
  if(!auth.user&&(['/maker-mode','/qr'].includes(location.pathname)||

@@ -109,3 +109,18 @@ test('an authorization outage sends localized, uncached help without redirecting
  const response=await updateSession(request('/god-mode',{language:'it;q=1, fr-BE;q=0.8'}))
  assert.equal(response.headers.get('content-language'),'fr')
 })
+
+test('anonymous QR scans keep a short QR-only preference without changing the login page or signed gate',async t=>{
+ const log=fixture(t)
+ const response=await updateSession(request('/q/crew-fixture-inventory?removed=1',{session:false}))
+ assert.equal(response.status,307)
+ assert.equal(response.headers.get('location'),origin+'/login')
+ const preference=response.cookies.get('uptilldawn-qr-return')
+ assert.match(preference.value,/^\d+:\/q\/crew-fixture-inventory$/)
+ assert.equal(preference.path,'/')
+ assert.equal(preference.maxAge,300)
+ assert.equal(preference.secure,true)
+ const unrelated=await updateSession(request('/events?return=/q/crew-fixture-inventory',{session:false}))
+ assert.equal(unrelated.cookies.get('uptilldawn-qr-return'),undefined)
+ assert.deepEqual(log,[])
+})

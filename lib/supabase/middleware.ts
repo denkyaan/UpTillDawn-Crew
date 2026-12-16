@@ -3,6 +3,7 @@
 // Required for SSR auth to work correctly with Next.js App Router
 // ============================================================
 
+import {QR_LOGIN_RETURN,qrLoginPreference} from '../qr-login-continuity.ts'
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { LANGUAGE_STORAGE_KEY, parseAcceptLanguage, parseUiLocale } from '@/lib/locale-preferences'
@@ -76,7 +77,11 @@ export async function updateSession(request: NextRequest) {
         const login = request.nextUrl.clone()
         login.pathname = '/login'
         login.search = ''
-        return NextResponse.redirect(login)
+        const qr=qrLoginPreference(pathname)
+        if(!qr)return NextResponse.redirect(login)
+        const response=NextResponse.redirect(login)
+        response.cookies.set(QR_LOGIN_RETURN,qr,{path:'/',maxAge:300,sameSite:'lax',secure:true})
+        return response
     }
 
 
@@ -169,6 +174,8 @@ export async function updateSession(request: NextRequest) {
         url.search = ''
         const response = NextResponse.redirect(url)
         supabaseResponse.cookies.getAll().forEach(cookie => response.cookies.set(cookie))
+        const qr=qrLoginPreference(pathname)
+        if(qr)response.cookies.set(QR_LOGIN_RETURN,qr,{path:'/',maxAge:300,sameSite:'lax',secure:true})
         return response
     }
 
