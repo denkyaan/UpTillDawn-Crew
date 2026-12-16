@@ -1,3 +1,4 @@
+import {confirmFinanceContact} from "../../../lib/administration/finance-contact-write.ts"
 import {confirmFinancialAttachment} from "../../../lib/administration/financial-attachment-confirmation.ts"
 import {financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {parseInvoiceLineForm} from "../../../lib/administration/invoice-line-form.ts"
@@ -157,13 +158,14 @@ export async function finalFinanceResponse(
  try{
   switch(name){
    case "createCounterparty":{
-    chk(await client.from("admin_counterparties").insert(counterpartyFields(fd)))
-    return save()
+    const id=crypto.randomUUID(),fields=counterpartyFields(fd)
+    const result=await confirmFinanceContact(id,()=>client.from("admin_counterparties").insert({id,...fields}).select("id"))
+    return result==="saved"?save():result==="rejected"?error():redirect(location+"?contactUnconfirmed=1")
    }
    case "updateCounterparty":{
-    const result=await client.from("admin_counterparties").update(counterpartyFields(fd))
-     .eq("id",uuid(fd.get("counterparty_id"))).select("id")
-    one(result);return save()
+    const id=uuid(fd.get("counterparty_id")),fields=counterpartyFields(fd)
+    const result=await confirmFinanceContact(id,()=>client.from("admin_counterparties").update(fields).eq("id",id).select("id"))
+    return result==="saved"?save():result==="rejected"?error():redirect(location+"?contactUnconfirmed=1")
    }
    case "createDraft":{
     const kind=str(fd,"kind")

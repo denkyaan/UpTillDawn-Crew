@@ -215,7 +215,7 @@ test('finance contact updates stay in the selected workspace and never pretend a
   const fields={counterparty_id:id,name:' Synthetic partner ',kind:'supplier',country_code:' be ',email:'test@example.invalid',
    payment_terms_days:'30',...(admin?{admin_finance_workspace:'admin'}:{})}
   const response=await finalFinanceResponse(request(action,fields),db,action)
-  assert.deepEqual(await response.json(),{redirect:(admin?'/admin/management/finance':'/portals/administration/finance')+(writeRows.length?'':'?error=1')})
+  assert.deepEqual(await response.json(),{redirect:(admin?'/admin/management/finance':'/portals/administration/finance')+(writeRows.length?'':'?contactUnconfirmed=1')})
   assert.deepEqual(writes,[{value:{name:'Synthetic partner',kind:'supplier',email:'test@example.invalid',street_address:null,
    postal_code:null,city:null,country_code:'BE',iban:null,bic:null,payment_terms_days:30,vat_number:null,
    enterprise_number:null,peppol_endpoint:null},columns:'id',filters:[['id',id]]}])

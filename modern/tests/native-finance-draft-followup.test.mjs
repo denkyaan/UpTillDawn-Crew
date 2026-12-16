@@ -44,7 +44,7 @@ function fixture({kind='sales_invoice',status='draft',terms=30,partyKind='custom
     then(resolve,reject){
      if(action!=='read'){
       changes.push([action,table,payload,filters])
-      return Promise.resolve(writeResult).then(resolve,reject)
+      return Promise.resolve(typeof writeResult==='function'?writeResult({action,table,payload,filters}):writeResult).then(resolve,reject)
      }
      reads.push([table,filters])
      const data=table==='admin_payment_reminders'?[]:table==='admin_financial_payments'?payments:
@@ -109,9 +109,11 @@ test('an overdue reminder stays a draft and incomplete or fully credited balance
 test('finance contact uses normalized account and address fields, with no write for invalid terms',async()=>{
  const fields={name:' Crew Supplier ',kind:'supplier',email:'accounts@example.invalid',country_code:'be',
   street_address:'Voorbeeldstraat 10',postal_code:'3000',city:'Leuven',iban:'be12 0000 0000 0000',payment_terms_days:'30'}
- const f=fixture()
+ const f=fixture({writeResult:({payload})=>({data:[{id:payload.id}],error:null})})
  assert.deepEqual(await run(f,'createCounterparty',fields),{redirect:base})
- assert.deepEqual(f.changes,[['insert','admin_counterparties',{
+ const id=f.changes[0]?.[2].id
+ assert.match(id,/^[a-f0-9-]{36}$/i)
+ assert.deepEqual(f.changes,[['insert','admin_counterparties',{id,
   name:'Crew Supplier',kind:'supplier',email:fields.email,country_code:'BE',street_address:fields.street_address,
   postal_code:'3000',city:'Leuven',iban:'BE12000000000000',bic:null,payment_terms_days:30,
   vat_number:null,enterprise_number:null,peppol_endpoint:null
@@ -208,4 +210,26 @@ test('cancellation never sends a reminder or changes a newer draft revision',asy
  assert.deepEqual(await run(f,'updatePaymentReminder',{reminder_id:reminder,expected_revision:'2',status:'cancelled'}),{redirect:base+'?conflict=1'})
  assert.deepEqual(f.changes,[['update','admin_payment_reminders',{status:'cancelled'},[['id',reminder],['status','draft'],['revision',2]]]])
  assert.deepEqual(f.reads,[])
+})
+
+test('finance contact creation never reports success without a confirmed saved contact',async()=>{
+ const f=fixture({writeResult:{data:null,error:null}})
+ const fields={name:'Fixture Supplier',kind:'supplier',email:'accounts@example.invalid'}
+ assert.deepEqual(await run(f,'createCounterparty',fields),{redirect:base+'?contactUnconfirmed=1'})
+ assert.equal(f.changes.length,1)
+})
+
+test('a contact update requires exactly the selected contact receipt and never replays',async()=>{
+ const fields={counterparty_id:party,name:'Fixture Supplier',kind:'supplier'}
+ for(const [reply,expected] of [
+  [{data:[{id:party}],error:null},base],
+  [{data:[{id:doc}],error:null},base+'?contactUnconfirmed=1'],
+  [{data:[],error:null},base+'?contactUnconfirmed=1'],
+  [{data:null,error:{code:'23514'}},base+'?error=1'],
+ ]){
+  const f=fixture({writeResult:reply})
+  assert.deepEqual(await run(f,'updateCounterparty',fields),{redirect:expected})
+  assert.equal(f.changes.length,1)
+  assert.deepEqual(f.changes[0][3],[['id',party]])
+ }
 })

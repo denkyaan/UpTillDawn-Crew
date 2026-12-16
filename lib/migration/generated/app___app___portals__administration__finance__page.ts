@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/finance/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { confirmFinanceContact } from "@/lib/administration/finance-contact-write";
 import { confirmFinancialAttachment, type FinancialAttachmentDb } from "@/lib/administration/financial-attachment-confirmation";
 import { canUseAdminFinance, financeWorkspaceField, financeWorkspacePath, officeFinancePath, adminFinancePath } from "@/lib/administration/finance-workspace";
 import { parseInvoiceLineForm } from "@/lib/administration/invoice-line-form";
@@ -69,9 +70,12 @@ export async function createCounterparty(formData: FormData) {
         redirect(location + '?error=1');
     if (!name || name.length > 200 || !['customer', 'supplier', 'both'].includes(kind) || email.length > 320 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || vatNumber.length > 32 || enterpriseNumber.length > 32)
         redirect(location + '?error=1');
-    const { error } = await (supabase as unknown as SupabaseClient).from('admin_counterparties').insert({ name, kind, email: email || null, vat_number: vatNumber || null, enterprise_number: enterpriseNumber || null, peppol_endpoint: peppolEndpoint || null, ...billingDetails });
-    if (error)
+    const id = randomUUID();
+    const result = await confirmFinanceContact(id, () => (supabase as unknown as SupabaseClient).from('admin_counterparties').insert({ id, name, kind, email: email || null, vat_number: vatNumber || null, enterprise_number: enterpriseNumber || null, peppol_endpoint: peppolEndpoint || null, ...billingDetails }).select('id'));
+    if (result === 'rejected')
         redirect(location + '?error=1');
+    if (result === 'unconfirmed')
+        redirect(location + '?contactUnconfirmed=1');
     revalidatePath(officeFinancePath);
     revalidatePath(adminFinancePath);
     redirect(location);
@@ -102,9 +106,11 @@ export async function updateCounterparty(formData: FormData) {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(id) || !name || name.length > 200 || !['customer', 'supplier', 'both'].includes(kind) || email.length > 320 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || vatNumber.length > 32 || enterpriseNumber.length > 32)
         redirect(location + '?error=1');
-    const { data, error } = await (supabase as unknown as SupabaseClient).from('admin_counterparties').update({ name, kind, email: email || null, vat_number: vatNumber || null, enterprise_number: enterpriseNumber || null, peppol_endpoint: peppolEndpoint || null, ...billingDetails }).eq('id', id).select('id');
-    if (error || data?.length !== 1)
+    const result = await confirmFinanceContact(id, () => (supabase as unknown as SupabaseClient).from('admin_counterparties').update({ name, kind, email: email || null, vat_number: vatNumber || null, enterprise_number: enterpriseNumber || null, peppol_endpoint: peppolEndpoint || null, ...billingDetails }).eq('id', id).select('id'));
+    if (result === 'rejected')
         redirect(location + '?error=1');
+    if (result === 'unconfirmed')
+        redirect(location + '?contactUnconfirmed=1');
     revalidatePath(officeFinancePath);
     revalidatePath(adminFinancePath);
     redirect(location);
