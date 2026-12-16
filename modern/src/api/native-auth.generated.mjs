@@ -434,6 +434,7 @@ import { nativeEnvironment as __nativeEnvironment4 } from "./native-auth-context
 import { redirect } from "./native-auth-context.ts";
 import { cache as cache2 } from "./native-auth-context.ts";
 import { cookies as cookies3, headers } from "./native-auth-context.ts";
+import { isChunkLike } from "@supabase/ssr";
 
 // lib/supabase/crew-server.ts
 import { nativeEnvironment as __nativeEnvironment3 } from "./native-auth-context.ts";
@@ -458,6 +459,48 @@ var createRequestClient = cache(async () => {
 });
 async function createClient() {
   return createRequestClient();
+}
+async function createLogoutClient(signal) {
+  const cookieStore = await cookies();
+  return createServerClient2(__nativeEnvironment3().NEXT_PUBLIC_SUPABASE_URL, __nativeEnvironment3().NEXT_PUBLIC_SUPABASE_ANON_KEY, {
+    global: { fetch: (input, init) => fetch(input, { ...init, signal }) },
+    cookies: { getAll: () => cookieStore.getAll(), setAll: () => {
+    } }
+  });
+}
+
+// lib/request-deadline.ts
+async function withRequestDeadline(timeoutMs, load, parent) {
+  const cancelled = () => parent?.reason ?? new DOMException("Request cancelled", "AbortError");
+  if (parent?.aborted)
+    throw cancelled();
+  const controller = new AbortController();
+  let rejectStopped;
+  const stopped = new Promise((_, reject3) => {
+    rejectStopped = reject3;
+  });
+  const stop = (reason) => {
+    if (controller.signal.aborted)
+      return;
+    rejectStopped(reason);
+    controller.abort(reason);
+  };
+  const cancel = () => stop(cancelled());
+  parent?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(() => stop(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => {
+        if (controller.signal.aborted)
+          throw cancelled();
+        return load(controller.signal);
+      }),
+      stopped
+    ]);
+  } finally {
+    clearTimeout(timer);
+    parent?.removeEventListener("abort", cancel);
+  }
 }
 
 // lib/password-policy.ts
@@ -763,9 +806,23 @@ async function signIn(formData) {
   return { success: true, redirectTo };
 }
 async function signOut() {
-  const supabase = await createClient();
-  await supabase.auth.signOut();
   const cookieStore = await cookies3();
+  try {
+    await withRequestDeadline(3500, async (signal) => {
+      const supabase = await createLogoutClient(signal);
+      signal.throwIfAborted();
+      await supabase.auth.signOut();
+    });
+  } catch {
+  }
+  const projectUrl = URL.parse(__nativeEnvironment4().NEXT_PUBLIC_SUPABASE_URL ?? "");
+  if (projectUrl && (projectUrl.protocol === "https:" || projectUrl.protocol === "http:")) {
+    const storageKey = `sb-${projectUrl.hostname.split(".")[0]}-auth-token`;
+    for (const { name } of cookieStore.getAll()) {
+      if (isChunkLike(name, storageKey) || isChunkLike(name, `${storageKey}-code-verifier`))
+        cookieStore.delete(name);
+    }
+  }
   cookieStore.delete("uptilldawn-admin-edit-mode");
   cookieStore.delete("uptilldawn-admin-edit-role");
   cookieStore.delete("uptilldawn-last-workspace");

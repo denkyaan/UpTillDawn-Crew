@@ -6,7 +6,7 @@ const source=new URL('../lib/actions/auth.ts',import.meta.url).href
 const slot=Symbol.for('upt.account.recovery.fixture')
 const state='globalThis[Symbol.for("upt.account.recovery.fixture")]'
 const aliases={
- '@/lib/supabase/crew-server':'createClient',
+ '@/lib/supabase/crew-server':'createClient,createLogoutClient',
  '@/lib/security-login-email':'sendSecurityLoginEmail',
  '@/lib/save-success':'markSaveSuccess',
  'next/headers':'cookies,headers',
@@ -71,6 +71,7 @@ function fixture(t,opts={}){
  }[name])(args)}
  globalThis[slot]={
   createClient:call('create',db),
+  createLogoutClient:signal=>{assert.ok(signal instanceof AbortSignal);return call('createLogout',db)()},
   markSaveSuccess:call('success',undefined),
   cookies:call('cookies',{getAll:()=>opts.cookieJar??[],delete:name=>log.push(['delete',name]),set:(name,value)=>log.push(['set',name,value])}),
   headers:()=>new Headers(),
@@ -326,6 +327,43 @@ for(const [label,overrides,path,expectedRPCs] of [
 test('ordinary sign-out clears four workspace preferences and returns to login',async t=>{
  const log=fixture(t)
  await assert.rejects(signOut(),error=>error.digest?.includes(';/login;'))
- assert.deepEqual(log,[['create'],['signOut'],['cookies'],['delete','uptilldawn-admin-edit-mode'],
+ assert.deepEqual(log,[['cookies'],['createLogout'],['signOut'],['delete','uptilldawn-admin-edit-mode'],
   ['delete','uptilldawn-admin-edit-role'],['delete','uptilldawn-last-workspace'],['delete','uptilldawn-last-portal']])
+})
+
+for(const [label,reply] of [
+ ['confirmed provider sign-out',{error:null}],
+ ['returned provider error',{error:{status:503}}],
+ ['thrown transport failure',new Error('fixture unavailable')],
+])test('ordinary logout clears only the configured project cookies after '+label,async t=>{
+ const previous=process.env.NEXT_PUBLIC_SUPABASE_URL
+ process.env.NEXT_PUBLIC_SUPABASE_URL='https://crew-auth.fixture.invalid'
+ t.after(()=>{if(previous===undefined)delete process.env.NEXT_PUBLIC_SUPABASE_URL;else process.env.NEXT_PUBLIC_SUPABASE_URL=previous})
+ const project='sb-crew-auth-auth-token'
+ const cleared=[project,project+'.0',project+'.12',project+'-code-verifier',project+'-code-verifier.1']
+ const preserved=['sb-neighbour-auth-token',project+'.fake',project+'-other','uptilldawn-language']
+ const log=fixture(t,{signOut:reply,cookieJar:[...cleared,...preserved].map(name=>({name,value:'synthetic marker'}))})
+ await assert.rejects(signOut(),error=>error.digest?.includes(';/login;'))
+ assert.equal(log.filter(([action])=>action==='signOut').length,1)
+ const removed=log.filter(([action])=>action==='delete').map(([,name])=>name)
+ assert.deepEqual(removed.slice(0,cleared.length),cleared)
+ assert.ok(preserved.every(name=>!removed.includes(name)))
+})
+
+test('ordinary logout stops waiting for an unresponsive transport and returns to login',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let start
+ const submitted=new Promise(resolve=>{start=resolve})
+ let finish
+ const log=fixture(t,{signOut:()=>{
+  start()
+  return new Promise(resolve=>{finish=resolve})
+ }})
+ const redirect=assert.rejects(signOut(),error=>error.digest?.includes(';/login;'))
+ await submitted
+ t.mock.timers.tick(3500)
+ await redirect
+ assert.equal(log.filter(([action])=>action==='signOut').length,1)
+ assert.ok(log.some(([action,name])=>action==='delete'&&name==='uptilldawn-last-portal'))
+ finish({error:null})
 })

@@ -53,3 +53,41 @@ for(const [action,path,error,callback,success] of actions)test('Main '+action+' 
   assert.equal(calls.length,before+2)
  }
 })
+
+test('Main ordinary logout expires only this project cookies even if remote logout is unconfirmed',async t=>{
+ const project=new URL(MAIN_QA_PROJECT).hostname.split('.')[0]
+ const sessionKey='sb-'+project+'-auth-token'
+ const session='base64-'+Buffer.from(JSON.stringify({
+  access_token:'synthetic.access.marker',refresh_token:'synthetic-refresh-marker',
+  expires_at:Math.floor(Date.now()/1000)+3600,user:{id:'synthetic-local-user'},
+ })).toString('base64url')
+ let calls=0
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init)
+  const url=new URL(req.url)
+  assert.equal(url.origin,MAIN_QA_PROJECT)
+  assert.equal(url.pathname,'/auth/v1/logout')
+  assert.equal(url.searchParams.get('scope'),'global')
+  assert.equal(req.method,'POST')
+  calls+=1
+  return Response.json({message:'fixture rejected revocation'},{status:400})
+ })
+ for(const locale of language){
+  const original=request('signOut',locale)
+  original.headers.set('Cookie',[
+   sessionKey+'.0='+session.slice(0,75),sessionKey+'.1='+session.slice(75),
+   sessionKey+'-code-verifier=synthetic',sessionKey+'-lookalike=leave-alone',
+   'sb-other-auth-token=leave-alone','uptilldawn-language='+locale,
+  ].join('; '))
+  const response=await nativeOriginalAuth(original,binding,key)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(await response.json(),{success:true,redirectTo:'/login'})
+  const written=response.headers.getSetCookie()
+  for(const suffix of ['.0','.1','-code-verifier']){
+   const expired=written.find(line=>line.startsWith(sessionKey+suffix+'='))
+   assert.match(expired??'',/Max-Age=0/)
+  }
+  assert.ok(written.every(line=>!line.includes('leave-alone')&&!line.startsWith('uptilldawn-language=')))
+ }
+ assert.equal(calls,language.length)
+})

@@ -35,3 +35,13 @@ const createRequestClient = cache(async () => {
 export async function createClient() {
     return createRequestClient()
 }
+
+// Logout owns cookie removal. Keep its isolated client from restoring cookies
+// if a refresh finishes after the local logout deadline.
+export async function createLogoutClient(signal: AbortSignal) {
+    const cookieStore = await cookies()
+    return createServerClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+        global: { fetch: (input, init) => fetch(input, { ...init, signal }) },
+        cookies: { getAll: () => cookieStore.getAll(), setAll: () => {} },
+    })
+}

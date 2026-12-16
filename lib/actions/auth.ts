@@ -9,7 +9,9 @@
 import { redirect } from 'next/navigation'
 import { cache } from 'react'
 import { cookies, headers } from 'next/headers'
-import { createClient } from '@/lib/supabase/crew-server'
+import { isChunkLike } from '@supabase/ssr'
+import { createClient, createLogoutClient } from '@/lib/supabase/crew-server'
+import { withRequestDeadline } from '@/lib/request-deadline'
 import { passwordPolicyMessage } from '@/lib/password-policy'
 import { sendSecurityLoginEmail } from '@/lib/security-login-email'
 import { markSaveSuccess } from '@/lib/save-success'
@@ -328,8 +330,28 @@ export async function signInAdmin(formData: FormData) {
 
 // ── Sign Out ──────────────────────────────────────────────────
 export async function signOut() {
-    const supabase = await createClient(); await supabase.auth.signOut()
-    const cookieStore = await cookies(); cookieStore.delete('uptilldawn-admin-edit-mode'); cookieStore.delete('uptilldawn-admin-edit-role'); cookieStore.delete('uptilldawn-last-workspace'); cookieStore.delete('uptilldawn-last-portal'); redirect('/login')
+    const cookieStore = await cookies()
+    try {
+        await withRequestDeadline(3500, async signal => {
+            const supabase = await createLogoutClient(signal)
+            signal.throwIfAborted()
+            await supabase.auth.signOut()
+        })
+    } catch {
+        // Local logout still works. This does not confirm remote revocation.
+    }
+    const projectUrl = URL.parse(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '')
+    if (projectUrl && (projectUrl.protocol === 'https:' || projectUrl.protocol === 'http:')) {
+        const storageKey = `sb-${projectUrl.hostname.split('.')[0]}-auth-token`
+        for (const { name } of cookieStore.getAll()) {
+            if (isChunkLike(name, storageKey) || isChunkLike(name, `${storageKey}-code-verifier`)) cookieStore.delete(name)
+        }
+    }
+    cookieStore.delete('uptilldawn-admin-edit-mode')
+    cookieStore.delete('uptilldawn-admin-edit-role')
+    cookieStore.delete('uptilldawn-last-workspace')
+    cookieStore.delete('uptilldawn-last-portal')
+    redirect('/login')
 }
 
 // ── Forgot Password ──────────────────────────────────────────
