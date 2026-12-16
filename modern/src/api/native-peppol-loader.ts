@@ -11,6 +11,7 @@ export async function loadPeppolPreparation(db:SupabaseClient,id:string){
  const {data:doc,error}=await db.from('admin_financial_documents').select('id,kind,status,document_number,issue_date,due_date,currency,net_amount,tax_amount,gross_amount,buyer_reference,order_reference,delivery_date,delivery_country,notes,counterparty_id,original_invoice_id').eq('id',id).maybeSingle()
  if(error)return {error:'unavailable' as const}
  if(!doc)return {error:'not_found' as const}
+ if(typeof doc.id!=='string'||doc.id.toLowerCase()!==id.toLowerCase())return {error:'unavailable' as const}
  const [profile,customer,lineResult,original,payments]=await Promise.all([
   db.from('admin_billing_profile').select('*').eq('singleton',true).maybeSingle(),
   doc.counterparty_id?db.from('admin_counterparties').select('*').eq('id',doc.counterparty_id).maybeSingle():Promise.resolve({data:null,error:null}),

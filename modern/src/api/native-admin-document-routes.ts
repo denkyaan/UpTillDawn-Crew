@@ -74,7 +74,7 @@ export async function nativePeppolPreparation(
  }else id=new URL(request.url).searchParams.get("documentId")??""
  if(!uuid.test(id))return denied("invalid_document",400)
  try{
-  const prepared=await loadPeppolPreparation(db,id)
+  const prepared=await withRequestDeadline(8500,()=>loadPeppolPreparation(db,id),request.signal)
   if(prepared.error)return denied(prepared.error,prepared.error==="not_found"?404:503)
   if(!download||!prepared.xml)return Response.json({
    document:prepared.document,ready:Boolean(prepared.xml),issues:prepared.issues
