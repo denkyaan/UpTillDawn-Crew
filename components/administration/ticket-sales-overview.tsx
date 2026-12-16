@@ -1,5 +1,5 @@
 import {VerifiedCsvDownload} from './verified-csv-download'
-import {readTicketExport} from '@/lib/administration/ticket-export-read'
+import {readSignedReport} from '@/lib/administration/signed-report-read'
 import {validateTicketSalesSummary,ticketSalesTotals,ticketSalesByEvent,formatTicketEuro} from '@/lib/administration/ticket-sales-summary'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess} from '@/lib/administration/access'
@@ -15,7 +15,7 @@ const downloadCopy={
 export default async function TicketSalesOverview({locale,events}:{locale:SupportedUiLocale;events:{id:string;name:string}[]}){
  const access=await administrationAccess()
  if(!access.ok)return null
- const t=copy[locale],{data,error}=await readTicketExport(()=>(access.db as unknown as SupabaseClient).rpc('upt_ticket_sales_summary'))
+ const t=copy[locale],{data,error}=await readSignedReport(()=>(access.db as unknown as SupabaseClient).rpc('upt_ticket_sales_summary'))
  const valid=validateTicketSalesSummary(data)
  const rows=valid?data:[]
  const totals=ticketSalesTotals(rows)

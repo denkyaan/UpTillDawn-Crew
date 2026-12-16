@@ -4,7 +4,7 @@
 import {financeCsv} from "../../../lib/administration/finance-report.ts"
 import {financeSummaryKeys,validateFinanceSummary} from "../../../lib/administration/finance-summary.ts"
 import {validateTicketSalesSummary,ticketSalesByEvent} from "../../../lib/administration/ticket-sales-summary.ts"
-import {readTicketExport} from "../../../lib/administration/ticket-export-read.ts"
+import {readSignedReport} from "../../../lib/administration/signed-report-read.ts"
 import {payrollCsv,type PayrollRow} from "../../../lib/administration/payroll-export.ts"
 
 export type AdminExportDb={
@@ -32,7 +32,7 @@ export async function administrationCsvResponse(db:AdminExportDb,kind:AdminExpor
   if(canManage!==true)return reject(denied,403)
 
   if(kind==="finance"){
-   const {data,error}=await db.rpc("upt_administration_finance_summary")
+   const {data,error}=await readSignedReport(()=>db.rpc("upt_administration_finance_summary"))
    if(error)return reject("report_unavailable",503)
    if(!validateFinanceSummary(data))return reject("invalid_report_data",503)
    const csv=financeCsv([["status","invoice_count"],...financeSummaryKeys.map(key=>[key,data[key]])])
@@ -52,7 +52,7 @@ export async function administrationCsvResponse(db:AdminExportDb,kind:AdminExpor
    catch{return reject("invalid_payroll_data",409)}
   }
 
-  const {data,error}=await readTicketExport(()=>db.rpc("upt_ticket_sales_summary"))
+  const {data,error}=await readSignedReport(()=>db.rpc("upt_ticket_sales_summary"))
   if(error||!Array.isArray(data))return reject("report_unavailable",503)
   if(!validateTicketSalesSummary(data))return reject("invalid_report_data",503)
   if(kind==="ticket-sales"){

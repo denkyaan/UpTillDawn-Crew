@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {financeCsv} from '../lib/administration/finance-report.ts'
-import {readTicketExport} from '../lib/administration/ticket-export-read.ts'
+import {readSignedReport} from '../lib/administration/signed-report-read.ts'
 
 const sources=['event-summary','export'].map(name=>new URL('../app/api/administration/ticketing/'+name+'/route.ts',import.meta.url).href)
 const hook=registerHooks({resolve(id,context,next){
@@ -82,7 +82,7 @@ test('Original detailed ticket export only shares selected event rows and confir
 })
 test('a ticket report deadline cancels the real query interface without a repeat read',async()=>{
  let cancel,started=0
- const result=await readTicketExport(()=>{
+ const result=await readSignedReport(()=>{
   started++
   const query=new Promise(()=>{})
   query.abortSignal=signal=>{cancel=signal;return query}

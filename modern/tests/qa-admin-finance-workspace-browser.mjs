@@ -37,6 +37,14 @@ const attachmentConfirmation={
  de:'Das Speichern des Anhangs ist nicht bestätigt.',
 }
 const csvOnly=process.env.UPT_FINANCE_CSV_ONLY==='1'
+const reconciliationOnly=process.env.UPT_FINANCE_RECONCILIATION_CSV_ONLY==='1'
+const reconciliationFailure={
+ nl:'CSV kon niet worden opgehaald. Probeer opnieuw.',
+ fr:'Impossible de récupérer le CSV. Réessayez.',
+ en:'Could not download the CSV. Try again.',
+ de:'Die CSV konnte nicht geladen werden. Versuche es erneut.',
+}
+
 const csvBefore=csvOnly&&process.env.UPT_FINANCE_CSV_BEFORE==='1'
 const csvCopy={
  nl:['Financieel CSV-overzicht tijdelijk niet beschikbaar.','Dit overzicht bevat te veel records voor één export.'],
@@ -137,6 +145,14 @@ try{
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(panelAsset&&loc.origin===origin&&loc.pathname==='/'+panelAsset)panelLoads++
+    if(reconciliationOnly&&loc.origin===origin&&method==='GET'&&loc.pathname==='/api/administration/finance/summary/export'){
+     csvReads++
+     if(csvState==='invalid')return r.fulfill({status:200,json:{reference:'not CSV'}})
+     if(csvState==='ready')return r.fulfill({status:200,body:'"status";"invoice_count"\r\n"unpaid";"1"\r\n',headers:{
+      'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="invoice-reconciliation-summary.csv"',
+     }})
+     return r.fulfill({status:503,json:{error:'fixture_ledger_unavailable'}})
+    }
     if(csvOnly&&loc.origin===origin&&method==='GET'&&loc.pathname==='/api/administration/finance/export'){
      csvReads++
      if(csvState==='limited')return r.fulfill({status:413,json:{error:'fixture_limit'}})
@@ -239,6 +255,7 @@ try{
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='events'?[event]:
+     reconciliationOnly&&key==='upt_administration_finance_summary'?{unpaid:'1',partial:'0',settled:'2',overpaid:'0'}:
      key==='upt_administration_finance_summary'?{documents:lineFixture?'1':'0',drafts:lineFixture?'1':'0',paid_cents:'0',outstanding_cents:'0',overdue_cents:'0',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'0'}:
      lineFixture&&key==='upt_administration_document_balances'?[{id,paid_cents:relatedFixture?'200':'0',credited_cents:'0',outstanding_cents:relatedFixture?'800':'1000'}]:
      key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[relatedFixture?{...invoice,status:'issued'}:cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
@@ -246,6 +263,33 @@ try{
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
    const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
+   if(reconciliationOnly){
+    for(const target of [bank,'/portals/administration/modules/banking']){
+     const url=origin+target+'?fixture=reconciliation'
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const link=page.locator('a[href="/api/administration/finance/summary/export"]')
+     const alert=link.locator('..').getByRole('alert')
+     const before=csvReads
+     for(const state of ['failed','invalid']){
+      csvState=state
+      await Promise.all([page.waitForResponse(r=>r.url().endsWith('/finance/summary/export')),tap(link)])
+      await alert.getByText(reconciliationFailure[locale],{exact:true}).waitFor()
+      assert.equal(page.url(),url)
+     }
+     csvState='ready'
+     const pendingFile=page.waitForEvent('download')
+     await tap(link)
+     const file=await pendingFile
+     assert.equal(file.suggestedFilename(),'invoice-reconciliation-summary.csv')
+     assert.match(await readFile(await file.path(),'utf8'),/"unpaid";"1"/)
+     await alert.waitFor({state:'detached'})
+     assert.equal(page.url(),url)
+     assert.equal(csvReads,before+3)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     console.log('PASS reconciliation CSV remains in banking workspace',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(csvOnly){
     for(const target of [finance,'/portals/administration/finance']){
      const url=origin+target+'?fixture=finance#finance-document-list'
