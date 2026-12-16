@@ -29,6 +29,12 @@ const equipmentCopy={
  en:['Could not load some equipment information.','Reload equipment information','Quantity','Issued'],
  de:['Einige Materialinformationen konnten nicht geladen werden.','Materialinformationen neu laden','Menge bearbeiten','Ausgegeben'],
 }
+const settlementCopy={
+ nl:['De materiaalstatus is niet beschikbaar.','Materiaalstatus opnieuw controleren'],
+ fr:['Le statut du matériel est indisponible.','Revérifier le statut du matériel'],
+ en:['Equipment status is unavailable.','Check equipment status again'],
+ de:['Der Materialstatus ist nicht verfügbar.','Materialstatus erneut prüfen'],
+}
 const issue=id(71),stock=id(72),movement=id(73)
 let origin
 const server=createServer(async(req,res)=>{
@@ -52,7 +58,8 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let materialMode='unavailable',settlementOutage=false
+    let materialMode='unavailable',settlementMode='healthy'
+    let settlementReads=0
     const materialReads=[]
     const reads=[],actions=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -62,7 +69,7 @@ try{
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      if(['task_assignments','operational_checklists','work_attachments','checklist_items'].includes(key))reads.push([key,loc.search])
-     if(method==='POST'&&/upt_(confirm_task_assignment|update_task_status)/.test(key))actions.push(key)
+     if(method==='POST'&&/upt_(confirm_task_assignment|update_task_status|request_inventory_settlement|cancel_inventory_settlement)/.test(key))actions.push(key)
      const shift=(event_id)=>({event_id,workplace_id:post,scheduled_start:locTime(-1800000),scheduled_end:locTime(1800000)})
      if(['inventory_items','inventory_movements'].includes(key)){
       materialReads.push(key)
@@ -71,8 +78,12 @@ try{
       }
       if(key==='inventory_movements'&&materialMode==='stalled')return
      }
-     if(key==='inventory_settlement_requests'&&settlementOutage)
-      return r.fulfill({status:403,json:{code:'PGRST000',message:'fixture unavailable'},headers:{...headers,'retry-after':'0'}})
+     if(key==='inventory_settlement_requests'){
+      settlementReads++
+      if(settlementMode==='stalled')return
+      if(settlementMode==='unavailable')return r.fulfill({status:403,json:{code:'PGRST000',message:'fixture unavailable'},headers})
+      if(settlementMode==='malformed')return r.fulfill({status:200,json:null,headers})
+     }
      let json=key==='upt_current_session_context'?[{id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
       loc.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?false:
@@ -120,10 +131,37 @@ try{
     assert.equal(page.url(),origin+path())
     assert.equal(reads.length,originalReads)
     assert.deepEqual(actions,[])
-    settlementOutage=true
+    settlementMode='stalled'
     await page.reload({waitUntil:'domcontentloaded'})
-    await page.locator('[data-staff-tasks-hydrated]').getByRole('alert').first().waitFor()
+    // A material outage must not remove the independently valid notification
+    // target, tasks, or checklist. The form must remain unavailable.
+    await page.getByText('Fixture notified task',{exact:true}).waitFor({timeout:8000})
+    await page.getByText('Fixture current checklist',{exact:true}).waitFor()
+    const settlementNotice=page.locator('[data-staff-settlement-retry]')
+    const [statusMessage,statusRetry]=settlementCopy[locale]
+    const settlementButton=settlementNotice.getByRole('button',{name:statusRetry,exact:true})
+    const activateStatusRetry=()=>Promise.all([
+     page.waitForRequest(req=>req.method()==='GET'&&new URL(req.url()).pathname==='/rest/v1/inventory_settlement_requests'),
+     touch(settlementButton),
+    ])
+    await settlementNotice.filter({hasText:statusMessage}).waitFor({timeout:8000})
     assert.equal(await field.count(),0,'unconfirmed settlement state cannot enable a material report')
+    const noTaskReload=reads.length
+    for(const mode of ['unavailable','malformed']){
+     const previous=settlementReads
+     settlementMode=mode
+     await activateStatusRetry()
+     await settlementNotice.waitFor()
+     assert.ok(settlementReads>previous,'retry rereads the signed settlement status')
+     assert.equal(await field.count(),0)
+     await page.getByText('Fixture notified task',{exact:true}).waitFor()
+    }
+    settlementMode='healthy'
+    await activateStatusRetry()
+    await field.waitFor()
+    assert.equal(await field.inputValue(),'3')
+    assert.equal(reads.length,noTaskReload,'settlement retry does not reload tasks or checklists')
+    assert.equal(page.url(),origin+path())
     assert.deepEqual(actions,[])
     await evidence?.finish(page)
     console.log('PASS optional equipment recovery leaves staff tasks and draft usable',locale,mobile?'mobile':'desktop')

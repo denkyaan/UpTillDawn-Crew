@@ -12,6 +12,7 @@ import {findResponsibleNotificationTarget,notificationTargetId,responsibleNotifi
 import {TaskControls} from "@/components/crew/task-controls"
 import {taskStatusLabel} from "@/lib/crew-task-copy"
 import {staffEquipmentLabel} from "@/lib/staff-equipment-copy"
+import {loadStaffEquipmentStatus} from "@/lib/staff-equipment-status"
 import {completeOperationalChecklistItem,reopenOperationalChecklistItem,requestInventorySettlement,cancelInventorySettlement} from "@/lib/actions/uptilldawn"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
@@ -29,6 +30,13 @@ const translations={
  fr:{title:"Tâches",loading:"Chargement des tâches et du matériel…",failed:"Impossible de charger les tâches.",retry:"Réessayer",wait:"Les tâches sont disponibles à partir du début de votre service.",noTasks:"Aucune tâche assignée.",confirm:"En attente de confirmation",check:"Checklists opérationnelles",noCheck:"Aucune checklist disponible.",done:"TERMINÉ",open:"OUVERT",complete:"TERMINER LE POINT",reopen:"ROUVRIR LE POINT",required:"OBLIGATOIRE",photo:"PHOTO OBLIGATOIRE",proof:"Voir la photo",material:"Mon matériel",noMaterial:"Aucun matériel à votre nom.",outstanding:"En attente",pending:"Déclaration en attente de validation",cancel:"ANNULER LA DÉCLARATION",note:"Note (facultatif)",quantity:"Quantité à traiter",returned:"SIGNALER UN RETOUR",damaged:"SIGNALER UN DOMMAGE",missing:"SIGNALER UNE PERTE",history:"Déclarations récentes",movements:"Mouvements récents",submitError:"Impossible d'enregistrer la modification.",stateError:"État temporairement indisponible.",attachments:"Pièces jointes",openFile:"OUVRIR",filePending:"Pièce jointe en attente de validation",waiting:"En attente de confirmation",confirmed:"Confirmé",event:"Événement",workplace:"Poste",reload:"Actualiser"},
  en:{title:"Tasks",loading:"Loading tasks and equipment…",failed:"Could not load tasks.",retry:"Try again",wait:"Tasks are available once your assigned shift starts.",noTasks:"No assigned tasks.",confirm:"Awaiting confirmation",check:"Operational checklists",noCheck:"No checklists available.",done:"DONE",open:"OPEN",complete:"COMPLETE ITEM",reopen:"REOPEN ITEM",required:"REQUIRED",photo:"PHOTO REQUIRED",proof:"View evidence photo",material:"My equipment",noMaterial:"No equipment assigned to you.",outstanding:"Outstanding",pending:"Report waiting for review",cancel:"CANCEL REPORT",note:"Note (optional)",quantity:"Quantity",returned:"REPORT RETURN",damaged:"REPORT DAMAGE",missing:"REPORT MISSING",history:"Recent equipment reports",movements:"Recent equipment movements",submitError:"Could not save change.",stateError:"Current status unavailable.",attachments:"Attachments",openFile:"OPEN",filePending:"Attachment awaiting security scan",waiting:"Awaiting confirmation",confirmed:"Confirmed",event:"Event",workplace:"Workplace",reload:"Refresh"},
  de:{title:"Aufgaben",loading:"Aufgaben und Material werden geladen…",failed:"Aufgaben konnten nicht geladen werden.",retry:"Erneut versuchen",wait:"Aufgaben sind ab Beginn deiner Schicht verfügbar.",noTasks:"Keine Aufgaben zugeteilt.",confirm:"Bestätigung ausstehend",check:"Betriebliche Checklisten",noCheck:"Keine Checklisten verfügbar.",done:"ERLEDIGT",open:"OFFEN",complete:"PUNKT ABSCHLIESSEN",reopen:"PUNKT WIEDER ÖFFNEN",required:"PFLICHT",photo:"FOTO ERFORDERLICH",proof:"Beweisfoto ansehen",material:"Mein Material",noMaterial:"Dir ist aktuell kein Material zugeteilt.",outstanding:"Ausstehend",pending:"Meldung wartet auf Prüfung",cancel:"MELDUNG STORNIEREN",note:"Notiz (optional)",quantity:"Menge bearbeiten",returned:"RÜCKGABE MELDEN",damaged:"SCHADEN MELDEN",missing:"VERLUST MELDEN",history:"Letzte Materialmeldungen",movements:"Letzte Materialbewegungen",submitError:"Änderung konnte nicht gespeichert werden.",stateError:"Status derzeit nicht verfügbar.",attachments:"Anhänge",openFile:"ÖFFNEN",filePending:"Anhang wartet auf Sicherheitsprüfung",waiting:"Bestätigung ausstehend",confirmed:"Bestätigt",event:"Event",workplace:"Arbeitsplatz",reload:"Aktualisieren"},
+} as const
+
+const settlementCopy={
+ nl:['Materiaalstatus laden…','De materiaalstatus is niet beschikbaar. Een melding maken of annuleren kan pas na controle.','Materiaalstatus opnieuw controleren'],
+ fr:['Chargement du statut du matériel…','Le statut du matériel est indisponible. Vérifiez-le avant de créer ou d’annuler une déclaration.','Revérifier le statut du matériel'],
+ en:['Loading equipment status…','Equipment status is unavailable. Check it before submitting or cancelling a report.','Check equipment status again'],
+ de:['Materialstatus wird geladen…','Der Materialstatus ist nicht verfügbar. Prüfe ihn, bevor du eine Meldung sendest oder stornierst.','Materialstatus erneut prüfen'],
 } as const
 
 const equipmentCopy={
@@ -58,7 +66,11 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  const [equipmentRetry,setEquipmentRetry]=useState(0)
  const [equipmentFailed,setEquipmentFailed]=useState(false)
  const [equipmentBusy,setEquipmentBusy]=useState(false)
- const equipmentKey=JSON.stringify([userId,reload])
+ const taskKey=JSON.stringify([userId,reload])
+ const [activeTaskKey,setActiveTaskKey]=useState<string|null>(null)
+ const [settlementRetry,setSettlementRetry]=useState(0)
+ const equipmentKey=JSON.stringify([taskKey,settlementRetry])
+ const [settlementFailedKey,setSettlementFailedKey]=useState<string|null>(null)
  const [attachments,setAttachments]=useState<Attachment[]>([])
  const [urls,setUrls]=useState<Record<string,string>>({})
  const [actionError,setActionError]=useState(false)
@@ -84,17 +96,15 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     if(!alive)return
     setHasOpenAssigned(open);setActive(current.length>0)
     if(!open||!current.length){
-     setAssignments([]);setChecklists([]);setChecklistItems([]);setIssues([]);setRequests([]);setMovements([]);setAttachments([]);setEquipmentVerified(null)
+     setAssignments([]);setChecklists([]);setChecklistItems([]);setAttachments([]);setActiveTaskKey(null)
      setLoading(false);setError(false);return
     }
     const eventIds=new Set(current.map(row=>row.event_id))
-    const [tasks,checks,issueRows,requestRows]=await boundedQueries([
+    const [tasks,checks]=await boundedQueries([
      db.from("task_assignments").select("id,user_id,portal_scope,status,confirmed_at,tasks(id,title,description,event_id,workplace_id)").eq("user_id",userId).or("portal_scope.is.null,portal_scope.eq.event_operations").order("created_at").abortSignal(signal),
      db.from("operational_checklists").select("id,event_id,workplace_id,title,description,kind,status").in("event_id",[...eventIds]).order("created_at",{ascending:false}).abortSignal(signal),
-     db.from("inventory_issues").select("id,item_id,user_id,quantity,outstanding_quantity,issued_at,notes").eq("user_id",userId).order("issued_at",{ascending:false}).limit(200).abortSignal(signal),
-     db.from("inventory_settlement_requests").select("id,issue_id,status,condition,quantity,notes,decision_note,user_id").eq("user_id",userId).order("created_at",{ascending:false}).limit(100).abortSignal(signal),
     ],2)
-    if(tasks.error||checks.error||issueRows.error||requestRows.error)throw Error("Staff task read unavailable")
+    if(tasks.error||checks.error)throw Error("Staff task read unavailable")
     const ownTasks=(tasks.data??[]).filter(row=>row.user_id===userId&&
      (row.portal_scope===null||row.portal_scope==="event_operations")&&row.tasks?.event_id&&eventIds.has(row.tasks.event_id)) as Task[]
     const checkRows=(checks.data??[]).filter(row=>eventIds.has(row.event_id)) as Checklist[]
@@ -109,8 +119,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     const itemRows=(itemsResult.data??[]) as Item[]
     if(!alive)return
     setAssignments(ownTasks);setChecklists(checkRows);setChecklistItems(itemRows)
-    setIssues((issueRows.data??[]) as Issue[]);setRequests((requestRows.data??[]) as Request[])
-    setInventory([]);setMovements([]);setEquipmentFailed(false);setEquipmentBusy(false);setEquipmentVerified(equipmentKey)
+    setActiveTaskKey(taskKey)
     setAttachments(fileRows)
     setLoading(false);setError(false)
     // Sign only the RLS-approved paths. Never expose a server service key.
@@ -125,7 +134,25 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
    }catch{if(alive){setError(true);setLoading(false)}}
   })()
   return()=>{alive=false}
- },[db,userId,reload,equipmentKey])
+ },[db,userId,taskKey])
+ // An unverified material read must not take working tasks and checklists down.
+ // Recheck only signed reads; the retry never resubmits a material report.
+ useEffect(()=>{
+  if(!active||loading||error||activeTaskKey!==taskKey)return
+  const controller=new AbortController()
+  setInventory([]);setMovements([]);setEquipmentFailed(false);setEquipmentBusy(false)
+  void loadStaffEquipmentStatus(userId,
+   signal=>db.from("inventory_issues").select("id,item_id,user_id,quantity,outstanding_quantity,issued_at,notes").eq("user_id",userId).order("issued_at",{ascending:false}).limit(200).retry(false).abortSignal(signal),
+   signal=>db.from("inventory_settlement_requests").select("id,issue_id,status,condition,quantity,notes,decision_note,user_id").eq("user_id",userId).order("created_at",{ascending:false}).limit(100).retry(false).abortSignal(signal),
+   controller.signal,
+  ).then(([issueRows,requestRows])=>{
+   if(controller.signal.aborted)return
+   setIssues(issueRows);setRequests(requestRows);setEquipmentVerified(equipmentKey)
+  },()=>{
+   if(!controller.signal.aborted)setSettlementFailedKey(equipmentKey)
+  })
+  return()=>controller.abort()
+ },[db,userId,taskKey,equipmentKey,activeTaskKey,active,loading,error])
  // Names and movement history are contextual, not authorization or open
  // settlement state. Neither an outage nor a retry here should hide tasks.
  useEffect(()=>{
@@ -145,6 +172,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  },[db,active,loading,error,equipmentVerified,equipmentKey,equipmentRetry])
  const t=translations[locale]
  const [equipmentNotice,retryEquipment]=equipmentCopy[locale]
+ const [settlementLoading,settlementNotice,retrySettlement]=settlementCopy[locale]
  const refresh=()=>{setReload(x=>x+1);router.refresh()}
  const submit=async(action:(fd:FormData)=>Promise<unknown>,fd:FormData)=>{
   setActionError(false)
@@ -198,6 +226,9 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     </article>)}
    </section>
    <section className="space-y-3 rounded-xl border p-4"><h2 className="text-xl font-bold">{t.material}</h2>
+    {equipmentVerified!==equipmentKey?(settlementFailedKey===equipmentKey
+     ?<p role="alert" data-staff-settlement-retry data-no-translate>{settlementNotice}{' '}<button type="button" className="underline" onClick={()=>setSettlementRetry(n=>n+1)}>{retrySettlement}</button></p>
+     :<p role="status" data-no-translate>{settlementLoading}</p>):<>
     {equipmentVerified===equipmentKey&&equipmentFailed&&<div role="status" data-staff-equipment-retry className="text-sm text-muted-foreground" data-no-translate>
       {equipmentNotice}{' '}<button type="button" className="underline" disabled={equipmentBusy}
         onClick={()=>{setEquipmentBusy(true);setEquipmentRetry(n=>n+1)}}>{retryEquipment}</button>
@@ -230,6 +261,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     {movements.length>0?<details data-staff-equipment-movements className="rounded-lg border p-3"><summary>{t.movements}</summary>
      {movements.map(row=><p key={row.id} className="text-sm">{inventoryById.get(row.item_id)||t.material} · {staffEquipmentLabel(locale,row.movement_type)} · {row.quantity} · {new Date(row.created_at).toLocaleString(locale)}</p>)}
     </details>:null}
+    </>}
    </section>
    {actionError?<p role="alert" className="text-red-500">{t.submitError}</p>:null}
   </div>:null}
