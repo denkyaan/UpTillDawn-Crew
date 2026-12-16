@@ -1,9 +1,16 @@
 import {parseAcceptLanguage,parseUiLocale,type SupportedUiLocale} from '../locale-preferences.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 
+const settingsOps=new Set(['upt_set_feature_rollout','upt_restore_platform_configuration','upt_save_automation_rule'])
+const settingsRejected={
+ nl:'De instelling is geweigerd. Controleer je invoer en laad het overzicht opnieuw.',
+ fr:'Le paramètre a été refusé. Vérifiez la saisie et rechargez le tableau.',
+ en:'The setting was rejected. Check your input and reload the overview.',
+ de:'Die Einstellung wurde abgelehnt. Prüfe deine Eingaben und lade die Übersicht neu.',
+} as const
 const operations=new Set(['upt_generate_planning_recommendations','upt_apply_planning_recommendation',
  'upt_dismiss_planning_recommendation','upt_generate_event_report','upt_snapshot_platform_configuration',
- 'upt_capture_event_template','upt_apply_event_template'])
+ 'upt_capture_event_template','upt_apply_event_template',...settingsOps])
 const copy={
  nl:['Wijziging bevestigd.','De wijziging is niet bevestigd. Controleer het overzicht vóór je opnieuw probeert.','Overzicht opnieuw laden','De wijziging is geweigerd. Controleer of het evenement of voorstel nog beschikbaar is.'],
  fr:['Modification confirmée.','La modification n’est pas confirmée. Vérifiez le tableau avant de réessayer.','Recharger le tableau','La modification a été refusée. Vérifiez si l’événement ou la proposition est toujours disponible.'],
@@ -22,16 +29,18 @@ export function platformOperationCopy(locale:SupportedUiLocale){
 }
 export class PlatformOperationFailure extends Error{
  readonly kind:'unknown'|'rejected'
- constructor(kind:'unknown'|'rejected'){
-  super(copy.nl[kind==='unknown'?1:3],{cause:'platform_operation_'+kind})
+ readonly setting:boolean
+ constructor(kind:'unknown'|'rejected',setting=false){
+  super(kind==='rejected'&&setting?settingsRejected.nl:copy.nl[kind==='unknown'?1:3],{cause:'platform_operation_'+kind})
   this.kind=kind
+  this.setting=setting
  }
 }
 export function platformOperationFailure(request:Request,error:PlatformOperationFailure){
  const cookie=request.headers.get('cookie')?.split(';').map(part=>part.trim())
   .find(part=>part.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
  const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
- return Response.json({code:error.cause,error:copy[locale][error.kind==='unknown'?1:3]},
+ return Response.json({code:error.cause,error:error.setting&&error.kind==='rejected'?settingsRejected[locale]:copy[locale][error.kind==='unknown'?1:3]},
   {status:error.kind==='unknown'?409:422,headers:{'Cache-Control':'private, no-store'}})
 }
 const identifier=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -43,7 +52,10 @@ function valid(options:string,data:unknown,event:unknown){
   case 'upt_capture_event_template':
   case 'upt_apply_event_template':
   case 'upt_apply_planning_recommendation':return typeof data==='string'&&identifier.test(data)
-  case 'upt_dismiss_planning_recommendation':return data===null
+  case 'upt_dismiss_planning_recommendation':
+  case 'upt_set_feature_rollout':
+  case 'upt_restore_platform_configuration':
+  case 'upt_save_automation_rule':return data===null
   case 'upt_generate_event_report':{
    if(typeof event!=='string'||!identifier.test(event)||!data||typeof data!=='object'||Array.isArray(data))return false
    const snapshot=data as Record<string,unknown>
@@ -58,7 +70,7 @@ type Result={data?:unknown;error?:unknown}
 /** Confirm one normal signed Platform operation without replay or claiming a
  * successful draft from a missing count, id, void receipt or event snapshot. */
 export async function platformOperationReceipt(
- rpc:string,event:unknown,write:()=>PromiseLike<Result>,timeout=8000,
+ rpc:string,event:unknown,write:(signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,
 ){
  if(!operations.has(rpc))throw new PlatformOperationFailure('rejected')
  let result:Result
@@ -66,7 +78,7 @@ export async function platformOperationReceipt(
  catch{throw new PlatformOperationFailure('unknown')}
  if(result?.error===null&&valid(rpc,result.data,event))return result.data
  if(['P0001','22023','23503','23514','42501'].includes(String((result?.error as {code?:unknown}|null)?.code)))
-  throw new PlatformOperationFailure('rejected')
+  throw new PlatformOperationFailure('rejected',settingsOps.has(rpc))
  throw new PlatformOperationFailure('unknown')
 }
 export const isPlatformOperation=(rpc:string)=>operations.has(rpc)

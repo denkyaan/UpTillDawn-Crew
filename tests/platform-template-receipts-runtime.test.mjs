@@ -24,7 +24,7 @@ const operations=[
 ]
 function input(fields){
  const form=new FormData()
- for(const [a,b] of Object.entries(fields))form.set(a,b)
+ for(const [a,b] of Object.entries(fields)){if(Array.isArray(b)){for(const value of b)form.append(a,value)}else form.set(a,b)}
  return form
 }
 function setup({data=created,error=null,approved=true,admin=true,transport}={}){
@@ -35,7 +35,8 @@ function setup({data=created,error=null,approved=true,admin=true,transport}={}){
    calls.push([name,args])
    if(name==='upt_is_approved')return Promise.resolve({data:approved,error:null})
    if(name==='upt_is_admin')return Promise.resolve({data:admin,error:null})
-   return transport?transport():Promise.resolve({data,error})
+   const pending=transport?transport():Promise.resolve({data,error})
+   return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
   },
  }
  globalThis.__platformFixture={client,paths,redirect:path=>redirects.push(path)}
@@ -70,3 +71,27 @@ test('applying a template never writes invalid times and a confirmed Office save
  await actions.applyEventTemplate(input({...base,platform_origin:'administration'}))
  assert.deepEqual(office.redirects,['/portals/administration/modules/events?view=management'])
 })
+
+const settings=[
+ ['setFeatureRollout','upt_set_feature_rollout',{feature_key:'test_feature',enabled:'on',audience:'staff',rollout_percentage:'70'}],
+ ['restorePlatformConfiguration','upt_restore_platform_configuration',{version_id:id}],
+ ['saveAutomationRule','upt_save_automation_rule',{automation_key:'test_rule',channel:['push','push','in_app'],enabled:'on'}],
+]
+for(const [action,rpc,fields] of settings){
+ test(action+' does not refresh on an unconfirmed settings write',async()=>{
+  for(const options of [{data:false},{data:'unknown'},{data:{}},{transport:()=>Promise.reject(Error('connection interrupted'))}]){
+   const f=setup(options)
+   await assert.rejects(actions[action](input(fields)),{cause:'platform_operation_unknown'})
+   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+   assert.deepEqual(f.paths,[])
+  }
+  const rejected=setup({data:null,error:{code:'P0001',message:'fixture'}})
+  await assert.rejects(actions[action](input(fields)),{cause:'platform_operation_rejected'})
+  assert.deepEqual(rejected.paths,[])
+  const confirmed=setup({data:null})
+  await actions[action](input(fields))
+  assert.ok(confirmed.paths.includes('/admin/platform'))
+  assert.equal(confirmed.calls.filter(call=>call[0]===rpc).length,1)
+  if(action==='saveAutomationRule')assert.deepEqual(confirmed.calls.find(call=>call[0]===rpc)[1].p_channels,['push','in_app'])
+ })
+}

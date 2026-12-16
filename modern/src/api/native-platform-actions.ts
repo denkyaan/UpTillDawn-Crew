@@ -81,7 +81,7 @@ export function originalWaveTwoCommand(id:NativeWaveTwoActionId,fd:FormData):Com
   case "lib/actions/platform.ts#restorePlatformConfiguration":
    return {rpc:"upt_restore_platform_configuration",args:{p_version:uuid.parse(fd.get("version_id"))}}
   case "lib/actions/platform.ts#saveAutomationRule":{
-   const channels=fd.getAll("channel").map(String).filter(s=>["in_app","push","email"].includes(s))
+   const channels=[...new Set(fd.getAll("channel").map(String).filter(s=>["in_app","push","email"].includes(s)))]
    return {rpc:"upt_save_automation_rule",args:{
     p_key:text(1,120).regex(/^[a-z0-9_-]+$/).parse(fd.get("automation_key")),
     p_enabled:fd.get("enabled")==="on",

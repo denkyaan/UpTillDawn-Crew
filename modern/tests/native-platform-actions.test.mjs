@@ -27,6 +27,7 @@ const cases=[
 ]
 const action=x=>"lib/actions/"+x
 const uuidResult=new Set(cases.slice(1,4).map(row=>row[0]))
+const settingsResult=new Set([cases[0][0],cases[4][0],cases[5][0]])
 function fd(values={}){const f=new FormData();for(const [k,v]of Object.entries(values)){if(Array.isArray(v)){for(const x of v)f.append(k,x)}else f.set(k,v)}return f}
 function post(id,fields={},options={}){
  const files=new FormData()
@@ -119,8 +120,8 @@ test("all action DB errors are redacted and no success/refresh is fabricated",as
   const id=action(name)
   const db=fixture({error:{message:"private integration token leak"}})
   const response=await nativeWaveTwoActionResponse(post(id,fields),db.db,id)
-  assert.equal(response.status,uuidResult.has(name)?409:422,id)
-  if(uuidResult.has(name))assert.equal((await response.json()).code,"platform_operation_unknown")
+  assert.equal(response.status,uuidResult.has(name)||settingsResult.has(name)?409:422,id)
+  if(uuidResult.has(name)||settingsResult.has(name))assert.equal((await response.json()).code,"platform_operation_unknown")
   else assert.deepEqual(await response.json(),{error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:"action_failed"})
  }
 })
@@ -197,4 +198,28 @@ test('template with a reversed or equal time range never starts a create',async(
   assert.equal(res.status,422)
   assert.equal(f.calls.some(call=>call[0]===rpc),false)
  }
+})
+
+test("platform settings do not report success or replay without a confirmed void result",async()=>{
+ const translated={nl:/niet bevestigd/,fr:/pas confirmée/,en:/unconfirmed/,de:/nicht bestätigt/}
+ for(const [name,fields,rpc] of cases.filter(([name])=>settingsResult.has(name))){
+  const key=action(name)
+  for(const [locale,expected] of Object.entries(translated)){
+   const f=fixture({data:false})
+   const response=await nativeWaveTwoActionResponse(post(key,fields,{headers:{"Accept-Language":locale}}),f.db,key)
+   assert.equal(response.status,409)
+   const result=await response.json()
+   assert.equal(result.code,"platform_operation_unknown")
+   assert.match(result.error,expected)
+   assert.equal('refresh' in result,false)
+   assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
+  }
+  const f=fixture({data:null,error:{code:'P0001',message:'fixture'}})
+  const response=await nativeWaveTwoActionResponse(post(key,fields,{headers:{"Accept-Language":"en"}}),f.db,key)
+  assert.equal(response.status,422)
+  assert.match((await response.json()).error,/setting was rejected/)
+ }
+ const [name,fields]=cases[5]
+ const command=originalWaveTwoCommand(action(name),fd({...fields,channel:["push","push","in_app","push"]}))
+ assert.deepEqual(command.args.p_channels,["push","in_app"])
 })

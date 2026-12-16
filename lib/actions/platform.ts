@@ -119,14 +119,14 @@ export async function createQrResource(fd:FormData){
 
 export async function setFeatureRollout(fd:FormData){
   const {s}=await adminClient()
-  const {error}=await s.rpc('upt_set_feature_rollout',{
+  const args={
     p_feature_key:z.string().trim().min(1).max(120).parse(fd.get('feature_key')),
     p_enabled:fd.get('enabled')==='on',
     p_audience:z.enum(['all','admin','responsible','staff']).parse(fd.get('audience')),
     p_rollout_percentage:z.coerce.number().int().min(0).max(100).parse(fd.get('rollout_percentage')),
     p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
-  })
-  if(error)throw new Error(error.message)
+  }
+  await platformOperationReceipt('upt_set_feature_rollout',null,signal=>s.rpc('upt_set_feature_rollout',args).retry(false).abortSignal(signal))
   await refresh()
 }
 
@@ -190,8 +190,9 @@ export async function updateAssetMetadata(fd:FormData){
 
 export async function restorePlatformConfiguration(fd:FormData){
   const {s}=await adminClient()
-  const {error}=await s.rpc('upt_restore_platform_configuration',{p_version:uuid.parse(fd.get('version_id'))})
-  if(error)throw new Error(error.message)
+  const version=uuid.parse(fd.get('version_id'))
+  await platformOperationReceipt('upt_restore_platform_configuration',null,signal=>
+   s.rpc('upt_restore_platform_configuration',{p_version:version}).retry(false).abortSignal(signal))
   await refresh()
 }
 
@@ -203,8 +204,8 @@ export async function saveAutomationRule(fd:FormData){
     const raw=String(fd.get(name)||'').trim()
     return raw?z.coerce.number().int().min(1).max(43200).parse(raw):null
   }
-  const channels=fd.getAll('channel').map(String).filter(value=>['in_app','push','email'].includes(value))
-  const {error}=await s.rpc('upt_save_automation_rule',{
+  const channels=[...new Set(fd.getAll('channel').map(String).filter(value=>['in_app','push','email'].includes(value)))]
+  const args={
     p_key:key,
     p_enabled:fd.get('enabled')==='on',
     p_delay_minutes:z.coerce.number().int().min(0).max(43200).parse(fd.get('delay_minutes')||0),
@@ -213,8 +214,8 @@ export async function saveAutomationRule(fd:FormData){
     p_cooldown_minutes:z.coerce.number().int().min(0).max(43200).parse(fd.get('cooldown_minutes')||0),
     p_max_retries:z.coerce.number().int().min(0).max(20).parse(fd.get('max_retries')||0),
     p_channels:channels.length?channels:['in_app'],
-  })
-  if(error)throw new Error(error.message||'Automatisering kon niet worden opgeslagen.')
+  }
+  await platformOperationReceipt('upt_save_automation_rule',null,signal=>s.rpc('upt_save_automation_rule',args).retry(false).abortSignal(signal))
   await revalidatePath('/admin/platform')
   await revalidatePath('/settings')
   await revalidatePath('/admin')
