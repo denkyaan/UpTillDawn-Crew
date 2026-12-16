@@ -1,8 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createRequire} from 'node:module'
-import {resolve} from 'node:path'
-import {build} from 'esbuild'
+import {registerHooks} from 'node:module'
 import {nativeOperationalAdminAssistant as native} from '../modern/src/api/native-final-ai-assistants.ts'
 
 const current='11111111-1111-4111-8111-111111111111'
@@ -10,22 +8,20 @@ const newer='22222222-2222-4222-8222-222222222222'
 const sale=(id,event_id,values={})=>({id,event_id,workplace_id:'till',created_at:'2026-12-05T12:00:00Z',
  sale_category:'token',quantity:1,unit_price_cents:200,total_cents:200,payment_method:'cash',transaction_type:'sale',...values})
 
-const plugin={name:'signed-local-fixture',setup(b){
- b.onResolve({filter:/^(@opennextjs\/cloudflare|@\/lib\/actions\/auth|@\/lib\/supabase\/crew-server)$/},({path})=>({namespace:'signed-local-fixture',path}))
- b.onLoad({filter:/.*/,namespace:'signed-local-fixture'},()=>({contents:`
-  export const getCurrentUser=async()=>({id:'local-admin'})
-  export const createClient=async()=>globalThis.__operationsFixture.db
-  export const getCloudflareContext=()=>({env:{AI:globalThis.__operationsFixture.ai}})`}))
- b.onResolve({filter:/^@\//},args=>b.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
-}}
-async function exported(entry,key){
- const {outputFiles}=await build({entryPoints:[entry],platform:'node',bundle:true,format:'cjs',write:false,external:['zod'],plugins:[plugin]})
- const mod={exports:{}}
- new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
- return mod.exports[key]
-}
+const nextUrl=new URL('../app/api/admin-assistant/route.ts',import.meta.url)
+const lib=new URL('../lib/',import.meta.url)
+const bridge=source=>({url:'data:text/javascript,'+encodeURIComponent(source),shortCircuit:true})
+const hooks=registerHooks({resolve(id,context,next){
+ if(context.parentURL!==nextUrl.href)return next(id,context)
+ if(id==='@/lib/actions/auth')return bridge('export const getCurrentUser=async()=>({id:"local-admin"})')
+ if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>globalThis.__operationsFixture.db')
+ if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>({env:{AI:globalThis.__operationsFixture.ai}})')
+ if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',lib).href,context)
+ return next(id,context)
+}})
+const {POST:next}=await import(nextUrl.href).finally(()=>hooks.deregister())
+
 test('Admin AI scopes operations and validates legacy financial samples before model submission',async t=>{
- const next=await exported('app/api/admin-assistant/route.ts','POST')
  for(const runtime of ['Next','Main'])await t.test(runtime,async()=>{
   const selected=[sale('sale',current,{total_cents:'200'}),sale('refund',current,{transaction_type:'refund'}),
    sale('merch',current,{sale_category:'merch',unit_price_cents:350,total_cents:350,payment_method:'card'}),
@@ -43,11 +39,12 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    events:[20,selectedEvent],incidents:[50,selectedIncident],inventory_items:[100,selectedInventory],
    event_guestlist_entries:[500,selectedArtist],artist_backstage_checklists:[500,selectedBackstage],
   }
-  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,crowdedGuestlist=false,manyArtists=false
+  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false
   const calls=[]
+  let adminReceipt={data:true,error:null}
   const ai={run:async(_model,input)=>{posted=JSON.parse(input.messages[1].content);if(rejectModel)throw Error('local provider failure');return {response:modelAnswer}}}
   const db={
-   rpc:async(name)=>failedSource===name?{error:{code:'unavailable'},data:null}:{error:null,data:name==='upt_is_admin'?true:[]},
+   rpc:async(name)=>name==='upt_is_admin'?adminReceipt:failedSource===name?{error:{code:'unavailable'},data:failedWithRows?[{name:'unconfirmed'}]:null}:{error:null,data:[]},
    from(table){
     let event,limit=Infinity,fields,scopeKey,entryType
     const orders=[]
@@ -60,7 +57,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
       const fixture=manyArtists&&table==='event_guestlist_entries'?Array.from({length:101},(_,i)=>({...selectedArtist,id:'artist-'+i})):crowdedGuestlist&&table==='event_guestlist_entries'?[...Array.from({length:500},(_,i)=>({id:'guest-'+i,event_id:current,name:'Regular guest',entry_type:'guest',spots_total:1,spots_checked_in:0})),selectedArtist]:selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
        [...Array.from({length:scopedSource[0]},(_,i)=>({id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer})),scopedSource[1]]:[]
       calls.push({table,event,limit,orders,fields,entryType})
-      return done({data:error?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope))&&(!entryType||r.entry_type===entryType)).slice(0,limit),error:error?{code:'unavailable'}:null})
+      return done({data:error&&!failedWithRows?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope))&&(!entryType||r.entry_type===entryType)).slice(0,limit),error:error?{code:'unavailable'}:null})
      }}
     return qb
    },
@@ -85,6 +82,17 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    return posted.context
   }
   try{
+   if(runtime==='Next'){
+    adminReceipt={data:'true',error:null}
+    await read('nl',true,403)
+    assert.equal(posted,undefined)
+    assert.deepEqual(calls,[])
+    adminReceipt={data:true,error:{code:'unavailable'}}
+    await read('nl',true,503)
+    assert.equal(posted,undefined)
+    assert.deepEqual(calls,[])
+    adminReceipt={data:true,error:null}
+   }
    for(const locale of ['nl','fr','en','de']){
     const context=await read(locale)
     assert.deepEqual(context.sales,[{eventId:current,net:350,cash:0,card:350,merch:350,tokens:0}])
@@ -145,6 +153,24 @@ test('Admin AI scopes operations and validates legacy financial samples before m
     assert.deepEqual(outage.unavailableSources,source==='guestlist'?['guestlist','artistPresence']:[source])
     assert.equal(outage.sales[0].net,350)
    }
+   failedWithRows=true
+   for(const [table,source,writtenField] of [
+    ['events','events','events'],['incidents','incidents','openIncidents'],
+    ['inventory_items','inventory','inventoryExceptions'],['event_guestlist_entries','guestlist','guestlist'],
+    ['artist_backstage_checklists','backstage','backstageHospitality'],
+   ]){
+    failedSource=table
+    const outage=await read()
+    assert.ok(outage.unavailableSources.includes(source))
+    assert.deepEqual(outage[writtenField],[])
+    if(source==='backstage')assert.equal(outage.artistPresence[0].backstage,null)
+    assert.equal(outage.sales[0].net,350)
+   }
+   failedSource='upt_recovery_readiness'
+   assert.equal((await read()).recovery,null)
+   failedSource='upt_operational_alerts'
+   assert.deepEqual((await read('nl',false)).operationalAlerts,[])
+   failedWithRows=false
    failedSource=null
    const all=await read('nl',false)
    for(const table of Object.keys(contextRows))assert.equal(calls.find(x=>x.table===table).event,undefined)

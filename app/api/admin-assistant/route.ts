@@ -25,7 +25,7 @@ export async function POST(request:Request){
   const s=await createClient()
   const {data:isAdmin,error:adminError}=await s.rpc('upt_is_admin',{uid:current.id})
   if(adminError)return Response.json({error:'Toegangscontrole tijdelijk niet beschikbaar.'},{status:503})
-  if(!isAdmin)return Response.json({error:'Geen toegang.'},{status:403})
+  if(isAdmin!==true)return Response.json({error:'Geen toegang.'},{status:403})
   let body:unknown
   try{body=await readStrictJson(request,32_768)}
   catch(error){return Response.json({error:'Ongeldige AI-aanvraag.'},{
@@ -61,6 +61,7 @@ export async function POST(request:Request){
   try{ai=(getCloudflareContext().env as {AI?:typeof ai}).AI}catch{}
   if(!ai)return Response.json({error:'AI is niet beschikbaar op deze omgeving.'},{status:503})
 
+  const confirmedRows=<T,>(rows:T[]|null,error:unknown):T[]=>!error&&Array.isArray(rows)?rows:[]
   const artistPresence=(artistsError?[]:artists||[])
     .filter(row=>row.entry_type==='artist'&&(!eventId||row.event_id===eventId)).slice(0,100)
     .map(row=>({
@@ -69,7 +70,7 @@ export async function POST(request:Request){
       present:row.spots_checked_in>0,
       checkedIn:row.spots_checked_in,
       totalSpots:row.spots_total,
-      backstage:(backstage||[]).find(item=>item.guestlist_entry_id===row.id)?.artist_received??null,
+      backstage:confirmedRows(backstage,backstageError).find(item=>item.guestlist_entry_id===row.id)?.artist_received??null,
     }))
 
   const salesSample=operationalSalesSample(sales,salesError,eventId)
@@ -78,17 +79,17 @@ export async function POST(request:Request){
   const context={
     activeEventId:eventId||null,
     activeSection:parsed.data.contextKey||null,
-    events:inEvent(events||[]),
-    operationalAlerts:inEvent((alerts||[]) as Array<{event_id?:string}>).slice(0,50),
-    openIncidents:inEvent(incidents||[]),
-    inventoryExceptions:inEvent(inventory||[]).filter(i=>i.available_quantity<=i.reorder_threshold||i.missing_quantity>0||i.damaged_quantity>0),
+    events:inEvent(confirmedRows(events,eventsError)),
+    operationalAlerts:inEvent(confirmedRows(alerts as Array<{event_id?:string}>|null,alertsError)).slice(0,50),
+    openIncidents:inEvent(confirmedRows(incidents,incidentsError)),
+    inventoryExceptions:inEvent(confirmedRows(inventory,inventoryError)).filter(i=>i.available_quantity<=i.reorder_threshold||i.missing_quantity>0||i.damaged_quantity>0),
     artistPresence:eventId?artistPresence.filter(row=>row.eventId===eventId):artistPresence,
     artistPresenceSample:artistsError||!artists?null:{limit:100,truncated:artists.length>100},
-    guestlist:inEvent(guestlist||[]).slice(0,300),
-    backstageHospitality:inEvent(backstage||[]).slice(0,300),
+    guestlist:inEvent(confirmedRows(guestlist,guestlistError)).slice(0,300),
+    backstageHospitality:inEvent(confirmedRows(backstage,backstageError)).slice(0,300),
     sales:salesSample,
     cashRegisters:registerSample,
-    recovery,
+    recovery:recoveryError?null:recovery,
     unavailableSources:[['events',eventsError],['operationalAlerts',alertsError],['incidents',incidentsError],['inventory',inventoryError],['recovery',recoveryError],['guestlist',guestlistError],['artistPresence',artistsError||!artists],['backstage',backstageError],['sales',salesSample===null],['registers',registerSample===null]].filter(([,error])=>Boolean(error)).map(([name])=>name),
     salesClassification:operationalSalesClassification,
     dataLimitations:'Operational records and sales are capped samples, not exhaustive totals. Artist presence uses a separate artist-only sample. A missing artist or backstage status in a sample does not establish absence. Do not claim complete revenue, cash balance, inventory, guestlist or incident counts from these samples. Never infer success when a query is unavailable.',

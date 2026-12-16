@@ -42,7 +42,7 @@ test('Admin and Administration AI maintain independent verified privilege requir
  assert.match(admin,/await getCurrentUser\(\)/)
  assert.match(admin,/upt_is_admin/)
  assert.match(admin,/if\(adminError\)return Response\.json/)
- assert.match(admin,/if\(!isAdmin\)return Response\.json/)
+ assert.match(admin,/if\(isAdmin!==true\)return Response\.json/)
  assert.doesNotMatch(admin,/auth\.getUser\(\)/)
  assert.match(administration,/await getCurrentUser\(\)/)
  assert.match(administration,/canOpenPortal\("administration"/)
