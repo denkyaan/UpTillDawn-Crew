@@ -1,3 +1,4 @@
+import {saveTaskAssignments,TaskSaveUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave,driverTripSaveCopy} from "../../../lib/operations/driver-trip-save-receipt.ts"
 import {confirmWorkAttachment,editWorkWithAttachments,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
@@ -176,17 +177,18 @@ async function task(fd:FormData,db:MegaDb,a:AuthContext){
   if(error||users.some(id=>!shiftIds.has(id)))throw Error("Recipient outside workplace")
  }
  const [first,...others]=users
- const {data:taskId,error}=await db.rpc("upt_create_assigned_task",{
-  p_event:event,p_workplace:workplace,p_user:first,
-  p_title:title.parse(fd.get("title")),
-  p_description:String(fd.get("description")||"").slice(0,4000)
+ const name=title.parse(fd.get("title"))
+ const description=String(fd.get("description")||"").slice(0,4000)
+ await saveTaskAssignments(others,{
+  create:()=>db.rpc("upt_create_assigned_task",{p_event:event,p_workplace:workplace,p_user:first,p_title:name,p_description:description}),
+  assign:(task,recipient)=>db.rpc("upt_assign_task",{p_task:task,p_user:recipient}),
+  read:(task,recipient,signal)=>db.from("task_assignments").select("id,task_id,user_id")
+   .eq("task_id",task).eq("user_id",recipient).retry(false).abortSignal(signal).maybeSingle(),
+  attach:async task=>{await uploadWorkFiles(db,a.id,{type:"task",id:task},files)},
+  remove:(task,signal)=>db.from("tasks").delete().eq("id",task).select("id")
+   .retry(false).abortSignal(signal).maybeSingle(),
+  retainOnAttachmentError:error=>error instanceof WorkAttachmentUnconfirmed,
  })
- if(error||!taskId)throw Error("Task creation failed")
- const id=uuid(taskId)
- try{
-  for(const user of others)check(await db.rpc("upt_assign_task",{p_task:id,p_user:user}))
-  await uploadWorkFiles(db,a.id,{type:"task",id},files)
- }catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await db.from("tasks").delete().eq("id",id);throw e}
 }
 async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean){
  manager(a)
@@ -250,11 +252,11 @@ async function routeEstimate(key:string,from:{latitude:number;longitude:number},
  return {minutes:Math.max(1,Math.ceil(props.time/60)),kilometers:Math.round(props.distance/10)/100}
 }
 class DriverTripUnconfirmed extends Error{}
-function driverTripUnconfirmed(request:Request){
+function taskWriteUnconfirmed(request:Request,code:string){
  const language=request.headers.get("cookie")?.split(";").map(x=>x.trim())
   .find(x=>x.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
  const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
- return Response.json({code:"driver_trip_unconfirmed",error:driverTripSaveCopy[locale]},
+ return Response.json({code,error:driverTripSaveCopy[locale]},
   {status:409,headers:{"Cache-Control":"private, no-store"}})
 }
 async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>)){
@@ -336,7 +338,7 @@ export async function finalCrewActionResponse(
    case "createBriefing":case "createPersonalInstruction":
    case "updateBriefing":case "updatePersonalInstruction":
     await briefing(fd,client,actor,name);break
-   case "createTask":await task(fd,client,actor);break
+   case "createTask":await task(fd,client,actor);return done({saved:true})
    case "createEventDocument":await document(fd,client,actor,false);break
    case "createPriceListDocument":await document(fd,client,actor,true);break
    case "createDriverTransportTask":await driver(fd,client,actor,geoKey);break
@@ -346,7 +348,8 @@ export async function finalCrewActionResponse(
  }catch(error){
   if(error instanceof WorkAttachmentUnconfirmed)return workAttachmentUnconfirmedResponse(req)
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)
-  if(error instanceof DriverTripUnconfirmed)return driverTripUnconfirmed(req)
+  if(error instanceof DriverTripUnconfirmed)return taskWriteUnconfirmed(req,"driver_trip_unconfirmed")
+  if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req,"task_save_unconfirmed")
   return failure(422,"action_failed")
  }
 }

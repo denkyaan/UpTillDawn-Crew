@@ -33,13 +33,13 @@ function post(id,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":id},body
  })
 }
-function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead}={}){
+function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,taskWrite,taskRead,taskCreate,taskRecipients=[]}={}){
  const calls=[]
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
  const query=table=>{
   const q={
-   select:()=>q,eq:()=>q,in:()=>q,is:()=>q,not:()=>q,
+   select:()=>q,eq:(key,value)=>{if(table==="task_assignments")calls.push(["eq",key,value]);return q},in:()=>q,is:()=>q,not:()=>q,
    lte:()=>q,neq:()=>q,order:()=>q,limit:()=>q,
    update:value=>{calls.push(["update",table,value]);return q},
    insert:value=>{calls.push(["insert",table,value]);return q},
@@ -47,10 +47,11 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    single:async()=>({data:table==="shifts"&&driverShift?driverShift:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
    retry:()=>q,abortSignal:()=>q,
    maybeSingle:async()=>{
+    if(table==="task_assignments"&&taskRead)return taskRead()
     if(table==="driver_task_details"){calls.push(["read",table]);return driverDetailsRead?.()??{data:null,error:null}}
     return {data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}
    },
-   then:(resolve,reject)=>Promise.resolve({data:[{id:subject}],error:null}).then(resolve,reject)
+   then:(resolve,reject)=>Promise.resolve({data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):[{id:subject}],error:null}).then(resolve,reject)
   }
   return q
  }
@@ -61,6 +62,8 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    if(name==="upt_current_session_context")return {data:[user],error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_my_portal_assignments")return {data:assignments,error:null}
+   if(name==="upt_assign_task"&&taskWrite)return taskWrite(args)
+   if(name==="upt_create_assigned_task"&&taskCreate)return taskCreate()
    if(name==="upt_create_assigned_task"&&driverShift)return {data:subject,error:null}
    if(name==="upt_set_driver_task_details"&&driverDetailsWrite)return driverDetailsWrite(args)
    return {data:true,error:null}
@@ -324,4 +327,37 @@ test('briefing shares six slots between document and any photos; overage writes 
  const rejected=fixture()
  assert.equal((await finalCrewActionResponse(post(id,{...fields,photos}),rejected.db,id)).status,422)
  assert.equal(rejected.calls.some(x=>['insert','update','delete','upload'].includes(x[0])),false)
+})
+
+test("Main task creation verifies additional recipient receipts and localizes an unconfirmed save",async()=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith("#createTask"))
+ const first=actorId,second=event
+ const fields={event_id:event,title:"Fixture task",user_id:[first,second,second]}
+ const row={id:event,task_id:subject,user_id:second}
+ for(const [locale,expected] of [
+  ["nl","Controleer Taken"],["fr","Vérifiez les tâches"],["en","Check Tasks"],["de","Prüfe die Aufgaben"],
+ ]){
+  for(const matched of [true,false]){
+   const f=fixture({
+    taskRecipients:[first,second],
+    taskCreate:()=>({data:subject,error:null}),
+    taskWrite:()=>({error:{code:"FETCH_ERROR"}}),
+    taskRead:()=>({data:matched?row:{...row,user_id:first},error:null}),
+   })
+   const request=post(id,fields)
+   request.headers.set("accept-language",locale)
+   const result=await finalCrewActionResponse(request,f.db,id)
+   const writes=f.calls.filter(([,name])=>name==="upt_assign_task")
+   assert.deepEqual(writes,[["rpc","upt_assign_task",{p_task:subject,p_user:second}]])
+   assert.deepEqual(f.calls.filter(([kind])=>kind==="eq"),[["eq","task_id",subject],["eq","user_id",second]])
+   assert.ok(!f.calls.some(([kind])=>kind==="delete"))
+   assert.equal(result.status,matched?200:409)
+   if(!matched){
+    const body=await result.json()
+    assert.equal(body.code,"task_save_unconfirmed")
+    assert.ok(body.error.includes(expected),locale)
+    assert.equal(result.headers.get("cache-control"),"private, no-store")
+   }
+  }
+ }
 })

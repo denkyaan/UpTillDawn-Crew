@@ -1,5 +1,6 @@
 'use server'
 
+import {saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
@@ -1037,26 +1038,23 @@ export async function createTask(fd:FormData){
   const workplaceUserIds=new Set((workplaceShifts||[]).map(row=>row.user_id))
   if(userIds.some(id=>!workplaceUserIds.has(id)))throw new Error('Selecteer alleen personeel dat aan jouw werkplek is toegewezen.')
  }
- const [first,...rest]=userIds
- const {data:taskId,error}=await s.rpc('upt_create_assigned_task',{
-  p_event:eventId,
-  p_workplace:workplaceId as unknown as string,
-  p_user:first,
-  p_title:text.parse(fd.get('title')),
-  p_description:String(fd.get('description')||'').slice(0,4000),
- })
- check(error);if(!taskId)throw new Error('Taak kon niet worden aangemaakt.')
- try{
-  for(const target of rest){
-   const {error:assignError}=await s.rpc('upt_assign_task',{p_task:taskId,p_user:target})
-   check(assignError)
-  }
-  await uploadWorkPhotos(s,user.id,{type:'task',id:taskId},files)
- }catch(error){
-  if(!(error instanceof WorkAttachmentUnconfirmed))await s.from('tasks').delete().eq('id',taskId)
-  throw error
- }
- await revalidatePath('/tasks')
+ const [first,...rest]=userIds
+ const title=text.parse(fd.get('title'))
+ const description=String(fd.get('description')||'').slice(0,4000)
+ await saveTaskAssignments(rest,{
+  create:()=>s.rpc('upt_create_assigned_task',{
+   p_event:eventId,p_workplace:workplaceId as unknown as string,p_user:first,p_title:title,p_description:description,
+  }),
+  assign:(task,recipient)=>s.rpc('upt_assign_task',{p_task:task,p_user:recipient}),
+  read:(task,recipient,signal)=>s.from('task_assignments').select('id,task_id,user_id')
+   .eq('task_id',task).eq('user_id',recipient).retry(false).abortSignal(signal).maybeSingle(),
+  attach:async task=>{await uploadWorkPhotos(s,user.id,{type:'task',id:task},files)},
+  remove:(task,signal)=>s.from('tasks').delete().eq('id',task).select('id')
+   .retry(false).abortSignal(signal).maybeSingle(),
+  retainOnAttachmentError:error=>error instanceof WorkAttachmentUnconfirmed,
+ })
+ await revalidatePath('/tasks')
+ return {saved:true} as const
 }
 export async function removeTaskAssignment(fd:FormData){
  const {s,user,profile}=await approvedClient()

@@ -21,7 +21,7 @@ test('Tasks requests are RLS-scoped and bounded without altering manager permiss
  assert.match(tasks,/if \(!manager && !hasOpenAssignedEvent\) redirect\('\/events'\)/)
  assert.match(tasks,/ManagerOnly/)
  assert.match(tasks,/StaffAvailability/)
- assert.match(tasks,/action=\{createTask\}/)
+ assert.match(tasks,/<ManagerOnly><TaskCreateForm createAction=\{createTask\}/)
  assert.match(tasks,/action=\{removeTaskAssignment\}/)
 })
 
