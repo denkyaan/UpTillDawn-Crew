@@ -182,6 +182,80 @@ try{
    }finally{releaseRequest();await page.close()}
    continue
   }
+  {
+   const connectionWords={
+    nl:['GitHub koppelen','Ontkoppelen','De wijziging is niet bevestigd. Vernieuw eerst de GitHub-status.','Persoonlijke GitHub-sleutel opgeslagen.'],
+    en:['Connect GitHub','Disconnect','The change was not confirmed. Refresh the GitHub status first.','Personal GitHub token saved.'],
+    fr:['Connecter GitHub','Déconnecter','La modification n’est pas confirmée. Actualisez d’abord le statut GitHub.','Jeton GitHub personnel enregistré.'],
+    de:['GitHub verbinden','Trennen','Die Änderung ist nicht bestätigt. Aktualisiere zuerst den GitHub-Status.','Persönlicher GitHub-Token gespeichert.'],
+   }
+   const [linkName,unlinkName,uncertain,saved]=connectionWords[locale]
+   const origin='http://127.0.0.1:'+server.address().port
+   const writes=[]
+   let mode='malformed',unexpected=0
+   const credential='fixture-only-github-key-not-real'
+   stored=false;managedMode='on'
+   await page.route('**/*',async route=>{
+    const req=route.request()
+    if(new URL(req.url()).origin!==origin){unexpected++;return route.abort()}
+    if(new URL(req.url()).pathname!=='/api/god/connection')return route.continue()
+    const method=req.method()
+    writes.push(method)
+    assert.ok(method==='POST'||method==='DELETE')
+    if(method==='POST')assert.deepEqual(req.postDataJSON(),{credential})
+    if(mode==='malformed')return route.fulfill({json:{}})
+    if(mode==='detached')return route.abort()
+    stored=method==='POST'
+    managedMode=stored?'write:verified':'on'
+    return route.fulfill({json:{ok:true}})
+   })
+   try{
+    await page.goto(origin+'/?locale='+locale)
+    await tap(page.getByRole('button',{name:advanced,exact:true}))
+    if(mobile)await page.getByRole('combobox',{name:advanced,exact:true}).selectOption('connections')
+    else await tap(page.getByRole('button',{name:connections,exact:true}))
+    const password=page.locator('input[type=password]').first()
+    const connect=page.getByRole('button',{name:linkName,exact:true})
+    const disconnect=page.getByRole('button',{name:unlinkName,exact:true})
+    const refresh=page.getByRole('button',{name:statusWords[locale][0],exact:true})
+    await password.fill(credential)
+    await tap(connect)
+    await page.getByText(uncertain,{exact:true}).waitFor()
+    assert.equal(await password.inputValue(),credential)
+    assert.equal(await connect.isDisabled(),true)
+    assert.equal(await disconnect.isDisabled(),true)
+    assert.equal(await page.getByText(saved,{exact:true}).count(),0)
+    assert.deepEqual(writes,['POST'])
+    managedMode='storage:on'
+    await tap(refresh)
+    await refresh.and(page.locator('button:not([disabled])')).waitFor()
+    assert.equal(await connect.isDisabled(),true)
+    assert.deepEqual(writes,['POST'],'failed refresh never replays write')
+    managedMode='on';mode='confirmed'
+    await tap(refresh)
+    await connect.and(page.locator('button:not([disabled])')).waitFor()
+    assert.deepEqual(writes,['POST'],'successful refresh never replays write')
+    await tap(connect)
+    await page.getByText(saved,{exact:true}).waitFor()
+    assert.equal(await password.inputValue(),'')
+    mode='detached'
+    await tap(disconnect)
+    await page.getByText(uncertain,{exact:true}).waitFor()
+    assert.equal(await disconnect.isDisabled(),true)
+    assert.deepEqual(writes,['POST','POST','DELETE'])
+    mode='confirmed'
+    await tap(refresh)
+    await disconnect.and(page.locator('button:not([disabled])')).waitFor()
+    assert.deepEqual(writes,['POST','POST','DELETE'])
+    await tap(disconnect)
+    await disconnect.and(page.locator('button[disabled]')).waitFor()
+    assert.deepEqual(writes,['POST','POST','DELETE','DELETE'])
+    assert.equal(page.url(),origin+'/?locale='+locale)
+    assert.equal(unexpected,0)
+    console.log('PASS GitHub credential confirmation and read-only refresh',locale,mobile?'mobile':'desktop')
+   }finally{await page.unroute('**/*')}
+   if(process.env.UPT_GOD_CONNECTION_WRITE_ONLY==='1'){await page.close();continue}
+  }
   for(const [initial,mode] of [[true,"off"],[false,"off"],[false,"on"],[false,"unavailable"],[false,"storage:on"],[false,"storage:down"],[false,"invalid"]]){
    stored=initial;managedMode=mode
    const before=[statusReads,sourceReads,disconnects]

@@ -17,26 +17,33 @@ function request(path,method="POST",body=null,headers={}){
  return new Request(origin+path,{method,headers:h,
   ...(body===null?{}:{body:JSON.stringify(body)})})
 }
-function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoError=null,stillCurrent=true,currentRule={automation_key:"crew-reminder",delay_minutes:4,reminder_minutes:5,escalation_minutes:6,cooldown_minutes:7,max_retries:2,channels:["in_app"]},reports=[{id:uuid,status:"failed",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:date,reported_count:1}]}={}){
+function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoError=null,connectionReceipt={data:null,error:changeError},stillCurrent=true,currentRule={automation_key:"crew-reminder",delay_minutes:4,reminder_minutes:5,escalation_minutes:6,cooldown_minutes:7,max_retries:2,channels:["in_app"]},reports=[{id:uuid,status:"failed",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:date,reported_count:1}]}={}){
  const calls=[]
  const db={
-  rpc:async(name,args)=>{
+  rpc:(name,args)=>{
+   const result=rpc(name,args)
+   return Object.assign(result,{retry:enabled=>{assert.equal(enabled,false);return result},abortSignal:signal=>{assert.equal(signal.aborted,false);return result}})
+  },
+  from:table=>{
+   assert.equal(table,"automation_rules")
+   return {select:()=>({eq:()=>({single:async()=>({data:currentRule,error:null})})})}
+  }
+ }
+ async function rpc(name,args){
    calls.push({name,args})
    if(name==="upt_god_session_valid")return {data:session,error:null}
    if(name==="upt_current_is_owner")return {data:owner,error:null}
    if(name==="upt_god_repository_secret")return {data:repoSecret,error:repoError}
    if(name==="upt_god_open_error_report")return {data:reports.find(report=>report.id===args.p_report)??null,error:null}
    if(name==="upt_god_error_report_resolve_verified")return {data:stillCurrent,error:changeError}
-   if(name==="upt_god_repository_connect"||name==="upt_god_repository_disconnect"||
-      name==="upt_save_automation_rule"||name==="upt_god_data_mutate"||
+   if(name==="upt_god_repository_connect"||name==="upt_god_repository_disconnect"){
+    if(connectionReceipt instanceof Error)throw connectionReceipt
+    return connectionReceipt
+   }
+   if(name==="upt_save_automation_rule"||name==="upt_god_data_mutate"||
       name==="upt_god_error_report_mark_working")
     return {data:{saved:true},error:changeError}
    throw Error("unexpected RPC "+name)
-  },
-  from:table=>{
-   assert.equal(table,"automation_rules")
-   return {select:()=>({eq:()=>({single:async()=>({data:currentRule,error:null})})})}
-  }
  }
  return {db,calls}
 }
@@ -261,6 +268,26 @@ test("GitHub connect validates exact repo push permission and never exposes repo
   assert.equal(result.status,200)
   assert.deepEqual(disconnected.calls.find(x=>x.name==="upt_god_repository_disconnect").args,
    {p_token:"signed-maker-token"})
+ }finally{globalThis.fetch=original}
+})
+test("native Maker writes once and requires a complete void receipt for GitHub changes",async()=>{
+ const original=globalThis.fetch
+ const credential="fixture-only-credential-1234"
+ globalThis.fetch=async()=>Response.json({full_name:"denkyaan/UpTillDawn-Crew",permissions:{push:true}})
+ try{
+  for(const [kind,method] of [["connect","POST"],["disconnect","DELETE"]]){
+   for(const receipt of [{},{data:null},{error:null},{data:false,error:null},
+    {data:null,error:{message:credential}},new Error(credential)]){
+    const f=fixture({connectionReceipt:receipt})
+    const r=await run(f,kind,request("/api/god/connection",method,method==="POST"?{credential}:null))
+    assert.equal(r.status,503)
+    const payload=await r.json()
+    assert.equal(payload.code,"github_connection_unconfirmed")
+    assert.equal(payload.ok,undefined)
+    assert.ok(!JSON.stringify(payload).includes(credential))
+    assert.equal(f.calls.filter(x=>x.name==="upt_god_repository_"+kind).length,1)
+   }
+  }
  }finally{globalThis.fetch=original}
 })
 test("wrong GitHub repo or no push permission refuses to store any credential",async()=>{

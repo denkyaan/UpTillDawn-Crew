@@ -6,7 +6,7 @@ import {build} from 'esbuild'
 
 test('Next Maker source and SQL metadata use local read-only access without extending writes',async()=>{
  const {outputFiles}=await build({
-  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {GET as ERRORGET,POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route';export {GET as OVERVIEW} from './app/api/god/overview/route';export {GET as RULES,POST as SAVERULES} from './app/api/god/rules/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
+  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {GET as ERRORGET,POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route';export {GET as OVERVIEW} from './app/api/god/overview/route';export {GET as RULES,POST as SAVERULES} from './app/api/god/rules/route';export {POST as CONNECT,DELETE as DISCONNECT} from './app/api/god/connection/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
   bundle:true,platform:'node',format:'esm',write:false,
   plugins:[{name:'mock-signed-edges',setup(builder){
    const mocks=new Map([
@@ -19,7 +19,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
   }}],
  })
- const {GET,POST,SQL,SQLPOST,ERRORGET,ERRORPOST,TEXT,OVERVIEW,RULES,SAVERULES}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+ const {GET,POST,SQL,SQLPOST,ERRORGET,ERRORPOST,TEXT,OVERVIEW,RULES,SAVERULES,CONNECT,DISCONNECT}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
  const original=globalThis.fetch
  const previousUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
  const sha='a'.repeat(40)
@@ -90,6 +90,41 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    }
    assert.equal(saves,2)
   }finally{globalThis.__makerRpc=originalRoleRpc}
+  const baseRpc=globalThis.__makerRpc, baseFetch=globalThis.fetch
+  const credential='fixture-only-github-key-not-real'
+  try{
+   globalThis.fetch=async(url,options)=>{
+    assert.equal(url,'https://api.github.com/repos/denkyaan/UpTillDawn-Crew')
+    assert.equal(options.method,'GET')
+    assert.equal(options.headers.Authorization,'Bearer '+credential)
+    return Response.json({full_name:'denkyaan/UpTillDawn-Crew',permissions:{push:true}})
+   }
+   for(const [handler,method,mutation] of [[CONNECT,'POST','connect'],[DISCONNECT,'DELETE','disconnect']]){
+    for(const [receipt,expected] of [[{data:null,error:null},200],[{},503],[{error:null},503],
+     [{data:false,error:null},503],[{data:null,error:{message:credential}},503],[new Error(credential),503]]){
+     let writes=0
+     globalThis.__makerRpc=async(name,args)=>{
+      if(name!=='upt_god_repository_'+mutation)return baseRpc(name,args)
+      writes++
+      assert.deepEqual(args,method==='POST'?{p_token:'good-cookie',p_secret:credential}:{p_token:'good-cookie'})
+      if(receipt instanceof Error)throw receipt
+      return receipt
+     }
+     const response=await handler(new Request('https://fixture.test/api/god/connection',{
+      method,...(method==='POST'?{body:JSON.stringify({credential})}:{}),
+     }))
+     assert.equal(writes,1)
+     assert.equal(response.status,expected)
+     const payload=await response.json()
+     if(expected===200)assert.deepEqual(payload,{ok:true})
+     else{
+      assert.equal(payload.ok,undefined)
+      assert.equal(payload.code,'github_connection_unconfirmed')
+      assert.ok(!JSON.stringify(payload).includes(credential))
+     }
+    }
+   }
+  }finally{globalThis.__makerRpc=baseRpc;globalThis.fetch=baseFetch}
   const status=await GET(request('?action=connection-status'))
   assert.deepEqual(await status.json(),{credentialStored:false,managedReadStatus:'configured'})
   const lookup=globalThis.__makerRpc

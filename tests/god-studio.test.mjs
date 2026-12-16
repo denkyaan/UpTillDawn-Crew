@@ -68,7 +68,7 @@ test('God Mode SQL requires a local authenticated environment and explicit produ
 test('God Mode data and connection routes keep credentials and mutations behind token RPCs', async()=>{
   const connection=await read('app/api/god/connection/route.ts')
   const data=await read('app/api/god/data/route.ts')
-  assert.match(connection,/repo\.full_name !== STUDIO_REPOSITORY/)
+  assert.match(connection,/repo\?\.full_name !== STUDIO_REPOSITORY/)
   assert.match(connection,/permissions\?\.push !== true/)
   assert.match(connection,/upt_god_repository_connect/)
   assert.match(connection,/upt_god_repository_disconnect/)

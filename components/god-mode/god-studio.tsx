@@ -14,6 +14,7 @@ import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLoc
 import {editablePath,summarizeChanges,type SourceChange,type SourceEntry,type SourceTarget} from '@/lib/god-studio'
 import {humanizeAppError} from '@/lib/client-error-message'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {confirmedGodGithubConnectionReply,GOD_GITHUB_CONNECTION_UNCONFIRMED} from '@/lib/god-github-connection-receipt'
 import {readGodSourceWorkflowChecks,type GodSourceWorkflowRun} from '@/lib/god-studio-workflow-checks'
 import {readGodStudioHistory,type GodHistoryCommit as Commit,type GodHistoryPull as Pull} from '@/lib/god-studio-history'
 import {translateGodUi} from '@/lib/ui-translation-catalog-god'
@@ -128,6 +129,12 @@ const githubStatusCopy={
  en:{personal:'Personal GitHub connection',setup:'Set up a personal token',link:'Connect GitHub',unlink:'Disconnect',saved:'Personal GitHub token saved.',linked:'linked',unlinked:'not linked',unknown:'status unconfirmed',unverified:'A GitHub token is saved. Its access could not yet be verified. You can still replace or disconnect it.'},
  de:{personal:'Persönliche GitHub-Verbindung',setup:'Persönlichen Token einrichten',link:'GitHub verbinden',unlink:'Trennen',saved:'Persönlicher GitHub-Token gespeichert.',linked:'verbunden',unlinked:'nicht verbunden',unknown:'Status nicht bestätigt',unverified:'Ein GitHub-Token ist gespeichert. Sein Zugriff konnte noch nicht geprüft werden. Du kannst ihn trotzdem ersetzen oder trennen.'},
 } as const
+const githubChangeUnconfirmed={
+ nl:'De wijziging is niet bevestigd. Vernieuw eerst de GitHub-status.',
+ fr:'La modification n’est pas confirmée. Actualisez d’abord le statut GitHub.',
+ en:'The change was not confirmed. Refresh the GitHub status first.',
+ de:'Die Änderung ist nicht bestätigt. Aktualisiere zuerst den GitHub-Status.',
+} as const
 type Proposal={number:number;url:string;sha:string;branch:string}
 type Run=GodSourceWorkflowRun
 type PullChecks={number:number;sha:string}&({state:'loading'|'failed'}|{state:'loaded';runs:Run[]})
@@ -191,7 +198,9 @@ export function GodStudio(){
   const [githubReadFailure,setGitHubReadFailure]=useState<'limited'|'unavailable'|null>(null)
   const [githubChecks,setGitHubChecks]=useState(0)
   const [githubChecking,setGitHubChecking]=useState(true)
+  const [githubChangePending,setGithubChangePending]=useState(false)
   const githubCredentialVersion=useRef(0)
+  const githubWriteInFlight=useRef(false)
   const proposalBase=useRef<string|null>(null)
   const manualDraftBase=useRef<string|null>(null)
   const sourceRevision=useRef('')
@@ -274,6 +283,31 @@ export function GodStudio(){
     try{await task()}catch(error){setMessage(humanizeAppError(error))}
     finally{setBusy(false)}
   }
+  async function changeGithubConnection(disconnect:boolean){
+    if(githubWriteInFlight.current||busy||githubChecking||githubChangePending)return
+    githubWriteInFlight.current=true
+    try{
+      await action(async()=>{
+        try{
+          const result=await withRequestDeadline(31_000,signal=>api<unknown>(
+            '/api/god/connection',disconnect?undefined:{credential},disconnect?'DELETE':'POST',signal,
+          ))
+          if(!confirmedGodGithubConnectionReply(result))throw new Error()
+          githubCredentialVersion.current++
+          setConnected(!disconnect)
+          setGithubCredentialDenied(false)
+          setGithubCredentialStored(!disconnect)
+          if(!disconnect){setCredential('');setMessage(githubStatusCopy[locale].saved)}
+        }catch(error){
+          if(error instanceof MakerRequestError&&[400,401,403,413,429].includes(error.status)&&error.code!==GOD_GITHUB_CONNECTION_UNCONFIRMED)throw error
+          githubCredentialVersion.current++
+          setConnected(false);setGithubCredentialDenied(false);setGithubCredentialStored(null)
+          setGithubChangePending(true)
+          setMessage(githubChangeUnconfirmed[locale])
+        }
+      })
+    }finally{githubWriteInFlight.current=false}
+  }
   const proposalReadReady=managedGitHubRead||managedGitHubSetup==='configured'||connected&&managedGitHubSetup!=='invalid'
   async function load(){
     const version=githubCredentialVersion.current
@@ -291,7 +325,8 @@ export function GodStudio(){
     const checkLocal=withRequestDeadline(25_000,signal=>api<GitHubStatus>('/api/god/source?action=connection-status',undefined,'GET',signal),controller.signal)
       .then(data=>{
         if(!credentialUnchanged())return
-        setGithubCredentialStored(typeof data.credentialStored==='boolean'?data.credentialStored:null)
+        setGithubCredentialStored(typeof data?.credentialStored==='boolean'?data.credentialStored:null)
+        if(typeof data?.credentialStored==='boolean')setGithubChangePending(false)
         setManagedGitHubSetup(data.managedReadStatus==='configured'||data.managedReadStatus==='not-configured'||data.managedReadStatus==='invalid'?data.managedReadStatus:null)
       }).catch(()=>{if(credentialUnchanged()){setGithubCredentialStored(null);setManagedGitHubSetup(null)}})
     const checkProvider=withRequestDeadline(25_000,signal=>api<SourceTree>('/api/god/source',undefined,'GET',signal),controller.signal).then(data=>{
@@ -745,7 +780,7 @@ export function GodStudio(){
         </article>
       })}
       <h3 className="pt-3 font-black">Broncodegeschiedenis</h3>{history.map(c=><article key={c.sha} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div><a href={c.html_url} target="_blank" rel="noreferrer" className="text-sm font-bold underline">{c.commit.message.split('\n')[0]}</a><p className="text-xs text-muted-foreground">{c.sha.slice(0,8)} · {new Date(c.commit.author.date).toLocaleString('nl-BE')}</p></div><button disabled={busy||!connected||historyState!=='ready'} onClick={()=>setRestore(c.sha)} className="rounded border px-3 py-2 text-xs">Herstelvoorstel</button></article>)}{restore&&<div className="space-y-2 rounded-xl border border-amber-500 p-4"><p>Broncode naar {restore.slice(0,8)} herstellen? Dit maakt een nieuw voorstel dat eerst getest moet worden. Gegevens worden niet teruggezet.</p><button disabled={busy||historyState!=='ready'} onClick={()=>void action(async()=>{const data=await api<{proposal:Proposal}>('/api/god/source',{action:'restore',target:restore,base});setProposal(data.proposal);setRestore('');await loadHistory()})} className="rounded bg-violet-600 px-4 py-2 text-white">Herstelvoorstel maken</button><button onClick={()=>setRestore('')} className="ml-2 rounded border px-4 py-2">Annuleren</button></div>}</section>}
-    {tab==='connections'&&<section className="space-y-5"><h2 className="text-xl font-black">{tabNames[locale].connections}</h2><p className="text-sm text-muted-foreground">{dbAccess.intro}</p><div className="space-y-3 rounded-xl border p-4"><h3 className="font-bold">GitHub</h3><p className="text-sm">{githubStatusCopy[locale].personal} · {connected?githubStatusCopy[locale].linked:githubCredentialStored===false?githubStatusCopy[locale].unlinked:githubStatusCopy[locale].unknown}</p>{githubCredentialStored&&!connected&&<p role="status" className="text-sm text-amber-600 dark:text-amber-400">{githubCredentialDenied?rejectedGitHubKey[locale]:githubStatusCopy[locale].unverified}</p>}{(managedGitHubRead||managedGitHubSetup)&&<p role="status" className="text-sm">{managedGitHubCopy[locale][managedGitHubRead?'on':managedGitHubSetup==='configured'?'pending':managedGitHubSetup==='invalid'?'invalid':'absent']}</p>}{githubReadFailure&&<p role="status" className="text-sm">{managedGitHubCopy[locale][githubReadFailure]}</p>}<button type="button" disabled={githubChecking||busy} onClick={()=>{setMessage('');setGitHubChecking(true);setGitHubChecks(n=>n+1)}} className="rounded border px-3 py-2 text-sm">{managedGitHubCopy[locale].check}</button><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="block text-sm text-violet-400 underline">{githubStatusCopy[locale].setup}</a><input aria-label={translateGodUi('Persoonlijke GitHub-sleutel',locale)} type="password" autoComplete="off" value={credential} onChange={e=>setCredential(e.target.value)} placeholder={translateGodUi('Persoonlijke GitHub-sleutel',locale)} className="w-full rounded-xl border bg-background p-3"/><div className="flex gap-2"><button disabled={busy||!credential} onClick={()=>void action(async()=>{await api('/api/god/connection',{credential});githubCredentialVersion.current++;setCredential('');setConnected(true);setGithubCredentialDenied(false);setGithubCredentialStored(true);setMessage(githubStatusCopy[locale].saved)})} className="rounded-xl bg-violet-600 px-4 py-2 text-white">{githubStatusCopy[locale].link}</button><button disabled={busy||!githubCredentialStored} onClick={()=>void action(async()=>{await api('/api/god/connection',undefined,'DELETE');githubCredentialVersion.current++;setConnected(false);setGithubCredentialDenied(false);setGithubCredentialStored(false)})} className="rounded-xl border px-4 py-2">{githubStatusCopy[locale].unlink}</button></div></div>
+    {tab==='connections'&&<section className="space-y-5"><h2 className="text-xl font-black">{tabNames[locale].connections}</h2><p className="text-sm text-muted-foreground">{dbAccess.intro}</p><div className="space-y-3 rounded-xl border p-4"><h3 className="font-bold">GitHub</h3><p className="text-sm">{githubStatusCopy[locale].personal} · {githubChangePending?githubStatusCopy[locale].unknown:connected?githubStatusCopy[locale].linked:githubCredentialStored===false?githubStatusCopy[locale].unlinked:githubStatusCopy[locale].unknown}</p>{githubCredentialStored&&!connected&&<p role="status" className="text-sm text-amber-600 dark:text-amber-400">{githubCredentialDenied?rejectedGitHubKey[locale]:githubStatusCopy[locale].unverified}</p>}{(managedGitHubRead||managedGitHubSetup)&&<p role="status" className="text-sm">{managedGitHubCopy[locale][managedGitHubRead?'on':managedGitHubSetup==='configured'?'pending':managedGitHubSetup==='invalid'?'invalid':'absent']}</p>}{githubReadFailure&&<p role="status" className="text-sm">{managedGitHubCopy[locale][githubReadFailure]}</p>}<button type="button" disabled={githubChecking||busy} onClick={()=>{setMessage('');setGitHubChecking(true);setGitHubChecks(n=>n+1)}} className="rounded border px-3 py-2 text-sm">{managedGitHubCopy[locale].check}</button><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="block text-sm text-violet-400 underline">{githubStatusCopy[locale].setup}</a><input aria-label={translateGodUi('Persoonlijke GitHub-sleutel',locale)} type="password" autoComplete="off" value={credential} onChange={e=>setCredential(e.target.value)} placeholder={translateGodUi('Persoonlijke GitHub-sleutel',locale)} className="w-full rounded-xl border bg-background p-3"/><div className="flex gap-2"><button disabled={busy||githubChecking||githubChangePending||!credential} onClick={()=>void changeGithubConnection(false)} className="rounded-xl bg-violet-600 px-4 py-2 text-white">{githubStatusCopy[locale].link}</button><button disabled={busy||githubChecking||githubChangePending||!githubCredentialStored} onClick={()=>void changeGithubConnection(true)} className="rounded-xl border px-4 py-2">{githubStatusCopy[locale].unlink}</button></div></div>
       <ManagedDatabaseChecks key={environment} locale={locale} environment={environment}/>
       <details className="space-y-3 rounded-xl border p-4">
         <summary className="cursor-pointer font-bold">{dbAccess.heading}</summary>

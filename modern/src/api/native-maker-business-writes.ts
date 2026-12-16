@@ -1,3 +1,5 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {confirmGodGithubConnectionWrite,GOD_GITHUB_CONNECTION_UNCONFIRMED} from "../../../lib/god-github-connection-receipt.ts"
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {godAutomationRuleArgs,godAutomationRuleFields,parseGodAutomationRuleUpdate} from "../../../lib/god-automation-rule-update.ts"
 import {makerWorkingReceiptStatus,validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
@@ -132,23 +134,27 @@ async function errorReport(db:SupabaseClient,token:string,request:Request,env:Bu
  return reply({ok:true,reportId:input.reportId,evidence:{sha:evidence.sha,runId:evidence.runId,environment:"main"}})
 }
 async function connection(db:SupabaseClient,token:string,request:Request,disconnect:boolean){
+ const unconfirmed=()=>reply({
+  error:"De GitHub-wijziging is niet bevestigd. Vernieuw eerst de status.",
+  code:GOD_GITHUB_CONNECTION_UNCONFIRMED,
+ },503)
  if(disconnect){
-  const {error}=await db.rpc("upt_god_repository_disconnect",{p_token:token})
-  if(error)throw new SourceError("Ontkoppelen mislukt.",503)
+  const removed=await confirmGodGithubConnectionWrite(request.signal,signal=>db
+   .rpc("upt_god_repository_disconnect",{p_token:token}).retry(false).abortSignal(signal))
+  if(!removed)return unconfirmed()
   return reply({ok:true})
  }
  let credential:string
  try{credential=z.object({credential:z.string().trim().min(20).max(500)}).strict()
   .parse(await makerBody(request,2048)).credential}
  catch(error){if(error instanceof SourceError)throw error;throw new SourceError("Vul een geldige GitHub-sleutel in.",400)}
- const repo=await makerGithubRead("",credential) as
+ const repo=await withRequestDeadline(18_000,signal=>makerGithubRead("",credential,signal),request.signal) as
   {full_name?:unknown;permissions?:{push?:unknown}}
- if(repo.full_name!==REPOSITORY||repo.permissions?.push!==true)
+ if(repo?.full_name!==REPOSITORY||repo.permissions?.push!==true)
   throw new SourceError("Deze sleutel heeft geen schrijftoegang tot UpTillDawn-Crew.",403)
- const {error}=await db.rpc("upt_god_repository_connect",{
-  p_token:token,p_secret:credential
- })
- if(error)throw new SourceError("De GitHub-koppeling kon niet worden opgeslagen.",503)
+ const saved=await confirmGodGithubConnectionWrite(request.signal,signal=>db
+  .rpc("upt_god_repository_connect",{p_token:token,p_secret:credential}).retry(false).abortSignal(signal))
+ if(!saved)return unconfirmed()
  return reply({ok:true})
 }
 export async function nativeMakerBusinessResponse(
