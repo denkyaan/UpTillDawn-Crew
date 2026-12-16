@@ -22,12 +22,15 @@ test('inventory end workflow remains pre-event capable and workplace scoped',asy
 })
 
 test('guestlist end workflow supports manual entry document import search artist guest spots and realtime checkin',async()=>{
- const [page,client,importer]=await Promise.all([
+ const [page,client,importer,creator]=await Promise.all([
   read('app/(app)/guestlist/page.tsx'),
   read('components/crew/guestlist-entrance-client.tsx'),
   read('components/crew/guestlist-import-form.tsx'),
+  read('components/crew/guestlist-create-form.tsx'),
  ])
- assert.match(page,/addGuestlistEntry/)
+ assert.match(page,/<GuestlistCreateForm[^>]+eventId=\{selected\.id\}/)
+ assert.match(creator,/await addGuestlistEntry\(payload\)/)
+ assert.match(creator,/GUESTLIST_CREATE_UNCONFIRMED\[locale\]/)
  assert.match(page,/GuestlistImportForm/)
  assert.match(client,/Zoek naam, artiest, guest of notitie/)
  assert.match(client,/spots_total/)
