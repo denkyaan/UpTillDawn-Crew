@@ -6,7 +6,7 @@ import {parseCookieHeader} from "@supabase/ssr"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {readCompleteRowPages} from "../../../lib/complete-row-pages.ts"
 import {boundedMigrationJson} from "../../../lib/migration/bounded-json.ts"
-import {canOpenPortal,type PortalAssignment} from "../../../lib/portal-access.ts"
+import {canOpenPortal,PORTALS,type PortalAssignment} from "../../../lib/portal-access.ts"
 import {integrationServicesForWorkspace} from "../../../lib/administration/integration-placement.ts"
 import {externalServicesReadiness} from "../../../lib/administration/external-services-readiness.ts"
 import {isIntegrationProvider} from "../../../lib/administration/integration-credentials.ts"
@@ -29,7 +29,10 @@ async function administrationAccess(db:Db,identity:VerifiedIdentity):Promise<num
  const result=await withRequestDeadline(4500,()=>db.rpc("upt_my_portal_assignments")).catch(()=>null)
  if(!result||result.error)return 503
  const {data}=result
- if(!canOpenPortal("administration",(Array.isArray(data)?data:[]) as PortalAssignment[],{
+ if(!Array.isArray(data)||data.some(row=>!row||typeof row!=="object"||
+  !PORTALS.some(portal=>portal===row.portal)||typeof row.role!=="string"||typeof row.approved!=="boolean"||
+  (row.revoked_at!==null&&typeof row.revoked_at!=="string")))return 503
+ if(!canOpenPortal("administration",data as PortalAssignment[],{
   approved:identity.approved,blocked:identity.account_blocked
  }))return 403
  return 200

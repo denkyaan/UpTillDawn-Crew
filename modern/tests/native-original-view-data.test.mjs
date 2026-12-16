@@ -247,3 +247,22 @@ test("an unconfirmed integration record does not hold up the separate ticketing 
  assert.deepEqual(value.lookup,{available:false,rows:[]})
  assert.deepEqual(value.events,{data:[{id:other,name:"Rave"}],error:null})
 })
+
+test("temporary malformed Administration assignments get a retryable result, not a crash or a grant",async()=>{
+ const assignment={portal:"administration",role:"administrative_staff",approved:true,revoked_at:null}
+ for(const [data,status] of [
+  [null,503],[[null],503],[[{...assignment,approved:"yes"}],503],
+  [[assignment,null],503],[[{...assignment,revoked_at:"2026-01-01"}],403],[[],403]
+ ]){
+  const calls=[]
+  const db={
+   rpc:async name=>{calls.push(name);return {data,error:null}},
+   from:()=>assert.fail("no information read without a confirmed assignment"),
+  }
+  const res=await nativeOriginalViewData(db,identity,request("artist-signing-preflight",[
+   {bookingId:uuid,agreementVersionId:other}]),"",{})
+  assert.equal(res.status,status)
+  assert.deepEqual(await res.json(),{error:"view_data_unavailable"})
+  assert.deepEqual(calls,["upt_my_portal_assignments"])
+ }
+})
