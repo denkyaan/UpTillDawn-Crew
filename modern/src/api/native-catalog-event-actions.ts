@@ -3,12 +3,15 @@
 // The original Next UI and production remain unchanged; Hono writes stay OFF.
 import {z} from "zod"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
+import {syncFutureWorkplaceCatalog,type CatalogSyncResult} from "../../../lib/events/workplace-catalog-sync.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 
+const retryCatalogId="lib/actions/workplace-catalog.ts#retryCatalogEventSync"
 export const nativeCatalogAdminActionIds=[
+ retryCatalogId,
  "lib/actions/workplace-catalog.ts#createCatalogWorkplace",
  "lib/actions/workplace-catalog.ts#updateCatalogWorkplace",
  "lib/actions/workplace-catalog.ts#createCatalogItem",
@@ -60,7 +63,7 @@ function span(fd:FormData){
 }
 const optional=(fd:FormData,key:string,max:number)=>
  String(fd.get(key)||"").trim().slice(0,max)||undefined
-export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Command{
+export function originalCatalogCommand(id:Exclude<NativeCatalogActionId,typeof retryCatalogId>,fd:FormData):Command{
  switch(id){
   case "lib/actions/workplace-catalog.ts#createCatalogWorkplace":
    return {rpc:"upt_create_workplace_catalog",post:"sync-future",args:{
@@ -132,10 +135,16 @@ export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Com
  }
 }
 type DatabaseResult<T>={data:T|null;error:unknown}
+type Abortable<T>=PromiseLike<T>&{abortSignal?:(signal:AbortSignal)=>PromiseLike<T>}
+function abortable<T>(request:Abortable<T>,signal:AbortSignal):PromiseLike<T>{
+ return request.abortSignal?.(signal)??request
+}
 type FutureQuery={
- select:(columns:string)=>{neq:(field:string,value:string)=>{
-  gte:(field:string,value:string)=>Promise<DatabaseResult<Array<{id:string}>>>
- }}
+ select:(columns:string,options:{count:'exact'})=>{
+  neq:(field:string,value:string)=>{
+   gte:(field:string,value:string)=>Abortable<DatabaseResult<Array<{id:string}>>&{count?:number|null}>
+  }
+ }
 }
 type WorkplaceQuery={
  select:(columns:string)=>{eq:(field:string,value:string)=>{
@@ -146,12 +155,15 @@ type WorkplaceQuery={
 // browser service-role secret, and no new SQL endpoints/tables.
 async function syncFutureEvents(db:NativeAdminActionDb){
  const source=db as unknown as {from:(table:string)=>FutureQuery}
- const {data}=await source.from("events").select("id").neq("status","archived")
-  .gte("end_at",new Date().toISOString())
- // Original source intentionally ignores errors in individual follow-up syncs.
- for(const event of data||[]){
-  await db.rpc("upt_sync_workplace_catalog_to_event",{p_event:event.id})
- }
+ return syncFutureWorkplaceCatalog(signal=>abortable(source.from("events").select("id",{count:"exact"}).neq("status","archived")
+  .gte("end_at",new Date().toISOString()),signal),
+  (event,signal)=>abortable(db.rpc("upt_sync_workplace_catalog_to_event",{p_event:event}),signal))
+}
+function savedCatalog(status?:CatalogSyncResult,retry=false){
+ const headers=new Headers(noStore)
+ const notice=status==="incomplete"?"catalog_sync_incomplete":retry?"catalog_synced":null
+ if(notice)headers.set("Set-Cookie","upt-save-success="+notice+"; Path=/; Max-Age=60; SameSite=Lax; Secure")
+ return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers})
 }
 async function workplaceEvent(db:NativeAdminActionDb,workplaceId:string){
  const source=db as unknown as {from:(table:string)=>WorkplaceQuery}
@@ -198,6 +210,7 @@ export async function nativeCatalogActionResponse(
     typeof role==="string"&&role?role:String(profile.role||"")
    ))return fail(422,"action_failed")
   }
+  if(selected===retryCatalogId)return savedCatalog(await syncFutureEvents(db),true)
   const command=originalCatalogCommand(selected,args[0])
   if(command.post==="read-workplace")
    command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string)
@@ -210,7 +223,7 @@ export async function nativeCatalogActionResponse(
    if(!setupComplete)return Response.json({
     redirect:eventWorkplaceRecoveryPath(args[0].get("event_workspace"),eventId,true)
    },{headers:noStore})
-  }else if(command.post==="sync-future")await syncFutureEvents(db)
-  return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+  }else if(command.post==="sync-future")return savedCatalog(await syncFutureEvents(db))
+  return savedCatalog()
  }catch{return fail(422,"action_failed")}
 }

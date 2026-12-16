@@ -3,7 +3,8 @@
 import { redirect } from 'next/navigation'
 import { eventWorkplaceRecoveryPath } from '@/lib/events/event-command-navigation'
 
-import { revalidatePath } from '@/lib/save-success'
+import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
+import { syncFutureWorkplaceCatalog } from '@/lib/events/workplace-catalog-sync'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
 
@@ -32,10 +33,16 @@ function capacity(fd:FormData){
 }
 
 async function syncFutureEvents(s:Awaited<ReturnType<typeof createClient>>){
-  const {data:events}=await s.from('events').select('id').neq('status','archived').gte('end_at',new Date().toISOString())
-  for(const event of events||[]){
-    await s.rpc('upt_sync_workplace_catalog_to_event',{p_event:event.id})
-  }
+  return syncFutureWorkplaceCatalog(signal=>s.from('events').select('id',{count:'exact'})
+    .neq('status','archived').gte('end_at',new Date().toISOString()).abortSignal(signal),
+   (event,signal)=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:event}).abortSignal(signal))
+}
+
+async function finishCatalogSave(s:Awaited<ReturnType<typeof createClient>>,retry=false){
+  const status=await syncFutureEvents(s)
+  await refresh()
+  if(status==='incomplete')await markSaveSuccess('catalog_sync_incomplete')
+  else if(retry)await markSaveSuccess('catalog_synced')
 }
 
 async function refresh(){
@@ -57,8 +64,7 @@ export async function createCatalogWorkplace(fd:FormData){
     p_maximum_staff:c.maximum,
   })
   if(error)throw new Error(error.message)
-  await syncFutureEvents(s)
-  await refresh()
+  await finishCatalogSave(s)
 }
 
 export async function updateCatalogWorkplace(fd:FormData){
@@ -75,8 +81,7 @@ export async function updateCatalogWorkplace(fd:FormData){
     p_is_active:fd.get('is_active')==='on',
   })
   if(error)throw new Error(error.message)
-  await syncFutureEvents(s)
-  await refresh()
+  await finishCatalogSave(s)
 }
 
 export async function createCatalogItem(fd:FormData){
@@ -88,8 +93,7 @@ export async function createCatalogItem(fd:FormData){
     p_quantity:z.coerce.number().int().min(0).max(100000).parse(fd.get('quantity')||0),
   })
   if(error)throw new Error(error.message)
-  await syncFutureEvents(s)
-  await refresh()
+  await finishCatalogSave(s)
 }
 
 export async function updateCatalogItem(fd:FormData){
@@ -102,8 +106,12 @@ export async function updateCatalogItem(fd:FormData){
     p_is_active:fd.get('is_active')==='on',
   })
   if(error)throw new Error(error.message)
-  await syncFutureEvents(s)
-  await refresh()
+  await finishCatalogSave(s)
+}
+
+export async function retryCatalogEventSync(_fd:FormData){
+  const s=await adminClient()
+  await finishCatalogSave(s,true)
 }
 
 export async function syncCatalogToEvent(fd:FormData){

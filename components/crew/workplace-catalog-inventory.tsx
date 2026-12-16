@@ -1,6 +1,7 @@
 import {
   createCatalogItem,
   createCatalogWorkplace,
+  retryCatalogEventSync,
   updateCatalogItem,
   updateCatalogWorkplace,
 } from '@/lib/actions/workplace-catalog'
@@ -86,9 +87,13 @@ export function WorkplaceCatalogInventory({
       <p className="mt-1 text-sm text-muted-foreground">Deze lijst bestaat altijd, ook zonder evenement. Nieuwe evenementen krijgen deze actieve werkplekken en materialen automatisch mee.</p>
     </div>
 
+    <form action={retryCatalogEventSync} data-catalog-retry>
+      <button className="rounded-lg border px-3 py-2 font-semibold">Catalogus opnieuw synchroniseren</button>
+    </form>
+
     <details className="rounded-xl border p-3">
       <summary className="cursor-pointer font-semibold">Nieuwe standaardwerkplek toevoegen</summary>
-      <form action={createCatalogWorkplace} className="mt-3 grid gap-3">
+      <form action={createCatalogWorkplace} data-catalog-create className="mt-3 grid gap-3">
         <WorkplaceFields/>
         <button className="rounded-lg bg-violet-600 px-4 py-3 font-bold text-white">STANDAARDWERKPLEK TOEVOEGEN</button>
       </form>

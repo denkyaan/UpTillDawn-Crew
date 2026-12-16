@@ -24,6 +24,7 @@ const files=[
   'modern/tests/qa-office-document-scope-browser.mjs',
   'modern/tests/qa-event-document-link-deadline-browser.mjs',
   'modern/tests/qa-inventory-document-deadline-browser.mjs',
+  'modern/tests/qa-catalog-sync-retry-browser.mjs',
   'tests/provider-mapping-recovery-browser.mjs',
   'tests/mapped-ticket-import-recovery-browser.mjs',
   'tests/bank-statement-refresh-recovery-browser.mjs',

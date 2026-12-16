@@ -4,7 +4,7 @@ import { revalidatePath as nextRevalidatePath } from 'next/cache'
 import { cookies } from 'next/headers'
 
 const SAVE_SUCCESS_COOKIE='upt-save-success'
-export type SaveSuccessKey='saved'|'event_archived'|'event_restored'|'event_closed'|'event_duplicated'
+export type SaveSuccessKey='saved'|'event_archived'|'event_restored'|'event_closed'|'event_duplicated'|'catalog_sync_incomplete'|'catalog_synced'
 
 export async function markSaveSuccess(key:SaveSuccessKey='saved'){
   const store=await cookies()

@@ -477,6 +477,7 @@ export const APP_EXTRA_TRANSLATIONS: Record<string,Row> = {
   "MASTERINVENTARIS": { fr:"INVENTAIRE MAÎTRE", en:"MASTER INVENTORY", de:"MASTERINVENTAR" },
   "Standaardwerkplekken & pre-event inventaris": { fr:"Postes standard et inventaire pré-événement", en:"Standard workplaces & pre-event inventory", de:"Standardarbeitsplätze & Vorab-Inventar" },
   "Deze lijst bestaat altijd, ook zonder evenement. Nieuwe evenementen krijgen deze actieve werkplekken en materialen automatisch mee.": { fr:"Cette liste existe toujours, même sans événement. Les nouveaux événements reçoivent automatiquement ces postes et matériels actifs.", en:"This list always exists, even without an event. New events automatically receive these active workplaces and materials.", de:"Diese Liste besteht immer, auch ohne Veranstaltung. Neue Veranstaltungen übernehmen diese aktiven Arbeitsplätze und Materialien automatisch." },
+  "Catalogus opnieuw synchroniseren": { fr:"Relancer la synchronisation du catalogue", en:"Retry catalog sync", de:"Katalog erneut synchronisieren" },
   "Nieuwe standaardwerkplek toevoegen": { fr:"Ajouter un poste standard", en:"Add standard workplace", de:"Standardarbeitsplatz hinzufügen" },
   "Werkpleknaam": { fr:"Nom du poste", en:"Workplace name", de:"Arbeitsplatzname" },
   "STANDAARDWERKPLEK TOEVOEGEN": { fr:"AJOUTER LE POSTE STANDARD", en:"ADD STANDARD WORKPLACE", de:"STANDARDARBEITSPLATZ HINZUFÜGEN" },

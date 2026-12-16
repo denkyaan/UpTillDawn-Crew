@@ -89,7 +89,7 @@ function post(key,fields={},options={}){
 function fixture({
  signed=true,approved=true,admin=true,blocked=false,role="responsible_lead",
  effectiveRole=role,events=[{id:event},{id:other}],workplaceEvent=event,
- businessError=null,createdEvent=created,catalogError=null
+ businessError=null,createdEvent=created,catalogError=null,futureError=null
 }={}){
  const calls=[]
  const db={
@@ -111,7 +111,7 @@ function fixture({
      neq:(column,value)=>({
       gte:async(field,cutoff)=>{
        calls.push(["future-events",{cols,column,value,field,cutoff}])
-       return {data:events,error:null}
+       return {data:events,error:futureError}
       }
      })
     })
@@ -131,12 +131,14 @@ function fixture({
  }
  return {db,calls}
 }
-test("ten action IDs exactly correspond to existing original source names and SQL calls",()=>{
- assert.equal(nativeCatalogActionIds.length,10)
- assert.equal(nativeCatalogAdminActionIds.length,9)
+test("catalog action IDs include only existing bindings and an explicitly gated sync retry",()=>{
+ assert.equal(nativeCatalogActionIds.length,11)
+ assert.equal(nativeCatalogAdminActionIds.length,10)
  assert.equal(nativeCatalogManagerActionIds.length,1)
- assert.deepEqual([...nativeCatalogActionIds].sort(),cases.map(x=>id(x[0])).sort())
+ const retry=id("workplace-catalog.ts#retryCatalogEventSync")
+ assert.deepEqual([...nativeCatalogActionIds].sort(),[...cases.map(x=>id(x[0])),retry].sort())
  const registry=readFileSync(new URL("../../lib/migration/original-action-registry.ts",import.meta.url),"utf8")
+ assert.ok(registry.includes('"'+retry+'"'))
  for(const [name,fields,rpc,args,postAction]of cases){
   const key=id(name)
   assert.ok(registry.includes('"'+key+'"'),name)
@@ -273,4 +275,24 @@ test("public Main-QA write flag blocks all ten before any original source forwar
   assert.equal(r.status,503,name)
   assert.deepEqual(await r.json(),{error:"migration_writes_disabled"})
  }
+})
+
+test("catalog remains saved but incomplete sync provides a warning; explicit retry never repeats the catalog write",async()=>{
+ const [name,fields,rpc]=cases[0]
+ const key=id(name),retry=id("workplace-catalog.ts#retryCatalogEventSync")
+ for(const options of [{futureError:{message:"fixture list unavailable"}},{catalogError:{message:"fixture event unavailable"}}]){
+  const f=fixture(options),response=await nativeCatalogActionResponse(post(key,fields),f.db,key)
+  assert.equal(response.status,200)
+  assert.match(response.headers.get("set-cookie"),/^upt-save-success=catalog_sync_incomplete;/)
+  assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+  assert.deepEqual(await response.json(),{value:["undefined"],refresh:true})
+ }
+ const f=fixture(),response=await nativeCatalogActionResponse(post(retry,{}),f.db,retry)
+ assert.equal(response.status,200)
+ assert.match(response.headers.get("set-cookie"),/^upt-save-success=catalog_synced;/)
+ assert.deepEqual(f.calls.filter(([name])=>name.startsWith("upt_")).map(([name])=>name),
+  ["upt_is_approved","upt_is_admin","upt_sync_workplace_catalog_to_event","upt_sync_workplace_catalog_to_event"])
+ const denied=fixture({admin:false})
+ assert.equal((await nativeCatalogActionResponse(post(retry,{}),denied.db,retry)).status,422)
+ assert.deepEqual(denied.calls.map(([name])=>name),["upt_is_approved","upt_is_admin"])
 })
