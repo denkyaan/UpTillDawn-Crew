@@ -3,6 +3,7 @@
 import {useId,useRef,useState,type FormEvent} from 'react'
 import {useRouter} from 'next/navigation'
 import {closeEvent} from '@/lib/actions/events'
+import {withRequestDeadline} from '@/lib/request-deadline'
 
 const closeEventCopy={
  nl:{heading:'Post-event afsluiting',summary:'Verwerk eerst de werkuren, sluitchecklists, incidenten en voorraadafwijkingen.',force:'Geforceerd afsluiten',reason:'Reden voor geforceerd afsluiten',help:'Minstens 5 tekens. Leg uit waarom je het evenement afsluit terwijl er nog werk openstaat.',submit:'Evenement afsluiten',pending:'Evenement wordt afgesloten…',check:'Status opnieuw laden',unknown:'De afsluiting kon niet worden bevestigd. Controleer de status op deze pagina voordat je opnieuw afsluit.'},
@@ -27,7 +28,7 @@ export function CloseEventForm({eventId,locale}:{eventId:string;locale:keyof typ
   locked.current=true
   setState('pending')
   try{
-   await closeEvent(body)
+   await withRequestDeadline(11_000,()=>closeEvent(body))
    setState('sent')
    router.refresh()
   }catch{setState('uncertain')}

@@ -383,7 +383,9 @@ test("event detail keeps its current workspace and error instead of refreshing a
   assert.equal(outcome.status,200)
   const body=await outcome.json()
   assert.equal(body.refresh,false)
-  assert.match(decode(body.value,new FormData()).error,/Veranstaltungsliste/)
+  const state=decode(body.value,new FormData())
+  assert.match(state.error,/Veranstaltungsliste/)
+  assert.equal(state.unconfirmed,true)
   assert.equal(f.calls.filter(item=>item[1]===rpc).length,1)
  }
 })

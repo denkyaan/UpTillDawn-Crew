@@ -1,13 +1,13 @@
 "use client"
 
-import { useActionState, useRef } from "react"
-import { archiveEventWithState, type EventLifecycleActionState } from "@/lib/actions/events"
+import { useRef } from "react"
+import { archiveEventWithState } from "@/lib/actions/events"
+import {useEventLifecycleSubmit} from "./use-event-lifecycle-submit"
 
-const INITIAL:EventLifecycleActionState={error:null}
 
 export function ArchiveEventButton({eventId,eventName,eventStatus}:{eventId:string;eventName:string;eventStatus:string}){
   const dialog=useRef<HTMLDialogElement>(null)
-  const [state,formAction,pending]=useActionState(archiveEventWithState,INITIAL)
+  const {state,action:formAction,pending,reason,setReason,locked}=useEventLifecycleSubmit(archiveEventWithState)
   const forced=eventStatus!=="closed"
   return <>
     <button type="button" onClick={()=>dialog.current?.showModal()} className="rounded-lg border border-red-500/50 px-3 py-2 font-bold text-red-300">Archiveren</button>
@@ -23,12 +23,13 @@ export function ArchiveEventButton({eventId,eventName,eventStatus}:{eventId:stri
         {forced&&<div className="space-y-2 rounded-xl border border-amber-500/40 p-3">
           <p className="text-sm font-bold text-amber-500">Dit evenement is nog niet afgesloten.</p>
           <p className="text-xs text-muted-foreground">Geforceerd archiveren vereist een reden. Actieve werkuren moeten eerst gestopt zijn.</p>
-          <textarea name="reason" required minLength={5} maxLength={1000} placeholder="Reden voor geforceerd archiveren" className="min-h-24 w-full rounded-xl border bg-background p-3"/>
+          <textarea name="reason" value={reason} onChange={event=>setReason(event.currentTarget.value)} disabled={locked} required minLength={5} maxLength={1000} placeholder="Reden voor geforceerd archiveren" className="min-h-24 w-full rounded-xl border bg-background p-3"/>
         </div>}
         {state.error&&<p role="alert" className="rounded-xl border border-red-500/40 p-3 text-sm text-red-400">{state.error}</p>}
+        {state.unconfirmed&&<button type="button" onClick={()=>window.location.reload()} className="rounded-xl border px-4 py-3 font-bold">Status vernieuwen</button>}
         <div className="flex justify-end gap-2">
           <button type="button" disabled={pending} onClick={()=>dialog.current?.close()} className="rounded-xl border px-4 py-3 font-bold">Annuleren</button>
-          <button disabled={pending} className="rounded-xl bg-red-700 px-4 py-3 font-black text-white disabled:opacity-50">{pending?'ARCHIVEREN…':'ARCHIVEREN'}</button>
+          <button disabled={locked} className="rounded-xl bg-red-700 px-4 py-3 font-black text-white disabled:opacity-50">{pending?'ARCHIVEREN…':'ARCHIVEREN'}</button>
         </div>
       </form>
     </dialog>

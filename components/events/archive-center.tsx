@@ -3,19 +3,19 @@
 import {operationalClock} from '@/lib/events/operational-clock'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 import Link from "next/link"
-import { useActionState, useMemo, useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import {eventCommandPath,type EventCommandWorkspace} from "@/lib/events/event-command-navigation"
-import { restoreEventWithState, type EventLifecycleActionState } from "@/lib/actions/events"
+import { restoreEventWithState } from "@/lib/actions/events"
+import {useEventLifecycleSubmit} from "./use-event-lifecycle-submit"
 
 export type ArchivedEventSummary={
   id:string;name:string;venue:string|null;address:string|null;startAt:string;endAt:string;
   archivedAt:string|null;archivedByName:string|null;archiveReason:string|null;preArchiveStatus:string|null
 }
-const INITIAL:EventLifecycleActionState={error:null}
 
 function RestoreButton({event}:{event:ArchivedEventSummary}){
   const dialog=useRef<HTMLDialogElement>(null)
-  const [state,formAction,pending]=useActionState(restoreEventWithState,INITIAL)
+  const {state,action:formAction,pending,reason,setReason,locked}=useEventLifecycleSubmit(restoreEventWithState)
   return <>
     <button type="button" onClick={()=>dialog.current?.showModal()} className="rounded-xl border px-3 py-2 text-sm font-bold">Herstellen</button>
     <dialog ref={dialog} className="w-[min(92vw,32rem)] rounded-2xl border bg-background p-0 text-foreground shadow-2xl backdrop:bg-black/70">
@@ -26,11 +26,12 @@ function RestoreButton({event}:{event:ArchivedEventSummary}){
           <p className="text-sm text-muted-foreground">Het evenement wordt teruggezet naar de status van vóór het archiveren en verschijnt opnieuw in de relevante actieve overzichten.</p>
           <p className="rounded-xl border p-3 font-semibold">{event.name}</p>
         </div>
-        <textarea name="reason" maxLength={1000} placeholder="Notitie bij herstel (optioneel)" className="min-h-20 w-full rounded-xl border bg-background p-3"/>
+        <textarea name="reason" value={reason} onChange={event=>setReason(event.currentTarget.value)} disabled={locked} maxLength={1000} placeholder="Notitie bij herstel (optioneel)" className="min-h-20 w-full rounded-xl border bg-background p-3"/>
         {state.error&&<p role="alert" className="rounded-xl border border-red-500/40 p-3 text-sm text-red-400">{state.error}</p>}
+        {state.unconfirmed&&<button type="button" onClick={()=>window.location.reload()} className="rounded-xl border px-4 py-3 font-bold">Status vernieuwen</button>}
         <div className="flex justify-end gap-2">
           <button type="button" disabled={pending} onClick={()=>dialog.current?.close()} className="rounded-xl border px-4 py-3 font-bold">Annuleren</button>
-          <button disabled={pending} className="rounded-xl bg-violet-600 px-4 py-3 font-black text-white disabled:opacity-50">{pending?'HERSTELLEN…':'HERSTELLEN'}</button>
+          <button disabled={locked} className="rounded-xl bg-violet-600 px-4 py-3 font-black text-white disabled:opacity-50">{pending?'HERSTELLEN…':'HERSTELLEN'}</button>
         </div>
       </form>
     </dialog>

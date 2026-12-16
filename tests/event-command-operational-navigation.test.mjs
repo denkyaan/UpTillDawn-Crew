@@ -26,7 +26,7 @@ test('both event command routes render the same signed source and keep the origi
  const form=read('components/events/close-event-form.tsx')
  assert.match(form,/from '@\/lib\/actions\/events'/)
  assert.match(form,/Post-event afsluiting/)
- assert.match(form,/await closeEvent\(body\)/)
+ assert.match(form,/await withRequestDeadline\(11_000,\(\)=>closeEvent\(body\)\)/)
  assert.match(form,/aria-describedby=\{descriptionId\}/)
  assert.match(page,/workspace=\{workspace\}/)
  assert.match(read('components/events/event-lifecycle-panel.tsx'),/upt_admin_event_lifecycle_set/)

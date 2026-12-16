@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { redirect } from 'next/navigation'
 import { eventWorkplaceRecoveryPath } from '@/lib/events/event-command-navigation'
 import { tryEventWorkplaceSetup } from '@/lib/events/workplace-setup'
-import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
+import {confirmEventConfiguration,confirmEventLifecycle,EventConfigurationUnconfirmed} from '@/lib/events/event-configuration-receipt'
 import { createClient } from '@/lib/supabase/crew-server'
 import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 
@@ -134,8 +134,11 @@ export async function restoreEvent(fd:FormData){
  await markSaveSuccess('event_restored')
 }
 
-export type EventLifecycleActionState={error:string|null}
-const lifecycleError=(error:unknown,fallback:string):EventLifecycleActionState=>({error:error instanceof Error&&error.message?error.message:fallback})
+export type EventLifecycleActionState={error:string|null;unconfirmed?:true}
+const lifecycleError=(error:unknown,fallback:string):EventLifecycleActionState=>({
+ error:error instanceof Error&&error.message?error.message:fallback,
+ ...(error instanceof EventConfigurationUnconfirmed?{unconfirmed:true as const}:{}),
+})
 export async function archiveEventWithState(_previous:EventLifecycleActionState,fd:FormData):Promise<EventLifecycleActionState>{
  try{await archiveEvent(fd);return {error:null}}catch(error){return lifecycleError(error,'Evenement archiveren mislukt.')}
 }

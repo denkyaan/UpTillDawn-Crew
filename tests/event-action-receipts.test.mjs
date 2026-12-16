@@ -150,6 +150,13 @@ test('template save, event close, archive and restore preserve precise inputs an
  x.state.responses.upt_restore_event={data:null,error:{code:'P0001',message:'fixture rejected restore'}}
  assert.deepEqual(await actions.archiveEventWithState({error:null},form({event_id:event})),{error:'fixture rejected archive'})
  assert.deepEqual(await actions.restoreEventWithState({error:null},form({event_id:event})),{error:'fixture rejected restore'})
+ x.state.responses.upt_archive_event={data:null}
+ x.state.responses.upt_restore_event={data:null}
+ for(const result of [await actions.archiveEventWithState({error:null},form({event_id:event})),
+  await actions.restoreEventWithState({error:null},form({event_id:event}))]){
+  assert.equal(result.unconfirmed,true)
+  assert.match(result.error,/Controleer het evenementenoverzicht/)
+ }
  assert.deepEqual(x.success,['event_closed','event_archived','event_archived','event_restored'])
 })
 

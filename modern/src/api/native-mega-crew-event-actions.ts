@@ -170,7 +170,7 @@ export async function megaCrewEventResponse(
       action==="restoreEventWithState"?"Evenement herstellen mislukt.":"Evenement archiveren mislukt."},false)
     }catch(error){
      if(!(error instanceof EventConfigurationUnconfirmed))throw error
-     return done({error:eventConfigurationUnconfirmedMessage(req)},false)
+     return done({error:eventConfigurationUnconfirmedMessage(req),unconfirmed:true},false)
     }
    }
    case "addWorkplace":{
