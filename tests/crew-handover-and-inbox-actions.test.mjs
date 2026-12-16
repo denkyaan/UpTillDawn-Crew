@@ -43,7 +43,7 @@ function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead
    if(name==='upt_current_profile')return {data:[{approved,role,account_blocked:blocked}],error:null}
    if(name==='upt_current_effective_role')return {data:effective,error:null}
    calls.push([name,args])
-   if(stockReceipts.has(name)||name==='upt_save_shift_handover'||name==='upt_accept_shift_handover'){
+   if(stockReceipts.has(name)||name==='upt_save_shift_handover'||name==='upt_accept_shift_handover'||name==='upt_request_shift_change'){
     const pending=Promise.resolve({error,data:error||name==='upt_accept_shift_handover'?null:uuid(70)})
     return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
    }
@@ -282,7 +282,7 @@ test('Next shift responses and change requests send distinct commands and never 
   const options={role:method==='decideShiftChange'?'admin':'staff'}
   const fields={...rosterForm,...extra}
   const failed=setup({...options,error:{code:'PGRST000'}})
-  await assert.rejects(actions[method](form(fields)),/Opslaan mislukt/,method)
+  await assert.rejects(actions[method](form(fields)),rpc==='upt_request_shift_change'?/Aanvraag niet bevestigd/:/Opslaan mislukt/,method)
   assert.deepEqual(failed,[[rpc,args]],method)
   assert.deepEqual(state.effects,[],method)
   const success=setup(options)
