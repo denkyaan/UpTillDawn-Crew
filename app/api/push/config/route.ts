@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/crew-server"
 import { getCurrentUser } from "@/lib/actions/auth"
+import {confirmedPushUnreadCount} from "@/lib/push-security"
 
 export const dynamic="force-dynamic"
 
@@ -15,5 +16,5 @@ export async function GET(){
   if(keyError||!publicKey)return Response.json({error:"Push is nog niet geconfigureerd."},{status:503})
   if(countError)console.error("[Push] unread count",countError.code)
 
-  return Response.json({publicKey,unreadCount:unreadCount??0},{headers:{"cache-control":"no-store"}})
+  return Response.json({publicKey,unreadCount:countError?null:confirmedPushUnreadCount(unreadCount)},{headers:{"cache-control":"no-store"}})
 }

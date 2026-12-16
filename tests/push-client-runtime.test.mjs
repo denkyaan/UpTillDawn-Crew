@@ -153,3 +153,10 @@ test('badge refresh only reads unread state and can clear an empty badge',async 
  await push.refreshPushBadge()
  assert.deepEqual(f.receipts,[configCall,['clear badge']])
 })
+
+for(const unreadCount of [null,'6',-1,2.5])
+ test('unconfirmed unread count does not replace the device badge: '+String(unreadCount),async t=>{
+  const f=fixture(t,{config:{publicKey:'-_8',unreadCount}})
+  await push.refreshPushBadge()
+  assert.deepEqual(f.receipts,[configCall])
+ })

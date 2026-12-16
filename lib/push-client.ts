@@ -2,11 +2,11 @@
 
 import { activeUiLocale } from "@/lib/locale-preferences"
 import {pushRuntime,pushStep,pushTimeout} from "./push-request-deadline"
-import {validPushSubscriptionId} from "./push-security.ts"
+import {confirmedPushUnreadCount,validPushSubscriptionId} from "./push-security.ts"
 
 export type PushState="unsupported"|"needs_install"|"default"|"denied"|"granted"|"error"
 
-type PushConfig={publicKey:string;unreadCount:number}
+type PushConfig={publicKey:string;unreadCount:number|null}
 const pushRegistration=(signal:AbortSignal)=>pushStep(signal,()=>navigator.serviceWorker.ready)
 
 
@@ -93,14 +93,16 @@ async function detach(subscription:PushSubscription,signal:AbortSignal){
   ])
 }
 
-export async function syncAppBadgeCount(unreadCount:number){
+export async function syncAppBadgeCount(unreadCount:number|null){
+  const count=confirmedPushUnreadCount(unreadCount)
+  if(count===null)return
   const badgeNavigator=navigator as Navigator&{
     setAppBadge?:(count?:number)=>Promise<void>
     clearAppBadge?:()=>Promise<void>
   }
   try{
-    if(unreadCount>0&&badgeNavigator.setAppBadge)await badgeNavigator.setAppBadge(unreadCount)
-    else if(unreadCount===0&&badgeNavigator.clearAppBadge)await badgeNavigator.clearAppBadge()
+    if(count>0&&badgeNavigator.setAppBadge)await badgeNavigator.setAppBadge(count)
+    else if(count===0&&badgeNavigator.clearAppBadge)await badgeNavigator.clearAppBadge()
   }catch{}
 }
 

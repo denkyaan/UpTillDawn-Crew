@@ -56,7 +56,7 @@ test("push config preserves original result and fail-closed key response with no
  assert.deepEqual(await result.json(),{publicKey:"BFixturePublicKey",unreadCount:4})
  assert.deepEqual(calls.sort(),["upt_notification_badge_count","upt_push_public_key"])
  const partial=await pushConfigResponse({rpc:async name=>name==="upt_push_public_key"?{data:"BFixturePublicKey",error:null}:{data:null,error:{code:"FAKE"}}})
- assert.deepEqual(await partial.json(),{publicKey:"BFixturePublicKey",unreadCount:0})
+ assert.deepEqual(await partial.json(),{publicKey:"BFixturePublicKey",unreadCount:null})
  const unavailable=await pushConfigResponse({rpc:async()=>({data:null,error:{code:"not_configured"}})})
  assert.equal(unavailable.status,503)
  assert.deepEqual(await unavailable.json(),{error:"Push is nog niet geconfigureerd."})

@@ -43,6 +43,9 @@ const {outputFiles}=await build({
  window.fixtureLogouts=0
  window.fixturePushCalls=[]
  window.fixtureUnsubscribe=0
+ window.fixtureBadge=[]
+ Object.defineProperty(navigator,'setAppBadge',{configurable:true,value:async count=>{window.fixtureBadge.push(['set',count])}})
+ Object.defineProperty(navigator,'clearAppBadge',{configurable:true,value:async()=>{window.fixtureBadge.push(['clear'])}})
  let local=null,open
  const pending=new Promise(resolve=>{open=resolve})
  const subscription={
@@ -62,7 +65,7 @@ const {outputFiles}=await build({
  window.fetch=async (resource,options={})=>{
   const method=options.method||'GET'
   window.fixturePushCalls.push([method,String(resource)])
-  if(String(resource)==='/api/push/config')return new Response(JSON.stringify({publicKey:'AQ',unreadCount:0}))
+  if(String(resource)==='/api/push/config')return new Response(JSON.stringify({publicKey:'AQ',unreadCount:null}))
   if(method==='POST'){
    const submissions=window.fixturePushCalls.filter(([method])=>method==='POST').length
    return Response.json({ok:true,id:submissions===1?null:'1943397b-a8c0-496c-9e44-2051a3303341'})
@@ -131,6 +134,7 @@ try{
    await hit(activate)
    await page.getByRole('button',{name:disable,exact:true}).waitFor()
    assert.equal(await page.evaluate(()=>window.fixturePushCalls.filter(([method])=>method==='POST').length),2)
+   assert.deepEqual(await page.evaluate(()=>window.fixtureBadge),[],'unknown unread count must not overwrite the device badge')
    await page.evaluate(()=>{window.fixturePushCalls=[];window.fixtureLogouts=0})
    await hit(logout)
    await page.waitForFunction(()=>window.fixturePushCalls.some(([method])=>method==='DELETE'))
