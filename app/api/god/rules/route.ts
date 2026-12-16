@@ -1,5 +1,7 @@
 import { z } from "zod"
 import { authorizeStudio, studioFailure, studioResponse } from "@/lib/god-studio-server"
+import {readGodRoleRules} from "@/lib/god-role-rule-receipt"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import type { Json } from "@/types/crew-database"
 
 const role=z.enum(["staff","responsible_lead","admin"])
@@ -19,12 +21,15 @@ const rule=z.object({
 
 export async function GET(request:Request){
   try{
-    const {client,token}=await authorizeStudio(request)
+    const {client,token,signal}=await authorizeStudio(request)
     const requested=role.safeParse(new URL(request.url).searchParams.get("role"))
     if(!requested.success)return studioResponse({error:"Ongeldige rol."},400)
-    const {data,error}=await client.rpc("upt_god_role_rules",{p_token:token,p_role:requested.data})
-    if(error)return studioResponse({error:"God Mode sessie is verlopen."},401)
-    return studioResponse({rules:data||[]})
+    const rules=await withRequestDeadline(4500,async abortSignal=>{
+      const {data,error}=await client.rpc("upt_god_role_rules",{p_token:token,p_role:requested.data}).retry(false).abortSignal(abortSignal)
+      return error?null:readGodRoleRules(data,requested.data)
+    },signal).catch(()=>null)
+    if(!rules)return studioResponse({error:"Rolregels konden niet worden geladen."},503)
+    return studioResponse({rules})
   }catch(error){return studioFailure(error)}
 }
 

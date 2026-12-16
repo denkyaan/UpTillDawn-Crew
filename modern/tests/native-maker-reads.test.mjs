@@ -10,8 +10,9 @@ const qa="https://npbjrtiolqperdgljnhi.supabase.co"
 const validId="aaaabbbb-cccc-4ddd-8eee-000000000001"
 const cookie="uptilldawn-god-session=maker-token"
 const rule={automation_key:"fixture",enabled:true}
+const roleRule=role=>({role,feature_key:"chat",label:"Fixture chat",group_key:"work",visible:true,enabled:true,condition_key:"always",sort_order:10,settings:{}})
 const errors=[{id:validId,status:"reported",route:"/fixture",error_message:"Synthetic report",created_at:"2026-03-16T18:00:00Z",reported_count:1}]
-function fixture({valid=true,owner=true,approved=true,role="staff",report=errors}={}){
+function fixture({valid=true,owner=true,approved=true,role="staff",report=errors,roleRules=args=>({data:[roleRule(args.p_role)],error:null})}={}){
  const calls=[]
  const db={
   rpc:async(name,args)=>{
@@ -20,7 +21,7 @@ function fixture({valid=true,owner=true,approved=true,role="staff",report=errors
     case "upt_god_session_valid":return {data:valid,error:null}
     case "upt_current_is_owner":return {data:owner,error:null}
     case "upt_current_effective_role":return {data:role,error:null}
-    case "upt_god_role_rules":return {data:[{feature_key:"chat",visible:true}],error:null}
+    case "upt_god_role_rules":return roleRules(args)
     case "upt_god_error_reports":return {data:errors,error:null}
     case "upt_god_data_catalog":return {data:[{table:"events"}],error:null}
     case "upt_god_data_rows":return {data:[{id:validId}],error:null}
@@ -68,7 +69,7 @@ test("God Mode role rules preserve validation, RLS token and original JSON",asyn
  const f=fixture()
  const res=await makerReadResponse(f.db,get("/api/god/rules?role=admin"),cookie,"/api/god/rules")
  assert.equal(res.status,200)
- assert.deepEqual(await res.json(),{rules:[{feature_key:"chat",visible:true}]})
+ assert.deepEqual(await res.json(),{rules:[roleRule("admin")]})
  assert.deepEqual(f.calls,[
   ["upt_god_session_valid",{p_token:"maker-token"}],
   ["upt_god_role_rules",{p_token:"maker-token",p_role:"admin"}]
@@ -76,6 +77,18 @@ test("God Mode role rules preserve validation, RLS token and original JSON",asyn
  const broken=await makerReadResponse(fixture().db,get("/api/god/rules?role=god"),cookie,"/api/god/rules")
  assert.equal(broken.status,400)
  assert.deepEqual(await broken.json(),{error:"Ongeldige rol."})
+})
+test("God Mode keeps unavailable role rules distinct from genuinely empty settings",async()=>{
+ for(const [data,error,status] of [[[],null,200],[null,null,503],[[],{code:"timeout"},503],
+ [null,{message:"internal fixture"},503],[[roleRule("staff")],null,503],
+ [[roleRule("admin"),roleRule("admin")],null,503]]){
+  const f=fixture({roleRules:()=>({data,error})})
+  const res=await makerReadResponse(f.db,get("/api/god/rules?role=admin"),cookie,"/api/god/rules")
+  assert.equal(res.status,status)
+  assert.equal(res.headers.get("cache-control"),"no-store")
+  assert.deepEqual(await res.json(),status===200?{rules:[]}:{error:"Rolregels konden niet worden geladen."})
+  assert.equal(f.calls.length,2)
+ }
 })
 test("Maker automation rules and preview role never trust browser-supplied role or owner",async()=>{
  const f=fixture()

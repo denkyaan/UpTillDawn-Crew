@@ -1,4 +1,5 @@
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
+import {readGodRoleRules} from "../../../lib/god-role-rule-receipt.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {makerReportListLimit,validExactMakerReport,validMakerReportList} from "../../../lib/god-mode-error-triage.ts"
 // Original Maker/God Mode read paths extracted from Next. Every request still
@@ -55,10 +56,14 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
   }
   if(path==="/api/god/rules"){
    const requested=url.searchParams.get("role")
-   if(!requested||!role.has(requested))return studioMessage("Ongeldige rol.",400)
-   const {data,error}=await db.rpc("upt_god_role_rules",{p_token:token,p_role:requested})
-   if(error)return studioMessage("God Mode sessie is verlopen.",401)
-   return studio({rules:data||[]})
+   if(requested!=="staff"&&requested!=="responsible_lead"&&requested!=="admin")return studioMessage("Ongeldige rol.",400)
+   const rules=await withRequestDeadline(4500,async signal=>{
+    const call=db.rpc("upt_god_role_rules",{p_token:token,p_role:requested})
+    const {data,error}=await (call.abortSignal?.(signal)??call)
+    return error?null:readGodRoleRules(data,requested)
+   },request.signal).catch(()=>null)
+   if(!rules)return studioMessage("Rolregels konden niet worden geladen.",503)
+   return studio({rules})
   }
   if(path==="/api/god/error-reports"){
    if(url.searchParams.has("id")){

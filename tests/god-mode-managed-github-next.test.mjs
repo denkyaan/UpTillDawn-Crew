@@ -6,7 +6,7 @@ import {build} from 'esbuild'
 
 test('Next Maker source and SQL metadata use local read-only access without extending writes',async()=>{
  const {outputFiles}=await build({
-  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {GET as ERRORGET,POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route';export {GET as OVERVIEW} from './app/api/god/overview/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
+  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {GET as ERRORGET,POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route';export {GET as OVERVIEW} from './app/api/god/overview/route';export {GET as RULES} from './app/api/god/rules/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
   bundle:true,platform:'node',format:'esm',write:false,
   plugins:[{name:'mock-signed-edges',setup(builder){
    const mocks=new Map([
@@ -19,7 +19,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
   }}],
  })
- const {GET,POST,SQL,SQLPOST,ERRORGET,ERRORPOST,TEXT,OVERVIEW}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+ const {GET,POST,SQL,SQLPOST,ERRORGET,ERRORPOST,TEXT,OVERVIEW,RULES}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
  const original=globalThis.fetch
  const previousUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
  const sha='a'.repeat(40)
@@ -55,6 +55,22 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   globalThis.__makerCookie='good-cookie'
   assert.equal((await GET(request('',{headers:{Origin:'https://outside.invalid'}}))).status,403)
   assert.equal((await GET(request('?action=file&path=bad&ref=bad'))).status,400)
+  const originalRoleRpc=globalThis.__makerRpc
+  const roleRow={role:'admin',feature_key:'chat',label:'Fixture chat',group_key:'work',visible:true,enabled:true,condition_key:'always',sort_order:10,settings:{}}
+  try{
+   for(const [data,error,expected] of [
+    [[roleRow],null,200],[[],null,200],[null,null,503],[[{...roleRow,role:'staff'}],null,503],[null,{code:'timeout'},503]
+   ]){
+    globalThis.__makerRpc=async(name,args)=>{
+     if(name!=='upt_god_role_rules')return originalRoleRpc(name,args)
+     assert.deepEqual(args,{p_token:'good-cookie',p_role:'admin'})
+     return {data,error}
+    }
+    const response=await RULES(new Request('https://fixture.test/api/god/rules?role=admin'))
+    assert.equal(response.status,expected)
+    assert.deepEqual(await response.json(),expected===200?{rules:data}:{error:'Rolregels konden niet worden geladen.'})
+   }
+  }finally{globalThis.__makerRpc=originalRoleRpc}
   const status=await GET(request('?action=connection-status'))
   assert.deepEqual(await status.json(),{credentialStored:false,managedReadStatus:'configured'})
   const lookup=globalThis.__makerRpc
