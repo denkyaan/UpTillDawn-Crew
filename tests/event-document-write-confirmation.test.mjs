@@ -11,6 +11,7 @@ const event='10000000-0000-4000-8000-000000000002'
 const desk='10000000-0000-4000-8000-000000000003'
 const receipt='10000000-0000-4000-8000-000000000004'
 const foreign='10000000-0000-4000-8000-000000000005'
+const noId='00000000-0000-0000-0000-000000000000'
 const server='http://127.0.0.1:55323'
 const origin='https://uptilldawn-modern-main.uptilldawn.workers.dev'
 const names=['createInventoryTextEntry','createPriceListTextEntry','createEventDocument','createPriceListDocument']
@@ -48,7 +49,7 @@ function fields(name,invalid=false){
  const fd=new FormData()
  for(const [key,value] of Object.entries({event_id:event,workplace_id:name==='createEventDocument'?'':desk,
   title:'Fictitious document',kind:invalid?'invalid':'technical',audience:'employee',
-  workplace_name:invalid?'x'.repeat(200):'Drank',price_list_text:'Cola: twee bonnen',content:'Zes kratten'}))fd.set(key,value)
+  workplace_name:invalid?'x'.repeat(201):'Drank',price_list_text:'Cola: twee bonnen',content:'Zes kratten'}))fd.set(key,value)
  if(name.endsWith('Document'))fd.set('document',new File(['fixture only'],'fixture.txt',{type:'text/plain'}))
  return fd
 }
@@ -122,6 +123,7 @@ function fixture(mode){
     storage_path:scope.p_storage_path,kind:scope.p_kind,audience:scope.p_audience,title:scope.p_title,
     file_name:scope.p_file_name,file_size_bytes:scope.p_file_size_bytes,is_active:true}
    if(mode==='ok')return Response.json(receipt)
+   if(mode==='nil-receipt'||mode==='nil-lookup')return Response.json(noId)
    if(mode==='broken-response')return Response.json({unexpected:true})
    if(mode==='lost-response')throw new Error('simulated dropped reply after commit')
    return Response.json({code:'upstream_fixture'},503)
@@ -137,6 +139,7 @@ function fixture(mode){
    if(mode==='wrong-scope')return Response.json([{...row,workplace_id:foreign}])
    if(mode==='wrong-object')return Response.json([{...row,storage_path:actor+'/document/other.txt'}])
    if(mode==='duplicated')return Response.json([row,row])
+   if(mode==='nil-lookup')return Response.json([{...row,id:noId}])
    return Response.json(row?[row]:[])
   }
   throw Error('Unexpected fixture request '+path)
@@ -150,10 +153,10 @@ test('Both document action runtimes preserve the object on a lost response and o
  const h=await loadHandlers()
  const labels={nl:'Opslaan van het document',en:'Document saving',fr:'L’enregistrement du document',de:'Das Speichern des Dokuments'}
  for(const name of names)await t.test(name,async()=>{
-  for(const runtime of ['Next','Main'])for(const mode of ['ok','lost-response','broken-response','missing','lookup-error','wrong-scope','wrong-object','duplicated']){
+  for(const runtime of ['Next','Main'])for(const mode of ['ok','lost-response','broken-response','missing','lookup-error','wrong-scope','wrong-object','duplicated','nil-receipt','nil-lookup']){
    const {db,calls,uploads}=fixture(mode)
    const fd=fields(name)
-   const verified=['ok','lost-response','broken-response'].includes(mode)
+   const verified=['ok','lost-response','broken-response','nil-receipt'].includes(mode)
    globalThis.__documentFixtureClient=db
    try{
     if(runtime==='Next'){
@@ -175,7 +178,7 @@ test('Both document action runtimes preserve the object on a lost response and o
    }finally{delete globalThis.__documentFixtureClient}
   }
  })
- await t.test('bad final title or document type is rejected before upload',async()=>{
+ await t.test('oversized workplace name or invalid document type is rejected before upload',async()=>{
   for(const name of ['createPriceListTextEntry','createPriceListDocument','createEventDocument']){
    const {db,calls}=fixture('ok')
    const [req,id]=request(name,fields(name,true))

@@ -3,6 +3,9 @@ import type {Database} from '../../types/crew-database'
 import {withRequestDeadline} from '../request-deadline.ts'
 import {parseAcceptLanguage,parseUiLocale} from '../locale-preferences.ts'
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+const isDocumentId=(value:unknown):value is string=>
+ typeof value==='string'&&uuid.test(value)&&value!=='00000000-0000-0000-0000-000000000000'
+
 export const documentConfirmationMessage='Opslaan van het document is niet bevestigd. Herlaad de documentenlijst van dit evenement voordat je opnieuw uploadt.'
 export class EventDocumentUnconfirmed extends Error{
  constructor(){super(documentConfirmationMessage);this.name='EventDocumentUnconfirmed'}
@@ -39,21 +42,20 @@ export type DocumentDb={from(relation:'event_documents'):{select(columns:string)
 export async function confirmUploadedEventDocument(
  db:DocumentDb,actor:string,args:Args,save:()=>PromiseLike<CreateResult>,
 ){
- let timer:ReturnType<typeof setTimeout>|undefined
  try{
-  const result=await Promise.race([save(),new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),8000)})])
-  if(result&&!result.error&&typeof result.data==='string'&&uuid.test(result.data))return
+  const result=await withRequestDeadline(8000,save)
+  if(result?.error===null&&isDocumentId(result.data))return
  }catch{/* The transaction may have committed even if the response was lost. */}
- finally{clearTimeout(timer)}
 
  const expectedWorkplace=args.p_workplace??null
  try{
   const query=db.from('event_documents').select('id,event_id,workplace_id,uploaded_by,storage_path,kind,audience,title,file_name,file_size_bytes,is_active')
    .eq('event_id',args.p_event).eq('uploaded_by',actor).eq('storage_path',args.p_storage_path)
-  const {data,error}=await (expectedWorkplace===null?query.is('workplace_id',null):query.eq('workplace_id',expectedWorkplace))
-   .retry(false).abortSignal(AbortSignal.timeout(6000)).maybeSingle()
+  const {data,error}=await withRequestDeadline(6000,signal=>
+   (expectedWorkplace===null?query.is('workplace_id',null):query.eq('workplace_id',expectedWorkplace))
+    .retry(false).abortSignal(signal).maybeSingle())
   const row=data&&typeof data==='object'&&!Array.isArray(data)?data as DocumentRow:null
-  if(!error&&row&&typeof row.id==='string'&&uuid.test(row.id)&&row.is_active===true&&
+  if(error===null&&row&&isDocumentId(row.id)&&row.is_active===true&&
      row.event_id===args.p_event&&row.workplace_id===expectedWorkplace&&
      row.uploaded_by===actor&&row.storage_path===args.p_storage_path&&
      row.kind===args.p_kind&&row.audience===args.p_audience&&row.title===args.p_title&&
