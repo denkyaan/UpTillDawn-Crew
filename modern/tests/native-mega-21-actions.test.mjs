@@ -76,7 +76,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    update:(data)=>{calls.push(["update",table,data]);return q},
    delete:()=>{calls.push(["delete",table]);return q},
    single:async()=>({data:table==="task_assignments"?
-    {tasks:{event_id:event,workplace_id:workplace}}:null,error}),
+    (assignment===undefined?{id:task,tasks:{event_id:event,workplace_id:workplace}}:assignment):null,error}),
    maybeSingle:async()=>({data:table==="task_assignments"?
     (assignment===undefined?{tasks:{promotion_only:true,event_id:null}}:assignment):
     table==="checklist_items"?{photo_path:null}:table==="events"?eventReceipt:null,error}),
@@ -486,5 +486,17 @@ test("confirmed event archive cleans the exact returned object once and describe
    assert.equal(value.code,"document_cleanup_unconfirmed")
    assert.doesNotMatch(value.error,/private fixture/)
   }
+ }
+})
+
+test("operational task removal distinguishes a malformed RPC receipt from confirmed completion",async()=>{
+ const requested={assignment_id:task}
+ for(const [result,status] of [[{data:null,error:null},200],[{data:undefined,error:null},409],[{data:{},error:null},409]]){
+  const f=fixture({rpcResults:{upt_remove_task_assignment:result},
+   assignment:{id:task,tasks:{event_id:event,workplace_id:workplace}}})
+  const response=await megaOperationsResponse(request("uptilldawn.ts#removeTaskAssignment",requested),f.db,id("uptilldawn.ts#removeTaskAssignment"))
+  assert.equal(response.status,status)
+  assert.deepEqual(f.calls.filter(call=>call[0]==="rpc"&&call[1]==="upt_remove_task_assignment"),
+   [["rpc","upt_remove_task_assignment",{p_assignment:task}]])
  }
 })

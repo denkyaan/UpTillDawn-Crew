@@ -2,7 +2,7 @@
 
 import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
-import {saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
+import {confirmTaskAssignmentRemoval,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
@@ -966,9 +966,9 @@ export async function removeTaskAssignment(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
  const assignmentId=uuid.parse(fd.get('assignment_id'))
- const {data:assignment,error:assignmentError}=await s.from('task_assignments').select('tasks(event_id,workplace_id)').eq('id',assignmentId).single()
+ const {data:assignment,error:assignmentError}=await s.from('task_assignments').select('id,tasks(event_id,workplace_id)').eq('id',assignmentId).single()
  check(assignmentError)
- const task=assignment?.tasks
+ const task=assignment?.id===assignmentId?assignment.tasks:null
  if(!task?.event_id)throw new Error('Gebruik het promotiebeheer voor taken zonder evenement.')
 
  if(profile.role==='responsible_lead'){
@@ -992,11 +992,8 @@ export async function removeTaskAssignment(fd:FormData){
 
  await requireFeature(s,profile.role,'tasks',task.event_id,task.workplace_id)
 
- const {error}=await s.rpc('upt_remove_task_assignment',{
-  p_assignment:assignmentId,
- })
-
- check(error)
+ const removed=await confirmTaskAssignmentRemoval(()=>s.rpc('upt_remove_task_assignment',{p_assignment:assignmentId}))
+ if(!removed)throw Error('Toewijzing kon niet worden verwijderd.')
  await revalidatePath('/tasks')
 }
 

@@ -23,7 +23,7 @@ const stubs={
 }
 async function loadHandlers(){
  const {outputFiles}=await build({
-  stdin:{contents:`export { ${names.join(',')}, archiveEventDocument } from './lib/actions/uptilldawn.ts';
+  stdin:{contents:`export { ${names.join(',')}, archiveEventDocument, removeTaskAssignment } from './lib/actions/uptilldawn.ts';
    export {nativeWaveNineResponse as nativeText} from './modern/src/api/native-wave-nine-safe-actions.ts';
    export {finalCrewActionResponse as nativeFile} from './modern/src/api/native-final-crew-actions.ts';
    export {megaOperationsResponse as nativeArchive} from './modern/src/api/native-mega-operations-actions.ts';`,resolveDir:process.cwd()},
@@ -71,6 +71,14 @@ function fixture(mode){
    assert.ok(object.startsWith(actor+'/document/'))
    calls.push(['upload',object]);uploads.add(object)
    return Response.json({Key:'work-media/'+object})
+  }
+  if(path.endsWith('/task_assignments'))
+   return Response.json({id:mode==='remove-stale'?foreign:receipt,tasks:{event_id:event,workplace_id:desk}})
+  if(path.endsWith('/upt_remove_task_assignment')){
+   assert.deepEqual(JSON.parse(options.body),{p_assignment:receipt})
+   calls.push(['remove-assignment'])
+   if(mode==='remove-unavailable')return Response.json({message:'fixture unavailable'},500)
+   return Response.json(mode==='remove-unexpected'?{unexpected:true}:null)
   }
   if(path.endsWith('/upt_archive_event_document')){
    assert.deepEqual(JSON.parse(options.body),{p_document:receipt})
@@ -185,6 +193,36 @@ test('Both document runtimes distinguish uncertain archival from post-archive cl
    try{
     if(phase)await assert.rejects(h.archiveEventDocument(fd),{name:'EventDocumentArchiveUnconfirmed',phase})
     else await h.archiveEventDocument(fd)
+    assert.deepEqual(next.calls,calls)
+   }finally{delete globalThis.__documentFixtureClient}
+  }
+ }
+})
+
+test('Both task runtimes write only the selected assignment and require its void confirmation',async()=>{
+ const h=await loadHandlers()
+ const labels={nl:'Verwijdering niet bevestigd',en:'Removal unconfirmed',fr:'Suppression non confirmée',de:'Entfernung nicht bestätigt'}
+ for(const mode of ['remove-ok','remove-unexpected','remove-unavailable','remove-stale']){
+  for(const lang of Object.keys(labels)){
+   const fd=new FormData()
+   fd.set('assignment_id',receipt)
+   const {db,calls}=fixture(mode)
+   const [req,id]=request('removeTaskAssignment',fd,lang)
+   const uncertain=['remove-unexpected','remove-unavailable'].includes(mode)
+   const response=await h.nativeArchive(req,db,id)
+   assert.equal(response.status,uncertain?409:mode==='remove-stale'?422:200,mode)
+   if(uncertain){
+    const result=await response.json()
+    assert.equal(result.code,'task_removal_unconfirmed')
+    assert.ok(result.error.startsWith(labels[lang]))
+   }
+   assert.deepEqual(calls,mode==='remove-stale'?[]:[['remove-assignment']])
+   const next=fixture(mode)
+   globalThis.__documentFixtureClient=next.db
+   try{
+    if(uncertain)await assert.rejects(h.removeTaskAssignment(fd),{cause:'task_removal_unconfirmed'})
+    else if(mode==='remove-stale')await assert.rejects(h.removeTaskAssignment(fd))
+    else await h.removeTaskAssignment(fd)
     assert.deepEqual(next.calls,calls)
    }finally{delete globalThis.__documentFixtureClient}
   }

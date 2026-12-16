@@ -1,3 +1,4 @@
+import {TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "@/lib/crew/task-assignment-confirmation"
 import {NextResponse} from 'next/server'
 import {isRedirectError} from 'next/dist/client/components/redirect-error'
 import {getCurrentUser} from '@/lib/actions/auth'
@@ -31,6 +32,7 @@ export async function POST(request:Request){
   if(Array.from(files.keys()).length)return reject(500,'unsupported_response')
   return NextResponse.json({value,refresh:true},{headers})
  }catch(error){
+  if(error instanceof TaskRemovalUnconfirmed)return taskRemovalUnconfirmed(request)
   if(error instanceof EventDocumentArchiveUnconfirmed)return eventDocumentArchiveUnconfirmedResponse(request,error)
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(request)
   if(isRedirectError(error)){

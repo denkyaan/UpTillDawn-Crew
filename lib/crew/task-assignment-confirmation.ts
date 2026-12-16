@@ -50,6 +50,32 @@ export async function confirmAdditionalTaskAssignment(
  throw new TaskSaveUnconfirmed()
 }
 
+const removalCopy={
+ nl:'Verwijdering niet bevestigd. Controleer Taken vóór je opnieuw probeert.',
+ fr:'Suppression non confirmée. Vérifiez les tâches avant de réessayer.',
+ en:'Removal unconfirmed. Check Tasks before retrying.',
+ de:'Entfernung nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.',
+} as const
+export class TaskRemovalUnconfirmed extends Error{
+ constructor(){super(removalCopy.nl,{cause:'task_removal_unconfirmed'})}
+}
+export function taskRemovalUnconfirmed(request:Request){
+ const cookie=request.headers.get('cookie')?.split(';').map(part=>part.trim())
+  .find(part=>part.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
+ const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
+ return Response.json({code:'task_removal_unconfirmed',error:removalCopy[locale]},
+  {status:409,headers:{'Cache-Control':'private, no-store'}})
+}
+/** The signed removal RPC returns void and rejects missing or unauthorized rows. */
+export async function confirmTaskAssignmentRemoval(write:()=>PromiseLike<Result>,timeout=8000){
+ let result
+ try{result=await withRequestDeadline(timeout,write)}
+ catch{throw new TaskRemovalUnconfirmed()}
+ if(result?.error===null&&result.data===null)return true
+ if(rejected(result?.error))return false
+ throw new TaskRemovalUnconfirmed()
+}
+
 type TaskEdit={id:string;title:string;description:string}
 export async function confirmEventTaskEdit(
  target:TaskEdit,edit:()=>PromiseLike<Result>,read:(signal:AbortSignal)=>PromiseLike<Result>,writeMs=8000,readMs=6000,

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {saveTaskAssignments,TaskSaveUnconfirmed} from '../lib/crew/task-assignment-confirmation.ts'
+import {confirmTaskAssignmentRemoval,saveTaskAssignments,TaskSaveUnconfirmed} from '../lib/crew/task-assignment-confirmation.ts'
 
 const key=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [task,second,third,assignment]=[1,2,3,4].map(key)
@@ -78,4 +78,15 @@ test('attachment uncertainty still preserves the new task and confirmed assignme
   await assert.rejects(f.run([second]),error=>error===lost)
   assert.deepEqual(f.calls,[['create'],assigned,['attach',task],['retainOnAttachmentError',lost],...(keep?[]:[['remove',task]])])
  }
+})
+
+test('task assignment removal waits once and distinguishes rejection from an unknown result',async()=>{
+ let writes=0
+ await assert.rejects(confirmTaskAssignmentRemoval(()=>{
+  writes++
+  return new Promise(()=>{})
+ },15),{cause:'task_removal_unconfirmed'})
+ assert.equal(writes,1)
+ assert.equal(await confirmTaskAssignmentRemoval(async()=>({data:null,error:{code:'P0001'}})),false)
+ assert.equal(await confirmTaskAssignmentRemoval(async()=>({data:null,error:null})),true)
 })

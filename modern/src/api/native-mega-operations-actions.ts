@@ -1,3 +1,4 @@
+import {confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure} from "../../../lib/qr-resource-registration.ts"
 import {archiveEventDocumentAndCleanup,EventDocumentArchiveUnconfirmed,eventDocumentArchiveUnconfirmedResponse} from "../../../lib/crew/event-document-write-confirmation.ts"
 import {assetMaintenanceTimestamp} from '../../../lib/administration/asset-maintenance-clock.ts'
@@ -135,8 +136,8 @@ export async function megaOperationsResponse(
    case "removeTaskAssignment":{
     const assignment=uuid(fd.get("assignment_id"))
     const {data,error:lookup}=await client.from("task_assignments")
-     .select("tasks(event_id,workplace_id)").eq("id",assignment).single()
-    const task=data?.tasks
+     .select("id,tasks(event_id,workplace_id)").eq("id",assignment).single()
+    const task=data?.id===assignment?data.tasks:null
     if(lookup||!task?.event_id)throw Error("Event task not found")
     if(effectiveRole==="responsible_lead"){
      if(!task.workplace_id)throw Error("No responsible workplace")
@@ -149,10 +150,8 @@ export async function megaOperationsResponse(
      })
      if(featureError||allowed!==true)throw Error("Task permission denied")
     }
-    const {error}=await client.rpc("upt_remove_task_assignment",{
-     p_assignment:assignment
-    })
-    if(error)throw Error("Task assignment removal failed")
+    const removed=await confirmTaskAssignmentRemoval(()=>client.rpc("upt_remove_task_assignment",{p_assignment:assignment}))
+    if(!removed)throw Error("Task assignment removal failed")
     return done()
    }
    case "markAllNotificationsRead":{
@@ -182,6 +181,7 @@ export async function megaOperationsResponse(
   }
   return failure(404,"unknown_action")
  }catch(error){
+  if(error instanceof TaskRemovalUnconfirmed)return taskRemovalUnconfirmed(req)
   if(error instanceof EventDocumentArchiveUnconfirmed)return eventDocumentArchiveUnconfirmedResponse(req,error)
   if(error instanceof QrRegistrationFailure)return qrRegistrationFailure(req,error)
   return failure(422,"action_failed")
