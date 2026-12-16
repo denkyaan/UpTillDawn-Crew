@@ -12,7 +12,7 @@ const hook=registerHooks({resolve(specifier,context,next){
  }
  return next(specifier,context)
 }})
-const {configureSaleItem,setOpeningCash}=await import(subject).finally(()=>hook.deregister())
+const {configureSaleItem,setOpeningCash,refundSale}=await import(subject).finally(()=>hook.deregister())
 
 const actor='10000000-0000-4000-8000-000000000001'
 const event='10000000-0000-4000-8000-000000000002'
@@ -22,13 +22,14 @@ const form=values=>{const f=new FormData();for(const [key,value]of Object.entrie
 const opening={event_id:event,workplace_id:work}
 const enabled={item_id:item,enabled:'on',sale_category:'merch'}
 
-function fixture(t){
+function fixture(t,opts={}){
  const calls=[],paths=[]
  globalThis.__fixtureSalesAmounts={paths,db:{
-  auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+  auth:{getUser:async()=>({data:{user:{id:actor}},error:opts.sessionError??null})},
   rpc:async(name,args)=>{
-   if(name==='upt_is_approved'||name==='upt_is_admin')return {data:true,error:null}
-   calls.push([name,args]);return {data:null,error:null}
+   if(name==='upt_is_approved')return opts.approval??{data:true,error:null}
+   if(name==='upt_is_admin')return opts.admin??{data:true,error:null}
+   calls.push([name,args]);return {data:null,error:opts.writeError??null}
   },
  }}
  t.after(()=>delete globalThis.__fixtureSalesAmounts)
@@ -60,4 +61,24 @@ test('non-decimal money and fractions of one cent do not issue commands',async t
   await assert.rejects(configureSaleItem(form({...enabled,price:value})),/geldig bedrag/)
  }
  assert.deepEqual(calls,[])
+})
+
+for(const [label,opts,message] of [
+ ['a failed session read',{sessionError:{message:'unavailable'}},/Aanmelden/],
+ ['a failed approval check',{approval:{data:true,error:{message:'unavailable'}}},/Geen toegang/],
+ ['an unconfirmed administrator result',{admin:{data:'true',error:null}},/Geen toegang/],
+])test('sales actions send no write after '+label,async t=>{
+ const {calls,paths}=fixture(t,opts)
+ await assert.rejects(configureSaleItem(form({...enabled,price:'1.00'})),message)
+ await assert.rejects(setOpeningCash(form({...opening,opening_cash:'5.00'})),message)
+ await assert.rejects(refundSale(form({sale_id:item,quantity:'1'})),message)
+ assert.deepEqual(calls,[])
+ assert.deepEqual(paths,[])
+})
+
+test('a refused refund is never refreshed as saved or sent again',async t=>{
+ const {calls,paths}=fixture(t,{writeError:{message:'Fixture refund refused'}})
+ await assert.rejects(refundSale(form({sale_id:item,quantity:'2',notes:' Testreden '})),/Fixture refund refused/)
+ assert.deepEqual(calls,[['upt_sales_refund',{p_sale:item,p_quantity:2,p_notes:'Testreden'}]])
+ assert.deepEqual(paths,[])
 })

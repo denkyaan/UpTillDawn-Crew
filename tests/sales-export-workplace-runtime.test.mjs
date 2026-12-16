@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {createRequire} from 'node:module'
-import {resolve} from 'node:path'
-import {build} from 'esbuild'
+import {registerHooks} from 'node:module'
+import {existsSync} from 'node:fs'
 import ExcelJS from 'exceljs'
 import {nativeSalesXlsx} from '../modern/src/api/native-original-xlsx-exports.ts'
 
@@ -31,7 +30,7 @@ const transactions=[tx('one',post,'sale',1400),tx('two',post,'refund',200),tx('t
 const registers=[{event_id:event,workplace_id:post,opening_cash_cents:500},{event_id:event,workplace_id:sibling,opening_cash_cents:800}]
 const state=(mode='normal')=>{
  const observations=[]
- const db={auth:{getUser:async()=>({data:{user:mode==='anonymous'?null:{id:actor}}})},
+ const db={auth:{getUser:async()=>({data:{user:mode==='anonymous'?null:{id:actor}},error:mode==='session_failed'?{message:'fixture session unavailable'}:null})},
   async rpc(name,input){
    if(name==='upt_is_approved'||name==='upt_is_admin')return {data:mode!=='denied',error:null}
    observations.push([name,input])
@@ -73,18 +72,26 @@ const state=(mode='normal')=>{
  return {db,observations}
 }
 
-const {outputFiles}=await build({
- entryPoints:['app/api/uptilldawn/sales-export/route.ts'],platform:'node',bundle:true,format:'cjs',write:false,
- external:['exceljs','next/server','zod'],plugins:[{name:'workplace-fixture',setup(b){
-  b.onResolve({filter:/^@\/lib\/supabase\/crew-server$/},()=>({namespace:'workplace-fixture',path:'mock'}))
-  b.onLoad({filter:/.*/,namespace:'workplace-fixture'},()=>({contents:'export const createClient=async()=>globalThis.__scopedExportFixture'}))
-  b.onResolve({filter:/^@\//},arg=>b.resolve(resolve(arg.path.slice(2)),{kind:arg.kind,resolveDir:process.cwd()}))
- }}],
-})
-const mod={exports:{}}
-new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
+const source=new URL('../app/api/uptilldawn/sales-export/route.ts',import.meta.url)
+const libRoot=new URL('../lib/',import.meta.url).href
+const hooks=registerHooks({resolve(id,context,next){
+ const parent=context.parentURL??''
+ if(parent===source.href||parent.startsWith(libRoot)){
+  if(id==='@/lib/supabase/crew-server')return {
+   url:'data:text/javascript,export const createClient=async()=>globalThis.__scopedExportFixture',shortCircuit:true,
+  }
+  if(id==='next/server')return next('next/server.js',context)
+  if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',libRoot).href,context)
+  if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)){
+   const candidate=new URL(id+'.ts',parent)
+   if(existsSync(candidate))return next(candidate.href,context)
+  }
+ }
+ return next(id,context)
+}})
+const {GET}=await import(source.href).finally(()=>hooks.deregister())
 const readers={
- Next:async(db,request)=>{globalThis.__scopedExportFixture=db;try{return await mod.exports.GET(request)}finally{delete globalThis.__scopedExportFixture}},
+ Next:async(db,request)=>{globalThis.__scopedExportFixture=db;try{return await GET(request)}finally{delete globalThis.__scopedExportFixture}},
  Main:(db,request)=>nativeSalesXlsx(db,request,actor),
 }
 
@@ -139,3 +146,11 @@ for(const [runtime,read] of Object.entries(readers)){
   assert.equal(result.headers.get('content-disposition'),null)
  })
 }
+
+test('Next XLSX does not open a sales export when the session was not confirmed',async()=>{
+ const {db,observations}=state('session_failed')
+ const response=await readers.Next(db,mkRequest())
+ assert.equal(response.status,401)
+ assert.equal(response.headers.get('content-disposition'),null)
+ assert.deepEqual(observations,[])
+})

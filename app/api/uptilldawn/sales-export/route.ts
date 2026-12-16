@@ -27,8 +27,8 @@ function money(cents:number){
 
 export async function GET(request:Request){
   const s=await createClient()
-  const {data:{user}}=await s.auth.getUser()
-  if(!user)return fail('Aanmelden vereist.',401)
+  const {data:{user},error:sessionError}=await s.auth.getUser()
+  if(sessionError||!user)return fail('Aanmelden vereist.',401)
   const [approved,admin]=await Promise.all([
     s.rpc('upt_is_approved'),
     s.rpc('upt_is_admin',{uid:user.id}),
