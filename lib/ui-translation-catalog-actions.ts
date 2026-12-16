@@ -165,6 +165,7 @@ const ROWS:Record<string,Row>={
   'Vul start- en einduur in wanneer Facebook deze niet openbaar meegeeft.':{fr:'Saisissez l’heure de début et de fin lorsque Facebook ne les fournit pas publiquement.',en:'Enter the start and end time when Facebook does not provide them publicly.',de:'Gib Start- und Endzeit ein, wenn Facebook diese nicht öffentlich bereitstellt.'},
   'Einde moet na begin liggen.':{fr:'La fin doit être postérieure au début.',en:'End time must be after start time.',de:'Das Ende muss nach dem Beginn liegen.'},
   'Evenement aanmaken mislukt.':{fr:'La création de l’événement a échoué.',en:'Creating the event failed.',de:'Das Erstellen der Veranstaltung ist fehlgeschlagen.'},
+  'Opslaan is niet bevestigd. Controleer de inventaris voordat je opnieuw opslaat.':{fr:'L’enregistrement n’est pas confirmé. Vérifiez l’inventaire avant de réessayer.',en:'Saving was not confirmed. Check the inventory before trying again.',de:'Das Speichern ist nicht bestätigt. Prüfe den Bestand, bevor du es erneut versuchst.'},
   'Template opslaan mislukt.':{fr:'Le modèle n’a pas pu être enregistré.',en:'The template could not be saved.',de:'Die Vorlage konnte nicht gespeichert werden.'},
   'Template toepassen mislukt.':{fr:'Le modèle n’a pas pu être appliqué.',en:'The template could not be applied.',de:'Die Vorlage konnte nicht angewendet werden.'},
   'Evenement dupliceren mislukt.':{fr:'L’événement n’a pas pu être dupliqué.',en:'The event could not be duplicated.',de:'Die Veranstaltung konnte nicht dupliziert werden.'},

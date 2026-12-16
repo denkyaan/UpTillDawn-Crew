@@ -43,7 +43,7 @@ function requestPost(key,fields,options={}){
  return new Request(origin+"/api/migration/actions",{
   method:"POST",headers:{
    Origin:options.origin??origin,"Sec-Fetch-Site":options.site??"same-origin",
-   "X-UpTillDawn-Action-Hint":key
+   "X-UpTillDawn-Action-Hint":key,"Accept-Language":options.locale??"nl"
   },body
  })
 }
@@ -54,7 +54,8 @@ function fixture({approved=true,blocked=false,role="admin",effectiveRole=role,us
    calls.push([name,args])
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked,role}],error:null}
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
-   return {data:name==="upt_apply_operational_checklist_template"||name==="upt_add_operational_checklist_item"?created:null,error}
+   return {data:["upt_apply_operational_checklist_template","upt_add_operational_checklist_item",
+    "upt_create_inventory_item","upt_issue_inventory","upt_request_inventory_settlement"].includes(name)?created:null,error}
   }}
  return {db,calls}
 }
@@ -168,6 +169,24 @@ test("creating checklist content does not confirm a missing or malformed receipt
    const response=await nativeInventoryActionResponse(requestPost(id(name),fields),f.db,id(name))
    assert.equal(response.status,409)
    assert.equal((await response.json()).code,"checklist_creation_unconfirmed")
+   assert.equal(f.calls.filter(([label])=>label===rpc).length,1)
+  }
+ }
+})
+
+test("an ambiguous stock movement or return request is not repeated or reported as saved",async()=>{
+ const copy={nl:/inventaris/,fr:/inventaire/,en:/inventory/,de:/Bestand/}
+ for(const [name,fields,rpc] of [cases[0],cases[4],cases[12]]){
+  const key=id(name)
+  for(const [locale,pattern] of Object.entries(copy)){
+   const f=fixture({created:locale==='de'?'00000000-0000-0000-0000-000000000000':locale==='en'?{id:item}:null})
+   const response=await nativeInventoryActionResponse(requestPost(key,fields,{locale}),f.db,key)
+   assert.equal(response.status,409)
+   assert.equal(response.headers.get('Cache-Control'),'private, no-store')
+   const body=await response.json()
+   assert.equal(body.code,'inventory_write_unconfirmed')
+   assert.match(body.error,pattern)
+   assert.equal('refresh' in body,false)
    assert.equal(f.calls.filter(([label])=>label===rpc).length,1)
   }
  }

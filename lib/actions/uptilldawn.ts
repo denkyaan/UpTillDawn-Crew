@@ -1,6 +1,7 @@
 'use server'
 import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
+import {confirmInventoryWrite} from '@/lib/crew/inventory-write-receipt'
 import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmEventConfiguration} from '@/lib/events/event-configuration-receipt'
 import {confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
@@ -663,14 +664,14 @@ export async function updatePersonalInstruction(fd:FormData){
 export async function createInventoryItem(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const {error}=await s.rpc('upt_create_inventory_item',{
+ const receipt=await confirmInventoryWrite(signal=>s.rpc('upt_create_inventory_item',{
   p_workplace:uuid.parse(fd.get('workplace_id')),
   p_name:text.parse(fd.get('name')),
   p_category:String(fd.get('category')||'').trim().slice(0,120)||undefined,
   p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
   p_item_kind:z.enum(['asset','consumable']).parse(fd.get('item_kind')||'consumable'),
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/inventory')
 }
 export async function updateInventoryAssetDetails(fd:FormData){
@@ -713,13 +714,13 @@ export async function restockInventoryItem(fd:FormData){
 export async function issueInventoryItem(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const {error}=await s.rpc('upt_issue_inventory',{
+ const receipt=await confirmInventoryWrite(signal=>s.rpc('upt_issue_inventory',{
   p_item:uuid.parse(fd.get('item_id')),
   p_user:uuid.parse(fd.get('user_id')),
   p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
   p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/notifications')
 }
 export async function settleInventoryIssue(fd:FormData){
@@ -735,13 +736,13 @@ export async function settleInventoryIssue(fd:FormData){
 }
 export async function requestInventorySettlement(fd:FormData){
  const {s}=await approvedClient()
- const {error}=await s.rpc('upt_request_inventory_settlement',{
+ const receipt=await confirmInventoryWrite(signal=>s.rpc('upt_request_inventory_settlement',{
   p_issue:uuid.parse(fd.get('issue_id')),
   p_condition:z.enum(['returned','damaged','missing']).parse(fd.get('condition')),
   p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
   p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/notifications')
 }
 export async function cancelInventorySettlement(fd:FormData){

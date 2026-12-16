@@ -30,6 +30,7 @@ const form=values=>{
 const base={event_id:uuid(1),workplace_id:uuid(2)}
 const routes=['/operations','/notifications']
 const inboxRoutes=['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications']
+const stockReceipts=new Set(['upt_create_inventory_item','upt_issue_inventory','upt_request_inventory_settlement'])
 function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=null,error=null,from,profiles,inboxCount=0}={}){
  state.effects=[]
  const calls=[]
@@ -42,6 +43,10 @@ function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead
    if(name==='upt_current_profile')return {data:[{approved,role,account_blocked:blocked}],error:null}
    if(name==='upt_current_effective_role')return {data:effective,error:null}
    calls.push([name,args])
+   if(stockReceipts.has(name)){
+    const pending=Promise.resolve({error,data:error?null:uuid(70)})
+    return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
+   }
    return {error,data:name==='upt_manage_own_notification_inbox'?inboxCount:undefined}
   },
   from(table){if(from)return from(table);throw Error('Unexpected unrestricted write')},
@@ -371,7 +376,8 @@ test('Next inventory actions submit exact warehouse commands and refresh only th
 test('Next inventory write failures do not refresh, replay or disclose diagnostics',async()=>{
  for(const [method,rpc,role,fields,args] of inventoryCases){
   const calls=setup({role,error:{code:'PGRST000',message:'Unverified storage status'}})
-  await assert.rejects(actions[method](form(fields)),{message:'Opslaan mislukt. Controleer je invoer en probeer opnieuw.'},method)
+  const message=stockReceipts.has(rpc)?'Opslaan is niet bevestigd. Controleer de inventaris voordat je opnieuw opslaat.':'Opslaan mislukt. Controleer je invoer en probeer opnieuw.'
+  await assert.rejects(actions[method](form(fields)),{message},method)
   assert.deepEqual(calls,[[rpc,args]],method)
   assert.deepEqual(state.effects,[],method)
  }

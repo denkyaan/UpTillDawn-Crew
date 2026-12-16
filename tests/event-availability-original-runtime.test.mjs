@@ -16,7 +16,7 @@ const hook=registerHooks({resolve(id,s,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,s)
  return next(id,s)
 }})
-const {setEventAvailability,duplicateEvent}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
+const {setEventAvailability,duplicateEvent,createInventoryItem,issueInventoryItem,requestInventorySettlement}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
 
 
 const actor='10000000-0000-4000-8000-000000000001'
@@ -27,7 +27,7 @@ const form=(response,reason)=>{
  for(const [k,v] of Object.entries({event_id:event,response,setup_available:'no',breakdown_available:'yes',reason}))if(v!==undefined)fd.set(k,v)
  return fd
 }
-function fixture(t,{signed=true,approved=true,blocked=false,failure=null,admin=true,receipt=null}={}){
+function fixture(t,{signed=true,approved=true,blocked=false,failure=null,admin=true,receipt=null,role='employee'}={}){
  const effects=[],writes=[]
  globalThis.eventAvailabilityFixture={effects,db:{
   auth:{getUser:async()=>ok({user:signed?{id:actor}:null})},
@@ -35,12 +35,12 @@ function fixture(t,{signed=true,approved=true,blocked=false,failure=null,admin=t
    const pending=(async()=>{
    if(name==='upt_is_approved')return ok(approved)
    if(name==='upt_is_admin')return ok(admin)
-   if(name==='upt_current_profile')return ok([{approved,account_blocked:blocked,role:'employee'}])
-   if(name==='upt_current_effective_role')return ok('employee')
+   if(name==='upt_current_profile')return ok([{approved,account_blocked:blocked,role}])
+   if(name==='upt_current_effective_role')return ok(role)
    writes.push([name,args])
    return {data:receipt,error:failure}
    })()
-   return Object.assign(pending,{abortSignal(signal){assert.ok(signal instanceof AbortSignal);return pending}})
+   return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return pending}})
   },
  }}
  t.after(()=>delete globalThis.eventAvailabilityFixture)
@@ -88,4 +88,25 @@ test('copying an event confirms only a new event identifier and never repeats th
  const denied=fixture(t,{admin:false})
  await assert.rejects(duplicateEvent(data()),/Geen toegang/)
  assert.deepEqual(denied.writes,[])
+})
+
+test('inventory create, issue and request refresh only after a real stored receipt',async t=>{
+ const item=event,workplace=event
+ const cases=[
+  [createInventoryItem,'upt_create_inventory_item',{workplace_id:workplace,name:'Cable',quantity:'3'},'responsible_lead'],
+  [issueInventoryItem,'upt_issue_inventory',{item_id:item,user_id:actor,quantity:'1'},'responsible_lead'],
+  [requestInventorySettlement,'upt_request_inventory_settlement',{issue_id:item,condition:'returned',quantity:'1'},'employee'],
+ ]
+ for(const [action,rpc,fields,role] of cases){
+  const data=new FormData()
+  for(const [k,v] of Object.entries(fields))data.set(k,v)
+  const missing=fixture(t,{role})
+  await assert.rejects(action(data),/Controleer de inventaris/)
+  assert.deepEqual(missing.writes.map(([name])=>name),[rpc])
+  assert.deepEqual(missing.effects,[])
+  const confirmed=fixture(t,{role,receipt:actor})
+  await action(data)
+  assert.deepEqual(confirmed.writes.map(([name])=>name),[rpc])
+  assert.ok(confirmed.effects.includes('/workplaces'))
+ }
 })
