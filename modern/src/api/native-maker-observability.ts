@@ -4,7 +4,8 @@
 // credentials rather than the signed QA user's Supabase token.
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
-import {isGodLogSnapshot} from "../../../lib/god-log-snapshot.ts"
+import {godLogRpc,GodLogReadError,isGodLogSnapshot,requireGodLogCredential} from "../../../lib/god-log-snapshot.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 
 export type MakerObservabilityPath="/api/god/logs"|"/api/god/platform-logs"|"/api/god/cloudflare-logs"
@@ -46,7 +47,7 @@ async function auth(db:Db,request:Request,cookies:string):Promise<string>{
   throw new StudioError("Ongeldige oorsprong.",403)
  const token=parseCookieHeader(cookies).find(x=>x.name==="uptilldawn-god-session")?.value
  if(!token)throw new StudioError("Meld opnieuw aan bij God Mode.",401)
- const {data,error}=await db.rpc("upt_god_session_valid",{p_token:token})
+ const {data,error}=await godLogRpc(request.signal,()=>db.rpc("upt_god_session_valid",{p_token:token}))
  if(error||data!==true)throw new StudioError("God Mode sessie verlopen.",401)
  return token
 }
@@ -77,16 +78,20 @@ async function jsonBounded(response:Response,max=1_000_000):Promise<unknown>{
  try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(merged))}
  catch{throw new StudioError("De externe logs hebben een onverwacht formaat.",502)}
 }
-async function managementQuery(secret:string,project:string,query:string){
- const response=await fetch("https://api.supabase.com/v1/projects/"+project+"/database/query",{
-  method:"POST",headers:{Authorization:"Bearer "+secret,"Content-Type":"application/json"},
-  body:JSON.stringify({query,read_only:true}),cache:"no-store",redirect:"manual",
-  signal:AbortSignal.timeout(20_000)
+async function managementQuery(secret:string,project:string,query:string,parent:AbortSignal){
+ return withRequestDeadline(10_000,async signal=>{
+  const response=await fetch("https://api.supabase.com/v1/projects/"+project+"/database/query",{
+   method:"POST",headers:{Authorization:"Bearer "+secret,"Content-Type":"application/json"},
+   body:JSON.stringify({query,read_only:true}),cache:"no-store",redirect:"manual",signal
+  })
+  if(!response.ok)throw new StudioError("De geselecteerde omgeving kan haar logs niet delen. Controleer de Supabase Management-koppeling.",503)
+  const rows=await jsonBounded(response)
+  if(!Array.isArray(rows))throw new StudioError("De externe logs hebben een onverwacht formaat.",502)
+  return rows
+ },parent).catch(error=>{
+  if(error instanceof StudioError)throw error
+  throw new GodLogReadError("De logfunctie van deze omgeving is nog niet beschikbaar.",503)
  })
- if(!response.ok)throw new StudioError("De geselecteerde omgeving kan haar logs niet delen. Controleer de Supabase Management-koppeling.",503)
- const rows=await jsonBounded(response)
- if(!Array.isArray(rows))throw new StudioError("De externe logs hebben een onverwacht formaat.",502)
- return rows.slice(0,100)
 }
 async function logs(db:Db,token:string,request:Request,env:MakerObservabilityEnv){
  const input=logsInput.parse(Object.fromEntries(new URL(request.url).searchParams))
@@ -95,21 +100,22 @@ async function logs(db:Db,token:string,request:Request,env:MakerObservabilityEnv
   throw new StudioError("Onbekende God Mode-omgeving.",503)
  const target=input.environment||"main"
  if(target==="main"){
-  const {data,error}=await db.rpc("upt_god_maker_log_snapshot",{p_token:token,p_limit:input.limit})
-  if(error)throw new StudioError("De logfunctie van deze omgeving is nog niet beschikbaar.",503)
+  const {data,error}=await godLogRpc(request.signal,()=>db.rpc("upt_god_maker_log_snapshot",{p_token:token,p_limit:input.limit}))
+  if(error!==null)throw new StudioError("De logfunctie van deze omgeving is nog niet beschikbaar.",503)
   if(!isGodLogSnapshot(data,input.limit))throw new StudioError("Onvolledige logregistratie.",503)
   return studio({logs:data,environment:target,source:"authenticated environment"})
  }
- const {data:secret,error}=await db.rpc("upt_god_database_secret",{p_token:token})
- if(error||typeof secret!=="string"||!secret)
-  throw new StudioError("Koppel een Supabase Management-sleutel met leestoegang tot de andere omgeving.",428)
+ const secret=requireGodLogCredential(await godLogRpc(request.signal,
+  ()=>db.rpc("upt_god_database_secret",{p_token:token})))
  const queries=[
   "select id,error_name,error_message,route,status,ai_severity,maker_action_required,reported_count,created_at,updated_at from public.user_error_reports order by created_at desc limit "+input.limit,
   "select id,check_type,status,checked_at from public.recovery_checks order by checked_at desc limit "+input.limit,
   "select id,action,entity_type,created_at from public.upt_audit_logs order by created_at desc limit "+input.limit
  ]
- const [errors,recovery,audit]=await Promise.all(queries.map(q=>managementQuery(secret,targetProject(target),q)))
- return studio({logs:{errors,recovery,audit},environment:target,source:"management read-only"})
+ const [errors,recovery,audit]=await Promise.all(queries.map(q=>managementQuery(secret,targetProject(target),q,request.signal)))
+ const snapshot={errors,recovery,audit}
+ if(!isGodLogSnapshot(snapshot,input.limit))throw new StudioError("Onvolledige logregistratie.",502)
+ return studio({logs:snapshot,environment:target,source:"management read-only"})
 }
 async function platformLogs(db:Db,token:string,request:Request,env:MakerObservabilityEnv){
  const input=platformInput.parse(Object.fromEntries(new URL(request.url).searchParams))
@@ -205,6 +211,6 @@ export async function makerObservabilityResponse(
     path==="/api/god/platform-logs"?"Ongeldige platformlogaanvraag.":"Ongeldige Cloudflare-logaanvraag."
    return studio({error:code},400)
   }
-  return error instanceof StudioError?studio({error:error.message},error.status):studio({error:generic},500)
+  return error instanceof StudioError||error instanceof GodLogReadError?studio({error:error.message},error.status):studio({error:generic},500)
  }
 }

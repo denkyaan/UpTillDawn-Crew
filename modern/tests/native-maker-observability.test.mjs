@@ -184,3 +184,40 @@ test('unavailable Main platform logs report unknown, not fake empty results or c
  }
  assert.equal(mock.mock.callCount(),statuses.length)
 })
+
+test('cross-environment Maker logs validate all three row shapes and never re-use the session credential',async()=>{
+ const originalFetch=globalThis.fetch
+ const fixtureKey='fixture-only-management-key'
+ for(const [rows,expected] of [[[],200],[[{id:'malformed fixture row'}],502]]){
+  const f=fixture({secret:fixtureKey}),calls=[]
+  globalThis.fetch=async(url,config)=>{
+   const body=JSON.parse(config.body)
+   assert.equal(config.headers.Authorization,'Bearer '+fixtureKey)
+   assert.equal(body.read_only,true)
+   assert.equal(config.signal.aborted,false)
+   calls.push(String(url))
+   return Response.json(rows)
+  }
+  try{
+   const result=await makerObservabilityResponse(f.db,request('/api/god/logs?environment=production&limit=5'),cookie,env,'/api/god/logs')
+   assert.equal(result.status,expected)
+   assert.equal(calls.length,3)
+   assert.ok(calls.every(path=>path==='https://api.supabase.com/v1/projects/eakoavcieossazqzplke/database/query'))
+  }finally{globalThis.fetch=originalFetch}
+ }
+})
+test('Maker logs distinguish a cancelled credential read from a missing key',async()=>{
+ const controller=new AbortController()
+ const f=fixture({secret:null})
+ const read=f.db.rpc
+ f.db.rpc=(name,args)=>{
+  if(name!=='upt_god_database_secret')return read(name,args)
+  const pending=new Promise(()=>{})
+  pending.abortSignal=signal=>{queueMicrotask(()=>controller.abort());assert.equal(signal.aborted,false);return pending}
+  return pending
+ }
+ const result=await makerObservabilityResponse(f.db,
+  new Request(origin+'/api/god/logs?environment=production',{signal:controller.signal}),cookie,env,'/api/god/logs')
+ assert.equal(result.status,503)
+ assert.doesNotMatch((await result.json()).error,/Koppel/)
+})
