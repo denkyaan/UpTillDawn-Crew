@@ -1,4 +1,5 @@
 import {godOverviewProductionReportQuery,parseGodOverviewProductionReportRows,summarizeGodOverviewReports,GOD_OVERVIEW_REPORT_LIMIT} from '@/lib/god-overview-report-evidence'
+import {godOverviewOptionalRead,godOverviewDatabaseCredential} from '@/lib/god-overview-optional-reads'
 import {godOverviewReadCredential} from '@/lib/god-managed-github-read'
 import {godBoundedJson} from '@/lib/god-github-read'
 import {godSchemaBaselineQuery,parseGodSchemaBaseline} from '@/lib/god-schema-baseline'
@@ -55,25 +56,26 @@ export async function GET(request:Request){
  try{
   const context=await authorizeStudio(request)
   const target:Target=new URL(request.url).searchParams.get('environment')==='production'?'production':'main'
-  const [resolved,{data:dbCredential}]=await Promise.all([
-   godOverviewReadCredential(async()=>{
-    const {data,error}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
-    return !error&&typeof data==='string'&&data?data:undefined
-   },studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL),
-   context.client.rpc('upt_god_database_secret',{p_token:context.token}),
-  ])
+  const database=godOverviewOptionalRead(()=>context.client.rpc('upt_god_database_secret',{p_token:context.token}))
+   .then(godOverviewDatabaseCredential)
+  const reportsRead=target==='main'
+   ?godOverviewOptionalRead(()=>context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:GOD_OVERVIEW_REPORT_LIMIT}))
+   :database.then(credential=>credential?productionErrorCounts(credential):null).catch(()=>null)
+  const schemaRead=target==='production'
+   ?database.then(credential=>credential?releaseSchemaReadiness(credential):null).catch(()=>null):null
+  const resolved=await godOverviewReadCredential(async()=>{
+   const {data,error}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
+   return !error&&typeof data==='string'&&data?data:undefined
+  },studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL)
   const config=workflows[target]
   const reader=studioPublicRepositoryReader(resolved.credential,!resolved.managed,resolved.failure)
   const outcomes=await Promise.allSettled([
    reader.read<{object?:{sha?:string}}>('/git/ref/heads/main'),
    loadRuns(config.ci,reader),
    loadRuns(config.deploy,reader),
-   target==='main'
-    ?context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:GOD_OVERVIEW_REPORT_LIMIT})
-    :(typeof dbCredential==='string'&&dbCredential?productionErrorCounts(dbCredential):Promise.resolve(null)),
-   target==='production'&&typeof dbCredential==='string'&&dbCredential
-    ?releaseSchemaReadiness(dbCredential):Promise.resolve(null),
+   reportsRead,schemaRead,database,
   ])
+  const dbCredential=outcomes[5].status==='fulfilled'?outcomes[5].value:undefined
   const rawHead=outcomes[0].status==='fulfilled'?outcomes[0].value?.object?.sha:null
   const mainHead=typeof rawHead==='string'&&/^[a-f0-9]{40}$/.test(rawHead)?rawHead:null
   const ciRuns=outcomes[1].status==='fulfilled'?outcomes[1].value:null

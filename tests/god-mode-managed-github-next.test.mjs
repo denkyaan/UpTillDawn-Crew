@@ -132,6 +132,28 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.equal(state.mainHead,sha)
   assert.equal(personalRead,0,'overview never reads a personal key when the installation is configured')
   assert.deepEqual(requests.map(x=>x[1]),['GET','GET','GET'])
+  const verifiedOverviewRpc=globalThis.__makerRpc,verifiedOverviewFetch=globalThis.fetch
+  globalThis.__makerRpc=(name,args)=>['upt_god_database_secret','upt_god_error_reports'].includes(name)
+   ?new Promise(()=>{}):verifiedOverviewRpc(name,args)
+  globalThis.fetch=async (url,options)=>{
+   if(String(url).includes('/actions/workflows/')){
+    assert.equal(options.method,'GET')
+    assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
+    return Response.json({workflow_runs:[]})
+   }
+   return verifiedOverviewFetch(url,options)
+  }
+  let deadline
+  try{
+   const partial=await Promise.race([overview().then(response=>response.json()),
+    new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('optional reads blocked the Maker overview')),7000)})])
+   assert.equal(partial.mainHead,sha)
+   assert.equal(partial.managedReadConnected,true)
+   assert.equal(partial.checks.ci,true)
+   assert.equal(partial.databaseConnected,false)
+   assert.equal(partial.checks.reports,false)
+   assert.equal(partial.reports,null)
+  }finally{clearTimeout(deadline);globalThis.__makerRpc=verifiedOverviewRpc;globalThis.fetch=verifiedOverviewFetch}
   requests=[]
   const overviewFetch=globalThis.fetch
   globalThis.fetch=async (url,options)=>{

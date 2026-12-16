@@ -1,4 +1,5 @@
 import {godOverviewProductionReportQuery,parseGodOverviewProductionReportRows,summarizeGodOverviewReports,GOD_OVERVIEW_REPORT_LIMIT} from '../../../lib/god-overview-report-evidence.ts'
+import {godOverviewOptionalRead,godOverviewDatabaseCredential} from '../../../lib/god-overview-optional-reads.ts'
 import {godOverviewReadCredential,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {godSchemaBaselineQuery,parseGodSchemaBaseline} from '../../../lib/god-schema-baseline.ts'
 import {inspectMainPublications} from '../../../lib/main-publication-evidence.ts'
@@ -59,26 +60,27 @@ export async function nativeMakerOverviewResponse(
  db:Db,token:string,request:Request,env:ManagedGodGitHubBindings&{SUPABASE_URL:string}
 ):Promise<Response>{
  const target:Target=new URL(request.url).searchParams.get("environment")==="production"?"production":"main"
- const [resolved,dbResult]=await Promise.all([
-  godOverviewReadCredential(async()=>{
-   try{
-    const {data,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
-    return !error&&typeof data==="string"&&data?data:undefined
-   }catch{return undefined}
-  },env,env.SUPABASE_URL),
-  Promise.resolve(db.rpc("upt_god_database_secret",{p_token:token})).catch(()=>null),
- ])
- const dbCredential=dbResult&&!dbResult.error&&typeof dbResult.data==="string"&&dbResult.data?dbResult.data:undefined
+ const database=godOverviewOptionalRead(()=>db.rpc("upt_god_database_secret",{p_token:token})).then(godOverviewDatabaseCredential)
+ const reportsRead=target==="main"
+  ?godOverviewOptionalRead(()=>db.rpc("upt_god_error_reports",{p_token:token,p_limit:GOD_OVERVIEW_REPORT_LIMIT}))
+  :database.then(credential=>credential?prodErrors(credential):null).catch(()=>null)
+ const schemaRead=target==="production"
+  ?database.then(credential=>credential?prodSchema(credential):null).catch(()=>null):null
+ const resolved=await godOverviewReadCredential(async()=>{
+  try{
+   const {data,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
+   return !error&&typeof data==="string"&&data?data:undefined
+  }catch{return undefined}
+ },env,env.SUPABASE_URL)
  const config=workflows[target]
  const github=makerPublicRepositoryReader(resolved.credential,!resolved.managed,resolved.failure)
- const [headResult,ciResult,deployResult,reportResult,schemaResult]=await Promise.allSettled([
+ const [headResult,ciResult,deployResult,reportResult,schemaResult,databaseResult]=await Promise.allSettled([
   github.read("/git/ref/heads/main"),
   loadRuns(config.ci,github),
   loadRuns(config.deploy,github),
-  target==="main"?db.rpc("upt_god_error_reports",{p_token:token,p_limit:GOD_OVERVIEW_REPORT_LIMIT}):
-   dbCredential?prodErrors(dbCredential):Promise.resolve(null),
-  target==="production"&&dbCredential?prodSchema(dbCredential):Promise.resolve(null)
+  reportsRead,schemaRead,database,
  ])
+ const dbCredential=databaseResult.status==="fulfilled"?databaseResult.value:undefined
  const candidate=headResult.status==="fulfilled"?headResult.value as {object?:{sha?:string}}:null
  const mainHead=typeof candidate?.object?.sha==="string"&&/^[0-9a-f]{40}$/.test(candidate.object.sha)?candidate.object.sha:null
  const ciRuns=ciResult.status==="fulfilled"?ciResult.value:null

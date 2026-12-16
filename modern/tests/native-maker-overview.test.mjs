@@ -234,3 +234,45 @@ test("Malformed incident snapshots preserve other confirmed Maker checks without
   }
  }finally{globalThis.fetch=original}
 })
+
+test("a stalled SQL connection or app-report read cannot hide verified GitHub status",async()=>{
+ const {seen,fake}=fakeGithubCalls(),original=globalThis.fetch
+ globalThis.fetch=fake
+ const signalByRpc=new Map(),githubStartedBeforeAbort=[]
+ const f=fixture({ghKey:"private-gh-key"})
+ const rpc=f.db.rpc
+ f.db.rpc=(name,args)=>{
+  if(name==="upt_god_database_secret"||name==="upt_god_error_reports"){
+   const pending=new Promise(()=>{})
+   return Object.assign(pending,{abortSignal(signal){
+    signalByRpc.set(name,signal)
+    signal.addEventListener("abort",()=>githubStartedBeforeAbort.push(seen.some(call=>call.path.includes("/git/ref/heads/main"))),{once:true})
+    return pending
+   }})
+  }
+  return rpc(name,args)
+ }
+ let timer
+ try{
+  const result=await Promise.race([
+   Promise.all([get(f),get(f,"/api/god/overview?environment=production")]),
+   new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("optional reads blocked the Maker overview")),7000)}),
+  ])
+  const [main,production]=await Promise.all(result.map(r=>r.json()))
+  for(const body of [main,production]){
+   assert.equal(body.mainHead,head)
+   assert.equal(body.githubAvailable,true)
+   assert.equal(body.checks.ci,true)
+   assert.equal(body.databaseConnected,false)
+   assert.equal(body.checks.reports,false)
+   assert.equal(body.reports,null)
+  }
+  assert.equal(main.deployedSha,head)
+  assert.equal(production.productionSchema,null)
+  assert.equal(production.productionReleaseShaVerified,false)
+  assert.equal(signalByRpc.get("upt_god_database_secret")?.aborted,true)
+  assert.equal(signalByRpc.get("upt_god_error_reports")?.aborted,true)
+  assert.deepEqual(githubStartedBeforeAbort,[true,true,true])
+  assert.ok(seen.every(call=>!call.path.includes("api.supabase.com")))
+ }finally{clearTimeout(timer);globalThis.fetch=original}
+})

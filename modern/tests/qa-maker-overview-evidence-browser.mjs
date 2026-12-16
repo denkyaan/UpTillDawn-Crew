@@ -105,6 +105,9 @@ try{
      data.ci=run(104,main,'completed','failure')
     }else if(phase==='needs-maker'||phase==='report-failed'||phase==='report-open'){
      data.reports={...reports,open:2,needsMaker:Number(phase==='needs-maker'),failed:Number(phase==='report-failed')}
+    }else if(phase==='reports-unavailable'){
+     data.reports=null
+     data.checks.reports=false
     }else if(phase==='partial'){
      data.ci={...data.ci,url:'https://example.invalid/fixture'}
      data.reports={...reports,needsMaker:2}
@@ -181,6 +184,12 @@ try{
    for(const [index,stage] of ['needs-maker','report-failed','report-open'].entries()){
     await change(stage);await text(reportPriorities[locale][index])
    }
+   await change('reports-unavailable')
+   await text(words.unknown)
+   await text(main.slice(0,8))
+   await nothing(currentGreen[locale])
+   assert.equal(await overview.locator('a').count(),2,'verified CI and deploy links survive an optional report outage')
+   assert.equal(await overview.getByRole('alert').count(),0)
    await change('partial')
    await text(words.unknown)
    assert.equal(await overview.locator('a').count(),1)
@@ -200,7 +209,7 @@ try{
    await text(words.schema);await text('fixture_view')
    await change('healthy')
    await text(live.slice(0,8));await nothing(words.prod)
-   assert.deepEqual(calls,Array(17).fill('main').concat(Array(3).fill('production')))
+   assert.deepEqual(calls,Array(18).fill('main').concat(Array(3).fill('production')))
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,readStates:calls.length,navigation:destinations.length,writes:0}))
