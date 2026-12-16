@@ -21,7 +21,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:f
  const order=station==='tokens'?{station,tariffRevision:1,receivedCents:1000,tiles:[{amountCents:1000,quantity:1}]}:
   station==='bar'?{station,receivedHalfUnits:4,receivedHalfPieces:0,tiles:[{tileId:id(5),quantity:1,unitVouchers:2}]}:
   {station,receivedCents:2,tiles:[{tileId:id(5),quantity:1,unitCents:2}]}
- window.calls={load:0,checkout:0,receipt:0,abort:0}
+ window.calls={load:0,checkout:0,receipt:0,abort:0,close:0}
  window.results=[]
  window.catalogue='bad'
  const props={actorId:id(4),scope,
@@ -36,8 +36,16 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:f
   },
   transport:{
    checkout:async intent=>{window.calls.checkout++;window.intent=intent;return {status:'unavailable'}},
-   receipt:async ref=>{window.calls.receipt++;return window.resolveReceipt?
+   receipt:async ref=>{window.calls.receipt++;return window.fixtureClosureAvailable?
+    {status:'closed-unbooked',closure:{...ref,status:'closed-unbooked'}}:window.resolveReceipt?
     {status:'found',receipt:{...ref,receiptId:id(6)}}:{status:'absent'}},
+   closeUnbooked:async(ref,clear)=>{
+    if(clear!==true||ref.requestId!==window.intent?.requestId)throw Error('Unexpected closure reference')
+    window.calls.close++
+    if(!window.allowClose)return {status:'unavailable'}
+    window.fixtureClosureAvailable=true
+    return {status:'closed-unbooked',closure:{...ref,status:'closed-unbooked'}}
+   },
   },
  }
  function Register(){
@@ -49,6 +57,10 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:f
    <button onClick={async()=>window.results.push(await hooks.verifyCatalogue(()=>window.matches===true))}>Fixture verify</button>
    <button onClick={()=>void hooks.submit(order)}>Fixture checkout</button>
    <button onClick={hooks.next}>Fixture next</button>
+   <button onClick={()=>hooks.closeUnbooked(false)}>Fixture decline closure</button>
+   <button onClick={()=>hooks.closeUnbooked(true)}>Fixture close unbooked</button>
+   <button onClick={async()=>window.results.push(await hooks.resolveInterruptedTender(false))}>Fixture keep interrupted tender</button>
+   <button onClick={async()=>window.results.push(await hooks.resolveInterruptedTender(true))}>Fixture confirm interrupted tender returned</button>
   </>
  }
  function Host(){
@@ -115,6 +127,60 @@ try{
    await state('confirmed')
    await button('next').click()
    await state('ready')
+   assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),[])
+   // A crash after physical handoff (but before submitting) keeps only a
+   // marker and must block another collection until the employee verifies return.
+   await page.evaluate(()=>window.results=[])
+   await button('verify').click()
+   await result('matching')
+   await page.waitForFunction(()=>document.querySelector('[data-busy]').dataset.busy==='no')
+   const beforeInterrupted=await page.evaluate(()=>({...window.calls}))
+   await button('change view').click()
+   await button('change view').click()
+   await state('tender-recovery')
+   const markers=await page.evaluate(()=>Object.entries(localStorage).map(([key,value])=>[key.split(':')[0],value]))
+   assert.deepEqual(markers,[['upt-register-tender-v1','1']])
+   await button('keep interrupted tender').click()
+   await result(false)
+   await state('tender-recovery')
+   assert.equal(await page.evaluate(()=>window.calls.checkout),beforeInterrupted.checkout)
+   await button('confirm interrupted tender returned').click()
+   await result(true)
+   await state('ready')
+   assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),[])
+   assert.equal(await page.evaluate(()=>window.calls.receipt),beforeInterrupted.receipt)
+   assert.equal(await page.evaluate(()=>window.calls.checkout),beforeInterrupted.checkout)
+
+   // A lost checkout reply is distinct: only the backend may confirm the
+   // exact pinned order was not booked. An absent receipt cannot clear it.
+   await page.evaluate(()=>{window.resolveReceipt=false;window.results=[]})
+   await button('verify').click()
+   await result('matching')
+   await button('checkout').click()
+   await state('uncertain')
+   await button('decline closure').click()
+   assert.equal(await page.evaluate(()=>window.calls.close),0)
+   await button('close unbooked').click()
+   await page.waitForFunction(()=>window.calls.close===1&&document.querySelector('[data-busy]').dataset.busy==='no')
+   await state('uncertain')
+   assert.ok(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('upt-register-intent-v1:'))))
+   await page.evaluate(()=>window.allowClose=true)
+   await button('close unbooked').click()
+   await state('closed-unbooked')
+   await page.evaluate(()=>window.fixtureClosureAvailable=false)
+   await button('next').click()
+   await state('uncertain')
+   assert.ok(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('upt-register-intent-v1:'))))
+   await page.waitForFunction(()=>document.querySelector('[data-busy]').dataset.busy==='no')
+   const readsBeforeClosureRetry=await page.evaluate(()=>window.calls.receipt)
+   await page.evaluate(()=>window.fixtureClosureAvailable=true)
+   await button('retry').click()
+   await page.waitForFunction(before=>window.calls.receipt===before+1,readsBeforeClosureRetry)
+   await state('closed-unbooked')
+   await button('next').click()
+   await state('ready')
+   assert.equal(await page.evaluate(()=>window.calls.close),2)
+   assert.equal(await page.evaluate(()=>window.calls.checkout),beforeInterrupted.checkout+1)
    assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),[])
    assert.deepEqual(errors,[])
    assert.equal(page.url(),path)
