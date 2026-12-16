@@ -36,6 +36,7 @@ const reports=ids.map((id,i)=>({
 }))
 let posts=[],closed=[],readMode='ok',closureMode='ok',reportReads=0,exactReads=[]
 const beforeTimeout=process.env.UPT_GOD_INCIDENT_TIMEOUT_BEFORE==='1'
+const listOnly=process.env.UPT_GOD_INCIDENT_LIST_ONLY==='1'
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1')
  const json=(value,code=200)=>{res.statusCode=code;res.setHeader('content-type','application/json');return res.end(JSON.stringify(value))}
@@ -57,6 +58,7 @@ const server=createServer(async(req,res)=>{
   }
   reportReads++
   if(readMode==='down')return json({error:'fixture list unavailable'},503)
+  if(readMode==='invalid-list')return json({reports:[{...reports[1],ai_summary:{unexpected:true}}]})
   return json({reports:['closed','old','exact-down','mismatch','slow'].includes(readMode)?[reports[1]]:reports})
  }
  if(req.method==='POST'&&url.pathname==='/api/god/error-reports'){
@@ -121,6 +123,30 @@ try{
    fr:['Le signalement lié n’est plus ouvert dans cet environnement.','Le signalement lié n’a pas pu être vérifié. Sélectionnez Actualiser pour réessayer.'],
    de:['Der verknüpfte Fehlerbericht ist in dieser Umgebung nicht mehr offen.','Der verknüpfte Fehlerbericht konnte nicht geprüft werden. Wähle Aktualisieren, um es erneut zu versuchen.'],
   }[locale]
+  if(listOnly){
+   const initialWrites=posts.length+closed.length
+   await visit('ok')
+   const first=page.getByRole('article').filter({hasText:'Incident A'})
+   const second=page.getByRole('article').filter({hasText:'Incident B'})
+   await first.waitFor()
+   await second.waitFor()
+   const url=page.url()
+   readMode='invalid-list'
+   await refresh()
+   const issue=page.getByRole('alert').filter({hasText:/dit betekent niet dat alle fouten|all errors|toutes les erreurs|alle Fehler/i})
+   await issue.waitFor()
+   assert.equal(await first.count(),1)
+   assert.equal(await second.count(),1)
+   assert.equal(page.url(),url)
+   readMode='ok'
+   await refresh()
+   await issue.waitFor({state:'detached'})
+   assert.equal(posts.length+closed.length,initialWrites)
+   await evidence?.finish(page)
+   await page.close()
+   console.log('PASS invalid report list preserves verified reports and retries read-only',locale,mobile?'mobile':'desktop')
+   continue
+  }
   await visit('slow')
   await prompt.fill('A deliberate unrelated draft before the exact response')
   await refresh()

@@ -56,3 +56,29 @@ export function validExactMakerReport(data:unknown,expected:string):boolean{
   typeof report.created_at==='string'&&typeof report.last_reported_at==='string'&&
   typeof report.reported_count==='number'&&Number.isSafeInteger(report.reported_count)&&report.reported_count>0
 }
+
+export function makerReportListLimit(raw:string|null):number{
+ const requested=Number(raw||50)
+ return Math.min(100,Math.max(1,Math.trunc(requested||50)))
+}
+
+/** Keep an unavailable or malformed list distinct from a confirmed empty list. */
+export function validMakerReportList(value:unknown,limit:number):boolean{
+ if(!Array.isArray(value)||value.length>limit)return false
+ const ids=new Set<string>()
+ const states=['reported','processing','needs_maker','maker_working','failed','resolved','auto_resolved','dismissed']
+ return value.every(candidate=>{
+  if(!candidate||typeof candidate!=='object'||Array.isArray(candidate))return false
+  const report=candidate as Record<string,unknown>
+  if(typeof report.id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(report.id)||
+     typeof report.status!=='string'||!states.includes(report.status)||
+     typeof report.route!=='string'||typeof report.error_message!=='string'||
+     typeof report.created_at!=='string'||!Number.isFinite(Date.parse(report.created_at))||
+     typeof report.reported_count!=='number'||!Number.isSafeInteger(report.reported_count)||report.reported_count<1||
+     ['error_name','ai_severity','ai_summary','maker_action'].some(k=>report[k]!=null&&typeof report[k]!=='string'))return false
+  const id=report.id.toLowerCase()
+  if(ids.has(id))return false
+  ids.add(id)
+  return true
+ })
+}

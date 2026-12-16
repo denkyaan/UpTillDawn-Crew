@@ -10,7 +10,7 @@ const qa="https://npbjrtiolqperdgljnhi.supabase.co"
 const validId="aaaabbbb-cccc-4ddd-8eee-000000000001"
 const cookie="uptilldawn-god-session=maker-token"
 const rule={automation_key:"fixture",enabled:true}
-const errors=[{id:validId,status:"open"}]
+const errors=[{id:validId,status:"reported",route:"/fixture",error_message:"Synthetic report",created_at:"2026-03-16T18:00:00Z",reported_count:1}]
 function fixture({valid=true,owner=true,approved=true,role="staff",report=errors}={}){
  const calls=[]
  const db={

@@ -16,7 +16,7 @@ import {humanizeAppError} from '@/lib/client-error-message'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {readGodStudioHistory,type GodHistoryCommit as Commit,type GodHistoryPull as Pull} from '@/lib/god-studio-history'
 import {translateGodUi} from '@/lib/ui-translation-catalog-god'
-import {makerIncidentPrompt,pendingMakerIncidents,validExactMakerReport} from '@/lib/god-mode-error-triage'
+import {makerIncidentPrompt,pendingMakerIncidents,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
 import targets from '@/lib/god-source-index.json'
 
 const CodeEditor=dynamic(()=>import('./code-editor'),{ssr:false,loading:()=> <p>Code-editor laden…</p>})
@@ -325,7 +325,7 @@ export function GodStudio(){
     const requested=new URLSearchParams(window.location.search).get('error-report')
     const recent=withRequestDeadline(15_000,signal=>api<{reports:RecoveryReport[]}>('/api/god/error-reports?limit=60',undefined,'GET',signal),cancel).then(data=>{
       if(!isCurrent())return
-      if(!Array.isArray(data?.reports))throw new Error('Foutrapporten ontbreken.')
+      if(!validMakerReportList(data?.reports,60))throw new Error('Foutrapporten ontbreken.')
       setErrorReports(pendingMakerIncidents(data.reports).filter(report=>report.id!==missingId))
       setErrorReportsStatus('ready')
     }).catch(()=>{

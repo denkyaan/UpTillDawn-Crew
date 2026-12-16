@@ -1,4 +1,4 @@
-import {validExactMakerReport} from '@/lib/god-mode-error-triage'
+import {makerReportListLimit,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
 import { z } from 'zod'
 import { authorizeStudio, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
 import {godEvidenceReadCredential} from '@/lib/god-managed-github-read'
@@ -21,10 +21,9 @@ export async function GET(request:Request){
       if(error||!validExactMakerReport(data,id.data))return studioResponse({error:'Foutrapport is tijdelijk niet controleerbaar.'},503)
       return studioResponse({report:data})
     }
-    const limitRaw=query.get('limit')
-    const limit=Math.min(100,Math.max(1,Number(limitRaw||50)||50))
+    const limit=makerReportListLimit(query.get('limit'))
     const {data,error}=await context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:limit})
-    if(error||!Array.isArray(data))return studioResponse({error:'Foutrapporten zijn tijdelijk niet controleerbaar.'},503)
+    if(error||!validMakerReportList(data,limit))return studioResponse({error:'Foutrapporten zijn tijdelijk niet controleerbaar.'},503)
     return studioResponse({reports:data})
   }catch(error){
     return studioFailure(error)

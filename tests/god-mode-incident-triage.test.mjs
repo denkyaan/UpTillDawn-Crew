@@ -57,3 +57,17 @@ test('Main Cloudflare worker logs explicitly capture invocations',()=>{
  assert.equal(worker.observability.logs.invocation_logs,true)
  assert.equal(worker.observability.logs.head_sampling_rate,1)
 })
+
+test('Maker list replies distinguish complete readable data from malformed or duplicate rows',async()=>{
+ const {makerReportListLimit,validMakerReportList}=await import('../lib/god-mode-error-triage.ts')
+ const report={id:'a0000000-0000-4000-8000-000000000001',status:'needs_maker',route:'/fixture',
+  error_message:'Synthetic report',created_at:'2026-03-16T18:00:00Z',reported_count:1}
+ assert.equal(validMakerReportList([],60),true)
+ assert.equal(validMakerReportList([report],60),true)
+ assert.equal(validMakerReportList([{...report,status:'dismissed'}],60),true)
+ for(const rows of [null,[null],[{...report,status:'Unknown'}],[{...report,created_at:'invalid'}],
+  [{...report,reported_count:1.5}],[{...report,ai_summary:{}}],[report,{...report,id:report.id.toUpperCase()}]])
+  assert.equal(validMakerReportList(rows,60),false)
+ assert.equal(validMakerReportList([report],0),false)
+ assert.deepEqual([null,'bad','200','3.9','-1'].map(makerReportListLimit),[50,50,100,3,1])
+})
