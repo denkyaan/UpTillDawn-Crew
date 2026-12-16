@@ -36,6 +36,11 @@ async function boundedBody(request:Request):Promise<unknown>{
 export async function POST(request:Request){
  if(!requestHasSameOrigin(request))return fail("forbidden",403)
  if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))return fail("invalid_request",415)
+ try{return await scanForOperator(request)}
+ catch{return fail("authorization_unavailable",503)}
+}
+
+async function scanForOperator(request:Request){
  const user=await getCurrentUser()
  if(!user)return fail("unauthorized",401)
  if(!user.approved||user.account_blocked)return fail("forbidden",403)
@@ -71,9 +76,11 @@ export async function POST(request:Request){
  if(managed){
   if(managed.config.WEEZTIX_SCANNING_ENABLED!=="true"||
      managed.config.WEEZTIX_ACTIVE_EVENT_ID!==eventId)return fail("not_configured",503)
-  const resolved=await resolveManagedWeeztixAccessToken(db,eventId,workplaceId,managed)
-  if(!resolved.token)return fail(resolved.reason||"provider_auth_expired",503)
-  accessToken=resolved.token
+  try{
+   const resolved=await resolveManagedWeeztixAccessToken(db,eventId,workplaceId,managed)
+   if(!resolved.token)return fail(resolved.reason||"provider_auth_expired",503)
+   accessToken=resolved.token
+  }catch{return fail("provider_unavailable",503)}
  }else{
   // Backwards compatibility for deployments still configured with Worker-only
   // settings. This path requires the same explicit enable flag and event scope.
