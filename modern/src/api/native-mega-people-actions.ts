@@ -3,6 +3,7 @@
 import {z} from "zod"
 import {batchWriteOutcome,inspectInventoryBatch,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
 import {encode} from "../../../lib/migration/wire.ts"
+import {promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
 import {isAdministrationPersonnelAction,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
 import {confirmedPersonnelRolePair,expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -101,28 +102,20 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     const names=[...new Set(fd.getAll("user_id").map(String))]
     if(!names.length||names.length>100)throw Error("Invalid recipients")
     const users=names.map(uuid)
-    const {error}=await client.rpc("upt_admin_create_promotion_task",{
-     p_request:request,p_title:title.parse(fd.get("title")),
-     p_description:z.string().max(4000).parse(String(fd.get("description")||"")),p_users:users
-    })
-    return promotionReturn(fd,error?"save":undefined)
+    const payload={p_request:request,p_title:title.parse(fd.get("title")),
+     p_description:z.string().max(4000).parse(String(fd.get("description")||"")),p_users:users}
+    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_create_promotion_task",payload),request))
    }
    case "assignGeneralPromotionTask":{
-    const {error}=await client.rpc("upt_admin_assign_promotion_task",{
-     p_task:uuid(fd.get("task_id")),p_user:uuid(fd.get("user_id"))
-    })
-    return promotionReturn(fd,error?"save":undefined)
+    const payload={p_task:uuid(fd.get("task_id")),p_user:uuid(fd.get("user_id"))}
+    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_assign_promotion_task",payload)))
    }
    case "editPromotionTask":{
     const expected=String(fd.get("expected_updated_at")||"")
     if(!expected||!Number.isFinite(Date.parse(expected)))throw Error("Invalid version")
-    const {error}=await client.rpc("upt_admin_update_promotion_task",{
-     p_task:uuid(fd.get("task_id")),p_title:title.parse(fd.get("title")),
-     p_description:z.string().max(4000).parse(String(fd.get("description")||"")),
-     p_expected_updated_at:expected
-    })
-    const code=(error as {code?:string}|null)?.code
-    return promotionReturn(fd,code==="40001"?"conflict":error?"save":undefined)
+    const payload={p_task:uuid(fd.get("task_id")),p_title:title.parse(fd.get("title")),
+     p_description:z.string().max(4000).parse(String(fd.get("description")||"")),p_expected_updated_at:expected}
+    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_update_promotion_task",payload),payload.p_task,true))
    }
    case "removeGeneralPromotionAssignment":{
     const id=uuid(fd.get("assignment_id"))

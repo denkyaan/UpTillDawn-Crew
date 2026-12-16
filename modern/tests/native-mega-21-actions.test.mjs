@@ -101,6 +101,9 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    if(name==="upt_require_first_profile")return {data:null,error}
    if(name==="upt_admin_set_personnel_roles_if_current")return {data:{roleOne:args.p_role_one,roleTwo:args.p_role_two},error}
    if(name==="upt_admin_receive_inventory_batch")return {data:1,error}
+   if(name==="upt_admin_create_promotion_task")return {data:args.p_request,error}
+   if(name==="upt_admin_assign_promotion_task")return {data:receiptRequest,error}
+   if(name==="upt_admin_update_promotion_task")return {data:args.p_task,error}
    return {data:null,error}
   },
   from:table=>{calls.push(["from",table]);return query(table)},
@@ -314,6 +317,20 @@ test("promotion creation deduplicates selected staff and returns to the filtered
   p_request:receiptRequest,p_title:"Social",p_description:"Share promotion",p_users:[target,workplace]
  }]])
  assert.deepEqual(body,{redirect:"/admin/management/promotion-tasks?q=a+%26+b&scope=general&page=2&saved=1"})
+})
+
+test("promotion saves require exact receipts instead of returning false success",async()=>{
+ for(const [index,confirmed,wrong] of [[0,receiptRequest,event],[1,receiptRequest,"wrong id"],[2,task,event]]){
+  const [name,fields,rpc]=people[index]
+  for(const [result,feedback] of [
+   [success(null),"action_error=unconfirmed"],[success(wrong),"action_error=unconfirmed"],
+   [Error("fixture transport unavailable"),"action_error=unconfirmed"],[success(confirmed),"saved=1"],
+  ]){
+   const {body,calls}=await peopleResult(name,{...fields,admin_view:"1",return_q:"Draft",return_scope:"general"},{rpcResults:{[rpc]:result}})
+   assert.deepEqual(body,{redirect:"/admin/management/promotion-tasks?q=Draft&scope=general&"+feedback})
+   assert.equal(calls.filter(x=>x[1]===rpc).length,1)
+  }
+ }
 })
 
 test("promotion edit distinguishes stale edits, save errors and invalid versions without losing filters",async()=>{

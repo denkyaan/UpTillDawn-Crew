@@ -5,6 +5,7 @@ import {redirect} from 'next/navigation'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
 import {listPage} from '@/lib/list-query'
+import {promotionTaskWriteFeedback} from '@/lib/administration/promotion-task-receipt'
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 async function adminClient(){
@@ -29,23 +30,20 @@ export async function createPromotionTask(form:FormData){
  const title=String(form.get('title')??'').trim(),description=String(form.get('description')??'')
  const users=[...new Set(form.getAll('user_id').map(String))]
  if(!uuid.test(request)||!title||title.length>200||description.length>4000||!users.length||users.length>100||users.some(id=>!uuid.test(id)))result(form,'invalid')
- const {error}=await db.rpc('upt_admin_create_promotion_task',{p_request:request,p_title:title,p_description:description,p_users:users})
- result(form,error?'save':undefined)
+ result(form,await promotionTaskWriteFeedback(()=>db.rpc('upt_admin_create_promotion_task',{p_request:request,p_title:title,p_description:description,p_users:users}),request))
 }
 export async function assignGeneralPromotionTask(form:FormData){
  const db=await adminClient()
  const task=String(form.get('task_id')??''),user=String(form.get('user_id')??'')
  if(!uuid.test(task)||!uuid.test(user))result(form,'invalid')
- const {error}=await db.rpc('upt_admin_assign_promotion_task',{p_task:task,p_user:user})
- result(form,error?'save':undefined)
+ result(form,await promotionTaskWriteFeedback(()=>db.rpc('upt_admin_assign_promotion_task',{p_task:task,p_user:user})))
 }
 export async function editPromotionTask(form:FormData){
  const db=await adminClient()
  const task=String(form.get('task_id')??''),expected=String(form.get('expected_updated_at')??'')
  const title=String(form.get('title')??'').trim(),description=String(form.get('description')??'')
  if(!uuid.test(task)||!title||title.length>200||description.length>4000||!expected||!Number.isFinite(Date.parse(expected)))result(form,'invalid')
- const {error}=await db.rpc('upt_admin_update_promotion_task',{p_task:task,p_title:title,p_description:description,p_expected_updated_at:expected})
- result(form,error?.code==='40001'?'conflict':error?'save':undefined)
+ result(form,await promotionTaskWriteFeedback(()=>db.rpc('upt_admin_update_promotion_task',{p_task:task,p_title:title,p_description:description,p_expected_updated_at:expected}),task,true))
 }
 export async function removeGeneralPromotionAssignment(form:FormData){
  const db=await adminClient()
