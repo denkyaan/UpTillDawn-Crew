@@ -18,11 +18,12 @@ const mocks={
    window.calls.push({name,args})
    if(name==="upt_confirm_shift"||name==="upt_acknowledge_briefing"){window.confirmed=true;return {data:true,error:null}}
    if(name!=="upt_qr_request")throw Error("unexpected rpc")
+   if(scenario()==="missing-next"&&window.calls.length===1)return {data:{action:"outside_window"},error:null}
    if(scenario()==="malformed"&&window.calls.length===1)return {data:{action:"confirm_required",kind:"shift",items:[]},error:null}
    if(scenario()==="unavailable"&&window.calls.length===1)throw Error("network error")
    if(scenario()==="outside-winter")return {data:{action:"outside_window",next_start:"2026-12-19T23:30:00Z"},error:null}
    if(scenario()==="outside-summer")return {data:{action:"outside_window",next_start:"2026-07-14T22:30:00Z"},error:null}
-   if(["outside","malformed","unavailable"].includes(scenario()))return {data:{action:"outside_window",next_start:null},error:null}
+   if(["outside","malformed","unavailable","missing-next"].includes(scenario()))return {data:{action:"outside_window",next_start:null},error:null}
    if(scenario()==="remote-stop"){
     if(window.requested)return {data:{action:"pending",kind:"stop",request_id:id},error:null}
     if(args?.p_remote===true){
@@ -87,7 +88,7 @@ await new Promise((ok,fail)=>{server.once("error",fail);server.listen(0,"127.0.0
 const origin=`http://127.0.0.1:${server.address().port}`
 let browser
 try{
- const plan=browserEvidencePlan({root,fixture:"qr-attendance-status",tracked:["components/crew/qr-shift-request.tsx","lib/qr-attendance-copy.ts"],bundleUrl:origin+"/fixture.js"})
+ const plan=browserEvidencePlan({root,fixture:"qr-attendance-status",tracked:["components/crew/qr-shift-request.tsx","lib/qr-attendance-copy.ts","lib/qr-attendance-status.ts"],bundleUrl:origin+"/fixture.js"})
  const fixture=await build({...plan.buildOptions,absWorkingDir:root,stdin:{contents:`
  import React from "react"
  import {createRoot} from "react-dom/client"
@@ -206,7 +207,7 @@ try{
    assert.deepEqual(await calls(),[{name:"upt_qr_request",args:undefined}])
    await assertLocationUnused()
   }
-  for(const name of ["malformed","unavailable"]){
+  for(const name of ["malformed","unavailable","missing-next"]){
    await view(name)
    await retry().waitFor()
    assert.equal(await button("qr-confirm-shift").count(),0)
