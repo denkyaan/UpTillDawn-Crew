@@ -5,6 +5,14 @@
 
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { LANGUAGE_STORAGE_KEY, parseAcceptLanguage, parseUiLocale } from '@/lib/locale-preferences'
+
+const AUTHZ_UNAVAILABLE = {
+    nl: 'De toegangscontrole is tijdelijk niet beschikbaar. Laad deze pagina opnieuw.',
+    fr: 'Le contrôle d’accès est temporairement indisponible. Rechargez cette page.',
+    en: 'The access check is temporarily unavailable. Reload this page.',
+    de: 'Die Zugriffsprüfung ist vorübergehend nicht verfügbar. Lade diese Seite neu.',
+} as const
 
 const PUBLIC_EXACT_PATHS = new Set([
     '/login',
@@ -135,9 +143,22 @@ export async function updateSession(request: NextRequest) {
         },
     })
 
+    const authzUnavailable = () => {
+        const locale = parseUiLocale(request.cookies.get(LANGUAGE_STORAGE_KEY)?.value)
+            ?? parseAcceptLanguage(request.headers.get('accept-language')) ?? 'nl'
+        const response = new NextResponse(AUTHZ_UNAVAILABLE[locale], {
+            status: 503,
+            headers: { 'Cache-Control': 'no-store', 'Content-Language': locale, 'Content-Type': 'text/plain; charset=utf-8' },
+        })
+        supabaseResponse.cookies.getAll().forEach(cookie => response.cookies.set(cookie))
+        return response
+    }
+
     // Verify signed claims without an extra Auth user-record network call
     // for each navigation. Live database permissions remain authoritative.
-    const { data: verified, error: claimsError } = await supabase.auth.getClaims()
+    const claimsResult = await supabase.auth.getClaims().catch(() => null)
+    if (!claimsResult) return authzUnavailable()
+    const { data: verified, error: claimsError } = claimsResult
     const authenticated = !claimsError && typeof verified?.claims?.sub === 'string'
     // Application pages are private by default. API routes remain responsible
     // for their own authentication/authorization so public auth/support APIs
@@ -157,14 +178,19 @@ export async function updateSession(request: NextRequest) {
     const makerRoute = pathname === '/maker-mode' || pathname.startsWith('/maker-mode/') ||
         pathname === '/god-mode' || pathname.startsWith('/god-mode/')
     if (authenticated && makerRoute) {
-        const { data: isOwner, error: ownerError } = await supabase.rpc('upt_current_is_owner')
-        if (ownerError || isOwner !== true) {
-            const url = request.nextUrl.clone()
-            url.pathname = '/unauthorized'
-            url.search = ''
-            const response = NextResponse.redirect(url)
-            supabaseResponse.cookies.getAll().forEach(cookie => response.cookies.set(cookie))
-            return response
+        try {
+            const { data: isOwner, error: ownerError } = await supabase.rpc('upt_current_is_owner')
+            if (ownerError) return authzUnavailable()
+            if (isOwner !== true) {
+                const url = request.nextUrl.clone()
+                url.pathname = '/unauthorized'
+                url.search = ''
+                const response = NextResponse.redirect(url)
+                supabaseResponse.cookies.getAll().forEach(cookie => response.cookies.set(cookie))
+                return response
+            }
+        } catch {
+            return authzUnavailable()
         }
     }
 
@@ -184,29 +210,25 @@ export async function updateSession(request: NextRequest) {
             supabaseResponse.cookies.getAll().forEach(cookie => response.cookies.set(cookie))
             return response
         }
-        const authzUnavailable = () => {
-            const response = new NextResponse(
-                'Authorization service temporarily unavailable.',
-                { status: 503, headers: { 'Cache-Control': 'no-store' } },
-            )
-            supabaseResponse.cookies.getAll().forEach(cookie => response.cookies.set(cookie))
-            return response
-        }
-        if (isAdminArea) {
-            // Equivalent to getCurrentUser().isAdmin: effective role, not
-            // permanent DB role. A Maker in Staff preview mode remains denied.
-            const { data: effectiveRole, error } = await supabase.rpc('upt_current_effective_role')
-            if (error) return authzUnavailable()
-            if (effectiveRole !== 'admin') return redirectDenied('/')
-        } else {
-            // Single self-scoped, SECURITY DEFINER boolean RPC reads the
-            // *verified* session (auth.uid), approval, Admin/Maker status and
-            // active Administration entitlement. Never trust role cookies.
-            // This avoids SSR of the expensive financial page for Staff.
-            // Network/DB errors remain 503 (not an incorrect 'denied' PASS).
-            const { data: canManage, error } = await supabase.rpc('upt_can_manage_administration')
-            if (error) return authzUnavailable()
-            if (canManage !== true) return redirectDenied('/portals')
+        try {
+            if (isAdminArea) {
+                // Equivalent to getCurrentUser().isAdmin: effective role, not
+                // permanent DB role. A Maker in Staff preview mode remains denied.
+                const { data: effectiveRole, error } = await supabase.rpc('upt_current_effective_role')
+                if (error) return authzUnavailable()
+                if (effectiveRole !== 'admin') return redirectDenied('/')
+            } else {
+                // Single self-scoped, SECURITY DEFINER boolean RPC reads the
+                // *verified* session (auth.uid), approval, Admin/Maker status and
+                // active Administration entitlement. Never trust role cookies.
+                // This avoids SSR of the expensive financial page for Staff.
+                // Network/DB errors remain 503 (not an incorrect 'denied' PASS).
+                const { data: canManage, error } = await supabase.rpc('upt_can_manage_administration')
+                if (error) return authzUnavailable()
+                if (canManage !== true) return redirectDenied('/portals')
+            }
+        } catch {
+            return authzUnavailable()
         }
     }
 
