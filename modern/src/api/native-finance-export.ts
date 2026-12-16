@@ -4,7 +4,7 @@
 // No DB service-role keys, process-global cache or unbounded pagination.
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {canOpenPortal,type PortalAssignment} from "../../../lib/portal-access.ts"
-import {financeCsv,financialAging} from "../../../lib/administration/finance-report.ts"
+import {financeCsv,financialAging,financialCsvAmount} from "../../../lib/administration/finance-report.ts"
 import {reconcileFinanceInvoice,financialAmountCents} from "../../../lib/administration/finance-reconciliation.ts"
 import type {VerifiedIdentity} from "../shared/identity.ts"
 
@@ -99,13 +99,10 @@ export async function nativeFinanceExportResponse(
   // Each subtotal can fit in a safe integer while their combination does not.
   // Never start a CSV download when any invoice cannot be reconciled exactly.
   if(invoice&&!Number.isSafeInteger(paidCents+creditCents))return Response.json({error:'Financial settlement total overflow'},{status:422})
-  const gross=grossCents/100
-  const paid=paidCents/100
-  const credits=creditCents/100
   const reconciliation=invoice?reconcileFinanceInvoice(grossCents,paidCents,creditCents,doc.status):null
-  const outstanding=reconciliation?reconciliation.outstandingCents/100:0
-  const overpayment=reconciliation?reconciliation.overpaymentCents/100:0
-  rows.push([doc.id,doc.document_number,doc.kind,doc.status,doc.issue_date,doc.due_date,doc.currency,gross.toFixed(2),paid.toFixed(2),credits.toFixed(2),outstanding.toFixed(2),overpayment.toFixed(2),doc.kind==='sales_invoice'||doc.kind==='purchase_invoice'?(outstanding>0?financialAging(doc.due_date,today):'settled'):'not_applicable',reconciliation?.issues.join('; ')??''])
+  const outstanding=reconciliation?reconciliation.outstandingCents:0
+  const overpayment=reconciliation?reconciliation.overpaymentCents:0
+  rows.push([doc.id,doc.document_number,doc.kind,doc.status,doc.issue_date,doc.due_date,doc.currency,financialCsvAmount(grossCents),financialCsvAmount(paidCents),financialCsvAmount(creditCents),financialCsvAmount(outstanding),financialCsvAmount(overpayment),doc.kind==='sales_invoice'||doc.kind==='purchase_invoice'?(outstanding>0?financialAging(doc.due_date,today):'settled'):'not_applicable',reconciliation?.issues.join('; ')??''])
  }
  return new Response(financeCsv(rows),{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="administration-finance.csv"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
 }
