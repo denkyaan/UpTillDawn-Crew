@@ -19,10 +19,10 @@ function optionalIso(fd:FormData,name:string){
 
 async function adminClient(){
  const s=await createClient()
- const {data:{user}}=await s.auth.getUser()
- if(!user)throw new Error('Aanmelden vereist.')
- const [{data:approved},{data:isAdmin}]=await Promise.all([s.rpc('upt_is_approved'),s.rpc('upt_is_admin',{uid:user.id})])
- if(!approved||!isAdmin)throw new Error('Geen toegang.')
+ const {data:{user},error:sessionError}=await s.auth.getUser()
+ if(sessionError||!user)throw new Error('Aanmelden vereist.')
+ const [{data:approved,error:approvalError},{data:isAdmin,error:adminError}]=await Promise.all([s.rpc('upt_is_approved'),s.rpc('upt_is_admin',{uid:user.id})])
+ if(approvalError||adminError||approved!==true||isAdmin!==true)throw new Error('Geen toegang.')
  return {s,user}
 }
 

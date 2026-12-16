@@ -13,13 +13,13 @@ const text=z.string().trim().min(1).max(200)
 
 async function adminClient(){
   const s=await createClient()
-  const {data:{user}}=await s.auth.getUser()
-  if(!user)throw new Error('Aanmelden vereist.')
-  const [{data:approved},{data:isAdmin}]=await Promise.all([
+  const {data:{user},error:sessionError}=await s.auth.getUser()
+  if(sessionError||!user)throw new Error('Aanmelden vereist.')
+  const [{data:approved,error:approvalError},{data:isAdmin,error:adminError}]=await Promise.all([
     s.rpc('upt_is_approved'),
     s.rpc('upt_is_admin',{uid:user.id}),
   ])
-  if(!approved||!isAdmin)throw new Error('Geen toegang.')
+  if(approvalError||adminError||approved!==true||isAdmin!==true)throw new Error('Geen toegang.')
   return s
 }
 

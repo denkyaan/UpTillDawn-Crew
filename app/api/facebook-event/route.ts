@@ -5,13 +5,13 @@ export const runtime="nodejs"
 
 export async function GET(request:Request){
   const s=await createClient()
-  const {data:{user}}=await s.auth.getUser()
-  if(!user)return Response.json({error:"Aanmelden vereist."},{status:401})
-  const [{data:approved},{data:isAdmin}]=await Promise.all([
+  const {data:{user},error:sessionError}=await s.auth.getUser()
+  if(sessionError||!user)return Response.json({error:"Aanmelden vereist."},{status:401})
+  const [{data:approved,error:approvalError},{data:isAdmin,error:adminError}]=await Promise.all([
     s.rpc("upt_is_approved"),
     s.rpc("upt_is_admin",{uid:user.id}),
   ])
-  if(!approved||!isAdmin)return Response.json({error:"Geen toegang."},{status:403})
+  if(approvalError||adminError||approved!==true||isAdmin!==true)return Response.json({error:"Geen toegang."},{status:403})
 
   const url=new URL(request.url).searchParams.get("url")?.trim()||""
   try{
