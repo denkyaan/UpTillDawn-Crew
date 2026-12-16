@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {megaOperationsResponse} from '../src/api/native-mega-operations-actions.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const verifyStall=process.env.UPT_INBOX_STALLED_READS_ONLY==='1'
@@ -34,6 +35,9 @@ const copies={
  en:['Try again','No unread notifications.','Remove all notifications'],
  de:['Erneut versuchen','Keine ungelesenen Mitteilungen.','Alle Mitteilungen entfernen'],
 }
+const bulkAction='lib/actions/uptilldawn.ts#markAllNotificationsRead'
+const readAllCopy={nl:'Alles als gelezen (alle pagina’s)',fr:'Tout marquer comme lu (toutes les pages)',en:'Mark all as read (all pages)',de:'Alle als gelesen markieren (alle Seiten)'}
+const confirmCopy={nl:'Verwijderen bevestigen',fr:'Confirmer la suppression',en:'Confirm removal',de:'Entfernen bestätigen'}
 const cancelCopy={nl:'Annuleren',fr:'Annuler',en:'Cancel',de:'Abbrechen'}
 const summaryErrorCopy={
  nl:'De status van je volledige inbox kon niet worden gecontroleerd.',
@@ -52,12 +56,32 @@ try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let stage='list-error',listReads=0,samples=0,writes=0
-   const pending=[]
+   const pending=[], bulkRequests=[]
+   let bulkReceipt=null
    const stall=r=>new Promise(resolve=>pending.push(async()=>{await r.abort().catch(()=>{});resolve()}))
    const row={id:'8bf9ce34-a2c7-4a1f-bfff-76b309e31be5',title:'Fixture inbox row',body:null,kind:'task',link:null,read_at:null,created_at:'2026-03-08T10:00:00Z'}
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&stage.startsWith('bulk-')){
+     assert.equal(method,'POST')
+     const headers=await r.request().allHeaders()
+     assert.equal(headers['x-uptilldawn-action-hint'],bulkAction)
+     const req=new Request(loc,{method,headers,body:r.request().postDataBuffer()})
+     const db={
+      auth:{getUser:async()=>({data:{user:actor},error:null})},
+      rpc:async(name,intent)=>{
+       if(name==='upt_current_session_context')return {data:[profile],error:null}
+       assert.equal(name,'upt_manage_own_notification_inbox')
+       bulkRequests.push(intent)
+       if(bulkReceipt===1)stage='bulk-empty'
+       return {data:bulkReceipt,error:null}
+      },
+     }
+     const reply=await megaOperationsResponse(req,db,bulkAction)
+     assert.equal(reply.status,bulkReceipt===1?200:422)
+     return r.fulfill({status:reply.status,headers:Object.fromEntries(reply.headers),body:await reply.text()})
+    }
     if(loc.origin===database&&method==='OPTIONS')return r.fulfill({status:204,headers:{'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}})
     if(!['GET','HEAD'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')||key==='upt_mark_notification_read'||key==='upt_manage_own_notification_inbox'))writes++
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
@@ -78,6 +102,7 @@ try{
       samples++
       assert.equal(loc.searchParams.get('limit'),'1')
       if(stage==='sample-stall')return stall(r)
+      if(stage==='bulk-empty')return r.fulfill({status:200,json:null,headers})
       if(stage==='sample-error')return r.fulfill({status:503,json:dbFailure,headers})
       const row={read_at:'2026-03-08T10:00:00Z'}
       return r.fulfill({status:200,json:(r.request().headers().accept||'').includes('application/vnd.pgrst.object')?row:[row],headers})
@@ -86,7 +111,7 @@ try{
      assert.equal(loc.searchParams.get('limit'),'51')
      assert.equal(loc.searchParams.get('read_at'),'is.null')
      if(stage==='list-error')return r.fulfill({status:503,json:dbFailure,headers})
-     return r.fulfill({status:200,json:stage==='badge-stall'?[row]:[],headers})
+     return r.fulfill({status:200,json:['badge-stall','bulk-row'].includes(stage)?[row]:[],headers})
     }
     const json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?false:key==='upt_my_portal_assignments'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
@@ -172,6 +197,39 @@ try{
     assert.equal(page.url(),url)
     assert.equal(await inbox.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
     await evidence?.finish(page)
+    for(const action of ['read_all','dismiss_all']){
+     stage='bulk-row';bulkReceipt=null
+     await page.reload({waitUntil:'domcontentloaded'})
+     const click=locator=>mobile?locator.tap():locator.click()
+     const title=inbox.getByRole('heading',{name:row.title,exact:true})
+     const readAll=inbox.getByRole('button',{name:readAllCopy[locale],exact:true})
+     const confirm=inbox.getByRole('button',{name:confirmCopy[locale],exact:true})
+     const submit=async()=>{
+      if(action==='read_all')return click(readAll)
+      await click(remove)
+      return click(confirm)
+     }
+     await title.waitFor()
+     const calls=bulkRequests.length, readsBefore=listReads
+     const failed=page.waitForResponse(r=>r.url()===origin+'/api/migration/actions')
+     await submit()
+     assert.equal((await failed).status(),422)
+     const retryAction=page.locator('[data-app-error]').getByRole('button',{name:retryLabel,exact:true})
+     await retryAction.waitFor()
+     assert.equal(listReads,readsBefore,'Unconfirmed update must not refresh as success')
+     assert.deepEqual(bulkRequests.slice(calls),[{p_action:action}])
+     await click(retryAction)
+     await title.waitFor()
+     assert.deepEqual(bulkRequests.slice(calls),[{p_action:action}],'Recovery only rereads the inbox')
+     assert.equal(page.url(),url)
+     bulkReceipt=1
+     const confirmed=page.waitForResponse(r=>r.url()===origin+'/api/migration/actions')
+     await submit()
+     assert.equal((await confirmed).status(),200)
+     await inbox.getByText(emptyLabel,{exact:true}).waitFor()
+     assert.deepEqual(bulkRequests.slice(calls),[{p_action:action},{p_action:action}])
+     assert.equal(page.url(),url)
+    }
    }
    assert.ok(listReads>0&&samples>0)
    assert.equal(writes,0)
