@@ -18,7 +18,7 @@ export async function administrationPageAccess(adminRole:"real"|"effective"="rea
   const {data,error}=await db.rpc('upt_my_portal_assignments')
   if(error)return {ok:false as const,status:503}
   if(!Array.isArray(data)||data.some(row=>!row||typeof row!=='object'||
-   !PORTALS.includes(row.portal)||typeof row.role!=='string'||typeof row.approved!=='boolean'||
+   !PORTALS.some(portal=>portal===row.portal)||typeof row.role!=='string'||typeof row.approved!=='boolean'||
    (row.revoked_at!==null&&typeof row.revoked_at!=='string')))
    return {ok:false as const,status:503}
   if(!canOpenPortal('administration',data as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))return {ok:false as const,status:403}
