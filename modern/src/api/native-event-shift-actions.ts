@@ -1,3 +1,4 @@
+import {confirmShiftRequest,ShiftRequestUnconfirmed,shiftRequestUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
 import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedResponse} from '../../../lib/events/event-configuration-receipt.ts'
 // Third independent, disabled-by-default server-action wave: event lifecycle
 // and self-service shift changes. Exact original source IDs and Supabase RPCs.
@@ -160,8 +161,24 @@ export async function nativeWaveThreeActionResponse(
    if(!result.confirmed)return failure(422,"action_failed")
    return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
   }
+  if(command.rpc==="upt_request_shift_change"){
+   const result=await confirmShiftRequest(signal=>{
+    const operation=db.rpc(command.rpc,command.args)
+    const mutation=operation as typeof operation&{
+     retry?:(enabled:boolean)=>typeof operation
+     abortSignal?:(abortSignal:AbortSignal)=>typeof operation
+    }
+    const once=(mutation.retry?.(false)??mutation) as typeof mutation
+    return once.abortSignal?.(signal)??once
+   },{signal:request.signal})
+   if(result==="rejected")return failure(422,"action_failed")
+   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+  }
   const {error}=await db.rpc(command.rpc,command.args)
   if(error)return ((command.rpc==="upt_confirm_shift"||command.rpc==="upt_reassign_shift"||command.rpc==="upt_decide_shift_change")?capacityActionFailure(error):null)??failure(422,"action_failed")
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
- }catch(error){return error instanceof EventConfigurationUnconfirmed?eventConfigurationUnconfirmedResponse(request):failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof ShiftRequestUnconfirmed)return shiftRequestUnconfirmedResponse(request)
+  return error instanceof EventConfigurationUnconfirmed?eventConfigurationUnconfirmedResponse(request):failure(422,"action_failed")
+ }
 }

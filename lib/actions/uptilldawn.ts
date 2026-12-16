@@ -26,6 +26,7 @@ import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 import {confirmResponsibleAssignment,ResponsibleAssignmentFailure} from '@/lib/crew/responsible-assignment-result'
 import { workplaceCapacityError, workplaceCapacityIsValid } from '@/lib/workplace-capacity'
 import { declineRequiresReason } from '@/lib/crew-self-service'
+import {confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
 import {archiveEventDocumentAndCleanup,confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
@@ -459,35 +460,35 @@ export async function reassignShift(fd:FormData){
 }
 export async function requestShiftReplacement(fd:FormData){
  const {s}=await approvedClient()
- const {error}=await s.rpc('upt_request_shift_change',{
+ const result=await confirmShiftRequest(signal=>s.rpc('upt_request_shift_change',{
   p_type:'replacement',
   p_shift:uuid.parse(fd.get('shift_id')),
   p_replacement:uuid.parse(fd.get('replacement_user_id')),
   p_reason:z.string().trim().min(3).max(500).parse(fd.get('reason')),
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(result==='rejected')check({code:'SHIFT_REQUEST_REJECTED'})
  await revalidatePath('/shifts');await revalidatePath('/notifications')
 }
 export async function requestShiftSwap(fd:FormData){
  const {s}=await approvedClient()
- const {error}=await s.rpc('upt_request_shift_change',{
+ const result=await confirmShiftRequest(signal=>s.rpc('upt_request_shift_change',{
   p_type:'swap',
   p_shift:uuid.parse(fd.get('shift_id')),
   p_replacement:uuid.parse(fd.get('replacement_user_id')),
   p_target_shift:uuid.parse(fd.get('target_shift_id')),
   p_reason:z.string().trim().min(3).max(500).parse(fd.get('reason')),
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(result==='rejected')check({code:'SHIFT_REQUEST_REJECTED'})
  await revalidatePath('/shifts');await revalidatePath('/notifications')
 }
 export async function claimOpenShift(fd:FormData){
  const {s}=await approvedClient()
- const {error}=await s.rpc('upt_request_shift_change',{
+ const result=await confirmShiftRequest(signal=>s.rpc('upt_request_shift_change',{
   p_type:'claim-open-shift',
   p_shift:uuid.parse(fd.get('shift_id')),
   p_reason:z.string().trim().min(3).max(500).parse(fd.get('reason')),
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(result==='rejected')check({code:'SHIFT_REQUEST_REJECTED'})
  await revalidatePath('/shifts');await revalidatePath('/notifications')
 }
 export async function respondShiftChange(fd:FormData){

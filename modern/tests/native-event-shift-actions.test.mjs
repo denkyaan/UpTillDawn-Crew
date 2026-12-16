@@ -46,7 +46,7 @@ function post(key,fields={},opt={}){
   },body:fd
  })
 }
-function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null,lifecycleReply}={}){
+function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null,lifecycleReply,shiftReply={data:request,error}}={}){
  const calls=[]
  const db={
   auth:{getUser:async()=>({data:{user:hasUser?{id:user}:null},error:null})},
@@ -56,6 +56,7 @@ function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked}],error:null}
    if(name.endsWith("_event")&&lifecycleReply!==undefined)return lifecycleReply
+   if(name==="upt_request_shift_change")return shiftReply
    return {data:null,error}
   }
  }
@@ -202,5 +203,25 @@ test("missing lifecycle acknowledgement returns localized uncertainty rather tha
    assert.equal(outcome.refresh,undefined)
    assert.equal(f.calls.filter(([key])=>key===rpc).length,1)
   }
+ }
+})
+
+for(const [locale,copy] of [
+ ["nl","Aanvraag niet bevestigd."],["fr","Demande non confirmée."],
+ ["en","Request not confirmed."],["de","Anfrage nicht bestätigt."],
+])test("new shift requests disclose unknown outcomes in "+locale+" without replay",async()=>{
+ for(const choice of cases.filter(([, ,rpc])=>rpc==="upt_request_shift_change")){
+  const [name,fields,rpc]=choice,key=id(name)
+  for(const shiftReply of [{data:null,error:null},{data:"unconfirmed",error:null},{data:request}]){
+   const f=fixture({shiftReply})
+   const response=await nativeWaveThreeActionResponse(post(key,fields,{locale}),f.db,key)
+   assert.equal(response.status,409)
+   assert.match((await response.json()).error,new RegExp(copy.replace(/\.$/,"")))
+   assert.equal(f.calls.filter(([n])=>n===rpc).length,1)
+  }
+  const denied=fixture({shiftReply:{data:null,error:{code:"P0001"}}})
+  const response=await nativeWaveThreeActionResponse(post(key,fields,{locale}),denied.db,key)
+  assert.equal(response.status,422)
+  assert.equal(denied.calls.filter(([n])=>n===rpc).length,1)
  }
 })
