@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { getCurrentUser } from '@/lib/actions/auth'
-import { createClient } from '@/lib/supabase/crew-server'
+import { currentPortalAssignments } from '@/lib/portal-access-server'
 import { userVisiblePortals, type PortalAssignment, type Portal } from '@/lib/portal-access'
 import { requestUiLocale } from '@/lib/server-locale'
 
@@ -38,14 +38,15 @@ export default async function PortalSelector() {
  if (!current) redirect('/login')
  const locale = await requestUiLocale()
  const t = copy[locale]
- const db = await createClient()
- const {data,error} = await db.rpc('upt_my_portal_assignments')
+ const {data,error} = current.isOwner || current.realIsAdmin
+  ? {data:[],error:null}
+  : await currentPortalAssignments()
  const portals = userVisiblePortals(error?[]:(data??[]) as PortalAssignment[],{
   approved:current.approved,blocked:current.account_blocked===true,
-  isOwner:current.isOwner,realIsAdmin:current.realIsAdmin,role:current.role,
+  isOwner:current.isOwner,realIsAdmin:current.realIsAdmin,role:current.realRole,
  })
  // Never skip the chooser when a user has multiple portal roles.
- if(portals.length===1)redirect('/portals/switch/'+portals[0])
+ if(portals.length===1&&!error)redirect('/portals/switch/'+portals[0])
  const last=(await cookies()).get('uptilldawn-last-portal')?.value
 
  return <main className="mx-auto max-w-4xl space-y-6 p-4 pb-28 md:p-8">
@@ -55,7 +56,7 @@ export default async function PortalSelector() {
    {!current.realIsAdmin&&<Link href="/portals/roles" className="mt-3 inline-flex rounded-lg border px-3 py-2 text-sm font-medium text-violet-400 hover:border-violet-500">{t.roles} →</Link>}
   </header>
   {error&&<p role="alert" className="rounded-xl border border-amber-500/50 p-4 text-sm">{t.unavailable}</p>}
-  {portals.length===0&&<p role="status" className="rounded-xl border p-4">{t.empty}</p>}
+  {portals.length===0&&!error&&<p role="status" className="rounded-xl border p-4">{t.empty}</p>}
   <nav className="grid gap-4 sm:grid-cols-2" aria-label={t.heading}>
    {portals.map(portal=>{
     const detail=portalDetails[portal]

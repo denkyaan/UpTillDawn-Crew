@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getCurrentUser } from "@/lib/actions/auth"
-import { createClient } from "@/lib/supabase/crew-server"
+import { currentPortalAssignments } from "@/lib/portal-access-server"
 import { resolveVisiblePortals, type Portal } from "@/lib/portal-access"
 
 const destinations: Record<Portal, string> = {
@@ -18,7 +18,7 @@ const destinations: Record<Portal, string> = {
  * All paths here are fixed application paths, never supplied by a client.
  */
 function redirectOnCurrentOrigin(path: string) {
-  return new NextResponse(null, { status: 307, headers: { Location: path } })
+  return new NextResponse(null, { status: 307, headers: { Location: path, "Cache-Control": "private, no-store" } })
 }
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ portal: string }> }) {
@@ -27,8 +27,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (!user) return redirectOnCurrentOrigin("/login")
   if (!Object.hasOwn(destinations, portal)) return redirectOnCurrentOrigin("/portals")
 
-  const allowed = await resolveVisiblePortals(async () =>
-    (await createClient()).rpc("upt_my_portal_assignments"), {
+  const allowed = await resolveVisiblePortals(currentPortalAssignments, {
     approved: user.approved,
     blocked: user.account_blocked === true,
     isOwner: user.isOwner,

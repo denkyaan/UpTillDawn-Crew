@@ -13,7 +13,7 @@ export async function PortalSwitcher(){
   :await currentPortalAssignments()
  const portals=userVisiblePortals(error?[]:(data??[]) as PortalAssignment[],{
   approved:current.approved,blocked:current.account_blocked===true,
-  isOwner:current.isOwner,realIsAdmin:current.realIsAdmin,role:current.role,
+  isOwner:current.isOwner,realIsAdmin:current.realIsAdmin,role:current.realRole,
  })
  if(portals.length<2)return null
  const locale=await requestUiLocale()
