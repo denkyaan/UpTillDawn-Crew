@@ -4,7 +4,7 @@
 import {z} from "zod"
 import {parseCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
-import {readStrictJson} from "../../../lib/strict-json-body.ts"
+import {godRequestJsonFailure,readGodRequestJson} from "../../../lib/god-request-json.ts"
 import {GOD_ROLE_SAVE_UNCONFIRMED,findConfirmedGodRoleRules,normalizeGodRoleRules} from "../../../lib/god-role-rule-receipt.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {RoleUiRule} from "../../../lib/role-ui.ts"
@@ -43,8 +43,11 @@ export async function nativeGodPreviewRolePost(
  const auth=await makerToken(db,request,cookies)
  if("error" in auth)return auth.error!
  let body:unknown
- try{body=await readStrictJson(request,8192)}
- catch{return studio({error:"Ongeldige voorbeeldrol."},400)}
+ try{body=await readGodRequestJson(request,8192)}
+ catch(error){
+  const failure=godRequestJsonFailure(error)
+  return studio({error:failure.status===400?"Ongeldige voorbeeldrol.":failure.copy},failure.status)
+ }
  const parsed=z.object({role}).safeParse(body)
  if(!parsed.success)return studio({error:"Ongeldige voorbeeldrol."},400)
  const {data,error}=await db.rpc("upt_set_admin_role_mode",{p_role:parsed.data.role})
@@ -57,8 +60,11 @@ export async function nativeGodRulesPost(
  const auth=await makerToken(db,request,cookies)
  if("error" in auth)return auth.error!
  let body:unknown
- try{body=await readStrictJson(request,96_000)}
- catch{return studio({error:"Ongeldige editorgegevens."},400)}
+ try{body=await readGodRequestJson(request,96_000)}
+ catch(error){
+  const failure=godRequestJsonFailure(error)
+  return studio({error:failure.status===400?"Ongeldige editorgegevens.":failure.copy},failure.status)
+ }
  const parsed=z.object({role,rules:z.array(rule).max(60)}).safeParse(body)
  const normalized=parsed.success?normalizeGodRoleRules(parsed.data.rules,parsed.data.role):null
  if(!parsed.success||!normalized)return studio({error:"Ongeldige editorgegevens."},400)
@@ -70,7 +76,8 @@ export async function nativeGodRulesPost(
   const result=await (withoutRetry.abortSignal?.(signal)??withoutRetry)
   if(result.data!==null||result.error!==null||signal.aborted)return null
   const read=db.rpc("upt_god_role_rules",{p_token:auth.token!,p_role:wanted})
-  const current=await (read.abortSignal?.(signal)??read)
+  const singleRead=read.retry?.(false)??read
+  const current=await (singleRead.abortSignal?.(signal)??singleRead)
   return current.error?null:findConfirmedGodRoleRules(current.data,wanted,normalized)
  },request.signal).catch(()=>null)
  if(!confirmed)return studio({error:GOD_ROLE_SAVE_UNCONFIRMED},503)

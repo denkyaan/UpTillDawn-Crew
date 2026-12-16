@@ -2,7 +2,7 @@ import { z } from "zod"
 import { authorizeStudio, studioFailure, studioResponse } from "@/lib/god-studio-server"
 import {GOD_ROLE_SAVE_UNCONFIRMED,findConfirmedGodRoleRules,normalizeGodRoleRules,readGodRoleRules} from "@/lib/god-role-rule-receipt"
 import {withRequestDeadline} from "@/lib/request-deadline"
-import {readStrictJson} from "@/lib/strict-json-body"
+import {godRequestJsonFailure,readGodRequestJson} from "@/lib/god-request-json"
 import type { Json } from "@/types/crew-database"
 
 const role=z.enum(["staff","responsible_lead","admin"])
@@ -37,7 +37,13 @@ export async function GET(request:Request){
 export async function POST(request:Request){
   try{
     const {client,token,signal}=await authorizeStudio(request)
-    const body=z.object({role,rules:z.array(rule).max(60)}).safeParse(await readStrictJson(request,96_000).catch(()=>null))
+    let payload:unknown
+    try{payload=await readGodRequestJson(request,96_000)}
+    catch(error){
+      const failure=godRequestJsonFailure(error)
+      return studioResponse({error:failure.status===400?"Ongeldige editorgegevens.":failure.copy},failure.status)
+    }
+    const body=z.object({role,rules:z.array(rule).max(60)}).safeParse(payload)
     const normalized=body.success?normalizeGodRoleRules(body.data.rules,body.data.role):null
     if(!body.success||!normalized)return studioResponse({error:"Ongeldige editorgegevens."},400)
     if(!normalized.length)return studioResponse({ok:true,rules:[]})
