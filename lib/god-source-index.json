@@ -1695,114 +1695,93 @@
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 19,
+    "line": 26,
+    "kind": "a",
+    "label": "{retry}",
+    "handler": "href=\"\""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 30,
     "kind": "functie",
     "label": "GuestlistPage",
     "handler": "GuestlistPage"
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 69,
+    "line": 81,
     "kind": "h1",
     "label": "{copy.title}",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 71,
+    "line": 83,
     "kind": "a",
     "label": "{copy.retry}",
     "handler": "href=\"\""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 72,
+    "line": 84,
     "kind": "form",
     "label": "{copy.choose} {events.map(event=> {event.name} )} {copy.open}",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 73,
+    "line": 85,
     "kind": "select",
     "label": "{copy.choose} {events.map(event=> {event.name} )}",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 77,
+    "line": 89,
     "kind": "button",
     "label": "{copy.open}",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 130,
+    "line": 148,
     "kind": "h1",
     "label": "Inkom & Guestlist",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 134,
+    "line": 152,
     "kind": "form",
     "label": "{fields.event} {events.map(event=> {event.name} )} EVENEMENT OPENEN",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 136,
+    "line": 154,
     "kind": "select",
     "label": "{events.map(event=> {event.name} )}",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 140,
+    "line": 158,
     "kind": "button",
     "label": "EVENEMENT OPENEN",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 146,
+    "line": 164,
     "kind": "h2",
     "label": "Guestlist maken & beheren",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 148,
+    "line": 166,
     "kind": "h2",
     "label": "Guest of artiest toevoegen",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 150,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 152,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 155,
-    "kind": "select",
-    "label": "Guest Artiest",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 162,
-    "kind": "input",
-    "label": "",
     "handler": ""
   },
   {
@@ -1814,28 +1793,21 @@
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 176,
-    "kind": "h2",
-    "label": "Guestlist uit bestand",
+    "line": 170,
+    "kind": "input",
+    "label": "",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 181,
-    "kind": "h2",
-    "label": "Backstage koppeling",
+    "line": 173,
+    "kind": "select",
+    "label": "Guest Artiest",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 183,
-    "kind": "form",
-    "label": "{fields.backstage} Backstage werkplek kiezen… {workplaces.map(workplace=> {workplace.name} )} BACKSTAGE INSTELLEN",
-    "handler": "action={setBackstageWorkplace}"
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 184,
+    "line": 180,
     "kind": "input",
     "label": "",
     "handler": ""
@@ -1843,13 +1815,48 @@
   {
     "file": "app/(app)/guestlist/page.tsx",
     "line": 186,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 194,
+    "kind": "h2",
+    "label": "Guestlist uit bestand",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 199,
+    "kind": "h2",
+    "label": "Backstage koppeling",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 202,
+    "kind": "form",
+    "label": "{fields.backstage} Backstage werkplek kiezen… {workplaces.map(workplace=> {workplace.name} )} BACKSTAGE INSTELLEN",
+    "handler": "action={setBackstageWorkplace}"
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 203,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 205,
     "kind": "select",
     "label": "Backstage werkplek kiezen… {workplaces.map(workplace=> {workplace.name} )}",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 191,
+    "line": 210,
     "kind": "button",
     "label": "BACKSTAGE INSTELLEN",
     "handler": ""

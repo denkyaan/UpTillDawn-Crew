@@ -9,12 +9,23 @@ import {GuestlistCreateForm} from '@/components/crew/guestlist-create-form'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {requestUiLocale} from '@/lib/server-locale'
 import {guestlistFieldCopy,guestlistScopeCopy} from '@/lib/events/guestlist-scope-copy'
+import {withRequestDeadline} from '@/lib/request-deadline'
 
 export const dynamic='force-dynamic'
 
 type EventRow={id:string;name:string;status:string;start_at:string;end_at:string}
 
 const eventIdPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+const readGuestlist=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
+  withRequestDeadline(4200,load).catch(()=>null)
+
+function GuestlistReadRetry({part,message,retry}:{part:string;message:string;retry:string}){
+  return <section data-guestlist-read-retry={part} data-no-translate className="space-y-2 rounded-xl border p-4">
+    <p role="status">{message}</p>
+    <a href="" className="inline-flex rounded-lg border px-3 py-2 font-semibold">{retry}</a>
+  </section>
+}
 
 export default async function GuestlistPage({
   searchParams,
@@ -29,33 +40,34 @@ export default async function GuestlistPage({
 
   let events:EventRow[]=[]
   let eventLoadError=false
-  let guestlistLoadError=false
-  let backstageLoadError=false
   let ownShifts:Array<{event_id:string;scheduled_start:string;scheduled_end:string;status:string;response_status:string}>=[]
   let ownResponsible:Array<{event_id:string}>=[]
 
   if(isAdmin){
-    const {data,error}=await s.from('events').select('id,name,status,start_at,end_at').neq('status','archived').order('start_at')
-    eventLoadError=Boolean(error)
-    events=(data||[]) as EventRow[]
+    const result=await readGuestlist(signal=>s.from('events').select('id,name,status,start_at,end_at')
+      .neq('status','archived').order('start_at').abortSignal(signal))
+    eventLoadError=!!result?.error||!Array.isArray(result?.data)
+    if(!eventLoadError)events=result!.data as EventRow[]
   }else{
     const [shiftResult,responsibleResult,memberResult]=await Promise.all([
-      s.from('shifts').select('event_id,scheduled_start,scheduled_end,status,response_status').eq('user_id',current.id).neq('status','cancelled').neq('response_status','declined'),
-      s.from('responsible_assignments').select('event_id').eq('user_id',current.id),
-      s.from('event_members').select('event_id').eq('user_id',current.id),
+      readGuestlist(signal=>s.from('shifts').select('event_id,scheduled_start,scheduled_end,status,response_status')
+        .eq('user_id',current.id).neq('status','cancelled').neq('response_status','declined').abortSignal(signal)),
+      readGuestlist(signal=>s.from('responsible_assignments').select('event_id').eq('user_id',current.id).abortSignal(signal)),
+      readGuestlist(signal=>s.from('event_members').select('event_id').eq('user_id',current.id).abortSignal(signal)),
     ])
-    eventLoadError=Boolean(shiftResult.error||responsibleResult.error||memberResult.error)
-    ownShifts=(shiftResult.data||[]) as typeof ownShifts
-    ownResponsible=(responsibleResult.data||[]) as typeof ownResponsible
+    eventLoadError=[shiftResult,responsibleResult,memberResult].some(result=>result?.error||!Array.isArray(result?.data))
+    ownShifts=Array.isArray(shiftResult?.data)?shiftResult.data:[]
+    ownResponsible=Array.isArray(responsibleResult?.data)?responsibleResult.data:[]
     const ids=[...new Set([
       ...ownShifts.map(row=>row.event_id),
       ...ownResponsible.map(row=>row.event_id),
-      ...(memberResult.data||[]).map(row=>row.event_id),
+      ...(Array.isArray(memberResult?.data)?memberResult.data:[]).map(row=>row.event_id),
     ])]
-    if(ids.length){
-      const {data,error}=await s.from('events').select('id,name,status,start_at,end_at').in('id',ids).neq('status','archived').order('start_at')
-      eventLoadError=eventLoadError||Boolean(error)
-      events=(data||[]) as EventRow[]
+    if(!eventLoadError&&ids.length){
+      const result=await readGuestlist(signal=>s.from('events').select('id,name,status,start_at,end_at')
+        .in('id',ids).neq('status','archived').order('start_at').abortSignal(signal))
+      eventLoadError=!!result?.error||!Array.isArray(result?.data)
+      if(!eventLoadError)events=result!.data as EventRow[]
     }
   }
 
@@ -84,22 +96,31 @@ export default async function GuestlistPage({
     || ownResponsible.some(row=>row.event_id===selected.id)
     || ownShifts.some(row=>row.event_id===selected.id&&Date.parse(row.scheduled_start)<=now&&Date.parse(row.scheduled_end)>=now)
 
-  const [entriesResult,checklistResult]=await Promise.all([
-    s.from('event_guestlist_entries')
+  const settingsReads=isAdmin?Promise.all([
+    readGuestlist(signal=>s.from('workplaces').select('id,name').eq('event_id',selected.id)
+      .eq('is_active',true).order('name').abortSignal(signal)),
+    readGuestlist(signal=>s.from('event_guestlist_settings').select('backstage_workplace_id')
+      .eq('event_id',selected.id).abortSignal(signal).maybeSingle()),
+  ]):null
+  const [entriesResult,checklistResult,settings]=await Promise.all([
+    readGuestlist(signal=>s.from('event_guestlist_entries')
       .select('id,event_id,name,entry_type,spots_total,spots_checked_in,notes,source,source_document_name,last_checked_in_at,arrival_notified_at')
       .eq('event_id',selected.id)
       .eq('is_active',true)
       .order('entry_type')
-      .order('name'),
-    s.from('artist_backstage_checklists')
+      .order('name').abortSignal(signal)),
+    readGuestlist(signal=>s.from('artist_backstage_checklists')
       .select('guestlist_entry_id,event_id,drinks,hospitality_notes,drinks_ready,artist_received,drinks_ready_at,artist_received_at')
-      .eq('event_id',selected.id),
+      .eq('event_id',selected.id).abortSignal(signal)),
+    settingsReads,
   ])
 
-  guestlistLoadError=Boolean(entriesResult.error)
-  backstageLoadError=Boolean(checklistResult.error)
-  const entries=(entriesResult.data||[]) as GuestlistEntry[]
-  const checklist=(checklistResult.data||[]) as ArtistChecklistRow[]
+  const guestlistLoadError=!!entriesResult?.error||!Array.isArray(entriesResult?.data)||
+    entriesResult.data.some(row=>!row||row.event_id!==selected.id)
+  const backstageLoadError=!!checklistResult?.error||!Array.isArray(checklistResult?.data)||
+    checklistResult.data.some(row=>!row||row.event_id!==selected.id)
+  const entries=(guestlistLoadError?[]:entriesResult!.data) as GuestlistEntry[]
+  const checklist=(backstageLoadError?[]:checklistResult!.data) as ArtistChecklistRow[]
   const artists=entries.filter(entry=>entry.entry_type==='artist').map(entry=>({
     id:entry.id,
     name:entry.name,
@@ -109,20 +130,17 @@ export default async function GuestlistPage({
   let workplaces:Array<{id:string;name:string}>=[]
   let workplaceContextName:string|null=null
   let backstageWorkplaceId=''
-  if(isAdmin){
-    const [workplaceResult,settingsResult]=await Promise.all([
-      s.from('workplaces').select('id,name').eq('event_id',selected.id).eq('is_active',true).order('name'),
-      s.from('event_guestlist_settings').select('backstage_workplace_id').eq('event_id',selected.id).maybeSingle(),
-    ])
-    workplaces=workplaceResult.data||[]
+  let settingsLoadError=false
+  if(settings){
+    const [workplaceResult,settingsResult]=settings
+    settingsLoadError=!!workplaceResult?.error||!Array.isArray(workplaceResult?.data)||!settingsResult||!!settingsResult.error
+    workplaces=Array.isArray(workplaceResult?.data)?workplaceResult.data:[]
     workplaceContextName=params.workplace?workplaces.find(workplace=>workplace.id===params.workplace)?.name||null:null
-    backstageWorkplaceId=settingsResult.data?.backstage_workplace_id||''
+    backstageWorkplaceId=settingsLoadError?'':settingsResult?.data?.backstage_workplace_id||''
   }
 
-  const locale=await requestUiLocale(), fields=guestlistFieldCopy[locale]
+  const locale=await requestUiLocale(), fields=guestlistFieldCopy[locale], copy=guestlistScopeCopy[locale]
   return <main className="mx-auto max-w-6xl space-y-6 p-4 pb-28 md:p-8">
-    {guestlistLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Guestlist kon tijdelijk niet volledig worden geladen. De pagina blijft beschikbaar zodat je opnieuw kunt proberen.</p>}
-    {backstageLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Backstage-checklist kon tijdelijk niet volledig worden geladen.</p>}
 
     <header className="space-y-3">
       <div>
@@ -180,6 +198,7 @@ export default async function GuestlistPage({
       <article className="space-y-3 rounded-2xl border p-4 lg:col-span-2">
         <h2 className="text-xl font-black">Backstage koppeling</h2>
         <p className="text-sm text-muted-foreground">Bij de eerste check-in van een artiest krijgt de verantwoordelijke van deze werkplek direct: “Artiest - naam, is aangekomen.” Dezelfde tekst wordt in de backstagechat geplaatst.</p>
+        {settingsLoadError?<GuestlistReadRetry part="settings" message={copy.settingsFailed} retry={copy.retry}/>:
         <form action={setBackstageWorkplace} className="flex flex-col gap-2 sm:flex-row">
           <input type="hidden" name="event_id" value={selected.id}/>
           <label className="grid min-w-0 flex-1 gap-1"><span className="text-sm font-semibold">{fields.backstage}</span>
@@ -189,21 +208,23 @@ export default async function GuestlistPage({
             </select>
           </label>
           <button className="rounded-xl border px-4 py-3 font-bold">BACKSTAGE INSTELLEN</button>
-        </form>
+        </form>}
       </article>
     </section>}
 
     {isAdmin&&<PlatformAiAssistant eventId={selected.id} contextKey="guestlist" contextLabel={'Guestlist · '+selected.name}/>}
 
+    {guestlistLoadError?<GuestlistReadRetry part="entries" message={copy.rowsFailed} retry={copy.retry}/>:
     <GuestlistEntranceClient
       key={selected.id}
       eventId={selected.id}
       initialEntries={entries}
       canCheckIn={canCheckIn}
       canManage={isAdmin}
-    />
+    />}
 
-    {(isAdmin||checklist.length>0)&&<BackstageArtistChecklist
+    {backstageLoadError?<GuestlistReadRetry part="backstage" message={copy.backstageFailed} retry={copy.retry}/>:
+    !guestlistLoadError&&(isAdmin||checklist.length>0)&&<BackstageArtistChecklist
       key={'backstage-'+selected.id}
       eventId={selected.id}
       artists={artists}
