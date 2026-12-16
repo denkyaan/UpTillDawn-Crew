@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import {createServer} from "node:http"
 import {build} from "esbuild"
 import {chromium} from "playwright"
+import {parseGeoapifySuggestions,unavailableGeoapifySuggestions} from "../lib/geoapify-suggestions.ts"
 
 const writes=[]
 const {outputFiles}=await build({
@@ -29,6 +30,14 @@ const server=createServer((req,res)=>{
   const q=url.searchParams.get("q")
   writes.push([q,url.searchParams.get("lang")])
   res.setHeader("content-type","application/json")
+  if(q?.startsWith("Provider incomplete ")){
+   const first=writes.filter(([text])=>text===q).length===1
+   const fixture={place_id:"real-parser-fixture",formatted:"Recovery Street 9, 1000 Fixture City",
+    lat:50.8,lon:4.3,street:"Recovery Street",housenumber:"9",postcode:"1000",city:"Fixture City",country_code:"be"}
+   const parsed=parseGeoapifySuggestions({results:first?[null]:[null,fixture]},6)
+   if(parsed===null){res.statusCode=502;return res.end(JSON.stringify({error:unavailableGeoapifySuggestions}))}
+   return res.end(JSON.stringify({results:parsed}))
+  }
   if(q?.startsWith("Broken search")&&writes.filter(([text])=>text===q).length===1){
    return res.end(JSON.stringify({results:{incorrect:"not an array"}}))
   }
@@ -178,6 +187,17 @@ try{
     if(query==="Event")assert.equal(await value(event,"latitude"),"","bad or retried results are not selected")
     if(query==="Billing")assert.equal(await value(billing,"postal_code"),"1000")
    }
+   const serviceQuery="Provider incomplete "+lang+" "+mobile
+   await profileAddress.fill(serviceQuery)
+   await profile.locator('[data-address-lookup-failed]').waitFor({timeout:2000})
+   assert.equal(await profileAddress.inputValue(),serviceQuery)
+   const serviceRetry=profile.getByRole('button',{name:retryLabel,exact:true})
+   if(mobile)await serviceRetry.tap();else await serviceRetry.press('Enter')
+   const recovered=profile.getByRole('option')
+   await recovered.waitFor({timeout:2000})
+   if(mobile)await recovered.tap();else await recovered.click()
+   assert.equal(await value(profile,"address"),"Recovery Street 9, 1000 Fixture City")
+   assert.deepEqual(writes.filter(([q])=>q===serviceQuery),[[serviceQuery,lang],[serviceQuery,lang]])
    const driver=page.locator("#driver")
    const template=page.locator("#template")
    await driver.locator("summary").click()

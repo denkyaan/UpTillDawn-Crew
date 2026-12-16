@@ -61,7 +61,7 @@ test('autocomplete normalizes response fields, rejects missing coordinates, and 
 })
 
 test('an unknown language uses Dutch; an invalid low limit still asks for one result',async t=>{
- const f=fixture(t,[Response.json({})])
+ const f=fixture(t,[Response.json({results:[]})])
  assert.deepEqual(await autocompleteGeoapify('Test','xx',0),[])
  assert.equal(f[0].searchParams.get('lang'),'nl')
  assert.equal(f[0].searchParams.get('limit'),'1')

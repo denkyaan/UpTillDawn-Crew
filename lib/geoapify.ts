@@ -1,62 +1,14 @@
 import "server-only"
 
-export type GeoapifyLocation = {
-  id: string
-  name: string
-  formatted: string
-  addressLine1: string
-  addressLine2: string
-  latitude: number
-  longitude: number
-  resultType: string
-  streetAddress: string
-  postalCode: string
-  city: string
-  countryCode: string
-}
+import type {AddressSuggestion} from './address-suggestions.ts'
+import {parseGeoapifySuggestions,unavailableGeoapifySuggestions} from './geoapify-suggestions.ts'
 
-type RawLocation = {
-  place_id?: string
-  name?: string
-  formatted?: string
-  address_line1?: string
-  address_line2?: string
-  lat?: number
-  lon?: number
-  result_type?: string
-  street?: string
-  housenumber?: string
-  postcode?: string
-  city?: string
-  town?: string
-  village?: string
-  country_code?: string
-}
+export type GeoapifyLocation = AddressSuggestion
 
 function apiKey(){
   const key=process.env.GEOAPIFY_API_KEY?.trim()
   if(!key) throw new Error("Locatiezoeker is nog niet geconfigureerd.")
   return key
-}
-
-function normalize(item:RawLocation,index:number):GeoapifyLocation|null{
-  if(typeof item.lat!=="number"||typeof item.lon!=="number")return null
-  const formatted=item.formatted||[item.address_line1,item.address_line2].filter(Boolean).join(", ")
-  if(!formatted)return null
-  return {
-    id:item.place_id||`${item.lat}:${item.lon}:${index}`,
-    name:item.name||item.address_line1||formatted,
-    formatted,
-    addressLine1:item.address_line1||item.name||formatted,
-    addressLine2:item.address_line2||"",
-    latitude:item.lat,
-    longitude:item.lon,
-    resultType:item.result_type||"unknown",
-    streetAddress:[item.street,item.housenumber].filter(Boolean).join(" ").trim()||item.address_line1||"",
-    postalCode:item.postcode||"",
-    city:item.city||item.town||item.village||"",
-    countryCode:/^[a-z]{2}$/i.test(item.country_code||"")?item.country_code!.toUpperCase():"",
-  }
 }
 
 async function request(path:"autocomplete"|"search",text:string,lang:string,limit:number){
@@ -72,11 +24,11 @@ async function request(path:"autocomplete"|"search",text:string,lang:string,limi
     cache:"no-store",
     signal:AbortSignal.timeout(8_000),
   })
-  if(!response.ok)throw new Error("Locaties konden niet worden opgezocht.")
-  const payload=await response.json() as {results?:RawLocation[]}
-  return (payload.results||[])
-    .map(normalize)
-    .filter((value):value is GeoapifyLocation=>Boolean(value))
+  if(!response.ok)throw new Error(unavailableGeoapifySuggestions)
+  const payload:unknown=await response.json().catch(()=>null)
+  const results=parseGeoapifySuggestions(payload,limit)
+  if(results===null)throw new Error(unavailableGeoapifySuggestions)
+  return results
 }
 
 export async function autocompleteGeoapify(text:string,lang="nl",limit=6){

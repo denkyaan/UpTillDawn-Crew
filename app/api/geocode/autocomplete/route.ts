@@ -11,11 +11,11 @@ export async function GET(request:NextRequest){
   const {data:{user}}=await s.auth.getUser()
   if(!user)return NextResponse.json({error:"Aanmelden vereist."},{status:401,headers:{"Cache-Control":"no-store"}})
 
-  const {data:isApproved}=await s.rpc("upt_is_approved")
+  const {data:isApproved,error:approvalError}=await s.rpc("upt_is_approved")
   // Address autocomplete is part of each approved user's own profile flow.
   // Role authorization belongs to profile mutation RPCs, not this read-only
   // suggestion endpoint; Staff and Responsible must be able to complete it.
-  if(!isApproved){
+  if(approvalError||isApproved!==true){
     return NextResponse.json({error:"Geen toegang."},{status:403,headers:{"Cache-Control":"no-store"}})
   }
 

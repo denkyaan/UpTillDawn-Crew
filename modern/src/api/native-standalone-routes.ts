@@ -6,6 +6,8 @@ import {serializeCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {resolveVisiblePortals,type Portal} from "../../../lib/portal-access.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
+import {parseGeoapifySuggestions,unavailableGeoapifySuggestions} from "../../../lib/geoapify-suggestions.ts"
+export {normalizeGeoapifyRow} from "../../../lib/geoapify-suggestions.ts"
 import {readBoundedUpstreamJson} from "./native-bounded-upstream.ts"
 import {searchBelgianAddresses} from "./native-belgian-address.ts"
 import type {VerifiedIdentity} from "../shared/identity.ts"
@@ -57,47 +59,24 @@ export async function nativeFacebookEventResponse(
  },{status:422})}
 }
 
-type RawLocation={
- place_id?:string;name?:string;formatted?:string;
- address_line1?:string;address_line2?:string;lat?:number;lon?:number;
- result_type?:string;street?:string;housenumber?:string;postcode?:string;
- city?:string;town?:string;village?:string;country_code?:string
-}
-export function normalizeGeoapifyRow(row:RawLocation,index:number){
- if(typeof row.lat!=="number"||typeof row.lon!=="number"||
-  !Number.isFinite(row.lat)||!Number.isFinite(row.lon))return null
- const formatted=row.formatted||[row.address_line1,row.address_line2].filter(Boolean).join(", ")
- if(!formatted)return null
- return {
-  id:row.place_id||`${row.lat}:${row.lon}:${index}`,
-  name:row.name||row.address_line1||formatted,
-  formatted,addressLine1:row.address_line1||row.name||formatted,
-  addressLine2:row.address_line2||"",
-  latitude:row.lat,longitude:row.lon,
-  resultType:row.result_type||"unknown",
-  streetAddress:[row.street,row.housenumber].filter(Boolean).join(" ").trim()||row.address_line1||"",
-  postalCode:row.postcode||"",city:row.city||row.town||row.village||"",
-  countryCode:/^[a-z]{2}$/i.test(row.country_code||"")?row.country_code!.toUpperCase():""
- }
-}
 const result=(body:unknown,status=200,headers?:HeadersInit)=>
  Response.json(body,{status,headers:{"Cache-Control":"no-store",...headers}})
 async function providerResponse(url:string){
  const response=await fetch(url,{headers:{Accept:"application/json"},
   cache:"no-store",signal:AbortSignal.timeout(8000)})
- if(!response.ok)throw Error("Locaties konden niet worden opgezocht.")
+ if(!response.ok)throw Error(unavailableGeoapifySuggestions)
  // Never buffer a huge/malformed provider response in Worker memory.
- const data=await readBoundedUpstreamJson(response,256*1024) as {results?:RawLocation[]}|null
- if(!data)throw Error("Locaties konden niet worden opgezocht.")
- if(!Array.isArray(data.results))return []
- return data.results.slice(0,6).map(normalizeGeoapifyRow).filter(x=>x!==null)
+ const data=await readBoundedUpstreamJson(response,256*1024)
+ const results=parseGeoapifySuggestions(data,6)
+ if(results===null)throw Error(unavailableGeoapifySuggestions)
+ return results
 }
 export async function nativeGeoapifyAutocompleteResponse(
  db:SupabaseClient,request:Request,keySource:string|(()=>Promise<string>),keylessBelgian=false
 ):Promise<Response>{
  // Validate approved identity and input before calling the per-user limiter or provider.
  const {data:approved,error:approvalError}=await db.rpc("upt_is_approved")
- if(approvalError||approved!==true)return forbidden()
+ if(approvalError||approved!==true)return result({error:"Geen toegang."},403)
  const u=new URL(request.url)
  const query=(u.searchParams.get("q")||"").trim()
  const lang=(u.searchParams.get("lang")||"nl").slice(0,2).toLowerCase()

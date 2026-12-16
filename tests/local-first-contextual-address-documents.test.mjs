@@ -69,9 +69,12 @@ test("administration documents route is event-scoped and reuses the existing sec
 })
 test("geoapify provides validated structured fields without client exposure of secrets",()=>{
  const source=read("lib/geoapify.ts")
- for(const name of ["streetAddress","postalCode","city","countryCode"])assert.ok(source.includes(name),name)
+ const parser=read("lib/geoapify-suggestions.ts")
+ for(const name of ["streetAddress","postalCode","city","countryCode"])assert.ok(parser.includes(name),name)
  assert.match(source,/process.env.GEOAPIFY_API_KEY/)
- assert.match(source,/country_code/)
+ assert.match(source,/parseGeoapifySuggestions\(payload,limit\)/)
+ assert.match(parser,/country_code/)
+ assert.doesNotMatch(parser,/GEOAPIFY_API_KEY|fetch\(/)
 })
 
 test("unavailable online lookup leaves the profile address editable and date inputs fit the form",()=>{
