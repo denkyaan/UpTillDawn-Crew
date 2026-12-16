@@ -11,12 +11,16 @@ const request=(path,body,headers={})=>new Request(origin+path,{
  method:"POST",headers:{Origin:origin,"Content-Type":"application/json",...headers},
  body:JSON.stringify(body)
 })
-function fixture({session=true,secret="private-credential",databaseSecret="db-management-credential"}={}){
+function fixture({session=true,secret="private-fixture-credential",credentialError=null,databaseSecret="db-management-credential"}={}){
  const calls=[]
- const db={rpc:async(name,args)=>{
+ const db={rpc:(name,args)=>{
   calls.push({name,args})
   if(name==="upt_god_session_valid")return {data:session,error:null}
-  if(name==="upt_god_repository_secret")return {data:secret,error:null}
+  if(name==="upt_god_repository_secret"){
+   const q={retry(value){assert.equal(value,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:secret,error:credentialError})}}
+   return q
+  }
   if(name==="upt_god_database_secret")return {data:databaseSecret,error:null}
   if(["upt_god_database_connect","upt_god_database_disconnect"].includes(name))
    return {data:true,error:null}
@@ -263,4 +267,25 @@ test("validated Maker Main publish reaches the exact synthetic merge only for th
   assert.equal(seen[3][1].method,"PUT")
   assert.deepEqual(JSON.parse(seen[3][1].body),{sha:a,merge_method:"squash"})
  }finally{globalThis.fetch=original}
+})
+
+
+test('source changes distinguish unavailable GitHub credentials from absent credentials before fetching', async()=>{
+ const original=globalThis.fetch
+ let fetched=0
+ globalThis.fetch=async()=>{fetched++;throw Error('No external fixture request expected')}
+ try {
+  for(const [options,expected] of [
+   [{secret:null},428],[{secret:{}},503],
+   [{secret:'fixture-private-repository-key\r\n'},503],
+   [{credentialError:{message:'do-not-expose-this-fixture'}},503],
+  ]){
+   const f=fixture(options)
+   const result=await source(f,{action:'restore',base:a,target:b})
+   assert.equal(result.status,expected)
+   assert.doesNotMatch(await result.text(),/do-not-expose-this-fixture|fixture-private-repository-key/)
+   assert.deepEqual(f.calls.map(x=>x.name),['upt_god_session_valid','upt_god_repository_secret'])
+  }
+  assert.equal(fetched,0)
+ }finally {globalThis.fetch=original}
 })

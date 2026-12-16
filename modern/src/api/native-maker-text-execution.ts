@@ -1,3 +1,4 @@
+import {godRepositoryCredential} from "../../../lib/god-repository-credential.ts"
 import {awaitMakerProposal,MakerProposalWaitError} from "../../../lib/maker-proposal-wait.ts"
 // Native original God Mode natural-language source proposals. This route
 // never commits/publishes changes or contacts a Production database.
@@ -109,11 +110,14 @@ function model(ai:MakerAI|undefined){
  if(!ai)throw new MakerExecutionError("De AI-programmeur is niet beschikbaar op deze omgeving.",503)
  return ai
 }
-async function keyFor(db:Db,token:string){
- const {data,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
- if(error||typeof data!=="string"||!data)
-  throw new MakerExecutionError("Koppel eerst GitHub in God Mode.",428)
- return data
+async function keyFor(db:Db,token:string,parent:AbortSignal){
+ const result=await godRepositoryCredential(signal=>{
+  const query=db.rpc("upt_god_repository_secret",{p_token:token})
+  return query.retry(false).abortSignal(signal)
+ },parent)
+ if(result.status==="unavailable")throw new MakerExecutionError("De repositorykoppeling kon niet worden gelezen.",503)
+ if(result.status==="missing")throw new MakerExecutionError("Koppel eerst GitHub in God Mode.",428)
+ return result.key
 }
 export async function nativeMakerTextExecution(
  db:Db,request:Request,cookies:string,env:ManagedGodGitHubBindings&{SUPABASE_URL:string},ai?:MakerAI
@@ -122,7 +126,7 @@ export async function nativeMakerTextExecution(
   const token=await makerAuthorization(db,request,cookies,env)
   const body=requestSchema.safeParse(await makerRequestBody(request,16_384))
   if(!body.success)return makerJson({error:"Ongeldige AI-opdracht."},400)
-  const {credential}=await godProposalReadCredential(()=>keyFor(db,token),env,env.SUPABASE_URL)
+  const {credential}=await godProposalReadCredential(()=>keyFor(db,token,request.signal),env,env.SUPABASE_URL)
   const version=await awaitMakerProposal(request,signal=>makerGithubRead("/git/ref/heads/main",credential,signal)) as
    {object?:{sha?:unknown}}
   const parsedHead=headSchema.safeParse(version?.object?.sha)

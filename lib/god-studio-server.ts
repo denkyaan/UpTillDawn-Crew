@@ -1,3 +1,4 @@
+import {godRepositoryCredential} from '@/lib/god-repository-credential'
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from '@/lib/god-session-check'
 import {getCloudflareContext} from '@opennextjs/cloudflare'
 import type {ManagedGodGitHubBindings} from '@/lib/god-managed-github-read'
@@ -23,14 +24,15 @@ export async function authorizeStudio(request: Request) {
   const state=await godSessionState(signal=>client.rpc('upt_god_session_valid',{p_token:token}).retry(false).abortSignal(signal),request.signal)
   if(state==='unavailable')throw new StudioError(GOD_SESSION_UNAVAILABLE,503)
   if(state==='expired')throw new StudioError('God Mode sessie verlopen.',401)
-  return {client, token}
+  return {client, token, signal:request.signal}
 }
 
 export async function repositoryCredential(context: Awaited<ReturnType<typeof authorizeStudio>>) {
-  const {data, error} = await context.client.rpc('upt_god_repository_secret', {p_token: context.token})
-  if (error) throw new StudioError('De repositorykoppeling kon niet worden gelezen.', 503)
-  if (!data) throw new StudioError('Koppel GitHub in het tabblad Koppeling om code op te slaan.', 428)
-  return data
+  const result=await godRepositoryCredential(signal=>context.client.rpc('upt_god_repository_secret',
+    {p_token:context.token}).retry(false).abortSignal(signal),context.signal)
+  if(result.status==='unavailable')throw new StudioError('De repositorykoppeling kon niet worden gelezen.',503)
+  if(result.status==='missing')throw new StudioError('Koppel GitHub in het tabblad Koppeling om code op te slaan.',428)
+  return result.key
 }
 
 export async function github<T>(path: string, credential?: string, method = 'GET', body?: unknown, signal=AbortSignal.timeout(25_000)): Promise<T> {

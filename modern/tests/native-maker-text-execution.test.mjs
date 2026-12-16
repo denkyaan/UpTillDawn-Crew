@@ -15,12 +15,16 @@ const requests=(body,headers={})=>new Request(origin+"/api/god/text-execution",{
  method:"POST",headers:{"Content-Type":"application/json",Origin:origin,...headers},
  body:JSON.stringify(body)
 })
-const makeDb=({valid=true,credential="secure-github-token",markError=null}={})=>{
+const makeDb=({valid=true,credential="secure-github-test-token",credentialError=null,markError=null}={})=>{
  const calls=[]
- const db={rpc:async(name,args)=>{
+ const db={rpc:(name,args)=>{
   calls.push({name,args})
   if(name==="upt_god_session_valid")return {data:valid,error:null}
-  if(name==="upt_god_repository_secret")return {data:credential,error:null}
+  if(name==="upt_god_repository_secret"){
+   const q={retry(value){assert.equal(value,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:credential,error:credentialError})}}
+   return q
+  }
   if(name==="upt_god_error_report_mark_working")return {data:true,error:markError}
   throw Error("Unexpected RPC "+name)
  }}
@@ -92,7 +96,7 @@ test("Maker natural text generates only a reviewable source proposal for exactly
    answer:"Concept, nog niet gepubliceerd.",changes,selectedFiles:[file],
    sourceSelection:"Select relevant Admin source"})
   assert.equal(calls.length,2)
-  assert.ok(n.seen.every(item=>item.authorization==="Bearer secure-github-token"))
+  assert.ok(n.seen.every(item=>item.authorization==="Bearer secure-github-test-token"))
   assert.ok(n.seen.every(item=>!item.url.includes("production")))
   assert.ok(!f.calls.some(x=>x.name.includes("publish")))
   assert.deepEqual(f.calls.map(x=>x.name),[

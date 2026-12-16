@@ -1,3 +1,4 @@
+import {godRepositoryCredential} from "../../../lib/god-repository-credential.ts"
 import {godGitHubRequest,godBoundedJson} from "../../../lib/god-github-read.ts"
 // Original Maker source change proposals, history restore and CI-gated Main
 // publication. No Next/OpenNext or Node Buffer. The public QA write gate in
@@ -46,11 +47,14 @@ async function githubMutation(url:string,credential:string,method:"POST"|"PUT",p
  }))
  return godBoundedJson(response,500_000)
 }
-async function repositoryKey(db:Pick<SupabaseClient,"rpc">,token:string){
- const {data,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
- if(error||typeof data!=="string"||!data)
-  throw new MakerExecutionError("Koppel eerst een GitHub-sleutel in God Mode.",428)
- return data
+async function repositoryKey(db:Pick<SupabaseClient,"rpc">,token:string,parent:AbortSignal){
+ const result=await godRepositoryCredential(signal=>{
+  const query=db.rpc("upt_god_repository_secret",{p_token:token})
+  return query.retry(false).abortSignal(signal)
+ },parent)
+ if(result.status==="unavailable")throw new MakerExecutionError("De repositorykoppeling kon niet worden gelezen.",503)
+ if(result.status==="missing")throw new MakerExecutionError("Koppel eerst een GitHub-sleutel in God Mode.",428)
+ return result.key
 }
 async function mainHead(key:string):Promise<string>{
  const data=await makerGithubRead("/git/ref/heads/main",key) as {object?:{sha?:unknown}}
@@ -147,7 +151,7 @@ export async function nativeMakerSourcePost(
   const token=await makerAuthorization(db,request,cookies,env)
   const parsed=action.safeParse(await makerRequestBody(request,1_800_000))
   if(!parsed.success)return makerJson({error:"Ongeldige wijziging."},400)
-  const key=await repositoryKey(db,token)
+  const key=await repositoryKey(db,token,request.signal)
   const value=parsed.data
   if(value.action==="save")return await save(key,value)
   if(value.action==="restore")return await restore(key,value.target,value.base)
