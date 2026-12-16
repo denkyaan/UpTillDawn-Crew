@@ -5,6 +5,7 @@ import {createClient} from '@/lib/supabase/crew-client'
 import {withRequestDeadline} from '../../lib/request-deadline'
 import {normalizeCatalogDraft,type CatalogTile} from '../../lib/venue/register-catalog'
 import {registerPhotoJpeg} from '../../lib/venue/register-photo'
+import {readRegisterLayoutLibrary,readRegisterLayoutSummary,type RegisterLayoutSummary as LayoutSummary} from '../../lib/venue/register-library-read'
 import {RegisterCatalogEditor} from './register-catalog-editor'
 
 const messages={
@@ -16,7 +17,6 @@ const messages={
 
 type Locale=keyof typeof messages
 type Station='bar'|'merch'
-type LayoutSummary={id:string;name:string;revision:number;isDefault:boolean}
 type MatchState='matched'|'pending'|'ambiguous'
 type LayoutTile=CatalogTile&{stockName?:string;photo?:string;matchState?:MatchState}
 type TileRow={id:string;name:string;stockName?:string|null;menu:string;description:string;color:string|null;price:number;hasPhoto:boolean;matchState?:MatchState}
@@ -33,12 +33,10 @@ const layoutRpcs={
  pick:'upt_register_layout_library_pick_default',
 } as const
 function confirmedSave(value:unknown,expected:{p_layout:string|null;p_name:string;p_revision:number|null}):LayoutSummary|null{
- if(!value||typeof value!=='object'||Array.isArray(value))return null
- const {id,name,revision,isDefault}=value as Record<string,unknown>
- if(typeof id!=='string'||!id||id.length>100||id.trim()!==id||(expected.p_layout!==null&&id!==expected.p_layout)||
-  name!==expected.p_name||typeof revision!=='number'||!Number.isSafeInteger(revision)||revision!==(expected.p_revision??0)+1||
-  typeof isDefault!=='boolean')return null
- return {id,name:expected.p_name,revision,isDefault}
+ const summary=readRegisterLayoutSummary(value)
+ if(!summary||(expected.p_layout!==null&&summary.id!==expected.p_layout)||
+  summary.name!==expected.p_name||summary.revision!==(expected.p_revision??0)+1)return null
+ return summary
 }
 const blank=():LayoutDraft=>({key:crypto.randomUUID(),id:null,name:'',revision:null,isDefault:false,tiles:[],dirty:false})
 
@@ -58,8 +56,9 @@ function write(name:'save'|'pick',args:Record<string,unknown>){
 
 async function list(station:Station,parent?:AbortSignal):Promise<LayoutSummary[]>{
  const response=await withRequestDeadline(layoutReadDeadline,signal=>rpc('list',{p_station:station},signal),parent)
- if(response.error||!Array.isArray(response.data))throw Error('layout library unavailable')
- return response.data as LayoutSummary[]
+ const layouts=readRegisterLayoutLibrary(response.data)
+ if(response.error||layouts===null)throw Error('layout library unavailable')
+ return layouts
 }
 
 function load(id:string,station:Station,parent?:AbortSignal){
@@ -70,7 +69,8 @@ async function readLayout(id:string,station:Station,signal:AbortSignal):Promise<
  const response=await rpc('load',{p_layout:id},signal)
  if(response.error||!response.data||typeof response.data!=='object')throw Error('template unavailable')
  const layout=response.data as LayoutSummary&{station:Station;tiles:TileRow[]}
- if(layout.id!==id||layout.station!==station||!Array.isArray(layout.tiles))throw Error('layout scope mismatch')
+ const summary=readRegisterLayoutSummary(layout)
+ if(!summary||summary.id!==id||layout.station!==station||!Array.isArray(layout.tiles))throw Error('layout scope mismatch')
  const ids=layout.tiles.filter(row=>row.hasPhoto).map(row=>row.id)
  const pictures:Record<string,string>={}
  for(let offset=0;offset<ids.length;offset+=16){
@@ -88,7 +88,7 @@ async function readLayout(id:string,station:Station,signal:AbortSignal):Promise<
   if(!parsed)throw Error('invalid saved tile') // Never silently remove a tile from a subsequent save.
   return {...parsed,id:row.id,stockName:row.stockName??undefined,imageSrc:pictures[row.id],matchState:row.matchState} as LayoutTile
  })
- return {key:crypto.randomUUID(),id:layout.id,name:layout.name,revision:layout.revision,isDefault:layout.isDefault,tiles,dirty:false}
+ return {key:crypto.randomUUID(),...summary,tiles,dirty:false}
 }
 
 export function GlobalRegisterTemplate({locale}:{locale:Locale}){
