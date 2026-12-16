@@ -18,8 +18,8 @@ function safeSpreadsheetText(value: unknown): string {
 
 export async function GET() {
   const s = await createClient()
-  const { data: { user } } = await s.auth.getUser()
-  if (!user) return fail('Aanmelden vereist.', 401)
+  const { data: { user }, error: sessionError } = await s.auth.getUser()
+  if (sessionError || !user) return fail('Aanmelden vereist.', 401)
 
   const [{ data: isApproved, error: approvalError }, { data: isAdmin, error: adminError }] = await Promise.all([
     s.rpc('upt_is_approved'),

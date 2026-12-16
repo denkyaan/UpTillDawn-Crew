@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createRequire} from 'node:module'
-import {resolve} from 'node:path'
-import {build} from 'esbuild'
+import {registerHooks} from 'node:module'
+import {existsSync} from 'node:fs'
+import {nativeWorkSessionsXlsx as main} from '../modern/src/api/native-original-xlsx-exports.ts'
 import {createClient} from '@supabase/supabase-js'
 import ExcelJS from 'exceljs'
 
@@ -16,18 +16,25 @@ const tables={
  [ops]:[{id:user,full_name:'Fixture name'}],
  briefings:Array.from({length:501},(_,i)=>({id:String(i).padStart(3,'0'),event_id:event,required:i===500,version:1})),
 }
-const plugin={name:'signed-hours-fixture',setup(b){
- b.onResolve({filter:/^@\/lib\/supabase\/crew-server$/},()=>({path:'sdk',namespace:'signed-hours-fixture'}))
- b.onLoad({filter:/.*/,namespace:'signed-hours-fixture'},()=>({contents:'export const createClient=async()=>globalThis.__hoursExportDB'}))
- b.onResolve({filter:/^@\//},args=>b.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
-}}
-async function exported(entry,key){
- const {outputFiles}=await build({entryPoints:[entry],platform:'node',bundle:true,format:'cjs',write:false,
-  external:['exceljs','next/server'],plugins:[plugin]})
- const mod={exports:{}}
- new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
- return mod.exports[key]
-}
+const source=new URL('../app/api/uptilldawn/export/route.ts',import.meta.url)
+const libRoot=new URL('../lib/',import.meta.url).href
+const hooks=registerHooks({resolve(id,context,next){
+ const parent=context.parentURL??''
+ if(parent===source.href||parent.startsWith(libRoot)){
+  if(id==='@/lib/supabase/crew-server')return {
+   url:'data:text/javascript,export const createClient=async()=>globalThis.__hoursExportDB',shortCircuit:true,
+  }
+  if(id==='next/server')return next('next/server.js',context)
+  if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',libRoot).href,context)
+  if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)){
+   const candidate=new URL(id+'.ts',parent)
+   if(existsSync(candidate))return next(candidate.href,context)
+  }
+ }
+ return next(id,context)
+}})
+const {GET:next}=await import(source.href).finally(()=>hooks.deregister())
+
 function fixture(mode){
  const calls=[]
  const fetch=async(raw,options)=>{
@@ -54,12 +61,10 @@ function fixture(mode){
   return send(values,200,exact?{'content-range':values.length?`${offset}-${offset+values.length-1}/${visibleTotal}`:`*/${visibleTotal}`}:{})
  }
  const db=createClient('http://127.0.0.1:55323','fixture-only',{global:{fetch},auth:{persistSession:false,autoRefreshToken:false}})
- db.auth.getUser=async()=>({data:{user:{id:user}},error:null})
+ db.auth.getUser=async()=>({data:{user:{id:user}},error:mode==='session-error'?{message:'session unavailable'}:null})
  return {db,calls}
 }
 test('both hours export runtime paths refuse incomplete payroll source data and keep the signed audit',async t=>{
- const next=await exported('app/api/uptilldawn/export/route.ts','GET')
- const main=await exported('modern/src/api/native-original-xlsx-exports.ts','nativeWorkSessionsXlsx')
  for(const runtime of ['Main','Next'])await t.test(runtime,async()=>{
   for(const mode of ['short','duplicate','moved-count','missing-count','failed-read','denied','audit-error','good']){
    const {db,calls}=fixture(mode)
@@ -83,4 +88,15 @@ test('both hours export runtime paths refuse incomplete payroll source data and 
    }finally{delete globalThis.__hoursExportDB}
   }
  })
+})
+
+test('Next hours export fails an uncertain session closed before any payroll reads or audit',async()=>{
+ const {db,calls}=fixture('session-error')
+ globalThis.__hoursExportDB=db
+ try{
+  const response=await next()
+  assert.equal(response.status,401)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.deepEqual(calls,[])
+ }finally{delete globalThis.__hoursExportDB}
 })
