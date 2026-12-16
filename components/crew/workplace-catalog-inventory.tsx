@@ -73,8 +73,8 @@ function EquipmentFields({prefix,item}:{prefix:string;item?:CatalogItem}){
   </>
 }
 
-export function CatalogReadRetry({description}:{description:string}){
-  return <section data-catalog-read-retry className="space-y-2 rounded-xl border p-4">
+export function CatalogReadRetry({description,section='catalog'}:{description:string;section?:'catalog'|'workplaces'|'materials'}){
+  return <section data-catalog-read-retry={section==='catalog'?true:undefined} data-inventory-read-retry={section} className="space-y-2 rounded-xl border p-4">
     <p role="status">{description}</p>
     <a href="" className="inline-flex rounded-lg border px-3 py-2 font-semibold">Opnieuw proberen</a>
   </section>
