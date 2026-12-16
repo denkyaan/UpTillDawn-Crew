@@ -1,3 +1,4 @@
+import {readGodSourceWorkflowChecks} from '@/lib/god-studio-workflow-checks'
 import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,godGitHubConnectionStatus} from '@/lib/god-managed-github-read'
 import { z } from 'zod'
 import { Buffer } from 'node:buffer'
@@ -66,6 +67,7 @@ export async function GET(request: Request) {
       const sha = shaSchema.parse(params.get('sha'))
       const {reader}=await sourceReader()
       const {workflow_runs: runs} = await reader.read<{workflow_runs: Run[]}>(`/actions/runs?head_sha=${sha}&per_page=100`)
+      if(!readGodSourceWorkflowChecks(runs,sha))throw new StudioError('De CI-resultaten konden niet worden geladen.',503)
       return studioResponse({runs: runs.map(({id,name,path,head_sha,status,conclusion,html_url,run_attempt}) => ({id,name,path,head_sha,status,conclusion,html_url,run_attempt}))})
     }
     throw new StudioError('Onbekende actie.')

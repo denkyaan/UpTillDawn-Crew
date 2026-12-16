@@ -14,6 +14,7 @@ import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLoc
 import {editablePath,summarizeChanges,type SourceChange,type SourceEntry,type SourceTarget} from '@/lib/god-studio'
 import {humanizeAppError} from '@/lib/client-error-message'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {readGodSourceWorkflowChecks,type GodSourceWorkflowRun} from '@/lib/god-studio-workflow-checks'
 import {readGodStudioHistory,type GodHistoryCommit as Commit,type GodHistoryPull as Pull} from '@/lib/god-studio-history'
 import {translateGodUi} from '@/lib/ui-translation-catalog-god'
 import {makerIncidentPrompt,pendingMakerIncidents,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
@@ -128,7 +129,7 @@ const githubStatusCopy={
  de:{personal:'Persönliche GitHub-Verbindung',setup:'Persönlichen Token einrichten',link:'GitHub verbinden',unlink:'Trennen',saved:'Persönlicher GitHub-Token gespeichert.',linked:'verbunden',unlinked:'nicht verbunden',unknown:'Status nicht bestätigt',unverified:'Ein GitHub-Token ist gespeichert. Sein Zugriff konnte noch nicht geprüft werden. Du kannst ihn trotzdem ersetzen oder trennen.'},
 } as const
 type Proposal={number:number;url:string;sha:string;branch:string}
-type Run={id:number;name:string;head_sha:string;status:string;conclusion:string|null;html_url:string}
+type Run=GodSourceWorkflowRun
 type PullChecks={number:number;sha:string}&({state:'loading'|'failed'}|{state:'loaded';runs:Run[]})
 type RecoveryReport={
   id:string
@@ -429,8 +430,9 @@ export function GodStudio(){
     setPullChecks({...target,state:'loading'})
     try{
       const data=await withRequestDeadline(12_000,signal=>api<{runs:Run[]}>(`/api/god/source?action=checks&sha=${target.sha}`,undefined,'GET',signal))
-      if(!Array.isArray(data.runs)||data.runs.some(run=>run?.head_sha!==target.sha))throw new Error('Unconfirmed check revision')
-      setPullChecks({...target,state:'loaded',runs:data.runs})
+      const runs=readGodSourceWorkflowChecks(data?.runs,target.sha)
+      if(!runs)throw new Error('Unconfirmed check revision')
+      setPullChecks({...target,state:'loaded',runs})
     }catch{
       setPullChecks({...target,state:'failed'})
     }

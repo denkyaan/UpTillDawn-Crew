@@ -25,7 +25,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
  const sha='a'.repeat(40)
  const request=(suffix='',options)=>new Request('https://crew.uptilldawn.workers.dev/api/god/source'+suffix,options)
  const names=[]
- let requests=[]
+ let requests=[],workflowRows=[]
  globalThis.__makerBindings={MAKER_GITHUB_ENVIRONMENT:'production',MAKER_GITHUB_APP_ID:'12',MAKER_GITHUB_INSTALLATION_ID:'982',
   MAKER_GITHUB_PRIVATE_KEY:generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({format:'pem',type:'pkcs8'})}
  globalThis.__makerRpc=async(name,body)=>{
@@ -45,6 +45,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   })
   assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
   assert.equal(options.method,'GET')
+  if(url.includes('/actions/runs?'))return Response.json({workflow_runs:workflowRows})
   if(url.includes('/git/ref/'))return Response.json({object:{sha}})
   return Response.json({tree:[]})
  }
@@ -87,6 +88,18 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.ok(!JSON.stringify(read).includes('synthetic-managed-next-token'))
   assert.deepEqual(requests.map(x=>x[1]),['POST','GET','GET'])
   requests=[]
+  const workflow={id:73,name:'CI main',path:'.github/workflows/fast-change-validation.yml',head_sha:sha,
+   status:'completed',conclusion:'success',html_url:'https://github.com/denkyaan/UpTillDawn-Crew/actions/runs/73',run_attempt:1}
+  workflowRows=[workflow]
+  const goodRun=await GET(request('?action=checks&sha='+sha))
+  assert.equal(goodRun.status,200)
+  assert.deepEqual(await goodRun.json(),{runs:[workflow]})
+  workflowRows=[{...workflow,name:null}]
+  const malformed=await GET(request('?action=checks&sha='+sha))
+  assert.equal(malformed.status,503)
+  workflowRows=[]
+  requests=[]
+
   const previousRead=globalThis.__makerRpc,previousFetch=globalThis.fetch
   let personalMode='expired'
   globalThis.__makerRpc=async (name,args)=>{

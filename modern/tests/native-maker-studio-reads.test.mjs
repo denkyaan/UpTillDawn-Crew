@@ -119,7 +119,7 @@ test("history and workflow checks preserve source DTO and only retain God Mode P
   if(path.includes("/actions/runs?"))return Response.json({workflow_runs:[
    {id:123,name:"CI main",path:".github/workflows/fast-change-validation.yml",
     head_sha:sha,status:"completed",conclusion:"success",
-    html_url:"https://github.com/test",run_attempt:1,event:"pull_request"}
+    html_url:"https://github.com/denkyaan/UpTillDawn-Crew/actions/runs/123",run_attempt:1,event:"pull_request"}
   ]})
   throw Error("Wrong GitHub URL "+path)
  }

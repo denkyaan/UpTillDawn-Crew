@@ -1,3 +1,4 @@
+import {readGodSourceWorkflowChecks} from "../../../lib/god-studio-workflow-checks.ts"
 import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '../../../lib/god-managed-sql.ts'
 import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,godGitHubConnectionStatus,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {ManagedGodGitHubError} from '../../../lib/god-github-installation.ts'
@@ -176,7 +177,7 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
   catch{return reply({error:"Ongeldige bestandsaanvraag."},400)}
   const {github}=await sourceReader()
   const data=await github.read("/actions/runs?head_sha="+sha+"&per_page=100") as {workflow_runs?:unknown}
-  if(!Array.isArray(data?.workflow_runs))
+  if(!Array.isArray(data?.workflow_runs)||!readGodSourceWorkflowChecks(data.workflow_runs,sha))
    throw new StudioError("De CI-resultaten konden niet worden geladen.",503)
   const runs=data.workflow_runs.map((value:unknown)=>{
    const r=value as Record<string,unknown>
