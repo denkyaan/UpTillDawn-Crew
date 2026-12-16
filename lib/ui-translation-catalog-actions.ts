@@ -248,6 +248,8 @@ const ROWS:Record<string,Row>={
   'Evenement niet gevonden.':{fr:'Événement introuvable.',en:'Event not found.',de:'Event nicht gefunden.'},
   'Het evenement heeft geen bruikbaar adres.':{fr:'L’événement n’a pas d’adresse utilisable.',en:'The event has no usable address.',de:'Das Event hat keine verwendbare Adresse.'},
   'Het ophaal-/afzetadres kon niet worden gevonden.':{fr:'L’adresse de prise en charge/dépôt est introuvable.',en:'The pickup/drop-off address could not be found.',de:'Die Abhol-/Absetzadresse konnte nicht gefunden werden.'},
+  'De rit is geweigerd. Controleer de invoer.':{fr:'Le trajet a été refusé. Vérifiez la saisie.',en:'The trip was rejected. Check your entries.',de:'Die Fahrt wurde abgelehnt. Prüfe deine Eingaben.'},
+  'Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.':{fr:'Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.',en:'Save unconfirmed. Check Tasks before retrying.',de:'Speichern nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.'},
   'Driver-rit kon niet worden aangemaakt.':{fr:'Le trajet chauffeur n’a pas pu être créé.',en:'The Driver trip could not be created.',de:'Die Fahrerfahrt konnte nicht erstellt werden.'},
   'Autoroute kon niet worden berekend.':{fr:'L’itinéraire routier n’a pas pu être calculé.',en:'The driving route could not be calculated.',de:'Die Fahrroute konnte nicht berechnet werden.'},
   'Autorijtijd kon niet worden berekend.':{fr:'Le temps de trajet n’a pas pu être calculé.',en:'The driving time could not be calculated.',de:'Die Fahrzeit konnte nicht berechnet werden.'},

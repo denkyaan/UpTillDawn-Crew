@@ -1,5 +1,6 @@
 'use server'
 
+import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
@@ -1343,12 +1344,24 @@ export async function createDriverTransportTask(fd:FormData){
  const {data:taskId,error:taskError}=await s.rpc('upt_create_assigned_task',{
   p_event:shift.event_id,p_workplace:shift.workplace_id,p_user:shift.user_id,p_title:title,p_description:description,
  })
- check(taskError);if(!taskId)throw new Error('Driver-rit kon niet worden aangemaakt.')
- const {error:detailError}=await s.rpc('upt_set_driver_task_details',{
-  p_task:taskId,p_direction:direction,p_passenger_name:passengerName,p_passenger_phone:passengerPhone,
-  p_address:address,p_scheduled_at:scheduledAt.toISOString(),p_estimated_drive_minutes:driveMinutes,p_notify_at:notifyAt,
+ check(taskError)
+ const parsedTaskId=uuid.safeParse(taskId)
+ if(!parsedTaskId.success)throw new Error(driverTripSaveCopy.nl)
+ const id=parsedTaskId.data
+ const scheduledIso=scheduledAt.toISOString()
+ const proof={task_id:id,direction,guestlist_entry_id:guestlistEntryId??null,
+  scheduled_at:scheduledIso,notify_at:notifyAt,estimated_drive_minutes:driveMinutes,expected_km:expectedKm}
+ const outcome=await confirmDriverTripSave(proof,()=>s.rpc('upt_set_driver_task_details',{
+  p_task:id,p_direction:direction,p_passenger_name:passengerName,p_passenger_phone:passengerPhone,
+  p_address:address,p_scheduled_at:scheduledIso,p_estimated_drive_minutes:driveMinutes,p_notify_at:notifyAt,
   p_expected_km:expectedKm,p_guestlist_entry:guestlistEntryId,
- })
- if(detailError){await s.from('tasks').delete().eq('id',taskId);check(detailError)}
+ }),signal=>s.from('driver_task_details').select('task_id,direction,guestlist_entry_id,scheduled_at,notify_at,estimated_drive_minutes,expected_km')
+  .eq('task_id',id).retry(false).abortSignal(signal).maybeSingle())
+ if(outcome==='rejected'){
+  const {error}=await s.from('tasks').delete().eq('id',id)
+  if(error)throw new Error(driverTripSaveCopy.nl)
+  throw new Error('De rit is geweigerd. Controleer de invoer.')
+ }
+ if(outcome==='unconfirmed')throw new Error(driverTripSaveCopy.nl)
  await revalidatePath('/workplaces');await revalidatePath('/tasks')
 }

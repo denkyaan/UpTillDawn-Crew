@@ -1,0 +1,97 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+
+const context='globalThis.driverTripOriginalFixture'
+const stubs={
+ '@/lib/supabase/crew-server':'export const createClient=async()=>'+context+'.db',
+ '@/lib/save-success':'export const revalidatePath=async path=>'+context+'.effects.push(path);export const markSaveSuccess=async()=>{}',
+ '@/lib/actions/auth':'export const getCurrentUser=async()=>{throw Error("unexpected lookup")}',
+ '@/lib/geoapify':'export const geocodeGeoapify=async()=>{throw Error("no real provider")};export const drivingRouteGeoapify=geocodeGeoapify',
+ 'next/navigation':'export const redirect=()=>{throw Error("unexpected navigation")}',
+ 'server-only':'export {}',
+}
+const hook=registerHooks({resolve(id,s,next){
+ if(stubs[id])return {url:'data:text/javascript,'+encodeURIComponent(stubs[id]),shortCircuit:true}
+ if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,s)
+ return next(id,s)
+}})
+const {createDriverTransportTask}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
+
+const id=i=>'10000000-0000-4000-8000-'+String(i).padStart(12,'0')
+const [driver,shift,event,desk,task]=[1,2,3,4,5].map(id)
+const shiftRow={id:shift,event_id:event,workplace_id:desk,user_id:driver,status:'confirmed',workplaces:{name:'Driver'},events:{address:'Event fixture'}}
+const saved={task_id:task,direction:'pickup',guestlist_entry_id:null,scheduled_at:'2034-01-02T18:45:00.000Z',
+ notify_at:'2034-01-02T18:05:00.000Z',estimated_drive_minutes:25,expected_km:10.4}
+const form=()=>new FormData()
+function input(values={}){
+ const data=form()
+ for(const [key,value] of Object.entries({shift_id:shift,direction:'pickup',passenger_name:'Fixture artist',passenger_phone:'0123 456 789',
+  address:'Fixture street',scheduled_at:'2034-01-02T19:45',manual_travel_minutes:'25',manual_route_km:'10.4',...values}))
+  data.set(key,value)
+ return data
+}
+async function fixture(t,{detail={data:null,error:null},read={data:saved,error:null},created=task,cleanup={error:null},shiftData=shiftRow,approved=true}={}){
+ const calls=[],effects=[]
+ globalThis.driverTripOriginalFixture={effects,db:{
+  auth:{getUser:async()=>({data:{user:{id:driver}},error:null})},
+  rpc:async(name,args)=>{
+   if(name==='upt_is_approved'||name==='upt_is_admin')return {data:approved,error:null}
+   calls.push([name,args])
+   if(name==='upt_create_assigned_task')return {data:created,error:null}
+   assert.equal(name,'upt_set_driver_task_details')
+   if(detail instanceof Error)throw detail
+   return detail
+  },
+  from:table=>{
+   const query={
+    select:()=>query,
+    eq:(column,value)=>{calls.push([table,column,value]);return query},
+    single:async()=>{assert.equal(table,'shifts');return {data:shiftData,error:null}},
+    retry:value=>{assert.equal(value,false);return query},
+    abortSignal:signal=>{assert.equal(signal.aborted,false);return query},
+    maybeSingle:async()=>{assert.equal(table,'driver_task_details');return read},
+    delete:()=>{assert.equal(table,'tasks');return {eq:async(column,value)=>{calls.push(['delete',column,value]);return cleanup}}},
+   }
+   return query
+  }
+ }}
+ t.after(()=>delete globalThis.driverTripOriginalFixture)
+ return {calls,effects}
+}
+
+test('original manual route resolves Brussels time and confirms exact task details',async t=>{
+ const f=await fixture(t)
+ await createDriverTransportTask(input())
+ assert.deepEqual(f.effects,['/workplaces','/tasks'])
+ const command=f.calls.find(([key])=>key==='upt_set_driver_task_details')[1]
+ assert.equal(command.p_task,task)
+ assert.equal(command.p_scheduled_at,saved.scheduled_at)
+ assert.equal(command.p_notify_at,saved.notify_at)
+ assert.equal(command.p_expected_km,10.4)
+ assert.equal(command.p_estimated_drive_minutes,25)
+ assert.ok(!f.calls.some(([kind])=>kind==='driver_task_details'||kind==='delete'))
+})
+
+test('original route leaves a potentially saved trip intact and refreshes only if recovered',async t=>{
+ for(const [read,confirmed] of [[{data:saved,error:null},true],[{data:{...saved,direction:'dropoff'},error:null},false],[{data:null,error:{code:'offline'}},false]]){
+  const f=await fixture(t,{detail:Error('connection interrupted'),read})
+  const result=createDriverTransportTask(input())
+  if(confirmed)await result
+  else await assert.rejects(result,/Opslag niet bevestigd/)
+  assert.deepEqual(f.effects,confirmed?['/workplaces','/tasks']:[])
+  assert.deepEqual(f.calls.filter(([kind])=>kind==='driver_task_details'),[['driver_task_details','task_id',task]])
+  assert.equal(f.calls.filter(([kind])=>kind==='upt_set_driver_task_details').length,1)
+  assert.ok(!f.calls.some(([kind])=>kind==='delete'))
+ }
+})
+
+test('original route only cleans a definitively rejected trip and refuses an unknown created ID',async t=>{
+ const f=await fixture(t,{detail:{data:null,error:{code:'22023'}}})
+ await assert.rejects(createDriverTransportTask(input()),/rit is geweigerd/)
+ assert.deepEqual(f.calls.filter(([kind])=>kind==='delete'),[['delete','id',task]])
+ assert.deepEqual(f.effects,[])
+ const invalid=await fixture(t,{created:'unconfirmed'})
+ await assert.rejects(createDriverTransportTask(input()),/Opslag niet bevestigd/)
+ assert.ok(!invalid.calls.some(([kind])=>kind==='delete'||kind==='upt_set_driver_task_details'))
+})
