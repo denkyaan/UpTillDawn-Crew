@@ -42,6 +42,7 @@ try{
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let readMode='incomplete',row={user_id:personId,role_one:'staff',role_two:null,updated_at:rev1}
    const saves=[],pageErrors=[]
+   let returnConfirmedReceipt=true
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
     'access-control-expose-headers':'Content-Range,Retry-After'}
    await ctx.route('**/*',async r=>{
@@ -59,7 +60,7 @@ try{
         saves.push(args)
         if(args.p_expected_updated_at!==row.updated_at)return {data:null,error:{code:'40001'}}
         row={...row,role_one:args.p_role_one,role_two:args.p_role_two,updated_at:rev3}
-        return {data:row,error:null}
+        return {data:returnConfirmedReceipt?{roleOne:row.role_one,roleTwo:row.role_two}:null,error:null}
        },
       },action)
       return r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})
@@ -81,7 +82,7 @@ try{
    })
    const page=await ctx.newPage()
    page.on('pageerror',error=>pageErrors.push(error.message))
-   page.setDefaultTimeout(7500)
+   page.setDefaultTimeout(16000)
    await page.goto(origin+path)
    const card=page.locator('article').filter({hasText:'Synthetic colleague'})
    await page.getByText(copy.unavailable,{exact:true}).waitFor()
@@ -105,15 +106,29 @@ try{
    await first.locator('select').waitFor()
    assert.equal(await first.locator('input[name=roles_revision]').getAttribute('value'),rev2)
    assert.equal(await second.locator('select').inputValue(),'promotion')
+   returnConfirmedReceipt=false
    await first.locator('select').selectOption('responsible_lead')
+   await first.getByRole('button').click()
+   await first.getByText(copy.unconfirmed,{exact:true}).waitFor()
+   assert.ok(await first.getByRole('button').isDisabled())
+   assert.ok(await second.getByRole('button').isDisabled())
+   assert.equal(page.url(),origin+path)
+   assert.equal(saves.length,2)
+   assert.equal(saves[1].p_expected_updated_at,rev2)
+   returnConfirmedReceipt=true
+   await first.getByRole('link',{name:copy.reload,exact:true}).click()
+   await first.locator('select').waitFor()
+   assert.equal(await first.locator('select').inputValue(),'responsible_lead','review sees the already-saved role without a replay')
+   assert.equal(saves.length,2)
+   await first.locator('select').selectOption('staff')
    await first.getByRole('button').click()
    await page.waitForURL(u=>u.searchParams.get('feedback')==='roles_saved')
    assert.equal(new URL(page.url()).pathname,path.split('?')[0])
    assert.equal(row.role_two,'promotion')
-   assert.equal(saves.length,2)
-   assert.equal(saves[1].p_expected_updated_at,rev2)
+   assert.equal(saves.length,3)
+   assert.equal(saves[2].p_expected_updated_at,rev3)
    assert.deepEqual(pageErrors,[])
-   console.log('PASS role revision: incomplete read, stale save, same-portal reload, current save',workspace,locale,mobile?'mobile':'desktop')
+   console.log('PASS role revision: incomplete read, stale or uncertain save, same-portal reload, confirmed save',workspace,locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

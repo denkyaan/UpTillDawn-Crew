@@ -6,9 +6,9 @@ import {createClient} from '@/lib/supabase/crew-server'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {ADMINISTRATION_PERSONNEL_PATH,isAdministrationPersonnelAction,personnelActionReturn} from '@/lib/personnel-workspace'
 
-import {expectedPersonnelRoleRevision} from '@/lib/personnel-role-revision'
+import {confirmedPersonnelRolePair,expectedPersonnelRoleRevision} from '@/lib/personnel-role-revision'
 
-export type RoleSaveState={error:string|null;reload?:boolean}
+export type RoleSaveState={error:string|null;reload?:boolean;unconfirmed?:boolean}
 const uuid=z.string().uuid()
 const role=z.enum(['staff','responsible_lead','promotion','administration','head','left_hand','right_hand'])
 const leadership=new Set(['head','left_hand','right_hand'])
@@ -33,7 +33,7 @@ export async function savePersonnelRoleSlot(_state:RoleSaveState,form:FormData):
    (roleTwo==='administration'&&leadership.has(roleOne)))
   return {error:'Deze combinatie van twee rollen is niet toegestaan. Kies een andere tweede rol.'}
  const db=await createClient()
- const {error}=await db.rpc('upt_admin_set_personnel_roles_if_current' as never,{
+ const {data,error}=await db.rpc('upt_admin_set_personnel_roles_if_current' as never,{
   p_user:user,p_role_one:roleOne,p_role_two:roleTwo,p_confirm_head:confirmHead,p_expected_updated_at:revision,p_save_slot:Number(slot.data)
  } as never)
  if(error){
@@ -45,6 +45,7 @@ export async function savePersonnelRoleSlot(_state:RoleSaveState,form:FormData):
    error.code==='22023'?'Deze rolcombinatie is niet toegestaan of vereist extra bevestiging.':
    'Rolwijziging niet uitgevoerd.'}
  }
+ if(!confirmedPersonnelRolePair(data,roleOne,roleTwo))return {error:null,reload:true,unconfirmed:true}
  revalidatePath('/personnel')
  revalidatePath(ADMINISTRATION_PERSONNEL_PATH)
  revalidatePath('/crew')

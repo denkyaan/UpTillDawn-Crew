@@ -99,6 +99,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    if(name==="upt_can_manage_administration")return {data:role==="admin"||owner,error:null}
    if(name==="upt_admin_pending_profiles")return {data:[],error}
    if(name==="upt_require_first_profile")return {data:null,error}
+   if(name==="upt_admin_set_personnel_roles_if_current")return {data:{roleOne:args.p_role_one,roleTwo:args.p_role_two},error}
    if(name==="upt_admin_receive_inventory_batch")return {data:1,error}
    return {data:null,error}
   },

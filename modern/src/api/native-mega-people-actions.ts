@@ -4,7 +4,7 @@ import {z} from "zod"
 import {batchWriteOutcome,inspectInventoryBatch,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
 import {encode} from "../../../lib/migration/wire.ts"
 import {isAdministrationPersonnelAction,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
-import {expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
+import {confirmedPersonnelRolePair,expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
 
@@ -78,8 +78,8 @@ function inventoryRows(fd:FormData){
 const receiptOutcome=(state:BulkReceiptState)=>Response.json(
  {value:encode(state,new FormData()),refresh:false},{headers:{"Cache-Control":"private, no-store"}},
 )
-const roleReloadOutcome=()=>Response.json(
- {value:encode({error:null,reload:true},new FormData()),refresh:false},{headers:{"Cache-Control":"private, no-store"}},
+const roleReloadOutcome=(unconfirmed=false)=>Response.json(
+ {value:encode({error:null,reload:true,...(unconfirmed?{unconfirmed:true}:{})},new FormData()),refresh:false},{headers:{"Cache-Control":"private, no-store"}},
 )
 export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,selected:MegaPeopleActionId):Promise<Response>{
  const stateIndex=selected==="lib/actions/admin-inventory-batch.ts#receiveAdminInventoryBatch"||
@@ -178,7 +178,7 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
      const revision=expectedPersonnelRoleRevision(fd.get("roles_revision"))
      if(revision===undefined)return roleReloadOutcome()
      const target=uuid(fd.get("user_id")),pair=rolePair(fd)
-     const {error}=await client.rpc("upt_admin_set_personnel_roles_if_current",{
+     const {data,error}=await client.rpc("upt_admin_set_personnel_roles_if_current",{
       p_user:target,...pair,p_expected_updated_at:revision
      })
      if(error){
@@ -190,6 +190,7 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
        code==="22023"?"Deze rolcombinatie is niet toegestaan of vereist extra bevestiging.":
        "Rolwijziging niet uitgevoerd."})
      }
+     if(!confirmedPersonnelRolePair(data,pair.p_role_one,pair.p_role_two))return roleReloadOutcome(true)
      return redirect(personnelActionReturn(personnelOrigin,"roles_saved",target))
     }catch{return done({error:"Ongeldige rolkeuze. Controleer de velden."})}
    }
