@@ -43,7 +43,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let response={ready:true}
+    let response={ready:true},incomplete=null
     const statusRequests=[],mutations=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -57,8 +57,8 @@ try{
       loc.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?false:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
-      key==='event_members'?[{event_id:event},{event_id:optional}]:
-      key==='events'?[row(event,'Fixture event preparation',true,1),row(optional,'Fixture optional preparation',false,2),...(old?[]:[row(foreign,'Fixture foreign event',true,3)])]:
+      key==='event_members'?(incomplete==='members'?[null]:[{event_id:event},{event_id:optional}]):
+      key==='events'?(incomplete==='events'?[null]:[row(event,'Fixture event preparation',true,1),row(optional,'Fixture optional preparation',false,2),...(old?[]:[row(foreign,'Fixture foreign event',true,3)])]):
       key==='upt_event_onboarding_status'?response:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
@@ -71,6 +71,20 @@ try{
     const readyHeading=page.getByRole('heading',{name:ready,exact:true})
     const write=page.locator('form').filter({has:page.locator('input[name=step]')})
     const finish=write.filter({has:page.locator('input[name=step][value=confirmed]')}).getByRole('button')
+    if(!old){
+     incomplete='members'
+     await goto(event)
+     const unavailablePage=page.locator('main').getByRole('link',{name:retry,exact:true})
+     await unavailablePage.waitFor()
+     assert.equal(await write.count(),0)
+     assert.equal(statusRequests.length,0)
+     incomplete='events'
+     await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/rest/v1/events'),touch(unavailablePage)])
+     await unavailablePage.waitFor()
+     assert.equal(page.url(),href(event))
+     assert.equal(statusRequests.length,0)
+     incomplete=null
+    }
     await goto(old?foreign:event)
     if(old){
      await readyHeading.waitFor()
@@ -122,7 +136,7 @@ try{
     assert.equal(await write.count(),0)
     assert.equal(statusRequests.length,currentCount)
     assert.deepEqual(mutations,[])
-    console.log(locale,mobile?'mobile':'desktop','exact preparation event, incomplete proof retry, effective briefing and final confirmation')
+    console.log(locale,mobile?'mobile':'desktop','assignment/event load recovery, exact preparation event, effective briefing and final confirmation')
    }finally{await ctx.close()}
   }))
   if(old)break

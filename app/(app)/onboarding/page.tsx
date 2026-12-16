@@ -6,7 +6,8 @@ import {createClient} from '@/lib/supabase/crew-server'
 import {requestUiLocale} from '@/lib/server-locale'
 import {completeEventOnboardingStep} from '@/lib/actions/onboarding'
 import {chooseOnboardingEvent} from '@/lib/events/onboarding-event'
-import {onboardingStepKeys as stepKeys,parseRequiredOnboardingStatus} from '@/lib/events/onboarding-status'
+import {onboardingStepKeys as stepKeys} from '@/lib/events/onboarding-status'
+import {readOnboardingEvents,readOnboardingProgress} from '@/lib/events/onboarding-reads'
 
 export const dynamic='force-dynamic'
 
@@ -28,10 +29,6 @@ export default async function OnboardingPage({searchParams}:{searchParams:Promis
  const t=translations[locale]
  const db=await createClient()
  const params=await searchParams
- const [{data:members,error:memberError},{data:shifts,error:shiftError}]=await Promise.all([
-  db.from('event_members').select('event_id').eq('user_id',current.id),
-  db.from('shifts').select('event_id').eq('user_id',current.id).neq('status','cancelled').neq('response_status','declined'),
- ])
  const hasExplicitEvent=params.event!==undefined
  const eventHref=(eventId?:string)=>'/onboarding'+(eventId!==undefined?'?event='+encodeURIComponent(typeof eventId==='string'?eventId:''):'')
  const retry=(eventId?:string)=><a href={eventHref(eventId)} className="inline-block rounded-lg border px-3 py-2 text-sm font-bold">{t.retry}</a>
@@ -41,20 +38,18 @@ export default async function OnboardingPage({searchParams}:{searchParams:Promis
   <p role={failed?'alert':'status'} className="rounded-xl border p-4 text-muted-foreground">{message}</p>
   {failed?retry(params.event):null}
  </main>
- if(memberError||shiftError||!Array.isArray(members)||!Array.isArray(shifts))return shell(t.error,true)
- const eventIds=[...new Set([...(members??[]).map(item=>item.event_id),...(shifts??[]).map(item=>item.event_id)])]
- if(!eventIds.length)return shell(hasExplicitEvent?t.missing:t.none)
- const {data:events,error:eventError}=await db.from('events')
-  .select('id,name,start_at,end_at,status,onboarding_required')
-  .in('id',eventIds).neq('status','archived').order('start_at')
- if(eventError||!Array.isArray(events))return shell(t.error,true)
- const assignedIds=new Set(eventIds)
- const visible=events.filter(event=>assignedIds.has(event.id)&&event.status!=='archived')
+ const assigned=await readOnboardingEvents(
+  signal=>db.from('event_members').select('event_id').eq('user_id',current.id).abortSignal(signal),
+  signal=>db.from('shifts').select('event_id').eq('user_id',current.id).neq('status','cancelled').neq('response_status','declined').abortSignal(signal),
+  (ids,signal)=>db.from('events').select('id,name,start_at,end_at,status,onboarding_required').in('id',ids).neq('status','archived').order('start_at').abortSignal(signal),
+ )
+ if(!assigned)return shell(t.error,true)
+ if(!assigned.hasAssignments)return shell(hasExplicitEvent?t.missing:t.none)
+ const visible=assigned.rows
  const selected=chooseOnboardingEvent(visible,params.event,onboardingRequestTime())
- const result=selected?.onboarding_required===true
-  ?await db.rpc('upt_event_onboarding_status',{p_event:selected.id})
+ const data=selected?.onboarding_required===true
+  ?await readOnboardingProgress(signal=>db.rpc('upt_event_onboarding_status',{p_event:selected.id}).abortSignal(signal))
   :null
- const data=result&&!result.error?parseRequiredOnboardingStatus(result.data):null
  const statusUnavailable=Boolean(selected&&selected.onboarding_required!==false&&!data)
  const dateLocale=({nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'} as const)[locale]
  return <main className="mx-auto max-w-3xl space-y-5 p-4 pb-28 md:p-8">

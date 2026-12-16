@@ -19,8 +19,9 @@ test('event preparation keeps six mandatory operational confirmations without re
 
 test('preparation data failures are not treated as empty events or successful readiness',()=>{
  const page=read('app/(app)/onboarding/page.tsx')
- assert.match(page,/if\(memberError\|\|shiftError\|\|!Array\.isArray\(members\)\|\|!Array\.isArray\(shifts\)\)return shell\(t\.error,true\)/)
- assert.match(page,/if\(eventError\|\|!Array\.isArray\(events\)\)return shell\(t\.error,true\)/)
+ assert.match(page,/readOnboardingEvents\(/)
+ assert.match(page,/if\(!assigned\)return shell\(t\.error,true\)/)
+ assert.match(page,/readOnboardingProgress\(signal=>db\.rpc/)
  assert.match(page,/statusUnavailable/)
  assert.match(page,/role="alert"/)
  assert.match(page,/\{data&&<>/)
