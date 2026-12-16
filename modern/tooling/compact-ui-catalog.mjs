@@ -4,8 +4,8 @@ const supported=new Set(['fr','en','de'])
 const isCatalog=/(?:^|\/)ui-translation-(?:catalog-[a-z-]+|complete|extensions)\.ts(?:\?.*)?$/
 const prefix='__uptUiRow'
 
-/** Intern duplicate static rows at build time. Keep a separate row object
- * for each original key, with the original field order and exact text. */
+/** Share only translation row construction in the bundle. Each key still
+ * gets its own object, with the original field order and exact text. */
 export function compactTranslationRows(source,id){
  if(!isCatalog.test(id)||source.includes(prefix))return null
  const ast=ts.createSourceFile('catalog.ts',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS)
@@ -27,9 +27,15 @@ export function compactTranslationRows(source,id){
   ts.forEachChild(node,scan)
  }
  scan(ast)
- const edits=[],shared=[]
+ const edits=[],shared=[],singletons=new Map()
  for(const {fields,ranges} of groups.values()){
-  if(ranges.length<2)continue
+  if(ranges.length<2){
+   const shape=fields.map(([key])=>key).join(',')
+   const bucket=singletons.get(shape)??[]
+   bucket.push({fields,range:ranges[0]})
+   singletons.set(shape,bucket)
+   continue
+  }
   const name=prefix+shared.length
   const literal=JSON.stringify(Object.fromEntries(fields))
   const declaration='const '+name+'='+literal+';'
@@ -37,6 +43,18 @@ export function compactTranslationRows(source,id){
   if(declaration.length+(replacement.length*ranges.length)>=ranges.reduce((size,[a,b])=>size+b-a,0))continue
   shared.push(declaration)
   for(const [a,b] of ranges)edits.push([a,b,replacement])
+ }
+ for(const [shape,rows] of singletons){
+  const name=prefix+shared.length
+  const declaration='const '+name+'=('+shape+')=>({'+shape+'});'
+  const replacements=rows.map(({fields,range:[a,b]})=>
+   [a,b,name+'('+fields.map(([,value])=>JSON.stringify(value)).join(',')+')'])
+  // Skip small shapes; the minifier removes the annotation and shortens the
+  // factory identifier, but the savings must already offset the declaration.
+  const sourceSaving=replacements.reduce((n,[a,b,code])=>n+b-a-code.length,0)
+  if(rows.length<12||sourceSaving<=declaration.length)continue
+  shared.push(declaration)
+  for(const [a,b,code] of replacements)edits.push([a,b,'/* @__PURE__ */'+code])
  }
  if(!edits.length)return null
  let code=source

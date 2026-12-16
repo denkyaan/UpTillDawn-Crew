@@ -26,13 +26,36 @@ test('translation row compaction keeps original text, keys, property order and o
  assert.equal(compactTranslationRows(base,'/lib/other.ts'),null)
 })
 
+test('common row shapes compact unique rows in order and leave evaluated values alone',()=>{
+ const keys=Array.from({length:48},(_,i)=>'word'+i)
+ const source='export const words={'+keys.map((key,i)=>{
+  const fields={fr:'Valeur '+i,en:'Value '+i,de:'Wert '+i}
+  const order=i<24?['fr','en','de']:['de','en','fr']
+  return JSON.stringify(key)+':{'+order.map(locale=>locale+': '+JSON.stringify(fields[locale])).join(', ')+'}'
+ }).join(',')+",dynamic:{de:'Wert',en:String(3),fr:'Valeur'}}"
+ const before=evaluate(source).words
+ const compacted=compactTranslationRows(source,'lib/ui-translation-complete.ts')
+ assert.ok(compacted?.includes('/* @__PURE__ */'))
+ assert.ok(compacted.includes("en:String(3)"))
+ assert.match(compacted,/const __uptUiRow\d+=\(de,en,fr\)=>\(\{de,en,fr\}\)/)
+ const after=evaluate(compacted).words
+ assert.equal(JSON.stringify(after),JSON.stringify(before))
+ assert.deepEqual(Object.keys(after.word0),['fr','en','de'])
+ assert.deepEqual(Object.keys(after.word24),['de','en','fr'])
+ assert.notEqual(after.word0,after.word1)
+ assert.equal(compactTranslationRows(compacted,'lib/ui-translation-complete.ts'),null)
+})
+
 function catalogKeys(source){
  const roots=ts.createSourceFile('catalog.ts',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS)
  const keys=new Set(['Fixture unknown key'])
  function visit(node){
   if(ts.isPropertyAssignment(node)&&ts.isStringLiteral(node.name)&&ts.isObjectLiteralExpression(node.initializer)){
    const names=new Set(node.initializer.properties.filter(ts.isPropertyAssignment).map(prop=>prop.name.getText(roots).replace(/^['"]|['"]$/g,'')))
-   if(['fr','en','de'].every(locale=>names.has(locale)))keys.add(node.name.text)
+   if(['fr','en','de'].every(locale=>names.has(locale))){
+    keys.add(node.name.text)
+    for(const field of node.initializer.properties)if(ts.isPropertyAssignment(field)&&ts.isStringLiteral(field.initializer))keys.add(field.initializer.text)
+   }
   }
   ts.forEachChild(node,visit)
  }
