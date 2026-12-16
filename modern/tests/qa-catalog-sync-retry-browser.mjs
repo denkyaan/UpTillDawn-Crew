@@ -16,10 +16,10 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:ex,expires_in:3600,user:actor}
 const createId='lib/actions/workplace-catalog.ts#createCatalogWorkplace',retryId='lib/actions/workplace-catalog.ts#syncCatalogToEvent'
 const words={
- nl:['Catalogus opnieuw synchroniseren','Catalogus bewaard. Synchronisatie niet volledig bevestigd.','Catalogus gesynchroniseerd.'],
- en:['Retry catalog sync','Catalog saved. Sync not fully confirmed.','Catalog synced.'],
- fr:['Relancer la synchronisation du catalogue','Catalogue enregistré. Synchronisation non entièrement confirmée.','Catalogue synchronisé.'],
- de:['Katalog erneut synchronisieren','Katalog gespeichert. Sync nicht vollständig bestätigt.','Katalog synchronisiert.'],
+ nl:['OPNIEUW SYNCHRONISEREN','Catalogus bewaard. Synchronisatie niet volledig bevestigd.','Catalogus gesynchroniseerd.'],
+ en:['SYNC AGAIN','Catalog saved. Sync not fully confirmed.','Catalog synced.'],
+ fr:['RESYNCHRONISER','Catalogue enregistré. Synchronisation non entièrement confirmée.','Catalogue synchronisé.'],
+ de:['ERNEUT SYNCHRONISIEREN','Katalog gespeichert. Sync nicht vollständig bestätigt.','Katalog synchronisiert.'],
 }
 const retryReadCopy={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
 const readRecoveryOnly=process.env.UPT_CATALOG_READ_RECOVERY_ONLY==='1'
