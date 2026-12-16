@@ -1,0 +1,110 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {NextRequest} from 'next/server.js'
+
+const source=new URL('../app/api/auth/admin-login/route.ts',import.meta.url).href
+const virtual=code=>({url:'data:text/javascript,'+encodeURIComponent(code),shortCircuit:true})
+const hook=registerHooks({resolve(id,context,next){
+ if(context.parentURL===source){
+  if(id==='next/server')return next('next/server.js',context)
+  if(id==='@supabase/ssr')return virtual('export const createServerClient=(_url,_key,{cookies})=>globalThis.adminLoginFixture.createClient(cookies)')
+  if(id==='@/lib/supabase/crew-server')return virtual('export const createClient=()=>{}')
+  if(id==='@/lib/security-login-email')return virtual('export const sendSecurityLoginEmail=event=>globalThis.adminLoginFixture.notify(event)')
+  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
+ }
+ return next(id,context)
+}})
+const {POST}=await import(source).finally(()=>hook.deregister())
+
+const origin='https://crew.fixture.invalid'
+async function attempt({input={email:'  Fixture@Example.invalid ',password:'isolated-fixture'},
+ headers={},auth=true,owner=false,role='admin',approved=true,roleMode='admin',auditError,notifyError,crash=false,multipart=false}={}){
+ const previousInfo=console.info,previousError=console.error
+ console.info=()=>{};console.error=()=>{}
+ const calls=[]
+ globalThis.adminLoginFixture={
+  createClient(cookies){
+   calls.push(['client'])
+   return {
+    auth:{
+     async signInWithPassword(value){
+      calls.push(['login',value])
+      if(crash)throw Error('private fixture error')
+      if(auth)cookies.setAll([{name:'sb-qa-auth-token',value:'fixture-session',options:{path:'/',httpOnly:true,secure:true}}])
+      return {data:{user:auth?{id:'fixture-user'}:null},error:auth?null:{message:'fixture denied'}}
+     },
+     async signOut(){
+      calls.push(['logout'])
+      cookies.setAll([{name:'sb-qa-auth-token',value:'',options:{path:'/',maxAge:0}}])
+     }
+    },
+    async rpc(name,args){
+     calls.push([name,args])
+     if(name==='upt_current_profile')return {data:[{approved,role}],error:null}
+     if(name==='upt_current_is_owner')return {data:owner,error:null}
+     if(name==='upt_set_admin_role_mode')return {data:roleMode,error:null}
+     if(name==='upt_admin_login_success')return {data:null,error:auditError}
+     throw Error('unexpected fixture RPC')
+    }
+   }
+  },
+  async notify(data){
+   calls.push(['notice',data.outcome,data.reason])
+   if(notifyError)throw Error('fixture notice unavailable')
+   return true
+  }
+ }
+ const body=multipart?new FormData():new URLSearchParams()
+ for(const [k,v] of Object.entries(input))body.set(k,v)
+ try{
+  const result=await POST(new NextRequest(origin+'/api/auth/admin-login',{method:'POST',headers:{Origin:origin,...headers},body}))
+  assert.equal(result.status,303)
+  assert.equal(result.headers.get('cache-control'),'private, no-store')
+  return {location:new URL(result.headers.get('location')),cookie:result.cookies.get('sb-qa-auth-token')?.value,calls}
+ }finally{
+  delete globalThis.adminLoginFixture
+  console.info=previousInfo;console.error=previousError
+ }
+}
+
+test('Original admin login preserves the approved portal and Maker choice with the signed fixture cookie',async()=>{
+ for(const options of [{},{owner:true,role:'staff',multipart:true},{auditError:{message:'fixture notice only'},notifyError:true}]){
+  const r=await attempt(options)
+  assert.equal(r.location.origin,origin)
+  assert.equal(r.location.pathname,options.owner?'/maker-mode':'/admin')
+  assert.equal(r.location.search,options.owner?'?portal=admin':'')
+  assert.equal(r.cookie,'fixture-session')
+  assert.deepEqual(r.calls[1],['login',{email:'fixture@example.invalid',password:'isolated-fixture'}])
+  assert.deepEqual(r.calls.find(([key])=>key==='upt_set_admin_role_mode'),['upt_set_admin_role_mode',{p_role:'admin'}])
+  assert.deepEqual(r.calls.at(-1),['notice','success','login_success'])
+ }
+})
+test('Original admin requests with bad credentials, wrong portal or unconfirmed role stay at login',async()=>{
+ for(const [options,notice,logout] of [
+  [{auth:false},['notice','failure','invalid_credentials'],false],
+  [{role:'staff'},['notice','denied','wrong_portal'],true],
+  [{approved:false},['notice','denied','wrong_portal'],true],
+  [{roleMode:'staff'},['notice','denied','role_mode_error'],true]
+ ]){
+  const r=await attempt(options)
+  assert.equal(r.location.pathname,'/login/admin')
+  assert.ok(r.location.searchParams.has('error'))
+  assert.deepEqual(r.calls.find(([key])=>key==='notice'),notice)
+  assert.equal(r.calls.some(([key])=>key==='logout'),logout)
+  assert.equal(r.cookie,logout?'':undefined)
+  assert.ok(!r.calls.some(([key])=>key==='upt_admin_login_success'))
+ }
+})
+test('Original admin login handles missing fields before access and does not expose backend diagnostics',async()=>{
+ for(const options of [{input:{email:'fixture@example.invalid'}},{headers:{Origin:''}}]){
+  const r=await attempt(options)
+  assert.equal(r.location.pathname,'/login/admin')
+  assert.equal(r.cookie,undefined)
+  assert.deepEqual(r.calls,[])
+ }
+ const outage=await attempt({crash:true})
+ assert.equal(outage.location.pathname,'/login/admin')
+ assert.doesNotMatch(outage.location.searchParams.get('error'),/private fixture error/)
+ assert.deepEqual(outage.calls.map(([key])=>key),['client','login'])
+})
