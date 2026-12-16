@@ -1,3 +1,4 @@
+import {confirmChecklistLifecycle,ChecklistLifecycleUnconfirmed,checklistLifecycleUnconfirmedResponse} from '../../../lib/crew/checklist-lifecycle-receipt.ts'
 // Fourth disabled native action wave: inventory tracking and checklist
 // lifecycle. Original action IDs, field names and audited RPCs only.
 import {ChecklistCreationUnconfirmed,checklistCreationUnconfirmedResponse,requireChecklistCreation} from "../../../lib/crew/checklist-creation-receipt.ts"
@@ -176,6 +177,17 @@ export async function nativeInventoryActionResponse(
   if(command.rpc==="upt_apply_operational_checklist_template"||command.rpc==="upt_add_operational_checklist_item"){
    const saved=await requireChecklistCreation(()=>db.rpc(command.rpc,command.args))
    if(!saved)return failure(422,"action_failed")
+  }else if(command.rpc==="upt_close_operational_checklist"||command.rpc==="upt_reopen_operational_checklist"){
+   const saved=await confirmChecklistLifecycle(signal=>{
+    const operation=db.rpc(command.rpc,command.args)
+    const mutation=operation as typeof operation&{
+     retry?:(enabled:boolean)=>typeof operation
+     abortSignal?:(abortSignal:AbortSignal)=>typeof operation
+    }
+    const once=(mutation.retry?.(false)??mutation) as typeof mutation
+    return once.abortSignal?.(signal)??once
+   },{signal:request.signal})
+   if(!saved)return failure(422,"action_failed")
   }else if(requiresInventoryWriteReceipt(command.rpc)){
    const saved=await confirmInventoryWrite(()=>db.rpc(command.rpc,command.args),request.signal)
    if(!saved)return failure(422,"action_failed")
@@ -187,6 +199,7 @@ export async function nativeInventoryActionResponse(
    headers:{"Cache-Control":"private, no-store"}
   })
  }catch(error){
+  if(error instanceof ChecklistLifecycleUnconfirmed)return checklistLifecycleUnconfirmedResponse(request)
   if(error instanceof InventoryWriteUnconfirmed)return inventoryWriteUnconfirmedResponse(request)
   return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):failure(422,"action_failed")
  }

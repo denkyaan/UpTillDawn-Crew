@@ -7,6 +7,7 @@ import {priceListDocumentTitle} from '@/lib/crew/price-list-document-title'
 import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
 import {confirmInventoryWrite} from '@/lib/crew/inventory-write-receipt'
+import {confirmChecklistLifecycle} from '@/lib/crew/checklist-lifecycle-receipt'
 import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
 import {confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
@@ -891,19 +892,19 @@ export async function reopenOperationalChecklistItem(fd:FormData){
 export async function closeOperationalChecklist(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const {error}=await s.rpc('upt_close_operational_checklist',{
+ const saved=await confirmChecklistLifecycle(signal=>s.rpc('upt_close_operational_checklist',{
   p_checklist:uuid.parse(fd.get('checklist_id')),
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ check(saved?null:{code:'CHECKLIST_LIFECYCLE_REJECTED'})
  await revalidatePath('/tasks');await revalidatePath('/workplaces');await revalidatePath('/inventory')
 }
 export async function reopenOperationalChecklist(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const {error}=await s.rpc('upt_reopen_operational_checklist',{
+ const saved=await confirmChecklistLifecycle(signal=>s.rpc('upt_reopen_operational_checklist',{
   p_checklist:uuid.parse(fd.get('checklist_id')),
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ check(saved?null:{code:'CHECKLIST_LIFECYCLE_REJECTED'})
  await revalidatePath('/tasks');await revalidatePath('/workplaces');await revalidatePath('/inventory')
 }
 

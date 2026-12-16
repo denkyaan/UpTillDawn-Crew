@@ -191,3 +191,24 @@ test("an ambiguous stock movement or return request is not repeated or reported 
   }
  }
 })
+
+test('native checklist lifecycle localizes uncertain responses without refreshing or replaying',async()=>{
+ const copy={nl:'De checkliststatus',fr:'Le statut',en:'Checklist status',de:'Der Status'}
+ for(const [name,rpc] of [['closeOperationalChecklist','upt_close_operational_checklist'],
+  ['reopenOperationalChecklist','upt_reopen_operational_checklist']])for(const [locale,phrase] of Object.entries(copy)){
+  const f=fixture()
+  const db={...f.db,rpc:async(method,args)=>{
+   if(method!==rpc)return f.db.rpc(method,args)
+   f.calls.push([method,args])
+   return {data:{success:true},error:null}
+  }}
+  const res=await nativeInventoryActionResponse(requestPost(id(name),{checklist_id:checklist},{locale}),db,id(name))
+  assert.equal(res.status,409)
+  assert.match(res.headers.get('cache-control'),/no-store/)
+  const body=await res.json()
+  assert.equal(body.code,'checklist_lifecycle_unconfirmed')
+  assert.ok(body.error.startsWith(phrase),locale)
+  assert.equal(body.refresh,undefined)
+  assert.deepEqual(f.calls.filter(([method])=>method===rpc),[[rpc,{p_checklist:checklist}]])
+ }
+})
