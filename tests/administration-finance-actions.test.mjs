@@ -1,3 +1,4 @@
+import {confirmPaymentReminder} from '../lib/administration/payment-reminder-draft.ts'
 import {adminFinancePath,officeFinancePath} from '../lib/administration/finance-workspace.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -26,6 +27,7 @@ function action(name,next,db,overrides={}){
   financialAmountCents:amount=>Math.round(amount*100),
   loadFinancialSettlement:async()=>({status:'approved',outstandingCents:10000}),
   reminderOutstanding:async()=>100,
+  confirmPaymentReminder,
   belgianToday:()=> '2026-11-07',
   ...overrides,
  })

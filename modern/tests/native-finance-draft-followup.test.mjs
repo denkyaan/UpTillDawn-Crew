@@ -7,7 +7,7 @@ const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,doc,party,event,line,payment]=Array.from({length:6},(_,i)=>key(i+1))
 const base='/admin/management/finance'
 const origin='https://fixture.invalid'
-function fixture({kind='sales_invoice',status='draft',terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,admin=true}={}){
+function fixture({kind='sales_invoice',status='draft',terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,reminderHistory=[],admin=true}={}){
  const changes=[],reads=[],pendingPayments=[...paymentReads]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -47,7 +47,7 @@ function fixture({kind='sales_invoice',status='draft',terms=30,partyKind='custom
       return Promise.resolve(typeof writeResult==='function'?writeResult({action,table,payload,filters}):writeResult).then(resolve,reject)
      }
      reads.push([table,filters])
-     const data=table==='admin_payment_reminders'?[]:table==='admin_financial_payments'?payments:
+     const data=table==='admin_payment_reminders'?reminderHistory:table==='admin_financial_payments'?payments:
       table==='admin_financial_documents'&&select==='gross_amount'?[{gross_amount:credited}]:[]
      return Promise.resolve({data,count:table==='admin_financial_payments'?paymentCount:data.length,error:null}).then(resolve,reject)
     }
@@ -96,9 +96,11 @@ test('invoice line removal uses both line and draft document, never an issued in
 
 test('an overdue reminder stays a draft and incomplete or fully credited balances prevent drafting',async()=>{
  const fields={document_id:doc,recipient_email:'fixture@example.invalid',subject:'Fixture reminder',body:'Review the outstanding invoice.'}
- const f=fixture({status:'issued',dueDate:'2020-03-29'})
+ const f=fixture({status:'issued',dueDate:'2020-03-29',writeResult:({payload})=>({data:[{id:payload.id}],error:null})})
  assert.deepEqual(await run(f,'createPaymentReminder',fields),{redirect:base})
- assert.deepEqual(f.changes,[['insert','admin_payment_reminders',{document_id:doc,reminder_number:1,recipient_email:fields.recipient_email,subject:fields.subject,body:fields.body,status:'draft'},[]]])
+ const id=f.changes[0]?.[2].id
+ assert.match(id,/^[a-f0-9-]{36}$/i)
+ assert.deepEqual(f.changes,[['insert','admin_payment_reminders',{id,document_id:doc,reminder_number:1,recipient_email:fields.recipient_email,subject:fields.subject,body:fields.body,status:'draft'},[]]])
  for(const bad of [{paymentCount:2},{credited:'70.00'}]){
   const rejected=fixture({status:'issued',dueDate:'2020-03-29',...bad})
   assert.deepEqual(await run(rejected,'createPaymentReminder',fields),{redirect:base+'?error=1'})
@@ -178,7 +180,7 @@ test('invoice status becomes paid only when payments and credits exactly settle 
 
 test('overdue draft approval records the exact Admin and revision without sending a reminder',async()=>{
  const reminder=key(9)
- const f=fixture({status:'issued',dueDate:'2020-03-29'})
+ const f=fixture({status:'issued',dueDate:'2020-03-29',writeResult:{data:[{id:reminder}],error:null}})
  const result=await run(f,'updatePaymentReminder',{reminder_id:reminder,expected_revision:'2',status:'approved'})
  assert.deepEqual(result,{redirect:base})
  assert.equal(f.changes.length,1)
@@ -231,5 +233,29 @@ test('a contact update requires exactly the selected contact receipt and never r
   assert.deepEqual(await run(f,'updateCounterparty',fields),{redirect:expected})
   assert.equal(f.changes.length,1)
   assert.deepEqual(f.changes[0][3],[['id',party]])
+ }
+})
+
+
+test('a reminder rejects unknown selection or save outcomes without replay, in both workspaces',async()=>{
+ const recipient_email='fixture@example.invalid',subject='Fixture reminder',body='Fixture body'
+ const modes=[
+  ['createPaymentReminder',{document_id:doc,recipient_email,subject,body}],
+  ['editPaymentReminderDraft',{reminder_id:line,expected_revision:'2',recipient_email,subject,body}],
+  ['updatePaymentReminder',{reminder_id:line,expected_revision:'2',status:'cancelled'}],
+ ]
+ for(const [admin_finance_workspace,path] of [['admin',base],['office','/portals/administration/finance']]){
+  for(const [action,form] of modes){
+   for(const writeResult of [{data:null,error:null},{data:[{id:event}],error:null},()=>Promise.reject(Error('Interrupted fixture'))]){
+    const f=fixture({status:'issued',dueDate:'2020-03-29',writeResult})
+    assert.deepEqual(await run(f,action,{...form,admin_finance_workspace}),{redirect:path+'?reminderUnconfirmed=1'})
+    assert.equal(f.changes.length,1)
+   }
+  }
+  for(const reminderHistory of [null,[null],[{reminder_number:-1}],[{reminder_number:'2'}],[{reminder_number:9}],[{reminder_number:2},{reminder_number:1}]]){
+   const f=fixture({status:'issued',dueDate:'2020-03-29',reminderHistory})
+   assert.deepEqual(await run(f,modes[0][0],{...modes[0][1],admin_finance_workspace}),{redirect:path+'?error=1'})
+   assert.deepEqual(f.changes,[])
+  }
  }
 })

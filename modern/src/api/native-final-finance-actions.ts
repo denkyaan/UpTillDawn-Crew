@@ -6,7 +6,7 @@ import {parseInvoiceLineForm} from "../../../lib/administration/invoice-line-for
 // settlement, reminder approvals, and signed storage attachments. The QA public
 // worker retains writes=false until explicit acceptance of every action.
 import {financialAmountCents,totalFinancialCents,reconcileFinanceInvoice} from "../../../lib/administration/finance-reconciliation.ts"
-import {eligiblePaymentReminder,overdueCustomerInvoice,validReminderRecipient} from "../../../lib/administration/payment-reminder-draft.ts"
+import {confirmPaymentReminder,eligiblePaymentReminder,nextPaymentReminderNumber,overdueCustomerInvoice,validReminderRecipient} from "../../../lib/administration/payment-reminder-draft.ts"
 import {safeUploadName,validateUploadSecurity} from "../../../lib/upload-security.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,approvedAdmin,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
@@ -148,6 +148,8 @@ export async function finalFinanceResponse(
  const save=()=>redirect(location)
  const error=()=>redirect(location+"?error=1")
  const conflict=()=>redirect(location+"?conflict=1")
+ const reminderResult=(result:Awaited<ReturnType<typeof confirmPaymentReminder>>)=>
+  result==="saved"?save():result==="conflict"?conflict():result==="rejected"?error():redirect(location+"?reminderUnconfirmed=1")
  // A signed but unauthorized session must never return an apparently
  // successful redirect; reject it before any finance data is accessed.
  try{
@@ -269,25 +271,22 @@ export async function finalFinanceResponse(
     const {data,error:lookupError}=await client.from("admin_payment_reminders")
      .select("reminder_number").eq("document_id",doc).order("reminder_number",{ascending:false}).limit(1)
     if(lookupError)return error()
-    const next=Number(data?.[0]?.reminder_number??0)+1
-    if(next>9)return error()
-    chk(await client.from("admin_payment_reminders").insert({
-     document_id:doc,reminder_number:next,recipient_email:recipient,
+    const next=nextPaymentReminderNumber(data)
+    if(next===undefined)return error()
+    const id=crypto.randomUUID()
+    return reminderResult(await confirmPaymentReminder(id,false,()=>client.from("admin_payment_reminders").insert({
+     id,document_id:doc,reminder_number:next,recipient_email:recipient,
      subject,body,status:"draft"
-    }))
-    return save()
+    }).select("id")))
    }
    case "editPaymentReminderDraft":{
     const id=uuid(fd.get("reminder_id")),version=revision(fd)
     const recipient=str(fd,"recipient_email"),subject=str(fd,"subject"),body=str(fd,"body")
     if(recipient.length>320||!email.test(recipient)||!subject||subject.length>200||
       !body||body.length>10000)return error()
-    const result=await client.from("admin_payment_reminders")
+    return reminderResult(await confirmPaymentReminder(id,true,()=>client.from("admin_payment_reminders")
      .update({recipient_email:recipient,subject,body})
-     .eq("id",id).eq("status","draft").eq("revision",version).select("id")
-    if(result.error)return error()
-    if(result.data?.length!==1)return conflict()
-    return save()
+     .eq("id",id).eq("status","draft").eq("revision",version).select("id")))
    }
    case "updatePaymentReminder":{
     await access(client,actor,true)
@@ -303,11 +302,8 @@ export async function finalFinanceResponse(
     const patch=status==="approved"?{
      status,approved_by:actor.id,approved_at:new Date().toISOString()
     }:{status}
-    const result=await client.from("admin_payment_reminders").update(patch)
-     .eq("id",id).eq("status","draft").eq("revision",version).select("id")
-    if(result.error)return error()
-    if(result.data?.length!==1)return conflict()
-    return save()
+    return reminderResult(await confirmPaymentReminder(id,true,()=>client.from("admin_payment_reminders").update(patch)
+     .eq("id",id).eq("status","draft").eq("revision",version).select("id")))
    }
    case "recordFinancialPayment":{
     const doc=uuid(fd.get("document_id")),payment=uuid(fd.get("payment_id"))

@@ -4,7 +4,7 @@ import { confirmFinanceContact } from "@/lib/administration/finance-contact-writ
 import { confirmFinancialAttachment, type FinancialAttachmentDb } from "@/lib/administration/financial-attachment-confirmation";
 import { canUseAdminFinance, financeWorkspaceField, financeWorkspacePath, officeFinancePath, adminFinancePath } from "@/lib/administration/finance-workspace";
 import { parseInvoiceLineForm } from "@/lib/administration/invoice-line-form";
-import { eligiblePaymentReminder, overdueCustomerInvoice, validReminderRecipient } from "@/lib/administration/payment-reminder-draft";
+import { confirmPaymentReminder, eligiblePaymentReminder, nextPaymentReminderNumber, overdueCustomerInvoice, validReminderRecipient } from "@/lib/administration/payment-reminder-draft";
 import { financialAmountCents, totalFinancialCents, reconcileFinanceInvoice } from "@/lib/administration/finance-reconciliation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
@@ -364,12 +364,15 @@ export async function createPaymentReminder(formData: FormData) {
     const { data: existing, error: lookupError } = await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').select('reminder_number').eq('document_id', documentId).order('reminder_number', { ascending: false }).limit(1);
     if (lookupError)
         redirect(location + '?error=1');
-    const next = (Number(existing?.[0]?.reminder_number ?? 0)) + 1;
-    if (next > 9)
+    const next = nextPaymentReminderNumber(existing);
+    if (next === undefined)
         redirect(location + '?error=1');
-    const { error } = await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').insert({ document_id: documentId, reminder_number: next, recipient_email: recipient, subject, body, status: 'draft' });
-    if (error)
+    const id = crypto.randomUUID();
+    const written = await confirmPaymentReminder(id, false, () => (supabase as unknown as SupabaseClient).from('admin_payment_reminders').insert({ id, document_id: documentId, reminder_number: next, recipient_email: recipient, subject, body, status: 'draft' }).select('id'));
+    if (written === 'rejected')
         redirect(location + '?error=1');
+    if (written !== 'saved')
+        redirect(location + '?reminderUnconfirmed=1');
     revalidatePath(officeFinancePath);
     revalidatePath(adminFinancePath);
     redirect(location);
@@ -388,11 +391,13 @@ export async function editPaymentReminderDraft(formData: FormData) {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(id) || recipient.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient) || !subject || subject.length > 200 || !body || body.length > 10000)
         redirect(location + '?error=1');
-    const { data, error } = await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update({ recipient_email: recipient, subject, body }).eq('id', id).eq('status', 'draft').eq('revision', revision).select('id');
-    if (error)
+    const written = await confirmPaymentReminder(id, true, () => (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update({ recipient_email: recipient, subject, body }).eq('id', id).eq('status', 'draft').eq('revision', revision).select('id'));
+    if (written === 'rejected')
         redirect(location + '?error=1');
-    if (data?.length !== 1)
+    if (written === 'conflict')
         redirect(location + '?conflict=1');
+    if (written !== 'saved')
+        redirect(location + '?reminderUnconfirmed=1');
     revalidatePath(officeFinancePath);
     revalidatePath(adminFinancePath);
     redirect(location);
@@ -425,11 +430,13 @@ export async function updatePaymentReminder(formData: FormData) {
     if (!user)
         redirect('/login');
     const patch = status === 'approved' ? { status, approved_by: user.id, approved_at: new Date().toISOString() } : { status };
-    const { data, error } = await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update(patch).eq('id', id).eq('status', 'draft').eq('revision', revision).select('id');
-    if (error)
+    const written = await confirmPaymentReminder(id, true, () => (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update(patch).eq('id', id).eq('status', 'draft').eq('revision', revision).select('id'));
+    if (written === 'rejected')
         redirect(location + '?error=1');
-    if (data?.length !== 1)
+    if (written === 'conflict')
         redirect(location + '?conflict=1');
+    if (written !== 'saved')
+        redirect(location + '?reminderUnconfirmed=1');
     revalidatePath(officeFinancePath);
     revalidatePath(adminFinancePath);
     redirect(location);

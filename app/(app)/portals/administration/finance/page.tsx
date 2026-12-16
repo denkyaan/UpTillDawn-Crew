@@ -5,7 +5,7 @@ import {confirmFinancialAttachment,type FinancialAttachmentDb} from '@/lib/admin
 import {canUseAdminFinance,financeWorkspaceField,financeWorkspacePath,officeFinancePath,adminFinancePath} from "@/lib/administration/finance-workspace"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import {parseInvoiceLineForm} from '@/lib/administration/invoice-line-form'
-import {eligiblePaymentReminder,overdueCustomerInvoice,paymentReminderDraft,validReminderRecipient} from "@/lib/administration/payment-reminder-draft"
+import {confirmPaymentReminder,eligiblePaymentReminder,nextPaymentReminderNumber,overdueCustomerInvoice,paymentReminderDraft,reminderUnconfirmed,validReminderRecipient} from "@/lib/administration/payment-reminder-draft"
 import {BillingAddressFields} from "@/components/administration/billing-address-fields"
 import InvoiceLineCsvImport from "@/components/administration/invoice-line-csv-import"
 import LocalDocumentOcrPreview from "@/components/administration/local-document-ocr-preview"
@@ -383,10 +383,12 @@ async function createPaymentReminder(formData:FormData) {
  if(!eligiblePaymentReminder(invoice,today,outstanding??0))redirect(location+'?error=1')
  const {data:existing,error:lookupError}=await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').select('reminder_number').eq('document_id',documentId).order('reminder_number',{ascending:false}).limit(1)
  if(lookupError)redirect(location+'?error=1')
- const next=(Number(existing?.[0]?.reminder_number??0))+1
- if(next>9)redirect(location+'?error=1')
- const {error}=await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').insert({document_id:documentId,reminder_number:next,recipient_email:recipient,subject,body,status:'draft'})
- if(error)redirect(location+'?error=1')
+ const next=nextPaymentReminderNumber(existing)
+ if(next===undefined)redirect(location+'?error=1')
+ const id=crypto.randomUUID()
+ const written=await confirmPaymentReminder(id,false,()=> (supabase as unknown as SupabaseClient).from('admin_payment_reminders').insert({id,document_id:documentId,reminder_number:next,recipient_email:recipient,subject,body,status:'draft'}).select('id'))
+ if(written==='rejected')redirect(location+'?error=1')
+ if(written!=='saved')redirect(location+'?reminderUnconfirmed=1')
  revalidatePath(officeFinancePath)
  revalidatePath(adminFinancePath)
  redirect(location)
@@ -404,9 +406,10 @@ async function editPaymentReminderDraft(formData:FormData) {
  const body=String(formData.get('body')??'').trim()
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(id)||recipient.length>320||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)||!subject||subject.length>200||!body||body.length>10000)redirect(location+'?error=1')
- const {data,error}=await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update({recipient_email:recipient,subject,body}).eq('id',id).eq('status','draft').eq('revision',revision).select('id')
- if(error)redirect(location+'?error=1')
- if(data?.length!==1)redirect(location+'?conflict=1')
+ const written=await confirmPaymentReminder(id,true,()=> (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update({recipient_email:recipient,subject,body}).eq('id',id).eq('status','draft').eq('revision',revision).select('id'))
+ if(written==='rejected')redirect(location+'?error=1')
+ if(written==='conflict')redirect(location+'?conflict=1')
+ if(written!=='saved')redirect(location+'?reminderUnconfirmed=1')
  revalidatePath(officeFinancePath)
  revalidatePath(adminFinancePath)
  redirect(location)
@@ -433,9 +436,10 @@ async function updatePaymentReminder(formData:FormData) {
  const {data:{user}}=await supabase.auth.getUser()
  if(!user)redirect('/login')
  const patch=status==='approved'?{status,approved_by:user.id,approved_at:new Date().toISOString()}:{status}
- const {data,error}=await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update(patch).eq('id',id).eq('status','draft').eq('revision',revision).select('id')
- if(error)redirect(location+'?error=1')
- if(data?.length!==1)redirect(location+'?conflict=1')
+ const written=await confirmPaymentReminder(id,true,()=> (supabase as unknown as SupabaseClient).from('admin_payment_reminders').update(patch).eq('id',id).eq('status','draft').eq('revision',revision).select('id'))
+ if(written==='rejected')redirect(location+'?error=1')
+ if(written==='conflict')redirect(location+'?conflict=1')
+ if(written!=='saved')redirect(location+'?reminderUnconfirmed=1')
  revalidatePath(officeFinancePath)
  revalidatePath(adminFinancePath)
  redirect(location)
@@ -597,7 +601,7 @@ async function uploadFinancialAttachment(formData:FormData) {
 }
 
 export const dynamic = 'force-dynamic'
-export default async function FinancePage({searchParams,adminTool=false}:{searchParams:Promise<{error?:string;conflict?:string;duplicate?:string;attachmentUnconfirmed?:string;contactUnconfirmed?:string}>;adminTool?:boolean}) {
+export default async function FinancePage({searchParams,adminTool=false}:{searchParams:Promise<{error?:string;conflict?:string;duplicate?:string;attachmentUnconfirmed?:string;contactUnconfirmed?:string;reminderUnconfirmed?:string}>;adminTool?:boolean}) {
  const access=await financeAccess(adminTool)
  const workspaceField=adminTool?<input type="hidden" name={financeWorkspaceField} value="admin"/>:null
  const locale = await requestUiLocale()
@@ -714,7 +718,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   <div data-finance-related-unavailable={kind}><p role="alert">{relatedCopy[index]}</p><a className="underline" href="">{relatedCopy[3]}</a></div>
  const balance=(id:string)=>balances!.get(id)!
  const retryQuery=new URLSearchParams()
- for(const key of ['error','conflict','duplicate','attachmentUnconfirmed','contactUnconfirmed'] as const)if(params[key]==='1')retryQuery.set(key,'1')
+ for(const key of ['error','conflict','duplicate','attachmentUnconfirmed','contactUnconfirmed','reminderUnconfirmed'] as const)if(params[key]==='1')retryQuery.set(key,'1')
  const retryHref=financeWorkspacePath(adminTool)+(retryQuery.size?'?'+retryQuery.toString():'')
  const catalogueCopy={
   nl:['Evenementen of relaties konden niet volledig worden geladen. Laad de keuzelijsten opnieuw vóór je opslaat.','Keuzelijsten opnieuw laden','Huidige relatie niet beschikbaar'],
@@ -800,6 +804,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
    </form>
    {params.error==='1' && <p role="alert" className="mt-3 text-sm text-red-400">{t.error}</p>}
    {params.contactUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{financeContactUnconfirmed[locale]}</p>}
+   {params.reminderUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{reminderUnconfirmed[locale]}</p>}
    {params.attachmentUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{uploadLabels[locale].unconfirmed}</p>}
    {params.duplicate==='1' && <p role="status" className="mt-3 text-sm text-amber-500">{uploadLabels[locale].duplicate}</p>}
    {params.conflict==='1' && <p role="alert" className="mt-3 text-sm text-red-400">{({nl:'Dit concept is intussen gewijzigd. Controleer de nieuwste inhoud voordat je opnieuw opslaat of goedkeurt.',fr:'Ce brouillon a été modifié entre-temps. Vérifiez son contenu actuel avant de l’enregistrer ou de l’approuver.',en:'This draft has changed. Review the latest content before saving or approving it again.',de:'Dieser Entwurf wurde inzwischen geändert. Prüfe den aktuellen Inhalt, bevor du ihn erneut speicherst oder genehmigst.'} as const)[locale]}</p>}
@@ -848,7 +853,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
       </div>}
       {eligiblePaymentReminder(d,today,outstandingFor(d.id))&&<div className="space-y-2 rounded-lg border p-3 text-xs">
        <h3 className="font-semibold">{({nl:'Betalingsherinneringen (geen automatische verzending)',fr:'Rappels de paiement (aucun envoi automatique)',en:'Payment reminders (no automatic sending)',de:'Zahlungserinnerungen (kein automatischer Versand)'} as const)[locale]}</h3>
-       {reminders===null?relatedWarning('reminders',1):reminders.filter(r=>r.document_id===d.id).map(r=><div key={r.id} className="flex flex-wrap items-center gap-2"><span>#{r.reminder_number} · {r.subject} · {r.recipient_email} · {r.status}</span>{isAdmin&&r.status==='draft'&&(['approved','cancelled'] as const).map(status=><form key={status} action={updatePaymentReminder}><input type="hidden" name="reminder_id" value={r.id}/><input type="hidden" name="expected_revision" value={r.revision}/><input type="hidden" name="status" value={status}/><button type="submit" className="rounded border px-2 py-1">{status==='approved'?({nl:'Goedkeuren',fr:'Approuver',en:'Approve',de:'Genehmigen'} as const)[locale]:({nl:'Annuleren',fr:'Annuler',en:'Cancel',de:'Stornieren'} as const)[locale]}</button></form>)}</div>)}
+       {reminders===null?relatedWarning('reminders',1):reminders.filter(r=>r.document_id===d.id).map(r=><div key={r.id} className="flex flex-wrap items-center gap-2"><span>#{r.reminder_number} · {r.subject} · {r.recipient_email} · {r.status}</span>{isAdmin&&r.status==='draft'&&(['approved','cancelled'] as const).map(status=><form key={status} action={updatePaymentReminder}>{workspaceField}<input type="hidden" name="reminder_id" value={r.id}/><input type="hidden" name="expected_revision" value={r.revision}/><input type="hidden" name="status" value={status}/><button type="submit" className="rounded border px-2 py-1">{status==='approved'?({nl:'Goedkeuren',fr:'Approuver',en:'Approve',de:'Genehmigen'} as const)[locale]:({nl:'Annuleren',fr:'Annuler',en:'Cancel',de:'Stornieren'} as const)[locale]}</button></form>)}</div>)}
        {(reminders??[]).filter(r=>r.document_id===d.id&&r.status==='draft').map(r=><details key={r.id} className="rounded border p-2"><summary className="cursor-pointer text-xs">{({nl:'Herinneringsconcept bewerken',fr:'Modifier le brouillon de rappel',en:'Edit reminder draft',de:'Erinnerungsentwurf bearbeiten'} as const)[locale]} #{r.reminder_number}</summary><form action={editPaymentReminderDraft} className="mt-2 grid gap-2 sm:grid-cols-2">{workspaceField}<input type="hidden" name="reminder_id" value={r.id}/><input type="hidden" name="expected_revision" value={r.revision}/><input type="email" name="recipient_email" required maxLength={320} defaultValue={r.recipient_email} aria-label={({nl:'Ontvanger',fr:'Destinataire',en:'Recipient',de:'Empfänger'} as const)[locale]} className="rounded border bg-background p-2"/><input name="subject" required maxLength={200} defaultValue={r.subject} aria-label={({nl:'Onderwerp',fr:'Objet',en:'Subject',de:'Betreff'} as const)[locale]} className="rounded border bg-background p-2"/><textarea name="body" required maxLength={10000} defaultValue={r.body} rows={3} aria-label={({nl:'Bericht',fr:'Message',en:'Message',de:'Nachricht'} as const)[locale]} className="rounded border bg-background p-2 sm:col-span-2"/><button type="submit" className="rounded border border-violet-500 px-3 py-2 text-violet-400 sm:col-span-2">{({nl:'Concept opslaan',fr:'Enregistrer le brouillon',en:'Save draft',de:'Entwurf speichern'} as const)[locale]}</button></form></details>)}
        {reminders!==null&&(()=>{
         const draft=paymentReminderDraft(locale,d.document_number,(counterparties??[]).find(p=>p.id===d.counterparty_id))

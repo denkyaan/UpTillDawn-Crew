@@ -1,3 +1,4 @@
+import {confirmPaymentReminder,nextPaymentReminderNumber,reminderUnconfirmed} from '../lib/administration/payment-reminder-draft.ts'
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
@@ -31,4 +32,30 @@ test("the canonical shared finance page keeps submission explicit",()=>{
  assert.match(finance,/form action=\{createPaymentReminder\}/)
  assert.match(finance,/name="recipient_email" defaultValue=\{draft.recipient\}/)
  assert.match(finance,/status:'draft'/)
+})
+
+
+test('only an authoritative prior sequence allows drafting the next reminder',()=>{
+ assert.equal(nextPaymentReminderNumber([]),1)
+ assert.equal(nextPaymentReminderNumber([{reminder_number:8}]),9)
+ for(const rows of [null,{},[null],[{reminder_number:9}],[{reminder_number:0}],[{reminder_number:'3'}],[{reminder_number:2.5}],[{reminder_number:3},{reminder_number:2}]])
+  assert.equal(nextPaymentReminderNumber(rows),undefined)
+ assert.deepEqual(Object.keys(reminderUnconfirmed),['nl','fr','en','de'])
+ assert.equal(new Set(Object.values(reminderUnconfirmed)).size,4)
+})
+
+test('reminder deadline reports uncertainty once, even if a later exact receipt arrives',async(t)=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let runs=0,finish
+ const pending=confirmPaymentReminder('fixture-row',true,()=>{
+  runs++
+  return new Promise(ok=>{finish=ok})
+ })
+ await Promise.resolve()
+ assert.equal(runs,1)
+ t.mock.timers.tick(8000)
+ assert.equal(await pending,'unconfirmed')
+ finish({data:[{id:'fixture-row'}],error:null})
+ await Promise.resolve()
+ assert.equal(runs,1)
 })
