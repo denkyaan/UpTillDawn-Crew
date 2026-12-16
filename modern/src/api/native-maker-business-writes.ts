@@ -1,6 +1,6 @@
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {godAutomationRuleArgs,godAutomationRuleFields,parseGodAutomationRuleUpdate} from "../../../lib/god-automation-rule-update.ts"
-import {validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
+import {makerWorkingReceiptStatus,validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
 import {ManagedGodGitHubError} from "../../../lib/god-github-installation.ts"
 import {godEvidenceReadCredential,type ManagedGodGitHubBindings} from "../../../lib/god-managed-github-read.ts"
@@ -96,7 +96,13 @@ async function errorReport(db:SupabaseClient,token:string,request:Request,env:Bu
   const {error}=await db.rpc("upt_god_error_report_mark_working",{
    p_token:token,p_report:input.reportId
   })
-  if(error)throw new SourceError(generic,500)
+  if(error)throw new SourceError("Foutrapport kon niet worden bijgewerkt.",503)
+  const {data:status,error:readError}=await db.rpc("upt_god_open_error_report",{
+   p_token:token,p_report:input.reportId
+  })
+  const receipt=readError?503:makerWorkingReceiptStatus(status,input.reportId)
+  if(receipt===503)throw new SourceError("De status van het foutrapport is niet bevestigd. Vernieuw de lijst.",503)
+  if(receipt===409)throw new SourceError("Het foutrapport staat niet in behandeling. Vernieuw de lijst.",409)
   return reply({ok:true})
  }
  // Main candidate is permanently pinned to Main QA Auth. It can inspect but

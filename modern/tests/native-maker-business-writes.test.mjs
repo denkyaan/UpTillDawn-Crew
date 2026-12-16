@@ -129,8 +129,8 @@ test("God Mode data mutation keeps optimistic concurrency and strict table/key s
  assert.equal(wrong.status,400)
  assert.ok(!invalid.calls.some(x=>x.name==="upt_god_data_mutate"))
 })
-test("Maker report mark-working mutation uses the exact signed RPC",async()=>{
- const f=fixture()
+test("Maker report mark-working mutation uses the exact signed RPC then confirms the persisted status",async()=>{
+ const f=fixture({reports:[{id:uuid,status:"maker_working",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:date,reported_count:1}]})
  const r=await run(f,"report",request("/api/god/error-reports","POST",{
   action:"mark_working",reportId:uuid
  }))
@@ -139,6 +139,17 @@ test("Maker report mark-working mutation uses the exact signed RPC",async()=>{
  assert.deepEqual(f.calls.find(x=>x.name==="upt_god_error_report_mark_working").args,{
   p_token:"signed-maker-token",p_report:uuid
  })
+})
+test("Maker mark-working must not acknowledge an unchanged incident or a missing report",async()=>{
+ const payload={action:"mark_working",reportId:uuid}
+ for(const f of [fixture(),fixture({reports:[]})]){
+  const r=await run(f,"report",request("/api/god/error-reports","POST",payload))
+  assert.equal(r.status,409)
+  assert.notEqual((await r.json()).ok,true)
+  const reportCalls=f.calls.filter(x=>x.name==="upt_god_error_report_mark_working"||x.name==="upt_god_open_error_report")
+  assert.equal(reportCalls.filter(x=>x.name==="upt_god_error_report_mark_working").length,1)
+  assert.deepEqual(reportCalls.at(-1),{name:"upt_god_open_error_report",args:{p_token:"signed-maker-token",p_report:uuid}})
+ }
 })
 test("Maker report closure requires latest successful Main deploy strictly newer than incident",async()=>{
  const original=globalThis.fetch

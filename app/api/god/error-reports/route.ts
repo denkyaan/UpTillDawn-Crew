@@ -1,4 +1,4 @@
-import {makerReportListLimit,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
+import {makerReportListLimit,makerWorkingReceiptStatus,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
 import { z } from 'zod'
 import { authorizeStudio, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
 import {godEvidenceReadCredential} from '@/lib/god-managed-github-read'
@@ -36,7 +36,11 @@ export async function POST(request:Request){
     const body=postSchema.parse(await studioBody(request))
     if(body.action==='mark_working'){
       const {error}=await context.client.rpc('upt_god_error_report_mark_working',{p_token:context.token,p_report:body.reportId})
-      if(error)throw error
+      if(error)throw new StudioError('Foutrapport kon niet worden bijgewerkt.',503)
+      const {data:status, error:readError}=await context.client.rpc('upt_god_open_error_report',{p_token:context.token,p_report:body.reportId})
+      const receipt=readError?503:makerWorkingReceiptStatus(status,body.reportId)
+      if(receipt===503)throw new StudioError('De status van het foutrapport is niet bevestigd. Vernieuw de lijst.',503)
+      if(receipt===409)throw new StudioError('Het foutrapport staat niet in behandeling. Vernieuw de lijst.',409)
       return studioResponse({ok:true})
     }
     // An AI-generated diagnosis is never enough to close an incident.

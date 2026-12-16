@@ -57,6 +57,13 @@ export function validExactMakerReport(data:unknown,expected:string):boolean{
   typeof report.reported_count==='number'&&Number.isSafeInteger(report.reported_count)&&report.reported_count>0
 }
 
+/** The existing mark-working RPC returns void even if it updated no report. */
+export function makerWorkingReceiptStatus(data:unknown,expected:string):200|409|503{
+ if(!validExactMakerReport(data,expected))return 503
+ if((data as {status?:unknown}|null)?.status!=='maker_working')return 409
+ return 200
+}
+
 export function makerReportListLimit(raw:string|null):number{
  const requested=Number(raw||50)
  return Math.min(100,Math.max(1,Math.trunc(requested||50)))
