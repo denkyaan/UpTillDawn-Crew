@@ -635,7 +635,7 @@ export async function updateBriefing(fd:FormData){
   body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
  }
  const paths=await uploadWorkPhotos(s,user.id,{type:'briefing',id},files)
- await editWorkWithAttachments(paths,()=>s.from('briefings').update(changes).eq('id',id),
+ await editWorkWithAttachments(paths,{id,...changes},signal=>s.from('briefings').update(changes).eq('id',id).select('id,title,body').retry(false).abortSignal(signal).maybeSingle(),
   ()=>rollbackWorkPhotos(s,paths))
  await revalidatePath('/briefings')
 }
@@ -653,7 +653,7 @@ export async function updatePersonalInstruction(fd:FormData){
   body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
  }
  const paths=await uploadWorkPhotos(s,user.id,{type:'instruction',id},files)
- await editWorkWithAttachments(paths,()=>s.from('personal_instructions').update(changes).eq('id',id),
+ await editWorkWithAttachments(paths,{id,...changes},signal=>s.from('personal_instructions').update(changes).eq('id',id).select('id,title,body').retry(false).abortSignal(signal).maybeSingle(),
   ()=>rollbackWorkPhotos(s,paths))
  await revalidatePath('/briefings')
 }

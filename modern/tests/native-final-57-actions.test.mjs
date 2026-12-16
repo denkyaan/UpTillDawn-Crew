@@ -38,15 +38,17 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
  const query=table=>{
+  let changedBriefing
   const q={
    select:()=>q,eq:(key,value)=>{if(table==="task_assignments")calls.push(["eq",key,value]);return q},in:()=>q,is:()=>q,not:()=>q,
    lte:()=>q,neq:()=>q,order:()=>q,limit:()=>q,
-   update:value=>{calls.push(["update",table,value]);return q},
+   update:value=>{calls.push(["update",table,value]);if(["briefings","personal_instructions"].includes(table))changedBriefing=value;return q},
    insert:value=>{calls.push(["insert",table,value]);return q},
    delete:()=>{calls.push(["delete",table]);return q},
    single:async()=>({data:table==="shifts"&&driverShift?driverShift:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
    retry:()=>q,abortSignal:()=>q,
    maybeSingle:async()=>{
+    if(changedBriefing)return {data:{id:subject,...changedBriefing},error:null}
     if(table==="task_assignments"&&taskRead)return taskRead()
     if(table==="driver_task_details"){calls.push(["read",table]);return driverDetailsRead?.()??{data:null,error:null}}
     return {data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}

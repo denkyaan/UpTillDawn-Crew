@@ -6,7 +6,7 @@ import {finalCrewActionResponse} from '../src/api/native-final-crew-actions.ts'
 const key=n=>'91000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,parent,person,record]=[1,2,3,4,5].map(key)
 const origin='https://fixture.invalid'
-function fixture({reported='lost',observed={},commit=true,updateError=null}={}){
+function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact"}={}){
  const changes=[],reads=[],objects=new Set()
  let attachment=null
  const db={
@@ -32,6 +32,14 @@ function fixture({reported='lost',observed={},commit=true,updateError=null}={}){
      return {data:{id:parent,event_id:event,workplace_id:null},error:null}
     },
     async maybeSingle(){
+     if(mode==='update'){
+      changes.push([mode,table])
+      assert.equal(noRetry,true)
+      assert.equal(aborted,true)
+      assert.equal(columns,'id,title,body')
+      assert.deepEqual(filters,[['id',parent]])
+      return {data:updateReceipt==='exact'?{id:parent,...value}:updateReceipt,error:updateError}
+     }
      if(table==='event_members')return {data:{user_id:person},error:null}
      assert.equal(table,'work_attachments')
      reads.push({filters,columns,aborted,noRetry})
@@ -126,4 +134,19 @@ test('definite rejection rolls back only the new unlinked file and fresh briefin
   ['remove','work-media'],['delete','briefings']])
  assert.deepEqual(f.reads,[])
  assert.equal(f.objects.size,0)
+})
+
+test('briefing and personal instruction edits reject empty or mismatched saved rows without deleting attachments',async()=>{
+ for(const name of ['updateBriefing','updatePersonalInstruction'])for(const updateReceipt of [
+  null,{id:person,title:'Synthetic briefing',body:'Synthetic dependency'},
+  {id:parent,title:'Synthetic briefing',body:'Previous content'},
+ ]){
+  const f=fixture({reported:'success',updateReceipt})
+  const result=await post(f,name)
+  assert.equal(result.status,409,name)
+  assert.equal((await result.json()).code,'work_attachment_unconfirmed')
+  assert.equal(f.objects.size,1)
+  assert.equal(f.changes.filter(([verb])=>verb==='update').length,1)
+  assert.equal(f.changes.some(([verb])=>verb==='remove'||verb==='delete'),false)
+ }
 })

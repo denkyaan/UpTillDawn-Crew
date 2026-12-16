@@ -52,17 +52,17 @@ export async function confirmWorkAttachment(
 }
 
 export async function editWorkWithAttachments(
- paths:readonly string[],edit:()=>PromiseLike<{error:unknown}>,cleanup:()=>Promise<unknown>,
+ paths:readonly string[],expected:{id:string;title:string;body:string},
+ edit:(signal:AbortSignal)=>PromiseLike<LinkResult>,cleanup:()=>Promise<unknown>,
 ){
- let result:{error:unknown}
- try{result=await withRequestDeadline(8000,edit)}catch(error){
-  if(paths.length)throw new WorkAttachmentUnconfirmed()
-  throw error
- }
- if(!result.error)return
- if(paths.length){
+ let result:LinkResult
+ try{result=await withRequestDeadline(8000,edit)}catch{throw new WorkAttachmentUnconfirmed()}
+ if(result.error){
   if(!confirmedRejection(result.error))throw new WorkAttachmentUnconfirmed()
-  await cleanup()
+  if(paths.length)await cleanup()
+  throw Error('Instruction update failed')
  }
- throw Error('Instruction update failed')
+ const row=result.data as Partial<typeof expected>|null
+ if(!row||row.id!==expected.id||row.title!==expected.title||row.body!==expected.body)
+  throw new WorkAttachmentUnconfirmed()
 }

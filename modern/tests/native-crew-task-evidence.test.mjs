@@ -37,6 +37,10 @@ function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=fals
       changes.push([operation,table,payload,filters]);assert.equal(table,'tasks')
       return {data:{id:task},error:null}
      }
+     if(operation==='update'){
+      changes.push([operation,table,payload,filters])
+      return updateFails?{data:null,error:{code:'23514'}}:{data:{id:briefing,...payload},error:null}
+     }
      reads.push([table,filters]);assert.equal(table,'task_assignments')
      return {data:null,error:null}
     },

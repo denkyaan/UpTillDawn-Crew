@@ -146,7 +146,8 @@ async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string){
   catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await db.from(table).delete().eq("id",id);throw e}
  }else{
   const paths=await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:id!},files)
-  await editWorkWithAttachments(paths,()=>db.from(table).update(changes).eq("id",id),()=>cleanup(db,paths))
+  await editWorkWithAttachments(paths,{id:id!,...changes},signal=>db.from(table).update(changes)
+   .eq("id",id).select("id,title,body").retry(false).abortSignal(signal).maybeSingle(),()=>cleanup(db,paths))
  }
 }
 async function task(fd:FormData,db:MegaDb,a:AuthContext){
