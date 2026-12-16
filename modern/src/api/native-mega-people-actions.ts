@@ -1,3 +1,4 @@
+import {portalRoleWriteReceipt} from '../../../lib/portal-role-write-receipt.ts'
 // Wave seven A: eleven exact original crew-account/promotion/receipt actions.
 // No UI changes. The public Worker blocks all mutations before this module.
 import {z} from "zod"
@@ -155,13 +156,22 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     const portal=String(fd.get("portal")||"")
     const permission=String(fd.get("role")||"")
     const action=String(fd.get("action")||"")
-    if(target===actor.id||!portals[portal]?.includes(permission)||
+    if(target===actor.id||!Object.hasOwn(portals,portal)||!portals[portal].includes(permission)||
       !["assign_approved","approve","revoke"].includes(action))
       throw Error("Invalid role mutation")
-    const {error}=await client.rpc("upt_admin_set_portal_role",{
-     p_user_id:target,p_portal:portal,p_role:permission,p_action:action
-    })
-    if(error)throw Error("Role write denied")
+    const receipt=await portalRoleWriteReceipt(signal=>{
+     const operation=client.rpc("upt_admin_set_portal_role",{
+      p_user_id:target,p_portal:portal,p_role:permission,p_action:action
+     })
+     const mutation=operation as typeof operation&{
+      retry?:(enabled:boolean)=>typeof operation
+      abortSignal?:(abortSignal:AbortSignal)=>typeof operation
+     }
+     const once=(mutation.retry?.(false)??mutation) as typeof mutation
+     return once.abortSignal?.(signal)??once
+    },{signal:req.signal})
+    if(receipt==="unconfirmed")return done(false,false)
+    if(receipt==="rejected")throw Error("Role write denied")
     return done()
    }
    case "savePersonnelRoleSlot":{

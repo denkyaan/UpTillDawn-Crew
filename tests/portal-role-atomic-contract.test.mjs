@@ -65,7 +65,7 @@ test('filtered personnel selection cannot silently submit a hidden user',async()
  assert.match(form,/const selectedUserVisible = matches\.some\(user => user\.id === userId\)/)
  assert.match(form,/value=\{selectedUserVisible \? userId : ""\}/)
  assert.match(form,/!selectedUserVisible && <option value="" disabled>/)
- assert.match(form,/disabled=\{pending \|\| !userId \|\| !selectedUserVisible\}/)
+ assert.match(form,/disabled=\{pending \|\| !userId \|\| !selectedUserVisible \|\| result==='uncertain'\}/)
 })
 
 test('blocked or unapproved admins never see role mutation controls',async()=>{

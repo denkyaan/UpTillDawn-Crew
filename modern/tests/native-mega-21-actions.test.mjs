@@ -96,6 +96,10 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
     const reply=Object.hasOwn(rpcResults,name)?rpcResults[name]:{data:null,error}
     return Object.assign(Promise.resolve(reply),{retry(v){calls.push(["asset-retry",v]);return this},abortSignal(signal){calls.push(["asset-signal",signal]);return this}})
    }
+   if(name==="upt_admin_set_portal_role"){
+    const result=Object.hasOwn(rpcResults,name)?rpcResults[name]:{data:receiptRequest,error}
+    return Object.assign(result instanceof Error?Promise.reject(result):Promise.resolve(result),{retry(){return this},abortSignal(){return this}})
+   }
    return (async()=>{
    if(Object.hasOwn(rpcResults,name)){
     const result=rpcResults[name]
@@ -606,4 +610,26 @@ test("personnel account mutations require acknowledgement before proceeding",asy
  const [statusName,statusFields]=people[10]
  const {body}=await peopleResult(statusName,statusFields,{rpcResults:{[rpc]:{data:null}}})
  assert.deepEqual(body,{redirect:"/personnel?feedback=role_error"})
+})
+
+test('native portal role uses the signed assignment receipt and does not refresh on an interrupted result',async()=>{
+ const action='portal-roles.ts#changePortalRole'
+ const fields={user_id:target,portal:'events',role:'event_staff',action:'approve'}
+ for(const [reply,status,refresh,value] of [
+  [{data:receiptRequest,error:null},200,true,undefined],
+  [{data:null,error:null},200,false,false],
+  [{data:'invalid',error:null},200,false,false],
+  [new Error('synthetic connection lost'),200,false,false],
+  [{data:null,error:{code:'22023'}},422,undefined,undefined],
+ ]){
+  const {db,calls}=fixture({rpcResults:{upt_admin_set_portal_role:reply}})
+  const res=await megaPeopleResponse(request(action,fields),db,id(action))
+  assert.equal(res.status,status)
+  assert.match(res.headers.get('cache-control'),/no-store/)
+  const body=await res.json()
+  if(status===200){assert.equal(body.refresh,refresh);assert.equal(decode(body.value,new FormData()),value)}
+  assert.deepEqual(calls.filter(x=>x[1]==='upt_admin_set_portal_role'),[
+   ['rpc','upt_admin_set_portal_role',{p_user_id:target,p_portal:'events',p_role:'event_staff',p_action:'approve'}],
+  ])
+ }
 })
