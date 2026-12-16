@@ -170,25 +170,56 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const driverDashboardRead=manager?Promise.all(operationalEventIds.map(eventId=>
     withRequestDeadline(3400,signal=>s.rpc('upt_driver_dashboard',{p_event:eventId}).abortSignal(signal)).catch(()=>null)
   )):null
-  const [driverSession,driverSummary,driverAssignments]=isDriverSession&&session.data
+  const driverWork=isDriverSession?session.data:null
+  const readDriver=<T,>(query:(signal:AbortSignal)=>PromiseLike<T>)=>
+    withRequestDeadline(3400,query).catch(()=>null)
+  const [driverSession,driverSummary,driverAssignments]=driverWork
     ?await Promise.all([
-      s.from('driver_sessions').select(rideColumns).eq('work_session_id',session.data.id)
-       .eq('user_id',current.id).eq('event_id',session.data.event_id).is('ended_at',null).maybeSingle(),
-      withRequestDeadline(3400,signal=>s.rpc('upt_driver_time_summary',{p_work_session:workSessionId!}).abortSignal(signal)).catch(()=>null),
-      s.from('task_assignments').select('task_id,tasks!inner(event_id)').eq('user_id',current.id).eq('tasks.event_id',session.data.event_id),
+      readDriver(signal=>s.from('driver_sessions').select(rideColumns).eq('work_session_id',driverWork.id)
+       .eq('user_id',current.id).eq('event_id',driverWork.event_id).is('ended_at',null).abortSignal(signal).maybeSingle()),
+      readDriver(signal=>s.rpc('upt_driver_time_summary',{p_work_session:driverWork.id}).abortSignal(signal)),
+      readDriver(signal=>s.from('task_assignments').select('task_id,tasks!inner(event_id)')
+       .eq('user_id',current.id).eq('tasks.event_id',driverWork.event_id).abortSignal(signal)),
     ]):[{data:null,error:null},null,{data:[],error:null}] as const
-  const assignedDriverTaskIds=[...new Set((driverAssignments.data||[]).map(row=>row.task_id))]
+  const ride=driverSession?.data
+  const rideVerified=Boolean(driverSession&&!driverSession.error&&(ride===null||
+    (ride?.id&&ride.task_id&&ride.user_id===current.id&&ride.work_session_id===driverWork?.id&&
+      ride.event_id===driverWork?.event_id&&ride.ended_at===null)))
+  const activeRide=rideVerified?ride??null:null
+  const assignmentsUnavailable=Boolean(driverWork&&(driverAssignments?.error||!Array.isArray(driverAssignments?.data)))
+  // An incomplete event-wide list doesn't disprove the one linked active trip.
+  // Check its exact assignment through the same signed actor and event scope.
+  const exactAssignment=assignmentsUnavailable&&driverWork&&activeRide
+    ?await withRequestDeadline(2000,signal=>s.from('task_assignments').select('task_id,tasks!inner(event_id)')
+      .eq('task_id',activeRide.task_id).eq('user_id',current.id).eq('tasks.event_id',driverWork.event_id)
+      .abortSignal(signal).maybeSingle()).catch(()=>null)
+    :null
+  const exactActiveTask=exactAssignment&&!exactAssignment.error&&exactAssignment.data?.task_id===activeRide?.task_id
+    ?exactAssignment.data?.task_id:null
+  const assignedDriverTaskIds=[...new Set(assignmentsUnavailable
+    ?exactActiveTask?[exactActiveTask]:[]
+    :(driverAssignments?.data||[]).map(row=>row?.task_id).filter(id=>typeof id==='string'))]
   const driverTasks=assignedDriverTaskIds.length
-    ?await s.from('driver_task_details').select('task_id,direction,passenger_name,passenger_phone,address,scheduled_at,estimated_drive_minutes,expected_km,status,eta_at,guestlist_entry_id')
-      .in('task_id',assignedDriverTaskIds).order('scheduled_at')
+    ?await readDriver(signal=>s.from('driver_task_details').select('task_id,direction,passenger_name,passenger_phone,address,scheduled_at,estimated_drive_minutes,expected_km,status,eta_at,guestlist_entry_id')
+      .in('task_id',assignedDriverTaskIds).order('scheduled_at').abortSignal(signal))
     :{data:[],error:null}
-  const possibleRecoveryIds=(driverTasks.data||[]).filter(row=>row.status==='returning'||row.status==='arrived_event').map(row=>row.task_id)
-  const endedDriverRides=session.data&&possibleRecoveryIds.length
-    ?await s.from('driver_sessions').select(rideColumns).eq('work_session_id',session.data.id)
-      .eq('user_id',current.id).eq('event_id',session.data.event_id).in('task_id',possibleRecoveryIds)
-      .not('ended_at','is',null).order('ended_at',{ascending:false})
+  const scopedTasks=Array.isArray(driverTasks?.data)
+    ?driverTasks.data.filter(task=>task&&assignedDriverTaskIds.includes(task.task_id)):[]
+  const possibleRecoveryIds=scopedTasks.filter(row=>row.status==='returning'||row.status==='arrived_event').map(row=>row.task_id)
+  const endedDriverRides=driverWork&&rideVerified&&!activeRide&&possibleRecoveryIds.length
+    ?await readDriver(signal=>s.from('driver_sessions').select(rideColumns).eq('work_session_id',driverWork.id)
+      .eq('user_id',current.id).eq('event_id',driverWork.event_id).in('task_id',possibleRecoveryIds)
+      .not('ended_at','is',null).order('ended_at',{ascending:false}).abortSignal(signal))
     :{data:[],error:null}
-  const driverLoadFailed=Boolean(driverSession.error||driverAssignments.error||driverTasks.error||endedDriverRides.error)
+  const driverLoadFailed=Boolean(driverWork&&(!rideVerified||(assignmentsUnavailable&&!exactActiveTask)||
+    driverTasks?.error||!Array.isArray(driverTasks?.data)||endedDriverRides?.error||!Array.isArray(endedDriverRides?.data)||
+    (activeRide&&!scopedTasks.some(task=>task.task_id===activeRide.task_id))))
+  const driverTripRetryNotice={
+    nl:'Niet alle ritgegevens konden worden gecontroleerd. Probeer opnieuw voor de ontbrekende informatie.',
+    en:'Some trip details could not be verified. Retry to load the missing information.',
+    fr:'Certaines données du trajet n’ont pas pu être vérifiées. Réessayez pour charger les informations manquantes.',
+    de:'Einige Fahrtdaten konnten nicht geprüft werden. Versuche es erneut, um die fehlenden Informationen zu laden.',
+  }[locale]
 
   const driverDashboards=await driverDashboardRead??[]
   const driverDashboard=driverDashboards.flatMap(result=>!result?.error&&Array.isArray(result?.data)?result.data:[])
@@ -365,6 +396,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     {alertsUnavailable&&readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.',true)}
     {summariesUnavailable&&readRetry('time-summary',summaryReadFailure,true)}
     {verifiedSessionShift?.error&&readRetry('driver-shift',workReadFailure,true)}
+    {(driverLoadFailed||assignmentsUnavailable)&&readRetry('driver-trip',driverTripRetryNotice,true)}
     {(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
     {isAdmin&&timeReviewsUnavailable&&readRetry('early-reviews',timeReviewRetryNotice,true)}
     {manager&&(liveSessions===null
@@ -397,11 +429,11 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     focusWorkplaceId={params.workplace||null}
     focusKind={params.focus||null}
     isDriverSession={isDriverSession}
-    activeDriverSession={driverSession.data}
-    endedDriverRides={endedDriverRides.data||[]}
+    activeDriverSession={activeRide}
+    endedDriverRides={Array.isArray(endedDriverRides?.data)?endedDriverRides.data:[]}
     driverLoadFailed={driverLoadFailed}
     driverSummary={driverSummary?.error?null:driverSummary?.data?.[0]||null}
-    driverTasks={driverTasks.data||[]}
+    driverTasks={scopedTasks}
     driverDashboard={driverDashboard}
     driverEventPoint={driverEvent?.latitude!=null&&driverEvent?.longitude!=null?{latitude:Number(driverEvent.latitude),longitude:Number(driverEvent.longitude)}:null}
   />

@@ -19,6 +19,13 @@ const time=delta=>new Date(Date.now()+delta).toISOString()
 const activeEvent={id:event,name:'Driver fixture event',status:'active',start_at:time(-3600000),end_at:time(3600000),latitude:50.9,longitude:4.7}
 const pastShift={id:shift,event_id:event,user_id:uid,workplace_id:post,status:'confirmed',scheduled_start:time(-3600000),scheduled_end:time(-1800000)}
 const workSession={id:work,event_id:event,user_id:uid,shift_id:shift,started_at:time(-3500000),ended_at:null}
+const verifyAssignment=process.env.UPT_DRIVER_ASSIGNMENT_STALL_ONLY==='1'
+const assignmentError={
+ nl:'Niet alle ritgegevens konden worden gecontroleerd. Probeer opnieuw voor de ontbrekende informatie.',
+ en:'Some trip details could not be verified. Retry to load the missing information.',
+ fr:'Certaines données du trajet n’ont pas pu être vérifiées. Réessayez pour charger les informations manquantes.',
+ de:'Einige Fahrtdaten konnten nicht geprüft werden. Versuche es erneut, um die fehlenden Informationen zu laden.',
+}
 const verifySummary=process.env.UPT_DRIVER_SUMMARY_STALL_ONLY==='1'
 const reproduceSummary=verifySummary&&process.env.UPT_DRIVER_SUMMARY_STALL_BEFORE==='1'
 const stop={nl:'STOP DRIVING · TERUG OP EVENT',en:'STOP DRIVING · BACK AT EVENT',fr:'STOP DRIVING · RETOUR À L’ÉVÉNEMENT',de:'STOP DRIVING · ZURÜCK AM EVENT'}
@@ -47,8 +54,8 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let mode='known',driverReads=0,badScope=0
-    const exactShiftQueries=[],writes=[],held=[]
+    let mode='known',driverReads=0,badScope=0,verifyTasks=verifyAssignment
+    const exactShiftQueries=[],writes=[],held=[],exactTasks=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -58,6 +65,13 @@ try{
      if(method!=='GET'&&method!=='HEAD'&&method!=='OPTIONS'&&!key.startsWith('upt_'))writes.push(key)
      if(/upt_(start_driving|stop_driving|driver_set_trip_status)/.test(key))writes.push(key)
      if(key==='driver_sessions')driverReads++
+     if(key==='task_assignments'&&verifyTasks&&loc.searchParams.get('select')==='task_id,tasks!inner(event_id)'&&loc.searchParams.get('tasks.event_id')==='eq.'+event){
+      const requested=loc.searchParams.get('task_id')
+      if(requested) exactTasks.push([requested,loc.searchParams.get('user_id'),loc.searchParams.get('tasks.event_id')])
+      if((!requested&&mode!=='known')||(requested&&mode==='assignment-unknown')){
+       return new Promise(resolve=>held.push(async()=>{await r.abort().catch(()=>{});resolve()}))
+      }
+     }
      if(verifySummary&&['upt_work_session_time_summary','upt_driver_time_summary'].includes(key)){
       assert.deepEqual(r.request().postDataJSON(),{p_work_session:work})
       if(mode===key)return new Promise(resolve=>held.push(async()=>{await r.abort().catch(()=>{});resolve()}))
@@ -93,6 +107,42 @@ try{
     await evidence?.start(page)
     await page.goto(origin+'/operations')
     const stopButton=page.getByRole('button',{name:stopLabel,exact:true})
+    const checkAssignments=async()=>{
+     verifyTasks=true
+     for(const scenario of ['assignment-wide-stall','assignment-unknown']){
+      mode=scenario
+      exactTasks.length=0
+      const driverAssignmentRequest=page.waitForRequest(request=>{
+       const url=new URL(request.url())
+       return url.pathname.endsWith('/task_assignments')&&url.searchParams.get('tasks.event_id')==='eq.'+event&&
+        url.searchParams.get('select')==='task_id,tasks!inner(event_id)'&&!url.searchParams.has('task_id')
+      },{timeout:30000})
+      await page.goto(origin+'/operations',{waitUntil:'domcontentloaded'})
+      await driverAssignmentRequest
+      const warning=page.locator('[data-operations-read-retry="driver-trip"]')
+      await warning.getByRole('status').getByText(assignmentError[locale],{exact:true}).waitFor({timeout:14000})
+      assert.ok(exactTasks.length)
+      assert.ok(exactTasks.every(task=>task.join(':')===['eq.'+trip,'eq.'+uid,'eq.'+event].join(':')))
+      if(scenario==='assignment-wide-stall'){
+       await stopButton.waitFor()
+       assert.equal(await stopButton.isEnabled(),true)
+      }else{
+       assert.equal(await stopButton.count(),0)
+      }
+      assert.equal(await page.locator('[data-action="break-start"]').isDisabled(),true)
+      assert.equal(await page.locator('a[href="/qr"]').filter({hasText:/STOPUREN AANVRAGEN/}).count(),0)
+      mode='known'
+      const refresh=warning.getByRole('link',{name:retry[locale],exact:true})
+      await (mobile?refresh.tap():refresh.click())
+      await stopButton.waitFor({timeout:20000})
+      await warning.waitFor({state:'detached',timeout:15000})
+      assert.equal(page.url(),origin+'/operations')
+      await Promise.all(held.splice(0).map(stop=>stop()))
+      assert.deepEqual(writes,[])
+      console.log('PASS exact driver assignment recovery and unknown state lock',scenario,locale,mobile?'mobile':'desktop')
+     }
+    }
+    if(verifyAssignment)return await checkAssignments()
     if(verifySummary){
      for(const scenario of ['upt_work_session_time_summary','upt_driver_time_summary']){
       mode=scenario
@@ -152,6 +202,7 @@ try{
     await page.locator('[data-feature-hidden="true"], [data-app-shell-ready="true"]').first().waitFor()
     assert.equal(await stopButton.count(),0)
     assert.deepEqual(writes,[])
+    await checkAssignments()
     await evidence?.finish(page)
     console.log(`Driver active past scheduled shift: ${locale} ${mobile?'mobile':'desktop'}; exact own shift, retry, no foreign or live writes`)
    }finally{await ctx.close()}
