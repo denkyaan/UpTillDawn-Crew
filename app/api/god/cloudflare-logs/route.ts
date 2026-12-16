@@ -1,3 +1,4 @@
+import {readStrictJson} from '@/lib/strict-json-body'
 import {z} from 'zod'
 import {authorizeStudio,StudioError,studioFailure,studioResponse} from '@/lib/god-studio-server'
 
@@ -52,9 +53,11 @@ export async function GET(request:Request){
   })
   if(response.status===401||response.status===403)throw new StudioError('Cloudflare-token heeft geen Workers Observability-queryrechten.',403)
   if(!response.ok)throw new StudioError('Cloudflare Workers Logs zijn tijdelijk niet beschikbaar ('+response.status+').',503)
-  const payload=await response.json() as CFResult
-  const items=payload.result?.events?.events
-  if(payload.success!==true||!Array.isArray(items))throw new StudioError('Cloudflare gaf geen geldig Workers Logs-resultaat terug.',502)
+  const payload=await readStrictJson(response,1_000_000).catch(()=>{
+   throw new StudioError('De externe logs hebben een onverwacht formaat.',502)
+  }) as CFResult|null
+  const items=payload?.result?.events?.events
+  if(payload?.success!==true||!Array.isArray(items))throw new StudioError('Cloudflare gaf geen geldig Workers Logs-resultaat terug.',502)
   const logs=items.slice(0,input.limit).flatMap(value=>{
    if(!value||typeof value!=='object')return []
    const event=value as Event,meta=(event.$metadata||{}) as Metadata,worker=(event.$workers||{}) as WorkerData

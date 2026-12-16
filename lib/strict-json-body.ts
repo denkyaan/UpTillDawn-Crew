@@ -1,5 +1,5 @@
 // Bounds error telemetry before JSON parsing to prevent memory amplification.
-export async function readStrictJson(request:Request,maxBytes=32768):Promise<unknown>{
+export async function readStrictJson(request:Pick<Request,'headers'|'body'>,maxBytes=32768):Promise<unknown>{
   const declared=Number(request.headers.get('content-length'))
   if(Number.isFinite(declared)&&declared>maxBytes)throw new Error('too_large')
   const reader=request.body?.getReader()

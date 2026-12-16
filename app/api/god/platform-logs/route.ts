@@ -1,3 +1,4 @@
+import {readStrictJson} from '@/lib/strict-json-body'
 import {z} from 'zod'
 import {authorizeStudio,StudioError,studioFailure,studioResponse} from '@/lib/god-studio-server'
 import {GOD_ENVIRONMENTS,currentGodEnvironment} from '@/lib/god-mode-environments'
@@ -37,8 +38,10 @@ export async function GET(request:Request){
     throw new StudioError('De Supabase Management API-token mist analytics:read of toegang tot dit project.',403)
    throw new StudioError('Supabase-platformlogs zijn momenteel niet beschikbaar ('+response.status+').',503)
   }
-  const payload=await response.json() as {result?:unknown;error?:string}
-  if(payload.error||!Array.isArray(payload.result))
+  const payload=await readStrictJson(response,1_000_000).catch(()=>{
+   throw new StudioError('De externe logs hebben een onverwacht formaat.',502)
+  }) as {result?:unknown;error?:string}|null
+  if(payload?.error||!Array.isArray(payload?.result))
    throw new StudioError('De platformlogzoekopdracht gaf geen geldige gegevens terug.',502)
   const logs:PlatformLog[]=payload.result.slice(0,input.limit).flatMap(value=>{
    if(!value||typeof value!=='object')return []
