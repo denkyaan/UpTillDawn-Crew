@@ -4,6 +4,8 @@
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
+import {verifiedBankReviewReceipt,type BankReviewIntent} from '../../../lib/administration/bank-statement-receipt.ts'
+import {verifiedImportReceipt} from '../../../lib/administration/import-receipt.ts'
 import {validateBankStatementCsv} from "../../../lib/administration/bank-statement-import.ts"
 import {parseCents,previewProviderSettlement,type SettlementTransaction} from "../../../lib/administration/provider-bank-settlement.ts"
 import {sameOriginMutation} from "./native-admin-document-routes.ts"
@@ -26,10 +28,9 @@ export async function nativeBankStatementImport(db:SupabaseClient,request:Reques
  const {data,error}=await db.rpc('upt_admin_import_bank_statement_transactions',{p_rows:parsed.rows})
  if(error)return response({error:error.code==='23505'?'conflicting_transaction':
     error.code==='42501'?'access_denied':'import_rejected'},error.code==='23505'?409:error.code==='42501'?403:422)
- if(!data||!Number.isSafeInteger(data.inserted)||!Number.isSafeInteger(data.skipped)
-   ||data.inserted+data.skipped!==parsed.rows.length)
-  return response({error:'unexpected_import_result'},503)
- return response({result:data,preview:{creditCents:parsed.creditCents,debitCents:parsed.debitCents}})
+ const receipt=verifiedImportReceipt(data,parsed.rows.length,{kind:'bank-statement'})
+ if(!receipt)return response({error:'unexpected_import_result'},503)
+ return response({result:receipt,preview:{creditCents:parsed.creditCents,debitCents:parsed.debitCents}})
 }
 /** Final accounting entries require an explicit Admin click and SQL-enforced permission. */
 export async function nativeBankStatementReview(db:SupabaseClient,request:Request){
@@ -43,15 +44,19 @@ export async function nativeBankStatementReview(db:SupabaseClient,request:Reques
  const {action,statementId,documentId,paymentId,reason}=body as Record<string,unknown>
  if(typeof statementId!=='string'||!uuid.test(statementId))return response({error:'invalid_statement'},422)
  let result
+ let expected:BankReviewIntent
  if(action==='post'&&typeof documentId==='string'&&uuid.test(documentId)){
+  expected={action,documentId}
   result=await db.rpc('upt_admin_post_bank_statement_payment',{
    p_statement:statementId,p_document:documentId
   })
  }else if(action==='link'&&typeof paymentId==='string'&&uuid.test(paymentId)){
+  expected={action,paymentId}
   result=await db.rpc('upt_admin_link_existing_bank_statement_payment',{
    p_statement:statementId,p_payment:paymentId
   })
  }else if(action==='ignore'&&typeof reason==='string'&&reason.trim().length>=5&&reason.trim().length<=500){
+  expected={action,statementId}
   result=await db.rpc('upt_admin_ignore_bank_statement',{
    p_statement:statementId,p_reason:reason.trim()
   })
@@ -59,7 +64,9 @@ export async function nativeBankStatementReview(db:SupabaseClient,request:Reques
  if(result.error)return response({error:result.error.code==='23505'?'already_resolved':
     result.error.code==='42501'?'admin_required':'match_rejected'},
   result.error.code==='23505'?409:result.error.code==='42501'?403:422)
- return response({result:result.data})
+ const receipt=verifiedBankReviewReceipt(result.data,expected)
+ if(!receipt)return response({error:'unexpected_review_result'},503)
+ return response({result:receipt})
 }
 
 export async function nativeProviderSettlementApprove(db:SupabaseClient,request:Request){

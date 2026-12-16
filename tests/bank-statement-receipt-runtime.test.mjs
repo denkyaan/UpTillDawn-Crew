@@ -1,0 +1,105 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {nativeBankStatementImport as mainImport,nativeBankStatementReview as mainReview} from '../modern/src/api/native-bank-settlement-writes.ts'
+
+const source=new URL('../app/api/administration/bank-statements/route.ts',import.meta.url).href
+const hook=registerHooks({resolve(id,ctx,next){
+ if(ctx.parentURL===source){
+  if(id==='next/server')return next('next/server.js',ctx)
+  if(id==='@/lib/administration/access')return {url:'data:text/javascript,export const admin=()=>globalThis.__bankStatementFixture;export const administrationAccess=async()=>admin().access;export const sameOrigin=request=>new URL(request.url).origin===request.headers.get("origin")',shortCircuit:true}
+  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
+ }
+ return next(id,ctx)
+}})
+const {POST:nextImport,PATCH:nextReview}=await import(source).finally(()=>hook.deregister())
+
+const id=k=>'11000000-0000-4000-8000-'+String(k).padStart(12,'0')
+const [statementId,documentId,paymentId,otherId]=[1,2,3,4].map(id)
+const origin='https://fixture.invalid'
+const csv='transaction_id,booked_on,direction,amount,currency,payment_reference,description\nfixture-01,2026-03-04,credit,16.75,EUR,Ref 1,Synthetic deposit\nfixture-02,2026-03-04,debit,2.50,EUR,Ref 2,Synthetic cost\n'
+const mutation={
+ post:['upt_admin_post_bank_statement_payment',{p_statement:statementId,p_document:documentId}],
+ link:['upt_admin_link_existing_bank_statement_payment',{p_statement:statementId,p_payment:paymentId}],
+ ignore:['upt_admin_ignore_bank_statement',{p_statement:statementId,p_reason:'Local fixture reason'}],
+}
+const selections={post:{documentId},link:{paymentId},ignore:{reason:' Local fixture reason '}}
+const receipt={post:{created:true,paymentId,documentId},link:{linked:true,paymentId,documentId},ignore:{ignored:true,statementId}}
+const csvFields={creditCents:1675,debitCents:250}
+async function request(runtime,{method='POST',data,error=null,body,role=true,access=true}={}){
+ const calls=[]
+ const db={async rpc(name,args){
+  calls.push([name,args])
+  if(name==='upt_is_admin')return {data:role,error:null}
+  return {data,error}
+ }}
+ globalThis.__bankStatementFixture={access:access?{ok:true,db,user:{id:'fixture-operator'}}:{ok:false,status:403}}
+ const headers=new Headers({Origin:origin,'Sec-Fetch-Site':'same-origin'})
+ if(method==='POST'){
+  body=new FormData()
+  body.set('file',new File([csv],'fixture.csv',{type:'text/csv'}))
+ }else{
+  headers.set('Content-Type','application/json')
+  body=JSON.stringify(body)
+ }
+ const request=new Request(origin+'/api/administration/bank-statements',{method,headers,body})
+ try{
+  return {res:runtime==='Main'?await (method==='POST'?mainImport:mainReview)(db,request):await (method==='POST'?nextImport:nextReview)(request),calls}
+ }finally{delete globalThis.__bankStatementFixture}
+}
+async function notConfirmed(res,code){
+ assert.equal(res.status,503)
+ assert.equal(res.headers.get('cache-control'),'private, no-store')
+ assert.deepEqual(await res.json(),{error:code})
+}
+
+for(const runtime of ['Main','Next']){
+ test(runtime+' only confirms a bank import if the nonnegative counts cover the complete CSV',async()=>{
+  for(const data of [null,{inserted:-1,skipped:3},{inserted:3,skipped:-1},{inserted:1,skipped:0},{inserted:'1',skipped:1}]){
+   const {res,calls}=await request(runtime,{data})
+   await notConfirmed(res,'unexpected_import_result')
+   assert.equal(calls.length,1)
+  }
+  for(const data of [{inserted:1,skipped:1},{inserted:0,skipped:2}]){
+   const {res,calls}=await request(runtime,{data})
+   assert.equal(res.status,200)
+   assert.deepEqual(await res.json(),{result:data,preview:csvFields})
+   assert.equal(calls[0][0],'upt_admin_import_bank_statement_transactions')
+   assert.deepEqual(calls[0][1].p_rows.map(x=>[x.transactionId,x.amountCents]),[['fixture-01',1675],['fixture-02',250]])
+   assert.equal(calls.length,1)
+  }
+ })
+ test(runtime+' only confirms the exact bookkeeping decision requested',async()=>{
+  for(const action of Object.keys(selections)){
+   const body={action,statementId,...selections[action]}
+   const wrong=action==='post'?{...receipt.post,documentId:otherId}:action==='link'?{...receipt.link,paymentId:otherId}:{...receipt.ignore,statementId:otherId}
+   for(const data of [null,{},wrong]){
+    const {res,calls}=await request(runtime,{method:'PATCH',body,data})
+    await notConfirmed(res,'unexpected_review_result')
+    assert.deepEqual(calls,[['upt_is_admin',undefined],mutation[action]])
+   }
+   for(const done of [true,false]){
+    const key={post:'created',link:'linked',ignore:'ignored'}[action]
+    const data={...receipt[action],[key]:done}
+    const {res,calls}=await request(runtime,{method:'PATCH',body,data})
+    assert.equal(res.status,200)
+    assert.deepEqual(await res.json(),{result:data})
+    assert.deepEqual(calls,[['upt_is_admin',undefined],mutation[action]])
+   }
+  }
+ })
+ test(runtime+' never posts an invoice when the signed role does not confirm approval',async()=>{
+  const {res,calls}=await request(runtime,{method:'PATCH',body:{statementId,action:'post',documentId},role:false})
+  assert.equal(res.status,403)
+  assert.deepEqual(await res.json(),{error:'admin_required'})
+  assert.deepEqual(calls,[['upt_is_admin',undefined]])
+ })
+}
+
+test('Next denied administration access is checked before any bookkeeping',async()=>{
+ for(const method of ['POST','PATCH']){
+  const {res,calls}=await request('Next',{method,body:{statementId,action:'post',documentId},access:false})
+  assert.equal(res.status,403)
+  assert.deepEqual(calls,[])
+ }
+})

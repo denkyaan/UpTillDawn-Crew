@@ -28,7 +28,12 @@ function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:
   async rpc(name,args){
    calls.push([name,args])
    if(name==='upt_is_admin')return {data:canApprove,error:roleError}
-   return {data:name==='upt_admin_import_bank_statement_transactions'?importData:{confirmed:true},error}
+   const reviews={
+    upt_admin_post_bank_statement_payment:{created:true,paymentId:payment,documentId:doc},
+    upt_admin_link_existing_bank_statement_payment:{linked:true,paymentId:payment,documentId:doc},
+    upt_admin_ignore_bank_statement:{ignored:true,statementId:bank},
+   }
+   return {data:name==='upt_admin_import_bank_statement_transactions'?importData:reviews[name]??{confirmed:true},error}
   },
   from(table){
    let cols
@@ -72,7 +77,8 @@ test('explicit review records only the selected operation, with a reason for ign
   const f=fixture()
   const result=await nativeBankStatementReview(f.db,req({statementId:bank,...fields}))
   assert.equal(result.status,200)
-  assert.deepEqual(await result.json(),{result:{confirmed:true}})
+  const expected={post:{created:true,paymentId:payment,documentId:doc},link:{linked:true,paymentId:payment,documentId:doc},ignore:{ignored:true,statementId:bank}}
+  assert.deepEqual(await result.json(),{result:expected[fields.action]})
   assert.deepEqual(f.calls,[auth,call])
  }
  for(const [setup,status] of [[{canApprove:false},403],[{roleError:new Error('fixture unavailable')},503]]){
