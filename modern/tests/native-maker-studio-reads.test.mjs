@@ -54,6 +54,15 @@ test("SQL GET reports connection state without leaking Management credential or 
  const a=await call(missing,"/api/god/sql")
  assert.equal((await a.json()).connected,false)
 })
+test("malformed SQL connection metadata is a retryable read, not a green or disconnected status",async()=>{
+ for(const dbSecret of [false,[],{},1,"private value with whitespace","short"]){
+  const f=fixture({dbSecret})
+  const response=await call(f,"/api/god/sql")
+  assert.equal(response.status,503)
+  assert.equal(Object.hasOwn(await response.json(),"connected"),false)
+  assert.deepEqual(f.calls.map(x=>x[0]),["upt_god_session_valid","upt_god_database_secret"])
+ }
+})
 test("production database identity is not recognized by the isolated QA worker",async()=>{
  const f=fixture()
  const r=await call(f,"/api/god/sql",cookie,{SUPABASE_URL:"https://eakoavcieossazqzplke.supabase.co"})

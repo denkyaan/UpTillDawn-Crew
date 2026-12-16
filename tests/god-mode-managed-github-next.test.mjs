@@ -288,6 +288,21 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.ok(!names.includes('upt_god_database_secret'))
   assert.deepEqual(requests,[])
   const priorRpc=globalThis.__makerRpc
+  for(const [response,status,connection] of [
+   [()=>({data:null,error:null}),200,false],
+   [()=>({data:'test-fixture-management-token',error:null}),200,true],
+   [()=>({data:{configured:true},error:null}),503,undefined],
+   [()=>({data:null,error:{message:'private fixture detail'}}),503,undefined],
+   [()=>{throw Error('interrupted')},503,undefined],
+  ]){
+   globalThis.__makerRpc=async(name,body)=>name==='upt_god_database_secret'?response():priorRpc(name,body)
+   const result=await SQL(sql(''))
+   assert.equal(result.status,status)
+   const payload=await result.json()
+   assert.equal(payload.connected,connection)
+   assert.ok(!JSON.stringify(payload).includes('test-fixture-management-token'))
+   assert.ok(!JSON.stringify(payload).includes('private fixture detail'))
+  }
   globalThis.__makerRpc=async(name,body)=>name==='upt_god_database_secret'
    ?{data:'test-fixture-management-token',error:null}:priorRpc(name,body)
   const query=()=>SQLPOST(new Request('https://crew.uptilldawn.workers.dev/api/god/sql',{

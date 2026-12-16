@@ -1,4 +1,4 @@
-import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '@/lib/god-managed-sql'
+import {godSqlConnectionState,godSqlDiagnosticRequest,godSqlDiagnosticResult,godSqlMetadataRead} from '@/lib/god-managed-sql'
 import {z} from 'zod'
 import {authorizeStudio,studioBody,studioFailure,studioResponse,StudioError} from '@/lib/god-studio-server'
 import {GOD_ENVIRONMENTS,requiredGodEnvironment} from '@/lib/god-mode-environments'
@@ -28,14 +28,15 @@ export async function GET(request:Request){
   if(selection.kind==='invalid')throw new StudioError('Ongeldige databasecontrole.',400)
   if(selection.kind==='other-environment')throw new StudioError('Meld aan in de gekozen omgeving.',403)
   if(selection.kind==='diagnostic'){
-   const {data,error}=await client.rpc('upt_god_sql_diagnostics',{p_token:token,p_check:selection.check})
-   const diagnostic=error?null:godSqlDiagnosticResult(data,selection.check)
+   const received=await godSqlMetadataRead(signal=>client.rpc('upt_god_sql_diagnostics',{p_token:token,p_check:selection.check}).retry(false).abortSignal(signal),request.signal)
+   const diagnostic=received.confirmed?godSqlDiagnosticResult(received.data,selection.check):null
    if(!diagnostic)throw new StudioError('Databasecontrole tijdelijk niet beschikbaar.',503)
    return studioResponse({environment:project.id,diagnostic:{...diagnostic,mode:'managed-diagnostics',readOnly:true}})
   }
-  const {data,error}=await client.rpc('upt_god_database_secret',{p_token:token})
-  if(error)throw new StudioError('Databasekoppeling niet beschikbaar.',503)
-  return studioResponse({connected:Boolean(data),environment:project.id,environments:['main','production']})
+  const received=await godSqlMetadataRead(signal=>client.rpc('upt_god_database_secret',{p_token:token}).retry(false).abortSignal(signal),request.signal)
+  const status=received.confirmed?godSqlConnectionState(received.data):'unknown'
+  if(status==='unknown')throw new StudioError('Databasekoppeling niet beschikbaar.',503)
+  return studioResponse({connected:status==='connected',environment:project.id,environments:['main','production']})
  }catch(error){return studioFailure(error)}
 }
 export async function POST(request:Request){

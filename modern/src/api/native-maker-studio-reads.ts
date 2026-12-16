@@ -1,7 +1,7 @@
 import {readGodSourceFile} from '../../../lib/god-source-file.ts'
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {readGodSourceWorkflowChecks} from "../../../lib/god-studio-workflow-checks.ts"
-import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '../../../lib/god-managed-sql.ts'
+import {godSqlConnectionState,godSqlDiagnosticRequest,godSqlDiagnosticResult,godSqlMetadataRead} from '../../../lib/god-managed-sql.ts'
 import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,godGitHubConnectionStatus,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {ManagedGodGitHubError} from '../../../lib/god-github-installation.ts'
 // Original read-only Maker Studio endpoints without an expensive Next/SSR hop.
@@ -190,15 +190,16 @@ async function sqlRead(db:Db,token:string,request:Request){
  if(selection.kind==="invalid")throw new StudioError("Ongeldige databasecontrole.",400)
  if(selection.kind==="other-environment")throw new StudioError("Meld aan in de gekozen omgeving.",403)
  if(selection.kind==="diagnostic"){
-  const {data,error}=await db.rpc("upt_god_sql_diagnostics",{p_token:token,p_check:selection.check})
-  const diagnostic=error?null:godSqlDiagnosticResult(data,selection.check)
+  const received=await godSqlMetadataRead(()=>db.rpc("upt_god_sql_diagnostics",{p_token:token,p_check:selection.check}),request.signal)
+  const diagnostic=received.confirmed?godSqlDiagnosticResult(received.data,selection.check):null
   if(!diagnostic)throw new StudioError("Databasecontrole tijdelijk niet beschikbaar.",503)
   return reply({environment:"main",diagnostic:{...diagnostic,mode:"managed-diagnostics",readOnly:true}})
  }
- const {data,error}=await db.rpc("upt_god_database_secret",{p_token:token})
- if(error)throw new StudioError("Databasekoppeling niet beschikbaar.",503)
+ const received=await godSqlMetadataRead(()=>db.rpc("upt_god_database_secret",{p_token:token}),request.signal)
+ const status=received.confirmed?godSqlConnectionState(received.data):"unknown"
+ if(status==="unknown")throw new StudioError("Databasekoppeling niet beschikbaar.",503)
  // Same original read DTO, no query execution and no private value in response.
- return reply({connected:Boolean(data),environment:"main",environments:["main","production"]})
+ return reply({connected:status==="connected",environment:"main",environments:["main","production"]})
 }
 export async function nativeMakerStudioReadResponse(
  db:Db,request:Request,cookies:string,env:Env,path:NativeMakerStudioPath
