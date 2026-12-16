@@ -3,7 +3,7 @@
 import {operationalClock} from '@/lib/events/operational-clock'
 
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
-import {useEffect,useMemo,useState} from "react"
+import {useEffect,useMemo,useState,type FormEvent} from "react"
 import Link from "next/link"
 import {useRouter} from "next/navigation"
 import {createClient} from "@/lib/supabase/crew-client"
@@ -120,40 +120,50 @@ function EventDocuments({eventId,locale}:{eventId:string;locale:SupportedUiLocal
  </section>
 }
 
-function AvailabilityForm({event,previous,locale,onSaved,nowMs}:{event:EventRow;previous:Availability|undefined;locale:SupportedUiLocale;onSaved:()=>void;nowMs:number}){
+function AvailabilityForm({event,previous,member,locale,onSaved,nowMs}:{event:EventRow;previous:Availability|undefined;member:boolean;locale:SupportedUiLocale;onSaved:()=>void;nowMs:number}){
  const t=textCopy[locale]
  const [saving,setSaving]=useState(false)
  const [failure,setFailure]=useState(false)
+ const [declining,setDeclining]=useState(previous?.response==="cannot")
+ const requiresReason=member||previous?.response==="can"
  const registrationDeadline=event.registration_deadline||event.start_at
  const registrationOpen=nowMs>0&&nowMs<Date.parse(registrationDeadline)
- const canCancel=nowMs>0&&nowMs<Date.parse(event.end_at)&&previous?.response==="can"
- const submit=async(fd:FormData)=>{
+ const canCancel=nowMs>0&&nowMs<Date.parse(event.end_at)&&requiresReason
+ const reasonField=<label className="grid gap-2 text-sm">{t.cancelReason}<textarea name="reason" minLength={3} maxLength={1000} required placeholder={t.reasonHint} className="rounded-lg border bg-background p-3"/></label>
+ const submit=async(e:FormEvent<HTMLFormElement>)=>{
+  e.preventDefault()
   if(saving)return
+  const fd=new FormData(e.currentTarget)
+  const reason=e.currentTarget.elements.namedItem("reason")
+  if(reason instanceof HTMLTextAreaElement&&reason.value.trim().length<3){
+   reason.setCustomValidity(t.reasonHint);reason.reportValidity();reason.setCustomValidity("");return
+  }
   setSaving(true);setFailure(false)
   try{await setEventAvailability(fd);onSaved()}catch{setFailure(true)}finally{setSaving(false)}
  }
  return <section className="space-y-3">
   <p className="text-sm">{t.deadline}: {operationalClock(registrationDeadline,locale)}</p>
-  {registrationOpen?<form action={submit} className="grid gap-3 rounded-xl border p-3 md:grid-cols-3">
+  {registrationOpen?<form onSubmit={submit} className="grid gap-3 rounded-xl border p-3 md:grid-cols-3">
    <input type="hidden" name="event_id" value={event.id}/>
    {([
     ["response",t.event,previous?.response==="can",previous?.response==="cannot","can","cannot"],
     ["setup_available",t.setup,previous?.setup_available===true,previous?.setup_available===false,"yes","no"],
     ["breakdown_available",t.breakdown,previous?.breakdown_available===true,previous?.breakdown_available===false,"yes","no"],
-   ] as const).map(([name,label,yes,no,yesValue,noValue])=><fieldset key={name} className="space-y-2">
+   ] as const).map(([name,label,yes,no,yesValue,noValue])=><fieldset key={name} className="space-y-2" onChange={name==="response"?e=>setDeclining((e.target as HTMLInputElement).value==="cannot"):undefined}>
     <legend className="text-sm font-semibold">{label}</legend>
     <label className="flex gap-2"><input required type="radio" name={name} value={yesValue} defaultChecked={yes}/>{t.yes}</label>
     <label className="flex gap-2"><input required type="radio" name={name} value={noValue} defaultChecked={no}/>{t.no}</label>
    </fieldset>)}
+   {requiresReason&&declining?reasonField:null}
    <button disabled={saving} className="rounded-lg bg-violet-600 p-3 font-bold text-white md:col-span-3">{saving?t.saving:t.save}</button>
   </form>:<p className="text-sm text-amber-500">{t.expired}</p>}
-  {!registrationOpen&&canCancel?<form action={submit} className="space-y-2 rounded-xl border p-3">
+  {!registrationOpen&&canCancel?<form onSubmit={submit} className="space-y-2 rounded-xl border p-3">
     <input type="hidden" name="event_id" value={event.id}/>
     <input type="hidden" name="response" value="cannot"/>
     <input type="hidden" name="setup_available" value="no"/>
     <input type="hidden" name="breakdown_available" value="no"/>
     <p className="text-sm">{t.cancelQuestion}</p>
-    <label className="grid gap-2 text-sm">{t.cancelReason}<textarea name="reason" minLength={3} maxLength={1000} required placeholder={t.reasonHint} className="rounded-lg border bg-background p-3"/></label>
+    {reasonField}
     <button disabled={saving} className="rounded-lg border border-red-500/60 px-4 py-3 font-bold">{t.cancel}</button>
   </form>:null}
   {failure?<p role="alert" className="text-red-500">{t.saveFailed}</p>:null}
@@ -166,7 +176,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
  const [locale,setLocale]=useState<SupportedUiLocale>("nl")
  const [nowMs,setNowMs]=useState(0)
  const [events,setEvents]=useState<EventRow[]>([])
- const [assigned,setAssigned]=useState<Set<string>>(new Set())
+ const [assigned,setAssigned]=useState<Map<string,boolean>>(new Map())
  const [availability,setAvailability]=useState<Availability[]>([])
  const [emergency,setEmergency]=useState<Emergency[]>([])
  const [counts,setCounts]=useState<Map<string,number>>(new Map())
@@ -192,7 +202,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
     ],2)
     if(ev.error||mem.error||sh.error||avail.error||info.error)throw Error("RLS events unavailable")
     if(!alive)return
-    const m=new Set([...(mem.data??[]).map(x=>x.event_id),...(sh.data??[]).map(x=>x.event_id)])
+    const m=new Map([...(sh.data??[]).map(x=>[x.event_id,false] as const),...(mem.data??[]).map(x=>[x.event_id,true] as const)])
     const n=Date.now()
     const visible=(ev.data??[]).filter(e=>e.status!=="archived"&&(Date.parse(e.end_at)>=n||(m.has(e.id)&&n<=Date.parse(e.end_at)+3*86400_000)))
     setEvents(visible)
@@ -251,7 +261,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
        procedure:info?.procedure||null,updatedAt:info?.updated_at||null,
      }}/>
      <EventDocuments eventId={event.id} locale={locale}/>
-     <AvailabilityForm key={event.id+revision} event={event} nowMs={nowMs}
+     <AvailabilityForm key={event.id+revision} event={event} nowMs={nowMs} member={assigned.get(event.id)===true}
        previous={availability.find(a=>a.event_id===event.id)} locale={locale}
        onSaved={()=>{setRevision(n=>n+1);router.refresh()}}/>
      {!ended&&event.max_joiners!==null&&confirmed!==undefined&&confirmed>=event.max_joiners?<p className="text-sm text-amber-500">{t.capacity}</p>:null}
