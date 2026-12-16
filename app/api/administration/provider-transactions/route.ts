@@ -78,6 +78,6 @@ export async function POST(request:Request){
  if(error)return reply({error:error.code==='23505'?'conflicting_transaction':error.code==='42501'?'mapping_inactive':'import_rejected'},
   error.code==='23505'?409:error.code==='42501'?403:422)
  if(!data||!Number.isSafeInteger(data.inserted)||!Number.isSafeInteger(data.skipped)
-  ||data.inserted+data.skipped!==parsed.rows.length)return reply({error:'unexpected_import_result'},503)
+  ||data.inserted<0||data.skipped<0||data.inserted+data.skipped!==parsed.rows.length)return reply({error:'unexpected_import_result'},503)
  return reply({result:data,preview:{paidCents:parsed.paidCents,refundedCents:parsed.refundedCents,pendingCount:parsed.pendingCount}})
 }

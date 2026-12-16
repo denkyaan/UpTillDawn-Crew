@@ -9,7 +9,8 @@ test("booking picker lists only authorized non-cancelled bookings and no sensiti
  assert.match(route,/pageSize=25/)
  assert.match(route,/\.range\(page\*pageSize,\(page\+1\)\*pageSize\)/)
  assert.match(route,/\.ilike\("artist_name"/)
- assert.match(route,/hasMore:\(data\?\?\[\]\)\.length>pageSize/)
+ assert.match(route,/if\(error\|\|!Array\.isArray\(data\)\)return Response\.json/)
+ assert.match(route,/hasMore:data\.length>pageSize/)
 })
 test("booking picker uses explicit user selection and retains confirmation on save",()=>{
  assert.match(editor,/async function listBookings\(/)

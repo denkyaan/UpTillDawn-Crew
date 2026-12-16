@@ -1,0 +1,218 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {nativeBookingNotesGet,nativeBookingNotesPost} from '../modern/src/api/native-booking-notes.ts'
+import {nativeProviderTransactionsImport} from '../modern/src/api/native-provider-mutations.ts'
+
+const slot=Symbol.for('upt.administration.route.confirmations')
+const bookingUrl=new URL('../app/api/administration/assistant/booking-notes/route.ts',import.meta.url).href
+const providerUrl=new URL('../app/api/administration/provider-transactions/route.ts',import.meta.url).href
+const bindings={
+ '@/lib/actions/auth':'getCurrentUser',
+ '@/lib/supabase/crew-server':'createClient',
+ '@/lib/administration/access':'administrationAccess,sameOrigin',
+ '@/lib/administration/provider-transaction-snapshot':'readProviderTransactionSnapshot',
+}
+const hook=registerHooks({resolve(id,ctx,next){
+ if(ctx.parentURL===bookingUrl||ctx.parentURL===providerUrl){
+  if(id==='next/server')return next('next/server.js',ctx)
+  if(bindings[id])return {
+   url:'data:text/javascript,'+encodeURIComponent(bindings[id].split(',').map(name=>
+    'export const '+name+'=(...args)=>globalThis[Symbol.for("upt.administration.route.confirmations")].'+name+'(...args)').join(';')),
+   shortCircuit:true,
+  }
+  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
+ }
+ return next(id,ctx)
+}})
+const [nextBooking,nextProvider]=await Promise.all([import(bookingUrl),import(providerUrl)]).finally(()=>hook.deregister())
+
+const id=n=>'a1000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [bookingId,otherId,mappingId,eventId,actorId]=[1,2,3,4,5].map(id)
+const origin='https://office.fixture.invalid'
+const bookingPath='/api/administration/assistant/booking-notes'
+const providerPath='/api/administration/provider-transactions'
+const auditLine='[2035-02-01T10:00:00Z] [email_sent] ['+actorId+'] Local communication fixture'
+const booking={id:bookingId,artist_name:'Synthetic artist',status:'negotiating',internal_notes:'Earlier note\n'+auditLine}
+const admin={id:actorId,approved:true,isAdmin:true}
+const assignment={portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}
+const get=(path,search='')=>new Request(origin+path+search)
+const post=(path,body,json=true)=>new Request(origin+path,{
+ method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin',...(json?{'Content-Type':'application/json'}:{})},
+ body:json?JSON.stringify(body):body,
+})
+function noteRequest(params={}){
+ return post(bookingPath,{bookingId,expectedNotes:booking.internal_notes,notes:'New note',confirmed:true,...params})
+}
+const csvHeader='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at\n'
+const csv=csvHeader+'TX-01,FIXTURE-EVENT,bar,SALE-01,paid,8.35,EUR,2035-02-01T10:00:00Z\n'
+function csvRequest(contents=csv,mapping=mappingId,filename='report.csv'){
+ const form=new FormData()
+ form.set('mappingId',mapping);form.set('file',new File([contents],filename,{type:'text/csv'}))
+ return post(providerPath,form,false)
+}
+function fixture(t,opts={}){
+ const log=[]
+ const value=(k,fallback)=>Object.hasOwn(opts,k)?opts[k]:fallback
+ const result=(key,fallback)=>({data:value(key,fallback),error:value(key+'Error',null)})
+ const db={
+  rpc(name,input){
+   log.push({name,input})
+   if(name==='upt_my_portal_assignments')return result('assignments',[assignment])
+   assert.equal(name,'upt_import_admin_provider_transactions')
+   return result('receipt',{inserted:1,skipped:0})
+  },
+  from(table){
+   const info={table,steps:[]}
+   const q={}
+   for(const method of ['select','eq','neq','is','filter','order','ilike','update']){
+    q[method]=(...args)=>{info.steps.push([method,...args]);return q}
+   }
+   function complete(method,args,data){
+    log.push({...info,terminal:[method,...args]})
+    return Promise.resolve(data)
+   }
+   q.range=(...args)=>complete('range',args,result('list',[]))
+   q.limit=(...args)=>complete('limit',args,result('audit',[{id:id(6),booking_id:bookingId}]))
+   q.maybeSingle=()=>{
+    if(table==='admin_provider_event_mappings')return complete('maybeSingle',[],result('mapping',{
+     id:mappingId,event_id:eventId,external_event_id:'FIXTURE-EVENT',provider:'eventpay',enabled:true,
+    }))
+    assert.equal(table,'admin_artist_bookings')
+    const change=info.steps.some(([method])=>method==='update')
+    return complete('maybeSingle',[],change?result('updated',{id:bookingId}):result('booking',booking))
+   }
+   return q
+  },
+ }
+ globalThis[slot]={
+  getCurrentUser:async()=>value('user',admin),createClient:async()=>db,
+  administrationAccess:async()=>value('access',{ok:true,db}),
+  sameOrigin:request=>request.headers.get('origin')===origin,
+  readProviderTransactionSnapshot:async client=>{
+   assert.equal(client,db);log.push({snapshot:true});return value('snapshot',[])
+  },
+ }
+ t.after(()=>delete globalThis[slot])
+ return {db,log}
+}
+const mutations=log=>log.filter(entry=>entry.name==='upt_import_admin_provider_transactions'||entry.steps?.some(([m])=>m==='update'))
+const error=async(response,status,body)=>{
+ assert.equal(response.status,status)
+ assert.deepEqual(await response.json(),{error:body})
+}
+
+for(const [runtime,readNote,saveNote,importCsv] of [
+ ['Next',(_f,r)=>nextBooking.GET(r),(_f,r)=>nextBooking.POST(r),(_f,r)=>nextProvider.POST(r)],
+ ['Main Worker',(f,r)=>nativeBookingNotesGet(f.db,r),(f,r)=>nativeBookingNotesPost(f.db,r),(f,r)=>nativeProviderTransactionsImport(f.db,r)],
+]){
+ test(runtime+' paginates actual booking search and distinguishes a missing list from an empty result',async t=>{
+  const list=Array.from({length:26},(_,n)=>({id:id(n+10),artist_name:'Mock artist '+n,status:'negotiating'}))
+  const f=fixture(t,{list})
+  const response=await readNote(f,get(bookingPath,'?page=2&search=%20Mock%20'))
+  assert.deepEqual(await response.json(),{bookings:list.slice(0,25),hasMore:true,page:2})
+  assert.deepEqual(f.log[0].terminal,['range',50,75])
+  assert.deepEqual(f.log[0].steps.slice(1),[
+   ['neq','status','cancelled'],['ilike','artist_name','%Mock%'],
+   ['order','artist_name',{ascending:true}],['order','id',{ascending:true}],
+  ])
+  const empty=fixture(t)
+  assert.deepEqual(await (await readNote(empty,get(bookingPath))).json(),{bookings:[],hasMore:false,page:0})
+  for(const options of [{list:null},{listError:{code:'503'}}]){
+   const failed=fixture(t,options)
+   await error(await readNote(failed,get(bookingPath)),500,'Read failed')
+  }
+  const invalid=fixture(t)
+  await error(await readNote(invalid,get(bookingPath,'?page=-1')),400,'Invalid search')
+  assert.deepEqual(invalid.log,[])
+ })
+ test(runtime+' keeps booking reads and save confirmations attached to the selected booking',async t=>{
+  const incomplete=fixture(t,{audit:null})
+  const response=await readNote(incomplete,get(bookingPath,'?bookingId='+bookingId))
+  assert.deepEqual(await response.json(),{booking,audit:null})
+  assert.deepEqual(incomplete.log[1].steps[1],['filter','booking_id','eq',bookingId])
+  const unrelated=fixture(t,{booking:{...booking,id:otherId}})
+  await error(await readNote(unrelated,get(bookingPath,'?bookingId='+bookingId)),500,'Read failed')
+  await error(await saveNote(unrelated,noteRequest()),500,'Read failed')
+  assert.equal(unrelated.log.length,2)
+  assert.deepEqual(mutations(unrelated.log),[])
+  const confirmed=fixture(t)
+  assert.deepEqual(await (await saveNote(confirmed,noteRequest({bookingId:bookingId.toUpperCase()}))).json(),
+   {saved:true,bookingId:bookingId.toUpperCase()})
+  assert.equal(mutations(confirmed.log)[0].steps[0][1].internal_notes,'New note\n'+auditLine)
+  const wrong=fixture(t,{updated:{id:otherId}})
+  await error(await saveNote(wrong,noteRequest()),500,'Write failed')
+  assert.equal(mutations(wrong.log).length,1)
+  const stale=fixture(t)
+  await error(await saveNote(stale,noteRequest({expectedNotes:'Outdated note'})),409,'Notes changed; refresh before saving')
+  assert.deepEqual(mutations(stale.log),[])
+  const disappeared=fixture(t,{updated:null})
+  await error(await saveNote(disappeared,noteRequest()),409,'Notes changed; refresh before saving')
+  assert.equal(mutations(disappeared.log).length,1)
+ })
+ test(runtime+' CSV import accepts only nonnegative counts accounting for every row and never repeats import',async t=>{
+  for(const [receipt,status] of [
+   [{inserted:1,skipped:0},200],[{inserted:0,skipped:1},200],[{inserted:-1,skipped:2},503],
+   [{inserted:2,skipped:-1},503],[{inserted:1,skipped:1},503],[{inserted:1.5,skipped:0},503],[null,503],
+  ]){
+   const f=fixture(t,{receipt})
+   const response=await importCsv(f,csvRequest())
+   if(status===503)await error(response,status,'unexpected_import_result')
+   else {
+    assert.equal(response.status,status)
+    assert.deepEqual(await response.json(),{result:receipt,preview:{paidCents:835,refundedCents:0,pendingCount:0}})
+   }
+   assert.deepEqual(mutations(f.log),[{name:'upt_import_admin_provider_transactions',input:{
+    p_mapping:mappingId,p_rows:[{transactionId:'TX-01',category:'bar',saleReference:'SALE-01',
+     status:'paid',amountCents:835,occurredAt:'2035-02-01T10:00:00.000Z'}],
+   }}])
+  }
+ })
+ test(runtime+' CSV import does not write when the mapping or rows cannot be confirmed',async t=>{
+  for(const [opts,make,status,code] of [
+   [{},()=>csvRequest(csv,'invalid'),422,'invalid_import'],
+   [{},()=>csvRequest(csv,mappingId,'wrong.txt'),422,'invalid_import'],
+   [{mapping:null},csvRequest,409,'mapping_inactive'],
+   [{mappingError:{code:'503'}},csvRequest,503,'mapping_unavailable'],
+   [{},()=>csvRequest(csv.replace('FIXTURE-EVENT','ANOThER-EVENT')),422,'invalid_rows'],
+  ]){
+   const f=fixture(t,opts)
+   const response=await importCsv(f,make())
+   assert.equal(response.status,status)
+   assert.equal((await response.json()).error,code)
+   assert.deepEqual(mutations(f.log),[])
+  }
+ })
+}
+test('Next Administration routes exercise authenticated delegation and ordinary denied access',async t=>{
+ const allowed=fixture(t,{user:{...admin,isAdmin:false}})
+ assert.equal((await nextBooking.GET(get(bookingPath))).status,200)
+ assert.equal(allowed.log[0].name,'upt_my_portal_assignments')
+ const denied=fixture(t,{user:{...admin,isAdmin:false},assignments:[],access:{ok:false,status:403}})
+ await error(await nextBooking.GET(get(bookingPath)),403,'Forbidden')
+ await error(await nextBooking.POST(noteRequest()),403,'Forbidden')
+ await error(await nextProvider.GET(get(providerPath)),403,'access_denied')
+ assert.equal(denied.log.every(x=>x.name==='upt_my_portal_assignments'),true)
+ fixture(t,{user:null})
+ await error(await nextBooking.GET(get(bookingPath)),401,'Unauthorized')
+})
+test('Next provider reports distinguish valid empty snapshots, temporary failures, and two CSV exports',async t=>{
+ const f=fixture(t)
+ const summary=await nextProvider.GET(get(providerPath))
+ assert.equal(summary.headers.get('cache-control'),'private, no-store')
+ const parsed=await summary.json()
+ assert.equal(parsed.transactionCount,0)
+ assert.equal(parsed.report.acceptedCount,0)
+ for(const [name,filename] of [['net','provider-sales-reconciliation.csv'],['exceptions','provider-sales-exceptions.csv']]){
+  const res=await nextProvider.GET(get(providerPath,'?export='+name))
+  assert.equal(res.headers.get('content-disposition'),'attachment; filename="'+filename+'"')
+  assert.match(res.headers.get('content-type'),/^text\/csv/)
+  assert.ok((await res.text()).length>0)
+ }
+ await error(await nextProvider.GET(get(providerPath,'?export=wrong')),400,'invalid_export')
+ assert.deepEqual(f.log,[{snapshot:true},{snapshot:true},{snapshot:true}])
+ fixture(t,{snapshot:null})
+ await error(await nextProvider.GET(get(providerPath)),503,'reconciliation_unavailable_or_too_large')
+ fixture(t,{snapshot:[{id:'unconfirmed'}]})
+ await error(await nextProvider.GET(get(providerPath)),503,'invalid_reconciliation_data')
+})

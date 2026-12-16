@@ -29,14 +29,15 @@ export async function GET(request:Request){
   let query=db.from("admin_artist_bookings").select("id,artist_name,status").neq("status","cancelled")
   if(search)query=query.ilike("artist_name",`%${search.replace(/[%,_\\]/g,"")}%`)
   const {data,error}=await query.order("artist_name",{ascending:true}).order("id",{ascending:true}).range(page*pageSize,(page+1)*pageSize)
-  if(error)return Response.json({error:"Read failed"},{status:500})
-  return Response.json({bookings:(data??[]).slice(0,pageSize),hasMore:(data??[]).length>pageSize,page})
+  if(error||!Array.isArray(data))return Response.json({error:"Read failed"},{status:500})
+  return Response.json({bookings:data.slice(0,pageSize),hasMore:data.length>pageSize,page})
  }
  const {data,error}=await db.from("admin_artist_bookings").select("id,artist_name,status,internal_notes").eq("id",bookingId).maybeSingle()
  if(error)return Response.json({error:"Read failed"},{status:500})
  if(!data)return Response.json({error:"Not found"},{status:404})
+ if(data.id!==bookingId.toLowerCase())return Response.json({error:"Read failed"},{status:500})
  const {data:audit,error:auditError}=await db.from("admin_artist_booking_note_audit" as "admin_artist_bookings").select("*").filter("booking_id","eq",bookingId).order("changed_at",{ascending:false}).limit(10)
- return Response.json({booking:data,audit:auditError?null:audit})
+ return Response.json({booking:data,audit:auditError||!Array.isArray(audit)?null:audit})
 }
 export async function POST(request:Request){
  const origin=request.headers.get("origin")
@@ -55,6 +56,7 @@ export async function POST(request:Request){
  const {data:booking,error:readError}=await db.from("admin_artist_bookings").select("id,status,internal_notes").eq("id",bookingId).maybeSingle()
  if(readError)return Response.json({error:"Read failed"},{status:500})
  if(!booking)return Response.json({error:"Not found"},{status:404})
+ if(booking.id!==bookingId.toLowerCase())return Response.json({error:"Read failed"},{status:500})
  if(booking.status==="cancelled")return Response.json({error:"Cancelled booking is locked"},{status:409})
  if(booking.internal_notes!==expectedNotes)return Response.json({error:"Notes changed; refresh before saving"},{status:409})
  // Never let AI-assisted edits overwrite communication audit entries embedded in notes.
@@ -68,5 +70,6 @@ export async function POST(request:Request){
  const {data:updated,error:writeError}=await (expectedNotes===null?query.is("internal_notes",null):query.eq("internal_notes",expectedNotes)).select("id").maybeSingle()
  if(writeError)return Response.json({error:"Write failed"},{status:500})
  if(!updated)return Response.json({error:"Notes changed; refresh before saving"},{status:409})
+ if(updated.id!==bookingId.toLowerCase())return Response.json({error:"Write failed"},{status:500})
  return Response.json({saved:true,bookingId})
 }
