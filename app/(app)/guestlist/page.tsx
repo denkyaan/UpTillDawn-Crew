@@ -1,10 +1,11 @@
 import {redirect} from 'next/navigation'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
-import {addGuestlistEntry,setBackstageWorkplace} from '@/lib/actions/guestlist'
+import {setBackstageWorkplace} from '@/lib/actions/guestlist'
 import {GuestlistEntranceClient,type GuestlistEntry} from '@/components/crew/guestlist-entrance-client'
 import {BackstageArtistChecklist,type ArtistChecklistRow} from '@/components/crew/backstage-artist-checklist'
 import {GuestlistImportForm} from '@/components/crew/guestlist-import-form'
+import {GuestlistCreateForm} from '@/components/crew/guestlist-create-form'
 import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {requestUiLocale} from '@/lib/server-locale'
 import {guestlistFieldCopy,guestlistScopeCopy} from '@/lib/events/guestlist-scope-copy'
@@ -145,7 +146,7 @@ export default async function GuestlistPage({
       <div className="lg:col-span-2"><h2 className="text-2xl font-black">Guestlist maken & beheren</h2><p className="mt-1 text-sm text-muted-foreground">Voeg gasten en artiesten handmatig toe of importeer een bestaand bestand.</p></div>
       <article className="space-y-3 rounded-2xl border p-4">
         <h2 className="text-xl font-black">Guest of artiest toevoegen</h2>
-        <form action={addGuestlistEntry} className="grid gap-2 sm:grid-cols-2">
+        <GuestlistCreateForm key={selected.id} eventId={selected.id} locale={locale}>
           <input type="hidden" name="event_id" value={selected.id}/>
           <label className="grid gap-1 text-sm font-semibold">{fields.name}
             <input name="name" required maxLength={240} className="rounded-lg border bg-background p-3 font-normal"/>
@@ -168,8 +169,7 @@ export default async function GuestlistPage({
             </label>
             <p id="guestlist-notes-help" className="text-xs text-muted-foreground">{fields.notesHelp}</p>
           </div>
-          <button className="rounded-xl bg-violet-600 p-3 font-bold text-white sm:col-span-2">TOEVOEGEN AAN GUESTLIST</button>
-        </form>
+        </GuestlistCreateForm>
       </article>
 
       <article className="space-y-3 rounded-2xl border p-4">

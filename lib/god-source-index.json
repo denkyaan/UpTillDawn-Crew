@@ -1695,136 +1695,87 @@
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 14,
+    "line": 19,
     "kind": "functie",
     "label": "GuestlistPage",
     "handler": "GuestlistPage"
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 59,
+    "line": 69,
     "kind": "h1",
-    "label": "Inkom & Guestlist",
+    "label": "{copy.title}",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 112,
-    "kind": "h1",
-    "label": "Inkom & Guestlist",
-    "handler": ""
+    "line": 71,
+    "kind": "a",
+    "label": "{copy.retry}",
+    "handler": "href=\"\""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 116,
+    "line": 72,
     "kind": "form",
-    "label": "{events.map(event=> {event.name} )} {params.workplace&& } EVENEMENT OPENEN",
+    "label": "{copy.choose} {events.map(event=> {event.name} )} {copy.open}",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 117,
+    "line": 73,
+    "kind": "select",
+    "label": "{copy.choose} {events.map(event=> {event.name} )}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 77,
+    "kind": "button",
+    "label": "{copy.open}",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 130,
+    "kind": "h1",
+    "label": "Inkom & Guestlist",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 134,
+    "kind": "form",
+    "label": "{fields.event} {events.map(event=> {event.name} )} EVENEMENT OPENEN",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 136,
     "kind": "select",
     "label": "{events.map(event=> {event.name} )}",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 120,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 120,
+    "line": 140,
     "kind": "button",
     "label": "EVENEMENT OPENEN",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 125,
+    "line": 146,
     "kind": "h2",
     "label": "Guestlist maken & beheren",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 127,
+    "line": 148,
     "kind": "h2",
     "label": "Guest of artiest toevoegen",
     "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 128,
-    "kind": "form",
-    "label": "Guest Artiest TOEVOEGEN AAN GUESTLIST",
-    "handler": "action={addGuestlistEntry}"
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 129,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 130,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 131,
-    "kind": "select",
-    "label": "Guest Artiest",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 135,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 136,
-    "kind": "input",
-    "label": "",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 137,
-    "kind": "button",
-    "label": "TOEVOEGEN AAN GUESTLIST",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 142,
-    "kind": "h2",
-    "label": "Guestlist uit bestand",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 147,
-    "kind": "h2",
-    "label": "Backstage koppeling",
-    "handler": ""
-  },
-  {
-    "file": "app/(app)/guestlist/page.tsx",
-    "line": 149,
-    "kind": "form",
-    "label": "Backstage werkplek kiezen… {workplaces.map(workplace=> {workplace.name} )} BACKSTAGE INSTELLEN",
-    "handler": "action={setBackstageWorkplace}"
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
@@ -1835,14 +1786,70 @@
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 151,
+    "line": 152,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 155,
+    "kind": "select",
+    "label": "Guest Artiest",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 162,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 168,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 176,
+    "kind": "h2",
+    "label": "Guestlist uit bestand",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 181,
+    "kind": "h2",
+    "label": "Backstage koppeling",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 183,
+    "kind": "form",
+    "label": "{fields.backstage} Backstage werkplek kiezen… {workplaces.map(workplace=> {workplace.name} )} BACKSTAGE INSTELLEN",
+    "handler": "action={setBackstageWorkplace}"
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 184,
+    "kind": "input",
+    "label": "",
+    "handler": ""
+  },
+  {
+    "file": "app/(app)/guestlist/page.tsx",
+    "line": 186,
     "kind": "select",
     "label": "Backstage werkplek kiezen… {workplaces.map(workplace=> {workplace.name} )}",
     "handler": ""
   },
   {
     "file": "app/(app)/guestlist/page.tsx",
-    "line": 155,
+    "line": 191,
     "kind": "button",
     "label": "BACKSTAGE INSTELLEN",
     "handler": ""
@@ -9910,6 +9917,41 @@
     "kind": "functie",
     "label": "GlobalOfflineContentSync",
     "handler": "GlobalOfflineContentSync"
+  },
+  {
+    "file": "components/crew/guestlist-create-form.tsx",
+    "line": 19,
+    "kind": "functie",
+    "label": "GuestlistCreateForm",
+    "handler": "GuestlistCreateForm"
+  },
+  {
+    "file": "components/crew/guestlist-create-form.tsx",
+    "line": 67,
+    "kind": "form",
+    "label": "{children} TOEVOEGEN AAN GUESTLIST {uncertain&& {GUESTLIST_CREATE_UNCONFIRMED[locale]} {checkFailed&& {reviewCopy[locale].failed} } {matches?.length===0&& {reviewCopy[locale].empty",
+    "handler": "action={addGuestlistEntry} onSubmit={submit}"
+  },
+  {
+    "file": "components/crew/guestlist-create-form.tsx",
+    "line": 70,
+    "kind": "button",
+    "label": "TOEVOEGEN AAN GUESTLIST",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/guestlist-create-form.tsx",
+    "line": 83,
+    "kind": "button",
+    "label": "{reviewCopy[locale].check}",
+    "handler": "onClick={()=>void check()}"
+  },
+  {
+    "file": "components/crew/guestlist-create-form.tsx",
+    "line": 84,
+    "kind": "button",
+    "label": "{reviewCopy[locale].reviewed}",
+    "handler": "onClick={()=>{\n     if(matches===null||reading.current)return\n     state.current='ready'\n     setUncertain(false)\n     setMatches(null)\n    }}"
   },
   {
     "file": "components/crew/guestlist-entrance-client.tsx",
