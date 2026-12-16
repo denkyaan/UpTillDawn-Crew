@@ -18,7 +18,7 @@ import {integrationManagementAccess} from '@/lib/administration/integration-mana
 import {externalServicesReadiness} from '@/lib/administration/external-services-readiness'
 import {integrationServicesForWorkspace} from '@/lib/administration/integration-placement'
 import {ExternalServicesReadiness} from '@/components/admin/external-services-readiness'
-import {createPriceListDocument,createPriceListTextEntry} from '@/lib/actions/uptilldawn'
+import {PriceListSaveForm} from '@/components/sales/price-list-save-form'
 import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
 import {ReloadRegisterReport} from '@/components/sales/reload-register-report'
 import {parseOwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
@@ -472,7 +472,7 @@ export async function SalesReport({
         return <article key={workplace.id} className="space-y-3 rounded-xl border p-3">
           <h3 className="font-black">{workplace.name}</h3>
           <div className="grid gap-3">
-            <form action={createPriceListTextEntry} className="grid gap-2">
+            <PriceListSaveForm key={selected.id+workplace.id} locale={locale}>
               <input type="hidden" name="event_id" value={selected.id}/>
               <input type="hidden" name="workplace_id" value={workplace.id}/>
               <input type="hidden" name="workplace_name" value={workplace.name}/>
@@ -480,9 +480,9 @@ export async function SalesReport({
               <p id={'sales-price-text-help-'+workplace.id} className="text-sm text-muted-foreground">{priceListCopy.textHelp}</p>
               <textarea id={'sales-price-text-'+workplace.id} aria-describedby={'sales-price-text-help-'+workplace.id} name="price_list_text" required maxLength={12000} rows={6} className="rounded-lg border bg-background p-3"/>
               <button className="rounded-lg border border-violet-500 px-3 py-2 font-bold">{priceListCopy.save}</button>
-            </form>
+            </PriceListSaveForm>
             <div className="text-center text-xs font-black uppercase text-muted-foreground">{priceListCopy.or}</div>
-            <form action={createPriceListDocument} className="grid gap-2">
+            <PriceListSaveForm key={selected.id+workplace.id} file locale={locale}>
               <input type="hidden" name="event_id" value={selected.id}/>
               <input type="hidden" name="workplace_id" value={workplace.id}/>
               <input type="hidden" name="workplace_name" value={workplace.name}/>
@@ -490,7 +490,7 @@ export async function SalesReport({
               <p id={'sales-price-file-help-'+workplace.id} className="text-sm text-muted-foreground">{priceListCopy.fileHelp}</p>
               <input id={'sales-price-file-'+workplace.id} aria-describedby={'sales-price-file-help-'+workplace.id} name="document" type="file" required accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp,application/pdf,text/plain,text/csv,image/jpeg,image/png,image/webp" className="rounded-lg border bg-background p-2"/>
               <button className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">{priceListCopy.upload}</button>
-            </form>
+            </PriceListSaveForm>
           </div>
           <SalesPriceListFiles key={selected.id+workplace.id} event={selected.id} workplace={workplace.id}
             initial={{complete:priceLists.complete,files}} locale={locale} openLabel={priceListCopy.open} removeLabel={priceListCopy.remove}/>
