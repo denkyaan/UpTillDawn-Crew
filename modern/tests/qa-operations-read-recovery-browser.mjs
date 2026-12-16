@@ -29,6 +29,14 @@ const alertNotice={
  fr:'Les contrôles opérationnels n’ont pas pu être chargés. Réessayez.',
  de:'Operative Kontrollen konnten nicht geladen werden. Versuche es erneut.',
 }
+const directoryOnly=process.env.UPT_OPERATIONS_DIRECTORY_ONLY==='1'
+const directoryBefore=process.env.UPT_OPERATIONS_DIRECTORY_BEFORE==='1'
+const directoryNotice={
+ nl:'Niet alle personeelsgegevens konden worden geladen. Probeer opnieuw vóór je een onbekend personeelslid beoordeelt.',
+ en:'Some staff details could not be loaded. Retry before reviewing an unidentified staff member.',
+ fr:'Certaines données du personnel sont indisponibles. Réessayez avant de traiter la demande d’une personne non identifiée.',
+ de:'Einige Personaldaten konnten nicht geladen werden. Versuche es erneut, bevor du eine unbekannte Person beurteilst.',
+}
 const alertsOnly=process.env.UPT_OPERATIONS_ALERTS_ONLY==='1'
 const alertsBefore=process.env.UPT_OPERATIONS_ALERTS_BEFORE==='1'
 const liveOnly=process.env.UPT_OPERATIONS_LIVE_ONLY==='1'
@@ -85,14 +93,14 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const before=process.env.UPT_OPERATIONS_WORK_BEFORE==='1'
  for(const [locale,[failed,retry]] of Object.entries(labels)){
-  await Promise.all(((before||liveBefore||alertsBefore)?[false]:[false,true]).map(async mobile=>{
+  await Promise.all(((before||liveBefore||alertsBefore||directoryBefore)?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage='',checkApprovals=false,earlyReads=0,liveFixture=liveOnly
-    const changes=[],reviewReads=[]
+    let role='admin', outage='',checkApprovals=false,earlyReads=0,liveFixture=liveOnly,directoryFixture=false
+    const changes=[],reviewReads=[],directoryCalls=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -104,6 +112,13 @@ try{
       if(outage==='early-hang')return
       if(outage==='early-error')return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
       if(outage==='early-ready')return r.fulfill({status:200,json:[earlyReview],headers})
+     }
+     if(['upt_visible_operational_profiles','upt_responsible_crew_directory'].includes(key)){
+      const scopes=r.request().postDataJSON()
+      directoryCalls.push({key,scopes})
+      if(outage==='directory-hang')return
+      if(outage==='directory-error')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+      if(directoryFixture)return r.fulfill({status:200,json:[{id:staff,full_name:'Synthetic Staff Name',phone_number:null,profile_photo_url:null}],headers})
      }
      if((key==='upt_manager_live_sessions'&&outage==='manager-hang')||(key==='upt_operational_alerts'&&outage==='alerts-hang'))return
      if((key==='events'&&outage==='events'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('start_at'))||
@@ -262,6 +277,50 @@ try{
       console.log('PASS isolated warnings outage preserves work controls and confirmed handover',failure,locale,mobile?'mobile':'desktop')
      }
     }
+    const checkDirectory=async()=>{
+     directoryFixture=true
+     liveFixture=true
+     checkApprovals=true
+     for(const [nextRole,failure,dst] of (directoryBefore?[['responsible_lead','directory-hang',target]]:[['responsible_lead','directory-hang',target],['admin','directory-error',office]])){
+      role=nextRole
+      outage=failure
+      directoryCalls.length=0
+      const request=page.waitForRequest(req=>/\/rpc\/upt_(?:responsible_crew_directory|visible_operational_profiles)(\?|$)/.test(req.url()),{timeout:45000})
+      await start(dst)
+      await request
+      const approvals=page.locator('#operations-approvals')
+      if(directoryBefore){
+       await approvals.waitFor({timeout:5600}).then(()=>assert.fail('expected a directory hang to block work before the fix'),()=>{})
+       console.log('Reproduced slow directory preventing the shift approvals from rendering')
+       return
+      }
+      const panel=page.locator('[data-operations-read-retry="directory"]')
+      const approval=approvals.locator('#operations-approval-in-earlier-pending')
+      const approve=approval.locator('[data-action="in-approve"]')
+      await panel.getByRole('status').getByText(directoryNotice[locale],{exact:true}).waitFor()
+      await approve.waitFor()
+      assert.equal(await approve.isDisabled(),true)
+      await approval.getByRole('textbox').fill('Synthetic reason')
+      assert.equal(await approval.getByRole('button').last().isDisabled(),true)
+      await page.locator('[data-operations-live-crew]').waitFor()
+      if(role==='responsible_lead'){
+       await page.locator('button[data-action="break-start"]:enabled').waitFor()
+       await page.locator('#handover-'+unavailable+' form:has(input[name="handover_id"]) button:enabled').waitFor()
+       assert.ok(directoryCalls.every(call=>call.key==='upt_responsible_crew_directory'&&call.scopes?.event_uuid===two&&call.scopes?.workplace_uuid===workplace))
+      }else assert.ok(directoryCalls.every(call=>call.key==='upt_visible_operational_profiles'))
+      assert.doesNotMatch(await panel.textContent(),/PRIVATE/)
+      outage=''
+      await touch(panel.getByRole('link',{name:retry,exact:true}))
+      await approval.getByText('Synthetic Staff Name',{exact:false}).waitFor()
+      await approval.locator('button[data-action="in-approve"]:enabled').waitFor()
+      assert.equal(await panel.count(),0)
+      assert.equal(page.url(),dst)
+      assert.deepEqual(changes,[])
+      console.log('PASS directory outage keeps work usable and holds unidentified approvals',failure,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
+    if(directoryOnly)return await checkDirectory()
     if(alertsOnly)return await checkAlerts()
     if(liveOnly)return await checkLive()
     if(!before){
@@ -391,11 +450,12 @@ try{
     }
     await checkLive()
     await checkAlerts()
+    await checkDirectory()
     assert.deepEqual(changes,[])
     console.log('PASS work hours and shift handover recover on same route',locale,mobile?'mobile':'desktop')
    }finally{await ctx.close()}
   }))
-  if(before||liveBefore||alertsBefore)break
+  if(before||liveBefore||alertsBefore||directoryBefore)break
  }
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

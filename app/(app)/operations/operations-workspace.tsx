@@ -212,6 +212,15 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const liveRead=manager
     ? withRequestDeadline(3400,signal=>s.rpc('upt_manager_live_sessions').abortSignal(signal)).catch(()=>null)
     : null
+  // Crew labels are independent of verified shift and handover controls.
+  const readCrewDirectory=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
+    withRequestDeadline(3400,load).catch(()=>null)
+  const directoryReads=isAdmin
+    ?[readCrewDirectory(signal=>s.rpc('upt_visible_operational_profiles',undefined,{get:true})
+      .select('id,full_name,phone_number,profile_photo_url').eq('approved',true).abortSignal(signal))]
+    :isResponsible?responsibleScope.map(assignment=>readCrewDirectory(signal=>
+      s.rpc('upt_responsible_crew_directory',{event_uuid:assignment.event_id,workplace_uuid:assignment.workplace_id}).abortSignal(signal)
+    )):[]
   let handoverScopes:HandoverScope[]=[]
   let handoverCandidates:HandoverCandidate[]=[]
   let handovers:HandoverView[]=[]
@@ -281,7 +290,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
 
   let liveSessions:ManagerLiveSession[]|null=null
   let liveBreaks:Tables<'break_sessions'>[]|null=null
-  let crewDirectory:Array<{id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}>=[]
+  type CrewDirectoryMember={id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}
 
   if(manager){
     const liveResult=await liveRead
@@ -296,18 +305,24 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       }
     }
 
-    if(isAdmin){
-      const {data}=await s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,phone_number,profile_photo_url').eq('approved',true)
-      crewDirectory=data||[]
-    }else{
-      const rows=await Promise.all(responsibleScope.map(assignment=>
-        s.rpc('upt_responsible_crew_directory',{event_uuid:assignment.event_id,workplace_uuid:assignment.workplace_id})
-      ))
-      const unique=new Map<string,(typeof crewDirectory)[number]>()
-      for(const row of rows)for(const member of row.data||[])unique.set(member.id,member)
-      crewDirectory=[...unique.values()]
-    }
   }
+  let crewDirectoryUnavailable=false
+  const directoryRows=await Promise.all(directoryReads)
+  const uniqueCrew=new Map<string,CrewDirectoryMember>()
+  for(const row of directoryRows){
+    if(row?.error||!Array.isArray(row?.data)){
+      crewDirectoryUnavailable=true
+      continue
+    }
+    for(const member of row.data)uniqueCrew.set(member.id,member)
+  }
+  const crewDirectory=[...uniqueCrew.values()]
+  const directoryRetryNotice={
+    nl:'Niet alle personeelsgegevens konden worden geladen. Probeer opnieuw vóór je een onbekend personeelslid beoordeelt.',
+    en:'Some staff details could not be loaded. Retry before reviewing an unidentified staff member.',
+    fr:'Certaines données du personnel sont indisponibles. Réessayez avant de traiter la demande d’une personne non identifiée.',
+    de:'Einige Personaldaten konnten nicht geladen werden. Versuche es erneut, bevor du eine unbekannte Person beurteilst.',
+  }[locale]
 
   const summary=await summaryRead
   const summariesUnavailable=Boolean((summaryRead&&(!summary||summary.error))||
@@ -344,6 +359,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     {manager&&(liveSessions===null
       ?readRetry('manager','Live personeelstatus kon niet worden geladen. Probeer opnieuw.',true)
       :liveBreaks===null&&readRetry('breaks','Live pauzestatus kon niet worden geladen. Probeer opnieuw.',true))}
+    {crewDirectoryUnavailable&&readRetry('directory',directoryRetryNotice,true)}
     <OperationsClient
     workspace={workspace}
     userId={current.id}
@@ -362,6 +378,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     liveSessions={liveSessions}
     liveBreaks={liveBreaks}
     crewDirectory={crewDirectory}
+    crewDirectoryUnavailable={crewDirectoryUnavailable}
     timeReviews={timeReviewsUnavailable?null:(timeReviews?.data||[])}
     operationalAlerts={visibleOperationsAlerts(alertsUnavailable?[]:operationalAlerts?.data||[],isAdmin&&params.event&&candidateEventIds.includes(params.event)?params.event:null)}
     focusUserId={params.user||null}
