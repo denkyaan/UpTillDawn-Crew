@@ -1,3 +1,5 @@
+import {ConfirmedWriteForm} from './task-create-form'
+import {checklistCompletionMessages} from '@/lib/crew/checklist-completion-result'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {readChecklistItemPages} from '@/lib/crew/checklist-item-pages'
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
@@ -70,6 +72,7 @@ export async function OperationalChecklistPanel({
   templatesExpanded?:boolean
 }){
   const copy=operationalCopy[locale]
+  const completionCopy=checklistCompletionMessages(locale)
   const readFailure=(what:'read'|'items')=><section data-operational-checklist-error="true" data-no-translate className="rounded-2xl border p-4">
     <h2 className="text-xl font-black">{copy.heading}</h2>
     <p role="status" className="mt-2 text-sm text-muted-foreground">{copy[what]}</p>
@@ -210,7 +213,7 @@ export async function OperationalChecklistPanel({
 
                   {photoUrl&&<a href={photoUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold underline">Bekijk bewijsfoto</a>}
 
-                  {!completed&&!done&&<form action={completeOperationalChecklistItem} className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                  {!completed&&!done&&<ConfirmedWriteForm createAction={completeOperationalChecklistItem} messages={completionCopy} className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" submitLabel="PUNT VOLTOOIEN" submitClassName="rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white">
                     <input type="hidden" name="item_id" value={item.id}/>
                     {item.requires_photo
                       ? <div data-no-translate className="grid gap-1">
@@ -220,8 +223,7 @@ export async function OperationalChecklistPanel({
                          <span id={'checklist-photo-help-'+item.id} className="text-xs text-muted-foreground">{copy.photoHelp}</span>
                        </div>
                       : <span className="self-center text-xs text-muted-foreground">Geen foto vereist.</span>}
-                    <button className="rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white">PUNT VOLTOOIEN</button>
-                  </form>}
+                  </ConfirmedWriteForm>}
 
                   {!completed&&done&&canReopen&&<form action={reopenOperationalChecklistItem} className="mt-3">
                     <input type="hidden" name="item_id" value={item.id}/>

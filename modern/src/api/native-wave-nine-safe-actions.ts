@@ -1,3 +1,4 @@
+import {confirmChecklistCompletion,ChecklistCompletionFailure,checklistCompletionFailure} from "../../../lib/crew/checklist-completion-result.ts"
 import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Ninth guarded extraction: original text documents, checklist photo and
 // personnel cleanup. Main UI and production are unchanged; public writes off.
@@ -56,18 +57,21 @@ async function finishChecklistItem(fd:FormData,db:any,userId:string){
  }
  let path:string|undefined
  if(photo){
-  const verified=await validateUploadSecurity(photo,{allowDocuments:false})
-  if(verified.kind!=="image")throw Error("Not a checklist photo")
-  path=userId+"/checklist/"+item+"/"+crypto.randomUUID()+"."+verified.extension
-  check(await db.storage.from("work-media").upload(path,photo,{
-   contentType:photo.type,upsert:false
-  }))
+  try{
+   const verified=await validateUploadSecurity(photo,{allowDocuments:false})
+   if(verified.kind!=="image")throw Error("Not a checklist photo")
+   path=userId+"/checklist/"+item+"/"+crypto.randomUUID()+"."+verified.extension
+   const result=await db.storage.from("work-media").upload(path,photo,{contentType:photo.type,upsert:false})
+   if(result.error!==null)throw Error("Photo upload incomplete")
+  }catch{throw new ChecklistCompletionFailure('rejected')}
  }
- const result=await db.rpc("upt_set_operational_checklist_item",{
-  p_item:item,p_complete:true,...(path?{p_photo_path:path}:{})
+ await confirmChecklistCompletion({
+  item,actor:userId,path,
+  write:()=>db.rpc("upt_set_operational_checklist_item",{p_item:item,p_complete:true,...(path?{p_photo_path:path}:{})}),
+  read:signal=>db.from("checklist_items").select("id,completed_by,completed_at,photo_path")
+   .eq("id",item).retry(false).abortSignal(signal).maybeSingle(),
+  remove:path=>db.storage.from("work-media").remove([path]),
  })
- if(result.error&&path)await db.storage.from("work-media").remove([path])
- check(result)
 }
 async function deleteOriginalPersonnel(fd:FormData,db:any,actor:string){
  const target=uuid(fd.get("user_id"))
@@ -109,13 +113,14 @@ export async function nativeWaveNineResponse(
    case "createPriceListTextEntry":
     await writeTextDocument(fd,client,actor.id,true);break
    case "completeOperationalChecklistItem":
-    await finishChecklistItem(fd,client,actor.id);break
+    await finishChecklistItem(fd,client,actor.id);return done({saved:true})
    case "deletePersonnel":
     await deleteOriginalPersonnel(fd,client,actor.id);break
    default:return failure(404,"unknown_action")
   }
   return done()
  }catch(error){
+  if(error instanceof ChecklistCompletionFailure)return checklistCompletionFailure(req,error)
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)
   return failure(422,"action_failed")
  }

@@ -1,5 +1,6 @@
 'use server'
 
+import {confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
 import {saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
 import {getCurrentUser} from '@/lib/actions/auth'
@@ -775,11 +776,7 @@ export async function restoreInventoryQuantity(fd:FormData){
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/inventory')
 }
 
-const checklistPhotoTypes=new Map([
- ['image/jpeg','jpg'],
- ['image/png','png'],
- ['image/webp','webp'],
-])
+
 
 export async function applyOperationalChecklistTemplate(fd:FormData){
  const {s,profile}=await approvedClient()
@@ -839,23 +836,30 @@ export async function completeOperationalChecklistItem(fd:FormData){
  const itemId=uuid.parse(fd.get('item_id'))
  const raw=fd.get('photo')
  const photo=raw instanceof File&&raw.size>0?raw:null
- let uploaded:string|null=null
+ let uploaded:string|undefined
  if(photo){
-  const ext=checklistPhotoTypes.get(photo.type)
-  if(!ext)throw new Error('Gebruik een JPEG-, PNG- of WebP-foto.')
-  if(photo.size>10*1024*1024)throw new Error('Checklistfoto mag maximaal 10 MB zijn.')
-  uploaded=`${user.id}/checklist/${itemId}/${crypto.randomUUID()}.${ext}`
-  const {error:uploadError}=await s.storage.from('work-media').upload(uploaded,photo,{contentType:photo.type,upsert:false})
-  if(uploadError)throw new Error('Checklistfoto uploaden mislukt.')
+  try{
+   const checked=await validateUploadSecurity(photo,{allowDocuments:false})
+   if(checked.kind!=='image')return {code:'checklist_completion_rejected'} as const
+   uploaded=`${user.id}/checklist/${itemId}/${crypto.randomUUID()}.${checked.extension}`
+   const {error}=await s.storage.from('work-media').upload(uploaded,photo,{contentType:photo.type,upsert:false})
+   if(error!==null)return {code:'checklist_completion_rejected'} as const
+  }catch{return {code:'checklist_completion_rejected'} as const}
  }
- const {error}=await s.rpc('upt_set_operational_checklist_item',{
-  p_item:itemId,
-  p_complete:true,
-  ...(uploaded?{p_photo_path:uploaded}:{}),
- })
- if(error&&uploaded)await s.storage.from('work-media').remove([uploaded])
- check(error)
+ try{
+  await confirmChecklistCompletion({
+   item:itemId,actor:user.id,path:uploaded,
+   write:()=>s.rpc('upt_set_operational_checklist_item',{p_item:itemId,p_complete:true,...(uploaded?{p_photo_path:uploaded}:{})}),
+   read:signal=>s.from('checklist_items').select('id,completed_by,completed_at,photo_path')
+    .eq('id',itemId).retry(false).abortSignal(signal).maybeSingle(),
+   remove:path=>s.storage.from('work-media').remove([path]),
+  })
+ }catch(error){
+  if(error instanceof ChecklistCompletionFailure)return {code:'checklist_completion_'+error.kind}
+  throw error
+ }
  await revalidatePath('/tasks');await revalidatePath('/workplaces');await revalidatePath('/inventory')
+ return {saved:true} as const
 }
 export async function reopenOperationalChecklistItem(fd:FormData){
  const {s}=await approvedClient()

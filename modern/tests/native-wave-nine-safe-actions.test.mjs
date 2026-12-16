@@ -29,14 +29,20 @@ function post(name,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":original},body:form
  })
 }
-function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadError=null}={}){
+function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadError=null,checklistRow}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:false,is_owner:false,effective_role:role}
  const table=name=>{
   const q={
    select:()=>q,eq:()=>q,in:()=>q,retry:()=>q,abortSignal:()=>q,is:()=>q,
    single:async()=>({data:{event_id:event,is_active:true},error:null}),
-   maybeSingle:async()=>({data:{id:target,profile_photo_url:"photo.jpg"},error:null}),
+   maybeSingle:async()=>{
+    if(name==="checklist_items"){
+     const path=calls.find(entry=>entry[0]==="upload")?.[2]
+     return {data:checklistRow?.(path)??null,error:null}
+    }
+    return {data:{id:target,profile_photo_url:"photo.jpg"},error:null}
+   },
    then:(accept,reject)=>Promise.resolve({
     data:name==="work_attachments"?[{storage_path:"work-photo.jpg"}]:[],error:null
    }).then(accept,reject)
@@ -123,7 +129,7 @@ test("invalid origin, mismatched IDs, denied role and self-deletion never mutate
  assert.equal(own.status,422)
  assert.equal(f.calls.some(x=>x[0]==="remove"),false)
 })
-test("unconfirmed document metadata preserves uploaded media; checklist recovery is unchanged",async()=>{
+test("unconfirmed document and checklist writes preserve uploaded media",async()=>{
  for(const [name,fields] of cases.slice(0,2)){
   const f=fixture({rpcError:{code:"TEST_REJECT"}})
   const r=await nativeWaveNineResponse(post(name,fields),f.db,"lib/actions/"+name)
@@ -135,8 +141,26 @@ test("unconfirmed document metadata preserves uploaded media; checklist recovery
  const f=fixture({role:"staff",admin:false,rpcError:{code:"TEST_REJECT"}})
  const r=await nativeWaveNineResponse(post(cases[2][0],{item_id:item,photo:png}),f.db,
   "lib/actions/uptilldawn.ts#completeOperationalChecklistItem")
- assert.equal(r.status,422)
- assert.equal(f.calls.some(x=>x[0]==="remove"),true)
+ assert.equal(r.status,409)
+ assert.equal((await r.json()).code,"checklist_completion_unknown")
+ assert.equal(f.calls.some(x=>x[0]==="remove"),false)
+})
+test("checklist recovery binds the signed item, finisher and unique photo before showing success",async()=>{
+ const png=new File([new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0])],"ok.png",{type:"image/png"})
+ const correct=path=>({id:item,completed_by:user,completed_at:"2035-02-01T10:00:00Z",photo_path:path})
+ const wrong=path=>({...correct(path),completed_by:target})
+ for(const [rpcError,checklistRow,status,cleanup] of [
+  [{code:"FETCH_ERROR"},correct,200,false],
+  [{code:"FETCH_ERROR"},wrong,409,false],
+  [{code:"P0001"},correct,422,true],
+ ]){
+  const f=fixture({role:"staff",admin:false,rpcError,checklistRow})
+  const result=await nativeWaveNineResponse(post(cases[2][0],{item_id:item,photo:png}),f.db,
+   "lib/actions/uptilldawn.ts#completeOperationalChecklistItem")
+  assert.equal(result.status,status)
+  assert.equal(f.calls.filter(x=>x[0]==="rpc"&&x[1]==="upt_set_operational_checklist_item").length,1)
+  assert.equal(f.calls.some(x=>x[0]==="remove"),cleanup)
+ }
 })
 test("personnel deletion uses the signed profile RPC and never removes media if account deletion fails",async()=>{
  const [name,fields]=cases[3],id="lib/actions/"+name

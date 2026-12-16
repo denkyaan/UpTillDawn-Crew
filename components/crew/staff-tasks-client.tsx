@@ -1,5 +1,8 @@
 "use client"
 
+import {ConfirmedWriteForm} from './task-create-form'
+import {checklistCompletionMessages} from '@/lib/crew/checklist-completion-result'
+
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {useEffect,useMemo,useState} from "react"
@@ -203,6 +206,8 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
   if(!currentMedia||Date.now()>=currentMedia.expiresAt){event.preventDefault();if(!mediaInFlight)renewMedia()}
  }
  const refresh=()=>{setReload(x=>x+1);router.refresh()}
+ const complete=async(fd:FormData)=>{const result=await completeOperationalChecklistItem(fd);if(result&&'saved' in result&&result.saved===true)refresh();return result}
+ const completionCopy=checklistCompletionMessages(locale)
  const submit=async(action:(fd:FormData)=>Promise<unknown>,fd:FormData)=>{
   setActionError(false)
   try{await action(fd);refresh()}catch{setActionError(true)}
@@ -245,11 +250,10 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
       <p className={item.completed_at?"line-through opacity-70":"font-semibold"}>{item.label}</p>
       <p className="text-xs">{item.required?t.required:""} {item.requires_photo?t.photo:""} {item.completed_at?t.done:t.open}</p>
       {item.photo_path&&urls.has(item.photo_path)?<a className="underline text-sm" href={urls.get(item.photo_path)} onClick={mediaLinkClick} target="_blank" rel="noreferrer">{t.proof}</a>:null}
-      {check.status!=="completed"&&!item.completed_at?<form action={fd=>submit(completeOperationalChecklistItem,fd)} className="flex flex-wrap gap-2">
+      {check.status!=="completed"&&!item.completed_at?<ConfirmedWriteForm createAction={complete} messages={completionCopy} className="flex flex-wrap gap-2" submitLabel={t.complete} submitClassName="rounded-lg bg-emerald-600 px-3 py-2 font-semibold text-white">
        <input type="hidden" name="item_id" value={item.id}/>
-       {item.requires_photo?<input type="file" name="photo" required accept="image/jpeg,image/png,image/webp" className="rounded border p-2"/>:null}
-       <button className="rounded-lg bg-emerald-600 px-3 py-2 font-semibold text-white">{t.complete}</button>
-      </form>:null}
+       {item.requires_photo?<input type="file" name="photo" required aria-label={t.photo} accept="image/jpeg,image/png,image/webp" className="rounded border p-2"/>:null}
+      </ConfirmedWriteForm>:null}
       {check.status!=="completed"&&item.completed_at&&item.completed_by===userId?<form action={fd=>submit(reopenOperationalChecklistItem,fd)}>
        <input type="hidden" name="item_id" value={item.id}/>
        <button className="rounded-lg border px-3 py-2 text-sm">{t.reopen}</button>
