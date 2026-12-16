@@ -2,17 +2,14 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {encode,decode} from "../../lib/migration/wire.ts"
 import {boundedMigrationForm} from "../../lib/migration/bounded-form.ts"
-import {build} from "esbuild"
-import {fileURLToPath} from "node:url"
-// Node's native TS loader does not resolve extensionless Vite/TS imports.
-// Bundle ONLY the real browser transport module for these isolated tests.
-const transportBundle=await build({
- entryPoints:[fileURLToPath(new URL("../src/original/transport.ts",import.meta.url))],
- bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"
-})
-const transport=await import("data:text/javascript;base64,"+
- Buffer.from(transportBundle.outputFiles[0].contents).toString("base64"))
-const {invokeOriginalAction,invokeOriginalRead}=transport
+import {registerHooks} from "node:module"
+
+// Exercise the real transport source, resolving its Vite extensionless import.
+const hook=registerHooks({resolve(id,context,next){
+ if(id==='../../../lib/migration/wire'&&context.parentURL?.endsWith('/src/original/transport.ts'))return next(id+'.ts',context)
+ return next(id,context)
+}})
+const {invokeOriginalAction,invokeOriginalRead}=await import('../src/original/transport.ts').finally(()=>hook.deregister())
 
 test("original source action wire round-trips exact user input, nested values, duplicate fields, dates, and binary attachments",async()=>{
  const form=new FormData()
@@ -93,4 +90,74 @@ test("candidate view-data bridge reports authorization failures instead of false
   }
   await assert.rejects(invokeOriginalRead("portal-preference",[]),/gegevens konden niet worden geladen/)
  }finally{globalThis.fetch=old}
+})
+
+test("a hung view-data request or body cannot leave the page in an endless loading state",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ for(const pending of ["request","body"]){
+  const signal=[]
+  const fetch=t.mock.method(globalThis,"fetch",(_url,opts)=>{
+   signal.push(opts.signal)
+   const awaitAbort=()=>opts.signal.aborted?Promise.reject(opts.signal.reason):new Promise((_,reject)=>opts.signal.addEventListener("abort",()=>reject(opts.signal.reason),{once:true}))
+   return pending==="request"?awaitAbort():Promise.resolve({ok:true,json:awaitAbort})
+  })
+  const checking=invokeOriginalRead("portal-preference",[])
+  for(let i=0;i<5;i++)await Promise.resolve()
+  const check=assert.rejects(checking,/gegevens konden niet worden geladen/)
+  assert.equal(signal.length,1)
+  assert.ok(signal[0] instanceof AbortSignal)
+  t.mock.timers.tick(12_000)
+  await check
+  assert.equal(signal[0].aborted,true)
+  fetch.mock.restore()
+ }
+})
+
+test("only external-service read failures get one delayed retry with the same deadline",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const calls=[]
+ let failingMethod=0
+ const fetch=t.mock.method(globalThis,"fetch",(_url,options)=>{
+  calls.push(options)
+  if(calls.length===1){
+   if(failingMethod===1)return Promise.reject(Error("synthetic transport loss"))
+   return Promise.resolve({ok:false,status:503})
+  }
+  return Promise.resolve({ok:true,json:async()=>({value:{rows:[],confirmed:true}})})
+ })
+ for(failingMethod=0;failingMethod<2;failingMethod++){
+  calls.length=0
+  const result=invokeOriginalRead("external-services-view",[])
+  for(let i=0;i<5;i++)await Promise.resolve()
+  assert.equal(calls.length,1)
+  t.mock.timers.tick(1799)
+  assert.equal(calls.length,1)
+  t.mock.timers.tick(1)
+  assert.deepEqual(await result,{rows:[],confirmed:true})
+  assert.equal(calls.length,2)
+  assert.equal(calls[0].signal,calls[1].signal)
+  assert.equal(calls[0].body,calls[1].body)
+  assert.equal(calls[0].redirect,"error")
+ }
+ fetch.mock.restore()
+})
+
+test("external-service retry does not start when the first response used the remaining deadline",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ let response
+ let count=0
+ t.mock.method(globalThis,"fetch",()=>{
+  count++
+  return new Promise(resolve=>{response=resolve})
+ })
+ const checking=invokeOriginalRead("external-services-view",[])
+ const check=assert.rejects(checking,/gegevens konden niet worden geladen/)
+ await Promise.resolve()
+ t.mock.timers.tick(11_999)
+ response({ok:false,status:503})
+ for(let i=0;i<5;i++)await Promise.resolve()
+ t.mock.timers.tick(1)
+ await check
+ t.mock.timers.tick(1800)
+ assert.equal(count,1)
 })

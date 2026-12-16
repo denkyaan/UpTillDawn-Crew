@@ -22,28 +22,23 @@ export async function invokeOriginalRead(id:string,args:unknown[]):Promise<unkno
  // upstream gateway failure. This preserves the original page and avoids
  // an immediate retry storm against the Free-plan legacy Main Worker.
  const body=JSON.stringify({id,args})
- const transient=new Set([502,503,504])
- for(let attempt=0;attempt<2;attempt++){
-  let response:Response
-  try{
-   response=await fetch('/api/migration/view-data',{method:'POST',credentials:'same-origin',
-    headers:{'Content-Type':'application/json'},body})
-  }catch{
-   if(id!=='external-services-view'||attempt!==0)
-    throw Error('De gegevens konden niet worden geladen.')
-   await new Promise(resolve=>setTimeout(resolve,1800))
-   continue
+ const controller=new AbortController(),{signal}=controller
+ const timer=setTimeout(()=>controller.abort(),12_000)
+ let retry=id==='external-services-view'
+ try{
+  while(!signal.aborted){
+   const response=await fetch('/api/migration/view-data',{method:'POST',credentials:'same-origin',
+    redirect:'error',headers:{'Content-Type':'application/json'},body,signal}).catch(()=>null)
+   if(response?.ok){
+    const result:unknown=await response.json()
+    if(result&&typeof result==='object'&&'value' in result)return result.value
+    break
+   }
+   if(!retry||signal.aborted||(response&&![502,503,504].includes(response.status)))break
+   retry=false
+   await new Promise<void>(resolve=>{setTimeout(resolve,1800);signal.addEventListener('abort',()=>resolve(),{once:true})})
   }
-  if(!response.ok&&id==='external-services-view'&&attempt===0&&transient.has(response.status)){
-   await new Promise(resolve=>setTimeout(resolve,1800))
-   continue
-  }
-  if(!response.ok)throw Error('De gegevens konden niet worden geladen.')
-  let result:unknown
-  try{result=await response.json()}catch{throw Error('De gegevens konden niet worden geladen.')}
-  if(!result||typeof result!=='object'||!('value' in result))
-   throw Error('De gegevens konden niet worden geladen.')
-  return (result as {value:unknown}).value
- }
+ }catch{/* Keep transport and parsing details private. */}
+ finally{clearTimeout(timer)}
  throw Error('De gegevens konden niet worden geladen.')
 }
