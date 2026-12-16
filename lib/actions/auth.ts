@@ -363,9 +363,21 @@ export async function updatePassword(formData: FormData) {
         }
         return { error: 'Het wachtwoord kon niet worden gewijzigd. Probeer opnieuw.' }
     }
-    const { error: signOutError } = await supabase.auth.signOut({ scope: 'global' }); if (signOutError) await supabase.auth.signOut({ scope: 'local' })
-    const cookieStore = await cookies(); cookieStore.delete('uptilldawn-admin-edit-mode'); cookieStore.delete('uptilldawn-admin-edit-role')
-    await markSaveSuccess()
+    // The password update is already confirmed. A failed sign-out must not
+    // turn it into a generic failure that encourages resetting it again.
+    const confirmSignOut=async(scope:'global'|'local')=>{
+        try { const result=await supabase.auth.signOut({scope}); return result?.error===null }
+        catch { return false }
+    }
+    const globalConfirmed=await confirmSignOut('global')
+    const localConfirmed=globalConfirmed||await confirmSignOut('local')
+    try {
+        const cookieStore=await cookies()
+        cookieStore.delete('uptilldawn-admin-edit-mode')
+        cookieStore.delete('uptilldawn-admin-edit-role')
+        if(globalConfirmed) await markSaveSuccess()
+    } catch { /* preference cookies and the toast are not evidence of a password change */ }
+    if(!globalConfirmed)return {success:true,sessionWarning:localConfirmed?'other_devices':'this_device'} as const
     return { success: true, message: 'Wachtwoord is bijgewerkt. Log opnieuw in.' }
 }
 

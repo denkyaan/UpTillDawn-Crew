@@ -1,6 +1,6 @@
 import {withRequestDeadline} from "@/lib/request-deadline"
 
-export type AccountActionResult={error?:string;code?:string;success?:boolean;redirectTo?:string;message?:string}
+export type AccountActionResult={error?:string;code?:string;success?:boolean;redirectTo?:string;message?:string;sessionWarning?:'other_devices'|'this_device'}
 
 export async function postAccountAction(action:string,form:FormData):Promise<AccountActionResult>{
  const body=new FormData()

@@ -140,9 +140,9 @@ for(const [code,expected] of [
 })
 test('confirmed password update keeps the existing global then local sign-out fallback',async t=>{
  const log=fixture(t,{signOut:({scope})=>({error:scope==='global'?{code:'unavailable'}:null})})
- assert.deepEqual(await updatePassword(passwordForm()),{success:true,message:'Wachtwoord is bijgewerkt. Log opnieuw in.'})
+ assert.deepEqual(await updatePassword(passwordForm()),{success:true,sessionWarning:'other_devices'})
  assert.deepEqual(log,[['create'],['getUser'],['update',{password}],['signOut',{scope:'global'}],
-  ['signOut',{scope:'local'}],['cookies'],['delete','uptilldawn-admin-edit-mode'],['delete','uptilldawn-admin-edit-role'],['success']])
+  ['signOut',{scope:'local'}],['cookies'],['delete','uptilldawn-admin-edit-mode'],['delete','uptilldawn-admin-edit-role']])
 })
 test('signup uses trusted callback and keeps ordinary email verification flow intact',async t=>{
  const log=fixture(t)
@@ -165,3 +165,24 @@ for(const [code,message,expected] of [
  assert.equal(log.filter(([operation])=>operation==='signUp').length,1)
 })
 
+
+test('a sign-out transport failure after a confirmed password change still attempts local sign-out',async t=>{
+ const log=fixture(t,{signOut:({scope})=>{
+  if(scope==='global')throw Error('fixture dropped reply')
+  return {error:null}
+ }})
+ assert.deepEqual(await updatePassword(passwordForm()),{success:true,sessionWarning:'other_devices'})
+ assert.equal(log.filter(([op])=>op==='update').length,1)
+ assert.deepEqual(log.filter(([op])=>op==='signOut').map(([,args])=>args.scope),['global','local'])
+})
+test('unconfirmed local sign-out remains explicit even when preferences cannot be cleaned up',async t=>{
+ const log=fixture(t,{signOut:new Error('fixture failed'),cookies:new Error('fixture failed')})
+ assert.deepEqual(await updatePassword(passwordForm()),{success:true,sessionWarning:'this_device'})
+ assert.equal(log.filter(([op])=>op==='update').length,1)
+ assert.equal(log.some(([op])=>op==='success'),false)
+})
+test('confirmed global sign-out skips local cleanup and preserves the login outcome',async t=>{
+ const log=fixture(t)
+ assert.deepEqual(await updatePassword(passwordForm()),{success:true,message:'Wachtwoord is bijgewerkt. Log opnieuw in.'})
+ assert.deepEqual(log.filter(([op])=>op==='signOut').map(([,args])=>args.scope),['global'])
+})

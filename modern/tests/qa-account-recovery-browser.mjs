@@ -47,7 +47,7 @@ try{
    })
    const page=await context.newPage()
    page.setDefaultTimeout(7500)
-   let action='',release=()=>{},attempts=0
+   let action='',release=()=>{},attempts=0,cleanupCase=''
    await context.route('**/*',async r=>{
     const url=new URL(r.request().url())
     if(url.origin!==origin)return r.abort('blockedbyclient')
@@ -55,6 +55,7 @@ try{
     assert.equal(r.request().method(),'POST')
     assert.match(r.request().postData()??'',new RegExp('name="_action"\\r?\\n\\r?\\n'+action+'\\r?\\n'))
     attempts++
+    if(cleanupCase)return r.fulfill({json:{success:true,sessionWarning:cleanupCase}})
     if(attempts===1){
      await new Promise(resolve=>{release=resolve})
      return r.abort('failed').catch(()=>{})
@@ -94,6 +95,24 @@ try{
      }
      assert.equal(attempts,3,'only explicit retries are sent')
     }finally{release()}
+   }
+   const warnings={
+    nl:["andere apparaten","Meld je handmatig af."],
+    fr:["les autres appareils","Déconnectez-vous manuellement."],
+    en:["other devices","Sign out manually."],
+    de:["anderen Geräten","Melde dich manuell ab."],
+   }
+   for(const [index,cleanup] of ['other_devices','this_device'].entries()){
+    action='updatePassword';cleanupCase=cleanup;attempts=0
+    await page.goto(origin+'/auth/reset-password')
+    const form=page.locator('form').first()
+    await form.locator('input[name=password]').fill('Local-Only-Password2026!')
+    await form.locator('input[name=confirm_password]').fill('Local-Only-Password2026!')
+    await form.locator('button[type=submit]').click()
+    await page.getByRole('status').filter({hasText:warnings[language][index]}).waitFor()
+    assert.equal(await form.locator('button[type=submit]').isDisabled(),true)
+    assert.equal(new URL(page.url()).pathname,'/auth/reset-password')
+    assert.equal(attempts,1)
    }
    await evidence?.finish(page)
    console.log('PASS three recovery forms: deadline, retained inputs, no resend without user, successful retry',language,mobile?'mobile':'desktop')

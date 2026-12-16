@@ -815,13 +815,26 @@ async function updatePassword(formData) {
     }
     return { error: "Het wachtwoord kon niet worden gewijzigd. Probeer opnieuw." };
   }
-  const { error: signOutError } = await supabase.auth.signOut({ scope: "global" });
-  if (signOutError)
-    await supabase.auth.signOut({ scope: "local" });
-  const cookieStore = await cookies3();
-  cookieStore.delete("uptilldawn-admin-edit-mode");
-  cookieStore.delete("uptilldawn-admin-edit-role");
-  await markSaveSuccess();
+  const confirmSignOut = async (scope) => {
+    try {
+      const result = await supabase.auth.signOut({ scope });
+      return result?.error === null;
+    } catch {
+      return false;
+    }
+  };
+  const globalConfirmed = await confirmSignOut("global");
+  const localConfirmed = globalConfirmed || await confirmSignOut("local");
+  try {
+    const cookieStore = await cookies3();
+    cookieStore.delete("uptilldawn-admin-edit-mode");
+    cookieStore.delete("uptilldawn-admin-edit-role");
+    if (globalConfirmed)
+      await markSaveSuccess();
+  } catch {
+  }
+  if (!globalConfirmed)
+    return { success: true, sessionWarning: localConfirmed ? "other_devices" : "this_device" };
   return { success: true, message: "Wachtwoord is bijgewerkt. Log opnieuw in." };
 }
 async function resendVerificationEmail(formData) {
