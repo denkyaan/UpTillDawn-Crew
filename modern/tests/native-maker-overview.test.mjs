@@ -177,8 +177,8 @@ test("successful audit-only Main run never claims the deployed SHA",async()=>{
  const original=globalThis.fetch
  globalThis.fetch=async (url,options)=>{
   if(String(url).includes("/actions/workflows/deploy-main.yml/"))return Response.json({workflow_runs:[
-   {id:901,name:"Deploy main",event:"workflow_run",head_sha:before,head_branch:"main",status:"completed",conclusion:"success"},
-   {id:900,name:"Deploy main",event:"workflow_run",head_sha:head,head_branch:"main",status:"completed",conclusion:"success"},
+   {id:901,name:"Deploy main",event:"workflow_run",head_sha:before,head_branch:"main",status:"completed",conclusion:"success",html_url:"https://github.com/denkyaan/UpTillDawn-Crew/actions/runs/901",created_at:"2026-03-16T18:00:00Z"},
+   {id:900,name:"Deploy main",event:"workflow_run",head_sha:head,head_branch:"main",status:"completed",conclusion:"success",html_url:"https://github.com/denkyaan/UpTillDawn-Crew/actions/runs/900",created_at:"2026-03-16T18:00:00Z"},
   ]})
   if(String(url).includes("/actions/runs/901/jobs?"))return Response.json({jobs:[
    {run_id:901,name:"Publiceer Main",status:"completed",conclusion:"skipped"},

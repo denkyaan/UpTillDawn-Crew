@@ -1,3 +1,4 @@
+import {readGodWorkflowRows,type GodWorkflowRun as Run} from '../../../lib/god-workflow-rows.ts'
 import {godOverviewProductionReportQuery,parseGodOverviewProductionReportRows,summarizeGodOverviewReports,GOD_OVERVIEW_REPORT_LIMIT} from '../../../lib/god-overview-report-evidence.ts'
 import {godOverviewOptionalRead,godOverviewDatabaseCredential} from '../../../lib/god-overview-optional-reads.ts'
 import {godOverviewReadCredential,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
@@ -11,10 +12,6 @@ import {makerPublicRepositoryReader,makerBoundedJson} from "./native-maker-studi
 
 type Db=Pick<SupabaseClient,"rpc">
 type Target="main"|"production"
-type Run={
- id:number;name:string;event:string;head_sha:string;head_branch:string;
- status:string;conclusion:string|null;html_url:string;created_at:string
-}
 const repository="denkyaan/UpTillDawn-Crew"
 const project="eakoavcieossazqzplke" // exact production project; never browser-controlled
 const workflows={
@@ -32,11 +29,8 @@ function summary(run:Run|null,currentSha:string|null){
   sha:run.head_sha,createdAt:run.created_at
  }:null
 }
-async function loadRuns(filename:string,github:ReturnType<typeof makerPublicRepositoryReader>):Promise<Run[]>{
- const data=await github.read("/actions/workflows/"+filename+"/runs?branch=main&per_page=40")
- const runs=(data as {workflow_runs?:unknown})?.workflow_runs
- if(!Array.isArray(runs))throw Error("bad_github_runs")
- return runs as Run[]
+async function loadRuns(filename:string,github:ReturnType<typeof makerPublicRepositoryReader>){
+ return readGodWorkflowRows(await github.read("/actions/workflows/"+filename+"/runs?branch=main&per_page=40"))
 }
 async function management(secret:string,sql:string):Promise<unknown|null>{
  try{

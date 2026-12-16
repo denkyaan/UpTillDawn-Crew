@@ -1,3 +1,4 @@
+import {readGodWorkflowRows,type GodWorkflowRun as Run} from '@/lib/god-workflow-rows'
 import {godOverviewProductionReportQuery,parseGodOverviewProductionReportRows,summarizeGodOverviewReports,GOD_OVERVIEW_REPORT_LIMIT} from '@/lib/god-overview-report-evidence'
 import {godOverviewOptionalRead,godOverviewDatabaseCredential} from '@/lib/god-overview-optional-reads'
 import {godOverviewReadCredential} from '@/lib/god-managed-github-read'
@@ -7,10 +8,6 @@ import {inspectMainPublications} from '@/lib/main-publication-evidence'
 import {authorizeStudio,studioFailure,studioManagedGitHubEnv,studioPublicRepositoryReader,studioResponse} from '@/lib/god-studio-server'
 
 type Target='main'|'production'
-type Run={
- id:number;name:string;event:string;head_sha:string;head_branch:string;
- status:string;conclusion:string|null;html_url:string;created_at:string
-}
 type OverviewRun={
  id:number;name:string;status:string;conclusion:string|null;url:string;
  current:boolean;sha:string;createdAt:string
@@ -20,8 +17,7 @@ const workflows={
  production:{ci:'ci.yml',deploy:'deploy-cloudflare.yml',ciEvent:'workflow_dispatch',deployEvent:'workflow_dispatch'},
 } as const
 async function loadRuns(path:string,reader:ReturnType<typeof studioPublicRepositoryReader>){
- const result=await reader.read<{workflow_runs?:Run[]}>('/actions/workflows/'+path+'/runs?branch=main&per_page=40')
- return Array.isArray(result?.workflow_runs)?result.workflow_runs:null
+ return readGodWorkflowRows(await reader.read('/actions/workflows/'+path+'/runs?branch=main&per_page=40'))
 }
 function newest(runs:Run[]|null,event:string){
  return runs?.filter(run=>run.event===event&&run.head_branch==='main')
