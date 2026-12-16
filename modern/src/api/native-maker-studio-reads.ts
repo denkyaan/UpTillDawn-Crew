@@ -1,3 +1,4 @@
+import {readGodSourceFile} from '../../../lib/god-source-file.ts'
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {readGodSourceWorkflowChecks} from "../../../lib/god-studio-workflow-checks.ts"
 import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '../../../lib/god-managed-sql.ts'
@@ -102,14 +103,7 @@ export function makerPublicRepositoryReader(credential?:string,allowFallback=tru
 }
 type Tree={sha:string;truncated?:boolean;tree:Array<{path:string;type:string;mode:string;sha:string;size?:number}>}
 const shaValue=(input:unknown)=>shaSchema.parse(input)
-function textFromBase64(value:string){
- try{
-  // Decode once, with strict UTF-8; no Node Buffer/Next polyfill required.
-  const ascii=atob(value.replace(/\s/g,""))
-  const bytes=Uint8Array.from(ascii,character=>character.charCodeAt(0))
-  return new TextDecoder("utf-8",{fatal:true}).decode(bytes)
- }catch{throw new StudioError("Het bronbestand kon niet veilig worden gelezen.",422)}
-}
+
 async function sourceRead(db:Db,token:string,request:Request,env:Env){
  const params=new URL(request.url).searchParams
  const action=params.get("action")||"tree"
@@ -153,10 +147,11 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
   try{path=sourcePath.parse(params.get("path"));ref=shaSchema.parse(params.get("ref"))}
   catch{return reply({error:"Ongeldige bestandsaanvraag."},400)}
   const {github}=await sourceReader()
-  const data=await github.read("/contents/"+path.split("/").map(encodeURIComponent).join("/")+"?ref="+ref) as {content?:unknown;encoding?:unknown;sha?:unknown;size?:unknown}
-  if(typeof data.size!=="number"||data.size>MAX_SOURCE_BYTES||data.encoding!=="base64"||
-     typeof data.content!=="string")throw new StudioError("Dit bestand is te groot voor de ingebouwde teksteditor.",413)
-  return reply({path,sha:shaValue(data.sha),content:textFromBase64(data.content)})
+  const data=await github.read("/contents/"+path.split("/").map(encodeURIComponent).join("/")+"?ref="+ref)
+  const file=readGodSourceFile(data,path,MAX_SOURCE_BYTES)
+  if(file.status==='unsupported')throw new StudioError('Dit bestand kan niet in de teksteditor worden geopend.',413)
+  if(file.status==='unconfirmed')throw new StudioError('Het bronbestand kon niet volledig worden gelezen. Probeer opnieuw.',503)
+  return reply({path:file.path,sha:file.sha,content:file.content})
  }
  if(action==="history"){
   const {github}=await sourceReader()

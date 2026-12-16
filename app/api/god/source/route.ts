@@ -1,7 +1,7 @@
 import {readGodSourceWorkflowChecks} from '@/lib/god-studio-workflow-checks'
 import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,godGitHubConnectionStatus} from '@/lib/god-managed-github-read'
 import { z } from 'zod'
-import { Buffer } from 'node:buffer'
+import {readGodSourceFile} from '@/lib/god-source-file'
 import { authorizeStudio, github, repositoryCredential, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
 import { changeSetSchema, editablePath, MAX_SOURCE_BYTES, shaSchema, sourcePath, STUDIO_REPOSITORY } from '@/lib/god-studio'
 
@@ -53,9 +53,11 @@ export async function GET(request: Request) {
       const path = sourcePath.parse(params.get('path'))
       const ref = shaSchema.parse(params.get('ref'))
       const {reader}=await sourceReader()
-      const data = await reader.read<{content: string; encoding: string; sha: string; size: number}>(`/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`)
-      if (data.size > MAX_SOURCE_BYTES || data.encoding !== 'base64') throw new StudioError('Dit bestand is te groot voor de ingebouwde teksteditor.', 413)
-      return studioResponse({path, sha: data.sha, content: Buffer.from(data.content, 'base64').toString('utf8')})
+      const data = await reader.read<unknown>(`/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`)
+      const file=readGodSourceFile(data,path,MAX_SOURCE_BYTES)
+      if(file.status==='unsupported')throw new StudioError('Dit bestand kan niet in de teksteditor worden geopend.',413)
+      if(file.status==='unconfirmed')throw new StudioError('Het bronbestand kon niet volledig worden gelezen. Probeer opnieuw.',503)
+      return studioResponse({path:file.path,sha:file.sha,content:file.content})
     }
     if (action === 'history') {
       const {reader}=await sourceReader()

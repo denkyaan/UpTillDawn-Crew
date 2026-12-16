@@ -93,7 +93,7 @@ test("source file GET returns exact UTF-8 content, rejects path traversal and ov
  globalThis.fetch=async ()=>{
   count++
   const content="Welkom in God Mode"
-  return Response.json({content:btoa(content),encoding:"base64",sha,size:content.length})
+  return Response.json({content:btoa(content),encoding:"base64",path:"lib/safe.ts",sha,size:content.length})
  }
  try{
   const bad=await call(f,"/api/god/source?action=file&path=../.env.production&ref="+sha)
@@ -103,6 +103,28 @@ test("source file GET returns exact UTF-8 content, rejects path traversal and ov
   assert.equal(good.status,200)
   assert.deepEqual(await good.json(),{path:"lib/safe.ts",sha,content:"Welkom in God Mode"})
   assert.equal(count,1)
+ }finally{globalThis.fetch=original}
+})
+test("incomplete GitHub source responses are retryable without exposing or accepting a false draft",async()=>{
+ const f=fixture(),original=globalThis.fetch
+ const path="lib/safe.ts",callPath="/api/god/source?action=file&path=lib%2Fsafe.ts&ref="+sha
+ const known={path,sha,size:3,content:"YWJj",encoding:"base64"}
+ try{
+  for(const [payload,status] of [
+   [{...known,content:""},503],[{...known,path:"lib/not-safe.ts"},503],
+   [{...known,size:2},503],[null,503],[{...known,size:500001},413],
+   [{...known,size:0,content:""},200],
+  ]){
+   const methods=[]
+   globalThis.fetch=async (_url,options)=>{methods.push(options?.method??"GET");return Response.json(payload)}
+   const response=await call(f,callPath)
+   assert.equal(response.status,status)
+   assert.equal(response.headers.get("cache-control"),"no-store")
+   const body=await response.json()
+   assert.deepEqual(methods,["GET"])
+   if(status===200)assert.deepEqual(body,{path,sha,content:""})
+   else assert.equal(Object.hasOwn(body,"content"),false)
+  }
  }finally{globalThis.fetch=original}
 })
 test("history and workflow checks preserve source DTO and only retain God Mode PRs",async()=>{
@@ -278,7 +300,7 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
   if(url.includes("/git/trees/"))return Response.json({tree:[]})
   if(url.includes("/actions/workflows/")||url.includes("/actions/runs?"))return Response.json({workflow_runs:[]})
   if(url.includes("/commits?")||url.includes("/pulls?"))return Response.json([])
-  if(url.includes("/contents/app/layout.tsx?"))return Response.json({content:btoa("confirmed file"),encoding:"base64",sha,size:14})
+  if(url.includes("/contents/app/layout.tsx?"))return Response.json({content:btoa("confirmed file"),encoding:"base64",path:"app/layout.tsx",sha,size:14})
   throw Error("unexpected request")
  }
  try{

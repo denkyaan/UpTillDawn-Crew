@@ -173,7 +173,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    assert.equal(options.headers.Authorization,'Bearer synthetic-managed-next-token')
    assert.equal(options.method,'GET')
    requests.push([url,options.method])
-   if(url.includes('/contents/'))return Response.json({content:Buffer.from('confirmed file').toString('base64'),encoding:'base64',sha,size:14})
+   if(url.includes('/contents/'))return Response.json({content:Buffer.from('confirmed file').toString('base64'),encoding:'base64',path:'app/layout.tsx',sha,size:14})
    if(url.includes('/actions/runs?'))return Response.json({workflow_runs:[]})
    if(url.includes('/commits?')||url.includes('/pulls?'))return Response.json([])
    throw Error('unexpected provider read')
@@ -222,7 +222,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    sourceReads.push(url)
    if(url.includes('/git/ref/'))return Response.json({object:{sha}})
    if(url.includes('/git/trees/'))return Response.json({tree:[{type:'blob',path:draftFile}]})
-   return Response.json({content:Buffer.from(baseSource).toString('base64'),encoding:'base64',size:Buffer.byteLength(baseSource),sha})
+   return Response.json({content:Buffer.from(baseSource).toString('base64'),encoding:'base64',path:draftFile,size:Buffer.byteLength(baseSource),sha})
   }
   const draft=await TEXT(new Request('https://crew.uptilldawn.workers.dev/api/god/text-execution',{
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:'Pas de titel in layout aan.'})
@@ -238,6 +238,25 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   assert.equal(sourceReads.filter(url=>url.includes('/git/ref/')).length,1,'review does not overwrite the draft base with a fresh Main head')
   assert.equal((await GET(request('?purpose=proposal&ref=invalid'))).status,400)
   assert.equal(sourceReads.length,5)
+  const validFetch=globalThis.fetch
+  let fileResponse
+  globalThis.fetch=async (url,options)=>{
+   if(!url.includes('/contents/'))return validFetch(url,options)
+   assert.equal(options.method,'GET')
+   return Response.json(fileResponse)
+  }
+  const validFile={content:'YWJj',encoding:'base64',path:draftFile,size:3,sha}
+  for(const [payload,status] of [[{...validFile,content:''},503],[{...validFile,path:'lib/other.ts'},503],
+   [{...validFile,size:500001},413],[{...validFile,size:0,content:''},200]]){
+   fileResponse=payload
+   const response=await GET(request('?action=file&purpose=proposal&path='+draftFile+'&ref='+sha))
+   assert.equal(response.status,status)
+   assert.equal(response.headers.get('cache-control'),'no-store')
+   const output=await response.json()
+   if(status===200)assert.deepEqual(output,{path:draftFile,sha,content:''})
+   else assert.equal(Object.hasOwn(output,'content'),false)
+  }
+  globalThis.fetch=validFetch
   const controller=new AbortController()
   let cancelledCalls=0
   globalThis.__makerBindings={...bindings,AI:{async run(){
