@@ -31,3 +31,30 @@ export function isContractArchivePath(path:string):boolean{
  if(!uuid.test(documentId)||!/^v[1-9][0-9]*$/.test(version)||!Number.isSafeInteger(Number(version.slice(1))))return false
  return /^(draft|signed)-[a-f0-9]{64}\.pdf$/.test(file)||/^evidence-[a-f0-9]{64}\.json$/.test(file)
 }
+
+/** Only classify the Storage transport here; integrity checks remain separate. */
+export class ContractArchiveReadUnavailable extends Error {
+ constructor(){super("Contract archive download failed")}
+}
+export async function readContractArchiveObject(
+ download:()=>Promise<{data:Blob|null;error:unknown}>
+){
+ let result:Awaited<ReturnType<typeof download>>
+ try{result=await download()}catch{throw new ContractArchiveReadUnavailable()}
+ if(result.error){
+  const error=result.error as {status?:unknown;statusCode?:unknown}
+  if(error.status===401||error.status===403||error.status===404||
+   (error.status===400&&(error.statusCode==="NoSuchKey"||error.statusCode==="AccessDenied"))){
+   throw new Error("Contract archive download failed")
+  }
+  throw new ContractArchiveReadUnavailable()
+ }
+ if(!result.data)throw new ContractArchiveReadUnavailable()
+ try{return new Uint8Array(await result.data.arrayBuffer())}catch{throw new ContractArchiveReadUnavailable()}
+}
+export function contractArchiveDownloadError(error:unknown):Response{
+ const unavailable=error instanceof ContractArchiveReadUnavailable
+ return new Response(unavailable?"Contract archive temporarily unavailable":"Contract archive unavailable",{
+  status:unavailable?503:404,headers:{"Cache-Control":"private, no-store"}
+ })
+}

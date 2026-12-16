@@ -50,7 +50,11 @@ function fixture(t,opts={}){
  const db={
   storage:{from(bucket){
    assert.equal(bucket,'administration-contracts')
-   return {async download(path){log.push(['download',path]);return {data:new Blob([pdf]),error:null}}}
+   return {async download(path){
+    log.push(['download',path])
+    if(opts.storageThrow)throw opts.storageThrow
+    return opts.storageResult??{data:new Blob([pdf]),error:null}
+   }}
   }},
   async rpc(name){
    assert.equal(name,'upt_my_portal_assignments')
@@ -138,6 +142,39 @@ for(const [runtime,read] of [
    const f=fixture(t,options)
    assert.equal((await read(f,archiveRequest())).status,status)
    assert.deepEqual(f.log,[[['id',versionId],['booking_id',bookingId]]])
+  }
+ })
+}
+
+for(const [runtime,read] of [
+ ['Next',(_f,r)=>callNext(()=>downloadNext(r,{params:Promise.resolve({id:bookingId,versionId})}))],
+ ['Main Worker',(f,r)=>nativeArtistContractArchive(f.db,r,bookingId,versionId)],
+]){
+ test(runtime+' shows temporary archive storage failures as unavailable without retrying the download',async t=>{
+  for(const options of [
+   {storageResult:{data:null,error:{status:503,message:'private storage fixture'}}},
+   {storageResult:{data:null,error:{status:429,message:'private storage fixture'}}},
+   {storageResult:{data:null,error:null}},
+   {storageThrow:new TypeError('private storage fixture')},
+  ]){
+   const f=fixture(t,options)
+   const response=await read(f,archiveRequest())
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+   assert.doesNotMatch(await response.text(),/private storage fixture/)
+   assert.deepEqual(f.log,[[['id',versionId],['booking_id',bookingId]],['download',filePath]])
+  }
+ })
+ test(runtime+' does not expose a stored archive that is missing, denied or invalid',async t=>{
+  for(const options of [
+   {storageResult:{data:null,error:{status:404}}},
+   {storageResult:{data:null,error:{status:403}}},
+   {storageResult:{data:null,error:{status:400,statusCode:'NoSuchKey'}}},
+   {storageResult:{data:new Blob(['not a PDF']),error:null}},
+  ]){
+   const f=fixture(t,options)
+   const response=await read(f,archiveRequest())
+   assert.equal(response.status,404)
   }
  })
 }

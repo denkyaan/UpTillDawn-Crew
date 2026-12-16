@@ -6,7 +6,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {buildContractDocument,type ContractDocument} from "../../../lib/administration/contract-document.ts"
 import {renderContractPrintHtml} from "../../../lib/administration/contract-print.ts"
 
-import {isContractArchivePath,CONTRACT_ARCHIVE_BUCKET} from "../../../lib/administration/contract-archive.ts"
+import {isContractArchivePath,CONTRACT_ARCHIVE_BUCKET,readContractArchiveObject,contractArchiveDownloadError} from "../../../lib/administration/contract-archive.ts"
 
 function canonicalContractBytes(document:ContractDocument):Uint8Array{
  const ordered={
@@ -33,12 +33,9 @@ async function contractSha256(document:ContractDocument):Promise<string>{
 }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const missing=()=>new Response("Not found",{status:404,headers:{"Cache-Control":"private, no-store"}})
-const archiveUnavailable=()=>new Response("Contract archive unavailable",{status:404,headers:{"Cache-Control":"no-store"}})
 async function readArchiveBytes(db:SupabaseClient,path:string):Promise<Uint8Array>{
  if(!isContractArchivePath(path))throw Error("Invalid contract archive path")
- const {data,error}=await db.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path)
- if(error||!data)throw Error("Contract archive download failed")
- const bytes=new Uint8Array(await data.arrayBuffer())
+ const bytes=await readContractArchiveObject(()=>db.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path))
  if(bytes.byteLength===0||bytes.byteLength>15*1024*1024)
   throw Error("Contract archive file size invalid")
  const body=new TextDecoder("latin1").decode(bytes.slice(-1024))
@@ -72,7 +69,7 @@ export async function nativeArtistContractArchive(
    "Content-Disposition":'attachment; filename="agreement-'+version.version_number+'.pdf"',
    "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"
   }})
- }catch{return archiveUnavailable()}
+ }catch(error){return contractArchiveDownloadError(error)}
 }
 export async function nativeArtistContractPrint(
  db:SupabaseClient,id:string,versionId:string,issuerEmail?:string

@@ -1,5 +1,5 @@
 import "server-only"
-import {CONTRACT_ARCHIVE_BUCKET,contractArchivePath,isContractArchivePath,type ContractArchiveDocumentType,type ContractArchiveKind} from "./contract-archive"
+import {CONTRACT_ARCHIVE_BUCKET,contractArchivePath,isContractArchivePath,readContractArchiveObject,type ContractArchiveDocumentType,type ContractArchiveKind} from "./contract-archive"
 
 /** Privileged storage operations: call only after independent administration authorization. */
 export type ArchiveStorageClient={
@@ -54,9 +54,7 @@ export async function uploadContractArchive(input:{
 }
 export async function downloadContractArchive(path:string,client:ArchiveStorageClient):Promise<Uint8Array>{
  if(!isContractArchivePath(path))throw new Error("Invalid contract archive path")
- const {data,error}=await client.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path)
- if(error||!data)throw new Error("Contract archive download failed")
- const bytes=new Uint8Array(await data.arrayBuffer())
+ const bytes=await readContractArchiveObject(()=>client.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path))
  if(bytes.byteLength===0||bytes.byteLength>15*1024*1024)throw new Error("Contract archive file size invalid")
  const kind=path.split("/").at(-1)?.startsWith("evidence-")?"evidence":"pdf"
  if(kind==="pdf"&&!validPdf(bytes))throw new Error("Contract archive PDF invalid or incomplete")

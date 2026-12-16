@@ -3,7 +3,7 @@ import {getCurrentUser} from "@/lib/actions/auth"
 import {createClient} from "@/lib/supabase/crew-server"
 import {canOpenPortal,type PortalAssignment} from "@/lib/portal-access"
 import {downloadContractArchive} from "@/lib/administration/contract-archive-server"
-import {isContractArchivePath} from "@/lib/administration/contract-archive"
+import {isContractArchivePath,contractArchiveDownloadError} from "@/lib/administration/contract-archive"
 
 export const dynamic="force-dynamic"
 
@@ -37,5 +37,5 @@ export async function GET(request:Request,{params}:{params:Promise<{id:string;ve
    "Cache-Control":"private, no-store",
    "X-Content-Type-Options":"nosniff"
   }})
- }catch{return new Response("Contract archive unavailable",{status:404,headers:{"Cache-Control":"no-store"}})}
+ }catch(error){return contractArchiveDownloadError(error)}
 }
