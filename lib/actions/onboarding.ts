@@ -9,10 +9,10 @@ const step=z.enum(['briefing','safety','map','workplace','responsible','inventor
 
 export async function completeEventOnboardingStep(fd:FormData){
   const s=await createClient()
-  const {data:{user}}=await s.auth.getUser()
-  if(!user)throw new Error('Aanmelden vereist.')
-  const {data:approved}=await s.rpc('upt_is_approved')
-  if(!approved)throw new Error('ACCOUNT NOG NIET GOEDGEKEURD')
+  const {data:{user},error:sessionError}=await s.auth.getUser()
+  if(sessionError||!user)throw new Error('Aanmelden vereist.')
+  const {data:approved,error:approvalError}=await s.rpc('upt_is_approved')
+  if(approvalError||approved!==true)throw new Error('ACCOUNT NOG NIET GOEDGEKEURD')
   const eventId=uuid.parse(fd.get('event_id'))
   const value=step.parse(fd.get('step'))
   const {error}=await s.rpc('upt_complete_event_onboarding_step',{p_event:eventId,p_step:value})
