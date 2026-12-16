@@ -174,3 +174,33 @@ test('the verified email callback reads only the signed profile RPC before routi
   }
  }finally{globalThis.fetch=previous}
 })
+
+test('native Administration and Promotion login cleanly recover from an unusable permission lookup',async()=>{
+ const previous=globalThis.fetch,originalError=console.error
+ console.error=(...args)=>{if(args[0]!=='[security-email] RESEND_API_KEY ontbreekt')originalError(...args)}
+ try{
+  for(const portal of ['administration','promotion'])for(const locale of ['nl','fr','en','de'])
+  for(const payload of [null,[null]]){
+   const calls=[]
+   globalThis.fetch=async(input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,MAIN_QA_PROJECT)
+    calls.push(url.pathname)
+    if(url.pathname==='/auth/v1/token')return Response.json({access_token:jwt,token_type:'bearer',refresh_token:'synthetic-refresh',expires_in:3600,user:{id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}}})
+    if(url.pathname==='/auth/v1/logout')return new Response(null,{status:204})
+    if(url.pathname.endsWith('/upt_current_profile'))return Response.json([{id:uid,full_name:'Fixture',approved:true,account_blocked:false,role:'staff'}])
+    if(url.pathname.endsWith('/upt_current_is_owner'))return Response.json(false)
+    if(url.pathname.endsWith('/upt_my_portal_assignments'))return Response.json(payload)
+    throw Error('Unexpected fixture request '+url.pathname)
+   }
+   const req=request(undefined,{portal,email:'fixture@example.invalid',password:'synthetic-password'})
+   req.headers.set('Accept-Language',locale)
+   const result=await nativeOriginalAuth(req,binding,key)
+   assert.equal((await result.json()).code,'portal_access_unavailable')
+   assert.equal(calls.filter(x=>x==='/auth/v1/logout').length,1)
+   assert.equal(calls.filter(x=>x.endsWith('/upt_my_portal_assignments')).length,1)
+   assert.ok(result.headers.getSetCookie().some(c=>c.startsWith('sb-npbjrtiolqperdgljnhi-auth-token=;')&&c.includes('Max-Age=0')))
+   assert.ok(result.headers.getSetCookie().every(c=>!c.startsWith('uptilldawn-last-workspace=')))
+  }
+ }finally{globalThis.fetch=previous;console.error=originalError}
+})

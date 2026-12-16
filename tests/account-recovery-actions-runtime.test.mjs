@@ -21,7 +21,7 @@ const hook=registerHooks({resolve(id,ctx,next){
  }
  return next(id,ctx)
 }})
-const {forgotPassword,resendVerificationEmail,updatePassword,signUp}=await import(source).finally(()=>hook.deregister())
+const {forgotPassword,resendVerificationEmail,updatePassword,signUp,signIn,enterNormalAppFromMakerSession}=await import(source).finally(()=>hook.deregister())
 
 const origin='https://crew.fixture.invalid'
 const account='regular.member@example.test'
@@ -54,19 +54,26 @@ function fixture(t,opts={}){
   }
  }
  const db={auth:{
+  signInWithPassword:call('signIn',{data:{user},error:null}),
   resetPasswordForEmail:call('reset',{error:null}),
   resend:call('resend',{error:null}),
   getUser:call('getUser',{data:{user},error:null}),
   updateUser:call('update',{error:null}),
   signOut:call('signOut',{error:null}),
   signUp:call('signUp',{data:{session:null,user},error:null}),
- }}
+ },rpc:async(name,args)=>call(name,{
+  upt_current_profile:{data:[{approved:true,account_blocked:false,role:'staff'}],error:null},
+  upt_current_is_owner:{data:false,error:null},
+  upt_my_portal_assignments:{data:[],error:null},
+  upt_set_admin_role_mode:{data:args?.p_role,error:null},
+  upt_admin_login_success:{data:null,error:null},
+ }[name])(args)}
  globalThis[slot]={
   createClient:call('create',db),
   markSaveSuccess:call('success',undefined),
-  cookies:call('cookies',{delete:name=>log.push(['delete',name])}),
+  cookies:call('cookies',{delete:name=>log.push(['delete',name]),set:(name,value)=>log.push(['set',name,value])}),
   headers:()=>new Headers(),
-  sendSecurityLoginEmail:()=>assert.fail('account fixture must never send email'),
+  sendSecurityLoginEmail:opts.loginAudit?call('audit',true):()=>assert.fail('account fixture must never send email'),
  }
  t.after(()=>delete globalThis[slot])
  return log
@@ -185,4 +192,54 @@ test('confirmed global sign-out skips local cleanup and preserves the login outc
  const log=fixture(t)
  assert.deepEqual(await updatePassword(passwordForm()),{success:true,message:'Wachtwoord is bijgewerkt. Log opnieuw in.'})
  assert.deepEqual(log.filter(([op])=>op==='signOut').map(([,args])=>args.scope),['global'])
+})
+
+const loginForm=portal=>emailForm({password,portal})
+test('original staff and responsible sign-in remember an authorized events workspace',async t=>{
+ const log=fixture(t,{loginAudit:true,upt_current_profile:{data:[{approved:true,account_blocked:false,role:'responsible_lead'}],error:null}})
+ for(const portal of ['staff','responsible'])assert.deepEqual(await signIn(loginForm(portal)),{success:true,redirectTo:'/'})
+ assert.deepEqual(log.filter(x=>x[0]==='set'),Array.from({length:2},()=>['set','uptilldawn-last-workspace',user.id+':events']))
+ assert.equal(fetch.mock.callCount(),0)
+})
+test('original owner chooses God Mode or a normal portal after verified sign-in',async t=>{
+ const log=fixture(t,{loginAudit:true,upt_current_is_owner:{data:true,error:null}})
+ for(const portal of ['staff','responsible','admin','promotion','administration']){
+  assert.deepEqual(await signIn(loginForm(portal)),{success:true,redirectTo:'/maker-mode?portal='+portal})
+ }
+ assert.deepEqual(log.filter(x=>x[0]==='upt_set_admin_role_mode').map(x=>x[1].p_role),['staff','responsible_lead','admin','staff','admin'])
+ await assert.rejects(enterNormalAppFromMakerSession(loginForm('administration')),error=>error.digest?.includes(';/portals/administration;'))
+ assert.equal(fetch.mock.callCount(),0)
+})
+test('login handles another portal service returning an unusable reply without a dead-end',async t=>{
+ const log=fixture(t,{loginAudit:true,upt_my_portal_assignments:{data:[null],error:null}})
+ assert.equal((await signIn(loginForm('administration'))).code,'portal_access_unavailable')
+ assert.equal(log.filter(x=>x[0]==='signOut').length,1)
+ assert.equal(log.filter(x=>x[0]==='set').length,0)
+})
+
+for(const [label,reply,code,allowed] of [
+ ['ordinary empty list',{data:[],error:null},'wrong_portal',false],
+ ['missing response',{data:null,error:null},'portal_access_unavailable',false],
+ ['unavailable service',new Error('synthetic interruption'), 'portal_access_unavailable',false],
+ ['valid recent permission',{data:[{portal:'promotion',role:'promoter',approved:true,revoked_at:null}],error:null},null,true],
+ ['previously revoked permission',{data:[{portal:'promotion',role:'promoter',approved:true,revoked_at:'2026-01-01'}],error:null},'wrong_portal',false],
+])test('original Promotion login distinguishes '+label,async t=>{
+ const log=fixture(t,{loginAudit:true,upt_my_portal_assignments:reply})
+ const result=await signIn(loginForm('promotion'))
+ if(allowed)assert.deepEqual(result,{success:true,redirectTo:'/portals/promotion'})
+ else assert.equal(result.code,code)
+ assert.equal(log.filter(x=>x[0]==='signOut').length,allowed?0:1)
+ assert.equal(log.filter(x=>x[0]==='set').length,allowed?1:0)
+ assert.equal(log.filter(x=>x[0]==='upt_my_portal_assignments').length,1)
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+test('a permanent Admin signs into Administration without requiring a second assignment',async t=>{
+ const log=fixture(t,{loginAudit:true,
+  upt_current_profile:{data:[{approved:true,account_blocked:false,role:'admin'}],error:null},
+  upt_my_portal_assignments:new Error('fixture: should not be called'),
+ })
+ assert.deepEqual(await signIn(loginForm('administration')),{success:true,redirectTo:'/portals/administration'})
+ assert.equal(log.some(x=>x[0]==='upt_my_portal_assignments'),false)
+ assert.deepEqual(log.filter(x=>x[0]==='set'),[['set','uptilldawn-last-workspace',user.id+':administration']])
 })

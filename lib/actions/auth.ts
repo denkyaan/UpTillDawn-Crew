@@ -258,14 +258,18 @@ export async function signIn(formData: FormData) {
     const hasPermanentAdminAccess = isOwner === true || (profile.approved === true && role === 'admin')
     let assignedPortalAccess = false
     if ((requestedPortal === 'promotion' || requestedPortal === 'administration') && !hasPermanentAdminAccess) {
-        const { data: assignments, error: assignmentError } = await supabase.rpc('upt_my_portal_assignments')
-        if (assignmentError) {
+        const lookup = await Promise.resolve().then(() => supabase.rpc('upt_my_portal_assignments')).catch(() => null)
+        const assignments = lookup?.data
+        if (!lookup || lookup.error || !Array.isArray(assignments) || assignments.some(entry =>
+            !entry || typeof entry !== 'object' || typeof entry.portal !== 'string' ||
+            typeof entry.role !== 'string' || typeof entry.approved !== 'boolean' ||
+            !(entry.revoked_at === null || typeof entry.revoked_at === 'string'))) {
             await notifySecurity('denied', 'portal_access_unavailable')
             await supabase.auth.signOut()
             return { error: 'Aanmelden mislukt. Probeer opnieuw.', code: 'portal_access_unavailable' }
         }
-        assignedPortalAccess = (assignments ?? []).some((entry: { portal: string; role: string; approved: boolean; revoked_at: string | null }) =>
-            entry.portal === requestedPortal && entry.approved && !entry.revoked_at &&
+        assignedPortalAccess = assignments.some(entry =>
+            entry.portal === requestedPortal && entry.approved === true && entry.revoked_at === null &&
             (requestedPortal === 'promotion' ? ['promoter', 'admin'].includes(entry.role) : ['administrative_staff', 'admin'].includes(entry.role)))
     }
     const allowed = requestedPortal === 'promotion' || requestedPortal === 'administration' ? (assignedPortalAccess || hasPermanentAdminAccess) : requestedPortal === 'admin' ? hasPermanentAdminAccess : requestedPortal === 'responsible' ? role === 'responsible_lead' || hasPermanentAdminAccess : role === 'staff' || role === 'responsible_lead' || hasPermanentAdminAccess
