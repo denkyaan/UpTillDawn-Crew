@@ -68,8 +68,11 @@ const mocks={
      window.calls.push({name,args})
      if(name==="upt_current_profile")return {abortSignal:async()=>mode==="profile-outage"?{data:null,error:{code:"offline"}}:
       {data:[{id:"fixture-user",approved:mode!=="unapproved",account_blocked:false}],error:null}}
-     if(location.search==="?missing")return Promise.resolve({data:null,error:null})
-     return Promise.resolve({data:{route:"/inventory"},error:null})
+     return {abortSignal:async()=>{
+      if(mode==="resource-outage")return {data:null,error:{code:"offline"}}
+      if(location.search==="?missing")return {data:null,error:null}
+      return {data:{route:"/inventory"},error:null}
+     }}
     }
    }
   }
@@ -96,7 +99,7 @@ try{
  else if(location.pathname==="/entry")QrEntryPage().then(element=>createRoot(document.querySelector("#root")).render(element)).catch(error=>{
   document.querySelector("#root").textContent=error.to??"unexpected_error"
  })
- else ResourcePage({params:Promise.resolve({code:"crew-fixture-inventory"})}).catch(error=>{
+ else ResourcePage({params:Promise.resolve({code:"crew-fixture-inventory"})}).then(element=>createRoot(document.querySelector("#root")).render(element)).catch(error=>{
   document.querySelector("#root").textContent=error.to??"unexpected_error"
  })
 `,resolveDir:root,loader:"tsx"},plugins:[{name:"fixture-rpcs",setup(plugin){
@@ -142,6 +145,24 @@ try{
    assert.equal(call.name,"upt_qr_request")
    assert.equal(call.args?.p_contact_confirmed,undefined)
    assert.notEqual(call.args?.p_remote,true)
+  }
+  if(process.env.UPT_QR_RESOURCE_ONLY==="1"){
+   for(const [mode,lookups] of [["session-outage",0],["resource-outage",1]]){
+    const target=origin+"/q/crew-fixture-inventory?mode="+mode+"&locale="+language
+    await page.goto(target)
+    await page.getByRole("alert").getByText(qrAttendanceCopy[language].unavailable,{exact:true}).waitFor()
+    const retry=page.getByRole("link",{name:t.retry,exact:true})
+    assert.equal(await retry.getAttribute("href"),"/q/crew-fixture-inventory")
+    assert.equal(page.url(),target)
+    assert.equal((await calls()).length,lookups)
+    await tap(retry)
+    await page.getByText('/inventory',{exact:true}).waitFor()
+    assert.deepEqual(await calls(),[{name:"upt_resolve_qr_resource",args:{p_code:"crew-fixture-inventory"}}])
+   }
+   assert.deepEqual(errors,[])
+   await ctx.close()
+   console.log("PASS scanned QR resource can be retried after temporary access or lookup failure",language,name)
+   continue
   }
   const validateEntry=process.env.UPT_QR_ENTRY_ONLY==="1"
   if(validateEntry){
