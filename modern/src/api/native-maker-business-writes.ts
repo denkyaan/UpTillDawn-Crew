@@ -11,7 +11,7 @@ import {godEvidenceReadCredential,type ManagedGodGitHubBindings} from "../../../
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
-import {readStrictJson} from "../../../lib/strict-json-body.ts"
+import {godRequestJsonFailure,readGodRequestJson} from "../../../lib/god-request-json.ts"
 import {evaluateReleaseEvidence,IncidentReleaseReadError,readIncidentDeploymentEvidence,verifiedIncidentNote,type ErrorReportEvidence}
  from "../../../lib/god-mode-resolution-evidence.ts"
 import {makerGithubRead,makerPublicRepositoryReader} from "./native-maker-studio-reads.ts"
@@ -40,8 +40,8 @@ async function authorized(db:SupabaseClient,request:Request,cookies:string,envir
  return token
 }
 async function makerBody(request:Request,max=32_768){
- try{return await readStrictJson(request,max)}
- catch{throw new SourceError("Ongeldige aanvraag.",400)}
+ try{return await readGodRequestJson(request,max)}
+ catch(error){const failure=godRequestJsonFailure(error);throw new SourceError(failure.copy,failure.status)}
 }
 async function automation(db:SupabaseClient,request:Request){
  const {data:owner,error:ownerError}=await db.rpc("upt_current_is_owner")

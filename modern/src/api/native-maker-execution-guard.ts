@@ -4,7 +4,7 @@ import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-
 import {parseCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
-import {readStrictJson} from "../../../lib/strict-json-body.ts"
+import {godRequestJsonFailure,readGodRequestJson} from "../../../lib/god-request-json.ts"
 
 const QA_DB="https://npbjrtiolqperdgljnhi.supabase.co"
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"} as const
@@ -35,11 +35,8 @@ export async function makerAuthorization(
 export async function makerRequestBody(request:Request,limit=32_768):Promise<unknown>{
  if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
   throw new MakerExecutionError("Ongeldige aanvraag.",415)
- try{return await readStrictJson(request,limit)}
- catch(error){
-  throw new MakerExecutionError("Ongeldige aanvraag.",
-   error instanceof Error&&error.message==="too_large"?413:400)
- }
+ try{return await readGodRequestJson(request,limit)}
+ catch(error){const failure=godRequestJsonFailure(error);throw new MakerExecutionError(failure.copy,failure.status)}
 }
 export type MakerAI={run:(model:string,input:Record<string,unknown>)=>Promise<unknown>}
 export function parseModelReply(raw:unknown):unknown{

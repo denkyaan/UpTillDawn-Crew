@@ -1,3 +1,4 @@
+import {godRequestJsonFailure,readGodRequestJson} from './god-request-json.ts'
 import {godRepositoryCredential} from '@/lib/god-repository-credential'
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from '@/lib/god-session-check'
 import {getCloudflareContext} from '@opennextjs/cloudflare'
@@ -84,20 +85,6 @@ export function studioFailure(error: unknown) {
 }
 
 export async function studioBody(request: Request) {
-  if (Number(request.headers.get('content-length') || 0) > 2_000_000) throw new StudioError('Aanvraag te groot.', 413)
-  const reader = request.body?.getReader()
-  if (!reader) throw new StudioError('Lege aanvraag.')
-  const decoder = new TextDecoder()
-  let size = 0, text = ''
-  try {
-    while (true) {
-      const {done, value} = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > 2_000_000) { await reader.cancel(); throw new StudioError('Aanvraag te groot.', 413) }
-      text += decoder.decode(value, {stream: true})
-    }
-    text += decoder.decode()
-  } finally { reader.releaseLock() }
-  try { return JSON.parse(text) as unknown } catch { throw new StudioError('Ongeldige aanvraag.') }
+  try{return await readGodRequestJson(request,2_000_000)}
+  catch(error){const failure=godRequestJsonFailure(error);throw new StudioError(failure.copy,failure.status)}
 }

@@ -15,7 +15,7 @@ const hook=registerHooks({resolve(id,s,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,s)
  return next(id,s)
 }})
-const {authorizeStudio,repositoryCredential,studioFailure}=await import('../lib/god-studio-server.ts').finally(()=>hook.deregister())
+const {authorizeStudio,repositoryCredential,studioBody,studioFailure,github,studioManagedGitHubEnv,studioPublicRepositoryReader}=await import('../lib/god-studio-server.ts').finally(()=>hook.deregister())
 
 test('original God Studio retains authorization on a valid result, distinguishes explicit expiry from unavailable response',async t=>{
  t.after(()=>delete globalThis.studioSessionFixture)
@@ -87,4 +87,68 @@ test('repository key retrieval gives up on a stalled read and never accepts its 
  parent.abort()
  assert.deepEqual(await godRepositoryCredential(()=>{reads++;assert.fail('pre-cancelled')},parent.signal),{status:'unavailable'})
  assert.equal(reads,1)
+})
+
+
+test('the original Maker distinguishes incomplete uploads, invalid JSON and unsupported size',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const utf=new TextEncoder().encode('{"title":"Événement"}')
+ const byChunk=new ReadableStream({start(c){c.enqueue(utf.slice(0,11));c.enqueue(utf.slice(11));c.close()}})
+ const req=(body,extra={})=>new Request('https://fixture.invalid/automation',{method:'POST',duplex:'half',body,...extra})
+ assert.deepEqual(await studioBody(req(byChunk)),{title:'Événement'})
+ for(const [request,status] of [
+  [req('not JSON'),400],[req('{"data":true}',{headers:{'content-length':'2000001'}}),413],
+  [req(new ReadableStream({start(c){c.error(Error('PRIVATE partial stream'))}})),408],
+ ]){
+  const response=studioFailure(await studioBody(request).catch(e=>e))
+  assert.equal(response.status,status)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.doesNotMatch(await response.text(),/PRIVATE partial stream/)
+ }
+ let cancelled=0
+ const incomplete=new ReadableStream({start(c){c.enqueue(utf.slice(0,11))},cancel(){cancelled++;return new Promise(()=>{})}})
+ const result=studioBody(req(incomplete)).catch(e=>e)
+ await Promise.resolve()
+ t.mock.timers.tick(8000)
+ assert.equal(studioFailure(await result).status,408)
+ assert.equal(cancelled,1)
+})
+
+
+test('original God Studio reads the intended repository and never treats throttling as a public fallback',async t=>{
+ const calls=[]
+ let stage='ok'
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  assert.equal(url,'https://api.github.com/repos/fixture/repository/contents/release.txt')
+  assert.equal(options.cache,'no-store')
+  assert.equal(options.redirect,'manual')
+  assert.equal(options.method,'GET')
+  const key=options.headers.Authorization
+  calls.push([stage,Boolean(key)])
+  if(stage==='permission'&&key)return Response.json({message:'fixture unusable credential'},{status:401})
+  if(stage==='limit')return Response.json({message:'private editor detail'},{status:429,headers:{'retry-after':'60'}})
+  if(stage==='empty')return new Response(null,{status:204})
+  return Response.json({path:'release.txt'})
+ })
+ assert.deepEqual(studioManagedGitHubEnv(),{})
+ const file='/contents/release.txt'
+ assert.deepEqual(await github(file),{path:'release.txt'})
+ stage='empty'
+ assert.equal(await github(file,'fixture-empty'),undefined)
+ stage='permission'
+ const publicReader=studioPublicRepositoryReader('fixture-rejected')
+ assert.deepEqual(await publicReader.read(file),{path:'release.txt'})
+ assert.equal(publicReader.degraded,true)
+ assert.equal(publicReader.retryAt,null)
+ stage='limit'
+ const rateReader=studioPublicRepositoryReader('fixture-rate-limited')
+ const response=studioFailure(await rateReader.read(file).catch(e=>e))
+ assert.equal(response.status,429)
+ assert.ok(Number(response.headers.get('Retry-After'))>0)
+ assert.doesNotMatch(await response.text(),/private editor detail|fixture-rate-limited/)
+ assert.equal(rateReader.degraded,false)
+ const callsAfterLimit=calls.length
+ assert.equal(studioFailure(await rateReader.read(file).catch(e=>e)).status,429)
+ assert.equal(calls.length,callsAfterLimit)
+ assert.deepEqual(calls,[['ok',false],['empty',true],['permission',true],['permission',false],['limit',true]])
 })
