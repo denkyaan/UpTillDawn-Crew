@@ -6,6 +6,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {financialAttachmentSignedLink} from "../../../lib/administration/financial-attachment-download.ts"
 import {safeUploadName} from "../../../lib/upload-security.ts"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {loadPeppolPreparation} from "./native-peppol-loader.ts"
 
 export const secureHeaders={
@@ -31,15 +32,15 @@ export async function nativeFinancialAttachment(
  db:SupabaseClient,id:string,projectUrl:string,prepare=false
 ):Promise<Response>{
  if(!uuid.test(id))return error("invalid_attachment",422)
- try{
+ try{return await withRequestDeadline(7000,async signal=>{
   const {data:attachment,error:lookupError}=await db.from("admin_financial_attachments")
    .select("storage_path,original_name").eq("id",id).maybeSingle()
-  if(lookupError)return error("attachment_lookup_failed",503)
+  if(lookupError||signal.aborted)return error("attachment_lookup_failed",503)
   if(!attachment)return error("attachment_not_found",404)
   const {data:scan,error:scanError}=await db.from("upload_security_scans")
    .select("status").eq("bucket_id","admin-financial-attachments")
    .eq("storage_path",attachment.storage_path).maybeSingle()
-  if(scanError)return error("scan_status_unavailable",503)
+  if(scanError||signal.aborted)return error("scan_status_unavailable",503)
   if(scan?.status==="infected"||scan?.status==="suspicious")
    return error("attachment_blocked",410)
   if(scan?.status!=="clean")return error("attachment_awaiting_security_scan",423)
@@ -53,7 +54,7 @@ export async function nativeFinancialAttachment(
   if(!link)return error("attachment_download_failed",503)
   if(prepare)return Response.json({href:link.href},{headers:secureHeaders})
   return new Response(null,{status:303,headers:{...secureHeaders,Location:link.href}})
- }catch{return error("attachment_download_failed",503)}
+ })}catch{return error("attachment_download_failed",503)}
 }
 export async function nativePeppolPreparation(
  db:SupabaseClient,request:Request,download:boolean

@@ -1,27 +1,36 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
-import vm from 'node:vm'
-import ts from 'typescript'
-import {financialAttachmentSignedLink} from '../lib/administration/financial-attachment-download.ts'
-import {safeUploadName} from '../lib/upload-security.ts'
+import {registerHooks} from 'node:module'
+
+const route=new URL('../app/api/administration/finance/attachments/[id]/route.ts',import.meta.url).href
+const hook=registerHooks({resolve(id,context,next){
+ if(decodeURIComponent(context.parentURL??'')===route){
+  if(id==='@/lib/administration/access')return {url:'data:text/javascript,'+
+   encodeURIComponent('export const administrationAccess=async()=>globalThis.financeAttachmentFixture'),shortCircuit:true}
+  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
+ }
+ return next(id,context)
+}})
+const {GET}=await import(route).finally(()=>hook.deregister())
 
 const id='a0000000-0000-4000-8000-000000000001'
 const signedLink='https://storage.test/storage/v1/object/sign/admin-financial-attachments/'+id+'/proof.png?token=short-lived'
-const source=ts.transpileModule(readFileSync('app/api/administration/finance/attachments/[id]/route.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
-function harness({denied,attachment={storage_path:id+'/'+id+'.png',original_name:'proof.png'},lookupError,scanStatus='clean',scanError,signError,signedUrl=signedLink}={}){
- const calls=[],exports={}
+function harness({denied,attachment={storage_path:id+'/'+id+'.png',original_name:'proof.png'},lookupError,scanStatus='clean',scanError,signError,signedUrl=signedLink,hold}={}){
+ const calls=[]
  const db={
-  from(table){calls.push(['table',table]);return{select(columns){calls.push(['select',columns]);return{eq(column,value){calls.push(['where',column,value]);return this},async maybeSingle(){return table==='admin_financial_attachments'?{data:attachment,error:lookupError}:{data:scanStatus===null?null:{status:scanStatus},error:scanError}}}}}},
+  from(table){calls.push(['table',table]);return{select(columns){calls.push(['select',columns]);return{eq(column,value){calls.push(['where',column,value]);return this},async maybeSingle(){if(hold&&table==='upload_security_scans')return hold;if(lookupError instanceof Error)throw lookupError;return table==='admin_financial_attachments'?{data:attachment,error:lookupError}:{data:scanStatus===null?null:{status:scanStatus},error:scanError}}}}}},
   storage:{from(bucket){calls.push(['bucket',bucket]);return{async createSignedUrl(path,ttl,options){calls.push(['sign',path,ttl,options]);return{data:signError?null:{signedUrl},error:signError}}}}},
  }
- vm.runInNewContext(source,{exports,Response,URL,process:{env:{NEXT_PUBLIC_SUPABASE_URL:'https://storage.test'}},require(name){
-  if(name==='@/lib/administration/access')return{administrationAccess:async()=>denied?{ok:false,status:denied}:{ok:true,db}}
-  if(name==='@/lib/upload-security')return{safeUploadName}
-  if(name==='@/lib/administration/financial-attachment-download')return{financialAttachmentSignedLink}
-  throw Error(name)
- }})
- return {get:(requested,prepare=false)=>exports.GET(new Request('https://app.test/download'+(prepare?'?download=prepare':'')),{params:Promise.resolve({id:requested??id})}),calls}
+ return {async get(requested,prepare=false){
+  const previous=process.env.NEXT_PUBLIC_SUPABASE_URL
+  process.env.NEXT_PUBLIC_SUPABASE_URL='https://storage.test'
+  globalThis.financeAttachmentFixture=denied?{ok:false,status:denied}:{ok:true,db}
+  try{return await GET(new Request('https://app.test/download'+(prepare?'?download=prepare':'')),{params:Promise.resolve({id:requested??id})})}
+  finally{
+   delete globalThis.financeAttachmentFixture
+   if(previous===undefined)delete process.env.NEXT_PUBLIC_SUPABASE_URL;else process.env.NEXT_PUBLIC_SUPABASE_URL=previous
+  }
+ },calls}
 }
 test('revoked or unavailable administration access cannot query or sign attachments',async()=>{
  for(const denied of [401,403,503]){const h=harness({denied});assert.equal((await h.get()).status,denied);assert.deepEqual(h.calls,[])}
@@ -74,4 +83,54 @@ test('unusable storage replies fail without a redirect or prepared link',async()
    assert.deepEqual(await response.json(),{error:'attachment_download_failed'})
   }
  }
+})
+
+
+test('a thrown lookup returns the same no-store unavailable response, without signing',async()=>{
+ const h=harness({lookupError:new Error('private fixture error')})
+ const response=await h.get(id,true)
+ assert.equal(response.status,503)
+ assert.equal(response.headers.get('cache-control'),'private, no-store')
+ assert.deepEqual(await response.json(),{error:'attachment_download_failed'})
+ assert.equal(h.calls.some(c=>c[0]==='sign'),false)
+})
+
+test('a late clean scan does not start signing after the request deadline',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let resolve
+ const hold=new Promise(r=>{resolve=r})
+ const h=harness({hold})
+ const pending=h.get(id,true)
+ await new Promise(r=>setImmediate(r))
+ assert.ok(h.calls.some(c=>c[0]==='table'&&c[1]==='upload_security_scans'))
+ t.mock.timers.tick(7000)
+ const response=await pending
+ assert.equal(response.status,503)
+ resolve({data:{status:'clean'},error:null})
+ await new Promise(r=>setImmediate(r))
+ assert.equal(h.calls.some(c=>c[0]==='sign'),false)
+})
+
+test('Main does not sign a scan that completes after its download deadline',async t=>{
+ const {nativeFinancialAttachment}=await import('../modern/src/api/native-admin-document-routes.ts')
+ t.mock.timers.enable({apis:['setTimeout']})
+ let resolve,scanReads=0,signs=0
+ const pendingScan=new Promise(r=>{resolve=r})
+ const db={
+  from(table){return {select(){return this},eq(){return this},async maybeSingle(){
+   if(table==='upload_security_scans'){scanReads++;return pendingScan}
+   return {data:{storage_path:id+'/proof.png',original_name:'proof.png'},error:null}
+  }}},
+  storage:{from(){signs++;throw new Error('must not sign')}}
+ }
+ const pending=nativeFinancialAttachment(db,id,'https://storage.test',true)
+ await new Promise(r=>setImmediate(r))
+ assert.equal(scanReads,1)
+ t.mock.timers.tick(7000)
+ const response=await pending
+ assert.equal(response.status,503)
+ assert.equal(response.headers.get('location'),null)
+ resolve({data:{status:'clean'},error:null})
+ await new Promise(r=>setImmediate(r))
+ assert.equal(signs,0)
 })

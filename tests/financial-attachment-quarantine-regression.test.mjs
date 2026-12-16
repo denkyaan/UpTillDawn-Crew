@@ -58,7 +58,7 @@ test('finance UI does not expose links for pending scans and displays four local
 })
 test('finance download API enforces status before requesting signed URL',()=>{
  assert.match(api,/\.from\('upload_security_scans'\)/)
- assert.match(api,/if\(scanError\)return respond\('scan_status_unavailable',503\)/)
+ assert.match(api,/if\(scanError\|\|signal\.aborted\)return respond\('scan_status_unavailable',503\)/)
  assert.match(api,/if\(scan\?\.status!=='clean'\)return respond\('attachment_awaiting_security_scan',423\)/)
  assert.match(api,/if\(scan\?\.status==='infected'\|\|scan\?\.status==='suspicious'\)/)
  assert.ok(api.indexOf("if(scan?.status!=='clean')")<api.indexOf('createSignedUrl('))
