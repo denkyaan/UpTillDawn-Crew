@@ -7,7 +7,7 @@ const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,doc,party,event,line,payment]=Array.from({length:6},(_,i)=>key(i+1))
 const base='/admin/management/finance'
 const origin='https://fixture.invalid'
-function fixture({kind='sales_invoice',status='draft',terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,reminderHistory=[],admin=true}={}){
+function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowId=doc,eventRowId=event,terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,reminderHistory=[],admin=true}={}){
  const changes=[],reads=[],pendingPayments=[...paymentReads]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -34,9 +34,9 @@ function fixture({kind='sales_invoice',status='draft',terms=30,partyKind='custom
      }
      if(table==='admin_payment_reminders')return {data:reminderDocument?{document_id:reminderDocument}:null,error:null}
      const data={
-      admin_financial_documents:{id:doc,kind,status,issue_date:'2028-02-28',counterparty_id:party,gross_amount:'100.00',due_date:dueDate},
+      admin_financial_documents:{id:invoiceRowId,kind,status,currency,issue_date:'2028-02-28',counterparty_id:party,gross_amount:'100.00',due_date:dueDate},
       admin_counterparties:{id:party,kind:partyKind,payment_terms_days:terms},
-      events:{id:event}
+      events:{id:eventRowId}
      }[table]
      assert.ok(data,table)
      return {data,error:null}
@@ -76,10 +76,12 @@ test('draft due date uses the linked counterparty terms across a leap day, in th
 })
 test('new credit note is tied to an eligible original invoice, never a draft or quote',async()=>{
  const fields={kind:'credit_note',original_invoice_id:doc,net_amount:'10.00',tax_amount:'2.10',event_id:event}
- const good=fixture({status:'issued'})
+ const good=fixture({status:'issued',writeResult:({payload})=>({data:[{id:payload.id}],error:null})})
  assert.deepEqual(await run(good,'createDraft',fields),{redirect:base})
- assert.deepEqual(good.changes,[['insert','admin_financial_documents',{kind:'credit_note',document_number:null,net_amount:10,tax_amount:2.1,event_id:event,notes:null,status:'draft',currency:'EUR',counterparty_id:null,issue_date:null,due_date:null,original_invoice_id:doc},[]]])
- for(const bad of [{status:'draft'},{status:'issued',kind:'quote'}]){
+ const id=good.changes[0]?.[2].id
+ assert.match(id,/^[a-f0-9-]{36}$/i)
+ assert.deepEqual(good.changes,[['insert','admin_financial_documents',{id,kind:'credit_note',document_number:null,net_amount:10,tax_amount:2.1,event_id:event,notes:null,status:'draft',currency:'EUR',counterparty_id:null,issue_date:null,due_date:null,original_invoice_id:doc},[]]])
+ for(const bad of [{status:'draft'},{status:'issued',kind:'quote'},{status:'issued',currency:'USD'},{status:'issued',invoiceRowId:line},{status:'issued',eventRowId:party}]){
   const f=fixture(bad)
   assert.deepEqual(await run(f,'createDraft',fields),{redirect:base+'?error=1'})
   assert.deepEqual(f.changes,[])
@@ -257,5 +259,26 @@ test('a reminder rejects unknown selection or save outcomes without replay, in b
    assert.deepEqual(await run(f,modes[0][0],{...modes[0][1],admin_finance_workspace}),{redirect:path+'?error=1'})
    assert.deepEqual(f.changes,[])
   }
+ }
+})
+
+
+test('draft financial documents only report success for one exact confirmed write',async()=>{
+ const values={net_amount:'0.00',tax_amount:'0.00'}
+ for(const kind of ['sales_invoice','purchase_invoice','quote','expense']){
+  const good=fixture({writeResult:({payload})=>({data:[{id:payload.id}],error:null})})
+  assert.deepEqual(await run(good,'createDraft',{kind,...values}),{redirect:base})
+  assert.equal(good.changes.length,1)
+  assert.equal(good.changes[0][2].status,'draft')
+  for(const reply of [{data:null,error:null},{data:[],error:null},{data:[{id:party}],error:null},()=>Promise.reject(Error('Fixture interrupted'))]){
+   const f=fixture({writeResult:reply})
+   assert.deepEqual(await run(f,'createDraft',{kind,...values}),{redirect:base+'?draftUnconfirmed=1'})
+   assert.equal(f.changes.length,1)
+  }
+ }
+ for(const fields of [{...values,kind:'unknown'},{...values,kind:'quote',net_amount:'0.001'},{...values,kind:'expense',issue_date:'2028-02-30'},{...values,kind:'sales_invoice',issue_date:'2028-03-01',due_date:'2028-02-29'}]){
+  const f=fixture()
+  assert.deepEqual(await run(f,'createDraft',fields),{redirect:base+'?error=1'})
+  assert.deepEqual(f.changes,[])
  }
 })

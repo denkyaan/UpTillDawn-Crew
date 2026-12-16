@@ -1,6 +1,6 @@
 // Generated from app/(app)/portals/administration/finance/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
-import { confirmFinanceContact } from "@/lib/administration/finance-contact-write";
+import { confirmFinanceWrite } from "@/lib/administration/finance-contact-write";
 import { confirmFinancialAttachment, type FinancialAttachmentDb } from "@/lib/administration/financial-attachment-confirmation";
 import { canUseAdminFinance, financeWorkspaceField, financeWorkspacePath, officeFinancePath, adminFinancePath } from "@/lib/administration/finance-workspace";
 import { parseInvoiceLineForm } from "@/lib/administration/invoice-line-form";
@@ -71,7 +71,7 @@ export async function createCounterparty(formData: FormData) {
     if (!name || name.length > 200 || !['customer', 'supplier', 'both'].includes(kind) || email.length > 320 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || vatNumber.length > 32 || enterpriseNumber.length > 32)
         redirect(location + '?error=1');
     const id = randomUUID();
-    const result = await confirmFinanceContact(id, () => (supabase as unknown as SupabaseClient).from('admin_counterparties').insert({ id, name, kind, email: email || null, vat_number: vatNumber || null, enterprise_number: enterpriseNumber || null, peppol_endpoint: peppolEndpoint || null, ...billingDetails }).select('id'));
+    const result = await confirmFinanceWrite(id, () => (supabase as unknown as SupabaseClient).from('admin_counterparties').insert({ id, name, kind, email: email || null, vat_number: vatNumber || null, enterprise_number: enterpriseNumber || null, peppol_endpoint: peppolEndpoint || null, ...billingDetails }).select('id'));
     if (result === 'rejected')
         redirect(location + '?error=1');
     if (result === 'unconfirmed')
@@ -106,7 +106,7 @@ export async function updateCounterparty(formData: FormData) {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(id) || !name || name.length > 200 || !['customer', 'supplier', 'both'].includes(kind) || email.length > 320 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || vatNumber.length > 32 || enterpriseNumber.length > 32)
         redirect(location + '?error=1');
-    const result = await confirmFinanceContact(id, () => (supabase as unknown as SupabaseClient).from('admin_counterparties').update({ name, kind, email: email || null, vat_number: vatNumber || null, enterprise_number: enterpriseNumber || null, peppol_endpoint: peppolEndpoint || null, ...billingDetails }).eq('id', id).select('id'));
+    const result = await confirmFinanceWrite(id, () => (supabase as unknown as SupabaseClient).from('admin_counterparties').update({ name, kind, email: email || null, vat_number: vatNumber || null, enterprise_number: enterpriseNumber || null, peppol_endpoint: peppolEndpoint || null, ...billingDetails }).eq('id', id).select('id'));
     if (result === 'rejected')
         redirect(location + '?error=1');
     if (result === 'unconfirmed')
@@ -121,7 +121,7 @@ export async function createDraft(formData: FormData) {
     const kind = String(formData.get('kind') ?? '');
     const allowed = ['sales_invoice', 'purchase_invoice', 'credit_note', 'expense', 'quote'];
     if (!allowed.includes(kind))
-        return;
+        redirect(location + '?error=1');
     const netRaw = String(formData.get('net_amount') ?? '').trim();
     const taxRaw = String(formData.get('tax_amount') ?? '').trim();
     // Reject empty and over-precise amounts server-side, even when browser validation is bypassed.
@@ -145,14 +145,14 @@ export async function createDraft(formData: FormData) {
         redirect(location + '?error=1');
     if (eventId) {
         const { data: event, error: eventError } = await supabase.from('events').select('id').eq('id', eventId).maybeSingle();
-        if (eventError || !event)
+        if (eventError || event?.id !== eventId)
             redirect(location + '?error=1');
     }
     if (counterpartyId && !uuid.test(counterpartyId))
         redirect(location + '?error=1');
     if (counterpartyId) {
         const { data: party, error: partyError } = await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id', counterpartyId).single();
-        if (partyError || !party || (kind === 'sales_invoice' && !['customer', 'both'].includes(party.kind)) || (kind === 'purchase_invoice' && !['supplier', 'both'].includes(party.kind)))
+        if (partyError || party?.id !== counterpartyId || (kind === 'sales_invoice' && !['customer', 'both'].includes(party.kind)) || (kind === 'purchase_invoice' && !['supplier', 'both'].includes(party.kind)))
             redirect(location + '?error=1');
         if (!dueDate && issueDate && ['sales_invoice', 'purchase_invoice'].includes(kind) && Number.isInteger(party.payment_terms_days) && party.payment_terms_days >= 0 && party.payment_terms_days <= 365) {
             const due = new Date(issueDate + 'T12:00:00Z');
@@ -164,17 +164,20 @@ export async function createDraft(formData: FormData) {
     if (kind === 'credit_note') {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(originalInvoiceId))
             redirect(location + '?error=1');
-        const { data: original } = await supabase.from('admin_financial_documents').select('id,kind,status,currency').eq('id', originalInvoiceId).single();
-        if (!isCreditNoteSource(original))
+        const { data: original, error: originalError } = await supabase.from('admin_financial_documents').select('id,kind,status,currency').eq('id', originalInvoiceId).single();
+        if (originalError || original?.id !== originalInvoiceId || !isCreditNoteSource(original))
             redirect(location + '?error=1');
     }
-    const { error } = await supabase.from('admin_financial_documents').insert({
-        kind, document_number: documentNumber || null, net_amount: net, tax_amount: tax, event_id: eventId || null,
+    const id = crypto.randomUUID();
+    const result = await confirmFinanceWrite(id, () => supabase.from('admin_financial_documents').insert({
+        id, kind, document_number: documentNumber || null, net_amount: net, tax_amount: tax, event_id: eventId || null,
         notes: notes || null, status: 'draft', currency: creditNoteDraftCurrency, counterparty_id: counterpartyId || null, issue_date: issueDate || null, due_date: dueDate || null,
         original_invoice_id: kind === 'credit_note' ? originalInvoiceId : null,
-    });
-    if (error)
+    }).select('id'));
+    if (result === 'rejected')
         redirect(location + '?error=1');
+    if (result !== 'saved')
+        redirect(location + '?draftUnconfirmed=1');
     revalidatePath(officeFinancePath);
     revalidatePath(adminFinancePath);
     redirect(location);

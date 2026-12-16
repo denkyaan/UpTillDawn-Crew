@@ -7,7 +7,14 @@ export const financeContactUnconfirmed={
  de:'Das Speichern des Kontakts ist nicht bestätigt. Prüfe die Kontaktliste, bevor du es erneut versuchst.',
 } as const
 
-export async function confirmFinanceContact(id:string,write:()=>PromiseLike<{data?:unknown;error?:unknown}>){
+export const financeDraftUnconfirmed={
+ nl:'Opslaan is niet bevestigd. Controleer de documentenlijst voordat je opnieuw opslaat.',
+ fr:'Enregistrement non confirmé. Vérifiez la liste des documents avant de réessayer.',
+ en:'The save was not confirmed. Check the document list before trying again.',
+ de:'Speichern nicht bestätigt. Prüfe die Dokumentenliste, bevor du es erneut versuchst.',
+} as const
+
+export async function confirmFinanceWrite(id:string,write:()=>PromiseLike<{data?:unknown;error?:unknown}>){
  try{
   const result=await withRequestDeadline(8000,write)
   if(result?.error===null&&Array.isArray(result.data)&&result.data.length===1&&result.data[0]?.id===id)return 'saved'

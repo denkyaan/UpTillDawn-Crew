@@ -1,8 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {resolve} from 'node:path'
-import {createRequire} from 'node:module'
-import {build} from 'esbuild'
+import {registerHooks} from 'node:module'
 
 const party='71000000-0000-4000-8000-000000000022'
 const other='71000000-0000-4000-8000-000000000023'
@@ -16,24 +14,15 @@ const mocks={
  '@/lib/portal-access-server':"export async function currentPortalAssignments(){throw Error('fixture: unexpected role lookup')}",
  '@/lib/supabase/crew-server':"export const createClient=async()=>globalThis.__financeContactFixture",
 }
-async function actions(){
- const {outputFiles}=await build({
-  stdin:{contents:"export {createCounterparty,updateCounterparty,createPaymentReminder,editPaymentReminderDraft,updatePaymentReminder} from './lib/migration/generated/app___app___portals__administration__finance__page.ts'",resolveDir:process.cwd()},
-  platform:'node',bundle:true,format:'cjs',write:false,packages:'external',
-  plugins:[{name:'finance-contact-stubs',setup(b){
-   b.onResolve({filter:/.*/},p=>{
-    if(Object.hasOwn(mocks,p.path))return {path:p.path,namespace:'finance-stub'}
-    if(p.path.startsWith('@/'))return b.resolve(resolve(process.cwd(),p.path.slice(2)),{kind:p.kind,resolveDir:process.cwd()})
-   })
-   b.onLoad({filter:/.*/,namespace:'finance-stub'},p=>({contents:mocks[p.path]}))
-  }}],
- })
- const mod={exports:{}}
- new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
- return mod.exports
-}
+const hooks=registerHooks({resolve(id,context,next){
+ if(Object.hasOwn(mocks,id))return {url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true}
+ if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
+ return next(id,context)
+}})
+const handlers=await import('../lib/migration/generated/app___app___portals__administration__finance__page.ts')
+ .finally(()=>hooks.deregister())
+
 test('Both original Finance workspaces confirm exact contact receipts before redirecting as saved',async()=>{
- const handlers=await actions()
  for(const operation of ['createCounterparty','updateCounterparty'])for(const [workspace,base] of [['admin',admin],['office',office]])
  for(const mode of ['ok','unknown','wrong','rejected','transport']){
   let write,selected
@@ -68,7 +57,7 @@ test('Both original Finance workspaces confirm exact contact receipts before red
 
 
 test('original reminder actions require the exact saved row and stay in the selected workspace',async()=>{
- const handlers=await actions(),email='fixture@example.invalid'
+ const email='fixture@example.invalid'
  const operations=[
   ['createPaymentReminder',{document_id:party,recipient_email:email,subject:'Synthetic reminder',body:'Fixture only'}],
   ['editPaymentReminderDraft',{reminder_id:other,expected_revision:'2',recipient_email:email,subject:'Synthetic reminder',body:'Fixture only'}],
@@ -111,5 +100,44 @@ test('original reminder actions require the exact saved row and stay in the sele
    if(create)assert.equal(writes[0].payload.status,'draft')
    else assert.deepEqual(writes[0].filters,[['id',other],['status','draft'],['revision',2]])
   }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+
+test('the original draft action validates source identities, terms and the saved record',async()=>{
+ const forms=[
+  [{kind:'credit_note',original_invoice_id:other},{}],
+  [{kind:'sales_invoice',event_id:other,counterparty_id:other,issue_date:'2028-02-28'},{due_date:'2028-03-29'}],
+  [{kind:'purchase_invoice',counterparty_id:other},{counterparty_id:other}],
+  [{kind:'quote'},{kind:'quote'}],
+  [{kind:'expense'},{kind:'expense'}],
+ ]
+ for(const [workspace,base] of [['admin',admin],['office',office]])for(const [fields,expectedFields] of forms)
+ for(const outcome of ['saved','noReceipt','wrongReceipt','badSource','knownRejection']){
+  if(outcome==='badSource'&&!fields.original_invoice_id&&!fields.event_id&&!fields.counterparty_id)continue
+  const inserts=[]
+  globalThis.__financeContactFixture={from(table){
+   let id,data
+   const response=()=>({data:table==='events'?{id}:
+    table==='admin_counterparties'?{id,kind:'both',payment_terms_days:30}:
+    {id,kind:'sales_invoice',status:'issued',currency:'EUR'},error:null})
+   const q={select:()=>q,eq:(_key,value)=>{id=outcome==='badSource'?party:value;return q},
+    single:async()=>response(),maybeSingle:async()=>response(),
+    insert:(row)=>{assert.equal(table,'admin_financial_documents');inserts.push(row);data=row;return q},
+    then:(ok,bad)=>Promise.resolve({
+     error:outcome==='knownRejection'?{code:'23514'}:null,
+     data:outcome==='saved'?[{id:data.id}]:outcome==='wrongReceipt'?[{id:party}]:null,
+    }).then(ok,bad),
+   }
+   return q
+  }}
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,net_amount:'10.00',tax_amount:'0',...fields}))fd.set(key,value)
+  try {
+   const expected=base+(outcome==='saved'?'':['noReceipt','wrongReceipt'].includes(outcome)?'?draftUnconfirmed=1':'?error=1')
+   await assert.rejects(handlers.createDraft(fd),{location:expected})
+   assert.equal(inserts.length,outcome==='badSource'?0:1)
+   if(inserts.length)for(const [k,v] of Object.entries(expectedFields))assert.equal(inserts[0][k],v)
+  } finally {delete globalThis.__financeContactFixture}
  }
 })

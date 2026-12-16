@@ -1,4 +1,4 @@
-import {confirmFinanceContact,financeContactUnconfirmed} from '@/lib/administration/finance-contact-write'
+import {confirmFinanceWrite,financeContactUnconfirmed,financeDraftUnconfirmed} from '@/lib/administration/finance-contact-write'
 import {FinancialAttachmentDownload} from "@/components/administration/financial-attachment-download"
 import {FinanceCsvDownload} from "@/components/administration/finance-csv-download"
 import {confirmFinancialAttachment,type FinancialAttachmentDb} from '@/lib/administration/financial-attachment-confirmation'
@@ -128,7 +128,7 @@ async function createCounterparty(formData:FormData) {
  if(peppolEndpoint.length>200||/[\u0000-\u001f]/.test(peppolEndpoint))redirect(location+'?error=1')
  if(!name||name.length>200||!['customer','supplier','both'].includes(kind)||email.length>320||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||vatNumber.length>32||enterpriseNumber.length>32)redirect(location+'?error=1')
  const id=randomUUID()
- const result=await confirmFinanceContact(id,()=> (supabase as unknown as SupabaseClient).from('admin_counterparties').insert({id,name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails}).select('id'))
+ const result=await confirmFinanceWrite(id,()=> (supabase as unknown as SupabaseClient).from('admin_counterparties').insert({id,name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails}).select('id'))
  if(result==='rejected')redirect(location+'?error=1')
  if(result==='unconfirmed')redirect(location+'?contactUnconfirmed=1')
  revalidatePath(officeFinancePath)
@@ -159,7 +159,7 @@ async function updateCounterparty(formData:FormData) {
  if(peppolEndpoint.length>200||/[\u0000-\u001f]/.test(peppolEndpoint))redirect(location+'?error=1')
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(id)||!name||name.length>200||!['customer','supplier','both'].includes(kind)||email.length>320||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||vatNumber.length>32||enterpriseNumber.length>32)redirect(location+'?error=1')
- const result=await confirmFinanceContact(id,()=> (supabase as unknown as SupabaseClient).from('admin_counterparties').update({name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails}).eq('id',id).select('id'))
+ const result=await confirmFinanceWrite(id,()=> (supabase as unknown as SupabaseClient).from('admin_counterparties').update({name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails}).eq('id',id).select('id'))
  if(result==='rejected')redirect(location+'?error=1')
  if(result==='unconfirmed')redirect(location+'?contactUnconfirmed=1')
  revalidatePath(officeFinancePath)
@@ -172,7 +172,7 @@ async function createDraft(formData:FormData) {
  const {supabase,location}=await requireAdministration(formData)
  const kind = String(formData.get('kind') ?? '')
  const allowed = ['sales_invoice','purchase_invoice','credit_note','expense','quote']
- if (!allowed.includes(kind)) return
+ if (!allowed.includes(kind)) redirect(location+'?error=1')
  const netRaw=String(formData.get('net_amount')??'').trim()
  const taxRaw=String(formData.get('tax_amount')??'').trim()
  // Reject empty and over-precise amounts server-side, even when browser validation is bypassed.
@@ -191,11 +191,11 @@ async function createDraft(formData:FormData) {
  const counterpartyId=String(formData.get('counterparty_id')??'')
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(eventId&&!uuid.test(eventId))redirect(location+'?error=1')
- if(eventId){const {data:event,error:eventError}=await supabase.from('events').select('id').eq('id',eventId).maybeSingle();if(eventError||!event)redirect(location+'?error=1')}
+ if(eventId){const {data:event,error:eventError}=await supabase.from('events').select('id').eq('id',eventId).maybeSingle();if(eventError||event?.id!==eventId)redirect(location+'?error=1')}
  if(counterpartyId&&!uuid.test(counterpartyId))redirect(location+'?error=1')
  if(counterpartyId){
   const {data:party,error:partyError}=await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id',counterpartyId).single()
-  if(partyError||!party||(kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))redirect(location+'?error=1')
+  if(partyError||party?.id!==counterpartyId||(kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))redirect(location+'?error=1')
   if(!dueDate&&issueDate&&['sales_invoice','purchase_invoice'].includes(kind)&&Number.isInteger(party.payment_terms_days)&&party.payment_terms_days>=0&&party.payment_terms_days<=365){
    const due=new Date(issueDate+'T12:00:00Z')
    due.setUTCDate(due.getUTCDate()+party.payment_terms_days)
@@ -205,16 +205,18 @@ async function createDraft(formData:FormData) {
  const originalInvoiceId=String(formData.get('original_invoice_id')??'')
  if(kind==='credit_note'){
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(originalInvoiceId))redirect(location+'?error=1')
-  const {data:original}=await supabase.from('admin_financial_documents').select('id,kind,status,currency').eq('id',originalInvoiceId).single()
-  if(!isCreditNoteSource(original))redirect(location+'?error=1')
+  const {data:original,error:originalError}=await supabase.from('admin_financial_documents').select('id,kind,status,currency').eq('id',originalInvoiceId).single()
+  if(originalError||original?.id!==originalInvoiceId||!isCreditNoteSource(original))redirect(location+'?error=1')
  }
 
- const { error } = await supabase.from('admin_financial_documents').insert({
-   kind, document_number:documentNumber || null, net_amount:net, tax_amount:tax, event_id:eventId||null,
+ const id=crypto.randomUUID()
+ const result=await confirmFinanceWrite(id,()=>supabase.from('admin_financial_documents').insert({
+   id,kind, document_number:documentNumber || null, net_amount:net, tax_amount:tax, event_id:eventId||null,
    notes:notes || null, status:'draft', currency:creditNoteDraftCurrency, counterparty_id:counterpartyId||null, issue_date:issueDate||null,due_date:dueDate||null,
    original_invoice_id:kind==='credit_note'?originalInvoiceId:null,
- })
- if (error) redirect(location+'?error=1')
+ }).select('id'))
+ if(result==='rejected')redirect(location+'?error=1')
+ if(result!=='saved')redirect(location+'?draftUnconfirmed=1')
  revalidatePath(officeFinancePath)
  revalidatePath(adminFinancePath)
  redirect(location)
@@ -601,7 +603,7 @@ async function uploadFinancialAttachment(formData:FormData) {
 }
 
 export const dynamic = 'force-dynamic'
-export default async function FinancePage({searchParams,adminTool=false}:{searchParams:Promise<{error?:string;conflict?:string;duplicate?:string;attachmentUnconfirmed?:string;contactUnconfirmed?:string;reminderUnconfirmed?:string}>;adminTool?:boolean}) {
+export default async function FinancePage({searchParams,adminTool=false}:{searchParams:Promise<{error?:string;conflict?:string;duplicate?:string;attachmentUnconfirmed?:string;contactUnconfirmed?:string;reminderUnconfirmed?:string;draftUnconfirmed?:string}>;adminTool?:boolean}) {
  const access=await financeAccess(adminTool)
  const workspaceField=adminTool?<input type="hidden" name={financeWorkspaceField} value="admin"/>:null
  const locale = await requestUiLocale()
@@ -718,7 +720,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   <div data-finance-related-unavailable={kind}><p role="alert">{relatedCopy[index]}</p><a className="underline" href="">{relatedCopy[3]}</a></div>
  const balance=(id:string)=>balances!.get(id)!
  const retryQuery=new URLSearchParams()
- for(const key of ['error','conflict','duplicate','attachmentUnconfirmed','contactUnconfirmed','reminderUnconfirmed'] as const)if(params[key]==='1')retryQuery.set(key,'1')
+ for(const key of ['error','conflict','duplicate','attachmentUnconfirmed','contactUnconfirmed','reminderUnconfirmed','draftUnconfirmed'] as const)if(params[key]==='1')retryQuery.set(key,'1')
  const retryHref=financeWorkspacePath(adminTool)+(retryQuery.size?'?'+retryQuery.toString():'')
  const catalogueCopy={
   nl:['Evenementen of relaties konden niet volledig worden geladen. Laad de keuzelijsten opnieuw vóór je opslaat.','Keuzelijsten opnieuw laden','Huidige relatie niet beschikbaar'],
@@ -805,6 +807,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
    {params.error==='1' && <p role="alert" className="mt-3 text-sm text-red-400">{t.error}</p>}
    {params.contactUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{financeContactUnconfirmed[locale]}</p>}
    {params.reminderUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{reminderUnconfirmed[locale]}</p>}
+   {params.draftUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{financeDraftUnconfirmed[locale]}</p>}
    {params.attachmentUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{uploadLabels[locale].unconfirmed}</p>}
    {params.duplicate==='1' && <p role="status" className="mt-3 text-sm text-amber-500">{uploadLabels[locale].duplicate}</p>}
    {params.conflict==='1' && <p role="alert" className="mt-3 text-sm text-red-400">{({nl:'Dit concept is intussen gewijzigd. Controleer de nieuwste inhoud voordat je opnieuw opslaat of goedkeurt.',fr:'Ce brouillon a été modifié entre-temps. Vérifiez son contenu actuel avant de l’enregistrer ou de l’approuver.',en:'This draft has changed. Review the latest content before saving or approving it again.',de:'Dieser Entwurf wurde inzwischen geändert. Prüfe den aktuellen Inhalt, bevor du ihn erneut speicherst oder genehmigst.'} as const)[locale]}</p>}

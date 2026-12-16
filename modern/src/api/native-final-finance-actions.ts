@@ -1,4 +1,5 @@
-import {confirmFinanceContact} from "../../../lib/administration/finance-contact-write.ts"
+import {confirmFinanceWrite} from "../../../lib/administration/finance-contact-write.ts"
+import {creditNoteDraftCurrency,isCreditNoteSource} from "../../../lib/administration/credit-note-source.ts"
 import {confirmFinancialAttachment} from "../../../lib/administration/financial-attachment-confirmation.ts"
 import {financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {parseInvoiceLineForm} from "../../../lib/administration/invoice-line-form.ts"
@@ -94,7 +95,7 @@ async function draft(db:MegaDb,doc:string,select="id,status"){
 async function party(db:MegaDb,id:string,kind:string){
  const {data,error}=await db.from("admin_counterparties").select("id,kind,payment_terms_days")
   .eq("id",id).maybeSingle()
- if(error||!data||kind==="sales_invoice"&&!["customer","both"].includes(data.kind)||
+ if(error||data?.id!==id||kind==="sales_invoice"&&!["customer","both"].includes(data.kind)||
   kind==="purchase_invoice"&&!["supplier","both"].includes(data.kind))
   throw Error("Counterparty not permitted")
  return data
@@ -161,18 +162,18 @@ export async function finalFinanceResponse(
   switch(name){
    case "createCounterparty":{
     const id=crypto.randomUUID(),fields=counterpartyFields(fd)
-    const result=await confirmFinanceContact(id,()=>client.from("admin_counterparties").insert({id,...fields}).select("id"))
+    const result=await confirmFinanceWrite(id,()=>client.from("admin_counterparties").insert({id,...fields}).select("id"))
     return result==="saved"?save():result==="rejected"?error():redirect(location+"?contactUnconfirmed=1")
    }
    case "updateCounterparty":{
     const id=uuid(fd.get("counterparty_id")),fields=counterpartyFields(fd)
-    const result=await confirmFinanceContact(id,()=>client.from("admin_counterparties").update(fields).eq("id",id).select("id"))
+    const result=await confirmFinanceWrite(id,()=>client.from("admin_counterparties").update(fields).eq("id",id).select("id"))
     return result==="saved"?save():result==="rejected"?error():redirect(location+"?contactUnconfirmed=1")
    }
    case "createDraft":{
     const kind=str(fd,"kind")
     if(!["sales_invoice","purchase_invoice","credit_note","expense","quote"].includes(kind))
-     return done()
+     return error()
     const netRaw=str(fd,"net_amount"),taxRaw=str(fd,"tax_amount")
     const issue=str(fd,"issue_date"),dueRaw=str(fd,"due_date"),eventId=str(fd,"event_id")
     const partyId=str(fd,"counterparty_id"),original=str(fd,"original_invoice_id")
@@ -181,7 +182,7 @@ export async function finalFinanceResponse(
     let due=dueRaw
     if(eventId){
      const {data,error}=await client.from("events").select("id").eq("id",uuid(eventId)).maybeSingle()
-     if(error||!data)return error()
+     if(error||data?.id!==eventId)return error()
     }
     if(partyId){
      const p=await party(client,uuid(partyId),kind)
@@ -191,18 +192,18 @@ export async function finalFinanceResponse(
     }
     if(kind==="credit_note"){
      const {data,error}=await client.from("admin_financial_documents")
-      .select("id,kind,status").eq("id",uuid(original)).maybeSingle()
-     if(error||!data||!["sales_invoice","purchase_invoice"].includes(data.kind)||
-       !["approved","issued","paid"].includes(data.status))return error()
+      .select("id,kind,status,currency").eq("id",uuid(original)).maybeSingle()
+     if(error||data?.id!==original||!isCreditNoteSource(data))return error()
     }
-    chk(await client.from("admin_financial_documents").insert({
-     kind,document_number:str(fd,"document_number").slice(0,100)||null,
+    const id=crypto.randomUUID()
+    const result=await confirmFinanceWrite(id,()=>client.from("admin_financial_documents").insert({
+     id,kind,document_number:str(fd,"document_number").slice(0,100)||null,
      net_amount:Number(netRaw),tax_amount:Number(taxRaw),event_id:eventId?uuid(eventId):null,
-     notes:str(fd,"notes").slice(0,2000)||null,status:"draft",currency:"EUR",
+     notes:str(fd,"notes").slice(0,2000)||null,status:"draft",currency:creditNoteDraftCurrency,
      counterparty_id:partyId?uuid(partyId):null,issue_date:issue||null,due_date:due||null,
      original_invoice_id:kind==="credit_note"?uuid(original):null
-    }))
-    return save()
+    }).select("id"))
+    return result==="saved"?save():result==="rejected"?error():redirect(location+"?draftUnconfirmed=1")
    }
    case "addInvoiceLine":case "updateInvoiceLine":case "removeInvoiceLine":{
     const doc=uuid(fd.get("document_id"))
