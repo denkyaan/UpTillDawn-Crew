@@ -1,12 +1,8 @@
 import {parseAcceptLanguage,parseUiLocale} from '../locale-preferences.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 
-const copy={
- nl:'Opslaan is niet bevestigd. Controleer de noodinformatie voordat je opnieuw opslaat.',
- fr:'L’enregistrement n’est pas confirmé. Vérifiez les informations d’urgence avant de réessayer.',
- en:'Saving was not confirmed. Check the emergency information before trying again.',
- de:'Das Speichern ist nicht bestätigt. Prüfe die Notfallinformationen, bevor du erneut speicherst.',
-} as const
+import {emergencySaveUnconfirmedCopy as copy} from './emergency-save-copy.ts'
+
 const rejectionCodes=new Set(['P0001','42501','23502','23503','23505','23514'])
 export class EmergencySaveUnconfirmed extends Error{
  constructor(){super(copy.nl,{cause:'emergency_save_unconfirmed'});this.name='EmergencySaveUnconfirmed'}
