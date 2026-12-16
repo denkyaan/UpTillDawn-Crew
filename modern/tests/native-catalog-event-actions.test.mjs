@@ -1,3 +1,4 @@
+import {nativeWaveTwoActionResponse} from "../src/api/native-platform-actions.ts"
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
@@ -131,14 +132,12 @@ function fixture({
  }
  return {db,calls}
 }
-test("catalog action IDs include only existing bindings and an explicitly gated sync retry",()=>{
- assert.equal(nativeCatalogActionIds.length,11)
- assert.equal(nativeCatalogAdminActionIds.length,10)
+test("ten action IDs exactly correspond to existing original source names and SQL calls",()=>{
+ assert.equal(nativeCatalogActionIds.length,10)
+ assert.equal(nativeCatalogAdminActionIds.length,9)
  assert.equal(nativeCatalogManagerActionIds.length,1)
- const retry=id("workplace-catalog.ts#retryCatalogEventSync")
- assert.deepEqual([...nativeCatalogActionIds].sort(),[...cases.map(x=>id(x[0])),retry].sort())
+ assert.deepEqual([...nativeCatalogActionIds].sort(),cases.map(x=>id(x[0])).sort())
  const registry=readFileSync(new URL("../../lib/migration/original-action-registry.ts",import.meta.url),"utf8")
- assert.ok(registry.includes('"'+retry+'"'))
  for(const [name,fields,rpc,args,postAction]of cases){
   const key=id(name)
   assert.ok(registry.includes('"'+key+'"'),name)
@@ -279,7 +278,7 @@ test("public Main-QA write flag blocks all ten before any original source forwar
 
 test("catalog remains saved but incomplete sync provides a warning; explicit retry never repeats the catalog write",async()=>{
  const [name,fields,rpc]=cases[0]
- const key=id(name),retry=id("workplace-catalog.ts#retryCatalogEventSync")
+ const key=id(name),retry=id("workplace-catalog.ts#syncCatalogToEvent")
  for(const options of [{futureError:{message:"fixture list unavailable"}},{catalogError:{message:"fixture event unavailable"}}]){
   const f=fixture(options),response=await nativeCatalogActionResponse(post(key,fields),f.db,key)
   assert.equal(response.status,200)
@@ -287,12 +286,12 @@ test("catalog remains saved but incomplete sync provides a warning; explicit ret
   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
   assert.deepEqual(await response.json(),{value:["undefined"],refresh:true})
  }
- const f=fixture(),response=await nativeCatalogActionResponse(post(retry,{}),f.db,retry)
+ const f=fixture(),response=await nativeWaveTwoActionResponse(post(retry,{catalog_sync_scope:"future"}),f.db,retry)
  assert.equal(response.status,200)
  assert.match(response.headers.get("set-cookie"),/^upt-save-success=catalog_synced;/)
  assert.deepEqual(f.calls.filter(([name])=>name.startsWith("upt_")).map(([name])=>name),
   ["upt_is_approved","upt_is_admin","upt_sync_workplace_catalog_to_event","upt_sync_workplace_catalog_to_event"])
  const denied=fixture({admin:false})
- assert.equal((await nativeCatalogActionResponse(post(retry,{}),denied.db,retry)).status,422)
+ assert.equal((await nativeWaveTwoActionResponse(post(retry,{catalog_sync_scope:"future"}),denied.db,retry)).status,422)
  assert.deepEqual(denied.calls.map(([name])=>name),["upt_is_approved","upt_is_admin"])
 })

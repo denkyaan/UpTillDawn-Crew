@@ -109,13 +109,12 @@ export async function updateCatalogItem(fd:FormData){
   await finishCatalogSave(s)
 }
 
-export async function retryCatalogEventSync(_fd:FormData){
-  const s=await adminClient()
-  await finishCatalogSave(s,true)
-}
-
 export async function syncCatalogToEvent(fd:FormData){
   const s=await adminClient()
+  if(fd.get('catalog_sync_scope')==='future'){
+    await finishCatalogSave(s,true)
+    return
+  }
   const eventId=uuid.parse(fd.get('event_id'))
   const {error}=await s.rpc('upt_sync_workplace_catalog_to_event',{p_event:eventId})
   if(error)throw new Error(error.message)

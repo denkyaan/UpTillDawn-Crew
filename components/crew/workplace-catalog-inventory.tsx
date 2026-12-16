@@ -1,7 +1,7 @@
 import {
   createCatalogItem,
   createCatalogWorkplace,
-  retryCatalogEventSync,
+  syncCatalogToEvent,
   updateCatalogItem,
   updateCatalogWorkplace,
 } from '@/lib/actions/workplace-catalog'
@@ -87,7 +87,8 @@ export function WorkplaceCatalogInventory({
       <p className="mt-1 text-sm text-muted-foreground">Deze lijst bestaat altijd, ook zonder evenement. Nieuwe evenementen krijgen deze actieve werkplekken en materialen automatisch mee.</p>
     </div>
 
-    <form action={retryCatalogEventSync} data-catalog-retry>
+    <form action={syncCatalogToEvent} data-catalog-retry>
+      <input type="hidden" name="catalog_sync_scope" value="future"/>
       <button className="rounded-lg border px-3 py-2 font-semibold">Catalogus opnieuw synchroniseren</button>
     </form>
 

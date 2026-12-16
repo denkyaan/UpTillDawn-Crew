@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {nativeCatalogActionResponse} from '../src/api/native-catalog-event-actions.ts'
+import {nativeWaveTwoActionResponse} from '../src/api/native-platform-actions.ts'
 
 const dbOrigin='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,dbOrigin,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -13,7 +14,7 @@ const actor={id:actorId,email:'fixture@example.invalid',aud:'authenticated',role
 const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),ex=Math.floor(Date.now()/1000)+3600
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:ex,expires_in:3600,user:actor}
-const createId='lib/actions/workplace-catalog.ts#createCatalogWorkplace',retryId='lib/actions/workplace-catalog.ts#retryCatalogEventSync'
+const createId='lib/actions/workplace-catalog.ts#createCatalogWorkplace',retryId='lib/actions/workplace-catalog.ts#syncCatalogToEvent'
 const words={
  nl:['Catalogus opnieuw synchroniseren','Catalogus bewaard. Synchronisatie niet volledig bevestigd.','Catalogus gesynchroniseerd.'],
  en:['Retry catalog sync','Catalog saved. Sync not fully confirmed.','Catalog synced.'],
@@ -44,7 +45,8 @@ const server=createServer(async(req,res)=>{
    received.push(action)
    const chunks=[]
    for await (const chunk of req)chunks.push(chunk)
-   const answer=await nativeCatalogActionResponse(new Request(site+req.url,{method:'POST',headers:req.headers,body:Buffer.concat(chunks)}),mockDb,action)
+   const request=new Request(site+req.url,{method:'POST',headers:req.headers,body:Buffer.concat(chunks)})
+   const answer=action===retryId?await nativeWaveTwoActionResponse(request,mockDb,action):await nativeCatalogActionResponse(request,mockDb,action)
    res.statusCode=answer.status
    for(const [key,value]of answer.headers)res.setHeader(key,value)
    res.end(await answer.text());return

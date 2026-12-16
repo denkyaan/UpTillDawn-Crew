@@ -3,6 +3,7 @@
 // The original Next.js actions and all visible UI remain unmodified.
 // Do not use a client-declared role, service key or dynamic SQL function name.
 import {z} from "zod"
+import {nativeCatalogSyncResponse} from "./native-workplace-catalog-sync.ts"
 import {eventWorkplaceRecoveryPath,platformEventTemplateDestination} from "../../../lib/events/event-command-navigation.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
@@ -135,6 +136,8 @@ export async function nativeWaveTwoActionResponse(
    const {data:isAdmin,error:adminError}=await db.rpc("upt_is_admin",{uid:user.id})
    if(adminError||isAdmin!==true)return failure(422,"action_failed")
   }
+  if(selected==="lib/actions/workplace-catalog.ts#syncCatalogToEvent"&&args[0].get("catalog_sync_scope")==="future")
+   return nativeCatalogSyncResponse(db,true)
   const command=originalWaveTwoCommand(selected,args[0])
   const {data,error}=await db.rpc(command.rpc,command.args)
   if(error)return failure(422,"action_failed")

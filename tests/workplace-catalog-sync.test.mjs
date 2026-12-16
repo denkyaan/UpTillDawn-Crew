@@ -21,6 +21,7 @@ const event=id(1), other=id(2)
 const complete={data:[{id:event},{id:other}],error:null,count:2}
 const ok={data:null,error:null}
 const blank=()=>new FormData()
+const retry=()=>{const f=blank();f.set('catalog_sync_scope','future');return f}
 const catalog=()=>{const f=blank();f.set('name','Fixture workplace');return f}
 
 test('complete, empty and invalid scoped listings are distinct; valid duplicate IDs are synchronized only once',async()=>{
@@ -81,7 +82,7 @@ for(const state of [{listError:true},{eventError:true}]){
   assert.equal(f.calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event').length,state.listError?0:2)
   state.listError=false;state.eventError=false
   f.calls.length=0;f.notices.length=0
-  await actions.retryCatalogEventSync(blank())
+  await actions.syncCatalogToEvent(retry())
   assert.deepEqual(f.notices,['catalog_synced'])
   assert.deepEqual(f.calls.filter(([name])=>name.startsWith('upt_sync')),[
    ['upt_sync_workplace_catalog_to_event',{p_event:event}],['upt_sync_workplace_catalog_to_event',{p_event:other}]
@@ -94,7 +95,7 @@ test('a refused catalog write or unauthorized retry does not execute event sync'
  const f=fixture(t,state)
  await assert.rejects(actions.createCatalogWorkplace(catalog()),/fixture refused/)
  state.admin=false
- await assert.rejects(actions.retryCatalogEventSync(blank()),/Geen toegang/)
+ await assert.rejects(actions.syncCatalogToEvent(retry()),/Geen toegang/)
  assert.equal(f.calls.some(([name])=>name==='upt_sync_workplace_catalog_to_event'),false)
  assert.deepEqual(f.notices,[])
 })

@@ -115,7 +115,6 @@ export const originalActions:Readonly<Record<string,()=>Promise<OriginalAction>>
 "lib/actions/workplace-catalog.ts#updateCatalogWorkplace":()=>import("@/lib/actions/workplace-catalog").then(m=>m.updateCatalogWorkplace as unknown as OriginalAction),
 "lib/actions/workplace-catalog.ts#createCatalogItem":()=>import("@/lib/actions/workplace-catalog").then(m=>m.createCatalogItem as unknown as OriginalAction),
 "lib/actions/workplace-catalog.ts#updateCatalogItem":()=>import("@/lib/actions/workplace-catalog").then(m=>m.updateCatalogItem as unknown as OriginalAction),
-"lib/actions/workplace-catalog.ts#retryCatalogEventSync":()=>import("@/lib/actions/workplace-catalog").then(m=>m.retryCatalogEventSync as unknown as OriginalAction),
 "lib/actions/workplace-catalog.ts#syncCatalogToEvent":()=>import("@/lib/actions/workplace-catalog").then(m=>m.syncCatalogToEvent as unknown as OriginalAction),
 "app/(app)/admin/management/event-tasks/page.tsx#updateAssignment":()=>import("@/lib/migration/generated/app___app___admin__management__event-tasks__page").then(m=>m.updateAssignment as unknown as OriginalAction),
 "app/(app)/admin/management/event-tasks/page.tsx#editEventTask":()=>import("@/lib/migration/generated/app___app___admin__management__event-tasks__page").then(m=>m.editEventTask as unknown as OriginalAction),
