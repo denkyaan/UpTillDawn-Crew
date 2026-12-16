@@ -5,6 +5,7 @@ import {ChecklistCreationUnconfirmed,checklistCreationUnconfirmedResponse,requir
 import {z} from "zod"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {nativeCatalogSyncResponse} from "./native-workplace-catalog-sync.ts"
+import {confirmEventConfiguration,eventConfigurationUnconfirmedResponse,EventConfigurationUnconfirmed} from "../../../lib/events/event-configuration-receipt.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
@@ -187,11 +188,16 @@ export async function nativeCatalogActionResponse(
   const command=originalCatalogCommand(selected,args[0])
   if(command.post==="read-workplace")
    command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string)
-  const outcome=command.post==="read-workplace"
+  const newConfiguration=command.rpc==="upt_duplicate_event"||command.rpc==="upt_capture_event_template"||command.rpc==="upt_apply_event_template_v2"
+  const outcome=newConfiguration
+   ?{data:await confirmEventConfiguration(()=>db.rpc(command.rpc,command.args),{
+    signal:request.signal,sourceId:command.rpc==="upt_duplicate_event"?String(command.args.p_event):undefined,
+   }),error:null}
+   :command.post==="read-workplace"
    ?{data:await requireChecklistCreation(()=>db.rpc(command.rpc,command.args)),error:null}
    :await db.rpc(command.rpc,command.args)
   const {data,error}=outcome
-  if(error||(command.post==="read-workplace"&&!data))return fail(422,"action_failed")
+  if(error||((newConfiguration||command.post==="read-workplace")&&!data))return fail(422,"action_failed")
   if(command.post==="sync-created"){
    if(!data)return fail(422,"action_failed")
    const eventId=uuid.parse(data)
@@ -201,5 +207,8 @@ export async function nativeCatalogActionResponse(
    },{headers:noStore})
   }else if(command.post==="sync-future")return nativeCatalogSyncResponse(db,false)
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
- }catch(error){return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):fail(422,"action_failed")}
+ }catch(error){
+  if(error instanceof EventConfigurationUnconfirmed)return eventConfigurationUnconfirmedResponse(request)
+  return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):fail(422,"action_failed")
+ }
 }

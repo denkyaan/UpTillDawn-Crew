@@ -83,7 +83,7 @@ function post(key,fields={},options={}){
  return new Request(origin+"/api/migration/actions",{
   method:"POST",
   headers:{Origin:options.origin??origin,"Sec-Fetch-Site":options.site??"same-origin",
-   "X-UpTillDawn-Action-Hint":key},
+   "X-UpTillDawn-Action-Hint":key,"Accept-Language":options.locale??"nl"},
   body
  })
 }
@@ -103,7 +103,7 @@ function fixture({
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
    if(name==="upt_sync_workplace_catalog_to_event"&&catalogError)return {data:null,error:catalogError}
    if(name==="upt_create_operational_checklist")return {data:businessError?null:createdChecklist,error:businessError}
-   if(name==="upt_apply_event_template_v2")return {data:businessError?null:createdEvent,error:businessError}
+   if(["upt_apply_event_template_v2","upt_capture_event_template","upt_duplicate_event"].includes(name))return {data:businessError?null:createdEvent,error:businessError}
    return {data:null,error:businessError&&name!=="upt_sync_workplace_catalog_to_event"?businessError:null}
   },
   from:table=>{
@@ -180,8 +180,29 @@ test("template create applies original v2 procedure and synchronizes only the ne
  ])
  assert.equal(f.calls.some(x=>x[0]==="from"),false)
  const failed=fixture({createdEvent:null})
- assert.equal((await nativeCatalogActionResponse(post(key,fields),failed.db,key)).status,422)
+ assert.equal((await nativeCatalogActionResponse(post(key,fields),failed.db,key)).status,409)
  assert.equal(failed.calls.some(x=>x[0]==="upt_sync_workplace_catalog_to_event"),false)
+})
+test("capture, apply and copy require new stored identifiers; unconfirmed results never trigger replay or follow-up",async()=>{
+ const copy={nl:/evenementenoverzicht/,en:/event list/,fr:/liste des événements/,de:/Veranstaltungsliste/}
+ for(const [name,fields,rpc] of cases.slice(4,7)){
+  const key=id(name)
+  for(const [locale,expected] of Object.entries(copy)){
+   const f=fixture({createdEvent:name.endsWith('duplicateEvent')?event:null})
+   const response=await nativeCatalogActionResponse(post(key,fields,{locale}),f.db,key)
+   assert.equal(response.status,409)
+   assert.equal(response.headers.get('Cache-Control'),'private, no-store')
+   const body=await response.json()
+   assert.equal(body.code,'event_configuration_unconfirmed')
+   assert.match(body.error,expected)
+   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+   assert.equal(f.calls.some(call=>call[0]==='upt_sync_workplace_catalog_to_event'),false)
+   assert.equal('refresh' in body,false)
+  }
+  const f=fixture()
+  assert.equal((await nativeCatalogActionResponse(post(key,fields),f.db,key)).status,200)
+  assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+ }
 })
 test("template saves once and opens the same portal's recovery when the catalog step fails",async()=>{
  const [name,fields,rpc]=cases[5],key=id(name),f=fixture({catalogError:{message:"sync rejected"}})

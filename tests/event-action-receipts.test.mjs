@@ -32,13 +32,18 @@ function fixture(t){
   applied:{data:event,error:null},setup:{data:null,error:null},responses:{},facebook:null}
  globalThis.__eventReceiptFixture={paths,success,redirects,facebook:async url=>{imported.push(url);return state.facebook},db:{
   auth:{getUser:async()=>({data:{user:state.actor?{id:state.actor}:null},error:null})},
-  rpc:async(name,args)=>{
+  rpc(name,args){
+   const pending=(async()=>{
    calls.push([name,args])
    if(name==='upt_is_approved')return {data:state.approved,error:null}
    if(name==='upt_is_admin')return {data:state.admin,error:null}
    if(name==='upt_apply_event_template_v2')return state.applied
    if(name==='upt_sync_workplace_catalog_to_event'){if(state.setup instanceof Error)throw state.setup;return state.setup}
-   return state.responses[name]??{data:null,error:null}
+   const reply=state.responses[name]
+   if(reply instanceof Error)throw reply
+   return reply??{data:null,error:null}
+   })()
+   return Object.assign(pending,{abortSignal(signal){assert.ok(signal instanceof AbortSignal);return pending}})
   },
   from(table){return {insert(value){calls.push([table,value]);return {select(field){
    assert.equal(field,'id');return {single:async()=>state.insert}
@@ -70,6 +75,21 @@ test('unverified application of a template does not run follow-up writes or impl
   assert.deepEqual(x.paths,[])
  }
 })
+test('template capture counts only a real template ID as confirmed and never repeats the write',async t=>{
+ const x=fixture(t)
+ const data=form({event_id:event,template_name:'Fixture template',section_tasks:'on'})
+ for(const reply of [{data:null,error:null},{data:'pending',error:null},Error('transport lost')]){
+  x.state.responses.upt_capture_event_template=reply
+  const before=x.calls.length
+  await assert.rejects(actions.captureEventTemplate(data),/kon niet worden bevestigd/)
+  assert.equal(x.calls.slice(before).filter(([name])=>name==='upt_capture_event_template').length,1)
+  assert.deepEqual(x.paths,[])
+ }
+ x.state.responses.upt_capture_event_template={data:template,error:null}
+ await actions.captureEventTemplate(data)
+ assert.deepEqual(x.paths,['/events'])
+})
+
 test('confirmed creation begins setup once and keeps recovery in the active portal',async t=>{
  const x=fixture(t)
  const deadline='2026-12-20T12:00:00+01:00'
@@ -113,6 +133,7 @@ test('invalid dates, a late deadline, incomplete coordinates and unauthorized us
 test('template save, event close, archive and restore preserve precise inputs and success state',async t=>{
  const x=fixture(t)
  await assert.rejects(actions.captureEventTemplate(form({event_id:event,template_name:'Fixture template'})),/minstens één/)
+ x.state.responses.upt_capture_event_template={data:template,error:null}
  await actions.captureEventTemplate(form({event_id:event,template_name:' Fixture template ',section_inventory:'on',section_tasks:'on'}))
  await actions.applyEventTemplate(form({template_id:template,...fields,address:' New street ',venue:' Room A '}))
  await actions.closeEvent(form({event_id:event,force:'on',reason:' Fixture reason '}))

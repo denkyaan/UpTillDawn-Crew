@@ -2,6 +2,7 @@
 import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
 import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
+import {confirmEventConfiguration} from '@/lib/events/event-configuration-receipt'
 import {confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
 import {confirmTaskAssignmentRemoval,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
@@ -1042,7 +1043,16 @@ export async function markAllNotificationsRead(fd?:FormData){
  await revalidatePath('/portals/promotion/notifications')
 }
 export async function archiveEvent(fd:FormData){const {s}=await adminClient();const {error}=await s.rpc('upt_archive_event',{p_event:uuid.parse(fd.get('event_id'))});check(error);await revalidatePath('/events');await markSaveSuccess('event_archived')}
-export async function duplicateEvent(fd:FormData){const {s}=await adminClient();const [start,end]=dates(fd,'start_at','end_at');const {error}=await s.rpc('upt_duplicate_event',{p_event:uuid.parse(fd.get('event_id')),p_name:text.parse(fd.get('name')),p_start:start,p_end:end});check(error);await revalidatePath('/events');await markSaveSuccess('event_duplicated')}
+export async function duplicateEvent(fd:FormData){
+ const {s}=await adminClient()
+ const [start,end]=dates(fd,'start_at','end_at')
+ const sourceId=uuid.parse(fd.get('event_id')),name=text.parse(fd.get('name'))
+ const created=await confirmEventConfiguration(signal=>s.rpc('upt_duplicate_event',{
+  p_event:sourceId,p_name:name,p_start:start,p_end:end,
+ }).abortSignal(signal),{sourceId})
+ if(!created)throw new Error('Evenement dupliceren mislukt.')
+ await revalidatePath('/events');await markSaveSuccess('event_duplicated')
+}
 export async function createEventDocument(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)

@@ -5,7 +5,7 @@ import {registerHooks} from 'node:module'
 const context='globalThis.eventAvailabilityFixture'
 const stubs={
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+context+'.db',
- '@/lib/save-success':'export const revalidatePath=async path=>'+context+'.effects.push(path);export const markSaveSuccess=async()=>{}',
+ '@/lib/save-success':'export const revalidatePath=async path=>'+context+'.effects.push(path);export const markSaveSuccess=async key=>'+context+'.effects.push(key)',
  '@/lib/actions/auth':'export const getCurrentUser=async()=>{throw Error("unexpected lookup")}',
  '@/lib/geoapify':'export const geocodeGeoapify=async()=>{throw Error("no real provider")};export const drivingRouteGeoapify=geocodeGeoapify',
  'next/navigation':'export const redirect=()=>{throw Error("unexpected navigation")}',
@@ -16,7 +16,7 @@ const hook=registerHooks({resolve(id,s,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,s)
  return next(id,s)
 }})
-const {setEventAvailability}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
+const {setEventAvailability,duplicateEvent}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
 
 
 const actor='10000000-0000-4000-8000-000000000001'
@@ -27,15 +27,20 @@ const form=(response,reason)=>{
  for(const [k,v] of Object.entries({event_id:event,response,setup_available:'no',breakdown_available:'yes',reason}))if(v!==undefined)fd.set(k,v)
  return fd
 }
-function fixture(t,{signed=true,approved=true,blocked=false,failure=null}={}){
+function fixture(t,{signed=true,approved=true,blocked=false,failure=null,admin=true,receipt=null}={}){
  const effects=[],writes=[]
  globalThis.eventAvailabilityFixture={effects,db:{
   auth:{getUser:async()=>ok({user:signed?{id:actor}:null})},
-  rpc:async(name,args)=>{
+  rpc(name,args){
+   const pending=(async()=>{
+   if(name==='upt_is_approved')return ok(approved)
+   if(name==='upt_is_admin')return ok(admin)
    if(name==='upt_current_profile')return ok([{approved,account_blocked:blocked,role:'employee'}])
    if(name==='upt_current_effective_role')return ok('employee')
    writes.push([name,args])
-   return {data:null,error:failure}
+   return {data:receipt,error:failure}
+   })()
+   return Object.assign(pending,{abortSignal(signal){assert.ok(signal instanceof AbortSignal);return pending}})
   },
  }}
  t.after(()=>delete globalThis.eventAvailabilityFixture)
@@ -64,4 +69,23 @@ test('availability cannot be changed by a signed-out, pending, or blocked accoun
   assert.deepEqual(writes,[])
   assert.deepEqual(effects,[])
  }
+})
+
+test('copying an event confirms only a new event identifier and never repeats the command',async t=>{
+ const start='2026-12-20T20:00:00+01:00',end='2026-12-21T04:00:00+01:00'
+ const data=()=>{const f=new FormData();for(const [k,v] of Object.entries({event_id:event,name:'  Fixture copy  ',start_at:start,end_at:end}))f.set(k,v);return f}
+ const write=['upt_duplicate_event',{p_event:event,p_name:'Fixture copy',p_start:start,p_end:end}]
+ for(const receipt of [null,'pending',event]){
+  const {effects,writes}=fixture(t,{receipt})
+  await assert.rejects(duplicateEvent(data()),/kon niet worden bevestigd/)
+  assert.deepEqual(writes,[write])
+  assert.deepEqual(effects,[])
+ }
+ const confirmed=fixture(t,{receipt:actor})
+ await duplicateEvent(data())
+ assert.deepEqual(confirmed.writes,[write])
+ assert.deepEqual(confirmed.effects,['/events','event_duplicated'])
+ const denied=fixture(t,{admin:false})
+ await assert.rejects(duplicateEvent(data()),/Geen toegang/)
+ assert.deepEqual(denied.writes,[])
 })
