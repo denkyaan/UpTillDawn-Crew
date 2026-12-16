@@ -124,17 +124,16 @@ async function fetchTokens(config:Configuration):Promise<Record<string,string>|n
 const usable=(token:unknown):token is string=>
  typeof token==="string"&&token.length>=10&&token.length<=4096&&
  !/[\u0000-\u001f\u007f]/.test(token)
+const storedExpiry=(raw:string|undefined)=>typeof raw==="string"&&/^[0-9]{10,13}$/.test(raw)?Number(raw):null
 async function resolveToken(db:RpcDb,scope:Scoped,eventId:string,workplaceId:string,key:string):
  Promise<{token:string|null;code:ScanResult["code"]}>{
- const c=scope.config,expires=Number(c.WEEZTIX_TOKEN_EXPIRES_AT)
- const hasExpiry=/^[0-9]{10,13}$/.test(c.WEEZTIX_TOKEN_EXPIRES_AT||"")&&
-  Number.isSafeInteger(expires)&&expires>0
+ const c=scope.config,expiryField=c.WEEZTIX_TOKEN_EXPIRES_AT,expires=storedExpiry(expiryField)
  const now=Math.floor(Date.now()/1000)
  const current=usable(c.WEEZTIX_ACCESS_TOKEN)?c.WEEZTIX_ACCESS_TOKEN:null
- const canRefresh=hasExpiry&&usable(c.WEEZTIX_REFRESH_TOKEN)&&
+ const canRefresh=usable(c.WEEZTIX_REFRESH_TOKEN)&&
   usable(c.WEEZTIX_CLIENT_SECRET)&&
   typeof c.WEEZTIX_CLIENT_ID==="string"&&c.WEEZTIX_CLIENT_ID.length>=3
- if(!hasExpiry)return {token:current,code:current?"admitted":"provider_auth_expired"}
+ if(expires===null)return !expiryField&&current?{token:current,code:"admitted"}:{token:null,code:"provider_auth_expired"}
  if(expires>now+3600)return {token:current,code:current?"admitted":"provider_auth_expired"}
  if(!canRefresh)return {token:current&&expires>now+60?current:null,
   code:"provider_auth_expired"}
@@ -161,8 +160,8 @@ async function resolveToken(db:RpcDb,scope:Scoped,eventId:string,workplaceId:str
   // Re-check the *scoped* new connection before using a token.
   const fresh=await readScoped(db,eventId,workplaceId,key)
   if(fresh.value&&validScopedConfiguration(fresh.value.config,eventId)){
-   const exp=Number(fresh.value.config.WEEZTIX_TOKEN_EXPIRES_AT)
-   if((!Number.isFinite(exp)||exp>now+60)&&usable(fresh.value.config.WEEZTIX_ACCESS_TOKEN))
+   const freshField=fresh.value.config.WEEZTIX_TOKEN_EXPIRES_AT,exp=storedExpiry(freshField)
+   if((!freshField||(exp!==null&&exp>Math.floor(Date.now()/1000)+60))&&usable(fresh.value.config.WEEZTIX_ACCESS_TOKEN))
     return {token:fresh.value.config.WEEZTIX_ACCESS_TOKEN,code:"admitted"}
   }
   return {token:null,code:"provider_auth_refreshing"}
