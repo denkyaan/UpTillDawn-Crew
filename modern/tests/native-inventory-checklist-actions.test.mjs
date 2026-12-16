@@ -47,14 +47,14 @@ function requestPost(key,fields,options={}){
   },body
  })
 }
-function fixture({approved=true,blocked=false,role="admin",effectiveRole=role,user=true,error=null}={}){
+function fixture({approved=true,blocked=false,role="admin",effectiveRole=role,user=true,error=null,created=checklist}={}){
  const calls=[]
  const db={auth:{getUser:async()=>({data:{user:user?{id:actor}:null},error:null})},
   rpc:async(name,args)=>{
    calls.push([name,args])
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked,role}],error:null}
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
-   return {data:null,error}
+   return {data:name==="upt_apply_operational_checklist_template"||name==="upt_add_operational_checklist_item"?created:null,error}
   }}
  return {db,calls}
 }
@@ -144,7 +144,7 @@ test("invalid fields, forged actions, origins and JSON fail closed without execu
 })
 test("source RPC errors redact DB metadata and do not counterfeit success",async()=>{
  for(const [name,fields]of cases){
-  const key=id(name),f=fixture({error:{message:"PRIVATE token do not show"}})
+  const key=id(name),f=fixture({error:{message:"PRIVATE token do not show",code:"P0001"}})
   const response=await nativeInventoryActionResponse(requestPost(key,fields),f.db,key)
   assert.equal(response.status,422,name)
   assert.deepEqual(await response.json(),{error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:"action_failed"})
@@ -158,5 +158,17 @@ test("deployed Main-QA Worker blocks all 14 before cookie or backend access",asy
   const response=await app.request(requestPost(id(name),fields),{},env)
   assert.equal(response.status,503,name)
   assert.deepEqual(await response.json(),{error:"migration_writes_disabled"})
+ }
+})
+
+test("creating checklist content does not confirm a missing or malformed receipt",async()=>{
+ for(const [name,fields,rpc] of cases.filter(([key])=>["applyOperationalChecklistTemplate","addOperationalChecklistItem"].includes(key))){
+  for(const created of [null,{},false,"00000000-0000-0000-0000-000000000000"]){
+   const f=fixture({created})
+   const response=await nativeInventoryActionResponse(requestPost(id(name),fields),f.db,id(name))
+   assert.equal(response.status,409)
+   assert.equal((await response.json()).code,"checklist_creation_unconfirmed")
+   assert.equal(f.calls.filter(([label])=>label===rpc).length,1)
+  }
  }
 })

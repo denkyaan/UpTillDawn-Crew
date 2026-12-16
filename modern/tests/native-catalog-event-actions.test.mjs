@@ -90,7 +90,7 @@ function post(key,fields={},options={}){
 function fixture({
  signed=true,approved=true,admin=true,blocked=false,role="responsible_lead",
  effectiveRole=role,events=[{id:event},{id:other}],workplaceEvent=event,
- businessError=null,createdEvent=created,catalogError=null,futureError=null
+ businessError=null,createdEvent=created,createdChecklist=created,catalogError=null,futureError=null
 }={}){
  const calls=[]
  const db={
@@ -102,6 +102,7 @@ function fixture({
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked,role}],error:null}
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
    if(name==="upt_sync_workplace_catalog_to_event"&&catalogError)return {data:null,error:catalogError}
+   if(name==="upt_create_operational_checklist")return {data:businessError?null:createdChecklist,error:businessError}
    if(name==="upt_apply_event_template_v2")return {data:businessError?null:createdEvent,error:businessError}
    return {data:null,error:businessError&&name!=="upt_sync_workplace_catalog_to_event"?businessError:null}
   },
@@ -256,7 +257,7 @@ test("malformed data, invalid capacity, forged action, and cross-site requests f
 })
 test("DB error responses redact SQL messages and never claim successful writes",async()=>{
  for(const [name,fields]of cases){
-  const key=id(name),f=fixture({businessError:{message:"SECRET_SQL_INTERNAL"}})
+  const key=id(name),f=fixture({businessError:{message:"SECRET_SQL_INTERNAL",code:"P0001"}})
   const r=await nativeCatalogActionResponse(post(key,fields),f.db,key)
   assert.equal(r.status,422,name)
   assert.deepEqual(await r.json(),{
@@ -294,4 +295,13 @@ test("catalog remains saved but incomplete sync provides a warning; explicit ret
  const denied=fixture({admin:false})
  assert.equal((await nativeWaveTwoActionResponse(post(retry,{catalog_sync_scope:"future"}),denied.db,retry)).status,422)
  assert.deepEqual(denied.calls.map(([name])=>name),["upt_is_approved","upt_is_admin"])
+})
+
+test("a missing checklist creation receipt does not report success or replay",async()=>{
+ const name=id("uptilldawn.ts#createOperationalChecklist")
+ const f=fixture({createdChecklist:null})
+ const response=await nativeCatalogActionResponse(post(name,{workplace_id:workplace,kind:"opening",title:"Fixture checklist"}),f.db,name)
+ assert.equal(response.status,409)
+ assert.equal((await response.json()).code,"checklist_creation_unconfirmed")
+ assert.equal(f.calls.filter(([label])=>label==="upt_create_operational_checklist").length,1)
 })

@@ -1,6 +1,7 @@
 // Sixth disabled Main-QA action wave: original catalog maintenance, event
 // templates, event duplication/archive aliases and checklist creation.
 // The original Next UI and production remain unchanged; Hono writes stay OFF.
+import {ChecklistCreationUnconfirmed,checklistCreationUnconfirmedResponse,requireChecklistCreation} from "../../../lib/crew/checklist-creation-receipt.ts"
 import {z} from "zod"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {nativeCatalogSyncResponse} from "./native-workplace-catalog-sync.ts"
@@ -186,8 +187,11 @@ export async function nativeCatalogActionResponse(
   const command=originalCatalogCommand(selected,args[0])
   if(command.post==="read-workplace")
    command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string)
-  const {data,error}=await db.rpc(command.rpc,command.args)
-  if(error)return fail(422,"action_failed")
+  const outcome=command.post==="read-workplace"
+   ?{data:await requireChecklistCreation(()=>db.rpc(command.rpc,command.args)),error:null}
+   :await db.rpc(command.rpc,command.args)
+  const {data,error}=outcome
+  if(error||(command.post==="read-workplace"&&!data))return fail(422,"action_failed")
   if(command.post==="sync-created"){
    if(!data)return fail(422,"action_failed")
    const eventId=uuid.parse(data)
@@ -197,5 +201,5 @@ export async function nativeCatalogActionResponse(
    },{headers:noStore})
   }else if(command.post==="sync-future")return nativeCatalogSyncResponse(db,false)
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
- }catch{return fail(422,"action_failed")}
+ }catch(error){return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):fail(422,"action_failed")}
 }

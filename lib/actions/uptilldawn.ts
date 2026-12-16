@@ -1,5 +1,6 @@
 'use server'
 
+import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
 import {saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
@@ -781,12 +782,12 @@ export async function restoreInventoryQuantity(fd:FormData){
 export async function applyOperationalChecklistTemplate(fd:FormData){
  const {s,profile}=await approvedClient()
  if(!['admin','responsible_lead'].includes(profile.role))throw new Error('Geen toegang.')
- const {error}=await s.rpc('upt_apply_operational_checklist_template',{
+ const saved=await requireChecklistCreation(signal=>s.rpc('upt_apply_operational_checklist_template',{
   p_template:uuid.parse(fd.get('template_id')),
   p_event:uuid.parse(fd.get('event_id')),
   p_workplace:uuid.parse(fd.get('workplace_id')),
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ check(saved?null:{code:'CHECKLIST_CREATION_REJECTED'})
  await revalidatePath('/briefings');await revalidatePath('/tasks')
 }
 export async function createOperationalChecklist(fd:FormData){
@@ -796,26 +797,26 @@ export async function createOperationalChecklist(fd:FormData){
  const {data:workplace,error:workplaceError}=await s.from('workplaces').select('event_id').eq('id',workplaceId).single()
  check(workplaceError)
  if(!workplace)throw new Error('Werkplek niet gevonden.')
- const {error}=await s.rpc('upt_create_operational_checklist',{
+ const saved=await requireChecklistCreation(signal=>s.rpc('upt_create_operational_checklist',{
   p_event:workplace.event_id,
   p_workplace:workplaceId,
   p_kind:z.enum(['opening','closing','safety','custom']).parse(fd.get('kind')),
   p_title:text.parse(fd.get('title')),
   p_description:String(fd.get('description')||'').trim().slice(0,2000),
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ check(saved?null:{code:'CHECKLIST_CREATION_REJECTED'})
  await revalidatePath('/tasks');await revalidatePath('/workplaces');await revalidatePath('/inventory')
 }
 export async function addOperationalChecklistItem(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const {error}=await s.rpc('upt_add_operational_checklist_item',{
+ const saved=await requireChecklistCreation(signal=>s.rpc('upt_add_operational_checklist_item',{
   p_checklist:uuid.parse(fd.get('checklist_id')),
   p_label:z.string().trim().min(1).max(300).parse(fd.get('label')),
   p_required:fd.get('required')==='on',
   p_requires_photo:fd.get('requires_photo')==='on',
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ check(saved?null:{code:'CHECKLIST_CREATION_REJECTED'})
  await revalidatePath('/tasks');await revalidatePath('/workplaces');await revalidatePath('/inventory')
 }
 export async function removeOperationalChecklistItem(fd:FormData){
