@@ -100,7 +100,7 @@ export function GodAutomationBuilder({
 
   useEffect(()=>{
     const request=new AbortController()
-    void loadRules(request.signal)
+    queueMicrotask(()=>{if(!request.signal.aborted)void loadRules(request.signal)})
     const clock=window.setInterval(()=>setObservedAt(Date.now()),30_000)
     return()=>{request.abort();window.clearInterval(clock)}
   },[loadRules])

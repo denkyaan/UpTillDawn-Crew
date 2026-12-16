@@ -32,7 +32,9 @@ export async function POST(request: Request) {
     if (currentError) throw currentError
     const args = godAutomationRuleArgs(body, current)
     if (!args) throw new StudioError('De automatiseringsinstellingen zijn tijdelijk niet controleerbaar.', 503)
-    const { error } = await client.rpc('upt_save_automation_rule', args)
+    // The generated RPC signature omits SQL's nullable timer arguments.
+    const saveRule = client.rpc.bind(client) as unknown as (name: 'upt_save_automation_rule', values: NonNullable<ReturnType<typeof godAutomationRuleArgs>>) => Promise<{error: unknown}>
+    const { error } = await saveRule('upt_save_automation_rule', args)
     if (error) throw error
     return studioResponse({ ok: true })
   } catch (error) {
