@@ -65,12 +65,12 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,eventReceipt={id:event}}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event}}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
   const q={
-   select:()=>q,eq:()=>q,neq:()=>q,is:()=>q,lte:()=>q,
+   select:()=>q,eq:()=>q,neq:()=>q,is:()=>q,lte:()=>q,retry:()=>q,abortSignal:()=>q,
    in:()=>q,order:()=>q,limit:()=>q,
    insert:(data)=>{calls.push(["insert",table,data]);return q},
    update:(data)=>{calls.push(["update",table,data]);return q},
@@ -79,7 +79,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
     (assignment===undefined?{id:task,tasks:{event_id:event,workplace_id:workplace}}:assignment):null,error}),
    maybeSingle:async()=>({data:table==="task_assignments"?
     (assignment===undefined?{tasks:{promotion_only:true,event_id:null}}:assignment):
-    table==="checklist_items"?{photo_path:null}:table==="events"?eventReceipt:null,error}),
+    table==="checklist_items"?(checklistRow===undefined?{id:task,photo_path:null}:checklistRow):table==="events"?eventReceipt:null,error}),
    then:(ok,no)=>Promise.resolve({
     data:table==="crew_notifications"?[]:null,error
    }).then(ok,no)
@@ -498,5 +498,18 @@ test("operational task removal distinguishes a malformed RPC receipt from confir
   assert.equal(response.status,status)
   assert.deepEqual(f.calls.filter(call=>call[0]==="rpc"&&call[1]==="upt_remove_task_assignment"),
    [["rpc","upt_remove_task_assignment",{p_assignment:task}]])
+ }
+})
+
+test("an uncertain checklist write never removes its evidence photo",async()=>{
+ const photo=user+"/checklist/"+task+"/"+target+".jpg"
+ for(const [operation,rpc] of [["removeOperationalChecklistItem","upt_remove_operational_checklist_item"],
+   ["reopenOperationalChecklistItem","upt_set_operational_checklist_item"]]){
+  const action="uptilldawn.ts#"+operation
+  const f=fixture({checklistRow:{id:task,photo_path:photo},rpcResults:{[rpc]:{data:{unexpected:true},error:null}}})
+  const response=await megaOperationsResponse(request(action,{item_id:task}),f.db,id(action))
+  assert.equal(response.status,409)
+  assert.equal(f.calls.filter(call=>call[0]==="rpc"&&call[1]===rpc).length,1)
+  assert.equal(f.calls.filter(call=>call[0]==="storage-remove").length,0)
  }
 })

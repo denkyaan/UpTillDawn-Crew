@@ -23,7 +23,7 @@ const stubs={
 }
 async function loadHandlers(){
  const {outputFiles}=await build({
-  stdin:{contents:`export { ${names.join(',')}, archiveEventDocument, removeTaskAssignment } from './lib/actions/uptilldawn.ts';
+  stdin:{contents:`export { ${names.join(',')}, archiveEventDocument, removeTaskAssignment, removeOperationalChecklistItem, reopenOperationalChecklistItem } from './lib/actions/uptilldawn.ts';
    export {nativeWaveNineResponse as nativeText} from './modern/src/api/native-wave-nine-safe-actions.ts';
    export {finalCrewActionResponse as nativeFile} from './modern/src/api/native-final-crew-actions.ts';
    export {megaOperationsResponse as nativeArchive} from './modern/src/api/native-mega-operations-actions.ts';`,resolveDir:process.cwd()},
@@ -72,6 +72,18 @@ function fixture(mode){
    calls.push(['upload',object]);uploads.add(object)
    return Response.json({Key:'work-media/'+object})
   }
+  if(path.endsWith('/checklist_items')){
+   const item=mode==='checklist-wrong-row'?foreign:receipt
+   const photo=mode==='checklist-wrong-photo'?foreign:receipt
+   return Response.json({id:item,photo_path:actor+'/checklist/'+photo+'/'+desk+'.jpg'})
+  }
+  if(path.endsWith('/upt_remove_operational_checklist_item')||path.endsWith('/upt_set_operational_checklist_item')){
+   const reopen=path.endsWith('/upt_set_operational_checklist_item')
+   assert.deepEqual(JSON.parse(options.body),reopen?{p_item:receipt,p_complete:false}:{p_item:receipt})
+   calls.push(['checklist-write'])
+   if(mode==='checklist-rejected')return Response.json({code:'P0001',message:'fixture rejection'},{status:400})
+   return Response.json(mode==='checklist-unknown'?{unexpected:true}:null)
+  }
   if(path.endsWith('/task_assignments'))
    return Response.json({id:mode==='remove-stale'?foreign:receipt,tasks:{event_id:event,workplace_id:desk}})
   if(path.endsWith('/upt_remove_task_assignment')){
@@ -86,6 +98,12 @@ function fixture(mode){
    return Response.json(mode==='archive-missing'?null:mode==='archive-invalid'?{unconfirmed:true}:actor+'/document/'+receipt+'.txt')
   }
   if(path==='/storage/v1/object/work-media'&&options.method==='DELETE'){
+   if(mode.startsWith('checklist-')){
+    const name=actor+'/checklist/'+receipt+'/'+desk+'.jpg'
+    assert.deepEqual(JSON.parse(options.body).prefixes,[name])
+    calls.push(['checklist-cleanup'])
+    return mode==='checklist-cleanup-error'?Response.json({message:'fixture storage outage'},{status:403}):Response.json(mode==='checklist-cleanup-empty'?[]:[{name}])
+   }
    if(mode.startsWith('archive-')){
     const args=JSON.parse(options.body)
     calls.push(['archived-delete',args])
@@ -225,6 +243,45 @@ test('Both task runtimes write only the selected assignment and require its void
     else await h.removeTaskAssignment(fd)
     assert.deepEqual(next.calls,calls)
    }finally{delete globalThis.__documentFixtureClient}
+  }
+ }
+})
+
+test('Checklist item removal and reopening do not delete scoped evidence after ambiguous writes',async()=>{
+ const h=await loadHandlers()
+ const cases=[
+  ['checklist-ok',200,undefined,['checklist-write','checklist-cleanup']],
+  ['checklist-wrong-row',503,'read',[]],
+  ['checklist-rejected',422,undefined,['checklist-write']],
+  ['checklist-unknown',409,'write',['checklist-write']],
+  ['checklist-wrong-photo',409,'cleanup',['checklist-write']],
+  ['checklist-cleanup-error',409,'cleanup',['checklist-write','checklist-cleanup']],
+  ['checklist-cleanup-empty',409,'cleanup',['checklist-write','checklist-cleanup']],
+ ]
+ for(const operation of ['removeOperationalChecklistItem','reopenOperationalChecklistItem']){
+  for(const [mode,status,phase,log] of cases){
+   for(const lang of ['nl','en','fr','de']){
+    const fd=new FormData()
+    fd.set('item_id',receipt)
+    const {db,calls}=fixture(mode)
+    const [req,id]=request(operation,fd,lang)
+    const response=await h.nativeArchive(req,db,id)
+    assert.equal(response.status,status,mode)
+    if(phase){
+     const result=await response.json()
+     assert.equal(result.code,'checklist_item_'+phase+'_unconfirmed')
+     assert.ok(result.error.length>20)
+    }
+    assert.deepEqual(calls.map(x=>x[0]),log)
+    const next=fixture(mode)
+    globalThis.__documentFixtureClient=next.db
+    try{
+     if(phase)await assert.rejects(h[operation](fd),{phase})
+     else if(status!==200)await assert.rejects(h[operation](fd))
+     else await h[operation](fd)
+     assert.deepEqual(next.calls,calls)
+    }finally{delete globalThis.__documentFixtureClient}
+   }
   }
  }
 })

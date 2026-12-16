@@ -1,3 +1,4 @@
+import {ChecklistItemMutationUnconfirmed,checklistItemMutationUnconfirmed,mutateChecklistItem} from "../../../lib/crew/checklist-item-mutation.ts"
 import {confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure} from "../../../lib/qr-resource-registration.ts"
 import {archiveEventDocumentAndCleanup,EventDocumentArchiveUnconfirmed,eventDocumentArchiveUnconfirmedResponse} from "../../../lib/crew/event-document-write-confirmation.ts"
@@ -117,14 +118,13 @@ export async function megaOperationsResponse(
    case "removeOperationalChecklistItem":
    case "reopenOperationalChecklistItem":{
     const item=uuid(fd.get("item_id"))
-    const {data,error:lookup}=await client.from("checklist_items")
-     .select("photo_path").eq("id",item).maybeSingle()
-    if(lookup)throw Error("Checklist read failed")
-    const {error}=id==="removeOperationalChecklistItem"
-     ?await client.rpc("upt_remove_operational_checklist_item",{p_item:item})
-     :await client.rpc("upt_set_operational_checklist_item",{p_item:item,p_complete:false})
-    if(error)throw Error("Checklist RPC rejected")
-    if(data?.photo_path)await client.storage.from("work-media").remove([data.photo_path])
+    const changed=await mutateChecklistItem(item,
+     signal=>client.from("checklist_items").select("id,photo_path").eq("id",item).retry(false).abortSignal(signal).maybeSingle(),
+     ()=>id==="removeOperationalChecklistItem"
+      ?client.rpc("upt_remove_operational_checklist_item",{p_item:item})
+      :client.rpc("upt_set_operational_checklist_item",{p_item:item,p_complete:false}),
+     path=>client.storage.from("work-media").remove([path]))
+    if(!changed)throw Error("Checklist RPC rejected")
     return done()
    }
    case "archiveEventDocument":{
@@ -181,6 +181,7 @@ export async function megaOperationsResponse(
   }
   return failure(404,"unknown_action")
  }catch(error){
+  if(error instanceof ChecklistItemMutationUnconfirmed)return checklistItemMutationUnconfirmed(req,error)
   if(error instanceof TaskRemovalUnconfirmed)return taskRemovalUnconfirmed(req)
   if(error instanceof EventDocumentArchiveUnconfirmed)return eventDocumentArchiveUnconfirmedResponse(req,error)
   if(error instanceof QrRegistrationFailure)return qrRegistrationFailure(req,error)
