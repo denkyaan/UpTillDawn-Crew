@@ -35,7 +35,9 @@ test('resource-heavy AI APIs must parse bounded JSON before database fan-out or 
   assert.ok(source.indexOf(`readStrictJson(request,${limit})`)<source.indexOf('ai.run('))
  }
  assert.ok(admin.indexOf('readStrictJson(request,32_768)')<admin.indexOf("s.from('events')"))
- assert.ok(administration.indexOf('readStrictJson(request,256_000)')<administration.indexOf('Promise.all(['))
+ const firstAdministrationRead=administration.indexOf('db.from("admin_roster_proposals")')
+ assert.ok(firstAdministrationRead>=0)
+ assert.ok(administration.indexOf('readStrictJson(request,256_000)')<firstAdministrationRead)
 })
 
 test('Admin and Administration AI maintain independent verified privilege requirements',()=>{

@@ -70,7 +70,9 @@ try{
     await tap(page.getByRole('link',{name:label,exact:true}))
     await page.waitForURL(origin+target+'?event='+a)
     await selection.getByText(b+'|none',{exact:true}).waitFor()
-    assert.equal(await page.locator('[data-route]').textContent(),target)
+    // History and selection can update before React commits Router's pathname.
+    // Require the same exact rendered route after that commit, not a transient snapshot.
+    await page.locator('[data-route]').getByText(target,{exact:true}).waitFor()
    }
    await evidence?.finish(page)
    console.log('PASS notifications preserve the right portal and event',lang,mobile?'mobile':'desktop')
