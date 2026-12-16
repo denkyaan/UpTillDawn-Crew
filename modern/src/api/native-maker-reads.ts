@@ -41,7 +41,8 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
     .select("automation_key,label,description,enabled,trigger_key,action_key,delay_minutes,reminder_minutes,escalation_minutes,audience,channels,auto_action,audit_enabled,cooldown_minutes,max_retries,last_run_at,settings")
     .order("automation_key")
    if(error)return failed()
-   return studio({rules:data||[]})
+   if(!Array.isArray(data))return studioMessage("De automatiseringsinstellingen zijn tijdelijk niet controleerbaar.",503)
+   return studio({rules:data})
   }
   if(path==="/api/god/preview-role"){
    const {data:owner,error:ownerError}=await db.rpc("upt_current_is_owner")

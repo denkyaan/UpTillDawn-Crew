@@ -17,7 +17,7 @@ function request(path,method="POST",body=null,headers={}){
  return new Request(origin+path,{method,headers:h,
   ...(body===null?{}:{body:JSON.stringify(body)})})
 }
-function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoError=null,stillCurrent=true,reports=[{id:uuid,status:"failed",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:date,reported_count:1}]}={}){
+function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoError=null,stillCurrent=true,currentRule={automation_key:"crew-reminder",delay_minutes:4,reminder_minutes:5,escalation_minutes:6,cooldown_minutes:7,max_retries:2,channels:["in_app"]},reports=[{id:uuid,status:"failed",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:date,reported_count:1}]}={}){
  const calls=[]
  const db={
   rpc:async(name,args)=>{
@@ -35,10 +35,7 @@ function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoE
   },
   from:table=>{
    assert.equal(table,"automation_rules")
-   return {select:()=>({eq:()=>({single:async()=>({data:{
-    delay_minutes:4,reminder_minutes:5,escalation_minutes:6,cooldown_minutes:7,
-    max_retries:2,channels:["in_app"]
-   },error:null})})})}
+   return {select:()=>({eq:()=>({single:async()=>({data:currentRule,error:null})})})}
   }
  }
  return {db,calls}
@@ -376,4 +373,26 @@ test("an older exact open incident can be read without trusting the recent list 
  assert.equal((await read("?limit=60")).status,503)
  f.db.rpc=(name,args)=>name==="upt_god_open_error_report"?raw(name,{...args,p_report:uuid}):raw(name,args)
  assert.equal((await read("?id=00000000-0000-4000-8000-00000000a321")).status,503)
+})
+
+test('Main automation toggles preserve null timing and reject uncertain prior settings',async()=>{
+ const path="/api/god/automation-rules",key="event_close_ready"
+ const row={automation_key:key,delay_minutes:0,reminder_minutes:null,escalation_minutes:null,cooldown_minutes:60,max_retries:3,channels:["push","in_app"]}
+ const body={automation_key:key,enabled:false}
+ const f=fixture({currentRule:row})
+ assert.equal((await run(f,"automation",request(path,"POST",body))).status,200)
+ assert.deepEqual(f.calls.at(-1),{name:"upt_save_automation_rule",args:{
+  p_key:key,p_enabled:false,p_delay_minutes:0,p_reminder_minutes:null,p_escalation_minutes:null,
+  p_cooldown_minutes:60,p_max_retries:3,p_channels:["push","in_app"],
+ }})
+ for(const currentRule of [null,{...row,automation_key:"other"},{...row,escalation_minutes:undefined}]){
+  const bad=fixture({currentRule})
+  assert.equal((await run(bad,"automation",request(path,"POST",body))).status,503)
+  assert.ok(!bad.calls.some(x=>x.name==="upt_save_automation_rule"))
+ }
+ for(const fields of [{max_retries:21},{escalation_minutes:0}]){
+  const bad=fixture({currentRule:row})
+  assert.equal((await run(bad,"automation",request(path,"POST",{...body,...fields}))).status,400)
+  assert.ok(!bad.calls.some(x=>x.name==="upt_save_automation_rule"))
+ }
 })

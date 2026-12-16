@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { AutomationAction, AutomationTrigger } from '@/lib/automation-engine'
-import { humanizeAppError } from '@/lib/client-error-message'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import { makerAutomationHealth } from '@/lib/maker-automation-health'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT } from '@/lib/locale-preferences'
 
@@ -38,6 +38,25 @@ const healthLabels={
  de:{disabled:'Deaktiviert',unchecked:'Noch keine erfolgreiche Prüfung erfasst',unavailable:'Prüfstatus nicht verfügbar',stale:'Letzte gemeldete Prüfung älter als 15 Min.',recent:'Kürzlich geprüft',loading:'Automatisierungen werden geladen…',failed:'Automatisierungsstatus nicht verfügbar.',empty:'Keine Automatisierungen vorhanden.',enabled:'aktiv'},
 } as const
 
+const changeLabels={
+ nl:{enable:'Inschakelen',disable:'Uitschakelen',retry:'Automatiseringen opnieuw ophalen',saved:'Automatisering opgeslagen.',uncertain:'Wijziging niet bevestigd. Controleer eerst de actuele status.'},
+ fr:{enable:'Activer',disable:'Désactiver',retry:'Recharger les automatisations',saved:'Automatisation enregistrée.',uncertain:'Modification non confirmée. Vérifiez d’abord le statut actuel.'},
+ en:{enable:'Enable',disable:'Disable',retry:'Reload automations',saved:'Automation saved.',uncertain:'Change not confirmed. Check the current status first.'},
+ de:{enable:'Aktivieren',disable:'Deaktivieren',retry:'Automatisierungen neu laden',saved:'Automatisierung gespeichert.',uncertain:'Änderung nicht bestätigt. Bitte zuerst den aktuellen Status prüfen.'},
+} as const
+
+type ExistingRule={automation_key:string;label:string;description:string;enabled:boolean;last_run_at?:string|null}
+function validRules(value:unknown):value is ExistingRule[]{
+ if(!Array.isArray(value))return false
+ const keys=new Set<string>()
+ return value.every(rule=>{
+  if(!rule||typeof rule.automation_key!=='string'||!/^[a-z0-9_-]{1,120}$/.test(rule.automation_key)||
+     typeof rule.label!=='string'||typeof rule.description!=='string'||typeof rule.enabled!=='boolean'||keys.has(rule.automation_key))return false
+  keys.add(rule.automation_key)
+  return true
+ })
+}
+
 export function GodAutomationBuilder({
   onPrepareAi,
 }:{
@@ -45,6 +64,7 @@ export function GodAutomationBuilder({
 }) {
   const locale=useSyncExternalStore(subscribeLocale,activeUiLocale,()=>'nl' as const)
   const health=healthLabels[locale]
+  const changes=changeLabels[locale]
   const [name,setName]=useState('Nieuwe automatisatie')
   const [trigger,setTrigger]=useState<AutomationTrigger>('shift-starting')
   const [action,setAction]=useState<AutomationAction>('notify-user')
@@ -54,30 +74,60 @@ export function GodAutomationBuilder({
   const [condition,setCondition]=useState('')
   const [message,setMessage]=useState('')
   const [enabled,setEnabled]=useState(true)
-  const [existingRules,setExistingRules]=useState<Array<{automation_key:string;label:string;description:string;enabled:boolean;last_run_at?:string|null}>>([])
+  const [existingRules,setExistingRules]=useState<ExistingRule[]>([])
   const [loadingRules,setLoadingRules]=useState(true)
   const [rulesUnavailable,setRulesUnavailable]=useState(false)
   const [observedAt,setObservedAt]=useState<number|null>(null)
-  const [ruleStatus,setRuleStatus]=useState('')
+  const [ruleStatus,setRuleStatus]=useState<keyof typeof changes|null>(null)
+  const [saving,setSaving]=useState(false)
+  const pending=useRef(false)
 
-  useEffect(()=>{
-    let active=true
-    fetch('/api/god/automation-rules',{cache:'no-store'}).then(async response=>{
-      const data=await response.json()
-      if(!response.ok||!Array.isArray(data.rules))throw new Error('Automation status unavailable')
-      if(active){setExistingRules(data.rules);setObservedAt(Date.now())}
-    }).catch(()=>{if(active)setRulesUnavailable(true)}).finally(()=>{if(active)setLoadingRules(false)})
-    const clock=window.setInterval(()=>{if(active)setObservedAt(Date.now())},30_000)
-    return()=>{active=false;window.clearInterval(clock)}
+  const loadRules=useCallback(async (signal?:AbortSignal)=>{
+    try{
+      const data=await withRequestDeadline(8_000,async requestSignal=>{
+        const response=await fetch('/api/god/automation-rules',{cache:'no-store',signal:requestSignal})
+        if(!response.ok)throw new Error('Automation status unavailable')
+        return await response.json() as {rules?:unknown}
+      },signal)
+      if(!validRules(data?.rules))throw new Error('Automation status unavailable')
+      if(!signal?.aborted){
+        setExistingRules(data.rules);setObservedAt(Date.now())
+        setRulesUnavailable(false);setRuleStatus(null)
+      }
+    }catch{if(!signal?.aborted)setRulesUnavailable(true)}
+    finally{if(!signal?.aborted)setLoadingRules(false)}
   },[])
 
-  async function toggleRule(rule:{automation_key:string;enabled:boolean}){
-    setRuleStatus('')
-    const response=await fetch('/api/god/automation-rules',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({automation_key:rule.automation_key,enabled:!rule.enabled})})
-    const data=await response.json()
-    if(!response.ok){setRuleStatus(humanizeAppError(data.error||'Automatisering kon niet worden opgeslagen.'));return}
-    setExistingRules(current=>current.map(item=>item.automation_key===rule.automation_key?{...item,enabled:!rule.enabled}:item))
-    setRuleStatus('Automatisering opgeslagen.')
+  useEffect(()=>{
+    const request=new AbortController()
+    void loadRules(request.signal)
+    const clock=window.setInterval(()=>setObservedAt(Date.now()),30_000)
+    return()=>{request.abort();window.clearInterval(clock)}
+  },[loadRules])
+
+  async function reloadRules(){
+    if(pending.current||loadingRules)return
+    pending.current=true
+    setLoadingRules(true)
+    try{await loadRules()}finally{pending.current=false}
+  }
+
+  async function toggleRule(rule:ExistingRule){
+    if(pending.current||rulesUnavailable||loadingRules)return
+    pending.current=true
+    setSaving(true);setRuleStatus(null)
+    try{
+      await withRequestDeadline(10_000,async signal=>{
+        const response=await fetch('/api/god/automation-rules',{method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({automation_key:rule.automation_key,enabled:!rule.enabled})})
+        if(!response.ok||(await response.json())?.ok!==true)throw new Error('Unconfirmed automation change')
+      })
+      setExistingRules(current=>current.map(item=>item.automation_key===rule.automation_key?{...item,enabled:!rule.enabled}:item))
+      setRuleStatus('saved')
+    }catch{
+      setRulesUnavailable(true);setRuleStatus('uncertain')
+    }finally{
+      pending.current=false;setSaving(false)
+    }
   }
 
   function prompt() {
@@ -138,9 +188,10 @@ export function GodAutomationBuilder({
         <div className="mt-3 max-h-80 space-y-2 overflow-auto">{existingRules.map(rule=><article key={rule.automation_key} className="rounded-lg border p-3">
           <div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold">{rule.label}</p><p className="mt-1 text-xs text-muted-foreground">{rule.description}</p></div><span className="rounded-full border px-2 py-1 text-[10px] font-black">{rule.enabled?'ACTIEF':'UIT'}</span></div>
           <p className="mt-2 text-xs text-muted-foreground">{health[makerAutomationHealth(rule.enabled,rule.last_run_at,observedAt??NaN)]}</p>
-          <div className="mt-2 grid grid-cols-2 gap-2"><button type="button" onClick={()=>void toggleRule(rule)} className="rounded-lg border px-3 py-2 text-xs font-bold">{rule.enabled?'Uitschakelen':'Inschakelen'}</button><button type="button" onClick={()=>onPrepareAi('Pas de bestaande automation rule '+rule.automation_key+' aan. Behoud de bestaande automation-engine, auditlogging en autorisatie. Regel: '+rule.label+' — '+rule.description+'.','lib/automation-engine.ts',1)} className="rounded-lg border px-3 py-2 text-xs font-bold">Bewerken via AI</button></div>
+          <div className="mt-2 grid grid-cols-2 gap-2"><button type="button" disabled={saving||loadingRules||rulesUnavailable} onClick={()=>void toggleRule(rule)} className="rounded-lg border px-3 py-2 text-xs font-bold">{rule.enabled?changes.disable:changes.enable}</button><button type="button" onClick={()=>onPrepareAi('Pas de bestaande automation rule '+rule.automation_key+' aan. Behoud de bestaande automation-engine, auditlogging en autorisatie. Regel: '+rule.label+' — '+rule.description+'.','lib/automation-engine.ts',1)} className="rounded-lg border px-3 py-2 text-xs font-bold">Bewerken via AI</button></div>
         </article>)}</div>
-        {ruleStatus&&<p role="status" className="mt-3 text-xs">{ruleStatus}</p>}
+        {rulesUnavailable&&<button type="button" disabled={loadingRules} onClick={()=>void reloadRules()} className="mt-3 rounded-lg border px-3 py-2 text-xs font-bold">{changes.retry}</button>}
+        {ruleStatus&&<p role="status" className="mt-3 text-xs">{changes[ruleStatus]}</p>}
       </section>
     </aside>
   </div>

@@ -1,3 +1,4 @@
+import {godAutomationRuleArgs,godAutomationRuleFields,parseGodAutomationRuleUpdate} from "../../../lib/god-automation-rule-update.ts"
 import {validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
 import {ManagedGodGitHubError} from "../../../lib/god-github-installation.ts"
@@ -40,37 +41,18 @@ async function makerBody(request:Request,max=32_768){
  try{return await readStrictJson(request,max)}
  catch{throw new SourceError("Ongeldige aanvraag.",400)}
 }
-const integer=z.number().int().min(0).max(10080)
-const rule=z.object({
- automation_key:z.string().trim().min(1).max(120).regex(/^[a-z0-9_-]+$/),
- enabled:z.boolean(),
- delay_minutes:integer.optional(),
- reminder_minutes:integer.optional(),
- escalation_minutes:integer.optional(),
- cooldown_minutes:integer.optional(),
- max_retries:z.number().int().min(0).max(100).optional(),
- channels:z.array(z.enum(["in_app","push","email"])).min(1).max(3).optional()
-})
 async function automation(db:SupabaseClient,request:Request){
  const {data:owner,error:ownerError}=await db.rpc("upt_current_is_owner")
  if(ownerError||owner!==true)
   throw new SourceError("Alleen de maker kan automatiseringen beheren.",403)
- let body:z.infer<typeof rule>
- try{body=rule.parse(await makerBody(request))}
- catch(error){if(error instanceof SourceError)throw error;throw new SourceError("Ongeldige automatiseringsinstelling.",400)}
+ const body=parseGodAutomationRuleUpdate(await makerBody(request))
+ if(!body)throw new SourceError("Ongeldige automatiseringsinstelling.",400)
  const {data:current,error:readError}=await db.from("automation_rules")
-  .select("delay_minutes,reminder_minutes,escalation_minutes,cooldown_minutes,max_retries,channels")
+  .select(godAutomationRuleFields)
   .eq("automation_key",body.automation_key).single()
- if(readError||!current)throw new SourceError(generic,500)
- const {error}=await db.rpc("upt_save_automation_rule",{
-  p_key:body.automation_key,p_enabled:body.enabled,
-  p_delay_minutes:body.delay_minutes??current.delay_minutes,
-  p_reminder_minutes:body.reminder_minutes??current.reminder_minutes??0,
-  p_escalation_minutes:body.escalation_minutes??current.escalation_minutes??0,
-  p_cooldown_minutes:body.cooldown_minutes??current.cooldown_minutes,
-  p_max_retries:body.max_retries??current.max_retries,
-  p_channels:body.channels??(current.channels?.length?current.channels:["in_app"])
- })
+ const args=readError?null:godAutomationRuleArgs(body,current)
+ if(!args)throw new SourceError("De automatiseringsinstellingen zijn tijdelijk niet controleerbaar.",503)
+ const {error}=await db.rpc("upt_save_automation_rule",args)
  if(error)throw new SourceError(generic,500)
  return reply({ok:true})
 }
