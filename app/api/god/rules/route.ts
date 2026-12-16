@@ -1,7 +1,8 @@
 import { z } from "zod"
 import { authorizeStudio, studioFailure, studioResponse } from "@/lib/god-studio-server"
-import {readGodRoleRules} from "@/lib/god-role-rule-receipt"
+import {GOD_ROLE_SAVE_UNCONFIRMED,findConfirmedGodRoleRules,normalizeGodRoleRules,readGodRoleRules} from "@/lib/god-role-rule-receipt"
 import {withRequestDeadline} from "@/lib/request-deadline"
+import {readStrictJson} from "@/lib/strict-json-body"
 import type { Json } from "@/types/crew-database"
 
 const role=z.enum(["staff","responsible_lead","admin"])
@@ -35,23 +36,21 @@ export async function GET(request:Request){
 
 export async function POST(request:Request){
   try{
-    const {client,token}=await authorizeStudio(request)
-    const body=z.object({role,rules:z.array(rule).max(60)}).safeParse(await request.json().catch(()=>null))
-    if(!body.success)return studioResponse({error:"Ongeldige editorgegevens."},400)
-    const normalized=body.data.rules.map((item,index)=>({
-      ...item,
-      role:body.data.role,
-      sort_order:(index+1)*10,
-    }))
-    const {error}=await client.rpc("upt_god_save_role_rules",{
-      p_token:token,
-      p_role:body.data.role,
-      p_rules:normalized,
-    })
-    if(error){
-      console.error("[God Mode] Save failed",{code:error.code})
-      return studioResponse({error:"God Mode kon de rolregels niet opslaan."},403)
-    }
-    return studioResponse({ok:true,rules:normalized})
+    const {client,token,signal}=await authorizeStudio(request)
+    const body=z.object({role,rules:z.array(rule).max(60)}).safeParse(await readStrictJson(request,96_000).catch(()=>null))
+    const normalized=body.success?normalizeGodRoleRules(body.data.rules,body.data.role):null
+    if(!body.success||!normalized)return studioResponse({error:"Ongeldige editorgegevens."},400)
+    if(!normalized.length)return studioResponse({ok:true,rules:[]})
+    const wanted=body.data.role
+    const confirmed=await withRequestDeadline(8500,async abortSignal=>{
+      const result=await client.rpc("upt_god_save_role_rules",{
+        p_token:token,p_role:wanted,p_rules:normalized,
+      }).retry(false).abortSignal(abortSignal)
+      if(result.data!==null||result.error!==null||abortSignal.aborted)return null
+      const current=await client.rpc("upt_god_role_rules",{p_token:token,p_role:wanted}).retry(false).abortSignal(abortSignal)
+      return current.error?null:findConfirmedGodRoleRules(current.data,wanted,normalized)
+    },signal).catch(()=>null)
+    if(!confirmed)return studioResponse({error:GOD_ROLE_SAVE_UNCONFIRMED},503)
+    return studioResponse({ok:true,rules:confirmed})
   }catch(error){return studioFailure(error)}
 }

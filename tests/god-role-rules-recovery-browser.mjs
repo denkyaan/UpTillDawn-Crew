@@ -31,13 +31,14 @@ try{
  for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
   const page=await browser.newPage({viewport})
   let staffMode='wrong-role',releaseStaff
-  let writes=0
+  let writes=0, confirmedSave=null, seenDraft=null
   await page.route('**/*',async route=>{
    const url=new URL(route.request().url())
    if(url.origin!==base)return route.abort()
    if(url.pathname!=='/api/god/rules')return route.continue()
-   if(route.request().method()!=='GET'){writes++;return route.fulfill({status:500})}
+   if(route.request().method()!=='GET'){writes++;seenDraft=route.request().postDataJSON();return route.fulfill({status:503})}
    const role=url.searchParams.get('role')
+   if(confirmedSave&&role==='staff')return route.fulfill({json:{rules:[confirmedSave]}})
    if(role==='staff'&&staffMode==='slow'){
     await new Promise(done=>{releaseStaff=done})
     return route.fulfill({json:{rules:[row(role,'Late old result')]}}).catch(()=>{})
@@ -68,6 +69,17 @@ try{
   await page.locator('input[value="Fixture staff"]').waitFor()
   assert.equal(await save.isEnabled(),true)
   assert.equal(writes,0)
+  await page.locator('input[value="Fixture staff"]').fill('New local label')
+  await save.click()
+  await page.getByText('Opslaan kon niet worden bevestigd.',{exact:false}).waitFor()
+  assert.equal(await save.isEnabled(),false)
+  assert.equal(writes,1)
+  assert.equal(seenDraft.rules[0].label,'New local label')
+  assert.equal(await page.locator('input[value="New local label"]').count(),1)
+  confirmedSave=seenDraft.rules[0]
+  await page.getByRole('button',{name:'Status vernieuwen'}).click()
+  await page.getByText('God Mode wijzigingen opgeslagen.').waitFor()
+  assert.equal(writes,1)
   assert.equal(page.url(),base+'/')
   await page.close()
   console.log('PASS role-scoped read, abort and same-page retry on '+viewport.width)

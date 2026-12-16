@@ -5,6 +5,9 @@ import {z} from "zod"
 import {parseCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
+import {GOD_ROLE_SAVE_UNCONFIRMED,findConfirmedGodRoleRules,normalizeGodRoleRules} from "../../../lib/god-role-rule-receipt.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import type {RoleUiRule} from "../../../lib/role-ui.ts"
 import {godRequestCrossSite} from "./native-maker-reads.ts"
 const role=z.enum(["staff","responsible_lead","admin"])
 const condition=z.enum(["always","assigned_event","assigned_workplace_role","event_active","shift_active","never"])
@@ -13,7 +16,7 @@ const rule=z.object({
  label:z.string().max(80),group_key:z.string().max(100),
  visible:z.boolean(),enabled:z.boolean(),
  condition_key:condition,sort_order:z.number().int(),
- settings:z.unknown().optional()
+ settings:z.custom<RoleUiRule["settings"]>().optional()
 })
 const studio=(data:unknown,status=200)=>Response.json(data,{status,headers:{
  "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"
@@ -57,13 +60,19 @@ export async function nativeGodRulesPost(
  try{body=await readStrictJson(request,96_000)}
  catch{return studio({error:"Ongeldige editorgegevens."},400)}
  const parsed=z.object({role,rules:z.array(rule).max(60)}).safeParse(body)
- if(!parsed.success)return studio({error:"Ongeldige editorgegevens."},400)
- const normalized=parsed.data.rules.map((item,index)=>({
-  ...item,role:parsed.data.role,sort_order:(index+1)*10
- }))
- const {error}=await db.rpc("upt_god_save_role_rules",{
-  p_token:auth.token!,p_role:parsed.data.role,p_rules:normalized
- })
- if(error)return studio({error:"God Mode kon de rolregels niet opslaan."},403)
- return studio({ok:true,rules:normalized})
+ const normalized=parsed.success?normalizeGodRoleRules(parsed.data.rules,parsed.data.role):null
+ if(!parsed.success||!normalized)return studio({error:"Ongeldige editorgegevens."},400)
+ if(!normalized.length)return studio({ok:true,rules:[]})
+ const wanted=parsed.data.role
+ const confirmed=await withRequestDeadline(8500,async signal=>{
+  const write=db.rpc("upt_god_save_role_rules",{p_token:auth.token!,p_role:wanted,p_rules:normalized})
+  const withoutRetry=write.retry?.(false)??write
+  const result=await (withoutRetry.abortSignal?.(signal)??withoutRetry)
+  if(result.data!==null||result.error!==null||signal.aborted)return null
+  const read=db.rpc("upt_god_role_rules",{p_token:auth.token!,p_role:wanted})
+  const current=await (read.abortSignal?.(signal)??read)
+  return current.error?null:findConfirmedGodRoleRules(current.data,wanted,normalized)
+ },request.signal).catch(()=>null)
+ if(!confirmed)return studio({error:GOD_ROLE_SAVE_UNCONFIRMED},503)
+ return studio({ok:true,rules:confirmed})
 }

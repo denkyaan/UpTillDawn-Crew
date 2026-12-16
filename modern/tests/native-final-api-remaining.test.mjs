@@ -239,13 +239,15 @@ test("Maker role preview and rule edits require both independent God session and
  const request=(path,body)=>makeRequest(path,"POST",JSON.stringify(body),{
   Cookie:"uptilldawn-god-session=fixture-strong-token"
  })
- let writes=0
+ let writes=0,savedRules=[]
+ const fixtureRule={role:"staff",feature_key:"chat",label:"Fixture",group_key:"work",visible:true,enabled:true,condition_key:"always",sort_order:90,settings:{}}
  const db={rpc:async(name,args)=>{
   if(name==="upt_god_session_valid")return {data:true,error:null}
   if(name==="upt_current_is_owner")return {data:true,error:null}
+  if(name==="upt_god_role_rules")return {data:savedRules,error:null}
   writes++
   if(name==="upt_set_admin_role_mode")return {data:args.p_role,error:null}
-  if(name==="upt_god_save_role_rules")return {data:null,error:null}
+  if(name==="upt_god_save_role_rules"){savedRules=args.p_rules;return {data:null,error:null}}
   throw Error("unexpected RPC "+name)
  }}
  const valid=await nativeGodPreviewRolePost(db,request(
@@ -258,10 +260,10 @@ test("Maker role preview and rule edits require both independent God session and
  ),"uptilldawn-god-session=fixture-strong-token")
  assert.equal(denied.status,400)
  const edited=await nativeGodRulesPost(db,request(
-  "/api/god/rules",{role:"staff",rules:[]}
+  "/api/god/rules",{role:"staff",rules:[fixtureRule]}
  ),"uptilldawn-god-session=fixture-strong-token")
  assert.equal(edited.status,200)
- assert.deepEqual(await edited.json(),{ok:true,rules:[]})
+ assert.deepEqual(await edited.json(),{ok:true,rules:[{...fixtureRule,sort_order:10}]})
  assert.equal(writes,2)
  const noCookie=await nativeGodPreviewRolePost(db,request(
   "/api/god/preview-role",{role:"admin"}
@@ -292,4 +294,31 @@ test("error ingestion strips URL details and never sends database error text to 
  assert.equal(response.status,400)
  assert.equal(input.p_route,"/events")
  assert.equal((await response.json()).error,"Foutrapport kon niet worden opgeslagen.")
+})
+
+test("Maker role-rule saves require a matching read-back and do not retry uncertain writes",async()=>{
+ const row={role:"staff",feature_key:"chat",label:"Changed",group_key:"work",visible:true,enabled:true,condition_key:"always",sort_order:10,settings:{second:1,first:{order:[1,2]}}}
+ for(const scenario of ["good","skipped","transport","wrong-role","wrong-values","bad-void","duplicate"]){
+  const calls=[]
+  const db={rpc:async(name)=>{
+   calls.push(name)
+   if(name==="upt_god_session_valid"||name==="upt_current_is_owner")return {data:true,error:null}
+   if(name==="upt_god_save_role_rules"){
+    if(scenario==="transport")throw Error("Fixture transport closed")
+    return {data:scenario==="bad-void"?undefined:null,error:null}
+   }
+   assert.equal(name,"upt_god_role_rules")
+   const settings={first:{order:[1,2]},second:1}
+   return {data:scenario==="skipped"?[]:[{...row,settings,
+    role:scenario==="wrong-role"?"admin":"staff",enabled:scenario!=="wrong-values"}],error:null}
+  }}
+  const request=new Request("http://127.0.0.1/api/god/rules",{method:"POST",body:JSON.stringify({role:"staff",rules:scenario==="duplicate"?[row,row]:[row]})})
+  const response=await nativeGodRulesPost(db,request,"uptilldawn-god-session=local-test")
+  assert.equal(response.status,scenario==="good"?200:scenario==="duplicate"?400:503,scenario)
+  assert.equal(calls.filter(call=>call==="upt_god_save_role_rules").length,scenario==="duplicate"?0:1)
+  assert.equal(calls.filter(call=>call==="upt_god_role_rules").length,["transport","bad-void","duplicate"].includes(scenario)?0:1)
+  const payload=await response.json()
+  if(scenario==="good")assert.deepEqual(payload,{ok:true,rules:[row]})
+  else assert.equal("ok" in payload,false)
+ }
 })

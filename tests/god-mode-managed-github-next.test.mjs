@@ -6,7 +6,7 @@ import {build} from 'esbuild'
 
 test('Next Maker source and SQL metadata use local read-only access without extending writes',async()=>{
  const {outputFiles}=await build({
-  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {GET as ERRORGET,POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route';export {GET as OVERVIEW} from './app/api/god/overview/route';export {GET as RULES} from './app/api/god/rules/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
+  stdin:{contents:"export {GET,POST} from './app/api/god/source/route';export {GET as SQL,POST as SQLPOST} from './app/api/god/sql/route';export {GET as ERRORGET,POST as ERRORPOST} from './app/api/god/error-reports/route';export {POST as TEXT} from './app/api/god/text-execution/route';export {GET as OVERVIEW} from './app/api/god/overview/route';export {GET as RULES,POST as SAVERULES} from './app/api/god/rules/route'",sourcefile:'maker-next-test.ts',resolveDir:process.cwd()},
   bundle:true,platform:'node',format:'esm',write:false,
   plugins:[{name:'mock-signed-edges',setup(builder){
    const mocks=new Map([
@@ -19,7 +19,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
   }}],
  })
- const {GET,POST,SQL,SQLPOST,ERRORGET,ERRORPOST,TEXT,OVERVIEW,RULES}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+ const {GET,POST,SQL,SQLPOST,ERRORGET,ERRORPOST,TEXT,OVERVIEW,RULES,SAVERULES}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
  const original=globalThis.fetch
  const previousUrl=process.env.NEXT_PUBLIC_SUPABASE_URL
  const sha='a'.repeat(40)
@@ -70,6 +70,25 @@ test('Next Maker source and SQL metadata use local read-only access without exte
     assert.equal(response.status,expected)
     assert.deepEqual(await response.json(),expected===200?{rules:data}:{error:'Rolregels konden niet worden geladen.'})
    }
+   let saves=0
+   for(const status of [200,503]){
+    globalThis.__makerRpc=async(name,args)=>{
+     if(name==='upt_god_save_role_rules'){
+      saves++
+      assert.deepEqual(args,{p_token:'good-cookie',p_role:'admin',p_rules:[roleRow]})
+      return {data:null,error:null}
+     }
+     if(name==='upt_god_role_rules')return {data:status===200?[roleRow]:[],error:null}
+     return originalRoleRpc(name,args)
+    }
+    const result=await SAVERULES(new Request('https://fixture.test/api/god/rules',{
+     method:'POST',body:JSON.stringify({role:'admin',rules:[roleRow]})
+    }))
+    assert.equal(result.status,status)
+    if(status===200)assert.deepEqual(await result.json(),{ok:true,rules:[roleRow]})
+    else assert.equal(Object.hasOwn(await result.json(),'ok'),false)
+   }
+   assert.equal(saves,2)
   }finally{globalThis.__makerRpc=originalRoleRpc}
   const status=await GET(request('?action=connection-status'))
   assert.deepEqual(await status.json(),{credentialStored:false,managedReadStatus:'configured'})
