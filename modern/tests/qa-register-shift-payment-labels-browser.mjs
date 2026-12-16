@@ -32,7 +32,7 @@ const {outputFiles}=await build({
  const [originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits]=data
  const totals={receiptCount:1,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits}
  window.shiftReads=0;window.mutations=0;window.readUnavailable=false
- const load=async()=>{window.shiftReads++;if(window.holdRead)await new Promise(r=>window.finishRead=r);if(window.readUnavailable)throw new Error('test read fault');return {...scope,totals}}
+ const load=async()=>{window.shiftReads++;if(window.holdRead)await new Promise(r=>window.finishRead=r);if(window.readUnavailable)throw new Error('test read fault');return {...scope,totals:window.upperBound?{...totals,originalCashSalesCents:9007199254740987,bookedCashCents:9007199254740991}:totals}}
  const checkout=async()=>{window.mutations++;throw new Error('no sale in UI fixture')}
  const transport={checkout,receipt:async()=>null}
  createRoot(document.querySelector('main')).render(<StaffRegisterShiftPanel {...{actorId,scope,locale,load,transport}} loadCatalogue={async()=>null}/>)
@@ -97,6 +97,17 @@ try{
     await (mobile?refresh.tap():page.keyboard.press('Enter'))
     await panel.waitFor()
     assert.deepEqual(await page.evaluate(()=>[window.shiftReads,window.mutations]),[3,0])
+    if(station!=='bar'){
+     await page.evaluate(()=>window.upperBound=true)
+     await (mobile?refresh.tap():page.keyboard.press('Enter'))
+     await page.waitForFunction(()=>window.shiftReads===4)
+     await panel.waitFor()
+     const localizedEuro=(fraction)=>new Intl.NumberFormat(region,{style:'currency',currency:'EUR'}).formatToParts(90071992547409)
+      .map(part=>part.type==='fraction'?fraction:part.value).join('')
+     assert.equal(await panel.locator('[data-staff-shift-cash]').textContent(),localizedEuro('91'),'recorded cash remains exact at the upper supported bound')
+     if(station==='merch')assert.equal(await panel.locator('[data-staff-shift-before]').textContent(),localizedEuro('87'),'before-rounding amount retains exact cents too')
+     assert.equal(await page.evaluate(()=>window.mutations),0)
+    }
     await evidence?.finish(page)
     console.log(JSON.stringify({locale,mobile,station,correctPaymentLabels:true,readOnlyRecovery:true,stableReloadControl:true}))
    }finally{await context.close()}

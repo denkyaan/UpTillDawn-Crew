@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from 'react'
 import {StaffBarCheckout} from './staff-bar-checkout'
 import {StaffMerchCheckout} from './staff-merch-checkout'
 import {StaffTokenCheckout} from './staff-token-checkout'
-import {readStaffRegisterShift,type StaffRegisterShift} from '../../lib/venue/staff-register-shift'
+import {formatRegisterEuroCents,readStaffRegisterShift,type StaffRegisterShift} from '../../lib/venue/staff-register-shift'
 import type {CheckoutScope,RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
 
 const copy={
@@ -32,7 +32,7 @@ export function StaffRegisterShiftPanel({actorId,scope,locale,loadCatalogue,load
  const mounted=useRef(false)
  const lastStarted=useRef(-Infinity)
  const [title,checking,unavailable,recheck,cash,before,issued,accepted,note]=copy[locale]
- const euro=(n:number)=>new Intl.NumberFormat(locales[locale],{style:'currency',currency:'EUR'}).format(n/100)
+ const euro=(n:number)=>formatRegisterEuroCents(n,locales[locale])
  const vouchers=(n:number)=>new Intl.NumberFormat(locales[locale]).format(n/2)
  async function refresh(){
   if(!mounted.current)return
