@@ -20,7 +20,7 @@ import { workplaceCapacityError, workplaceCapacityIsValid } from '@/lib/workplac
 import { declineRequiresReason } from '@/lib/crew-self-service'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
-import {confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
+import {archiveEventDocumentAndCleanup,confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
 import {confirmWorkAttachment,editWorkWithAttachments,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
@@ -1148,9 +1148,9 @@ export async function createPriceListDocument(fd:FormData){
 export async function archiveEventDocument(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const {data:path,error}=await s.rpc('upt_archive_event_document',{p_document:uuid.parse(fd.get('document_id'))})
- check(error)
- if(path)await s.storage.from('work-media').remove([path])
+ const document=uuid.parse(fd.get('document_id'))
+ await archiveEventDocumentAndCleanup(()=>s.rpc('upt_archive_event_document',{p_document:document}),
+  path=>s.storage.from('work-media').remove([path]))
  await revalidatePath('/events');await revalidatePath('/inventory');await revalidatePath('/portals/administration/modules/documents')
 }
 

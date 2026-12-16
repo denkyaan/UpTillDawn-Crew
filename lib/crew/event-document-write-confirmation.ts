@@ -1,5 +1,6 @@
 import type {Database} from '../../types/crew-database'
 
+import {withRequestDeadline} from '../request-deadline.ts'
 import {parseAcceptLanguage,parseUiLocale} from '../locale-preferences.ts'
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 export const documentConfirmationMessage='Opslaan van het document is niet bevestigd. Herlaad de documentenlijst van dit evenement voordat je opnieuw uploadt.'
@@ -59,4 +60,44 @@ export async function confirmUploadedEventDocument(
      row.file_name===args.p_file_name&&row.file_size_bytes===args.p_file_size_bytes)return
  }catch{/* No further write or cleanup after an uncertain result. */}
  throw new EventDocumentUnconfirmed()
+}
+
+const archiveCopy={
+ nl:["Archivering is niet bevestigd. Vernieuw de documentenlijst voordat je opnieuw archiveert.","Het document is gearchiveerd, maar het bestand opruimen is niet bevestigd. Archiveer het niet opnieuw."],
+ en:["Archiving could not be confirmed. Refresh the document list before trying again.","The document is archived, but file cleanup could not be confirmed. Do not archive it again."],
+ fr:["L’archivage n’est pas confirmé. Actualisez la liste des documents avant de réessayer.","Le document est archivé, mais le nettoyage du fichier n’est pas confirmé. Ne l’archivez pas à nouveau."],
+ de:["Die Archivierung ist nicht bestätigt. Lade die Dokumentliste neu, bevor du es erneut versuchst.","Das Dokument ist archiviert, aber das Aufräumen der Datei ist nicht bestätigt. Archiviere es nicht erneut."],
+} as const
+
+export class EventDocumentArchiveUnconfirmed extends Error{
+ readonly phase:'archive'|'cleanup'
+ constructor(phase:'archive'|'cleanup'){
+  super(archiveCopy.nl[phase==='archive'?0:1]);this.name='EventDocumentArchiveUnconfirmed';this.phase=phase
+ }
+}
+export function eventDocumentArchiveUnconfirmedResponse(request:Request,error:EventDocumentArchiveUnconfirmed){
+ const cookie=request.headers.get('cookie')?.split(';').map(part=>part.trim())
+  .find(part=>part.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
+ const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
+ return Response.json({code:error.phase==='archive'?'document_archive_unconfirmed':'document_cleanup_unconfirmed',
+  error:archiveCopy[locale][error.phase==='archive'?0:1]},{status:409,headers:{'Cache-Control':'private, no-store'}})
+}
+
+// An archive receipt must be the private path issued by the signed RPC.
+// Never repeat archiving or remove anything if that receipt is unconfirmed.
+export async function archiveEventDocumentAndCleanup(
+ archive:()=>PromiseLike<CreateResult>,cleanup:(path:string)=>PromiseLike<{error:unknown}>,
+):Promise<void>{
+ let result:CreateResult
+ try{result=await withRequestDeadline(8000,archive)}catch{throw new EventDocumentArchiveUnconfirmed('archive')}
+ const path=result?.data
+ const parts=typeof path==='string'?path.split('/'):[]
+ if(result?.error||typeof path!=='string'||parts.length!==3||!uuid.test(parts[0])||
+  parts[1]!=='document'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(pdf|docx|pptx|xlsx|txt|csv|jpg|png|webp)$/i.test(parts[2])){
+  throw new EventDocumentArchiveUnconfirmed('archive')
+ }
+ try{
+  const cleanupResult=await withRequestDeadline(6000,()=>cleanup(path))
+  if(cleanupResult.error)throw new Error('Storage cleanup not confirmed')
+ }catch{throw new EventDocumentArchiveUnconfirmed('cleanup')}
 }

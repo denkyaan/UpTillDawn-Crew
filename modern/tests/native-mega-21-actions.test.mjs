@@ -14,6 +14,7 @@ const event="aaaabbbb-cccc-4ddd-8eee-000000000003"
 const workplace="aaaabbbb-cccc-4ddd-8eee-000000000004"
 const task="aaaabbbb-cccc-4ddd-8eee-000000000005"
 const receiptRequest="aaaabbbb-cccc-4ddd-8eee-000000000006"
+const archiveObject=user+"/document/"+task+".pdf"
 const time="2026-12-01T16:00:00+01:00"
 const people=[
  ["promotion-tasks.ts#createPromotionTask",{
@@ -64,7 +65,7 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},assignment,eventReceipt={id:event}}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,eventReceipt={id:event}}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
@@ -99,6 +100,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    if(name==="upt_can_manage_administration")return {data:role==="admin"||owner,error:null}
    if(name==="upt_admin_pending_profiles")return {data:[],error}
    if(name==="upt_require_first_profile")return {data:null,error}
+   if(name==="upt_archive_event_document")return {data:archiveObject,error}
    if(name==="upt_create_qr_resource")return {data:"a".repeat(20),error}
    if(name==="upt_admin_set_personnel_roles_if_current")return {data:{roleOne:args.p_role_one,roleTwo:args.p_role_two},error}
    if(name==="upt_admin_receive_inventory_batch")return {data:1,error}
@@ -109,7 +111,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    return {data:null,error}
   },
   from:table=>{calls.push(["from",table]);return query(table)},
-  storage:{from:bucket=>({remove:async(paths)=>{calls.push(["storage-remove",bucket,paths]);return {error:null}}})}
+  storage:{from:bucket=>({remove:async(paths)=>{calls.push(["storage-remove",bucket,paths]);return {error:removalError}}})}
  }
  return {db,calls}
 }
@@ -455,5 +457,34 @@ test("Main event edit returns success only on positive exact-row evidence",async
   assert.deepEqual([writes[0][2].latitude,writes[0][2].longitude],[0,4.5])
   const envelope=await response.json()
   assert.equal(envelope.refresh===true,status===200)
+ }
+})
+
+test("event document archive without a confirmation never reports success or tries storage removal",async()=>{
+ const requested={document_id:task}
+ for(const data of [null,undefined,"",{path:"unused fixture"}]){
+  const f=fixture({rpcResults:{upt_archive_event_document:{data,error:null}}})
+  const response=await megaOperationsResponse(request("uptilldawn.ts#archiveEventDocument",requested),f.db,id("uptilldawn.ts#archiveEventDocument"))
+  assert.equal(response.status,409)
+  assert.deepEqual(f.calls.filter(call=>call[0]==="rpc"&&call[1]==="upt_archive_event_document"),
+   [["rpc","upt_archive_event_document",{p_document:task}]])
+  assert.ok(!f.calls.some(call=>call[0]==="storage-remove"))
+ }
+})
+
+
+test("confirmed event archive cleans the exact returned object once and describes cleanup failure separately",async()=>{
+ const requested={document_id:task}
+ for(const error of [null,{message:"private fixture"}]){
+  const f=fixture({removalError:error})
+  const response=await megaOperationsResponse(request("uptilldawn.ts#archiveEventDocument",requested),f.db,id("uptilldawn.ts#archiveEventDocument"))
+  assert.equal(response.status,error?409:200)
+  assert.deepEqual(f.calls.filter(call=>call[0]==="storage-remove"),[["storage-remove","work-media",[archiveObject]]])
+  assert.equal(f.calls.filter(call=>call[1]==="upt_archive_event_document").length,1)
+  if(error){
+   const value=await response.json()
+   assert.equal(value.code,"document_cleanup_unconfirmed")
+   assert.doesNotMatch(value.error,/private fixture/)
+  }
  }
 })

@@ -23,9 +23,10 @@ const stubs={
 }
 async function loadHandlers(){
  const {outputFiles}=await build({
-  stdin:{contents:`export { ${names.join(',')} } from './lib/actions/uptilldawn.ts';
+  stdin:{contents:`export { ${names.join(',')}, archiveEventDocument } from './lib/actions/uptilldawn.ts';
    export {nativeWaveNineResponse as nativeText} from './modern/src/api/native-wave-nine-safe-actions.ts';
-   export {finalCrewActionResponse as nativeFile} from './modern/src/api/native-final-crew-actions.ts';`,resolveDir:process.cwd()},
+   export {finalCrewActionResponse as nativeFile} from './modern/src/api/native-final-crew-actions.ts';
+   export {megaOperationsResponse as nativeArchive} from './modern/src/api/native-mega-operations-actions.ts';`,resolveDir:process.cwd()},
   platform:'node',bundle:true,format:'cjs',write:false,packages:'external',
   plugins:[{name:'document-test-adapters',setup(b){
    b.onResolve({filter:/^@\//},p=>Object.hasOwn(stubs,p.path)?{path:p.path,namespace:'document-stub'}:
@@ -71,7 +72,18 @@ function fixture(mode){
    calls.push(['upload',object]);uploads.add(object)
    return Response.json({Key:'work-media/'+object})
   }
+  if(path.endsWith('/upt_archive_event_document')){
+   assert.deepEqual(JSON.parse(options.body),{p_document:receipt})
+   calls.push(['archive'])
+   return Response.json(mode==='archive-missing'?null:mode==='archive-invalid'?{unconfirmed:true}:actor+'/document/'+receipt+'.txt')
+  }
   if(path==='/storage/v1/object/work-media'&&options.method==='DELETE'){
+   if(mode.startsWith('archive-')){
+    const args=JSON.parse(options.body)
+    calls.push(['archived-delete',args])
+    assert.deepEqual(args.prefixes,[actor+'/document/'+receipt+'.txt'])
+    return mode==='archive-cleanup-error'?Response.json({message:'private storage fixture'},403):Response.json([])
+   }
    calls.push(['delete'])
    for(const p of JSON.parse(options.body).prefixes)uploads.delete(p)
    return Response.json([])
@@ -148,4 +160,33 @@ test('Both document action runtimes preserve the object on a lost response and o
    finally{delete globalThis.__documentFixtureClient}
   }
  })
+})
+
+test('Both document runtimes distinguish uncertain archival from post-archive cleanup failure',async()=>{
+ const h=await loadHandlers()
+ const labels={nl:'Het document is gearchiveerd',en:'The document is archived',fr:'Le document est archivé',de:'Das Dokument ist archiviert'}
+ for(const mode of ['archive-ok','archive-missing','archive-invalid','archive-cleanup-error']){
+  for(const lang of Object.keys(labels)){
+   const fd=new FormData()
+   fd.set('document_id',receipt)
+   const {db,calls}=fixture(mode)
+   const [req,id]=request('archiveEventDocument',fd,lang)
+   const phase=mode==='archive-ok'?null:mode==='archive-cleanup-error'?'cleanup':'archive'
+   const response=await h.nativeArchive(req,db,id)
+   assert.equal(response.status,phase?409:200,mode)
+   if(phase){
+    const result=await response.json()
+    assert.equal(result.code,'document_'+phase+'_unconfirmed')
+    if(phase==='cleanup')assert.ok(result.error.startsWith(labels[lang]))
+   }
+   assert.deepEqual(calls.map(x=>x[0]),phase==='archive'?['archive']:['archive','archived-delete'])
+   const next=fixture(mode)
+   globalThis.__documentFixtureClient=next.db
+   try{
+    if(phase)await assert.rejects(h.archiveEventDocument(fd),{name:'EventDocumentArchiveUnconfirmed',phase})
+    else await h.archiveEventDocument(fd)
+    assert.deepEqual(next.calls,calls)
+   }finally{delete globalThis.__documentFixtureClient}
+  }
+ }
 })

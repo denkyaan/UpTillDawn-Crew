@@ -1,4 +1,5 @@
 import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure} from "../../../lib/qr-resource-registration.ts"
+import {archiveEventDocumentAndCleanup,EventDocumentArchiveUnconfirmed,eventDocumentArchiveUnconfirmedResponse} from "../../../lib/crew/event-document-write-confirmation.ts"
 import {assetMaintenanceTimestamp} from '../../../lib/administration/asset-maintenance-clock.ts'
 import {confirmedNotificationInboxCount,notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
 // Wave seven B: ten direct-table and post-RPC original admin/crew operations.
@@ -126,11 +127,9 @@ export async function megaOperationsResponse(
     return done()
    }
    case "archiveEventDocument":{
-    const {data:path,error}=await client.rpc("upt_archive_event_document",{
-     p_document:uuid(fd.get("document_id"))
-    })
-    if(error)throw Error("Event document archive rejected")
-    if(path)await client.storage.from("work-media").remove([path])
+    const document=uuid(fd.get("document_id"))
+    await archiveEventDocumentAndCleanup(()=>client.rpc("upt_archive_event_document",{p_document:document}),
+     path=>client.storage.from("work-media").remove([path]))
     return done()
    }
    case "removeTaskAssignment":{
@@ -183,6 +182,7 @@ export async function megaOperationsResponse(
   }
   return failure(404,"unknown_action")
  }catch(error){
+  if(error instanceof EventDocumentArchiveUnconfirmed)return eventDocumentArchiveUnconfirmedResponse(req,error)
   if(error instanceof QrRegistrationFailure)return qrRegistrationFailure(req,error)
   return failure(422,"action_failed")
  }
