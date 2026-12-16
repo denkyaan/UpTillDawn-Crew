@@ -1,3 +1,4 @@
+import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {makerReportListLimit,validExactMakerReport,validMakerReportList} from "../../../lib/god-mode-error-triage.ts"
 // Original Maker/God Mode read paths extracted from Next. Every request still
@@ -31,8 +32,9 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
  const token=tokenFrom(cookieHeader)
  if(!token)return studioMessage("Meld opnieuw aan bij God Mode.",401)
  try{
-  const {data:valid,error:sessionError}=await db.rpc("upt_god_session_valid",{p_token:token})
-  if(sessionError||valid!==true)return studioMessage("God Mode sessie verlopen.",401)
+  const state=await godSessionState(()=>db.rpc("upt_god_session_valid",{p_token:token}),request.signal)
+  if(state==="unavailable")return studioMessage(GOD_SESSION_UNAVAILABLE,503)
+  if(state==="expired")return studioMessage("God Mode sessie verlopen.",401)
   const url=new URL(request.url)
   if(path==="/api/god/automation-rules"){
    const {data:owner,error:ownerError}=await db.rpc("upt_current_is_owner")

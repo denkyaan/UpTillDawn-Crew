@@ -1,3 +1,4 @@
+import {GOD_SESSION_UNAVAILABLE,godSessionState} from '@/lib/god-session-check'
 import {getCloudflareContext} from '@opennextjs/cloudflare'
 import type {ManagedGodGitHubBindings} from '@/lib/god-managed-github-read'
 import {ManagedGodGitHubError} from '@/lib/god-github-installation'
@@ -7,7 +8,8 @@ import { STUDIO_REPOSITORY } from '@/lib/god-studio'
 import { canReadPublicRepository, githubRetryHeaders, godGitHubRequest, GodGitHubError, godBoundedJson, publicGodRepositoryReader, validGodGitHubPath } from '@/lib/god-github-read'
 
 export class StudioError extends Error {
-  constructor(message: string, public status = 400) { super(message) }
+  readonly status: number
+  constructor(message: string, status = 400) { super(message); this.status=status }
 }
 
 export async function authorizeStudio(request: Request) {
@@ -18,8 +20,9 @@ export async function authorizeStudio(request: Request) {
   const token = (await cookies()).get('uptilldawn-god-session')?.value
   if (!token) throw new StudioError('Meld opnieuw aan bij God Mode.', 401)
   const client = await createClient()
-  const {data, error} = await client.rpc('upt_god_session_valid', {p_token: token})
-  if (error || data !== true) throw new StudioError('God Mode sessie verlopen.', 401)
+  const state=await godSessionState(signal=>client.rpc('upt_god_session_valid',{p_token:token}).retry(false).abortSignal(signal),request.signal)
+  if(state==='unavailable')throw new StudioError(GOD_SESSION_UNAVAILABLE,503)
+  if(state==='expired')throw new StudioError('God Mode sessie verlopen.',401)
   return {client, token}
 }
 

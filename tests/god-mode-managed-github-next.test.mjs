@@ -11,7 +11,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   plugins:[{name:'mock-signed-edges',setup(builder){
    const mocks=new Map([
     ['next/headers','export const cookies=async()=>({get:()=>globalThis.__makerCookie ? {value:globalThis.__makerCookie} : undefined})'],
-    ['@/lib/supabase/crew-server','export const createClient=async()=>({rpc:async(name,body)=>globalThis.__makerRpc(name,body)})'],
+    ['@/lib/supabase/crew-server','export const createClient=async()=>({rpc:(name,body)=>{const result=globalThis.__makerRpc(name,body);return Object.assign(result,{retry:()=>result,abortSignal:()=>result})}})'],
     ['@opennextjs/cloudflare','export const getCloudflareContext=()=>({env:globalThis.__makerBindings})'],
    ])
    builder.onResolve({filter:/^(next\/headers|@\/lib\/supabase\/crew-server|@opennextjs\/cloudflare)$/},args=>({path:args.path,namespace:'maker-test-runtime'}))

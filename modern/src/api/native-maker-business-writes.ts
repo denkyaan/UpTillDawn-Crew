@@ -1,3 +1,4 @@
+import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {godAutomationRuleArgs,godAutomationRuleFields,parseGodAutomationRuleUpdate} from "../../../lib/god-automation-rule-update.ts"
 import {validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
@@ -33,8 +34,9 @@ async function authorized(db:SupabaseClient,request:Request,cookies:string,envir
  if(godRequestCrossSite(request))throw new SourceError("Ongeldige oorsprong.",403)
  const token=parseCookieHeader(cookies).find(c=>c.name==="uptilldawn-god-session")?.value
  if(!token)throw new SourceError("Meld opnieuw aan bij God Mode.",401)
- const result=await db.rpc("upt_god_session_valid",{p_token:token})
- if(result.error||result.data!==true)throw new SourceError("God Mode sessie verlopen.",401)
+ const state=await godSessionState(()=>db.rpc("upt_god_session_valid",{p_token:token}),request.signal)
+ if(state==="unavailable")throw new SourceError(GOD_SESSION_UNAVAILABLE,503)
+ if(state==="expired")throw new SourceError("God Mode sessie verlopen.",401)
  return token
 }
 async function makerBody(request:Request,max=32_768){

@@ -1,3 +1,4 @@
+import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {readGodSourceWorkflowChecks} from "../../../lib/god-studio-workflow-checks.ts"
 import {godSqlDiagnosticRequest,godSqlDiagnosticResult} from '../../../lib/god-managed-sql.ts'
 import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,godGitHubConnectionStatus,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
@@ -51,8 +52,9 @@ async function godToken(db:Db,request:Request,cookies:string,env:Env){
  if(invalidOrigin(request))throw new StudioError("Ongeldige oorsprong.",403)
  const token=parseCookieHeader(cookies).find(x=>x.name==="uptilldawn-god-session")?.value
  if(!token)throw new StudioError("Meld opnieuw aan bij God Mode.",401)
- const {data,error}=await db.rpc("upt_god_session_valid",{p_token:token})
- if(error||data!==true)throw new StudioError("God Mode sessie verlopen.",401)
+ const state=await godSessionState(()=>db.rpc("upt_god_session_valid",{p_token:token}),request.signal)
+ if(state==="unavailable")throw new StudioError(GOD_SESSION_UNAVAILABLE,503)
+ if(state==="expired")throw new StudioError("God Mode sessie verlopen.",401)
  return token
 }
 export async function makerBoundedJson(response:Response,limit=6_000_000):Promise<unknown>{
