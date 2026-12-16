@@ -1,4 +1,6 @@
 'use server'
+
+import {priceListDocumentTitle} from '@/lib/crew/price-list-document-title'
 import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
 import {confirmInventoryWrite} from '@/lib/crew/inventory-write-receipt'
@@ -1126,7 +1128,7 @@ export async function createPriceListTextEntry(fd:FormData){
  if(!workplace?.is_active||workplace.event_id!==eventId)throw new Error('Werkplek niet gevonden.')
  const storagePath=`${user.id}/document/${crypto.randomUUID()}.txt`
  const body=new Blob([content],{type:'text/plain'})
- const title=text.parse('Prijslijst · '+workplaceName)
+ const title=text.parse(priceListDocumentTitle(workplaceName))
  const args={
   p_event:eventId,p_workplace:workplaceId,p_kind:'technical',p_audience:'employee',
   p_title:title,p_description:content.slice(0,2000),p_storage_path:storagePath,
@@ -1143,7 +1145,7 @@ export async function createPriceListDocument(fd:FormData){
  const workplaceName=z.string().trim().min(1).max(200).parse(fd.get('workplace_name'))
  fd.set('kind','technical')
  fd.set('audience','employee')
- fd.set('title','Prijslijst · '+workplaceName)
+ fd.set('title',priceListDocumentTitle(workplaceName))
  fd.set('description','Actuele prijslijst voor '+workplaceName+'.')
  fd.set('offline_critical','on')
  await createEventDocument(fd)

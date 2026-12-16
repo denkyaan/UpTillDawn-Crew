@@ -1,3 +1,5 @@
+
+import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
 import {saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
 import {confirmWorkAttachment,editWorkWithAttachments,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
@@ -196,7 +198,7 @@ async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean){
   const name=title.parse(fd.get("workplace_name"))
   fd.set("kind","technical")
   fd.set("audience","employee")
-  fd.set("title","Prijslijst · "+name)
+  fd.set("title",priceListDocumentTitle(name))
   fd.set("description","Actuele prijslijst voor "+name+".")
   fd.set("offline_critical","on")
  }

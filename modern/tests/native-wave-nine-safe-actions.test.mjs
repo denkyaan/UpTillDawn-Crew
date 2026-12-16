@@ -187,3 +187,15 @@ test("public deployed Worker rejects all four actions before any backend call",a
   assert.deepEqual(await res.json(),{error:"migration_writes_disabled"})
  }
 })
+test('a typed price list also saves when its valid workplace label uses all 200 units',async()=>{
+ const [name,fields]=cases[1]
+ const f=fixture()
+ const response=await nativeWaveNineResponse(post(name,{...fields,workplace_name:'A'.repeat(187)+'🌙'+'B'.repeat(11)}),f.db,"lib/actions/"+name)
+ assert.equal(response.status,200)
+ const writes=f.calls.filter(c=>c[0]==="rpc"&&c[1]==="upt_create_event_document")
+ assert.equal(writes.length,1)
+ const args=writes[0][2]
+ assert.ok(args.p_title.startsWith("Prijslijst · "))
+ assert.ok(args.p_title.length<=200&&args.p_title.isWellFormed())
+ assert.equal(args.p_workplace,workplace)
+})
