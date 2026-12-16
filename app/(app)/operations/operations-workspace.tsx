@@ -189,12 +189,13 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const assignmentsUnavailable=Boolean(driverWork&&(driverAssignments?.error||!Array.isArray(driverAssignments?.data)))
   // An incomplete event-wide list doesn't disprove the one linked active trip.
   // Check its exact assignment through the same signed actor and event scope.
-  const exactAssignment=assignmentsUnavailable&&driverWork&&activeRide
+  const activeRideTaskId=activeRide?.task_id
+  const exactAssignment=assignmentsUnavailable&&driverWork&&activeRideTaskId
     ?await withRequestDeadline(2000,signal=>s.from('task_assignments').select('task_id,tasks!inner(event_id)')
-      .eq('task_id',activeRide.task_id).eq('user_id',current.id).eq('tasks.event_id',driverWork.event_id)
+      .eq('task_id',activeRideTaskId).eq('user_id',current.id).eq('tasks.event_id',driverWork.event_id)
       .abortSignal(signal).maybeSingle()).catch(()=>null)
     :null
-  const exactActiveTask=exactAssignment&&!exactAssignment.error&&exactAssignment.data?.task_id===activeRide?.task_id
+  const exactActiveTask=exactAssignment&&!exactAssignment.error&&exactAssignment.data?.task_id===activeRideTaskId
     ?exactAssignment.data?.task_id:null
   const assignedDriverTaskIds=[...new Set(assignmentsUnavailable
     ?exactActiveTask?[exactActiveTask]:[]

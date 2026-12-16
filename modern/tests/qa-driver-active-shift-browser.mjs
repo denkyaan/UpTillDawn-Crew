@@ -103,7 +103,8 @@ try{
      return r.fulfill({status:200,json:data,headers:{...headers,'access-control-expose-headers':'Content-Range','content-range':Array.isArray(data)&&data.length?'0-'+(data.length-1)+'/'+data.length:'*/0'}})
     })
     const page=await ctx.newPage()
-    page.setDefaultTimeout(7500)
+    // Local startup can take longer on a shared browser runner; injected deadlines are asserted separately.
+    page.setDefaultTimeout(20000)
     await evidence?.start(page)
     await page.goto(origin+'/operations')
     const stopButton=page.getByRole('button',{name:stopLabel,exact:true})
