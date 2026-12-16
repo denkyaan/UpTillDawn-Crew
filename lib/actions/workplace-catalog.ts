@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { eventWorkplaceRecoveryPath } from '@/lib/events/event-command-navigation'
 
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
+import { confirmWorkplaceCatalogCreation } from '@/lib/events/workplace-catalog-creation-receipt'
 import { syncFutureWorkplaceCatalog } from '@/lib/events/workplace-catalog-sync'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -55,15 +56,15 @@ async function refresh(){
 export async function createCatalogWorkplace(fd:FormData){
   const s=await adminClient()
   const c=capacity(fd)
-  const {error}=await s.rpc('upt_create_workplace_catalog',{
+  const receipt=await confirmWorkplaceCatalogCreation(signal=>s.rpc('upt_create_workplace_catalog',{
     p_name:text.parse(fd.get('name')),
     p_description:String(fd.get('description')||'').trim().slice(0,1000)||undefined,
     p_sort_order:z.coerce.number().int().min(0).max(10000).parse(fd.get('sort_order')||0),
     p_minimum_staff:c.minimum,
     p_target_staff:c.target,
     p_maximum_staff:c.maximum,
-  })
-  if(error)throw new Error(error.message)
+  }).abortSignal(signal))
+  if(!receipt)throw new Error('Toevoegen aan de standaardinventaris is geweigerd.')
   await finishCatalogSave(s)
 }
 
@@ -86,13 +87,13 @@ export async function updateCatalogWorkplace(fd:FormData){
 
 export async function createCatalogItem(fd:FormData){
   const s=await adminClient()
-  const {error}=await s.rpc('upt_create_workplace_catalog_item',{
+  const receipt=await confirmWorkplaceCatalogCreation(signal=>s.rpc('upt_create_workplace_catalog_item',{
     p_workplace:uuid.parse(fd.get('workplace_id')),
     p_name:text.parse(fd.get('name')),
     p_category:String(fd.get('category')||'').trim().slice(0,120)||undefined,
     p_quantity:z.coerce.number().int().min(0).max(100000).parse(fd.get('quantity')||0),
-  })
-  if(error)throw new Error(error.message)
+  }).abortSignal(signal))
+  if(!receipt)throw new Error('Toevoegen aan de standaardinventaris is geweigerd.')
   await finishCatalogSave(s)
 }
 

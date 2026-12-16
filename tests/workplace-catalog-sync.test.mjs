@@ -56,7 +56,8 @@ function fixture(t,state){
    if(name==='upt_is_approved')return Promise.resolve({data:true,error:null})
    if(name==='upt_is_admin')return Promise.resolve({data:state.admin!==false,error:null})
    if(name==='upt_sync_workplace_catalog_to_event')return response(state.eventError&&args.p_event===event?{error:{message:'fixture unavailable'}}:ok)
-   return Promise.resolve(state.primaryError?{error:{message:'fixture refused'}}:ok)
+   const data=Object.hasOwn(state,'receipt')?state.receipt:id(4)
+   return response(state.primaryError?{data:null,error:{code:'P0001',message:'fixture refused'}}:{data,error:null})
   },
   from:()=>({select:(cols,options)=>{
    assert.equal(cols,'id');assert.deepEqual(options,{count:'exact'})
@@ -93,9 +94,32 @@ for(const state of [{listError:true},{eventError:true}]){
 test('a refused catalog write or unauthorized retry does not execute event sync',async t=>{
  const state={primaryError:true}
  const f=fixture(t,state)
- await assert.rejects(actions.createCatalogWorkplace(catalog()),/fixture refused/)
+ await assert.rejects(actions.createCatalogWorkplace(catalog()),/standaardinventaris is geweigerd/)
  state.admin=false
  await assert.rejects(actions.syncCatalogToEvent(retry()),/Geen toegang/)
  assert.equal(f.calls.some(([name])=>name==='upt_sync_workplace_catalog_to_event'),false)
  assert.deepEqual(f.notices,[])
+})
+
+for(const [method,rpc] of [
+ ['createCatalogWorkplace','upt_create_workplace_catalog'],
+ ['createCatalogItem','upt_create_workplace_catalog_item'],
+]){
+ test(method+' does not list or sync events and does not refresh after an unconfirmed write',async t=>{
+  const f=fixture(t,{receipt:null})
+  const form=catalog();form.set('workplace_id',id(5));form.set('quantity','3')
+  await assert.rejects(actions[method](form),/Controleer de standaardinventaris/)
+  assert.deepEqual(f.calls.map(([name])=>name),['upt_is_approved','upt_is_admin',rpc])
+  assert.deepEqual(f.notices,[])
+  assert.deepEqual(f.paths,[])
+ })
+}
+test('catalog create with lost response is bounded and never retries',async()=>{
+ const {confirmWorkplaceCatalogCreation}=await import('../lib/events/workplace-catalog-creation-receipt.ts')
+ let captured,calls=0
+ await assert.rejects(confirmWorkplaceCatalogCreation(signal=>{
+  calls++;captured=signal;return new Promise(()=>{})
+ },{budget:10}),/standaardinventaris/)
+ assert.equal(calls,1)
+ assert.equal(captured.aborted,true)
 })

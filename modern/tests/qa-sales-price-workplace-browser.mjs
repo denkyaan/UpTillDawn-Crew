@@ -35,6 +35,7 @@ const event={id:eventId,name:'Synthetic event',status:'draft',start_at:'2034-01-
 const drinks='84359cfb-67c5-4579-8994-efc8b7b589c8'
 const custom='84359cfb-67c5-4579-8994-efc8b7b589c9'
 const inactive='84359cfb-67c5-4579-8994-efc8b7b589ca'
+const confirmOnly=process.env.UPT_PRICE_WORKPLACE_CONFIRMED_ONLY==='1'
 const names={nl:'Drank',en:'Drinks',fr:'Boissons',de:'Getränke'}
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'sales-price-workplace-names-routed',
@@ -54,6 +55,7 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     const docs=[],writes=[],attempts=[]
+    let releaseSave
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
     const messages={
@@ -69,6 +71,10 @@ try{
       assert.ok(file||action==='lib/actions/uptilldawn.ts#createPriceListTextEntry')
       assert.match(r.request().postData()??'',file?/price-fixture\.txt/:/Draft price 123/)
       attempts.push(action)
+      if(confirmOnly){
+       await new Promise(resolve=>{releaseSave=resolve})
+       return r.fulfill({json:{value:["undefined"],refresh:true}})
+      }
       return r.fulfill({status:409,json:{code:'document_unconfirmed',error:messages[locale]}})
      }
      if(url.origin!==database)return r.fulfill({status:404,json:{}})
@@ -107,28 +113,56 @@ try{
      const textField=panel.locator('[name=price_list_text]')
      const submit=panel.locator('form').filter({has:page.locator('[name=price_list_text]')}).getByRole('button')
      await textField.fill('Draft price 123')
-     const [attempt]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/migration/actions'),
-      mobile?submit.tap():submit.click()])
-     assert.equal(attempt.status(),409)
-     await panel.getByRole('alert').filter({hasText:messages[locale]}).waitFor({timeout:2200})
-     assert.equal(await textField.inputValue(),'Draft price 123')
      const fileField=panel.locator('[name=document]')
      const upload=panel.locator('form').filter({has:page.locator('[name=document]')}).locator('button')
+     async function submitFixture(button,action){
+      const response=page.waitForResponse(r=>r.request().headers()['x-uptilldawn-action-hint']?.endsWith('#'+action))
+      if(!confirmOnly){
+       const [res]=await Promise.all([response,mobile?button.tap():button.click()])
+       return res
+      }
+      try{
+       await (mobile?button.tap():button.click())
+       await page.waitForFunction(()=>document.querySelector('[data-tour="price-lists"] form[aria-busy="true"]'))
+       assert.equal(await button.isDisabled(),true)
+       for(let i=0;i<100&&!releaseSave;i++)await new Promise(resolve=>setTimeout(resolve,20))
+       assert.equal(typeof releaseSave,'function')
+       releaseSave()
+       releaseSave=null
+       return await response
+      }catch(error){releaseSave?.();await response.catch(()=>null);throw error}
+     }
+     const attempt=await submitFixture(submit,'createPriceListTextEntry')
+     assert.equal(attempt.status(),confirmOnly?200:409)
+     if(!confirmOnly){
+      await panel.getByRole('alert').filter({hasText:messages[locale]}).waitFor({timeout:2200})
+      assert.equal(await textField.inputValue(),'Draft price 123')
+     }else{
+      await page.waitForFunction(()=>document.querySelector('[name=price_list_text]')?.value==='')
+      await textField.waitFor()
+      assert.equal(await panel.getByRole('alert').filter({hasText:messages[locale]}).count(),0)
+     }
      await fileField.setInputFiles({name:'price-fixture.txt',mimeType:'text/plain',buffer:Buffer.from('Fictitious file')})
-     const [fileAttempt]=await Promise.all([
-      page.waitForResponse(r=>r.request().headers()['x-uptilldawn-action-hint']?.endsWith('#createPriceListDocument')),
-      mobile?upload.tap():upload.click(),
-     ])
-     assert.equal(fileAttempt.status(),409)
-     await panel.locator('form').filter({has:page.locator('[name=document]')}).getByRole('alert').filter({hasText:messages[locale]}).waitFor()
-     assert.equal(await fileField.evaluate(input=>input.files[0]?.name),'price-fixture.txt')
+     const fileAttempt=await submitFixture(upload,'createPriceListDocument')
+     assert.equal(fileAttempt.status(),confirmOnly?200:409)
+     if(!confirmOnly){
+      await panel.locator('form').filter({has:page.locator('[name=document]')}).getByRole('alert').filter({hasText:messages[locale]}).waitFor()
+      assert.equal(await fileField.evaluate(input=>input.files[0]?.name),'price-fixture.txt')
+     }else{
+      await page.waitForFunction(()=>document.querySelector('[data-tour="price-lists"] [name=document]')?.files.length===0)
+      assert.equal(await panel.getByRole('alert').filter({hasText:messages[locale]}).count(),0)
+     }
      assert.equal(attempts.length,portal==='/sales'?2:4)
      assert.equal(page.url(),base+'&workplace='+custom)
-     console.log('PASS price-list text and file uncertainty stays in form, same route and draft',locale,mobile?'mobile':'desktop',portal)
+     console.log(confirmOnly?'PASS confirmed price-list text and file clear once without changing route':'PASS price-list text and file uncertainty stays in form, same route and draft',locale,mobile?'mobile':'desktop',portal)
      const before=docs.length
      await go(base+'&workplace='+inactive)
      assert.equal(await panel.locator('[name=price_list_text]').count(),0)
-     assert.equal(docs.length,before)
+     // A confirmed save invalidates the previous list. Its late refresh may arrive
+     // during navigation; the inactive workplace itself must never be queried.
+     if(!confirmOnly)assert.equal(docs.length,before)
+     else assert.ok(docs.slice(before).every(query=>
+      query[0]==='eq.'+eventId&&query[1]==='in.('+custom+')'))
      assert.deepEqual(writes,[])
      await evidence?.finish(page)
      console.log('PASS price lists for localized Drinks and selected custom active workplaces',locale,mobile?'mobile':'desktop',portal)

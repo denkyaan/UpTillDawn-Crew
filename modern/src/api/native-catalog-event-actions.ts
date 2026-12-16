@@ -6,6 +6,7 @@ import {z} from "zod"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {nativeCatalogSyncResponse} from "./native-workplace-catalog-sync.ts"
 import {confirmEventConfiguration,eventConfigurationUnconfirmedResponse,EventConfigurationUnconfirmed} from "../../../lib/events/event-configuration-receipt.ts"
+import {confirmWorkplaceCatalogCreation,WorkplaceCatalogCreationUnconfirmed,workplaceCatalogCreationUnconfirmedResponse} from "../../../lib/events/workplace-catalog-creation-receipt.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
@@ -189,7 +190,13 @@ export async function nativeCatalogActionResponse(
   if(command.post==="read-workplace")
    command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string)
   const newConfiguration=command.rpc==="upt_duplicate_event"||command.rpc==="upt_capture_event_template"||command.rpc==="upt_apply_event_template_v2"
-  const outcome=newConfiguration
+  const newCatalogEntry=command.rpc==="upt_create_workplace_catalog"||command.rpc==="upt_create_workplace_catalog_item"
+  const outcome=newCatalogEntry
+   ?{data:await confirmWorkplaceCatalogCreation(signal=>{
+    const pending=db.rpc(command.rpc,command.args)
+    return (pending as typeof pending&{abortSignal?:(signal:AbortSignal)=>typeof pending}).abortSignal?.(signal)??pending
+   },{signal:request.signal}),error:null}
+   :newConfiguration
    ?{data:await confirmEventConfiguration(()=>db.rpc(command.rpc,command.args),{
     signal:request.signal,sourceId:command.rpc==="upt_duplicate_event"?String(command.args.p_event):undefined,
    }),error:null}
@@ -197,7 +204,7 @@ export async function nativeCatalogActionResponse(
    ?{data:await requireChecklistCreation(()=>db.rpc(command.rpc,command.args)),error:null}
    :await db.rpc(command.rpc,command.args)
   const {data,error}=outcome
-  if(error||((newConfiguration||command.post==="read-workplace")&&!data))return fail(422,"action_failed")
+  if(error||((newConfiguration||newCatalogEntry||command.post==="read-workplace")&&!data))return fail(422,"action_failed")
   if(command.post==="sync-created"){
    if(!data)return fail(422,"action_failed")
    const eventId=uuid.parse(data)
@@ -208,6 +215,7 @@ export async function nativeCatalogActionResponse(
   }else if(command.post==="sync-future")return nativeCatalogSyncResponse(db,false)
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
  }catch(error){
+  if(error instanceof WorkplaceCatalogCreationUnconfirmed)return workplaceCatalogCreationUnconfirmedResponse(request)
   if(error instanceof EventConfigurationUnconfirmed)return eventConfigurationUnconfirmedResponse(request)
   return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):fail(422,"action_failed")
  }

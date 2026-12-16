@@ -90,7 +90,7 @@ function post(key,fields={},options={}){
 function fixture({
  signed=true,approved=true,admin=true,blocked=false,role="responsible_lead",
  effectiveRole=role,events=[{id:event},{id:other}],workplaceEvent=event,
- businessError=null,createdEvent=created,createdChecklist=created,catalogError=null,futureError=null
+ businessError=null,createdEvent=created,createdChecklist=created,createdCatalogEntry=created,catalogError=null,futureError=null
 }={}){
  const calls=[]
  const db={
@@ -102,6 +102,7 @@ function fixture({
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked,role}],error:null}
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
    if(name==="upt_sync_workplace_catalog_to_event"&&catalogError)return {data:null,error:catalogError}
+   if(["upt_create_workplace_catalog","upt_create_workplace_catalog_item"].includes(name))return {data:businessError?null:createdCatalogEntry,error:businessError}
    if(name==="upt_create_operational_checklist")return {data:businessError?null:createdChecklist,error:businessError}
    if(["upt_apply_event_template_v2","upt_capture_event_template","upt_duplicate_event"].includes(name))return {data:businessError?null:createdEvent,error:businessError}
    return {data:null,error:businessError&&name!=="upt_sync_workplace_catalog_to_event"?businessError:null}
@@ -326,3 +327,20 @@ test("a missing checklist creation receipt does not report success or replay",as
  assert.equal((await response.json()).code,"checklist_creation_unconfirmed")
  assert.equal(f.calls.filter(([label])=>label==="upt_create_operational_checklist").length,1)
 })
+
+for(const [name,fields,rpc] of cases.filter(([, ,rpc])=>rpc.startsWith("upt_create_workplace_catalog"))){
+ const key=id(name)
+ for(const [data,locale,expected] of [
+  [null,"nl",/standaardinventaris/],[{},"fr",/inventaire standard/],
+  ["not-saved","en",/standard inventory/],["00000000-0000-0000-0000-000000000000","de",/Standardinventar/],
+ ])test(name+" refuses an unconfirmed "+locale+" creation before event synchronization",async()=>{
+  const {db,calls}=fixture({createdCatalogEntry:data})
+  const result=await nativeCatalogActionResponse(post(key,fields,{locale}),db,key)
+  assert.equal(result.status,409)
+  assert.equal(result.headers.get("cache-control"),"private, no-store")
+  const body=await result.json()
+  assert.equal(body.code,"workplace_catalog_creation_unconfirmed")
+  assert.match(body.error,expected)
+  assert.deepEqual(calls.map(([operation])=>operation),["upt_is_approved","upt_is_admin",rpc])
+ })
+}
