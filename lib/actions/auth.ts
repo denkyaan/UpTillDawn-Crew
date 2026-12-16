@@ -333,14 +333,16 @@ export async function forgotPassword(formData: FormData) {
     const submittedEmail = String(formData.get('email') || '').trim().toLowerCase(); if (!submittedEmail) return { error: 'Vul je e-mailadres in.' }
     const email = resolveLoginEmail(submittedEmail)
     const origin = appOrigin(formData.get('_callback_origin')); if (!origin) return { error: 'De applicatieconfiguratie is onvolledig. Neem contact op met de beheerder.' }
-    const supabase = await createClient(); const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/auth/callback?next=/auth/reset-password` })
-    if (error) {
+    const unavailable = { error: 'De herstelmail kon niet worden verstuurd. Probeer het later opnieuw.' }
+    try {
+        const supabase = await createClient()
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/auth/callback?next=/auth/reset-password` })
+        if (!error) return { success: true, message: 'Als dit account bestaat, is een herstel-link naar het e-mailadres verstuurd.' }
         if (error.status === 429 || error.code === 'over_email_send_rate_limit' || error.message.toLowerCase().includes('rate limit')) {
             return { error: 'Er is zojuist al een herstelmail verstuurd. Wacht even en gebruik de meest recente herstelmail in je inbox.' }
         }
-        return { error: 'De herstelmail kon niet worden verstuurd. Probeer het later opnieuw.' }
-    }
-    return { success: true, message: 'Als dit account bestaat, is een herstel-link naar het e-mailadres verstuurd.' }
+        return unavailable
+    } catch { return unavailable }
 }
 
 // ── Update Password ──────────────────────────────────────────
@@ -372,9 +374,13 @@ export async function resendVerificationEmail(formData: FormData) {
     const submittedEmail = String(formData.get('email') || '').trim().toLowerCase(); if (!submittedEmail) return { error: 'Vul je e-mailadres in.' }
     const email = resolveLoginEmail(submittedEmail)
     const origin = appOrigin(formData.get('_callback_origin')); if (!origin) return { error: 'De applicatieconfiguratie is onvolledig. Neem contact op met de beheerder.' }
-    const supabase = await createClient(); const { error } = await supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo: `${origin}/auth/callback` } })
-    if (error) return { error: 'De verificatiemail kon niet worden verstuurd. Probeer opnieuw.' }
-    return { success: true, message: 'Verificatiemail opnieuw verstuurd.' }
+    const unavailable = { error: 'De verificatiemail kon niet worden verstuurd. Probeer opnieuw.' }
+    try {
+        const supabase = await createClient()
+        const { error } = await supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo: `${origin}/auth/callback` } })
+        if (error) return unavailable
+        return { success: true, message: 'Verificatiemail opnieuw verstuurd.' }
+    } catch { return unavailable }
 }
 
 // ── Get Current User with Profile ────────────────────────────
