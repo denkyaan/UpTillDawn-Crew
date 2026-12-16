@@ -1,8 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createRequire} from 'node:module'
+import {createRequire,registerHooks} from 'node:module'
 import {readFile} from 'node:fs/promises'
-import {build} from 'esbuild'
 import ExcelJS from 'exceljs'
 
 const event='11111111-1111-4111-8111-111111111111'
@@ -15,22 +14,24 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
  const fromExcel=createRequire(rootRequire.resolve('exceljs'))
  assert.equal(fromExcel('unzipper/package.json').version,lock.packages['node_modules/unzipper'].version)
  assert.match(lock.packages['node_modules/unzipper'].version,/^0\.12\.(?:[4-9]|[1-9]\d+)$/)
- const {outputFiles}=await build({
-  entryPoints:['app/api/guestlist/import/route.ts'],platform:'node',bundle:true,format:'cjs',write:false,
-  external:['exceljs','zod','@opennextjs/cloudflare'],
-  plugins:[{name:'guestlist-fixtures',setup(b){
-   const inputs={
-    '@/lib/supabase/crew-server':'export const createClient=async()=>globalThis.__guestlistSpreadsheetDb',
-    '@/lib/upload-security':'export const validateUploadSecurity=async(file)=>globalThis.__guestlistSpreadsheetScan(file)',
-   }
-   b.onResolve({filter:/^@\/lib\//},({path})=>Object.hasOwn(inputs,path)?{namespace:'fixture',path}:undefined)
-   b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:inputs[path]}))
-  }}],
- })
- const mod={exports:{}}
- new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,rootRequire)
+ const next=new URL('../app/api/guestlist/import/route.ts',import.meta.url)
+ const worker=new URL('../modern/src/api/native-original-guestlist.ts',import.meta.url)
+ const lib=new URL('../lib/',import.meta.url)
+ const bridge=source=>({url:'data:text/javascript,'+encodeURIComponent(source),shortCircuit:true})
+ const hooks=registerHooks({resolve(id,context,nextResolve){
+  if(context.parentURL!==next.href&&context.parentURL!==worker.href)return nextResolve(id,context)
+  if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>globalThis.__guestlistSpreadsheetDb')
+  if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>null')
+  if(id==='@/lib/upload-security'||id.endsWith('/lib/upload-security.ts'))
+   return bridge('export const validateUploadSecurity=async(file)=>globalThis.__guestlistSpreadsheetScan(file)')
+  if(id.startsWith('@/lib/'))return nextResolve(new URL(id.slice(6)+'.ts',lib).href,context)
+  if(id.endsWith('/guestlist-delimited'))return nextResolve(new URL('events/guestlist-delimited.ts',lib).href,context)
+  return nextResolve(id,context)
+ }})
+ const [{POST},{nativeGuestlistImport}]=await Promise.all([import(next.href),import(worker.href)]).finally(()=>hooks.deregister())
  const fileName='guestlist-test.xlsx',writes=[]
  let validated=false,approved=true,expectedFileName=fileName,expectedMime=mime
+ let receipt={inserted:1,duplicates:0,supplemented:0}
  globalThis.__guestlistSpreadsheetScan=async file=>{assert.equal(file.name,expectedFileName);assert.equal(file.type,expectedMime);validated=true}
  globalThis.__guestlistSpreadsheetDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
@@ -40,7 +41,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
    assert.equal(name,'upt_guestlist_import')
    assert.equal(validated,true)
    writes.push(input)
-   return {data:{inserted:1}}
+   return {data:receipt}
   },
  }
  const workbook=new ExcelJS.Workbook()
@@ -55,26 +56,42 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   return new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body})
  }
  try{
-  const result=await mod.exports.POST(request())
+  const result=await POST(request())
   assert.equal(result.status,200)
   assert.deepEqual(await result.json(),{inserted:1,duplicates:0,supplemented:0})
   assert.deepEqual(writes,[{p_event:event,p_source_document:fileName,p_entries:[{
    name:'Fictieve gast',type:'guest',spots:'2',notes:'Geen echte gastgegevens',drinks:'',hospitality_notes:'',
   }]}])
   expectedFileName='guestlist-test.csv';expectedMime='text/csv';validated=false
-  const csv=await mod.exports.POST(request('Naam;Plaatsen;Notitie\r\n"Fictieve gast; Duo";2;"eerste\r\ntweede regel"'))
+  const csv=await POST(request('Naam;Plaatsen;Notitie\r\n"Fictieve gast; Duo";2;"eerste\r\ntweede regel"'))
   assert.equal(csv.status,200)
   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[{
    name:'Fictieve gast; Duo',type:'guest',spots:'2',notes:'eerste\r\ntweede regel',drinks:'',hospitality_notes:'',
   }]})
-  const malformed=await mod.exports.POST(request('Naam;Plaatsen\nFictieve gast;2\n"onafgesloten;1'))
+  const malformed=await POST(request('Naam;Plaatsen\nFictieve gast;2\n"onafgesloten;1'))
   assert.equal(malformed.status,400)
   assert.match((await malformed.json()).error,/aanhalingstekens/)
   assert.equal(writes.length,2)
+  for(const [label,submit] of [['Next',POST],['Main',request=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,request)]]){
+   for(const malformedReceipt of [null,{}, {inserted:1}, {inserted:'1',duplicates:0,supplemented:0},
+    {inserted:0,duplicates:0,supplemented:0}, {inserted:1,duplicates:0,supplemented:1}]){
+    receipt=malformedReceipt;validated=false
+    const before=writes.length
+    const result=await submit(request('Naam;Plaatsen\nFictieve gast;2'))
+    assert.equal(result.status,502,label)
+    assert.match((await result.json()).error,/controleer.*guestlist/i)
+    assert.equal(writes.length,before+1,label)
+   }
+   receipt={inserted:0,duplicates:1,supplemented:1};validated=false
+   const existing=await submit(request('Naam;Plaatsen\nFictieve gast;2'))
+   assert.equal(existing.status,200,label)
+   assert.deepEqual(await existing.json(),receipt)
+  }
+  const knownWrites=writes.length
   approved=false;validated=false
-  assert.equal((await mod.exports.POST(request())).status,403)
+  assert.equal((await POST(request())).status,403)
   assert.equal(validated,false)
-  assert.equal(writes.length,2)
+  assert.equal(writes.length,knownWrites)
  }finally{
   delete globalThis.__guestlistSpreadsheetDb
   delete globalThis.__guestlistSpreadsheetScan

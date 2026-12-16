@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
 import {parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
+import {guestlistImportReceipt,missingGuestlistImportReceipt} from '@/lib/events/guestlist-import-receipt'
 import { validateUploadSecurity } from '@/lib/upload-security'
 
 export const runtime='nodejs'
@@ -214,12 +215,8 @@ export async function POST(request:Request){
       p_source_document:file.name.slice(0,255),
     })
     if(error)throw new Error(error.message)
-    const result=(data&&typeof data==='object'&&!Array.isArray(data)?data:{}) as Record<string,unknown>
-    return Response.json({
-      inserted:Number(result.inserted||0),
-      duplicates:Number(result.duplicates||0),
-      supplemented:Number(result.supplemented||0),
-    })
+    const result=guestlistImportReceipt(data,entries.length)
+    return result?Response.json(result):Response.json({error:missingGuestlistImportReceipt},{status:502})
   }catch(error){
     return Response.json({error:error instanceof Error?error.message:'Guestlist kon niet worden geïmporteerd.'},{status:400})
   }

@@ -7,6 +7,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
 import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
 import {parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
+import {guestlistImportReceipt,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
 
 type Row=Record<string,string>
@@ -238,10 +239,8 @@ export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId
    p_event:eventId,p_entries:rows,p_source_document:file.name.slice(0,255)
   })
   if(error)return reply({error:"Guestlist kon niet worden geïmporteerd."},400)
-  const record=data&&typeof data==="object"&&!Array.isArray(data)?
-   data as Record<string,unknown>:{}
-  return reply({inserted:Number(record.inserted||0),duplicates:Number(record.duplicates||0),
-   supplemented:Number(record.supplemented||0)})
+  const receipt=guestlistImportReceipt(data,rows.length)
+  return receipt?reply(receipt):reply({error:missingGuestlistImportReceipt},502)
  }catch(error){
   return reply({error:error instanceof Error?error.message:"Guestlist kon niet worden geïmporteerd."},400)
  }
