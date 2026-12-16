@@ -165,6 +165,10 @@ test("error report GET preserves original approval, UUID and private RLS result"
  assert.equal(cross.status,403)
  const empty=await userErrorReportReadResponse(fixture({report:[]}).db,get("/api/error-reports?id="+validId))
  assert.equal(empty.status,404)
+ const different=await userErrorReportReadResponse(
+  fixture({report:[{...errors[0],id:"aaaabbbb-cccc-4ddd-8eee-000000000002"}]}).db,get("/api/error-reports?id="+validId))
+ assert.equal(different.status,404)
+ assert.deepEqual(await different.json(),{error:"Foutrapport niet gevonden."})
 })
 test("the seven newly native GET and read DTO endpoints deny anonymous calls without touching legacy backend",async()=>{
  let legacy=0

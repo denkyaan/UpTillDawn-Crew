@@ -117,7 +117,8 @@ export async function userErrorReportReadResponse(db:ReadDb,request:Request):Pro
    .select("id,status,ai_category,ai_severity,ai_summary,ai_user_message,auto_action,maker_action_required,updated_at,resolved_at")
    .eq("id",id).maybeSingle()
   if(error)return Response.json({error:"Foutrapport kon niet worden geladen."},{status:500})
-  if(!data)return Response.json({error:"Foutrapport niet gevonden."},{status:404})
+  if(!data||typeof data.id!=="string"||data.id.toLowerCase()!==id.toLowerCase())
+   return Response.json({error:"Foutrapport niet gevonden."},{status:404})
   return Response.json({report:data},{headers:{"Cache-Control":"no-store"}})
  }catch{return Response.json({error:"Foutrapport kon niet worden geladen."},{status:500})}
 }
