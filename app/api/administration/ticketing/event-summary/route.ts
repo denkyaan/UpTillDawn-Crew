@@ -2,6 +2,7 @@ import {NextResponse} from 'next/server'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess} from '@/lib/administration/access'
 import {financeCsv} from '@/lib/administration/finance-report'
+import {readTicketExport} from '@/lib/administration/ticket-export-read'
 import {validateTicketSalesSummary,ticketSalesByEvent} from '@/lib/administration/ticket-sales-summary'
 
 export const dynamic='force-dynamic'
@@ -9,7 +10,7 @@ export const dynamic='force-dynamic'
 export async function GET(){
  const access=await administrationAccess()
  if(!access.ok)return NextResponse.json({error:'forbidden'},{status:access.status,headers:{'Cache-Control':'no-store'}})
- const {data,error}=await (access.db as unknown as SupabaseClient).rpc('upt_ticket_sales_summary')
+ const {data,error}=await readTicketExport(()=>(access.db as unknown as SupabaseClient).rpc('upt_ticket_sales_summary'))
  if(error||!Array.isArray(data))return NextResponse.json({error:'report_unavailable'},{status:503,headers:{'Cache-Control':'no-store'}})
  if(!validateTicketSalesSummary(data))return NextResponse.json({error:'invalid_report_data'},{status:503,headers:{'Cache-Control':'no-store'}})
  const events=ticketSalesByEvent(data)

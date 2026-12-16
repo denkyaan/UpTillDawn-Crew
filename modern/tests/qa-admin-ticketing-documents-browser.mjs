@@ -44,6 +44,14 @@ try{
   de:['Der Ticketimport ist nicht bestätigt','Mit denselben Angaben erneut versuchen','Gespeichert'],
  }
  const catalogueOnly=process.env.UPT_TICKETING_EVENT_CATALOGUE_ONLY==='1'
+ const exportOnly=process.env.UPT_TICKET_EXPORT_RECOVERY_ONLY==='1'
+ const exportCopy={
+  nl:'CSV kon niet worden opgehaald. Probeer opnieuw.',
+  fr:'Impossible de récupérer le CSV. Réessayez.',
+  en:'Could not download the CSV. Try again.',
+  de:'Die CSV konnte nicht geladen werden. Versuche es erneut.',
+ }
+
  const oldest='77aa86bc-306a-4f69-be21-2fcff741642e'
  const catalogue=Array.from({length:501},(_,n)=>({id:n===500?oldest:'ticket-fixture-'+n,name:'Fixture ticket event '+n,status:'draft',start_at:'2034-01-02T10:00:00Z'}))
  const recovery={
@@ -64,12 +72,22 @@ try{
    const seenPortals=[]
    let writes=0,ticketCatalogue=false,brokenTail=false,salesMode='stall'
    const sales=[]
+   let exportFailure=true
+   const exports=[]
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      assert.equal(r.request().postDataJSON().id,'external-services')
      return r.fulfill({status:200,json:{value:[]}})
+    }
+    if(exportOnly&&loc.origin===origin&&/\/ticketing\/(?:export|event-summary)$/.test(loc.pathname)){
+     assert.equal(method,'GET')
+     exports.push([key,loc.searchParams.get('event')])
+     if(exportFailure==='malformed')return r.fulfill({status:200,json:{unexpected:true}})
+     if(exportFailure)return r.fulfill({status:503,json:{error:'report_unavailable'}})
+     return r.fulfill({status:200,body:'"event_id";"quantity"\r\n"'+listedId+'";"2"\r\n',
+      contentType:'text/csv; charset=utf-8',headers:{'content-disposition':'attachment; filename="'+(key==='event-summary'?'ticket-event-summary.csv':'ticket-sales.csv')+'"'}})
     }
     if(salesOnly&&loc.origin===origin&&loc.pathname.endsWith('/ticketing/import')){
      assert.equal(method,'POST')
@@ -101,6 +119,7 @@ try{
      key==='upt_is_admin'?true:key==='upt_can_manage_administration'?true:
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
+     exportOnly&&key==='upt_ticket_sales_summary'?[{event_id:listedId,source:'Weeztix',sale_rows:'1',quantity:'2',gross_cents:'2405'}]:
      key==='events'?(exact===null?[{id:listedId,name:'Fictief recent'}]:exact==='eq.'+eventId?[{id:eventId,name:'Fictief ouder'}]:[]):[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     if(key==='events'&&exact===null&&Array.isArray(json))
@@ -148,6 +167,38 @@ try{
     ticketCatalogue=false
    }
    await checkCatalogue()
+   if(exportOnly){
+    let downloaded=0
+    page.on('download',()=>downloaded++)
+    for(const [target,key,failure] of [
+     ['/admin/management/ticketing','event-summary',true],
+     ['/portals/administration/modules/ticketing','export','malformed']
+    ]){
+     const path=origin+target+'?source=fixture'
+     await page.goto(path,{waitUntil:'domcontentloaded'})
+     const targetHref='/api/administration/ticketing/'+key+(key==='export'?'?event='+listedId:'')
+     const link=page.locator('a[href="'+targetHref+'"]').first()
+     const block=link.locator('..')
+     const click=()=>mobile?link.tap():link.click()
+     const count=exports.length
+     exportFailure=failure
+     await click()
+     await block.getByRole('alert').getByText(exportCopy[locale],{exact:true}).waitFor()
+     assert.equal(downloaded,count/2)
+     assert.equal(page.url(),path)
+     assert.deepEqual(exports.slice(count),[[key,key==='export'?listedId:null]])
+     exportFailure=false
+     const accepted=page.waitForEvent('download')
+     await click()
+     const file=await accepted
+     assert.equal(file.suggestedFilename(),key==='export'?'ticket-sales.csv':'ticket-event-summary.csv')
+     await block.getByRole('alert').waitFor({state:'detached'})
+     assert.equal(page.url(),path)
+     assert.equal(writes,0)
+     console.log('PASS ticket CSV same-portal retry',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(salesOnly){
     const [unknown,retry,saved]=salesCopy[locale]
     const section=page.locator('section').filter({has:page.locator('a[download="ticket-sales-example.csv"]')})
