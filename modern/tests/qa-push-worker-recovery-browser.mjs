@@ -63,7 +63,10 @@ const {outputFiles}=await build({
   const method=options.method||'GET'
   window.fixturePushCalls.push([method,String(resource)])
   if(String(resource)==='/api/push/config')return new Response(JSON.stringify({publicKey:'AQ',unreadCount:0}))
-  if(method==='POST')return new Response('{}')
+  if(method==='POST'){
+   const submissions=window.fixturePushCalls.filter(([method])=>method==='POST').length
+   return Response.json({ok:true,id:submissions===1?null:'1943397b-a8c0-496c-9e44-2051a3303341'})
+  }
   if(method==='DELETE')return new Promise((_resolve,reject)=>options.signal?.addEventListener('abort',()=>reject(Error('Fixture fetch aborted')),{once:true}))
   throw Error('Unexpected request')
  }
@@ -121,7 +124,13 @@ try{
    assert.equal(await activate.isEnabled(),true)
    await page.evaluate(()=>window.fixtureResolveWorker())
    await hit(activate)
+   await page.waitForFunction(()=>window.fixturePushCalls.filter(([method])=>method==='POST').length===1)
+   await page.getByRole('status').filter({hasText:error}).waitFor()
+   assert.equal(await page.getByRole('button',{name:disable,exact:true}).count(),0)
+   await activate.waitFor()
+   await hit(activate)
    await page.getByRole('button',{name:disable,exact:true}).waitFor()
+   assert.equal(await page.evaluate(()=>window.fixturePushCalls.filter(([method])=>method==='POST').length),2)
    await page.evaluate(()=>{window.fixturePushCalls=[];window.fixtureLogouts=0})
    await hit(logout)
    await page.waitForFunction(()=>window.fixturePushCalls.some(([method])=>method==='DELETE'))
@@ -130,7 +139,7 @@ try{
    assert.equal(await page.evaluate(()=>window.fixtureUnsubscribe),1)
    assert.deepEqual(external,[])
    await evidence?.finish(page)
-   console.log('PASS push readiness and hung cleanup recover without trapping logout',locale,mobile?'mobile':'desktop')
+   console.log('PASS push receipt retry, readiness and hung cleanup without trapping logout',locale,mobile?'mobile':'desktop')
   }finally{await context.close()}
  }
  evidence?.write()

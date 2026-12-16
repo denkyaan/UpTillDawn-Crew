@@ -103,11 +103,15 @@ test('offline Worker renews a synthetic subscription and falls back to refreshin
   if(path==='/api/push/config')return new Response(JSON.stringify({publicKey:'AQ'}))
   assert.equal(path,'/api/push/subscription')
   assert.equal(options.method,'POST')
-  saved=JSON.parse(options.body);return new Response('{}')
+  saved=JSON.parse(options.body)
+  return Response.json({ok:true,id:'1943397b-a8c0-496c-9e44-2051a3303341'})
  })
  await dispatch('pushsubscriptionchange').pending
  assert.equal(saved.endpoint,origin+'/local-subscription')
  assert.equal(history.some(([action])=>action==='refresh'),false)
+ setNetwork(async(path)=>path==='/api/push/config'?Response.json({publicKey:'AQ'}):Response.json({ok:true,id:null}))
+ await dispatch('pushsubscriptionchange').pending
+ assert.deepEqual(history.at(-1),['refresh','UPT_PUSH_REFRESH'])
  setNetwork(async()=>new Response('{}',{status:503}))
  await dispatch('pushsubscriptionchange').pending
  assert.deepEqual(history.at(-1),['refresh','UPT_PUSH_REFRESH'])

@@ -12,8 +12,9 @@ hook.deregister()
 
 const endpoint='https://push.example.invalid/fixture'
 const keys={p256dh:'fake-key',auth:'fake-auth'}
+const confirmed={ok:true,id:'1943397b-a8c0-496c-9e44-2051a3303341'}
 function fixture(t,{permission='granted',prompt='granted',device='desktop',standalone=false,installed=false,
- current=null,ready,config={publicKey:'-_8',unreadCount:8},badConfig=false,badSave=false,badBadge=false}={}){
+ current=null,ready,config={publicKey:'-_8',unreadCount:8},badConfig=false,badSave=false,badBadge=false,receipt=confirmed}={}){
  const receipts=[]
  const makeSub=(key=[251,255],id=endpoint,body={endpoint:id,keys})=>({
   endpoint:id,options:{applicationServerKey:key===null?null:new Uint8Array(key).buffer},
@@ -52,7 +53,7 @@ function fixture(t,{permission='granted',prompt='granted',device='desktop',stand
   }
   assert.equal(url,'/api/push/subscription')
   receipts.push([request.method,JSON.parse(request.body)])
-  return {ok:!badSave}
+  return {ok:!badSave,json:async()=>receipt}
  })
  return {receipts,navigator}
 }
@@ -136,6 +137,14 @@ for(const options of [{badConfig:true},{badSave:true},{current:[[251,255],endpoi
   assert.equal(await push.enablePushNotifications(),'error')
   assert.ok(!f.receipts.some(([kind])=>kind==='set badge'))
   if(options.badConfig||options.current)assert.ok(!f.receipts.some(([kind])=>kind==='POST'))
+ })
+
+for(const receipt of [null,{}, {ok:true,id:null},{ok:true,id:'unknown'},{ok:false,id:confirmed.id}])
+ test('an unconfirmed push save stays retryable without changing the app badge: '+JSON.stringify(receipt),async t=>{
+  const f=fixture(t,{receipt})
+  t.mock.method(console,'error',()=>{})
+  assert.equal(await push.enablePushNotifications(),'error')
+  assert.deepEqual(f.receipts,[configCall,['subscribe',[251,255],true],saveCall])
  })
 
 test('badge refresh only reads unread state and can clear an empty badge',async t=>{

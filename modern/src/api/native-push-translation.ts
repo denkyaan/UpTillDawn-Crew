@@ -4,7 +4,7 @@
 import {z} from "zod"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
-import {safePushEndpoint} from "../../../lib/push-security.ts"
+import {safePushEndpoint,validPushSubscriptionId} from "../../../lib/push-security.ts"
 import {parseUiLocale} from "../../../lib/locale-preferences.ts"
 export type NativeTranslationAI={run:(model:string,input:Record<string,unknown>)=>Promise<unknown>}
 const subscriptionSchema=z.object({
@@ -50,7 +50,7 @@ export async function nativePushSubscription(
    p_user_agent:(request.headers.get("user-agent")||"").slice(0,500)||undefined,
    p_locale:parseUiLocale(value.locale)||"nl"
   })
-  if(error)return reply({error:"Push-subscriptie opslaan mislukt."},500)
+  if(error||!validPushSubscriptionId(data))return reply({error:"Push-subscriptie opslaan mislukt."},500)
   return Response.json({ok:true,id:data})
  }catch{return reply({error:method==="POST"?
   "Push-subscriptie opslaan mislukt.":"Push-subscriptie verwijderen mislukt."},500)}

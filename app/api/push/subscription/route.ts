@@ -2,7 +2,7 @@ import { z } from "zod"
 import { createClient } from "@/lib/supabase/crew-server"
 import { getCurrentUser } from "@/lib/actions/auth"
 import { readStrictJson } from "@/lib/strict-json-body"
-import { safePushEndpoint } from "@/lib/push-security"
+import { safePushEndpoint, validPushSubscriptionId } from "@/lib/push-security"
 import { parseUiLocale } from "@/lib/locale-preferences"
 
 const subscriptionSchema=z.object({
@@ -40,8 +40,8 @@ export async function POST(request:Request){
     p_user_agent:(request.headers.get("user-agent")||"").slice(0,500)||undefined,
     p_locale:parseUiLocale(parsed.data.locale)||"nl",
   })
-  if(error){
-    console.error("[Push] save subscription",error.code)
+  if(error||!validPushSubscriptionId(data)){
+    if(error)console.error("[Push] save subscription",error.code)
     return Response.json({error:"Push-subscriptie opslaan mislukt."},{status:500})
   }
   return Response.json({ok:true,id:data})

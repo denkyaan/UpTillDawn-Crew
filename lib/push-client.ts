@@ -2,6 +2,7 @@
 
 import { activeUiLocale } from "@/lib/locale-preferences"
 import {pushRuntime,pushStep,pushTimeout} from "./push-request-deadline"
+import {validPushSubscriptionId} from "./push-security.ts"
 
 export type PushState="unsupported"|"needs_install"|"default"|"denied"|"granted"|"error"
 
@@ -64,7 +65,8 @@ async function saveSubscription(subscription:PushSubscription,signal:AbortSignal
     headers:{"content-type":"application/json"},
     body:JSON.stringify({endpoint:json.endpoint,keys:{p256dh,auth},locale:activeUiLocale()}),
   })
-  if(!response.ok)throw new Error("Push-subscriptie kon niet worden opgeslagen.")
+  const receipt=response.ok?await response.json().catch(()=>null):null
+  if(receipt?.ok!==true||!validPushSubscriptionId(receipt.id))throw new Error("Push-subscriptie kon niet worden opgeslagen.")
 }
 
 async function removeServerSubscription(endpoint:string,signal:AbortSignal){
