@@ -130,6 +130,43 @@ test('interrupted response retains operation and subsequent pending work, retry 
  assert.deepEqual(await queue.queued(a),[])
 })
 
+test('online incident is locally confirmed before stalled session lookup and retains the same ID on upload failure',async t=>{
+ const x=setup(t)
+ x.net.onLine=true
+ let sessionReply,entered
+ const enteredAuth=new Promise(resolve=>{entered=resolve})
+ const auth=client.auth.getUser
+ client.auth.getUser=()=>new Promise(resolve=>{sessionReply=resolve;entered()})
+ const id=await queue.enqueue(a,'incident',{message:'Synthetic incident'})
+ const syncing=queue.synchronize(a)
+ await enteredAuth
+ try{
+  assert.deepEqual((await queue.queued(a)).map(row=>row.id),[id])
+  assert.deepEqual(x.calls,[])
+  client.auth.getUser=auth
+ }finally{sessionReply?.({data:{user:null},error:Error('connection interrupted')})}
+ await assert.rejects(syncing,/SYNC_SESSION_MISMATCH/)
+ assert.deepEqual((await queue.queued(a)).map(row=>row.id),[id])
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),[id])
+ assert.deepEqual(await queue.queued(a),[])
+})
+
+test('online incident photo is locally confirmed even when the sync session fails',async t=>{
+ const x=setup(t)
+ x.net.onLine=true
+ x.owner(null)
+ const file=new File(['synthetic image'],'incident.png',{type:'image/png'})
+ const id=await queue.enqueueIncidentPhoto(a,{message:'Synthetic incident'},file)
+ const [pending]=await queue.queuedUploads(a)
+ assert.equal(pending.id,id)
+ assert.equal(pending.blob.size,file.size)
+ assert.deepEqual(x.calls,[])
+ // Observe the existing transfer attempt before resuming the local fixture.
+ await assert.rejects(queue.synchronizeUploads(a),/UPLOAD_SESSION_MISMATCH/)
+ assert.equal((await queue.queuedUploads(a))[0].id,id)
+})
+
 test('a refused time action blocks dependent time actions but not unrelated queued work',async t=>{
  const x=setup(t)
  const first=await queue.enqueue(a,'start_break',{})

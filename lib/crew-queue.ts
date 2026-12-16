@@ -50,6 +50,27 @@ export async function synchronize(userId:string){
  }
  runningUserId=userId
  running=(async()=>{const pending=await queued(userId);const uploads=await queuedUploads(userId);if(!pending.length&&!uploads.length)return;const s=createClient();const {data:{user},error:authError}=await s.auth.getUser();ensureOfflineReplayOwner(userId,authError?null:user?.id,'operations');const ordered=new Set(['start_break','stop_break','transition']);let timeConflict=false;for(const op of pending){if(!navigator.onLine)break;const {data:{user:activeUser},error:activeError}=await s.auth.getUser();ensureOfflineReplayOwner(userId,activeError?null:activeUser?.id,'operations');if(op.type === 'start_work' || op.type === 'stop_work'){if(op.error!==RETIRED_CLOCK_ERROR)await writeOperation({...op,error:RETIRED_CLOCK_ERROR});continue}if(timeConflict&&ordered.has(op.type))continue;try{let error;if(op.type==='message'){const channelId=op.payload.channel_id,body=op.payload.body,replyTo=op.payload.reply_to_message_id,mentionIds=op.payload.mention_ids;if(typeof channelId!=='string'||typeof body!=='string'||(replyTo!==undefined&&replyTo!==null&&typeof replyTo!=='string')||(mentionIds!==undefined&&(!Array.isArray(mentionIds)||mentionIds.some(id=>typeof id!=='string'))))throw new Error('Ongeldig chatbericht.');const response=await s.rpc('upt_send_chat_message_operation_v2',{p_operation:op.id,p_channel:channelId,p_body:body,p_reply_to:typeof replyTo==='string'?replyTo:undefined,p_mention_ids:Array.isArray(mentionIds)?mentionIds as string[]:[]});error=response.error;if(!error)requireChatReceipt(response.data)}else{const response=await s.rpc('upt_sync_operation',{p_id:op.id,p_type:op.type,p_payload:op.payload});error=response.error}if(error){await writeOperation({...op,attempts:op.attempts+1,error:'Niet verwerkt. Controleer de actuele werkstatus; deze actie blijft bewaard.'});if(ordered.has(op.type))timeConflict=true;continue}await writeOperation(op,true)}catch{await writeOperation({...op,attempts:op.attempts+1,error:'Verbinding onderbroken; opnieuw proberen.'});break}}await synchronizeUploads(userId)})().finally(()=>{running=null;runningUserId=null;window.dispatchEvent(new Event('crew-queue-change'))});return running}
-export async function enqueue(userId:string,type:string,payload:Record<string,Json>){if(type==='start_work'||type==='stop_work')throw new Error('Start- en stopuren kunnen niet offline worden gestart. Gebruik de QR-workflow.');const op:QueuedOperation={id:crypto.randomUUID(),userId,type,payload,createdAt:Date.now(),attempts:0};await writeOperation(op);window.dispatchEvent(new Event('crew-queue-change'));if(navigator.onLine)await synchronize(userId);return op.id}
-export async function enqueueIncidentPhoto(userId:string,payload:Record<string,Json>,file:File){const validated=await validateUploadSecurity(file,{allowDocuments:false}),mimeType=validated.mime as SupportedUploadMime,id=crypto.randomUUID(),upload:QueuedUpload={id,userId,kind:'incident_photo',payload:{incident_operation_id:crypto.randomUUID(),incident_payload:payload},storagePath:`${userId}/${id}.${extension(mimeType)}`,mimeType,blob:file,createdAt:Date.now(),attempts:0};if(navigator.onLine){await writeUpload(upload);try{await synchronizeUploads(userId)}finally{window.dispatchEvent(new Event('crew-queue-change'))}}else{await writeUpload(upload);window.dispatchEvent(new Event('crew-queue-change'))}return id}
+// These incident actions are confirmed when IndexedDB commits, not when the
+// server replies. A transport failure must leave the saved operation for Sync
+// Center, rather than make the form invite a second submission with a new ID.
+function startIncidentSync(userId:string,withMedia=false){
+ if(navigator.onLine)void (withMedia?synchronizeUploads(userId):synchronize(userId)).catch(()=>{})
+}
+export async function enqueue(userId:string,type:string,payload:Record<string,Json>){
+ if(type==='start_work'||type==='stop_work')throw new Error('Start- en stopuren kunnen niet offline worden gestart. Gebruik de QR-workflow.')
+ const op:QueuedOperation={id:crypto.randomUUID(),userId,type,payload,createdAt:Date.now(),attempts:0}
+ await writeOperation(op)
+ window.dispatchEvent(new Event('crew-queue-change'))
+ if(type==='incident')startIncidentSync(userId)
+ else if(navigator.onLine)await synchronize(userId)
+ return op.id
+}
+export async function enqueueIncidentPhoto(userId:string,payload:Record<string,Json>,file:File){
+ const validated=await validateUploadSecurity(file,{allowDocuments:false}),mimeType=validated.mime as SupportedUploadMime,id=crypto.randomUUID()
+ const upload:QueuedUpload={id,userId,kind:'incident_photo',payload:{incident_operation_id:crypto.randomUUID(),incident_payload:payload},storagePath:`${userId}/${id}.${extension(mimeType)}`,mimeType,blob:file,createdAt:Date.now(),attempts:0}
+ await writeUpload(upload)
+ window.dispatchEvent(new Event('crew-queue-change'))
+ startIncidentSync(userId,true)
+ return id
+}
 export async function enqueueChatPhoto(userId:string,channelId:string,body:string,file:File,replyToMessageId:string|null=null,mentionIds:string[]=[]){const validated=await validateUploadSecurity(file),mimeType=validated.mime as SupportedUploadMime,id=crypto.randomUUID(),upload:QueuedUpload={id,userId,kind:'chat_photo',payload:{channel_id:channelId,body,reply_to_message_id:replyToMessageId,mention_ids:mentionIds},storagePath:`${userId}/${id}.${extension(mimeType)}`,mimeType,blob:file,createdAt:Date.now(),attempts:0};if(navigator.onLine){await writeUpload(upload);try{await synchronizeUploads(userId)}finally{window.dispatchEvent(new Event('crew-queue-change'))}}else{await writeUpload(upload);window.dispatchEvent(new Event('crew-queue-change'))}return id}
