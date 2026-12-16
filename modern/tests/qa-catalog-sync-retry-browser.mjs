@@ -21,6 +21,8 @@ const words={
  fr:['Relancer la synchronisation du catalogue','Catalogue enregistré. Synchronisation non entièrement confirmée.','Catalogue synchronisé.'],
  de:['Katalog erneut synchronisieren','Katalog gespeichert. Sync nicht vollständig bestätigt.','Katalog synchronisiert.'],
 }
+const retryReadCopy={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
+const readRecoveryOnly=process.env.UPT_CATALOG_READ_RECOVERY_ONLY==='1'
 let site,failed=true,received=[],calls=[]
 const mockDb={auth:{getUser:async()=>({data:{user:actor},error:null})},
  rpc:async(name,args)=>{
@@ -70,6 +72,7 @@ try{
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
    failed=true;received=[];calls=[]
+   let readMode=readRecoveryOnly?'unavailable':'ready'
    const route=mobile?'/portals/administration/modules/inventory?scope=standard':'/inventory?event='+event
    const target=site+route
    const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,real_is_admin:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
@@ -81,16 +84,45 @@ try{
     if(loc.origin!==dbOrigin)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':site,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(readMode==='unavailable'){
+     if(!mobile&&key==='workplace_catalog')return r.fulfill({status:503,headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'},json:{code:'PGRST000',message:'fixture unavailable'}})
+     if(mobile&&key==='workplace_catalog_items')return
+    }
     assert.ok(method==='GET'||method==='HEAD'||loc.pathname.includes('/rpc/'),'no hosted write')
     let value=key==='upt_current_session_context'||key==='upt_current_profile'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
      key==='upt_current_effective_role'?'admin':key==='upt_my_portal_assignments'?[{portal:'administration',role:'admin',approved:true,revoked_at:null}]:
-     key==='events'?[{id:event,name:'Fixture event',status:'published'}]:key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
+     key==='events'?[{id:event,name:'Fixture event',status:'published'}]:
+     key==='workplaces'?[{id:'ae2331f8-a3ff-4072-9805-75289af461f6',event_id:event,name:'Fixture event workplace',is_active:true}]:
+     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(value))value=value[0]??null
     return r.fulfill({json:value,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(22000)
    await page.goto(target,{waitUntil:'domcontentloaded'})
+   const checkRead=async()=>{
+    const recovery=page.locator('[data-catalog-read-retry]')
+    const link=recovery.getByRole('link',{name:retryReadCopy[locale],exact:true})
+    await link.waitFor()
+    assert.equal(page.url(),target)
+    assert.equal(await page.locator('[data-catalog-create]').count(),0)
+    assert.equal(await page.locator('[data-catalog-retry]').count(),0)
+    assert.equal(await page.getByText('Nog geen standaardwerkplekken.',{exact:false}).count(),0)
+    if(!mobile)await page.getByRole('heading',{name:'Fixture event workplace',exact:true}).waitFor()
+    readMode='ready'
+    await link.click()
+    await page.locator('[data-catalog-create]').locator('xpath=..').locator('summary').waitFor()
+    await recovery.waitFor({state:'detached'})
+    assert.equal(page.url(),target)
+    console.log('PASS unavailable catalog is never an empty catalog; same-route recovery',locale,mobile?'administration mobile':'inventory desktop')
+   }
+   if(readRecoveryOnly){
+    await checkRead()
+    assert.deepEqual(received,[])
+    assert.deepEqual(calls,[])
+    continue
+   }
+
    const create=page.locator('[data-catalog-create]')
    const retry=page.locator('[data-catalog-retry]').getByRole('button',{name:retryLabel,exact:true})
    await retry.waitFor()
@@ -109,6 +141,11 @@ try{
    assert.equal(calls.filter(([name])=>name==='upt_create_workplace_catalog').length,1)
    assert.equal(calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event').length,2)
    console.log('PASS saved catalog with partial event sync, followed by isolated retry',locale,mobile?'administration mobile':'inventory desktop')
+   readMode='unavailable'
+   await page.goto(target,{waitUntil:'domcontentloaded'})
+   await checkRead()
+   assert.deepEqual(received,[createId,retryId])
+
   }finally{await ctx.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

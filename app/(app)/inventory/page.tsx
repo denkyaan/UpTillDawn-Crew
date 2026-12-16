@@ -6,10 +6,10 @@ import { EventDocumentsView, loadInventoryDocuments } from '@/components/crew/ev
 import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import { WorkplaceInventoryMaterials, type WorkplaceInventoryMaterial } from '@/components/crew/workplace-inventory-materials'
 import { requestUiLocale } from '@/lib/server-locale'
+import { withRequestDeadline } from '@/lib/request-deadline'
 import {
+  CatalogReadRetry,
   WorkplaceCatalogInventory,
-  type CatalogItem,
-  type CatalogWorkplace,
 } from '@/components/crew/workplace-catalog-inventory'
 
 export const dynamic='force-dynamic'
@@ -35,26 +35,16 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
 
   const s=await createClient()
 
-  let catalogWorkplaces:CatalogWorkplace[]=[]
-  let catalogItems:CatalogItem[]=[]
-  let catalogLoadError=false
+  const catalogReads=isAdmin?Promise.all([
+    withRequestDeadline(3400,signal=>s.from('workplace_catalog')
+      .select('id,name,description,sort_order,is_active,minimum_staff,target_staff,maximum_staff')
+      .order('sort_order').order('name').abortSignal(signal)).catch(()=>null),
+    withRequestDeadline(3400,signal=>s.from('workplace_catalog_items')
+      .select('id,catalog_workplace_id,name,category,default_quantity,is_active')
+      .order('category').order('name').abortSignal(signal)).catch(()=>null),
+  ]):null
   let workplaceLoadError=false
   let materialLoadError=false
-  if(isAdmin){
-    const [{data:catalog,error:catalogError},{data:items,error:itemError}]=await Promise.all([
-      s.from('workplace_catalog')
-        .select('id,name,description,sort_order,is_active,minimum_staff,target_staff,maximum_staff')
-        .order('sort_order')
-        .order('name'),
-      s.from('workplace_catalog_items')
-        .select('id,catalog_workplace_id,name,category,default_quantity,is_active')
-        .order('category')
-        .order('name'),
-    ])
-    catalogLoadError=Boolean(catalogError||itemError)
-    catalogWorkplaces=(catalog||[]) as CatalogWorkplace[]
-    catalogItems=(items||[]) as CatalogItem[]
-  }
 
   let workplaces:Workplace[]=[]
   if(isAdmin){
@@ -123,7 +113,7 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
       return Number(bSelected)-Number(aSelected)||a.name.localeCompare(b.name,'nl')
     })
   const workplaceIds=visible.map(workplace=>workplace.id)
-  const [materialResult,documentPanels]=await Promise.all([
+  const [materialResult,documentPanels,catalog]=await Promise.all([
     workplaceIds.length
     ? s.from('inventory_items')
         .select('id,workplace_id,name,category,total_quantity,available_quantity,issued_quantity,damaged_quantity,missing_quantity,item_kind,asset_code,barcode,serial_number')
@@ -133,7 +123,9 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
         .order('name')
     : {data:[],error:null},
     loadInventoryDocuments(visible),
+    catalogReads,
   ])
+  const catalogLoadError=catalog?.some(result=>result?.error||!Array.isArray(result?.data))
   materialLoadError=Boolean(materialResult.error)
   const materials=(materialResult.data||[]) as WorkplaceInventoryMaterial[]
 
@@ -153,12 +145,14 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
       </Link>}
     </div>
 
-    {catalogLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Standaardinventaris kon tijdelijk niet volledig worden geladen. Vernieuw de pagina om opnieuw te proberen.</p>}
+
     {workplaceLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Eventwerkplekken konden tijdelijk niet volledig worden geladen.</p>}
     {materialLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Materialen konden tijdelijk niet volledig worden geladen.</p>}
 
     {isAdmin&&<PlatformAiAssistant contextKey="inventory" contextLabel="Inventory"/>}
-    {isAdmin&&<WorkplaceCatalogInventory workplaces={catalogWorkplaces} items={catalogItems}/>} 
+    {catalog&&(catalogLoadError
+      ?<CatalogReadRetry description="Standaardinventaris kon tijdelijk niet volledig worden geladen. Vernieuw de pagina om opnieuw te proberen."/>
+      :<WorkplaceCatalogInventory workplaces={catalog[0]?.data??[]} items={catalog[1]?.data??[]}/>)}
 
     {!visible.length&&<p className="rounded-2xl border p-5 text-muted-foreground">
       {isAdmin
