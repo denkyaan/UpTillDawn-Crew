@@ -15,6 +15,6 @@ export async function GET(request:Request){
  if(!Array.isArray(data)||data.length>10000)return NextResponse.json({error:'export_too_large'},{status:413})
  if(!data.length)return NextResponse.json({error:'no_approved_timesheets'},{status:422})
  try{
-  return new NextResponse(payrollCsv(data as PayrollRow[]),{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="approved-payroll-'+event+'.csv"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
+  return new NextResponse(payrollCsv(data as PayrollRow[],event),{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="approved-payroll-'+event+'.csv"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
  }catch{return NextResponse.json({error:'invalid_payroll_data'},{status:409})}
 }

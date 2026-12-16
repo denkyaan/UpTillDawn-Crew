@@ -47,7 +47,7 @@ export async function administrationCsvResponse(db:AdminExportDb,kind:AdminExpor
    if(error)return reject("payroll_unavailable",409)
    if(!Array.isArray(data)||data.length>10000)return reject("export_too_large",413)
    if(!data.length)return reject("no_approved_timesheets",422)
-   try{return download(payrollCsv(data as PayrollRow[]),"approved-payroll-"+event+".csv")}
+   try{return download(payrollCsv(data as PayrollRow[],event),"approved-payroll-"+event+".csv")}
    catch{return reject("invalid_payroll_data",409)}
   }
 
