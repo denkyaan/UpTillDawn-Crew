@@ -26,7 +26,7 @@ const db=who=>({
    case 'upt_report_client_error':
     assert.equal(who,'staff');assert.equal(input.p_route,'/events')
     assert.match(input.p_error_message,new RegExp(secret))
-    report={id,user_id:who,route:input.p_route,error_name:input.p_error_name,error_message:input.p_error_message,stack_trace:input.p_stack_trace,source:input.p_source,client_context:input.p_client_context,reported_count:1,status:'open',updated_at:new Date().toISOString()}
+    report={id,user_id:who,route:input.p_route,error_name:input.p_error_name,error_message:input.p_error_message,stack_trace:input.p_stack_trace,source:input.p_source,client_context:input.p_client_context,reported_count:1,status:'reported',updated_at:new Date().toISOString()}
     return {data:{id,deduplicated:false},error:null}
    case 'upt_claim_error_report_ai':assert.equal(input.p_report,id);return {data:attempt,error:null}
    case 'upt_finish_error_report_ai_attempt':
@@ -88,7 +88,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 let browser
 try{
- const evidence=browserEvidencePlan({root,fixture:'error-report-browser',tracked:['app/(app)/error.tsx','components/error-report-bridge.tsx','components/error-report-button.tsx'],bundleUrl:origin+'/bundle.js'})
+ const evidence=browserEvidencePlan({root,fixture:'error-report-browser',tracked:['app/(app)/error.tsx','components/error-report-bridge.tsx','components/error-report-button.tsx','lib/error-report-status-receipt.ts'],bundleUrl:origin+'/bundle.js'})
  const {outputFiles}=await build({
   ...evidence.buildOptions,
   absWorkingDir:root, bundle:true, write:false, jsx:'automatic',
@@ -180,8 +180,8 @@ try{
   }
  }
  }
- for(const language of ['nl','fr','en','de']){
-  const fallback=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:language})
+ for(const mobile of [false,true])for(const language of ['nl','fr','en','de']){
+  const fallback=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},isMobile:mobile,hasTouch:mobile,locale:language})
   try{
    await fallback.addInitScript(()=>{window.fixtureBrokenReportRealtime=true})
    const errors=[]
@@ -193,12 +193,12 @@ try{
     if(url.pathname!=='/api/error-reports')return route.continue()
     if(route.request().method()==='POST'){
      submissions++
-     return route.fulfill({json:{id}})
+     return route.fulfill({status:202,json:{ok:submissions>1,id}})
     }
     assert.equal(url.searchParams.get('id'),id)
     reads++
     return route.fulfill({json:{report:{id,status:resolved?'resolved':language==='fr'?'needs_maker':'failed',auto_action:'none',
-      maker_action_required:!resolved&&language==='fr',updated_at:resolved?'2026-12-13T08:01:00Z':'2026-12-13T08:00:00Z'}}})
+      maker_action_required:!resolved&&language==='fr',resolved_at:resolved?'2026-12-13T08:01:00Z':null,updated_at:resolved?'2026-12-13T08:01:00Z':'2026-12-13T08:00:00Z'}}})
    })
    await coverage?.start(fallback)
    await fallback.goto(origin+'/events')
@@ -216,20 +216,24 @@ try{
    }
    await fallback.getByRole('button',{name:label,exact:true}).click()
    await fallback.getByRole('button',{name:labels.send,exact:true}).click()
+   await fallback.getByRole('status').filter({hasText:labels.noConfirmation}).waitFor()
+   assert.equal(submissions,1)
+   assert.equal(reads,0,'a UUID without confirmed acknowledgement must not start follow-up')
+   await fallback.getByRole('button',{name:labels.send,exact:true}).click()
    await fallback.getByRole('status').filter({hasText:labels.unresolved}).waitFor()
    assert.equal(await fallback.getByRole('button',{name:labels.recheck,exact:true}).isEnabled(),true)
-   assert.equal(submissions,1)
+   assert.equal(submissions,2)
    assert.equal(reads,1)
    assert.deepEqual(await fallback.evaluate(()=>window.fixtureReportChannels),{opened:1,closed:1})
    resolved=true
    await fallback.getByRole('button',{name:labels.recheck,exact:true}).click({timeout:1500})
    await fallback.getByRole('status').filter({hasText:labels.resolved}).waitFor()
-   assert.equal(submissions,1,'Checking the existing report must not create another submission')
+   assert.equal(submissions,2,'Checking the existing report must not create another submission')
    assert.equal(reads,2)
    assert.equal(await fallback.getByRole('button',{name:labels.recheck,exact:true}).count(),0)
    assert.deepEqual(errors,[],'optional realtime failure never opens another error boundary')
    await coverage?.finish(fallback)
-   console.log('PASS saved report follow-up without realtime',language)
+   console.log('PASS confirmed saved report follow-up without realtime',language,mobile?'mobile':'desktop')
   }finally{await fallback.close()}
  }
  if(process.env.UPT_REPORT_REALTIME_ONLY!=='1'){
@@ -255,7 +259,7 @@ try{
  await page.getByRole('button',{name:'FOUT MELDEN',exact:true}).click()
  await page.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).waitFor()
  assert.equal(await page.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).isEnabled(),false)
- assert.equal(report.status,'open')
+ assert.equal(report.status,'reported')
  assert.equal(aiCalls,1)
  assert.doesNotMatch(JSON.stringify(modelInput),new RegExp(secret))
  assert.equal(modelInput.messages[1].role,'user')
@@ -365,12 +369,12 @@ try{
   if(url.pathname!=='/api/error-reports')return route.continue()
   if(route.request().method()==='POST'){
    attempts++
-   return route.fulfill({json:{id:attempts===1?'invalid-report-id':id}})
+   return route.fulfill({status:202,json:{ok:true,id:attempts===1?'invalid-report-id':id}})
   }
   assert.equal(url.searchParams.get('id'),id)
   statusReads++
   return route.fulfill({json:{report:{
-   id,status:statusReady?'failed':'open',auto_action:statusReady?'reload':'none',
+   id,status:statusReady?'failed':'resolved',auto_action:statusReady?'reload':'none',resolved_at:null,
    maker_action_required:statusReady,updated_at:new Date().toISOString(),
   }}})
  })
@@ -384,7 +388,7 @@ try{
  const send=recovery.getByRole('button',{name:'FOUT MELDEN',exact:true})
  const recheck=recovery.getByRole('button',{name:'OPVOLGING OPNIEUW CONTROLEREN',exact:true})
  await send.click()
- await recovery.getByRole('status').filter({hasText:'Foutrapport kon niet worden verzonden.'}).waitFor()
+ await recovery.getByRole('status').filter({hasText:'Geen bevestiging van het foutrapport.'}).waitFor()
  assert.equal(statusReads,0,'no follow-up without a valid receipt')
  await send.click()
  await recovery.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).waitFor()
@@ -392,6 +396,7 @@ try{
  await recovery.clock.fastForward(45100)
  await recovery.getByRole('status').filter({hasText:'opvolging is nog niet beschikbaar'}).waitFor()
  assert.ok(await recheck.isEnabled())
+ assert.equal(await recovery.getByText(errorReportStatusCopy.nl.resolved,{exact:true}).count(),0)
  assert.equal(await recovery.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'}).count(),0)
  const stoppedReads=statusReads
  await recovery.clock.fastForward(10000)
