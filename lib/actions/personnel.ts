@@ -27,8 +27,8 @@ export async function deletePersonnel(fd:FormData){
  // surviving storage ownership. A refused account removal must touch no files.
  const {error}=await s.rpc('upt_admin_set_account',{p_user:target,p_approved:false,p_role:'__delete__'})
  if(error)throw new Error(humanizeAppError(error))
- if(workPaths.length){const {error}=await s.storage.from('work-media').remove(workPaths);if(error)throw new Error('Het account is verwijderd, maar niet alle werkbestanden konden worden opgeruimd.')}
- if(profile.profile_photo_url){const {error}=await s.storage.from('profile-photos').remove([profile.profile_photo_url]);if(error)throw new Error('Het account is verwijderd, maar de profielfoto kon niet worden opgeruimd.')}
+ if(workPaths.length){const {error}=await s.storage.from('work-media').remove(workPaths);if(error)throw new Error('Account verwijderd; werkbestanden niet opgeruimd.')}
+ if(profile.profile_photo_url){const {error}=await s.storage.from('profile-photos').remove([profile.profile_photo_url]);if(error)throw new Error('Account verwijderd; profielfoto niet opgeruimd.')}
  await revalidatePath('/personnel');await revalidatePath('/crew');await revalidatePath('/chat');await revalidatePath('/events');await revalidatePath('/workplaces');await revalidatePath('/shifts');await revalidatePath('/tasks');await revalidatePath('/briefings');await revalidatePath('/')
 }
 
