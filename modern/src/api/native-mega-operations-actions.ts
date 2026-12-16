@@ -1,5 +1,5 @@
 import {assetMaintenanceTimestamp} from '../../../lib/administration/asset-maintenance-clock.ts'
-import {notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
+import {confirmedNotificationInboxCount,notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
 // Wave seven B: ten direct-table and post-RPC original admin/crew operations.
 // Source UI and server-side flag stay unchanged; real Main-QA writes disabled.
 import {z} from "zod"
@@ -164,8 +164,9 @@ export async function megaOperationsResponse(
     return done()
    }
    case "markAllNotificationsRead":{
-    const {error}=await client.rpc("upt_manage_own_notification_inbox",notificationInboxIntent(fd))
-    if(error)throw Error("Notification update rejected")
+    const intent=notificationInboxIntent(fd)
+    const {data,error}=await client.rpc("upt_manage_own_notification_inbox",intent)
+    if(error||!confirmedNotificationInboxCount(data,intent))throw Error("Notification update rejected")
     return done()
    }
    case "updateEvent":{

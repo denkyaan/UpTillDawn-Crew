@@ -10,3 +10,10 @@ export function notificationInboxIntent(fd?:FormData):{p_action:"read_all"|"dism
  if(action==="dismiss_one"&&typeof id==="string"&&uuid.test(id))return {p_action:"dismiss_one",p_notification:id}
  throw Error("Invalid notification action")
 }
+
+// The account-scoped UPDATE returns an integer even when nothing changes.
+// Missing/malformed results are not success and must not trigger a replay.
+export function confirmedNotificationInboxCount(value:unknown,intent:ReturnType<typeof notificationInboxIntent>):boolean{
+ return typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<=2_147_483_647&&
+  (intent.p_action!=='dismiss_one'||value<=1)
+}

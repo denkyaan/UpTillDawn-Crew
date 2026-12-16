@@ -11,7 +11,7 @@ const confirm=readFileSync('components/notification-dismiss-button.tsx','utf8')
 
 test('bulk-read uses one database statement on the signed caller and fixed snapshot',()=>{
  const body=actions.slice(actions.indexOf('export async function markAllNotificationsRead('),actions.indexOf('export async function archiveEvent('))
- assert.match(body,/s\.rpc\('upt_manage_own_notification_inbox',notificationInboxIntent\(fd\)\)/)
+ assert.match(body,/const intent=notificationInboxIntent\(fd\)[\s\S]*?rpc\('upt_manage_own_notification_inbox',intent\)[\s\S]*?confirmedNotificationInboxCount\(data,intent\)/)
  assert.doesNotMatch(body,/\.update\(|service_role|adminClient|for *\(/)
  assert.match(migration,/v_user uuid:=auth\.uid\(\)/)
  assert.match(migration,/n\.user_id=v_user and n\.dismissed_at is null and n\.created_at<=v_now/)

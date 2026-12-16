@@ -1,7 +1,7 @@
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {administrationDraftLocation} from "../../../lib/administration/event-draft-location.ts"
 import {administrationDraftReturnPath} from "../../../lib/administration/event-draft-return.ts"
-import {notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
+import {confirmedNotificationInboxCount,notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
 // Original inline event-task, promotion, roster and administration mutations.
 // These are selected by immutable source IDs; the Worker enforces the public
 // write-disable gate and the original signed database subject before dispatch.
@@ -290,8 +290,12 @@ export async function finalOperationsActionResponse(
     if(raw)chk(await client.rpc("upt_mark_notification_read",{p_notification:uuid(raw)}))
     break
    }
-   case "markAllAdministrationNotificationsRead":
-    chk(await client.rpc("upt_manage_own_notification_inbox",notificationInboxIntent(fd)));break
+   case "markAllAdministrationNotificationsRead":{
+    const intent=notificationInboxIntent(fd)
+    const {data,error}=await client.rpc("upt_manage_own_notification_inbox",intent)
+    if(error||!confirmedNotificationInboxCount(data,intent))throw Error("Notification update rejected")
+    break
+   }
    default:return failure(404,"unknown_action")
   }
   return done()

@@ -4,7 +4,7 @@ import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
 import {ADMINISTRATION_PERSONNEL_PATH,isAdministrationPersonnelAction,personnelActionReturn} from '@/lib/personnel-workspace'
-import {notificationInboxIntent} from '@/lib/notification-inbox-intent'
+import {confirmedNotificationInboxCount,notificationInboxIntent} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
 import { redirect } from 'next/navigation'
@@ -1135,8 +1135,10 @@ export async function markNotificationRead(fd:FormData){
 /** One signed, account-scoped statement for the entire inbox. */
 export async function markAllNotificationsRead(fd?:FormData){
  const s=await createClient()
- const {error}=await s.rpc('upt_manage_own_notification_inbox',notificationInboxIntent(fd))
+ const intent=notificationInboxIntent(fd)
+ const {data,error}=await s.rpc('upt_manage_own_notification_inbox',intent)
  check(error)
+ if(!confirmedNotificationInboxCount(data,intent))check({code:'inbox_count_unconfirmed'})
  await revalidatePath('/notifications')
  await revalidatePath('/portals/administration/modules/notifications')
  await revalidatePath('/portals/promotion/notifications')

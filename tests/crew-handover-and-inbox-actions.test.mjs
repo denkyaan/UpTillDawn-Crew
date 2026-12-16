@@ -30,7 +30,7 @@ const form=values=>{
 const base={event_id:uuid(1),workplace_id:uuid(2)}
 const routes=['/operations','/notifications']
 const inboxRoutes=['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications']
-function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=null,error=null,from,profiles}={}){
+function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=null,error=null,from,profiles,inboxCount=0}={}){
  state.effects=[]
  const calls=[]
  state.db={
@@ -42,7 +42,7 @@ function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead
    if(name==='upt_current_profile')return {data:[{approved,role,account_blocked:blocked}],error:null}
    if(name==='upt_current_effective_role')return {data:effective,error:null}
    calls.push([name,args])
-   return {error}
+   return {error,data:name==='upt_manage_own_notification_inbox'?inboxCount:undefined}
   },
   from(table){if(from)return from(table);throw Error('Unexpected unrestricted write')},
  }
@@ -105,6 +105,16 @@ test('Next inbox uses one distinct scoped action for reading, removal and bulk; 
  await assert.rejects(actions.markAllNotificationsRead(form({notification_action:'dismiss_all'})),/confirmation required/)
  assert.deepEqual(forbidden,[])
  assert.deepEqual(state.effects,[])
+})
+
+test('Next inbox does not refresh or retry when the write count is unconfirmed',async()=>{
+ for(const inboxCount of [null,'0',-1,1.25,2]){
+  const calls=setup({inboxCount})
+  const fields=form({notification_action:'dismiss_one',notification_id:uuid(5),confirm:'yes'})
+  await assert.rejects(actions.markAllNotificationsRead(fields),/Opslaan mislukt/)
+  assert.deepEqual(calls,[['upt_manage_own_notification_inbox',{p_action:'dismiss_one',p_notification:uuid(5)}]])
+  assert.deepEqual(state.effects,[])
+ }
 })
 
 const start='2026-12-19T20:00:00+01:00',end='2026-12-20T05:30:00+01:00'

@@ -46,7 +46,7 @@ for(const actor of actors)for(const [surface,id,handler] of routes)for(const [la
     if(name==="upt_my_portal_assignments")return {data:actor.assignment?[actor.assignment]:[],error:null}
     if(name==="upt_manage_own_notification_inbox"){
      writes.push(args)
-     return {data:97,error:null}
+     return {data:args.p_action==="dismiss_one"?1:97,error:null}
     }
     throw Error("Unexpected RPC: "+name)
    },
@@ -63,5 +63,34 @@ for(const actor of actors)for(const [surface,id,handler] of routes)for(const [la
   assert.equal(response.status,allowed?200:actor.expired?401:422)
   assert.deepEqual(writes,allowed?[params]:[])
   if(allowed)assert.equal((await response.json()).refresh,true)
+ })
+}
+
+for(const [surface,id,handler] of routes){
+ test('inbox '+surface+' does not refresh on unconfirmed count but accepts exact zero',async()=>{
+  for(const [data,expected] of [[null,422],['0',422],[-1,422],[2,422],[0,200],[1,200]]){
+   const writes=[]
+   const db={
+    auth:{getUser:async()=>({data:{user:{id:current}},error:null})},
+    rpc:async(name,args)=>{
+     if(name==='upt_current_session_context')return {data:[{id:current,role:'admin',approved:true,account_blocked:false,is_owner:false,effective_role:'admin'}],error:null}
+     if(name==='upt_is_admin')return {data:true,error:null}
+     if(name==='upt_my_portal_assignments')return {data:[],error:null}
+     if(name==='upt_manage_own_notification_inbox'){writes.push(args);return {data,error:null}}
+     throw Error('Unexpected fixture RPC: '+name)
+    },
+    from(){throw Error('No per-row operations are allowed in this fixture')},
+   }
+   const fd=new FormData()
+   fd.set('notification_action','dismiss_one');fd.set('notification_id',notice);fd.set('confirm','yes')
+   const wire=new FormData()
+   wire.set('_id',id);wire.set('_args',JSON.stringify(encode([fd],wire)))
+   const req=new Request(origin+'/api/migration/actions',{method:'POST',
+    headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body:wire})
+   const response=await handler(req,db,id)
+   assert.equal(response.status,expected)
+   assert.deepEqual(writes,[{p_action:'dismiss_one',p_notification:notice}])
+   assert.equal((await response.json()).refresh===true,expected===200)
+  }
  })
 }

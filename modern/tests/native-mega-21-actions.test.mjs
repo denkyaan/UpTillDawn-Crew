@@ -101,6 +101,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    if(name==="upt_require_first_profile")return {data:null,error}
    if(name==="upt_admin_set_personnel_roles_if_current")return {data:{roleOne:args.p_role_one,roleTwo:args.p_role_two},error}
    if(name==="upt_admin_receive_inventory_batch")return {data:1,error}
+   if(name==="upt_manage_own_notification_inbox")return {data:0,error}
    if(name==="upt_admin_create_promotion_task")return {data:args.p_request,error}
    if(name==="upt_admin_assign_promotion_task")return {data:receiptRequest,error}
    if(name==="upt_admin_update_promotion_task")return {data:args.p_task,error}
