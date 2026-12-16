@@ -48,6 +48,6 @@ export default async function Page({searchParams}:{searchParams:Promise<ModuleSe
   <Link prefetch={false} href="/portals/administration/sales?tab=register&scope=template" className="text-sm font-semibold text-violet-400">← {copy[1]}</Link>
   <h1 className="text-2xl font-bold">{copy[0]}</h1>
   {!catalog?<p>{copy[2]}</p>:catalog.some(result=>result?.error||!Array.isArray(result?.data))?<CatalogReadRetry description={copy[3]}/>:
-   <WorkplaceCatalogInventory workplaces={catalog[0]?.data??[]} items={catalog[1]?.data??[]}/>}
+   <WorkplaceCatalogInventory locale={locale} workplaces={catalog[0]?.data??[]} items={catalog[1]?.data??[]}/>}
  </main>
 }

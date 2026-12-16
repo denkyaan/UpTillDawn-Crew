@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {nativeCatalogActionResponse} from '../src/api/native-catalog-event-actions.ts'
+import {workplaceCatalogUnconfirmedCopy} from '../../lib/events/workplace-catalog-creation-copy.ts'
 import {nativeWaveTwoActionResponse} from '../src/api/native-platform-actions.ts'
 
 const dbOrigin='http://127.0.0.1:54321'
@@ -14,6 +15,8 @@ const actor={id:actorId,email:'fixture@example.invalid',aud:'authenticated',role
 const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),ex=Math.floor(Date.now()/1000)+3600
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:ex,expires_in:3600,user:actor}
+const itemId='lib/actions/workplace-catalog.ts#createCatalogItem'
+const testWorkplace='ad2331f8-a3ff-4072-9805-75289af461f6'
 const createId='lib/actions/workplace-catalog.ts#createCatalogWorkplace',retryId='lib/actions/workplace-catalog.ts#syncCatalogToEvent'
 const words={
  nl:['OPNIEUW SYNCHRONISEREN','Catalogus bewaard. Synchronisatie niet volledig bevestigd.','Catalogus gesynchroniseerd.'],
@@ -23,12 +26,13 @@ const words={
 }
 const retryReadCopy={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
 const readRecoveryOnly=process.env.UPT_CATALOG_READ_RECOVERY_ONLY==='1'
+const writeRecoveryOnly=process.env.UPT_CATALOG_WRITE_RECOVERY_ONLY==='1'
 let site,failed=true,received=[],calls=[]
 const mockDb={auth:{getUser:async()=>({data:{user:actor},error:null})},
  rpc:async(name,args)=>{
   calls.push([name,args])
   if(name==='upt_is_approved'||name==='upt_is_admin')return {data:true,error:null}
-  if(name==='upt_create_workplace_catalog')return {data:'fixture',error:null}
+  if(name==='upt_create_workplace_catalog'||name==='upt_create_workplace_catalog_item')return {data:writeRecoveryOnly?null:testWorkplace,error:null}
   assert.equal(name,'upt_sync_workplace_catalog_to_event')
   assert.deepEqual(args,{p_event:event})
   return failed?{data:null,error:{message:'do not expose this fixture'}}:{data:{workplaces:1,items:0},error:null}
@@ -43,7 +47,7 @@ const server=createServer(async(req,res)=>{
   const path=new URL(req.url,site).pathname
   if(path==='/api/migration/actions'&&req.method==='POST'){
    const action=req.headers['x-uptilldawn-action-hint']
-   assert.ok(action===createId||action===retryId)
+   assert.ok(action===createId||action===retryId||action===itemId)
    received.push(action)
    const chunks=[]
    for await (const chunk of req)chunks.push(chunk)
@@ -93,6 +97,7 @@ try{
      ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
      key==='upt_current_effective_role'?'admin':key==='upt_my_portal_assignments'?[{portal:'administration',role:'admin',approved:true,revoked_at:null}]:
      key==='events'?[{id:event,name:'Fixture event',status:'published'}]:
+     key==='workplace_catalog'&&writeRecoveryOnly?[{id:testWorkplace,name:'Fixture catalog workplace',is_active:true,sort_order:0,minimum_staff:0,target_staff:0,maximum_staff:null}]:
      key==='workplaces'?[{id:'ae2331f8-a3ff-4072-9805-75289af461f6',event_id:event,name:'Fixture event workplace',is_active:true}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(value))value=value[0]??null
@@ -123,6 +128,26 @@ try{
     continue
    }
 
+   if(writeRecoveryOnly){
+    for(const [selector,action] of [['[data-catalog-create]',createId],['[data-catalog-create-material]',itemId]]){
+     const form=page.locator(selector)
+     await form.locator('xpath=..').locator('summary').click()
+     const name=form.locator('[name=name]')
+     await name.fill('Fixture to retain')
+     const [response]=await Promise.all([
+      page.waitForResponse(r=>r.request().headers()['x-uptilldawn-action-hint']===action),
+      form.getByRole('button').click(),
+     ])
+     assert.equal(response.status(),409)
+     await form.getByRole('alert').getByText(workplaceCatalogUnconfirmedCopy[locale],{exact:true}).waitFor()
+     assert.equal(await name.inputValue(),'Fixture to retain')
+     assert.equal(page.url(),target)
+    }
+    assert.deepEqual(received,[createId,itemId])
+    assert.deepEqual(calls.map(([name])=>name),['upt_is_approved','upt_is_admin','upt_create_workplace_catalog','upt_is_approved','upt_is_admin','upt_create_workplace_catalog_item'])
+    console.log('PASS unconfirmed workplace and material stay in form without sync or replay',locale,mobile?'administration mobile':'inventory desktop')
+    continue
+   }
    const create=page.locator('[data-catalog-create]')
    const retry=page.locator('[data-catalog-retry]').getByRole('button',{name:retryLabel,exact:true})
    await retry.waitFor()

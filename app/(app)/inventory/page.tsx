@@ -131,7 +131,7 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
     {isAdmin&&<PlatformAiAssistant contextKey="inventory" contextLabel="Inventory"/>}
     {catalog&&(catalogLoadError
       ?<CatalogReadRetry description="Standaardinventaris kon tijdelijk niet volledig worden geladen. Vernieuw de pagina om opnieuw te proberen."/>
-      :<WorkplaceCatalogInventory workplaces={catalog[0]?.data??[]} items={catalog[1]?.data??[]}/>)}
+      :<WorkplaceCatalogInventory locale={locale} workplaces={catalog[0]?.data??[]} items={catalog[1]?.data??[]}/>)}
 
     {!workplaceLoadError&&!visible.length&&<p className="rounded-2xl border p-5 text-muted-foreground">
       {isAdmin

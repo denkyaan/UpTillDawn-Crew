@@ -407,8 +407,8 @@ export async function enterNormalAppFromMakerSession(formData: FormData) {
         : 'admin'
 
     const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) redirect(`/login/${portal}`)
+    const { data: { user }, error: sessionError } = await supabase.auth.getUser()
+    if (sessionError || !user) redirect(`/login/${portal}`)
 
     const { data: isOwner, error: ownerError } = await supabase.rpc('upt_current_is_owner')
     if (ownerError || isOwner !== true) redirect('/unauthorized')

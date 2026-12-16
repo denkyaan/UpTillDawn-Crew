@@ -21,7 +21,7 @@ const hook=registerHooks({resolve(id,ctx,next){
  }
  return next(id,ctx)
 }})
-const {forgotPassword,resendVerificationEmail,updatePassword,signUp,signIn,enterNormalAppFromMakerSession}=await import(source).finally(()=>hook.deregister())
+const {forgotPassword,resendVerificationEmail,updatePassword,signUp,signIn,enterNormalAppFromMakerSession,getCurrentUser}=await import(source).finally(()=>hook.deregister())
 
 const origin='https://crew.fixture.invalid'
 const account='regular.member@example.test'
@@ -62,6 +62,7 @@ function fixture(t,opts={}){
   signOut:call('signOut',{error:null}),
   signUp:call('signUp',{data:{session:null,user},error:null}),
  },rpc:async(name,args)=>call(name,{
+  upt_current_session_context:{data:[],error:null},
   upt_current_profile:{data:[{approved:true,account_blocked:false,role:'staff'}],error:null},
   upt_current_is_owner:{data:false,error:null},
   upt_my_portal_assignments:{data:[],error:null},
@@ -71,7 +72,7 @@ function fixture(t,opts={}){
  globalThis[slot]={
   createClient:call('create',db),
   markSaveSuccess:call('success',undefined),
-  cookies:call('cookies',{delete:name=>log.push(['delete',name]),set:(name,value)=>log.push(['set',name,value])}),
+  cookies:call('cookies',{getAll:()=>opts.cookieJar??[],delete:name=>log.push(['delete',name]),set:(name,value)=>log.push(['set',name,value])}),
   headers:()=>new Headers(),
   sendSecurityLoginEmail:opts.loginAudit?call('audit',true):()=>assert.fail('account fixture must never send email'),
  }
@@ -242,4 +243,52 @@ test('a permanent Admin signs into Administration without requiring a second ass
  assert.deepEqual(await signIn(loginForm('administration')),{success:true,redirectTo:'/portals/administration'})
  assert.equal(log.some(x=>x[0]==='upt_my_portal_assignments'),false)
  assert.deepEqual(log.filter(x=>x[0]==='set'),[['set','uptilldawn-last-workspace',user.id+':administration']])
+})
+
+const ctxProfile={
+ id:user.id,full_name:'Private fixture',phone_number:null,profile_photo_url:null,approved:true,role:'staff',
+ account_blocked:false,verified_email:'signed@example.test',is_owner:false,effective_role:'staff',
+}
+const currentCookie=[{name:'sb-fixture-auth-token.0',value:'synthetic signed-session marker'}]
+for(const [kind,name,value] of [
+ ['absent','arbitrary','value'],['PKCE only','sb-fixture-auth-token-code-verifier','pending-verification'],
+ ['empty session marker','sb-fixture-auth-token',''],
+])test('original current-user lookup avoids any session request for '+kind,async t=>{
+ const log=fixture(t,{cookieJar:[{name,value}]})
+ assert.equal(await getCurrentUser(),null)
+ assert.deepEqual(log,[['cookies']])
+})
+for(const [label,profile,error] of [
+ ['no profile',null,null],['unavailable profile',ctxProfile,{code:'503'}],
+ ['unknown role',{...ctxProfile,role:'unknown'},null],['pending approval',{...ctxProfile,approved:false},null],
+ ['blocked account',{...ctxProfile,account_blocked:true},null],
+])test('original verified context does not project a user for '+label,async t=>{
+ const log=fixture(t,{cookieJar:currentCookie,upt_current_session_context:{data:profile?[profile]:[],error}})
+ assert.equal(await getCurrentUser(),null)
+ assert.deepEqual(log.map(([op])=>op),['cookies','create','upt_current_session_context'])
+})
+for(const [label,profile,expected] of [
+ ['crew remains staff',{...ctxProfile,effective_role:'admin'},['staff','staff','employee',false,false,false]],
+ ['admin preview stays in staff mode',{...ctxProfile,role:'admin'},['staff','admin','employee',false,true,false]],
+ ['admin active role',{...ctxProfile,role:'admin',effective_role:'admin'},['admin','admin','admin',true,true,false]],
+ ['admin unknown preview remains in regular role',{...ctxProfile,role:'admin',effective_role:null},['admin','admin','admin',true,true,false]],
+ ['responsible remains responsible',{...ctxProfile,role:'responsible_lead',effective_role:null},['responsible_lead','responsible_lead','responsible_lead',false,false,false]],
+ ['maker preview retains separate identity',{...ctxProfile,is_owner:true,approved:false,effective_role:'responsible_lead'},['responsible_lead','staff','responsible_lead',false,true,true]],
+])test('original verified context preserves '+label,async t=>{
+ const log=fixture(t,{cookieJar:currentCookie,upt_current_session_context:{data:[profile],error:null}})
+ const result=await getCurrentUser()
+ assert.deepEqual([result.role,result.realRole,result.roles[0],result.isAdmin,result.realIsAdmin,result.isOwner],expected)
+ assert.equal(result.id,user.id)
+ assert.equal(result.email,'signed@example.test')
+ assert.equal(result.approved,true)
+ assert.equal(result.roleMode,result.role)
+ for(const privateKey of ['is_owner','verified_email','effective_role'])assert.equal(Object.hasOwn(result,privateKey),false)
+ assert.deepEqual(log.map(([op])=>op),['cookies','create','upt_current_session_context'])
+})
+test('original Maker portal transition requires a confirmed current session before role mode',async t=>{
+ const log=fixture(t,{
+  getUser:{data:{user},error:{code:'503'}},upt_current_is_owner:{data:true,error:null},
+ })
+ await assert.rejects(enterNormalAppFromMakerSession(loginForm('administration')),error=>error.digest?.includes(';/login/administration;'))
+ assert.deepEqual(log.map(([op])=>op),['create','getUser'])
 })

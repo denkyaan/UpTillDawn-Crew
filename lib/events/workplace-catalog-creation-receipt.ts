@@ -1,12 +1,8 @@
 import {parseAcceptLanguage,parseUiLocale} from '../locale-preferences.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 
-const messages={
- nl:'De opslag kon niet worden bevestigd. Controleer de standaardinventaris voordat je opnieuw opslaat.',
- fr:'L’enregistrement n’est pas confirmé. Vérifiez l’inventaire standard avant de réessayer.',
- en:'Saving was not confirmed. Check the standard inventory before trying again.',
- de:'Das Speichern ist nicht bestätigt. Prüfe das Standardinventar, bevor du es erneut versuchst.',
-} as const
+import {workplaceCatalogUnconfirmedCopy as messages} from './workplace-catalog-creation-copy.ts'
+
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const rejected=new Set(['P0001','42501','23503','23505','23514'])
 export class WorkplaceCatalogCreationUnconfirmed extends Error{

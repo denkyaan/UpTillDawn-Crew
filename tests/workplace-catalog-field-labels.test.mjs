@@ -16,7 +16,8 @@ function loadTypescript(path,resolve){
  return exports
 }
 const actions=Object.fromEntries(['createCatalogItem','createCatalogWorkplace','updateCatalogItem','updateCatalogWorkplace'].map(key=>[key,()=>null]))
-const {WorkplaceCatalogInventory}=loadTypescript('components/crew/workplace-catalog-inventory.tsx',id=>id==='@/lib/actions/workplace-catalog'?actions:require(id))
+const {WorkplaceCatalogInventory}=loadTypescript('components/crew/workplace-catalog-inventory.tsx',id=>id==='@/lib/actions/workplace-catalog'?actions:id==='./workplace-catalog-create-form'?
+ {WorkplaceCatalogCreateForm:({children})=>createElement('form',null,children)}:require(id))
 const runtimeModules=new Map()
 const loadRuntime=id=>{
  if(!id.startsWith('@/lib/'))return require(id)
