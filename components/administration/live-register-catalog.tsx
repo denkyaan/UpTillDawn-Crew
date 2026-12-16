@@ -5,6 +5,7 @@ import {createClient} from '@/lib/supabase/crew-client'
 import {withRequestDeadline} from '../../lib/request-deadline'
 import type {CatalogTile} from '../../lib/venue/register-catalog'
 import {readRegisterCatalogSnapshot} from '../../lib/venue/register-catalog-snapshot'
+import {layoutRecord,readLayoutOptions,readLayoutStatus,type EventLayoutStatus,type SavedLayout} from '../../lib/venue/event-register-layout'
 import {registerPhotoJpeg} from '../../lib/venue/register-photo'
 import {RegisterCatalogEditor} from './register-catalog-editor'
 
@@ -88,22 +89,8 @@ async function load(event:string,workplace:string,parent?:AbortSignal):Promise<C
   missingPhotoIds:photoIds.filter(id=>!photos[id])}
 }
 
-type SavedLayout={id:string;name:string;isDefault:boolean}
-type EventLayoutStatus={id:string;generation?:string;name:string;state:'pending'|'copied'|'conflict';pending:{name:string;stockName:string|null;state:'pending'|'ambiguous'}[]}
-const layoutGeneration=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
-const layoutRecord=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value)
-function readLayoutStatus(value:unknown):EventLayoutStatus|null{
- // Only an explicit SQL null confirms there is no selection. A truncated
- // success response cannot make a pending selection replaceable.
- if(value===null)return null
- if(!layoutRecord(value)||typeof value.id!=='string'||!value.id||typeof value.name!=='string'||
-  (value.generation!==undefined&&(typeof value.generation!=='string'||!layoutGeneration.test(value.generation)))||
-  (value.state!=='pending'&&value.state!=='copied'&&value.state!=='conflict')||
-  !Array.isArray(value.pending)||!value.pending.every(item=>layoutRecord(item)&&typeof item.name==='string'&&
-   (item.stockName===null||typeof item.stockName==='string')&&(item.state==='pending'||item.state==='ambiguous'))||
-  (value.state!=='pending'&&value.pending.length!==0))throw Error('invalid layout status')
- return value as EventLayoutStatus
-}
+const eventLayoutReadDeadline=5000
+const eventLayoutWriteDeadline=15000
 type RegisterWorkspace='admin'|'administration'
 const templatePath=(workspace:RegisterWorkspace)=>workspace==='admin'?'/sales?tab=register&scope=template':'/portals/administration/sales?tab=register&scope=template'
 const layoutCopy={
@@ -132,6 +119,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
  const [report,setReport]=useState<'load'|'status'|'apply'|null>(null)
  const [refresh,setRefresh]=useState(0)
  const [writing,setWriting]=useState(false)
+ const [checking,setChecking]=useState(false)
  const [cancelGeneration,setCancelGeneration]=useState<string|null>(null)
  const request=useRef(false)
  const last=useRef(0)
@@ -145,34 +133,35 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
  const canChangePending=Boolean(pendingGeneration&&canApply&&!hasTiles&&!report)
  const confirmingCancel=Boolean(pendingGeneration&&cancelGeneration===pendingGeneration)
  useEffect(()=>{
-  let active=true
+  const controller=new AbortController()
   const scope={p_event:event,p_workplace:workplace,p_station:station}
-  void Promise.all([
-   rpc('upt_register_layout_library_list',{p_station:station}),
-   rpc('upt_register_layout_event_status',scope),
-  ]).then(([options,record])=>{
-   if(!active)return
-   if(options.error||record.error||!Array.isArray(options.data)){setReport('load');return}
+  void withRequestDeadline(eventLayoutReadDeadline,signal=>Promise.all([
+   rpc('upt_register_layout_library_list',{p_station:station},signal),
+   rpc('upt_register_layout_event_status',scope,signal),
+  ]),controller.signal).then(([options,record])=>{
+   if(controller.signal.aborted)return
+   if(options.error||record.error){setReport('load');return}
    const next=readLayoutStatus(record.data)
-   const incoming=options.data as SavedLayout[]
+   const incoming=readLayoutOptions(options.data)
    setLayouts(incoming)
    setChoice(previous=>incoming.some(item=>item.id===previous)?previous:incoming.find(item=>item.isDefault)?.id??'')
    setAssignment(next)
    setReport(null)
-  }).catch(()=>{if(active)setReport('load')})
-   .finally(()=>{if(active)setLoaded(true)})
-  return ()=>{active=false}
+  }).catch(()=>{if(!controller.signal.aborted)setReport('load')})
+   .finally(()=>{if(!controller.signal.aborted)setLoaded(true)})
+  return ()=>controller.abort()
  },[event,workplace,station,refresh])
  const check=useCallback(async (manual:boolean,reconcile=false)=>{
   if(request.current||(reconcile&&blocked)||(!manual&&Date.now()-last.current<2000))return
-  request.current=true;last.current=Date.now()
+  request.current=true;last.current=Date.now();setChecking(true)
   try{
-   const result=await rpc(reconcile?'upt_register_layout_event_recheck':'upt_register_layout_event_status',{p_event:event,p_workplace:workplace,p_station:station})
+   const result=await withRequestDeadline(reconcile?eventLayoutWriteDeadline:eventLayoutReadDeadline,signal=>
+    rpc(reconcile?'upt_register_layout_event_recheck':'upt_register_layout_event_status',{p_event:event,p_workplace:workplace,p_station:station},signal))
    if(result.error)throw Error('assignment not available')
    const next=readLayoutStatus(result.data)
    if(mounted.current){setAssignment(next);setReport(null)}
   }catch{if(mounted.current)setReport('status')}
-  finally{request.current=false}
+  finally{request.current=false;if(mounted.current)setChecking(false)}
  },[event,workplace,station,blocked])
  useEffect(()=>{if(state==='copied'&&!hasTiles)onCopied()},[state,hasTiles,onCopied])
  useEffect(()=>{
@@ -189,7 +178,8 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
   if(request.current||writing||blocked||report||!canApply||hasTiles||!choice||state==='pending'||state==='copied')return
   request.current=true;setWriting(true);setReport(null)
   try{
-   const response=await rpc('upt_register_layout_event_assign',{p_event:event,p_workplace:workplace,p_station:station,p_layout:choice})
+   const response=await withRequestDeadline(eventLayoutWriteDeadline,signal=>
+    rpc('upt_register_layout_event_assign',{p_event:event,p_workplace:workplace,p_station:station,p_layout:choice},signal))
    if(response.error)throw Error('layout not assigned')
    const next=readLayoutStatus(response.data)
    if(!next||next.id!==choice)throw Error('layout not confirmed')
@@ -202,8 +192,9 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
    (layout===null&&!confirmingCancel)||(layout!==null&&(!layout||layout===assignment?.id)))return
   request.current=true;setWriting(true);setCancelGeneration(null)
   try{
-   const response=await rpc('upt_register_layout_event_change_pending',{p_event:event,p_workplace:workplace,p_station:station,
-    p_generation:pendingGeneration,p_layout:layout})
+   const response=await withRequestDeadline(eventLayoutWriteDeadline,signal=>
+    rpc('upt_register_layout_event_change_pending',{p_event:event,p_workplace:workplace,p_station:station,
+     p_generation:pendingGeneration,p_layout:layout},signal))
    if(response.error)throw Error('layout change not confirmed')
    const next=readLayoutStatus(response.data)
    if(layout===null?next!==null:(!next||next.id!==layout||!next.generation||next.generation===pendingGeneration))throw Error('unexpected layout confirmation')
@@ -224,7 +215,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
    <a className="underline" href={templatePath(workspace)}>{copy.library}</a>
   </div>
   {!loaded&&!report&&<p role="status">{copy.loading}</p>}
-  {report&&<div role="alert">{copy.failed} <button type="button" className="underline" onClick={()=>report==='load'?setRefresh(i=>i+1):void check(true)}>{copy.refresh}</button></div>}
+  {report&&<div role="alert">{copy.failed} <button type="button" className="underline" disabled={checking||writing} onClick={()=>report==='load'?setRefresh(i=>i+1):void check(true)}>{copy.refresh}</button></div>}
   {hasTiles&&!assignment&&<p>{copy.existing}</p>}
   {loaded&&!report&&!layouts.length&&<p>{copy.empty}</p>}
   {canApply&&!hasTiles&&state!=='pending'&&state!=='copied'&&!report&&layouts.length>0&&<div className="flex flex-wrap items-end gap-2">
@@ -235,7 +226,7 @@ function EventNamedLayouts({event,workplace,station,locale,canApply,hasTiles,blo
    <p role="status">{assignment.name&&<b>{assignment.name}: </b>}{copy[assignment.state]}</p>
    {state==='pending'&&<><ul className="list-inside list-disc">
     {assignment.pending.map((item,index)=><li key={item.name+index}>{item.name}{item.stockName&&item.stockName!==item.name?' → '+item.stockName:''} · {item.state==='pending'?copy.missing:copy.ambiguous}</li>)}
-   </ul>{!report&&!confirmingCancel&&<button type="button" className="underline" disabled={writing||blocked} onClick={()=>void check(true,true)}>{copy.reconcile}</button>}
+   </ul>{!report&&!confirmingCancel&&<button type="button" className="underline" disabled={checking||writing||blocked} onClick={()=>void check(true,true)}>{copy.reconcile}</button>}
    {canChangePending&&(confirmingCancel?<div className="space-y-1">
     <p>{cancelHint}</p>
     <div className="flex flex-wrap gap-2">

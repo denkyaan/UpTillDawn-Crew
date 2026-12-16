@@ -18,15 +18,19 @@ const fixture={
  name:'register-signed-fixture',
  setup(b){
   b.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'test-rpc',namespace:'register'}))
-  b.onLoad({filter:/.*/,namespace:'register'},()=>({contents:`export const createClient=()=>({rpc:async(name,body)=>
-   (await fetch('/rpc/'+name,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})).json()
-  })`}))
+  b.onLoad({filter:/.*/,namespace:'register'},()=>({contents:`export const createClient=()=>({rpc:(name,body)=>{
+   const run=async signal=>(await fetch('/rpc/'+name,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal})).json()
+   return {then:(resolve,reject)=>run().then(resolve,reject),abortSignal:run}
+  }})`}))
  }
 }
 const {outputFiles}=await build({stdin:{sourcefile:'signed-register-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {LiveRegisterCatalog} from './components/administration/live-register-catalog'
- createRoot(document.querySelector('main')).render(<LiveRegisterCatalog event="test-event" initialWorkplace="bar" locale="nl" workspace={new URLSearchParams(location.search).get("workspace")==="admin"?"admin":"administration"}/>)
+ const params=new URLSearchParams(location.search)
+ const language=params.get('locale')
+ const locale=language==='en'||language==='de'||language==='fr'?language:'nl'
+ createRoot(document.querySelector('main')).render(<LiveRegisterCatalog event="test-event" initialWorkplace={params.get('desk')==='prebar'?'prebar':'bar'} locale={locale} workspace={params.get("workspace")==="admin"?"admin":"administration"}/>)
 `},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js',plugins:[fixture]})
 const assets=new Map(outputFiles.map(file=>[file.path.endsWith('.css')?'/fixture.css':'/fixture.js',file.contents]))
 const server=createServer(async(req,res)=>{
@@ -215,5 +219,71 @@ try{
  await Promise.all([adminPage.waitForURL(u=>u.pathname==='/sales'),adminLibrary.tap()])
  assert.equal(new URL(adminPage.url()).pathname,'/sales')
  await adminPage.close()
+ for(const [locale,apply,refresh,pending] of [
+  ['nl','Indeling toepassen','Opnieuw controleren','Wacht op voorraad.'],
+  ['en','Apply layout','Check again','Waiting for stock.'],
+  ['fr','Appliquer le modèle','Vérifier de nouveau','En attente du stock.'],
+  ['de','Vorlage anwenden','Erneut prüfen','Warte auf Bestand.'],
+ ])for(const isMobile of [false,true]){
+  rows.prebar=[];assignment=null;stockReady=false
+  const page=await browser.newPage({viewport:{width:isMobile?390:1280,height:850},isMobile,hasTouch:isMobile})
+  const picker=page.locator('[data-event-layout-picker]')
+  const applyButton=picker.getByRole('button',{name:apply,exact:true})
+  const retry=picker.getByRole('button',{name:refresh,exact:true})
+  const click=button=>isMobile?button.tap():button.click()
+  const originalWrites=layoutWrites.length
+  const list='**/rpc/upt_register_layout_library_list'
+  const assign='**/rpc/upt_register_layout_event_assign'
+  const status='**/rpc/upt_register_layout_event_status'
+  try{
+   await page.clock.install()
+   await page.route(list,()=>{})
+   const listStart=page.waitForRequest(list)
+   await page.goto(url+'?desk=prebar&locale='+locale)
+   await listStart
+   await page.clock.fastForward(6000)
+   await retry.waitFor({timeout:3000})
+   assert.equal(await applyButton.count(),0)
+   await page.unroute(list)
+   await page.route(list,route=>route.fulfill({json:{error:null,data:[null]}}))
+   await click(retry)
+   await retry.waitFor({timeout:3000})
+   assert.equal(await applyButton.count(),0)
+   assert.equal(layoutWrites.length,originalWrites)
+   await page.unroute(list)
+   await click(retry)
+   await applyButton.waitFor()
+   let persisted
+   const committed=new Promise(resolve=>{persisted=resolve})
+   await page.route(assign,async route=>{
+    const response=await route.fetch()
+    const result=await response.json()
+    assert.equal(result.data?.id,'default-bar')
+    await response.dispose()
+    persisted()
+   })
+   await click(applyButton)
+   await committed
+   await page.clock.fastForward(16000)
+   await retry.waitFor({timeout:3000})
+   assert.equal(await applyButton.count(),0)
+   assert.equal(layoutWrites.length,originalWrites+1)
+   await page.unroute(assign)
+   await page.route(status,()=>{})
+   const statusStart=page.waitForRequest(status)
+   await click(retry)
+   await statusStart
+   await page.clock.fastForward(6000)
+   await page.unroute(status)
+   const recovered=page.waitForResponse(status)
+   await click(retry)
+   await recovered
+   await picker.getByRole('status').filter({hasText:pending}).waitFor()
+   assert.equal(layoutWrites.length,originalWrites+1,'recovery must only check the committed assignment')
+   assert.equal(await applyButton.count(),0)
+   assert.equal(new URL(page.url()).searchParams.get('desk'),'prebar')
+   console.log('PASS event layout timeout and read-only recovery',locale,isMobile?'mobile':'desktop')
+  }finally{await page.close()}
+ }
  console.log('Actual Administration editor component: desktop edit/photo/colour and Bar/Merch add; mobile long-press reorder, pending-to-copied named layout with focus refresh preserving active tile draft; no checkout, signed RPC fixture only.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
