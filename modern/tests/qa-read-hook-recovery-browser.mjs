@@ -10,9 +10,14 @@ import React from "react"
 import {createRoot} from "react-dom/client"
 import {useRead} from "./src/lib/use-read"
 import {usePrivateQuery} from "./src/lib/use-private-query"
-import {writeSnapshot} from "./src/lib/local-cache"
+import {readSnapshot,writeSnapshot} from "./src/lib/local-cache"
 const requests=[], snapshots=[]
-globalThis.testState={requests,snapshots}
+globalThis.testState={requests,snapshots,readSnapshot,deadline:null}
+const realTimeout=globalThis.setTimeout
+globalThis.setTimeout=(fn,ms,...args)=>{
+ if(ms===12000&&testState.holdDeadline){testState.deadline=()=>fn(...args)}
+ return realTimeout(fn,ms,...args)
+}
 function load(scope,signal){
  return new Promise((resolve,reject)=>requests.push({scope,signal,resolve,reject}))
 }
@@ -98,7 +103,30 @@ try{
  await pending(6)
  await page.evaluate(()=>window.testState.requests[5].resolve('current private data'))
  await visible(state('current private data',false),'private refresh succeeds')
- console.log('PASS React cached/private offline recovery, manual retry, and identity isolation')
+ for(const [scope,error] of [['cached-deadline','data_unavailable'],['private-deadline','request_failed']]){
+  const index=await page.evaluate(()=>{
+   window.testState.holdDeadline=true
+   window.testState.deadline=null
+   return window.testState.requests.length
+  })
+  await render(scope)
+  await pending(index+1)
+  await page.evaluate(isCached=>{
+   if(isCached)window.testState.snapshots.at(-1).resolve()
+   window.testState.holdDeadline=false
+   window.testState.deadline()
+  },scope.startsWith('cached'))
+  // The deliberately uncooperative transport has NOT settled yet.
+  await visible(state(null,false,false,error),scope+' stops waiting on deadline')
+  await page.evaluate(index=>window.testState.requests[index].resolve('late data'),index)
+  assert.equal(await page.evaluate(async scope=>(await window.testState.readSnapshot(scope,'tasks'))??null,scope),null)
+  await visible(state(null,false,false,error),scope+' never shows late data')
+  await page.getByRole('button',{name:'Retry'}).click()
+  await pending(index+2)
+  await page.evaluate(index=>window.testState.requests[index+1].resolve('verified retry'),index)
+  await visible(state('verified retry',false),scope+' accepts only the new read')
+ }
+ console.log('PASS React cached/private offline recovery, deadlines, manual retry, and identity isolation')
 }finally{
  await browser?.close()
  await new Promise(resolve=>server.close(resolve))

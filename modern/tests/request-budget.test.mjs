@@ -59,14 +59,28 @@ test('an aborted request keeps its active slot until its transport settles',asyn
  const next=withReadBudget(new AbortController().signal,async()=>{started=true})
  try{
   await tick()
+  const failed=assert.rejects(reading,{name:'AbortError'})
   transport.abort()
   await tick()
   assert.equal(started,false)
-  const failed=assert.rejects(reading,{name:'AbortError'})
-  wait.reject(new DOMException('cancelled','AbortError'))
+  assert.deepEqual(readBudgetStatus(),{active:3,queued:1})
+  assert.deepEqual(await Promise.race([failed.then(()=>true),tick().then(()=>false)]),true)
+  wait.resolve('late transport response')
   await failed
   await next
   assert.equal(started,true)
  }finally{wait.resolve();await Promise.allSettled([reading,...fillers,next]);await tick()}
+ assert.deepEqual(readBudgetStatus(),{active:0,queued:0})
+})
+
+test('abort between scheduling and the transport microtask never invokes transport',async()=>{
+ const controller=new AbortController()
+ let calls=0
+ const result=withReadBudget(controller.signal,async()=>{calls++})
+ const failed=assert.rejects(result,{name:'AbortError'})
+ controller.abort()
+ await failed
+ await tick()
+ assert.equal(calls,0)
  assert.deepEqual(readBudgetStatus(),{active:0,queued:0})
 })
