@@ -1018,7 +1018,8 @@ async function GET(request) {
     return NextResponse4.redirect(new URL("/verify-email", request.nextUrl.origin));
   }
   const { data: rows, error: profileError } = await supabase.rpc("upt_current_profile");
-  const profile = rows?.length === 1 && rows[0].id === user.id ? rows[0] : null;
+  const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+  const profile = row?.id === user.id ? row : null;
   if (profile?.account_blocked === true) {
     return NextResponse4.redirect(new URL("/disabled", request.nextUrl.origin));
   }

@@ -142,9 +142,12 @@ test('the verified email callback reads only the signed profile RPC before routi
  try{
   for(const [profile,target] of [
    [{id:uid,approved:false,account_blocked:false},'/pending-approval'],
-   [{id:uid,approved:true,account_blocked:false},'/portals/staff'],
-   [{id:uid,approved:true,account_blocked:true},'/disabled'],
-   [null,'/pending-approval']
+   [[{id:uid,approved:true,account_blocked:false}],'/portals/staff'],
+   [[{id:uid,approved:true,account_blocked:true}],'/disabled'],
+   [[],'/pending-approval'],
+   [[null],'/pending-approval'],
+   [[{}],'/pending-approval'],
+   [{length:1},'/pending-approval']
   ]){
    const paths=[]
    const user={id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}}
@@ -159,7 +162,7 @@ test('the verified email callback reads only the signed profile RPC before routi
     if(url.pathname==='/auth/v1/user')return Response.json(user)
     if(url.pathname==='/rest/v1/rpc/upt_current_profile'){
      assert.equal(req.headers.get('authorization'),'Bearer '+jwt)
-     return Response.json(profile?[profile]:[])
+     return Response.json(profile)
     }
     if(url.pathname==='/rest/v1/profiles')return Response.json({code:'42501'},{status:403})
     throw Error('Unexpected non-fixture auth path')

@@ -53,7 +53,8 @@ export async function GET(request: NextRequest) {
   // Direct profile reads are intentionally restricted. Use the same signed,
   // user-scoped profile lookup as portal sign-in, even before approval.
   const { data: rows, error: profileError } = await supabase.rpc('upt_current_profile')
-  const profile = rows?.length === 1 && rows[0].id === user.id ? rows[0] : null
+  const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null
+  const profile = row?.id === user.id ? row : null
   if (profile?.account_blocked === true) {
     return NextResponse.redirect(new URL('/disabled', request.nextUrl.origin))
   }
