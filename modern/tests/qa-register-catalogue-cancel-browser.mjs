@@ -108,16 +108,15 @@ try{
    await button('retry').click()
    await state('unavailable')
    assert.equal(await page.evaluate(()=>window.calls.load),1)
-   await button('change view').click()
    await page.evaluate(()=>{
     if(window.fixtureStorageDescriptor)Object.defineProperty(window,'localStorage',window.fixtureStorageDescriptor)
     else Reflect.deleteProperty(window,'localStorage')
+    window.catalogue='ready'
    })
-   await button('change view').click()
-   await state('unavailable')
-   await page.evaluate(()=>window.catalogue='ready')
    await button('retry').click()
    await state('ready')
+   assert.equal(await page.evaluate(()=>window.calls.load),2,'restored storage permits a catalogue read without leaving the register')
+   assert.equal(await page.evaluate(()=>window.calls.checkout),0,'retry must never book a sale')
    await page.evaluate(()=>{
     const request=navigator.locks.request
     window.restoreFixtureLock=()=>{navigator.locks.request=request}

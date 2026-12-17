@@ -32,9 +32,25 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
   if(!signal.aborted)setState(catalogue?{kind:'ready',catalogue}:{kind:'unavailable'})
  }
 
+ function obtainHandoff(){
+  if(handoff.current)return handoff.current
+  try{
+   const storage=window.localStorage
+   handoff.current=createRegisterCheckoutHandoff({
+    actorId,scope,transport,storage,locks:navigator.locks,acceptReceipt:validReceipt,
+    hasEarlierTender:()=>earlierUnsubmittedTenders(actorId,{active:scope,eventIds:[scope.eventId]},storage).length>0,
+   })
+   return handoff.current
+  }catch{return null}
+ }
+
  async function check(signal:AbortSignal){
-  if(!handoff.current){setState({kind:'unavailable'});return}
-  const result=await handoff.current.recover()
+  if(signal.aborted)return
+  // Storage may have been unavailable at mount. An explicit retry should
+  // restore this same register without leaving it or replaying a sale.
+  const operations=obtainHandoff()
+  if(!operations){setState({kind:'unavailable'});return}
+  const result=await operations.recover()
   if(signal.aborted)return
   if(result.status==='empty')await load(signal)
   else if(result.status==='closed-unbooked')setState({kind:'closed-unbooked',workSessionId:result.reference.workSessionId})
@@ -45,14 +61,6 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
  useEffect(()=>{
   const controller=new AbortController()
   active.current=controller
-  try{
-   const storage=window.localStorage
-   handoff.current=createRegisterCheckoutHandoff({
-    actorId,scope,transport,storage,locks:navigator.locks,acceptReceipt:validReceipt,
-    hasEarlierTender:()=>earlierUnsubmittedTenders(actorId,{active:scope,eventIds:[scope.eventId]},storage).length>0,
-   })
-  }
-  catch{handoff.current=null}
   void check(controller.signal)
   return ()=>{controller.abort();active.current=null;handoff.current=null}
   // The host mounts by an immutable authenticated scope. Adapters are bound
