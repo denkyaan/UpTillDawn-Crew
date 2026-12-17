@@ -60,19 +60,25 @@ const attachmentBefore=process.env.UPT_STAFF_ATTACHMENT_LIST_BEFORE==='1'
 const attachmentRetry={
  nl:'Taakbijlagen opnieuw laden', fr:'Recharger les pièces jointes', en:'Reload task attachments', de:'Aufgabenanhänge neu laden',
 }
+const checklistOnly=process.env.UPT_STAFF_CHECKLIST_ITEMS_ONLY==='1'
+const checklistBefore=process.env.UPT_STAFF_CHECKLIST_ITEMS_BEFORE==='1'
+const checklistRetry={nl:'Checklistpunten opnieuw laden',fr:'Recharger les points de checklist',
+ en:'Reload checklist items',de:'Checklistenpunkte neu laden'}
 const optionalShapeOnly=process.env.UPT_STAFF_EQUIPMENT_SHAPE_ONLY==='1'
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const locale of Object.keys(equipmentCopy)){
-  await Promise.all((attachmentBefore?[false]:[false,true]).map(async mobile=>{
+  await Promise.all((attachmentBefore||checklistBefore?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let materialMode='unavailable',settlementMode='healthy',mediaMode=attachmentOnly?'healthy':'stalled'
+    let materialMode='unavailable',settlementMode='healthy',mediaMode=attachmentOnly||checklistOnly?'healthy':'stalled'
     let attachmentsMode=attachmentOnly?'unavailable':'healthy'
+    let checklistMode=checklistOnly?'malformed':'healthy'
+    const checklistOffsets=[]
     const mediaReads=[],openedMedia=[]
     let settlementReads=0
     const materialReads=[]
@@ -86,7 +92,7 @@ try{
      if(loc.pathname==='/storage/v1/object/sign/work-media'&&method==='POST'){
       const input=r.request().postDataJSON()
       assert.equal(input.expiresIn,300)
-      assert.deepEqual(input.paths,attachmentOnly&&attachmentsMode!=='healthy'?[photoPath]:[attachmentPath,photoPath])
+      assert.deepEqual(input.paths,checklistOnly?[attachmentPath]:attachmentOnly&&attachmentsMode!=='healthy'?[photoPath]:[attachmentPath,photoPath])
       mediaReads.push(mediaMode)
       if(mediaMode==='stalled')return
       return r.fulfill({status:200,headers,json:input.paths.map(path=>mediaMode==='partial'&&path===photoPath
@@ -99,6 +105,18 @@ try{
       return r.fulfill({status:200,headers,contentType:'text/html',body:'<main>Fixture proof file</main>'})
      }
      if(['task_assignments','operational_checklists','work_attachments','checklist_items'].includes(key))reads.push([key,loc.search])
+     if(key==='checklist_items'&&checklistOnly){
+      assert.equal(loc.searchParams.get('checklist_id'),'in.('+check+')')
+      const offset=Number(loc.searchParams.get('offset')||0)
+      checklistOffsets.push(offset)
+      if(checklistMode==='malformed')return r.fulfill({status:200,headers,json:null})
+      assert.equal(loc.searchParams.get('order'),'sort_order.asc,id.asc')
+      assert.equal(loc.searchParams.get('limit'),'100')
+      if(offset&&checklistMode==='incomplete')return r.fulfill({status:403,headers,json:{message:'fixture second page failed'}})
+      const list=(from,count)=>Array.from({length:count},(_,i)=>({id:id(400+from+i),checklist_id:check,
+       label:'Fixture item '+(from+i+1),required:true,requires_photo:false,completed_at:null,completed_by:null,photo_path:null}))
+      return r.fulfill({status:200,headers,json:offset===0?list(0,100):list(100,1)})
+     }
      if(key==='work_attachments'&&attachmentsMode!=='healthy'){
       assert.ok(loc.searchParams.get('task_id')?.includes(target))
       assert.ok(!loc.searchParams.get('task_id')?.includes(foreign))
@@ -106,7 +124,7 @@ try{
       if(attachmentsMode==='malformed')return r.fulfill({status:200,headers,json:[{id:id(74),task_id:foreign,storage_path:attachmentPath}]})
       if(attachmentsMode==='stalled')return
      }
-     if(method==='POST'&&/upt_(confirm_task_assignment|update_task_status|request_inventory_settlement|cancel_inventory_settlement)/.test(key))actions.push(key)
+     if(method==='POST'&&/upt_(confirm_task_assignment|update_task_status|set_operational_checklist_item|request_inventory_settlement|cancel_inventory_settlement)/.test(key))actions.push(key)
      const shift=(event_id)=>({event_id,workplace_id:post,scheduled_start:locTime(-1800000),scheduled_end:locTime(1800000)})
      if(['inventory_items','inventory_movements'].includes(key)){
       materialReads.push(key)
@@ -149,6 +167,43 @@ try{
     const goto=url=>page.goto(origin+url,{waitUntil:'domcontentloaded'}),touch=link=>mobile?link.tap():link.click()
     const [warn,retryMaterial,quantity,issued]=equipmentCopy[locale]
     await goto(path())
+    if(checklistOnly){
+     const visibleTask=page.getByText('Fixture notified task',{exact:true})
+     const title=page.getByText('Fixture current checklist',{exact:true})
+     await visibleTask.waitFor()
+     await title.waitFor()
+     const panel=page.locator('[data-staff-checklist-items-retry]')
+     if(checklistBefore){
+      assert.equal(await panel.count(),0)
+      assert.equal(await page.locator('input[name="item_id"]').count(),0)
+      console.log('Reproduced: missing checklist payload appeared as a checklist with no items')
+      return
+     }
+     const retry=panel.getByRole('button',{name:checklistRetry[locale],exact:true})
+     await retry.waitFor()
+     assert.equal(await page.locator('input[name="item_id"]').count(),0)
+     await page.locator('a[href*="task-note.html"]').waitFor()
+     const initial=reads.filter(([k])=>k!=='checklist_items').length
+     checklistMode='incomplete'
+     await touch(retry)
+     await retry.waitFor()
+     assert.deepEqual(checklistOffsets,[0,0,100])
+     assert.equal(await page.getByText('Fixture item 1',{exact:true}).count(),0,'do not render an incomplete list')
+     assert.ok(await visibleTask.isVisible())
+     assert.ok(await title.isVisible())
+     assert.equal(await page.locator('input[name="item_id"]').count(),0)
+     checklistMode='healthy'
+     await touch(retry)
+     await page.getByText('Fixture item 101',{exact:true}).waitFor()
+     assert.equal(await panel.count(),0)
+     assert.equal(await page.locator('input[name="item_id"]').count(),101)
+     assert.deepEqual(checklistOffsets,[0,0,100,0,100])
+     assert.equal(reads.filter(([k])=>k!=='checklist_items').length,initial)
+     assert.equal(page.url(),origin+path())
+     assert.deepEqual(actions,[])
+     console.log('PASS checklist pagination rejects missing pages while tasks remain usable',locale,mobile?'mobile':'desktop')
+     return
+    }
     if(attachmentOnly){
      if(attachmentBefore){
       await page.getByText('Taken konden niet worden geladen.',{exact:false}).first().waitFor()
@@ -304,7 +359,7 @@ try{
     console.log('PASS optional equipment recovery leaves staff tasks and draft usable',locale,mobile?'mobile':'desktop')
    }finally{await ctx.close()}
   }))
-  if(attachmentBefore)break
+  if(attachmentBefore||checklistBefore)break
  }
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

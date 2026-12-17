@@ -1,6 +1,8 @@
 "use client"
 
 import {ConfirmedWriteForm} from './task-create-form'
+import {readChecklistItemPages} from "@/lib/crew/checklist-item-pages"
+import {validOperationalChecklistItems} from "@/lib/crew/checklist-read-shapes"
 import {checklistCompletionMessages} from '@/lib/crew/checklist-completion-result'
 
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
@@ -30,6 +32,13 @@ type Request={id:string;issue_id:string;status:string;condition:string;quantity:
 type Movement=StaffEquipmentMovement
 type Inventory=StaffEquipmentName
 const noAttachments:StaffTaskAttachment[]=[]
+const noChecklistItems:Item[]=[]
+const checklistItemsCopy={
+ nl:['Checklistpunten laden…','De checklistpunten konden niet volledig worden geladen.','Checklistpunten opnieuw laden'],
+ fr:['Chargement des points de checklist…','Impossible de charger tous les points de checklist.','Recharger les points de checklist'],
+ en:['Loading checklist items…','Could not load all checklist items.','Reload checklist items'],
+ de:['Checklistenpunkte werden geladen…','Nicht alle Checklistenpunkte konnten geladen werden.','Checklistenpunkte neu laden'],
+} as const
 const attachmentCopy={
  nl:['Taakbijlagen zijn niet beschikbaar.','Taakbijlagen opnieuw laden'],
  fr:['Les pièces jointes des tâches sont indisponibles.','Recharger les pièces jointes'],
@@ -76,7 +85,9 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  const [hasOpenAssigned,setHasOpenAssigned]=useState(false)
  const [assignments,setAssignments]=useState<Task[]>([])
  const [checklists,setChecklists]=useState<Checklist[]>([])
- const [checklistItems,setChecklistItems]=useState<Item[]>([])
+ const [checklistRetry,setChecklistRetry]=useState(0)
+ const [checklistList,setChecklistList]=useState<{scope:string;attempt:number;rows:Item[]|null}|null>(null)
+ const checklistIds=useMemo(()=>checklists.map(row=>row.id),[checklists])
  const [issues,setIssues]=useState<Issue[]>([])
  const [inventory,setInventory]=useState<Inventory[]>([])
  const [requests,setRequests]=useState<Request[]>([])
@@ -86,6 +97,9 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  const [equipmentFailed,setEquipmentFailed]=useState(false)
  const [equipmentBusy,setEquipmentBusy]=useState(false)
  const taskKey=JSON.stringify([userId,reload])
+ const checklistReading=checklistIds.length>0&&(checklistList?.scope!==taskKey||checklistList.attempt!==checklistRetry)
+ const checklistFailed=!checklistReading&&checklistIds.length>0&&checklistList?.rows===null
+ const checklistItems=checklistReading?noChecklistItems:checklistList?.scope===taskKey?checklistList.rows??noChecklistItems:noChecklistItems
  const [activeTaskKey,setActiveTaskKey]=useState<string|null>(null)
  const [settlementRetry,setSettlementRetry]=useState(0)
  const equipmentKey=JSON.stringify([taskKey,settlementRetry])
@@ -95,7 +109,8 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  const attachmentFailed=attachmentList?.scope===taskKey&&attachmentList.attempt===attachmentRetry&&attachmentList.rows===null
  const attachments=attachmentList?.scope===taskKey?attachmentList.rows??noAttachments:noAttachments
  const taskIds=useMemo(()=>assignments.flatMap(row=>row.tasks?[row.tasks.id]:[]),[assignments])
- const initialAttachmentRead=taskIds.length>0&&attachmentList?.scope!==taskKey
+ const initialMediaRead=(taskIds.length>0&&attachmentList?.scope!==taskKey)||
+  (checklistIds.length>0&&checklistList?.scope!==taskKey)
  const [mediaRetry,setMediaRetry]=useState(0)
  const [signedMedia,setSignedMedia]=useState<{scope:string;attempt:number;urls:Map<string,string>;expiresAt:number}|null>(null)
  const paths=useMemo(()=>[...new Set([
@@ -126,7 +141,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     if(!alive)return
     setHasOpenAssigned(open);setActive(current.length>0)
     if(!open||!current.length){
-     setAssignments([]);setChecklists([]);setChecklistItems([]);setActiveTaskKey(null)
+     setAssignments([]);setChecklists([]);setActiveTaskKey(null)
      setLoading(false);setError(false);return
     }
     const eventIds=new Set(current.map(row=>row.event_id))
@@ -138,20 +153,28 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     const ownTasks=(tasks.data??[]).filter(row=>row.user_id===userId&&
      (row.portal_scope===null||row.portal_scope==="event_operations")&&row.tasks?.event_id&&eventIds.has(row.tasks.event_id)) as Task[]
     const checkRows=(checks.data??[]).filter(row=>eventIds.has(row.event_id)) as Checklist[]
-    const idsForCheck=checkRows.map(c=>c.id)
-    const itemsResult=idsForCheck.length?await db.from("checklist_items")
-     .select("id,checklist_id,label,required,requires_photo,completed_at,completed_by,photo_path")
-     .in("checklist_id",idsForCheck).order("sort_order").abortSignal(signal):{data:[],error:null}
-    if(itemsResult.error)throw Error("Checklist items unavailable")
-    const itemRows=((itemsResult.data??[]) as Item[]).filter(row=>idsForCheck.includes(row.checklist_id))
     if(!alive)return
-    setAssignments(ownTasks);setChecklists(checkRows);setChecklistItems(itemRows)
+    setAssignments(ownTasks);setChecklists(checkRows)
     setActiveTaskKey(taskKey)
     setLoading(false);setError(false)
    }catch{if(alive){setError(true);setLoading(false)}}
   })()
   return()=>{alive=false}
  },[db,userId,taskKey])
+ // Verify all checklist pages before enabling any item controls. A second
+ // page failure is not an empty or complete list, and does not hide tasks.
+ useEffect(()=>{
+  if(!active||loading||error||activeTaskKey!==taskKey||!checklistIds.length)return
+  const controller=new AbortController()
+  const finish=(rows:Item[]|null)=>{
+   if(!controller.signal.aborted)setChecklistList({scope:taskKey,attempt:checklistRetry,rows})
+  }
+  void withRequestDeadline(7000,signal=>readChecklistItemPages(checklistIds,(ids,from,to)=>db.from("checklist_items")
+   .select("id,checklist_id,label,required,requires_photo,completed_at,completed_by,photo_path")
+   .in("checklist_id",ids).order("sort_order").order("id").range(from,to).retry(false).abortSignal(signal)),
+   controller.signal).then(rows=>finish(validOperationalChecklistItems(rows)?rows:null),()=>finish(null))
+  return()=>controller.abort()
+ },[db,active,loading,error,activeTaskKey,taskKey,checklistIds,checklistRetry])
  // Attachment metadata is optional; the signed task and checklist controls
  // remain usable. A retry rereads metadata, not assignments or writes.
  useEffect(()=>{
@@ -168,7 +191,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  // The issued paths belong to the currently verified tasks and checklists.
  // Independent link recovery never reloads tasks or bypasses Storage access.
  useEffect(()=>{
-  if(!active||loading||error||activeTaskKey!==taskKey||!paths.length||initialAttachmentRead)return
+  if(!active||loading||error||activeTaskKey!==taskKey||!paths.length||initialMediaRead)return
   let alive=true, expiry:ReturnType<typeof setTimeout>|undefined
   const result=signedWorkMediaWithExpiry(paths,
    (batch,seconds)=>db.storage.from("work-media").createSignedUrls(batch,seconds),3500)
@@ -181,7 +204,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     ?{...snapshot,urls:noMedia}:current),Math.max(0,expiresAt-Date.now()))
   })
   return()=>{alive=false;clearTimeout(expiry)}
- },[db,active,loading,error,activeTaskKey,taskKey,paths,mediaRetry,initialAttachmentRead])
+ },[db,active,loading,error,activeTaskKey,taskKey,paths,mediaRetry,initialMediaRead])
  // An unverified material read must not take working tasks and checklists down.
  // Recheck only signed reads; the retry never resubmits a material report.
  useEffect(()=>{
@@ -223,6 +246,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  const [settlementLoading,settlementNotice,retrySettlement]=settlementCopy[locale]
  const [mediaLoading,mediaUnavailable,retryMedia]=mediaCopy[locale]
  const [attachmentUnavailable,retryAttachments]=attachmentCopy[locale]
+ const [itemsLoading,itemsUnavailable,retryItems]=checklistItemsCopy[locale]
  const mediaInFlight=currentMedia?.attempt!==mediaRetry
  const renewMedia=()=>setMediaRetry(n=>n+1)
  const mediaLinkClick=(event:React.MouseEvent<HTMLAnchorElement>)=>{
@@ -270,6 +294,10 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     <TaskControls id={row.id} userId={userId} confirmed={Boolean(row.confirmed_at)} locale={locale} onSaved={refresh}/>
    </article>)}
    <section className="space-y-3 rounded-xl border p-4"><h2 className="text-xl font-bold">{t.check}</h2>
+    {checklistReading?<p role="status" data-no-translate>{itemsLoading}</p>:checklistFailed?
+     <p role="alert" data-staff-checklist-items-retry data-no-translate>{itemsUnavailable}{' '}
+      <button type="button" className="underline" onClick={()=>setChecklistRetry(n=>n+1)}>{retryItems}</button>
+     </p>:null}
     {checklists.length===0?<p className="text-sm text-muted-foreground">{t.noCheck}</p>:checklists.map(check=><article key={check.id} className="space-y-3 rounded-lg border p-3">
      <div><h3 className="font-semibold">{check.title}</h3>{check.description?<p className="text-sm">{check.description}</p>:null}<p className="text-xs text-muted-foreground">{check.kind} · {check.status}</p></div>
      {checklistItems.filter(item=>item.checklist_id===check.id).map(item=><div key={item.id} className="space-y-2 rounded-lg border p-3">
