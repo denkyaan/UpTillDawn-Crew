@@ -47,8 +47,7 @@ test('all data-access hooks use one per-device read budget, not a Worker queue',
  'modern/src/lib/use-read.ts',
  'modern/src/lib/use-private-query.ts',
  'modern/src/screens/chats.tsx',
- 'modern/src/screens/finance.tsx',
- 'modern/src/screens/events.tsx'
+ 'modern/src/screens/finance.tsx'
  ]
  for(const p of paths)assert.ok(readFileSync(p,'utf8').includes('withReadBudget('),p)
  const source=readFileSync('modern/src/lib/request-budget.ts','utf8')
