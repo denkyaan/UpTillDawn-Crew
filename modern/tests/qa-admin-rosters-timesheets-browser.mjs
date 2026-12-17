@@ -27,6 +27,7 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const rosterPath=adminAdministrationHref('admin-rosters'), timesheetsPath=adminAdministrationHref('admin-timesheets')
+const timesheetReadOnly=process.env.UPT_TIMESHEET_READ_ONLY==='1'
 const rosterOnly=process.env.UPT_ROSTER_CATALOGUE_ONLY==='1'
 const recoveryOnly=process.env.UPT_ROSTER_RECOVERY_ONLY==='1'
 const recoveryPart=process.env.UPT_ROSTER_RECOVERY_PART
@@ -64,7 +65,7 @@ try{
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
-  let rosterWrites=0,reviewWrites=0,reviewed=false,catalogueOutage=false,restoreStaff=false,catalogueFixture=false,existingShiftFixture=false,pagingFixture=false,failedRosterRead=""
+  let readCase='',rosterWrites=0,reviewWrites=0,reviewed=false,catalogueOutage=false,restoreStaff=false,catalogueFixture=false,existingShiftFixture=false,pagingFixture=false,failedRosterRead=""
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -79,6 +80,12 @@ try{
     }
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(timesheetReadOnly&&key==='timesheets'){
+     const rows=[{id:sheetId,event_id:eventId,user_id:staffId,status:'submitted'}]
+     return r.fulfill({status:200,json:readCase==='missing-list'?null:readCase==='empty-with-total'?[]:rows,headers:{...headers,...(readCase==='missing-count'?{}:{'content-range':'0-0/1'})}})
+    }
+    if(timesheetReadOnly&&key==='upt_administration_timesheet_labels'&&readCase==='missing-labels')
+     return r.fulfill({status:200,json:[null],headers})
     if(key==='upt_review_timesheet'){
      assert.deepEqual(r.request().postDataJSON(),{p_timesheet:sheetId,p_approve:true})
      reviewWrites++;reviewed=true
@@ -158,6 +165,29 @@ try{
      console.log('PASS roster complete event list, same-portal retry and unavailable candidate recovery',route,locale,mobile?'mobile':'desktop')
     }
     catalogueFixture=false
+   }
+   if(timesheetReadOnly){
+    const retry=recoveryCopy[locale][3]
+    for(const route of [timesheetsPath,'/portals/administration/timesheets']){
+     const url=origin+route+'?event='+eventId+'&status=submitted'
+     for(const mode of ['missing-list','missing-count','missing-labels','empty-with-total']){
+      readCase=mode
+      await page.goto(url)
+      const again=page.getByRole('button',{name:retry,exact:true})
+      await again.waitFor()
+      await page.getByRole('alert').first().waitFor()
+      assert.equal(await page.locator('main article').count(),mode==='missing-list'||mode==='empty-with-total'?0:1)
+      if(mode==='missing-count'||mode==='empty-with-total')assert.ok(!(await page.locator('main').last().innerText()).includes(({nl:'Totaal:',fr:'Total:',en:'Total:',de:'Gesamt:'})[locale]))
+      readCase='valid'
+      await tap(again)
+      await page.getByText('Fixture medewerker',{exact:true}).waitFor()
+      assert.equal(page.url(),url)
+      assert.equal(await again.count(),0)
+     }
+    }
+    assert.equal(rosterWrites+reviewWrites,0)
+    console.log('PASS timesheet read recovery preserves event/status without writes',locale,mobile?'mobile':'desktop')
+    continue
    }
    if(!rosterOnly&&!recoveryOnly){
     pagingFixture=true
