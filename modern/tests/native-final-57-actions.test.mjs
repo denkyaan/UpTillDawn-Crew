@@ -68,6 +68,8 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    if(name==="upt_create_assigned_task"&&taskCreate)return taskCreate()
    if(name==="upt_create_assigned_task"&&driverShift)return {data:subject,error:null}
    if(name==="upt_set_driver_task_details"&&driverDetailsWrite)return driverDetailsWrite(args)
+   if(name==="upt_admin_roster_create")return {data:subject,error:null}
+   if(/^upt_admin_roster_(target|apply|plan_new|submit|review)$/.test(name))return {data:null,error:null}
    return {data:true,error:null}
   },
   from:table=>{calls.push(["from",table]);return query(table)},
@@ -184,7 +186,7 @@ test('signed native roster actions refresh their current source view rather than
   ['changeStatus',{id:subject,action:'approve'},'upt_admin_roster_review'],
  ]){
   const id='app/(app)/portals/administration/rosters/page.tsx#'+name
-  const f=fixture({roster:{status:'submitted',created_by:subject}})
+  const f=fixture({roster:{id:subject,status:'submitted',created_by:subject}})
   const result=await finalOperationsActionResponse(post(id,fields),f.db,id)
   assert.equal(result.status,200,name+' '+rpc)
   const response=await result.json()
