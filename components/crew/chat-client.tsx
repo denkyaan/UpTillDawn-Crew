@@ -16,6 +16,7 @@ import {translateRuntimeUi,translateSystemMessage} from '@/lib/ui-translation-ru
 import {ChatReplyPreview} from './chat-reply-preview'
 import {ChatFocusedMessage} from './chat-focused-message'
 import {usePrivateChatOpening} from './use-private-chat-opening'
+import {confirmedChatReaders,type ChatReader} from '@/lib/chat-reader-receipts'
 import {compareChatHistory,olderChatHistoryFilter} from '@/lib/chat-history-order'
 
 type CrewMember=Database['public']['Functions']['upt_crew_directory']['Returns'][number]
@@ -143,7 +144,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const [searchBusy,setSearchBusy]=useState(false)
   const [pinsOpen,setPinsOpen]=useState(false)
   const [profileOpen,setProfileOpen]=useState(false)
-  const [readerState,setReaderState]=useState<{scope:string;messageId:string;phase:'loading'|'ready'|'error';people:{user_id:string;full_name:string;read_at:string}[]}|null>(null)
+  const [readerState,setReaderState]=useState<{scope:string;messageId:string;phase:'loading'|'ready'|'error';people:ChatReader[]}|null>(null)
   const readerRequest=useRef<AbortController|null>(null)
   function closeReaders(){
     readerRequest.current?.abort()
@@ -159,8 +160,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     try{
       const {data,error}=await withRequestDeadline(8000,signal=>createClient()
         .rpc('upt_chat_message_readers' as never,{p_message:messageId} as never).abortSignal(signal),request.signal)
-      if(error||!Array.isArray(data))throw error||Error('READ_RECEIPTS_UNAVAILABLE')
-      if(readerRequest.current===request)setReaderState({scope,messageId,phase:'ready',people:data as {user_id:string;full_name:string;read_at:string}[]})
+      const people=confirmedChatReaders(data,error)
+      if(readerRequest.current===request)setReaderState({scope,messageId,phase:'ready',people})
     }catch{
       if(readerRequest.current===request)setReaderState({scope,messageId,phase:'error',people:[]})
     }finally{
