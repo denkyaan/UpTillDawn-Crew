@@ -2,6 +2,7 @@ import {providerReturnPath,readProviderWorkspacePayload} from "@/lib/administrat
 import {canUseAdminFinance} from "@/lib/administration/finance-workspace"
 import {NextRequest,NextResponse} from "next/server"
 import {integrationManagementAccess} from "@/lib/administration/integration-management-access"
+import {validIntegrationMasterKey} from "@/lib/administration/integration-crypto"
 import {saveIntegrationCredentials} from "@/lib/administration/integration-store"
 import {exchangeUserOAuthCode,oauthStoredConfiguration,userOAuthCallbackUrl,userOAuthCookie,verifyOAuthState,type UserOAuthProvider} from "@/lib/administration/provider-user-oauth"
 
@@ -23,15 +24,17 @@ export async function GET(request:NextRequest,{params}:{params:Promise<{provider
   return NextResponse.json({error:"unsupported_provider"},{status:404,headers})
  const access=await integrationManagementAccess()
  if(!access.ok)return NextResponse.json({error:"forbidden"},{status:access.status,headers})
- let callback:string
- try{callback=userOAuthCallbackUrl(request,provider)}
- catch{return finish(request,provider,"failed")}
  const stored=request.cookies.get(userOAuthCookie(provider))?.value??""
  const {parts:[expected="",account=""],adminTool:originatedInAdmin}=readProviderWorkspacePayload(stored,2)
  const state=request.nextUrl.searchParams.get("state")??""
  if(account!==access.user.id||!verifyOAuthState(expected,state))return finish(request,provider,"expired")
  const adminTool=originatedInAdmin&&canUseAdminFinance(access.user)
  if(request.nextUrl.searchParams.has("error"))return finish(request,provider,"denied",adminTool)
+ if(!validIntegrationMasterKey(process.env.UPT_INTEGRATION_ENCRYPTION_KEY))
+  return finish(request,provider,"failed",adminTool)
+ let callback:string
+ try{callback=userOAuthCallbackUrl(request,provider)}
+ catch{return finish(request,provider,"failed",adminTool)}
  const code=request.nextUrl.searchParams.get("code")??""
  const tokens=await exchangeUserOAuthCode(provider,code,callback)
  if(!tokens)return finish(request,provider,"failed",adminTool)

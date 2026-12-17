@@ -50,7 +50,7 @@ test('tokens are strictly server-side, bounded and fail closed on expired or rev
  assert.match(source,/redirect:"error"/)
  assert.match(source,/length>16000/)
  assert.match(source,/p.expires_in<60/)
- assert.match(refresh,/refreshUserOAuthToken\(provider,refresh\)/)
+ assert.match(refresh,/refreshUserOAuthToken\(provider,refresh,oauthEnv\)/)
  assert.match(refresh,/oauth_reauthorization_required/)
  assert.match(refresh,/await saveIntegrationCredentials\(db,provider,next\)/)
  const diagnostic=read('app/api/admin/provider-connection-check/route.ts')

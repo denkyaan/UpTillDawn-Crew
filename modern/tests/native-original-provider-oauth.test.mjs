@@ -229,3 +229,24 @@ test("unavailable Weeztix event data interrupts start and does not report a fini
   assert.equal(f.calls.some(x=>x.args?.p_action==="save"),false)
  }
 })
+
+test("a signed provider return keeps its workspace if configuration disappears and does not exchange a code",async(t)=>{
+ const providerFetch=t.mock.method(globalThis,"fetch",async()=>assert.fail("no provider request with unavailable configuration"))
+ const actor={id:user,approved:true,account_blocked:false,role:"admin",effective_role:"admin"}
+ const s="b".repeat(64)
+ for(const provider of ["sumup","peppol"])for(const admin of [false,true])for(const missing of ["UPT_PROVIDER_OAUTH_ORIGIN","UPT_INTEGRATION_ENCRYPTION_KEY"]){
+  const f=fixture({session:actor})
+  const scope="/api/administration/integrations/oauth/"+provider
+  const result=await nativeOriginalProviderOAuth(f.db,user,req(
+   scope+"/callback?state="+s+"&code=fixture-code",
+   "upt_provider_oauth_"+provider+"_state="+s+":"+user+(admin?":admin":"")
+  ),{...env,[missing]:undefined},provider,"callback")
+  assert.equal(result.status,303)
+  const target=new URL(result.headers.get("location"))
+  assert.ok(target.pathname.startsWith(admin?"/admin/":"/portals/administration/"),target.pathname)
+  assert.equal(target.searchParams.get(provider+"_oauth"),"failed")
+  assert.match(result.headers.get("set-cookie"),/Max-Age=0/)
+  assert.equal(f.calls.filter(call=>call.args?.p_action==="save").length,0)
+ }
+ assert.equal(providerFetch.mock.callCount(),0)
+})

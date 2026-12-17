@@ -170,12 +170,11 @@ export async function nativeOriginalProviderOAuth(
  if(provider!=="sumup"&&provider!=="peppol")return json("unsupported_provider",404)
  const allowed=await privileged(db)
  if(allowed!==200)return json("forbidden",allowed)
- if(!validMasterKey(env.UPT_INTEGRATION_ENCRYPTION_KEY))
-  return json("integration_storage_not_configured",503)
- const uri=callback(request,env,provider)
- if(!uri)return phase==="start"?json("provider_callback_not_configured",503):
-  finish(request,provider,"failed")
  if(phase==="start"){
+  if(!validMasterKey(env.UPT_INTEGRATION_ENCRYPTION_KEY))
+   return json("integration_storage_not_configured",503)
+  const uri=callback(request,env,provider)
+  if(!uri)return json("provider_callback_not_configured",503)
   if(!providerReady(env,provider))return json("provider_app_registration_required",409)
   const s=state()
   return redirect(providerConsent(env,provider,uri,s),
@@ -189,7 +188,9 @@ export async function nativeOriginalProviderOAuth(
  const adminTool=originatedInAdmin&&await activeAdmin(db,userId)
  const query=new URL(request.url).searchParams
  if(query.has("error"))return finish(request,provider,"denied",adminTool)
- if(!providerReady(env,provider))return finish(request,provider,"failed",adminTool)
+ const uri=callback(request,env,provider)
+ if(!uri||!validMasterKey(env.UPT_INTEGRATION_ENCRYPTION_KEY)||!providerReady(env,provider))
+  return finish(request,provider,"failed",adminTool)
  const tokens=await exchange(env,provider,query.get("code")||"",uri)
  if(!tokens)return finish(request,provider,"failed",adminTool)
  return finish(request,provider,await save(db,env,provider,
