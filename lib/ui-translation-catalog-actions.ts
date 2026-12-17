@@ -96,6 +96,7 @@ const ROWS:Record<string,Row>={
   "De maker van de app kan niet worden geblokkeerd.":{fr:"Le créateur de l’application ne peut pas être bloqué.",en:"The app maker cannot be blocked.",de:"Der App-Ersteller kann nicht gesperrt werden."},
   "Alleen admin kan standaardwerkplekken beheren.":{fr:"Seul un admin peut gérer les postes standard.",en:"Only an admin can manage standard workplaces.",de:"Nur ein Admin kann Standardarbeitsplätze verwalten."},
   "Alleen admin kan standaardinventaris beheren.":{fr:"Seul un admin peut gérer l’inventaire standard.",en:"Only an admin can manage standard inventory.",de:"Nur ein Admin kann Standardinventar verwalten."},
+  "Synchronisatie niet bevestigd. Probeer opnieuw.":{fr:"Synchronisation non confirmée. Réessayez.",en:"Sync not confirmed. Try again.",de:"Sync nicht bestätigt. Erneut versuchen."},
   "Alleen admin kan standaardwerkplekken synchroniseren.":{fr:"Seul un admin peut synchroniser les postes standard.",en:"Only an admin can synchronize standard workplaces.",de:"Nur ein Admin kann Standardarbeitsplätze synchronisieren."},
   "Standaardwerkplek niet gevonden.":{fr:"Poste standard introuvable.",en:"Standard workplace not found.",de:"Standardarbeitsplatz nicht gefunden."},
   "Standaardmateriaal niet gevonden.":{fr:"Matériel standard introuvable.",en:"Standard equipment not found.",de:"Standardmaterial nicht gefunden."},

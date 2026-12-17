@@ -5,6 +5,7 @@ import { eventWorkplaceRecoveryPath } from '@/lib/events/event-command-navigatio
 
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
 import { confirmWorkplaceCatalogCreation } from '@/lib/events/workplace-catalog-creation-receipt'
+import { tryEventWorkplaceSetup } from '@/lib/events/workplace-setup'
 import { syncFutureWorkplaceCatalog } from '@/lib/events/workplace-catalog-sync'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -117,8 +118,8 @@ export async function syncCatalogToEvent(fd:FormData){
     return
   }
   const eventId=uuid.parse(fd.get('event_id'))
-  const {error}=await s.rpc('upt_sync_workplace_catalog_to_event',{p_event:eventId})
-  if(error)throw new Error(error.message)
+  const confirmed=await tryEventWorkplaceSetup(()=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:eventId}))
+  if(!confirmed)throw new Error('Synchronisatie niet bevestigd. Probeer opnieuw.')
   await refresh()
   if(fd.get('workplace_setup')==='retry')redirect(eventWorkplaceRecoveryPath(fd.get('event_workspace'),eventId,false))
 }

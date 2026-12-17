@@ -1,3 +1,4 @@
+import { confirmedWorkplaceSetup } from './workplace-setup.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 
 type CatalogReply={data:unknown;error:unknown;count?:number|null}
@@ -5,13 +6,6 @@ export type CatalogSyncResult='complete'|'incomplete'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const concurrency=3
-
-function confirmedSync(value:unknown):boolean{
- if(!value||typeof value!=='object'||Array.isArray(value))return false
- const reply=value as Record<string,unknown>
- return [reply.workplaces,reply.items].every(count=>
-  typeof count==='number'&&Number.isSafeInteger(count)&&count>=0)
-}
 
 /** A catalog write is already durable when this follow-up starts. Treat a
  * lost response as unconfirmed and never replay the write itself. */
@@ -38,7 +32,7 @@ export async function syncFutureWorkplaceCatalog(
      const id=scoped[offset++]
      try{
       const result=await withRequestDeadline(2200,readSignal=>sync(id,readSignal),signal)
-      if(result?.error!==null||!confirmedSync(result.data))incomplete=true
+      if(!confirmedWorkplaceSetup(result))incomplete=true
      }catch{incomplete=true}
     }
    }))

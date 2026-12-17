@@ -4,9 +4,10 @@ import {registerHooks} from 'node:module'
 import {translateActionUi} from '../lib/ui-translation-catalog-actions.ts'
 
 const subject=new URL('../lib/actions/events.ts',import.meta.url).href
+const catalogSubject=new URL('../lib/actions/workplace-catalog.ts',import.meta.url).href
 const bridge='globalThis.__eventReceiptFixture'
 const hook=registerHooks({resolve(specifier,context,next){
- if(context.parentURL!==subject)return next(specifier,context)
+ if(![subject,catalogSubject].includes(context.parentURL))return next(specifier,context)
  const fixtures={
   '@/lib/supabase/crew-server':'export const createClient=async()=>'+bridge+'.db',
   '@/lib/save-success':'export const revalidatePath=async path=>'+bridge+'.paths.push(path);export const markSaveSuccess=async event=>'+bridge+'.success.push(event)',
@@ -17,7 +18,7 @@ const hook=registerHooks({resolve(specifier,context,next){
  if(specifier.startsWith('@/lib/events/'))return next(new URL('../events/'+specifier.split('/').at(-1)+'.ts',subject).href,context)
  return next(specifier,context)
 }})
-const actions=await import(subject).finally(()=>hook.deregister())
+const [actions,catalog]=await Promise.all([import(subject),import(catalogSubject)]).finally(()=>hook.deregister())
 
 const actor='10000000-0000-4000-8000-000000000001'
 const event='10000000-0000-4000-8000-000000000002'
@@ -29,7 +30,7 @@ const form=values=>{const f=new FormData();for(const [key,value]of Object.entrie
 function fixture(t){
  const calls=[],paths=[],success=[],redirects=[],imported=[]
  const state={actor,approved:true,admin:true,insert:{data:{id:event},error:null},
-  applied:{data:event,error:null},setup:{data:null,error:null},responses:{},facebook:null}
+  applied:{data:event,error:null},setup:{data:{workplaces:0,items:0},error:null},responses:{},facebook:null}
  globalThis.__eventReceiptFixture={paths,success,redirects,facebook:async url=>{imported.push(url);return state.facebook},db:{
   auth:{getUser:async()=>({data:{user:state.actor?{id:state.actor}:null},error:null})},
   rpc(name,args){
@@ -186,4 +187,34 @@ test('event lifecycle never announces an unconfirmed close, archive or restore, 
    assert.equal(subject.calls.filter(([name])=>name===rpc).length,1)
   }
  }
+})
+
+test('confirmed event creation or template application keeps setup retry when the catalog receipt is unverifiable',async t=>{
+ const x=fixture(t)
+ for(const [name,input] of [['createEvent',fields],['applyEventTemplate',{...fields,template_id:template}]]){
+  for(const setup of [{data:null,error:null},{data:{workplaces:1},error:null},{data:{workplaces:1,items:-1},error:null}]){
+   x.state.setup=setup
+   x.calls.length=0
+   x.redirects.length=0
+   await assert.rejects(actions[name](form({...input,event_workspace:'administration'})),/fixture_redirect/)
+   assert.deepEqual(x.redirects,['/portals/administration/modules/events?view=management&event='+event+'&workplace_setup=retry'])
+   assert.equal(x.calls.filter(([operation])=>operation===(name==='createEvent'?'events':'upt_apply_event_template_v2')).length,1)
+   assert.deepEqual(x.calls.filter(([operation])=>operation==='upt_sync_workplace_catalog_to_event'),[['upt_sync_workplace_catalog_to_event',{p_event:event}]])
+  }
+ }
+})
+
+test('original event-scoped recovery clears the notice only with explicit counts, including zero',async t=>{
+ const x=fixture(t)
+ const data=form({event_id:event,event_workspace:'administration',workplace_setup:'retry'})
+ x.state.setup={data:null,error:null}
+ await assert.rejects(catalog.syncCatalogToEvent(data),/Synchronisatie niet bevestigd/)
+ assert.deepEqual(x.paths,[])
+ assert.deepEqual(x.redirects,[])
+ x.state.setup={data:{workplaces:0,items:0},error:null}
+ await assert.rejects(catalog.syncCatalogToEvent(data),/fixture_redirect/)
+ assert.deepEqual(x.redirects,['/portals/administration/modules/events?view=management&event='+event])
+ assert.deepEqual(x.calls.filter(([operation])=>!['upt_is_admin','upt_is_approved'].includes(operation)),[
+  ['upt_sync_workplace_catalog_to_event',{p_event:event}],['upt_sync_workplace_catalog_to_event',{p_event:event}],
+ ])
 })

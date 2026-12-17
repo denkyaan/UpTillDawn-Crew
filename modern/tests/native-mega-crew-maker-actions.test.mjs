@@ -54,7 +54,7 @@ function post(name,values={},opts={}){
   },body
  })
 }
-function fixture({owner=false,admin=true,approved=true,blocked=false,verified=true,rpcError=null,workplaceReceipt={id:workplace},lifecycleReply}={}){
+function fixture({owner=false,admin=true,approved=true,blocked=false,verified=true,rpcError=null,setupReceipt={workplaces:0,items:0},workplaceReceipt={id:workplace},lifecycleReply}={}){
  const calls=[]
  const actor={id:user,role:"admin",approved,account_blocked:blocked,is_owner:owner,effective_role:"admin"}
  let deleted=false
@@ -99,7 +99,10 @@ function fixture({owner=false,admin=true,approved=true,blocked=false,verified=tr
    if(name==="upt_set_admin_role_mode")return {data:args?.p_role,error:null}
    if(name==="upt_god_login_owner")return {data:"qa-synthetic-owner-token",error:null}
    if(name==="upt_god_logout")return {data:null,error:null}
-   if(name==="upt_sync_workplace_catalog_to_event"&&rpcError instanceof Error)throw rpcError
+   if(name==="upt_sync_workplace_catalog_to_event"){
+    if(rpcError instanceof Error)throw rpcError
+    return {data:setupReceipt,error:rpcError}
+   }
    if(lifecycleReply!==undefined&&["upt_archive_event","upt_force_archive_event","upt_restore_event"].includes(name))return lifecycleReply
    return {data:null,error:rpcError}
   },
@@ -161,12 +164,14 @@ test("both event creation forms persist the registration deadline and participan
 })
 test("event creation preserves exactly one save and focuses recovery on transport or catalog rejection",async()=>{
  const name="events.ts#createEvent",action=id(name),fields={name:"QA event",start_at:start,end_at:end}
- for(const [rpcError,workspace,path] of [
+ for(const [rpcError,workspace,path,setupReceipt] of [
   [{message:"write rejected"},"crew","/events?event="],
   [new Error("connection interrupted"),"administration","/portals/administration/modules/events?view=management&event="],
   [{message:"write rejected"},"https://external.invalid","/events?event="],
+  [null,"administration","/portals/administration/modules/events?view=management&event=",null],
+  [null,"crew","/events?event=",{workplaces:1,items:-1}],
  ]){
-  const f=fixture({rpcError})
+  const f=fixture({rpcError,setupReceipt})
   const response=await megaCrewEventResponse(post(name,{...fields,event_workspace:workspace}),f.db,action)
   assert.equal(response.status,200)
   assert.deepEqual(await response.json(),{redirect:path+event+"&workplace_setup=retry"})

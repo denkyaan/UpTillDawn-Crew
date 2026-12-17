@@ -207,13 +207,16 @@ test("capture, apply and copy require new stored identifiers; unconfirmed result
  }
 })
 test("template saves once and opens the same portal's recovery when the catalog step fails",async()=>{
- const [name,fields,rpc]=cases[5],key=id(name),f=fixture({catalogError:{message:"sync rejected"}})
+ const [name,fields,rpc]=cases[5],key=id(name)
+ for(const options of [{catalogError:{message:"sync rejected"}},{syncReceipt:null},{syncReceipt:{workplaces:1,items:-1}}]){
+ const f=fixture(options)
  const response=await nativeCatalogActionResponse(post(key,{...fields,event_workspace:"administration"}),f.db,key)
  assert.equal(response.status,200)
  assert.deepEqual(await response.json(),{redirect:"/portals/administration/modules/events?view=management&event="+created+"&workplace_setup=retry"})
  assert.equal(f.calls.filter(x=>x[0]===rpc).length,1)
  assert.deepEqual(f.calls.filter(x=>x[0]==="upt_sync_workplace_catalog_to_event"),
   [["upt_sync_workplace_catalog_to_event",{p_event:created}]])
+ }
 })
 test("checklist derives event id only from the signed workplace lookup and original responsible role",async()=>{
  const [name,fields,rpc,args]=cases[9],key=id(name)

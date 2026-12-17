@@ -73,7 +73,7 @@ test("11 second-wave exact original source IDs and RPC procedures are immutable"
 })
 test("7 admin and 4 member actions verify original approved role and signed user",async()=>{
  for(const [name,fields,rpc,args]of cases){
-  const id=action(name),f=fixture({data:uuidResult.has(name)?event:null})
+  const id=action(name),f=fixture({data:uuidResult.has(name)?event:rpc==="upt_sync_workplace_catalog_to_event"?{workplaces:0,items:0}:null})
   const result=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
   assert.equal(result.status,200,id)
   assert.deepEqual(await result.json(),name==="platform.ts#applyEventTemplate"?{redirect:"/events"}:{value:["undefined"],refresh:true},id)
@@ -104,7 +104,7 @@ test("exact original event-template redirect only when SQL returns a new event U
 test("recovery reruns only catalog setup on the original event, clears the notice only on success",async()=>{
  const id=action("workplace-catalog.ts#syncCatalogToEvent")
  const fields={event_id:event,event_workspace:"administration",workplace_setup:"retry"}
- for(const [options,status] of [[{},200],[{error:{message:"sync rejected"}},422],[{admin:false},422]]){
+ for(const [options,status] of [[{data:{workplaces:0,items:0}},200],[{data:null},422],[{data:{workplaces:1,items:-1}},422],[{error:{message:"sync rejected"}},422],[{admin:false},422]]){
   const f=fixture(options)
   const response=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
   assert.equal(response.status,status)
