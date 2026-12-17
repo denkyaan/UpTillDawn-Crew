@@ -16,7 +16,7 @@ const hook=registerHooks({resolve(id,s,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,s)
  return next(id,s)
 }})
-const {setEventAvailability,duplicateEvent,createInventoryItem,issueInventoryItem,requestInventorySettlement}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
+const {setEventAvailability,duplicateEvent,createInventoryItem,issueInventoryItem,requestInventorySettlement,cancelInventorySettlement}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
 
 
 const actor='10000000-0000-4000-8000-000000000001'
@@ -108,5 +108,17 @@ test('inventory create, issue and request refresh only after a real stored recei
   await action(data)
   assert.deepEqual(confirmed.writes.map(([name])=>name),[rpc])
   assert.ok(confirmed.effects.includes('/workplaces'))
+ }
+})
+
+test('cancelling material settlement refreshes only on a documented void receipt',async t=>{
+ const form=new FormData()
+ form.set('request_id',event)
+ for(const receipt of [[],false,actor,null]){
+  const {effects,writes}=fixture(t,{receipt})
+  if(receipt===null)await cancelInventorySettlement(form)
+  else await assert.rejects(cancelInventorySettlement(form),/Controleer de inventaris/)
+  assert.deepEqual(writes,[['upt_cancel_inventory_settlement',{p_request:event}]])
+  assert.deepEqual(effects,receipt===null?['/workplaces','/tasks','/operations']:[])
  }
 })

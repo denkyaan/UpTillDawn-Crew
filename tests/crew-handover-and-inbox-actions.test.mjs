@@ -30,7 +30,7 @@ const form=values=>{
 const base={event_id:uuid(1),workplace_id:uuid(2)}
 const routes=['/operations','/notifications']
 const inboxRoutes=['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications']
-const stockReceipts=new Set(['upt_create_inventory_item','upt_issue_inventory','upt_request_inventory_settlement'])
+const stockReceipts=new Set(['upt_create_inventory_item','upt_issue_inventory','upt_request_inventory_settlement','upt_cancel_inventory_settlement'])
 function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=null,error=null,from,profiles,inboxCount=0}={}){
  state.effects=[]
  const calls=[]
@@ -44,7 +44,7 @@ function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead
    if(name==='upt_current_effective_role')return {data:effective,error:null}
    calls.push([name,args])
    if(stockReceipts.has(name)||name==='upt_save_shift_handover'||name==='upt_accept_shift_handover'||name==='upt_request_shift_change'){
-    const pending=Promise.resolve({error,data:error||name==='upt_accept_shift_handover'?null:uuid(70)})
+    const pending=Promise.resolve({error,data:error||name==='upt_accept_shift_handover'||name==='upt_cancel_inventory_settlement'?null:uuid(70)})
     return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
    }
    return {error,data:name==='upt_manage_own_notification_inbox'?inboxCount:undefined}

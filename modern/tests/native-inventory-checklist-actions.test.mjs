@@ -47,7 +47,7 @@ function requestPost(key,fields,options={}){
   },body
  })
 }
-function fixture({approved=true,blocked=false,role="admin",effectiveRole=role,user=true,error=null,created=checklist}={}){
+function fixture({approved=true,blocked=false,role="admin",effectiveRole=role,user=true,error=null,created=checklist,cancelled=null}={}){
  const calls=[]
  const db={auth:{getUser:async()=>({data:{user:user?{id:actor}:null},error:null})},
   rpc:async(name,args)=>{
@@ -55,7 +55,7 @@ function fixture({approved=true,blocked=false,role="admin",effectiveRole=role,us
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked,role}],error:null}
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
    return {data:["upt_apply_operational_checklist_template","upt_add_operational_checklist_item",
-    "upt_create_inventory_item","upt_issue_inventory","upt_request_inventory_settlement"].includes(name)?created:null,error}
+    "upt_create_inventory_item","upt_issue_inventory","upt_request_inventory_settlement"].includes(name)?created:name==="upt_cancel_inventory_settlement"?cancelled:null,error}
   }}
  return {db,calls}
 }
@@ -210,5 +210,18 @@ test('native checklist lifecycle localizes uncertain responses without refreshin
   assert.ok(body.error.startsWith(phrase),locale)
   assert.equal(body.refresh,undefined)
   assert.deepEqual(f.calls.filter(([method])=>method===rpc),[[rpc,{p_checklist:checklist}]])
+ }
+})
+
+test('inventory cancellation never refreshes on malformed or uncertain response',async()=>{
+ const key=id('cancelInventorySettlement')
+ for(const [cancelled,error,status] of [[[],null,409],[false,null,409],[item,null,409],[null,{code:'NETWORK_ERROR'},409],[null,{code:'P0001'},422],[null,null,200]]){
+  const f=fixture({role:'staff',cancelled,error})
+  const response=await nativeInventoryActionResponse(requestPost(key,{request_id:request},{locale:'en'}),f.db,key)
+  assert.equal(response.status,status)
+  const payload=await response.json()
+  assert.equal(payload.refresh,status===200?true:undefined)
+  if(status===409)assert.equal(payload.code,'inventory_write_unconfirmed')
+  assert.deepEqual(f.calls.filter(([name])=>name==='upt_cancel_inventory_settlement'),[['upt_cancel_inventory_settlement',{p_request:request}]])
  }
 })

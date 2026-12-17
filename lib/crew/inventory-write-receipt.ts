@@ -13,15 +13,26 @@ export class InventoryWriteUnconfirmed extends Error{
  constructor(){super(messages.nl,{cause:'inventory_write_unconfirmed'});this.name='InventoryWriteUnconfirmed'}
 }
 
-export async function confirmInventoryWrite(
- write:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>,signal?:AbortSignal,
+type StockWrite=(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>
+async function confirmStockReceipt<T>(
+ write:StockWrite, match:(data:unknown)=>data is T,signal?:AbortSignal,
 ){
  try{
   const {data,error}=await withRequestDeadline(8000,write,signal)
-  if(!error&&typeof data==='string'&&uuid.test(data)&&data!=='00000000-0000-0000-0000-000000000000')return data
+  if(error===null&&match(data))return {data}
   if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejected.has(error.code))return null
  }catch{/* An uncertain write must not trigger another stock movement. */}
  throw new InventoryWriteUnconfirmed()
+}
+
+export async function confirmInventoryWrite(write:StockWrite,signal?:AbortSignal){
+ const receipt=await confirmStockReceipt(write,(data):data is string=>
+  typeof data==='string'&&uuid.test(data)&&data!=='00000000-0000-0000-0000-000000000000',signal)
+ return receipt?.data??null
+}
+
+export async function confirmInventoryCancellation(write:StockWrite,signal?:AbortSignal){
+ return Boolean(await confirmStockReceipt(write,(data):data is null=>data===null,signal))
 }
 
 export const requiresInventoryWriteReceipt=(rpc:string)=>rpc==='upt_create_inventory_item'||

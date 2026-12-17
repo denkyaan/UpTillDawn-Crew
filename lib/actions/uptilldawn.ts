@@ -6,7 +6,7 @@ import {confirmEmergencySave} from '@/lib/events/emergency-save-confirmation'
 import {priceListDocumentTitle} from '@/lib/crew/price-list-document-title'
 import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
-import {confirmInventoryWrite} from '@/lib/crew/inventory-write-receipt'
+import {confirmInventoryWrite,confirmInventoryCancellation} from '@/lib/crew/inventory-write-receipt'
 import {confirmChecklistLifecycle} from '@/lib/crew/checklist-lifecycle-receipt'
 import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
@@ -763,10 +763,11 @@ export async function requestInventorySettlement(fd:FormData){
 }
 export async function cancelInventorySettlement(fd:FormData){
  const {s}=await approvedClient()
- const {error}=await s.rpc('upt_cancel_inventory_settlement',{
-  p_request:uuid.parse(fd.get('request_id')),
- })
- check(error)
+ const requestId=uuid.parse(fd.get('request_id'))
+ const cancelled=await confirmInventoryCancellation(signal=>s.rpc('upt_cancel_inventory_settlement',{
+  p_request:requestId,
+ }).retry(false).abortSignal(signal))
+ if(!cancelled)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations')
 }
 export async function decideInventorySettlement(fd:FormData){
