@@ -114,9 +114,6 @@ function signUpError(error: { code?: string; status?: number; message?: string }
     if (
         code === 'unexpected_failure' &&
         (
-            message.includes('send email') ||
-            message.includes('smtp') ||
-            message.includes('gomail') ||
             message.includes('testing emails') ||
             message.includes('verify a domain')
         )
@@ -126,6 +123,13 @@ function signUpError(error: { code?: string; status?: number; message?: string }
             code: 'email_delivery_test_mode',
         }
     }
+
+    const technicalFailure = {
+        error: 'Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.',
+        code: code === 'unexpected_failure' ? 'signup_auth_error' : code || 'signup_auth_error',
+    }
+    // Transport failures don't establish that test-mode or a form field caused the error.
+    if (code === 'unexpected_failure') return technicalFailure
 
     if (
         code === 'email_address_invalid' ||
@@ -159,10 +163,7 @@ function signUpError(error: { code?: string; status?: number; message?: string }
         }
     }
 
-    return {
-        error: 'Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.',
-        code: code || 'signup_auth_error',
-    }
+    return technicalFailure
 }
 
 // ── Sign Up ──────────────────────────────────────────────────

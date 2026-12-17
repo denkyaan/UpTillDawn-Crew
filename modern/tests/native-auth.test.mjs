@@ -9,6 +9,33 @@ const binding={runtimeConfiguration:async()=>mainAuthRuntimeConfiguration({})}
 const uid='00000000-0000-4000-8000-000000000001'
 const jwt=[{alg:'HS256',typ:'JWT'},{sub:uid,role:'authenticated',exp:Math.floor(Date.now()/1000)+3600}].map(x=>Buffer.from(JSON.stringify(x)).toString('base64url')).join('.')+'.c3ludGhldGlj'
 function request(path='/api/auth/portal-login',fields={portal:'staff',email:'fixture@example.invalid',password:'synthetic-password'}){const body=new FormData();for(const [name,value]of Object.entries(fields))body.set(name,value);return new Request(origin+path,{method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body})}
+test('native signup separates a mail transport outage from an explicit test-mode rejection',async t=>{
+ for(const [msg,expected] of [
+  ['SMTP service temporarily unavailable','signup_auth_error'],
+  ['You can only send testing emails to your own address. Verify a domain.','email_delivery_test_mode'],
+ ]){
+  await t.test(expected,async t=>{
+   const calls=[]
+   t.mock.method(globalThis,'fetch',async(input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,MAIN_QA_PROJECT)
+    assert.equal(url.pathname,'/auth/v1/signup')
+    assert.equal(req.method,'POST')
+    calls.push(url.pathname)
+    return Response.json({code:'unexpected_failure',msg},{status:500,headers:{'x-supabase-api-version':'2024-01-01'}})
+   })
+   const result=await nativeOriginalAuth(request('/api/auth/account-action',{
+    _action:'signUp',email:'new-fixture@example.invalid',password:'Only-Fixture-Password!59',
+   }),binding,key)
+   assert.equal(result.status,200)
+   const payload=await result.json()
+   assert.equal(payload.code,expected)
+   assert.equal(payload.success,undefined)
+   assert.ok(!payload.error.includes(msg))
+   assert.deepEqual(calls,['/auth/v1/signup'])
+  })
+ }
+})
 test('native authentication compiles the original bounded routes without a Next or React runtime',async()=>{
  const code=readFileSync(new URL('../src/api/native-auth.generated.mjs',import.meta.url),'utf8')
  assert.doesNotMatch(code,/(?:from|import\s*\()\s*['"](?:next(?:\/|['"])|react|server-only)|process\.env/)

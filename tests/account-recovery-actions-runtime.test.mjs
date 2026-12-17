@@ -163,10 +163,13 @@ test('signup uses trusted callback and keeps ordinary email verification flow in
 for(const [code,message,expected] of [
  ['user_already_exists','fixture','account_exists'],
  ['over_email_send_rate_limit','fixture','email_rate_limit'],
- ['unexpected_failure','SMTP is unavailable','email_delivery_test_mode'],
+ ['unexpected_failure','SMTP is unavailable','signup_auth_error'],
+ ['unexpected_failure','Error sending confirmation email through gomail','signup_auth_error'],
+ ['unexpected_failure','You can only send testing emails to your own email address. Verify a domain.','email_delivery_test_mode'],
  ['email_address_invalid','fixture','invalid_email'],
  ['weak_password','fixture','weak_password'],
  ['signup_disabled','fixture','signup_disabled'],
+ ['captcha_failed','fixture','captcha_failed'],
  ['service_unavailable','fixture','service_unavailable'],
 ])test('signup reports '+expected+' without repeating registration',async t=>{
  const log=fixture(t,{signUp:{data:null,error:{code,message}}})
@@ -197,6 +200,31 @@ test('confirmed global sign-out skips local cleanup and preserves the login outc
 })
 
 const loginForm=portal=>emailForm({password,portal})
+for(const [error,expected] of [
+ [{status:429,message:'Fixture rate limit'},'auth_rate_limited'],
+ [{status:503,message:'Fixture origin unavailable'},'auth_temporarily_unavailable'],
+ [{message:'fetch failed'},'auth_temporarily_unavailable'],
+ [{message:'Email not confirmed'},'email_not_confirmed'],
+ [{message:'Invalid login credentials'},'invalid_credentials'],
+ [{message:'Fixture generic rejection'},undefined],
+])test('normal sign-in does not proceed past an unavailable or rejected session: '+error.message,async t=>{
+ const log=fixture(t,{loginAudit:true,signIn:{data:{user:null},error}})
+ const result=await signIn(loginForm('staff'))
+ assert.equal(result.code,expected)
+ assert.equal(result.success,undefined)
+ assert.equal(log.filter(([op])=>op==='signIn').length,1)
+ assert.ok(!log.some(([op])=>op==='upt_current_profile'||op==='set'))
+ assert.equal(log.filter(([op])=>op==='audit').length,['auth_rate_limited','auth_temporarily_unavailable'].includes(expected)?0:1)
+})
+for(const portal of ['staff','responsible','admin','promotion','administration'])test('unapproved profile remains pending when entering '+portal,async t=>{
+ const log=fixture(t,{loginAudit:true,upt_current_profile:{data:[{approved:false,role:'staff'}],error:null}})
+ const result=await signIn(loginForm(portal))
+ assert.equal(result.code,'account_not_approved')
+ assert.equal(result.redirectTo,portal==='staff'?'/pending-approval':undefined)
+ assert.equal(log.filter(([op])=>op==='signOut').length,portal==='staff'?0:1)
+ assert.equal(log.filter(([op])=>op==='set').length,0)
+ assert.equal(log.filter(([op])=>op==='audit').length,1)
+})
 test('original staff and responsible sign-in remember an authorized events workspace',async t=>{
  const log=fixture(t,{loginAudit:true,upt_current_profile:{data:[{approved:true,account_blocked:false,role:'responsible_lead'}],error:null}})
  for(const portal of ['staff','responsible'])assert.deepEqual(await signIn(loginForm(portal)),{success:true,redirectTo:'/'})

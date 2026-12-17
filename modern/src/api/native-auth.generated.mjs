@@ -626,12 +626,18 @@ function signUpError(error) {
       code: "email_rate_limit"
     };
   }
-  if (code === "unexpected_failure" && (message.includes("send email") || message.includes("smtp") || message.includes("gomail") || message.includes("testing emails") || message.includes("verify a domain"))) {
+  if (code === "unexpected_failure" && (message.includes("testing emails") || message.includes("verify a domain"))) {
     return {
       error: "Registratie kan niet worden afgerond omdat de verificatiemail niet kan worden verzonden. De e-maildienst staat momenteel in testmodus en accepteert nog niet alle e-mailadressen. Neem contact op met de beheerder of probeer een toegestaan testadres.",
       code: "email_delivery_test_mode"
     };
   }
+  const technicalFailure = {
+    error: "Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.",
+    code: code === "unexpected_failure" ? "signup_auth_error" : code || "signup_auth_error"
+  };
+  if (code === "unexpected_failure")
+    return technicalFailure;
   if (code === "email_address_invalid" || code === "validation_failed" || message.includes("invalid email")) {
     return {
       error: "Dit e-mailadres is niet geldig. Controleer het adres en probeer opnieuw.",
@@ -656,10 +662,7 @@ function signUpError(error) {
       code: "captcha_failed"
     };
   }
-  return {
-    error: "Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.",
-    code: code || "signup_auth_error"
-  };
+  return technicalFailure;
 }
 async function signUp(formData) {
   const email = String(formData.get("email") || "").trim().toLowerCase();

@@ -28,8 +28,13 @@ const labels={
 }
 const pages=[
  ['/forgot-password','forgotPassword'],['/verify-email','resendVerificationEmail'],
- ['/auth/reset-password','updatePassword'],
+ ['/auth/reset-password','updatePassword'],['/signup','signUp'],
 ]
+const signupFailure='Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.'
+const signupPhrases={
+ nl:'technische fout bij de authenticatieservice',fr:'erreur technique du service d’authentification',
+ en:'technical error in the authentication service',de:'technischen Fehlers im Authentifizierungsdienst',
+}
 try{
  const evidence=process.env.UPT_BROWSER_EVIDENCE_ALL==='1'?builtBrowserChunkEvidence({
   root,dist,fixture:'account-recovery-routed',origin,allSources:true,
@@ -60,6 +65,8 @@ try{
      await new Promise(resolve=>{release=resolve})
      return r.abort('failed').catch(()=>{})
     }
+    if(action==='signUp')return r.fulfill({json:attempts===2
+     ?{code:'signup_auth_error',error:signupFailure}:{success:true,redirectTo:'/verify-email'}})
     return r.fulfill({json:attempts===2?{}:{success:true}})
    })
    await evidence?.start(page)
@@ -70,10 +77,12 @@ try{
      const form=page.locator('form').first()
      const submit=form.locator('button[type="submit"]')
      const email='fixture-only@example.invalid',password='Local-Only-Password2026!'
-     if(name==='updatePassword'){
+     if(name==='signUp')await form.locator('input[name=full_name]').fill('Synthetic fixture')
+     if(name==='updatePassword'||name==='signUp'){
       await form.locator('input[name=password]').fill(password)
       await form.locator('input[name=confirm_password]').fill(password)
-     }else await form.locator('input[name=email]').fill(email)
+     }
+     if(name!=='updatePassword')await form.locator('input[name=email]').fill(email)
      await submit.click()
      await page.locator('[role="alert"]').filter({hasText:unavailable}).waitFor({timeout:4000})
      assert.equal(await submit.isEnabled(),true)
@@ -83,11 +92,13 @@ try{
      else assert.equal(await form.locator('input[name=email]').inputValue(),email)
      release()
      await submit.click()
-     await page.locator('[role="alert"]').filter({hasText:unavailable}).waitFor()
+     const secondMessage=name==='signUp'?signupPhrases[language]:unavailable
+     await page.locator('[role="alert"]').filter({hasText:secondMessage}).waitFor()
      assert.equal(attempts,2,'a reply without a verdict does not claim success or retry on its own')
      assert.equal(await submit.isEnabled(),true)
      await submit.click()
      if(name==='updatePassword')await page.waitForURL(origin+'/login')
+     else if(name==='signUp')await page.waitForURL(origin+'/verify-email')
      else {
       await page.locator('[role="alert"]').filter({hasText:unavailable}).waitFor({state:'hidden'})
       if(name==='forgotPassword')await form.waitFor({state:'hidden'})
@@ -115,7 +126,7 @@ try{
     assert.equal(attempts,1)
    }
    await evidence?.finish(page)
-   console.log('PASS three recovery forms: deadline, retained inputs, no resend without user, successful retry',language,mobile?'mobile':'desktop')
+   console.log('PASS registration and recovery forms: deadline, retained inputs, no resend without user, successful retry',language,mobile?'mobile':'desktop')
   }finally{await context.close()}
  }
  evidence?.write()
