@@ -1,3 +1,4 @@
+import {confirmCrewAction,isCrewConfirmationRpc,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from "../../../lib/crew/crew-confirmation-receipt.ts"
 import {confirmedWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {isPlatformOperation,platformOperationReceipt,PlatformOperationFailure,platformOperationFailure} from '../../../lib/administration/platform-operation-receipts.ts'
 // Independent second wave: exact IDs/field validation/RPC names from
@@ -149,12 +150,18 @@ export async function nativeWaveTwoActionResponse(
    if(command.redirectOnData)return Response.json({redirect:command.redirectOnData},{headers:noStore})
    return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
   }
+  if(isCrewConfirmationRpc(command.rpc)){
+   const saved=await confirmCrewAction(command.rpc,()=>db.rpc(command.rpc,command.args),request.signal)
+   if(!saved)return failure(422,"action_failed")
+   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+  }
   const result=await db.rpc(command.rpc,command.args)
   if(result.error||command.rpc==="upt_sync_workplace_catalog_to_event"&&!confirmedWorkplaceSetup(result))return failure(422,"action_failed")
   if(selected==="lib/actions/workplace-catalog.ts#syncCatalogToEvent"&&args[0].get("workplace_setup")==="retry")
    return Response.json({redirect:eventWorkplaceRecoveryPath(args[0].get("event_workspace"),String(command.args.p_event),false)},{headers:noStore})
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
  }catch(error){
+  if(error instanceof CrewConfirmationUnconfirmed)return crewConfirmationUnconfirmedResponse(request)
   if(error instanceof PlatformOperationFailure)return platformOperationFailure(request,error)
   return failure(422,"action_failed")
  }

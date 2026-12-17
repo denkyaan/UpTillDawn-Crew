@@ -1,5 +1,6 @@
 'use server'
 
+import {confirmCrewAction} from '@/lib/crew/crew-confirmation-receipt'
 import {confirmHandoverWrite,handoverSaveCopy} from '@/lib/operations/handover-save-receipt'
 import {confirmEmergencySave} from '@/lib/events/emergency-save-confirmation'
 
@@ -568,8 +569,16 @@ export async function setAccountStatus(fd:FormData){
  await revalidatePath('/notifications')
  redirect(`/personnel?feedback=${feedback}`)
 }
-export async function acknowledgeBriefing(fd:FormData){const s=await createClient();const {error}=await s.rpc('upt_acknowledge_briefing',{p_briefing:uuid.parse(fd.get('id'))});check(error);await revalidatePath('/briefings')}
-export async function acknowledgeInstruction(fd:FormData){const s=await createClient();const {error}=await s.rpc('upt_acknowledge_personal_instruction',{p_instruction:uuid.parse(fd.get('id'))});check(error);await revalidatePath('/briefings')}
+export async function acknowledgeBriefing(fd:FormData){
+ const s=await createClient(),id=uuid.parse(fd.get('id'))
+ const saved=await confirmCrewAction('upt_acknowledge_briefing',signal=>s.rpc('upt_acknowledge_briefing',{p_briefing:id}).retry(false).abortSignal(signal))
+ check(saved?null:{code:'CREW_CONFIRMATION_REJECTED'});await revalidatePath('/briefings')
+}
+export async function acknowledgeInstruction(fd:FormData){
+ const s=await createClient(),id=uuid.parse(fd.get('id'))
+ const saved=await confirmCrewAction('upt_acknowledge_personal_instruction',signal=>s.rpc('upt_acknowledge_personal_instruction',{p_instruction:id}).retry(false).abortSignal(signal))
+ check(saved?null:{code:'CREW_CONFIRMATION_REJECTED'});await revalidatePath('/briefings')
+}
 export async function createBriefing(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
@@ -1047,8 +1056,9 @@ export async function acceptShiftHandover(fd:FormData){
 
 export async function markNotificationRead(fd:FormData){
  const s=await createClient()
- const {error}=await s.rpc('upt_mark_notification_read',{p_notification:uuid.parse(fd.get('notification_id'))})
- check(error);await revalidatePath('/notifications')
+ const id=uuid.parse(fd.get('notification_id'))
+ const saved=await confirmCrewAction('upt_mark_notification_read',signal=>s.rpc('upt_mark_notification_read',{p_notification:id}).retry(false).abortSignal(signal))
+ check(saved?null:{code:'CREW_CONFIRMATION_REJECTED'});await revalidatePath('/notifications')
  await revalidatePath('/portals/administration/modules/notifications')
  await revalidatePath('/portals/promotion/notifications')
 }

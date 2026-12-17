@@ -31,7 +31,7 @@ const base={event_id:uuid(1),workplace_id:uuid(2)}
 const routes=['/operations','/notifications']
 const inboxRoutes=['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications']
 const stockReceipts=new Set(['upt_create_inventory_item','upt_issue_inventory','upt_request_inventory_settlement','upt_cancel_inventory_settlement'])
-function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=null,error=null,from,profiles,inboxCount=0}={}){
+function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=null,error=null,from,profiles,inboxCount=0,confirmationData}={}){
  state.effects=[]
  const calls=[]
  state.db={
@@ -43,6 +43,11 @@ function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead
    if(name==='upt_current_profile')return {data:[{approved,role,account_blocked:blocked}],error:null}
    if(name==='upt_current_effective_role')return {data:effective,error:null}
    calls.push([name,args])
+   if(['upt_mark_notification_read','upt_acknowledge_briefing','upt_acknowledge_personal_instruction'].includes(name)){
+    const data=confirmationData===undefined?(name==='upt_acknowledge_personal_instruction'?uuid(70):null):confirmationData
+    const pending=Promise.resolve({error,data})
+    return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
+   }
    if(stockReceipts.has(name)||name==='upt_save_shift_handover'||name==='upt_accept_shift_handover'||name==='upt_request_shift_change'){
     const pending=Promise.resolve({error,data:error||name==='upt_accept_shift_handover'||name==='upt_cancel_inventory_settlement'?null:uuid(70)})
     return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
@@ -100,7 +105,7 @@ test('Next inbox uses one distinct scoped action for reading, removal and bulk; 
   ['markAllNotificationsRead',{notification_action:'dismiss_one',notification_id:uuid(5),confirm:'yes'},['upt_manage_own_notification_inbox',{p_action:'dismiss_one',p_notification:uuid(5)}]],
  ]){
   const failed=setup({error:{code:'PGRST000'}})
-  await assert.rejects(actions[method](form(input)),/Opslaan mislukt/)
+  await assert.rejects(actions[method](form(input)),method==='markNotificationRead'?/Wijziging niet bevestigd/:/Opslaan mislukt/)
   assert.deepEqual(failed,[expected])
   assert.deepEqual(state.effects,[])
   const success=setup()
@@ -413,5 +418,23 @@ test('Next inventory rejects invalid condition, quantity, unselected recipient a
   await assert.rejects(actions[method](form(fields)),undefined,method)
   assert.deepEqual(calls,[],method)
   assert.deepEqual(state.effects,[],method)
+ }
+})
+
+
+test('Next requires an explicit receipt for reading messages and acknowledging briefings or instructions',async()=>{
+ for(const [name,fields,rpc,args,invalid,paths] of [
+  ['markNotificationRead',{notification_id:uuid(5)},'upt_mark_notification_read',{p_notification:uuid(5)},true,inboxRoutes],
+  ['acknowledgeBriefing',{id:uuid(5)},'upt_acknowledge_briefing',{p_briefing:uuid(5)},[],['/briefings']],
+  ['acknowledgeInstruction',{id:uuid(5)},'upt_acknowledge_personal_instruction',{p_instruction:uuid(5)},null,['/briefings']],
+ ]){
+  const calls=setup({confirmationData:invalid})
+  await assert.rejects(actions[name](form(fields)),{name:'CrewConfirmationUnconfirmed'})
+  assert.deepEqual(calls,[[rpc,args]])
+  assert.deepEqual(state.effects,[])
+  const confirmed=setup()
+  await actions[name](form(fields))
+  assert.deepEqual(confirmed,[[rpc,args]])
+  assert.deepEqual(state.effects,paths)
  }
 })

@@ -1,5 +1,6 @@
 'use server'
 
+import { confirmCrewAction } from '@/lib/crew/crew-confirmation-receipt'
 import { revalidatePath } from '@/lib/save-success'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -15,8 +16,9 @@ export async function completeEventOnboardingStep(fd:FormData){
   if(approvalError||approved!==true)throw new Error('ACCOUNT NOG NIET GOEDGEKEURD')
   const eventId=uuid.parse(fd.get('event_id'))
   const value=step.parse(fd.get('step'))
-  const {error}=await s.rpc('upt_complete_event_onboarding_step',{p_event:eventId,p_step:value})
-  if(error)throw new Error(error.message)
+  const saved=await confirmCrewAction('upt_complete_event_onboarding_step',signal=>
+    s.rpc('upt_complete_event_onboarding_step',{p_event:eventId,p_step:value}).retry(false).abortSignal(signal))
+  if(!saved)throw new Error('Deze voorbereidingsstap kon niet worden bevestigd.')
   await revalidatePath('/onboarding')
   await revalidatePath('/events')
 }

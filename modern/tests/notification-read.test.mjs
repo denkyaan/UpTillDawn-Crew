@@ -18,7 +18,7 @@ test("mounted notification routes preserve scoped reads and audited inbox action
  assert.match(page,/safeNotificationLink\(n\.link\)/)
  assert.match(page,/action=\{markNotificationRead\}/)
  assert.match(page,/action=\{markAllNotificationsRead\}/)
- assert.match(actions,/rpc\('upt_mark_notification_read',\{p_notification:uuid\.parse\(fd\.get\('notification_id'\)\)\}\)/)
+ assert.match(actions,/const id=uuid\.parse\(fd\.get\('notification_id'\)\)[\s\S]*?confirmCrewAction\('upt_mark_notification_read',[\s\S]*?rpc\('upt_mark_notification_read',\{p_notification:id\}\)\.retry\(false\)\.abortSignal\(signal\)/)
  assert.match(actions,/const intent=notificationInboxIntent\(fd\)[\s\S]*?rpc\('upt_manage_own_notification_inbox',intent\)[\s\S]*?confirmedNotificationInboxCount\(data,intent\)/)
  assert.match(native,/rpc:"upt_mark_notification_read"/)
 })

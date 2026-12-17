@@ -73,7 +73,7 @@ test("11 second-wave exact original source IDs and RPC procedures are immutable"
 })
 test("7 admin and 4 member actions verify original approved role and signed user",async()=>{
  for(const [name,fields,rpc,args]of cases){
-  const id=action(name),f=fixture({data:uuidResult.has(name)?event:rpc==="upt_sync_workplace_catalog_to_event"?{workplaces:0,items:0}:null})
+  const id=action(name),f=fixture({data:uuidResult.has(name)||rpc==="upt_acknowledge_personal_instruction"?event:rpc==="upt_sync_workplace_catalog_to_event"?{workplaces:0,items:0}:null})
   const result=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
   assert.equal(result.status,200,id)
   assert.deepEqual(await result.json(),name==="platform.ts#applyEventTemplate"?{redirect:"/events"}:{value:["undefined"],refresh:true},id)
@@ -118,7 +118,7 @@ test("recovery reruns only catalog setup on the original event, clears the notic
 test("all action DB errors are redacted and no success/refresh is fabricated",async()=>{
  for(const [name,fields]of cases){
   const id=action(name)
-  const db=fixture({error:{message:"private integration token leak"}})
+  const db=fixture({error:{...(nativeMemberActionIds.includes(id)?{code:"P0001"}:{}),message:"private integration token leak"}})
   const response=await nativeWaveTwoActionResponse(post(id,fields),db.db,id)
   assert.equal(response.status,uuidResult.has(name)||settingsResult.has(name)?409:422,id)
   if(uuidResult.has(name)||settingsResult.has(name))assert.equal((await response.json()).code,"platform_operation_unknown")
@@ -222,4 +222,31 @@ test("platform settings do not report success or replay without a confirmed void
  const [name,fields]=cases[5]
  const command=originalWaveTwoCommand(action(name),fd({...fields,channel:["push","push","in_app","push"]}))
  assert.deepEqual(command.args.p_channels,["push","in_app"])
+})
+
+
+test("all four crew confirmation buttons reject ambiguous acknowledgements without refreshing",async()=>{
+ for(const [name,fields,rpc,args] of cases.slice(-4)){
+  const id=action(name)
+  const expected=rpc==="upt_acknowledge_personal_instruction"?item:null
+  const invalid=expected===null?[{},true,item]:[null,true,"00000000-0000-0000-0000-000000000000"]
+  for(const data of invalid){
+   const f=fixture({data})
+   const result=await nativeWaveTwoActionResponse(post(id,fields,{headers:{Cookie:"uptilldawn-language=en"}}),f.db,id)
+   assert.equal(result.status,409,id)
+   const body=await result.json()
+   assert.equal(body.code,"crew_confirmation_unconfirmed")
+   assert.match(body.error,/not confirmed/i)
+   assert.equal(body.refresh,undefined)
+   assert.deepEqual(f.calls,[["upt_is_approved",undefined],[rpc,args]])
+  }
+  for(const [lang,copy] of [['nl',/niet bevestigd/],['fr',/n’est pas confirmée/],['de',/nicht bestätigt/]]){
+   const f=fixture({data:invalid[0]})
+   const result=await nativeWaveTwoActionResponse(post(id,fields,{headers:{Cookie:"uptilldawn-language="+lang}}),f.db,id)
+   assert.equal(result.status,409,id)
+   assert.equal(result.headers.get("cache-control"),"private, no-store")
+   assert.match((await result.json()).error,copy)
+   assert.deepEqual(f.calls,[["upt_is_approved",undefined],[rpc,args]])
+  }
+ }
 })

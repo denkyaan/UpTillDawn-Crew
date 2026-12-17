@@ -35,6 +35,12 @@ function fixture(t,opts={}){
     const query={select:()=>query,eq:()=>query,maybeSingle:async()=>({data:{id:opts.profileId??target,profile_photo_url:'fixture-photo'},error:null})}
     return query
    }
+   if(name==='upt_complete_event_onboarding_step'){
+    assert.deepEqual(args,{p_event:event,p_step:'briefing'})
+    const pending=opts.onboarding instanceof Error?Promise.reject(opts.onboarding):
+     Promise.resolve(opts.onboarding??{data:null,error:null})
+    return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
+   }
    if(name==='upt_admin_set_account'&&args.p_role==='__delete__')return Promise.resolve(opts.deletion??{data:null,error:null})
    return Promise.resolve({data:null,error:null})
   },
@@ -83,4 +89,19 @@ test('an absent block choice cannot default into an account unblock',async t=>{
  incomplete.set('user_id',target)
  await assert.rejects(setPersonnelBlock(incomplete))
  assert.deepEqual(log,[['rpc','upt_is_admin']])
+})
+
+
+test('onboarding does not refresh or replay when the saved step is unconfirmed',async t=>{
+ for(const onboarding of [{data:[],error:null},{data:null},{error:null},Error('lost reply')]){
+  const log=fixture(t,{onboarding})
+  await assert.rejects(completeEventOnboardingStep(fd),{name:'CrewConfirmationUnconfirmed'})
+  assert.deepEqual(log,[['rpc','upt_is_approved'],['rpc','upt_complete_event_onboarding_step']])
+ }
+ const log=fixture(t,{onboarding:{data:null,error:{code:'P0001',message:'private fixture'}}})
+ await assert.rejects(completeEventOnboardingStep(fd),/voorbereidingsstap kon niet/)
+ assert.deepEqual(log,[['rpc','upt_is_approved'],['rpc','upt_complete_event_onboarding_step']])
+ const confirmed=fixture(t)
+ await completeEventOnboardingStep(fd)
+ assert.deepEqual(confirmed,[['rpc','upt_is_approved'],['rpc','upt_complete_event_onboarding_step'],['refresh','/onboarding'],['refresh','/events']])
 })
