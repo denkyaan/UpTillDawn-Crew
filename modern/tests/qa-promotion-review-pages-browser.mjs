@@ -26,6 +26,7 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const moderationOnly=process.env.UPT_PROMOTION_MODERATION_ONLY==='1'
+const malformedOnly=process.env.UPT_PROMOTION_BAD_LIST_ONLY==='1'
 const signingOnly=process.env.UPT_PROMOTION_SIGNING_ONLY==='1'
 const visualBefore=process.env.UPT_PROMOTION_VISUAL_BEFORE==='1',visualOnly=signingOnly||visualBefore||process.env.UPT_PROMOTION_VISUAL_ONLY==='1'
 const proof='fixture-proof.png',slow='fixture-slow.png',fast='fixture-good.png'
@@ -118,6 +119,16 @@ try{
     if(visualOnly&&key==='task_assignments')return r.fulfill({json:[{id:eventId,task_id:eventId}],headers})
     if(visualOnly&&key==='promotion_reference_media')return r.fulfill({json:[{id:'ref1',task_id:eventId,storage_path:slow},{id:'ref2',task_id:eventId,storage_path:fast}],headers})
     if(visualOnly&&key==='tasks')return r.fulfill({json:[{id:eventId,title:'Fixture campaign'}],headers:{...headers,'content-range':'0-0/1'}})
+    if(malformedOnly&&key==='promotion_evidence')
+     return r.fulfill({status:200,json:mode==='proof'?[null]:[item(1)],headers:{...headers,'content-range':'0-0/1'}})
+    if(malformedOnly&&key==='task_assignments')
+     return r.fulfill({status:200,json:mode==='assignment'?null:[{id:eventId,task_id:eventId}],headers})
+    if(malformedOnly&&key==='promotion_reference_media')
+     return r.fulfill({status:200,json:mode==='reference'?[null]:[],headers})
+    if(malformedOnly&&key==='upt_admin_promotion_discipline_list')
+     return r.fulfill({status:200,json:mode==='restriction'?null:[
+      {user_id:actorId,strikes:1,suspension_count:0,permanently_blocked:false,blocked_until:null}
+     ],headers})
     if(key==='promotion_evidence'){
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||50)
      observed.push({offset,limit,order:loc.searchParams.get('order')})
@@ -136,6 +147,30 @@ try{
 
    for(const path of [adminAdministrationHref('admin-promotion-discipline'),'/portals/administration/promotion-discipline']){
     mode='ready'
+    if(malformedOnly){
+     const current=origin+path+'?reviewPage=2'
+     const warning=({
+      nl:'Gegevens konden niet worden geladen.',fr:'Impossible de charger les données.',
+      en:'Unable to load records.',de:'Datensätze konnten nicht geladen werden.',
+     })[locale]
+     for(const invalid of ['proof','assignment','reference','restriction']){
+      mode=invalid
+      await page.goto(current)
+      const alert=page.getByRole('alert').filter({hasText:warning})
+      await alert.waitFor()
+      if(invalid!=='proof')await page.getByText('Fictional evidence 1',{exact:true}).waitFor()
+      if(invalid!=='restriction')await page.getByText(/^(Strikes|Avertissements|Verwarnungen): 1\b/).waitFor()
+      const retryList=alert.locator('xpath=..').getByRole('link',{name:retry,exact:true})
+      assert.equal(await retryList.getAttribute('href'),path+'?reviewPage=2')
+      mode='ready'
+      await tap(retryList)
+      await alert.waitFor({state:'hidden'})
+      await page.getByText('Fictional evidence 1',{exact:true}).waitFor()
+      assert.equal(page.url(),current)
+     }
+     console.log('PASS malformed evidence, assignment, reference and restriction recovery',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(visualOnly){
      await page.close()
      page=await ctx.newPage()
