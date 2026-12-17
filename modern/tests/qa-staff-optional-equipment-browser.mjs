@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {decode} from '../../lib/migration/wire.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const database='http://127.0.0.1:54321'
@@ -64,12 +65,20 @@ const checklistOnly=process.env.UPT_STAFF_CHECKLIST_ITEMS_ONLY==='1'
 const checklistBefore=process.env.UPT_STAFF_CHECKLIST_ITEMS_BEFORE==='1'
 const checklistRetry={nl:'Checklistpunten opnieuw laden',fr:'Recharger les points de checklist',
  en:'Reload checklist items',de:'Checklistenpunkte neu laden'}
+const settlementWriteOnly=process.env.UPT_STAFF_SETTLEMENT_WRITE_ONLY==='1'
+const settlementWriteBefore=process.env.UPT_STAFF_SETTLEMENT_WRITE_BEFORE==='1'
+const settlementWriteCopy={
+ nl:['BESCHADIGD MELDEN','MELDING ANNULEREN','Notitie (optioneel)','Materiaalstatus controleren'],
+ fr:['SIGNALER UN DOMMAGE','ANNULER LA DÉCLARATION','Note (facultatif)','Vérifier le statut du matériel'],
+ en:['REPORT DAMAGE','CANCEL REPORT','Note (optional)','Check equipment status'],
+ de:['SCHADEN MELDEN','MELDUNG STORNIEREN','Notiz (optional)','Materialstatus prüfen'],
+}
 const optionalShapeOnly=process.env.UPT_STAFF_EQUIPMENT_SHAPE_ONLY==='1'
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const locale of Object.keys(equipmentCopy)){
-  await Promise.all((attachmentBefore||checklistBefore?[false]:[false,true]).map(async mobile=>{
+  await Promise.all((attachmentBefore||checklistBefore||settlementWriteBefore?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
@@ -77,6 +86,7 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let materialMode='unavailable',settlementMode='healthy',mediaMode=attachmentOnly||checklistOnly?'healthy':'stalled'
     let attachmentsMode=attachmentOnly?'unavailable':'healthy'
+    let writtenReport=false,writeMode='report'
     let checklistMode=checklistOnly?'malformed':'healthy'
     const checklistOffsets=[]
     const mediaReads=[],openedMedia=[]
@@ -87,6 +97,24 @@ try{
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(settlementWriteOnly&&loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
+      const input=await new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()}).formData()
+      const action=String(input.get('_id')).split('#').at(-1)
+      if(!['requestInventorySettlement','cancelInventorySettlement'].includes(action))return r.fulfill({status:404,json:{}})
+      const [fd]=decode(JSON.parse(input.get('_args')),input)
+      if(writeMode==='report'||writeMode==='confirmed-report'){
+       assert.equal(action,'requestInventorySettlement')
+       assert.deepEqual(Object.fromEntries(fd),{issue_id:issue,quantity:'2',notes:'Fixture draft note',condition:'damaged'})
+       writtenReport=true
+      }else{
+       assert.equal(action,'cancelInventorySettlement')
+       assert.deepEqual(Object.fromEntries(fd),{request_id:id(76)})
+       writtenReport=false
+      }
+      actions.push(action)
+      if(writeMode==='confirmed-report')return r.fulfill({status:200,json:{value:['undefined'],refresh:true}})
+      return r.fulfill({status:409,json:{code:'inventory_write_unconfirmed',error:'fixture receipt lost'}})
+     }
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      if(loc.pathname==='/storage/v1/object/sign/work-media'&&method==='POST'){
@@ -154,6 +182,8 @@ try{
       key==='task_assignments'?tasks:
       key==='work_attachments'?[{id:id(74),task_id:target,storage_path:attachmentPath,mime_type:'text/html'}]:
       key==='checklist_items'?[{id:id(75),checklist_id:check,label:'Fixture completed item',required:true,requires_photo:true,completed_at:locTime(-1000),completed_by:actorId,photo_path:photoPath}]:
+      key==='inventory_settlement_requests'&&writtenReport?[{id:id(76),issue_id:issue,user_id:actorId,quantity:2,
+       condition:'damaged',status:'pending',notes:'Fixture draft note',decision_note:null}]:
       key==='inventory_issues'?[{id:issue,item_id:stock,user_id:actorId,quantity:4,outstanding_quantity:3,notes:null}]:
       key==='inventory_items'?[{id:stock,name:'Fixture assigned walkie'}]:
       key==='inventory_movements'?[{id:movement,item_id:stock,movement_type:'issued',notes:null,created_at:locTime(0),quantity:4}]:
@@ -167,6 +197,61 @@ try{
     const goto=url=>page.goto(origin+url,{waitUntil:'domcontentloaded'}),touch=link=>mobile?link.tap():link.click()
     const [warn,retryMaterial,quantity,issued]=equipmentCopy[locale]
     await goto(path())
+    if(settlementWriteOnly){
+     const [reportLabel,cancelLabel,noteLabel,recheckLabel]=settlementWriteCopy[locale]
+     const report=page.getByRole('button',{name:reportLabel,exact:true})
+     const cancel=page.getByRole('button',{name:cancelLabel,exact:true})
+     const noteInput=page.getByRole('textbox',{name:noteLabel,exact:true})
+     const amount=page.getByRole('spinbutton',{name:quantity,exact:true})
+     const baselineReads=()=>reads.filter(([key])=>key==='task_assignments'||key==='operational_checklists').length
+     const panel=page.locator('[data-staff-material-write-unconfirmed]')
+     const recheck=panel.getByRole('button',{name:recheckLabel,exact:true})
+     await page.getByText('Fixture notified task',{exact:true}).waitFor()
+     await report.waitFor()
+     const initial=baselineReads()
+     await amount.fill('2')
+     await noteInput.fill('Fixture draft note')
+     await touch(report)
+     if(settlementWriteBefore){
+      await page.getByText('Wijziging kon niet worden opgeslagen.',{exact:true}).waitFor()
+      assert.equal(await report.isEnabled(),true)
+      console.log('Reproduced: uncertain material report can be resubmitted without a fresh read')
+      return
+     }
+     await recheck.waitFor()
+     assert.equal(await report.isEnabled(),false)
+     assert.equal(await noteInput.inputValue(),'Fixture draft note')
+     assert.equal(await amount.inputValue(),'2')
+     assert.deepEqual(actions,['requestInventorySettlement'])
+     settlementMode='unavailable'
+     await touch(recheck)
+     const offline=page.locator('[data-staff-settlement-retry]')
+     await offline.waitFor()
+     assert.equal(await report.count(),0)
+     settlementMode='healthy'
+     await touch(offline.getByRole('button',{name:settlementCopy[locale][1],exact:true}))
+     await cancel.waitFor()
+     assert.equal(await report.count(),0,'confirmed pending report is not presented as unsent')
+     writeMode='cancel'
+     await touch(cancel)
+     await recheck.waitFor()
+     assert.equal(await cancel.isEnabled(),false)
+     await touch(recheck)
+     await report.waitFor()
+     assert.equal(await cancel.count(),0)
+     assert.deepEqual(actions,['requestInventorySettlement','cancelInventorySettlement'])
+     writeMode='confirmed-report'
+     await amount.fill('2')
+     await noteInput.fill('Fixture draft note')
+     await touch(report)
+     await cancel.waitFor()
+     assert.equal(await panel.count(),0)
+     assert.deepEqual(actions,['requestInventorySettlement','cancelInventorySettlement','requestInventorySettlement'])
+     assert.equal(baselineReads(),initial)
+     assert.equal(page.url(),origin+path())
+     console.log('PASS uncertain material report and cancellation recover without replay',locale,mobile?'mobile':'desktop')
+     return
+    }
     if(checklistOnly){
      const visibleTask=page.getByText('Fixture notified task',{exact:true})
      const title=page.getByText('Fixture current checklist',{exact:true})
@@ -359,7 +444,7 @@ try{
     console.log('PASS optional equipment recovery leaves staff tasks and draft usable',locale,mobile?'mobile':'desktop')
    }finally{await ctx.close()}
   }))
-  if(attachmentBefore||checklistBefore)break
+  if(attachmentBefore||checklistBefore||settlementWriteBefore)break
  }
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

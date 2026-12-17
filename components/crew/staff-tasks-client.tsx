@@ -1,5 +1,6 @@
 "use client"
 
+import {StaffMaterialWriteForm} from './staff-material-write-form'
 import {ConfirmedWriteForm} from './task-create-form'
 import {readChecklistItemPages} from "@/lib/crew/checklist-item-pages"
 import {validOperationalChecklistItems} from "@/lib/crew/checklist-read-shapes"
@@ -265,6 +266,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
   ?findResponsibleNotificationTarget(assignments,requested,context,row=>row.tasks):undefined
  const anchor=exact&&requested?"task-"+requested:null
  const liveTasks=exact?[exact,...assignments.filter(row=>row!==exact)]:assignments
+ const recheckSettlement=()=>setSettlementRetry(n=>n+1)
  const pending=new Map(requests.filter(x=>x.status==="pending").map(x=>[x.issue_id,x]))
  const inventoryById=new Map(inventory.map(x=>[x.id,x.name]))
  return <main data-staff-tasks-hydrated="true" className="space-y-5 p-4 pb-24 md:p-8">
@@ -317,7 +319,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
    </section>
    <section className="space-y-3 rounded-xl border p-4"><h2 className="text-xl font-bold">{t.material}</h2>
     {equipmentVerified!==equipmentKey?(settlementFailedKey===equipmentKey
-     ?<p role="alert" data-staff-settlement-retry data-no-translate>{settlementNotice}{' '}<button type="button" className="underline" onClick={()=>setSettlementRetry(n=>n+1)}>{retrySettlement}</button></p>
+     ?<p role="alert" data-staff-settlement-retry data-no-translate>{settlementNotice}{' '}<button type="button" className="underline" onClick={recheckSettlement}>{retrySettlement}</button></p>
      :<p role="status" data-no-translate>{settlementLoading}</p>):<>
     {equipmentVerified===equipmentKey&&equipmentFailed&&<div role="status" data-staff-equipment-retry className="text-sm text-muted-foreground" data-no-translate>
       {equipmentNotice}{' '}<button type="button" className="underline" disabled={equipmentBusy}
@@ -328,11 +330,11 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
      <p className="text-sm">{t.outstanding}: {issue.outstanding_quantity}/{issue.quantity}</p>
      {issue.notes?<p className="text-sm text-muted-foreground">{issue.notes}</p>:null}
      {pending.has(issue.id)?<div><p className="text-sm">{t.pending}: {staffEquipmentLabel(locale,pending.get(issue.id)?.condition??"")} · {pending.get(issue.id)?.quantity}</p>
-      <form action={fd=>submit(cancelInventorySettlement,fd)}>
+      <StaffMaterialWriteForm locale={locale} action={cancelInventorySettlement} onSaved={recheckSettlement} onCheck={recheckSettlement}>
        <input type="hidden" name="request_id" value={pending.get(issue.id)!.id}/>
        <button className="rounded-lg border px-3 py-2">{t.cancel}</button>
-      </form>
-     </div>:<form action={fd=>submit(requestInventorySettlement,fd)} className="space-y-2">
+      </StaffMaterialWriteForm>
+     </div>:<StaffMaterialWriteForm locale={locale} action={requestInventorySettlement} onSaved={recheckSettlement} onCheck={recheckSettlement} className="space-y-2">
       <input type="hidden" name="issue_id" value={issue.id}/>
       <div className="flex gap-2">
        <label className="grid gap-1 text-sm"><span>{t.quantity}</span><input name="quantity" type="number" min="1" max={issue.outstanding_quantity} defaultValue={issue.outstanding_quantity} required className="w-28 rounded border bg-background p-2"/></label>
@@ -343,7 +345,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
        <button name="condition" value="damaged" className="rounded-lg border p-2 text-amber-500">{t.damaged}</button>
        <button name="condition" value="missing" className="rounded-lg border p-2 text-red-500">{t.missing}</button>
       </div>
-     </form>}
+     </StaffMaterialWriteForm>}
     </article>)}
     {requests.some(x=>x.status!=="pending")?<details className="rounded-lg border p-3"><summary>{t.history}</summary>
      {requests.filter(x=>x.status!=="pending").slice(0,5).map(req=><p key={req.id} className="text-sm">{inventoryById.get(issues.find(i=>i.id===req.issue_id)?.item_id||"")||t.material} · {staffEquipmentLabel(locale,req.condition)} · {req.quantity} · {staffEquipmentLabel(locale,req.status)}</p>)}
