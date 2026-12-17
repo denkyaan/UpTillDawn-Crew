@@ -16,29 +16,29 @@ const reject=(status:number)=>NextResponse.json({error:'view_data_unavailable'},
 /** Only explicitly public view DTOs; this endpoint never serializes env or DB. */
 export async function POST(request:Request){
  if(!migrationRequestAllowed(request))return reject(403)
- const user=await getCurrentUser()
- if(!user)return reject(401)
- let body:{id?:string;args?:unknown[]}
- try{body=await boundedMigrationJson(request) as typeof body}catch{return reject(400)}
- if(!body||typeof body!=='object')return reject(400)
- if(!Array.isArray(body.args))return reject(400)
- if(body.id==='portal-preference'){
-  const last=(await cookies()).get('uptilldawn-last-portal')?.value
-  return NextResponse.json({value:{lastPortal:last&&['events','promotion','administration'].includes(last)?last:null}},{headers})
- }
- if(body.id==='god-session-rpc'){
-  if(!user.isOwner)return reject(403)
-  const fn=body.args[0]
-  if(fn!=='upt_god_session_valid'&&fn!=='upt_god_upload_security_audit')return reject(400)
-  const token=(await cookies()).get('uptilldawn-god-session')?.value
-  if(!token)return NextResponse.json({value:{data:fn==='upt_god_session_valid'?false:[],error:null}},{headers})
-  const db=await createClient()
-  const result=fn==='upt_god_session_valid'?await db.rpc(fn,{p_token:token}):await db.rpc(fn,{p_token:token,p_limit:200})
-  return NextResponse.json({value:{data:result.data,error:result.error?{message:'God Mode-gegevens niet beschikbaar'}:null}},{headers})
- }
- const access=await administrationPageAccess()
- if(!access.ok&&!['external-services','external-services-view'].includes(body.id||''))return reject(access.status)
  try{
+  const user=await getCurrentUser()
+  if(!user)return reject(401)
+  let body:{id?:string;args?:unknown[]}
+  try{body=await boundedMigrationJson(request) as typeof body}catch{return reject(400)}
+  if(!body||typeof body!=='object')return reject(400)
+  if(!Array.isArray(body.args))return reject(400)
+  if(body.id==='portal-preference'){
+   const last=(await cookies()).get('uptilldawn-last-portal')?.value
+   return NextResponse.json({value:{lastPortal:last&&['events','promotion','administration'].includes(last)?last:null}},{headers})
+  }
+  if(body.id==='god-session-rpc'){
+   if(!user.isOwner)return reject(403)
+   const fn=body.args[0]
+   if(fn!=='upt_god_session_valid'&&fn!=='upt_god_upload_security_audit')return reject(400)
+   const token=(await cookies()).get('uptilldawn-god-session')?.value
+   if(!token)return NextResponse.json({value:{data:fn==='upt_god_session_valid'?false:[],error:null}},{headers})
+   const db=await createClient()
+   const result=fn==='upt_god_session_valid'?await db.rpc(fn,{p_token:token}):await db.rpc(fn,{p_token:token,p_limit:200})
+   return NextResponse.json({value:{data:result.data,error:result.error?{message:'God Mode-gegevens niet beschikbaar'}:null}},{headers})
+  }
+  const access=await administrationPageAccess()
+  if(!access.ok&&!['external-services','external-services-view'].includes(body.id||''))return reject(access.status)
   let value:unknown
   if(body.id==='external-services'){
    const workspace=typeof body.args[0]==='string'?body.args[0]:''

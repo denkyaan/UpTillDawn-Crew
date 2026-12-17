@@ -16,7 +16,9 @@ const reject=(status:number,code:string)=>NextResponse.json({error:'De actie kon
  * authorization, RLS, audit and revalidation remain the authority. QA only. */
 export async function POST(request:Request){
  if(!migrationRequestAllowed(request))return reject(403,'migration_disabled')
- if(!await getCurrentUser())return reject(401,'authentication_required')
+ try{
+  if(!await getCurrentUser())return reject(401,'authentication_required')
+ }catch{return reject(503,'session_unavailable')}
  if(!(request.headers.get('content-type')||'').startsWith('multipart/form-data;'))return reject(415,'invalid_content_type')
  let form:FormData
  try{form=await boundedMigrationForm(request)}catch{return reject(413,'invalid_form')}
