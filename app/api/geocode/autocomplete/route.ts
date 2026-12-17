@@ -4,7 +4,11 @@ import { autocompleteGeoapify } from "@/lib/geoapify"
 
 export const dynamic="force-dynamic"
 
-type RateLimitResult={allowed?:boolean;retry_after?:number}
+type RateLimitResult={allowed?:unknown;retry_after?:unknown}
+const unavailable=()=>NextResponse.json(
+  {error:"Locatiezoeker tijdelijk niet beschikbaar."},
+  {status:503,headers:{"Cache-Control":"no-store"}},
+)
 
 export async function GET(request:NextRequest){
   const s=await createClient()
@@ -15,7 +19,8 @@ export async function GET(request:NextRequest){
   // Address autocomplete is part of each approved user's own profile flow.
   // Role authorization belongs to profile mutation RPCs, not this read-only
   // suggestion endpoint; Staff and Responsible must be able to complete it.
-  if(approvalError||isApproved!==true){
+  if(approvalError||(isApproved!==false&&isApproved!==true))return unavailable()
+  if(isApproved===false){
     return NextResponse.json({error:"Geen toegang."},{status:403,headers:{"Cache-Control":"no-store"}})
   }
 
@@ -28,15 +33,11 @@ export async function GET(request:NextRequest){
   // function name while allowing CI to typecheck against the generated schema
   // until database types are regenerated after the migration is deployed.
   const {data:rateData,error:rateError}=await s.rpc("upt_geoapify_rate_limit" as "upt_is_approved")
-  if(rateError||!rateData){
-    return NextResponse.json(
-      {error:"Locatiezoeker tijdelijk niet beschikbaar."},
-      {status:503,headers:{"Cache-Control":"no-store"}},
-    )
-  }
-  const rate=rateData as unknown as RateLimitResult
-  if(rate.allowed!==true){
-    const retryAfter=Math.max(1,Number(rate.retry_after)||60)
+  const rate=rateData as unknown as RateLimitResult|null
+  if(rateError||(rate?.allowed!==true&&rate?.allowed!==false))return unavailable()
+  if(rate.allowed===false){
+    const seconds=rate.retry_after
+    const retryAfter=typeof seconds==="number"&&Number.isSafeInteger(seconds)&&seconds>0?seconds:60
     return NextResponse.json(
       {error:"Te veel locatiezoekopdrachten. Probeer over enkele seconden opnieuw."},
       {status:429,headers:{"Retry-After":String(retryAfter),"Cache-Control":"no-store"}},

@@ -58,6 +58,21 @@ async function route(t,runtime,{lang='nl',query='Teststraat',results=[place],pay
  }
 }
 for(const runtime of ['Main','Next']){
+ test(runtime+' keeps address search retryable on unconfirmed approval or throttle',async t=>{
+  for(const [fixture,calls] of [
+   [{profile:{data:null,error:{message:'fixture unavailable'}}},['upt_is_approved']],
+   [{profile:{data:null,error:null}},['upt_is_approved']],
+   [{profile:{data:'true',error:null}},['upt_is_approved']],
+   [{rate:{data:{},error:null}},['upt_is_approved','upt_geoapify_rate_limit']],
+   [{rate:{data:{allowed:'false',retry_after:9},error:null}},['upt_is_approved','upt_geoapify_rate_limit']],
+  ]){
+   const out=await route(t,runtime,fixture)
+   assert.equal(out.res.status,503)
+   assert.equal(out.res.headers.get('retry-after'),null)
+   assert.deepEqual(out.calls,calls)
+   assert.deepEqual(out.upstream,[])
+  }
+ })
  test(runtime+' only treats a verified empty provider result as no addresses',async t=>{
   for(const payload of [{},{results:null},{results:'unavailable'},{results:[{name:'Incomplete place'}]},{results:[null]},{results:Array(101).fill(place)}]){
    const {res,upstream}=await route(t,runtime,{payload})
