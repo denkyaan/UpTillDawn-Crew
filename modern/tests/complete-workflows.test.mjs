@@ -23,7 +23,9 @@ test("mounted promotion proof uses an owned started assignment and preserves pho
 })
 test("evidence review is admin-only, self read is scoped, and rationale validated",()=>{
  const src=read("lib/promotion-evidence.ts"),component=read("components/promotion-evidence-review.tsx")
- assert.ok(src.includes('.eq("submitted_by",uid)'))
+ const screen=readFileSync(new URL("../../app/(app)/portals/promotion/tasks/page.tsx",import.meta.url),"utf8")
+ assert.match(screen,/db\.from\("promotion_evidence" as never\)\.select\([^\n]*?\)\.eq\("submitted_by",user\.id\)\.in\("assignment_id",visibleAssignmentIds\)/)
+ assert.ok(!src.includes('rpc("upt_submit_promotion_evidence"'))
  assert.ok(src.includes('.limit(80).abortSignal(signal)'))
  assert.ok(src.includes('rpc("upt_admin_review_promotion_evidence"'))
  assert.ok(component.includes('if(identity?.role!=="admin")return null'))
