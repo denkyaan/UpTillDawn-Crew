@@ -2,6 +2,7 @@
 import "server-only"
 import { administrationPageAccess } from "@/lib/administration/page-access";
 import { adminArtistRegisterPath, adminContractRegisterPath, eventArtistFormEvent, eventArtistId, eventArtistWorkspacePath, wantsAdminArtistRegister } from "@/lib/events/event-artist-workspace";
+import { confirmPlatformInsert, PlatformOperationFailure } from "@/lib/administration/platform-operation-receipts";
 import { bookingPerformanceTime } from "@/lib/administration/booking-performance-time";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -46,23 +47,29 @@ export async function createBooking(form: FormData) {
         if (agencyError || agency?.id !== agency_contact_id || !["supplier", "both"].includes(agency.kind))
             throw new Error("Agency unavailable");
     }
-    const { data: booking, error } = await db.from("admin_artist_bookings").insert({
-        artist_name, event_id, agency_contact_id,
-        fee_amount, performance_at: performanceDate,
-        rider_notes: rider_notes || null, internal_notes: internal_notes || null,
-        status: "enquiry", currency: "EUR"
-    }).select("id").single();
-    if (error || !booking)
+    let booking: string;
+    try {
+        booking = await confirmPlatformInsert((id, signal) => db.from("admin_artist_bookings").insert({
+            id, artist_name, event_id, agency_contact_id,
+            fee_amount, performance_at: performanceDate,
+            rider_notes: rider_notes || null, internal_notes: internal_notes || null,
+            status: "enquiry", currency: "EUR"
+        }).select("id").retry(false).abortSignal(signal).maybeSingle());
+    }
+    catch (error) {
+        if (error instanceof PlatformOperationFailure && error.kind === "unknown")
+            throw error;
         throw new Error("Booking could not be saved");
+    }
     revalidatePath(path);
     revalidatePath("/portals/administration/modules/contracts");
     revalidatePath(adminArtistRegisterPath);
     revalidatePath(adminContractRegisterPath);
     if (adminEvent)
-        redirect(eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: booking.id }));
+        redirect(eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: booking }));
     if (adminTool)
-        redirect(form.get("contract_context") === "1" ? eventArtistWorkspacePath(event_id, { view: "agreement", bookingId: booking.id }) : adminArtistRegisterPath);
+        redirect(form.get("contract_context") === "1" ? eventArtistWorkspacePath(event_id, { view: "agreement", bookingId: booking }) : adminArtistRegisterPath);
     if (form.get("contract_context") === "1")
-        redirect(path + "/" + booking.id + "/agreement");
+        redirect(path + "/" + booking + "/agreement");
     redirect(path);
 }

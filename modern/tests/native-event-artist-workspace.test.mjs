@@ -48,6 +48,7 @@ for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-
   const role=['ordinary-office','legacy-office','owner','office-claims-register'].includes(variant)?'staff':'admin'
   const is_owner=variant==='owner'
   const checks=[]
+  let savedId
   const db={
    auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
    rpc:async(name)=>{
@@ -64,10 +65,16 @@ for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-
      assert.equal(name,'id');assert.equal(id,event)
      return {data:variant==='hidden-event'?null:{id:variant==='wrong-event-response'?other:event},error:null}
     }})})}
-    if(table==='admin_artist_bookings')return {insert:row=>({select:()=>({single:async()=>{
-     assert.equal(row.event_id,event);assert.equal(row.status,'enquiry')
-     return {data:{id:booking},error:null}
-    }})})}
+    if(table==='admin_artist_bookings'){
+     const q={
+      insert(row){savedId=row.id;assert.match(savedId,/^[a-f0-9-]{36}$/);assert.equal(row.event_id,event);assert.equal(row.status,'enquiry');return q},
+      select(field){assert.equal(field,'id');return q},
+      retry(enabled){assert.equal(enabled,false);return q},
+      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+      async maybeSingle(){return {data:{id:savedId},error:null}},
+     }
+     return q
+    }
     throw Error('unexpected relation '+table)
    }
   }
@@ -83,7 +90,7 @@ for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-
   const valid=['admin','owner','legacy-office','admin-register','admin-contract-register'].includes(variant)
   assert.equal(reply.status,valid?200:422)
   assert.deepEqual(checks,valid?['events','admin_artist_bookings']:['hidden-event','wrong-event-response'].includes(variant)?['events']:[])
-  if(valid)assert.deepEqual(await reply.json(),{redirect:variant==='admin-register'?'/admin/management/artists':variant==='legacy-office'?'/portals/administration/modules/artists/'+booking+'/agreement':'/events/'+event+'/command?artists=agreement&booking='+booking})
+  if(valid)assert.deepEqual(await reply.json(),{redirect:variant==='admin-register'?'/admin/management/artists':variant==='legacy-office'?'/portals/administration/modules/artists/'+savedId+'/agreement':'/events/'+event+'/command?artists=agreement&booking='+savedId})
  })
 }
 

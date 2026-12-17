@@ -103,7 +103,7 @@ export async function confirmPlatformRow(
  try{result=await withRequestDeadline(timeout,signal=>write(id,signal))}
  catch{throw new PlatformOperationFailure('unknown')}
  const row=result?.data
- if(result?.error===null&&row&&typeof row==='object'&&!Array.isArray(row)&&'id' in row&&row.id===id)return
+ if(result?.error===null&&row&&typeof row==='object'&&!Array.isArray(row)&&'id' in row&&row.id===id)return id
  if(['22023','23502','23503','23505','23514','42501'].includes(String((result?.error as {code?:unknown}|null)?.code)))
   throw new PlatformOperationFailure('rejected',true)
  throw new PlatformOperationFailure('unknown')

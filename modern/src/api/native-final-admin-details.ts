@@ -159,15 +159,14 @@ export async function finalAdminDetailsResponse(
       .eq("id",agency).maybeSingle()
      if(agencyError||data?.id!==agency||!["supplier","both"].includes(data.kind))throw Error("Agency not found")
     }
-    const {data,error}=await client.from("admin_artist_bookings").insert({
-     artist_name:artist,event_id:event,agency_contact_id:agency,
+    const booking=await confirmPlatformInsert((rowId,signal)=>client.from("admin_artist_bookings").insert({
+     id:rowId,artist_name:artist,event_id:event,agency_contact_id:agency,
      rider_notes:rider||null,internal_notes:notes||null,fee_amount:fee,
      performance_at:date,status:"enquiry",currency:"EUR"
-    }).select("id").single()
-    if(error||!data)throw Error("Booking failed")
-    if(adminEvent)return redirect(eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:uuid(data.id)}))
-    if(adminTool)return redirect(fd.get("contract_context")==="1"?eventArtistWorkspacePath(event,{view:"agreement",bookingId:uuid(data.id)}):adminArtistRegisterPath)
-    return redirect(fd.get("contract_context")==="1"?artists+"/"+uuid(data.id)+"/agreement":artists)
+    }).select("id").retry(false).abortSignal(signal).maybeSingle())
+    if(adminEvent)return redirect(eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking}))
+    if(adminTool)return redirect(fd.get("contract_context")==="1"?eventArtistWorkspacePath(event,{view:"agreement",bookingId:booking}):adminArtistRegisterPath)
+    return redirect(fd.get("contract_context")==="1"?artists+"/"+booking+"/agreement":artists)
    }
    case "updateBooking":{
     const adminEvent=eventArtistFormEvent(fd)
