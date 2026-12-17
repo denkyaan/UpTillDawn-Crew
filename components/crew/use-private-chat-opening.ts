@@ -7,29 +7,26 @@ type Callbacks={start:()=>void;opened:(channel:string)=>void;failed:()=>void}
 
 export function usePrivateChatOpening(scope:string){
  const active=useRef<AbortController|null>(null)
- const [pendingScope,setPendingScope]=useState<string|null>(null)
- // Reset the previous request and its busy indicator in the same commit
- // that changes the selected person or portal, including A → B → A.
- useLayoutEffect(()=>{
-  setPendingScope(previous=>previous===scope?previous:null)
-  return ()=>{active.current?.abort();active.current=null}
- },[scope])
+ const [attempt,setAttempt]=useState({scope,pending:false})
+ // Clear the previous selection's UI state as soon as the scope changes.
+ if(attempt.scope!==scope)setAttempt({scope,pending:false})
+ useLayoutEffect(()=>()=>{active.current?.abort();active.current=null},[scope])
  async function open(load:LoadPrivateChat,{start,opened,failed}:Callbacks){
   if(active.current)return
   const controller=new AbortController()
   active.current=controller
-  setPendingScope(scope)
+  setAttempt({scope,pending:true})
   try{
    start()
    const channel=await resolvePrivateChatRequest(load,controller.signal)
    if(active.current===controller)opened(channel)
   }catch{if(active.current===controller)failed()}
-  finally{if(active.current===controller){active.current=null;setPendingScope(null)}}
+  finally{if(active.current===controller){active.current=null;setAttempt({scope,pending:false})}}
  }
  function cancel(){
   active.current?.abort()
   active.current=null
-  setPendingScope(null)
+  setAttempt({scope,pending:false})
  }
- return {open,cancel,pending:pendingScope===scope}
+ return {open,cancel,pending:attempt.scope===scope&&attempt.pending}
 }
