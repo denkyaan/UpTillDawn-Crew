@@ -32,7 +32,14 @@ function fixture(t,{receipt=ok('a'.repeat(20)),admin=true}={}){
    if(name==='upt_is_approved')return Promise.resolve(ok(true))
    if(name==='upt_is_admin')return Promise.resolve(ok(admin))
    writes.push([name,args])
-   return Promise.resolve(receipt)
+   return {retry(enabled){
+    assert.equal(enabled,false)
+    return {abortSignal(signal){
+     assert.ok(signal instanceof AbortSignal)
+     assert.equal(signal.aborted,false)
+     return Promise.resolve(receipt)
+    }}
+   }}
   },
   from(table){
    assert.equal(table,'workplaces')

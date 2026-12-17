@@ -92,6 +92,16 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
   auth:{getUser:async()=>({data:{user:auth?{id:user}:null},error:null})},
   rpc:(name,args)=>{
    calls.push(["rpc",name,args])
+   if(name==="upt_create_qr_resource"){
+    const reply=Object.hasOwn(rpcResults,name)?rpcResults[name]:{data:"a".repeat(20),error}
+    return {retry(enabled){
+     assert.equal(enabled,false)
+     return {abortSignal(signal){
+      assert.ok(signal instanceof AbortSignal)
+      return reply instanceof Error?Promise.reject(reply):Promise.resolve(reply)
+     }}
+    }}
+   }
    if(name==="upt_update_inventory_asset_form"){
     const reply=Object.hasOwn(rpcResults,name)?rpcResults[name]:{data:null,error}
     return Object.assign(Promise.resolve(reply),{retry(v){calls.push(["asset-retry",v]);return this},abortSignal(signal){calls.push(["asset-signal",signal]);return this}})
@@ -112,7 +122,6 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    if(name==="upt_admin_pending_profiles")return {data:[],error}
    if(name==="upt_require_first_profile")return {data:null,error}
    if(name==="upt_archive_event_document")return {data:archiveObject,error}
-   if(name==="upt_create_qr_resource")return {data:"a".repeat(20),error}
    if(name==="upt_admin_set_personnel_roles_if_current")return {data:{roleOne:args.p_role_one,roleTwo:args.p_role_two},error}
    if(name==="upt_admin_receive_inventory_batch")return {data:1,error}
    if(name==="upt_manage_own_notification_inbox")return {data:0,error}
@@ -678,4 +687,39 @@ test('native portal role uses the signed assignment receipt and does not refresh
    ['rpc','upt_admin_set_portal_role',{p_user_id:target,p_portal:'events',p_role:'event_staff',p_action:'approve'}],
   ])
  }
+})
+
+test('native QR action aborts the signed write once and returns the localized unconfirmed receipt',async()=>{
+ const action='platform.ts#createQrResource', base=fixture()
+ const end=new AbortController()
+ let start
+ const started=new Promise(resolve=>{start=resolve})
+ let complete,writeCount=0
+ const db={...base.db,rpc(name,args){
+  if(name!=='upt_create_qr_resource')return base.db.rpc(name,args)
+  writeCount++
+  assert.equal(args.p_title,'Crew QR')
+  return {retry(enabled){
+   assert.equal(enabled,false)
+   return {abortSignal(signal){
+    return new Promise(resolve=>{complete=resolve;start(signal)})
+   }}
+  }}
+ }}
+ const initial=request(action,{resource_type:'workplace',title:'Crew QR',route:'/workplaces'})
+ initial.headers.set('accept-language','fr-BE')
+ const pending=megaOperationsResponse(new Request(initial,{signal:end.signal}),db,id(action))
+ const signal=await started
+ assert.equal(signal.aborted,false)
+ end.abort()
+ const response=await pending
+ assert.equal(signal.aborted,true)
+ assert.equal(response.status,409)
+ const payload=await response.json()
+ assert.equal(payload.code,'qr_registration_unknown')
+ assert.match(payload.error,/liste des codes QR/)
+ assert.equal(payload.refresh,undefined)
+ complete({data:'b'.repeat(20),error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(writeCount,1)
 })

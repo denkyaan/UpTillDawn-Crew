@@ -1,6 +1,6 @@
 'use server'
 
-import {registerOperationalQr,QrRegistrationFailure,type QrRegistrationArgs} from '@/lib/qr-resource-registration'
+import {registerOperationalQr,QrRegistrationFailure,type QrCreateRpc} from '@/lib/qr-resource-registration'
 import {confirmPlatformInsert,platformOperationReceipt,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
 import {salesEuroToCents} from '@/lib/sales/euro-amount'
 import {assetMaintenanceTimestamp} from '@/lib/administration/asset-maintenance-clock'
@@ -117,11 +117,10 @@ export async function createQrResource(fd:FormData){
   const {s}=await adminClient()
   // The SQL function accepts null optional UUIDs. The generated RPC type
   // represents the PostgreSQL argument types without nullable variants.
-  type CreateQr=(name:'upt_create_qr_resource',args:QrRegistrationArgs)=>PromiseLike<{data:unknown;error:unknown}>
-  const create=s.rpc.bind(s) as unknown as CreateQr
+  const create=s.rpc.bind(s) as unknown as QrCreateRpc
   try{
    await registerOperationalQr(fd,(workplace,signal)=>s.from('workplaces').select('id,event_id')
-    .eq('id',workplace).retry(false).abortSignal(signal).maybeSingle(),args=>create('upt_create_qr_resource',args))
+    .eq('id',workplace).retry(false).abortSignal(signal).maybeSingle(),(args,signal)=>create('upt_create_qr_resource',args).retry(false).abortSignal(signal))
   }catch(error){
    if(error instanceof QrRegistrationFailure)return {code:'qr_registration_'+error.kind}
    throw error

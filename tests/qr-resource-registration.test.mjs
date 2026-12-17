@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {qrResourceRoute,QrRegistrationFailure,registerOperationalQr} from '../lib/qr-resource-registration.ts'
+import {qrRegistrationFailure,qrResourceRoute,QrRegistrationFailure,registerOperationalQr} from '../lib/qr-resource-registration.ts'
 
 const key=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [event,workplace,other]=[1,2,3].map(key)
@@ -43,5 +43,67 @@ test('QR registration makes only one write and never confirms a malformed or abs
    return result
   }),error=>error instanceof QrRegistrationFailure&&error.kind===kind)
   assert.equal(writes,1)
+ }
+})
+
+test('QR registration never starts its write after the workplace request is disconnected',async()=>{
+ const controller=new AbortController()
+ let finishRead,readStarted
+ const ready=new Promise(resolve=>{readStarted=resolve})
+ let writes=0
+ const pending=registerOperationalQr(form({workplace_id:workplace}),(_,signal)=>new Promise(resolve=>{
+  finishRead=resolve
+  readStarted(signal)
+ }),async()=>{writes++;return ok('e'.repeat(20))},controller.signal)
+ const signal=await ready
+ controller.abort()
+ finishRead(ok({id:workplace,event_id:event}))
+ await assert.rejects(pending,error=>error instanceof QrRegistrationFailure&&error.kind==='unknown')
+ assert.equal(signal.aborted,true)
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(writes,0)
+})
+
+test('interrupted QR write is stopped once and a late code is never shown as saved',async()=>{
+ const controller=new AbortController()
+ let complete,start
+ const ready=new Promise(resolve=>{start=resolve})
+ let writes=0
+ const pending=registerOperationalQr(form(),async()=>assert.fail('no workplace read needed'),(_,signal)=>new Promise(resolve=>{
+  writes++
+  complete=resolve
+  start(signal)
+ }),controller.signal)
+ const signal=await ready
+ assert.equal(signal.aborted,false)
+ controller.abort()
+ await assert.rejects(pending,error=>error instanceof QrRegistrationFailure&&error.kind==='unknown')
+ assert.equal(signal.aborted,true)
+ complete(ok('f'.repeat(20)))
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(writes,1)
+})
+
+test('QR errors keep the chosen UI language and distinguish recheck from correction',async()=>{
+ const samples=[
+  ['nl','en-US','QR-lijst','werkplek'],
+  ['fr','de-DE','liste des codes QR','poste'],
+  ['unsupported','en-GB','QR list','workplace'],
+  [null,'de-DE','QR-Liste','Arbeitsplatz'],
+  [null,null,'QR-lijst','werkplek'],
+ ]
+ for(const [cookie,accept,unknown,rejected] of samples){
+  const headers=new Headers()
+  if(cookie)headers.set('cookie','a=b; uptilldawn-language='+cookie)
+  if(accept)headers.set('accept-language',accept)
+  const request=new Request('https://crew.example/qr',{headers})
+  for(const [kind,status,fragment] of [['unknown',409,unknown],['rejected',422,rejected]]){
+   const response=qrRegistrationFailure(request,new QrRegistrationFailure(kind))
+   assert.equal(response.status,status)
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+   const body=await response.json()
+   assert.equal(body.code,'qr_registration_'+kind)
+   assert.ok(body.error.includes(fragment),body.error)
+  }
  }
 })

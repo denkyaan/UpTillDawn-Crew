@@ -4,7 +4,7 @@ import {confirmPlatformRow,confirmPlatformInsert,PlatformOperationFailure,platfo
 import {salesEuroToCents} from '../../../lib/sales/euro-amount.ts'
 import {ChecklistItemMutationUnconfirmed,checklistItemMutationUnconfirmed,mutateChecklistItem} from "../../../lib/crew/checklist-item-mutation.ts"
 import {confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
-import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure} from "../../../lib/qr-resource-registration.ts"
+import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure,type QrCreateQuery} from "../../../lib/qr-resource-registration.ts"
 import {archiveEventDocumentAndCleanup,EventDocumentArchiveUnconfirmed,eventDocumentArchiveUnconfirmedResponse} from "../../../lib/crew/event-document-write-confirmation.ts"
 import {assetMaintenanceTimestamp} from '../../../lib/administration/asset-maintenance-clock.ts'
 import {confirmedNotificationInboxCount,notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
@@ -84,7 +84,7 @@ export async function megaOperationsResponse(
    case "createQrResource":{
     await registerOperationalQr(fd,(workplace,signal)=>client.from("workplaces").select("id,event_id")
      .eq("id",workplace).retry(false).abortSignal(signal).maybeSingle(),
-    args=>client.rpc("upt_create_qr_resource",args))
+    (args,signal)=>(client.rpc("upt_create_qr_resource",args) as unknown as QrCreateQuery).retry(false).abortSignal(signal),req.signal)
     return done({saved:true})
    }
    case "updateAssetMetadata":{

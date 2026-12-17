@@ -44,8 +44,14 @@ type Result={data?:unknown;error?:unknown}
 export type QrRegistrationArgs={
  p_event:string|null;p_workplace:string|null;p_resource_type:string;p_resource_id:string|null;p_title:string;p_route:string
 }
+/** PostgREST builder returned by the signed RPC in both runtimes. */
+export type QrCreateQuery={
+ retry:(enabled:false)=>{abortSignal:(signal:AbortSignal)=>PromiseLike<Result>}
+}
+export type QrCreateRpc=(name:'upt_create_qr_resource',args:QrRegistrationArgs)=>QrCreateQuery
 export async function registerOperationalQr(
- form:FormData,workplaceRead:(id:string,signal:AbortSignal)=>PromiseLike<Result>,create:(args:QrRegistrationArgs)=>PromiseLike<Result>,
+ form:FormData,workplaceRead:(id:string,signal:AbortSignal)=>PromiseLike<Result>,
+ create:(args:QrRegistrationArgs,signal:AbortSignal)=>PromiseLike<Result>,parent?:AbortSignal,
 ){
  const event=String(form.get('event_id')??'').trim(),workplace=String(form.get('workplace_id')??'').trim()
  const resource=String(form.get('resource_id')??'').trim(),type=String(form.get('resource_type')??'')
@@ -55,7 +61,7 @@ export async function registerOperationalQr(
  let eventId=event||null
  if(workplace){
   let reply:Result
-  try{reply=await withRequestDeadline(5000,signal=>workplaceRead(workplace,signal))}
+  try{reply=await withRequestDeadline(5000,signal=>workplaceRead(workplace,signal),parent)}
   catch{throw new QrRegistrationFailure('unknown')}
   if(reply.error!==null)throw new QrRegistrationFailure('unknown')
   const row=reply.data as {id?:unknown;event_id?:unknown}|null
@@ -64,9 +70,9 @@ export async function registerOperationalQr(
   eventId=row.event_id
  }
  let result:Result
- try{result=await withRequestDeadline(8000,()=>create({
+ try{result=await withRequestDeadline(8000,signal=>create({
   p_event:eventId,p_workplace:workplace||null,p_resource_type:type,p_resource_id:resource||null,p_title:title,p_route:route,
- }))}
+ },signal),parent)}
  catch{throw new QrRegistrationFailure('unknown')}
  if(result?.error===null&&typeof result.data==='string'&&/^[a-f0-9]{20}$/.test(result.data))return result.data
  if(['P0001','22023','23503','23514','42501'].includes(String((result?.error as {code?:unknown}|null)?.code)))
