@@ -24,7 +24,7 @@ const stubs={
 }
 async function loadHandlers(){
  const {outputFiles}=await build({
-  stdin:{contents:`export { ${names.join(',')}, archiveEventDocument, createBriefing, createPersonalInstruction, removeTaskAssignment, removeOperationalChecklistItem, reopenOperationalChecklistItem } from './lib/actions/uptilldawn.ts';
+  stdin:{contents:`export { ${names.join(',')}, archiveEventDocument, createBriefing, createPersonalInstruction, updateBriefing, updatePersonalInstruction, removeTaskAssignment, removeOperationalChecklistItem, reopenOperationalChecklistItem } from './lib/actions/uptilldawn.ts';
    export {nativeWaveNineResponse as nativeText} from './modern/src/api/native-wave-nine-safe-actions.ts';
    export {finalCrewActionResponse as nativeFile} from './modern/src/api/native-final-crew-actions.ts';
    export {megaOperationsResponse as nativeArchive} from './modern/src/api/native-mega-operations-actions.ts';`,resolveDir:process.cwd()},
@@ -55,7 +55,7 @@ function fields(name,invalid=false){
 }
 function fixture(mode){
  const calls=[],uploads=new Set()
- let row=null,scope=null,workId=null
+ let row=null,scope=null,workId=mode.startsWith('instruction-edit-')?receipt:null
  const fetch=async(raw,options)=>{
   const url=new URL(raw)
   assert.equal(url.origin,server,'requests must stay isolated')
@@ -77,6 +77,13 @@ function fixture(mode){
   if(mode.startsWith('instruction-')){
    if(path.endsWith('/event_members'))return Response.json({user_id:foreign})
    if(path.endsWith('/briefings')||path.endsWith('/personal_instructions')){
+    if(mode.startsWith('instruction-edit-')){
+     assert.equal(url.searchParams.get('id'),'eq.'+receipt)
+     if(options.method==='GET')return Response.json({event_id:event,workplace_id:desk})
+     assert.equal(options.method,'PATCH')
+     calls.push(['update'])
+     return Response.json({id:receipt,...JSON.parse(options.body)})
+    }
     calls.push(['parent',path,options.method])
     assert.equal(options.method,'POST')
     const body=JSON.parse(options.body)
@@ -90,7 +97,18 @@ function fixture(mode){
     return Response.json(mode.includes('wrong')?{id:receipt}:{id:workId})
    }
    if(path.endsWith('/work_attachments')){
-    if(options.method==='HEAD')return new Response(null,{headers:{'Content-Range':'*/0'}})
+    if(options.method==='HEAD'){
+     if(mode.startsWith('instruction-edit-')){
+      const key=mode.endsWith('personal')?'personal_instruction_id':'briefing_id'
+      assert.equal(url.searchParams.get(key),'eq.'+receipt)
+      calls.push(['count'])
+      if(mode.includes('-missing-'))return new Response(null)
+      if(mode.includes('-negative-'))return new Response(null,{headers:{'Content-Range':'*/-1'}})
+      if(mode.includes('-outage-'))return new Response(null,{status:503})
+      return new Response(null,{headers:{'Content-Range':mode.includes('-full-')?'*/10':mode.includes('-room-')?'*/9':'*/0'}})
+     }
+     return new Response(null,{headers:{'Content-Range':'*/0'}})
+    }
     calls.push(['metadata'])
     return Response.json(null)
    }
@@ -327,6 +345,54 @@ test('original briefing and personal instruction only attach after their exact g
     else await assert.rejects(handlers[action](data),{name:'WorkAttachmentUnconfirmed'})
     assert.deepEqual(calls.map(x=>x[0]),outcome==='invalid-input'?[]:outcome==='exact'?['parent','upload','metadata']:['parent'])
     assert.equal(uploads.size,outcome==='exact'?1:0)
+   }finally{delete globalThis.__documentFixtureClient}
+  }
+ }
+})
+
+
+test('briefing edits only upload with a confirmed attachment count that has room',async()=>{
+ const handlers=await loadHandlers()
+ for(const [action,kind] of [['updateBriefing','briefing'],['updatePersonalInstruction','personal']]){
+  for(const [outcome,expected] of [
+   ['missing',['count']],['negative',['count']],['outage',['count']],['full',['count']],
+   ['room',['count','upload','metadata','update']],['zero',['count','upload','metadata','update']],['text',['update']],
+  ]){
+   const mode='instruction-edit-'+outcome+'-'+kind
+   const data=new FormData()
+   data.set('id',receipt);data.set('title','Fixture instruction');data.set('body','Fixture details')
+   if(outcome!=='text')data.set('briefing_document',new File(['Fixture'], 'fixture.txt',{type:'text/plain'}))
+   const local=fixture(mode), native=fixture(mode)
+   const [req,id]=request(action,data,'en')
+   const response=await handlers.nativeFile(req,native.db,id)
+   const unknown=['missing','negative','outage'].includes(outcome)
+   const rejected=unknown||outcome==='full'
+   assert.equal(response.status,unknown?503:rejected?422:200,mode)
+   if(unknown){
+    const copy={
+     en:'Could not check the attachment count. Please try again.',
+     nl:'Het aantal bijlagen kon niet worden gecontroleerd. Probeer opnieuw.',
+     fr:'Impossible de vérifier le nombre de pièces jointes. Réessayez.',
+     de:'Die Anzahl der Anhänge konnte nicht geprüft werden. Versuche es erneut.',
+    }
+    assert.deepEqual(await response.json(),{code:'work_attachment_count_unavailable',error:copy.en})
+    for(const lang of ['nl','fr','de']){
+     const [localizedReq]=request(action,data,lang)
+     const localized=fixture(mode)
+     const result=await handlers.nativeFile(localizedReq,localized.db,id)
+     assert.equal(result.status,503)
+     assert.equal(result.headers.get('Cache-Control'),'private, no-store')
+     assert.equal((await result.json()).error,copy[lang])
+     assert.deepEqual(localized.calls.map(x=>x[0]),expected,mode)
+    }
+   }
+   assert.deepEqual(native.calls.map(x=>x[0]),expected,mode)
+   globalThis.__documentFixtureClient=local.db
+   try{
+    if(unknown)await assert.rejects(handlers[action](data),{name:'WorkAttachmentCountUnavailable'})
+    else if(rejected)await assert.rejects(handlers[action](data))
+    else await handlers[action](data)
+    assert.deepEqual(local.calls.map(x=>x[0]),expected,mode)
    }finally{delete globalThis.__documentFixtureClient}
   }
  }

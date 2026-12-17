@@ -7,14 +7,38 @@ const copy={
  en:'Saving could not be confirmed. Reload this page and check the task or briefing and its attachments before saving again.',
  de:'Das Speichern ist nicht bestätigt. Lade die Seite neu und prüfe die Aufgabe oder Anweisung und ihre Anhänge, bevor du erneut speicherst.',
 } as const
+const countUnavailableCopy={
+ nl:'Het aantal bijlagen kon niet worden gecontroleerd. Probeer opnieuw.',
+ fr:'Impossible de vérifier le nombre de pièces jointes. Réessayez.',
+ en:'Could not check the attachment count. Please try again.',
+ de:'Die Anzahl der Anhänge konnte nicht geprüft werden. Versuche es erneut.',
+} as const
+export class WorkAttachmentCountUnavailable extends Error{
+ constructor(){super(countUnavailableCopy.nl);this.name='WorkAttachmentCountUnavailable'}
+}
+export async function requireWorkAttachmentCapacity(
+ files:number,load:(signal:AbortSignal)=>PromiseLike<{count:number|null;error:unknown}>,
+){
+ const result=await withRequestDeadline(3500,load).catch(()=>null)
+ const count=result?.count
+ if(result?.error!==null||typeof count!=='number'||!Number.isSafeInteger(count)||count<0)
+  throw new WorkAttachmentCountUnavailable()
+ if(count>10-files)throw Error('Per instructie of taak kun je maximaal 10 bijlagen bewaren.')
+}
 export class WorkAttachmentUnconfirmed extends Error{
  constructor(){super(copy.nl,{cause:'work_attachment_unconfirmed'});this.name='WorkAttachmentUnconfirmed'}
 }
-export function workAttachmentUnconfirmedResponse(request:Request){
+function attachmentResponseLocale(request:Request){
  const language=request.headers.get('cookie')?.split(';').map(part=>part.trim())
   .find(part=>part.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
- const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
- return Response.json({code:'work_attachment_unconfirmed',error:copy[locale]},
+ return parseUiLocale(language)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
+}
+export function workAttachmentCountUnavailableResponse(request:Request){
+ return Response.json({code:'work_attachment_count_unavailable',error:countUnavailableCopy[attachmentResponseLocale(request)]},
+  {status:503,headers:{'Cache-Control':'private, no-store'}})
+}
+export function workAttachmentUnconfirmedResponse(request:Request){
+ return Response.json({code:'work_attachment_unconfirmed',error:copy[attachmentResponseLocale(request)]},
   {status:409,headers:{'Cache-Control':'private, no-store'}})
 }
 const rejections=new Set(['23502','23503','23505','23514','42501'])

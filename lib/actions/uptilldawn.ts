@@ -31,7 +31,7 @@ import {confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
 import {archiveEventDocumentAndCleanup,confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
-import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
+import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
 async function adminClient(){
@@ -137,9 +137,8 @@ async function uploadWorkPhotos(
 ){
  if(!files.length)return [] as string[]
  const key=target.type==='briefing'?'briefing_id':target.type==='instruction'?'personal_instruction_id':'task_id'
- const {count,error:countError}=await s.from('work_attachments').select('id',{count:'exact',head:true}).eq(key,target.id)
- check(countError)
- if((count??0)+files.length>10) throw new Error('Per briefing kun je maximaal 10 bijlagen bewaren.')
+ await requireWorkAttachmentCapacity(files.length,signal=>s.from('work_attachments')
+  .select('id',{count:'exact',head:true}).eq(key,target.id).retry(false).abortSignal(signal))
  const uploaded:string[]=[]
  try{
   for(const file of files){

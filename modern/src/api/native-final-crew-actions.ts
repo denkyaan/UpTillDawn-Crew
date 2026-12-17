@@ -2,7 +2,7 @@
 import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
 import {saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
-import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
+import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentCountUnavailable,workAttachmentCountUnavailableResponse,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
 import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
@@ -92,8 +92,8 @@ async function cleanup(db:MegaDb,paths:string[]){
 async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:File[]){
  if(!files.length)return [] as string[]
  const key=target.type==="briefing"?"briefing_id":target.type==="instruction"?"personal_instruction_id":"task_id"
- const {count,error}=await db.from("work_attachments").select("id",{count:"exact",head:true}).eq(key,target.id)
- if(error||(count??0)+files.length>10)throw Error("Attachment capacity exceeded")
+ await requireWorkAttachmentCapacity(files.length,signal=>db.from("work_attachments")
+  .select("id",{count:"exact",head:true}).eq(key,target.id).retry(false).abortSignal(signal))
  const uploaded:string[]=[]
  try{
   for(const file of files){
@@ -340,6 +340,7 @@ export async function finalCrewActionResponse(
   }
   return done()
  }catch(error){
+  if(error instanceof WorkAttachmentCountUnavailable)return workAttachmentCountUnavailableResponse(req)
   if(error instanceof WorkAttachmentUnconfirmed)return workAttachmentUnconfirmedResponse(req)
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)
   if(error instanceof DriverTripUnconfirmed)return taskWriteUnconfirmed(req,"driver_trip_unconfirmed")

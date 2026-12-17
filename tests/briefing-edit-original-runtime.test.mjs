@@ -100,8 +100,16 @@ function creationFixture(t,opts={}){
    const filters=[]
    const q={
     select(value){fields=value;return q},
-    eq(key,value){filters.push([key,value]);if(method===undefined&&table==='work_attachments'&&fields==='id')return Promise.resolve({count:0,error:null});return q},
+    eq(key,value){filters.push([key,value]);return q},
     in(key,value){filters.push([key,value]);return q},
+    then(resolve,reject){
+     assert.equal(table,'work_attachments')
+     assert.equal(fields,'id')
+     assert.equal(method,undefined)
+     assert.equal(filters.length,1)
+     assert.equal(filters[0][1],parent)
+     return Promise.resolve({count:0,error:null}).then(resolve,reject)
+    },
     retry(value){assert.equal(value,false);return q},
     abortSignal(value){assert.ok(value instanceof AbortSignal);return q},
     insert(value){

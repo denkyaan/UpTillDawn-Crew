@@ -38,9 +38,9 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
  const query=table=>{
-  let changedBriefing,financeLineId,briefingId
+  let changedBriefing,financeLineId,briefingId,attachmentCount
   const q={
-   select:()=>q,eq:(key,value)=>{if(table==="task_assignments")calls.push(["eq",key,value]);if(table==="admin_financial_lines"&&key==="id")financeLineId=value;return q},in:()=>q,is:()=>q,not:()=>q,
+   select:(fields,options)=>{attachmentCount=table==="work_attachments"&&fields==="id"&&options?.head===true&&options?.count==="exact";return q},eq:(key,value)=>{if(table==="task_assignments")calls.push(["eq",key,value]);if(table==="admin_financial_lines"&&key==="id")financeLineId=value;return q},in:()=>q,is:()=>q,not:()=>q,
    lte:()=>q,neq:()=>q,order:()=>q,limit:()=>q,
    update:value=>{calls.push(["update",table,value]);if(["briefings","personal_instructions"].includes(table))changedBriefing=value;return q},
    insert:value=>{calls.push(["insert",table,value]);if(table==="admin_financial_lines")financeLineId=value.id;if(["briefings","personal_instructions"].includes(table))briefingId=value.id;return q},
@@ -53,7 +53,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
     if(table==="driver_task_details"){calls.push(["read",table]);return driverDetailsRead?.()??{data:null,error:null}}
     return {data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}
    },
-   then:(resolve,reject)=>Promise.resolve({data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):[{id:financeLineId??subject}],error:null}).then(resolve,reject)
+   then:(resolve,reject)=>Promise.resolve(attachmentCount?{count:0,error:null}:{data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):[{id:financeLineId??subject}],error:null}).then(resolve,reject)
   }
   return q
  }
