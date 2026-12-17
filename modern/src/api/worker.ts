@@ -1,6 +1,6 @@
 import {withRequestDeadline} from '../../../lib/request-deadline.ts'
 import type {ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
-import {canImportBriefing} from '../../../lib/briefing-session.ts'
+import {briefingAccessUnavailable,readBriefingAccess} from '../../../lib/briefing-session.ts'
 import {Hono} from "hono"
 import {originalApiAllowed} from "./main-source.ts"
 import {sourceReadSession,attachSourceCookies,pushConfigResponse} from "./native-main-reads.ts"
@@ -524,9 +524,9 @@ app.post("/api/briefing-extract-media",async c=>{
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
  if(!actor.ok)return c.json({error:"Niet ingelogd."},actor.status)
- const session=await actor.db.rpc("upt_current_session_context")
- if(session.error||!canImportBriefing(actor.identity.id,session.data))
-  return c.json({error:"Geen toegang."},403)
+ const access=await readBriefingAccess(actor.identity.id,()=>actor.db.rpc("upt_current_session_context"),c.req.raw.signal)
+ if(access==="unavailable")return c.json({error:briefingAccessUnavailable},503)
+ if(access!=="allowed")return c.json({error:"Geen toegang."},403)
  return attachSourceCookies(await nativeBriefingMediaExtract(c.req.raw),actor)
 })
 app.post("/api/administration/finance/invoice-lines/import",c=>

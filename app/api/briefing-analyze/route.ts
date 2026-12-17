@@ -1,4 +1,4 @@
-import {canImportBriefing} from '@/lib/briefing-session'
+import {briefingAccessUnavailable,readBriefingAccess} from '@/lib/briefing-session'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/crew-server'
 import { validateUploadSecurity } from '@/lib/upload-security'
@@ -20,10 +20,10 @@ export async function POST(request:Request){
   const {data:{user},error}=await supabase.auth.getUser()
   if(error&&(error.status??0)>=500)throw error
   if(!user)return NextResponse.json({error:'Niet ingelogd.'},{status:401})
-  const session=await supabase.rpc('upt_current_session_context')
-  if(session.error)return NextResponse.json({error:'Toegang kon niet worden gecontroleerd.'},{status:503})
-  if(!canImportBriefing(user.id,session.data))return NextResponse.json({error:'Geen toegang.'},{status:403})
- }catch{return NextResponse.json({error:'Toegang kon niet worden gecontroleerd.'},{status:503})}
+  const access=await readBriefingAccess(user.id,()=>supabase.rpc('upt_current_session_context'),request.signal)
+  if(access==='unavailable')return NextResponse.json({error:briefingAccessUnavailable},{status:503})
+  if(access!=='allowed')return NextResponse.json({error:'Geen toegang.'},{status:403})
+ }catch{return NextResponse.json({error:briefingAccessUnavailable},{status:503})}
  let formData:FormData
  try{formData=await readBoundedFormData(request,MAX_FILE_SIZE+131072)}
  catch(error){

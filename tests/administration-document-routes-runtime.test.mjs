@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {readFile} from 'node:fs/promises'
 import {nativeBriefingMediaExtract} from '../modern/src/api/native-briefing-media.ts'
+import {nativeOriginalBriefingAnalyze} from '../modern/src/api/native-original-briefing-analysis.ts'
 
 const ocrRoute=new URL('../app/api/administration/ocr/route.ts',import.meta.url).href
 const mediaRoute=new URL('../app/api/briefing-extract-media/route.ts',import.meta.url).href
@@ -57,6 +58,8 @@ function fixture(t,opts={}){
    auth:{getUser:async()=>({data:{user:opts.anonymous?null:{id:user}}})},
    rpc:async(name)=>{
     assert.equal(name,'upt_current_session_context')
+    if(opts.sessionFailure==='throw')throw Error('Local session transport interruption')
+    if(opts.sessionFailure==='error')return {data:null,error:{message:'Local session unavailable'}}
     return {data:Object.hasOwn(opts,'session')?opts.session:[actor],error:null}
    },
   }),
@@ -157,5 +160,18 @@ test('Next OCR declines a missing document or unsupported language before upstre
  await expectJson(await ocr(request(ocrPath,'plain',{'Content-Type':'text/plain'})),415,{error:'invalid_upload'})
  await expectJson(await ocr(pic('unsupported')),422,{error:'invalid_language'})
  await expectJson(await ocr(request(ocrPath,file('x.png','not a PNG payload','image/png','NLD'))),422,{error:'unsupported_file_format'})
+ assert.deepEqual(calls,[])
+})
+
+for(const failure of ['throw','error'])test('briefing media and analysis return retryable unavailability before reading a file: '+failure,async t=>{
+ const calls=fixture(t,{sessionFailure:failure})
+ const body={error:'Toegang kon niet worden gecontroleerd.'}
+ const mediaRequest=sheet()
+ await expectJson(await media(mediaRequest),503,body)
+ assert.equal(mediaRequest.bodyUsed,false)
+ const analyzeRequest=request('/api/briefing-analyze',file('local.txt','Fictieve briefing','text/plain'))
+ const client=await globalThis[slot].createClient()
+ await expectJson(await nativeOriginalBriefingAnalyze(analyzeRequest,client,user,{}),503,body)
+ assert.equal(analyzeRequest.bodyUsed,false)
  assert.deepEqual(calls,[])
 })

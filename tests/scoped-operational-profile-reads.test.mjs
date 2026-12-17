@@ -2,7 +2,7 @@ import {readFileSync,readdirSync} from 'node:fs'
 import {join} from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {canImportBriefing} from '../lib/briefing-session.ts'
+import {canImportBriefing,readBriefingAccess} from '../lib/briefing-session.ts'
 
 const get=path=>readFileSync(path,'utf8')
 function files(path){
@@ -39,4 +39,23 @@ test('briefing imports accept only the verified matching, approved, non-blocked 
   assert.equal(canImportBriefing(actor.id,[{...actor,...patch}]),false)
  }
  assert.equal(canImportBriefing(actor.id,null),false)
+})
+
+test('briefing access cancels an in-flight role read without retrying or granting access',async()=>{
+ const controller=new AbortController()
+ let reads=0,sourceSignal,started
+ const pending=new Promise(resolve=>started=resolve)
+ const work=readBriefingAccess('fixture-actor',()=>{
+  reads++
+  const unresolved=new Promise(()=>{})
+  unresolved.abortSignal=signal=>{sourceSignal=signal;started();return unresolved}
+  return unresolved
+ },controller.signal)
+ await pending
+ controller.abort()
+ assert.equal(await work,'unavailable')
+ assert.equal(sourceSignal.aborted,true)
+ assert.equal(reads,1)
+ assert.equal(await readBriefingAccess('fixture-actor',()=>{reads++;throw Error('must not start')},controller.signal),'unavailable')
+ assert.equal(reads,1)
 })

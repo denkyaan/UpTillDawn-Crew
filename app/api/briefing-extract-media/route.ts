@@ -1,4 +1,4 @@
-import {canImportBriefing} from '@/lib/briefing-session'
+import {briefingAccessUnavailable,readBriefingAccess} from '@/lib/briefing-session'
 import { inflateRawSync } from 'node:zlib'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -53,9 +53,15 @@ function extract(buffer:Buffer,entry:ZipEntry){
 function safeName(name:string,index:number){const raw=name.split('/').pop()||`afbeelding-${index+1}`;return raw.replace(/[^a-zA-Z0-9._-]/g,'_').slice(-120)}
 
 export async function POST(request:Request){
- const supabase=await createClient();const {data:{user}}=await supabase.auth.getUser();if(!user)return NextResponse.json({error:'Niet ingelogd.'},{status:401})
- const session=await supabase.rpc('upt_current_session_context')
- if(session.error||!canImportBriefing(user.id,session.data))return NextResponse.json({error:'Geen toegang.'},{status:403})
+ try{
+  const supabase=await createClient()
+  const {data:{user},error}=await supabase.auth.getUser()
+  if(error&&(error.status??0)>=500)throw error
+  if(!user)return NextResponse.json({error:'Niet ingelogd.'},{status:401})
+  const access=await readBriefingAccess(user.id,()=>supabase.rpc('upt_current_session_context'),request.signal)
+  if(access==='unavailable')return NextResponse.json({error:briefingAccessUnavailable},{status:503})
+  if(access!=='allowed')return NextResponse.json({error:'Geen toegang.'},{status:403})
+ }catch{return NextResponse.json({error:briefingAccessUnavailable},{status:503})}
  let form:FormData
  try{form=await readBoundedFormData(request,MAX_FILE_SIZE+131072)}
  catch(error){return NextResponse.json({error:'Ongeldig of te groot briefingbestand.'},{
