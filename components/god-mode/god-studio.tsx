@@ -130,7 +130,7 @@ type GitHubStatus={credentialStored:boolean|null;managedReadStatus?:GitHubSetup}
 class MakerRequestError extends Error{
  constructor(message:string,readonly status:number,readonly code?:string){super(message)}
 }
-type SourceTree={head:string;connected:boolean;credentialStored:boolean;managedReadConnected?:boolean;personalWriteStatus?:'none'|'verified'|'denied'|'unavailable';files:SourceEntry[]}
+type SourceTree={head:string;connected:boolean;credentialStored:boolean|null;managedReadConnected?:boolean;personalWriteStatus?:'none'|'verified'|'denied'|'unavailable';files:SourceEntry[]}
 const rejectedGitHubKey={
  nl:'De persoonlijke GitHub-sleutel is geweigerd. Vervang of ontkoppel de sleutel.',
  fr:'Le jeton GitHub personnel a été refusé. Remplacez-le ou déconnectez-le.',
@@ -343,7 +343,7 @@ export function GodStudio(){
     const data=await api<SourceTree>('/api/god/source')
     acceptSourceTree(data)
     if(version===githubCredentialVersion.current){
-      setConnected(data.connected);setGithubCredentialDenied(data.personalWriteStatus==='denied'||(!data.managedReadConnected&&data.credentialStored&&!data.connected))
+      setConnected(data.connected);setGithubCredentialDenied(data.personalWriteStatus==='denied'||(!data.managedReadConnected&&data.credentialStored===true&&!data.connected))
       setManagedGitHubRead(data.managedReadConnected===true);setGitHubReadFailure(null)
     }
   }
@@ -361,7 +361,7 @@ export function GodStudio(){
     const checkProvider=withRequestDeadline(25_000,signal=>api<SourceTree>('/api/god/source',undefined,'GET',signal),controller.signal).then(data=>{
       if(!credentialUnchanged())return
       acceptSourceTree(data)
-      setConnected(data.connected===true);setGithubCredentialDenied(data.personalWriteStatus==='denied'||(!data.managedReadConnected&&data.credentialStored&&!data.connected))
+      setConnected(data.connected===true);setGithubCredentialDenied(data.personalWriteStatus==='denied'||(!data.managedReadConnected&&data.credentialStored===true&&!data.connected))
       setManagedGitHubRead(data.managedReadConnected===true)
       setGitHubReadFailure(null)
     }).catch(error=>{

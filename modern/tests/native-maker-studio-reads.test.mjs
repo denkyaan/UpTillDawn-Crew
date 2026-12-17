@@ -388,6 +388,9 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
    [fixture({repoSecret:"expired-personal-fixture-key"}),"denied"],
    [fixture({repoSecret:"confirmed-personal-fixture-key"}),"verified"],
    [fixture({repoError:{code:"timeout"}}),"unavailable"],
+   [fixture({repoSecret:{stored:true}}),"unavailable"],
+   [fixture({repoSecret:"   "}),"unavailable"],
+   [fixture(),"none"],
   ]){
    const response=await call(actor,path,cookie,env)
    assert.equal(response.status,200)
@@ -396,9 +399,10 @@ test("signed Maker reads share one scoped installation; unsupported actions do n
    assert.equal(tree.managedReadConnected,true)
    assert.equal(tree.personalWriteStatus,write)
    assert.equal(tree.connected,write==="verified")
+   assert.equal(tree.credentialStored,write==="unavailable"?null:write!=="none")
    assert.doesNotMatch(JSON.stringify(tree),/personal-fixture-key|synthetic-github-installation-token/)
   }
-  assert.equal(reads,18)
+  assert.equal(reads,24)
   assert.equal(mints,1)
  }finally{globalThis.fetch=original}
 })

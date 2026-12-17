@@ -227,6 +227,9 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   globalThis.__makerRpc=async (name,args)=>{
    if(name!=='upt_god_repository_secret')return previousRead(name,args)
    if(personalMode==='unavailable')return {data:null,error:{code:'timeout'}}
+   if(personalMode==='absent')return {data:null,error:null}
+   if(personalMode==='malformed')return {data:{stored:true},error:null}
+   if(personalMode==='blank')return {data:'   ',error:null}
    return {data:'personal-'+personalMode+'-fixture-key',error:null}
   }
   globalThis.fetch=async (url,options)=>{
@@ -238,7 +241,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    }
    return previousFetch(url,options)
   }
-  for(const [mode,write] of [['expired','denied'],['verified','verified'],['unavailable','unavailable']]){
+  for(const [mode,write] of [['expired','denied'],['verified','verified'],['unavailable','unavailable'],['absent','none'],['malformed','unavailable'],['blank','unavailable']]){
    personalMode=mode
    const response=await GET(request())
    assert.equal(response.status,200)
@@ -247,9 +250,14 @@ test('Next Maker source and SQL metadata use local read-only access without exte
    assert.equal(tree.managedReadConnected,true)
    assert.equal(tree.personalWriteStatus,write)
    assert.equal(tree.connected,write==='verified')
+   assert.equal(tree.credentialStored,write==='unavailable'?null:write!=='none')
+   if(['absent','malformed','blank'].includes(mode)){
+    const status=await (await GET(request('?action=connection-status'))).json()
+    assert.equal(status.credentialStored,mode==='absent'?false:null)
+   }
    assert.doesNotMatch(JSON.stringify(tree),/personal-.*-fixture-key|synthetic-managed-next-token/)
   }
-  assert.equal(requests.length,6)
+  assert.equal(requests.length,12)
   requests=[]
   globalThis.__makerRpc=previousRead
   globalThis.fetch=previousFetch

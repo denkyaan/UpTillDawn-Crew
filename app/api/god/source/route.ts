@@ -47,7 +47,7 @@ export async function GET(request: Request) {
       const write=await writeCheck
       const legacyKey=!managed&&!proposalRead&&Boolean(credential)
       return studioResponse({head,connected:write?write==='verified':legacyKey&&!reader.degraded,
-        credentialStored:write?write==='verified'||write==='denied':legacyKey,
+        credentialStored:write?write==='unavailable'?null:write!=='none':legacyKey,
         ...(write?{personalWriteStatus:write}:{}),managedReadConnected:managed&&!reader.degraded,
         repository:STUDIO_REPOSITORY,files:tree.tree.filter(item=>item.type==='blob'&&editablePath(item.path))})
     }

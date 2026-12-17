@@ -21,6 +21,14 @@ export function managedGodGitHubStatus(env:ManagedGodGitHubBindings,database:str
  catch{return 'invalid'}
 }
 
+// Vault returns null when no credential exists. Anything else must be usable text
+// before it can count as stored or be sent to a provider.
+function storedPersonalCredential(data:unknown,error:unknown):boolean|null{
+ if(error)return null
+ if(data===null)return false
+ return typeof data==='string'&&data.length>0&&data===data.trim()&&!/[\s\p{Cc}]/u.test(data)?true:null
+}
+
 /** An optional personal-token lookup cannot hide server configuration.
  * Unknown is separate from absent and never exposes a token or DB error. */
 export async function godGitHubConnectionStatus(
@@ -32,7 +40,7 @@ export async function godGitHubConnectionStatus(
   const credentialStored=await Promise.race([
    new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),4000)}),
    Promise.resolve().then(readPersonal).then(({data,error})=>
-    error?null:typeof data==='string'?Boolean(data):data===null?false:null,()=>null),
+    storedPersonalCredential(data,error),()=>null),
   ])
   return {credentialStored,managedReadStatus}
  }finally{if(timer!==undefined)clearTimeout(timer)}
@@ -83,8 +91,10 @@ export async function godPersonalWriteStatus(
    (async():Promise<GodPersonalWriteStatus>=>{
     try{
      const {data,error}=await read()
-     if(error||controller.signal.aborted)return 'unavailable'
-     if(typeof data!=='string'||!data)return 'none'
+     if(controller.signal.aborted)return 'unavailable'
+     const stored=storedPersonalCredential(data,error)
+     if(stored===false)return 'none'
+     if(stored===null||typeof data!=='string')return 'unavailable'
      const value=await probe(data,controller.signal) as {full_name?:unknown;permissions?:{push?:unknown}}|null
      if(value?.full_name!=='denkyaan/UpTillDawn-Crew')return 'unavailable'
      return value.permissions?.push===true?'verified':value.permissions?.push===false?'denied':'unavailable'
