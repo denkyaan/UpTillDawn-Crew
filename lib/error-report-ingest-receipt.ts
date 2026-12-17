@@ -1,5 +1,6 @@
 import {withRequestDeadline} from './request-deadline.ts'
 import {validErrorAiId} from './error-ai-diagnostic-context.ts'
+import {readStrictJson} from './strict-json-body.ts'
 
 type WriteReply={data:unknown;error:unknown}
 type WriteRequest=PromiseLike<WriteReply>&{
@@ -8,6 +9,21 @@ type WriteRequest=PromiseLike<WriteReply>&{
 }
 const rejectedCodes=new Set(['P0001','42501','22023','23514'])
 const headers={'Cache-Control':'no-store'}
+
+export async function boundedErrorReportBody(
+ request:Request,timeoutMs=5000,
+):Promise<{payload:unknown}|{failure:Response}>{
+ try{return {payload:await readStrictJson(request,32768,{signal:request.signal,timeoutMs})}}
+ catch(error){
+  if(request.signal.aborted||(error instanceof Error&&
+    (error.name==='TimeoutError'||error.message==='body_incomplete'))){
+   return {failure:Response.json({error:'Het foutrapport is niet volledig ontvangen.'},{status:408,headers})}
+  }
+  const status=error instanceof Error&&error.message==='too_large'?413:400
+  return {failure:Response.json({error:'Ongeldig of te groot foutrapport.'},{status,headers})}
+ }
+}
+
 
 export async function confirmedErrorReportWrite(
  write:()=>WriteRequest,parent:AbortSignal,

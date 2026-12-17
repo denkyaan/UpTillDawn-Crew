@@ -154,3 +154,30 @@ for(const [title,options,query,status] of [
   assert.deepEqual(f.jobs,[])
  })
 }
+
+test('Next cancels an interrupted error report before storing or scheduling it',async t=>{
+ const f=fixture(t), end=new AbortController()
+ let ready,stream,cancellations=0
+ const started=new Promise(resolve=>{ready=resolve})
+ const body=new ReadableStream({
+  start(controller){stream=controller},
+  pull(){ready()},
+  cancel(){cancellations++},
+ },{highWaterMark:0})
+ const pending=POST(new Request(origin+'/api/error-reports',{
+  method:'POST',headers:{origin,'content-type':'application/json'},body,duplex:'half',signal:end.signal,
+ }))
+ await started
+ end.abort()
+ const late=setTimeout(()=>{
+  if(!cancellations){stream.enqueue(new TextEncoder().encode(JSON.stringify(valid)));stream.close()}
+ },30)
+ try{
+  const result=await pending
+  assert.equal(result.status,408)
+  assert.equal(result.headers.get('cache-control'),'no-store')
+  assert.equal(cancellations,1)
+  assert.deepEqual(f.calls.map(([name])=>name),['upt_is_approved'])
+  assert.deepEqual(f.scheduled,[])
+ }finally{clearTimeout(late)}
+})

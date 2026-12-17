@@ -1,11 +1,10 @@
-import {confirmedErrorReportWrite,startErrorReportAnalysis} from '../../../lib/error-report-ingest-receipt.ts'
+import {boundedErrorReportBody,confirmedErrorReportWrite,startErrorReportAnalysis} from '../../../lib/error-report-ingest-receipt.ts'
 import {errorReportPath} from '../../../lib/error-ai-diagnostic-context.ts'
 // Native source-equivalent client error ingestion with AI diagnosis.
 // Caller MUST check signed sourceReadSession and QA mutation gate BEFORE RPC.
 // Original calibrated AI never claims automatic repair or resolves reports.
 import {z} from "zod"
 import type {SupabaseClient} from "@supabase/supabase-js"
-import {readStrictJson} from "../../../lib/strict-json-body.ts"
 import {processErrorReport,type ErrorAiBinding} from "./native-error-ai.ts"
 import {rejectCrossSite} from "./native-push-translation.ts"
 
@@ -27,12 +26,9 @@ export async function nativeUserErrorReportPost(
  const {data:approved,error:approvalError}=await db.rpc("upt_is_approved")
  if(approvalError||approved!==true)
   return Response.json({error:"Aanmelden vereist."},{status:401})
- let raw:unknown
- try{raw=await readStrictJson(request)}
- catch(error){return Response.json({error:"Ongeldig of te groot foutrapport."},{
-  status:error instanceof Error&&error.message==="too_large"?413:400
- })}
- const parsed=reportSchema.safeParse(raw)
+ const body=await boundedErrorReportBody(request)
+ if('failure' in body)return body.failure
+ const parsed=reportSchema.safeParse(body.payload)
  if(!parsed.success)return Response.json({error:"Ongeldig foutrapport."},{status:400})
  const input=parsed.data
  const saved=await confirmedErrorReportWrite(()=>db.rpc("upt_report_client_error",{

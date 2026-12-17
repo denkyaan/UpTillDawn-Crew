@@ -322,3 +322,34 @@ test("Maker role-rule saves require a matching read-back and do not retry uncert
   else assert.equal("ok" in payload,false)
  }
 })
+
+test('native error intake stops an interrupted body and never queues a partial report',async()=>{
+ const end=new AbortController(),calls=[]
+ let ready,stream,cancellations=0
+ const started=new Promise(resolve=>{ready=resolve})
+ const body=new ReadableStream({
+  start(controller){stream=controller},
+  pull(){ready()},
+  cancel(){cancellations++},
+ },{highWaterMark:0})
+ const db={rpc:async name=>{calls.push(name);return {data:true,error:null}}}
+ const req=new Request(origin+'/api/error-reports',{
+  method:'POST',headers:{origin,'content-type':'application/json'},body,duplex:'half',signal:end.signal,
+ })
+ const pending=nativeUserErrorReportPost(db,req,undefined,()=>assert.fail('never queue an incomplete report'))
+ await started
+ end.abort()
+ const late=setTimeout(()=>{
+  if(!cancellations){
+   stream.enqueue(new TextEncoder().encode('{"route":"/events","errorMessage":"Fixture"}'))
+   stream.close()
+  }
+ },30)
+ try{
+  const result=await pending
+  assert.equal(result.status,408)
+  assert.equal(result.headers.get('cache-control'),'no-store')
+  assert.equal(cancellations,1)
+  assert.deepEqual(calls,['upt_is_approved'])
+ }finally{clearTimeout(late)}
+})
