@@ -5,6 +5,7 @@ import {useEffect} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
 import {collectOfflineCriticalDocuments,offlineDocumentFailure} from '@/lib/offline-critical-documents'
+import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import {loadOfflineDocuments,replaceOfflineDocuments,saveOfflineBriefings,saveOfflineBrowseData,saveOfflineEmergency,saveOfflineOperationalData,saveOfflineTasks,saveOfflineKnowledge,saveOfflineGuestlistAndSales,type OfflineBriefing,type OfflineChecklist,type OfflineEmergencyInfo,type OfflineEvent,type OfflineGuestlistEntry,type OfflineIncident,type OfflineInventoryIssue,type OfflineInventoryItem,type OfflineKnowledgeArticle,type OfflineSaleItem,type OfflineShift,type OfflineTask,type OfflineWorkplace} from '@/lib/crew-offline-snapshot'
 
 export function GlobalOfflineContentSync({userId}:{userId:string}){
@@ -185,8 +186,10 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
    ],2)
    if(!active())return
    const documentSync=syncDocuments(snapshotResults[4]).then(updateDocumentRetry,()=>updateDocumentRetry(true))
-   // Keep the other snapshot datasets unchanged if one of their RLS reads failed.
-   if(snapshotResults.some((result,index)=>index!==4&&Boolean(result.error))){
+   // Only a confirmed list (including a genuine []) may replace cached data.
+   if(snapshotResults.some((result,index)=>index!==4&&(result.error||!Array.isArray(result.data)||
+     result.data.some(row=>!row||typeof row!=='object'||Array.isArray(row))))||
+     !observeEventEmergencyRead(snapshotResults[3])){
     await documentSync
     return
    }

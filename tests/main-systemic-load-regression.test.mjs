@@ -65,7 +65,7 @@ test('all sixteen offline snapshots have one shared failure deadline, without de
  assert.match(queries,/documentManifest\(snapshotSignal\)/)
  assert.match(offline,/s\.from\('event_documents'\)[\s\S]*?\.abortSignal\(signal\)/)
  assert.equal((queries.match(/\.abortSignal\(snapshotSignal\)/g)||[]).length,15)
- assert.match(offline,/snapshotResults\.some\(\(result,index\)=>index!==4&&Boolean\(result\.error\)\)/)
+ assert.match(offline,/snapshotResults\.some\(\(result,index\)=>index!==4&&\(result\.error\|\|!Array\.isArray\(result\.data\)/)
  assert.match(offline,/readLastSuccess\(\)/)
  assert.match(offline,/acquireLease\(\)/)
 })

@@ -15,7 +15,7 @@ test('Main: the full offline snapshot still includes all 16 RLS-protected reads,
  assert.match(snapshot,/documentManifest\(snapshotSignal\)/)
  assert.match(offline,/s\.from\('event_documents'\)[\s\S]*?\.abortSignal\(signal\)/)
  assert.equal((snapshot.match(/\.abortSignal\(snapshotSignal\)/g)||[]).length,15)
- assert.match(offline,/snapshotResults\.some\(\(result,index\)=>index!==4&&Boolean\(result\.error\)\)/)
+ assert.match(offline,/snapshotResults\.some\(\(result,index\)=>index!==4&&\(result\.error\|\|!Array\.isArray\(result\.data\)/)
  assert.match(offline,/acquireLease\(\)/)
  assert.match(offline,/releaseLease\(\)/)
  assert.match(offline,/readLastSuccess\(\)/)
