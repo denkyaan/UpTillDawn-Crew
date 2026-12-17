@@ -17,7 +17,7 @@ import {confirmChecklistLifecycle} from '@/lib/crew/checklist-lifecycle-receipt'
 import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
 import {confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
-import {confirmTaskAssignmentRemoval,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
+import {confirmedTaskCleanup,confirmTaskAssignmentRemoval,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
 import {confirmedDriverTripShift} from '@/lib/operations/driver-trip-shift-observation'
 import {getCurrentUser} from '@/lib/actions/auth'
@@ -1272,8 +1272,8 @@ export async function createDriverTransportTask(fd:FormData){
  }),signal=>s.from('driver_task_details').select('task_id,direction,guestlist_entry_id,scheduled_at,notify_at,estimated_drive_minutes,expected_km')
   .eq('task_id',id).retry(false).abortSignal(signal).maybeSingle())
  if(outcome==='rejected'){
-  const {error}=await s.from('tasks').delete().eq('id',id)
-  if(error)throw new Error(driverTripSaveCopy.nl)
+  if(!await confirmedTaskCleanup(id,signal=>s.from('tasks').delete().eq('id',id).select('id')
+   .retry(false).abortSignal(signal).maybeSingle()))throw new Error(driverTripSaveCopy.nl)
   throw new Error('De rit is geweigerd. Controleer de invoer.')
  }
  if(outcome==='unconfirmed')throw new Error(driverTripSaveCopy.nl)

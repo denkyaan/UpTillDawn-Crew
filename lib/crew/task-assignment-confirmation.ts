@@ -91,6 +91,15 @@ export async function confirmEventTaskEdit(
  }catch{/* Do not replay an update whose result is still unknown. */}
  throw new TaskSaveUnconfirmed()
 }
+/** A DELETE response without the exact removed task does not prove cleanup. */
+export async function confirmedTaskCleanup(task:string,remove:(signal:AbortSignal)=>PromiseLike<Result>,timeout=6000){
+ try{
+  const result=await withRequestDeadline(timeout,remove)
+  const row=result?.data as {id?:unknown}|null
+  return result?.error===null&&row?.id===task
+ }catch{return false}
+}
+
 /** Do not compensate for an ambiguous write. The signed, exact read can
  * recover a lost assignment receipt; an empty or unreadable result cannot. */
 export async function saveTaskAssignments(others:readonly string[],io:TaskSave,writeMs=8000,readMs=6000){
@@ -98,11 +107,7 @@ export async function saveTaskAssignments(others:readonly string[],io:TaskSave,w
  if(task===null)throw new TaskSaveUnconfirmed()
  if(task===false)throw Error('Taak kon niet worden aangemaakt.')
  async function discard(task:string){
-  try{
-   const result=await withRequestDeadline(readMs,signal=>io.remove(task,signal))
-   const row=result?.data as {id?:unknown}|null
-   if(result?.error===null&&row?.id===task)return
-  }catch{/* No deletion receipt; do not advise creating a duplicate. */}
+  if(await confirmedTaskCleanup(task,signal=>io.remove(task,signal),readMs))return
   throw new TaskSaveUnconfirmed()
  }
  for(const recipient of others){

@@ -31,7 +31,7 @@ function input(values={}){
   data.set(key,value)
  return data
 }
-async function fixture(t,{detail={data:null,error:null},read={data:saved,error:null},created=task,cleanup={error:null},shiftData=shiftRow,approved=true,
+async function fixture(t,{detail={data:null,error:null},read={data:saved,error:null},created=task,cleanup={data:{id:task},error:null},shiftData=shiftRow,approved=true,
  geocode=()=>{throw Error('unexpected provider')},route=()=>{throw Error('unexpected provider')}}={}){
  const calls=[],effects=[]
  globalThis.driverTripOriginalFixture={effects,geocode,route,db:{
@@ -47,12 +47,19 @@ async function fixture(t,{detail={data:null,error:null},read={data:saved,error:n
   from:table=>{
    const query={
     select:()=>query,
-    eq:(column,value)=>{calls.push([table,column,value]);return query},
+    eq:(column,value)=>{calls.push([table==="tasks"?"delete":table,column,value]);return query},
     single:async()=>{assert.equal(table,'shifts');return {data:shiftData,error:null}},
     retry:value=>{assert.equal(value,false);return query},
     abortSignal:signal=>{assert.equal(signal.aborted,false);return query},
-    maybeSingle:async()=>{assert.equal(table,'driver_task_details');return read},
-    delete:()=>{assert.equal(table,'tasks');return {eq:async(column,value)=>{calls.push(['delete',column,value]);return cleanup}}},
+    maybeSingle:async()=>{
+     if(table==='tasks'){
+      if(cleanup instanceof Error)throw cleanup
+      return cleanup
+     }
+     assert.equal(table,'driver_task_details');return read
+    },
+    delete:()=>{assert.equal(table,'tasks');return query},
+    then:(resolve,reject)=>Promise.resolve(cleanup).then(resolve,reject),
    }
    return query
   }
@@ -126,6 +133,16 @@ test('original trip rejects an unrelated or incomplete shift before planning or 
   const f=await fixture(t,{shiftData:row})
   await assert.rejects(createDriverTransportTask(input()),/Driver-shift is niet beschikbaar/)
   assert.deepEqual(f.calls,[['shifts','id',shift]])
+  assert.deepEqual(f.effects,[])
+ }
+})
+
+test('original trip does not advise retrying after uncertain removal',async t=>{
+ for(const cleanup of [{data:null,error:null},{data:{id:shift},error:null},Error('connection interrupted')]){
+  const f=await fixture(t,{detail:{data:null,error:{code:'22023'}},cleanup})
+  await assert.rejects(createDriverTransportTask(input()),/Opslag niet bevestigd/)
+  assert.deepEqual(f.calls.filter(([kind])=>kind==='delete'),[['delete','id',task]])
+  assert.equal(f.calls.filter(([kind])=>kind==='upt_create_assigned_task').length,1)
   assert.deepEqual(f.effects,[])
  }
 })

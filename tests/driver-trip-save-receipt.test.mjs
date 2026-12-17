@@ -38,3 +38,13 @@ test('a stalled write or read returns without silently claiming or repeating a d
  assert.equal(attempts,1)
  assert.equal(readSignal.aborted,true)
 })
+
+test('cleanup waits only once and a stalled delete does not prove removal',async()=>{
+ const {confirmedTaskCleanup}=await import('../lib/crew/task-assignment-confirmation.ts')
+ let calls=0, signal
+ assert.equal(await confirmedTaskCleanup(receipt.task_id,req=>{
+  calls++;signal=req;return new Promise(()=>{})
+ },15),false)
+ assert.equal(calls,1)
+ assert.equal(signal.aborted,true)
+})

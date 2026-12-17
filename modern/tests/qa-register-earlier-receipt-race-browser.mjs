@@ -8,10 +8,10 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 const root=resolve(import.meta.dirname,'../..')
 const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const labels={
- nl:['Bonnetje van je vorige kassa','Bonnetje controleren','Niet bevestigd'],
- fr:['Reçu de votre caisse précédente','Vérifier le reçu','Non confirmé'],
- en:['Receipt from your previous register','Check receipt','Not confirmed'],
- de:['Beleg deiner vorherigen Kasse','Beleg prüfen','Nicht bestätigt'],
+ nl:['Bonnetje van je vorige kassa','Bonnetje controleren','Niet bevestigd','Bonnetjes opnieuw laden'],
+ fr:['Reçu de votre caisse précédente','Vérifier le reçu','Non confirmé','Recharger les reçus'],
+ en:['Receipt from your previous register','Check receipt','Not confirmed','Reload receipts'],
+ de:['Beleg deiner vorherigen Kasse','Beleg prüfen','Nicht bestätigt','Belege erneut laden'],
 }
 let assets=[]
 const server=createServer((req,res)=>{
@@ -41,11 +41,12 @@ const reference={station,eventId,workplaceId,workSessionId:id(10),requestId:id(1
 const key=["upt-register-intent-v1",actorId,station,eventId,workplaceId].join(":")
 const pin=(receiptId)=>localStorage.setItem(key,JSON.stringify({v:1,reference,receiptId}))
 pin(null)
+const damagedKey=key.replace(workplaceId,id(20));localStorage.setItem(damagedKey,'damaged-receipt-fixture')
 const held=[],writes=[]
-window.fixture={held,writes,pin,resolve(index,receiptId){
+window.fixture={held,writes,pin,repair(){localStorage.removeItem(damagedKey)},resolve(index,receiptId){
  const request=held[index]
  const details=station==="tokens"?{originalCents:1000,cashCents:1000,issuedVouchers:5,vouchersPerStrip:5,strips:1,looseVouchers:0,tariffRevision:1,redeemedHalfUnits:0,lines:[{amountCents:1000,quantity:1}]}:
- station==="bar"?{redeemedHalfUnits:2,receivedHalfPieces:0,lines:[{tileId:id(8),label:"Fixture cola",quantity:1,unitHalfUnits:2}]}:
+ station==="bar"?{redeemedHalfUnits:2,receivedHalfPieces:0,cupEligible:1,cupReturned:1,cupUnitHalfUnits:3,originalCents:0,cashCents:0,issuedVouchers:0,lines:[{tileId:id(8),label:"Fixture cola",quantity:1,unitHalfUnits:2}]}:
  {originalCents:1000,cashCents:1000,issuedVouchers:0,redeemedHalfUnits:0,lines:[{tileId:id(8),label:"Fixture shirt",quantity:1,unitCents:1000}]}
  request.done(Response.json({status:"found",receipt:{...reference,receiptId,...details}}))
 }}
@@ -70,7 +71,7 @@ createRoot(document.querySelector("#mount")).render(<StaffRegisterLive actorId={
  assets=outputFiles
  const evidence=plan.track(outputFiles)
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,[title,check,unknown]] of Object.entries(labels)){
+ for(const [locale,[title,check,unknown,reloadReceipts]] of Object.entries(labels)){
   for(const mobile of [false,true])for(const station of ['tokens','bar','merch']){
    const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
    try{
@@ -81,6 +82,13 @@ createRoot(document.querySelector("#mount")).render(<StaffRegisterLive actorId={
     await page.goto(origin+'/?locale='+locale+'&station='+station)
     const panel=page.locator('[data-staff-earlier-register]')
     assert.equal(await panel.locator('summary').textContent(),title)
+    const retry=page.getByRole('button',{name:reloadReceipts,exact:true})
+    await retry.waitFor()
+    assert.equal(await page.evaluate(()=>window.fixture.held.length),0)
+    await page.evaluate(()=>window.fixture.repair())
+    await (mobile?retry.tap():retry.press('Enter'))
+    await retry.waitFor({state:'detached'})
+    assert.equal(await page.evaluate(()=>window.fixture.held.length),0,'refresh must only reread local receipt references')
     await panel.locator('summary').click()
     const button=panel.getByRole('button',{name:new RegExp('^'+check+':')})
     const activate=()=>mobile?button.tap():button.press('Enter')
@@ -104,11 +112,16 @@ createRoot(document.querySelector("#mount")).render(<StaffRegisterLive actorId={
     await confirmed.waitFor()
     assert.equal(await confirmed.locator('output').first().textContent(),id(13))
     if(station!=='tokens')assert.match(await confirmed.textContent(),/Fixture (cola|shirt)/u)
+    if(station==='bar'){
+     const eco=confirmed.locator('[data-staff-bar-eco] dd')
+     assert.equal(await eco.count(),2)
+     assert.match(await eco.nth(1).textContent(),/^1 · /u)
+    }
     await page.evaluate(receiptId=>{window.fixture.pin(receiptId);window.dispatchEvent(new Event('storage'))},id(14))
     await confirmed.waitFor({state:'detached'})
     assert.deepEqual(await page.evaluate(()=>window.fixture.writes),[])
     await evidence?.finish(page)
-    console.log('PASS',station,locale,mobile?'mobile':'desktop','changed local receipt, exact read and no replay')
+    console.log('PASS',station,locale,mobile?'mobile':'desktop','damaged local pointer, exact receipt and no replay')
    }finally{await context.close()}
   }
  }

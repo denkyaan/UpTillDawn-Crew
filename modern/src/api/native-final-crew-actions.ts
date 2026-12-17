@@ -1,6 +1,6 @@
 
 import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
-import {saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
+import {confirmedTaskCleanup,saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
 import {confirmedDriverTripShift} from "../../../lib/operations/driver-trip-shift-observation.ts"
 import {parseDriverRouteEstimate} from "../../../lib/operations/driver-route-estimate.ts"
@@ -315,8 +315,8 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
   .eq("task_id",id).retry(false).abortSignal(signal).maybeSingle())
  if(outcome==="saved")return
  if(outcome==="rejected"){
-  const cleanup=await db.from("tasks").delete().eq("id",id)
-  if(cleanup.error)throw new DriverTripUnconfirmed()
+  if(!await confirmedTaskCleanup(id,signal=>db.from("tasks").delete().eq("id",id).select("id")
+   .retry(false).abortSignal(signal).maybeSingle()))throw new DriverTripUnconfirmed()
   throw Error("Driver trip rejected")
  }
  throw new DriverTripUnconfirmed()

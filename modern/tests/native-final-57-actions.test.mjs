@@ -33,7 +33,7 @@ function post(id,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":id},body
  })
 }
-function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,taskWrite,taskRead,taskCreate,taskRecipients=[]}={}){
+function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,driverCleanup,taskWrite,taskRead,taskCreate,taskRecipients=[]}={}){
  const calls=[]
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
@@ -50,6 +50,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    maybeSingle:async()=>{
     if(changedBriefing)return {data:{id:subject,...changedBriefing},error:null}
     if(table==="task_assignments"&&taskRead)return taskRead()
+    if(table==="tasks"&&driverCleanup)return driverCleanup()
     if(table==="driver_task_details"){calls.push(["read",table]);return driverDetailsRead?.()??{data:null,error:null}}
     return {data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}
    },
@@ -282,17 +283,22 @@ test("Driver detail confirmation never removes a potentially saved trip",async t
  for(const [label,status,shouldDelete] of [
   ["gateway lost confirmation",200,false],["transport rejected",200,false],["different details",409,false],
   ["lookup unavailable",409,false],["definitive validation rejection",422,true],
+  ["empty removal receipt",409,true],["mismatched removal receipt",409,true],["transport lost during removal",409,true],
  ]){
   await t.test(label,async()=>{
    let detail
    const f=fixture({driverShift,
     driverDetailsWrite:args=>{
-     if(label==="definitive validation rejection")return {data:null,error:{code:"P0001"}}
+     if(shouldDelete)return {data:null,error:{code:"P0001"}}
      detail={task_id:args.p_task,direction:args.p_direction,guestlist_entry_id:args.p_guestlist_entry,
       scheduled_at:args.p_scheduled_at.replace(".000Z","+00:00"),notify_at:args.p_notify_at.replace(".000Z","+00:00"),
       estimated_drive_minutes:args.p_estimated_drive_minutes,expected_km:String(args.p_expected_km)}
      if(label==="transport rejected")throw Error("Fixture transport exception")
      return {data:null,error:{code:"",message:"Gateway unavailable"}}
+    },
+    driverCleanup:()=>{
+     if(label==="transport lost during removal")throw Error("Removal interrupted")
+     return {data:label==="empty removal receipt"?null:{id:label==="mismatched removal receipt"?event:subject},error:null}
     },
     driverDetailsRead:()=>{
      if(label==="lookup unavailable")throw Error("Fixture reading failed")
