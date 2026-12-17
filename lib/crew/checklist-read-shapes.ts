@@ -23,3 +23,9 @@ export function validOperationalChecklists(input:unknown):boolean{
 export function validOperationalChecklistTemplates(input:unknown):boolean{
  return validIdRows(input,row=>(row.catalog_workplace_id===null||text(row.catalog_workplace_id))&&kind(row.kind)&&text(row.title))
 }
+
+export function validOperationalChecklistItems(input:unknown):boolean{
+ return validIdRows(input,row=>text(row.label)&&typeof row.required==="boolean"&&typeof row.requires_photo==="boolean"&&
+  (row.completed_at===null||(text(row.completed_at)&&Number.isFinite(Date.parse(row.completed_at))))&&
+  (row.completed_by===null||text(row.completed_by))&&(row.photo_path===null||text(row.photo_path)))
+}

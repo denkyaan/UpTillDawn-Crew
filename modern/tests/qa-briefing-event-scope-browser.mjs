@@ -5,6 +5,8 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyChecklistItemShape=process.env.UPT_CHECKLIST_ITEM_SHAPE_ONLY==='1'
+const beforeChecklistItemShape=verifyChecklistItemShape&&process.env.UPT_CHECKLIST_ITEM_SHAPE_BEFORE==='1'
 const verifyChecklistReadShape=process.env.UPT_CHECKLIST_SHAPES_ONLY==='1'
 const beforeChecklistReadShape=verifyChecklistReadShape&&process.env.UPT_CHECKLIST_SHAPES_BEFORE==='1'
 const verifyEventContext=process.env.UPT_BRIEFING_EVENT_CONTEXT_ONLY==='1'
@@ -104,7 +106,7 @@ await new Promise(r=>server.listen(port,'127.0.0.1',r))
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- const old=process.env.UPT_BRIEFING_BEFORE==='1'
+ const old=process.env.UPT_BRIEFING_BEFORE==='1'||beforeChecklistItemShape
  const paths=['/briefings','/portals/administration/modules/briefings']
  for(const [locale,[missing,retry]] of Object.entries(labels)){
   await Promise.all((old?[false]:[false,true]).map(async mobile=>{
@@ -207,7 +209,7 @@ try{
       mediaActive&&key==='work_attachments'?[photoFixture]:
       key==='events'?(role==='admin'?events:[events[1]]):
       key==='workplaces'?(role==='admin'?posts:[posts[1]]):
-      key==='operational_checklists'?(checklistMode==='malformed'?[null]:checklistMode==='missing'?null:lists):key==='checklist_items'?[photoItem]:key==='operational_checklist_templates'?(templateMode==='malformed'?[null]:templateMode==='missing'?null:templateMode==='foreign'?[templates[1]]:templates):[]
+      key==='operational_checklists'?(checklistMode==='malformed'?[null]:checklistMode==='missing'?null:lists):key==='checklist_items'?(checklistMode==='invalid-requirement'?[{...photoItem,required:null}]:[photoItem]):key==='operational_checklist_templates'?(templateMode==='malformed'?[null]:templateMode==='missing'?null:templateMode==='foreign'?[templates[1]]:templates):[]
      // An extra row deliberately proves UI validation as well as the actual query's event filter.
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
@@ -219,6 +221,29 @@ try{
     const create=page.locator('form').filter({has:page.locator('[data-briefing-create]')})
     const chooser=create.locator('select[name=event_id]')
     const checklist=page.locator('[data-operational-checklist-ready]')
+    if(verifyChecklistItemShape){
+     const path=origin+'/briefings?event='+two+'&workplace='+postTwo
+     checklistMode='invalid-requirement'
+     await goto(path)
+     if(beforeChecklistItemShape){
+      const close=checklist.getByRole('button',{name:'CHECKLIST AFRONDEN',exact:true})
+      await close.waitFor()
+      assert.equal(await close.isEnabled(),true)
+      console.log('REPRO: missing required-flag enables closing an unfinished checklist')
+      return
+     }
+     const failure=page.locator('[data-operational-checklist-error]')
+     await failure.getByRole('status').filter({hasText:checklistHealthCopy[locale][7]}).waitFor()
+     assert.equal(await checklist.count(),0)
+     checklistMode='normal'
+     await Promise.all([page.waitForNavigation(),touch(failure.locator('a'))])
+     await checklist.getByRole('heading',{name:'Checklist Bravo',exact:true}).waitFor()
+     assert.equal(await checklist.locator('button[disabled]').count(),1)
+     assert.equal(page.url(),path)
+     assert.deepEqual(writes,[])
+     console.log('PASS unknown required flag blocks checklist controls until verified retry',locale,mobile?'mobile':'desktop')
+     return
+    }
     if(verifyChecklistReadShape){
      const path=origin+'/briefings?event='+two+'&workplace='+postTwo+'&templates=1'
      const failure=page.locator('[data-operational-checklist-error]')
@@ -578,7 +603,7 @@ try{
      assert.deepEqual(writes,[])
      await evidence?.finish(page)
      const failure=page.locator('[data-operational-checklist-error]')
-     for(const [mode,description] of [['list',readFailed],['malformed',readFailed],['missing',readFailed],['items',itemsFailed]]){
+     for(const [mode,description] of [['list',readFailed],['malformed',readFailed],['missing',readFailed],['invalid-requirement',itemsFailed],['items',itemsFailed]]){
       checklistMode=mode
       await evidence?.start(page)
       await goto(exact)

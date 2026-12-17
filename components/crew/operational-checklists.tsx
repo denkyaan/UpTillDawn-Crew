@@ -1,7 +1,7 @@
 import {ConfirmedWriteForm} from './task-create-form'
 import {checklistCompletionMessages} from '@/lib/crew/checklist-completion-result'
 import {withRequestDeadline} from '@/lib/request-deadline'
-import {validOperationalChecklists,validOperationalChecklistTemplates} from '@/lib/crew/checklist-read-shapes'
+import {validOperationalChecklists,validOperationalChecklistTemplates,validOperationalChecklistItems} from '@/lib/crew/checklist-read-shapes'
 import {readChecklistItemPages} from '@/lib/crew/checklist-item-pages'
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import { signedWorkMedia } from '@/lib/crew/signed-work-media'
@@ -120,7 +120,7 @@ export async function OperationalChecklistPanel({
   const workplacesById=new Map(workplaceRows.map(row=>[row.id,row]))
   const eventsById=new Map(eventRows.map(row=>[row.id,row.name]))
 
-  if(!items)return readFailure('items')
+  if(!items||!validOperationalChecklistItems(items))return readFailure('items')
 
   const photoUrls=await signedWorkMedia(items.flatMap(item=>item.photo_path?[item.photo_path]:[]),
     (paths,seconds)=>s.storage.from('work-media').createSignedUrls(paths,seconds))
