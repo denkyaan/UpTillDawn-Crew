@@ -70,6 +70,8 @@ const panelAssets=shellAiOnly?Object.entries(JSON.parse(await readFile(resolve(r
  .filter(([path])=>path.split('?')[0].endsWith('/components/layout/admin-ai-panel.tsx')):[]
 if(shellAiOnly)assert.equal(panelAssets.length,1,'AI panel stays in a separate production chunk')
 const panelAsset=panelAssets[0]?.[1].file??null
+const ledgerShapeOnly=process.env.UPT_FINANCE_LEDGER_SHAPE_ONLY==='1'
+const ledgerShapeBefore=ledgerShapeOnly&&process.env.UPT_FINANCE_LEDGER_SHAPE_BEFORE==='1'
 const ledgerDeadlineOnly=process.env.UPT_FINANCE_LEDGER_DEADLINE_ONLY==='1'
 const ledgerDeadlineBefore=ledgerDeadlineOnly&&process.env.UPT_FINANCE_LEDGER_DEADLINE_BEFORE==='1'
 const ledgerRetryCopy={
@@ -130,12 +132,13 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const locale of ['nl','fr','en','de'])for(const mobile of [false,true]){
-  if(csvBefore&&(locale!=='nl'||mobile))continue
+  if((csvBefore||ledgerShapeBefore)&&(locale!=='nl'||mobile))continue
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   let panelLoads=0
   let csvState='failed',csvReads=0,releaseCsv=()=>{}
+  let brokenLedger=false,financeListReads=0
   let holdLedger=false,ledgerStarted=0,releaseLedger=()=>{}
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
   let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false,originalFixture=''
@@ -215,6 +218,11 @@ try{
      const pageRows=rows.slice(offset,offset+limit)
      if(failCatalogue===key&&offset===500)return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/501'}})
      return r.fulfill({status:200,json:pageRows,headers:{...headers,'content-range':`${offset}-${offset+pageRows.length-1}/501`}})
+    }
+    if(ledgerShapeOnly&&key==='admin_financial_documents')financeListReads++
+    if(brokenLedger&&key==='upt_administration_finance_summary'){
+     ledgerStarted++
+     return r.fulfill({status:200,json:{documents:'1',drafts:'1',paid_cents:'not-a-number',outstanding_cents:'0',overdue_cents:'0',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'0'},headers})
     }
     if(ledgerDeadlineOnly&&holdLedger&&key==='upt_administration_finance_summary'){
      ledgerStarted++
@@ -432,6 +440,37 @@ try{
      assert.equal(draftSaves+unexpectedWrites,0)
      await financeEvidence?.finish(page)
      console.log('PASS AI client panel stays lazy and keeps both workspaces',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
+   if(ledgerShapeOnly){
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target+'?fixture=ledger-shape'
+     ledgerStarted=0
+     lineFixture=true
+     brokenLedger=true
+     financeListReads=0
+     await financeEvidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     await expectValue(()=>ledgerStarted,1)
+     const unavailable=page.locator('[data-finance-ledger-unavailable]')
+     if(ledgerShapeBefore){
+      await expectValue(()=>financeListReads>0,true)
+      assert.equal(await unavailable.count(),0)
+      console.log('REPRO invalid ledger continues to the finance view instead of offering a same-portal retry',target,locale)
+      continue
+     }
+     await unavailable.getByRole('alert').waitFor()
+     assert.equal(financeListReads,0,'do not render or query finance lists using an invalid ledger')
+     assert.equal(page.url(),url)
+     brokenLedger=false
+     await tap(unavailable.getByRole('link',{name:ledgerRetryCopy[locale],exact:true}))
+     await page.locator('#finance-document-'+id).waitFor()
+     assert.equal(await unavailable.count(),0)
+     assert.equal(page.url(),url)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     await financeEvidence?.finish(page)
+     console.log('PASS invalid ledger recovers via read-only retry',target,locale,mobile?'mobile':'desktop')
     }
     continue
    }

@@ -1,3 +1,4 @@
+import {readFinanceLedgerSummary} from '../lib/administration/finance-summary.ts'
 import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId} from '../lib/administration/credit-note-source.ts'
 import {financeWorkspaceField,financeWorkspacePath} from '../lib/administration/finance-workspace.ts'
 import test from 'node:test'
@@ -22,7 +23,7 @@ function financePage(db,deadline=withRequestDeadline){
  const exported={}
  const actions=Object.fromEntries([...source.matchAll(/async function (\w+)\(/g)].map(match=>[match[1],()=>null]))
  runInNewContext(compiled,{
-  ...actions,exports:exported,require,boundedQueries,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
+  ...actions,exports:exported,require,readFinanceLedgerSummary,boundedQueries,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
   creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
   Link:()=>null,FinanceCsvDownload:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
@@ -117,6 +118,19 @@ test('an unavailable ledger offers an in-place retry before querying more financ
  assert.match(tree,/data-finance-ledger-unavailable/)
  assert.match(tree,/href":""/)
  assert.doesNotMatch(tree,/PRIVATE diagnostic|Mark as paid/)
+})
+
+test('a malformed ledger does not initiate downstream reads or render unconfirmed amounts',async()=>{
+ const queried=[]
+ const db={
+  from:()=>assert.fail('document data must not load before all ledger amounts are confirmed'),
+  rpc:name=>{queried.push(name);return query({data:{...summary,paid_cents:'invalid'},error:null})},
+ }
+ const tree=JSON.stringify(await financePage(db)({searchParams:Promise.resolve({})}))
+ assert.deepEqual(queried,['upt_administration_finance_summary'])
+ assert.match(tree,/data-finance-ledger-unavailable/)
+ assert.match(tree,/href":""/)
+ assert.doesNotMatch(tree,/invalid|Mark as paid/)
 })
 
 test('a stalled ledger aborts and renders the same in-place retry before other reads',async()=>{

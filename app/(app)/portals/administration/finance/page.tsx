@@ -1,3 +1,4 @@
+import {readFinanceLedgerSummary} from '@/lib/administration/finance-summary'
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields,financePaymentUnconfirmed} from '@/lib/administration/finance-payment-receipt'
 import {confirmFinanceWrite,readFinanceStatus,financeContactUnconfirmed,financeDraftUnconfirmed} from '@/lib/administration/finance-contact-write'
 import {FinancialAttachmentDownload} from "@/components/administration/financial-attachment-download"
@@ -622,13 +623,14 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  // Counterparty and event lookups remain live so new drafts work normally.
  const ledgerSummary=await withRequestDeadline(7500,signal=>(supabase as unknown as SupabaseClient)
   .rpc('upt_administration_finance_summary').abortSignal(signal)).catch(()=>null)
- if(!ledgerSummary||ledgerSummary.error||!ledgerSummary.data)return <main className="mx-auto max-w-5xl space-y-3 p-4 pb-28 md:p-8">
+ const ledger=ledgerSummary&&!ledgerSummary.error?readFinanceLedgerSummary(ledgerSummary.data):null
+ if(!ledger)return <main className="mx-auto max-w-5xl space-y-3 p-4 pb-28 md:p-8">
   <h1 className="text-3xl font-black">{t.title}</h1>
   <div data-finance-ledger-unavailable data-no-translate className="space-y-2 rounded-lg border p-3">
    <p role="alert">{balanceStatus[locale][0]}</p><a className="underline" href="">{balanceStatus[locale][1]}</a>
   </div>
  </main>
- const noFinancialDocuments=Number(ledgerSummary.data.documents)===0
+ const noFinancialDocuments=ledger.documents==='0'
  // The lists used by forms are complete or unavailable, never a partial
  // choice that can look like an intentional blank. Keep them within the
  // same concurrent read budget as the other lazy query builders.
@@ -738,11 +740,11 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  const outstandingFor=(id:string)=>Number(balance(id).outstanding_cents)/100
  const money = (amount:number) => new Intl.NumberFormat(locale==='nl'?'nl-BE':locale==='fr'?'fr-BE':locale==='de'?'de-BE':'en-BE',{style:'currency',currency:'EUR'}).format(amount)
  const paymentTotalFor=(id:string)=>Number(balance(id).paid_cents)/100
- const paidTotal=ledgerSummary.data.paid_cents as string
- const unpaidTotal=ledgerSummary.data.outstanding_cents as string
- const overdueTotal=ledgerSummary.data.overdue_cents as string
- const agingCounts={overdue_1_30:ledgerSummary.data.overdue_1_30 as string,overdue_31_60:ledgerSummary.data.overdue_31_60 as string,overdue_61_plus:ledgerSummary.data.overdue_61_plus as string}
- const draftCount=ledgerSummary.data.drafts as string
+ const paidTotal=ledger.paid_cents
+ const unpaidTotal=ledger.outstanding_cents
+ const overdueTotal=ledger.overdue_cents
+ const agingCounts={overdue_1_30:ledger.overdue_1_30,overdue_31_60:ledger.overdue_31_60,overdue_61_plus:ledger.overdue_61_plus}
+ const draftCount=ledger.drafts
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
  return <main className="mx-auto max-w-5xl space-y-6 p-4 pb-28 md:p-8">
   <Link prefetch={false} className="text-violet-400" href={adminTool?"/admin":"/portals/administration"}>← {adminTool?"Admin":t.back}</Link>
@@ -750,7 +752,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   {!catalogueReady&&<div data-finance-catalogue-unavailable className="space-y-2 rounded-lg border p-3">
    <p role="alert">{catalogueCopy[0]}</p><a className="underline" href={retryHref}>{catalogueCopy[1]}</a>
   </div>}
-  <section className="rounded-2xl border bg-card p-5"><h2 className="mb-3 font-bold">{t.totals}</h2><div className="grid gap-3 sm:grid-cols-4">{[[t.count,String(ledgerSummary.data.documents)],[t.draft,String(draftCount)],[t.outstanding,exactMoney(unpaidTotal)],[t.paid,exactMoney(paidTotal)]].map(([label,value])=><div key={label} className="rounded-lg border p-3"><p className="text-sm text-muted-foreground">{label}</p><strong>{value}</strong></div>)}</div></section>
+  <section className="rounded-2xl border bg-card p-5"><h2 className="mb-3 font-bold">{t.totals}</h2><div className="grid gap-3 sm:grid-cols-4">{[[t.count,String(ledger.documents)],[t.draft,String(draftCount)],[t.outstanding,exactMoney(unpaidTotal)],[t.paid,exactMoney(paidTotal)]].map(([label,value])=><div key={label} className="rounded-lg border p-3"><p className="text-sm text-muted-foreground">{label}</p><strong>{value}</strong></div>)}</div></section>
   <section className="rounded-2xl border bg-card p-5 space-y-3">
    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-bold">{({nl:'Vervallen facturen',fr:'Factures échues',en:'Overdue invoices',de:'Überfällige Rechnungen'} as const)[locale]}</h2><FinanceCsvDownload locale={locale} className="rounded-lg border border-violet-500 px-3 py-2 text-sm font-semibold text-violet-400">{({nl:'Financieel CSV-overzicht exporteren',fr:'Exporter le rapport financier CSV',en:'Export finance CSV report',de:'Finanzbericht als CSV exportieren'} as const)[locale]}</FinanceCsvDownload></div>
    <p className="text-sm">{({nl:'Totaal vervallen',fr:'Total échu',en:'Total overdue',de:'Gesamt überfällig'} as const)[locale]}: <strong>{exactMoney(overdueTotal)}</strong></p>
