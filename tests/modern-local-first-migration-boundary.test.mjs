@@ -57,8 +57,10 @@ test('RLS data access and local-only cache are bounded and secure',()=>{
  // Guard the remaining query paths rather than requiring an unused event reader.
  assert.match(queries,/from\("task_assignments"\)[\s\S]*?\.eq\("user_id",uid\)[^\n]*\n\s*\.limit\(100\)\.abortSignal\(signal\)/)
  assert.match(queries,/from\("chat_channels"\)[^\n]*\n[^\n]*\n\s*\.limit\(60\)\.abortSignal\(signal\)/)
- assert.match(queries,/\.rpc\("upt_administration_finance_summary"\)/)
- assert.match(queries,/if\(error\|\|!data/)
+ const finance=read('app/(app)/portals/administration/finance/page.tsx')
+ assert.match(finance,/withRequestDeadline\(7500,[\s\S]*?\.rpc\('upt_administration_finance_summary'\)\.abortSignal\(signal\)/)
+ assert.match(finance,/readFinanceLedgerSummary\(ledgerSummary\.data\):null\s+if\(!ledger\)return <main/)
+ assert.doesNotMatch(queries,/upt_administration_finance_summary/)
  assert.match(cache,/uid\+":"\+kind/)
  assert.match(cache,/purgeSnapshotUser/)
  assert.match(cache,/type CacheKey="events"\|"tasks"\|"chat-list"/)
