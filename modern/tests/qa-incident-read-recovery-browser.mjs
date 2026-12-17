@@ -28,6 +28,7 @@ const emergencyDeadlineOnly=process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_ONLY==='
 const listDeadlineOnly=process.env.UPT_INCIDENT_LIST_DEADLINE_ONLY==='1'
 const deadlineBefore=process.env.UPT_INCIDENT_LIST_DEADLINE_BEFORE==='1'||process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_BEFORE==='1'
 const emergencyContact='Synthetic first-aid desk'
+const mediaPartialOnly=process.env.UPT_INCIDENT_MEDIA_PARTIAL_ONLY==='1'
 const mediaDeadlineOnly=process.env.UPT_INCIDENT_MEDIA_DEADLINE_ONLY==='1'
 const mediaBefore=process.env.UPT_INCIDENT_MEDIA_BEFORE==='1'
 const priorTargetOnly=process.env.UPT_INCIDENT_TARGET_BEFORE==='1', targetOnly=process.env.UPT_INCIDENT_TARGET_ONLY==='1'||priorTargetOnly
@@ -67,7 +68,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage='', noContext=false, targetCase='', mediaError='', mediaHeld=false
+    let role='admin', outage='', noContext=false, targetCase='', mediaError='', mediaMissing='', mediaHeld=false
     let holdIncidentList=false, holdEmergency=false
     const targetReads=[],signedBatches=[]
     const writes=[]
@@ -85,7 +86,7 @@ try{
       assert.ok(paths.length<=50&&paths.length===new Set(paths).size)
       signedBatches.push(paths)
       if(mediaHeld)return
-      return r.fulfill({status:200,json:paths.map(path=>({path,signedURL:'/object/sign/incident-photos/'+path,...(path===mediaError?{error:'PRIVATE media'}:{})})),headers})
+      return r.fulfill({status:200,json:paths.filter(path=>path!==mediaMissing).map(path=>({path,signedURL:'/object/sign/incident-photos/'+path,...(path===mediaError?{error:'PRIVATE media'}:{})})),headers})
      }
      if(loc.pathname.startsWith('/storage/v1/object/sign/incident-photos/')&&method==='GET')
       return r.fulfill({status:200,body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRysAAAAASUVORK5CYII=','base64'),contentType:'image/png',headers})
@@ -209,6 +210,29 @@ try{
       assert.deepEqual(writes,[])
       await evidence?.finish(page)
       console.log('PASS stalled '+(emergencyDeadlineOnly?'emergency information':'incident list')+' keeps appropriate controls available',activeRole,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
+    if(mediaPartialOnly){
+     for(const [activeRole,base] of [['staff',target],['admin',office]]){
+      role=activeRole;targetCase='older'
+      for(const problem of ['error','missing']){
+       mediaError=problem==='error'?olderPhoto:''
+       mediaMissing=problem==='missing'?olderPhoto:''
+       await goto(base)
+       await list.waitFor()
+       await page.locator('img[src*="'+recentPhoto+'"]').first().waitFor()
+       assert.equal(await list.locator('img').count(),0)
+       const recover=page.locator('[data-incident-media-retry]').getByRole('link',{name:retry,exact:true})
+       await recover.waitFor({timeout:4000})
+       mediaError='';mediaMissing=''
+       await touch(recover)
+       await list.locator('img').waitFor()
+       assert.equal(await recover.count(),0)
+       assert.equal(page.url(),base)
+       assert.deepEqual(writes,[])
+       console.log('PASS partial incident photos retain available images and offer same-page recovery',problem,activeRole,locale,mobile)
+      }
      }
      return
     }

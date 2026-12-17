@@ -12,6 +12,7 @@ import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {incidentMetadataLabel,incidentTimeFormatter} from '@/lib/events/incident-presentation'
 import {incidentDossierCopy} from '@/lib/events/incident-dossier-copy'
+import {readIncidentMedia} from '@/lib/crew/incident-media'
 
 export const dynamic='force-dynamic'
 
@@ -188,22 +189,9 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const emergencyEvent=dossier?null:(events||[]).find(event=>event.id===(params.event||currentContext?.event_id||activeShift?.event_id))||null
   const emergencyInfo=emergencyEvent?emergencyByEvent.get(emergencyEvent.id)||null:null
 
-  const signedMedia=new Map<string,string>()
   const paths=[...new Set(visibleIncidents.flatMap(row=>row.photo_path?[row.photo_path]:[]))]
-  let mediaReadFailed=false
-  // Optional media never makes an authorized incident or the Help form
-  // unavailable. Keep confirmed signed batches and ignore late responses.
-  if(paths.length)await withRequestDeadline(4200,async signal=>{
-    for(let offset=0;offset<paths.length&&!signal.aborted;offset+=50){
-      const batch=paths.slice(offset,offset+50)
-      const allowedPaths=new Set(batch)
-      const {data:signed,error:signError}=await s.storage.from('incident-photos').createSignedUrls(batch,300)
-      if(signal.aborted||signError||!signed)continue
-      for(const item of signed){
-        if(!item.error&&item.path&&item.signedUrl&&allowedPaths.has(item.path))signedMedia.set(item.path,item.signedUrl)
-      }
-    }
-  }).catch(()=>{mediaReadFailed=true})
+  const {urls:signedMedia,incomplete:mediaReadFailed}=await readIncidentMedia(paths,
+    (batch,seconds)=>s.storage.from('incident-photos').createSignedUrls(batch,seconds))
 
   return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
     <div><h1 className="text-3xl font-black" data-no-translate={scopedHelp||undefined}>{scopedHelp?helpCopy.heading:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>

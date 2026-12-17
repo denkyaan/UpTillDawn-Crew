@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {promotionModerationCopy} from '../../lib/promotion-moderation-feedback.ts'
 import {adminAdministrationHref} from '../../lib/admin-administration-navigation.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
@@ -24,6 +25,7 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
+const moderationOnly=process.env.UPT_PROMOTION_MODERATION_ONLY==='1'
 const signingOnly=process.env.UPT_PROMOTION_SIGNING_ONLY==='1'
 const visualBefore=process.env.UPT_PROMOTION_VISUAL_BEFORE==='1',visualOnly=signingOnly||visualBefore||process.env.UPT_PROMOTION_VISUAL_ONLY==='1'
 const proof='fixture-proof.png',slow='fixture-slow.png',fast='fixture-good.png'
@@ -67,12 +69,18 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let mode='ready',writes=0
+   let mode='ready',writes=0,modularAction=null
    const observed=[]
    let visualPage=null
    let imageMode='held-reference',signingMode='ready';const imageReads=[],signedBatches=[]
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
+    if(moderationOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
+     writes++
+     modularAction=r.request().headers()['x-uptilldawn-action-hint']
+     assert.ok(modularAction?.endsWith('#reviewEvidence'))
+     return r.fulfill({status:409,json:{code:'promotion_moderation_unconfirmed',error:promotionModerationCopy[locale].unknown}})
+    }
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(visualOnly&&loc.origin===database&&loc.pathname==='/storage/v1/object/sign/work-media'){
      if(r.request().frame().page()!==visualPage)return r.abort()
@@ -209,6 +217,27 @@ try{
     await page.goto(origin+path)
     const evidence=page.getByText('Fictional evidence 1',{exact:true})
     await evidence.waitFor()
+    if(moderationOnly){
+     const form=evidence.locator('xpath=ancestor::li[1]').locator('form').first()
+     const submit=form.locator('button[type="submit"]')
+     const draft='Fixture decision after checking evidence.'
+     await form.locator('select[name="status"]').selectOption('verified')
+     await form.locator('textarea[name="reason"]').fill(draft)
+     const previousWrites=writes
+     await tap(submit)
+     await form.getByRole('alert').getByText(promotionModerationCopy[locale].unknown,{exact:true}).waitFor()
+     assert.equal(writes,previousWrites+1)
+     assert.equal(await submit.isDisabled(),true)
+     assert.equal(await form.locator('textarea').inputValue(),draft)
+     assert.equal(await form.locator('select').inputValue(),'verified')
+     assert.ok(modularAction?.endsWith('promotion-discipline/page.tsx#reviewEvidence'))
+     await tap(form.getByRole('button',{name:promotionModerationCopy[locale].refresh,exact:true}))
+     await evidence.waitFor()
+     assert.equal(new URL(page.url()).pathname,path)
+     assert.equal(writes,previousWrites+1)
+     console.log('PASS uncertain review retains draft and requires same-portal read',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     const firstSection=evidence.locator('xpath=ancestor::section[1]')
     assert.equal(await firstSection.getByText('Fictional evidence 50',{exact:true}).count(),1)
     assert.equal(await firstSection.getByText('Fictional evidence 51',{exact:true}).count(),0)
