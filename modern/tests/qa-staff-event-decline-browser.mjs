@@ -11,6 +11,7 @@ const stubs={
  'next/navigation':'export const useRouter=()=>({refresh(){}})',
   '@/lib/actions/uptilldawn':`export async function setEventAvailability(form){
   window.fixture.calls.push(Object.fromEntries(form))
+  if(window.fixture.mode==="slow")return new Promise(resolve=>{ window.fixture.finishSave=resolve })
   if(window.fixture.calls.length===1)throw new Error("Temporary fixture error")
  }`,
  '@/lib/locale-preferences':'export const activeUiLocale=()=>document.documentElement.lang; export const LANGUAGE_APPLIED_EVENT="fixture-language"',
@@ -58,6 +59,12 @@ const locales={
  en:['Cancellation reason','Could not save availability.'],
  de:['Absagegrund','Verfügbarkeit konnte nicht gespeichert werden.'],
 }
+const verifyLabels={
+ nl:'Beschikbaarheid controleren',
+ fr:'Vérifier la disponibilité',
+ en:'Check availability',
+ de:'Verfügbarkeit prüfen',
+}
 const bundle=outputFiles.find(file=>!file.path.endsWith('.map'))
 const evidence=evidencePlan.track(outputFiles)
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
@@ -100,9 +107,30 @@ try{
    assert.equal(first.response,'cannot')
    assert.equal(first.reason,mode==='shift-only'?undefined:'Fixture reason')
   }
+  await page.clock.install({time:new Date('2026-12-17T17:00:00Z')})
+  await page.goto('http://127.0.0.1:39582/events?mode=slow')
+  const slowForm=page.locator('details[open] form')
+  await slowForm.locator('[name=response][value=can]').check()
+  await slowForm.locator('[name=setup_available][value=yes]').check()
+  await slowForm.locator('[name=breakdown_available][value=no]').check()
+  const saveButton=slowForm.getByRole('button')
+  await saveButton.click()
+  await page.waitForFunction(()=>window.fixture.calls.length===1)
+  await page.clock.fastForward(11_500)
+  const verify=page.getByRole('button',{name:verifyLabels[lang],exact:true})
+  await verify.waitFor({timeout:5000})
+  assert.equal(await saveButton.isDisabled(),true)
+  assert.equal(await slowForm.locator('[name=response][value=can]').isChecked(),true)
+  await page.evaluate(()=>window.fixture.finishSave())
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+  assert.equal(await verify.count(),1,'Late response must not erase the uncertain result')
+  assert.equal(await page.evaluate(()=>window.fixture.calls.length),1)
+  await verify.click()
+  await verify.waitFor({state:'hidden'})
+  assert.equal(await page.evaluate(()=>window.fixture.calls.length),1,'Status verification cannot send another write')
   await evidence?.finish(page)
   await page.close()
  })))
  evidence?.write()
- console.log('PASS: 32 decline cases in four languages, on mobile and desktop')
+ console.log('PASS: 40 availability and decline cases in four languages, on mobile and desktop')
 }finally{await browser.close()}

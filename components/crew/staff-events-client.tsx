@@ -6,7 +6,7 @@ import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import {withRequestDeadline} from '@/lib/request-deadline'
 
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
-import {useEffect,useMemo,useState,type FormEvent} from "react"
+import {useEffect,useMemo,useRef,useState,type FormEvent} from "react"
 import Link from "next/link"
 import {useRouter} from "next/navigation"
 import {createClient} from "@/lib/supabase/crew-client"
@@ -31,6 +31,13 @@ const emergencyReadCopy={
  fr:['Chargement des informations d’urgence…','Impossible de charger les informations d’urgence.'],
  en:['Loading emergency information…','Emergency information could not be loaded.'],
  de:['Notfallinformationen werden geladen…','Notfallinformationen konnten nicht geladen werden.'],
+} as const
+
+const availabilityUnconfirmedCopy={
+ nl:['Opslaan kon niet worden bevestigd. Controleer je beschikbaarheid voordat je opnieuw opslaat.','Beschikbaarheid controleren'],
+ fr:['L’enregistrement n’a pas pu être confirmé. Vérifiez votre disponibilité avant de réessayer.','Vérifier la disponibilité'],
+ en:['Saving could not be confirmed. Check your availability before trying again.','Check availability'],
+ de:['Das Speichern konnte nicht bestätigt werden. Prüfe deine Verfügbarkeit vor einem erneuten Versuch.','Verfügbarkeit prüfen'],
 } as const
 
 const documentLinkTtlSeconds=600
@@ -140,22 +147,31 @@ function AvailabilityForm({event,previous,member,locale,onSaved,nowMs,ready}:{ev
  const t=textCopy[locale]
  const [saving,setSaving]=useState(false)
  const [failure,setFailure]=useState(false)
+ const [unconfirmed,setUnconfirmed]=useState(false)
+ const inFlight=useRef(false)
  const [declining,setDeclining]=useState(previous?.response==="cannot")
  const requiresReason=member||previous?.response==="can"
  const registrationDeadline=event.registration_deadline||event.start_at
  const registrationOpen=nowMs>0&&nowMs<Date.parse(registrationDeadline)
  const canCancel=nowMs>0&&nowMs<Date.parse(event.end_at)&&requiresReason
- const reasonField=<label className="grid gap-2 text-sm">{t.cancelReason}<textarea name="reason" minLength={3} maxLength={1000} required placeholder={t.reasonHint} className="rounded-lg border bg-background p-3"/></label>
+ const reasonField=<label className="grid gap-2 text-sm">{t.cancelReason}<textarea name="reason" minLength={3} maxLength={1000} required disabled={saving||unconfirmed} placeholder={t.reasonHint} className="rounded-lg border bg-background p-3"/></label>
  const submit=async(e:FormEvent<HTMLFormElement>)=>{
   e.preventDefault()
-  if(saving||!ready)return
+  if(inFlight.current||!ready)return
   const fd=new FormData(e.currentTarget)
   const reason=e.currentTarget.elements.namedItem("reason")
   if(reason instanceof HTMLTextAreaElement&&reason.value.trim().length<3){
    reason.setCustomValidity(t.reasonHint);reason.reportValidity();reason.setCustomValidity("");return
   }
+  inFlight.current=true
   setSaving(true);setFailure(false)
-  try{await setEventAvailability(fd);onSaved()}catch{setFailure(true)}finally{setSaving(false)}
+  try{
+   await withRequestDeadline(11_000,async()=>{await setEventAvailability(fd)})
+   onSaved()
+  }catch(error){
+   if(error instanceof DOMException&&error.name==="TimeoutError")setUnconfirmed(true)
+   else{inFlight.current=false;setFailure(true)}
+  }finally{setSaving(false)}
  }
  return <section className="space-y-3">
   <p className="text-sm">{t.deadline}: {operationalClock(registrationDeadline,locale)}</p>
@@ -165,13 +181,13 @@ function AvailabilityForm({event,previous,member,locale,onSaved,nowMs,ready}:{ev
     ["response",t.event,previous?.response==="can",previous?.response==="cannot","can","cannot"],
     ["setup_available",t.setup,previous?.setup_available===true,previous?.setup_available===false,"yes","no"],
     ["breakdown_available",t.breakdown,previous?.breakdown_available===true,previous?.breakdown_available===false,"yes","no"],
-   ] as const).map(([name,label,yes,no,yesValue,noValue])=><fieldset key={name} className="space-y-2" onChange={name==="response"?e=>setDeclining(e.target instanceof HTMLInputElement&&e.target.value==="cannot"):undefined}>
+   ] as const).map(([name,label,yes,no,yesValue,noValue])=><fieldset key={name} disabled={saving||unconfirmed} className="space-y-2" onChange={name==="response"?e=>setDeclining(e.target instanceof HTMLInputElement&&e.target.value==="cannot"):undefined}>
     <legend className="text-sm font-semibold">{label}</legend>
     <label className="flex gap-2"><input required type="radio" name={name} value={yesValue} defaultChecked={yes}/>{t.yes}</label>
     <label className="flex gap-2"><input required type="radio" name={name} value={noValue} defaultChecked={no}/>{t.no}</label>
    </fieldset>)}
    {requiresReason&&declining?reasonField:null}
-   <button disabled={saving||!ready} className="rounded-lg bg-violet-600 p-3 font-bold text-white md:col-span-3">{saving?t.saving:t.save}</button>
+   <button disabled={saving||unconfirmed||!ready} className="rounded-lg bg-violet-600 p-3 font-bold text-white md:col-span-3">{saving?t.saving:t.save}</button>
   </form>:<p className="text-sm text-amber-500">{t.expired}</p>}
   {!registrationOpen&&canCancel?<form onSubmit={submit} className="space-y-2 rounded-xl border p-3">
     <input type="hidden" name="event_id" value={event.id}/>
@@ -180,9 +196,13 @@ function AvailabilityForm({event,previous,member,locale,onSaved,nowMs,ready}:{ev
     <input type="hidden" name="breakdown_available" value="no"/>
     <p className="text-sm">{t.cancelQuestion}</p>
     {reasonField}
-    <button disabled={saving||!ready} className="rounded-lg border border-red-500/60 px-4 py-3 font-bold">{t.cancel}</button>
+    <button disabled={saving||unconfirmed||!ready} className="rounded-lg border border-red-500/60 px-4 py-3 font-bold">{t.cancel}</button>
   </form>:null}
   {failure?<p role="alert" className="text-red-500">{t.saveFailed}</p>:null}
+  {unconfirmed&&<div data-no-translate className="space-y-2 rounded-xl border p-3">
+   <p role="alert">{availabilityUnconfirmedCopy[locale][0]}</p>
+   <button type="button" data-availability-verify disabled={!ready} className="underline" onClick={onSaved}>{availabilityUnconfirmedCopy[locale][1]}</button>
+  </div>}
  </section>
 }
 
