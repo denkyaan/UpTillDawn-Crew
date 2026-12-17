@@ -19,6 +19,7 @@ const time=delta=>new Date(Date.now()+delta).toISOString()
 const activeEvent={id:event,name:'Driver fixture event',status:'active',start_at:time(-3600000),end_at:time(3600000),latitude:50.9,longitude:4.7}
 const pastShift={id:shift,event_id:event,user_id:uid,workplace_id:post,status:'confirmed',scheduled_start:time(-3600000),scheduled_end:time(-1800000)}
 const workSession={id:work,event_id:event,user_id:uid,shift_id:shift,started_at:time(-3500000),ended_at:null}
+const verifyStop=process.env.UPT_DRIVER_STOP_RECOVERY_ONLY==='1'
 const verifyAssignment=process.env.UPT_DRIVER_ASSIGNMENT_STALL_ONLY==='1'
 const assignmentError={
  nl:'Niet alle ritgegevens konden worden gecontroleerd. Probeer opnieuw voor de ontbrekende informatie.',
@@ -54,7 +55,8 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let mode='known',driverReads=0,badScope=0,verifyTasks=verifyAssignment
+    let mode='known',driverReads=0,badScope=0,verifyTasks=verifyAssignment,ended=null,tripStatus='returning'
+    const rideStart=time(-3000000)
     const exactShiftQueries=[],writes=[],held=[],exactTasks=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -64,6 +66,17 @@ try{
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      if(method!=='GET'&&method!=='HEAD'&&method!=='OPTIONS'&&!key.startsWith('upt_'))writes.push(key)
      if(/upt_(start_driving|stop_driving|driver_set_trip_status)/.test(key))writes.push(key)
+     if(verifyStop&&key==='upt_stop_driving'){
+      assert.equal(r.request().postDataJSON().p_driver_session,ride)
+      if(mode==='close')ended=time(-1000)
+      return r.fulfill({status:200,json:null,headers})
+     }
+     if(verifyStop&&key==='upt_driver_set_trip_status'){
+      assert.deepEqual(r.request().postDataJSON(),{p_task:trip,p_status:'completed'})
+      assert.ok(ended,'Task completion must follow confirmed closure')
+      tripStatus='completed'
+      return r.fulfill({status:200,json:null,headers})
+     }
      if(key==='driver_sessions')driverReads++
      if(key==='task_assignments'&&verifyTasks&&loc.searchParams.get('select')==='task_id,tasks!inner(event_id)'&&loc.searchParams.get('tasks.event_id')==='eq.'+event){
       const requested=loc.searchParams.get('task_id')
@@ -90,9 +103,9 @@ try{
        ...(loc.searchParams.get('select')?.includes('work_sessions(')?{work_sessions:mode==='closed'?[]:[{id:work}]}:{})}]:
       key==='event_members'?[{event_id:event}]:
       key==='workplaces'?[{id:post,event_id:event,name:'Driver'}]:
-      key==='driver_sessions'?[{id:ride,task_id:trip,user_id:uid,work_session_id:work,event_id:event,started_at:time(-3000000),ended_at:null}]:
+      key==='driver_sessions'?[{id:ride,task_id:trip,user_id:uid,work_session_id:work,event_id:event,started_at:rideStart,ended_at:ended}]:
       key==='task_assignments'?[{task_id:trip}]:
-      key==='driver_task_details'?[{task_id:trip,status:'returning',direction:'pickup',passenger_name:'Fixture rider',address:'Fixture street',scheduled_at:time(-3000000)}]:[]
+      key==='driver_task_details'?[{task_id:trip,status:tripStatus,direction:'pickup',passenger_name:'Fixture rider',address:'Fixture street',scheduled_at:time(-3000000)}]:[]
      if(key==='shifts'&&loc.searchParams.get('id')){
       exactShiftQueries.push(loc.search)
       const q=loc.searchParams
@@ -106,6 +119,14 @@ try{
     // Local startup can take longer on a shared browser runner; injected deadlines are asserted separately.
     page.setDefaultTimeout(20000)
     await evidence?.start(page)
+    if(verifyStop)await page.addInitScript(()=>{
+     const fix={timestamp:Date.now(),coords:{latitude:50.9,longitude:4.7,accuracy:10}}
+     Object.defineProperty(navigator,'geolocation',{value:{
+      getCurrentPosition:success=>queueMicrotask(()=>success(fix)),
+      watchPosition:()=>1,
+      clearWatch:()=>{},
+     }})
+    })
     await page.goto(origin+'/operations')
     const stopButton=page.getByRole('button',{name:stopLabel,exact:true})
     const checkAssignments=async()=>{
@@ -142,6 +163,31 @@ try{
       assert.deepEqual(writes,[])
       console.log('PASS exact driver assignment recovery and unknown state lock',scenario,locale,mobile?'mobile':'desktop')
      }
+    }
+    if(verifyStop){
+     const activate=control=>mobile?control.tap():control.click()
+     const check=page.locator('[data-action="driver-check-stop"]')
+     await activate(stopButton)
+     await check.waitFor()
+     assert.equal(await stopButton.isDisabled(),true)
+     assert.deepEqual(writes,['upt_stop_driving'])
+     await activate(check)
+     await page.waitForFunction(()=>!document.querySelector('[data-action="driver-check-stop"]'))
+     assert.equal(await stopButton.isEnabled(),true)
+     assert.deepEqual(writes,['upt_stop_driving'],'Status check must not repeat stop or complete an active trip')
+     mode='close'
+     await activate(stopButton)
+     const result={nl:'Rit afgesloten.',en:'Trip closed.',fr:'Trajet clôturé.',de:'Fahrt beendet.'}
+     await stopButton.waitFor({state:'detached'})
+     // Exact final state is also checked after the route refresh, which discards the local result.
+     await page.waitForFunction(()=>!document.querySelector('[data-action="driver-check-stop"]'))
+     assert.equal(tripStatus,'completed')
+     assert.deepEqual(writes,['upt_stop_driving','upt_stop_driving','upt_driver_set_trip_status'])
+     assert.equal(await page.getByRole('button',{name:stopLabel,exact:true}).count(),0)
+     assert.equal(page.url(),origin+'/operations')
+     await evidence?.finish(page)
+     console.log('PASS routed driver stops only after verified state:',result[locale],locale,mobile?'mobile':'desktop')
+     return
     }
     if(verifyAssignment)return await checkAssignments()
     if(verifySummary){
