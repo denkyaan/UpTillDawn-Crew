@@ -6,7 +6,7 @@ import {finalCrewActionResponse} from '../src/api/native-final-crew-actions.ts'
 const key=n=>'91000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,parent,person,record]=[1,2,3,4,5].map(key)
 const origin='https://fixture.invalid'
-function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact",creationReceipt="exact"}={}){
+function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact",creationReceipt="exact",removeMetadata="confirmed"}={}){
  const changes=[],reads=[],objects=new Set()
  let attachment=null
  const db={
@@ -60,7 +60,17 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
       if(mode==='update'){changes.push([mode,table]);return {error:updateError}}
       if(mode==='delete'){
        changes.push([mode,table])
-       return {data:attachment?[{storage_path:attachment.storage_path}]:[],error:null}
+       if(table==='work_attachments'){
+        assert.equal(columns,'storage_path')
+        assert.deepEqual(filters,[['storage_path',[attachment.storage_path]]])
+        if(removeMetadata==='unavailable')throw Error('Temporary cleanup failure')
+        if(removeMetadata==='unconfirmed')return {data:[],error:{code:'502'}}
+        const other=key(9)+'/briefing/'+key(8)+'/unrelated.txt'
+        objects.add(other)
+        return {data:removeMetadata==='other'?[{storage_path:other}]:
+         [{storage_path:attachment.storage_path},{storage_path:other}],error:null}
+       }
+       return {data:[],error:null}
       }
       if(table==='event_members'||table==='event_availability')return {data:[{user_id:person}],error:null}
       return {data:[],count:0,error:null}
@@ -168,3 +178,18 @@ test('unknown briefing creation leaves the selected scope alone and never upload
   assert.equal(f.objects.size,0)
  }
 })
+
+for(const [cleanup,files,removed] of [
+ ['confirmed',1,true],['other',2,false],['unconfirmed',1,false],['unavailable',1,false],
+]){
+ test('a rejected briefing edit only removes files whose metadata removal is confirmed: '+cleanup,async()=>{
+  const f=fixture({reported:'success',updateError:{code:'23514'},removeMetadata:cleanup})
+  const response=await post(f,'updateBriefing')
+  assert.equal(response.status,422)
+  assert.deepEqual(f.changes,[['upload','work-media'],['insert','work_attachments'],
+   ['update','briefings'],['delete','work_attachments'],...(removed?[['remove','work-media']]:[])])
+  assert.equal(f.objects.size,files)
+  if(cleanup==='confirmed'||cleanup==='other')assert.ok([...f.objects].some(path=>path.endsWith('/unrelated.txt')))
+  assert.equal([...f.objects].some(path=>path.startsWith(actor+'/briefing/'+parent+'/')),!removed)
+ })
+}
