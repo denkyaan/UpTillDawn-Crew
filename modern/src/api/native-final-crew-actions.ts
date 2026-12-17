@@ -2,6 +2,7 @@
 import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
 import {saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
+import {confirmedDriverTripShift} from "../../../lib/operations/driver-trip-shift-observation.ts"
 import {parseDriverRouteEstimate} from "../../../lib/operations/driver-route-estimate.ts"
 import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentCountUnavailable,workAttachmentCountUnavailableResponse,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
@@ -266,7 +267,7 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const {data:shift,error}=await db.from("shifts")
   .select("id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)")
   .eq("id",shiftId).single()
- if(error||!shift||shift.status==="cancelled"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
+ if(error||!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==="cancelled"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
   throw Error("Valid Driver shift required")
  let minutes:number,kilometers:number
  if(fd.get("use_online_route")==="on"){

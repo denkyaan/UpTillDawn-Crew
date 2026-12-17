@@ -19,6 +19,7 @@ import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/even
 import {confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
 import {confirmTaskAssignmentRemoval,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
+import {confirmedDriverTripShift} from '@/lib/operations/driver-trip-shift-observation'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
@@ -1214,7 +1215,7 @@ export async function createDriverTransportTask(fd:FormData){
   .select('id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)')
   .eq('id',shiftId).single()
  check(shiftError)
- if(!shift||shift.status==='cancelled')throw new Error('Driver-shift is niet beschikbaar.')
+ if(!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==='cancelled')throw new Error('Driver-shift is niet beschikbaar.')
  const workplace=shift.workplaces
  if(!workplace||!/driver/i.test(workplace.name))throw new Error('Deze rit kan alleen aan een Driver-shift worden gekoppeld.')
  const event=shift.events

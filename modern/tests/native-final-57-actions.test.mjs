@@ -370,3 +370,15 @@ test("Main task creation verifies additional recipient receipts and localizes an
   }
  }
 })
+
+test("Driver trip does not plan or save against an unrelated or incomplete shift response",async()=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
+ const known={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ for(const driverShift of [{...known,id:event},{...known,event_id:"pending"},{...known,workplace_id:null},{...known,user_id:""}]){
+  const f=fixture({driverShift})
+  const request=post(id,{shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",
+   address:"Synthetic QA location",scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",manual_route_km:"12.5"})
+  assert.equal((await finalCrewActionResponse(request,f.db,id)).status,422)
+  assert.ok(!f.calls.some(row=>row[1]==="upt_create_assigned_task"||row[1]==="upt_set_driver_task_details"))
+ }
+})

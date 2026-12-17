@@ -120,3 +120,12 @@ test('original online route uses the selected event and refuses unavailable esti
   assert.deepEqual(f.effects,[])
  }
 })
+
+test('original trip rejects an unrelated or incomplete shift before planning or saving any trip',async t=>{
+ for(const row of [{...shiftRow,id:task},{...shiftRow,event_id:null},{...shiftRow,workplace_id:'unknown'},{...shiftRow,user_id:null}]){
+  const f=await fixture(t,{shiftData:row})
+  await assert.rejects(createDriverTransportTask(input()),/Driver-shift is niet beschikbaar/)
+  assert.deepEqual(f.calls,[['shifts','id',shift]])
+  assert.deepEqual(f.effects,[])
+ }
+})
