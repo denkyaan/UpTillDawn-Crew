@@ -1,4 +1,5 @@
 import "server-only"
+import {readBoundedUpstreamJson} from "../bounded-upstream-json.ts"
 import type {IntegrationConfiguration} from "./integration-credentials"
 
 /** Provider application credentials belong to UpTillDawn's operator, NEVER to its customer. */
@@ -72,27 +73,6 @@ export function oauthTokenResponse(payload:unknown,now=Date.now(),existingRefres
     p.expires_in<60||p.expires_in>31536000||Number.isNaN(now))return null
  return {access:p.access_token,refresh,expires:String(Math.floor(now/1000)+p.expires_in-30)}
 }
-async function smallResponse(response:Response):Promise<unknown>{
- if(!response.ok)return null
- const declared=response.headers.get("content-length")
- if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>16000))return null
- if(!response.body)return null
- const reader=response.body.getReader()
- let length=0;const parts:Uint8Array[]=[]
- try{
-  while(true){
-   const {done,value}=await reader.read()
-   if(done)break
-   length+=value.byteLength
-   if(length>16000){await reader.cancel().catch(()=>{});return null}
-   parts.push(value)
-  }
- }catch{return null}
- finally{reader.releaseLock()}
- const bytes=new Uint8Array(length);let offset=0
- for(const part of parts){bytes.set(part,offset);offset+=part.byteLength}
- try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)) as unknown}catch{return null}
-}
 async function callToken(provider:UserOAuthProvider,params:Record<string,string>,env:NodeJS.ProcessEnv):Promise<ReturnType<typeof oauthTokenResponse>>{
  if(!userOAuthReady(provider,env))return null
  const entry=config[provider],isProd=provider==="peppol"&&env.UPT_BILLIT_OAUTH_ENV==="production"
@@ -104,7 +84,7 @@ async function callToken(provider:UserOAuthProvider,params:Record<string,string>
    headers:{"Accept":"application/json","Content-Type":provider==="sumup"?"application/x-www-form-urlencoded":"application/json"},
    body:provider==="sumup"?new URLSearchParams(body).toString():JSON.stringify(body)
   })
-  return oauthTokenResponse(await smallResponse(response),Date.now(),params.grant_type==="refresh_token"?params.refresh_token:undefined)
+  return oauthTokenResponse(await readBoundedUpstreamJson(response,16_000),Date.now(),params.grant_type==="refresh_token"?params.refresh_token:undefined)
  }catch{return null}
 }
 export async function exchangeUserOAuthCode(provider:UserOAuthProvider,code:string,redirect:string,env:NodeJS.ProcessEnv=process.env){

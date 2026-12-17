@@ -1,3 +1,5 @@
+import {readBoundedUpstreamJson} from "../bounded-upstream-json.ts"
+
 /** Fixed-host Weeztix OAuth endpoints; no user-supplied callback URL or token origin. */
 export const WEEZTIX_AUTH_BASE="https://login.weeztix.com/login"
 export const WEEZTIX_TOKEN_ENDPOINT="https://auth.weeztix.com/tokens"
@@ -56,11 +58,5 @@ export async function requestWeeztixOAuthTokens(body:Record<string,string>):Prom
    redirect:"manual",cache:"no-store",signal:AbortSignal.timeout(7000)
   })
  }catch{return null}
- if(!response.ok)return null
- const claimedSize=Number(response.headers.get("content-length")||"0")
- if(claimedSize>16000)return null
- let content:string
- try{content=await response.text()}catch{return null}
- if(content.length>16000)return null
- try{return parseWeeztixOAuthTokenResponse(JSON.parse(content))}catch{return null}
+ return parseWeeztixOAuthTokenResponse(await readBoundedUpstreamJson(response,16_000))
 }

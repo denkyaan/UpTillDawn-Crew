@@ -115,3 +115,19 @@ test("all original HTTP routes are native or explicitly denied; seven private co
  assert.equal(report.allOriginalPairsAccountedFor,true)
  assert.equal(report.fullCutoverAllowed,false)
 })
+
+test("returning a provider error does not wait for response cleanup",async()=>{
+ let clean
+ let cancellationRequested=false
+ const cleanup=new Promise(resolve=>{clean=resolve})
+ const stream=new ReadableStream({
+  start(controller){controller.enqueue(new Uint8Array(120))},
+  cancel(){cancellationRequested=true;return cleanup},
+ })
+ let timer
+ try{
+  const timeBox=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("provider cleanup held the UI response")),500)})
+  assert.equal(await Promise.race([readBoundedUpstreamJson(new Response(stream),100),timeBox]),null)
+  assert.equal(cancellationRequested,true)
+ }finally{clearTimeout(timer);clean()}
+})

@@ -1,3 +1,4 @@
+import {readBoundedUpstreamJson} from "./native-bounded-upstream.ts"
 import {confirmedWeeztixEvent,weeztixClientPair} from "../../../lib/administration/weeztix-oauth-selection.ts"
 import {providerReturnPath,providerWorkspacePayload,readProviderWorkspacePayload,wantsAdminProviderWorkspace} from "../../../lib/administration/provider-return-workspace.ts"
 // Source-compatible original Administration OAuth GET routes for SumUp, Billit
@@ -125,27 +126,6 @@ function providerConsent(env:Env,kind:OAuthProvider,uri:string,s:string){
  }
  return target.toString()
 }
-async function tokenResponse(result:Response){
- if(!result.ok||!result.body)return null
- const claimed=result.headers.get("content-length")
- if(claimed!==null&&(!/^[0-9]+$/.test(claimed)||Number(claimed)>16000))return null
- const reader=result.body.getReader()
- let size=0;const parts:Uint8Array[]=[]
- try{
-  for(;;){
-   const {done,value}=await reader.read()
-   if(done)break
-   size+=value.byteLength
-   if(size>16000){await reader.cancel().catch(()=>{});return null}
-   parts.push(value)
-  }
- }catch{return null}
- finally{reader.releaseLock()}
- const bytes=new Uint8Array(size);let at=0
- for(const part of parts){bytes.set(part,at);at+=part.length}
- try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)) as unknown}
- catch{return null}
-}
 async function exchange(env:Env,kind:OAuthProvider,code:string,uri:string){
  if(code.length<6||code.length>2048||/[\u0000-\u001f\u007f]/.test(code))return null
  const endpoint=kind==="sumup"?"https://api.sumup.com/token":
@@ -159,7 +139,7 @@ async function exchange(env:Env,kind:OAuthProvider,code:string,uri:string){
    signal:AbortSignal.timeout(8000),headers:{"Accept":"application/json",
     "Content-Type":kind==="sumup"?"application/x-www-form-urlencoded":"application/json"},
    body:kind==="sumup"?new URLSearchParams(body).toString():JSON.stringify(body)})
-  return parseToken(await tokenResponse(result))
+  return parseToken(await readBoundedUpstreamJson(result,16_000))
  }catch{return null}
 }
 

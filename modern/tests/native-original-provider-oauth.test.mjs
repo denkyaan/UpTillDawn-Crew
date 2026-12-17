@@ -250,3 +250,33 @@ test("a signed provider return keeps its workspace if configuration disappears a
  }
  assert.equal(providerFetch.mock.callCount(),0)
 })
+
+test("confirmed original OAuth replies save one encrypted connection in the originating portal",async t=>{
+ const actor={id:user,approved:true,account_blocked:false,role:"admin",effective_role:"admin"}
+ const tokens={access_token:"fixture-access-value",refresh_token:"fixture-refresh-value",expires_in:3600,token_type:"Bearer"}
+ const client=t.mock.method(globalThis,"fetch",async()=>Response.json(tokens))
+ for(const [provider,portal,endpoint,field] of [
+  ["sumup","/admin/management/banking","https://api.sumup.com/token","SUMUP_OAUTH_ACCESS_TOKEN"],
+  ["peppol","/portals/administration/modules/invoices","https://api.sandbox.billit.be/OAuth2/token","BILLIT_OAUTH_ACCESS_TOKEN"],
+ ]){
+  const f=fixture({session:actor}),s="b".repeat(64),isAdmin=provider==="sumup"
+  const scope="/api/administration/integrations/oauth/"+provider
+  const result=await nativeOriginalProviderOAuth(f.db,user,req(
+   scope+"/callback?state="+s+"&code=fixture-code",
+   "upt_provider_oauth_"+provider+"_state="+s+":"+user+(isAdmin?":admin":"")
+  ),env,provider,"callback")
+  assert.equal(result.status,303)
+  const target=new URL(result.headers.get("location"))
+  assert.equal(target.pathname,portal)
+  assert.equal(target.searchParams.get(provider+"_oauth"),"authorized")
+  assert.match(result.headers.get("set-cookie"),/Max-Age=0/)
+  const writes=f.calls.filter(call=>call.args?.p_action==="save")
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].args.p_provider,provider)
+  const ciphertext=writes[0].args.p_ciphertext
+  assert.ok(!ciphertext.includes(tokens.access_token))
+  assert.equal((await openOAuthToken(provider,ciphertext,key))[field],tokens.access_token)
+  assert.equal(client.mock.calls.at(-1).arguments[0],endpoint)
+ }
+ assert.equal(client.mock.callCount(),2)
+})

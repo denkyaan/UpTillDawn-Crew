@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import {
  oauthOrigin,oauthReady,validMasterKey,authorizationUrl,oauthCookieName,
  startOAuthState,verifyOAuthState,clearOAuthCookie,sealOAuthToken,openOAuthToken,
- parseToken,tokenConfiguration
+ parseToken,tokenConfiguration,exchangeOAuthCode,isOAuthProvider
 } from "../src/api/provider-oauth.ts"
 import {readFileSync} from "node:fs"
 const secret=Buffer.alloc(32,67).toString("base64")
@@ -95,4 +95,35 @@ test("client never sees or stores operator OAuth secrets, start/complete need JW
  assert.ok(client.includes("MIGRATION_WRITES_ENABLED&&state.oauthReady"))
  const html=readFileSync(new URL("../index.html",import.meta.url),"utf8")
  assert.ok(html.includes('<meta name="referrer" content="no-referrer"/>'))
+})
+
+test("managed OAuth exchanges once with the selected provider and only accepts a complete confirmation",async t=>{
+ const tokens={access_token:"fixture-access-value",refresh_token:"fixture-refresh-value",expires_in:3600,token_type:"Bearer"}
+ const replies=[Response.json(tokens),Response.json(tokens),Response.json(tokens),new Response(""),Error("synthetic transport interruption")]
+ const client=t.mock.method(globalThis,"fetch",async()=>{
+  const result=replies.shift()
+  if(result instanceof Error)throw result
+  return result
+ })
+ assert.equal(isOAuthProvider("sumup"),true)
+ assert.equal(isOAuthProvider("peppol"),true)
+ assert.equal(isOAuthProvider("weeztix"),false)
+ assert.equal(await exchangeOAuthCode(valid,"sumup","short",origin),null)
+ for(const [provider,env,target] of [
+  ["sumup",valid,"https://api.sumup.com/token"],
+  ["peppol",valid,"https://api.sandbox.billit.be/OAuth2/token"],
+  ["peppol",{...valid,UPT_BILLIT_OAUTH_ENV:"production"},"https://api.billit.be/OAuth2/token"],
+ ]){
+  assert.equal((await exchangeOAuthCode(env,provider,"fixture-code",origin))?.access,tokens.access_token)
+  const [url,options]=client.mock.calls.at(-1).arguments
+  assert.equal(url,target)
+  assert.equal(options.redirect,"error")
+  assert.equal(options.cache,"no-store")
+  const body=provider==="sumup"?Object.fromEntries(new URLSearchParams(options.body)):JSON.parse(options.body)
+  assert.equal(body.grant_type,"authorization_code")
+  assert.equal(body.redirect_uri,origin+"/integrations/oauth/callback/"+provider)
+ }
+ assert.equal(await exchangeOAuthCode(valid,"sumup","fixture-code",origin),null)
+ assert.equal(await exchangeOAuthCode(valid,"sumup","fixture-code",origin),null)
+ assert.equal(client.mock.callCount(),5)
 })
