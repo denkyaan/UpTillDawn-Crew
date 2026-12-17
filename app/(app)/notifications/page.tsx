@@ -3,6 +3,7 @@ import {confirmedPushUnreadCount} from "@/lib/push-security"
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {listPage} from "@/lib/list-query"
+import {confirmedNotificationInboxPage,confirmedNotificationInboxSample} from "@/lib/notification-inbox-read"
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/crew-server'
 import { markNotificationRead, markAllNotificationsRead } from '@/lib/actions/uptilldawn'
@@ -48,9 +49,10 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     boundedInboxRead(signal=>s.rpc('upt_notification_badge_count').abortSignal(signal)),
   ])
 
-  const error=Boolean(readError||!Array.isArray(data))
-  const hasNext=Array.isArray(data)&&data.length>pageSize
-  const visibleRows=Array.isArray(data)?data.slice(0,pageSize):null
+  const inboxPage=readError?null:confirmedNotificationInboxPage(data,pageSize)
+  const error=inboxPage===null
+  const hasNext=inboxPage?.hasNext===true
+  const visibleRows=inboxPage?.rows??null
   // Preserve the device badge until a successful signed count is confirmed.
   const unreadCount=badgeError?null:confirmedPushUnreadCount(badgeCount)
   // An empty Unread page does not mean the inbox is empty. Keep the
@@ -62,10 +64,10 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     ? await boundedInboxRead(signal=>s.from('crew_notifications').select('read_at').eq('user_id',user.id)
       .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).abortSignal(signal).limit(1).maybeSingle())
     : null
-  const inboxSample=inboxSampleResult?.error?null:inboxSampleResult?.data
-  const inboxStatusError=Boolean(unreadCount===null||inboxSampleResult?.error)
-  const inboxHasRows=hasVisibleRows||Boolean(inboxSample)
-  const canMarkAllRead=(unreadCount??0)>0||visibleUnread||inboxSample?.read_at===null
+  const inboxSample=inboxSampleResult&&!inboxSampleResult.error?confirmedNotificationInboxSample(inboxSampleResult.data):null
+  const inboxStatusError=unreadCount===null||(inboxSampleResult!==null&&inboxSample===null)
+  const inboxHasRows=hasVisibleRows||inboxSample?.hasRow===true
+  const canMarkAllRead=(unreadCount??0)>0||visibleUnread||(inboxSample?.hasRow===true&&inboxSample.readAt===null)
   const scope=params.scope==='administration'?'administration':params.scope==='promotion'?'promotion':null
   const prefix=scope==='administration'?'/portals/administration/modules/notifications':scope==='promotion'?'/portals/promotion/notifications':'/notifications'
   const scopedSuffix=scope?'&scope='+scope:''
@@ -117,6 +119,6 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
         </div>
       </article>
     })}
-    {!error&&(page>1||hasNext)&&<nav aria-label={translateRuntimeUi("Meldingspagina’s",locale)} className="flex items-center justify-between gap-3"><span>{translateRuntimeUi('Pagina',locale)} {page}</span><div className="flex gap-2">{page>1&&<Link prefetch={false} href={pageHref(page-1)} className="rounded-lg border px-3 py-2">{translateRuntimeUi('Vorige',locale)}</Link>}{hasNext&&<Link prefetch={false} href={pageHref(page+1)} className="rounded-lg border px-3 py-2">{translateRuntimeUi('Volgende',locale)}</Link>}</div></nav>}
+    {(page>1||hasNext)&&<nav aria-label={translateRuntimeUi("Meldingspagina’s",locale)} className="flex items-center justify-between gap-3"><span>{translateRuntimeUi('Pagina',locale)} {page}</span><div className="flex gap-2">{page>1&&<Link prefetch={false} href={pageHref(page-1)} className="rounded-lg border px-3 py-2">{translateRuntimeUi('Vorige',locale)}</Link>}{hasNext&&<Link prefetch={false} href={pageHref(page+1)} className="rounded-lg border px-3 py-2">{translateRuntimeUi('Volgende',locale)}</Link>}</div></nav>}
   </main>
 }

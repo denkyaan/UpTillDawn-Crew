@@ -105,6 +105,7 @@ try{
       if(stage==='sample-stall')return stall(r)
       if(stage==='bulk-empty')return r.fulfill({status:200,json:null,headers})
       if(stage==='sample-error')return r.fulfill({status:503,json:dbFailure,headers})
+      if(stage==='sample-invalid')return r.fulfill({status:200,json:(r.request().headers().accept||'').includes('application/vnd.pgrst.object')?{}:[{}],headers})
       const row={read_at:'2026-03-08T10:00:00Z'}
       return r.fulfill({status:200,json:(r.request().headers().accept||'').includes('application/vnd.pgrst.object')?row:[row],headers})
      }
@@ -112,6 +113,7 @@ try{
      assert.equal(loc.searchParams.get('limit'),'51')
      assert.equal(loc.searchParams.get('read_at'),'is.null')
      if(stage==='list-missing')return r.fulfill({status:200,json:null,headers})
+     if(stage==='list-invalid-row')return r.fulfill({status:200,json:[null],headers})
      if(stage==='list-error')return r.fulfill({status:503,json:dbFailure,headers})
      return r.fulfill({status:200,json:['badge-stall','bulk-row','badge-missing'].includes(stage)?[row]:[],headers})
     }
@@ -130,7 +132,9 @@ try{
     if(verifyPayload){
      stage='badge-missing'
      await page.goto(url,{waitUntil:'domcontentloaded'})
-     await inbox.getByRole('alert').getByText(summaryErrorCopy[locale],{exact:true}).waitFor()
+     await inbox.getByRole('alert').filter({hasText:summaryErrorCopy[locale]}).waitFor().catch(async cause=>{
+      throw new Error(JSON.stringify({url:page.url(),body:(await page.locator('body').innerText()).slice(0,600),listReads,samples}),{cause})
+     })
      await inbox.getByRole('heading',{name:row.title,exact:true}).waitFor()
      assert.equal(await inbox.locator('a[aria-current="page"]').getByText(/\(0\)/).count(),0)
      stage='ok'
@@ -147,6 +151,21 @@ try{
      await (mobile?retry.tap():retry.click())
      await inbox.getByText(emptyLabel,{exact:true}).waitFor()
      assert.equal(page.url(),url)
+     stage='list-invalid-row'
+     await page.goto(url+'&page=2',{waitUntil:'domcontentloaded'})
+     await retry.waitFor()
+     const previous=inbox.locator('a[href*="page=1"]')
+     await previous.waitFor()
+     assert.equal(await remove.count(),0)
+     stage='sample-invalid'
+     await (mobile?previous.tap():previous.click())
+     await inbox.getByRole('alert').filter({hasText:summaryErrorCopy[locale]}).waitFor().catch(async cause=>{
+      throw new Error(JSON.stringify({url:page.url(),body:(await page.locator('body').innerText()).slice(0,600),listReads,samples}),{cause})
+     })
+     assert.equal(await remove.count(),0)
+     stage='ok'
+     await (mobile?retry.tap():retry.click())
+     await remove.waitFor()
      assert.equal(writes,0)
      console.log('PASS invalid inbox payload recovery',path,locale,mobile?'mobile':'desktop')
      continue
