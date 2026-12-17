@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {nativeMakerOverviewResponse} from '../modern/src/api/native-maker-overview.ts'
 import {GOD_ENVIRONMENTS} from '../lib/god-mode-environments.ts'
+import {godOverviewProductionReportQuery} from '../lib/god-overview-report-evidence.ts'
+import {GOD_SCHEMA_BASELINE,godSchemaBaselineQuery} from '../lib/god-schema-baseline.ts'
 
 const source=new URL('../app/api/god/overview/route.ts',import.meta.url).href
 const optional=new URL('../lib/god-overview-optional-reads.ts',import.meta.url).href
@@ -107,3 +109,105 @@ test('Worker Maker overview keeps independent panels when an upstream workflow l
   assert.equal(data.deployedSha,deployValid?head:null)
  }
 })
+
+
+const readySchema=GOD_SCHEMA_BASELINE.map(entry=>{
+ const [tab,col]=entry.split(':')
+ return {tab,col,present:true}
+})
+const fixtureProductionCounts=[{checked:9,open:5,needs_maker:2,failed:1}]
+const officialManagementPath='/v1/projects/'+GOD_ENVIRONMENTS.production.supabaseProject+'/database/query'
+const mainRef='b'.repeat(40)
+const ciRef='c'.repeat(40)
+const publishRef='d'.repeat(40)
+async function productionOverview(runtime,{credential='inert-fixture-credential',reports=fixtureProductionCounts,schema=readySchema}={}){
+ const http=[],calls=[],fixtureFailures=[]
+ const reader={async read(path){
+  calls.push(path)
+  if(path==='/git/ref/heads/main')return {object:{sha:mainRef}}
+  if(path==='/actions/workflows/ci.yml/runs?branch=main&per_page=40')
+   return {workflow_runs:[{...ci,head_sha:ciRef,event:'workflow_dispatch'}]}
+  if(path==='/actions/workflows/deploy-cloudflare.yml/runs?branch=main&per_page=40')
+   return {workflow_runs:[{...deploy,head_sha:publishRef,event:'workflow_dispatch'}]}
+  throw Error('Unexpected GitHub evidence path')
+ }}
+ const context={token:'fixture-maker',client:{async rpc(name,args){
+  calls.push([name,args])
+  if(name==='upt_god_database_secret')return {data:credential,error:null}
+  if(name==='upt_god_repository_secret')return {data:null,error:null}
+  throw Error('Production must not read Main user reports')
+ }}}
+ globalThis.makerOverviewStub={context,reader}
+ const previousFetch=globalThis.fetch
+ const fetchFixture=async (input,options)=>{
+  const url=new URL(input)
+  if(url.origin==='https://api.github.com'&&runtime==='worker'){
+   assert.ok(url.pathname.startsWith('/repos/denkyaan/UpTillDawn-Crew/'))
+   assert.ok(!options?.method||options.method==='GET')
+   return Response.json(await reader.read(url.pathname.slice('/repos/denkyaan/UpTillDawn-Crew'.length)+url.search))
+  }
+  assert.equal(url.origin,'https://api.supabase.com')
+  assert.equal(url.pathname,officialManagementPath)
+  assert.equal(options?.method,'POST')
+  assert.equal(options.redirect,'manual')
+  assert.equal(options.cache,'no-store')
+  assert.ok(options.signal instanceof AbortSignal)
+  assert.equal(new Headers(options.headers).get('authorization'),'Bearer '+credential)
+  const payload=JSON.parse(options.body)
+  assert.deepEqual(Object.keys(payload).sort(),['query','read_only'])
+  assert.equal(payload.read_only,true)
+  const query=payload.query
+  assert.ok([godOverviewProductionReportQuery,godSchemaBaselineQuery].includes(query))
+  http.push(query)
+  const data=query===godOverviewProductionReportQuery?reports:schema
+  return data instanceof Response?data:Response.json(data)
+ }
+ globalThis.fetch=async (...args)=>{
+  try{return await fetchFixture(...args)}catch(error){fixtureFailures.push(error);throw error}
+ }
+ try{
+  const req=new Request('https://fixture.invalid/api/god/overview?environment=production&project=should-be-ignored')
+  const response=runtime==='worker'?await nativeMakerOverviewResponse(context.client,context.token,req,{SUPABASE_URL:GOD_ENVIRONMENTS.main.supabaseUrl}):await GET(req)
+  if(fixtureFailures.length)throw fixtureFailures[0]
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  const packet=await response.json()
+  assert.equal(packet.environment,'production')
+  assert.equal(packet.mainHead,mainRef)
+  assert.equal(packet.ci.sha,ciRef)
+  assert.equal(packet.deploy.sha,publishRef)
+  assert.equal(packet.deployedSha,null,'dispatch SHA is not verified production evidence')
+  assert.equal(packet.productionReleaseShaVerified,false)
+  assert.ok(!JSON.stringify(packet).includes('inert-fixture-credential'))
+  assert.ok(!calls.some(call=>Array.isArray(call)&&call[0]==='upt_god_error_reports'))
+  return {packet,http}
+ }finally{globalThis.fetch=previousFetch;delete globalThis.makerOverviewStub}
+}
+for(const runtime of ['original','worker']){
+ test(runtime+' Production overview reads independent report/schema evidence and does not infer a live revision',async()=>{
+  const {packet,http}=await productionOverview(runtime)
+  assert.deepEqual(new Set(http),new Set([godOverviewProductionReportQuery,godSchemaBaselineQuery]))
+  assert.equal(http.length,2)
+  assert.equal(packet.databaseConnected,true)
+  assert.deepEqual(packet.reports,{checked:9,open:5,needsMaker:2,failed:1})
+  assert.deepEqual(packet.productionSchema,{ready:true,missing:[],checked:GOD_SCHEMA_BASELINE.length})
+ })
+ test(runtime+' Production overview preserves only confirmed information after a provider failure',async()=>{
+  const a=await productionOverview(runtime,{reports:new Response(null,{status:503})})
+  assert.equal(a.packet.reports,null)
+  assert.equal(a.packet.checks.reports,false)
+  assert.equal(a.packet.productionSchema.ready,true)
+  const b=await productionOverview(runtime,{schema:new Response(null,{status:429})})
+  assert.equal(b.packet.productionSchema,null)
+  assert.equal(b.packet.checks.reports,true)
+  assert.equal(b.packet.reports.checked,9)
+ })
+ test(runtime+' Production overview makes no database request without a credential',async()=>{
+  const {packet,http}=await productionOverview(runtime,{credential:null})
+  assert.deepEqual(http,[])
+  assert.deepEqual(packet.checks,{code:true,ci:true,deploy:true,reports:false})
+  assert.equal(packet.databaseConnected,false)
+  assert.equal(packet.productionSchema,null)
+  assert.equal(packet.reports,null)
+ })
+}

@@ -121,6 +121,12 @@ try{
      data.environment='production'
     }else if(phase==='unverified'){
      data.productionReleaseShaVerified=false
+    }else if(phase==='unverified-failed-ci'){
+     data.productionReleaseShaVerified=false
+     data.ci=run(104,live,'completed','failure')
+    }else if(phase==='unverified-open-reports'){
+     data.productionReleaseShaVerified=false
+     data.reports={...reports,open:2,needsMaker:1}
     }else if(phase==='schema-blocked'){
      data.productionSchema={checked:6,ready:false,missing:['fixture_view']}
     }
@@ -222,11 +228,15 @@ try{
    await tap(page.getByRole('button',{name:'Fixture Production view',exact:true}))
    await text(words.prod);await text(words.unknown)
    await nothing(main.slice(0,8));await nothing(live.slice(0,8))
+   await change('unverified-failed-ci')
+   await text(words.failed);await text(words.prod);await nothing(live.slice(0,8))
+   await change('unverified-open-reports')
+   await text(reportPriorities[locale][0]);await text(words.prod);await nothing(live.slice(0,8))
    await change('schema-blocked')
    await text(words.schema);await text('fixture_view')
    await change('healthy')
    await text(live.slice(0,8));await nothing(words.prod)
-   assert.deepEqual(calls,Array(21).fill('main').concat(Array(3).fill('production')))
+   assert.deepEqual(calls,Array(21).fill('main').concat(Array(5).fill('production')))
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,readStates:calls.length,navigation:destinations.length,writes:0}))

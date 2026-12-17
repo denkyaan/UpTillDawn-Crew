@@ -171,12 +171,12 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
  let priority:string=loading?t.unknown:t.partial
  if(state){
   if(environment==='production'&&state.productionSchema?.ready===false)priority=t.schemaBlocked
-  else if(environment==='production'&&state.productionSchema===null)priority=t.schemaUnknown
-  else if(environment==='production'&&state.productionReleaseShaVerified!==true)priority=t.productionUnverified
   else if(state.ci?.current&&failed(state.ci))priority=t.ciFailure
   else if((state.reports?.needsMaker||0)>0)priority=t.required
   else if((state.reports?.failed||0)>0)priority=reportPriority[locale][0]
   else if((state.reports?.open||0)>0)priority=reportPriority[locale][1]
+  else if(environment==='production'&&state.productionSchema===null)priority=t.schemaUnknown
+  else if(environment==='production'&&state.productionReleaseShaVerified!==true)priority=t.productionUnverified
   else if(!Object.values(state.checks).every(Boolean))priority=t.partial
   else if(environment==='main'&&state.head&&state.deployedSha!==state.head)priority=t.deployPending
   else if(state.ci?.current&&state.ci.conclusion==='success'&&(!state.deploy?.current||state.deploy.conclusion!=='success'))priority=t.deployPending
