@@ -23,7 +23,7 @@ for(const [action,table,target,fields] of routes){
  test('Main routed '+action+' asks the signed database to return only the changed record ID',async t=>{
   const originalFetch=globalThis.fetch
   t.after(()=>{globalThis.fetch=originalFetch})
-  const unconfirmed=action==='updateEvent'?409:422
+  const unconfirmed=409
   for(const [label,receipt,status] of [['no matching row',[],unconfirmed],['other row',[{id:other}],unconfirmed],['exact row',[{id:target}],200]]){
    const patches=[]
    globalThis.fetch=async (input,init)=>{
@@ -44,6 +44,7 @@ for(const [action,table,target,fields] of routes){
      return Response.json({event_id:event})
     }
     assert.equal(req.method,'PATCH')
+    if(table==='workplaces')assert.equal(url.searchParams.get('event_id'),'eq.'+event)
     patches.push({fields:url.searchParams.get('select'),prefer:req.headers.get('prefer'),row:await req.json()})
     return Response.json(receipt)
    }
@@ -56,7 +57,7 @@ for(const [action,table,target,fields] of routes){
    const result=await res.json()
    assert.equal(res.status,status,label+': '+JSON.stringify(result))
    assert.equal(result.refresh===true,status===200,label)
-   if(status!==200)assert.equal(result.code,action==='updateEvent'?'event_configuration_unconfirmed':'action_failed')
+   if(status!==200)assert.equal(result.code,action==='updateEvent'?'event_configuration_unconfirmed':'platform_operation_unknown')
    assert.equal(patches.length,1,label+': single write without replay')
    assert.equal(patches[0].fields,'id')
    assert.match(patches[0].prefer,/return=representation/)

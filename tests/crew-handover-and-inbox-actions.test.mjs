@@ -142,7 +142,12 @@ function updateDb(table,id,receipt,calls){
     calls.push(['select',fields])
     return chain
    },
-   eq(column,value){assert.deepEqual([column,value],['id',id]);return chain},
+   eq(column,value){
+    assert.deepEqual([column,value],column==='event_id'&&table==='workplaces'?['event_id',base.event_id]:['id',id])
+    return chain
+   },
+   retry(enabled){assert.equal(enabled,false);return chain},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);return chain},
    single:async()=>({data:{event_id:base.event_id},error:null}),
    maybeSingle:async()=>result,
    then(resolve,reject){return Promise.resolve(result).then(resolve,reject)},
@@ -223,10 +228,10 @@ test('Next workplace edit must confirm the same row, even when the preliminary l
   setup({role:'admin',from:updateDb('workplaces',base.workplace_id,receipt,writes)})
   const pending=actions.updateWorkplace(form({...workplaceForm,is_active:'on'}))
   if(receipt){
-   await pending
+   assert.deepEqual(await pending,{saved:true})
    assert.deepEqual(state.effects,['/workplaces','/shifts'])
   }else{
-   await assert.rejects(pending,/Opslaan mislukt/)
+   await assert.rejects(pending,{cause:'platform_operation_unknown'})
    assert.deepEqual(state.effects,[])
   }
   assert.equal(writes[0][1],'event_id')

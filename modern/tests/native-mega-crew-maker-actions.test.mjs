@@ -61,6 +61,7 @@ function fixture({owner=false,admin=true,approved=true,blocked=false,verified=tr
  const queries=(name)=>{
   const q={
    select:()=>q,eq:()=>q,neq:()=>q,in:()=>q,order:()=>q,limit:()=>q,
+   retry(enabled){assert.equal(enabled,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
    insert:payload=>{calls.push(["insert",name,payload]);return q},
    upsert:payload=>{calls.push(["upsert",name,payload]);return q},
    update:payload=>{calls.push(["update",name,payload]);return q},
@@ -353,7 +354,7 @@ test("workplace creation never inserts if the event sequence cannot be verified"
 test("Main workplace edit does not count the preliminary existence read as update evidence",async()=>{
  const [name,fields]=cases.find(([n])=>n.endsWith("#updateWorkplace"))
  const action=id(name)
- for(const [workplaceReceipt,status] of [[null,422],[{id:target},422],[{id:workplace},200]]){
+ for(const [workplaceReceipt,status] of [[null,409],[{id:target},409],[{id:workplace},200]]){
   const f=fixture({workplaceReceipt})
   const response=await megaCrewEventResponse(post(name,fields),f.db,action)
   assert.equal(response.status,status)

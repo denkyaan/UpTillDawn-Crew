@@ -2,6 +2,8 @@
 
 import {confirmCrewAction} from '@/lib/crew/crew-confirmation-receipt'
 import {confirmHandoverWrite,handoverSaveCopy} from '@/lib/operations/handover-save-receipt'
+import {saveWorkplace} from '@/lib/crew/workplace-maintenance'
+import {parseWorkplaceUpdate} from '@/modern/src/shared/workplace-update-form'
 import {parseEventUpdate} from '@/modern/src/shared/event-update-form'
 import {confirmPlatformRow,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
 import {confirmEmergencySave} from '@/lib/events/emergency-save-confirmation'
@@ -280,21 +282,14 @@ export async function addWorkplace(fd:FormData){
 }
 export async function updateWorkplace(fd:FormData){
  const {s}=await adminClient()
- const workplaceId=uuid.parse(fd.get('workplace_id'))
- const capacity=workplaceCapacityValues(fd)
- const [defaultShiftStart,defaultShiftEnd]=dates(fd,'default_shift_start','default_shift_end')
- const {data:workplace,error:workplaceError}=await s.from('workplaces').select('event_id').eq('id',workplaceId).single()
- check(workplaceError);if(!workplace)throw new Error('Werkplek niet gevonden.')
- const {data:updated,error}=await s.from('workplaces').update({
-  name:text.parse(fd.get('name')),
-  description:String(fd.get('description')||'').trim().slice(0,1000)||null,
-  sort_order:z.coerce.number().int().min(0).max(10000).parse(fd.get('sort_order')||0),
-  default_shift_start:defaultShiftStart,
-  default_shift_end:defaultShiftEnd,
-  is_active:fd.get('is_active')==='on',
-  ...capacity,
- }).eq('id',workplaceId).select('id').maybeSingle()
- check(error??(updated?.id!==workplaceId?{code:'CREW_UPDATE_UNCONFIRMED'}:null));await revalidatePath('/workplaces');await revalidatePath('/shifts')
+ const input=parseWorkplaceUpdate(fd)
+ if('code' in input)return {code:input.code}
+ const result=await saveWorkplace(input.id,
+  signal=>s.from('workplaces').select('event_id').eq('id',input.id).retry(false).abortSignal(signal).single(),
+  (id,eventId,signal)=>s.from('workplaces').update(input.values).eq('id',id).eq('event_id',eventId)
+   .select('id').retry(false).abortSignal(signal).maybeSingle())
+ if('saved' in result){await revalidatePath('/workplaces');await revalidatePath('/shifts')}
+ return result
 }
 export async function setEventAvailability(fd:FormData){
  const {s}=await approvedClient()

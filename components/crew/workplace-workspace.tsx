@@ -1,3 +1,5 @@
+import {withRequestDeadline} from '@/lib/request-deadline'
+import {workplaceMaintenanceCopy} from '@/lib/crew/workplace-maintenance'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
 import {responsibleAssignmentFormCopy} from '@/lib/crew/responsible-assignment-result'
 
@@ -48,11 +50,47 @@ function StaffingFields({prefix,minimum=0,target=0,maximum=null}:{prefix:string;
  </div>
 }
 
+type WorkplaceRecord={
+    id:string
+    event_id:string
+    name:string
+    description:string|null
+    sort_order:number
+    is_active:boolean
+    minimum_staff:number
+    target_staff:number
+    maximum_staff:number|null
+    default_shift_start:string|null
+    default_shift_end:string|null
+    events:{name:string;start_at:string;end_at:string}|null
+  }
+const managementFields='id,event_id,name,description,sort_order,is_active,minimum_staff,target_staff,maximum_staff,default_shift_start,default_shift_end'
+
+function WorkplaceEditor({workplace,messages}:{workplace:WorkplaceRecord;messages:ReturnType<typeof workplaceMaintenanceCopy>}){
+ return <details className="mt-3 rounded-xl border p-3">
+   <summary className="cursor-pointer font-semibold">Werkplek bewerken</summary>
+   <ConfirmedWriteForm createAction={updateWorkplace} className="mt-3 grid gap-2" keepValues timeoutMs={15000} messages={messages} submitLabel="WIJZIGINGEN OPSLAAN" submitClassName="rounded-lg border px-3 py-2 font-semibold">
+     <input type="hidden" name="workplace_id" value={workplace.id}/>
+     <label className="grid gap-1 text-sm font-semibold">Werkpleknaam<input name="name" required maxLength={200} defaultValue={workplace.name} className="rounded-lg border bg-background p-2 font-normal"/></label>
+     <label className="grid gap-1 text-sm font-semibold">Omschrijving (optioneel)<textarea name="description" maxLength={1000} defaultValue={workplace.description||''} className="rounded-lg border bg-background p-2 font-normal"/></label>
+     <input type="hidden" name="sort_order" value={workplace.sort_order}/>
+     <div className="grid gap-2 md:grid-cols-2">
+       <DateInput name="default_shift_start" label="Standaard startuur" initial={workplace.default_shift_start||undefined} required/>
+       <DateInput name="default_shift_end" label="Standaard einduur" initial={workplace.default_shift_end||undefined} required/>
+     </div>
+     <p className="text-xs text-muted-foreground">Nieuwe personeelsdiensten op deze werkplek nemen deze uren standaard over.</p>
+     <StaffingFields prefix={'edit-workplace-'+workplace.id} minimum={workplace.minimum_staff} target={workplace.target_staff} maximum={workplace.maximum_staff}/>
+     <label className="flex items-center gap-2 text-sm"><input name="is_active" type="checkbox" defaultChecked={workplace.is_active}/>Actief</label>
+   </ConfirmedWriteForm>
+ </details>
+}
+
 
 export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{searchParams?:Promise<{event?:string;workplace?:string;register?:string}>;workspace?:"crew"|"administration"}){
   const params=searchParams?await searchParams:{}
   const contextHref=(slug:string)=>workspace==="administration"?administrationRoute(slug):"/"+slug
   const locale=await requestUiLocale()
+  const maintenanceCopy=workplaceMaintenanceCopy(locale)
   const responsibilityCopy=responsibleAssignmentFormCopy(locale)
   const s=await createClient()
   const current=await getCurrentUser()
@@ -67,20 +105,9 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
 
   let events:Array<{id:string;name:string}>=[]
   let catalogWorkplaces:Array<{id:string;name:string;description:string|null;sort_order:number}>=[]
-  let workplaces:Array<{
-    id:string
-    event_id:string
-    name:string
-    description:string|null
-    sort_order:number
-    is_active:boolean
-    minimum_staff:number
-    target_staff:number
-    maximum_staff:number|null
-    default_shift_start:string|null
-    default_shift_end:string|null
-    events:{name:string;start_at:string;end_at:string}|null
-  }>=[]
+  let workplaces:WorkplaceRecord[]=[]
+  let inactiveWorkplaces:WorkplaceRecord[]=[]
+  let inactiveWorkplacesFailed=false
   let assignedCrew:Array<{
     id:string
     full_name:string|null
@@ -114,15 +141,19 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       {data:responsibleRows,error:responsibleRowsError},
       {data:availabilityRows},
       {data:artistRows},
+      inactiveRows,
     ]=await Promise.all([
       s.from('events').select('id,name,start_at,end_at').neq('status','archived').order('start_at'),
       s.from('workplace_catalog').select('id,name,description,sort_order').eq('is_active',true).order('sort_order').order('name'),
-      s.from('workplaces').select('id,event_id,name,description,sort_order,is_active,minimum_staff,target_staff,maximum_staff,default_shift_start,default_shift_end').eq('is_active',true).order('sort_order'),
+      s.from('workplaces').select(managementFields).eq('is_active',true).order('sort_order'),
       s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').neq('status','cancelled').neq('response_status','declined').order('scheduled_start'),
       s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,role').eq('approved',true).order('full_name'),
       s.from('responsible_assignments').select('workplace_id,user_id'),
       s.from('event_availability').select('event_id,user_id,response,setup_available,breakdown_available').or('response.eq.can,setup_available.eq.true,breakdown_available.eq.true'),
       s.from('event_guestlist_entries').select('id,event_id,name').eq('entry_type','artist').eq('is_active',true).order('name'),
+      withRequestDeadline(3500,signal=>s.from('workplaces').select(`${managementFields},events!inner(status)`)
+        .eq('is_active',false).neq('events.status','archived').order('sort_order').order('id')
+        .retry(false).abortSignal(signal)).catch(()=>null),
     ])
     if(eventRowsError)throw new Error('Evenementen konden niet worden geladen: '+eventRowsError.message)
     if(workplaceRowsError)throw new Error('Werkplaatsen konden niet worden geladen: '+workplaceRowsError.message)
@@ -130,6 +161,11 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     catalogWorkplaces=catalogRows||[]
     const adminEventById=new Map((eventRows||[]).map(event=>[event.id,{name:event.name,start_at:event.start_at,end_at:event.end_at}]))
     workplaces=(workplaceRows||[]).map(workplace=>({...workplace,events:adminEventById.get(workplace.event_id)||null}))
+    inactiveWorkplacesFailed=!inactiveRows||Boolean(inactiveRows.error)||!Array.isArray(inactiveRows.data)
+    if(!inactiveWorkplacesFailed&&inactiveRows?.data)inactiveWorkplaces=inactiveRows.data.flatMap(workplace=>{
+      const event=adminEventById.get(workplace.event_id)
+      return event&&workplace.is_active===false?[{...workplace,events:event}]:[]
+    })
     const verifiedShifts=!shiftRowsError&&Array.isArray(shiftRows)?shiftRows:null
     shiftsLoaded=verifiedShifts!==null
     const verifiedResponsible=!responsibleRowsError&&Array.isArray(responsibleRows)?responsibleRows:null
@@ -565,23 +601,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
           </div>
 
           {isAdmin&&<AdminOnly>
-            <details className="mt-3 rounded-xl border p-3">
-              <summary className="cursor-pointer font-semibold">Werkplek bewerken</summary>
-              <form action={updateWorkplace} className="mt-3 grid gap-2">
-                <input type="hidden" name="workplace_id" value={workplace.id}/>
-                <label className="grid gap-1 text-sm font-semibold">Werkpleknaam<input name="name" required maxLength={200} defaultValue={workplace.name} className="rounded-lg border bg-background p-2 font-normal"/></label>
-                <label className="grid gap-1 text-sm font-semibold">Omschrijving (optioneel)<textarea name="description" maxLength={1000} defaultValue={workplace.description||''} className="rounded-lg border bg-background p-2 font-normal"/></label>
-                <input type="hidden" name="sort_order" value={workplace.sort_order}/>
-                <div className="grid gap-2 md:grid-cols-2">
-                  <DateInput name="default_shift_start" label="Standaard startuur" initial={workplace.default_shift_start||undefined} required/>
-                  <DateInput name="default_shift_end" label="Standaard einduur" initial={workplace.default_shift_end||undefined} required/>
-                </div>
-                <p className="text-xs text-muted-foreground">Nieuwe personeelsdiensten op deze werkplek nemen deze uren standaard over.</p>
-                                <StaffingFields prefix={'edit-workplace-'+workplace.id} minimum={workplace.minimum_staff} target={workplace.target_staff} maximum={workplace.maximum_staff}/>
-                <label className="flex items-center gap-2 text-sm"><input name="is_active" type="checkbox" defaultChecked={workplace.is_active}/>Actief</label>
-                <button className="rounded-lg border px-3 py-2 font-semibold">WIJZIGINGEN OPSLAAN</button>
-              </form>
-            </details>
+            <WorkplaceEditor workplace={workplace} messages={maintenanceCopy}/>
           </AdminOnly>}
 
           {isAdmin&&<div className="mt-3 space-y-2"><p className="text-xs font-semibold text-muted-foreground">Werkplekmodules — context blijft automatisch behouden.</p><div className="flex flex-wrap gap-2">
@@ -690,6 +710,22 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
         </article>
       })}
     </div>
+
+    {isAdmin&&<AdminOnly>
+      {inactiveWorkplacesFailed&&<div data-workplace-maintenance-failure data-no-translate className="space-y-2 rounded-xl border p-4">
+        <p role="status">{maintenanceCopy.failed}</p>
+        <a href="" className="underline">{maintenanceCopy.refresh}</a>
+      </div>}
+      {inactiveWorkplaces.length>0&&<section data-workplace-maintenance className="space-y-3 rounded-xl border p-4">
+        <h2 data-no-translate className="text-xl font-black">{maintenanceCopy.title}</h2>
+        <p data-no-translate className="text-sm text-muted-foreground">{maintenanceCopy.help}</p>
+        {inactiveWorkplaces.map(workplace=><article key={workplace.id} id={'workplace-'+workplace.id} data-inactive-workplace className="rounded-xl border p-3">
+          <b data-workplace-name data-no-translate>{workplace.name}</b>
+          <p data-no-translate className="text-sm text-muted-foreground">{workplace.events?.name}</p>
+          <WorkplaceEditor workplace={workplace} messages={maintenanceCopy}/>
+        </article>)}
+      </section>}
+    </AdminOnly>}
 
     {!workplaces.length&&<p className="rounded-xl border p-4 text-muted-foreground">{isAdmin?'Geen actieve werkplaatsen gevonden voor de beschikbare evenementen.':'Geen toegewezen werkplaatsen beschikbaar.'}</p>}
   </main>

@@ -1,3 +1,6 @@
+import {saveWorkplace} from "../../../lib/crew/workplace-maintenance.ts"
+import {PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
+import {parseWorkplaceUpdate} from "../shared/workplace-update-form.ts"
 import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedMessage} from '../../../lib/events/event-configuration-receipt.ts'
 // Eighth source-exact original action wave: event creation, safe staffing,
 // responsible coverage and lifecycle state. Same screens; QA writes disabled.
@@ -193,18 +196,13 @@ export async function megaCrewEventResponse(
     break
    }
    case "updateWorkplace":{
-    const workplace=uuid(fd.get("workplace_id"))
-    const {data,error}=await client.from("workplaces").select("event_id").eq("id",workplace).single()
-    if(error||!data)throw Error("Workplace missing")
-    const [start,end]=dates(fd,"default_shift_start","default_shift_end")
-    const {data:updated,error:updateError}=await client.from("workplaces").update({
-     name:title.parse(fd.get("name")),description:option(fd,"description",1000)||null,
-     sort_order:num().parse(fd.get("sort_order")||0),
-     default_shift_start:start,default_shift_end:end,is_active:fd.get("is_active")==="on",
-     ...capacities(fd)
-    }).eq("id",workplace).select("id").maybeSingle()
-    if(updateError||updated?.id!==workplace)throw Error("Workplace update unconfirmed")
-    break
+    const input=parseWorkplaceUpdate(fd)
+    if("code" in input)return done({code:input.code},false)
+    const result=await saveWorkplace(input.id,
+     signal=>client.from("workplaces").select("event_id").eq("id",input.id).retry(false).abortSignal(signal).single(),
+     (id,eventId,signal)=>client.from("workplaces").update(input.values).eq("id",id).eq("event_id",eventId)
+      .select("id").retry(false).abortSignal(signal).maybeSingle(),req.signal)
+    return done(result,"saved" in result)
    }
    case "addEventMember":await addMember(fd,client,false);break
    case "addAvailableEventMembers":await addMember(fd,client,true);break
@@ -219,6 +217,7 @@ export async function megaCrewEventResponse(
   }
   return done()
  }catch(error){
+  if(error instanceof PlatformOperationFailure)return platformOperationFailure(req,error)
   if(error instanceof ResponsibleAssignmentFailure)return responsibleAssignmentFailure(req,error)
   if(selected.endsWith("WithState"))
    return done({error:selected.includes("restore")?"Evenement herstellen mislukt.":"Evenement archiveren mislukt."})
