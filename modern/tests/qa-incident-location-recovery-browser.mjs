@@ -26,10 +26,10 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
  }}]})
 const bundle=outputFiles.find(file=>!file.path.endsWith('.map')),evidence=plan.track(outputFiles)
 const copy={
- nl:['Urgent versturen','Melding op dit toestel bewaard','De melding kon niet worden bewaard'],
- fr:['Envoyer en urgence','Signalement enregistré sur cet appareil','Le signalement n’a pas pu être enregistré'],
- en:['Send urgent report','Report saved on this device','The report could not be saved'],
- de:['Dringende Meldung senden','Meldung auf diesem Gerät gespeichert','Die Meldung konnte nicht gespeichert werden'],
+ nl:['Urgent versturen','Melding op dit toestel bewaard','De melding kon niet worden bewaard','Bijlage verwijderen'],
+ fr:['Envoyer en urgence','Signalement enregistré sur cet appareil','Le signalement n’a pas pu être enregistré','Retirer la pièce jointe'],
+ en:['Send urgent report','Report saved on this device','The report could not be saved','Remove attachment'],
+ de:['Dringende Meldung senden','Meldung auf diesem Gerät gespeichert','Die Meldung konnte nicht gespeichert werden','Anhang entfernen'],
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
@@ -61,7 +61,7 @@ try{
    const tap=target=>mobile?target.tap():target.click()
    const button=page.locator('[data-action="incident-submit"]')
    const message=page.locator('textarea[name="message"]')
-   const [label,saved,failed]=copy[locale]
+   const [label,saved,failed,remove]=copy[locale]
    assert.equal(await button.textContent(),label)
    const status=page.locator('[role="status"]')
    const send=async(count)=>{
@@ -110,6 +110,14 @@ try{
    await status.filter({hasText:failed}).waitFor()
    assert.equal(await message.inputValue(),'  Fixture incident  ')
    assert.equal(await page.evaluate(()=>window.refreshed),5)
+   const file=page.locator('input[type="file"]')
+   await file.setInputFiles({name:'unavailable.png',mimeType:'image/png',buffer:Buffer.from('fixture')})
+   const removeButton=page.getByRole('button',{name:remove,exact:true})
+   await tap(removeButton)
+   assert.equal(await file.evaluate(el=>el.files.length),0)
+   assert.equal(await message.inputValue(),'  Fixture incident  ')
+   assert.equal(await removeButton.count(),0)
+   assert.equal((await queued()).length,6,'Removing a draft attachment must not submit the form')
    await evidence?.finish(page)
    await page.goto(origin+'/incidents#no-event')
    await page.reload()

@@ -27,6 +27,13 @@ const metadata={nl:'Technisch · Hoog',fr:'Technique · Élevée',en:'Technical 
 const emergencyDeadlineOnly=process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_ONLY==='1'
 const listDeadlineOnly=process.env.UPT_INCIDENT_LIST_DEADLINE_ONLY==='1'
 const deadlineBefore=process.env.UPT_INCIDENT_LIST_DEADLINE_BEFORE==='1'||process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_BEFORE==='1'
+const removeAttachmentOnly=process.env.UPT_INCIDENT_REMOVE_ATTACHMENT==='1'
+const attachmentCopy={
+ nl:['Bijlage verwijderen','De melding kon niet worden bewaard','Melding op dit toestel bewaard'],
+ fr:['Retirer la pièce jointe','Le signalement n’a pas pu être enregistré','Signalement enregistré sur cet appareil'],
+ en:['Remove attachment','The report could not be saved','Report saved on this device'],
+ de:['Anhang entfernen','Die Meldung konnte nicht gespeichert werden','Meldung auf diesem Gerät gespeichert'],
+}
 const malformedHelpOnly=process.env.UPT_INCIDENT_MALFORMED_HELP==='1'
 const malformedHelpBefore=malformedHelpOnly&&process.env.UPT_INCIDENT_MALFORMED_HELP_BEFORE==='1'
 const malformedEmergencyOnly=process.env.UPT_INCIDENT_MALFORMED_EMERGENCY==='1'
@@ -190,6 +197,55 @@ try{
     }
     const target=origin+'/incidents'+query
     const office=origin+'/portals/administration/modules/incidents'+query+'&help=1'
+    if(removeAttachmentOnly){
+     role='staff'
+     const formUrl=origin+'/incidents'
+     await start(formUrl)
+     const form=page.locator('form').filter({has:page.locator('[data-action="incident-submit"]')})
+     const input=form.locator('input[type="file"]'), message=form.locator('textarea[name="message"]')
+     const submit=form.locator('[data-action="incident-submit"]')
+     const [remove,failed,saved]=attachmentCopy[locale]
+     const removeButton=form.getByRole('button',{name:remove,exact:true})
+     const fixtureText='Synthetic report: remove unusable attachment'
+     await message.fill(fixtureText)
+     await form.locator('select[name="urgency"]').selectOption('high')
+     await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false}))
+     assert.equal(await removeButton.count(),0)
+     await input.setInputFiles({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)})
+     await touch(submit)
+     await form.getByRole('status').filter({hasText:failed}).waitFor()
+     assert.equal(await message.inputValue(),fixtureText)
+     await touch(removeButton)
+     assert.equal(await input.evaluate(el=>el.files.length),0)
+     assert.equal(await input.evaluate(el=>el===document.activeElement),true)
+     assert.equal(await message.inputValue(),fixtureText)
+     assert.equal(await form.locator('select[name="urgency"]').inputValue(),'high')
+     assert.equal(await removeButton.count(),0)
+     await touch(submit)
+     await form.getByRole('status').filter({hasText:saved}).waitFor()
+     const [operations,uploads]=await page.evaluate(()=>new Promise((resolve,reject)=>{
+      const req=indexedDB.open('uptilldawn-operations',2)
+      req.onerror=()=>reject(req.error)
+      req.onsuccess=()=>{
+       const db=req.result, tx=db.transaction(['operations','uploads'])
+       const a=tx.objectStore('operations').getAll(), b=tx.objectStore('uploads').getAll()
+       tx.onerror=()=>reject(tx.error)
+       tx.oncomplete=()=>{db.close();resolve([a.result,b.result])}
+      }
+     }))
+     assert.deepEqual(uploads,[])
+     assert.equal(operations.length,1)
+     assert.equal(operations[0].userId,actorId)
+     assert.equal(operations[0].type,'incident')
+     assert.deepEqual(operations[0].payload,{event_id:two,workplace_id:workplace,message:fixtureText,
+      category:'general',urgency:'high',people_involved:''})
+     assert.equal(await message.inputValue(),'')
+     assert.equal(page.url(),formUrl)
+     assert.deepEqual(writes,[])
+     await evidence?.finish(page)
+     console.log('PASS routed incident attachment removal preserves draft and queues exactly one text report',locale,mobile?'mobile':'desktop')
+     return
+    }
     if(malformedHelpOnly){
      const promotion=origin+'/portals/promotion/help'
      const scenarios=malformedHelpBefore?[['staff',target,'incidents','list'],['staff',promotion,'upt_current_work_context','context']]:

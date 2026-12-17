@@ -33,10 +33,10 @@ type WorkplaceContext = {
 }
 
 const fieldLabels={
- nl:{heading:'Urgent melden',event:'Evenement',selectEvent:'Selecteer evenement',noEvent:'Er is geen beschikbaar evenement voor deze melding.',workplace:'Werkplek (optioneel)',noWorkplace:'Geen specifieke werkplek',people:'Betrokken personen (optioneel)',message:'Wat is er aan de hand?',category:'Categorie',categories:['Algemeen','Medisch','Veiligheid','Beveiliging','Materiaal','Technisch','Personeel'],urgency:'Urgentie',priorities:['Normaal','Hoog','Urgent'],media:'Optionele foto of video',limits:'Foto maximaal 10 MB · video maximaal 50 MB.',saving:'Bewaren…',send:'Urgent versturen',required:'Beschrijf eerst wat er aan de hand is.',saved:'Melding op dit toestel bewaard. Bekijk de wachtrij voor de verzendstatus.',failed:'De melding kon niet worden bewaard. Controleer het bestand indien toegevoegd en probeer opnieuw.'},
- fr:{heading:'Signaler en urgence',event:'Événement',selectEvent:'Choisir un événement',noEvent:'Aucun événement n’est disponible pour ce signalement.',workplace:'Poste de travail (facultatif)',noWorkplace:'Aucun poste précis',people:'Personnes impliquées (facultatif)',message:'Que se passe-t-il ?',category:'Catégorie',categories:['Général','Médical','Sécurité','Sûreté','Matériel','Technique','Personnel'],urgency:'Urgence',priorities:['Normale','Élevée','Urgente'],media:'Photo ou vidéo facultative',limits:'Photo : 10 Mo max. · Vidéo : 50 Mo max.',saving:'Enregistrement…',send:'Envoyer en urgence',required:'Décrivez d’abord ce qui se passe.',saved:'Signalement enregistré sur cet appareil. Consultez la file d’attente pour connaître son état d’envoi.',failed:'Le signalement n’a pas pu être enregistré. Vérifiez le fichier joint, le cas échéant, puis réessayez.'},
- en:{heading:'Urgent report',event:'Event',selectEvent:'Select an event',noEvent:'No event is available for this report.',workplace:'Workplace (optional)',noWorkplace:'No specific workplace',people:'People involved (optional)',message:'What is happening?',category:'Category',categories:['General','Medical','Safety','Security','Equipment','Technical','Staff'],urgency:'Urgency',priorities:['Normal','High','Urgent'],media:'Optional photo or video',limits:'Photo up to 10 MB · video up to 50 MB.',saving:'Saving…',send:'Send urgent report',required:'Describe what is happening first.',saved:'Report saved on this device. Check the queue for delivery status.',failed:'The report could not be saved. Check the attachment, if any, and try again.'},
- de:{heading:'Dringende Meldung',event:'Veranstaltung',selectEvent:'Veranstaltung auswählen',noEvent:'Für diese Meldung ist keine Veranstaltung verfügbar.',workplace:'Arbeitsplatz (optional)',noWorkplace:'Kein bestimmter Arbeitsplatz',people:'Beteiligte Personen (optional)',message:'Was ist passiert?',category:'Kategorie',categories:['Allgemein','Medizinisch','Arbeitssicherheit','Sicherheitsdienst','Material','Technik','Personal'],urgency:'Dringlichkeit',priorities:['Normal','Hoch','Dringend'],media:'Optionales Foto oder Video',limits:'Foto bis zu 10 MB · Video bis zu 50 MB.',saving:'Wird gespeichert…',send:'Dringende Meldung senden',required:'Beschreibe zuerst, was passiert ist.',saved:'Meldung auf diesem Gerät gespeichert. Prüfe den Versandstatus in der Warteschlange.',failed:'Die Meldung konnte nicht gespeichert werden. Prüfe gegebenenfalls den Anhang und versuche es erneut.'},
+ nl:{heading:'Urgent melden',event:'Evenement',selectEvent:'Selecteer evenement',noEvent:'Er is geen beschikbaar evenement voor deze melding.',workplace:'Werkplek (optioneel)',noWorkplace:'Geen specifieke werkplek',people:'Betrokken personen (optioneel)',message:'Wat is er aan de hand?',category:'Categorie',categories:['Algemeen','Medisch','Veiligheid','Beveiliging','Materiaal','Technisch','Personeel'],urgency:'Urgentie',priorities:['Normaal','Hoog','Urgent'],media:'Optionele foto of video',removeMedia:'Bijlage verwijderen',limits:'Foto maximaal 10 MB · video maximaal 50 MB.',saving:'Bewaren…',send:'Urgent versturen',required:'Beschrijf eerst wat er aan de hand is.',saved:'Melding op dit toestel bewaard. Bekijk de wachtrij voor de verzendstatus.',failed:'De melding kon niet worden bewaard. Controleer of verwijder de bijlage, als je er een hebt toegevoegd, en probeer opnieuw.'},
+ fr:{heading:'Signaler en urgence',event:'Événement',selectEvent:'Choisir un événement',noEvent:'Aucun événement n’est disponible pour ce signalement.',workplace:'Poste de travail (facultatif)',noWorkplace:'Aucun poste précis',people:'Personnes impliquées (facultatif)',message:'Que se passe-t-il ?',category:'Catégorie',categories:['Général','Médical','Sécurité','Sûreté','Matériel','Technique','Personnel'],urgency:'Urgence',priorities:['Normale','Élevée','Urgente'],media:'Photo ou vidéo facultative',removeMedia:'Retirer la pièce jointe',limits:'Photo : 10 Mo max. · Vidéo : 50 Mo max.',saving:'Enregistrement…',send:'Envoyer en urgence',required:'Décrivez d’abord ce qui se passe.',saved:'Signalement enregistré sur cet appareil. Consultez la file d’attente pour connaître son état d’envoi.',failed:'Le signalement n’a pas pu être enregistré. Vérifiez ou retirez la pièce jointe, le cas échéant, puis réessayez.'},
+ en:{heading:'Urgent report',event:'Event',selectEvent:'Select an event',noEvent:'No event is available for this report.',workplace:'Workplace (optional)',noWorkplace:'No specific workplace',people:'People involved (optional)',message:'What is happening?',category:'Category',categories:['General','Medical','Safety','Security','Equipment','Technical','Staff'],urgency:'Urgency',priorities:['Normal','High','Urgent'],media:'Optional photo or video',removeMedia:'Remove attachment',limits:'Photo up to 10 MB · video up to 50 MB.',saving:'Saving…',send:'Send urgent report',required:'Describe what is happening first.',saved:'Report saved on this device. Check the queue for delivery status.',failed:'The report could not be saved. Check or remove the attachment, if any, and try again.'},
+ de:{heading:'Dringende Meldung',event:'Veranstaltung',selectEvent:'Veranstaltung auswählen',noEvent:'Für diese Meldung ist keine Veranstaltung verfügbar.',workplace:'Arbeitsplatz (optional)',noWorkplace:'Kein bestimmter Arbeitsplatz',people:'Beteiligte Personen (optional)',message:'Was ist passiert?',category:'Kategorie',categories:['Allgemein','Medizinisch','Arbeitssicherheit','Sicherheitsdienst','Material','Technik','Personal'],urgency:'Dringlichkeit',priorities:['Normal','Hoch','Dringend'],media:'Optionales Foto oder Video',removeMedia:'Anhang entfernen',limits:'Foto bis zu 10 MB · Video bis zu 50 MB.',saving:'Wird gespeichert…',send:'Dringende Meldung senden',required:'Beschreibe zuerst, was passiert ist.',saved:'Meldung auf diesem Gerät gespeichert. Prüfe den Versandstatus in der Warteschlange.',failed:'Die Meldung konnte nicht gespeichert werden. Prüfe oder entferne gegebenenfalls den Anhang und versuche es erneut.'},
 } as const
 const categories=['general','medical','safety','security','equipment','technical','staff'] as const
 const priorities=['normal','high','urgent'] as const
@@ -62,7 +62,7 @@ export function IncidentForm({
   const [eventId,setEventId]=useState(defaultEventId||'')
   const [workplaceId,setWorkplaceId]=useState(defaultWorkplaceId||'')
   const [file,setFile]=useState<File|null>(null)
-  const [fileKey,setFileKey]=useState(0)
+  const fileInput=useRef<HTMLInputElement>(null)
   const router=useRouter()
   const labels=fieldLabels[locale]
 
@@ -99,7 +99,7 @@ export function IncidentForm({
       return
     }finally{submitting.current=false;setBusy(false)}
     form.reset()
-    setFile(null);setFileKey(k=>k+1)
+    setFile(null)
     setStatus(labels.saved)
     router.refresh()
   }}>
@@ -147,9 +147,15 @@ export function IncidentForm({
       <textarea name="message" required maxLength={4000} className="min-h-28 w-full rounded-lg border bg-background p-3"/>
     </label>
     <label className="block text-sm">{labels.media}
-      <input key={fileKey} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" onChange={e=>setFile(e.target.files?.[0]||null)} className="mt-1 block w-full rounded-lg border bg-background p-3"/>
+      <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" onChange={e=>setFile(e.target.files?.[0]||null)} className="mt-1 block w-full rounded-lg border bg-background p-3"/>
       <span className="mt-1 block text-xs text-muted-foreground">{labels.limits}</span>
     </label>
+    {file&&<button type="button" className="rounded-lg border px-3 py-2" onClick={()=>{
+      if(!fileInput.current)return
+      fileInput.current.value=''
+      setFile(null)
+      fileInput.current.focus()
+    }}>{labels.removeMedia}</button>}
     <button data-action="incident-submit" disabled={busy} className="w-full rounded-xl bg-red-600 p-4 font-black text-white">{busy?labels.saving:labels.send}</button>
     </fieldset>
     {status&&<p role="status">{status}</p>}
