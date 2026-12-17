@@ -10,12 +10,9 @@ import {PlatformAiAssistant} from '@/components/admin/platform-ai-assistant'
 import {requestUiLocale} from '@/lib/server-locale'
 import {guestlistFieldCopy,guestlistScopeCopy} from '@/lib/events/guestlist-scope-copy'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {guestlistRequestedEvent,observeGuestlistAssignments,observeGuestlistEvents,observeGuestlistShifts} from '@/lib/events/guestlist-event-scope'
 
 export const dynamic='force-dynamic'
-
-type EventRow={id:string;name:string;status:string;start_at:string;end_at:string}
-
-const eventIdPattern=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 const readGuestlist=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
   withRequestDeadline(4200,load).catch(()=>null)
@@ -38,7 +35,7 @@ export default async function GuestlistPage({
   const params=await searchParams
   const isAdmin=current.isAdmin===true
 
-  let events:EventRow[]=[]
+  let events:NonNullable<ReturnType<typeof observeGuestlistEvents>>=[]
   let eventLoadError=false
   let ownShifts:Array<{event_id:string;scheduled_start:string;scheduled_end:string;status:string;response_status:string}>=[]
   let ownResponsible:Array<{event_id:string}>=[]
@@ -46,8 +43,9 @@ export default async function GuestlistPage({
   if(isAdmin){
     const result=await readGuestlist(signal=>s.from('events').select('id,name,status,start_at,end_at')
       .neq('status','archived').order('start_at').abortSignal(signal))
-    eventLoadError=!!result?.error||!Array.isArray(result?.data)
-    if(!eventLoadError)events=result!.data as EventRow[]
+    const verified=observeGuestlistEvents(result)
+    eventLoadError=verified===null
+    if(verified)events=verified
   }else{
     const [shiftResult,responsibleResult,memberResult]=await Promise.all([
       readGuestlist(signal=>s.from('shifts').select('event_id,scheduled_start,scheduled_end,status,response_status')
@@ -55,25 +53,25 @@ export default async function GuestlistPage({
       readGuestlist(signal=>s.from('responsible_assignments').select('event_id').eq('user_id',current.id).abortSignal(signal)),
       readGuestlist(signal=>s.from('event_members').select('event_id').eq('user_id',current.id).abortSignal(signal)),
     ])
-    eventLoadError=[shiftResult,responsibleResult,memberResult].some(result=>result?.error||!Array.isArray(result?.data))
-    ownShifts=Array.isArray(shiftResult?.data)?shiftResult.data:[]
-    ownResponsible=Array.isArray(responsibleResult?.data)?responsibleResult.data:[]
-    const ids=[...new Set([
-      ...ownShifts.map(row=>row.event_id),
-      ...ownResponsible.map(row=>row.event_id),
-      ...(Array.isArray(memberResult?.data)?memberResult.data:[]).map(row=>row.event_id),
-    ])]
+    const shifts=observeGuestlistShifts(shiftResult), responsible=observeGuestlistAssignments(responsibleResult)
+    const members=observeGuestlistAssignments(memberResult)
+    eventLoadError=shifts===null||responsible===null||members===null
+    ownShifts=(shifts??[]).filter(row=>row.status!=='cancelled'&&row.response_status!=='declined')
+    ownResponsible=responsible??[]
+    const allowed=new Set([...ownShifts,...ownResponsible,...(members??[])].map(row=>row.event_id))
+    const ids=[...allowed]
     if(!eventLoadError&&ids.length){
       const result=await readGuestlist(signal=>s.from('events').select('id,name,status,start_at,end_at')
         .in('id',ids).neq('status','archived').order('start_at').abortSignal(signal))
-      eventLoadError=!!result?.error||!Array.isArray(result?.data)
-      if(!eventLoadError)events=result!.data as EventRow[]
+      const verified=observeGuestlistEvents(result,allowed)
+      eventLoadError=verified===null
+      if(verified)events=verified
     }
   }
 
   // Opening a link is not permission to move the operator to a different guest list.
   const eventRequested=params.event!==undefined
-  const requestedEvent=typeof params.event==='string'&&eventIdPattern.test(params.event)?params.event.toLowerCase():null
+  const requestedEvent=guestlistRequestedEvent(params.event)
   const selected=eventLoadError?null:eventRequested?events.find(event=>event.id===requestedEvent)??null:events[0]??null
   if(!selected){
     const copy=guestlistScopeCopy[await requestUiLocale()]
