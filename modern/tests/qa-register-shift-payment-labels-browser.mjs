@@ -86,6 +86,11 @@ try{
     await page.waitForFunction(()=>typeof window.finishRead==='function')
     assert.equal(await refresh.count(),1,'The reload control must stay mounted while a read is pending')
     assert.equal(await refresh.getAttribute('aria-disabled'),'true')
+    const pending=page.locator('[data-staff-shift-total="loading"]')
+    await pending.waitFor()
+    assert.equal(await pending.getAttribute('aria-busy'),'true')
+    if(station==='bar')assert.equal(await pending.locator('[data-staff-shift-vouchers]').textContent(),num(3.5))
+    else assert.equal(await pending.locator('[data-staff-shift-cash]').textContent(),euro(station==='tokens'?15:12.4))
     if(!mobile)assert.equal(await refresh.evaluate(e=>document.activeElement===e),true,'The reload button must retain keyboard focus')
     await page.keyboard.press('Enter')
     assert.equal(await page.evaluate(()=>window.shiftReads),2,'No second read while the first is pending')
@@ -109,7 +114,7 @@ try{
      assert.equal(await page.evaluate(()=>window.mutations),0)
     }
     await evidence?.finish(page)
-    console.log(JSON.stringify({locale,mobile,station,correctPaymentLabels:true,readOnlyRecovery:true,stableReloadControl:true}))
+    console.log(JSON.stringify({locale,mobile,station,correctPaymentLabels:true,readOnlyRecovery:true,stableReloadControl:true,confirmedTotalsVisibleDuringRefresh:true}))
    }finally{await context.close()}
   }
  evidence?.write()
