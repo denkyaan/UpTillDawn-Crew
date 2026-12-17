@@ -3,12 +3,13 @@ import assert from 'node:assert/strict'
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {buildControlLedger,exactSourceControlId} from '../scripts/qa-control-ledger.mjs'
+import {createControlLedgerBuilder,exactSourceControlId} from '../scripts/qa-control-ledger.mjs'
 import {createControlProbe} from '../scripts/qa-control-browser-probe.mjs'
 
 const binding={validatedSha:'c'.repeat(40),runId:'53',runAttempt:'1'}
 const standalone={...binding,scope:'local-next-vite-browser-with-native-read-adapter',rows:[{role:'staff',path:'/login/staff',device:'desktop',language:'nl',kind:'public-entry',viewState:'anonymous-screen'}]}
 const backend={...binding,scope:'disposable-loopback-native-handlers-with-signed-users',operations:[{id:'one',outcome:'positive',persistenceVerified:true}]}
+const buildControlLedger=createControlLedgerBuilder()
 const noClicks=buildControlLedger({binding,screens:standalone,actionMatrix:backend})
 const route=noClicks.routes.find(r=>r.route==='/login/:portal')??noClicks.routes.find(r=>r.route==='/login/staff')??noClicks.routes.find(r=>r.route==='/login')
 const candidate=noClicks.controls.find(c=>route.candidateIds.includes(c.id)&&c.kind==='button')
@@ -109,4 +110,20 @@ test('all eight signed Office navigation proofs map to unique source controls on
   const allowed=noClicks.routes.find(r=>r.route===exact)??noClicks.routes.find(r=>r.route==='/portals/administration/modules/:slug')
   assert.ok(allowed?.candidateIds.includes(ids[index]),exact+' '+ids[index])
  }
+})
+
+test('reusing a source snapshot never reuses observations or mutable returned records',()=>{
+ const first=buildControlLedger({binding,screens:standalone,interactive:artifact([scenario])})
+ const found=first.controls.find(control=>control.id===candidate.id)
+ const expected=found.identity.id
+ found.identity.id='mutated'
+ found.handlers.push('synthetic-mutation')
+ first.routes.find(r=>r.route===route.route).candidateIds.length=0
+ const second=buildControlLedger({binding})
+ assert.equal(second.counts.sourceControlsWithVerifiedInteraction,0)
+ const record=second.controls.find(control=>control.id===candidate.id)
+ assert.equal(record.identity.id,expected)
+ assert.equal(record.handlers.includes('synthetic-mutation'),false)
+ assert.ok(second.routes.find(r=>r.route===route.route).candidateIds.includes(candidate.id))
+ assert.ok(second.routes.every(r=>r.executed.length===0&&r.pageObservations.length===0))
 })
