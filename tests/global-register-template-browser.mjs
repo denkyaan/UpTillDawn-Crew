@@ -15,7 +15,7 @@ const plan=browserEvidencePlan({root,fixture:'register-layout-templates',bundleU
 
 const stores={bar:[],merch:[]}
 const writes=[],saveAttempts=[]
-let sequence=0
+let sequence=0,failedPhotoReads=0
 const fixture={name:'register-layouts-fixture',setup(b){
  b.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'test-rpc',namespace:'register'}))
  b.onLoad({filter:/.*/,namespace:'register'},()=>({contents:`export const createClient=()=>({rpc:(name,body)=>{
@@ -47,7 +47,10 @@ const server=createServer(async(req,res)=>{
   if(p.p_event!==undefined||p.p_inventory!==undefined)return reply(null,{code:'invalid-scope'})
   if(name==='upt_register_layout_library_list')return reply(station.map(header))
   if(name==='upt_register_layout_library_load')return found?reply({...header(found),station:found.station,tiles:found.tiles.map(({photo,...tile})=>({...tile,hasPhoto:Boolean(photo),matchState:tile.stockName==='Cola'?'matched':'pending'}))}):reply(null,{code:'missing'})
-  if(name==='upt_register_layout_library_photos')return reply(Object.fromEntries(found.tiles.filter(t=>p.p_items.includes(t.id)&&t.photo).map(t=>[t.id,t.photo])))
+  if(name==='upt_register_layout_library_photos'){
+   if(found.name==='Weekendbar'&&failedPhotoReads===0){failedPhotoReads++;return reply(null,{code:'503'})}
+   return reply(Object.fromEntries(found.tiles.filter(t=>p.p_items.includes(t.id)&&t.photo).map(t=>[t.id,t.photo])))
+  }
   if(name==='upt_register_layout_library_save'){
    saveAttempts.push(p)
    if(found&&found.revision!==p.p_revision)return reply(null,{code:'40001'})
@@ -112,7 +115,8 @@ try{
  assert.equal(hdr.tiles[1].stockName,undefined)
  const cola=grid.getByRole('button',{name:'Cola met foto',exact:true})
  assert.equal(await cola.evaluate(b=>b.style.getPropertyValue('--product-accent')),'#cc3355')
- await cola.locator('img').waitFor()
+ assert.equal(failedPhotoReads,1,'simulate an unavailable photo read after the save was confirmed')
+ await cola.locator('img').waitFor({timeout:3000})
  assert.equal(await cola.locator('img').evaluate(i=>i.complete&&i.naturalWidth===32),true)
  await desktop.getByRole('button',{name:'Nieuwe indeling',exact:true}).click()
  await name.fill('Zomerbar')

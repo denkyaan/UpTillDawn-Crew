@@ -163,7 +163,15 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
    }
    const layouts=current.layouts.filter(x=>x.id!==saved.id).map(x=>saved.isDefault?{...x,isDefault:false}:x)
    const fallback={...draft,...saved,dirty:false,tiles:draft.tiles.map(tile=>({...tile,photo:undefined}))}
-   const verified=await load(saved.id,station).then(value=>({...value,key:draft.key})).catch(()=>fallback)
+   const verified=await load(saved.id,station).then(value=>{
+    // The exact save receipt includes the new photos. Keep those previews if
+    // their separate read is unavailable, but never mix in a newer revision.
+    if(value.revision===saved.revision){
+     const uploaded=new Map(draft.tiles.filter(tile=>tile.photo).map(tile=>[tile.id,tile.imageSrc]))
+     value.tiles=value.tiles.map(tile=>tile.imageSrc||!uploaded.has(tile.id)?tile:{...tile,imageSrc:uploaded.get(tile.id)})
+    }
+    return {...value,key:draft.key}
+   }).catch(()=>fallback)
    setLibrary({station,layouts:[...layouts,saved].sort((a,b)=>a.name.localeCompare(b.name,locale)),draft:verified})
    setStatus(layoutStatus.saved)
   }catch{setStatus(layoutStatus.unconfirmed)}

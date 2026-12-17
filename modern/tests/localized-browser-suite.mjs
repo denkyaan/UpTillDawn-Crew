@@ -18,6 +18,7 @@ const files=[
   'modern/tests/qa-startup-recovery-browser.mjs',
   'modern/tests/qa-locale-preference-storage-browser.mjs',
   'modern/tests/qa-account-recovery-browser.mjs',
+  'modern/tests/qa-auth-profile-switch-browser.mjs',
   'modern/tests/qa-pending-approval-recovery-browser.mjs',
   'modern/tests/qa-notification-dismiss-keyboard-browser.mjs',
   'modern/tests/qa-notification-inbox-recovery-browser.mjs',
