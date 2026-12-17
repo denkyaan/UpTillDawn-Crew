@@ -4,7 +4,7 @@ import {portalRoleWriteReceipt} from '../../../lib/portal-role-write-receipt.ts'
 import {z} from "zod"
 import {batchWriteOutcome,inspectInventoryBatch,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
 import {encode} from "../../../lib/migration/wire.ts"
-import {promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
+import {promotionTaskRemovalFeedback,promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
 import {confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelId,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
 import {confirmedPersonnelRolePair,expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -120,12 +120,9 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
    }
    case "removeGeneralPromotionAssignment":{
     const id=uuid(fd.get("assignment_id"))
-    const {data,error:lookup}=await client.from("task_assignments")
-     .select("tasks(promotion_only,event_id)").eq("id",id).maybeSingle()
-    if(lookup||!data?.tasks?.promotion_only||data.tasks.event_id!==null)
-     return promotionReturn(fd,"invalid")
-    const {error}=await client.rpc("upt_remove_task_assignment",{p_assignment:id})
-    return promotionReturn(fd,error?"save":undefined)
+    return promotionReturn(fd,await promotionTaskRemovalFeedback(id,
+     ()=>client.from("task_assignments").select("id,tasks(promotion_only,event_id)").eq("id",id).maybeSingle(),
+     ()=>client.rpc("upt_remove_task_assignment",{p_assignment:id}),req.signal))
    }
    case "receiveAdminInventoryBatch":{
     const {data:allowed,error:gateError}=await client.rpc("upt_can_manage_administration")

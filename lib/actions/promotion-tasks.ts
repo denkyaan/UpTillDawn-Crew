@@ -5,7 +5,7 @@ import {redirect} from 'next/navigation'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
 import {listPage} from '@/lib/list-query'
-import {promotionTaskWriteFeedback} from '@/lib/administration/promotion-task-receipt'
+import {promotionTaskRemovalFeedback,promotionTaskWriteFeedback} from '@/lib/administration/promotion-task-receipt'
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 async function adminClient(){
@@ -49,8 +49,7 @@ export async function removeGeneralPromotionAssignment(form:FormData){
  const db=await adminClient()
  const id=String(form.get('assignment_id')??'')
  if(!uuid.test(id))result(form,'invalid')
- const {data,error:lookupError}=await db.from('task_assignments').select('tasks(promotion_only,event_id)').eq('id',id).maybeSingle()
- if(lookupError||!data?.tasks?.promotion_only||data.tasks.event_id!==null)result(form,'invalid')
- const {error}=await db.rpc('upt_remove_task_assignment',{p_assignment:id})
- result(form,error?'save':undefined)
+ result(form,await promotionTaskRemovalFeedback(id,
+  ()=>db.from('task_assignments').select('id,tasks(promotion_only,event_id)').eq('id',id).maybeSingle(),
+  ()=>db.rpc('upt_remove_task_assignment',{p_assignment:id})))
 }

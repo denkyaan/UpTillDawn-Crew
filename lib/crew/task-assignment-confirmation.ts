@@ -67,9 +67,9 @@ export function taskRemovalUnconfirmed(request:Request){
   {status:409,headers:{'Cache-Control':'private, no-store'}})
 }
 /** The signed removal RPC returns void and rejects missing or unauthorized rows. */
-export async function confirmTaskAssignmentRemoval(write:()=>PromiseLike<Result>,timeout=8000){
+export async function confirmTaskAssignmentRemoval(write:(signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,parent?:AbortSignal){
  let result
- try{result=await withRequestDeadline(timeout,write)}
+ try{result=await withRequestDeadline(timeout,write,parent)}
  catch{throw new TaskRemovalUnconfirmed()}
  if(result?.error===null&&result.data===null)return true
  if(rejected(result?.error))return false

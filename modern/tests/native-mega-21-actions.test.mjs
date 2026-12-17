@@ -80,7 +80,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    single:async()=>({data:table==="task_assignments"?
     (assignment===undefined?{id:task,tasks:{event_id:event,workplace_id:workplace}}:assignment):null,error}),
    maybeSingle:async()=>platform?(platformInsert?platformInsert(inserted):{data:{id:inserted?.id},error}):({data:table==="task_assignments"?
-    (assignment===undefined?{tasks:{promotion_only:true,event_id:null}}:assignment):
+    (assignment===undefined?{id:task,tasks:{promotion_only:true,event_id:null}}:assignment):
     table==="checklist_items"?(checklistRow===undefined?{id:task,photo_path:null}:checklistRow):table==="events"?eventReceipt:null,error:table==="events"?eventError:error}),
    then:(ok,no)=>Promise.resolve({
     data:table==="crew_notifications"?[]:null,error
@@ -375,7 +375,7 @@ test("promotion edit distinguishes stale edits, save errors and invalid versions
 
 test("promotion deletion retains event-bound and non-promotion assignments",async()=>{
  const [name,fields,rpc]=people[3]
- for(const assignment of [null,{tasks:null},{tasks:{promotion_only:false,event_id:null}},{tasks:{promotion_only:true,event_id:event}}]){
+ for(const assignment of [null,{id:task,tasks:null},{id:task,tasks:{promotion_only:false,event_id:null}},{id:task,tasks:{promotion_only:true,event_id:event}},{id:target,tasks:{promotion_only:true,event_id:null}}]){
   const {body,calls}=await peopleResult(name,fields,{assignment})
   assert.deepEqual(body,{redirect:"/portals/administration/promotion-tasks?action_error=invalid"})
   assert.deepEqual(calls,[["from","task_assignments"]])
@@ -722,4 +722,18 @@ test('native QR action aborts the signed write once and returns the localized un
  complete({data:'b'.repeat(20),error:null})
  await new Promise(resolve=>setImmediate(resolve))
  assert.equal(writeCount,1)
+})
+
+test('general promotion removal needs the exact void receipt and keeps the selected portal',async()=>{
+ const [name,fields,rpc]=people[3]
+ for(const [result,feedback] of [
+  [{data:true,error:null},'action_error=unconfirmed'],
+  [{data:null,error:{message:'fixture connection interrupted'}},'action_error=unconfirmed'],
+  [new Error('fixture connection interrupted'),'action_error=unconfirmed'],
+  [{data:null,error:null},'saved=1'],
+ ]){
+  const {body,calls}=await peopleResult(name,{...fields,admin_view:'1',return_q:'Artist',return_scope:'general',return_page:'2'},{rpcResults:{[rpc]:result}})
+  assert.deepEqual(body,{redirect:'/admin/management/promotion-tasks?q=Artist&scope=general&page=2&'+feedback})
+  assert.deepEqual(calls,[["from","task_assignments"],["rpc",rpc,{p_assignment:task}]])
+ }
 })
