@@ -153,6 +153,12 @@ for(const [path,kind] of [
  })
 }
 
+// A failed session lookup is retryable; only confirmed denial asks for sign-in.
+function godSourceSessionError(status:401|503){
+ return Response.json({error:status===401?"Meld opnieuw aan bij God Mode.":GOD_SESSION_UNAVAILABLE},
+  {status,headers:{"Cache-Control":"no-store"}})
+}
+
 // Owner-only God Mode reads and user error-report status no longer invoke
 // the expensive Next/SSR Worker. Writes and cross-environment operations
 // remain on the original authenticated service.
@@ -162,7 +168,7 @@ for(const path of [
 ] as const){
  app.get(path,async c=>{
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:actor.status===401?"Meld opnieuw aan bij God Mode.":GOD_SESSION_UNAVAILABLE},actor.status,{"Cache-Control":"no-store"})
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await makerReadResponse(
    actor.db as unknown as ReadDb,c.req.raw,actor.cookieHeader,path as GodReadPath),actor)
  })
@@ -173,7 +179,7 @@ for(const path of [
 for(const path of ["/api/god/logs","/api/god/platform-logs","/api/god/cloudflare-logs"] as const){
  app.get(path,async c=>{
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:actor.status===401?"Meld opnieuw aan bij God Mode.":GOD_SESSION_UNAVAILABLE},actor.status,{"Cache-Control":"no-store"})
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await makerObservabilityResponse(
    actor.db,c.req.raw,actor.cookieHeader,c.env,path
   ),actor)
@@ -185,7 +191,7 @@ for(const path of ["/api/god/logs","/api/god/platform-logs","/api/god/cloudflare
 for(const path of ["/api/god/source","/api/god/sql","/api/god/overview"] as const){
  app.get(path,async c=>{
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await nativeMakerStudioReadResponse(
    actor.db,c.req.raw,actor.cookieHeader,c.env,path
   ),actor)
@@ -205,7 +211,7 @@ for(const [path,kind] of [
   if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
    return c.json({error:"migration_writes_disabled"},503)
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await nativeMakerBusinessResponse(
    actor.db,c.req.raw,actor.cookieHeader,c.env,kind
   ),actor)
@@ -215,7 +221,7 @@ app.delete("/api/god/connection",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+ if(!actor.ok)return godSourceSessionError(actor.status)
  return attachSourceCookies(await nativeMakerBusinessResponse(
   actor.db,c.req.raw,actor.cookieHeader,c.env,"disconnect"
  ),actor)
@@ -232,7 +238,7 @@ for(const [path,kind] of [
   if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
    return c.json({error:"migration_writes_disabled"},503)
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await (kind==="source"
    ?nativeMakerSourcePost(actor.db,c.req.raw,actor.cookieHeader,c.env)
    :nativeMakerSqlPost(actor.db,c.req.raw,actor.cookieHeader,c.env)),actor)
@@ -258,7 +264,7 @@ app.post("/api/god/text-execution",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+ if(!actor.ok)return godSourceSessionError(actor.status)
  return attachSourceCookies(await nativeMakerTextExecution(
   actor.db,c.req.raw,actor.cookieHeader,c.env,c.env.AI
  ),actor)
@@ -495,7 +501,7 @@ for(const [path,handler] of [
   if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
    return c.json({error:"migration_writes_disabled"},503)
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await handler(
    actor.db,c.req.raw,actor.cookieHeader
   ),actor)
