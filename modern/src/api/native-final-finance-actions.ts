@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from "../../../lib/administration/finance-payment-receipt.ts"
 import {confirmFinanceWrite,readFinanceStatus} from "../../../lib/administration/finance-contact-write.ts"
 import {creditNoteDraftCurrency,isCreditNoteSource} from "../../../lib/administration/credit-note-source.ts"
@@ -11,7 +12,7 @@ import {financialAmountCents,totalFinancialCents,reconcileFinanceInvoice} from "
 import {confirmPaymentReminder,eligiblePaymentReminder,nextPaymentReminderNumber,overdueCustomerInvoice,validReminderRecipient} from "../../../lib/administration/payment-reminder-draft.ts"
 import {safeUploadName,validateUploadSecurity} from "../../../lib/upload-security.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,approvedAdmin,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
+import {parseMegaRequest,approvedAdmin,uuid,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 const source="app/(app)/portals/administration/finance/page.tsx#"
 export const finalFinanceActionIds=[
@@ -349,11 +350,10 @@ export async function finalFinanceResponse(
    }
    case "uploadFinancialAttachment":{
     const doc=uuid(fd.get("document_id")),file=fd.get("file")
-    if(!(file instanceof File))return done()
-    const {data:document,error:dError}=await client.from("admin_financial_documents")
-     .select("id,status").eq("id",doc).maybeSingle()
-    if(dError||!document||!["draft","review"].includes(document.status))
-     return done()
+    if(!(file instanceof File))return error()
+    const {data:document,error:dError}=await withRequestDeadline(6000,signal=>client.from("admin_financial_documents")
+     .select("id,status").eq("id",doc).retry(false).abortSignal(signal).maybeSingle(),req.signal)
+    if(dError!==null||document?.id!==doc||!["draft","review"].includes(document.status))return error()
     const validation=await validateUploadSecurity(file)
     if(!["application/pdf","image/jpeg","image/png","image/webp"].includes(validation.mime))
      return error()

@@ -255,3 +255,62 @@ test('original status updates require the selected document and the new status, 
  }
  delete globalThis.__financeContactFixture
 })
+
+test('original Finance attachment reads the exact editable document and keeps ambiguous files intact',async()=>{
+ const content='%PDF-1.7\nSynthetic finance attachment.\n%%EOF'
+ for(const [workspace,base] of [['admin',admin],['office',office]])
+ for(const mode of ['saved','wrong-target','read-error','not-editable','no-file','unknown','recovered','duplicate']){
+  const changes=[],reads=[]
+  let metadata,current
+  globalThis.__financeContactFixture={
+   auth:{getUser:async()=>({data:{user:{id:other}},error:null})},
+   from(table){
+    let columns,filters=[],bounded=false,unretried=false
+    const q={select(value){columns=value;return q},eq(k,v){filters.push([k,v]);return q},limit:()=>q,
+     retry(value){unretried=value===false;return q},abortSignal(signal){bounded=signal instanceof AbortSignal;return q},
+     async maybeSingle(){
+      reads.push({columns,filters,bounded,unretried})
+      if(table==='admin_financial_documents')return {data:{id:mode==='wrong-target'?other:party,
+       status:mode==='not-editable'?'approved':'draft'},error:mode==='read-error'?{code:'502'}:null}
+      assert.equal(table,'admin_financial_attachments')
+      if(columns==='id')return {data:null,error:null}
+      return {data:mode==='recovered'?{id:other,...metadata}:null,error:null}
+     },
+     async insert(row){
+      assert.equal(table,'admin_financial_attachments')
+      metadata=row;changes.push('link')
+      if(mode==='duplicate')return {error:{code:'23505'}}
+      if(mode==='unknown'||mode==='recovered')return {}
+      return {error:null}
+     },
+    }
+    return q
+   },
+   storage:{from(bucket){
+    assert.equal(bucket,'admin-financial-attachments')
+    return {async upload(path,bytes,options){
+     assert.ok(path.startsWith(other+'/'))
+     assert.equal(Buffer.from(bytes).toString(),content)
+     assert.equal(options.upsert,false)
+     current=path;changes.push('upload');return {error:null}
+    },async remove(paths){assert.deepEqual(paths,[current]);changes.push('remove');return {error:null}}}
+   }},
+  }
+  const fd=new FormData()
+  fd.set('admin_finance_workspace',workspace)
+  fd.set('document_id',party)
+  if(mode!=='no-file')fd.set('file',new File([content],'synthetic.pdf',{type:'application/pdf'}))
+  try{
+   const valid=['saved','unknown','recovered','duplicate'].includes(mode)
+   const suffix=valid?(mode==='unknown'?'?attachmentUnconfirmed=1':mode==='duplicate'?'?duplicate=1':''):'?error=1'
+   await assert.rejects(handlers.uploadFinancialAttachment(fd),{location:base+suffix})
+   assert.deepEqual(changes,valid?['upload','link',...(mode==='duplicate'?['remove']:[])]:[])
+   if(mode!=='no-file')assert.deepEqual(reads[0],{columns:'id,status',filters:[['id',party]],bounded:true,unretried:true})
+   if(mode==='unknown'||mode==='recovered'){
+    assert.equal(reads.length,3)
+    assert.deepEqual(reads[2].filters,[['document_id',party],['sha256',metadata.sha256],
+     ['storage_path',metadata.storage_path],['uploaded_by',other]])
+   }
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})

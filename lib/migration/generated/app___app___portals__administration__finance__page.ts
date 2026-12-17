@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { validateUploadSecurity, safeUploadName } from "@/lib/upload-security";
 import { financialAttachmentPayload } from "@/lib/administration/financial-attachment-integrity";
 import { creditNoteDraftCurrency, isCreditNoteSource } from "@/lib/administration/credit-note-source";
+import { withRequestDeadline } from "@/lib/request-deadline";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/actions/auth";
@@ -594,10 +595,11 @@ export async function uploadFinancialAttachment(formData: FormData) {
     const documentId = String(formData.get('document_id') ?? '');
     const file = formData.get('file');
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(documentId) || !(file instanceof File))
-        return;
-    const { data: document } = await supabase.from('admin_financial_documents').select('id,status').eq('id', documentId).single();
-    if (!document || !['draft', 'review'].includes(document.status))
-        return;
+        redirect(location + '?error=1');
+    const target = await withRequestDeadline(6000, signal => supabase.from('admin_financial_documents')
+        .select('id,status').eq('id', documentId).retry(false).abortSignal(signal).maybeSingle()).catch(() => null);
+    if (target?.error !== null || target.data?.id !== documentId || !['draft', 'review'].includes(target.data.status))
+        redirect(location + '?error=1');
     let validation;
     try {
         validation = await validateUploadSecurity(file);
@@ -607,9 +609,9 @@ export async function uploadFinancialAttachment(formData: FormData) {
     }
     if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(validation.mime))
         redirect(location + '?error=1');
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user)
-        return;
+    const { data: { user }, error: sessionError } = await supabase.auth.getUser();
+    if (sessionError || !user)
+        redirect(location + '?error=1');
     let payload;
     try {
         payload = await financialAttachmentPayload(file);

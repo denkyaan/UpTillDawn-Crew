@@ -22,10 +22,10 @@ export async function confirmFinancialAttachment(
 ):Promise<'saved'|'duplicate'|'unconfirmed'>{
  try{
   const result=await withRequestDeadline(8000,insert)
-  if(!result.error)return 'saved'
+  if(result?.error===null)return 'saved'
   // Only the explicit database uniqueness rejection permits deleting the
   // new object. Its upload used a fresh random path and upsert was disabled.
-  if(typeof result.error==='object'&&'code' in result.error&&result.error.code==='23505')return 'duplicate'
+  if(result?.error&&typeof result.error==='object'&&'code' in result.error&&result.error.code==='23505')return 'duplicate'
  }catch{/* The metadata statement may have committed. */}
  try{
   const result=await withRequestDeadline(6000,signal=>db.from('admin_financial_attachments')
@@ -34,7 +34,7 @@ export async function confirmFinancialAttachment(
    .eq('storage_path',attachment.storage_path).eq('uploaded_by',attachment.uploaded_by)
    .retry(false).abortSignal(signal).maybeSingle())
   const row=typeof result.data==='object'&&result.data!==null?result.data as Partial<Attachment>&{id?:unknown}:null
-  if(!result.error&&row&&typeof row.id==='string'&&uuid.test(row.id)&&
+  if(result.error===null&&row&&typeof row.id==='string'&&uuid.test(row.id)&&
    fields.every(field=>row[field]===attachment[field]))return 'saved'
  }catch{/* Keep the object intact rather than claiming success or deleting it. */}
  return 'unconfirmed'

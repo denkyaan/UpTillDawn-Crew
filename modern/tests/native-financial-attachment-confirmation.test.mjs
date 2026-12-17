@@ -10,7 +10,7 @@ const origin='https://fixture.invalid'
 const action='app/(app)/portals/administration/finance/page.tsx#uploadFinancialAttachment'
 const payload='%PDF-1.7\nSynthetic invoice.\n%%EOF'
 const sha=createHash('sha256').update(payload).digest('hex')
-function fixture({commit=true,reply='lost',observed={}}={}){
+function fixture({commit=true,reply='lost',observed={},documentRow={id:document,status:'draft'},documentError=null}={}){
  const changes=[],reads=[],objects=new Set()
  let row=null
  const db={
@@ -29,7 +29,7 @@ function fixture({commit=true,reply='lost',observed={}}={}){
     retry(value){retryDisabled=value===false;return q},
     abortSignal(signal){deadline=signal instanceof AbortSignal;return q},
     async maybeSingle(){
-     if(table==='admin_financial_documents')return {data:{id:document,status:'draft'},error:null}
+     if(table==='admin_financial_documents')return {data:documentRow,error:documentError}
      assert.equal(table,'admin_financial_attachments')
      reads.push({columns,filtered,retryDisabled,deadline})
      if(columns==='id')return {data:null,error:null}
@@ -42,6 +42,7 @@ function fixture({commit=true,reply='lost',observed={}}={}){
      if(reply==='throw')throw new Error('Synthetic transport disconnected after insert')
      if(reply==='lost')return {error:{code:'502'}}
      if(reply==='duplicate')return {error:{code:'23505'}}
+     if(reply==='empty')return {}
      return {error:null}
     }
    };return q
@@ -96,4 +97,27 @@ test('confirmed success needs no extra read and a definite concurrent duplicate 
  assert.deepEqual(await post(duplicate,true),{redirect:'/admin/management/finance?duplicate=1'})
  assert.deepEqual(duplicate.changes,['upload','link','remove'])
  assert.equal(duplicate.objects.size,0)
+})
+
+test('finance upload requires the exact editable document and a bounded authoritative document read',async()=>{
+ for(const admin of [false,true])for(const options of [
+  {documentRow:{id:key(80),status:'draft'}},{documentRow:null},
+  {documentRow:{id:document,status:'approved'}},{documentError:{code:'502'}},
+ ]){
+  const f=fixture(options)
+  const target=admin?'/admin/management/finance':'/portals/administration/finance'
+  assert.deepEqual(await post(f,admin),{redirect:target+'?error=1'})
+  assert.deepEqual(f.changes,[])
+  assert.equal(f.objects.size,0)
+ }
+})
+test('an empty attachment insert response triggers one exact signed read, never unverified success',async()=>{
+ for(const commit of [true,false]){
+  const f=fixture({commit,reply:'empty'})
+  const result=await post(f)
+  assert.equal(result.redirect,'/portals/administration/finance'+(commit?'':'?attachmentUnconfirmed=1'))
+  assert.deepEqual(f.changes,['upload','link'])
+  assert.equal(f.reads.length,2)
+  assert.equal(f.objects.size,1)
+ }
 })
