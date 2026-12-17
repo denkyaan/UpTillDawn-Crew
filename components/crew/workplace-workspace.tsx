@@ -32,6 +32,13 @@ const fixtureRegister=process.env.NEXT_PUBLIC_STAFF_REGISTER_UI==='1'
 const StaffRegisterLive=ordinaryRegister||fixtureRegister
  ?lazy(()=>import('./staff-register-live')):null
 
+const staffingReadFailureCopy={
+  nl:'Niet alle bezettingsgegevens zijn geladen.',
+  fr:'Certaines données d’effectif n’ont pas pu être chargées.',
+  en:'Some staffing information could not be loaded.',
+  de:'Einige Besetzungsdaten konnten nicht geladen werden.',
+} as const
+
 type Person={id:string;full_name:string|null;role?:string|null}
 function StaffingFields({prefix,minimum=0,target=0,maximum=null}:{prefix:string;minimum?:number;target?:number;maximum?:number|null}){
  return <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
@@ -92,15 +99,19 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
   const swapCandidatesByShift=new Map<string,ShiftSwapCandidate[]>()
   const driverArtistsByEvent=new Map<string,Array<{id:string;name:string}>>()
   let shiftChangeError=false
+  let shiftsLoaded=true
+  let responsibleLoaded=true
+  const memberReadFailures=new Set<string>()
+  let allMembersLoaded=true
 
   if(isAdmin){
     const [
       {data:eventRows,error:eventRowsError},
       {data:catalogRows},
       {data:workplaceRows,error:workplaceRowsError},
-      {data:shiftRows},
-      {data:profileRows},
-      {data:responsibleRows},
+      {data:shiftRows,error:shiftRowsError},
+      {data:profileRows,error:profileRowsError},
+      {data:responsibleRows,error:responsibleRowsError},
       {data:availabilityRows},
       {data:artistRows},
     ]=await Promise.all([
@@ -119,10 +130,16 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     catalogWorkplaces=catalogRows||[]
     const adminEventById=new Map((eventRows||[]).map(event=>[event.id,{name:event.name,start_at:event.start_at,end_at:event.end_at}]))
     workplaces=(workplaceRows||[]).map(workplace=>({...workplace,events:adminEventById.get(workplace.event_id)||null}))
-    peopleById=new Map((profileRows||[]).map(person=>[person.id,person]))
-    responsibleAssignments=responsibleRows||[]
-    coverageShifts=(shiftRows||[]).filter(shift=>shift.status!=='cancelled'&&shift.response_status!=='declined').map(shift=>({userId:shift.user_id,workplaceId:shift.workplace_id,startsAt:Date.parse(shift.scheduled_start),endsAt:Date.parse(shift.scheduled_end)}))
-    plannerShifts=(shiftRows||[]).map(shift=>({
+    const verifiedShifts=!shiftRowsError&&Array.isArray(shiftRows)?shiftRows:null
+    shiftsLoaded=verifiedShifts!==null
+    const verifiedResponsible=!responsibleRowsError&&Array.isArray(responsibleRows)?responsibleRows:null
+    const verifiedMembers=!profileRowsError&&Array.isArray(profileRows)?profileRows:null
+    responsibleLoaded=verifiedResponsible!==null
+    allMembersLoaded=verifiedMembers!==null
+    peopleById=new Map((verifiedMembers||[]).map(person=>[person.id,person]))
+    responsibleAssignments=verifiedResponsible||[]
+    coverageShifts=(verifiedShifts||[]).filter(shift=>shift.status!=='cancelled'&&shift.response_status!=='declined').map(shift=>({userId:shift.user_id,workplaceId:shift.workplace_id,startsAt:Date.parse(shift.scheduled_start),endsAt:Date.parse(shift.scheduled_end)}))
+    plannerShifts=(verifiedShifts||[]).map(shift=>({
       id:shift.id,
       workplaceId:shift.workplace_id,
       userId:shift.user_id,
@@ -151,7 +168,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       plannerPeopleByEvent.set(availability.event_id,current)
     }
     const seen=new Set<string>()
-    assignedCrew=(shiftRows||[]).flatMap(shift=>{
+    assignedCrew=(verifiedShifts||[]).flatMap(shift=>{
       const person=peopleById.get(shift.user_id)
       const key=`${shift.workplace_id}:${shift.user_id}`
       if(!person||seen.has(key))return []
@@ -225,21 +242,30 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     }
 
     if(isResponsible){
-      const [{data:shiftRows},{data:responsibleRows}]=await Promise.all([
+      const [{data:shiftRows,error:shiftRowsError},{data:responsibleRows,error:responsibleRowsError}]=await Promise.all([
         s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').in('workplace_id',workplaceIds).neq('status','cancelled').neq('response_status','declined').order('scheduled_start'),
         s.from('responsible_assignments').select('event_id,workplace_id,user_id').in('workplace_id',workplaceIds),
       ])
-      const memberResults=await Promise.all(workplaces.map(workplace=>
-        s.rpc('upt_responsible_event_members',{p_event:workplace.event_id,p_workplace:workplace.id})
-      ))
+      const verifiedShifts=!shiftRowsError&&Array.isArray(shiftRows)?shiftRows:null
+      shiftsLoaded=verifiedShifts!==null
+      const verifiedResponsible=!responsibleRowsError&&Array.isArray(responsibleRows)?responsibleRows:null
+      responsibleLoaded=verifiedResponsible!==null
+      const memberResults=await Promise.all(workplaces.map(async workplace=>({
+        workplaceId:workplace.id,
+        ...await s.rpc('upt_responsible_event_members',{p_event:workplace.event_id,p_workplace:workplace.id}),
+      })))
       const people=new Map<string,Person>()
       for(const result of memberResults){
-        for(const person of result.data||[])people.set(person.id,{id:person.id,full_name:person.full_name,role:null})
+        if(result.error||!Array.isArray(result.data)){
+          memberReadFailures.add(result.workplaceId)
+          continue
+        }
+        for(const person of result.data)people.set(person.id,{id:person.id,full_name:person.full_name,role:null})
       }
       peopleById=people
-      responsibleAssignments=(responsibleRows||[]).map(row=>({workplace_id:row.workplace_id,user_id:row.user_id}))
-      coverageShifts=(shiftRows||[]).filter(shift=>shift.response_status!=='declined').map(shift=>({userId:shift.user_id,workplaceId:shift.workplace_id,startsAt:Date.parse(shift.scheduled_start),endsAt:Date.parse(shift.scheduled_end)}))
-      plannerShifts=(shiftRows||[]).map(shift=>({
+      responsibleAssignments=(verifiedResponsible||[]).map(row=>({workplace_id:row.workplace_id,user_id:row.user_id}))
+      coverageShifts=(verifiedShifts||[]).filter(shift=>shift.response_status!=='declined').map(shift=>({userId:shift.user_id,workplaceId:shift.workplace_id,startsAt:Date.parse(shift.scheduled_start),endsAt:Date.parse(shift.scheduled_end)}))
+      plannerShifts=(verifiedShifts||[]).map(shift=>({
         id:shift.id,
         workplaceId:shift.workplace_id,
         userId:shift.user_id,
@@ -254,7 +280,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
         overlapAllowed:Boolean(shift.overlap_allowed),
       }))
       const seen=new Set<string>()
-      assignedCrew=(shiftRows||[]).flatMap(shift=>{
+      assignedCrew=(verifiedShifts||[]).flatMap(shift=>{
         const person=peopleById.get(shift.user_id)
         const key=`${shift.workplace_id}:${shift.user_id}`
         if(!person||seen.has(key))return []
@@ -269,12 +295,14 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       })
     }
     if(isStaff){
-      const [{data:shiftRows},{data:profileRow}]=await Promise.all([
+      const [{data:shiftRows,error:shiftRowsError},{data:profileRow}]=await Promise.all([
         s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').eq('user_id',user.id).in('workplace_id',workplaceIds).neq('status','cancelled').order('scheduled_start'),
         s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,role').eq('id',user.id).single(),
       ])
+      const verifiedShifts=!shiftRowsError&&Array.isArray(shiftRows)?shiftRows:null
+      shiftsLoaded=verifiedShifts!==null
       if(profileRow)peopleById=new Map([[profileRow.id,profileRow]])
-      plannerShifts=(shiftRows||[]).map(shift=>({
+      plannerShifts=(verifiedShifts||[]).map(shift=>({
         id:shift.id,
         workplaceId:shift.workplace_id,
         userId:shift.user_id,
@@ -288,13 +316,13 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
         confirmedAt:shift.confirmed_at||null,
         overlapAllowed:Boolean(shift.overlap_allowed),
       }))
-      coverageShifts=(shiftRows||[]).filter(shift=>shift.response_status!=='declined').map(shift=>({
+      coverageShifts=(verifiedShifts||[]).filter(shift=>shift.response_status!=='declined').map(shift=>({
         userId:shift.user_id,
         workplaceId:shift.workplace_id,
         startsAt:Date.parse(shift.scheduled_start),
         endsAt:Date.parse(shift.scheduled_end),
       }))
-      assignedCrew=(shiftRows||[]).map(shift=>({
+      assignedCrew=(verifiedShifts||[]).map(shift=>({
         id:shift.user_id,
         full_name:profileRow?.full_name||'Personeelslid',
         event_id:shift.event_id,
@@ -388,6 +416,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     }
   }
 
+  const staffingReadIncomplete=!shiftsLoaded||!responsibleLoaded||!allMembersLoaded||memberReadFailures.size>0
   const responsibleKeys=new Set(responsibleAssignments.map(row=>`${row.workplace_id}:${row.user_id}`))
   const displayWorkplaces=[...workplaces].sort((a,b)=>{
     const aSelected=(params.workplace&&a.id===params.workplace)||(params.event&&a.event_id===params.event)
@@ -425,6 +454,10 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     {StaffRegisterRehearsal&&rehearsal&&<Suspense fallback={null}><StaffRegisterRehearsal
       key={[user.id,rehearsal.event_id,rehearsal.id].join(':')} actorId={user.id} eventId={rehearsal.event_id}
       workplaceId={rehearsal.id} locale={locale}/></Suspense>}
+    {staffingReadIncomplete&&<div data-workplace-staffing-load-failure data-no-translate className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
+      <p role="status" className="text-sm font-bold text-amber-700">{staffingReadFailureCopy[locale]}</p>
+      <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{shiftChangeCopy[locale].retryLoad}</a>
+    </div>}
     {shiftChangeError&&<div data-shift-change-load-failure data-no-translate className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
       <p className="text-sm font-bold text-amber-700">{shiftChangeCopy[locale].warning}</p>
       <p role="status" className="text-sm text-muted-foreground">{shiftChangeCopy[locale].warningText}</p>
@@ -478,17 +511,19 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
 
     <div className="grid gap-3 md:grid-cols-2">
       {displayWorkplaces.map(workplace=>{
+        const membersLoaded=allMembersLoaded&&!memberReadFailures.has(workplace.id)
         const crew=assignedCrew.filter(person=>person.workplace_id===workplace.id)
         const responsiblePeople=responsibleAssignments
           .filter(row=>row.workplace_id===workplace.id)
           .map(row=>peopleById.get(row.user_id))
           .filter((person):person is Person=>Boolean(person))
         const workplaceCoverageShifts=coverageShifts.filter(shift=>shift.workplaceId===workplace.id)
-        const coverageGaps=responsibleCoverageGaps(
+        const responsibilityCoverageLoaded=shiftsLoaded&&responsibleLoaded
+        const coverageGaps=responsibilityCoverageLoaded?responsibleCoverageGaps(
           workplace.id,
           workplaceCoverageShifts,
           responsibleAssignments.map(row=>({userId:row.user_id,workplaceId:row.workplace_id})),
-        )
+        ):[]
         const capacity={
           workplaceId:workplace.id,
           minimumStaff:workplace.minimum_staff,
@@ -560,7 +595,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
           {isEntranceWorkplace(workplace.name)&&<WeeztixScannerPanel eventName={workplace.events?.name||''} eventId={workplace.event_id} workplaceId={workplace.id} canManage={isAdmin||isResponsible} initialLocale={locale}/>}
 
           <div className="mt-3 space-y-3">
-            <WorkplaceShiftPlanner
+            {shiftsLoaded&&(!isAdmin||membersLoaded)&&<WorkplaceShiftPlanner
               locale={locale}
               workplaceId={workplace.id}
               eventId={workplace.event_id}
@@ -575,8 +610,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
               swapCandidatesByShift={swapCandidatesByShift}
               openRequestShiftIds={shiftChangeRequests.filter(row=>row.status==='pending'&&row.requesterId===user.id).map(row=>row.shiftId)}
               driverArtists={driverArtistsByEvent.get(workplace.event_id)||[]}
-            />
-            {staffingConfigured&&<section className="rounded-xl border p-3">
+            />}
+            {shiftsLoaded&&staffingConfigured&&<section data-workplace-capacity className="rounded-xl border p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="font-semibold">Bezettingsplanning</p>
@@ -597,7 +632,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
             <section className="rounded-xl border p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-semibold">Verantwoordelijke</p>
-                {workplaceCoverageShifts.length>0&&<span className={`rounded-full border px-2 py-1 text-xs font-bold ${coverageGaps.length?'border-amber-500/50 text-amber-600':'border-emerald-500/50 text-emerald-600'}`}>
+                {responsibilityCoverageLoaded&&workplaceCoverageShifts.length>0&&<span data-workplace-responsible-coverage className={`rounded-full border px-2 py-1 text-xs font-bold ${coverageGaps.length?'border-amber-500/50 text-amber-600':'border-emerald-500/50 text-emerald-600'}`}>
                   {coverageGaps.length?`${coverageGaps.length} DEKKINGSGAT${coverageGaps.length===1?'':'EN'}`:'DEKKING OK'}
                 </span>}
               </div>
@@ -606,7 +641,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
                 {coverageGaps.slice(0,3).map(gap=><p key={`${gap.startsAt}:${gap.endsAt}`}>{operationalClock(gap.startsAt,locale)} → {operationalClock(gap.endsAt,locale)}</p>)}
                 {coverageGaps.length>3&&<p>+ {coverageGaps.length-3} extra dekkingsgat(en)</p>}
               </div>}
-              {responsiblePeople.length
+              {responsibleLoaded&&membersLoaded&&(responsiblePeople.length
                 ? <div className="mt-2 space-y-2">{responsiblePeople.map(person=>
                     <div key={person.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-500/30 p-2">
                       <span className="font-semibold">
@@ -620,12 +655,12 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
                       </AdminOnly>}
                     </div>
                   )}</div>
-                : <p className="mt-2 text-sm text-muted-foreground">Nog geen verantwoordelijke toegewezen.</p>}
+                : <p data-workplace-no-responsible className="mt-2 text-sm text-muted-foreground">Nog geen verantwoordelijke toegewezen.</p>)}
             </section>
 
             <section className="rounded-xl border p-3">
               <p className="font-semibold">Personeel op deze werkplek</p>
-              {crew.length
+              {shiftsLoaded&&membersLoaded&&(crew.length
                 ? <div className="mt-2 space-y-2">{crew.map(person=>{
                     const responsible=responsibleKeys.has(`${workplace.id}:${person.id}`)
                     return <div key={person.id} className="flex items-center justify-between gap-3 rounded-lg border p-2">
@@ -636,10 +671,10 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
                       {responsible&&<span className="rounded-full border border-violet-500/50 px-2 py-1 text-xs font-bold">VERANTWOORDELIJKE</span>}
                     </div>
                   })}</div>
-                : <p className="mt-2 text-sm text-muted-foreground">Nog niemand ingepland op deze werkplek.</p>}
+                : <p data-workplace-no-crew className="mt-2 text-sm text-muted-foreground">Nog niemand ingepland op deze werkplek.</p>)}
             </section>
 
-            {isAdmin&&crew.length>0&&<AdminOnly><ConfirmedWriteForm createAction={assignResponsible} messages={responsibilityCopy} className="flex flex-col gap-2 sm:flex-row" submitLabel="VERANTWOORDELIJKHEID TOEWIJZEN" submitClassName="rounded-lg border px-3 py-2 font-semibold">
+            {isAdmin&&shiftsLoaded&&membersLoaded&&responsibleLoaded&&crew.length>0&&<AdminOnly><ConfirmedWriteForm createAction={assignResponsible} messages={responsibilityCopy} className="flex flex-col gap-2 sm:flex-row" submitLabel="VERANTWOORDELIJKHEID TOEWIJZEN" submitClassName="rounded-lg border px-3 py-2 font-semibold">
               <input type="hidden" name="workplace_id" value={workplace.id}/>
               <select name="user_id" required className="min-w-0 flex-1 rounded-lg border bg-background p-2">
                 <option value="">Kies toegewezen persoon…</option>
