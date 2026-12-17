@@ -1,6 +1,8 @@
 // Generated from app/(app)/portals/administration/modules/artists/[id]/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
-import { eventArtistFormEvent, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
+import { confirmPlatformRow } from "@/lib/administration/platform-operation-receipts";
+import { withRequestDeadline } from "@/lib/request-deadline";
+import { eventArtistFormEvent, eventArtistId, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
 import { administrationPageAccess } from "@/lib/administration/page-access";
 import { bookingDraftDetails, bookingFollowUpUpdate } from "@/lib/administration/booking-performance-time";
 import { revalidatePath } from "next/cache";
@@ -51,18 +53,20 @@ export async function updateBooking(form: FormData) {
     const adminEvent = eventArtistFormEvent(form);
     const db = await access(adminEvent);
     const operator = await getCurrentUser();
-    const id = String(form.get("id") ?? "");
+    const id = eventArtistId(form.get("id"));
     const status = String(form.get("status") ?? "");
     const rider_notes = String(form.get("rider_notes") ?? "").trim();
     const internal_notes = String(form.get("internal_notes") ?? "").trim();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !["enquiry", "negotiating", "confirmed", "cancelled"].includes(status) || rider_notes.length > 5000 || internal_notes.length > 5000)
+    if (!id || !["enquiry", "negotiating", "confirmed", "cancelled"].includes(status) || rider_notes.length > 5000 || internal_notes.length > 5000)
         throw new Error("Invalid booking update");
     const edit = bookingDraftDetails(form);
     if (edit === undefined)
         throw new Error("Invalid booking details");
-    const bookingQuery = db.from("admin_artist_bookings").select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at,follow_up_at").eq("id", id);
-    const { data: booking, error: readError } = await (adminEvent ? bookingQuery.eq("event_id", adminEvent) : bookingQuery).single();
-    if (readError || !booking)
+    const bookingQuery = db.from("admin_artist_bookings").select("id,event_id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at,follow_up_at").eq("id", id);
+    const { data: booking, error: readError } = await withRequestDeadline(3500, signal => (adminEvent ? bookingQuery.eq("event_id", adminEvent) : bookingQuery).abortSignal(signal).maybeSingle());
+    if (readError)
+        throw new Error("Booking could not be loaded");
+    if (booking?.id !== id || adminEvent && booking.event_id !== adminEvent)
         notFound();
     const transitions: Record<string, string[]> = { enquiry: ["enquiry", "negotiating", "cancelled"], negotiating: ["negotiating", "confirmed", "cancelled"], confirmed: ["confirmed", "cancelled"], cancelled: ["cancelled"] };
     if (status !== booking.status && (["confirmed", "cancelled"].includes(status) || ["confirmed", "cancelled"].includes(booking.status)) && !operator?.realIsAdmin && !operator?.isOwner)
@@ -92,9 +96,8 @@ export async function updateBooking(form: FormData) {
         updateQuery = updateQuery.eq("updated_at", edit.revision);
     else if ("follow_up_at" in followUp && !["confirmed", "cancelled"].includes(status))
         updateQuery = booking.follow_up_at === null ? updateQuery.is("follow_up_at", null) : updateQuery.eq("follow_up_at", booking.follow_up_at);
-    const { error } = await (booking.internal_notes === null ? updateQuery.is("internal_notes", null) : updateQuery.eq("internal_notes", booking.internal_notes)).select("id").single();
-    if (error)
-        throw new Error("Booking update failed");
+    await confirmPlatformRow(id, (_rowId, signal) => (booking.internal_notes === null ? updateQuery.is("internal_notes", null) : updateQuery.eq("internal_notes", booking.internal_notes))
+        .select("id").retry(false).abortSignal(signal).maybeSingle());
     revalidatePath(base);
     revalidatePath(`${base}/${id}`);
     redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "booking", bookingId: id }) : edit ? `${base}/${id}` : base);

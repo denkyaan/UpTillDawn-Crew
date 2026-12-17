@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmBillingProfile} from "../../../lib/administration/billing-profile-receipt.ts"
 import {confirmPlatformInsert,confirmPlatformRow,PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
 import {billingWorkspacePath,financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
@@ -169,16 +170,16 @@ export async function finalAdminDetailsResponse(
    case "updateBooking":{
     const adminEvent=eventArtistFormEvent(fd)
     if(adminEvent)await administrative(client,actor,true)
-    const booking=uuid(fd.get("id")),status=str(fd,"status")
+    const booking=uuid(fd.get("id")).toLowerCase(),status=str(fd,"status")
     const rider=str(fd,"rider_notes"),notesInput=str(fd,"internal_notes")
     if(!["enquiry","negotiating","confirmed","cancelled"].includes(status)||rider.length>5000||notesInput.length>5000)
      throw Error("Invalid booking")
     const edit=bookingDraftDetails(fd)
     if(edit===undefined)throw Error("Invalid booking details")
     const bookingQuery=client.from("admin_artist_bookings")
-     .select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at,follow_up_at").eq("id",booking)
-    const {data:old,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).maybeSingle()
-    if(error||old?.id!==booking)throw Error("Booking not found")
+     .select("id,event_id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at,follow_up_at").eq("id",booking)
+    const {data:old,error}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).abortSignal(signal).maybeSingle())
+    if(error||old?.id!==booking||adminEvent&&old.event_id!==adminEvent)throw Error("Booking not found")
     const transitions:Record<string,string[]>={enquiry:["enquiry","negotiating","cancelled"],
      negotiating:["negotiating","confirmed","cancelled"],confirmed:["confirmed","cancelled"],cancelled:["cancelled"]}
     if(!transitions[old.status]?.includes(status))throw Error("Invalid status transition")
@@ -210,8 +211,7 @@ export async function finalAdminDetailsResponse(
     if(edit)q=q.eq("updated_at",edit.revision)
     else if("follow_up_at" in followUp&&!closed)q=old.follow_up_at===null?q.is("follow_up_at",null):q.eq("follow_up_at",old.follow_up_at)
     q=old.internal_notes===null?q.is("internal_notes",null):q.eq("internal_notes",old.internal_notes)
-    const r=await q.select("id").maybeSingle()
-    if(r.error||r.data?.id!==booking)throw Error("Concurrent booking change")
+    await confirmPlatformRow(booking,(_rowId,signal)=>q.select("id").retry(false).abortSignal(signal).maybeSingle())
     return redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking}):edit?artists+"/"+booking:artists)
    }
    case "save":{
