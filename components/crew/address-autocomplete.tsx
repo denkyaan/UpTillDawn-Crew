@@ -65,6 +65,11 @@ export function AddressAutocomplete({
     return()=>{window.clearTimeout(timer);controller.abort();if(lookup.current===controller)lookup.current=null}
   },[focused,value,onlineLookup,locale,edited,retry])
 
+  useEffect(()=>{
+    if(!focused||!suggestions[active])return
+    document.getElementById(listId+"-"+active)?.scrollIntoView({block:"nearest"})
+  },[active,focused,listId,suggestions])
+
   const endFocus=(event:React.FocusEvent<HTMLElement>)=>{
     window.clearTimeout(blurTimer.current)
     if(event.relatedTarget?.id===id+'-retry'||event.relatedTarget?.id===id)return
@@ -161,13 +166,14 @@ export function AddressAutocomplete({
       if(queryTyped){document.getElementById(id)?.focus();setFocused(true)}
     }}/> {labels.opt} <span>{addressLookupProviderNotice[locale]}</span></label>}
     {lookupUnavailable&&<p role="status" className="mt-1 text-xs text-muted-foreground">{labels.unavailable}</p>}
-    {onlineLookup&&focused&&edited&&value.trim().length>=2&&value.trim().length<=200&&!error&&<div id={listId} role="listbox" className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl">
+    {onlineLookup&&focused&&edited&&value.trim().length>=2&&value.trim().length<=200&&!error&&<div id={listId} role="listbox" tabIndex={-1} className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl">
       {loading&&<p className="p-3 text-sm text-muted-foreground">{labels.loading}</p>}
       {!loading&&suggestions.map((item,index)=><button
         key={item.id}
         id={listId+"-"+index}
         type="button"
         role="option"
+        tabIndex={-1}
         aria-selected={active===index}
         onMouseDown={e=>e.preventDefault()}
         onClick={()=>choose(item)}

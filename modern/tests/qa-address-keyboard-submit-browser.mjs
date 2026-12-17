@@ -171,6 +171,30 @@ try{
    await page.waitForTimeout(350)
    assert.equal(await page.evaluate(()=>window.fixture.requests.length),2,'a selected address must not be sent again')
   }
+  // Listbox options must not capture Tab, and arrow selection must stay visible.
+  for(const shared of [false,true]){
+   await page.goto('http://127.0.0.1:39589/events'+(shared?'?simple=1':''))
+   await page.addStyleTag({content:'[role=listbox]{max-height:90px;overflow:auto}[role=option]{display:block;min-height:44px}'})
+   await page.getByRole('checkbox').check()
+   const box=shared?page.getByRole('combobox'):page.locator('[data-qa-control="event-place-venue"]')
+   await box.fill('Many streets')
+   await page.waitForFunction(()=>window.fixture.requests.length===1)
+   await page.evaluate(()=>window.fixture.requests[0].resolve({kind:'found',suggestions:Array.from({length:8},(_,index)=>({
+    id:String(index),name:'Fixture '+index,formatted:'Street '+index,latitude:50.1,longitude:4.2,resultType:'ngi-address',
+   }))}))
+   const list=page.getByRole('listbox')
+   await list.getByRole('option').last().waitFor()
+   for(let index=0;index<8;index++) await box.press('ArrowDown')
+   await page.waitForFunction(()=>document.querySelector('[role=listbox]')?.scrollTop>0,undefined,{timeout:1500})
+   assert.equal(await list.getByRole('option').last().getAttribute('aria-selected'),'true')
+   assert.ok(await box.evaluate(input=>input===document.activeElement))
+   await page.keyboard.press('Tab')
+   const next=shared?page.getByRole('checkbox'):page.locator('[data-qa-control="event-place-address"]')
+   assert.ok(await next.evaluate(control=>document.activeElement===control),'Tab must move to the next form control, not an option or its scroll container')
+   await list.waitFor({state:'hidden'})
+   assert.ok(await next.evaluate(control=>document.activeElement===control),'Closing the listbox must not lose keyboard focus')
+   assert.equal(await saves(),0)
+  }
   // Each field owns its unresolved query independently.
   await page.goto('http://127.0.0.1:39589/events')
   await page.getByRole('checkbox').check()
@@ -200,7 +224,7 @@ try{
   assert.equal(await saves(),0)
   assert.deepEqual(errors,[])
   await evidence?.finish(page)
-  console.log(JSON.stringify({lang,mobile,eventAndSharedRefocus:true,staleResponseIgnored:true,selectedAddressNotResent:true,independentEventDrafts:true,keyboardRetryBothFields:true}))
+  console.log(JSON.stringify({lang,mobile,eventAndSharedRefocus:true,staleResponseIgnored:true,selectedAddressNotResent:true,independentEventDrafts:true,keyboardRetryBothFields:true,scrollAndTabThroughSuggestions:true}))
   await page.close()
  }
  evidence?.write()

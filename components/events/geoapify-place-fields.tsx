@@ -88,6 +88,12 @@ export function GeoapifyPlaceFields({
     return()=>{window.clearTimeout(timer);controller.abort();if(lookup.current===controller)lookup.current=null}
   },[focused,query,onlineLookup,edited,locale,retry])
 
+  useEffect(()=>{
+    if(!focused||!suggestions[activeIndex])return
+    const listId=focused==="venue"?venueListId:addressListId
+    document.getElementById(listId+"-"+activeIndex)?.scrollIntoView({block:"nearest"})
+  },[activeIndex,addressListId,focused,suggestions,venueListId])
+
   const clearLink=()=>{
     setLatitude("")
     setLongitude("")
@@ -194,13 +200,14 @@ export function GeoapifyPlaceFields({
   const suggestionList=(field:Field)=>{
     if(!onlineLookup||!edited||error||focused!==field||query.trim().length<2||query.trim().length>200)return null
     const listId=field==="venue"?venueListId:addressListId
-    return <div id={listId} className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl" role="listbox">
+    return <div id={listId} className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border bg-background shadow-xl" role="listbox" tabIndex={-1}>
       {loading&&<p className="p-3 text-sm text-muted-foreground">{t.loading}</p>}
       {!loading&&suggestions.map((suggestion,index)=><button
         key={suggestion.id}
         id={listId+"-"+index}
         type="button"
         role="option"
+        tabIndex={-1}
         aria-selected={activeIndex===index}
         onMouseDown={event=>event.preventDefault()}
         onClick={()=>selectSuggestion(suggestion)}
