@@ -125,6 +125,7 @@ for(const [action,formValues,fromExpected,success] of [
    from(table){
     tables.push(table)
     const conditions={}
+    let insertedId
     const checked=async()=>{
      if(table==='admin_artist_bookings'){
       assert.equal(conditions.id,booking);assert.equal(conditions.event_id,uid)
@@ -132,11 +133,15 @@ for(const [action,formValues,fromExpected,success] of [
       return {data:{id:booking,event_id:event,status:'enquiry',internal_notes:null,follow_up_at:null},error:null}
      }
      assert.equal(table,'admin_counterparties')
-     assert.equal(conditions.id,other)
-     return {data:{id:other},error:null}
+     if(action==='addCounterparty')assert.match(insertedId,/^[a-f0-9-]{36}$/)
+     else assert.equal(conditions.id,other)
+     return {data:{id:insertedId??other},error:null}
     }
     const query={select:()=>query,eq:(key,value)=>{conditions[key]=value;return query},
-     is:()=>query,maybeSingle:checked,single:checked,update:()=>query,insert:async()=>({data:null,error:null})}
+     is:()=>query,maybeSingle:checked,single:checked,update:()=>query,
+     insert:fields=>{insertedId=fields.id;return query},
+     retry:enabled=>{assert.equal(enabled,false);return query},
+     abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return query}}
     return query
    }
   }
@@ -166,8 +171,12 @@ for(const action of ['addCounterparty','updateCounterparty'])for(const variant o
     [{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}),
    from(table){
     tables.push(table)
+    let insertedId
     const q={update:()=>q,select:()=>q,eq:(key,id)=>{assert.equal(key,'id');assert.equal(id,other);return q},
-     maybeSingle:async()=>({data:{id:other},error:null}),insert:async()=>({error:null})}
+     maybeSingle:async()=>({data:{id:insertedId??other},error:null}),
+     insert:fields=>{assert.match(fields.id,/^[a-f0-9-]{36}$/);insertedId=fields.id;return q},
+     retry:enabled=>{assert.equal(enabled,false);return q},
+     abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q}}
     return q
    }
   }
