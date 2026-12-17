@@ -16,9 +16,9 @@ const candidate={SUPABASE_URL:"https://npbjrtiolqperdgljnhi.supabase.co",
 
 test("native portal switch preserves source destinations, secure cookie and signed roles",async()=>{
  const calls=[]
- const db={rpc:async name=>{
+ const db={rpc:name=>{
   calls.push(name)
-  return {data:[{portal:"promotion",role:"promoter",approved:true,revoked_at:null}],error:null}
+  return {retry(){return this},abortSignal:async()=>({data:[{portal:"promotion",role:"promoter",approved:true,revoked_at:null}],error:null})}
  }}
  const promo=await nativePortalSwitchResponse(db,signed(),new Request(origin+"/portals/switch/promotion"),"promotion")
  assert.equal(promo.status,307)
@@ -29,13 +29,13 @@ test("native portal switch preserves source destinations, secure cookie and sign
  assert.match(promo.headers.get("set-cookie"),/SameSite=Lax/i)
  const event=await nativePortalSwitchResponse(db,signed(),new Request(origin+"/portals/switch/events"),"events")
  assert.equal(event.headers.get("location"),"/")
- assert.deepEqual(calls,["upt_my_portal_assignments","upt_my_portal_assignments"])
+ assert.deepEqual(calls,["upt_my_portal_assignments"])
  const unknown=await nativePortalSwitchResponse(db,signed(),new Request(origin+"/portals/switch/../admin"),"../admin")
  assert.equal(unknown.headers.get("location"),"/portals")
  assert.equal(unknown.headers.has("set-cookie"),false)
 })
 test("portal switch fails closed on broken delegated role lookup, but permanent Admin/Owner survives",async()=>{
- const unavailable={rpc:async()=>({data:null,error:{code:"DENIED"}})}
+ const unavailable={rpc:()=>({retry(){return this},abortSignal:async()=>({data:null,error:{code:"UNAVAILABLE"}})})}
  const url=new Request(origin+"/portals/switch/promotion")
  const staff=await nativePortalSwitchResponse(unavailable,signed("staff"),url,"promotion")
  assert.equal(staff.headers.get("location"),"/portals")

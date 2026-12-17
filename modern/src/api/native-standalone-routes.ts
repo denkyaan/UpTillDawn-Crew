@@ -4,7 +4,8 @@
 // browser-selected roles, service-role key, cross-origin redirects or Next.
 import {serializeCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
-import {resolveVisiblePortals,type Portal} from "../../../lib/portal-access.ts"
+import {resolveVisiblePortals,userVisiblePortals,type Portal} from "../../../lib/portal-access.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
 import {parseGeoapifySuggestions,unavailableGeoapifySuggestions} from "../../../lib/geoapify-suggestions.ts"
 export {normalizeGeoapifyRow} from "../../../lib/geoapify-suggestions.ts"
@@ -23,17 +24,22 @@ const forbidden=()=>Response.json({error:"Geen toegang."},{status:403})
 export async function nativePortalSwitchResponse(
  db:SupabaseClient,identity:VerifiedIdentity,request:Request,portal:string
 ):Promise<Response>{
- if(!Object.hasOwn(destinations,portal))return redirect("/portals")
- // Signed profile.role represents permanent role, never impersonated preview
- // role. DB assignment errors must never grant delegated portals.
- const allowed=await resolveVisiblePortals(()=>db.rpc("upt_my_portal_assignments"),{
+ if(request.signal.aborted||!Object.hasOwn(destinations,portal))return redirect("/portals")
+ const target=portal as Portal
+ // Permanent access never needs a delegation lookup. Preview roles do not
+ // affect either permanent access or the signed assignment read.
+ const portalIdentity={
   approved:identity.approved,blocked:identity.account_blocked,
   isOwner:identity.is_owner,
   realIsAdmin:identity.role==="admin",
   role:identity.role
- })
- if(!allowed.includes(portal as Portal))return redirect("/portals")
- const response=redirect(destinations[portal as Portal])
+ }
+ const allowed=userVisiblePortals([],portalIdentity).includes(target)||
+  (await resolveVisiblePortals(()=>withRequestDeadline(4000,signal=>
+   db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal),request.signal
+  ),portalIdentity)).includes(target)
+ if(!allowed||request.signal.aborted)return redirect("/portals")
+ const response=redirect(destinations[target])
  response.headers.append("Set-Cookie",serializeCookieHeader("uptilldawn-last-portal",portal,{
   path:"/",httpOnly:true,sameSite:"lax",
   secure:new URL(request.url).protocol==="https:",maxAge:60*60*24*90
