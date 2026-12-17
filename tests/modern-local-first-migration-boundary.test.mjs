@@ -54,8 +54,9 @@ test('RLS data access and local-only cache are bounded and secure',()=>{
  const queries=read('modern/src/lib/queries.ts')
  const cache=read('modern/src/lib/local-cache.ts')
  const pwa=read('modern/public/sw.js')
- assert.match(queries,/\.limit\(80\)\.abortSignal\(signal\)/)
- assert.match(queries,/\.limit\(100\)\.abortSignal\(signal\)/)
+ // Guard the remaining query paths rather than requiring an unused event reader.
+ assert.match(queries,/from\("task_assignments"\)[\s\S]*?\.eq\("user_id",uid\)[^\n]*\n\s*\.limit\(100\)\.abortSignal\(signal\)/)
+ assert.match(queries,/from\("chat_channels"\)[^\n]*\n[^\n]*\n\s*\.limit\(60\)\.abortSignal\(signal\)/)
  assert.match(queries,/\.rpc\("upt_administration_finance_summary"\)/)
  assert.match(queries,/if\(error\|\|!data/)
  assert.match(cache,/uid\+":"\+kind/)
