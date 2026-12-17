@@ -31,8 +31,8 @@ const repo=resolve(import.meta.dirname,'../..')
 const originalPages=filesBelow('app').filter(x=>/\/page\.tsx?$/.test(x))
 const originalApis=filesBelow('app').filter(x=>/\/route\.tsx?$/.test(x))
 const originalActions=actionEntries()
-const registered=verifyOriginalActionRegistry(originalActions,
- readFileSync(resolve(repo,'lib/migration/original-action-registry.ts'),'utf8'))
+const registrySource=readFileSync(resolve(repo,'lib/migration/original-action-registry.ts'),'utf8')
+const registered=verifyOriginalActionRegistry(originalActions,registrySource)
 const env=JSON.parse(readFileSync(resolve(repo,'modern/wrangler.main-qa.jsonc'),'utf8'))
 if(env.vars.UPT_MIGRATION_ALLOW_WRITES!=='false'||env.vars.UPT_MIGRATION_SCANNING_ENABLED!=='false'||
  env.vars.UPT_MIGRATION_OAUTH_ENABLED!=='false'||
@@ -183,41 +183,40 @@ if(!workerSource.includes('main_backend_recursion_blocked')||
 // handlers without changing the RLS/authorization contract.
 if(!legacyBackendDependency)throw Error('Backend dependency inventory changed: review cutover topology')
 if(nativeAdminActionIds.length!==12||!nativeAdminActionIds.every(id=>registered.registeredCount>0&&
- readFileSync(resolve(repo,'lib/migration/original-action-registry.ts'),'utf8').includes('"'+id+'"')))
+ registrySource.includes('"'+id+'"')))
  throw Error('Native admin action registry drift: original source and action IDs must match')
 if(nativeWaveTwoActionIds.length!==11||!nativeWaveTwoActionIds.every(id=>
- readFileSync(resolve(repo,'lib/migration/original-action-registry.ts'),'utf8').includes('"'+id+'"')))
+ registrySource.includes('"'+id+'"')))
  throw Error('Wave-two original action IDs drifted: refuse unreviewed handlers')
 if(nativeWaveThreeActionIds.length!==12||!nativeWaveThreeActionIds.every(id=>
- readFileSync(resolve(repo,'lib/migration/original-action-registry.ts'),'utf8').includes('"'+id+'"')))
+ registrySource.includes('"'+id+'"')))
  throw Error('Third-wave original action IDs drifted: refuse unreviewed handlers')
 if(nativeInventoryActionIds.length!==14||!nativeInventoryActionIds.every(id=>
- readFileSync(resolve(repo,'lib/migration/original-action-registry.ts'),'utf8').includes('"'+id+'"')))
+ registrySource.includes('"'+id+'"')))
  throw Error('Fourth-wave original action IDs drifted: refuse unreviewed handlers')
 if(nativeRosterActionIds.length!==7||!nativeRosterActionIds.every(id=>
- readFileSync(resolve(repo,'lib/migration/original-action-registry.ts'),'utf8').includes('"'+id+'"')))
+ registrySource.includes('"'+id+'"')))
  throw Error('Fifth-wave source action ID drift: reject unreviewed handlers')
 if(nativeCatalogActionIds.length!==10||!nativeCatalogActionIds.every(id=>
- readFileSync(resolve(repo,'lib/migration/original-action-registry.ts'),'utf8').includes('"'+id+'"')))
+ registrySource.includes('"'+id+'"')))
  throw Error('Sixth-wave original catalog and event action IDs drifted')
 if(megaPeopleActionIds.length!==11||megaOperationsActionIds.length!==10||
  ![...megaPeopleActionIds,...megaOperationsActionIds].every(id=>
- readFileSync(resolve(repo,'lib/migration/original-action-registry.ts'),'utf8').includes('"'+id+'"')))
+ registrySource.includes('"'+id+'"')))
  throw Error('Seventh-wave original action IDs drifted or one workflow disappeared')
 if(megaCrewEventActionIds.length!==11||megaMakerActionIds.length!==4||
  ![...megaCrewEventActionIds,...megaMakerActionIds].every(id=>
-  readFileSync(resolve(repo,'lib/migration/original-action-registry.ts'),'utf8').includes('"'+id+'"')))
+  registrySource.includes('"'+id+'"')))
  throw Error('Eighth-wave crew and Maker source action IDs drifted')
 if(nativeWaveNineActionIds.length!==4||!nativeWaveNineActionIds.every(id=>
- readFileSync(resolve(repo,'lib/migration/original-action-registry.ts'),'utf8').includes('"'+id+'"')))
+ registrySource.includes('"'+id+'"')))
  throw Error('Ninth-wave document/checklist/personnel registry drift')
 const remainingFinalActionIds=[
  ...finalCrewActionIds,...finalOperationsActionIds,...finalAdminDetailsActionIds,
  ...finalFinanceActionIds,...finalAgreementsActionIds
 ]
 if(remainingFinalActionIds.length!==57||
- !remainingFinalActionIds.every(id=>readFileSync(resolve(repo,
-  'lib/migration/original-action-registry.ts'),'utf8').includes('"'+id+'"')))
+ !remainingFinalActionIds.every(id=>registrySource.includes('"'+id+'"')))
  throw Error('Final 57 original action IDs missing or drifted')
 const allNativeActions=[
  ...nativeAdminActionIds,...nativeWaveTwoActionIds,...nativeWaveThreeActionIds,
