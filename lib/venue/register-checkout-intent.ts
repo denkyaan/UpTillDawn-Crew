@@ -289,12 +289,23 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   if(raw===null)return null
   return parsePinnedCheckout(actorId,key,raw)
  }
- const persist=(pending:PinnedCheckout)=>storage.setItem(key,JSON.stringify(pending))
+ const persist=(pending:PinnedCheckout)=>{
+  const raw=JSON.stringify(pending)
+  storage.setItem(key,raw)
+  if(storage.getItem(key)!==raw)throw Error('Register reference could not be verified in storage')
+ }
  let tenderRelease:(()=>void)|null=null
  let tenderStarting=false
  const tenderLock=key+':physical-tender'
  const tenderMarker=key.replace(/^upt-register-intent-v1:/,'upt-register-tender-v1:')
  const tenderMarked=()=>storage.getItem(tenderMarker)!==null
+ const clearSettledOrder=()=>{
+  // Keep the order reference if the tender marker could not be cleared.
+  storage.removeItem(tenderMarker)
+  if(tenderMarked())return false
+  storage.removeItem(key)
+  return storage.getItem(key)===null
+ }
 
  // A physical handoff spans separate clicks. This lock only coordinates tabs
  // for the same signed browser desk; the server still validates every checkout.
@@ -447,9 +458,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
     if(!pending||pending.receiptId)return passive('pending')
     const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
     if(result.status!=='closed-unbooked')return passive('unverified')
-    storage.removeItem(tenderMarker)
-    storage.removeItem(key)
-    return result
+    return clearSettledOrder()?result:passive('unavailable')
    }).then(result=>result.status==='closed-unbooked')
   },
   dismiss(verifiedReceiptId:string,validReceipt?:(receipt:RegisterReceipt)=>boolean):Promise<boolean>{
@@ -459,9 +468,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
     const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending,
      receipt=>receipt.receiptId===verifiedReceiptId&&(!validReceipt||validReceipt(receipt)))
     if(result.status!=='confirmed')return passive('unverified')
-    storage.removeItem(tenderMarker)
-    storage.removeItem(key)
-    return result
+    return clearSettledOrder()?result:passive('unavailable')
    }).then(result=>result.status==='confirmed')
   },
  }

@@ -148,6 +148,25 @@ try{
    await state('ready')
    await button('verify').click()
    await result('matching')
+   // A storage provider may silently drop the order reference. The tender
+   // remains recoverable and no request may book a sale.
+   await page.evaluate(()=>{
+    window.fixtureOriginalStorageWrite=Storage.prototype.setItem
+    Storage.prototype.setItem=function(key,value){
+     if(!key.startsWith('upt-register-intent-v1:'))return window.fixtureOriginalStorageWrite.call(this,key,value)
+    }
+   })
+   await button('checkout').click()
+   await state('tender-recovery')
+   assert.equal(await page.evaluate(()=>window.calls.checkout),0)
+   assert.deepEqual(await page.evaluate(()=>Object.values(localStorage)),['1'])
+   await page.evaluate(()=>{Storage.prototype.setItem=window.fixtureOriginalStorageWrite;window.results=[]})
+   await button('confirm interrupted tender returned').click()
+   await result(true)
+   await state('ready')
+   await page.evaluate(()=>window.results=[])
+   await button('verify').click()
+   await result('matching')
    await button('checkout').click()
    await state('uncertain')
    await button('checkout').click()
@@ -166,9 +185,22 @@ try{
    await button('retry').click()
    await state('confirmed')
    assert.equal(await page.evaluate(()=>window.calls.checkout),1,'recovery only reads the original order')
+   await page.evaluate(()=>{
+    window.fixtureOriginalStorageRemoval=Storage.prototype.removeItem
+    Storage.prototype.removeItem=function(key){
+     if(!key.startsWith('upt-register-intent-v1:'))return window.fixtureOriginalStorageRemoval.call(this,key)
+    }
+   })
+   await button('next').click()
+   await state('uncertain')
+   assert.ok(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('upt-register-intent-v1:'))))
+   await page.evaluate(()=>{Storage.prototype.removeItem=window.fixtureOriginalStorageRemoval})
+   await button('retry').click()
+   await state('confirmed')
    await button('next').click()
    await state('ready')
    assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),[])
+   assert.equal(await page.evaluate(()=>window.calls.checkout),1)
    // Cancelling before submission clears the local marker without booking.
    await page.evaluate(()=>window.results=[])
    await button('verify').click()

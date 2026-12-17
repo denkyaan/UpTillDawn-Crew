@@ -590,3 +590,57 @@ test('cancelling live tender never discards a pending checkout or a marker stora
   assert.equal(await reopened.beginTender(new AbortController().signal),false)
  }
 })
+
+test('all stations keep tender recovery local if the browser silently drops the first order reference',async()=>{
+ for(const station of Object.keys(order)){
+  const state=fake(),c=scope(station),key=registerPendingKey(id(9),c)
+  let drop=true
+  let posts=0
+  const desk=handoff(state,c,{checkout:async()=>{posts++;return {status:'found',receipt:receipt(station)}},receipt:no},
+   {storage:{...state.storage,setItem(k,v){if(!drop||k!==key)state.storage.setItem(k,v)}}})
+  assert.equal(await desk.beginTender(new AbortController().signal),true)
+  assert.equal(desk.markTender(),true)
+  assert.equal((await desk.submit(order[station],true)).status,'unavailable')
+  desk.endTender()
+  assert.equal(posts,0)
+  assert.equal((await desk.recover()).status,'tender-recovery')
+  assert.equal(await desk.resolveInterruptedTender(true),true)
+  assert.equal((await desk.recover()).status,'empty')
+  drop=false
+  assert.equal(await desk.beginTender(new AbortController().signal),true)
+  assert.equal(desk.markTender(),true)
+  assert.equal((await desk.submit(order[station],true)).status,'confirmed')
+  desk.endTender()
+  assert.equal(posts,1)
+ }
+})
+
+test('Next cannot clear a confirmed receipt or closure while storage ignores either removal',async()=>{
+ for(const kind of ['confirmed','closed-unbooked']){
+  const state=fake(),c=scope(),key=registerPendingKey(id(9),c)
+  const marker=key.replace('upt-register-intent-v1:','upt-register-tender-v1:')
+  const result=kind==='confirmed'?{status:'found',receipt:receipt('tokens')}:
+   {status:'closed-unbooked',closure:{status:'closed-unbooked',...ref('tokens')}}
+  let ignored=marker
+  let posts=0
+  const desk=handoff(state,c,{checkout:async()=>{posts++;return result},receipt:async()=>result},
+   {storage:{...state.storage,removeItem(k){if(k!==ignored)state.storage.removeItem(k)}}})
+  assert.equal(await desk.beginTender(new AbortController().signal),true)
+  assert.equal(desk.markTender(),true)
+  assert.equal((await desk.submit(order.tokens,true)).status,kind)
+  desk.endTender()
+  const finish=()=>kind==='confirmed'?desk.dismiss(id(5)):desk.dismissClosedUnbooked()
+  assert.equal(await finish(),false)
+  assert.equal(state.map.get(marker),'1')
+  assert.ok(state.map.has(key))
+  ignored=key
+  assert.equal(await finish(),false)
+  assert.ok(state.map.has(key))
+  assert.equal(state.map.has(marker),false)
+  assert.equal((await desk.recover()).status,kind)
+  ignored=null
+  assert.equal(await finish(),true)
+  assert.equal(state.map.size,0)
+  assert.equal(posts,1)
+ }
+})
