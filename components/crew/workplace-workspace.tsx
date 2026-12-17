@@ -1,3 +1,4 @@
+import {confirmedPlanningAvailability} from '@/lib/crew/planning-availability'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {workplaceMaintenanceCopy} from '@/lib/crew/workplace-maintenance'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
@@ -126,6 +127,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
   const swapCandidatesByShift=new Map<string,ShiftSwapCandidate[]>()
   const driverArtistsByEvent=new Map<string,Array<{id:string;name:string}>>()
   let driverArtistsUnavailable=false
+  let planningAvailabilityUnavailable=false
   let shiftChangeError=false
   let shiftsLoaded=true
   let responsibleLoaded=true
@@ -140,7 +142,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       {data:shiftRows,error:shiftRowsError},
       {data:profileRows,error:profileRowsError},
       {data:responsibleRows,error:responsibleRowsError},
-      {data:availabilityRows},
+      availabilityResult,
       artistResult,
       inactiveRows,
     ]=await Promise.all([
@@ -150,7 +152,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').neq('status','cancelled').neq('response_status','declined').order('scheduled_start'),
       s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,role').eq('approved',true).order('full_name'),
       s.from('responsible_assignments').select('workplace_id,user_id'),
-      s.from('event_availability').select('event_id,user_id,response,setup_available,breakdown_available').or('response.eq.can,setup_available.eq.true,breakdown_available.eq.true'),
+      withRequestDeadline(3500,signal=>s.from('event_availability').select('event_id,user_id,response,setup_available,breakdown_available')
+        .or('response.eq.can,setup_available.eq.true,breakdown_available.eq.true').retry(false).abortSignal(signal)).catch(()=>null),
       withRequestDeadline(3500,signal=>s.from('event_guestlist_entries').select('id,event_id,name')
         .eq('entry_type','artist').eq('is_active',true).order('name').retry(false).abortSignal(signal)).catch(()=>null),
       withRequestDeadline(3500,signal=>s.from('workplaces').select(`${managementFields},events!inner(status)`)
@@ -200,6 +203,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       if(!current.some(entry=>entry.id===artist.id))current.push({id:artist.id,name:artist.name})
       driverArtistsByEvent.set(artist.event_id,current)
     }
+    const availabilityRows=confirmedPlanningAvailability(availabilityResult)
+    planningAvailabilityUnavailable=availabilityRows===null
     for(const availability of availabilityRows||[]){
       const person=peopleById.get(availability.user_id)
       if(!person)continue
@@ -640,6 +645,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
               openRequestShiftIds={shiftChangeRequests.filter(row=>row.status==='pending'&&row.requesterId===user.id).map(row=>row.shiftId)}
               driverArtists={driverArtistsByEvent.get(workplace.event_id)||[]}
               driverArtistsUnavailable={driverArtistsUnavailable}
+              availabilityUnavailable={planningAvailabilityUnavailable}
+              assignedNames={isAdmin?new Map(crew.map(person=>[person.id,person.full_name||'Naam ontbreekt'])):undefined}
             />}
             {shiftsLoaded&&staffingConfigured&&<section data-workplace-capacity className="rounded-xl border p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

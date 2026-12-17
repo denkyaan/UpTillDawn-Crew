@@ -29,6 +29,13 @@ export type WorkplacePlannerShift={
  overlapAllowed:boolean
 }
 
+const availabilityCopy={
+ nl:['Beschikbaarheid tijdelijk niet beschikbaar. Bestaande diensten blijven zichtbaar.','Beschikbaarheid opnieuw laden'],
+ fr:['Les disponibilités sont temporairement indisponibles. Les services existants restent visibles.','Recharger les disponibilités'],
+ en:['Availability is temporarily unavailable. Existing shifts remain visible.','Reload availability'],
+ de:['Die Verfügbarkeit ist vorübergehend nicht verfügbar. Bestehende Schichten bleiben sichtbar.','Verfügbarkeit neu laden'],
+} as const
+
 export function WorkplaceShiftPlanner({
  workplaceId,
  eventId,
@@ -45,6 +52,8 @@ export function WorkplaceShiftPlanner({
  openRequestShiftIds,
  driverArtists=[],
  driverArtistsUnavailable=false,
+ availabilityUnavailable=false,
+ assignedNames,
 }:{
  workplaceId:string
  eventId:string
@@ -61,8 +70,11 @@ export function WorkplaceShiftPlanner({
  openRequestShiftIds:string[]
  driverArtists?:Array<{id:string;name:string}>
  driverArtistsUnavailable?:boolean
+ availabilityUnavailable?:boolean
+ assignedNames?:Map<string,string>
 }){
- const nameById=new Map(people.map(person=>[person.id,person.fullName]))
+ const nameById=new Map(assignedNames)
+ for(const person of people)nameById.set(person.id,person.fullName)
 
  return <section className="rounded-xl border p-3">
   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -73,7 +85,11 @@ export function WorkplaceShiftPlanner({
    <span className="rounded-full border px-2 py-1 text-xs font-bold">{shifts.length} DIENST{shifts.length===1?'':'EN'}</span>
   </div>
 
-  {isAdmin&&<details className="mt-3 rounded-lg border border-violet-500/30 p-3">
+  {isAdmin&&availabilityUnavailable&&<div data-planning-availability-unavailable data-no-translate className="mt-3 rounded-lg border border-amber-500/40 p-3 text-sm">
+   <p role="status">{availabilityCopy[locale][0]}</p>
+   <a href="" className="mt-2 inline-flex rounded-lg border px-3 py-2 font-semibold">{availabilityCopy[locale][1]}</a>
+  </div>}
+  {isAdmin&&!availabilityUnavailable&&people.length>0&&<details className="mt-3 rounded-lg border border-violet-500/30 p-3">
    <summary className="cursor-pointer font-semibold">Personeel + uren toevoegen</summary>
    <form action={assignAvailableCrewShift} className="mt-3 grid gap-2 md:grid-cols-2">
     <input type="hidden" name="event_id" value={eventId}/>
@@ -109,7 +125,7 @@ export function WorkplaceShiftPlanner({
    </form>
   </details>}
 
-  {!people.length&&isAdmin&&<p className="mt-3 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Nog niemand heeft beschikbaarheid voor dit evenement aangeduid.</p>}
+  {!availabilityUnavailable&&!people.length&&isAdmin&&<p className="mt-3 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Nog niemand heeft beschikbaarheid voor dit evenement aangeduid.</p>}
 
   <div className="mt-3 space-y-2">
    {shifts.map(shift=><article key={shift.id} className="rounded-lg border p-3">
@@ -187,7 +203,7 @@ export function WorkplaceShiftPlanner({
       <label className="flex items-center gap-2"><input type="checkbox" name="overlap_allowed" defaultChecked={shift.overlapAllowed}/> Overlap toestaan</label>
       <button className="rounded-lg border p-3 font-bold">DIENST OPSLAAN</button>
      </form>
-     <div className="mt-3 border-t pt-3">
+     {!availabilityUnavailable&&people.some(person=>person.id!==shift.userId)&&<div className="mt-3 border-t pt-3">
       <p className="text-sm font-semibold">Personeelslid herplannen</p>
       <form action={reassignShift} className="mt-2 grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
        <input type="hidden" name="shift_id" value={shift.id}/>
@@ -198,7 +214,7 @@ export function WorkplaceShiftPlanner({
        <input name="reason" required minLength={3} maxLength={500} placeholder="Reden herplanning" className="rounded-lg border bg-background p-3"/>
        <button className="rounded-lg border px-4 py-3 font-bold">HERPLAN DIENST</button>
       </form>
-     </div>
+     </div>}
      <form action={cancelShift} className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
       <input type="hidden" name="shift_id" value={shift.id}/>
       <input name="reason" maxLength={500} placeholder="Reden annulering (optioneel)" className="rounded-lg border bg-background p-3"/>

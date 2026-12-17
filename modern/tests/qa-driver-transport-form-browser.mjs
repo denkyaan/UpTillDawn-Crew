@@ -166,6 +166,8 @@ try{
    assert.equal((await fields()).passenger_name,'Fixture Artist')
    await artist.selectOption('')
    assert.equal(await name.inputValue(),'','A new unlinked draft cannot inherit the selected artist name')
+   await evidence?.finish(page)
+   await evidence?.start(page)
    await page.goto(origin+'/driver?unavailable=1')
    await (mobile?summary.tap():summary.click())
    const unavailable=form.locator('[data-driver-artist-list-unavailable]')
