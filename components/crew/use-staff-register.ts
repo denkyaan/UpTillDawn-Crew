@@ -61,7 +61,8 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
  useEffect(()=>{
   const controller=new AbortController()
   active.current=controller
-  void check(controller.signal)
+  // Let React finish the effect before reporting a synchronous storage failure.
+  void Promise.resolve().then(()=>check(controller.signal))
   return ()=>{controller.abort();active.current=null;handoff.current=null}
   // The host mounts by an immutable authenticated scope. Adapters are bound
   // once and must be replaced with that scope, not swapped mid-transaction.
