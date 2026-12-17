@@ -65,7 +65,8 @@ test("Business integration metadata is accessible only after separate organizati
  assert.ok(!worker.includes("SUMUP_OAUTH_ACCESS_TOKEN"))
  const status=get("modern/src/components/integration-status.tsx")
  assert.ok(status.includes('protectedCandidateGet<Status>("/api/v1/integrations/status")'))
- assert.ok(status.includes("Geen API-sleutels of tokens"))
+ assert.ok(status.includes("labels.privacy"))
+ assert.ok(get("modern/src/shared/oauth-i18n.ts").includes("Geen API-sleutels of tokens"))
  const admin=get("modern/src/screens/administration.tsx")
  for(const area of ["invoices","banking","ticketing","contracts"])
   assert.ok(admin.includes('area="'+area+'"'))
@@ -89,6 +90,7 @@ test("session refresh is generation-scoped and always revalidates live access on
 test("the candidate remains read-only and existing production workflows unchanged",()=>{
  assert.ok(get("modern/.env.example").includes("VITE_MIGRATION_ALLOW_WRITES=false"))
  assert.ok(get("modern/scripts/inventory.mjs").includes("productionCutoverAllowed:false"))
- assert.ok(get("modern/src/screens/maker-diagnostics.tsx").includes("Geen autonoom herstel"))
+ assert.ok(get("modern/src/screens/maker-diagnostics.tsx").includes("t.privacy"))
+ assert.ok(get("modern/src/shared/maker-copy.ts").includes("Geen autonoom herstel"))
  assert.ok(!get("modern/src/api/worker.ts").includes("SERVICE_ROLE"))
 })

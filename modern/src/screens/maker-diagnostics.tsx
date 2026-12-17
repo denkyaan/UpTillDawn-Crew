@@ -80,6 +80,6 @@ export default function MakerDiagnostics(){
    <Section title={t.audit} rows={result.audit} empty={t.empty}
     actionLabel={t.needsMaker} reportsLabel={t.reports}/>
   </>}
-  <p className="muted">{t.privacy} Geen autonoom herstel in deze kandidaat.</p>
+  <p className="muted">{t.privacy}</p>
  </>
 }
