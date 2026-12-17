@@ -10,7 +10,7 @@ const refresh={nl:'Taken opnieuw laden',fr:'Recharger les tâches',en:'Reload ta
 
 type WriteFormProps={
  createAction:(form:FormData)=>Promise<unknown>;children:ReactNode;className?:string
- submitLabel:string;submitClassName:string;keepValues?:boolean;timeoutMs?:number
+ submitLabel:string;submitClassName:string;keepValues?:boolean;timeoutMs?:number;disabled?:boolean
 }
 type FormMessages={saved:string;unknown:string;refresh:string;errors?:Readonly<Record<string,string>>}
 type Feedback='ready'|'saving'|'saved'|'unconfirmed'|{error:string}
@@ -19,13 +19,13 @@ export function TaskCreateForm({locale,...props}:WriteFormProps&{locale:Supporte
  return <ConfirmedWriteForm {...props} messages={{saved:saved[locale],unknown:driverTripSaveCopy[locale],refresh:refresh[locale]}}/>
 }
 
-export function ConfirmedWriteForm({createAction,children,className,submitLabel,submitClassName,keepValues=false,timeoutMs,messages}:WriteFormProps&{messages:FormMessages}){
+export function ConfirmedWriteForm({createAction,children,className,submitLabel,submitClassName,keepValues=false,timeoutMs,disabled=false,messages}:WriteFormProps&{messages:FormMessages}){
  const busy=useRef(false)
  const blocked=useRef(false)
  const [state,setState]=useState<Feedback>('ready')
  async function submit(event:FormEvent<HTMLFormElement>){
   event.preventDefault()
-  if(busy.current||blocked.current)return
+  if(disabled||busy.current||blocked.current)return
   const form=event.currentTarget
   const data=new FormData(form)
   busy.current=true
@@ -52,7 +52,7 @@ export function ConfirmedWriteForm({createAction,children,className,submitLabel,
  }
  return <form method="post" onSubmit={submit} className={className} aria-busy={state==='saving'}>
   <fieldset className="contents" disabled={state==='saving'}>{children}</fieldset>
-  <button type="submit" className={submitClassName} disabled={state==='saving'||state==='unconfirmed'}>{submitLabel}</button>
+  <button type="submit" className={submitClassName} disabled={disabled||state==='saving'||state==='unconfirmed'}>{submitLabel}</button>
   {state==='saved'&&<p data-no-translate role="status" className="md:col-span-2">{messages.saved}</p>}
   {typeof state==='object'&&<p data-no-translate role="alert" className="md:col-span-2">{state.error}</p>}
   {state==='unconfirmed'&&<div data-no-translate className="space-y-2 md:col-span-2">

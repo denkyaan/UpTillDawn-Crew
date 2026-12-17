@@ -3,6 +3,7 @@
 // The original Next UI and production remain unchanged; Hono writes stay OFF.
 import {ChecklistCreationUnconfirmed,checklistCreationUnconfirmedResponse,requireChecklistCreation} from "../../../lib/crew/checklist-creation-receipt.ts"
 import {z} from "zod"
+import {EventTemplateFormError,parseTemplateApply,parseTemplateCapture} from "../shared/event-template-form.ts"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {nativeCatalogSyncResponse} from "./native-workplace-catalog-sync.ts"
 import {confirmEventConfiguration,confirmEventLifecycle,eventConfigurationUnconfirmedResponse,EventConfigurationUnconfirmed} from "../../../lib/events/event-configuration-receipt.ts"
@@ -38,7 +39,6 @@ const title=z.string().trim().min(1).max(200)
 const nonnegative=z.coerce.number().int().min(0).max(10000)
 const stock=z.coerce.number().int().min(0).max(100000)
 const date=z.string().datetime({offset:true})
-const sections=["workplaces","briefing","tasks","checklists","inventory"] as const
 type Command={rpc:string;args:Record<string,unknown>;post?:"sync-future"|"sync-created"|"read-workplace"}
 const noStore={"Cache-Control":"private, no-store"}
 const fail=(status:number,code:string)=>Response.json({
@@ -97,23 +97,10 @@ export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Com
     p_quantity:stock.parse(fd.get("quantity")||0),
     p_is_active:fd.get("is_active")==="on"
    }}
-  case "lib/actions/events.ts#captureEventTemplate":{
-   const selected=sections.filter(section=>fd.get("section_"+section)==="on")
-   if(!selected.length)throw Error("At least one template section is required")
-   return {rpc:"upt_capture_event_template",args:{
-    p_event:uuid.parse(fd.get("event_id")),
-    p_name:title.parse(fd.get("template_name")),
-    p_sections:selected
-   }}
-  }
+  case "lib/actions/events.ts#captureEventTemplate":
+   return {rpc:"upt_capture_event_template",args:parseTemplateCapture(fd)}
   case "lib/actions/events.ts#applyEventTemplate":
-   return {rpc:"upt_apply_event_template_v2",post:"sync-created",args:{
-    p_template:uuid.parse(fd.get("template_id")),
-    p_name:title.parse(fd.get("name")),
-    ...span(fd),
-    p_venue:optional(fd,"venue",200),
-    p_address:optional(fd,"address",500)
-   }}
+   return {rpc:"upt_apply_event_template_v2",post:"sync-created",args:parseTemplateApply(fd)}
   case "lib/actions/uptilldawn.ts#duplicateEvent":
    return {rpc:"upt_duplicate_event",args:{
     p_event:uuid.parse(fd.get("event_id")),
@@ -190,9 +177,10 @@ export async function nativeCatalogActionResponse(
   if(command.post==="read-workplace")
    command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string)
   const newConfiguration=command.rpc==="upt_duplicate_event"||command.rpc==="upt_capture_event_template"||command.rpc==="upt_apply_event_template_v2"
+  const templateCommand=command.rpc==="upt_capture_event_template"||command.rpc==="upt_apply_event_template_v2"
   const newCatalogEntry=command.rpc==="upt_create_workplace_catalog"||command.rpc==="upt_create_workplace_catalog_item"
   const catalogUpdate=command.rpc==="upt_update_workplace_catalog"||command.rpc==="upt_update_workplace_catalog_item"
-  const writeCatalog=(signal:AbortSignal)=>{
+  const writeOnce=(signal:AbortSignal)=>{
    const pending=db.rpc(command.rpc,command.args)
    const mutation=pending as typeof pending&{
     retry?:(enabled:boolean)=>typeof pending
@@ -204,17 +192,18 @@ export async function nativeCatalogActionResponse(
   const outcome=command.rpc==="upt_archive_event"
    ?{data:null,error:!(await confirmEventLifecycle(()=>db.rpc(command.rpc,command.args),{signal:request.signal})).confirmed}
    :newCatalogEntry
-   ?{data:await confirmWorkplaceCatalogCreation(writeCatalog,{signal:request.signal}),error:null}
+   ?{data:await confirmWorkplaceCatalogCreation(writeOnce,{signal:request.signal}),error:null}
    :catalogUpdate
-   ?{data:null,error:!(await confirmWorkplaceCatalogUpdate(writeCatalog,{signal:request.signal}))}
+   ?{data:null,error:!(await confirmWorkplaceCatalogUpdate(writeOnce,{signal:request.signal}))}
    :newConfiguration
-   ?{data:await confirmEventConfiguration(()=>db.rpc(command.rpc,command.args),{
+   ?{data:await confirmEventConfiguration(writeOnce,{
     signal:request.signal,sourceId:command.rpc==="upt_duplicate_event"?String(command.args.p_event):undefined,
    }),error:null}
    :command.post==="read-workplace"
    ?{data:await requireChecklistCreation(()=>db.rpc(command.rpc,command.args)),error:null}
    :await db.rpc(command.rpc,command.args)
   const {data,error}=outcome
+  if(templateCommand&&!error&&!data)return Response.json({value:encode({code:"event_template_rejected"},new FormData()),refresh:false},{headers:noStore})
   if(error||((newConfiguration||newCatalogEntry||command.post==="read-workplace")&&!data))return fail(422,"action_failed")
   if(command.post==="sync-created"){
    if(!data)return fail(422,"action_failed")
@@ -224,8 +213,9 @@ export async function nativeCatalogActionResponse(
     redirect:eventWorkplaceRecoveryPath(args[0].get("event_workspace"),eventId,true)
    },{headers:noStore})
   }else if(command.post==="sync-future")return nativeCatalogSyncResponse(db,false)
-  return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+  return Response.json({value:encode(templateCommand?{saved:true}:undefined,new FormData()),refresh:true},{headers:noStore})
  }catch(error){
+  if(error instanceof EventTemplateFormError)return Response.json({value:encode({code:error.code},new FormData()),refresh:false},{headers:noStore})
   if(error instanceof WorkplaceCatalogCreationUnconfirmed)return workplaceCatalogCreationUnconfirmedResponse(request)
   if(error instanceof EventConfigurationUnconfirmed)return eventConfigurationUnconfirmedResponse(request)
   return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):fail(422,"action_failed")

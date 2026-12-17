@@ -21,6 +21,7 @@ const hooks=registerHooks({resolve(id,context,next){
   if(id==='@/lib/facebook-event')return bridge('export const fetchFacebookEventInfo=(...args)=>'+state+'.facebook(...args)')
   if(id==='@/lib/upload-security')return bridge('export const validateUploadSecurity=()=>{throw Error("fixture never parses a file")}')
   if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',lib).href,context)
+  if(id.startsWith('@/modern/'))return next(new URL(id.slice(2)+'.ts',root).href,context)
   if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)){
    const candidate=new URL(id+'.ts',parent)
    if(existsSync(candidate))return next(candidate.href,context)

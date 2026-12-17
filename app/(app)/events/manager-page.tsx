@@ -3,7 +3,7 @@ import {operationalClock} from '@/lib/events/operational-clock'
 import Link from 'next/link'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
 import {workplaceMaintenanceCopy} from '@/lib/crew/workplace-maintenance'
-import {eventUpdateCopy} from '@/lib/events/event-update-copy'
+import {eventTemplateCopy,eventUpdateCopy} from '@/lib/events/event-update-copy'
 import { DateInput } from '@/components/crew/date-input'
 import { AdminOnly } from '@/components/auth/admin-only'
 import { GeoapifyPlaceFields } from '@/components/events/geoapify-place-fields'
@@ -200,16 +200,15 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
         <p className="text-sm text-muted-foreground">Sla een bestaand event op als template of maak een nieuw event vanuit werkplekken, briefing, taken, checklists en inventory.</p>
       </div>
       <div className="grid gap-4 xl:grid-cols-2">
-        <form action={captureEventTemplate} className="grid gap-2 rounded-xl border p-3">
+        <ConfirmedWriteForm createAction={captureEventTemplate} timeoutMs={15000} messages={eventTemplateCopy(locale)} disabled={Boolean(eventsResult.error)} submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50" submitLabel="TEMPLATE OPSLAAN" className="grid gap-2 rounded-xl border p-3">
           <b>Template maken van bestaand event</b>
           <select name="event_id" disabled={Boolean(eventsResult.error)} required className={input}><option value="">Bron-event…</option>{activeEvents.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
           <input name="template_name" required minLength={3} maxLength={200} placeholder="Templatenaam" className={input}/>
           <div className="grid grid-cols-2 gap-2 text-sm">
             {['workplaces','briefing','tasks','checklists','inventory'].map(section=><label key={section} className="flex items-center gap-2 rounded-lg border p-2"><input type="checkbox" name={'section_'+section} defaultChecked/>{section}</label>)}
           </div>
-          <button disabled={Boolean(eventsResult.error)} className="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50">TEMPLATE OPSLAAN</button>
-        </form>
-        <form action={applyEventTemplate} className="grid gap-2 rounded-xl border p-3">
+        </ConfirmedWriteForm>
+        <ConfirmedWriteForm createAction={applyEventTemplate} timeoutMs={15000} messages={eventTemplateCopy(locale)} disabled={Boolean(templateResult.error)} submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50" submitLabel="EVENT VAN TEMPLATE MAKEN" className="grid gap-2 rounded-xl border p-3">
           <input type="hidden" name="event_workspace" value={workspace}/>
           <b>Nieuw event vanuit template</b>
           {templateResult.error&&retryRead(recoveryCopy.templates)}
@@ -218,8 +217,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
           <DateInput name="start_at" required/>
           <DateInput name="end_at" required/>
           <GeoapifyPlaceFields withCoordinates={false}/>
-          <button disabled={Boolean(templateResult.error)} className="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50">EVENT VAN TEMPLATE MAKEN</button>
-        </form>
+        </ConfirmedWriteForm>
       </div>
     </section></AdminOnly>}
 

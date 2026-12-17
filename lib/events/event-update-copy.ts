@@ -11,3 +11,14 @@ export function eventUpdateCopy(locale:SupportedUiLocale){
  const [event_edit_invalid,event_edit_dates,event_edit_deadline,event_edit_rejected]=copy[locale]
  return {...platformOperationCopy(locale),errors:{event_edit_invalid,event_edit_dates,event_edit_deadline,event_edit_rejected}}
 }
+
+const templateCopy={
+ nl:['Kies een geldig evenement of template en vul de naam in.','Selecteer minstens één templateonderdeel.','Vul geldige uren in. Het einde moet na de start liggen.','De templateactie is geweigerd. Controleer je invoer en probeer opnieuw.'],
+ fr:['Choisissez un événement ou un modèle valide et indiquez un nom.','Choisissez au moins une section du modèle.','Vérifiez les heures. La fin doit suivre le début.','L’action sur le modèle a été refusée. Vérifiez la saisie et réessayez.'],
+ en:['Choose a valid event or template and enter a name.','Select at least one template section.','Enter valid times. The end must be after the start.','The template action was rejected. Check your input and try again.'],
+ de:['Wähle ein gültiges Event oder eine Vorlage und gib einen Namen ein.','Wähle mindestens einen Abschnitt der Vorlage.','Prüfe die Zeiten. Das Ende muss nach dem Beginn liegen.','Die Aktion wurde abgelehnt. Prüfe deine Eingaben und versuche es erneut.'],
+} as const
+export function eventTemplateCopy(locale:SupportedUiLocale){
+ const [event_template_invalid,event_template_sections,event_template_dates,event_template_rejected]=templateCopy[locale]
+ return {...platformOperationCopy(locale),errors:{event_template_invalid,event_template_sections,event_template_dates,event_template_rejected}}
+}

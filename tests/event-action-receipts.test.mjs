@@ -16,6 +16,7 @@ const hook=registerHooks({resolve(specifier,context,next){
  }
  if(fixtures[specifier])return {url:'data:text/javascript,'+fixtures[specifier],shortCircuit:true}
  if(specifier.startsWith('@/lib/events/'))return next(new URL('../events/'+specifier.split('/').at(-1)+'.ts',subject).href,context)
+ if(specifier.startsWith('@/modern/'))return next(new URL('../../'+specifier.slice(2)+'.ts',subject).href,context)
  return next(specifier,context)
 }})
 const [actions,catalog]=await Promise.all([import(subject),import(catalogSubject)]).finally(()=>hook.deregister())
@@ -87,10 +88,23 @@ test('template capture counts only a real template ID as confirmed and never rep
   assert.deepEqual(x.paths,[])
  }
  x.state.responses.upt_capture_event_template={data:template,error:null}
- await actions.captureEventTemplate(data)
+ assert.deepEqual(await actions.captureEventTemplate(data),{saved:true})
  assert.deepEqual(x.paths,['/events'])
 })
 
+test('template rejections retain editable input, do not report success or begin event setup',async t=>{
+ const x=fixture(t)
+ for(const rejected of [{code:'23505',message:'PRIVATE diagnostic'},{code:'42501',message:'PRIVATE permission'}]){
+  x.state.applied={data:null,error:rejected}
+  x.state.responses.upt_capture_event_template={data:null,error:rejected}
+  for(const [operation,input] of [['applyEventTemplate',form({template_id:template,...fields})],
+   ['captureEventTemplate',form({event_id:event,template_name:'Fixture template',section_tasks:'on'})]]){
+   assert.deepEqual(await actions[operation](input),{code:'event_template_rejected'})
+  }
+  assert.deepEqual(x.paths,[])
+  assert.equal(x.calls.some(([name])=>name==='upt_sync_workplace_catalog_to_event'),false)
+ }
+})
 test('confirmed creation begins setup once and keeps recovery in the active portal',async t=>{
  const x=fixture(t)
  const deadline='2026-12-20T12:00:00+01:00'
@@ -124,7 +138,7 @@ test('invalid dates, a late deadline, incomplete coordinates and unauthorized us
  await assert.rejects(actions.createEvent(form({...fields,registration_deadline:end})),/aanmelddeadline/)
  await assert.rejects(actions.createEvent(form({...fields,latitude:'51.0'})),/geldige locatie/)
  await assert.rejects(actions.createEvent(form({name:'Fixture'})),/Vul start- en einduur/)
- await assert.rejects(actions.applyEventTemplate(form({template_id:template,...fields,end_at:start})),/geldige evenementuren/)
+ assert.deepEqual(await actions.applyEventTemplate(form({template_id:template,...fields,end_at:start})),{code:'event_template_dates'})
  x.state.admin=false
  await assert.rejects(actions.createEvent(form(fields)),/Geen toegang/)
  x.state.actor=null
@@ -133,7 +147,7 @@ test('invalid dates, a late deadline, incomplete coordinates and unauthorized us
 })
 test('template save, event close, archive and restore preserve precise inputs and success state',async t=>{
  const x=fixture(t)
- await assert.rejects(actions.captureEventTemplate(form({event_id:event,template_name:'Fixture template'})),/minstens één/)
+ assert.deepEqual(await actions.captureEventTemplate(form({event_id:event,template_name:'Fixture template'})),{code:'event_template_sections'})
  x.state.responses.upt_capture_event_template={data:template,error:null}
  await actions.captureEventTemplate(form({event_id:event,template_name:' Fixture template ',section_inventory:'on',section_tasks:'on'}))
  await actions.applyEventTemplate(form({template_id:template,...fields,address:' New street ',venue:' Room A '}))

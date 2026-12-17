@@ -2,7 +2,7 @@ import {nativeWaveTwoActionResponse} from "../src/api/native-platform-actions.ts
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import {encode} from "../../lib/migration/wire.ts"
+import {decode,encode} from "../../lib/migration/wire.ts"
 import app from "../src/api/worker.ts"
 import {
  nativeCatalogActionIds,nativeCatalogAdminActionIds,nativeCatalogManagerActionIds,
@@ -176,7 +176,11 @@ test("catalog CRUD preserves the original sync of all eligible future events",as
 })
 test("template create applies original v2 procedure and synchronizes only the new event",async()=>{
  const [name,fields,rpc,args]=cases[5],key=id(name),f=fixture()
- assert.equal((await nativeCatalogActionResponse(post(key,fields),f.db,key)).status,200)
+ const confirmed=await nativeCatalogActionResponse(post(key,fields),f.db,key)
+ assert.equal(confirmed.status,200)
+ const stored=await confirmed.json()
+ assert.deepEqual(decode(stored.value,new FormData()),{saved:true})
+ assert.equal(stored.refresh,true)
  assert.deepEqual(f.calls.slice(0,4),[
   ["upt_is_approved",undefined],["upt_is_admin",{uid:person}],
   [rpc,args],["upt_sync_workplace_catalog_to_event",{p_event:created}]
@@ -278,7 +282,13 @@ test("malformed data, invalid capacity, forged action, and cross-site requests f
  for(const [[name],fields]of invalid){
   const key=id(name),f=fixture()
   const r=await nativeCatalogActionResponse(post(key,fields),f.db,key)
-  assert.equal(r.status,422,name)
+  const formError=name==='events.ts#captureEventTemplate'?'event_template_sections':name==='events.ts#applyEventTemplate'?'event_template_dates':null
+  assert.equal(r.status,formError?200:422,name)
+  if(formError){
+   const body=await r.json()
+   assert.equal(body.refresh,false)
+   assert.deepEqual(decode(body.value,new FormData()),{code:formError})
+  }
   assert.equal(f.calls.some(x=>x[0]===cases.find(y=>y[0]===name)[2]),false)
  }
 })
@@ -286,6 +296,14 @@ test("DB error responses redact SQL messages and never claim successful writes",
  for(const [name,fields]of cases){
   const key=id(name),f=fixture({businessError:{message:"SECRET_SQL_INTERNAL",code:"P0001"}})
   const r=await nativeCatalogActionResponse(post(key,fields),f.db,key)
+  if(name==="events.ts#captureEventTemplate"||name==="events.ts#applyEventTemplate"){
+   assert.equal(r.status,200,name)
+   const result=await r.json()
+   assert.equal(result.refresh,false)
+   assert.deepEqual(decode(result.value,new FormData()),{code:"event_template_rejected"})
+   assert.doesNotMatch(JSON.stringify(result),/SECRET/)
+   continue
+  }
   assert.equal(r.status,422,name)
   assert.deepEqual(await r.json(),{
    error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:"action_failed"

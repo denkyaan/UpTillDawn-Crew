@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation'
 import { eventWorkplaceRecoveryPath } from '@/lib/events/event-command-navigation'
 import { tryEventWorkplaceSetup } from '@/lib/events/workplace-setup'
 import {confirmEventConfiguration,confirmEventLifecycle,EventConfigurationUnconfirmed} from '@/lib/events/event-configuration-receipt'
+import {EventTemplateFormError,parseTemplateApply,parseTemplateCapture} from '@/modern/src/shared/event-template-form'
 import { createClient } from '@/lib/supabase/crew-server'
 import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 
@@ -73,31 +74,26 @@ export async function createEvent(fd:FormData){
 
 export async function captureEventTemplate(fd:FormData){
  const {s}=await adminClient()
- const eventId=z.string().uuid().parse(fd.get('event_id'))
- const name=text.parse(String(fd.get('template_name')||'').trim())
- const sections=['workplaces','briefing','tasks','checklists','inventory'].filter(section=>fd.get('section_'+section)==='on')
- if(!sections.length)throw new Error('Selecteer minstens één templateonderdeel.')
- const receipt=await confirmEventConfiguration(signal=>s.rpc('upt_capture_event_template',{p_event:eventId,p_name:name,p_sections:sections}).abortSignal(signal))
- if(!receipt)throw new Error('Template opslaan mislukt.')
+ let values
+ try{values=parseTemplateCapture(fd)}
+ catch(error){if(error instanceof EventTemplateFormError)return {code:error.code};throw error}
+ const receipt=await confirmEventConfiguration(signal=>s.rpc('upt_capture_event_template',values).retry(false).abortSignal(signal))
+ if(!receipt)return {code:'event_template_rejected'} as const
  await revalidatePath('/events')
+ return {saved:true} as const
 }
 
 export async function applyEventTemplate(fd:FormData){
  const {s}=await adminClient()
- const templateId=z.string().uuid().parse(fd.get('template_id'))
- const name=text.parse(String(fd.get('name')||'').trim())
- const start=optionalIso(fd,'start_at')
- const end=optionalIso(fd,'end_at')
- if(!start||!end||Date.parse(end)<=Date.parse(start))throw new Error('Geef geldige evenementuren.')
- const venue=String(fd.get('venue')||'').trim().slice(0,200)||undefined
- const address=String(fd.get('address')||'').trim().slice(0,500)||undefined
- const receipt=await confirmEventConfiguration(signal=>s.rpc('upt_apply_event_template_v2',{
-  p_template:templateId,p_name:name,p_start:start,p_end:end,p_venue:venue,p_address:address,
- }).abortSignal(signal))
- if(!receipt)throw new Error('Template toepassen mislukt.')
+ let values
+ try{values=parseTemplateApply(fd)}
+ catch(error){if(error instanceof EventTemplateFormError)return {code:error.code};throw error}
+ const receipt=await confirmEventConfiguration(signal=>s.rpc('upt_apply_event_template_v2',values).retry(false).abortSignal(signal))
+ if(!receipt)return {code:'event_template_rejected'} as const
  const setupComplete=await tryEventWorkplaceSetup(()=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:receipt}))
  await revalidatePath('/events');await revalidatePath('/workplaces');await revalidatePath('/inventory');await revalidatePath('/briefings')
  if(!setupComplete)redirect(eventWorkplaceRecoveryPath(fd.get('event_workspace'),receipt,true))
+ return {saved:true} as const
 }
 
 export async function closeEvent(fd:FormData){
