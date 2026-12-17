@@ -8,9 +8,9 @@ import {validateTicketSalesSummary} from '@/lib/administration/ticket-sales-summ
 export const dynamic='force-dynamic'
 /** Download stored ticket sales only. No live Eventix/SumUp sync is implied. */
 export async function GET(request:Request){
- const access=await administrationAccess()
+ const access=await administrationAccess(request.signal)
  if(!access.ok)return NextResponse.json({error:'forbidden'},{status:access.status,headers:{'Cache-Control':'no-store'}})
- const {data,error}=await readSignedReport(()=>(access.db as unknown as SupabaseClient).rpc('upt_ticket_sales_summary'))
+ const {data,error}=await readSignedReport(()=>(access.db as unknown as SupabaseClient).rpc('upt_ticket_sales_summary'),8_000,request.signal)
  if(error||!Array.isArray(data))return NextResponse.json({error:'report_unavailable'},{status:503,headers:{'Cache-Control':'no-store'}})
  if(!validateTicketSalesSummary(data)){
   return NextResponse.json({error:'invalid_report_data'},{status:503,headers:{'Cache-Control':'no-store'}})

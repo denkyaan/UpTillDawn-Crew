@@ -180,3 +180,119 @@ test("source and new CSV routes share exact validators and require signed RLS pe
  const qaConfig=JSON.parse(file("../wrangler.main-qa.jsonc"))
  assert.equal(qaConfig.vars.UPT_MIGRATION_ALLOW_WRITES,"false")
 })
+
+const exportOrigin="https://uptilldawn-main.uptilldawn.workers.dev"
+const exportEnv={SUPABASE_URL:qa,SUPABASE_ANON_KEY:"sb_publishable_route_fixture",
+ UPT_MIGRATION_NATIVE_AUTH_ENABLED:"true",UPT_MIGRATION_RUNTIME_TARGET:"main-standalone",
+ UPT_MIGRATION_ALLOW_WRITES:"false"}
+const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url")
+const epoch=Math.floor(Date.now()/1000)
+const accessToken=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub:one,exp:epoch+3600})+".synthetic"
+const cookie="sb-"+new URL(qa).hostname.split(".")[0]+"-auth-token=base64-"+encode({
+ access_token:accessToken,refresh_token:"fixture-refresh",expires_at:epoch+3600,
+ user:{id:one,app_metadata:{},user_metadata:{}},
+})
+const payroll={session_id:two,event_id:one,event_name:"Fixture rave",user_id:one,
+ full_name:"Crew person",timesheet_status:"approved",started_at:"2026-11-22T10:00:00Z",
+ ended_at:"2026-11-22T11:00:00Z",gross_seconds:"3600",break_seconds:"600",net_seconds:"3000"}
+const routed=[
+ [financePath,"upt_administration_finance_summary",{unpaid:"1",partial:"0",settled:"5",overpaid:"2"},"invoice-reconciliation-summary.csv"],
+ [ticketsPath,"upt_ticket_sales_summary",rows,"ticket-event-summary.csv"],
+ [salesPath+"?event="+one,"upt_ticket_sales_summary",rows,"ticket-sales.csv"],
+ [payrollPath+"?event="+one,"upt_administration_payroll_rows",[payroll],"approved-payroll-"+one+".csv"],
+]
+const sessionRpc="upt_current_session_context",permissionRpc="upt_can_manage_administration"
+const identity={id:one,role:"staff",approved:true,account_blocked:false,is_owner:false}
+function routedFixture(t,resolve){
+ const calls=[]
+ t.mock.method(globalThis,"fetch",async(input,init)=>{
+  const req=new Request(input,init)
+  const url=new URL(req.url)
+  assert.equal(url.origin,qa,"All requests must be handled by the simulated database")
+  assert.equal(req.method,"POST")
+  assert.equal(req.headers.get("authorization"),"Bearer "+accessToken)
+  assert.match(url.pathname,/^\/rest\/v1\/rpc\//)
+  const name=url.pathname.split("/").at(-1)
+  calls.push({name,signal:req.signal})
+  if(name===sessionRpc)return Response.json([identity])
+  return resolve(name,req)
+ })
+ return calls
+}
+const requestCsv=(path,signal)=>app.request(new Request(exportOrigin+path,{headers:{Cookie:cookie},signal}),{},exportEnv)
+test("all four signed Main CSV downloads keep the original reports and event scope",async t=>{
+ let route
+ const calls=routedFixture(t,async(name,req)=>{
+  if(name===permissionRpc)return Response.json(true)
+  assert.equal(name,route[1])
+  assert.deepEqual(await req.json(),name==="upt_administration_payroll_rows"?{p_event:one}:{})
+  return Response.json(route[2])
+ })
+ for(route of routed){
+  const before=calls.length
+  const response=await requestCsv(route[0])
+  assert.equal(response.status,200,route[0])
+  assert.equal(response.headers.get("content-disposition"),'attachment; filename="'+route[3]+'"')
+  assert.equal(response.headers.get("cache-control"),"private, no-store")
+  assert.equal(response.headers.get("x-content-type-options"),"nosniff")
+  assert.equal(response.headers.get("location"),null)
+  const csv=await response.text()
+  assert.ok(csv.includes(";"))
+  if(route[0].startsWith(salesPath+"?")){assert.ok(csv.includes(one));assert.ok(!csv.includes(two))}
+  assert.deepEqual(calls.slice(before).map(c=>c.name),[sessionRpc,permissionRpc,route[1]])
+ }
+})
+test("signed Main CSV returns no attachment or false empty result when the grant or data read fails",async t=>{
+ let mode="denied"
+ let route
+ const calls=routedFixture(t,name=>{
+  if(name===permissionRpc)return mode==="denied"?Response.json(false):mode==="grant-outage"?
+   Response.json({message:"private fixture"},{status:503}):Response.json(true)
+  assert.equal(name,route[1])
+  return Response.json({message:"private report fixture"},{status:503})
+ })
+ for(route of routed)for(mode of ["denied","grant-outage","report-outage"]){
+  const before=calls.length
+  const payroll=route[0].startsWith(payrollPath)
+  const res=await requestCsv(route[0])
+  const outage=mode==="report-outage"
+  assert.equal(res.status,mode==="denied"?403:outage&&payroll?409:503)
+  assert.deepEqual(await res.json(),{error:outage?(payroll?"payroll_unavailable":"report_unavailable"):(payroll?"access_denied":"forbidden")})
+  assert.equal(res.headers.get("content-disposition"),null)
+  assert.equal(res.headers.get("cache-control"),"private, no-store")
+  assert.deepEqual(calls.slice(before).map(c=>c.name),outage?[sessionRpc,permissionRpc,route[1]]:[sessionRpc,permissionRpc])
+ }
+})
+test("leaving a signed CSV download aborts the real Worker request without replay or late success",{timeout:5_000},async t=>{
+ let pending
+ let stall=permissionRpc
+ let report=financePath
+ const calls=routedFixture(t,name=>{
+  if(name!==stall&&name===permissionRpc)return Response.json(true)
+  assert.equal(name,stall)
+  pending.started.resolve()
+  return pending.reply.promise
+ })
+ for(const [which,path,reply,status,error] of [
+  [permissionRpc,financePath,true,503,"report_unavailable"],
+  ["upt_administration_payroll_rows",payrollPath+"?event="+one,[payroll],409,"payroll_unavailable"],
+ ]){
+  stall=which
+  report=path
+  pending={started:Promise.withResolvers(),reply:Promise.withResolvers()}
+  const before=calls.length
+  const controller=new AbortController()
+  const response=requestCsv(report,controller.signal)
+  await pending.started.promise
+  controller.abort()
+  const result=await response
+  assert.equal(result.status,status)
+  assert.deepEqual(await result.json(),{error})
+  assert.equal(result.headers.get("content-disposition"),null)
+  assert.equal(calls.at(-1).signal.aborted,true)
+  pending.reply.resolve(Response.json(reply))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(calls.slice(before).map(c=>c.name),which===permissionRpc?
+   [sessionRpc,permissionRpc]:[sessionRpc,permissionRpc,which])
+ }
+})

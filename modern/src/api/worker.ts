@@ -137,7 +137,7 @@ for(const [path,kind] of [
   if(!actor.ok)return c.json({error:kind==="payroll"?"access_denied":"forbidden"},actor.status)
   return attachSourceCookies(await administrationCsvResponse(
    actor.db as unknown as AdminExportDb,kind,
-   new URL(c.req.url).searchParams.get("event")),actor)
+   new URL(c.req.url).searchParams.get("event"),c.req.raw.signal),actor)
  })
 }
 for(const [path,kind] of [

@@ -100,3 +100,37 @@ test('anonymous Next request cannot read grants or payroll',async()=>{
  await rejected(res,401,'access_denied')
  assert.deepEqual(calls,[])
 })
+
+test('Next payroll stops a cancelled read once and can download a fresh confirmed snapshot',{timeout:5_000},async()=>{
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ const calls=[]
+ let aborted,downloads=0
+ const db={rpc(name,args){
+  calls.push(name)
+  if(name==='upt_can_manage_administration')return Promise.resolve({data:true,error:null})
+  assert.equal(name,'upt_administration_payroll_rows')
+  assert.deepEqual(args,{p_event:event})
+  if(++downloads===2)return Promise.resolve({data:[row],error:null})
+  return Object.assign(reply.promise,{
+   retry(value){assert.equal(value,false);return this},
+   abortSignal(signal){aborted=signal;entered.resolve();return this},
+  })
+ }}
+ globalThis.__payrollFixture={db,user:{id:'fixture-operator'}}
+ try{
+  const path='https://fixture.invalid/api/administration/payroll/export?event='+event
+  const controller=new AbortController()
+  const pending=GET(new Request(path,{signal:controller.signal}))
+  await entered.promise
+  controller.abort()
+  await rejected(await pending,409,'payroll_unavailable')
+  assert.equal(aborted.aborted,true)
+  reply.resolve({data:[row],error:null})
+  assert.equal(downloads,1)
+  const fresh=await GET(new Request(path))
+  assert.equal(fresh.status,200)
+  assert.equal(fresh.headers.get('content-disposition'),'attachment; filename="approved-payroll-'+event+'.csv"')
+  assert.deepEqual(calls,['upt_can_manage_administration','upt_administration_payroll_rows',
+   'upt_can_manage_administration','upt_administration_payroll_rows'])
+ }finally{delete globalThis.__payrollFixture}
+})

@@ -11,7 +11,7 @@ test('accepts only safe nonnegative invoice reconciliation counts',()=>{
 })
 test('finance summary export is authorized, read-only and private',()=>{
  const route=read('../app/api/administration/finance/summary/export/route.ts')
- for(const required of ['administrationAccess()','upt_administration_finance_summary','validateFinanceSummary(data)','financeCsv(','private, no-store','nosniff'])assert.ok(route.includes(required))
+ for(const required of ['administrationAccess(request.signal)','upt_administration_finance_summary','validateFinanceSummary(data)','financeCsv(','private, no-store','nosniff'])assert.ok(route.includes(required))
  assert.ok(!route.includes('.insert(')&&!route.includes('.update(')&&!route.includes('.delete('))
 })
 test('finance summary offers localized export only for valid data',()=>{
@@ -42,7 +42,7 @@ async function exportFinance({denied,data=fixture,error,broken=false}={}){
   if(broken)throw Error('private fixture error')
   return {data,error}
  }}}
- try{return {response:await GET(),calls}}finally{delete globalThis.financeSummaryFixture}
+ try{return {response:await GET(new Request("https://fixture.invalid/api/administration/finance/summary/export")),calls}}finally{delete globalThis.financeSummaryFixture}
 }
 test('Original invoice reconciliation export returns no file on role, transport, or data failures',async()=>{
  for(const [options,status,error,read] of [
