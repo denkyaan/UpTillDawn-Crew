@@ -18,3 +18,17 @@ test('archive and restore copy uses the requested language and preserves known r
   assert.equal(eventArchiveError(locale,'restore','Hidden provider diagnostic'),copy('restoreRejected'))
  }
 })
+
+test('forced archive explains the mandatory reason and active-work prerequisite in every language',()=>{
+ const hints={
+  nl:'Geforceerd archiveren vereist een reden. Actieve werkuren moeten eerst gestopt zijn.',
+  fr:'Indiquez un motif pour forcer l’archivage. Clôturez d’abord les heures de travail en cours.',
+  en:'Forced archiving requires a reason. End active work sessions first.',
+  de:'Für die erzwungene Archivierung ist ein Grund nötig. Beende zuerst laufende Arbeitssitzungen.',
+ }
+ for(const [locale,hint] of Object.entries(hints)){
+  const copy=eventArchiveCopy(locale)
+  assert.equal(copy('forceHint'),hint)
+  assert.ok(copy('forceReason').trim())
+ }
+})
