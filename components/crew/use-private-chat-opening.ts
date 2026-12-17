@@ -1,6 +1,6 @@
 "use client"
 
-import {useEffect,useRef,useState} from 'react'
+import {useLayoutEffect,useRef,useState} from 'react'
 import {resolvePrivateChatRequest,type LoadPrivateChat} from '@/lib/private-chat-request'
 
 type Callbacks={start:()=>void;opened:(channel:string)=>void;failed:()=>void}
@@ -8,7 +8,12 @@ type Callbacks={start:()=>void;opened:(channel:string)=>void;failed:()=>void}
 export function usePrivateChatOpening(scope:string){
  const active=useRef<AbortController|null>(null)
  const [pendingScope,setPendingScope]=useState<string|null>(null)
- useEffect(()=>()=>{active.current?.abort();active.current=null},[scope])
+ // Reset the previous request and its busy indicator in the same commit
+ // that changes the selected person or portal, including A → B → A.
+ useLayoutEffect(()=>{
+  setPendingScope(previous=>previous===scope?previous:null)
+  return ()=>{active.current?.abort();active.current=null}
+ },[scope])
  async function open(load:LoadPrivateChat,{start,opened,failed}:Callbacks){
   if(active.current)return
   const controller=new AbortController()

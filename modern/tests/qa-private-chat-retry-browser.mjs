@@ -57,6 +57,7 @@ const {outputFiles}=await build({
  window.fixtureAborts=0
  const root=createRoot(document.querySelector('main'))
  window.fixtureUnmount=()=>root.unmount()
+ window.fixtureSelect=id=>root.render(<AdministrationPrivateChatButton locale={locale} personId={id}/>)
  root.render(form==='admin'?<AdministrationPrivateChatButton locale={locale} personId={person.id}/>:
   form==='promo'?<PromotionPrivateChatStarter locale={locale} members={[person]} userId='${actor}'/>:
   <PromotionStaffDirectory locale={locale} groups={[{label:'Fixture',items:[person]}]} photos={{}} empty="Empty" userId='${actor}'/>)
@@ -110,6 +111,16 @@ try{
    await page.evaluate(()=>{window.fixtureMode='stall'})
    await hit(button)
    await page.waitForFunction(()=>window.fixtureRequests.length===5)
+   if(form==='admin'){
+    const other='f0000000-0000-4000-8000-000000000176'
+    await page.evaluate(other=>window.fixtureSelect(other),other)
+    await button.and(page.locator('button:not([disabled])')).waitFor()
+    await page.evaluate(peer=>window.fixtureSelect(peer),peer)
+    await button.and(page.locator('button:not([disabled])')).waitFor()
+    await hit(button)
+    await page.waitForFunction(()=>window.fixtureRequests.length===6)
+    assert.equal(await page.evaluate(()=>window.fixtureRequests.at(-1)),peer)
+   }
    await page.evaluate(()=>{window.fixtureUnmount();window.fixtureLate()})
    await page.locator('main button').first().waitFor({state:'detached'})
    assert.equal(await page.evaluate(()=>window.fixtureNavigation.length),1)
