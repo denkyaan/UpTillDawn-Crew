@@ -66,8 +66,12 @@ function peppolDb({writes,errorOnWrite=null,status='draft',writeRows=[{id}]}){
    let value=null
    const where=[]
    const q={eq:(...pair)=>{where.push(pair);return q},update:patch=>{value=patch;return q},select:()=>q,
-    maybeSingle:async()=>({data:{status},error:null}),
-    then:(ok,bad)=>{if(value)writes.push([table,value,where]);return Promise.resolve({data:writeRows,error:errorOnWrite}).then(ok,bad)}}
+    retry:on=>{assert.equal(on,false);return q},abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
+    async maybeSingle(){
+     if(!value)return {data:{status},error:null}
+     writes.push([table,value,where])
+     return {data:writeRows.length===1?writeRows[0]:null,error:errorOnWrite}
+    }}
    return q
   }
  }
@@ -82,13 +86,14 @@ test('Peppol references reject invalid dates or country and do not pretend a con
  }
  const writes=[]
  const stale=await finalAdminDetailsResponse(request(metadata,fields),peppolDb({writes,writeRows:[]}),metadata)
- assert.deepEqual(await stale.json(),{redirect:'/portals/administration/finance?error=1'})
+ assert.equal(stale.status,409)
+ assert.equal((await stale.json()).code,'platform_operation_unknown')
  assert.equal(writes.length,1)
 })
 test('Peppol line saves only the requested invoice line on a draft and respects missing or invalid values',async()=>{
  const fields={document_id:id,line_id:'bbb16c71-1399-436e-a5ea-a2f3eacc965e',unit_code:'',vat_category:'E',vat_exemption_reason:'Exempt fixture'}
  const writes=[]
- const res=await finalAdminDetailsResponse(request(lineAction,fields),peppolDb({writes}),lineAction)
+ const res=await finalAdminDetailsResponse(request(lineAction,fields),peppolDb({writes,writeRows:[{id:fields.line_id}]}),lineAction)
  assert.equal((await res.json()).refresh,true)
  assert.deepEqual(writes,[[ 'admin_financial_lines',{unit_code:'C62',vat_category:'E',vat_exemption_reason:'Exempt fixture'},[['id',fields.line_id],['document_id',id]] ]])
  for(const [dbOptions,form] of [[{status:'finalized'},fields],[{}, {...fields,unit_code:'Long'}],[{}, {...fields,vat_category:'invalid'}]]){
@@ -238,5 +243,17 @@ test('finance contact updates stay in the selected workspace and never pretend a
   assert.deepEqual(await (await finalFinanceResponse(request(action,{...fields,payment_terms_days:'366'}),db,action)).json(),
    {redirect:(admin?'/admin/management/finance':'/portals/administration/finance')+'?error=1'})
   assert.deepEqual(writes,[])
+ }
+})
+
+test('Peppol save rejects a receipt for another record without replaying a write',async()=>{
+ const wrong='bbb16c71-1399-436e-a5ea-a2f3eacc965f'
+ for(const action of [metadata,lineAction])for(const writeRows of [[{id:wrong}],[{}],[],[{id},{id:wrong}]]){
+  const writes=[]
+  const fields={document_id:id,line_id:'bbb16c71-1399-436e-a5ea-a2f3eacc965e',buyer_reference:'TEST',unit_code:'H87'}
+  const res=await finalAdminDetailsResponse(request(action,fields),peppolDb({writes,writeRows}),action)
+  assert.equal(res.status,409)
+  assert.equal((await res.json()).code,'platform_operation_unknown')
+  assert.equal(writes.length,1)
  }
 })

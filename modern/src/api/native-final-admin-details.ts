@@ -314,11 +314,15 @@ export async function finalAdminDetailsResponse(
     if(buyer.length>200||order.length>200||/[\u0000-\u001f]/.test(buyer+order)||
       !validDate||country&&!/^[A-Z]{2}$/.test(country))
      return redirect(finance+"?error=1")
-    const r=await client.from("admin_financial_documents").update({
+    try{
+     await confirmPlatformRow(docId.toLowerCase(),(rowId,signal)=>client.from("admin_financial_documents").update({
      buyer_reference:buyer||null,order_reference:order||null,
      delivery_date:date||null,delivery_country:country||null
-    }).eq("id",docId).eq("status",doc.status).select("id")
-    if(r.error||r.data?.length!==1)return redirect(finance+"?error=1")
+    }).eq("id",rowId).eq("status",doc.status).select("id").retry(false).abortSignal(signal).maybeSingle())
+    }catch(error){
+     if(error instanceof PlatformOperationFailure&&error.kind==="rejected")return redirect(finance+"?error=1")
+     throw error
+    }
     return done()
    }
    case "saveLine":{
@@ -331,10 +335,14 @@ export async function finalAdminDetailsResponse(
     const {data:doc}=await client.from("admin_financial_documents")
      .select("status").eq("id",docId).maybeSingle()
     if(doc?.status!=="draft")return redirect(finance+"?error=1")
-    const r=await client.from("admin_financial_lines").update({
+    try{
+     await confirmPlatformRow(line.toLowerCase(),(rowId,signal)=>client.from("admin_financial_lines").update({
      unit_code:unit,vat_category:category||null,vat_exemption_reason:reason||null
-    }).eq("id",line).eq("document_id",docId).select("id")
-    if(r.error||r.data?.length!==1)return redirect(finance+"?error=1")
+    }).eq("id",rowId).eq("document_id",docId).select("id").retry(false).abortSignal(signal).maybeSingle())
+    }catch(error){
+     if(error instanceof PlatformOperationFailure&&error.kind==="rejected")return redirect(finance+"?error=1")
+     throw error
+    }
     return done()
    }
    default:return failure(404,"unknown_action")
