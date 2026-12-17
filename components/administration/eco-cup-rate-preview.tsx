@@ -1,6 +1,6 @@
 'use client'
 
-import {useId} from 'react'
+import {useId,useState} from 'react'
 import {ecoCupVoucherUnits,previewEcoCupCredit} from '@/lib/venue/eco-cup-credit'
 import {tokenEurosToCents} from '@/lib/venue/paper-token-register'
 import {voucherHandout} from '@/lib/venue/voucher-handout'
@@ -14,12 +14,14 @@ const copy={
 
 export function EcoCupRatePreview({voucher,allowHalf,locale,value,onChange}:{voucher:string;allowHalf:boolean;locale:keyof typeof copy;value:string;onChange:(value:string)=>void}){
  const id=useId()
+ // A saved amount sets the initial disclosure state; edits must never close the active field.
+ const [initiallyOpen]=useState(()=>Boolean(value))
  const [heading,label,note,missing,invalid,inexact,each,cap,example]=copy[locale]
  const voucherCents=tokenEurosToCents(voucher),cupCents=tokenEurosToCents(value)
  const units=cupCents===null||voucherCents===null?null:ecoCupVoucherUnits(cupCents,voucherCents,allowHalf)
  const result=units===null||cupCents===null||voucherCents===null?null:
   previewEcoCupCredit({cupCents,voucherCents,allowHalf,eligibleDrinks:3,marked:4})
- return <details className="space-y-2 rounded border p-3" data-eco-cup-preview data-no-translate open={Boolean(value)}>
+ return <details className="space-y-2 rounded border p-3" data-eco-cup-preview data-no-translate open={initiallyOpen}>
   <summary className="cursor-pointer font-semibold">{heading}</summary>
   <p id={id} className="text-sm text-muted-foreground">{note}</p>
   <label className="block">{label}<input inputMode="decimal" maxLength={7} aria-describedby={id} value={value} aria-invalid={Boolean(value.trim()&&units===null)}
