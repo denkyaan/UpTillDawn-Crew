@@ -77,6 +77,15 @@ try{
       wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}
      if(mode==='positive'||mode==='foreign_detail')json.recentCorrections=[{caseId,receiptId:receipt,eventId:event,
        workplaceId:mode==='positive'?workplace:foreign,station:'merch',requestedAt:'2026-12-06T16:30:12.123456+00:00',reason:'wrong_items'}]
+     if(mode==='misordered'||mode==='ordered'){
+      const id=n=>'f3500000-0000-4000-8000-'+String(n).padStart(12,'0')
+      const rows=Array.from({length:10},(_,i)=>({caseId:id(i+1),receiptId:id(i+20),eventId:event,workplaceId:workplace,
+       station:'merch',requestedAt:'2026-12-06T16:30:12.12345'+(9-i)+'+00:00',reason:'wrong_items'}))
+      const bulk={...merch,receiptCount:12,originalCashSalesCents:1240}
+      json.report={...json.report,...bulk,stations:{tokens:zero,bar:zero,merch:bulk}}
+      json.correctionSummary={...json.correctionSummary,total:12,wrong_items:12}
+      json.recentCorrections=mode==='ordered'?rows:[rows[1],rows[0],...rows.slice(2)]
+     }
      if(mode==='empty')json.recentCorrections=[]
     }
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
@@ -116,18 +125,30 @@ try{
    assert.equal(await corrections.locator('[data-own-corrections-total]').textContent(),'1')
    assert.match(await report.textContent(),/12[.,]40/)
    assert.equal(new URL(page.url()).searchParams.get('workplace'),workplace)
+   mode='misordered'
+   await tap(report.getByRole('button',{name:retry,exact:true}))
+   await corrections.getByText(caseError,{exact:true}).waitFor()
+   assert.equal(await caseRow.count(),0,'unverified order never creates a pagination cursor')
+   assert.equal(await corrections.getByRole('button').count(),0)
+   assert.equal(await corrections.locator('[data-own-corrections-total]').textContent(),'12')
+   assert.match(await report.textContent(),/12[.,]40/)
+   mode='ordered'
+   await tap(report.getByRole('button',{name:retry,exact:true}))
+   await caseRow.nth(9).waitFor()
+   assert.equal(await caseRow.count(),10)
+   assert.equal(await corrections.getByRole('button').count(),1)
    await tap(report.getByRole('link',{name:close,exact:true}))
    await openLink.waitFor()
    mode='empty'
    await tap(openLink)
    await corrections.getByText(empty,{exact:true}).waitFor()
-   assert.deepEqual(reports,Array(4).fill({p_event:event,p_workplace:workplace}))
+   assert.deepEqual(reports,Array(6).fill({p_event:event,p_workplace:workplace}))
    await page.goto(scoped.replace(workplace,foreign)+'&registerReport=1',{waitUntil:'domcontentloaded'})
    await page.locator('[data-sales-report]').waitFor()
    assert.equal(await report.count(),0)
-   assert.equal(reports.length,4,'foreign worksite cannot read any report')
+   assert.equal(reports.length,6,'foreign worksite cannot read any report')
    assert.deepEqual(writes,[])
-   console.log(JSON.stringify({locale,mobile,portal:admin?'admin':'administration',unknown:true,positive:true,confirmedEmpty:true,writes:0}))
+   console.log(JSON.stringify({locale,mobile,portal:admin?'admin':'administration',unknown:true,positive:true,confirmedEmpty:true,orderedCursorRecovered:true,writes:0}))
   }finally{await context.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
