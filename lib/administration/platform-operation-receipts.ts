@@ -92,7 +92,13 @@ export const isPlatformOperation=(rpc:string)=>operations.has(rpc)
 export async function confirmPlatformInsert(
  write:(id:string,signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,
 ){
- const id=crypto.randomUUID()
+ return confirmPlatformRow(crypto.randomUUID(),write,timeout)
+}
+
+/** Verify the exact selected row before reporting a signed write as saved. */
+export async function confirmPlatformRow(
+ id:string,write:(id:string,signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,
+){
  let result:Result
  try{result=await withRequestDeadline(timeout,signal=>write(id,signal))}
  catch{throw new PlatformOperationFailure('unknown')}

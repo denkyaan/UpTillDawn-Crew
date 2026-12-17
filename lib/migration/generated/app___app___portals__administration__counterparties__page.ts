@@ -2,6 +2,7 @@
 import "server-only"
 import { companionCounterpartyPath, counterpartyWorkspacePath, wantsAdminCounterparties } from "@/lib/administration/counterparty-workspace";
 import { eventArtistContactFormScope, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
+import { confirmPlatformInsert, confirmPlatformRow, PlatformOperationFailure } from "@/lib/administration/platform-operation-receipts";
 import { administrationPageAccess } from "@/lib/administration/page-access";
 import { listPage } from "@/lib/list-query";
 import { redirect } from "next/navigation";
@@ -49,9 +50,13 @@ export async function addCounterparty(formData: FormData) {
         redirect(onError);
     if (!name || name.length > 200 || vat_number.length > 40 || enterprise_number.length > 40 || email.length > 254 || !['customer', 'supplier', 'both'].includes(kind) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))
         redirect(onError);
-    const { error } = await db.from('admin_counterparties').insert({ name, kind, vat_number: vat_number || null, enterprise_number: enterprise_number || null, email: email || null, ...billing });
-    if (error)
-        redirect(onError);
+    try {
+        await confirmPlatformInsert((id, signal) => db.from('admin_counterparties').insert({ id, name, kind, vat_number: vat_number || null, enterprise_number: enterprise_number || null, email: email || null, ...billing })
+            .select('id').retry(false).abortSignal(signal).maybeSingle());
+    }
+    catch (error) {
+        redirect(error instanceof PlatformOperationFailure && error.kind === 'unknown' ? onError.replace(/=1$/, '=unconfirmed') : onError);
+    }
     revalidatePath('/portals/administration/counterparties');
     revalidatePath(companionCounterpartyPath);
     redirect(target);
@@ -81,9 +86,13 @@ export async function updateCounterparty(formData: FormData) {
         redirect(returnPath + (returnPath.includes('?') ? '&' : '?') + 'error=1');
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !name || name.length > 200 || !['customer', 'supplier', 'both'].includes(kind) || vat_number.length > 40 || enterprise_number.length > 40 || email.length > 254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))
         redirect(returnPath + (returnPath.includes('?') ? '&' : '?') + 'error=1');
-    const { data, error } = await db.from('admin_counterparties').update({ name, kind, vat_number: vat_number || null, enterprise_number: enterprise_number || null, email: email || null, ...billing }).eq('id', id).select('id').maybeSingle();
-    if (error || !data)
-        redirect(returnPath + (returnPath.includes('?') ? '&' : '?') + 'error=1');
+    try {
+        await confirmPlatformRow(id.toLowerCase(), (rowId, signal) => db.from('admin_counterparties').update({ name, kind, vat_number: vat_number || null, enterprise_number: enterprise_number || null, email: email || null, ...billing }).eq('id', rowId)
+            .select('id').retry(false).abortSignal(signal).maybeSingle());
+    }
+    catch (error) {
+        redirect(returnPath + (returnPath.includes('?') ? '&' : '?') + 'error=' + (error instanceof PlatformOperationFailure && error.kind === 'unknown' ? 'unconfirmed' : '1'));
+    }
     revalidatePath('/portals/administration/counterparties');
     revalidatePath(companionCounterpartyPath);
     redirect(returnPath);

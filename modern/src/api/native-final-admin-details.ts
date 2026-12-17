@@ -1,3 +1,4 @@
+import {confirmPlatformInsert,confirmPlatformRow,PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
 import {billingWorkspacePath,financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {counterpartyWorkspacePath,wantsAdminCounterparties} from "../../../lib/administration/counterparty-workspace.ts"
 import {adminArtistRegisterPath,eventArtistContactFormScope,eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath,wantsAdminArtistRegister} from "../../../lib/events/event-artist-workspace.ts"
@@ -105,11 +106,12 @@ export async function finalAdminDetailsResponse(
      if(error||data?.id!==scope.bookingId||data.event_id!==scope.eventId)throw Error("Booking not found in this event")
     }
     const fields=counterparty(fd)
-    if(id==="addCounterparty")chk(await client.from("admin_counterparties").insert(fields))
-    else{
-     const r=await client.from("admin_counterparties").update(fields).eq("id",uuid(fd.get("id")))
-      .select("id").maybeSingle()
-     if(r.error||!r.data)throw Error("Counterparty update rejected")
+    if(id==="addCounterparty"){
+     await confirmPlatformInsert((rowId,signal)=>client.from("admin_counterparties").insert({...fields,id:rowId})
+      .select("id").retry(false).abortSignal(signal).maybeSingle())
+    }else{
+     await confirmPlatformRow(uuid(fd.get("id")).toLowerCase(),(rowId,signal)=>client.from("admin_counterparties").update(fields)
+      .eq("id",rowId).select("id").retry(false).abortSignal(signal).maybeSingle())
     }
     return redirect(id==="addCounterparty"?(scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):counterpartyWorkspacePath(wantsAdminCounterparties(fd))):counterpartyReturn(fd,scope))
    }
@@ -333,5 +335,7 @@ export async function finalAdminDetailsResponse(
    }
    default:return failure(404,"unknown_action")
   }
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  return error instanceof PlatformOperationFailure&&error.kind==="unknown"?platformOperationFailure(req,error):failure(422,"action_failed")
+ }
 }
