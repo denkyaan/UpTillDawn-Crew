@@ -5,6 +5,8 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyPayload=process.env.UPT_PROMOTION_PAYLOAD_READS==='1'
+const reproducePayload=verifyPayload&&process.env.UPT_PROMOTION_PAYLOAD_BEFORE==='1'
 const verifyStalledReads=process.env.UPT_PROMOTION_STALLED_READS_ONLY==='1'
 const verifyRestrictionReads=process.env.UPT_PROMOTION_RESTRICTION_READS_ONLY==='1'
 const reproduceRestrictionReads=verifyRestrictionReads&&process.env.UPT_PROMOTION_RESTRICTION_READS_BEFORE==='1'
@@ -64,6 +66,7 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,words] of Object.entries(copies))for(const mobile of [false,true]){
+  if(reproducePayload&&(locale!=='nl'||mobile))continue
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -84,6 +87,9 @@ try{
     }
     if(key==='upt_my_promotion_assignment_summary')summary++
     if(key==='upt_start_promotion_task'||key==='upt_submit_promotion_evidence')writes++
+    if((key==='task_assignments'&&failure.startsWith('task-body-'))||(key==='promotion_evidence'&&failure.startsWith('evidence-body-'))){
+     return r.fulfill({status:200,body:failure.endsWith('-missing')?'null':'[null]',contentType:'application/json',headers})
+    }
     if(key==='upt_promotion_is_blocked'&&restriction==='unknown')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     if((failure==='assignments-stall'&&key==='task_assignments')||(failure==='evidence-stall'&&key==='promotion_evidence')||(failure==='restriction-stall'&&key==='upt_promotion_is_blocked')||(failure==='summary-stall'&&key==='upt_my_promotion_assignment_summary')){
@@ -105,6 +111,41 @@ try{
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
+   if(verifyPayload){
+    const url=path+'?page=2'
+    const task=page.getByRole('heading',{name:'QA known general promo',exact:true})
+    for(const stage of reproducePayload?['task-body-missing','evidence-body-broken']:['task-body-missing','task-body-broken','evidence-body-missing','evidence-body-broken']){
+     failure=stage
+     await evidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const assignment=stage.startsWith('task-')
+     const warning=page.getByRole('alert').getByText(readErrors[locale][assignment?0:1],{exact:true})
+     const retry=page.getByRole('link',{name:recoveryCopy[locale][2],exact:true})
+     if(reproducePayload){
+      await assert.rejects(warning.waitFor({timeout:2600}),{name:'TimeoutError'})
+      assert.equal(await retry.count(),0)
+      console.log('REPRO: malformed promotion task/evidence read has no same-page retry',stage)
+      continue
+     }
+     await warning.waitFor()
+     if(assignment){
+      assert.equal(await task.count(),0)
+      assert.equal(await page.locator('form input[name=assignment_id]').count(),0)
+     }else{
+      await task.waitFor()
+      assert.equal(await page.locator('form input[name=assignment_id]').count(),3)
+     }
+     failure=''
+     await (mobile?retry.tap():retry.click())
+     await task.waitFor()
+     await warning.waitFor({state:'detached'})
+     assert.equal(page.url(),url)
+     await evidence?.finish(page)
+    }
+    assert.equal(writes,0)
+    if(!reproducePayload)console.log('PASS invalid Promotion data can be refreshed without losing page',locale,mobile?'mobile':'desktop')
+    continue
+   }
    if(verifyRestrictionReads){
     const summaryErrors={
      nl:'Het takenoverzicht kon niet worden geladen.',

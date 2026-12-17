@@ -1,3 +1,4 @@
+import {observePromotionTaskList,observePromotionEvidenceList} from '../lib/promotion-task-observations.ts'
 import {confirmInvoiceRegisterPage} from '../lib/administration/invoice-register-observation.ts'
 // Execute the actual server pages with a read-only in-memory Supabase client.
 import test from 'node:test'
@@ -33,7 +34,7 @@ function database(target){
      const start=range?.[1]??0
      const data=table===target&&range?Array.from({length:range[2]-start+1},(_,n)=>{
       const index=start+n
-      return {id:'00000000-0000-4000-8000-'+String(index).padStart(12,'0'),name:'Item '+index,title:'Item '+index,description:'Details',kind:'supplier',event_id:null,status:'NOT STARTED',created_at:'2026-11-07T10:00:00Z',user_id:userId,read_at:null,link:null,tasks:{id:'task-'+index,title:'Item '+index,description:'Details',event_id:null}}
+      return {id:'00000000-0000-4000-8000-'+String(index).padStart(12,'0'),name:'Item '+index,title:'Item '+index,description:'Details',kind:'supplier',event_id:null,status:'NOT STARTED',created_at:'2026-11-07T10:00:00Z',user_id:userId,read_at:null,link:null,confirmed_at:null,portal_scope:'promotion',tasks:{id:'10000000-0000-4000-8000-'+String(index).padStart(12,'0'),title:'Item '+index,description:'Details',event_id:null,promotion_only:true}}
      }):[]
      return Promise.resolve({data,error:null,count:table===target?1000:0}).then(resolve)
     }
@@ -52,6 +53,7 @@ function loadPage(path,db){
   '@/lib/request-deadline':{withRequestDeadline},
   '@/lib/push-security':{confirmedPushUnreadCount},
   '@/lib/list-query':{listPage,escapeLikeSearch},
+  '@/lib/promotion-task-observations':{observePromotionTaskList,observePromotionEvidenceList},
   '@/lib/actions/auth':{getCurrentUser:async()=>user},
   '@/lib/supabase/crew-server':{createClient:async()=>db},
   '@/lib/server-locale':{requestUiLocale:async()=> 'en'},
