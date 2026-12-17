@@ -139,6 +139,10 @@ for(const [action,formValues,fromExpected,success] of [
       if(!valid)return {data:null,error:null}
       return {data:{id:booking,event_id:event,status:'enquiry',internal_notes:null,follow_up_at:null},error:null}
      }
+     if(table==='admin_artist_booking_communications'){
+      assert.match(insertedId,/^[a-f0-9-]{36}$/)
+      return {data:{id:insertedId},error:null}
+     }
      assert.equal(table,'admin_counterparties')
      if(action==='addCounterparty')assert.match(insertedId,/^[a-f0-9-]{36}$/)
      else assert.equal(conditions.id,other)
@@ -201,3 +205,54 @@ for(const action of ['addCounterparty','updateCounterparty'])for(const variant o
    (action==='updateCounterparty'?'?q=QA+contact&kind=supplier&page=2':'')})
  })
 }
+
+test('native artist follow-up acknowledges exactly one note and protects a reminder another user rescheduled',async t=>{
+ const scheduled='2027-01-02T13:00:00Z'
+ const endpoint='app/(app)/portals/administration/modules/artists/[id]/page.tsx#recordCommunication'
+ for(const mode of ['follow-up','wrong-event','wrong-note','missing-note','rescheduled','clear-error'])await t.test(mode,async()=>{
+  const calls=[]
+  let note
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+   rpc:async name=>name==='upt_current_session_context'?{data:[{id:actor,approved:true,account_blocked:false,is_owner:false,role:'admin',effective_role:'admin'}],error:null}:{data:true,error:null},
+   from(table){
+    let action='read'
+    const filters=[]
+    const reply=async()=>{
+     calls.push([action,table,filters])
+     if(action==='read')return {data:{id:booking,event_id:mode==='wrong-event'?other:event,status:'negotiating',follow_up_at:scheduled},error:null}
+     if(action==='insert')return {data:mode==='missing-note'?null:{id:mode==='wrong-note'?other:note.id},error:null}
+     return {data:null,error:mode==='clear-error'?{code:'unavailable'}:null}
+    }
+    const query={
+     select:()=>query,eq:(key,value)=>{filters.push([key,value]);return query},
+     in:(key,value)=>{filters.push([key,value]);return query},
+     insert:value=>{action='insert';note=value;return query},
+     update:value=>{action='clear';assert.equal(value.follow_up_at,null);return query},
+     retry:enabled=>{assert.equal(enabled,false);return query},
+     abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return query},
+     maybeSingle:reply,then:(resolve,reject)=>reply().then(resolve,reject),
+    }
+    return query
+   }
+  }
+  const fd=new FormData()
+  for(const [k,v] of Object.entries({id:booking,admin_artist_event:event,kind:'follow_up',details:'Fixture note only'}))fd.set(k,v)
+  const body=new FormData();body.set('_id',endpoint);body.set('_args',JSON.stringify(encode([fd],body)))
+  const result=await finalAdminDetailsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,endpoint)
+  const success=['follow-up','rescheduled'].includes(mode)
+  assert.equal(result.status,success?200:mode==='wrong-event'?422:409)
+  if(success)assert.deepEqual(await result.json(),{redirect:'/events/'+event+'/command?artists=booking&booking='+booking})
+  else if(mode!=='wrong-event')assert.equal((await result.json()).code,'platform_operation_unknown')
+  if(mode!=='wrong-event'){
+   assert.match(note.id,/^[a-f0-9-]{36}$/)
+   assert.equal(note.booking_id,booking)
+  }
+  assert.deepEqual(calls,[
+   ['read','admin_artist_bookings',[['id',booking],['event_id',event]]],
+   ...(mode==='wrong-event'?[]:[['insert','admin_artist_booking_communications',[]]]),
+   ...(['follow-up','rescheduled','clear-error'].includes(mode)?[['clear','admin_artist_bookings',[['id',booking],['follow_up_at',scheduled],['status',['enquiry','negotiating']],['event_id',event]]]]:[])
+  ])
+ })
+})

@@ -15,7 +15,7 @@ const hook=registerHooks({resolve(id,ctx,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
  return next(id,ctx)
 }})
-const {updateBooking}=await import('../lib/migration/generated/app___app___portals__administration__modules__artists___id___page.ts').finally(()=>hook.deregister())
+const {updateBooking,recordCommunication}=await import('../lib/migration/generated/app___app___portals__administration__modules__artists___id___page.ts').finally(()=>hook.deregister())
 
 const id='40000000-0000-4000-8000-000000000001',other='40000000-0000-4000-8000-000000000002',event='40000000-0000-4000-8000-000000000003'
 const base='/portals/administration/modules/artists'
@@ -75,5 +75,60 @@ test('original booking update never writes after a mismatched read or reports a 
   await assert.rejects(f.run(),error=>!('location' in error))
   assert.equal(f.writes.length,['wrong-write','missing-write'].includes(mode)?1:0)
   assert.deepEqual(f.revalidations,[])
+ })
+})
+
+test('original follow-up logging confirms the note before conditionally clearing the previously seen reminder',async t=>{
+ const scheduled='2027-01-02T13:00:00Z'
+ for(const mode of ['follow-up','normal','wrong-source','wrong-event','missing-receipt','wrong-receipt','newer-reminder','closed'])await t.test(mode,async sub=>{
+  const reminder=mode==='closed'?null:scheduled
+  const calls=[]
+  let inserted
+  const restore=()=>delete globalThis.__artistBookingUpdateFixture
+  sub.after(restore)
+  globalThis.__artistBookingUpdateFixture={
+   access:async()=>({ok:true,user:{realIsAdmin:true},db:{
+    from(table){
+     let action='read'
+     const filters=[]
+     const q={
+      eq(key,value){filters.push([key,value]);return q},
+      in(key,value){filters.push([key,value]);return q},
+      select(){return q},
+      retry(enabled){assert.equal(enabled,false);return q},
+      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+      insert(value){action='insert';inserted=value;return q},
+      update(value){action='clear';assert.equal(value.follow_up_at,null);return q},
+      async single(){
+       calls.push([action,table,filters])
+       if(action==='read')return {data:{id:mode==='wrong-source'?other:id,event_id:mode==='wrong-event'?other:event,
+        status:mode==='closed'?'confirmed':'enquiry',follow_up_at:reminder},error:null}
+       if(action==='insert')return {data:mode==='missing-receipt'?null:{id:mode==='wrong-receipt'?other:inserted.id},error:null}
+       return {data:mode==='newer-reminder'?null:{id},error:null}
+      },
+      maybeSingle(){return q.single()},
+      then(onValue,onError){return q.single().then(onValue,onError)},
+     }
+     return q
+    }
+   }}),
+   revalidate:()=>{},
+  }
+  const fd=new FormData()
+  for(const [k,v] of Object.entries({id,admin_artist_event:event,kind:mode==='normal'?'email_sent':'follow_up',details:'Fixture note only'}))fd.set(k,v)
+  const success=['follow-up','normal','newer-reminder','closed'].includes(mode)
+  if(success)await assert.rejects(recordCommunication(fd),{location:'/events/'+event+'/command?artists=booking&booking='+id})
+  else await assert.rejects(recordCommunication(fd),err=>!('location' in err))
+  const beganInsert=!['wrong-source','wrong-event'].includes(mode)
+  if(beganInsert){
+   assert.match(inserted.id,/^[a-f0-9-]{36}$/)
+   assert.equal(inserted.booking_id,id)
+  }
+  const cleared=['follow-up','newer-reminder'].includes(mode)
+  assert.deepEqual(calls,[
+   ['read','admin_artist_bookings',[['id',id],['event_id',event]]],
+   ...(beganInsert?[['insert','admin_artist_booking_communications',[]]]:[]),
+   ...(cleared?[['clear','admin_artist_bookings',[['id',id],['follow_up_at',scheduled],['status',['enquiry','negotiating']],['event_id',event]]]]:[])
+  ])
  })
 })

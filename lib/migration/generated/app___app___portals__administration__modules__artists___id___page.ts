@@ -1,6 +1,6 @@
 // Generated from app/(app)/portals/administration/modules/artists/[id]/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
-import { confirmPlatformRow } from "@/lib/administration/platform-operation-receipts";
+import { confirmPlatformInsert, confirmPlatformRow } from "@/lib/administration/platform-operation-receipts";
 import { withRequestDeadline } from "@/lib/request-deadline";
 import { eventArtistFormEvent, eventArtistId, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
 import { administrationPageAccess } from "@/lib/administration/page-access";
@@ -24,23 +24,25 @@ export async function recordCommunication(form: FormData) {
     "use server";
     const adminEvent = eventArtistFormEvent(form);
     const db = await access(adminEvent);
-    const id = String(form.get("id") ?? "");
+    const id = eventArtistId(form.get("id"));
     const kind = String(form.get("kind") ?? "");
     const details = String(form.get("details") ?? "").trim();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !["email_sent", "reply_received", "follow_up"].includes(kind) || details.length < 3 || details.length > 1500)
+    if (!id || !["email_sent", "reply_received", "follow_up"].includes(kind) || details.length < 3 || details.length > 1500)
         throw new Error("Invalid communication record");
-    const bookingQuery = db.from("admin_artist_bookings").select("id").eq("id", id);
-    const { data: booking, error } = await (adminEvent ? bookingQuery.eq("event_id", adminEvent) : bookingQuery).single();
-    if (error || !booking)
+    const bookingQuery = db.from("admin_artist_bookings").select("id,event_id,status,follow_up_at").eq("id", id);
+    const { data: booking, error } = await withRequestDeadline(3500, signal => (adminEvent ? bookingQuery.eq("event_id", adminEvent) : bookingQuery).abortSignal(signal).maybeSingle());
+    if (error)
+        throw new Error("Booking could not be loaded");
+    if (booking?.id !== id || adminEvent && booking.event_id !== adminEvent)
         notFound();
-    const { error: insertError } = await db.from("admin_artist_booking_communications").insert({ booking_id: id, kind, details });
-    if (insertError)
-        throw new Error("Communication record could not be saved");
-    // Recording an actual follow-up closes its outstanding reminder. Other contact
-    // types must not silently clear a scheduled follow-up.
-    if (kind === "follow_up") {
-        const clear = db.from("admin_artist_bookings").update({ follow_up_at: null, updated_at: new Date().toISOString() }).eq("id", id).in("status", ["enquiry", "negotiating"]);
-        const { error: clearError } = await (adminEvent ? clear.eq("event_id", adminEvent) : clear);
+    await confirmPlatformInsert((noteId, signal) => db.from("admin_artist_booking_communications").insert({
+        id: noteId, booking_id: id, kind, details
+    }).select("id").retry(false).abortSignal(signal).maybeSingle());
+    // Do not clear a newly scheduled reminder from another editor.
+    if (kind === "follow_up" && booking.follow_up_at && ["enquiry", "negotiating"].includes(booking.status)) {
+        const clear = db.from("admin_artist_bookings").update({ follow_up_at: null, updated_at: new Date().toISOString() })
+            .eq("id", id).eq("follow_up_at", booking.follow_up_at).in("status", ["enquiry", "negotiating"]);
+        const { error: clearError } = await withRequestDeadline(3500, signal => (adminEvent ? clear.eq("event_id", adminEvent) : clear).retry(false).abortSignal(signal));
         if (clearError)
             throw new Error("Follow-up was recorded, but its reminder could not be cleared");
     }
