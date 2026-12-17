@@ -48,6 +48,7 @@ const files=[
   'modern/tests/qa-backstage-independent-flags-browser.mjs',
   'modern/tests/qa-office-transient-access-browser.mjs',
   'modern/tests/qa-office-help-browser.mjs',
+  'modern/tests/qa-general-help-navigation-browser.mjs',
   'modern/tests/qa-timesheet-event-scope-browser.mjs',
   'modern/tests/qa-time-records-pagination-browser.mjs',
   'modern/tests/qa-admin-rosters-timesheets-browser.mjs',

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import {HelpDestinationAvailability,helpDestinations} from "./help-destination-availability"
 import { AppSidebar } from "@/components/layout/sidebar"
 import { Topbar } from "@/components/layout/topbar"
 import { MobileBottomNav } from "@/components/layout/mobile-nav"
@@ -77,6 +78,11 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   const currentFeature=featureForShellPath(pathname)
   const currentRule=currentFeature?ruleMap.get(currentFeature):undefined
+  const destinationAvailability=Object.fromEntries(helpDestinations.map(key=>{
+    const routeFeature=featureForShellPath("/"+key)
+    return [key,!routeFeature||!roleKey||(isAdmin&&(key==="operations"||key==="briefings"))||
+      ruleUsable(ruleMap.get(routeFeature),effectiveContext)]
+  }))
   // Every Staff or Responsible feature gated on a workplace assignment
   // must wait for signed context before displaying a denial. Explicit hidden
   // rules and all server-side scope checks still apply.
@@ -327,7 +333,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             ? <div role={workplaceContextPending?"status":undefined} data-feature-hidden={!workplaceContextPending||undefined} className="m-4 rounded-2xl border p-6 text-muted-foreground">{workplaceContextPending?"LADEN…":"Deze functie is verborgen voor jouw rol of huidige context."}</div>
             : <>
                 {!currentUsable&&!previewAll&&<p className="m-3 rounded-xl border p-3 text-sm text-muted-foreground">Alleen-lezen: deze functie is zichtbaar, maar momenteel niet bruikbaar voor jouw rol.</p>}
-                <div inert={contentLocked&&!previewAll} data-workplace-context-ready={currentFeature==="workplaces"?verifiedWorkplaceAssignment===true:undefined}>{children}</div>
+                <div inert={contentLocked&&!previewAll} data-workplace-context-ready={currentFeature==="workplaces"?verifiedWorkplaceAssignment===true:undefined}>{pathname==="/help"?<HelpDestinationAvailability.Provider value={destinationAvailability}>{children}</HelpDestinationAvailability.Provider>:children}</div>
               </>}
         </main>
       </div>
