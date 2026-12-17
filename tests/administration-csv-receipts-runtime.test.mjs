@@ -33,10 +33,10 @@ const rows={
  invoice:[{description:'Mock hire',quantity:'0.125',unitPrice:'19.9925',vatRate:'21.00'}],
  ticket:[{externalId:'A',eventId,quantity:2,grossCents:1525,currency:'EUR',soldAt:'2026-03-17T19:00:00.000Z'}],
 }
-function request(kind,content=csv[kind]){
+function request(kind,content=csv[kind],options={}){
  const data=new FormData()
  const fields=kind==='invoice'?{documentId,requestId}:{eventId,source:'manual_csv'}
- for(const [k,v] of Object.entries(fields))data.set(k,v)
+ for(const [k,v] of Object.entries({...fields,...options}))data.set(k,v)
  data.set('file',new File([content],kind+'.csv',{type:'text/csv'}))
  return new Request(origin+paths[kind],{method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body:data})
 }
@@ -95,3 +95,59 @@ for(const [runtime,run] of [
   assert.deepEqual(invalid.writes,[])
  })
 }
+
+const mappingId=id(5),otherEvent=id(6),externalEventId='fixture-provider-event'
+const mapping={id:mappingId,provider:'eventix',external_event_id:externalEventId,event_id:eventId,enabled:true}
+const mappedCsv='external_id,external_event_id,quantity,gross_amount,currency,sold_at\nA,'+externalEventId+',2,15.25,EUR,2026-03-17T20:00:00+01:00\n'
+function mappingFixture(t,outcome){
+ const f=fixture(t,{receipt:{id:importId,inserted:1,skipped:0,replayed:false}})
+ const filters=[]
+ f.db.from=table=>{
+  assert.equal(table,'admin_provider_event_mappings')
+  const query={
+   select(fields){filters.push(['select',fields]);return query},
+   eq(key,value){filters.push([key,value]);return query},
+   retry(value){assert.equal(value,false);return query},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
+   async maybeSingle(){if(outcome instanceof Error)throw outcome;return outcome},
+  }
+  return query
+ }
+ return {...f,filters}
+}
+for(const [runtime,run] of [
+ ['Next',(_f,r)=>ticket.POST(r)],['Main Worker',(f,r)=>nativeTicketSalesImport(f.db,r)],
+])test(runtime+' provider ticket import requires the exact enabled event mapping before any booking',async t=>{
+ const make=(options={})=>request('ticket',mappedCsv,{source:'eventix',externalEventId,mappingId,...options})
+ for(const value of [
+  {...mapping,event_id:otherEvent},{...mapping,id:otherEvent},{...mapping,provider:'sumup'},
+  {...mapping,external_event_id:'other-provider-event'},{...mapping,enabled:false},
+  {id:mappingId},[mapping],null,
+ ]){
+  const f=mappingFixture(t,{data:value,error:null})
+  const res=await run(f,make())
+  assert.equal(res.status,409)
+  assert.deepEqual(await res.json(),{error:'mapping_inactive_or_mismatch'})
+  assert.deepEqual(f.writes,[])
+ }
+ for(const error of [{data:mapping,error:{code:'PGRST000'}},Error('provider lookup interrupted')]){
+  const f=mappingFixture(t,error)
+  const res=await run(f,make())
+  assert.equal(res.status,503)
+  assert.deepEqual(await res.json(),{error:'mapping_unavailable'})
+  assert.deepEqual(f.writes,[])
+ }
+ const invalid=mappingFixture(t,{data:mapping,error:null})
+ assert.equal((await run(invalid,make({externalEventId:''}))).status,422)
+ assert.deepEqual(invalid.filters,[])
+ assert.deepEqual(invalid.writes,[])
+ const f=mappingFixture(t,{data:mapping,error:null})
+ const res=await run(f,make())
+ assert.equal(res.status,200)
+ assert.deepEqual(f.filters,[
+  ['select','id,provider,external_event_id,event_id,enabled'],['id',mappingId],
+  ['provider','eventix'],['external_event_id',externalEventId],['event_id',eventId],['enabled',true],
+ ])
+ assert.deepEqual(f.writes,[['upt_import_ticket_sales',{p_event:eventId,p_source:'eventix',
+  p_sha256:createHash('sha256').update(mappedCsv).digest('hex'),p_rows:rows.ticket}]])
+})

@@ -1,3 +1,4 @@
+import {observeTicketMapping,ticketMappingFields} from "@/lib/administration/ticket-mapping-observation"
 import {NextResponse} from "next/server"
 import {createHash} from "node:crypto"
 import type {SupabaseClient} from "@supabase/supabase-js"
@@ -33,12 +34,12 @@ export async function POST(request:Request){
  if(mappedAttempt){
   if(!["eventix","sumup"].includes(source)||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(mappingId)||!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(externalEventId))
    return fail("invalid_mapping",422)
-  const {data:mapping,error:mappingError}=await access.db.from("admin_provider_event_mappings")
-   .select("id").eq("id",mappingId).eq("provider",source)
-   .eq("external_event_id",externalEventId).eq("event_id",eventId)
-   .eq("enabled",true).maybeSingle()
-  if(mappingError)return fail("mapping_unavailable",503)
-  if(!mapping)return fail("mapping_inactive_or_mismatch",409)
+  const mapping=await observeTicketMapping({mappingId,provider:source,externalEventId,eventId},
+   signal=>access.db.from("admin_provider_event_mappings")
+    .select(ticketMappingFields).eq("id",mappingId).eq("provider",source)
+    .eq("external_event_id",externalEventId).eq("event_id",eventId).eq("enabled",true)
+    .retry(false).abortSignal(signal).maybeSingle(),request.signal)
+  if(mapping!=="confirmed")return fail(mapping,mapping==="mapping_unavailable"?503:409)
  }
  const csv=await file.text()
  const validation=validateTicketSalesCsv(csv,eventId,10000,mappedAttempt?externalEventId:undefined)

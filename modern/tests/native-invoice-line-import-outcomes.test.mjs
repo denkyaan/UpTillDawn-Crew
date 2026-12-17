@@ -76,11 +76,12 @@ test('ticket sales import applies the current mapped event and records normalize
   body.set('file',new File([mapped],'ticket-flow.csv',{type:'text/csv'}))
   return new Request(MAIN_ORIGIN+'/api/administration/ticketing/import',{method:'POST',headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body})
  }
- let map={data:{id:requestId},error:null}
+ const currentMapping={id:requestId,event_id:documentId,external_event_id:externalEventId,provider:'eventix',enabled:true}
+ let map={data:currentMapping,error:null}
  let result={data:{id:requestId,inserted:1,skipped:0,replayed:false},error:null}
  const db={from(table){
   assert.equal(table,'admin_provider_event_mappings')
-  const q={select:()=>q,eq:(key,v)=>{matches.push([key,v]);return q},maybeSingle:async()=>map}
+  const q={select:()=>q,eq:(key,v)=>{matches.push([key,v]);return q},retry:()=>q,abortSignal:()=>q,maybeSingle:async()=>map}
   return q
  },rpc:async(name,args)=>{writes.push([name,args]);return result}}
  const ok=await nativeTicketSalesImport(db,make())
@@ -101,7 +102,7 @@ test('ticket sales import applies the current mapped event and records normalize
   assert.deepEqual(await refused.json(),{error})
   assert.equal(writes.length,1)
  }
- map={data:{id:requestId},error:null}
+ map={data:currentMapping,error:null}
  result={error:{code:'23505'}}
  const conflict=await nativeTicketSalesImport(db,make())
  assert.equal(conflict.status,409)
