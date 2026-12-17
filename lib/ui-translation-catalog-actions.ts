@@ -194,6 +194,7 @@ const ROWS:Record<string,Row>={
   'Media koppelen mislukt.':{fr:'L’association du média a échoué.',en:'Linking the media failed.',de:'Das Verknüpfen der Medien ist fehlgeschlagen.'},
   'Bezetting moet voldoen aan minimum ≤ doel ≤ maximum.':{fr:'L’effectif doit respecter minimum ≤ objectif ≤ maximum.',en:'Staffing must satisfy minimum ≤ target ≤ maximum.',de:'Die Besetzung muss Minimum ≤ Ziel ≤ Maximum erfüllen.'},
   'Maximumbezetting van deze werkplek wordt overschreden.':{fr:'L’effectif maximal de ce poste est dépassé.',en:'The maximum staffing for this workplace would be exceeded.',de:'Die maximale Besetzung dieses Arbeitsplatzes wird überschritten.'},
+  'De gekozen werkplek hoort niet meer bij dit evenement.':{fr:'Le poste sélectionné ne fait plus partie de cet événement.',en:'The selected workplace no longer belongs to this event.',de:'Der ausgewählte Arbeitsplatz gehört nicht mehr zu dieser Veranstaltung.'},
   'Werkplek niet gevonden.':{fr:'Poste introuvable.',en:'Workplace not found.',de:'Arbeitsplatz nicht gefunden.'},
   'Account niet goedgekeurd.':{fr:'Compte non approuvé.',en:'Account not approved.',de:'Konto nicht genehmigt.'},
   'Selecteer iemand die heeft aangeduid dat die kan.':{fr:'Sélectionnez une personne ayant indiqué qu’elle est disponible.',en:'Select someone who indicated they are available.',de:'Wähle eine Person, die angegeben hat, dass sie verfügbar ist.'},
