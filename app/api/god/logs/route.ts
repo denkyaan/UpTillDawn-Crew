@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import {godLogRpc,GodLogReadError,isGodLogSnapshot,requireGodLogCredential} from '@/lib/god-log-snapshot'
+import {godLogRpc,GodLogReadError,parseGodLogSections,requireGodLogCredential} from '@/lib/god-log-snapshot'
 import {authorizeStudio,StudioError,studioFailure,studioResponse} from '@/lib/god-studio-server'
 import {godBoundedJson} from '@/lib/god-github-read'
 import {withRequestDeadline} from '@/lib/request-deadline'
@@ -42,8 +42,9 @@ export async function GET(request:Request){
   if(target===own){
    const {data,error}=await godLogRpc(request.signal,()=>client.rpc('upt_god_maker_log_snapshot',{p_token:token,p_limit:limit}))
    if(error!==null)throw new StudioError('De logfunctie van deze omgeving is nog niet beschikbaar.',503)
-   if(!isGodLogSnapshot(data,limit))throw new StudioError('Onvolledige logregistratie.',503)
-   return studioResponse({logs:data,environment:target,source:'authenticated environment'})
+   const logs=parseGodLogSections(data,limit)
+  if(!logs)throw new StudioError('Onvolledige logregistratie.',503)
+  return studioResponse({logs,environment:target,source:'authenticated environment'})
   }
   // Cross-environment diagnostics require the Maker's existing private
   // Supabase Management connection. NEVER reuse the current project's JWT.
@@ -55,9 +56,14 @@ export async function GET(request:Request){
    'select id,check_type,status,checked_at from public.recovery_checks order by checked_at desc limit '+limit,
    'select id,action,entity_type,created_at from public.upt_audit_logs order by created_at desc limit '+limit,
   ]
-  const [errors,recovery,audit]=await Promise.all(queries.map(query=>queryManagement(secret,project,query,request.signal)))
-  const logs={errors,recovery,audit}
-  if(!isGodLogSnapshot(logs,limit))throw new StudioError('Onvolledige logregistratie.',502)
+  const results=await Promise.allSettled(queries.map(query=>queryManagement(secret,project,query,request.signal)))
+  const [errors,recovery,audit]=results.map(result=>result.status==='fulfilled'?result.value:null)
+  const logs=parseGodLogSections({errors,recovery,audit},limit)
+  if(!logs){
+   const failure=results.find(result=>result.status==='rejected')
+   if(failure?.status==='rejected')throw failure.reason
+   throw new StudioError('Onvolledige logregistratie.',502)
+  }
   return studioResponse({logs,environment:target,source:'management read-only'})
  }catch(error){
   if(error instanceof z.ZodError)return studioResponse({error:'Ongeldige logaanvraag.'},400)

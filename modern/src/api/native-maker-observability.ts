@@ -4,7 +4,7 @@
 // credentials rather than the signed QA user's Supabase token.
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
-import {godLogRpc,GodLogReadError,isGodLogSnapshot,requireGodLogCredential} from "../../../lib/god-log-snapshot.ts"
+import {godLogRpc,GodLogReadError,parseGodLogSections,requireGodLogCredential} from "../../../lib/god-log-snapshot.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 
@@ -102,8 +102,9 @@ async function logs(db:Db,token:string,request:Request,env:MakerObservabilityEnv
  if(target==="main"){
   const {data,error}=await godLogRpc(request.signal,()=>db.rpc("upt_god_maker_log_snapshot",{p_token:token,p_limit:input.limit}))
   if(error!==null)throw new StudioError("De logfunctie van deze omgeving is nog niet beschikbaar.",503)
-  if(!isGodLogSnapshot(data,input.limit))throw new StudioError("Onvolledige logregistratie.",503)
-  return studio({logs:data,environment:target,source:"authenticated environment"})
+  const logs=parseGodLogSections(data,input.limit)
+  if(!logs)throw new StudioError("Onvolledige logregistratie.",503)
+  return studio({logs,environment:target,source:"authenticated environment"})
  }
  const secret=requireGodLogCredential(await godLogRpc(request.signal,
   ()=>db.rpc("upt_god_database_secret",{p_token:token})))
@@ -112,9 +113,14 @@ async function logs(db:Db,token:string,request:Request,env:MakerObservabilityEnv
   "select id,check_type,status,checked_at from public.recovery_checks order by checked_at desc limit "+input.limit,
   "select id,action,entity_type,created_at from public.upt_audit_logs order by created_at desc limit "+input.limit
  ]
- const [errors,recovery,audit]=await Promise.all(queries.map(q=>managementQuery(secret,targetProject(target),q,request.signal)))
- const snapshot={errors,recovery,audit}
- if(!isGodLogSnapshot(snapshot,input.limit))throw new StudioError("Onvolledige logregistratie.",502)
+ const results=await Promise.allSettled(queries.map(q=>managementQuery(secret,targetProject(target),q,request.signal)))
+ const [errors,recovery,audit]=results.map(result=>result.status==='fulfilled'?result.value:null)
+ const snapshot=parseGodLogSections({errors,recovery,audit},input.limit)
+ if(!snapshot){
+  const failure=results.find(result=>result.status==='rejected')
+  if(failure?.status==='rejected')throw failure.reason
+  throw new StudioError("Onvolledige logregistratie.",502)
+ }
  return studio({logs:snapshot,environment:target,source:"management read-only"})
 }
 async function platformLogs(db:Db,token:string,request:Request,env:MakerObservabilityEnv){

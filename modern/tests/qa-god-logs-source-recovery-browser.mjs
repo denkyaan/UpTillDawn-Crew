@@ -31,7 +31,7 @@ const recovered={errors:[
 ],audit:[],recovery:[]}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- for(const [locale,[errors,refresh,all,unavailable]] of Object.entries(words))await Promise.all([false,true].flatMap(mobile=>[false,true].map(async remote=>{
+ for(const [locale,[errors,refresh,all,unavailable]] of Object.entries(words))for(const mobile of [false,true])for(const remote of [false,true]){
   const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    page.setDefaultTimeout(7500)
@@ -52,7 +52,8 @@ try{
      if(part==='logs'&&nth===1)return r.fulfill({status:503,json:{error:'Incomplete log snapshot'}})
      if(part==='cloudflare-logs'&&nth===1)await stall
      if(page.isClosed())return
-     return r.fulfill({status:200,json:{environment:'main',logs:part==='logs'?recovered:
+     return r.fulfill({status:200,json:{environment:'main',logs:part==='logs'?
+      nth===3?{...recovered,audit:null}:recovered:
       [{timestamp:stamp,source:part,message:part==='platform-logs'?'Verified platform fixture':'Verified Cloudflare fixture'}]}})
     }
     unexpected.push([method,url.href]);return r.abort()
@@ -89,11 +90,22 @@ try{
    await tap(button)
    await page.getByText('Verified Cloudflare fixture',{exact:true}).waitFor()
    assert.deepEqual(counts,{logs:3,'platform-logs':2,'cloudflare-logs':2})
+   await page.getByText('Restored fixture error',{exact:true}).waitFor()
+   const audit={nl:'Wijzigingsaudit',fr:'Audit des modifications',en:'Change audit',de:'Änderungsaudit'}[locale]
+   const section=page.getByRole('button',{name:audit,exact:true})
+   await tap(section)
+   await page.getByRole('alert').waitFor()
+   assert.equal(await page.getByRole('button',{name:audit+' · 0',exact:true}).count(),0)
+   assert.ok(await button.isEnabled())
+   await tap(button)
+   await page.getByRole('button',{name:audit+' · 0',exact:true}).waitFor()
+   assert.equal(await page.getByRole('alert').count(),0)
+   assert.deepEqual(counts,{logs:4,'platform-logs':2,'cloudflare-logs':2})
    assert.equal(page.url(),pageUrl)
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
    console.log('PASS selected God Mode log source recovers independently, all-source refresh preserved',locale,mobile?'mobile':'desktop',remote?'other-environment':'local')
   }finally{await page.close()}
- })))
+ }
  evidence?.write()
 }finally{await browser.close()}

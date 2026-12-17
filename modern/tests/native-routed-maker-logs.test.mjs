@@ -50,21 +50,25 @@ function fixture(t,{snapshot=empty,validSession=true,owner=true}={}){
 }
 const original='/api/god/logs?limit=20'
 const diagnostics='/api/v1/god/diagnostics'
-for(const [label,snapshot] of [
- ['a missing source',{errors:[],audit:[]}],['an array instead of a snapshot',[]],
- ['an incomplete row',{...empty,recovery:[null]}],
- ['more rows than requested',{...empty,errors:Array.from({length:21},(_,i)=>({id:key(i+2)}))}]
+for(const [label,snapshot,expected] of [
+ ['a missing source',{errors:[],audit:[]},{...empty,recovery:null}],
+ ['an array instead of a snapshot',[],null],
+ ['an incomplete row',{...saved,recovery:[null]},{...saved,recovery:null}],
+ ['more rows than requested',{...empty,errors:Array.from({length:21},(_,i)=>({id:key(i+2)}))},{...empty,errors:null}],
 ]){
  test('Maker log routes distinguish '+label+' from a confirmed empty snapshot',async t=>{
   const f=fixture(t,{snapshot})
-  for(const path of [original,diagnostics]){
-   const response=await f.request(path)
-   assert.equal(response.status,503,path)
-   const result=await response.json()
-   assert.equal(result.logs,undefined)
-   assert.equal(result.audit,undefined)
-   assert.equal(JSON.stringify(result).includes(makerToken),false)
-  }
+  const response=await f.request(original)
+  assert.equal(response.status,expected?200:503)
+  const result=await response.json()
+  assert.deepEqual(result.logs,expected??undefined)
+  assert.equal(JSON.stringify(result).includes(makerToken),false)
+  const diagnostic=await f.request(diagnostics)
+  assert.equal(diagnostic.status,503)
+  const body=await diagnostic.json()
+  assert.equal(body.logs,undefined)
+  assert.equal(body.audit,undefined)
+  assert.equal(JSON.stringify(body).includes(makerToken),false)
   assert.equal(f.calls.filter(x=>x==='upt_god_logout').length,1)
  })
 }

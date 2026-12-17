@@ -1,7 +1,11 @@
 import {withRequestDeadline} from './request-deadline.ts'
 
 type LogRow=Record<string,unknown>
-type LogSnapshot={errors:LogRow[];recovery:LogRow[];audit:LogRow[]}
+type ErrorLog=LogRow&{id:string;error_name?:string|null;error_message:string;route:string;status:string;created_at:string}
+type RecoveryLog=LogRow&{id:string;check_type:string;status:string;checked_at:string}
+type AuditLog=LogRow&{id:string;action:string;entity_type:string;created_at:string}
+type LogSnapshot={errors:ErrorLog[];recovery:RecoveryLog[];audit:AuditLog[]}
+export type GodLogSections={ [K in keyof LogSnapshot]:LogSnapshot[K]|null }
 
 function record(value:unknown):value is LogRow{
  return value!==null&&typeof value==='object'&&!Array.isArray(value)
@@ -13,12 +17,21 @@ function rows(value:unknown,limit:number,fields:readonly string[],date:string):v
   typeof row[date]==='string'&&Number.isFinite(Date.parse(row[date])))
 }
 
-// Empty sources must be explicitly present. Never turn a partial result into an empty log.
+// A valid empty source is evidence. Null means the source was not verified.
+export function parseGodLogSections(value:unknown,limit:number):GodLogSections|null{
+ if(!record(value))return null
+ const errors=rows(value.errors,limit,['id','route','status','error_message'],'created_at')&&
+  value.errors.every(row=>row.error_name===undefined||row.error_name===null||typeof row.error_name==='string')
+  ?value.errors as ErrorLog[]:null
+ const recovery=rows(value.recovery,limit,['id','check_type','status'],'checked_at')?value.recovery as RecoveryLog[]:null
+ const audit=rows(value.audit,limit,['id','action','entity_type'],'created_at')?value.audit as AuditLog[]:null
+ return errors||recovery||audit?{errors,recovery,audit}:null
+}
+
+// Diagnostics still require a complete snapshot.
 export function isGodLogSnapshot(value:unknown,limit:number):value is LogSnapshot{
- return record(value)&&
-  rows(value.errors,limit,['id','route','status','error_message'],'created_at')&&
-  rows(value.recovery,limit,['id','check_type','status'],'checked_at')&&
-  rows(value.audit,limit,['id','action','entity_type'],'created_at')
+ const sections=parseGodLogSections(value,limit)
+ return !!sections?.errors&&!!sections.recovery&&!!sections.audit
 }
 
 export class GodLogReadError extends Error{

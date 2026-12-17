@@ -47,7 +47,7 @@ function fixture(t,{snapshot=ok(empty),secret=ok('fixture-management-token'),row
   assert.equal(options.signal.aborted,false)
   assert.equal(body.read_only,true)
   upstream.push({url,query:body.query})
-  return rows.clone()
+  return typeof rows==='function'?rows(body.query):rows.clone()
  }
  t.after(()=>{
   globalThis.fetch=previous.fetch
@@ -66,12 +66,21 @@ test('original signed log response preserves explicit empty sources',async t=>{
  assert.deepEqual(f.calls,[['upt_god_maker_log_snapshot',{p_token:'fixture-signed-cookie',p_limit:8}]])
  assert.deepEqual(f.upstream,[])
 })
-test('an original signed snapshot with a missing source is not success',async t=>{
+test('an original signed partial snapshot explicitly separates unavailable and confirmed empty sources',async t=>{
  const f=fixture(t,{snapshot:ok({errors:[],audit:[]})})
  const result=await GET(new Request(base))
- assert.equal(result.status,503)
- assert.match((await result.json()).error,/Onvolledige logregistratie/)
+ assert.equal(result.status,200)
+ assert.deepEqual((await result.json()).logs,{...empty,recovery:null})
  assert.deepEqual(f.upstream,[])
+})
+test('one external log failure must not hide verified results from other independent read-only sources',async t=>{
+ const example={id:'fixture',route:'/events',status:'reported',error_message:'Fixture error',created_at:'2026-01-01T10:00:00Z'}
+ const f=fixture(t,{rows:query=>query.includes('upt_audit_logs')?response([],503):
+  response(query.includes('user_error_reports')?[example]:[])})
+ const result=await GET(new Request(base+'?environment=production&limit=2'))
+ assert.equal(result.status,200)
+ assert.deepEqual(await result.json(),{logs:{errors:[example],recovery:[],audit:null},environment:'production',source:'management read-only'})
+ assert.equal(f.upstream.length,3)
 })
 test('an original cross-environment log outage never asks to replace the saved key',async t=>{
  const f=fixture(t,{secret:{data:null,error:{message:'fictional credential request failed'}}})
