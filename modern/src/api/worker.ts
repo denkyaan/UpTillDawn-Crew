@@ -392,7 +392,7 @@ app.post("/api/guestlist/import",async c=>{
 app.get("/api/uptilldawn/export",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
  if(!actor.ok)return new Response("Aanmelden vereist.",{status:actor.status})
- return attachSourceCookies(await nativeWorkSessionsXlsx(actor.db,actor.identity.id),actor)
+ return attachSourceCookies(await nativeWorkSessionsXlsx(actor.db,actor.identity.id,c.req.raw.signal),actor)
 })
 app.get("/api/uptilldawn/sales-export",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)

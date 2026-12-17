@@ -1,3 +1,4 @@
+import {administrativeExportAccess} from "../../../lib/administration/export-access.ts"
 import {workHoursExportShifts} from "../../../lib/work-hours-export-shifts.ts"
 // Native extraction of the ORIGINAL /api/uptilldawn/{export,sales-export}
 // browser endpoints. The source's signed admin RPCs, workbook columns, sheets,
@@ -25,11 +26,9 @@ const date=(value:unknown)=>new Date(str(value))
 const get=(row:Row,key:string)=>row[key]
 const MAX_SOURCE_ROWS=36000
 
-async function authorizedAdmin(db:SupabaseClient,userId:string):Promise<boolean>{
- const [approved,admin]=await Promise.all([
-  db.rpc("upt_is_approved"),db.rpc("upt_is_admin",{uid:userId})
- ])
- return !approved.error&&!admin.error&&approved.data===true&&admin.data===true
+async function exportAccessFailure(db:SupabaseClient,userId:string,signal?:AbortSignal):Promise<Response|null>{
+ const access=await administrativeExportAccess(()=>db.rpc("upt_is_approved"),()=>db.rpc("upt_is_admin",{uid:userId}),signal)
+ return access==="allowed"?null:access==="denied"?fail("Geen toegang.",403):fail("Toegangscontrole tijdelijk niet beschikbaar.",503)
 }
 
 function download(sheets:Sheet[],name:string){
@@ -45,7 +44,8 @@ function download(sheets:Sheet[],name:string){
 }
 
 export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:string):Promise<Response>{
- if(!await authorizedAdmin(db,userId))return fail("Geen toegang.",403)
+ const accessFailure=await exportAccessFailure(db,userId,request.signal)
+ if(accessFailure)return accessFailure
  const scope=salesExportScope(new URL(request.url).searchParams)
  if(!scope)return fail("Ongeldig evenement of werkplek.",400)
  const {eventId,workplaceId}=scope
@@ -149,8 +149,9 @@ const exportTables=[
  ["task_assignments","*","id"]
 ] as const
 
-export async function nativeWorkSessionsXlsx(db:SupabaseClient,userId:string):Promise<Response>{
- if(!await authorizedAdmin(db,userId))return fail("Geen toegang.",403)
+export async function nativeWorkSessionsXlsx(db:SupabaseClient,userId:string,signal?:AbortSignal):Promise<Response>{
+ const accessFailure=await exportAccessFailure(db,userId,signal)
+ if(accessFailure)return accessFailure
  const read=hoursExportReader(),tables=new Map<string,Row[]>()
  try{
   // Three source reads concurrently: avoid launching 13 full-table

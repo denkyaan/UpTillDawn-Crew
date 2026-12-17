@@ -45,7 +45,10 @@ function fakeDb(overrides={}){
     assert.deepEqual(args,{p_event:eventId})
     return overrides.registerRpc??{data:{status:"not_active"},error:null}
    }
-   if(name==="upt_is_approved"||name==="upt_is_admin")return {data:!overrides.denied,error:null}
+   if(name==="upt_is_approved"||name==="upt_is_admin"){
+    if(overrides.check?.[name] instanceof Error)throw overrides.check[name]
+    return overrides.check?.[name]??{data:!overrides.denied,error:null}
+   }
    return {data:null,error:null}})()},
   from:(table)=>{calls.push("from:"+table)
    const ordered=[]
@@ -257,4 +260,22 @@ test('empty sale details stay blank without moving amounts or converting zero to
  assert.match(sheet,/<c r="D2" s="1"><v>0<\/v><\/c>/)
  assert.match(sheet,/<c r="E2" t="inlineStr"><is><t xml:space="preserve">Bar &amp; merch<\/t>/)
  assert.doesNotMatch(sheet,/undefined|null/)
+})
+
+test("workhours and sales exports distinguish confirmed denial from interrupted access checks",async()=>{
+ const sales=db=>nativeSalesXlsx(db,new Request(origin+"/api/uptilldawn/sales-export?event="+eventId),eventId)
+ const hours=db=>nativeWorkSessionsXlsx(db,eventId)
+ for(const run of [sales,hours])for(const [check,status] of [
+  [{upt_is_approved:{data:false,error:null}},403],
+  [{upt_is_admin:{data:false,error:null}},403],
+  [{upt_is_admin:{data:null,error:{message:"Fixture interrupted"}}},503],
+  [{upt_is_admin:{data:"true",error:null}},503],
+  [{upt_is_approved:new TypeError("Fixture interrupted")},503]
+ ]){
+  const db=fakeDb({check})
+  const response=await run(db)
+  assert.equal(response.status,status)
+  assert.equal(response.headers.get("content-disposition"),null)
+  assert.deepEqual(db.calls,["upt_is_approved","upt_is_admin"])
+ }
 })

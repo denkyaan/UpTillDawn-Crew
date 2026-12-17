@@ -1,3 +1,4 @@
+import {administrativeExportAccess} from '@/lib/administration/export-access'
 import {workHoursExportShifts} from '@/lib/work-hours-export-shifts'
 import { NextResponse } from 'next/server'
 import ExcelJS from 'exceljs'
@@ -16,16 +17,14 @@ function safeSpreadsheetText(value: unknown): string {
   return /^[=+\-@]/.test(text) ? `'${text}` : text
 }
 
-export async function GET() {
+export async function GET(request?:Request) {
   const s = await createClient()
   const { data: { user }, error: sessionError } = await s.auth.getUser()
   if (sessionError || !user) return fail('Aanmelden vereist.', 401)
 
-  const [{ data: isApproved, error: approvalError }, { data: isAdmin, error: adminError }] = await Promise.all([
-    s.rpc('upt_is_approved'),
-    s.rpc('upt_is_admin', { uid: user.id }),
-  ])
-  if (approvalError || adminError || isApproved !== true || isAdmin !== true) return fail('Geen toegang.', 403)
+  const access=await administrativeExportAccess(()=>s.rpc('upt_is_approved'),()=>s.rpc('upt_is_admin',{uid:user.id}),request?.signal)
+  if(access==='denied')return fail('Geen toegang.',403)
+  if(access==='unavailable')return fail('Toegangscontrole tijdelijk niet beschikbaar.',503)
 
   let sessions: Tables<'work_sessions'>[]
   let breaks: Tables<'break_sessions'>[]

@@ -32,6 +32,8 @@ const state=(mode='normal')=>{
  const observations=[]
  const db={auth:{getUser:async()=>({data:{user:mode==='anonymous'?null:{id:actor}},error:mode==='session_failed'?{message:'fixture session unavailable'}:null})},
   async rpc(name,input){
+   if(name==='upt_is_admin'&&mode==='access_error')throw new Error('Fixture interrupted')
+   if(name==='upt_is_admin'&&mode==='access_malformed')return {data:{},error:null}
    if(name==='upt_is_approved'||name==='upt_is_admin')return {data:mode!=='denied',error:null}
    observations.push([name,input])
    assert.equal(name,'upt_own_register_admin_report')
@@ -153,4 +155,14 @@ test('Next XLSX does not open a sales export when the session was not confirmed'
  assert.equal(response.status,401)
  assert.equal(response.headers.get('content-disposition'),null)
  assert.deepEqual(observations,[])
+})
+
+for(const [runtime,read] of Object.entries(readers))test(runtime+' sales export never downloads after an uncertain access check',async()=>{
+ for(const mode of ['access_error','access_malformed']){
+  const {db,observations}=state(mode)
+  const response=await read(db,mkRequest())
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.deepEqual(observations,[])
+ }
 })

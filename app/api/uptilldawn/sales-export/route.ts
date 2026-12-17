@@ -1,3 +1,4 @@
+import {administrativeExportAccess} from '@/lib/administration/export-access'
 import {NextResponse} from 'next/server'
 import ExcelJS from 'exceljs'
 import {createClient} from '@/lib/supabase/crew-server'
@@ -29,11 +30,9 @@ export async function GET(request:Request){
   const s=await createClient()
   const {data:{user},error:sessionError}=await s.auth.getUser()
   if(sessionError||!user)return fail('Aanmelden vereist.',401)
-  const [approved,admin]=await Promise.all([
-    s.rpc('upt_is_approved'),
-    s.rpc('upt_is_admin',{uid:user.id}),
-  ])
-  if(approved.error||admin.error||approved.data!==true||admin.data!==true)return fail('Geen toegang.',403)
+  const access=await administrativeExportAccess(()=>s.rpc('upt_is_approved'),()=>s.rpc('upt_is_admin',{uid:user.id}),request.signal)
+  if(access==='denied')return fail('Geen toegang.',403)
+  if(access==='unavailable')return fail('Toegangscontrole tijdelijk niet beschikbaar.',503)
 
   const scope=salesExportScope(new URL(request.url).searchParams)
   if(!scope)return fail('Ongeldig evenement of werkplek.',400)

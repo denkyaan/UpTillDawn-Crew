@@ -43,6 +43,8 @@ function fixture(mode){
   const h=new Headers(options.headers)
   const name=url.pathname.replace('/rest/v1/','')
   const send=(data,status=200,headers={})=>Response.json(data,{status,headers})
+  if(name.endsWith('upt_is_admin')&&mode==='access-error')return send({message:'Fixture interrupted'},499)
+  if(name.endsWith('upt_is_admin')&&mode==='access-malformed')return send({not:'a confirmation'})
   if(name.endsWith('upt_is_admin')||name.endsWith('upt_is_approved'))return send(mode!=='denied')
   if(name.endsWith('upt_audit_export')){calls.push({name});return send(mode==='audit-error'?{message:'Unconfirmed'}:null,mode==='audit-error'?403:200)}
   const offset=Number(url.searchParams.get('offset')??0),limit=Number(url.searchParams.get('limit')??1000)
@@ -66,7 +68,7 @@ function fixture(mode){
 }
 test('both hours export runtime paths refuse incomplete payroll source data and keep the signed audit',async t=>{
  for(const runtime of ['Main','Next'])await t.test(runtime,async()=>{
-  for(const mode of ['short','duplicate','moved-count','missing-count','failed-read','denied','audit-error','good']){
+  for(const mode of ['short','duplicate','moved-count','missing-count','failed-read','denied','access-error','access-malformed','audit-error','good']){
    const {db,calls}=fixture(mode)
    globalThis.__hoursExportDB=db
    try{
@@ -74,6 +76,7 @@ test('both hours export runtime paths refuse incomplete payroll source data and 
     assert.equal(response.status,mode==='good'?200:mode==='denied'?403:503,mode)
     assert.equal(response.headers.get('cache-control'),'private, no-store',mode)
     assert.equal(calls.filter(c=>c.name==='rpc/upt_audit_export').length,+(mode==='good'||mode==='audit-error'),mode)
+    if(mode.startsWith('access-'))assert.deepEqual(calls,[])
     if(mode!=='good'){assert.equal(response.headers.get('content-disposition'),null);continue}
     const workbook=new ExcelJS.Workbook()
     await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()))
