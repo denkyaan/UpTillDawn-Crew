@@ -131,3 +131,14 @@ test('Original Ponto fetches one page and only confirms the exact receipt counts
   }]}]])
  }
 })
+
+test('Original Ponto skips the import when the next page cursor did not advance',async()=>{
+ const paged={...row,id:'abc33333-3333-4333-8333-333333333333'}
+ for(const after of [paged.id,paged.id.toUpperCase()]){
+  const result=await invoke({body:JSON.stringify({accountId:account,after}),moves:[paged],next:'https://api.myponto.com/next'})
+  assert.equal(result.status,422)
+  assert.deepEqual(result.body,{error:'ponto_data_incompatible'})
+  assert.deepEqual(result.writes,[])
+  assert.equal(result.calls.length,3)
+ }
+})

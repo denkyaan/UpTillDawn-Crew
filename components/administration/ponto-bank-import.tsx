@@ -61,7 +61,8 @@ export default function PontoBankImport({initialLocale}:{initialLocale:Supported
       !("nextCursor" in data)||typeof data.inserted!=="number"||typeof data.skipped!=="number"||
       !Number.isSafeInteger(data.inserted)||!Number.isSafeInteger(data.skipped)||
       data.inserted<0||data.skipped<0||data.inserted+data.skipped>100||
-      (data.nextCursor!==null&&(typeof data.nextCursor!=="string"||!idPattern.test(data.nextCursor))))throw Error("Invalid result")
+      (data.nextCursor!==null&&(typeof data.nextCursor!=="string"||!idPattern.test(data.nextCursor)||
+       data.nextCursor.toLowerCase()===cursor?.toLowerCase())))throw Error("Invalid result")
    const next=data as Result
    setResult(next);setCursor(next.nextCursor)
    if(next.inserted>0)window.dispatchEvent(new Event("uptilldawn-ponto-imported"))

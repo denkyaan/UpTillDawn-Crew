@@ -32,7 +32,7 @@ function request(body,headers={}){
   body:JSON.stringify(body)
  })
 }
-function network(){
+function network(next=null){
  const seen=[]
  const previous=globalThis.fetch
  globalThis.fetch=async(url,options)=>{
@@ -48,7 +48,7 @@ function network(){
    },attributes:{
     currency:"EUR",amount:12.50,valueDate:"2026-11-23T10:30:00Z",
     description:"Validated transaction",remittanceInformation:"123456"
-   }}],links:{next:null}})
+   }}],links:{next}})
   throw Error("Unrecognized provider target "+target)
  }
  return {seen,restore:()=>{globalThis.fetch=previous}}
@@ -81,6 +81,16 @@ test("Ponto POST fetches only one booked page and imports it through the existin
   assert.equal(net.seen.length,3)
   assert.equal(net.seen.filter(x=>x.method==="GET").length,2)
   assert.ok(net.seen.every(x=>!x.url.includes("payments")&&!x.url.includes("transfer")))
+ }finally{net.restore()}
+})
+test("Ponto Main never imports a page whose next cursor did not advance",async()=>{
+ const f=await makeFixture(),net=network("https://api.myponto.com/next")
+ try{
+  const result=await nativePontoPost(f.db,request({accountId:account,after:transaction}),env)
+  assert.equal(result.status,422)
+  assert.deepEqual(await result.json(),{error:"ponto_data_incompatible"})
+  assert.ok(!f.calls.some(call=>call.name==="upt_admin_import_bank_statement_transactions"))
+  assert.equal(net.seen.length,3)
  }finally{net.restore()}
 })
 test("Ponto refuses unprivileged / broken role before fetching encrypted credentials",async()=>{

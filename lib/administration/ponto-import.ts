@@ -28,7 +28,7 @@ function cents(value:unknown):number{
  return value<0?-result:result
 }
 export type PontoImportPage={rows:BankStatementImportRow[];nextCursor:string|null}
-export function normalizePontoTransactions(input:unknown,accountId:string):PontoImportPage{
+export function normalizePontoTransactions(input:unknown,accountId:string,after:string|null=null):PontoImportPage{
  if(!uuid.test(accountId)||!input||typeof input!=="object"||Array.isArray(input))throw Error("invalid_ponto_response")
  const body=input as Record<string,unknown>
  if(!Array.isArray(body.data)||body.data.length>100)throw Error("invalid_ponto_response")
@@ -65,6 +65,7 @@ export function normalizePontoTransactions(input:unknown,accountId:string):Ponto
  // The URL supplied by the provider is never followed; only its presence is
  // used, and the next cursor is derived from our validated last UUID.
  const nextCursor=hasNext?String((body.data as Array<{id:string}>).at(-1)?.id??""):null
- if(nextCursor!==null&&!uuid.test(nextCursor))throw Error("invalid_ponto_paging")
+ if(nextCursor!==null&&(!uuid.test(nextCursor)||nextCursor.toLowerCase()===after?.toLowerCase()))
+  throw Error("invalid_ponto_paging")
  return {rows,nextCursor}
 }

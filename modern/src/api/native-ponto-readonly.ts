@@ -86,5 +86,5 @@ export async function pontoBookedPage(token:string,accountId:string,after:string
  const path="/accounts/"+accountId+"/transactions?page%5Blimit%5D=100"+
   (after?"&page%5Bafter%5D="+after:"")
  const data=await readApi(path,token,524288)
- return normalizePontoTransactions(data,accountId)
+ return normalizePontoTransactions(data,accountId,after)
 }
