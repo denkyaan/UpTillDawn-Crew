@@ -31,7 +31,7 @@ test('first-use account flow retains profile completion and PWA installation wit
   assert.match(signup,/queuePwaInstallPrompt\(\)/)
   assert.match(settings,/complete-profile|profile/i)
   assert.doesNotMatch(layout,/RoleAppTour|TourControlCenter/)
-  assert.match(prompt,/PWA_INSTALL_PROMPT_PENDING_KEY/)
+  assert.match(prompt,/readPwaInstallPrompt\(\)/)
 })
 
 test('first event receives the full standard workplace baseline',async()=>{

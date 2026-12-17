@@ -10,10 +10,11 @@ test('retired role tour is absent from the operational layout',async()=>{
 })
 
 test('registration queues the PWA install prompt even before an auth session exists',async()=>{
-  const [signup,prompt,helper]=await Promise.all([
+  const [signup,prompt,helper,dialog]=await Promise.all([
     read('app/(auth)/signup/page.tsx'),
     read('components/first-use-install-prompt.tsx'),
     read('lib/pwa-install-prompt.ts'),
+    read('components/first-use-install-dialog.tsx'),
   ])
   assert.match(signup,/queuePwaInstallPrompt\(\)/)
   assert.match(helper,/PWA_INSTALL_PROMPT_PENDING_KEY/)
@@ -21,5 +22,6 @@ test('registration queues the PWA install prompt even before an auth session exi
   assert.match(prompt,/localPending\|\|accountPending/)
   assert.doesNotMatch(prompt,/if\(!visible\|\|!user\)return null/)
   assert.match(prompt,/isIos\(\)/)
-  assert.match(prompt,/Add to Home Screen/)
+  assert.match(prompt,/import\("\.\/first-use-install-dialog"\)/)
+  assert.match(dialog,/Add to Home Screen/)
 })
