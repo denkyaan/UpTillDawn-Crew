@@ -65,7 +65,7 @@ test('a remote diagnosis links only the exact report to the selected authenticat
   assert.equal(url.origin,GOD_ENVIRONMENTS[environment].origin)
   assert.equal(url.pathname,'/god-mode')
   assert.deepEqual([...url.searchParams],[['error-report',id]])
-  for(const candidate of [null,'','unknown report',id.slice(0,-1),{id}])
+  for(const candidate of [null,'','unknown report',id.slice(0,-1),id.replace('-bd35-','-3d35-'),id.replace('-4cab-','-0cab-'),{id}])
    assert.equal(godReportHref(environment,candidate),null)
  }
 })

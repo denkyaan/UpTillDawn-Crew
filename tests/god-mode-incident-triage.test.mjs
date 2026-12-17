@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {makerIncidentPrompt,pendingMakerIncidents} from '../lib/god-mode-error-triage.ts'
+import {isActionableMakerStatus,makerIncidentPrompt,pendingMakerIncidents} from '../lib/god-mode-error-triage.ts'
 
 function incident(id,severity,count,status='failed',date='2026-11-12T10:00:00.000Z'){
  return {id,ai_severity:severity,reported_count:count,status,created_at:date}
@@ -44,9 +44,9 @@ test('God Mode displays genuine incident-load failure rather than false success'
  assert.match(studio,/setIncidentLinkStatus\('error'\)/)
  assert.doesNotMatch(studio,/return report\.god_prompt\|\|/)
  const explorer=readFileSync('components/god-mode/maker-logs.tsx','utf8')
- assert.match(explorer,/const report=item\.report/)
+ assert.match(explorer,/isActionableMakerStatus\(item\.report\.status\)\?godReportHref\(environment,item\.report\.id\)/)
  assert.match(explorer,/report&&!externalDiagnosis\?<button[\s\S]*?makerIncidentPrompt\(report\)/)
- assert.match(explorer,/externalDiagnosis&&report\?godReportHref\(environment,report\.id\)/)
+ assert.match(explorer,/const handoff=externalDiagnosis\?reportLink:null/)
  assert.doesNotMatch(explorer,/Analyseer dit app-foutrapport: '\+item\.report\.error_message/)
 })
 
@@ -70,4 +70,9 @@ test('Maker list replies distinguish complete readable data from malformed or du
   assert.equal(validMakerReportList(rows,60),false)
  assert.equal(validMakerReportList([report],0),false)
  assert.deepEqual([null,'bad','200','3.9','-1'].map(makerReportListLimit),[50,50,100,3,1])
+})
+
+test('only known open Maker report statuses can launch a diagnosis',()=>{
+ for(const status of ['reported','processing','needs_maker','maker_working','failed'])assert.equal(isActionableMakerStatus(status),true)
+ for(const status of ['resolved','auto_resolved','dismissed','unknown','REPORTED','',null,undefined,123])assert.equal(isActionableMakerStatus(status),false)
 })

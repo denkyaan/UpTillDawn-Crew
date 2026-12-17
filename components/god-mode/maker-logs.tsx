@@ -2,7 +2,7 @@
 
 import {useEffect,useMemo,useState,useSyncExternalStore} from 'react'
 import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLocale} from '@/lib/locale-preferences'
-import {makerIncidentPrompt} from '@/lib/god-mode-error-triage'
+import {isActionableMakerStatus,makerIncidentPrompt} from '@/lib/god-mode-error-triage'
 import {godReportHref} from '@/lib/god-mode-environments'
 import {withRequestDeadline} from '@/lib/request-deadline'
 
@@ -182,8 +182,9 @@ export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDi
   {!relevantPending&&!relevantError&&!rows.length&&<p className="rounded-xl border border-dashed p-4 text-sm">{t.empty}</p>}
   <div className="space-y-2">
    {rows.map(item=>{
-    const report=item.report
-    const handoff=externalDiagnosis&&report?godReportHref(environment,report.id):null
+    const reportLink=item.report&&isActionableMakerStatus(item.report.status)?godReportHref(environment,item.report.id):null
+    const report=reportLink?item.report:null
+    const handoff=externalDiagnosis?reportLink:null
     return <article key={item.kind+'-'+item.key} className="rounded-xl border p-3">
     <div className="flex flex-wrap items-start justify-between gap-3">
      <div className="min-w-0 flex-1">

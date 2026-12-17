@@ -48,12 +48,15 @@ export function makerIncidentPrompt(report:{
  ].join('\n')
 }
 
+const actionableStatuses:readonly string[]=['reported','processing','needs_maker','maker_working','failed']
+export const isActionableMakerStatus=(status:unknown):boolean=>typeof status==='string'&&actionableStatuses.includes(status)
+
 export function validExactMakerReport(data:unknown,expected:string):boolean{
  if(data===null)return true
  if(!data||typeof data!=='object')return false
  const report=data as Record<string,unknown>
  return typeof report.id==='string'&&report.id.toLowerCase()===expected.toLowerCase()&&
-  typeof report.status==='string'&&['reported','processing','needs_maker','maker_working','failed'].includes(report.status)&&
+  isActionableMakerStatus(report.status)&&
   typeof report.route==='string'&&typeof report.error_message==='string'&&
   typeof report.created_at==='string'&&typeof report.last_reported_at==='string'&&
   typeof report.reported_count==='number'&&Number.isSafeInteger(report.reported_count)&&report.reported_count>0
@@ -75,7 +78,7 @@ export function makerReportListLimit(raw:string|null):number{
 export function validMakerReportList(value:unknown,limit:number):boolean{
  if(!Array.isArray(value)||value.length>limit)return false
  const ids=new Set<string>()
- const states=['reported','processing','needs_maker','maker_working','failed','resolved','auto_resolved','dismissed']
+ const states=[...actionableStatuses,'resolved','auto_resolved','dismissed']
  return value.every(candidate=>{
   if(!candidate||typeof candidate!=='object'||Array.isArray(candidate))return false
   const report=candidate as Record<string,unknown>
