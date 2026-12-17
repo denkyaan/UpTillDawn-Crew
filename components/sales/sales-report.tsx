@@ -36,8 +36,12 @@ import {checkedLegacySale,MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summa
 const salesEventId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 type EventRow={id:string;name:string;status:string;start_at:string}
-const validEventRows=(data:unknown):data is EventRow[]=>Array.isArray(data)&&data.every(row=>
- row&&typeof row.id==='string'&&salesEventId.test(row.id)&&typeof row.name==='string'&&typeof row.status==='string')
+const validEventRow=(data:unknown):data is EventRow=>{
+ if(!data||typeof data!=='object')return false
+ const row=data as Record<string,unknown>
+ return typeof row.id==='string'&&salesEventId.test(row.id)&&typeof row.name==='string'&&typeof row.status==='string'&&typeof row.start_at==='string'
+}
+const validEventRows=(data:unknown):data is EventRow[]=>Array.isArray(data)&&data.every(validEventRow)
 const validEventAssignments=(data:unknown):data is {event_id:string}[]=>Array.isArray(data)&&data.every(row=>
  row&&typeof row.event_id==='string'&&salesEventId.test(row.event_id))
 type Transaction={
@@ -153,8 +157,11 @@ export async function SalesReport({
       if(visible){
         const {data,error}=await boundedSalesScopeRead(()=>s.from('events').select('id,name,status,start_at')
           .eq('id',requestedEvent).neq('status','archived').maybeSingle())
-        eventLoadError=Boolean(error)||(data!==null&&(!validEventRows([data])||data?.id!==requestedEvent))
-        if(!eventLoadError&&data?.id===requestedEvent&&data.status!=='archived')events=[...events,data as EventRow]
+        const row:unknown=data
+        if(error)eventLoadError=true
+        else if(validEventRow(row)&&row.id===requestedEvent){
+          if(row.status!=='archived')events=[...events,row]
+        }else if(row!==null)eventLoadError=true
       }
     }catch{eventLoadError=true}
   }
