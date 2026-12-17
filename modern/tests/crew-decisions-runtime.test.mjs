@@ -12,6 +12,7 @@ const hooks=registerHooks({resolve(specifier,context,next){
  if(/\/(promotion-evidence|operational-mutations)\.ts(?:\?display-only)?$/.test(parent)){
   if(specifier==='./supabase')return {url:'data:text/javascript,export const supabase=()=>'+fixture+'.db',shortCircuit:true}
   if(specifier==='./operational-writes')return {url:'data:text/javascript,export const MIGRATION_WRITES_ENABLED='+!parent.endsWith('?display-only')+';export const verifyOwnSession=()=>'+fixture+'.verify();export const requireUuid=value=>'+fixture+'.uuid(value)',shortCircuit:true}
+  if(specifier==='../../../lib/request-deadline')return next(new URL(specifier+'.ts',parent).href,context)
   if(specifier.startsWith('../shared/'))return next(new URL(specifier+'.ts',parent).href,context)
  }
  return next(specifier,context)
@@ -30,7 +31,7 @@ function setup(t){
   uuid:assertUuid,
   verify:async()=>{calls.push({kind:'verify'});if(!state.active)throw Error('authentication_required');return self},
   db:{
-   rpc(name,args){calls.push({kind:'rpc',name,args});return Promise.resolve(state.result)},
+   rpc(name,args){calls.push({kind:'rpc',name,args});return state.result instanceof Error?Promise.reject(state.result):Promise.resolve(state.result)},
    from(table){
     const c={kind:'read',table};calls.push(c)
     const q={select:value=>{c.fields=value.split(',');return q},order:(key,option)=>{c.order=[key,option];return q},limit:n=>{c.limit=n;return q},
@@ -113,4 +114,33 @@ test('invalid promotion review decisions do not issue a request',async t=>{
  await assert.rejects(promo.reviewPromotionEvidence(record,'pending','Een duidelijke reden'),{message:'invalid_verdict'})
  for(const why of ['   te kort  ','x'.repeat(1001)])await assert.rejects(promo.reviewPromotionEvidence(record,'rejected',why),{message:'review_reason_required'})
  assert.deepEqual(x.calls,[])
+})
+test('promotion review treats malformed and interrupted void receipts as unconfirmed',async t=>{
+ const x=setup(t)
+ const reason='De foto is gecontroleerd'
+ const call=rpc('upt_admin_review_promotion_evidence',{p_evidence:record,p_status:'verified',p_details:reason})
+ for(const result of [{data:false,error:null},{data:{},error:null},{error:null},new TypeError('Fixture interrupted')]){
+  x.state.result=result
+  await assert.rejects(promo.reviewPromotionEvidence(record,'verified',reason),{message:'evidence_review_unconfirmed'})
+ }
+ assert.deepEqual(x.calls,Array.from({length:4},()=>[verified,call]).flat())
+})
+
+test('a stalled promotion review settles as unconfirmed and does not replay a late receipt',async t=>{
+ const x=setup(t)
+ t.mock.timers.enable({apis:['setTimeout']})
+ const reason='De foto is gecontroleerd'
+ const call=rpc('upt_admin_review_promotion_evidence',{p_evidence:record,p_status:'verified',p_details:reason})
+ let finish
+ x.state.result=new Promise(resolve=>{finish=resolve})
+ const review=promo.reviewPromotionEvidence(record,'verified',reason)
+ const unconfirmed=assert.rejects(review,{message:'evidence_review_unconfirmed'})
+ await Promise.resolve()
+ await Promise.resolve()
+ assert.deepEqual(x.calls,[verified,call])
+ t.mock.timers.tick(8000)
+ await unconfirmed
+ finish(ok)
+ await Promise.resolve()
+ assert.deepEqual(x.calls,[verified,call])
 })

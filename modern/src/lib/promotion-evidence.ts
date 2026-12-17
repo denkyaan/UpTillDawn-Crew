@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "../../../lib/request-deadline"
 import {supabase} from "./supabase"
 import {verifyOwnSession,requireUuid} from "./operational-writes"
 import {validPhotoSignature} from "../shared/profile-validation"
@@ -68,8 +69,10 @@ export async function reviewPromotionEvidence(id:string,verdict:EvidenceVerdict,
  if(!["verified","rejected","inconclusive"].includes(verdict))throw new Error("invalid_verdict")
  const clean=validReviewReason(reason)
  await verifyOwnSession()
- const {error}=await supabase().rpc("upt_admin_review_promotion_evidence",{
-  p_evidence:id,p_status:verdict,p_details:clean
- })
- if(error)throw new Error("evidence_review_unconfirmed")
+ try{
+  const result=await withRequestDeadline(8000,()=>supabase().rpc("upt_admin_review_promotion_evidence",{
+   p_evidence:id,p_status:verdict,p_details:clean
+  }))
+  if(result.error!==null||result.data!==null)throw new Error("evidence_review_unconfirmed")
+ }catch{throw new Error("evidence_review_unconfirmed")}
 }
