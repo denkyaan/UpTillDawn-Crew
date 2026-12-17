@@ -118,12 +118,19 @@ for(const runtime of ['original','Main']){
   const steps=[row(bookingTable,bookingRow,[['id',booking]]),
    row(counterparty,{name:'Fixture agency',email:recipient},[['id',agency]]),
    row('events',{name:'Fixture event',start_at:date},[['id',event]]),
-   row(versions,{version_number:2},[['booking_id',booking]]),row(versions,null)]
+   row(versions,{version_number:2},[['booking_id',booking]]),
+   row(versions,{id:version,booking_id:booking,version_number:3})]
   const good=fixture(steps)
   await execute(runtime,'snapshotAgreement',good,form(),redirect)
   assert.equal(good.seen.length,1)
   assert.equal(good.seen[0][2].version_number,3)
   assert.equal(good.seen[0][2].snapshot.agency_email,recipient)
+  for(const receipt of [null,{id:version,booking_id:other,version_number:3},{id:version,booking_id:booking,version_number:2}]){
+   const f=fixture([...steps.slice(0,-1),row(versions,receipt)])
+   await execute(runtime,'snapshotAgreement',f)
+   assert.equal(f.seen.length,1)
+   assert.deepEqual(f.refresh,[])
+  }
   for(const bad of [{...bookingRow,id:other},{...bookingRow,rider_notes:''},{...bookingRow,fee_amount:-1}]){
    const f=fixture([row(bookingTable,bad)])
    await execute(runtime,'snapshotAgreement',f)
@@ -144,16 +151,22 @@ for(const runtime of ['original','Main']){
   }
  })
  test(runtime+' signature preparation requires the exact approved version and matching contact',async()=>{
-  for(const [record,contact,ok] of [
-   [{...approved,id:other},recipient,false],
-   [approved,'wrong@example.invalid',false],[approved,recipient,true],
+  const confirmed={id:request,agreement_version_id:version,recipient_email:recipient,status:'prepared'}
+  for(const [record,contact,receipt,write,ok] of [
+   [{...approved,id:other},recipient,null,false,false],
+   [approved,'wrong@example.invalid',null,false,false],
+   [approved,recipient,null,true,false],
+   [approved,recipient,{...confirmed,agreement_version_id:other},true,false],
+   [approved,recipient,{...confirmed,recipient_email:'wrong@example.invalid'},true,false],
+   [approved,recipient,{...confirmed,status:'cancelled'},true,false],
+   [approved,recipient,confirmed,true,true],
   ]){
    const steps=[row(versions,record,[['booking_id',booking],['id',version]])]
    if(runtime==='Main'&&record.id===version)steps.push(row(versions,approved,[['id',version],['version_number',2]]))
-   steps.push(row(bookingTable,bookingRow,[['id',booking]]),row(counterparty,{email:contact},[['id',agency]]),row(requests,null))
+   steps.push(row(bookingTable,bookingRow,[['id',booking]]),row(counterparty,{email:contact},[['id',agency]]),row(requests,receipt))
    const f=fixture(steps)
    await execute(runtime,'prepareSignature',f,form(),ok?redirect:null)
-   assert.equal(f.seen.length,ok?1:0)
+   assert.equal(f.seen.length,write?1:0)
    if(ok)assert.deepEqual(f.seen[0],['insert',requests,{agreement_version_id:version,recipient_email:recipient}])
   }
  })

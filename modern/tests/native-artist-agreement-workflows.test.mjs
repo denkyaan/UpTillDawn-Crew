@@ -88,7 +88,7 @@ test('complete agreement snapshots preserve agency, event and negotiated terms a
   ['admin_artist_agreement_versions','version_number',{version_number:4},[['eq','booking_id',booking],['order','version_number',{ascending:false}],['limit',1]]],
  ]
  for(const conflict of [false,true]){
-  const f=fixture({admin:true,reads,results:[{data:null,error:conflict?new Error('parallel fixture edit'):null}]})
+  const f=fixture({admin:true,reads,results:[{data:conflict?null:{id:versionId,booking_id:booking,version_number:5},error:conflict?new Error('parallel fixture edit'):null}]})
   const result=await run(f,'snapshotAgreement',{id:booking,admin_artist_event:event},conflict?422:200)
   assert.deepEqual(conflict?result.code:result,conflict?'action_failed':{redirect:adminRedirect})
   assert.deepEqual(f.changes,[{action:'insert',table:'admin_artist_agreement_versions',filters:[],patch:{
@@ -134,7 +134,7 @@ test('signature preparation stores a draft for the approved version and current 
   ['admin_artist_bookings','agency_contact_id,status',{agency_contact_id:agency,status:'negotiating'}],
   ['admin_counterparties','email',agencyData],
  ]
- const f=fixture({reads})
+ const f=fixture({reads,results:[{data:{id:requestId,agreement_version_id:versionId,recipient_email:email,status:'prepared'},error:null}]})
  assert.deepEqual(await run(f,'prepareSignature',{id:booking,version_id:versionId,recipient_email:' AGENT@EXAMPLE.INVALID '}),{redirect})
  assert.deepEqual(f.changes,[{action:'insert',table:'admin_artist_agreement_signature_requests',
   patch:{agreement_version_id:versionId,recipient_email:email},filters:[]}])

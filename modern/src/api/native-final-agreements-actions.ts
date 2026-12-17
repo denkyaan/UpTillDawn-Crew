@@ -1,5 +1,5 @@
 import {reconcileSigningState} from "../../../lib/administration/contract-signing-observation.ts"
-import {eventArtistFormEvent,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
+import {eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
 // Native artist-agreement actions. Server-side identity and RLS remain
 // authoritative, and remote signing status is read-only, never auto-approved.
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -86,11 +86,13 @@ export async function finalAgreementsResponse(
     .select("version_number").eq("booking_id",booking)
     .order("version_number",{ascending:false}).limit(1).maybeSingle()
    if(readError)throw Error("Cannot determine agreement version")
-   const version=Number(previous?.version_number??0)+1
+   const version=(previous?.version_number??0)+1
    if(!Number.isSafeInteger(version)||version<1)throw Error("Agreement version overflow")
-   const {error:insertError}=await client.from("admin_artist_agreement_versions")
+   const {data:created,error:insertError}=await client.from("admin_artist_agreement_versions")
     .insert({booking_id:booking,version_number:version,snapshot})
-   if(insertError)throw Error("Agreement version conflicted")
+    .select("id,booking_id,version_number").maybeSingle()
+   if(insertError||!eventArtistId(created?.id)||created?.booking_id!==booking||created.version_number!==version)
+    throw Error("Agreement version conflicted")
    return updated(booking)
   }
   if(name==="approveAgreement"){
@@ -135,9 +137,11 @@ export async function finalAgreementsResponse(
     .select("email").eq("id",target.agency_contact_id).maybeSingle()
    if(agencyError||!agency?.email||agency.email.trim().toLowerCase()!==recipient)
     throw Error("Signer mismatch")
-   const {error:insertError}=await client.from("admin_artist_agreement_signature_requests")
+   const {data:created,error:insertError}=await client.from("admin_artist_agreement_signature_requests")
     .insert({agreement_version_id:version,recipient_email:recipient})
-   if(insertError)throw Error("Signature preparation failed")
+    .select("id,agreement_version_id,recipient_email,status").maybeSingle()
+   if(insertError||!eventArtistId(created?.id)||created?.agreement_version_id!==version||created.recipient_email!==recipient||created.status!=="prepared")
+    throw Error("Signature preparation failed")
    return updated(booking)
   }
   if(name==="cancelSignaturePreparation"){

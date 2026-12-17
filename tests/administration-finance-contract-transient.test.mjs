@@ -111,3 +111,54 @@ test('original signed agreement action returns its observed state to the current
   ['eq','version_number',2],['not','approved_at','is',null]])
  assert.deepEqual(reads,[{documentType:'artist',documentId:versionId,version:2}])
 })
+
+const agreementRoute='modules/artists/[id]/agreement/page.tsx'
+const agreementAdmin={...staff,isAdmin:true,realIsAdmin:true}
+const noError=data=>({data,error:null})
+test('agreement route leaves retry on the same workspace when any required booking read fails',async()=>{
+ const event='00000000-0000-4000-8000-000000000071'
+ const contact='00000000-0000-4000-8000-000000000072'
+ const version='00000000-0000-4000-8000-000000000073'
+ const good={
+  admin_artist_bookings:noError({id:uuid,event_id:event,agency_contact_id:contact}),
+  events:noError({name:'Fixture event'}),
+  admin_counterparties:noError({name:'Fixture agency'}),
+  admin_artist_agreement_versions:noError([{id:version}]),
+  admin_artist_agreement_signature_requests:noError([]),
+  administration_contract_signing_requests:noError([]),
+ }
+ for(const inAdmin of [false,true])for(const bad of Object.keys(good)){
+  const reads=[]
+  const db={from(table){
+   assert.ok(Object.hasOwn(good,table))
+   reads.push(table)
+   const result=table===bad?transient:good[table]
+   const q={select:()=>q,eq:()=>q,order:()=>q,limit:()=>q,in:()=>q,
+    maybeSingle:async()=>result,then:(resolve,reject)=>Promise.resolve(result).then(resolve,reject)}
+   return q
+  }}
+  const {exports,unavailable}=extract(agreementRoute,transient,agreementAdmin,'',{
+   '@/lib/supabase/crew-server':{createClient:async()=>db},
+   '@/lib/administration/documenso':{checkSigningConnection:()=>assert.fail('No provider call after incomplete reads')},
+  })
+  const result=await exports.default({params:Promise.resolve({id:uuid,...(inAdmin?{adminArtistEvent:event}:{})})})
+  assert.equal(result.type,unavailable)
+  assert.equal(result.props.inAdmin,inAdmin)
+  assert.equal(result.props.locale,'fr')
+  assert.ok(reads.includes(bad))
+  if(bad==='admin_artist_bookings')assert.deepEqual(reads,[bad])
+  if(bad==='admin_artist_agreement_versions')assert.ok(!reads.includes('admin_artist_agreement_signature_requests'))
+ }
+})
+
+test('an actual missing booking still returns not found instead of a retry',async()=>{
+ const db={from(table){
+  assert.equal(table,'admin_artist_bookings')
+  const q={select:()=>q,eq:()=>q,maybeSingle:async()=>noError(null)}
+  return q
+ }}
+ const {exports}=extract(agreementRoute,transient,agreementAdmin,'',{
+  '@/lib/supabase/crew-server':{createClient:async()=>db},
+ })
+ await assert.rejects(exports.default({params:Promise.resolve({id:uuid})}),{message:'NOT_FOUND'})
+})

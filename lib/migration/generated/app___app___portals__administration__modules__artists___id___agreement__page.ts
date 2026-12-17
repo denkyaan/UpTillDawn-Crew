@@ -1,6 +1,6 @@
 // Generated from app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
-import { eventArtistFormEvent, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
+import { eventArtistFormEvent, eventArtistId, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/actions/auth";
@@ -89,8 +89,9 @@ export async function snapshotAgreement(form: FormData) {
     const nextVersion = (latest?.version_number ?? 0) + 1;
     if (!Number.isSafeInteger(nextVersion) || nextVersion < 1)
         throw new Error("Invalid next agreement version");
-    const { error: insertError } = await db.from("admin_artist_agreement_versions").insert({ booking_id: id, version_number: nextVersion, snapshot });
-    if (insertError)
+    const { data: created, error: insertError } = await db.from("admin_artist_agreement_versions")
+        .insert({ booking_id: id, version_number: nextVersion, snapshot }).select("id,booking_id,version_number").maybeSingle();
+    if (insertError || !eventArtistId(created?.id) || created?.booking_id !== id || created.version_number !== nextVersion)
         throw new Error("Agreement version could not be saved; retry if another user created a version");
     revalidatePath(base + "/" + id + "/agreement");
     redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: id }) : base + "/" + id + "/agreement");
@@ -164,8 +165,10 @@ export async function prepareSignature(form: FormData) {
         throw new Error("Agency contact lookup failed");
     if (!agency?.email || agency.email.trim().toLowerCase() !== email)
         throw new Error("Agency email mismatch");
-    const { error } = await db.from("admin_artist_agreement_signature_requests").insert({ agreement_version_id: versionId, recipient_email: email });
-    if (error)
+    const { data: created, error } = await db.from("admin_artist_agreement_signature_requests")
+        .insert({ agreement_version_id: versionId, recipient_email: email })
+        .select("id,agreement_version_id,recipient_email,status").maybeSingle();
+    if (error || !eventArtistId(created?.id) || created?.agreement_version_id !== versionId || created.recipient_email !== email || created.status !== "prepared")
         throw new Error("Unable to prepare signature");
     revalidatePath(base + "/" + id + "/agreement");
     redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: id }) : base + "/" + id + "/agreement");

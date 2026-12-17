@@ -72,8 +72,10 @@ async function snapshotAgreement(form:FormData){
  if(latestError)throw new Error("Unable to determine latest agreement version")
  const nextVersion=(latest?.version_number??0)+1
  if(!Number.isSafeInteger(nextVersion)||nextVersion<1)throw new Error("Invalid next agreement version")
- const {error:insertError}=await db.from("admin_artist_agreement_versions").insert({booking_id:id,version_number:nextVersion,snapshot})
- if(insertError)throw new Error("Agreement version could not be saved; retry if another user created a version")
+ const {data:created,error:insertError}=await db.from("admin_artist_agreement_versions")
+  .insert({booking_id:id,version_number:nextVersion,snapshot}).select("id,booking_id,version_number").maybeSingle()
+ if(insertError||!eventArtistId(created?.id)||created?.booking_id!==id||created.version_number!==nextVersion)
+  throw new Error("Agreement version could not be saved; retry if another user created a version")
  revalidatePath(base+"/"+id+"/agreement")
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }
@@ -127,8 +129,11 @@ async function prepareSignature(form:FormData){
  const {data:agency,error:agencyError}=await db.from("admin_counterparties").select("email").eq("id",booking.agency_contact_id).maybeSingle()
  if(agencyError)throw new Error("Agency contact lookup failed")
  if(!agency?.email||agency.email.trim().toLowerCase()!==email)throw new Error("Agency email mismatch")
- const {error}=await db.from("admin_artist_agreement_signature_requests").insert({agreement_version_id:versionId,recipient_email:email})
- if(error)throw new Error("Unable to prepare signature")
+ const {data:created,error}=await db.from("admin_artist_agreement_signature_requests")
+  .insert({agreement_version_id:versionId,recipient_email:email})
+  .select("id,agreement_version_id,recipient_email,status").maybeSingle()
+ if(error||!eventArtistId(created?.id)||created?.agreement_version_id!==versionId||created.recipient_email!==email||created.status!=="prepared")
+  throw new Error("Unable to prepare signature")
  revalidatePath(base+"/"+id+"/agreement")
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }
@@ -196,18 +201,26 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
  const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id",id)
- const {data:booking,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
- if(error||!booking)notFound()
- const [eventResult,agencyResult]=await Promise.all([
+ const {data:booking,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).maybeSingle()
+ const unavailable=async()=> <AdministrationUnavailable locale={await requestUiLocale()} inAdmin={Boolean(adminEvent)}/>
+ if(error)return unavailable()
+ if(!booking||booking.id!==id||(adminEvent&&booking.event_id!==adminEvent))notFound()
+ const [eventResult,agencyResult,revisionResult]=await Promise.all([
   db.from("events").select("name,start_at").eq("id",booking.event_id).maybeSingle(),
-  booking.agency_contact_id?db.from("admin_counterparties").select("name,email").eq("id",booking.agency_contact_id).maybeSingle():Promise.resolve({data:null})
+  booking.agency_contact_id?db.from("admin_counterparties").select("name,email").eq("id",booking.agency_contact_id).maybeSingle():Promise.resolve({data:null,error:null}),
+  db.from("admin_artist_agreement_versions").select("id,version_number,created_at,created_by,approved_at,snapshot").eq("booking_id",id).order("version_number",{ascending:false}).limit(20),
  ])
- const {data:versions}=await db.from("admin_artist_agreement_versions").select("id,version_number,created_at,created_by,approved_at,snapshot").eq("booking_id",id).order("version_number",{ascending:false}).limit(20)
- const {data:signatureRequests}=await db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,recipient_email,created_at,status").in("agreement_version_id",(versions??[]).map(version=>version.id).length?(versions??[]).map(version=>version.id):["00000000-0000-0000-0000-000000000000"]).order("created_at",{ascending:false}).limit(30)
- const {data:signingLedger}=await db.from("administration_contract_signing_requests" as never)
-  .select("document_id,document_version,status,envelope_id,signed_pdf_path")
-  .eq("document_type","artist").in("document_id",(versions??[]).map(v=>v.id).length?(versions??[]).map(v=>v.id):["00000000-0000-0000-0000-000000000000"])
- const signingRows=(signingLedger??[]) as unknown as {document_id:string;document_version:number;status:string;envelope_id:string|null;signed_pdf_path:string|null}[]
+ if(eventResult.error||agencyResult.error||revisionResult.error||!Array.isArray(revisionResult.data))return unavailable()
+ const versions=revisionResult.data
+ if(versions.some(v=>!eventArtistId(v?.id)))return unavailable()
+ const versionIds=versions.map(v=>v.id)
+ const [signatureResult,ledgerResult]=versionIds.length?await Promise.all([
+  db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,recipient_email,created_at,status").in("agreement_version_id",versionIds).order("created_at",{ascending:false}).limit(30),
+  db.from("administration_contract_signing_requests" as never).select("document_id,document_version,status,envelope_id,signed_pdf_path").eq("document_type","artist").in("document_id",versionIds),
+ ]):[{data:[],error:null},{data:[],error:null}]
+ if(signatureResult.error||ledgerResult.error||!Array.isArray(signatureResult.data)||!Array.isArray(ledgerResult.data))return unavailable()
+ const signatureRequests=signatureResult.data
+ const signingRows=ledgerResult.data as unknown as {document_id:string;document_version:number;status:string;envelope_id:string|null;signed_pdf_path:string|null}[]
  const signingConnection=await checkSigningConnection()
  const canDispatch=signingDispatchEnabled()
  const locale=await requestUiLocale()

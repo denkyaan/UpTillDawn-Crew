@@ -1,6 +1,7 @@
 "use client"
 
 import {Download,Share2,X} from "lucide-react"
+import type {ReactElement} from "react"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 
 const COPY={
@@ -61,7 +62,7 @@ const COPY={
 export type InstallMessage=""|"accepted"|"iosNotice"|"fallback"
 type Props={locale:SupportedUiLocale,message:InstallMessage,busy:boolean,confirm:()=>void,dismiss:()=>void}
 
-export default function InstallPromptDialog({locale,message,busy,confirm,dismiss}:Props){
+export default function InstallPromptDialog({locale,message,busy,confirm,dismiss}:Props):ReactElement|null{
   const iosHelp=message==="iosNotice"
   const t=(key:keyof typeof COPY.nl)=>COPY[locale][key]
   return <aside data-no-translate className="fixed inset-0 z-[150] grid place-items-center bg-black/65 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="pwa-install-title">
