@@ -17,7 +17,7 @@ export async function GET(request:Request){
  if(!access.ok)return reply({error:'access_denied'},access.status)
  const format=new URL(request.url).searchParams.get('export')
  if(format!==null&&!['net','exceptions'].includes(format))return reply({error:'invalid_export'},400)
- const data=await readProviderTransactionSnapshot(dbClient(access.db))
+ const data=await readProviderTransactionSnapshot(dbClient(access.db),{signal:request.signal})
  if(!data)return reply({error:'reconciliation_unavailable_or_too_large'},503)
  let report
  try{

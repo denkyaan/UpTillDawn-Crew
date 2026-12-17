@@ -5,10 +5,10 @@ import {readProviderMappingSnapshot} from "@/lib/administration/provider-mapping
 import {confirmsProviderMappingCreation,validateProviderEventMappings} from "@/lib/administration/provider-event-mapping"
 export const dynamic="force-dynamic"
 const respond=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{"Cache-Control":"private, no-store"}})
-export async function GET(){
+export async function GET(request:Request){
  const access=await administrationAccess()
  if(!access.ok)return respond({error:"access_denied"},access.status)
- const mappings=await readProviderMappingSnapshot(access.db)
+ const mappings=await readProviderMappingSnapshot(access.db,{signal:request.signal})
  return mappings===null?respond({error:"mapping_read_failed"},503):respond({mappings,canActivate:true})
 }
 export async function POST(request:Request){

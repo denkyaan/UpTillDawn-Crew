@@ -88,7 +88,7 @@ test('Next reports unavailable instead of serving unreadable provider mappings',
   const chain={order:()=>chain,range:async()=>{reads++;return {data:rows,count:rows.length,error:null}}}
   globalThis.mappingFixture={ok:true,db:{from(table){assert.equal(table,'admin_provider_event_mappings');return {select:()=>chain}}}}
   try{
-   const response=await GET()
+   const response=await GET(new Request('https://crew.example/api/administration/provider-mappings'))
    assert.equal(response.headers.get('cache-control'),'private, no-store')
    assert.equal(reads,1)
    if(rows.length===0||rows[0]===good){

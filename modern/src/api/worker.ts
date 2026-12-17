@@ -147,7 +147,7 @@ for(const [path,kind] of [
   if(!actor.ok)return c.json({error:"access_denied"},actor.status)
   return attachSourceCookies(await administrationReportResponse(
    actor.db as unknown as import("@supabase/supabase-js").SupabaseClient,
-   kind as AdminReportKind,c.req.url),actor)
+   kind as AdminReportKind,c.req.url,c.req.raw.signal),actor)
  })
 }
 
