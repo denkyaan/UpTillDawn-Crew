@@ -1,3 +1,4 @@
+import {withRequestDeadline} from '../../../lib/request-deadline.ts'
 import type {ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {canImportBriefing} from '../../../lib/briefing-session.ts'
 import {Hono} from "hono"
@@ -663,20 +664,38 @@ async function scopedActor(c:{req:{header:(key:string)=>string|undefined};env:Bi
  return {db,identity}
 }
 const safeText=(value:unknown,max=180)=>typeof value==="string"?value.slice(0,max):null
-const validList=(v:unknown):Record<string,unknown>[]=>Array.isArray(v)?v.filter(x=>Boolean(x)&&typeof x==="object"&&!Array.isArray(x)).slice(0,25) as Record<string,unknown>[]:[]
+const integrationProviders=new Set(["weeztix","sumup","peppol","banking","documenso"])
+function exactIntegrationMetadata(value:unknown){
+ if(!Array.isArray(value)||value.length>integrationProviders.size)return null
+ const seen=new Set<string>()
+ const configured:{provider:string;updatedAt:string}[]=[]
+ for(const row of value){
+  if(!row||typeof row!=="object"||Array.isArray(row))return null
+  const {provider,updated_at:updatedAt}=row
+  if(typeof provider!=="string"||!integrationProviders.has(provider)||seen.has(provider)||
+   typeof updatedAt!=="string"||updatedAt.length>60||!/^\d{4}-\d{2}-\d{2}T/.test(updatedAt)||
+   !Number.isFinite(Date.parse(updatedAt)))return null
+  seen.add(provider)
+  // Explicit allowlist: never send credential fields or account identifiers.
+  configured.push({provider,updatedAt})
+ }
+ return configured
+}
 
 app.get("/api/v1/integrations/status",async c=>{
- const actor=await scopedActor(c)
+ c.header("Cache-Control","private, no-store")
+ const signal=c.req.raw.signal
+ const actor=await withRequestDeadline(6000,()=>scopedActor(c),signal).catch(()=>null)
+ if(!actor)return c.json({error:"identity_unavailable"},503)
  if("error" in actor)return c.json({error:actor.error},actor.status)
- const {data:allowed,error:accessError}=await actor.db.rpc("upt_can_manage_integrations")
- if(accessError)return c.json({error:"permission_check_unavailable"},503)
- if(allowed!==true)return c.json({error:"access_denied"},403)
- const {data:configuration,error}=await actor.db.rpc("upt_integration_credentials",{p_action:"list"})
- if(error||!Array.isArray(configuration))return c.json({error:"integration_status_unavailable"},503)
- // Explicit metadata allowlist: no ciphertext, tokens or provider credentials.
- const accepted=new Set(["weeztix","sumup","peppol","banking","documenso"])
- const configured=validList(configuration).filter(x=>accepted.has(String(x.provider)))
-  .map(x=>({provider:x.provider,updatedAt:safeText(x.updated_at,60)}))
+ const access=await withRequestDeadline(5000,readSignal=>actor.db
+  .rpc("upt_can_manage_integrations").retry(false).abortSignal(readSignal),signal).catch(()=>null)
+ if(!access||access.error)return c.json({error:"permission_check_unavailable"},503)
+ if(access.data!==true)return c.json({error:"access_denied"},403)
+ const result=await withRequestDeadline(5000,readSignal=>actor.db
+  .rpc("upt_integration_credentials",{p_action:"list"}).retry(false).abortSignal(readSignal),signal).catch(()=>null)
+ const configured=result&&!result.error?exactIntegrationMetadata(result.data):null
+ if(!configured)return c.json({error:"integration_status_unavailable"},503)
  return c.json({configured,connectionFlow:"requires_configured_provider_oauth",
   oauthReady:{
    sumup:c.env.UPT_MIGRATION_ALLOW_WRITES==="true"&&oauthReady(c.env,"sumup",c.req.url),

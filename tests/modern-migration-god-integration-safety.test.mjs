@@ -32,14 +32,15 @@ test("God diagnostics run only as signed verified owner; token never reaches bro
 test("Business integration metadata is accessible only after separate organization permissions",()=>{
  const worker=get("modern/src/api/worker.ts")
  assert.ok(worker.includes('app.get("/api/v1/integrations/status"'))
- assert.ok(worker.includes('db.rpc("upt_can_manage_integrations")'))
- assert.ok(worker.includes('actor.db.rpc("upt_integration_credentials",{p_action:"list"})'))
- assert.ok(worker.includes('if(allowed!==true)'))
  // Metadata status never reaches credential-read/save/disconnect operations.
  // The *separate*, explicit OAuth callback may save only provider-encrypted
  // ciphertext after live authorization and tamper-proof state verification.
  const metadata=worker.slice(worker.indexOf('app.get("/api/v1/integrations/status"'),
   worker.indexOf('async function boundedJson('))
+ const permission=metadata.indexOf('.rpc("upt_can_manage_integrations")')
+ const gate=metadata.indexOf('if(access.data!==true)')
+ const list=metadata.indexOf('.rpc("upt_integration_credentials",{p_action:"list"})')
+ assert.ok(permission>=0&&permission<gate&&gate<list)
  assert.ok(!metadata.includes('p_action:"read"'))
  assert.ok(!metadata.includes('p_action:"save"'))
  assert.ok(!metadata.includes('p_action:"disconnect"'))
