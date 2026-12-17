@@ -2,6 +2,7 @@
 
 import {useEffect,useId,useMemo,useRef,useState} from 'react'
 import {ecoCupVoucherUnits} from '@/lib/venue/eco-cup-credit'
+import type {TokenSettingsWithCup} from '@/lib/venue/paper-token-register'
 import {EcoCupRatePreview} from './eco-cup-rate-preview'
 import {maxTokenTiles,inspectTokenSettings,standardTokenAmounts,standardTokenMinimum,tokenEurosToCents,type TokenSettings} from '../../lib/venue/paper-token-register'
 
@@ -38,7 +39,7 @@ const tileWords={
  fr:['Ajouter une tuile','Retirer la tuile','Avancer','Reculer','L’aperçu change au fil des modifications. Enregistrez pour conserver la disposition.'],
  de:['Betragskachel hinzufügen','Kachel entfernen','Nach vorne','Nach hinten','Die Vorschau aktualisiert sich beim Bearbeiten. Speichere das Layout.'],
 } as const
-export type TokenSettingsWithCup=TokenSettings & {ecoCupCents?:number}
+export type {TokenSettingsWithCup}
 type SaveState='idle'|'pending'|'saved'|'invalid'|'failed'
 
 export function PaperTokenSettingsForm({saved,locale,locked=false,saveBlocked=false,saveSettings,onDraft}:{

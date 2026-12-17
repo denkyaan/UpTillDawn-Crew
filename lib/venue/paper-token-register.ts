@@ -8,6 +8,12 @@ const integerAmount=(number:unknown):number is number=>
  typeof number==='number'&&Number.isSafeInteger(number)&&number>0&&number<=maxOrderCents
 
 export type TokenSettings={voucherCents:number;vouchersPerStrip:number;allowHalf:boolean;minimumCents:number;amounts:readonly number[]}
+export type TokenSettingsWithCup=TokenSettings & {ecoCupCents?:number}
+export function sameTokenTariff(saved:TokenSettingsWithCup,expected:TokenSettingsWithCup):boolean{
+ return saved.voucherCents===expected.voucherCents&&saved.vouchersPerStrip===expected.vouchersPerStrip&&
+  saved.allowHalf===expected.allowHalf&&saved.minimumCents===expected.minimumCents&&saved.ecoCupCents===expected.ecoCupCents&&
+  saved.amounts.length===expected.amounts.length&&saved.amounts.every((amount,index)=>amount===expected.amounts[index])
+}
 export type TokenBasket=readonly number[]
 export const tokenBasketFor=(amounts:readonly number[]):TokenBasket=>amounts.map(()=>0)
 export const emptyTokenBasket:TokenBasket=tokenBasketFor(standardTokenAmounts)

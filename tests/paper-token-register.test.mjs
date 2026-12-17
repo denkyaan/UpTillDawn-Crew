@@ -1,9 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {changeTokenBasket,emptyTokenBasket,inspectTokenSettings,normalizeTokenSettings,standardTokenAmounts,standardTokenMinimum,tokenBasketFor,splitTokenVouchers,tokenEurosToCents,tokenQuote} from '../lib/venue/paper-token-register.ts'
+import {changeTokenBasket,emptyTokenBasket,inspectTokenSettings,normalizeTokenSettings,sameTokenTariff,standardTokenAmounts,standardTokenMinimum,tokenBasketFor,splitTokenVouchers,tokenEurosToCents,tokenQuote} from '../lib/venue/paper-token-register.ts'
 
 const defaults=['2','5','10','20','50']
 const settings={voucherCents:250,vouchersPerStrip:5,allowHalf:false,minimumCents:standardTokenMinimum,amounts:standardTokenAmounts}
+test('a saved tariff must match every field and the order of its tiles',()=>{
+ assert.equal(sameTokenTariff({...settings,amounts:[...settings.amounts]},settings),true)
+ assert.equal(sameTokenTariff({...settings,ecoCupCents:125},{...settings,ecoCupCents:125}),true)
+ for(const change of [
+  {voucherCents:200},{minimumCents:1500},{vouchersPerStrip:10},{allowHalf:true},{ecoCupCents:125},
+  {amounts:settings.amounts.slice(1)},{amounts:[...settings.amounts].reverse()},
+ ])assert.equal(sameTokenTariff({...settings,...change},settings),false)
+})
 test('euro entries are exact and all five amounts remain configurable',()=>{
  for(const [text,cents] of [['1,50',150],['2.5',250],['05',500],['0,01',1]])assert.equal(tokenEurosToCents(text),cents)
  for(const text of ['1,005','NaN','-1','1e2','€5','0','5.000,00',''])assert.equal(tokenEurosToCents(text),null)

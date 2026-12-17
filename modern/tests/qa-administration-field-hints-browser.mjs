@@ -45,7 +45,7 @@ try {
   try {
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
-   let writes=0,tariff={settings:{...defaultSettings,voucherCents:200},revision:1,locked:false,reason:null}
+   let writes=0,unexpectedReceipt=true,tariff={settings:{...defaultSettings,voucherCents:200},revision:1,locked:false,reason:null}
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -60,6 +60,10 @@ try {
      assert.equal(a.p_cup_cents,tariff.revision===1?150:null)
      const settings={...defaultSettings,voucherCents:300,allowHalf:true}
      if(a.p_cup_cents!==null)settings.ecoCupCents=a.p_cup_cents
+     if(unexpectedReceipt){
+      unexpectedReceipt=false
+      return r.fulfill({status:200,json:{...tariff,settings:{...settings,minimumCents:1500},revision:tariff.revision+1},headers})
+     }
      tariff={...tariff,settings,revision:tariff.revision+1}
      return r.fulfill({status:200,json:tariff,headers})
     }
@@ -126,14 +130,29 @@ try {
    assert.equal(await save.isDisabled(),true)
    await activate(halves)
    await activate(save)
-   await register.getByRole('status').waitFor()
+   const [unknown,load,keep]={
+    nl:['Opslaan niet bevestigd.','Laad opgeslagen instellingen','Behoud mijn concept'],
+    en:['Save not confirmed.','Load saved settings','Keep my draft'],
+    fr:['Enregistrement non confirmé.','Charger les paramètres enregistrés','Garder mon brouillon'],
+    de:['Speichern nicht bestätigt.','Gespeicherte Einstellungen laden','Meinen Entwurf behalten'],
+   }[locale]
+   await page.getByText(unknown,{exact:false}).waitFor()
+   assert.equal(await save.isDisabled(),true)
+   assert.equal(await register.getByRole('status').count(),0)
+   assert.equal(await amountField.inputValue(),'1,50')
    assert.equal(writes,1)
+   await activate(page.getByRole('button',{name:load,exact:true}))
+   await activate(page.getByRole('button',{name:keep,exact:true}))
+   assert.equal(writes,1,'Viewing the stored tariff cannot replay the write')
+   await activate(save)
+   await register.getByRole('status').waitFor()
+   assert.equal(writes,2)
    await page.reload({waitUntil:'domcontentloaded'})
    await amountField.waitFor();assert.equal(await amountField.inputValue(),'1.50')
    await amountField.fill('')
    await activate(save)
    await register.getByRole('status').waitFor()
-   assert.equal(writes,2)
+   assert.equal(writes,3)
    await page.reload({waitUntil:'domcontentloaded'})
    await activate(cup.getByText(heading,{exact:true}))
    await amountField.waitFor()
@@ -147,7 +166,7 @@ try {
     if(stage==='edit')assert.equal(await field.inputValue(),type==='vat'?'Fixture VAT':'Fixture number')
    }
    assert.equal(ids.size,4)
-   assert.equal(writes,2)
+   assert.equal(writes,3)
    console.log(JSON.stringify({locale,mobile,describedFields:7,ecoCupCompatibility:true,writes}))
   }finally{await context.close()}
  }
