@@ -8,13 +8,14 @@ const t=(l:SupportedUiLocale,nl:string,en:string,fr:string,de:string)=>({nl,en,f
 export type DriverArtist={id:string;name:string}
 export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists?:DriverArtist[]}){
  const [l,setL]=useState<SupportedUiLocale>("nl")
- const [artistId,setArtistId]=useState(""),[artistName,setArtistName]=useState(""),[manualName,setManualName]=useState("")
+ const [artistId,setArtistId]=useState(""),[manualName,setManualName]=useState("")
+ const linkedArtist=artists.find(artist=>artist.id===artistId)
  const [onlineRoute,setOnlineRoute]=useState(false)
  const [formRevision,setFormRevision]=useState(0)
  const [saving,setSaving]=useState(false),[notice,setNotice]=useState<'time'|'route'|'unconfirmed'|'saved'|null>(null)
  const pending=useRef(false)
  const id=useId()
- const resetDraft=()=>{setArtistId("");setArtistName("");setManualName("");setOnlineRoute(false);setFormRevision(v=>v+1)}
+ const resetDraft=()=>{setArtistId("");setManualName("");setOnlineRoute(false);setFormRevision(v=>v+1)}
  async function save(e:FormEvent<HTMLFormElement>){
   e.preventDefault()
   if(pending.current)return
@@ -40,14 +41,15 @@ export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists
     <select id={id+"-direction"} name="direction" required defaultValue="pickup" className="rounded-lg border bg-background p-3"><option value="pickup">{t(l,"Ophalen","Pick up","Prendre en charge","Abholen")}</option><option value="dropoff">{t(l,"Afzetten","Drop off","Déposer","Absetzen")}</option></select>
    </div>
    <div className="grid gap-1 text-sm"><label htmlFor={id+"-artist"}>{t(l,"Artiest koppelen (optioneel)","Link artist (optional)","Associer un artiste (facultatif)","Künstler verknüpfen (optional)")}</label>
-    <select id={id+"-artist"} name="guestlist_entry_id" value={artistId} onChange={e=>{const a=artists.find(x=>x.id===e.target.value);setArtistId(a?.id??"");setArtistName(a?.name??"")}} className="rounded-lg border bg-background p-3">
+    <select id={id+"-artist"} name="guestlist_entry_id" value={linkedArtist?.id??""} onChange={e=>setArtistId(e.target.value)} className="rounded-lg border bg-background p-3">
      <option value="">{t(l,"Andere persoon / geen artiest","Other person / not an artist","Autre personne / pas un artiste","Andere Person / kein Künstler")}</option>
      {artists.map(a=><option key={a.id} value={a.id}>{t(l,"Artiest","Artist","Artiste","Künstler")} · {a.name}</option>)}
     </select>
    </div>
    <label className="grid gap-1 text-sm">{t(l,"Naam persoon","Person name","Nom de la personne","Name der Person")}
-    <input name="passenger_name" required maxLength={200} value={artistId?artistName:manualName} onChange={e=>{if(artistId)setArtistName(e.target.value);else setManualName(e.target.value)}} className="rounded-lg border bg-background p-3"/>
+    <input name="passenger_name" required maxLength={200} value={linkedArtist?.name??manualName} readOnly={!!linkedArtist} aria-describedby={linkedArtist?id+"-artist-name-help":undefined} onChange={e=>setManualName(e.target.value)} className="rounded-lg border bg-background p-3"/>
    </label>
+   {linkedArtist&&<p id={id+"-artist-name-help"} className="text-sm text-muted-foreground md:col-span-2">{t(l,"De naam komt uit de gastenlijst.","The name comes from the guest list.","Le nom vient de la liste des invités.","Der Name stammt aus der Gästeliste.")}</p>}
    <label className="grid gap-1 text-sm">{t(l,"Telefoonnummer","Phone number","Numéro de téléphone","Telefonnummer")}
     <input name="passenger_phone" required maxLength={60} type="tel" className="rounded-lg border bg-background p-3"/>
    </label>
