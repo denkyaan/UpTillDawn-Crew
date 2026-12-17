@@ -1,7 +1,7 @@
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {readGodRoleRules} from "../../../lib/god-role-rule-receipt.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
-import {makerReportListLimit,validExactMakerReport,validMakerReportList} from "../../../lib/god-mode-error-triage.ts"
+import {makerReportListLimit,readMakerReport,validExactMakerReport,validMakerReportList} from "../../../lib/god-mode-error-triage.ts"
 // Original Maker/God Mode read paths extracted from Next. Every request still
 // needs the original signed Supabase session, the private God session cookie
 // AND upt_god_session_valid. No service-role key, GitHub token or management
@@ -69,13 +69,13 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
    if(url.searchParams.has("id")){
     const id=z.string().uuid().safeParse(url.searchParams.get("id"))
     if(!id.success||url.searchParams.getAll("id").length!==1)return studioMessage("Ongeldig foutrapport.",400)
-    const {data,error}=await db.rpc("upt_god_open_error_report",{p_token:token,p_report:id.data})
-    if(error||!validExactMakerReport(data,id.data))return studioMessage("Foutrapport is tijdelijk niet controleerbaar.",503)
+    const data=await readMakerReport(()=>db.rpc("upt_god_open_error_report",{p_token:token,p_report:id.data}),request.signal)
+    if(!validExactMakerReport(data,id.data))return studioMessage("Foutrapport is tijdelijk niet controleerbaar.",503)
     return studio({report:data})
    }
    const limit=makerReportListLimit(url.searchParams.get("limit"))
-   const {data,error}=await db.rpc("upt_god_error_reports",{p_token:token,p_limit:limit})
-   if(error||!validMakerReportList(data,limit))return studioMessage("Foutrapporten zijn tijdelijk niet controleerbaar.",503)
+   const data=await readMakerReport(()=>db.rpc("upt_god_error_reports",{p_token:token,p_limit:limit}),request.signal)
+   if(!validMakerReportList(data,limit))return studioMessage("Foutrapporten zijn tijdelijk niet controleerbaar.",503)
    return studio({reports:data})
   }
   if(path==="/api/god/data"){

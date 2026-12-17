@@ -54,3 +54,68 @@ for(const runtime of ['Next','Main']){
   }
  })
 }
+
+for(const runtime of ['Next','Main']){
+ const token='synthetic-maker-session'
+ const detail={...report,last_reported_at:report.created_at}
+ async function route(db,query,signal){
+  const request=new Request('https://fixture.invalid'+path+query,{signal})
+  try{
+   globalThis.makerReportListFixture={client:db,token}
+   return runtime==='Main'
+    ?await makerReadResponse(db,request,'uptilldawn-god-session='+token,path)
+    :await GET(request)
+  }finally{delete globalThis.makerReportListFixture}
+ }
+
+ for(const [query,name] of [['?limit=3','upt_god_error_reports'],['?id='+detail.id,'upt_god_open_error_report']]){
+  test(runtime+' times out '+name+' rather than returning false data or retrying',async t=>{
+   t.mock.timers.enable({apis:['setTimeout']})
+   let ready, transport, count=0
+   const started=new Promise(resolve=>{ready=resolve})
+   const db={rpc(fn,args){
+    if(fn==='upt_god_session_valid')return Promise.resolve({data:true,error:null})
+    count++
+    assert.equal(fn,name)
+    assert.equal(args.p_token,token)
+    return {
+     retry(enabled){assert.equal(enabled,false);return this},
+     abortSignal(signal){transport=signal;ready();return new Promise(()=>{})},
+    }
+   }}
+   const pending=route(db,query)
+   await started
+   t.mock.timers.tick(4500)
+   const response=await pending
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get('cache-control'),'no-store')
+   assert.ok(transport.aborted)
+   assert.equal(transport.reason.name,'TimeoutError')
+   assert.equal(count,1)
+   const body=await response.json()
+   assert.deepEqual(Object.keys(body),['error'])
+  })
+ }
+ test(runtime+' keeps exact confirmed detail, absence, and an interrupted read distinct',async()=>{
+  let ready
+  const started=new Promise(resolve=>{ready=resolve})
+  let payload=detail
+  const db={rpc(fn,args){
+   if(fn==='upt_god_session_valid')return Promise.resolve({data:true,error:null})
+   assert.equal(fn,'upt_god_open_error_report')
+   assert.equal(args.p_report,detail.id)
+   if(payload===undefined){ready();return new Promise(()=>{})}
+   return Promise.resolve({data:payload,error:null})
+  }}
+  const q='?id='+detail.id
+  assert.deepEqual(await (await route(db,q)).json(),{report:detail})
+  payload=null
+  assert.deepEqual(await (await route(db,q)).json(),{report:null})
+  payload=undefined
+  const controller=new AbortController()
+  const pending=route(db,q,controller.signal)
+  await started
+  controller.abort()
+  assert.equal((await pending).status,503)
+ })
+}

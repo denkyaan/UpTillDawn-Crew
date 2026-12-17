@@ -1,4 +1,4 @@
-import {makerReportListLimit,makerWorkingReceiptStatus,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
+import {makerReportListLimit,readMakerReport,makerWorkingReceiptStatus,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
 import { z } from 'zod'
 import { authorizeStudio, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
 import {godEvidenceReadCredential} from '@/lib/god-managed-github-read'
@@ -17,13 +17,13 @@ export async function GET(request:Request){
     if(query.has('id')){
       const id=z.string().uuid().safeParse(query.get('id'))
       if(!id.success||query.getAll('id').length!==1)return studioResponse({error:'Ongeldig foutrapport.'},400)
-      const {data,error}=await context.client.rpc('upt_god_open_error_report',{p_token:context.token,p_report:id.data})
-      if(error||!validExactMakerReport(data,id.data))return studioResponse({error:'Foutrapport is tijdelijk niet controleerbaar.'},503)
+      const data=await readMakerReport(()=>context.client.rpc('upt_god_open_error_report',{p_token:context.token,p_report:id.data}),request.signal)
+      if(!validExactMakerReport(data,id.data))return studioResponse({error:'Foutrapport is tijdelijk niet controleerbaar.'},503)
       return studioResponse({report:data})
     }
     const limit=makerReportListLimit(query.get('limit'))
-    const {data,error}=await context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:limit})
-    if(error||!validMakerReportList(data,limit))return studioResponse({error:'Foutrapporten zijn tijdelijk niet controleerbaar.'},503)
+    const data=await readMakerReport(()=>context.client.rpc('upt_god_error_reports',{p_token:context.token,p_limit:limit}),request.signal)
+    if(!validMakerReportList(data,limit))return studioResponse({error:'Foutrapporten zijn tijdelijk niet controleerbaar.'},503)
     return studioResponse({reports:data})
   }catch(error){
     return studioFailure(error)

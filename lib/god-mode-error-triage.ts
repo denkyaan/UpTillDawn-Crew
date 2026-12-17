@@ -1,3 +1,5 @@
+import {withRequestDeadline} from './request-deadline.ts'
+
 /** Stable, explicit ordering for incidents that still need attention. */
 export type MakerIncident={
  status:string
@@ -88,4 +90,22 @@ export function validMakerReportList(value:unknown,limit:number):boolean{
   ids.add(id)
   return true
  })
+}
+
+type MakerReadResult={data:unknown;error:unknown}
+type MakerRead=PromiseLike<MakerReadResult>&{
+ retry?:(enabled:boolean)=>MakerRead
+ abortSignal?:(signal:AbortSignal)=>PromiseLike<MakerReadResult>
+}
+
+/** An unavailable read is not authoritative data, including a confirmed null detail. */
+export async function readMakerReport(read:()=>MakerRead,parent:AbortSignal):Promise<unknown>{
+ try{
+  const {data,error}=await withRequestDeadline(4500,signal=>{
+   const call=read()
+   const once=call.retry?.(false)??call
+   return once.abortSignal?.(signal)??once
+  },parent)
+  return error?undefined:data
+ }catch{return undefined}
 }
