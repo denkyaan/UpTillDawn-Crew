@@ -8,10 +8,10 @@ import targets from '@/lib/god-source-index.json'
 import type { SourceTarget } from '@/lib/god-studio'
 
 const previewText={
- nl:{page:"Voorbeeldpagina",switchFailed:"Rolvoorbeeld kon niet worden geopend.",unavailable:"De actieve voorbeeldrol kon niet worden opgehaald.",nested:"Dit onderdeel heeft ingesloten knoppen of pictogrammen. Gebruik een codevoorstel om de tekst aan te passen zonder functies te verwijderen.",restoreRole:'Oorspronkelijke rol herstellen',retry:'Opnieuw verbinden',device:'Schermformaat',mobile:'Mobiel',tablet:'Tablet',desktop:'Desktop',fit:'Passend · 100% bekijken',actual:'Ware grootte · passend bekijken',preview:'preview',note:'De preview gebruikt een echte viewport van',warning:'Kies 100% om op kleine schermen horizontaal te inspecteren. Rolwissels wijzigen tijdelijk je actieve testrol; kies Admin om die opnieuw in te stellen.',textReadonly:'Tekst kan niet worden bewerkt voor dit soort veld.',sampleText:'Vul een voorbeeldwaarde in. Bestaande invoer wordt niet overgenomen.',loading:'Voorbeeldrol laden…'},
- fr:{page:"Page de prévisualisation",switchFailed:"Impossible d’ouvrir l’aperçu de ce rôle.",unavailable:"Le rôle actif de prévisualisation est indisponible.",nested:"Cet élément contient des boutons ou des icônes. Utilisez une proposition de code pour modifier le texte sans supprimer les fonctions.",restoreRole:'Rétablir le rôle initial',retry:'Réessayer',device:'Format d’écran',mobile:'Mobile',tablet:'Tablette',desktop:'Ordinateur',fit:'Adapté · afficher à 100 %',actual:'Taille réelle · ajuster',preview:'aperçu',note:"L’aperçu utilise une largeur réelle de",warning:"Affichez 100 % pour inspecter horizontalement sur les petits écrans. Changer de rôle modifie temporairement le rôle de test actif ; sélectionnez Admin pour le rétablir.",textReadonly:'Le texte ne peut pas être modifié pour ce type de champ.',sampleText:'Saisissez une valeur de test. La saisie existante n’est pas reprise.',loading:'Chargement du rôle de prévisualisation…'},
- en:{page:"Preview page",switchFailed:"Unable to open this role preview.",unavailable:"The active preview role could not be loaded.",nested:"This element contains nested controls or icons. Use a code proposal to change its text without removing functionality.",restoreRole:'Restore original role',retry:'Retry connection',device:'Screen size',mobile:'Mobile',tablet:'Tablet',desktop:'Desktop',fit:'Fit · view at 100%',actual:'Actual size · fit',preview:'preview',note:'The preview uses a real viewport width of',warning:'Choose 100% to inspect horizontally on smaller screens. Role switching temporarily changes your active test role; select Admin to restore it.',textReadonly:'Text cannot be edited for this field type.',sampleText:'Enter a sample value. Existing input is not copied.',loading:'Loading preview role…'},
- de:{page:"Vorschauseite",switchFailed:"Rollenvorschau konnte nicht geöffnet werden.",unavailable:"Die aktive Vorschaurolle konnte nicht geladen werden.",nested:"Dieses Element enthält verschachtelte Schaltflächen oder Symbole. Verwende einen Codevorschlag, um den Text ohne Funktionsverlust zu ändern.",restoreRole:'Ursprüngliche Rolle wiederherstellen',retry:'Erneut verbinden',device:'Bildschirmgröße',mobile:'Mobil',tablet:'Tablet',desktop:'Desktop',fit:'Einpassen · 100 % anzeigen',actual:'Originalgröße · einpassen',preview:'Vorschau',note:'Die Vorschau verwendet eine echte Ansichtsbreite von',warning:'Auf kleinen Bildschirmen lässt sich bei 100 % horizontal prüfen. Ein Rollenwechsel ändert vorübergehend die aktive Testrolle; Admin stellt sie wieder her.',textReadonly:'Bei diesem Feldtyp kann kein Text bearbeitet werden.',sampleText:'Gib einen Beispielwert ein. Bestehende Eingaben werden nicht übernommen.',loading:'Vorschaurolle wird geladen…'},
+ nl:{page:"Voorbeeldpagina",unavailable:"De actieve voorbeeldrol kon niet worden opgehaald.",nested:"Dit onderdeel heeft ingesloten knoppen of pictogrammen. Gebruik een codevoorstel om de tekst aan te passen zonder functies te verwijderen.",restoreRole:'Oorspronkelijke rol herstellen',retry:'Opnieuw verbinden',device:'Schermformaat',mobile:'Mobiel',tablet:'Tablet',desktop:'Desktop',fit:'Passend · 100% bekijken',actual:'Ware grootte · passend bekijken',preview:'preview',note:'De preview gebruikt een echte viewport van',warning:'Kies 100% om op kleine schermen horizontaal te inspecteren. Rolwissels wijzigen tijdelijk je actieve testrol; kies Admin om die opnieuw in te stellen.',textReadonly:'Tekst kan niet worden bewerkt voor dit soort veld.',sampleText:'Vul een voorbeeldwaarde in. Bestaande invoer wordt niet overgenomen.',loading:'Voorbeeldrol laden…'},
+ fr:{page:"Page de prévisualisation",unavailable:"Le rôle actif de prévisualisation est indisponible.",nested:"Cet élément contient des boutons ou des icônes. Utilisez une proposition de code pour modifier le texte sans supprimer les fonctions.",restoreRole:'Rétablir le rôle initial',retry:'Réessayer',device:'Format d’écran',mobile:'Mobile',tablet:'Tablette',desktop:'Ordinateur',fit:'Adapté · afficher à 100 %',actual:'Taille réelle · ajuster',preview:'aperçu',note:"L’aperçu utilise une largeur réelle de",warning:"Affichez 100 % pour inspecter horizontalement sur les petits écrans. Changer de rôle modifie temporairement le rôle de test actif ; sélectionnez Admin pour le rétablir.",textReadonly:'Le texte ne peut pas être modifié pour ce type de champ.',sampleText:'Saisissez une valeur de test. La saisie existante n’est pas reprise.',loading:'Chargement du rôle de prévisualisation…'},
+ en:{page:"Preview page",unavailable:"The active preview role could not be loaded.",nested:"This element contains nested controls or icons. Use a code proposal to change its text without removing functionality.",restoreRole:'Restore original role',retry:'Retry connection',device:'Screen size',mobile:'Mobile',tablet:'Tablet',desktop:'Desktop',fit:'Fit · view at 100%',actual:'Actual size · fit',preview:'preview',note:'The preview uses a real viewport width of',warning:'Choose 100% to inspect horizontally on smaller screens. Role switching temporarily changes your active test role; select Admin to restore it.',textReadonly:'Text cannot be edited for this field type.',sampleText:'Enter a sample value. Existing input is not copied.',loading:'Loading preview role…'},
+ de:{page:"Vorschauseite",unavailable:"Die aktive Vorschaurolle konnte nicht geladen werden.",nested:"Dieses Element enthält verschachtelte Schaltflächen oder Symbole. Verwende einen Codevorschlag, um den Text ohne Funktionsverlust zu ändern.",restoreRole:'Ursprüngliche Rolle wiederherstellen',retry:'Erneut verbinden',device:'Bildschirmgröße',mobile:'Mobil',tablet:'Tablet',desktop:'Desktop',fit:'Einpassen · 100 % anzeigen',actual:'Originalgröße · einpassen',preview:'Vorschau',note:'Die Vorschau verwendet eine echte Ansichtsbreite von',warning:'Auf kleinen Bildschirmen lässt sich bei 100 % horizontal prüfen. Ein Rollenwechsel ändert vorübergehend die aktive Testrolle; Admin stellt sie wieder her.',textReadonly:'Bei diesem Feldtyp kann kein Text bearbeitet werden.',sampleText:'Gib einen Beispielwert ein. Bestehende Eingaben werden nicht übernommen.',loading:'Vorschaurolle wird geladen…'},
 } as const
 
 type Role = 'staff' | 'responsible_lead' | 'admin'
@@ -154,6 +154,7 @@ export function GodVisualBuilder({
   const [roleReady,setRoleReady] = useState(false)
   const [roleLookupFailed,setRoleLookupFailed] = useState(false)
   const [roleChanging,setRoleChanging] = useState(false)
+  const roleWrite=useRef<AbortController|null>(null)
   const originalRoleRef=useRef<Role|null>(null)
   const activeRoleRef=useRef<Role|null>(null)
   const [originalRole,setOriginalRole]=useState<Role|null>(null)
@@ -196,8 +197,9 @@ export function GodVisualBuilder({
   // Builder; keepalive is best effort on tab close, the explicit restore button
   // below is the reliable path while the app is still open.
   useEffect(()=>()=>{
+    roleWrite.current?.abort()
     const original=originalRoleRef.current
-    if(original&&activeRoleRef.current!==original){
+    if(original&&activeRoleRef.current&&activeRoleRef.current!==original){
       void fetch('/api/god/preview-role',{
         method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({role:original}),keepalive:true,
@@ -216,26 +218,34 @@ export function GodVisualBuilder({
   },[selected])
 
   async function switchRole(next:Role){
-    if(!roleReady||roleChanging||role===next)return
+    if(!roleReady||roleWrite.current||role===next)return
+    const controller=new AbortController()
+    roleWrite.current=controller
+    activeRoleRef.current=null
     setRoleChanging(true)
     setStatus('')
     try{
-      const response=await fetch('/api/god/preview-role',{
-        method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({role:next}),
-      })
-      const data=await response.json().catch(()=>({})) as {role?:Role;error?:string}
-      if(!response.ok||data.role!==next)throw Error(data.error||t.switchFailed)
+      await withRequestDeadline(requestTimeoutMs('mutation'),async signal=>{
+        const response=await fetch('/api/god/preview-role',{
+          method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({role:next}),signal,
+        })
+        const data=await response.json().catch(()=>null) as {ok?:boolean;role?:Role}|null
+        if(!response.ok||data?.ok!==true||data.role!==next)throw Error('preview_role_unconfirmed')
+      },controller.signal)
+      if(controller.signal.aborted)return
       activeRoleRef.current=next
       setRole(next)
       setPath(roleHome[next])
       setSelected(null)
       setFrameKey(value=>value+1)
-    }catch(error){
-      setStatus(error instanceof Error?error.message:t.switchFailed)
+    }catch{
+      if(controller.signal.aborted)return
+      setSelected(null)
+      setRoleReady(false)
+      setRoleLookupFailed(true)
     }finally{
-      setRoleChanging(false)
+      roleWrite.current=null
+      if(!controller.signal.aborted)setRoleChanging(false)
     }
   }
 
@@ -386,8 +396,8 @@ export function GodVisualBuilder({
   return <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
     <section className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border p-3">
-        {(Object.keys(roleLabels) as Role[]).map(item=><button type="button" disabled={!roleReady||roleChanging} aria-pressed={role===item} key={item} onClick={()=>void switchRole(item)} className={`min-w-0 rounded-xl px-3 py-2 text-sm font-black disabled:opacity-50 ${role===item?'bg-violet-600 text-white':'border'}`}>{roleLabels[item]}</button>)}
-        {originalRole&&originalRole!==role&&<button type="button" disabled={roleChanging} onClick={()=>void switchRole(originalRole)} className="rounded-lg border border-amber-500/50 px-3 py-2 text-xs font-bold">{t.restoreRole}</button>}
+        {(Object.keys(roleLabels) as Role[]).map(item=><button type="button" disabled={!roleReady||roleChanging} aria-pressed={roleReady&&!roleChanging&&role===item} key={item} onClick={()=>void switchRole(item)} className={`min-w-0 rounded-xl px-3 py-2 text-sm font-black disabled:opacity-50 ${role===item?'bg-violet-600 text-white':'border'}`}>{roleLabels[item]}</button>)}
+        {roleReady&&originalRole&&originalRole!==role&&<button type="button" disabled={roleChanging} onClick={()=>void switchRole(originalRole)} className="rounded-lg border border-amber-500/50 px-3 py-2 text-xs font-bold">{t.restoreRole}</button>}
         <select aria-label={t.page} disabled={!roleReady||roleChanging} value={path} onChange={e=>{setPath(e.target.value);setSelected(null);setFrameKey(value=>value+1)}} className="w-full min-w-0 rounded-xl border bg-background px-3 py-2 sm:w-auto sm:min-w-44">
           {pageOptions[role].map(page=><option key={page.path} value={page.path}>{page.label}</option>)}
         </select>
@@ -402,11 +412,11 @@ export function GodVisualBuilder({
       <div ref={previewContainerRef} className="min-w-0 overflow-auto rounded-2xl border bg-zinc-950 p-3">
         <div className="mx-auto overflow-hidden rounded-xl border border-zinc-700 bg-white shadow-2xl" style={{width:viewportWidth*previewScale,height:`calc(72vh * ${previewScale})`}}>
           <div style={{width:viewportWidth,height:'72vh',transform:`scale(${previewScale})`,transformOrigin:'top left'}}>
-            {roleReady&&<iframe ref={frameRef} key={`${role}:${path}:${frameKey}`} title={roleLabels[role]+' '+t.preview+' · '+viewportWidth+'px'} src={path} onLoad={e=>inspect(e.currentTarget)} style={{width:viewportWidth,height:'72vh'}} className="block border-0 bg-white"/>}
+            {roleReady&&!roleChanging&&<iframe ref={frameRef} key={`${role}:${path}:${frameKey}`} title={roleLabels[role]+' '+t.preview+' · '+viewportWidth+'px'} src={path} onLoad={e=>inspect(e.currentTarget)} style={{width:viewportWidth,height:'72vh'}} className="block border-0 bg-white"/>}
           </div>
         </div>
       </div>
-      {!roleReady&&(roleLookupFailed?<div className="space-y-2">
+      {(!roleReady||roleChanging)&&(roleLookupFailed?<div className="space-y-2">
         <p role="alert">{t.unavailable}</p>
         <button type="button" onClick={()=>{setRoleLookupFailed(false);setRoleReload(n=>n+1)}} className="rounded-lg border px-4 py-2 text-sm font-bold">{t.retry}</button>
       </div>:<p role="status">{t.loading}</p>)}

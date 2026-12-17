@@ -1,5 +1,6 @@
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {readGodRoleRules} from "../../../lib/god-role-rule-receipt.ts"
+import {confirmedMakerPreviewRole} from "../../../lib/god-preview-role-receipt.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {makerReportListLimit,readMakerReport,validExactMakerReport,validMakerReportList} from "../../../lib/god-mode-error-triage.ts"
 // Original Maker/God Mode read paths extracted from Next. Every request still
@@ -14,7 +15,6 @@ export type GodReadPath=
  "/api/god/automation-rules"|"/api/god/preview-role"|"/api/god/rules"|
  "/api/god/data"|"/api/god/error-reports"
 export type ReadDb=Pick<SupabaseClient,"rpc"|"from">
-const role=new Set(["staff","responsible_lead","admin"])
 const studio=(value:unknown,status=200)=>Response.json(value,{status,headers:{
  "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"
 }})
@@ -50,8 +50,11 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
   if(path==="/api/god/preview-role"){
    const {data:owner,error:ownerError}=await db.rpc("upt_current_is_owner")
    if(ownerError||owner!==true)return studioMessage("Alleen de maker kan rolvoorbeelden openen.",403)
-   const {data,error}=await db.rpc("upt_current_effective_role")
-   if(error||!role.has(String(data)))return studioMessage("De actieve voorbeeldrol is niet beschikbaar.",503)
+   const data=await confirmedMakerPreviewRole(request.signal,signal=>{
+    const rpc=db.rpc("upt_current_effective_role"),once=rpc.retry?.(false)??rpc
+    return once.abortSignal?.(signal)??once
+   })
+   if(!data)return studioMessage("De actieve voorbeeldrol is niet beschikbaar.",503)
    return studio({role:data})
   }
   if(path==="/api/god/rules"){

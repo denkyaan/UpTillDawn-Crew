@@ -6,10 +6,11 @@ import {parseCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {godRequestJsonFailure,readGodRequestJson} from "../../../lib/god-request-json.ts"
 import {GOD_ROLE_SAVE_UNCONFIRMED,findConfirmedGodRoleRules,normalizeGodRoleRules} from "../../../lib/god-role-rule-receipt.ts"
+import {confirmedMakerPreviewRole,GOD_PREVIEW_UNCONFIRMED,makerPreviewRoles} from "../../../lib/god-preview-role-receipt.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {RoleUiRule} from "../../../lib/role-ui.ts"
 import {godRequestCrossSite} from "./native-maker-reads.ts"
-const role=z.enum(["staff","responsible_lead","admin"])
+const role=z.enum(makerPreviewRoles)
 const condition=z.enum(["always","assigned_event","assigned_workplace_role","event_active","shift_active","never"])
 const rule=z.object({
  role,feature_key:z.string().min(1).max(100),
@@ -50,8 +51,12 @@ export async function nativeGodPreviewRolePost(
  }
  const parsed=z.object({role}).safeParse(body)
  if(!parsed.success)return studio({error:"Ongeldige voorbeeldrol."},400)
- const {data,error}=await db.rpc("upt_set_admin_role_mode",{p_role:parsed.data.role})
- if(error||data!==parsed.data.role)return studio({error:"De voorbeeldrol kon niet worden geactiveerd."},409)
+ const wanted=parsed.data.role
+ const stored=await confirmedMakerPreviewRole(request.signal,signal=>{
+  const rpc=db.rpc("upt_set_admin_role_mode",{p_role:wanted}),once=rpc.retry?.(false)??rpc
+  return once.abortSignal?.(signal)??once
+ })
+ if(stored!==wanted)return studio({error:GOD_PREVIEW_UNCONFIRMED},503)
  return studio({ok:true,role:parsed.data.role})
 }
 export async function nativeGodRulesPost(

@@ -575,3 +575,12 @@ the read, recover the current receipt after explicit retry, and clear old
 results on a subsequent storage update. The fixture uses no sale, provider, or
 database writes. Optional Chromium evidence measures only the selected
 receipt components.
+
+### Maker role preview after a lost change response
+
+The role-preview browser fixture also covers a change that reaches the server
+but loses its response. The unconfirmed preview is hidden, an explicit retry
+only reads the active role, and the original role can then be restored
+explicitly. The same fixture covers four languages on mobile and desktop.
+Direct tests check exact signed-preview receipts and abort handling for the
+original and Main Worker routes with synthetic RPC results.
