@@ -3,22 +3,38 @@ import {verifyOwnSession,requireUuid} from "./operational-writes"
 import {validPhotoSignature} from "../shared/profile-validation"
 import {validReviewReason,type EvidenceVerdict} from "../shared/approval-validation"
 
-export type Evidence={id:string;assignment_id:string;verification_status:string;submitted_at:string;verified_at:string|null}
+export type EvidenceStatus="pending"|EvidenceVerdict
+export type Evidence={id:string;assignment_id:string;verification_status:EvidenceStatus;submitted_at:string;verified_at:string|null}
+const timestamp=(value:unknown):value is string=>typeof value==="string"&&Number.isFinite(Date.parse(value))
+function verifiedEvidenceList(data:unknown,error:unknown,message:string):Evidence[]{
+ if(error||!Array.isArray(data)||data.length>80)throw new Error(message)
+ const ids=new Set<string>()
+ return data.map(value=>{
+  if(!value||typeof value!=="object"||Array.isArray(value))throw new Error(message)
+  const {id,assignment_id,verification_status,submitted_at,verified_at}=value as Record<string,unknown>
+  if(typeof id!=="string"||typeof assignment_id!=="string"||
+     (verification_status!=="pending"&&verification_status!=="verified"&&verification_status!=="rejected"&&verification_status!=="inconclusive")||
+     !timestamp(submitted_at)||(verified_at!==null&&!timestamp(verified_at)))throw new Error(message)
+  try{requireUuid(id);requireUuid(assignment_id)}catch{throw new Error(message)}
+  const normalized=id.toLowerCase()
+  if(ids.has(normalized))throw new Error(message)
+  ids.add(normalized)
+  return {id,assignment_id,verification_status,submitted_at,verified_at}
+ })
+}
 export async function ownPromotionEvidence(uid:string,signal:AbortSignal):Promise<Evidence[]>{
  const {data,error}=await supabase().from("promotion_evidence")
   .select("id,assignment_id,verification_status,submitted_at,verified_at")
   .eq("submitted_by",uid).order("submitted_at",{ascending:false})
   .limit(80).abortSignal(signal)
- if(error)throw new Error("promotion_evidence_unavailable")
- return (data||[]) as Evidence[]
+ return verifiedEvidenceList(data,error,"promotion_evidence_unavailable")
 }
 export async function adminPromotionEvidence(signal:AbortSignal):Promise<Evidence[]>{
  // Only admin may see another user's evidence through the existing RLS policy.
  const {data,error}=await supabase().from("promotion_evidence")
   .select("id,assignment_id,verification_status,submitted_at,verified_at")
   .order("submitted_at",{ascending:false}).limit(80).abortSignal(signal)
- if(error)throw new Error("promotion_evidence_review_unavailable")
- return (data||[]) as Evidence[]
+ return verifiedEvidenceList(data,error,"promotion_evidence_review_unavailable")
 }
 export async function uploadOwnPromotionEvidence(uid:string,assignmentId:string,file:File):Promise<string>{
  requireUuid(uid);requireUuid(assignmentId)

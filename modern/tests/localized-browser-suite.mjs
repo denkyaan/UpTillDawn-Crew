@@ -75,6 +75,7 @@ const files=[
   'modern/tests/qa-emergency-number-browser.mjs',
   'modern/tests/qa-register-event-scope-browser.mjs',
   'modern/tests/qa-register-catalogue-cancel-browser.mjs',
+  'modern/tests/qa-promotion-evidence-review-browser.mjs',
   'modern/tests/qa-staff-token-limit-browser.mjs',
   'modern/tests/qa-staff-earlier-receipt-retry-browser.mjs',
   'tests/global-register-template-browser.mjs',

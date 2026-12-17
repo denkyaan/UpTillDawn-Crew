@@ -5,8 +5,8 @@ import {adminPromotionEvidence,reviewPromotionEvidence,type Evidence} from "../l
 import {validReviewReason,type EvidenceVerdict} from "../shared/approval-validation"
 import {writesAvailable} from "../lib/operational-mutations"
 import {useLocale} from "../lib/use-locale"
-import {workflowCopy} from "../shared/workflow-copy"
-import {DataList,Refresh,WhenLoading,Timestamp} from "./data-ui"
+import {promotionEvidenceStateCopy,workflowCopy} from "../shared/workflow-copy"
+import {Timestamp} from "./data-ui"
 
 function EvidenceRow({item,onSaved}:{item:Evidence;onSaved:()=>void}){
  const {locale}=useLocale(),t=workflowCopy(locale)
@@ -23,8 +23,8 @@ function EvidenceRow({item,onSaved}:{item:Evidence;onSaved:()=>void}){
   finally{setBusy(false)}
  }
  return <li><div className="row"><strong>{item.assignment_id.slice(0,8)}</strong>
-  <span className="muted">{item.verification_status}</span></div>
-  <p className="muted"><Timestamp value={item.submitted_at}/></p>
+  <span className="muted">{promotionEvidenceStateCopy[locale][item.verification_status]}</span></div>
+  <p className="muted"><Timestamp value={item.submitted_at} locale={locale}/></p>
   {writesAvailable()&&!["verified","rejected"].includes(item.verification_status)&&
    <><button type="button" disabled={busy} onClick={()=>setEditing(v=>!v)}>{t.review}</button>
    {editing&&<div>
@@ -39,19 +39,21 @@ function EvidenceRow({item,onSaved}:{item:Evidence;onSaved:()=>void}){
  </li>
 }
 export default function PromotionEvidenceReview(){
- const {identity}=useSession(),uid=identity!.id
+ const {identity}=useSession()
  const {locale}=useLocale(),t=workflowCopy(locale)
  // Maker-owner and administrative staff are NOT head admins for this RPC.
- if(identity!.role!=="admin")return null
- return <EvidenceReviewInner uid={uid} labels={t}/>
+ if(identity?.role!=="admin")return null
+ return <EvidenceReviewInner uid={identity.id} labels={t}/>
 }
 function EvidenceReviewInner({uid,labels}:{uid:string;labels:ReturnType<typeof workflowCopy>}){
  const r=usePrivateQuery<Evidence[]>(uid,"admin-promotion-evidence",adminPromotionEvidence)
- return <section className="card"><div className="row"><h2>{labels.adminEvidence}</h2><Refresh onClick={r.refresh}/></div>
-  <WhenLoading loading={r.loading} error={r.error}>
-   <DataList empty={!r.data?.length}>{r.data?.map(item=>
-    <EvidenceRow key={item.id} item={item} onSaved={r.refresh}/>)}</DataList>
-  </WhenLoading>
+ const {locale}=useLocale(),copy=promotionEvidenceStateCopy[locale]
+ return <section className="card"><div className="row"><h2>{labels.adminEvidence}</h2>
+  <button type="button" className="primary" onClick={r.refresh}>{copy.reload}</button></div>
+  {r.loading?<p role="status" className="notice">{copy.loading}</p>:
+   r.error?<p role="alert" className="error">{copy.unavailable}</p>:
+   !r.data?.length?<p className="muted">{labels.evidenceEmpty}</p>:
+   <ul className="list">{r.data.map(item=><EvidenceRow key={item.id} item={item} onSaved={r.refresh}/>)}</ul>}
   {!writesAvailable()&&<p className="muted">{labels.readOnly}</p>}
  </section>
 }

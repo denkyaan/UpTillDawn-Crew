@@ -88,8 +88,14 @@ test('promotion review list bounds and cancels the real projection, keeping empt
  x.state.selection={data:[row],error:null}
  assert.deepEqual(await promo.adminPromotionEvidence(signal),[row])
  assert.deepEqual(x.calls[0],{kind:'read',table:'promotion_evidence',fields:Object.keys(row),limit:80,order:['submitted_at',{ascending:false}],signal})
- x.state.selection=ok
+ x.state.selection={data:[],error:null}
  assert.deepEqual(await promo.adminPromotionEvidence(signal),[])
+ for(const data of [null,{},[null],[{...row,id:'invalid'}],[{...row,assignment_id:null}],
+  [{...row,verification_status:'stale'}],[{...row,submitted_at:'unconfirmed'}],
+  [{...row,verified_at:42}],[row,row],Array(81).fill(row)]){
+  x.state.selection={data,error:null}
+  await assert.rejects(promo.adminPromotionEvidence(signal),{message:'promotion_evidence_review_unavailable'})
+ }
  x.state.selection=failure
  await assert.rejects(promo.adminPromotionEvidence(signal),{message:'promotion_evidence_review_unavailable'})
 })

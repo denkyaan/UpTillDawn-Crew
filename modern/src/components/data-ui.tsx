@@ -11,10 +11,10 @@ export function DataList({children,empty}:{children:ReactNode;empty:boolean}){
 export function Refresh({onClick}:{onClick:()=>void}){
  return <button type="button" className="primary" onClick={onClick}>Vernieuwen</button>
 }
-export function Timestamp({value}:{value:string|null|undefined}){
+export function Timestamp({value,locale}:{value:string|null|undefined;locale?:string}){
  if(!value)return <span className="muted">—</span>
  const time=Date.parse(value)
- return <time dateTime={value}>{Number.isFinite(time)?new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(new Date(time)):"—"}</time>
+ return <time dateTime={value}>{Number.isFinite(time)?new Intl.DateTimeFormat(locale,{dateStyle:"medium",timeStyle:"short"}).format(new Date(time)):"—"}</time>
 }
 export function LocalMoney({amount,currency="EUR"}:{amount:number;currency?:string}){
  if(!Number.isFinite(amount))return <>—</>

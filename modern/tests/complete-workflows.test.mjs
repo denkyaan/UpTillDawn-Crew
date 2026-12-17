@@ -26,7 +26,7 @@ test("evidence review is admin-only, self read is scoped, and rationale validate
  assert.ok(src.includes('.eq("submitted_by",uid)'))
  assert.ok(src.includes('.limit(80).abortSignal(signal)'))
  assert.ok(src.includes('rpc("upt_admin_review_promotion_evidence"'))
- assert.ok(component.includes('if(identity!.role!=="admin")return null'))
+ assert.ok(component.includes('if(identity?.role!=="admin")return null'))
  assert.ok(component.includes('!["verified","rejected"].includes(item.verification_status)'))
  assert.equal(validReviewReason("A confirmed copy"),"A confirmed copy")
  assert.throws(()=>validReviewReason("short"))
