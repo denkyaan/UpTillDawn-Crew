@@ -9,6 +9,15 @@ import {megaCrewEventResponse} from '../src/api/native-mega-crew-event-actions.t
 const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const fixtureFacebook='https://www.facebook.com/events/1234567890/'
+let unavailableReads=0
+const originalFetch=globalThis.fetch
+globalThis.fetch=(input,init)=>{
+ const url=new URL(typeof input==='object'&&'url' in input?input.url:input)
+ if(url.href===fixtureFacebook){unavailableReads++;return Promise.resolve(new Response('PRIVATE provider diagnostic',{status:503}))}
+ assert.ok(url.hostname==='127.0.0.1'||url.hostname==='localhost','External network must not be used')
+ return originalFetch(input,init)
+}
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4'
 const actor={id:actorId,email:'admin@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
@@ -39,10 +48,12 @@ const copy={
  en:[/event was not saved/i,/change is unconfirmed/i,'Reload overview'],
  de:[/Veranstaltung wurde nicht gespeichert/i,/Änderung ist nicht bestätigt/i,'Übersicht neu laden'],
 }
+const importCopy={nl:/facebook-evenement kon niet worden opgehaald/i,fr:/impossible de récupérer l’événement facebook/i,en:/could not load the facebook event/i,de:/facebook-veranstaltung konnte nicht geladen werden/i}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
 for(const [locale,[rejected,uncertain,reload]] of Object.entries(copy))await Promise.all([false,true].map(async mobile=>{
  for(const office of [false,true])for(const duplicate of [false,true]){
+ if(process.env.QA_EVENT_IMPORT_ONLY&&(duplicate||office||mobile||locale!=='en'))continue
  const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile,timezoneId:'UTC'})
  try{
  const action=duplicate?'lib/actions/uptilldawn.ts#duplicateEvent':'lib/actions/events.ts#createEvent'
@@ -102,6 +113,19 @@ for(const [locale,[rejected,uncertain,reload]] of Object.entries(copy))await Pro
  const name=form.locator('input[name=name]'),submit=form.locator('button[type=submit]')
  const response=()=>page.waitForResponse(r=>new URL(r.url()).pathname==='/api/migration/actions')
  await name.fill(draft)
+ if(!duplicate){
+  const link=form.locator('input[name=facebook_event_url]')
+  await link.fill(fixtureFacebook)
+  const [unavailable]=await Promise.all([response(),click(submit)])
+  assert.equal(unavailable.status(),200)
+  await form.getByRole('alert').filter({hasText:importCopy[locale]}).waitFor()
+  assert.equal(await submit.isEnabled(),true)
+  assert.equal(await name.inputValue(),draft)
+  assert.equal(await link.inputValue(),fixtureFacebook)
+  assert.equal(await page.getByText('PRIVATE provider diagnostic',{exact:false}).count(),0)
+  assert.equal(writes,0);assert.equal(sync,0)
+  await link.fill('')
+ }
  const [denied]=await Promise.all([response(),click(submit)])
  assert.equal(denied.status(),200)
  await form.getByRole('alert').filter({hasText:rejected}).waitFor()
@@ -124,4 +148,5 @@ for(const [locale,[rejected,uncertain,reload]] of Object.entries(copy))await Pro
  }finally{await ctx.close()}
  }
 }))
-}finally{await browser.close();await new Promise(r=>server.close(r))}
+}finally{globalThis.fetch=originalFetch;await browser.close();await new Promise(r=>server.close(r))}
+assert.equal(unavailableReads,process.env.QA_EVENT_IMPORT_ONLY?1:16)

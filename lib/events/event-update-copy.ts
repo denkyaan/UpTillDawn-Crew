@@ -29,7 +29,13 @@ const eventCreationRejection={
  en:'The event was not saved. Check your access and the entered details, then try again.',
  de:'Die Veranstaltung wurde nicht gespeichert. Prüfe deinen Zugriff und deine Eingaben und versuche es erneut.',
 } as const
+const eventImportUnavailable={
+ nl:'Het Facebook-evenement kon niet worden opgehaald. Probeer opnieuw of verwijder de link en vul de gegevens zelf in.',
+ fr:'Impossible de récupérer l’événement Facebook. Réessayez ou retirez le lien et saisissez les données manuellement.',
+ en:'Could not load the Facebook event. Try again or remove the link and enter the details manually.',
+ de:'Die Facebook-Veranstaltung konnte nicht geladen werden. Versuche es erneut oder entferne den Link und gib die Daten selbst ein.',
+} as const
 export function eventCreateCopy(locale:SupportedUiLocale){
  const base=eventUpdateCopy(locale)
- return {...base,errors:{...base.errors,event_edit_dates:templateCopy[locale][2],event_create_rejected:eventCreationRejection[locale]}}
+ return {...base,errors:{...base.errors,event_edit_dates:templateCopy[locale][2],event_create_rejected:eventCreationRejection[locale],event_create_import_unavailable:eventImportUnavailable[locale]}}
 }

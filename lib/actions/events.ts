@@ -23,7 +23,9 @@ async function adminClient(){
 export async function createEvent(fd:FormData){
  const {s,user}=await adminClient()
  const facebookUrl=String(fd.get('facebook_event_url')||'').trim()
- const imported=facebookUrl?await fetchFacebookEventInfo(facebookUrl):null
+ let imported:Awaited<ReturnType<typeof fetchFacebookEventInfo>>|null
+ try{imported=facebookUrl?await fetchFacebookEventInfo(facebookUrl):null}
+ catch{return {code:'event_create_import_unavailable'} as const}
  let values
  try{values=parseEventCreate(fd,user.id,imported,facebookUrl)}
  catch(error){if(error instanceof EventCreateFormError)return {code:error.code};throw error}

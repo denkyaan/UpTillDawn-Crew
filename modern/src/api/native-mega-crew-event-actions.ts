@@ -43,7 +43,9 @@ function memberRole(role:string){
 }
 async function makeEvent(fd:FormData,db:any,actor:string,variant:"events"|"uptilldawn",signal:AbortSignal){
  const fb=String(fd.get("facebook_event_url")||"").trim()
- const imported=fb?await fetchFacebookEventInfo(fb):null
+ let imported:Awaited<ReturnType<typeof fetchFacebookEventInfo>>|null
+ try{imported=fb?await fetchFacebookEventInfo(fb):null}
+ catch{return variant==='events'?done({code:'event_create_import_unavailable'},false):fail()}
  const {image_url,...row}=parseEventCreate(fd,actor,imported,fb)
  if(variant==="uptilldawn"){
   requireValid(await db.from("events").insert(row))

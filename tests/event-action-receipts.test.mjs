@@ -32,7 +32,7 @@ function fixture(t){
  const calls=[],paths=[],success=[],redirects=[],imported=[]
  const state={actor,approved:true,admin:true,insert:{data:{id:event},error:null},
   applied:{data:event,error:null},setup:{data:{workplaces:0,items:0},error:null},responses:{},facebook:null}
- globalThis.__eventReceiptFixture={paths,success,redirects,facebook:async url=>{imported.push(url);return state.facebook},db:{
+ globalThis.__eventReceiptFixture={paths,success,redirects,facebook:async url=>{imported.push(url);if(state.facebook instanceof Error)throw state.facebook;return state.facebook},db:{
   auth:{getUser:async()=>({data:{user:state.actor?{id:state.actor}:null},error:null})},
   rpc(name,args){
    const pending=(async()=>{
@@ -68,6 +68,21 @@ test('a known create rejection is retryable without claiming success, but an int
  assert.equal(x.calls.some(([name])=>name==='upt_sync_workplace_catalog_to_event'),false)
  x.state.insert={data:{id:event},error:null}
  assert.deepEqual(await actions.createEvent(form(fields)),{saved:true})
+ assert.equal(x.calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event').length,1)
+})
+
+test('a provider outage returns a retryable pre-write result, then manual creation works once',async t=>{
+ const x=fixture(t)
+ const link='https://www.facebook.com/events/1234567890/'
+ x.state.facebook=new Error('PRIVATE upstream response')
+ assert.deepEqual(await actions.createEvent(form({...fields,facebook_event_url:link})),{code:'event_create_import_unavailable'})
+ assert.deepEqual(x.imported,[link])
+ assert.deepEqual(x.calls.map(([name])=>name),['upt_is_approved','upt_is_admin'])
+ assert.deepEqual(x.paths,[])
+ assert.deepEqual(x.redirects,[])
+ assert.deepEqual(await actions.createEvent(form(fields)),{saved:true})
+ assert.deepEqual(x.imported,[link])
+ assert.equal(x.calls.filter(([name])=>name==='events').length,1)
  assert.equal(x.calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event').length,1)
 })
 
