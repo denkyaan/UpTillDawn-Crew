@@ -118,6 +118,22 @@ try{
    await page.evaluate(()=>window.catalogue='ready')
    await button('retry').click()
    await state('ready')
+   await page.evaluate(()=>{
+    const request=navigator.locks.request
+    window.restoreFixtureLock=()=>{navigator.locks.request=request}
+    navigator.locks.request=(name,options,callback)=>name.endsWith(':physical-tender')
+     ?new Promise(resolve=>{window.finishFixtureLock=async()=>{await callback({name});resolve()}})
+     :request.call(navigator.locks,name,options,callback)
+   })
+   const readsBeforeLock=await page.evaluate(()=>window.calls.load)
+   await button('verify').click()
+   await page.waitForFunction(()=>typeof window.finishFixtureLock==='function')
+   await page.waitForFunction(()=>window.results.at(-1)==='unavailable',null,{timeout:12_000})
+   await page.locator('[data-busy="no"]').waitFor({state:'attached'})
+   await page.evaluate(async()=>{window.restoreFixtureLock();await window.finishFixtureLock()})
+   assert.equal(await page.evaluate(()=>window.calls.load),readsBeforeLock)
+   assert.equal(await page.evaluate(()=>window.calls.checkout),0)
+   assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),[])
    await button('verify').click()
    await result('changed')
    assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),[])

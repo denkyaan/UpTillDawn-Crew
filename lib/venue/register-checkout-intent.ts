@@ -303,8 +303,22 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   if(!locks||tenderStarting||tenderRelease||signal.aborted)return Promise.resolve(false)
   tenderStarting=true
   return new Promise(resolve=>{
-   void Promise.resolve().then(()=>locks.request(tenderLock,{ifAvailable:true},async held=>{
-    if(!held||signal.aborted||pinned()||tenderMarked()||hasEarlierTender?.())return
+   let settled=false
+   const finish=(acquired:boolean)=>{
+    if(settled)return
+    settled=true
+    tenderStarting=false
+    clearTimeout(deadline)
+    signal.removeEventListener('abort',cancel)
+    resolve(acquired)
+   }
+   const cancel=()=>finish(false)
+   const deadline=setTimeout(cancel,timeout)
+   signal.addEventListener('abort',cancel,{once:true})
+   // A late browser reply cannot reopen tender once the operator was told
+   // it was unavailable. The deadline covers acquiring, not holding, the lock.
+   void Promise.resolve().then(()=>settled?undefined:locks.request(tenderLock,{ifAvailable:true},async held=>{
+    if(settled||!held||signal.aborted||pinned()||tenderMarked()||hasEarlierTender?.())return
     await new Promise<void>(release=>{
      const done=()=>{
       signal.removeEventListener('abort',done)
@@ -313,9 +327,9 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
      }
      tenderRelease=done
      signal.addEventListener('abort',done,{once:true})
-     resolve(true)
+     finish(true)
     })
-   })).catch(()=>{}).finally(()=>{tenderStarting=false;resolve(false)})
+   })).catch(()=>{}).finally(cancel)
   })
  }
  // Persist only the fact that the employee could now receive money or

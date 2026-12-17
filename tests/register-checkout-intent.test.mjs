@@ -200,6 +200,44 @@ test('storage or browser lock failure is rejected before physical tender',async(
  assert.equal(state.map.size,0)
 })
 
+test('a late browser lock cannot leave checkout waiting or open a stale physical tender',async()=>{
+ const state=fake(),calls=[]
+ let writes=0
+ const register=handoff(state,scope(),{checkout:async()=>{writes++;return {status:'unavailable'}},receipt:no},{
+  timeout:30,
+  locks:{request:(_key,_options,fn)=>new Promise(resolve=>calls.push(async()=>{
+   await fn({name:'fixture-tender'})
+   resolve()
+  }))},
+ })
+ async function observed(result){
+  let timer
+  try{return await Promise.race([result,new Promise(resolve=>{timer=setTimeout(()=>resolve('stuck'),500)})])}
+  finally{clearTimeout(timer)}
+ }
+ const expired=register.beginTender(new AbortController().signal)
+ await Promise.resolve()
+ assert.equal(await observed(expired),false)
+ assert.equal(register.hasTender(),false)
+ const cancelled=new AbortController()
+ const waiting=register.beginTender(cancelled.signal)
+ await Promise.resolve()
+ cancelled.abort()
+ assert.equal(await observed(waiting),false)
+ await calls.shift()()
+ await calls.shift()()
+ assert.equal(register.hasTender(),false)
+ assert.equal(state.map.size,0)
+ const current=register.beginTender(new AbortController().signal)
+ await Promise.resolve()
+ const release=calls.shift()()
+ assert.equal(await current,true)
+ assert.equal(register.hasTender(),true)
+ register.endTender()
+ await release
+ assert.equal(writes,0)
+})
+
 test('Bar recovery shows only the exact persisted, fully reconcilable order details',async()=>{
  const state=fake()
  const line={tileId:id(8),label:'Cola',quantity:1,unitHalfUnits:4}
