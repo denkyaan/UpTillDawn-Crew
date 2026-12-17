@@ -13,8 +13,9 @@ export async function invokeOriginalAction(id:string,args:unknown[]):Promise<unk
   else window.dispatchEvent(new CustomEvent('upt-source-navigate',{detail:result.redirect}))
   return
  }
- if(result.refresh)window.dispatchEvent(new Event('upt-source-refresh'))
- return decode(result.value,new FormData())
+ const value=decode(result.value,new FormData())
+ if(result.refresh===true)window.dispatchEvent(new Event('upt-source-refresh'))
+ return value
 }
 export async function invokeOriginalRead(id:string,args:unknown[]):Promise<unknown>{
  // Original view-data uses POST for a strictly read-only DTO. For the
