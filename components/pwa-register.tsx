@@ -17,8 +17,8 @@ export function PwaRegister(){
   const canUsePush=!loading&&Boolean(user&&profile?.approved)
 
   useEffect(()=>{
-    if(!("serviceWorker" in navigator))return
-    if(!loading&&!canUsePush)void clearLocalPushSubscription()
+    const {serviceWorker}=navigator
+    if(serviceWorker&&!loading&&!canUsePush)void clearLocalPushSubscription()
 
     let disposed=false
     let reloading=false
@@ -27,7 +27,7 @@ export function PwaRegister(){
     let reloadRuntimeBusy=false
     let activationRequested=false
     let waitingWorker:ServiceWorker|null=null
-    let activeController=navigator.serviceWorker.controller
+    let activeController=serviceWorker?.controller
     let lastFreshAt=0
     let freshnessRun:Promise<void>|null=null
 
@@ -73,7 +73,7 @@ export function PwaRegister(){
         // Replaying crew work must not depend on registering or updating a worker.
         if(user?.id)await synchronize(user.id).catch(()=>{})
         if(disposed||reloading||updateReloadPending||!navigator.onLine)return
-        if(canUsePush&&supportsWebPush()&&Notification.permission==="granted"){
+        if(serviceWorker&&canUsePush&&supportsWebPush()&&Notification.permission==="granted"){
           try{
             await enablePushNotifications({requestPermission:false})
             await refreshPushBadge()
@@ -83,15 +83,17 @@ export function PwaRegister(){
         router.refresh()
         lastFreshAt=Date.now()
         // Do not block subsequent sync, reconnect or reload on serviceWorker.ready.
-        void navigator.serviceWorker.getRegistration()
+        void serviceWorker?.getRegistration()
           .then(registration=>registration?.update()).catch(()=>{})
       })().finally(()=>{freshnessRun=null})
       return freshnessRun
     }
 
     const setup=async()=>{
+      if(!serviceWorker)return
       try{
-        const registration=await navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"})
+        const registration=await serviceWorker.register("/sw.js",{updateViaCache:"none"})
+        if(!registration||disposed)return
         const watchWaitingWorker=()=>{
           if(registration.waiting){
             waitingWorker=registration.waiting
@@ -102,7 +104,7 @@ export function PwaRegister(){
           const installing=registration.installing
           if(!installing)return
           installing.addEventListener("statechange",()=>{
-            if(installing.state==="installed"&&navigator.serviceWorker.controller)watchWaitingWorker()
+            if(installing.state==="installed"&&serviceWorker?.controller)watchWaitingWorker()
           })
         })
         watchWaitingWorker()
@@ -142,7 +144,7 @@ export function PwaRegister(){
     }
     const onControllerChange=()=>{
       const previousController=activeController
-      activeController=navigator.serviceWorker.controller
+      activeController=serviceWorker?.controller
       // The first install claims this page without changing its application
       // version. Reload only for a replacement, so an open form is preserved.
       if(!previousController||!activeController||previousController===activeController)return
@@ -156,8 +158,8 @@ export function PwaRegister(){
       if(updateReloadPending)void safelyReloadForUpdate()
     }
 
-    navigator.serviceWorker.addEventListener("message",onMessage)
-    navigator.serviceWorker.addEventListener("controllerchange",onControllerChange)
+    serviceWorker?.addEventListener("message",onMessage)
+    serviceWorker?.addEventListener("controllerchange",onControllerChange)
     window.addEventListener("focus",onFocus)
     window.addEventListener("online",onOnline)
     window.addEventListener("crew-queue-change",onQueueChange)
@@ -170,8 +172,8 @@ export function PwaRegister(){
 
     return()=>{
       disposed=true
-      navigator.serviceWorker.removeEventListener("message",onMessage)
-      navigator.serviceWorker.removeEventListener("controllerchange",onControllerChange)
+      serviceWorker?.removeEventListener("message",onMessage)
+      serviceWorker?.removeEventListener("controllerchange",onControllerChange)
       window.removeEventListener("focus",onFocus)
       window.removeEventListener("online",onOnline)
       window.removeEventListener("crew-queue-change",onQueueChange)
