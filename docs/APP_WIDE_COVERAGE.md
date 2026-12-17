@@ -564,3 +564,14 @@ passing combined result. The Administration inventory fixture returns
 the same exact catalogue count headers as PostgREST; omission or partial
 catalogue responses remain errors in the application and are tested
 separately. These checks use only disposable loopback browser fixtures.
+
+### Earlier cashier receipt changing across tabs
+
+`modern/tests/qa-register-earlier-receipt-race-browser.mjs` opens the actual
+Workplaces register host with a finished shift and a locally stored receipt
+reference. Bar, Tokens and Merch in all four languages on mobile and desktop
+reject an outdated response if another tab changed the stored receipt during
+the read, recover the current receipt after explicit retry, and clear old
+results on a subsequent storage update. The fixture uses no sale, provider, or
+database writes. Optional Chromium evidence measures only the selected
+receipt components.
