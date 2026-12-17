@@ -55,7 +55,7 @@ export async function finalAgreementsResponse(
    if(Object.values(values).some(v=>v!==null&&v.length>3000))throw Error("Terms too long")
    const update=client.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",booking).in("status",["enquiry","negotiating"])
    const {data,error}=await (adminEvent?update.eq("event_id",adminEvent):update).select("id").maybeSingle()
-   if(error||!data)throw Error("Agreement not editable")
+   if(error||data?.id!==booking)throw Error("Agreement not editable")
    return updated(booking)
   }
   if(name==="snapshotAgreement"){
@@ -64,7 +64,7 @@ export async function finalAgreementsResponse(
     .select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law")
     .eq("id",booking)
    const {data,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
-   if(error||!data||data.status==="cancelled"||!data.artist_name?.trim()||
+   if(error||data?.id!==booking||(adminEvent&&data.event_id!==adminEvent)||data.status==="cancelled"||!data.artist_name?.trim()||
       !data.agency_contact_id||!data.performance_at||data.fee_amount===null||
       !Number.isFinite(Number(data.fee_amount))||Number(data.fee_amount)<0||
       !data.currency||!data.rider_notes?.trim()||!data.agreement_payment_terms||
@@ -99,13 +99,13 @@ export async function finalAgreementsResponse(
    const {data,error}=await client.from("admin_artist_agreement_versions")
     .select("id,created_by,approved_at").eq("id",version)
     .eq("booking_id",booking).maybeSingle()
-   if(error||!data||data.approved_at||data.created_by===actor.id)
+   if(error||data?.id!==version||!data.created_by||data.approved_at||data.created_by===actor.id)
     throw Error("Separate reviewer required")
    const r=await client.from("admin_artist_agreement_versions")
     .update({approved_by:actor.id,approved_at:new Date().toISOString()})
     .eq("id",version).eq("booking_id",booking).is("approved_at",null)
     .select("id").maybeSingle()
-   if(r.error||!r.data)throw Error("Approval conflict")
+   if(r.error||r.data?.id!==version)throw Error("Approval conflict")
    return updated(booking)
   }
   if(name==="prepareSignature"){
@@ -115,7 +115,7 @@ export async function finalAgreementsResponse(
    const {data:approved,error:aError}=await client.from("admin_artist_agreement_versions")
     .select("id,version_number,approved_at").eq("id",version)
     .eq("booking_id",booking).maybeSingle()
-   if(aError||!approved?.approved_at||
+   if(aError||approved?.id!==version||!approved.approved_at||
       !Number.isSafeInteger(approved.version_number)||approved.version_number<1)
     throw Error("Approved agreement version required")
    const approvedWhen=Date.parse(approved.approved_at)
@@ -144,14 +144,14 @@ export async function finalAgreementsResponse(
    const booking=uuid(fd.get("id")),request=uuid(fd.get("request_id"))
    const {data:signature,error:sError}=await client.from("admin_artist_agreement_signature_requests")
     .select("id,agreement_version_id,status").eq("id",request).maybeSingle()
-   if(sError||!signature||signature.status!=="prepared")
+   if(sError||signature?.id!==request||signature.status!=="prepared")
     throw Error("Signature not in prepared state")
    const {data:version,error:vError}=await client.from("admin_artist_agreement_versions")
     .select("id").eq("id",signature.agreement_version_id)
     .eq("booking_id",booking).maybeSingle()
-   if(vError||!version)throw Error("Signature belongs to a different booking")
+   if(vError||version?.id!==signature.agreement_version_id)throw Error("Signature belongs to a different booking")
    const {data,error}=await client.rpc("upt_cancel_artist_signature_preparation",{p_request_id:request})
-   if(error||!data)throw Error("Cancellation failed")
+   if(error||data!==true)throw Error("Cancellation failed")
    return updated(booking)
   }
   if(name==="refreshSigning"){

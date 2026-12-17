@@ -40,7 +40,7 @@ async function saveTerms(form:FormData){
  if(Object.values(values).some(value=>value!==null&&value.length>3000))throw new Error("Agreement condition is too long")
  const update=db.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",id).in("status",["enquiry","negotiating"])
  const {data,error}=await (adminEvent?update.eq("event_id",adminEvent):update).select("id").maybeSingle()
- if(error||!data)throw new Error("Agreement terms cannot be changed for this booking")
+ if(error||data?.id!==id)throw new Error("Agreement terms cannot be changed for this booking")
  revalidatePath(base+"/"+id+"/agreement")
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }
@@ -60,7 +60,7 @@ async function snapshotAgreement(form:FormData){
  const adminEvent=await verifiedAdminEvent(form,db,user,id)
  const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id",id)
  const {data:booking,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
- if(error||!booking||booking.status==="cancelled")throw new Error("Agreement unavailable")
+ if(error||booking?.id!==id||(adminEvent&&booking.event_id!==adminEvent)||booking.status==="cancelled")throw new Error("Agreement unavailable")
  if(!booking.artist_name?.trim()||!booking.agency_contact_id||!booking.performance_at||booking.fee_amount===null||!Number.isFinite(booking.fee_amount)||booking.fee_amount<0||!booking.currency||!booking.rider_notes?.trim()||!booking.agreement_payment_terms||!booking.agreement_cancellation_terms||!booking.agreement_liability_terms||!booking.agreement_governing_law)throw new Error("Complete agreement terms first")
  const {data:agency,error:agencyError}=await db.from("admin_counterparties").select("name,email").eq("id",booking.agency_contact_id).maybeSingle()
  const {data:event,error:eventError}=await db.from("events").select("name,start_at").eq("id",booking.event_id).maybeSingle()
@@ -95,9 +95,9 @@ async function approveAgreement(form:FormData){
  }
  const adminEvent=await verifiedAdminEvent(form,db,user,id)
  const {data:version,error:readError}=await db.from("admin_artist_agreement_versions").select("id,created_by,approved_at").eq("id",versionId).eq("booking_id",id).maybeSingle()
- if(readError||!version||version.approved_at||version.created_by===user.id)throw new Error("Approval requires a different authorized user")
+ if(readError||version?.id!==versionId||!version.created_by||version.approved_at||version.created_by===user.id)throw new Error("Approval requires a different authorized user")
  const {data,error}=await db.from("admin_artist_agreement_versions").update({approved_by:user.id,approved_at:new Date().toISOString()}).eq("id",versionId).eq("booking_id",id).is("approved_at",null).select("id").maybeSingle()
- if(error||!data)throw new Error("Agreement approval was not saved")
+ if(error||data?.id!==versionId)throw new Error("Agreement approval was not saved")
  revalidatePath(base+"/"+id+"/agreement")
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }
@@ -119,7 +119,7 @@ async function prepareSignature(form:FormData){
  }
  const adminEvent=await verifiedAdminEvent(form,db,user,id)
  const {data:version,error:versionError}=await db.from("admin_artist_agreement_versions").select("id,version_number,approved_at").eq("id",versionId).eq("booking_id",id).maybeSingle()
- if(versionError||!version?.approved_at||!Number.isSafeInteger(version.version_number)||version.version_number<1)throw new Error("Approved agreement version required")
+ if(versionError||version?.id!==versionId||!version.approved_at||!Number.isSafeInteger(version.version_number)||version.version_number<1)throw new Error("Approved agreement version required")
  const approvalVerified=await createApprovedArtistVersionVerifier(db as unknown as ApprovedArtistVersionReader)({documentType:"artist",documentId:versionId,version:version.version_number,approvedAt:version.approved_at})
  if(!approvalVerified)throw new Error("Approved agreement version verification failed")
  const {data:booking,error:bookingError}=await db.from("admin_artist_bookings").select("agency_contact_id,status").eq("id",id).maybeSingle()
@@ -148,11 +148,11 @@ async function cancelSignaturePreparation(form:FormData){
  }
  const adminEvent=await verifiedAdminEvent(form,db,user,id)
  const {data:request,error:requestError}=await db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,status").eq("id",requestId).maybeSingle()
- if(requestError||!request||request.status!=="prepared")throw new Error("Preparation unavailable")
+ if(requestError||request?.id!==requestId||request.status!=="prepared")throw new Error("Preparation unavailable")
  const {data:version,error:versionError}=await db.from("admin_artist_agreement_versions").select("id").eq("id",request.agreement_version_id).eq("booking_id",id).maybeSingle()
- if(versionError||!version)notFound()
+ if(versionError||version?.id!==request.agreement_version_id)notFound()
  const {data,error}=await db.rpc("upt_cancel_artist_signature_preparation",{p_request_id:requestId})
- if(error||!data)throw new Error("Preparation could not be cancelled")
+ if(error||data!==true)throw new Error("Preparation could not be cancelled")
  revalidatePath(base+"/"+id+"/agreement")
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }
