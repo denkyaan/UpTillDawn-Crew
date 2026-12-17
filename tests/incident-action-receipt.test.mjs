@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {incidentActionOutcome} from '../lib/incident-action-receipt.ts'
+import {operationalWriteOutcome} from '../lib/crew-operational-write-receipt.ts'
+const incidentActionOutcome=result=>operationalWriteOutcome(result,null)
 
 test('the original acknowledge and resolve RPCs require explicit successful void',()=>{
  for(const status of [200,204])assert.equal(incidentActionOutcome({status,data:null,error:null}),'confirmed')
@@ -18,4 +19,11 @@ test('only an explicit database rejection makes a new manual attempt safe',()=>{
  for(const [status,code] of [[0,'P0001'],[408,'42501'],[502,'P0001'],[403,'PGRST000'],[400,null]]){
   assert.equal(incidentActionOutcome({status,data:null,error:{code}}),'unconfirmed')
  }
+})
+
+test('task RPCs need the exact assignment receipt before refreshing an action',()=>{
+ const assignment='481eb92d-b2e3-4248-8cd5-5f009e89e5d9'
+ assert.equal(operationalWriteOutcome({status:200,data:assignment,error:null},assignment),'confirmed')
+ for(const data of [undefined,null,'wrong-id',{id:assignment},[assignment]])assert.equal(
+  operationalWriteOutcome({status:200,data,error:null},assignment),'unconfirmed')
 })

@@ -4,7 +4,7 @@ import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/crew-client'
 
-import { incidentActionOutcome } from '@/lib/incident-action-receipt'
+import { operationalWriteOutcome } from '@/lib/crew-operational-write-receipt'
 import { withRequestDeadline } from '@/lib/request-deadline'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
 
@@ -43,7 +43,7 @@ export function IncidentControls({ id, status, resolved, locale }: { id: string;
       const result=await withRequestDeadline(incidentActionDeadlineMs,signal=>(kind==='acknowledge'
         ?s.rpc('upt_acknowledge_incident',{p_incident:id})
         :s.rpc('upt_resolve_incident',{p_incident:id})).retry(false).abortSignal(signal))
-      const outcome=incidentActionOutcome(result)
+      const outcome=operationalWriteOutcome(result,null)
       if(outcome==='unconfirmed'){
         setNeedsRecheck(true)
         return
