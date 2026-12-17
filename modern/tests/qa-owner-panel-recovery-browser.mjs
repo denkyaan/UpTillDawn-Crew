@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
@@ -44,6 +45,12 @@ const copies={
  en:{integrations:'External services',check:'Check connections',tryAgain:'Connection status is unavailable',registered:'Registered connection',maker:'Load diagnostics',makerError:'Diagnostics unavailable'},
  de:{integrations:'Externe Dienste',check:'Verbindungen prüfen',tryAgain:'Der Verbindungsstatus ist nicht verfügbar',registered:'Registrierte Verbindung',maker:'Diagnostik laden',makerError:'Diagnostik nicht verfügbar'},
 }
+const exports={
+ nl:['Exporteer afgeschermde foutlijst','Fout;Route;Status;Ernst;Makeractie vereist;Meldingen;Tijdstip','Nee'],
+ fr:['Exporter la liste d’erreurs protégées','Erreur;Route;Statut;Gravité;Action du développeur requise;Signalements;Date','Non'],
+ en:['Export sanitized error list','Error;Route;Status;Severity;Maker action required;Reports;Timestamp','No'],
+ de:['Bereinigte Fehlerliste exportieren','Fehler;Route;Status;Schweregrad;Maker-Aktion erforderlich;Meldungen;Zeitpunkt','Nein'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
@@ -81,6 +88,14 @@ try{
     await page.waitForFunction(()=>window.fixtureSessionReads===1)
     await page.clock.fastForward(12500)
     await page.getByRole('alert').filter({hasText:error}).waitFor()
+    if(pagePath==='/maker'){
+     const changed=language==='en'?'de':'en'
+     const changeLocale=locale=>page.evaluate(l=>{localStorage.setItem('uptilldawn-modern-locale',l);dispatchEvent(new Event('uptilldawn-modern-locale'))},locale)
+     await changeLocale(changed)
+     await page.getByRole('alert').filter({hasText:copies[changed].makerError}).waitFor()
+     await changeLocale(language)
+     await page.getByRole('alert').filter({hasText:error}).waitFor()
+    }
     await page.evaluate(()=>{window.fixtureStall=false;window.fixtureRelease()})
     await page.waitForFunction(()=>window.fixtureSessionReads===1)
     assert.equal(api,baseline,'late session must not start a signed request')
@@ -90,6 +105,15 @@ try{
     assert.equal(page.url(),origin+pagePath)
     assert.equal(await page.getByRole('alert').count(),0)
     if(pagePath==='/maker'&&language!=='nl')assert.doesNotMatch(await page.locator('main').innerText(),/Geen autonoom herstel/)
+    if(pagePath==='/maker'){
+     const [label,headers,no]=exports[language]
+     const panel=page.getByRole('button',{name:label,exact:true})
+     const [download]=await Promise.all([page.waitForEvent('download'),panel.click()])
+     const csv=await readFile(await download.path(),'utf8')
+     assert.equal(download.suggestedFilename(),'maker-errors-sanitized.csv')
+     assert.equal(csv,'\uFEFF'+headers.split(';').map(x=>'"'+x+'"').join(';')+'\r\n"Fixture report";"";"";"medium";"'+no+'";"";"2026-12-17T09:49:00Z"\r\n')
+     assert.equal(api,baseline+1,'export should not repeat the diagnostics call')
+    }
     console.log('PASS',pagePath,language,mobile?'mobile':'desktop')
    }
   }finally{await context.close()}
