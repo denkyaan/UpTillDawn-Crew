@@ -76,6 +76,47 @@ for(const role of Object.keys(order)){
  })
 }
 
+test('an incomplete receipt cannot pin a different ID and block staff recovery',async()=>{
+ const state=fake(),c=scope('merch'),key=registerPendingKey(id(9),c),calls=[]
+ const complete={...receipt('merch'),originalCents:4500,cashCents:4500,issuedVouchers:0,redeemedHalfUnits:0,lines:[
+  {tileId:id(6),label:'Shirt',quantity:1,unitCents:1500},{tileId:id(7),label:'Hoodie',quantity:2,unitCents:1500},
+ ]}
+ let response={status:'found',receipt:receipt('merch',id(3),id(99))}
+ const desk=handoff(state,c,{
+  checkout:async intent=>{calls.push(intent.requestId);return response},receipt:async()=>response,
+ },{acceptReceipt:r=>Boolean(r.merchSummary)})
+ assert.equal((await desk.submit(order.merch,true)).status,'unverified')
+ assert.deepEqual(JSON.parse(state.map.get(key)),{v:1,reference:ref('merch'),receiptId:null})
+ assert.equal((await desk.recover()).status,'unverified')
+ response={status:'found',receipt:complete}
+ const result=await desk.recover()
+ assert.equal(result.status,'confirmed')
+ assert.equal(result.receipt.receiptId,id(5))
+ assert.equal(result.receipt.merchSummary.cashCents,4500)
+ assert.equal(JSON.parse(state.map.get(key)).receiptId,id(5))
+ assert.equal(await desk.dismiss(id(5)),true)
+ assert.deepEqual(calls,[id(4)])
+})
+
+test('Next cannot pin a different receipt if the previously verified ID could not be stored',async()=>{
+ const state=fake(),c=scope(),key=registerPendingKey(id(9),c)
+ let rejectPersistence=true
+ const storage={...state.storage,setItem(k,v){
+  if(rejectPersistence&&JSON.parse(v).receiptId)throw Error('Storage write interrupted')
+  state.storage.setItem(k,v)
+ }}
+ let response={status:'found',receipt:receipt('tokens')}
+ const desk=handoff(state,c,{checkout:async()=>response,receipt:async()=>response},{storage})
+ assert.equal((await desk.submit(order.tokens,true)).receipt.receiptId,id(5))
+ rejectPersistence=false
+ response={status:'found',receipt:receipt('tokens',id(3),id(99))}
+ assert.equal(await desk.dismiss(id(5)),false)
+ assert.equal(JSON.parse(state.map.get(key)).receiptId,null)
+ response={status:'found',receipt:receipt('tokens')}
+ assert.equal(await desk.dismiss(id(5)),true)
+ assert.equal(state.map.size,0)
+})
+
 test('absent, wrong shift/cashier scope, or replaced receipt never releases unknown payment',async()=>{
  const state=fake(),c=scope(),key=registerPendingKey(id(9),c),calls=[]
  let answer={status:'absent'}

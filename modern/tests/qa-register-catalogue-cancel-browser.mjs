@@ -38,7 +38,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:f
    checkout:async intent=>{window.calls.checkout++;window.intent=intent;return {status:'unavailable'}},
    receipt:async ref=>{window.calls.receipt++;return window.fixtureClosureAvailable?
     {status:'closed-unbooked',closure:{...ref,status:'closed-unbooked'}}:window.resolveReceipt?
-    {status:'found',receipt:{...ref,receiptId:id(6)}}:{status:'absent'}},
+    {status:'found',receipt:{...ref,receiptId:id(window.fixtureReceiptId??6)}}:{status:'absent'}},
    closeUnbooked:async(ref,clear)=>{
     if(clear!==true||ref.requestId!==window.intent?.requestId)throw Error('Unexpected closure reference')
     window.calls.close++
@@ -140,9 +140,17 @@ try{
    await button('retry').click()
    await page.waitForFunction(()=>window.calls.receipt===1)
    await state('uncertain')
-   await page.evaluate(()=>window.resolveReceipt=true)
+   await page.evaluate(()=>{window.resolveReceipt=true;window.fixtureReceiptId=99})
+   await button('retry').click()
+   await page.waitForFunction(()=>window.calls.receipt===2&&document.querySelector('[data-busy]').dataset.busy==='no')
+   await state('uncertain')
+   const unconfirmed=await page.evaluate(()=>JSON.parse(Object.entries(localStorage)
+    .find(([key])=>key.startsWith('upt-register-intent-v1:'))[1]))
+   assert.equal(unconfirmed.receiptId,null,'do not pin a receipt rejected by the register')
+   await page.evaluate(()=>window.fixtureReceiptId=6)
    await button('retry').click()
    await state('confirmed')
+   assert.equal(await page.evaluate(()=>window.calls.checkout),1,'recovery only reads the original order')
    await button('next').click()
    await state('ready')
    assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),[])

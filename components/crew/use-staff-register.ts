@@ -48,7 +48,7 @@ export function useStaffRegister<S extends CheckoutScope['station']>({actorId,sc
   try{
    const storage=window.localStorage
    handoff.current=createRegisterCheckoutHandoff({
-    actorId,scope,transport,storage,locks:navigator.locks,
+    actorId,scope,transport,storage,locks:navigator.locks,acceptReceipt:validReceipt,
     hasEarlierTender:()=>earlierUnsubmittedTenders(actorId,{active:scope,eventIds:[scope.eventId]},storage).length>0,
    })
   }

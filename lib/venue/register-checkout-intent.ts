@@ -277,8 +277,8 @@ export function registerSettlementItems(intent:CheckoutIntent){
 
 /** For manual handoffs only: never silently resubmit after an unknown outcome.
  * Store only the reference, not the tender, product choice, or customer data. */
-export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,transport,hasEarlierTender,randomId=()=>crypto.randomUUID(),timeout=8_000}:{
- actorId:string;scope:CheckoutScope;storage:RegisterStorage;locks?:RegisterLocks;transport:RegisterCheckoutTransport;hasEarlierTender?:()=>boolean;randomId?:()=>string;timeout?:number;
+export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,transport,hasEarlierTender,acceptReceipt,randomId=()=>crypto.randomUUID(),timeout=8_000}:{
+ actorId:string;scope:CheckoutScope;storage:RegisterStorage;locks?:RegisterLocks;transport:RegisterCheckoutTransport;hasEarlierTender?:()=>boolean;acceptReceipt?:(receipt:RegisterReceipt)=>boolean;randomId?:()=>string;timeout?:number;
 }){
  const context={...scope}
  const key=registerPendingKey(actorId,context)
@@ -368,7 +368,7 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   }catch{return null}
   finally{clearTimeout(timer)}
  }
- function confirm(reply:Reply|null,pending:PinnedCheckout):RegisterCheckoutResult{
+ function confirm(reply:Reply|null,pending:PinnedCheckout,check?:(receipt:RegisterReceipt)=>boolean):RegisterCheckoutResult{
   if(reply?.status==='closed-unbooked'){
    if(pending.receiptId||!row(reply.closure)||reply.closure.status!=='closed-unbooked'||
     !keys(reply.closure,['status','station','eventId','workplaceId','workSessionId','requestId']))return passive('unverified')
@@ -384,6 +384,8 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   const merchSummary=actual.station==='merch'?merchReceiptSummary(reply.receipt):undefined
   const receipt={...actual,receiptId:reply.receipt.receiptId,...(barSummary?{barSummary}:{}),
    ...(tokenSummary?{tokenSummary}:{}),...(merchSummary?{merchSummary}:{})}
+  // Never pin a receipt the active register cannot use to finish the order.
+  if((acceptReceipt&&!acceptReceipt(receipt))||(check&&!check(receipt)))return passive('unverified')
   try{persist({...pending,receiptId:receipt.receiptId})}catch{/* Keep the original write-ahead reference. */}
   return {status:'confirmed',receipt}
  }
@@ -440,8 +442,9 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
    return locked(async()=>{
     const pending=pinned()
     if(!pending||!uuid(verifiedReceiptId)||(pending.receiptId&&pending.receiptId!==verifiedReceiptId))return passive('pending')
-    const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending)
-    if(result.status!=='confirmed'||result.receipt.receiptId!==verifiedReceiptId||(validReceipt&&!validReceipt(result.receipt)))return passive('unverified')
+    const result=confirm(await bounded(signal=>transport.receipt(pending.reference,signal)),pending,
+     receipt=>receipt.receiptId===verifiedReceiptId&&(!validReceipt||validReceipt(receipt)))
+    if(result.status!=='confirmed')return passive('unverified')
     storage.removeItem(tenderMarker)
     storage.removeItem(key)
     return result
