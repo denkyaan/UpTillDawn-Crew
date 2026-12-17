@@ -16,7 +16,7 @@ function bounded(load:()=>Read,budget:number,parent?:AbortSignal){
  },parent)
 }
 const uuidReceipt=(data:unknown)=>typeof data==='string'&&uuid.test(data)
-export async function promotionReceipt(write:()=>Read,expected?:string,parent?:AbortSignal){
+export async function promotionReceipt(write:()=>Read,expected?:string|null,parent?:AbortSignal){
  try{
   const {data,error}=await bounded(write,8000,parent)
   if(error===null&&(expected===undefined?uuidReceipt(data):data===expected))return 'confirmed'

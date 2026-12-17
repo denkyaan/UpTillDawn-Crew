@@ -79,7 +79,8 @@ test('Admin promotion shortcuts open their existing Admin pages and preserve in-
  assert.match(tasks,/Link href=\{adminView\?"\/tasks":/)
  assert.match(discipline,/redirect\(entry==="admin"\?"\/unauthorized":"\/portals\/administration"\)/)
  assert.match(discipline,/entry==="admin"\?"\/admin\/management":"\/portals\/administration\/modules\/marketing"/)
- for(const action of ['unblock','reviewEvidence','registerReference'])assert.ok(discipline.includes('action={'+action+'}'))
+ for(const action of ['unblock','reviewEvidence'])assert.ok(discipline.includes('createAction={'+action+'}'))
+ assert.ok(discipline.includes('action={registerReference}'))
 })
 test('chat is lower and respects iOS safe area above bottom navigation',()=>{
  const chat=read('components/layout/floating-chat-button.tsx')

@@ -1,6 +1,6 @@
 // Generated from app/(app)/portals/administration/promotion-discipline/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
-import { promotionPhotoFields, promotionPhotoReceipt } from "@/lib/promotion-action-receipt";
+import { promotionPhotoFields, promotionPhotoReceipt, promotionReceipt } from "@/lib/promotion-action-receipt";
 import { createHash, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/actions/auth";
@@ -15,11 +15,12 @@ export async function unblock(form: FormData) {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(user) || reason.length < 10)
         throw new Error("Invalid unblock request");
     const db = await createClient();
-    const { error } = await db.rpc("upt_admin_unblock_promotion" as never, { p_user: user, p_reason: reason } as never);
-    if (error)
-        throw new Error("Could not lift restriction");
+    const outcome = await promotionReceipt(() => db.rpc("upt_admin_unblock_promotion" as never, { p_user: user, p_reason: reason } as never), null);
+    if (outcome !== "confirmed")
+        throw Error("Could not lift restriction", { cause: "promotion_moderation_unconfirmed" });
     revalidatePath("/portals/administration/promotion-discipline");
     revalidatePath("/admin/management/promotion-discipline");
+    return { saved: true } as const;
 }
 export async function registerReference(form: FormData) {
     "use server";
@@ -68,9 +69,10 @@ export async function reviewEvidence(form: FormData) {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(evidence) || !["verified", "rejected", "inconclusive"].includes(status) || reason.length < 10)
         throw new Error("Invalid evidence review");
     const db = await createClient();
-    const { error } = await db.rpc("upt_admin_review_promotion_evidence" as never, { p_evidence: evidence, p_status: status, p_details: reason } as never);
-    if (error)
-        throw new Error("Could not save evidence review");
+    const outcome = await promotionReceipt(() => db.rpc("upt_admin_review_promotion_evidence" as never, { p_evidence: evidence, p_status: status, p_details: reason } as never), null);
+    if (outcome !== "confirmed")
+        throw Error("Could not save evidence review", { cause: "promotion_moderation_unconfirmed" });
     revalidatePath("/portals/administration/promotion-discipline");
     revalidatePath("/admin/management/promotion-discipline");
+    return { saved: true } as const;
 }

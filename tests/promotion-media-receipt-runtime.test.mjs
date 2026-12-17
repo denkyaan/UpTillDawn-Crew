@@ -33,7 +33,7 @@ const hash=createHash('sha256').update(bytes).digest('hex')
 const ok=data=>({data,error:null})
 function fixture({
  status='IN PROGRESS',blocked=false,readId=subject,scope='promotion',
- write='confirm',lookup='exact',admin=true,
+ write='confirm',lookup='exact',admin=true,moderationResult=ok(null),
 }={}){
  const sent=[],queries=[],refresh=[],uploads=[],removed=[]
  const user={id:actor,approved:true,account_blocked:false,isOwner:false,realIsAdmin:admin}
@@ -45,6 +45,10 @@ function fixture({
    if(name==='upt_my_portal_assignments')return ok([{portal:'promotion',role:'promoter',approved:true,revoked_at:null}])
    if(name==='upt_promotion_is_blocked')return ok(blocked)
    sent.push([name,args])
+   if(name==='upt_admin_unblock_promotion'||name==='upt_admin_review_promotion_evidence'){
+    if(moderationResult instanceof Error)throw moderationResult
+    return moderationResult
+   }
    if(write==='denied')return {data:null,error:{code:'42501'}}
    if(write==='lost')return {data:null,error:{code:'FETCH_ERROR'}}
    if(write==='bad')return ok('false')
@@ -171,3 +175,28 @@ test('media receipt stops waiting for a stalled write and reads once without rep
  assert.ok(waiting.aborted)
  assert.deepEqual([writes,reads],[1,1])
 })
+
+for(const [action,rpc,fields,args] of [
+ ['unblock','upt_admin_unblock_promotion',{user:subject,reason:'Verified by administrator'},
+  {p_user:subject,p_reason:'Verified by administrator'}],
+ ['reviewEvidence','upt_admin_review_promotion_evidence',{evidence_id:subject,status:'verified',reason:'Verified by administrator'},
+  {p_evidence:subject,p_status:'verified',p_details:'Verified by administrator'}],
+]){
+ test('Next '+action+' refreshes only the two portal views after an exact confirmed update',async()=>{
+  for(const [moderationResult,confirmed] of [[ok(null),true],[ok(true),false],[{},false],
+   [new Error('lost response'),false],[{data:null,error:{code:'22023'}},false]]){
+   const f=fixture({moderationResult})
+   const form=new FormData()
+   for(const [key,value] of Object.entries(fields))form.set(key,value)
+   globalThis.promoMediaFixture=f
+   try{
+    if(confirmed)assert.deepEqual(await reference[action](form),{saved:true})
+    else await assert.rejects(reference[action](form),{cause:'promotion_moderation_unconfirmed'})
+    assert.deepEqual(f.sent,[[rpc,args]])
+    assert.deepEqual(f.refresh,confirmed?[
+     '/portals/administration/promotion-discipline','/admin/management/promotion-discipline',
+    ]:[])
+   }finally{delete globalThis.promoMediaFixture}
+  }
+ })
+}

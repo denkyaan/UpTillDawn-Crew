@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {encode} from '../../lib/migration/wire.ts'
+import {decode,encode} from '../../lib/migration/wire.ts'
 import {finalOperationsActionResponse} from '../src/api/native-final-operations-actions.ts'
 import {MAIN_ORIGIN} from '../src/api/runtime-scope.ts'
 
@@ -259,6 +259,27 @@ test('event assignment removal distinguishes delayed proof from definitive rejec
     assert.ok(body.error.startsWith(copy))
     assert.equal(body.refresh,undefined)
    }
+  }
+ }
+})
+
+test('promotion moderation confirms only a void update and does not replay a lost response',async()=>{
+ const prefix='app/(app)/portals/administration/promotion-discipline/page.tsx#'
+ for(const [name,rpc,fields] of [
+  ['unblock','upt_admin_unblock_promotion',{user:crew,reason:'Confirmed in review notes'}],
+  ['reviewEvidence','upt_admin_review_promotion_evidence',{evidence_id:assignment,status:'verified',reason:'Confirmed in review notes'}],
+ ])for(const [response,status] of [[{data:null,error:null},200],[{},409],[{data:true,error:null},409],
+  [Error('lost response'),409],[{data:null,error:{code:'22023'}},422]]){
+  const f=administrationFixture({taskWrite:{[rpc]:response}})
+  const action=prefix+name
+  const result=await finalOperationsActionResponse(request(action,fields),f.db,action)
+  assert.equal(result.status,status,name)
+  assert.equal(f.writes.length,1)
+  const body=await result.json()
+  if(status===200){assert.deepEqual(decode(body.value,new FormData()),{saved:true});assert.equal(body.refresh,true)}
+  else {
+   assert.equal(body.refresh,undefined)
+   if(status===409)assert.equal(body.code,'promotion_moderation_unconfirmed')
   }
  }
 })

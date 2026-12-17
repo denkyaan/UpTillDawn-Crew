@@ -1,3 +1,4 @@
+import {promotionModerationCopy} from "../../../lib/promotion-moderation-feedback.ts"
 import {promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
 import {promotionPhotoFields,promotionPhotoReceipt,promotionReceipt} from "../../../lib/promotion-action-receipt.ts"
 import {confirmRosterAction,RosterActionUnconfirmed,rosterActionUnconfirmedResponse} from "../../../lib/administration/roster-action-receipt.ts"
@@ -82,6 +83,16 @@ function promotionPhotoResponse(request:Request){
   .find(x=>x.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
  const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
  return Response.json({code:"promotion_photo_unconfirmed",error:promotionPhotoCopy[locale]},
+  {status:409,headers:{"Cache-Control":"private, no-store"}})
+}
+async function promotionModeration(req:Request,write:Parameters<typeof promotionReceipt>[0]){
+ const outcome=await promotionReceipt(write,null,req.signal)
+ if(outcome==="confirmed")return done({saved:true})
+ if(outcome==="rejected")return failure(422,"action_failed")
+ const cookie=req.headers.get("cookie")?.split(";").map(x=>x.trim())
+  .find(x=>x.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
+ const locale=parseUiLocale(cookie)??parseAcceptLanguage(req.headers.get("accept-language"))??"nl"
+ return Response.json({code:"promotion_moderation_unconfirmed",error:promotionModerationCopy[locale].unknown},
   {status:409,headers:{"Cache-Control":"private, no-store"}})
 }
 async function confirmPromotionPhoto(db:MegaDb,actor:string,subject:string,reference:boolean,proof:{path:string;hash:string},signal:AbortSignal){
@@ -189,17 +200,17 @@ export async function finalOperationsActionResponse(
    case "unblock":{
     const reason=str(fd,"reason")
     if(reason.length<10)throw Error("A reason is required")
-    chk(await client.rpc("upt_admin_unblock_promotion",{p_user:uuid(fd.get("user")),p_reason:reason}))
-    break
+    const user=uuid(fd.get("user"))
+    return promotionModeration(req,()=>client.rpc("upt_admin_unblock_promotion",{p_user:user,p_reason:reason}))
    }
    case "reviewEvidence":{
     const status=str(fd,"status"),reason=str(fd,"reason")
     if(!["verified","rejected","inconclusive"].includes(status)||reason.length<10)
      throw Error("Invalid evidence review")
-    chk(await client.rpc("upt_admin_review_promotion_evidence",{
-     p_evidence:uuid(fd.get("evidence_id")),p_status:status,p_details:reason
+    const evidence=uuid(fd.get("evidence_id"))
+    return promotionModeration(req,()=>client.rpc("upt_admin_review_promotion_evidence",{
+     p_evidence:evidence,p_status:status,p_details:reason
     }))
-    break
    }
    case "registerReference":{
     const task=uuid(fd.get("task_id")),file=fd.get("reference")
