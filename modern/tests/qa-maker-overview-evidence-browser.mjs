@@ -101,6 +101,12 @@ try{
      data.ci=run(104,main,'completed',conclusion)
     }else if(phase==='deploy-timed-out'){
      data.deploy=run(105,main,'completed','timed_out')
+    }else if(phase==='ci-conflict'){
+     data.ci=run(104,main,'waiting','success')
+    }else if(phase==='ci-waiting'){
+     data.ci=run(104,main,'waiting',null)
+    }else if(phase==='ci-no-result'){
+     data.ci=run(104,main,'completed',null)
     }else if(phase==='ci-failed'){
      data.ci=run(104,main,'completed','failure')
     }else if(phase==='needs-maker'||phase==='report-failed'||phase==='report-open'){
@@ -177,6 +183,17 @@ try{
     else await nothing(words.failed)
     await nothing(currentGreen[locale])
    }
+   for(const stage of ['ci-conflict','ci-no-result']){
+    await change(stage)
+    await text(words.unknown)
+    assert.equal(await ciBadge.count(),0,'contradictory status must not be verified')
+    assert.equal(await overview.getByRole('link').filter({hasText:'Fixture run 105'}).count(),1)
+    await nothing(currentGreen[locale])
+   }
+   await change('ci-waiting')
+   const waiting={nl:'Wacht',fr:'En attente',en:'Queued',de:'Wartet'}[locale]
+   assert.ok((await ciBadge.textContent()).includes('· '+waiting+' ·'))
+   await nothing(currentGreen[locale])
    await change('deploy-timed-out')
    assert.ok((await overview.getByRole('link').filter({hasText:'Fixture run 105'}).textContent()).includes('· '+timeout+' ·'))
    await text(words.pending);await nothing(currentGreen[locale])
@@ -209,7 +226,7 @@ try{
    await text(words.schema);await text('fixture_view')
    await change('healthy')
    await text(live.slice(0,8));await nothing(words.prod)
-   assert.deepEqual(calls,Array(18).fill('main').concat(Array(3).fill('production')))
+   assert.deepEqual(calls,Array(21).fill('main').concat(Array(3).fill('production')))
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,readStates:calls.length,navigation:destinations.length,writes:0}))

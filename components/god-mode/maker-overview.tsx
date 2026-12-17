@@ -2,6 +2,7 @@
 
 import {useEffect,useState,useSyncExternalStore} from 'react'
 import {parseGodOverviewReportCounts} from '@/lib/god-overview-report-evidence'
+import {hasConsistentGodWorkflowStatus} from '@/lib/god-workflow-rows'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLocale} from '@/lib/locale-preferences'
 
@@ -19,7 +20,7 @@ function readRun(value:unknown,head:string|null):Run|null{
  if(!object(value))return null
  const {id,name,status,conclusion,url,current,sha:revision,createdAt}=value
  if(typeof id!=='number'||!Number.isSafeInteger(id)||id<1||typeof name!=='string'||typeof status!=='string'||
-  !(conclusion===null||typeof conclusion==='string')||url!=='https://github.com/denkyaan/UpTillDawn-Crew/actions/runs/'+id||
+  !(conclusion===null||typeof conclusion==='string')||!hasConsistentGodWorkflowStatus(status,conclusion)||url!=='https://github.com/denkyaan/UpTillDawn-Crew/actions/runs/'+id||
   typeof current!=='boolean'||sha(revision)===null||typeof revision!=='string'||current!==(revision===head)||
   typeof createdAt!=='string'||!Number.isFinite(Date.parse(createdAt)))return null
  return {id,name,status,conclusion,url,current,sha:revision,createdAt}
@@ -160,7 +161,7 @@ export function MakerOverview({navigate,environment}:{navigate:(tab:Destination)
   if(!run)return t.unknown
   if(!run.current)return t.outdated
   if(run.status==='in_progress')return t.running
-  if(run.status==='queued'||run.status==='pending')return t.queued
+  if(['queued','pending','requested','waiting'].includes(run.status))return t.queued
   if(run.conclusion==='success')return t.passed
   if(run.conclusion==='timed_out')return t.timedOut
   if(failed(run))return t.failed

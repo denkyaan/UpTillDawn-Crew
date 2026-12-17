@@ -3,6 +3,12 @@ export type GodWorkflowRun={
  status:string;conclusion:string|null;html_url:string;created_at:string
 }
 
+/** A run cannot be both unfinished and concluded. Unknown evidence stays unknown. */
+export function hasConsistentGodWorkflowStatus(status:unknown,conclusion:unknown):boolean{
+ return typeof status==='string'&&status.trim()!==''
+  &&(status==='completed'?typeof conclusion==='string'&&conclusion.trim()!=='':conclusion===null)
+}
+
 /** Separate a confirmed empty listing from an incomplete provider response.
  * Callers can keep independent overview panels when one feed is unavailable. */
 export function readGodWorkflowRows(value:unknown):GodWorkflowRun[]|null{
@@ -14,7 +20,7 @@ export function readGodWorkflowRows(value:unknown):GodWorkflowRun[]|null{
   return Number.isSafeInteger(row.id)&&row.id>0&&typeof row.name==='string'&&
    typeof row.event==='string'&&typeof row.head_branch==='string'&&
    typeof row.head_sha==='string'&&/^[a-f0-9]{40}$/.test(row.head_sha)&&
-   typeof row.status==='string'&&(row.conclusion===null||typeof row.conclusion==='string')&&
+   hasConsistentGodWorkflowStatus(row.status,row.conclusion)&&
    typeof row.html_url==='string'&&typeof row.created_at==='string'
  }))return null
  return rows as GodWorkflowRun[]
