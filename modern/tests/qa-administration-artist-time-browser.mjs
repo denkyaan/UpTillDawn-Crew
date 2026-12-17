@@ -46,35 +46,45 @@ try {
    let writes=0, dependents=0, temporary=false
    let bookingRow={id:booking,status:'negotiating',artist_name:'QA booking',internal_notes:null,rider_notes:null,event_id:eventId,agency_contact_id:null,performance_at:null,fee_amount:null,currency:'EUR',follow_up_at:overdue,updated_at:revision}
    const partner={id:agency,name:'QA agency',email:'qa@example.invalid',kind:'supplier'}
+   let pretendAdmin=false
    const assignments=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
    const rpc=async(key)=>{
-    if(key==='upt_current_session_context')return {data:[profile],error:null}
+    if(key==='upt_current_session_context')return {data:[pretendAdmin?{...profile,role:'admin',effective_role:'admin'}:profile],error:null}
     if(key==='upt_my_portal_assignments')return {data:assignments,error:null}
+    if(key==='upt_is_admin')return {data:pretendAdmin,error:null}
     throw Error('unexpected native RPC '+key)
    }
    const db={auth:{getUser:async()=>({data:{user:actor},error:null})},rpc,from(table){
     if(table==='events')return {select:()=>({eq:(name,event)=>({maybeSingle:async()=>{
      assert.equal(name,'id');assert.equal(event,eventId);return {data:{id:eventId},error:null}
     }})})}
-    if(table==='admin_counterparties')return {select:()=>({eq:(name,id)=>({maybeSingle:async()=>{
-     assert.equal(name,'id');assert.equal(id,agency);return {data:partner,error:null}
-    }})})}
+    if(table==='admin_counterparties')return {select:()=>({eq:(name,id)=>{
+     assert.equal(name,'id');assert.equal(id,agency)
+     const q={retry(value){assert.equal(value,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},maybeSingle:async()=>({data:partner,error:null})}
+     return q
+    }})}
     if(table==='admin_artist_bookings')return {
-     select:()=>({eq:(name,id)=>({maybeSingle:async()=>{
-      assert.equal(name,'id');assert.equal(id,booking);return {data:bookingRow,error:null}
-     }})}),
+     select:()=>({eq:(name,id)=>{
+      assert.equal(name,'id');assert.equal(id,booking)
+      const q={abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},maybeSingle:async()=>({data:bookingRow,error:null})}
+      return q
+     }}),
      update:row=>{
       const conditions={}
       const q={
        eq(k,v){conditions[k]=v;return q},
        is(k,v){conditions[k]=v;return q},
-       select(){return {maybeSingle:async()=>{
-        assert.deepEqual(conditions,{id:booking,status:'negotiating',updated_at:revision,internal_notes:null})
+       select(column){assert.equal(column,'id');return q},
+       retry(value){assert.equal(value,false);return q},
+       abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+       async maybeSingle(){
+        assert.deepEqual(conditions,{id:booking,status:'negotiating',updated_at:bookingRow.updated_at,internal_notes:null})
         assert.equal(row.performance_at,'2030-07-12T19:30:00.000Z')
         assert.equal(row.agency_contact_id,agency);assert.equal(row.fee_amount,150.25)
-        assert.ok(!('follow_up_at' in row),'unrelated save must not overwrite an overdue reminder')
+        if(row.status==='confirmed')assert.equal(row.follow_up_at,null)
+        else assert.ok(!('follow_up_at' in row),'unrelated save must not overwrite an overdue reminder')
         bookingRow={...bookingRow,...row};writes++;return {data:{id:booking},error:null}
-       }}}
+       }
       }
       return q
      },
@@ -108,8 +118,8 @@ try {
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     if(key==='events'&&temporary)return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     if(key==='admin_counterparties'||key==='admin_artist_bookings')dependents++
-    let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
-     key==='upt_is_admin'?false:key==='upt_can_manage_administration'?true:key==='upt_my_portal_assignments'?assignments:
+    let json=key==='upt_current_session_context'?[pretendAdmin?{...profile,role:'admin',effective_role:'admin'}:profile]:loc.pathname==='/auth/v1/user'?actor:
+     key==='upt_is_admin'?pretendAdmin:key==='upt_can_manage_administration'?true:key==='upt_my_portal_assignments'?assignments:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='events'&&loc.searchParams.get('id')==='eq.'+eventId?[{id:eventId,name:'Synthetic event'}]:
      key==='admin_artist_bookings'&&loc.searchParams.get('id')==='eq.'+booking?[bookingRow]:
@@ -177,7 +187,31 @@ try {
    assert.equal(bookingRow.performance_at,'2030-07-12T19:30:00.000Z')
    assert.equal(await follow.inputValue(),'2001-02-02T13:34')
    assert.equal(bookingRow.follow_up_at,overdue)
-   console.log(JSON.stringify({locale,mobile,unavailableAndRetry:true,invalidClockBlocked:true,exactUtcSaved:true,incompleteDraftCompleted:true,overdueReminderPreserved:true}))
+   pretendAdmin=true
+   await page.reload({waitUntil:'domcontentloaded'})
+   const status=detail.locator('[name=status]')
+   await status.selectOption('confirmed')
+   partner.kind='customer'
+   const rejected=page.waitForResponse(r=>r.request().headers()['x-uptilldawn-action-hint']===detailAction)
+   await (mobile?updateButton.tap():updateButton.click())
+   assert.equal((await rejected).status(),422)
+   assert.equal(writes,2)
+   assert.equal(page.url(),detailUrl)
+   const failure=page.locator('[data-app-error=true]')
+   await failure.waitFor()
+   partner.kind='both'
+   const reopen=failure.getByRole('button',{name:words[2],exact:true})
+   await (mobile?reopen.tap():reopen.click())
+   await status.selectOption('confirmed')
+   assert.equal(page.url(),detailUrl)
+   assert.equal(writes,2,'returning to the form must not replay the failed save')
+   const confirmed=page.waitForResponse(r=>r.request().headers()['x-uptilldawn-action-hint']===detailAction)
+   await (mobile?updateButton.tap():updateButton.click())
+   const confirmation=await confirmed
+   assert.equal(confirmation.status(),200,await confirmation.text())
+   assert.equal(writes,3)
+   assert.equal(bookingRow.status,'confirmed')
+   console.log(JSON.stringify({locale,mobile,unavailableAndRetry:true,invalidClockBlocked:true,exactUtcSaved:true,incompleteDraftCompleted:true,overdueReminderPreserved:true,invalidExistingAgencyRejected:true,eligibleExistingAgencyConfirmed:true}))
   }finally{await ctx.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
