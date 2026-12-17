@@ -18,12 +18,15 @@ let releaseAI
 const modelWait=new Promise(r=>{releaseAI=r})
 const jobs=[]
 let schedulingRejected=0
+const approvalOutage=process.env.UPT_REPORT_APPROVAL_UNAVAILABLE==='1'
+const storageOutage=process.env.UPT_REPORT_STORAGE_UNAVAILABLE==='1'
+let statusStorageUnavailable=false
 const approved=name=>name==='staff'||name==='other'
 const db=who=>({
  rpc(name,input){
   const result=(async()=>{
   switch(name){
-   case 'upt_is_approved':return {data:approved(who),error:null}
+   case 'upt_is_approved':return approvalOutage&&posts===1?{data:null,error:{message:'confidential approval fixture'}}:{data:approved(who),error:null}
    case 'upt_report_client_error':
     assert.equal(who,'staff');assert.equal(input.p_route,'/events')
     assert.match(input.p_error_message,new RegExp(secret))
@@ -53,6 +56,7 @@ const db=who=>({
    abortSignal(){return this},
    async single(){
     if(throwOnAnalysisRead&&fields?.includes('error_message'))throw Error('fixture report transport interrupted')
+    if(statusStorageUnavailable&&!fields?.includes('error_message'))return {data:null,error:{message:'confidential storage fixture'}}
     return {data:report?.user_id===who?projected():null,error:null}
    },
    async maybeSingle(){return this.single()},
@@ -78,7 +82,7 @@ const server=createServer(async(req,res)=>{
   const chunks=[]
   for await(const part of req)chunks.push(part)
   const request=new Request(path,{method:req.method,headers:req.headers,...(req.method==='POST'?{body:Buffer.concat(chunks)}:{})})
-  if(req.method==='POST'&&++posts===1)return // Dropped client reply must allow a retry.
+  if(req.method==='POST'&&++posts===1&&!approvalOutage)return // Dropped client reply must allow a retry.
   const response=req.method==='POST'?await nativeUserErrorReportPost(db(actor),request,ai,promise=>{
     jobs.push(promise)
     if(posts===2){schedulingRejected++;throw Error('fixture scheduler offline')}
@@ -258,9 +262,15 @@ try{
  await emit('Other error reported while the dialog is open')
  assert.ok(await page.getByText('Unexpected TypeError '+secret,{exact:true}).isVisible())
  assert.equal(await page.getByText('Other error reported while the dialog is open',{exact:true}).count(),0)
+ const firstReply=approvalOutage?page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/error-reports'):null
  await page.getByRole('button',{name:'FOUT MELDEN',exact:true}).click()
+ if(firstReply)assert.equal((await firstReply).status(),503)
  await page.getByRole('status').filter({hasText:'Geen bevestiging van het foutrapport'}).waitFor({timeout:13500})
  assert.equal(posts,1)
+ assert.equal(report,null)
+ assert.equal(jobs.length,0)
+ assert.equal(aiCalls,0)
+ if(approvalOutage)console.log('PASS report dialog remains retryable after unavailable approval, with no report or job before manual retry')
  await page.getByRole('button',{name:'FOUT MELDEN',exact:true}).click()
  await page.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).waitFor()
  assert.equal(await page.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).isEnabled(),false)
@@ -276,6 +286,22 @@ try{
  assert.match(report.ai_summary,/nog niet onafhankelijk geverifieerd/)
  assert.equal(await page.getByRole('button',{name:'PAGINA HANDMATIG HERLADEN'}).count(),0)
  assert.equal(await page.getByRole('button',{name:errorReportStatusCopy.nl.recheck,exact:true}).isEnabled(),true)
+ if(storageOutage){
+  const recheck=page.getByRole('button',{name:errorReportStatusCopy.nl.recheck,exact:true})
+  const statusRequest=(code)=>page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname==='/api/error-reports'&&r.status()===code)
+  statusStorageUnavailable=true
+  const unavailable=statusRequest(503)
+  await recheck.click()
+  assert.doesNotMatch(await (await unavailable).text(),/confidential fixture|confidential storage fixture/)
+  assert.equal(posts,2)
+  assert.equal(report.id,id)
+  statusStorageUnavailable=false
+  const resumed=statusRequest(200)
+  assert.equal((await (await resumed).json()).report.id,id)
+  await page.getByRole('status').filter({hasText:'oplossing is nog niet bevestigd'}).waitFor()
+  assert.equal(posts,2)
+  console.log('PASS stored Error AI report remains visible after a temporary read failure without resubmitting')
+ }
  for(const [language,label,status] of [
   ['fr',errorReportStatusCopy.fr.recheck,'Aucune correction n’a encore été confirmée.'],
   ['en',errorReportStatusCopy.en.recheck,'A fix has not been confirmed yet.'],

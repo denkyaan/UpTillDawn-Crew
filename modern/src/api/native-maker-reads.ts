@@ -1,3 +1,4 @@
+import {confirmedErrorReportRead,ERROR_REPORT_READ_UNAVAILABLE} from '../../../lib/error-report-storage-read.ts'
 import {GOD_SESSION_UNAVAILABLE,godSessionState,SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
 import {readGodRoleRules} from "../../../lib/god-role-rule-receipt.ts"
 import {confirmedMakerPreviewRole} from "../../../lib/god-preview-role-receipt.ts"
@@ -129,12 +130,17 @@ export async function userErrorReportReadResponse(db:ReadDb,request:Request):Pro
   const id=new URL(request.url).searchParams.get("id")
   if(!id||!z.string().uuid().safeParse(id).success)
    return Response.json({error:"Ongeldig foutrapport."},{status:400})
-  const {data,error}=await db.from("user_error_reports")
-   .select("id,status,ai_category,ai_severity,ai_summary,ai_user_message,auto_action,maker_action_required,updated_at,resolved_at")
-   .eq("id",id).maybeSingle()
-  if(error)return Response.json({error:"Foutrapport kon niet worden geladen."},{status:500})
+  const lookup=await confirmedErrorReportRead(signal=>{
+   const query=db.from("user_error_reports")
+    .select("id,status,ai_category,ai_severity,ai_summary,ai_user_message,auto_action,maker_action_required,updated_at,resolved_at")
+    .eq("id",id)
+   const once=query.retry?.(false)??query
+   return (once.abortSignal?.(signal)??once).maybeSingle()
+  },request.signal)
+  if(!lookup)return studioMessage(ERROR_REPORT_READ_UNAVAILABLE,503)
+  const {data}=lookup
   if(!data||typeof data.id!=="string"||data.id.toLowerCase()!==id.toLowerCase())
    return Response.json({error:"Foutrapport niet gevonden."},{status:404})
   return Response.json({report:data},{headers:{"Cache-Control":"no-store"}})
- }catch{return Response.json({error:"Foutrapport kon niet worden geladen."},{status:500})}
+ }catch{return studioMessage(ERROR_REPORT_READ_UNAVAILABLE,503)}
 }

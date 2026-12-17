@@ -43,6 +43,8 @@ function fixture(t,opts={}){
   from(table){
    calls.push(['from',table])
    return {select:()=>({eq:(key,id)=>{calls.push(['filter',key,id]);return {
+    retry(value){assert.equal(value,false);return this},
+    abortSignal(signal){opts.onReadSignal?.(signal);return this},
     maybeSingle:async()=>opts.read??{data:{id:report,status:'reported'},error:null},
    }}})}
   },
@@ -152,7 +154,7 @@ test('unavailable scheduling does not undo a confirmed report or start it a seco
 
 for(const [title,options,query,status] of [
  ['invalid ID',{},'?id=wrong',400],
- ['an unavailable read',{read:{data:null,error:{message:'fixture error'}}},'?id='+report,500],
+ ['an unavailable read',{read:{data:null,error:{message:'fixture error'}}},'?id='+report,503],
  ['a missing record',{read:{data:null,error:null}},'?id='+report,404],
  ['a different record',{read:{data:{id:unsought,status:'reported'},error:null}},'?id='+report,404],
  ['the requested record',{},'?id='+report,200],
@@ -234,4 +236,27 @@ test('error report intake abandons an interrupted approval without retry or pers
   assert.deepEqual(f.calls,[['upt_is_approved',undefined]])
   assert.deepEqual(f.jobs,[])
  }finally{release({data:true,error:null})}
+})
+
+
+test('error report status lookup stops when the request is cancelled; never claims absence or saves again',async t=>{
+ const parent=new AbortController()
+ let start, release
+ const started=new Promise(resolve=>{start=resolve})
+ const read=new Promise(resolve=>{release=resolve})
+ const f=fixture(t,{read,onReadSignal:start})
+ const pending=GET(new Request(origin+'/api/error-reports?id='+report,{signal:parent.signal}))
+ const guard=setTimeout(()=>parent.abort(),150)
+ try{
+  const signal=await Promise.race([started,new Promise(resolve=>parent.signal.addEventListener('abort',()=>resolve(null),{once:true}))])
+  parent.abort()
+  assert.ok(signal,'status read must receive a cancellation signal')
+  const result=await pending
+  assert.equal(result.status,503)
+  assert.equal(signal.aborted,true)
+  assert.match(result.headers.get('cache-control'),/no-store/)
+  assert.match((await result.json()).error,/tijdelijk/)
+  assert.deepEqual(f.calls,[['upt_is_approved',undefined],['from','user_error_reports'],['filter','id',report]])
+  assert.deepEqual(f.jobs,[])
+ }finally{clearTimeout(guard);release({data:{id:report,status:'reported'},error:null});await pending.catch(()=>{})}
 })

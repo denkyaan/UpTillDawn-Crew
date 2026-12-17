@@ -16,7 +16,7 @@ const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(
  access_token:token,refresh_token:'fixture-refresh',expires_at:exp,
  user:{id:actor,app_metadata:{},user_metadata:{}}})
 const path='/api/error-reports'
-function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck}={}){
+function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck,reportLookup}={}){
  const previous=globalThis.fetch
  const jobs=[], calls=[]
  let finish, saved=false
@@ -51,7 +51,7 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailur
   const row={id,route:'/events',error_name:'TypeError',error_message:'Synthetic event form failure',
    source:'manual',reported_count:1}
   if(url.searchParams.get('select').includes('reported_count'))return Response.json(row)
-  return Response.json(saved?[{id,status:finish?.p_status??'pending',resolved_at:null}]:[])
+  return reportLookup?.(req)??Response.json(saved?[{id,status:finish?.p_status??'pending',resolved_at:null}]:[])
  }
  t.after(()=>{globalThis.fetch=previous})
  const ctx={waitUntil(job){jobs.push(job);if(scheduleFailure)throw Error("fixture scheduler offline")}}
@@ -190,4 +190,37 @@ test('Main Error AI cancels a stalled approval without retry or persistence',asy
   assert.deepEqual(f.calls,['upt_current_session_context','upt_is_approved'])
   assert.deepEqual(f.jobs,[])
  }finally{release(Response.json(true))}
+})
+
+
+test('Main Error AI status reports a temporary storage failure, without retry or persistence',async t=>{
+ const f=fixture(t,{reportLookup:()=>Response.json({message:'confidential fixture'},{status:503})})
+ const response=await f.call('GET')
+ assert.equal(response.status,503)
+ assert.match(response.headers.get('cache-control'),/no-store/)
+ const {error}=await response.json()
+ assert.match(error,/tijdelijk/)
+ assert.doesNotMatch(error,/fixture/)
+ assert.deepEqual(f.calls,['upt_current_session_context','upt_is_approved','user_error_reports'])
+ assert.deepEqual(f.jobs,[])
+})
+
+test('Main Error AI abandons a cancelled status read even if the storage transport never settles',async t=>{
+ const parent=new AbortController()
+ let start, release
+ const started=new Promise(resolve=>{start=resolve})
+ const storage=new Promise(resolve=>{release=resolve})
+ const f=fixture(t,{reportLookup(req){start(req.signal);return storage}})
+ const pending=f.call('GET',true,parent.signal)
+ const signal=await started
+ try{
+  parent.abort()
+  const guard=new Promise(resolve=>setTimeout(()=>resolve(null),150))
+  const result=await Promise.race([pending,guard])
+  assert.ok(result,'status must return even if the storage transport ignores abort')
+  assert.equal(result.status,503)
+  assert.equal(signal.aborted,true)
+  assert.deepEqual(f.calls,['upt_current_session_context','upt_is_approved','user_error_reports'])
+  assert.deepEqual(f.jobs,[])
+ }finally{release(Response.json([]));await pending.catch(()=>{})}
 })
