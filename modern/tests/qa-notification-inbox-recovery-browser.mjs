@@ -7,9 +7,10 @@ import {megaOperationsResponse} from '../src/api/native-mega-operations-actions.
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
+const verifyAdminPayload=verifyPayload&&process.env.UPT_INBOX_ADMINISTRATION==='1'
 const verifyStall=process.env.UPT_INBOX_STALLED_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_INBOX_STALLED_READS_BEFORE==='1'
-const port=55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const port=verifyAdminPayload?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
@@ -56,6 +57,8 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
+   const assignments=verifyAdminPayload?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
+    [{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null}]
    let stage='list-error',listReads=0,samples=0,writes=0
    const pending=[], bulkRequests=[]
    let bulkReceipt=null
@@ -118,7 +121,7 @@ try{
      return r.fulfill({status:200,json:['badge-stall','bulk-row','badge-missing'].includes(stage)?[row]:[],headers})
     }
     const json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
-     key==='upt_is_admin'?false:key==='upt_my_portal_assignments'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
+     key==='upt_is_admin'?false:key==='upt_can_manage_administration'?verifyAdminPayload:key==='upt_my_portal_assignments'?assignments:
      key==='upt_notification_badge_count'&&stage==='badge-missing'?null:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     return r.fulfill({status:200,json,headers})
@@ -127,7 +130,8 @@ try{
    const inbox=page.locator('main').last()
    const retry=inbox.getByRole('link',{name:retryLabel,exact:true})
    const remove=inbox.getByRole('button',{name:removeLabel,exact:true})
-   for(const path of ['/notifications','/portals/promotion/notifications']){
+   const paths=verifyAdminPayload?['/portals/administration/modules/notifications']:['/notifications','/portals/promotion/notifications']
+   for(const path of paths){
     const url=origin+path+'?view=unread'
     if(verifyPayload){
      stage='badge-missing'
@@ -162,6 +166,10 @@ try{
      await inbox.getByRole('alert').filter({hasText:summaryErrorCopy[locale]}).waitFor().catch(async cause=>{
       throw new Error(JSON.stringify({url:page.url(),body:(await page.locator('body').innerText()).slice(0,600),listReads,samples}),{cause})
      })
+     const previousLocation=new URL(page.url())
+     assert.equal(previousLocation.pathname,path)
+     assert.equal(previousLocation.searchParams.get('view'),'unread')
+     assert.equal(previousLocation.searchParams.get('page'),'1')
      assert.equal(await remove.count(),0)
      stage='ok'
      await (mobile?retry.tap():retry.click())

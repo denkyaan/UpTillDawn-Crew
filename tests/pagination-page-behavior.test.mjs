@@ -7,6 +7,7 @@ import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
+import {confirmedNotificationInboxPage,confirmedNotificationInboxSample} from '../lib/notification-inbox-read.ts'
 import {confirmedPushUnreadCount} from '../lib/push-security.ts'
 import {withRequestDeadline} from '../lib/request-deadline.ts'
 import {listPage,escapeLikeSearch} from '../lib/list-query.ts'
@@ -34,7 +35,7 @@ function database(target){
      const start=range?.[1]??0
      const data=table===target&&range?Array.from({length:range[2]-start+1},(_,n)=>{
       const index=start+n
-      return {id:'00000000-0000-4000-8000-'+String(index).padStart(12,'0'),name:'Item '+index,title:'Item '+index,description:'Details',kind:'supplier',event_id:null,status:'NOT STARTED',created_at:'2026-11-07T10:00:00Z',user_id:userId,read_at:null,link:null,confirmed_at:null,portal_scope:'promotion',tasks:{id:'10000000-0000-4000-8000-'+String(index).padStart(12,'0'),title:'Item '+index,description:'Details',event_id:null,promotion_only:true}}
+      return {id:'00000000-0000-4000-8000-'+String(index).padStart(12,'0'),name:'Item '+index,title:'Item '+index,body:null,description:'Details',kind:'supplier',event_id:null,status:'NOT STARTED',created_at:'2026-11-07T10:00:00Z',user_id:userId,read_at:null,link:null,confirmed_at:null,portal_scope:'promotion',tasks:{id:'10000000-0000-4000-8000-'+String(index).padStart(12,'0'),title:'Item '+index,body:null,description:'Details',event_id:null,promotion_only:true}}
      }):[]
      return Promise.resolve({data,error:null,count:table===target?1000:0}).then(resolve)
     }
@@ -52,6 +53,7 @@ function loadPage(path,db){
  const mocks={
   '@/lib/request-deadline':{withRequestDeadline},
   '@/lib/push-security':{confirmedPushUnreadCount},
+  '@/lib/notification-inbox-read':{confirmedNotificationInboxPage,confirmedNotificationInboxSample},
   '@/lib/list-query':{listPage,escapeLikeSearch},
   '@/lib/promotion-task-observations':{observePromotionTaskList,observePromotionEvidenceList},
   '@/lib/actions/auth':{getCurrentUser:async()=>user},
@@ -117,7 +119,7 @@ function renderedText(node){
  if(!node||typeof node!=='object')return ''
  return renderedText(node.props?.children)
 }
-async function renderInbox(rows,count,scope='promotion'){
+async function renderInbox(rows,count,scope='promotion',pageNumber='1',sampleRow={read_at:'2026-03-08T10:00:00Z'}){
  let samples=0
  const db={
   auth:{getUser:async()=>({data:{user:{id:userId}},error:null})},
@@ -126,7 +128,7 @@ async function renderInbox(rows,count,scope='promotion'){
    assert.equal(table,'crew_notifications')
    let sample=false
    const query=new Proxy({}, {get(_t,key){
-    if(key==='then')return resolve=>Promise.resolve({data:sample?{read_at:'2026-03-08T10:00:00Z'}:rows,error:null}).then(resolve)
+    if(key==='then')return resolve=>Promise.resolve({data:sample?sampleRow:rows,error:null}).then(resolve)
     if(key==='select')return fields=>{sample=fields==='read_at';if(sample)samples++;return query}
     return ()=>query
    }})
@@ -134,7 +136,7 @@ async function renderInbox(rows,count,scope='promotion'){
   },
  }
  const page=loadPage(inboxPage,db)
- const tree=await page({searchParams:Promise.resolve({page:'1',view:'unread',scope})})
+ const tree=await page({searchParams:Promise.resolve({page:pageNumber,view:'unread',scope})})
  return {tree,nodes:elements(tree),samples}
 }
 test('inbox does not clear a badge or fabricate a zero when the count is unconfirmed',async()=>{
@@ -155,11 +157,21 @@ test('inbox does not clear a badge or fabricate a zero when the count is unconfi
  }
 })
 test('inbox does not present a missing or malformed page as proof of no unread rows',async()=>{
- for(const rows of [null,undefined,{}]){
-  const {nodes,tree,samples}=await renderInbox(rows,2,'administration')
+ for(const rows of [null,undefined,{},[null],[{}]]){
+  const {nodes,tree,samples}=await renderInbox(rows,2,'administration','2')
   assert.ok(nodes.some(node=>node.props?.role==='alert'))
   assert.ok(!renderedText(tree).includes('No unread notifications.'))
   assert.equal(samples,0,'avoid deriving bulk actions from an invalid page')
   assert.ok(!nodes.some(node=>typeof node.props?.action==='function'))
+  const hrefs=nodes.map(node=>node.props?.href)
+  assert.ok(hrefs.includes('/portals/administration/modules/notifications?page=1&view=unread&scope=administration'))
+  assert.ok(!hrefs.includes('/portals/administration/modules/notifications?page=3&view=unread&scope=administration'))
  }
+})
+test('an invalid inbox sample does not expose a bulk removal button or disable page recovery',async()=>{
+ const {nodes,tree,samples}=await renderInbox([],0,'promotion','2',{})
+ assert.equal(samples,1)
+ assert.match(renderedText(tree),/Could not check the status of your entire inbox/)
+ assert.ok(!nodes.some(node=>typeof node.props?.action==='function'))
+ assert.ok(nodes.some(node=>node.props?.href==='/portals/promotion/notifications?page=1&view=unread&scope=promotion'))
 })
