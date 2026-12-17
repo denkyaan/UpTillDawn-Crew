@@ -16,7 +16,8 @@ test('admin inventory exposes permanent pre-event workplace catalog',async()=>{
 
 test('new events inherit master workplaces and inventory',async()=>{
   const actions=await read('lib/actions/events.ts')
-  assert.match(actions,/select\('id'\)\.single\(\)/)
+  assert.match(actions,/select\('id'\)\.retry\(false\)\.abortSignal\(signal\)\.single\(\)/)
+  assert.match(actions,/tryEventWorkplaceSetup\(\(\)=>s\.rpc\('upt_sync_workplace_catalog_to_event',\{p_event:receipt\}\)\)/)
   assert.match(actions,/upt_sync_workplace_catalog_to_event/)
   assert.match(actions,/revalidatePath\('\/inventory'\)/)
 })

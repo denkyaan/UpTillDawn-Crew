@@ -48,12 +48,28 @@ function fixture(t){
    return Object.assign(pending,{retry(value){assert.equal(value,false);return pending},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return pending}})
   },
   from(table){return {insert(value){calls.push([table,value]);return {select(field){
-   assert.equal(field,'id');return {single:async()=>state.insert}
+   assert.equal(field,'id');let once=false,bounded=false
+   const q={retry(value){assert.equal(value,false);once=true;return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);bounded=true;return q},
+    single:async()=>{assert.equal(once&&bounded,true);return state.insert}};return q
   }}}}},
  }}
  t.after(()=>delete globalThis.__eventReceiptFixture)
  return {state,calls,paths,success,redirects,imported}
 }
+
+test('a known create rejection is retryable without claiming success, but an interrupted write is unknown',async t=>{
+ const x=fixture(t)
+ x.state.insert={data:null,error:{code:'23505',message:'PRIVATE diagnostic'}}
+ assert.deepEqual(await actions.createEvent(form(fields)),{code:'event_create_rejected'})
+ assert.deepEqual(x.paths,[])
+ x.state.insert={data:null,error:{code:'57014'}}
+ await assert.rejects(actions.createEvent(form(fields)),/kon niet worden bevestigd/)
+ assert.equal(x.calls.filter(([name])=>name==='events').length,2)
+ assert.equal(x.calls.some(([name])=>name==='upt_sync_workplace_catalog_to_event'),false)
+ x.state.insert={data:{id:event},error:null}
+ assert.deepEqual(await actions.createEvent(form(fields)),{saved:true})
+ assert.equal(x.calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event').length,1)
+})
 
 test('invalid creation receipt is not a successful create and never starts workplace setup',async t=>{
  const x=fixture(t)
@@ -134,10 +150,10 @@ test('replacing a typed address with imported metadata never keeps old location 
 })
 test('invalid dates, a late deadline, incomplete coordinates and unauthorized users perform no event writes',async t=>{
  const x=fixture(t)
- await assert.rejects(actions.createEvent(form({...fields,end_at:start})),/Einde moet na begin/)
- await assert.rejects(actions.createEvent(form({...fields,registration_deadline:end})),/aanmelddeadline/)
- await assert.rejects(actions.createEvent(form({...fields,latitude:'51.0'})),/geldige locatie/)
- await assert.rejects(actions.createEvent(form({name:'Fixture'})),/Vul start- en einduur/)
+ assert.deepEqual(await actions.createEvent(form({...fields,end_at:start})),{code:'event_edit_dates'})
+ assert.deepEqual(await actions.createEvent(form({...fields,registration_deadline:end})),{code:'event_edit_deadline'})
+ assert.deepEqual(await actions.createEvent(form({...fields,latitude:'51.0'})),{code:'event_edit_invalid'})
+ assert.deepEqual(await actions.createEvent(form({name:'Fixture'})),{code:'event_edit_dates'})
  assert.deepEqual(await actions.applyEventTemplate(form({template_id:template,...fields,end_at:start})),{code:'event_template_dates'})
  x.state.admin=false
  await assert.rejects(actions.createEvent(form(fields)),/Geen toegang/)

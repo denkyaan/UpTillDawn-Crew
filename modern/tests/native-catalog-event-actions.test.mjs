@@ -282,7 +282,7 @@ test("malformed data, invalid capacity, forged action, and cross-site requests f
  for(const [[name],fields]of invalid){
   const key=id(name),f=fixture()
   const r=await nativeCatalogActionResponse(post(key,fields),f.db,key)
-  const formError=name==='events.ts#captureEventTemplate'?'event_template_sections':name==='events.ts#applyEventTemplate'?'event_template_dates':null
+  const formError=name==='events.ts#captureEventTemplate'?'event_template_sections':name==='events.ts#applyEventTemplate'?'event_template_dates':name==='uptilldawn.ts#duplicateEvent'?'event_edit_invalid':null
   assert.equal(r.status,formError?200:422,name)
   if(formError){
    const body=await r.json()
@@ -296,11 +296,11 @@ test("DB error responses redact SQL messages and never claim successful writes",
  for(const [name,fields]of cases){
   const key=id(name),f=fixture({businessError:{message:"SECRET_SQL_INTERNAL",code:"P0001"}})
   const r=await nativeCatalogActionResponse(post(key,fields),f.db,key)
-  if(name==="events.ts#captureEventTemplate"||name==="events.ts#applyEventTemplate"){
+  if(name==="events.ts#captureEventTemplate"||name==="events.ts#applyEventTemplate"||name==="uptilldawn.ts#duplicateEvent"){
    assert.equal(r.status,200,name)
    const result=await r.json()
    assert.equal(result.refresh,false)
-   assert.deepEqual(decode(result.value,new FormData()),{code:"event_template_rejected"})
+   assert.deepEqual(decode(result.value,new FormData()),{code:name==="uptilldawn.ts#duplicateEvent"?"event_create_rejected":"event_template_rejected"})
    assert.doesNotMatch(JSON.stringify(result),/SECRET/)
    continue
   }

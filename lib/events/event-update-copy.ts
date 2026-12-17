@@ -22,3 +22,14 @@ export function eventTemplateCopy(locale:SupportedUiLocale){
  const [event_template_invalid,event_template_sections,event_template_dates,event_template_rejected]=templateCopy[locale]
  return {...platformOperationCopy(locale),errors:{event_template_invalid,event_template_sections,event_template_dates,event_template_rejected}}
 }
+
+const eventCreationRejection={
+ nl:'Het evenement is niet opgeslagen. Controleer je rechten en invoer en probeer opnieuw.',
+ fr:'L’événement n’a pas été enregistré. Vérifiez vos droits et les données, puis réessayez.',
+ en:'The event was not saved. Check your access and the entered details, then try again.',
+ de:'Die Veranstaltung wurde nicht gespeichert. Prüfe deinen Zugriff und deine Eingaben und versuche es erneut.',
+} as const
+export function eventCreateCopy(locale:SupportedUiLocale){
+ const base=eventUpdateCopy(locale)
+ return {...base,errors:{...base.errors,event_edit_dates:templateCopy[locale][2],event_create_rejected:eventCreationRejection[locale]}}
+}

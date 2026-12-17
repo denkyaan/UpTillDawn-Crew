@@ -1,3 +1,4 @@
+import {EventCreateFormError,parseEventDuplicate} from '../shared/event-create-form.ts'
 // Sixth disabled Main-QA action wave: original catalog maintenance, event
 // templates, event duplication/archive aliases and checklist creation.
 // The original Next UI and production remain unchanged; Hono writes stay OFF.
@@ -38,7 +39,6 @@ const uuid=z.string().uuid()
 const title=z.string().trim().min(1).max(200)
 const nonnegative=z.coerce.number().int().min(0).max(10000)
 const stock=z.coerce.number().int().min(0).max(100000)
-const date=z.string().datetime({offset:true})
 type Command={rpc:string;args:Record<string,unknown>;post?:"sync-future"|"sync-created"|"read-workplace"}
 const noStore={"Cache-Control":"private, no-store"}
 const fail=(status:number,code:string)=>Response.json({
@@ -55,12 +55,6 @@ function capacity(fd:FormData){
  return {
   p_minimum_staff:minimum,p_target_staff:target,p_maximum_staff:maximum
  }
-}
-function span(fd:FormData){
- const start=date.parse(fd.get("start_at"))
- const end=date.parse(fd.get("end_at"))
- if(Date.parse(end)<=Date.parse(start))throw Error("End must follow start")
- return {p_start:start,p_end:end}
 }
 const optional=(fd:FormData,key:string,max:number)=>
  String(fd.get(key)||"").trim().slice(0,max)||undefined
@@ -102,11 +96,7 @@ export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Com
   case "lib/actions/events.ts#applyEventTemplate":
    return {rpc:"upt_apply_event_template_v2",post:"sync-created",args:parseTemplateApply(fd)}
   case "lib/actions/uptilldawn.ts#duplicateEvent":
-   return {rpc:"upt_duplicate_event",args:{
-    p_event:uuid.parse(fd.get("event_id")),
-    p_name:title.parse(fd.get("name")),
-    ...span(fd)
-   }}
+   return {rpc:"upt_duplicate_event",args:parseEventDuplicate(fd)}
   case "lib/actions/uptilldawn.ts#archiveEvent":
   case "lib/actions/uptilldawn.ts#deleteEvent":
    return {rpc:"upt_archive_event",args:{p_event:uuid.parse(fd.get("event_id"))}}
@@ -203,7 +193,7 @@ export async function nativeCatalogActionResponse(
    ?{data:await requireChecklistCreation(()=>db.rpc(command.rpc,command.args)),error:null}
    :await db.rpc(command.rpc,command.args)
   const {data,error}=outcome
-  if(templateCommand&&!error&&!data)return Response.json({value:encode({code:"event_template_rejected"},new FormData()),refresh:false},{headers:noStore})
+  if(newConfiguration&&!error&&!data)return Response.json({value:encode({code:templateCommand?"event_template_rejected":"event_create_rejected"},new FormData()),refresh:false},{headers:noStore})
   if(error||((newConfiguration||newCatalogEntry||command.post==="read-workplace")&&!data))return fail(422,"action_failed")
   if(command.post==="sync-created"){
    if(!data)return fail(422,"action_failed")
@@ -213,9 +203,9 @@ export async function nativeCatalogActionResponse(
     redirect:eventWorkplaceRecoveryPath(args[0].get("event_workspace"),eventId,true)
    },{headers:noStore})
   }else if(command.post==="sync-future")return nativeCatalogSyncResponse(db,false)
-  return Response.json({value:encode(templateCommand?{saved:true}:undefined,new FormData()),refresh:true},{headers:noStore})
+  return Response.json({value:encode(newConfiguration?{saved:true}:undefined,new FormData()),refresh:true},{headers:noStore})
  }catch(error){
-  if(error instanceof EventTemplateFormError)return Response.json({value:encode({code:error.code},new FormData()),refresh:false},{headers:noStore})
+  if(error instanceof EventTemplateFormError||error instanceof EventCreateFormError)return Response.json({value:encode({code:error.code},new FormData()),refresh:false},{headers:noStore})
   if(error instanceof WorkplaceCatalogCreationUnconfirmed)return workplaceCatalogCreationUnconfirmedResponse(request)
   if(error instanceof EventConfigurationUnconfirmed)return eventConfigurationUnconfirmedResponse(request)
   return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):fail(422,"action_failed")

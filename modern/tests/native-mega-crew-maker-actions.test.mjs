@@ -159,7 +159,14 @@ test("both event creation forms persist the registration deadline and participan
   ]){
    const f=fixture()
    const r=await megaCrewEventResponse(post(name,{...fields,...extras}),f.db,id(name))
-   assert.equal(r.status,422,name)
+   const legacy=name.startsWith("uptilldawn")
+   assert.equal(r.status,legacy?422:200,name)
+   if(!legacy){
+    const body=await r.json()
+    assert.equal(body.refresh,false)
+    const expected=extras.registration_deadline==="2026-12-01T15:01:00Z"?"event_edit_deadline":"event_edit_invalid"
+    assert.deepEqual(decode(body.value,new FormData()),{code:expected})
+   }
    assert.equal(f.calls.some(x=>x[0]==="insert"),false,name)
   }
  }
@@ -183,7 +190,9 @@ test("event creation preserves exactly one save and focuses recovery on transpor
  }
  const ok=fixture()
  const result=await megaCrewEventResponse(post(name,fields),ok.db,action)
- assert.deepEqual(await result.json(),{value:["undefined"],refresh:true})
+ const resultBody=await result.json()
+ assert.equal(resultBody.refresh,true)
+ assert.deepEqual(decode(resultBody.value,new FormData()),{saved:true})
 })
 test("responsible assignment and demotion use exactly one atomic signed RPC and fail closed",async()=>{
  for(const [name,assign] of [["uptilldawn.ts#assignResponsible",true],["uptilldawn.ts#demoteResponsibleToStaff",false]]){

@@ -9,7 +9,7 @@ const saved={nl:'Taak opgeslagen.',fr:'Tâche enregistrée.',en:'Task saved.',de
 const refresh={nl:'Taken opnieuw laden',fr:'Recharger les tâches',en:'Reload tasks',de:'Aufgaben neu laden'}
 
 type WriteFormProps={
- createAction:(form:FormData)=>Promise<unknown>;children:ReactNode;className?:string
+ createAction:(form:FormData)=>Promise<unknown>;children:ReactNode;className?:string;id?:string
  submitLabel:string;submitClassName:string;keepValues?:boolean;timeoutMs?:number;disabled?:boolean
 }
 type FormMessages={saved:string;unknown:string;refresh:string;errors?:Readonly<Record<string,string>>}
@@ -19,7 +19,7 @@ export function TaskCreateForm({locale,...props}:WriteFormProps&{locale:Supporte
  return <ConfirmedWriteForm {...props} messages={{saved:saved[locale],unknown:driverTripSaveCopy[locale],refresh:refresh[locale]}}/>
 }
 
-export function ConfirmedWriteForm({createAction,children,className,submitLabel,submitClassName,keepValues=false,timeoutMs,disabled=false,messages}:WriteFormProps&{messages:FormMessages}){
+export function ConfirmedWriteForm({createAction,children,className,id,submitLabel,submitClassName,keepValues=false,timeoutMs,disabled=false,messages}:WriteFormProps&{messages:FormMessages}){
  const busy=useRef(false)
  const blocked=useRef(false)
  const [state,setState]=useState<Feedback>('ready')
@@ -50,7 +50,7 @@ export function ConfirmedWriteForm({createAction,children,className,submitLabel,
   blocked.current=true
   setState('unconfirmed')
  }
- return <form method="post" onSubmit={submit} className={className} aria-busy={state==='saving'}>
+ return <form id={id} method="post" onSubmit={submit} className={className} aria-busy={state==='saving'}>
   <fieldset className="contents" disabled={state==='saving'}>{children}</fieldset>
   <button type="submit" className={submitClassName} disabled={disabled||state==='saving'||state==='unconfirmed'}>{submitLabel}</button>
   {state==='saved'&&<p data-no-translate role="status" className="md:col-span-2">{messages.saved}</p>}

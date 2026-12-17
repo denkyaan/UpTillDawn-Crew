@@ -1,5 +1,6 @@
 'use server'
 
+import {EventCreateFormError,parseEventDuplicate} from '../../modern/src/shared/event-create-form.ts'
 import {confirmCrewAction} from '@/lib/crew/crew-confirmation-receipt'
 import {confirmHandoverWrite,handoverSaveCopy} from '@/lib/operations/handover-save-receipt'
 import {insertWorkplace,saveWorkplace} from '@/lib/crew/workplace-maintenance'
@@ -1047,13 +1048,14 @@ export async function archiveEvent(fd:FormData){
 }
 export async function duplicateEvent(fd:FormData){
  const {s}=await adminClient()
- const [start,end]=dates(fd,'start_at','end_at')
- const sourceId=uuid.parse(fd.get('event_id')),name=text.parse(fd.get('name'))
- const created=await confirmEventConfiguration(signal=>s.rpc('upt_duplicate_event',{
-  p_event:sourceId,p_name:name,p_start:start,p_end:end,
- }).abortSignal(signal),{sourceId})
- if(!created)throw new Error('Evenement dupliceren mislukt.')
+ let values
+ try{values=parseEventDuplicate(fd)}
+ catch(error){if(error instanceof EventCreateFormError)return {code:error.code};throw error}
+ const created=await confirmEventConfiguration(signal=>s.rpc('upt_duplicate_event',values).retry(false).abortSignal(signal),
+  {sourceId:values.p_event})
+ if(!created)return {code:'event_create_rejected'} as const
  await revalidatePath('/events');await markSaveSuccess('event_duplicated')
+ return {saved:true} as const
 }
 export async function createEventDocument(fd:FormData){
  const {s,user,profile}=await approvedClient()

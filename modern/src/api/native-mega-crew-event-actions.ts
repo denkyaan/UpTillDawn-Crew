@@ -1,7 +1,8 @@
+import {EventCreateFormError,eventRowReceipt,parseEventCreate} from '../shared/event-create-form.ts'
 import {insertWorkplace,saveWorkplace} from "../../../lib/crew/workplace-maintenance.ts"
 import {PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
 import {parseWorkplaceCreation,parseWorkplaceUpdate} from "../shared/workplace-update-form.ts"
-import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedMessage} from '../../../lib/events/event-configuration-receipt.ts'
+import {confirmEventConfiguration,confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedMessage,eventConfigurationUnconfirmedResponse} from '../../../lib/events/event-configuration-receipt.ts'
 // Eighth source-exact original action wave: event creation, safe staffing,
 // responsible coverage and lifecycle state. Same screens; QA writes disabled.
 import {z} from "zod"
@@ -30,7 +31,6 @@ const ids=new Set<string>(megaCrewEventActionIds)
 export const megaCrewEventAllowed=(id:string|null):id is MegaCrewEventId=>typeof id==="string"&&ids.has(id)
 const title=z.string().trim().min(1).max(200)
 const datetime=z.string().datetime({offset:true})
-const num=(max=10000)=>z.coerce.number().int().min(0).max(max)
 const fail=(msg="action_failed")=>failure(422,msg)
 const requireValid=(result:{error:unknown})=>{if(result.error)throw Error("Original database write rejected")}
 function dates(fd:FormData,from:string,to:string){
@@ -38,49 +38,23 @@ function dates(fd:FormData,from:string,to:string){
  if(Date.parse(end)<=Date.parse(start))throw Error("End must follow start")
  return [start,end] as const
 }
-function location(fd:FormData,override?:{venue?:string|null;address?:string|null}){
- const venue=String(override?.venue??fd.get("venue")??"").trim().slice(0,200)
- const address=String(override?.address??fd.get("address")??"").trim().slice(0,500)
- const latRaw=override?.address||override?.venue?"":String(fd.get("latitude")||"").trim()
- const lonRaw=override?.address||override?.venue?"":String(fd.get("longitude")||"").trim()
- const latitude=latRaw?z.coerce.number().min(-90).max(90).parse(latRaw):null
- const longitude=lonRaw?z.coerce.number().min(-180).max(180).parse(lonRaw):null
- if((latitude===null)!==(longitude===null))throw Error("Invalid geographic location")
- return {venue,address,latitude,longitude}
-}
 function memberRole(role:string){
  return role==="responsible_lead"?"responsible_lead":role==="admin"?"admin":"employee"
 }
-async function makeEvent(fd:FormData,db:any,actor:string,variant:"events"|"uptilldawn"){
+async function makeEvent(fd:FormData,db:any,actor:string,variant:"events"|"uptilldawn",signal:AbortSignal){
  const fb=String(fd.get("facebook_event_url")||"").trim()
  const imported=fb?await fetchFacebookEventInfo(fb):null
- const name=title.parse(imported?.name||String(fd.get("name")||"").trim())
- const start=imported?.startAt||(String(fd.get("start_at")||"").trim()?
-  datetime.parse(fd.get("start_at")):null)
- const end=imported?.endAt||(String(fd.get("end_at")||"").trim()?
-  datetime.parse(fd.get("end_at")):null)
- if(!start||!end||Date.parse(end)<=Date.parse(start))throw Error("Invalid event time")
- const place=location(fd,{venue:imported?.venue||undefined,address:imported?.address||undefined})
- const row:Record<string,unknown>={
-  name,...place,start_at:start,end_at:end,start_date:start,end_date:end,
-  facebook_event_url:fb?(imported?.sourceUrl||fb):null,
-  checkin_radius_m:z.coerce.number().int().min(10).max(10000).parse(fd.get("radius")||100),
-  created_by:actor
+ const {image_url,...row}=parseEventCreate(fd,actor,imported,fb)
+ if(variant==="uptilldawn"){
+  requireValid(await db.from("events").insert(row))
+  return done()
  }
- const reg=String(fd.get("registration_deadline")||"").trim()
- const deadline=reg?datetime.parse(reg):start
- if(Date.parse(deadline)>Date.parse(start))throw Error("Registration cutoff after start")
- const capacity=String(fd.get("max_joiners")||"").trim()
- row.registration_deadline=deadline
- row.max_joiners=capacity?num().min(1).parse(capacity):null
- if(variant==="events")row.image_url=imported?.imageUrl||null
- if(variant==="events"){
-  const {data,error}=await db.from("events").insert(row).select("id").single()
-  if(error||!data)throw Error("Event insertion failed")
-  const eventId=uuid(data.id)
-  const setupComplete=await tryEventWorkplaceSetup(()=>db.rpc("upt_sync_workplace_catalog_to_event",{p_event:eventId}))
-  if(!setupComplete)return eventWorkplaceRecoveryPath(fd.get("event_workspace"),eventId,true)
- }else requireValid(await db.from("events").insert(row))
+ const eventId=await confirmEventConfiguration(async deadline=>eventRowReceipt(await db.from("events").insert({...row,image_url})
+  .select("id").retry(false).abortSignal(deadline).single()),{signal})
+ if(!eventId)return done({code:"event_create_rejected"},false)
+ const setupComplete=await tryEventWorkplaceSetup(()=>db.rpc("upt_sync_workplace_catalog_to_event",{p_event:eventId}))
+ if(!setupComplete)return redirect(eventWorkplaceRecoveryPath(fd.get("event_workspace"),eventId,true))
+ return done({saved:true})
 }
 async function addMember(fd:FormData,db:any,bulk:boolean){
  const event=uuid(fd.get("event_id"))
@@ -142,12 +116,8 @@ export async function megaCrewEventResponse(
  const action=selected.split("#")[1]
  try{
   switch(action){
-   case "createEvent":{
-    const recovery=await makeEvent(fd,client,actor.id,
-     selected.startsWith("lib/actions/events.ts")?"events":"uptilldawn")
-    if(recovery)return redirect(recovery)
-    break
-   }
+   case "createEvent":return await makeEvent(fd,client,actor.id,
+    selected.startsWith("lib/actions/events.ts")?"events":"uptilldawn",req.signal)
    case "archiveEventWithState":
    case "restoreEventWithState":{
     const event=uuid(fd.get("event_id"))
@@ -198,6 +168,9 @@ export async function megaCrewEventResponse(
   }
   return done()
  }catch(error){
+  if(error instanceof EventCreateFormError)
+   return selected==="lib/actions/events.ts#createEvent"?done({code:error.code},false):fail()
+  if(error instanceof EventConfigurationUnconfirmed)return eventConfigurationUnconfirmedResponse(req)
   if(error instanceof PlatformOperationFailure)return platformOperationFailure(req,error)
   if(error instanceof ResponsibleAssignmentFailure)return responsibleAssignmentFailure(req,error)
   if(selected.endsWith("WithState"))

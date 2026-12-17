@@ -3,7 +3,7 @@ import {operationalClock} from '@/lib/events/operational-clock'
 import Link from 'next/link'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
 import {workplaceMaintenanceCopy} from '@/lib/crew/workplace-maintenance'
-import {eventTemplateCopy,eventUpdateCopy} from '@/lib/events/event-update-copy'
+import {eventCreateCopy,eventTemplateCopy,eventUpdateCopy} from '@/lib/events/event-update-copy'
 import { DateInput } from '@/components/crew/date-input'
 import { AdminOnly } from '@/components/auth/admin-only'
 import { GeoapifyPlaceFields } from '@/components/events/geoapify-place-fields'
@@ -172,7 +172,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     {!eventsResult.error&&!availabilityKnown&&retryRead(recoveryCopy.availability)}
     {!eventsResult.error&&user.isAdmin&&!workplaceListKnown&&retryRead(workplaceCopy.unavailable)}
     {focusedArchiveId&&archiveCenter}
-    {user.isAdmin&&<AdminOnly><form id="event-aanmaken" action={createEvent} className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
+    {user.isAdmin&&<AdminOnly><ConfirmedWriteForm id="event-aanmaken" createAction={createEvent} messages={eventCreateCopy(locale)} timeoutMs={25000} submitLabel="EVENEMENT AANMAKEN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold disabled:opacity-50" className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
       <input type="hidden" name="event_workspace" value={workspace}/>
       <FacebookEventField/>
       <div className="rounded-xl border p-3">
@@ -190,8 +190,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
         </div>
       </div>
       <p className="text-xs text-muted-foreground">Bij een openbare Facebook-link worden gevonden naam, locatie en evenementuren automatisch gebruikt. Ontbrekende gegevens worden uit de handmatige velden genomen.</p>
-      <button className="rounded-xl bg-violet-600 p-3 font-bold">EVENEMENT AANMAKEN</button>
-    </form></AdminOnly>}
+    </ConfirmedWriteForm></AdminOnly>}
 
     {user.isAdmin&&<AdminOnly><section className="space-y-4 rounded-2xl border p-4">
       <div>
@@ -485,13 +484,12 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
 
             <details className="rounded-xl border p-3">
               <summary className="cursor-pointer font-semibold">Evenement dupliceren</summary>
-              <form action={duplicateEvent} className="mt-3 grid gap-2">
+              <ConfirmedWriteForm createAction={duplicateEvent} messages={eventCreateCopy(locale)} timeoutMs={15000} submitLabel="Configuratie kopiëren" submitClassName="rounded-xl border p-3 disabled:opacity-50" className="mt-3 grid gap-2">
                 <input type="hidden" name="event_id" value={event.id}/>
                 <input name="name" required maxLength={200} defaultValue={`${event.name} — kopie`} className={input}/>
                 <DateInput name="start_at"/>
                 <DateInput name="end_at"/>
-                <button className="rounded-xl border p-3">Configuratie kopiëren</button>
-              </form>
+              </ConfirmedWriteForm>
             </details>
 
             <ArchiveEventButton eventId={event.id} eventName={event.name} eventStatus={event.status}/>
