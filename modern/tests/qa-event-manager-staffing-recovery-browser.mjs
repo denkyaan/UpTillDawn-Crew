@@ -59,7 +59,7 @@ try {
       key==='upt_is_admin'?admin:key==='upt_can_manage_administration'?admin:
       key==='upt_my_portal_assignments'&&admin?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
       key==='event_members'?[{event_id:eventId,user_id:workerId}]:
-      key==='event_availability'?[{event_id:eventId,user_id:admin?workerId:actorId,response:'can',setup_available:true,breakdown_available:false,queue_joined_at:null}]:
+      key==='event_availability'?[{event_id:eventId,user_id:admin?workerId:actorId,response:'can',setup_available:null,breakdown_available:null,queue_joined_at:null}]:
       key==='upt_visible_operational_profiles'?[{id:workerId,full_name:'Synthetic colleague',preferred_workplace_id:null}]:
       key==='workplaces'?[{id:'4c1b6201-4044-478e-b90f-c1f4195ebfc3',name:'Synthetic workplace',is_active:true,event_id:eventId}]:
       key==='events'?[event]:key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]

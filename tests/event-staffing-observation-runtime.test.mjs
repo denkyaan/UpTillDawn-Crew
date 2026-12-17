@@ -15,10 +15,11 @@ test('event membership distinguishes an empty roster, an invalid row and a dupli
 
 test('event availability only accepts known signed responses, queue order and the expected worker',()=>{
  assert.deepEqual(observeEventAvailability(read([]),pair.user_id),[])
- for(const row of [availability,{...availability,response:'cannot',queue_joined_at:'2034-01-03T08:00:00Z'}])
+ for(const row of [availability,{...availability,response:'cannot',queue_joined_at:'2034-01-03T08:00:00Z'},
+   {...availability,setup_available:null,breakdown_available:null}])
   assert.deepEqual(observeEventAvailability(read([row]),pair.user_id),[row])
  for(const row of [
-  {...availability,response:'pending'},{...availability,setup_available:null},{...availability,breakdown_available:0},
+  {...availability,response:'pending'},{...availability,setup_available:undefined},{...availability,breakdown_available:0},
   {...availability,queue_joined_at:'not a date'},{...availability,user_id:'cccccccc-cccc-4ccc-8ccc-cccccccccccc'},
  ])assert.equal(observeEventAvailability(read([row]),pair.user_id),null)
  assert.equal(observeEventAvailability(read([availability,availability])),null)
