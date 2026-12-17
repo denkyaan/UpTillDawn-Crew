@@ -25,7 +25,7 @@ test("a bad fix, long gap, or discontinuous jump cannot become a recorded trip",
 test("stop path does not borrow estimates or a track from a previous browser mount",()=>{
  const source=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8")
  const ops=source("app/(app)/operations/operations-client.tsx")
- assert.match(ops,/tracking\.current=startDriverMileage\(startedRideId/)
+ assert.match(ops,/initial\.id===exactId[\s\S]{0,80}tracking\.current=startDriverMileage\(exactId,initial\.point\)/)
  const stop=ops.slice(ops.indexOf('async function stopDriving()'),ops.indexOf('async function returning()'))
  assert.match(stop,/const \{id\}=activeDriving/)
  assert.match(stop,/current\?\.rideId===id\?measuredDriverKm\(addDriverFix\(current,fix\(pos\)\),id\):undefined/)

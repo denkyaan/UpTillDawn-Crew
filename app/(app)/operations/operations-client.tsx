@@ -381,7 +381,12 @@ function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving
  const latitude=eventPoint?.latitude,longitude=eventPoint?.longitude
  const selected=tasks.find(task=>task.task_id===(activeDriving?.task_id??taskId))
  const startable=tasks.filter(task=>driverMayStart(task.status))
- const startedDuringThisMount=useRef(new Set<string>())
+ const startFix=useRef<{id:string;point:{latitude:number;longitude:number;accuracy:number;timestamp:number}}|null>(null)
+ const [startFeedback,setStartFeedback]=useState<{task:string;id:string|null;phase:'unknown'|'available'|'active'|'complete'}|null>(null)
+ const attemptedTask=tasks.find(task=>task.task_id===startFeedback?.task)
+ const startPending=Boolean(startFeedback&&startFeedback.phase!=='available'&&
+  (startFeedback.phase!=='complete'||(!endedRides.some(ride=>ride.id===startFeedback.id)&&attemptedTask?.status!=='completed')))
+ const showStartFeedback=!activeDriving&&startFeedback&&selected?.task_id===startFeedback.task
  const [stopFeedback,setStopFeedback]=useState<{id:string;phase:'unknown'|'active'|'closed'|'complete'}|null>(null)
  const stopPhase=stopFeedback?.id===rideId?stopFeedback?.phase:undefined
  const stopHeld=stopPhase==='unknown'||stopPhase==='closed'||stopPhase==='complete'
@@ -446,22 +451,30 @@ function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving
  }
  const readStatus=(task:string,signal:AbortSignal)=>s.from('driver_task_details').select('task_id,status').eq('task_id',task)
   .retry(false).abortSignal(signal).maybeSingle()
- async function readTrip(rideId:string,task:string){
+ async function readTripState(rideId:string|null,task:string){
   if(unavailable)throw Error('Driver context unavailable')
   // A stale selected task or displayed ride never authorizes recovery.
+  const query=s.from('driver_sessions').select(rideColumns).eq('user_id',userId).eq('work_session_id',activeSessionId).eq('event_id',eventId)
   const [identity,assignment,work,ride,details]=await withRequestDeadline(8_000,signal=>Promise.all([
    s.auth.getUser(),
    s.from('task_assignments').select('task_id,tasks!inner(event_id)').eq('task_id',task).eq('user_id',userId).eq('tasks.event_id',eventId).retry(false).abortSignal(signal).maybeSingle(),
    s.from('work_sessions').select('id').eq('id',activeSessionId).eq('user_id',userId).eq('event_id',eventId).is('ended_at',null).retry(false).abortSignal(signal).maybeSingle(),
-   s.from('driver_sessions').select(rideColumns).eq('id',rideId).eq('user_id',userId).eq('work_session_id',activeSessionId).eq('event_id',eventId).eq('task_id',task).retry(false).abortSignal(signal).maybeSingle(),
+   (rideId?query.eq('id',rideId).eq('task_id',task):query.is('ended_at',null)).retry(false).abortSignal(signal).maybeSingle(),
    readStatus(task,signal),
   ]))
   if(identity.error||identity.data.user?.id!==userId||assignment.error||assignment.data?.task_id!==task||
-   work.error||work.data?.id!==activeSessionId||ride.error||ride.data?.id!==rideId||details.error||details.data?.task_id!==task||
+   work.error||work.data?.id!==activeSessionId||ride.error||details.error||details.data?.task_id!==task||
    typeof details.data.status!=='string')throw Error('Driver recovery context denied')
+  if(ride.data===null)return {kind:'absent' as const,status:details.data.status}
+  if(!ride.data||typeof ride.data.id!=='string'||!ride.data.id||(rideId&&ride.data.id!==rideId))throw Error('Driver ride not confirmed')
   const phase=driverRidePhase(scopeFor(task),ride.data)
   if(!phase)throw Error('Driver ride phase unavailable')
-  return {ride:ride.data,status:details.data.status,phase}
+  return {kind:'ride' as const,ride:ride.data,status:details.data.status,phase}
+ }
+ async function readTrip(rideId:string,task:string){
+  const trip=await readTripState(rideId,task)
+  if(trip.kind!=='ride')throw Error('Driver ride missing')
+  return trip
  }
  async function finishRecovery(task:string,transition:DriverRecovery,trip:Awaited<ReturnType<typeof readTrip>>){
   if(trip.phase!==(transition==='driving'?'active':'closed'))throw Error('Driver ride not in expected phase')
@@ -476,17 +489,52 @@ function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving
  async function recoverTrip(rideId:string,task:string,transition:DriverRecovery){
   await finishRecovery(task,transition,await readTrip(rideId,task))
  }
+ async function verifyStart(id:string|null,task:string,allowStatusWrite:boolean){
+  let trip
+  try{
+   trip=await readTripState(id,task)
+   if(trip.kind==='absent'&&id&&!allowStatusWrite){
+    // No readable receipt for that ID is not proof this work session has no ride.
+    trip=await readTripState(null,task)
+    if(trip.kind==='ride'&&trip.ride.id!==id)return
+   }
+  }catch{return}
+  if(trip.kind==='absent'){
+   if(!allowStatusWrite&&driverMayStart(trip.status))setStartFeedback({task,id:null,phase:'available'})
+   return
+  }
+  if(trip.phase!=='active')return
+  const exactId=trip.ride.id,initial=startFix.current
+  if(initial&&initial.id===exactId){
+   tracking.current=startDriverMileage(exactId,initial.point)
+   startFix.current=null
+  }
+  if(trip.status==='driving'||trip.status==='at_passenger'||trip.status==='returning'){
+   setStartFeedback({task,id:exactId,phase:'complete'})
+   return
+  }
+  setStartFeedback({task,id:exactId,phase:'active'})
+  if(!allowStatusWrite)return
+  try{
+   await finishRecovery(task,'driving',trip)
+   const {data,error}=await withRequestDeadline(8_000,signal=>readStatus(task,signal))
+   if(!error&&data?.task_id===task&&data.status==='driving')setStartFeedback({task,id:exactId,phase:'complete'})
+  }catch{/* The confirmed active ride is never started again. */}
+ }
  async function startDriving(){
-  if(unavailable||activeDriving||!selected||!driverMayStart(selected.status)||startedDuringThisMount.current.has(selected.task_id))return
+  if(unavailable||activeDriving||!selected||!driverMayStart(selected.status)||startPending)return
   const task=selected.task_id
   const pos=await locate()
-  const {data:startedRideId,error}=await s.rpc("upt_start_driving",{p_work_session:activeSessionId,p_task:task,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_expected_km:selected.expected_km??undefined})
-  if(error||!startedRideId)throw error??Error('Driver start not confirmed')
-  // A stale render must not let a second tap repeat the time operation while
-  // the server refresh is fetching that committed ride.
-  startedDuringThisMount.current.add(task)
-  tracking.current=startDriverMileage(startedRideId,fix(pos))
-  await recoverTrip(startedRideId,task,'driving')
+  startFix.current=null
+  setStartFeedback({task,id:null,phase:'unknown'})
+  const result=await withRequestDeadline(10_000,signal=>s.rpc("upt_start_driving",{
+   p_work_session:activeSessionId,p_task:task,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_expected_km:selected.expected_km??undefined,
+  }).retry(false).abortSignal(signal)).catch(()=>null)
+  if(result?.error||typeof result?.data!=='string'||!result.data)return
+  const id=result.data
+  setStartFeedback({task,id,phase:'unknown'})
+  startFix.current={id,point:fix(pos)}
+  await verifyStart(id,task,true)
  }
  async function verifyStop(id:string,task:string,manual:boolean){
   let trip
@@ -496,6 +544,7 @@ function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving
    return
   }
   tracking.current=null
+  if(startFeedback?.id===id)setStartFeedback(null)
   if(trip.status==='completed'){setStopFeedback({id,phase:'complete'});return}
   setStopFeedback({id,phase:'closed'})
   if(manual&&stopPhase!=='closed')return
@@ -527,8 +576,16 @@ function DriverControls({s,busy,run,activeSessionId,eventId,userId,activeDriving
    onClick={()=>run(()=>recoverTrip(activeDriving.id,selected.task_id,'driving'))} className="w-full rounded-xl border p-3 font-bold">{tx("Rit hervatten","Resume trip","Reprendre le trajet","Fahrt fortsetzen")}</button>}
   {!unavailable&&[...closedRecoveries].map(([task,ride])=><button type="button" key={ride.id} disabled={busy} data-action="driver-recover-stop"
    onClick={()=>run(()=>recoverTrip(ride.id,task,'completed'))} className="w-full rounded-xl border p-3 font-bold">{tx("Afgesloten rit bevestigen","Confirm closed trip","Confirmer le trajet clôturé","Beendete Fahrt bestätigen")} · {tasks.find(item=>item.task_id===task)?.passenger_name}</button>)}
-  {!unavailable&&!activeDriving&&startable.length>0&&<><select aria-label={tripLabel} value={taskId} onChange={e=>setTaskId(e.target.value)} className="w-full rounded-lg border bg-background p-3"><option value="">{tripLabel}</option>{startable.map(task=><option key={task.task_id} value={task.task_id}>{task.direction==="pickup"?tx("Ophalen","Pick up","Prendre en charge","Abholen"):tx("Afzetten","Drop off","Déposer","Absetzen")} · {task.passenger_name} · {tripTime(task.scheduled_at)}</option>)}</select>{selected&&<div className="rounded-lg border p-3 text-sm"><p className="font-bold">{selected.passenger_name}</p><a href={`tel:${selected.passenger_phone}`} className="underline">{selected.passenger_phone}</a><p>{selected.address}</p><p>{tx("Geschatte rijtijd","Estimated drive","Trajet estimé","Geschätzte Fahrzeit")}: {selected.estimated_drive_minutes??"—"} min · {selected.expected_km?.toFixed(1)??"—"} km</p><a target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(selected.address)}`} className="mt-2 inline-block rounded-lg border px-3 py-2 font-bold">{tx("NAVIGEREN","NAVIGATE","NAVIGUER","NAVIGIEREN")}</a></div>}<button disabled={busy||!selected||!driverMayStart(selected.status)} onClick={()=>run(startDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white disabled:opacity-50">{tx("RIT STARTEN","START DRIVING","DÉMARRER LE TRAJET","FAHRT STARTEN")}</button></>}
+  {!unavailable&&!activeDriving&&startable.length>0&&<><select aria-label={tripLabel} disabled={busy||startPending} value={taskId} onChange={e=>setTaskId(e.target.value)} className="w-full rounded-lg border bg-background p-3"><option value="">{tripLabel}</option>{startable.map(task=><option key={task.task_id} value={task.task_id}>{task.direction==="pickup"?tx("Ophalen","Pick up","Prendre en charge","Abholen"):tx("Afzetten","Drop off","Déposer","Absetzen")} · {task.passenger_name} · {tripTime(task.scheduled_at)}</option>)}</select>{selected&&<div className="rounded-lg border p-3 text-sm"><p className="font-bold">{selected.passenger_name}</p><a href={`tel:${selected.passenger_phone}`} className="underline">{selected.passenger_phone}</a><p>{selected.address}</p><p>{tx("Geschatte rijtijd","Estimated drive","Trajet estimé","Geschätzte Fahrzeit")}: {selected.estimated_drive_minutes??"—"} min · {selected.expected_km?.toFixed(1)??"—"} km</p><a target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(selected.address)}`} className="mt-2 inline-block rounded-lg border px-3 py-2 font-bold">{tx("NAVIGEREN","NAVIGATE","NAVIGUER","NAVIGIEREN")}</a></div>}<button disabled={busy||startPending||!selected||!driverMayStart(selected.status)} onClick={()=>run(startDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white disabled:opacity-50">{tx("RIT STARTEN","START DRIVING","DÉMARRER LE TRAJET","FAHRT STARTEN")}</button></>}
   {!unavailable&&activeDriving&&selected&&<div className="grid gap-2">{!stopHeld&&nearEvent?.rideId===rideId&&nearEvent?.value&&selected.status==="returning"&&<p role="alert" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 font-semibold">{tx("Je bent terug binnen de eventzone. Stop Driving wanneer je effectief bent aangekomen.","You are back inside the event zone. Stop Driving once you have actually arrived.","Vous êtes de retour dans la zone de l’événement. Arrêtez Driving lorsque vous êtes réellement arrivé.","Du bist wieder in der Eventzone. Stoppe Driving, sobald du tatsächlich angekommen bist.")}</p>}<p className="text-sm font-semibold">{tx("GPS-kilometers deze rit","GPS kilometres this trip","Kilomètres GPS de ce trajet","GPS-Kilometer dieser Fahrt")}: {measured?.rideId===rideId&&measured?.km!==undefined?measured.km.toFixed(2)+" km":tx("niet gemeten","not measured","non mesuré","nicht gemessen")}</p>{!stopHeld&&selected.status==="driving"&&<button disabled={busy} onClick={()=>run(()=>setStatus("at_passenger"))} className="w-full rounded-xl border p-3 font-bold">{tx("AANGEKOMEN BIJ PERSOON","ARRIVED AT PERSON","ARRIVÉ CHEZ LA PERSONNE","BEI PERSON ANGEKOMMEN")}</button>}{!stopHeld&&selected.status==="at_passenger"&&<button disabled={busy} onClick={()=>run(returning)} className="w-full rounded-xl border p-3 font-bold">{tx("TERUGRIT STARTEN","START RETURN TRIP","DÉMARRER LE RETOUR","RÜCKFAHRT STARTEN")}</button>}{!drivingConfirmedClosed&&selected.status==="returning"&&<button disabled={busy||stopHeld} onClick={()=>run(stopDriving)} className="w-full rounded-xl bg-violet-600 p-4 font-black text-white disabled:opacity-50">{tx("STOP DRIVING · TERUG OP EVENT","STOP DRIVING · BACK AT EVENT","STOP DRIVING · RETOUR À L’ÉVÉNEMENT","STOP DRIVING · ZURÜCK AM EVENT")}</button>}</div>}
+  {!unavailable&&showStartFeedback&&<div className="space-y-2">
+   <p role="status">{startFeedback.phase==='available'?tx("Geen actieve rit gevonden. Je kunt opnieuw starten.","No active trip was found. You can try starting again.","Aucun trajet actif trouvé. Vous pouvez réessayer.","Keine aktive Fahrt gefunden. Du kannst erneut starten."):
+    startFeedback.phase==='complete'?tx("Rit gestart.","Trip started.","Trajet démarré.","Fahrt gestartet."):
+    startFeedback.phase==='active'?tx("De rit loopt al, maar de taakstatus is nog niet bevestigd.","The trip is active, but the task status is not confirmed.","Le trajet est actif, mais le statut de la tâche n’est pas confirmé.","Die Fahrt läuft, aber der Aufgabenstatus wurde noch nicht bestätigt."):
+    tx("Ritstart niet bevestigd. Controleer eerst de ritstatus.","Trip start not confirmed. Check the trip status first.","Le départ du trajet n’est pas confirmé. Vérifiez d’abord son statut.","Fahrtbeginn nicht bestätigt. Prüfe zuerst den Fahrtstatus.")}</p>
+   {(startFeedback.phase==='unknown'||startFeedback.phase==='active')&&<button type="button" disabled={busy} data-action="driver-check-start" className="w-full rounded-xl border p-3 font-bold"
+    onClick={()=>run(()=>verifyStart(startFeedback.id,startFeedback.task,startFeedback.phase==='active'))}>{startFeedback.phase==='active'?tx("Actieve rit hervatten","Resume active trip","Reprendre le trajet actif","Aktive Fahrt fortsetzen"):tx("Ritstatus controleren","Check trip status","Vérifier le statut du trajet","Fahrtstatus prüfen")}</button>}
+  </div>}
   {!unavailable&&activeDriving&&selected&&stopPhase&&<div className="space-y-2">
    <p role="status">{stopPhase==='active'?tx("De rit loopt nog. Je kunt opnieuw stoppen.","The trip is still active. You can try stopping it again.","Le trajet est toujours en cours. Vous pouvez réessayer de l’arrêter.","Die Fahrt läuft noch. Du kannst erneut versuchen, sie zu beenden."):
     stopPhase==='complete'?tx("Rit afgesloten.","Trip closed.","Trajet clôturé.","Fahrt beendet."):

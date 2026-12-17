@@ -19,6 +19,7 @@ const time=delta=>new Date(Date.now()+delta).toISOString()
 const activeEvent={id:event,name:'Driver fixture event',status:'active',start_at:time(-3600000),end_at:time(3600000),latitude:50.9,longitude:4.7}
 const pastShift={id:shift,event_id:event,user_id:uid,workplace_id:post,status:'confirmed',scheduled_start:time(-3600000),scheduled_end:time(-1800000)}
 const workSession={id:work,event_id:event,user_id:uid,shift_id:shift,started_at:time(-3500000),ended_at:null}
+const verifyStart=process.env.UPT_DRIVER_START_RECOVERY_ONLY==='1'
 const verifyStop=process.env.UPT_DRIVER_STOP_RECOVERY_ONLY==='1'
 const verifyAssignment=process.env.UPT_DRIVER_ASSIGNMENT_STALL_ONLY==='1'
 const assignmentError={
@@ -55,7 +56,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let mode='known',driverReads=0,badScope=0,verifyTasks=verifyAssignment,ended=null,tripStatus='returning'
+    let mode='known',driverReads=0,badScope=0,verifyTasks=verifyAssignment,ended=null,tripStatus=verifyStart?'planned':'returning',rideExists=!verifyStart,showRide=!verifyStart
     const rideStart=time(-3000000)
     const exactShiftQueries=[],writes=[],held=[],exactTasks=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -71,10 +72,22 @@ try{
       if(mode==='close')ended=time(-1000)
       return r.fulfill({status:200,json:null,headers})
      }
-     if(verifyStop&&key==='upt_driver_set_trip_status'){
-      assert.deepEqual(r.request().postDataJSON(),{p_task:trip,p_status:'completed'})
-      assert.ok(ended,'Task completion must follow confirmed closure')
-      tripStatus='completed'
+     if(verifyStart&&key==='upt_start_driving'){
+      const input=r.request().postDataJSON()
+      assert.equal(input.p_work_session,work)
+      assert.equal(input.p_task,trip)
+      if(mode==='committed-without-reply'){
+       rideExists=true
+       return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture lost write response'},headers:{...headers,'retry-after':'0'}})
+      }
+      return r.fulfill({status:200,json:ride,headers})
+     }
+     if((verifyStop||verifyStart)&&key==='upt_driver_set_trip_status'){
+      const next=verifyStart?'driving':'completed'
+      assert.deepEqual(r.request().postDataJSON(),{p_task:trip,p_status:next})
+      assert.ok(verifyStart?rideExists:ended,'Task transition must follow confirmed ride phase')
+      tripStatus=next
+      if(verifyStart)showRide=true
       return r.fulfill({status:200,json:null,headers})
      }
      if(key==='driver_sessions')driverReads++
@@ -103,7 +116,8 @@ try{
        ...(loc.searchParams.get('select')?.includes('work_sessions(')?{work_sessions:mode==='closed'?[]:[{id:work}]}:{})}]:
       key==='event_members'?[{event_id:event}]:
       key==='workplaces'?[{id:post,event_id:event,name:'Driver'}]:
-      key==='driver_sessions'?[{id:ride,task_id:trip,user_id:uid,work_session_id:work,event_id:event,started_at:rideStart,ended_at:ended}]:
+      key==='driver_sessions'?rideExists&&(showRide||loc.searchParams.get('select')==='id,task_id,user_id,work_session_id,event_id,ended_at,started_at')?
+       [{id:ride,task_id:trip,user_id:uid,work_session_id:work,event_id:event,started_at:rideStart,ended_at:ended}]:[]:
       key==='task_assignments'?[{task_id:trip}]:
       key==='driver_task_details'?[{task_id:trip,status:tripStatus,direction:'pickup',passenger_name:'Fixture rider',address:'Fixture street',scheduled_at:time(-3000000)}]:[]
      if(key==='shifts'&&loc.searchParams.get('id')){
@@ -119,7 +133,7 @@ try{
     // Local startup can take longer on a shared browser runner; injected deadlines are asserted separately.
     page.setDefaultTimeout(20000)
     await evidence?.start(page)
-    if(verifyStop)await page.addInitScript(()=>{
+    if(verifyStop||verifyStart)await page.addInitScript(()=>{
      const fix={timestamp:Date.now(),coords:{latitude:50.9,longitude:4.7,accuracy:10}}
      Object.defineProperty(navigator,'geolocation',{value:{
       getCurrentPosition:success=>queueMicrotask(()=>success(fix)),
@@ -163,6 +177,35 @@ try{
       assert.deepEqual(writes,[])
       console.log('PASS exact driver assignment recovery and unknown state lock',scenario,locale,mobile?'mobile':'desktop')
      }
+    }
+    if(verifyStart){
+     const label={nl:'RIT STARTEN',en:'START DRIVING',fr:'DÉMARRER LE TRAJET',de:'FAHRT STARTEN'}
+     const start=page.getByRole('button',{name:label[locale],exact:true})
+     const check=page.locator('[data-action="driver-check-start"]')
+     const activate=control=>mobile?control.tap():control.click()
+     await activate(start)
+     await check.waitFor()
+     assert.equal(await start.isDisabled(),true)
+     assert.deepEqual(writes,['upt_start_driving'])
+     await activate(check)
+     await check.waitFor({state:'detached'})
+     assert.equal(await start.isEnabled(),true)
+     assert.deepEqual(writes,['upt_start_driving'])
+     mode='committed-without-reply'
+     await activate(start)
+     await check.waitFor()
+     await activate(check)
+     const confirm={nl:'Actieve rit hervatten',en:'Resume active trip',fr:'Reprendre le trajet actif',de:'Aktive Fahrt fortsetzen'}
+     await page.getByRole('button',{name:confirm[locale],exact:true}).waitFor()
+     assert.deepEqual(writes,['upt_start_driving','upt_start_driving'])
+     await activate(check)
+     await start.waitFor({state:'detached'})
+     assert.equal(tripStatus,'driving')
+     assert.deepEqual(writes,['upt_start_driving','upt_start_driving','upt_driver_set_trip_status'])
+     assert.equal(page.url(),origin+'/operations')
+     await evidence?.finish(page)
+     console.log('PASS routed driver start requires verified state',locale,mobile?'mobile':'desktop')
+     return
     }
     if(verifyStop){
      const activate=control=>mobile?control.tap():control.click()

@@ -38,7 +38,7 @@ const buildFixture=buildOptions=>build({...buildOptions,stdin:{sourcefile:'fixtu
  driverTasks={[{task_id:"task",direction:"pickup",status,passenger_name:"QA",passenger_phone:"",address:"Test",scheduled_at:"2026-12-05T05:15:00Z",expected_km:10}]}/>)
 `},jsx:'automatic',bundle:true,write:false,platform:'browser',plugins:[fixture]})
 let ride=null,status='planned',failPhase='driving',access=true
-let stopMode='close',wrongRide=false,stallCheck=false,loseTaskReceipt=false
+let stopMode='close',wrongRide=false,stallCheck=false,loseTaskReceipt=false,startMode='known'
 const mutations=[]
 let bundle
 const server=createServer(async(req,res)=>{
@@ -51,14 +51,17 @@ const server=createServer(async(req,res)=>{
   if(req.url==='/read/work_sessions')return reply(p.id==='work'&&p.user_id==='driver'&&p.event_id==='event'&&p.ended_at===null?{id:'work'}:null)
   if(req.url==='/read/task_assignments')return reply(access&&p.task_id==='task'&&p.user_id==='driver'&&p['tasks.event_id']==='event'?{task_id:'task'}:null)
   if(req.url==='/read/driver_sessions'&&stallCheck){
-   setTimeout(()=>reply(null),400);return
+   setTimeout(()=>reply(null),1800);return
   }
-  if(req.url==='/read/driver_sessions')return reply(access&&p.id===ride?.id&&p.user_id==='driver'&&p.work_session_id==='work'&&p.event_id==='event'&&p.task_id==='task'?wrongRide?{...ride,event_id:'other'}:ride:null)
+  if(req.url==='/read/driver_sessions')return reply(access&&ride&&p.user_id==='driver'&&p.work_session_id==='work'&&p.event_id==='event'&&
+   (p.id===ride.id&&p.task_id==='task'||p.id===undefined&&p.ended_at===null&&ride.ended_at===null)
+   ?wrongRide?{...ride,event_id:'other'}:ride:null)
   if(req.url==='/read/driver_task_details')return reply(access&&p.task_id==='task'?{task_id:'task',status}:null)
   mutations.push([req.url,p])
   if(req.url==='/rpc/upt_start_driving'&&p.p_work_session==='work'&&p.p_task==='task'&&!ride){
+   if(startMode==='receipt-only')return reply('ride')
    ride={id:'ride',user_id:'driver',work_session_id:'work',task_id:'task',event_id:'event',started_at:'2026-12-05T05:15:00Z',ended_at:null}
-   return reply('ride')
+   return startMode==='lost'?reply(null,{message:'fixture lost start reply'}):reply('ride')
   }
   if(req.url==='/rpc/upt_stop_driving'&&p.p_driver_session==='ride'&&!ride?.ended_at){
    if(stopMode==='unchanged')return reply(null)
@@ -98,7 +101,7 @@ try{
  try{
  await page.addInitScript(() => {
   const nativeTimeout=window.setTimeout.bind(window)
-  window.setTimeout=(fn,delay,...args)=>nativeTimeout(fn,[8000,10000,12000].includes(delay)?120:delay,...args)
+  window.setTimeout=(fn,delay,...args)=>nativeTimeout(fn,delay===12000?120:delay===8000&&window.fixtureStallRide?150:delay,...args)
   const fix=()=>({timestamp:Date.now(),coords:{latitude:50.9,longitude:4.7,accuracy:10}})
   Object.defineProperty(navigator,'geolocation',{value:{
    getCurrentPosition:(success,failure)=>{
@@ -186,11 +189,13 @@ try{
  assert.equal(await stop.isDisabled(),true,'A row from another event cannot authorize retry')
  wrongRide=false
  stallCheck=true
+ await page.evaluate(()=>{window.fixtureStallRide=true})
  await activate(check)
  await page.waitForFunction(()=>!document.querySelector('[data-action="driver-check-stop"]').disabled)
  assert.equal(await stop.isDisabled(),true,'A stalled read must release the status control but not the stop')
  assert.equal(count('stop_driving'),1)
  stallCheck=false
+ await page.evaluate(()=>{window.fixtureStallRide=false})
  await activate(check)
  await page.getByRole('status').filter({hasText:localeChecks[1]}).waitFor()
  assert.equal(await stop.isEnabled(),true,'An exact active read permits manual retry')
@@ -215,8 +220,47 @@ try{
  assert.equal(count('stop_driving'),2,'Closed trip recovery never replays stop')
  assert.equal(count('driver_set_trip_status'),2)
  stopMode='close'
+ ride=null;status='planned';startMode='receipt-only';mutations.length=0
+ await page.goto(base+'/operations?preserve-mount=1')
+ const checkStart=page.locator('[data-action="driver-check-start"]')
+ await activate(start)
+ await checkStart.waitFor()
+ assert.equal(await start.isDisabled(),true)
+ assert.equal(await trip.isDisabled(),true)
+ assert.equal(count('start_driving'),1)
+ access=false
+ await activate(checkStart)
+ await page.waitForFunction(()=>!document.querySelector('[data-action="driver-check-start"]').disabled)
+ assert.equal(await start.isDisabled(),true)
+ access=true
+ ride={...activeRide,id:'other-ride',task_id:'other-task'}
+ await activate(checkStart)
+ await page.waitForFunction(()=>!document.querySelector('[data-action="driver-check-start"]').disabled)
+ assert.equal(await start.isDisabled(),true,'Another active ride in the same shift must block manual retry')
+ ride=null
+ await activate(checkStart)
+ await checkStart.waitFor({state:'detached'})
+ assert.equal(await start.isEnabled(),true,'Exact assigned active work with no matching/competing ride permits retry')
+ assert.equal(count('start_driving'),1,'Reading signed state must not start a ride')
+ startMode='lost'
+ await activate(start)
+ await checkStart.waitFor()
+ assert.equal(count('start_driving'),2)
+ assert.equal(count('driver_set_trip_status'),0)
+ await activate(checkStart)
+ const resumeActive={nl:'Actieve rit hervatten',en:'Resume active trip',fr:'Reprendre le trajet actif',de:'Aktive Fahrt fortsetzen'}[locale]
+ const confirm=page.getByRole('button',{name:resumeActive,exact:true})
+ await confirm.waitFor()
+ assert.equal(count('driver_set_trip_status'),0,'A status check is read-only')
+ await activate(confirm)
+ await checkStart.waitFor({state:'detached'})
+ assert.equal(await start.isDisabled(),true)
+ assert.equal(status,'driving')
+ assert.equal(count('start_driving'),2,'Recovery must never create a second active ride')
+ assert.equal(count('driver_set_trip_status'),1)
+ startMode='known'
  await evidence?.finish(page)
- console.log(`Driver ${locale} ${mobile?'mobile':'desktop'}: GPS failure, persistent-mount stop checks, lost stop response and partial completion recovery pass.`)
+ console.log(`Driver ${locale} ${mobile?'mobile':'desktop'}: GPS failure, persistent-mount stop checks, lost stop response and partial completion and persistent-mount start recovery pass.`)
  }finally{await page.close()}
  }
  evidence?.write()
