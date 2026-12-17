@@ -125,6 +125,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
   const replacementCandidatesByShift=new Map<string,ShiftReplacementCandidate[]>()
   const swapCandidatesByShift=new Map<string,ShiftSwapCandidate[]>()
   const driverArtistsByEvent=new Map<string,Array<{id:string;name:string}>>()
+  let driverArtistsUnavailable=false
   let shiftChangeError=false
   let shiftsLoaded=true
   let responsibleLoaded=true
@@ -140,7 +141,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       {data:profileRows,error:profileRowsError},
       {data:responsibleRows,error:responsibleRowsError},
       {data:availabilityRows},
-      {data:artistRows},
+      artistResult,
       inactiveRows,
     ]=await Promise.all([
       s.from('events').select('id,name,start_at,end_at').neq('status','archived').order('start_at'),
@@ -150,7 +151,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,role').eq('approved',true).order('full_name'),
       s.from('responsible_assignments').select('workplace_id,user_id'),
       s.from('event_availability').select('event_id,user_id,response,setup_available,breakdown_available').or('response.eq.can,setup_available.eq.true,breakdown_available.eq.true'),
-      s.from('event_guestlist_entries').select('id,event_id,name').eq('entry_type','artist').eq('is_active',true).order('name'),
+      withRequestDeadline(3500,signal=>s.from('event_guestlist_entries').select('id,event_id,name')
+        .eq('entry_type','artist').eq('is_active',true).order('name').retry(false).abortSignal(signal)).catch(()=>null),
       withRequestDeadline(3500,signal=>s.from('workplaces').select(`${managementFields},events!inner(status)`)
         .eq('is_active',false).neq('events.status','archived').order('sort_order').order('id')
         .retry(false).abortSignal(signal)).catch(()=>null),
@@ -189,7 +191,15 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       confirmedAt:shift.confirmed_at||null,
       overlapAllowed:Boolean(shift.overlap_allowed),
     }))
-    for(const artist of artistRows||[]){const current=driverArtistsByEvent.get(artist.event_id)||[];current.push({id:artist.id,name:artist.name});driverArtistsByEvent.set(artist.event_id,current)}
+    const artistRows=artistResult?.data
+    driverArtistsUnavailable=!artistResult||Boolean(artistResult.error)||!Array.isArray(artistRows)||
+      artistRows.some(artist=>!artist||typeof artist.id!=='string'||!artist.id||typeof artist.event_id!=='string'||
+        !artist.event_id||typeof artist.name!=='string'||!artist.name.trim())
+    if(!driverArtistsUnavailable&&artistRows)for(const artist of artistRows){
+      const current=driverArtistsByEvent.get(artist.event_id)||[]
+      if(!current.some(entry=>entry.id===artist.id))current.push({id:artist.id,name:artist.name})
+      driverArtistsByEvent.set(artist.event_id,current)
+    }
     for(const availability of availabilityRows||[]){
       const person=peopleById.get(availability.user_id)
       if(!person)continue
@@ -629,6 +639,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
               swapCandidatesByShift={swapCandidatesByShift}
               openRequestShiftIds={shiftChangeRequests.filter(row=>row.status==='pending'&&row.requesterId===user.id).map(row=>row.shiftId)}
               driverArtists={driverArtistsByEvent.get(workplace.event_id)||[]}
+              driverArtistsUnavailable={driverArtistsUnavailable}
             />}
             {shiftsLoaded&&staffingConfigured&&<section data-workplace-capacity className="rounded-xl border p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

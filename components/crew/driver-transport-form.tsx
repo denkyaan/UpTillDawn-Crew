@@ -6,7 +6,7 @@ import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/li
 import {parseBrusselsRosterTime} from "@/lib/administration/roster-local-time"
 const t=(l:SupportedUiLocale,nl:string,en:string,fr:string,de:string)=>({nl,en,fr,de}[l])
 export type DriverArtist={id:string;name:string}
-export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists?:DriverArtist[]}){
+export function DriverTransportForm({shiftId,artists=[],artistsUnavailable=false}:{shiftId:string;artists?:DriverArtist[];artistsUnavailable?:boolean}){
  const [l,setL]=useState<SupportedUiLocale>("nl")
  const [artistId,setArtistId]=useState(""),[manualName,setManualName]=useState("")
  const linkedArtist=artists.find(artist=>artist.id===artistId)
@@ -41,11 +41,15 @@ export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists
     <select id={id+"-direction"} name="direction" required defaultValue="pickup" className="rounded-lg border bg-background p-3"><option value="pickup">{t(l,"Ophalen","Pick up","Prendre en charge","Abholen")}</option><option value="dropoff">{t(l,"Afzetten","Drop off","Déposer","Absetzen")}</option></select>
    </div>
    <div className="grid gap-1 text-sm"><label htmlFor={id+"-artist"}>{t(l,"Artiest koppelen (optioneel)","Link artist (optional)","Associer un artiste (facultatif)","Künstler verknüpfen (optional)")}</label>
-    <select id={id+"-artist"} name="guestlist_entry_id" value={linkedArtist?.id??""} onChange={e=>setArtistId(e.target.value)} className="rounded-lg border bg-background p-3">
+    <select id={id+"-artist"} name="guestlist_entry_id" value={linkedArtist?.id??""} disabled={artistsUnavailable} onChange={e=>setArtistId(e.target.value)} className="rounded-lg border bg-background p-3">
      <option value="">{t(l,"Andere persoon / geen artiest","Other person / not an artist","Autre personne / pas un artiste","Andere Person / kein Künstler")}</option>
      {artists.map(a=><option key={a.id} value={a.id}>{t(l,"Artiest","Artist","Artiste","Künstler")} · {a.name}</option>)}
     </select>
    </div>
+   {artistsUnavailable&&<div data-driver-artist-list-unavailable data-no-translate className="md:col-span-2 text-sm">
+    <p role="status">{t(l,"De artiestenlijst is niet beschikbaar. Je kunt de naam wel handmatig invullen.","The artist list could not be loaded. You can still enter the name manually.","La liste des artistes est indisponible. Vous pouvez saisir le nom manuellement.","Die Künstlerliste konnte nicht geladen werden. Du kannst den Namen manuell eingeben.")}</p>
+    <a href="" className="underline">{t(l,"Opnieuw proberen","Try again","Réessayer","Erneut versuchen")}</a>
+   </div>}
    <label className="grid gap-1 text-sm">{t(l,"Naam persoon","Person name","Nom de la personne","Name der Person")}
     <input name="passenger_name" required maxLength={200} value={linkedArtist?.name??manualName} readOnly={!!linkedArtist} aria-describedby={linkedArtist?id+"-artist-name-help":undefined} onChange={e=>setManualName(e.target.value)} className="rounded-lg border bg-background p-3"/>
    </label>

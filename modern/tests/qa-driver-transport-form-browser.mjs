@@ -20,7 +20,7 @@ const {outputFiles}=await build({...evidencePlan.buildOptions,absWorkingDir:root
  import {DriverTransportForm} from './components/crew/driver-transport-form'
  window.fixtureSubmissions=[]
  createRoot(document.querySelector('main')).render(<DriverTransportForm shiftId=${JSON.stringify(shiftId)}
-  artists={[{id:${JSON.stringify(artistId)},name:'Fixture Artist'}]}/>)
+  artists={[{id:${JSON.stringify(artistId)},name:'Fixture Artist'}]} artistsUnavailable={location.search==='?unavailable=1'}/>)
  `},
  define:{'process.env.NODE_ENV':'"production"'},
  plugins:[{name:'driver-form-fixtures',setup(plugin){
@@ -60,7 +60,7 @@ try{
    await page.route('**/*',route=>{
     const url=route.request().url()
     if(url===bundleUrl)return route.fulfill({contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)})
-    if(url===origin+'/driver')return route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script></html>'})
+    if(url===origin+'/driver'||url===origin+'/driver?unavailable=1')return route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script></html>'})
     return route.abort()
    })
    await evidence?.start(page)
@@ -166,6 +166,16 @@ try{
    assert.equal((await fields()).passenger_name,'Fixture Artist')
    await artist.selectOption('')
    assert.equal(await name.inputValue(),'','A new unlinked draft cannot inherit the selected artist name')
+   await page.goto(origin+'/driver?unavailable=1')
+   await (mobile?summary.tap():summary.click())
+   const unavailable=form.locator('[data-driver-artist-list-unavailable]')
+   await unavailable.getByRole('status').waitFor()
+   assert.equal(await artist.isDisabled(),true)
+   assert.equal(await unavailable.getByRole('link').count(),1)
+   await name.fill('Manual fallback passenger')
+   assert.equal((await fields()).passenger_name,'Manual fallback passenger')
+   assert.equal((await fields()).guestlist_entry_id,undefined)
+   assert.equal(await page.evaluate(()=>window.fixtureSubmissions.length),0)
    assert.deepEqual(errors,[])
    await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,labels:true,artistDetached:true,manualEstimateRestored:true,dstValidation:true,unconfirmedDraftRetained:true,inFlightEditsPrevented:true,localSubmit:true}))

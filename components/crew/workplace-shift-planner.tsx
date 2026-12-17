@@ -44,6 +44,7 @@ export function WorkplaceShiftPlanner({
  swapCandidatesByShift,
  openRequestShiftIds,
  driverArtists=[],
+ driverArtistsUnavailable=false,
 }:{
  workplaceId:string
  eventId:string
@@ -59,6 +60,7 @@ export function WorkplaceShiftPlanner({
  swapCandidatesByShift:Map<string,ShiftSwapCandidate[]>
  openRequestShiftIds:string[]
  driverArtists?:Array<{id:string;name:string}>
+ driverArtistsUnavailable?:boolean
 }){
  const nameById=new Map(people.map(person=>[person.id,person.fullName]))
 
@@ -163,7 +165,7 @@ export function WorkplaceShiftPlanner({
       hasOpenRequest={openRequestShiftIds.includes(shift.id)}
     />}
 
-    {isAdmin&&shift.status!=='cancelled'&&/driver/i.test(workplaceName)&&<DriverTransportForm shiftId={shift.id} artists={driverArtists}/>}
+    {isAdmin&&shift.status!=='cancelled'&&/driver/i.test(workplaceName)&&<DriverTransportForm shiftId={shift.id} artists={driverArtists} artistsUnavailable={driverArtistsUnavailable}/>}
 
     {isAdmin&&shift.status!=='cancelled'&&<details className="mt-3 rounded-lg border p-3">
      <summary className="cursor-pointer text-sm font-semibold">Dienst bewerken</summary>
