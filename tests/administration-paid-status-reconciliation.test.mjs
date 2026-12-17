@@ -7,8 +7,8 @@ test('paid transition shares the complete credit-adjusted ledger reader',()=>{
  assert.match(action,/if\(status==='paid'\)/)
  assert.match(action,/loadFinancialSettlement\(supabase as unknown as SupabaseClient,id\)/)
  assert.match(action,/settlement\.outstandingCents!==0\|\|settlement\.overpaymentCents!==0/)
- assert.match(action,/\.eq\('status',existing\.status\)\.select\('id'\)/)
- assert.match(action,/updated\?\.length!==1/)
+ assert.match(action,/\.eq\('status',current\)\.select\('id,status'\)\.retry\(false\)/)
+ assert.match(action,/confirmFinanceWrite\(id,signal=>[\s\S]*?abortSignal\(signal\),status\)/)
 })
 test('payment action validates full credit-adjusted balance and detects truncated data',()=>{
  const action=page.slice(page.indexOf('async function loadFinancialSettlement('),page.indexOf('async function updateFinancialStatus('))

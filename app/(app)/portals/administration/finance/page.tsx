@@ -1,5 +1,5 @@
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields,financePaymentUnconfirmed} from '@/lib/administration/finance-payment-receipt'
-import {confirmFinanceWrite,financeContactUnconfirmed,financeDraftUnconfirmed} from '@/lib/administration/finance-contact-write'
+import {confirmFinanceWrite,readFinanceStatus,financeContactUnconfirmed,financeDraftUnconfirmed} from '@/lib/administration/finance-contact-write'
 import {FinancialAttachmentDownload} from "@/components/administration/financial-attachment-download"
 import {FinanceCsvDownload} from "@/components/administration/finance-csv-download"
 import {confirmFinancialAttachment,type FinancialAttachmentDb} from '@/lib/administration/financial-attachment-confirmation'
@@ -528,26 +528,29 @@ async function updateFinancialStatus(formData:FormData) {
  const {supabase,isAdmin,location}=await requireAdministration(formData)
  const id = String(formData.get('document_id') ?? '')
  const status = String(formData.get('status') ?? '')
- if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return
+ if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) redirect(location+'?error=1')
  const allowed = isAdmin ? ['review','approved','issued','paid','void'] : ['review']
- if (!allowed.includes(status)) return
- const {data:existing,error:lookupError} = await supabase.from('admin_financial_documents').select('status').eq('id',id).single()
- if (lookupError || !existing) return
+ if (!allowed.includes(status)) redirect(location+'?error=1')
+ const current=await readFinanceStatus(id,signal=>supabase.from('admin_financial_documents')
+  .select('id,status').eq('id',id).abortSignal(signal).maybeSingle())
+ if(!current)redirect(location+'?error=1')
  const transitions:Record<string,string[]> = {
   draft:['review'],review:['approved'],approved:['issued','paid','void'],issued:['paid','void']
  }
- if (!transitions[existing.status]?.includes(status)) return
+ if (!transitions[current]?.includes(status)) redirect(location+'?conflict=1')
  if(status==='paid'){
   const settlement=await loadFinancialSettlement(supabase as unknown as SupabaseClient,id)
   if(!settlement||settlement.grossCents<=0||settlement.outstandingCents!==0||settlement.overpaymentCents!==0)
    redirect(location+'?error=1')
  }
  const {data:{user}} = await supabase.auth.getUser()
- if (!user) return
+ if (!user) redirect(location+'?error=1')
  const patch:{status:string;approved_by?:string;approved_at?:string} = {status}
  if (status==='approved') {patch.approved_by=user.id;patch.approved_at=new Date().toISOString()}
- const {data:updated,error} = await supabase.from('admin_financial_documents').update(patch).eq('id',id).eq('status',existing.status).select('id')
- if (error||updated?.length!==1) redirect(location+'?error=1')
+ const result=await confirmFinanceWrite(id,signal=>supabase.from('admin_financial_documents')
+  .update(patch).eq('id',id).eq('status',current).select('id,status').retry(false).abortSignal(signal),status)
+ if(result==='rejected')redirect(location+'?error=1')
+ if(result!=='saved')redirect(location+'?draftUnconfirmed=1')
  revalidatePath(officeFinancePath)
  revalidatePath(adminFinancePath)
  redirect(location)

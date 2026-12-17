@@ -220,3 +220,38 @@ test('original ledger action does not show success when no matching payment rece
   ])
  }finally{delete globalThis.__financeContactFixture}
 })
+
+test('original status updates require the selected document and the new status, with one guarded write',async()=>{
+ for(const [workspace,base] of [['admin',admin],['office',office]])for(const mode of ['ok','otherDocument','readError','stale','wrongReceipt','wrongStatus','unknown','rejected']){
+  const writes=[],reads=[]
+  const q=(write)=>{const eq=[]
+   const chain={
+    eq(key,value){eq.push([key,value]);return chain},
+    select(fields){assert.equal(fields,'id,status');return chain},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return chain},
+    retry(value){assert.equal(value,false);return chain},
+    async maybeSingle(){
+     reads.push(eq)
+     if(mode==='readError')return {data:null,error:{message:'unavailable'}}
+     return {data:{id:mode==='otherDocument'?other:party,status:mode==='stale'?'issued':'draft'},error:null}
+    },
+    then(resolve,reject){
+     writes.push([write,eq])
+     const data=mode==='unknown'?null:[{id:mode==='wrongReceipt'?other:party,status:mode==='wrongStatus'?'draft':'review'}]
+     return Promise.resolve({data,error:mode==='rejected'?{code:'23514'}:null}).then(resolve,reject)
+    }
+   };return chain
+  }
+  globalThis.__financeContactFixture={auth:{getUser:async()=>({data:{user:{id:other}}})},from(table){
+   assert.equal(table,'admin_financial_documents')
+   return {select:fields=>q().select(fields),update:patch=>q(patch)}
+  }}
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,status:'review'}))fd.set(key,value)
+  const suffix={ok:'',otherDocument:'?error=1',readError:'?error=1',stale:'?conflict=1',wrongReceipt:'?draftUnconfirmed=1',wrongStatus:'?draftUnconfirmed=1',unknown:'?draftUnconfirmed=1',rejected:'?error=1'}[mode]
+  await assert.rejects(handlers.updateFinancialStatus(fd),{location:base+suffix})
+  assert.deepEqual(reads,[[['id',party]]])
+  assert.deepEqual(writes,['otherDocument','readError','stale'].includes(mode)?[]:[[{status:'review'},[['id',party],['status','draft']]]])
+ }
+ delete globalThis.__financeContactFixture
+})

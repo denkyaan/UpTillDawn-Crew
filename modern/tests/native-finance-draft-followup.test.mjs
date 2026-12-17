@@ -177,7 +177,7 @@ test('recorded payment is acknowledged once after an uncertain response, but a d
 
 test('invoice status becomes paid only when payments and credits exactly settle it',async()=>{
  const fields={document_id:doc,status:'paid'}
- const paid=fixture({status:'issued',credited:'70.00'})
+ const paid=fixture({status:'issued',credited:'70.00',writeResult:{data:[{id:doc,status:'paid'}],error:null}})
  assert.deepEqual(await run(paid,'updateFinancialStatus',fields),{redirect:base})
  assert.deepEqual(paid.changes,[['update','admin_financial_documents',{status:'paid'},[['id',doc],['status','issued']]]])
  for(const credited of ['69.99','70.01']){
@@ -320,5 +320,17 @@ test('invoice line and document actions leave no false success or retry on parti
     assert.deepEqual(f.changes,[])
    }
   }
+ }
+})
+
+test('status updates cannot confirm a different document or a lost transition',async()=>{
+ const fields={document_id:doc,status:'review'}
+ const wrongSource=fixture({invoiceRowId:line})
+ assert.deepEqual(await run(wrongSource,'updateFinancialStatus',fields),{redirect:base+'?error=1'})
+ assert.deepEqual(wrongSource.changes,[])
+ for(const data of [[{id:line,status:'review'}],[{id:doc,status:'draft'}],null]){
+  const f=fixture({writeResult:{data,error:null}})
+  assert.deepEqual(await run(f,'updateFinancialStatus',fields),{redirect:base+'?draftUnconfirmed=1'})
+  assert.equal(f.changes.length,1)
  }
 })

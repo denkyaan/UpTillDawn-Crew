@@ -1,5 +1,5 @@
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from "../../../lib/administration/finance-payment-receipt.ts"
-import {confirmFinanceWrite} from "../../../lib/administration/finance-contact-write.ts"
+import {confirmFinanceWrite,readFinanceStatus} from "../../../lib/administration/finance-contact-write.ts"
 import {creditNoteDraftCurrency,isCreditNoteSource} from "../../../lib/administration/credit-note-source.ts"
 import {confirmFinancialAttachment} from "../../../lib/administration/financial-attachment-confirmation.ts"
 import {financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
@@ -330,13 +330,13 @@ export async function finalFinanceResponse(
    case "updateFinancialStatus":{
     const id=uuid(fd.get("document_id")),status=str(fd,"status")
     if(!(["review"].includes(status)||["approved","issued","paid","void"].includes(status)&&
-      (actor.is_owner||await approvedAdmin(client,actor))))return done()
-    const {data:existing,error:e}=await client.from("admin_financial_documents")
-     .select("status").eq("id",id).maybeSingle()
-    if(e||!existing)return done()
+      (actor.is_owner||await approvedAdmin(client,actor))))return error()
+    const current=await readFinanceStatus(id,signal=>client.from("admin_financial_documents")
+     .select("id,status").eq("id",id).abortSignal(signal).maybeSingle(),req.signal)
+    if(!current)return error()
     const transitions:Record<string,string[]>={draft:["review"],review:["approved"],
      approved:["issued","paid","void"],issued:["paid","void"]}
-    if(!transitions[existing.status]?.includes(status))return done()
+    if(!transitions[current]?.includes(status))return conflict()
     if(status==="paid"){
      const s=await settlement(client,id)
      if(!s||s.grossCents<=0||s.outstandingCents!==0||s.overpaymentCents!==0)
@@ -344,9 +344,8 @@ export async function finalFinanceResponse(
     }
     const patch:{status:string;approved_by?:string;approved_at?:string}={status}
     if(status==="approved"){patch.approved_by=actor.id;patch.approved_at=new Date().toISOString()}
-    const result=await client.from("admin_financial_documents")
-     .update(patch).eq("id",id).eq("status",existing.status).select("id")
-    one(result);return save()
+    return draftWriteResult(await confirmFinanceWrite(id,signal=>client.from("admin_financial_documents")
+     .update(patch).eq("id",id).eq("status",current).select("id,status").retry(false).abortSignal(signal),status,req.signal))
    }
    case "uploadFinancialAttachment":{
     const doc=uuid(fd.get("document_id")),file=fd.get("file")
