@@ -57,6 +57,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:f
    <button onClick={async()=>window.results.push(await hooks.verifyCatalogue(()=>window.matches===true))}>Fixture verify</button>
    <button onClick={()=>void hooks.submit(order)}>Fixture checkout</button>
    <button onClick={hooks.next}>Fixture next</button>
+   <button onClick={hooks.releaseTender}>Fixture cancel collection</button>
    <button onClick={()=>hooks.closeUnbooked(false)}>Fixture decline closure</button>
    <button onClick={()=>hooks.closeUnbooked(true)}>Fixture close unbooked</button>
    <button onClick={async()=>window.results.push(await hooks.resolveInterruptedTender(false))}>Fixture keep interrupted tender</button>
@@ -97,6 +98,23 @@ try{
    const button=name=>page.getByRole('button',{name:'Fixture '+name,exact:true})
    const result=value=>page.waitForFunction(value=>window.results.at(-1)===value,value)
    await state('unavailable')
+   await button('change view').click()
+   await page.evaluate(()=>{
+    window.fixtureStorageDescriptor=Object.getOwnPropertyDescriptor(window,'localStorage')
+    Object.defineProperty(window,'localStorage',{configurable:true,get(){throw new DOMException('Fixture storage denied','SecurityError')}})
+   })
+   await button('change view').click()
+   await state('unavailable')
+   await button('retry').click()
+   await state('unavailable')
+   assert.equal(await page.evaluate(()=>window.calls.load),1)
+   await button('change view').click()
+   await page.evaluate(()=>{
+    if(window.fixtureStorageDescriptor)Object.defineProperty(window,'localStorage',window.fixtureStorageDescriptor)
+    else Reflect.deleteProperty(window,'localStorage')
+   })
+   await button('change view').click()
+   await state('unavailable')
    await page.evaluate(()=>window.catalogue='ready')
    await button('retry').click()
    await state('ready')
@@ -128,6 +146,36 @@ try{
    await button('next').click()
    await state('ready')
    assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),[])
+   // Cancelling before submission clears the local marker without booking.
+   await page.evaluate(()=>window.results=[])
+   await button('verify').click()
+   await result('matching')
+   await page.waitForFunction(()=>document.querySelector('[data-busy]').dataset.busy==='no')
+   const salesBeforeCancel=await page.evaluate(()=>window.calls.checkout)
+   await button('cancel collection').click()
+   assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),[])
+   await state('ready')
+   await page.evaluate(()=>window.results=[])
+   await button('verify').click()
+   await result('matching')
+   await page.waitForFunction(()=>document.querySelector('[data-busy]').dataset.busy==='no')
+   await page.evaluate(()=>{
+    window.removeTenderMarker=Storage.prototype.removeItem
+    Storage.prototype.removeItem=function(key){
+     if(key.startsWith('upt-register-tender-v1:'))throw new DOMException('Fixture denied removal','SecurityError')
+     return window.removeTenderMarker.call(this,key)
+    }
+   })
+   await button('cancel collection').click()
+   await state('tender-recovery')
+   assert.equal(await page.evaluate(()=>window.calls.checkout),salesBeforeCancel)
+   assert.deepEqual(await page.evaluate(()=>Object.values(localStorage)),['1'])
+   await page.evaluate(()=>{Storage.prototype.removeItem=window.removeTenderMarker;window.results=[]})
+   await button('confirm interrupted tender returned').click()
+   await result(true)
+   await state('ready')
+   assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),[])
+
    // A crash after physical handoff (but before submitting) keeps only a
    // marker and must block another collection until the employee verifies return.
    await page.evaluate(()=>window.results=[])
