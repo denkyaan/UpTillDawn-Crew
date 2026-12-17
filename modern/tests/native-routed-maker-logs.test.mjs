@@ -37,12 +37,12 @@ function fixture(t,{snapshot=empty,validSession=true,owner=true,readSnapshot,log
   if(name==='upt_god_login_owner')return Response.json(makerToken)
   if(name==='upt_god_session_valid'||name==='upt_god_logout'){
    assert.deepEqual(await req.json(),{p_token:makerToken})
-   if(name==='upt_god_logout'&&logout)return logout(req)
+   if(name==='upt_god_logout'&&logout)return logout(init?.signal??req.signal)
    return Response.json(validSession)
   }
   assert.equal(name,'upt_god_maker_log_snapshot')
   assert.deepEqual(await req.json(),{p_token:makerToken,p_limit:20})
-  return readSnapshot?readSnapshot(req):Response.json(snapshot)
+  return readSnapshot?readSnapshot(init?.signal??req.signal):Response.json(snapshot)
  }
  t.after(()=>{globalThis.fetch=previous})
  const request=(path,signal)=>app.request(new Request(MAIN_ORIGIN+path,{signal,headers:path.startsWith('/api/v1/')?
@@ -99,8 +99,8 @@ test('expired Maker session cannot open the exact log route',async t=>{
 test('disconnected Maker diagnostics cancel the exact read and revoke the issued session',{timeout:5000},async t=>{
  let onRead,completeRead
  const readStarted=new Promise(resolve=>{onRead=resolve})
- const f=fixture(t,{snapshot:saved,readSnapshot:req=>{
-  onRead(req.signal)
+ const f=fixture(t,{snapshot:saved,readSnapshot:signal=>{
+  onRead(signal)
   return new Promise(resolve=>{completeRead=()=>resolve(Response.json(saved))})
  }})
  const client=new AbortController()
@@ -119,8 +119,8 @@ test('disconnected Maker diagnostics cancel the exact read and revoke the issued
 })
 test('a stalled session cleanup cannot hide a valid Maker diagnostic snapshot',{timeout:5000},async t=>{
  let cleanupSignal
- const f=fixture(t,{snapshot:saved,logout:req=>{
-  cleanupSignal=req.signal
+ const f=fixture(t,{snapshot:saved,logout:signal=>{
+  cleanupSignal=signal
   return new Promise(()=>{})
  }})
  const response=await f.request(diagnostics)
