@@ -103,7 +103,13 @@ try{
   await evidence?.start(page)
   const tap=target=>mobile?target.tap():target.click()
   const visit=async mode=>{readMode=mode;await page.goto(origin+'/?locale='+locale+'&error-report='+ids[0])}
-  const link=id=>page.getByText('Foutrapport gekoppeld: '+id.slice(0,8),{exact:true})
+  const ui={
+   nl:{linked:'Foutrapport gekoppeld: ',prepare:'AI OPLOSSEN',detach:'Loskoppelen',verify:'HERSTEL CONTROLEREN',sha:'Gedeployde commit-SHA',note:'Reproductie- en herstelbewijs',confirm:'BEVESTIG GECONTROLEERD HERSTEL',closed:'Herstel bevestigd met deploymentbewijs (#42). Het rapport is afgesloten.',unavailable:/Foutrapporten zijn tijdelijk niet beschikbaar/,status:'MAKERACTIE'},
+   en:{linked:'Linked error report: ',prepare:'PREPARE AI FIX',detach:'Unlink',verify:'VERIFY THE FIX',sha:'Deployed commit SHA',note:'Evidence of the error and the fix',confirm:'CONFIRM VERIFIED FIX',closed:'Fix confirmed by deployment evidence (#42). The report is closed.',unavailable:/Error reports are temporarily unavailable/,status:'MAKER ACTION'},
+   fr:{linked:'Signalement lié : ',prepare:'PRÉPARER UNE CORRECTION PAR IA',detach:'Dissocier',verify:'VÉRIFIER LA CORRECTION',sha:'SHA du commit déployé',note:'Preuve de l’erreur et de sa correction',confirm:'CONFIRMER LA CORRECTION VÉRIFIÉE',closed:'Correction confirmée par le déploiement (nº 42). Le signalement est clôturé.',unavailable:/Les signalements sont temporairement indisponibles/,status:'ACTION DU CRÉATEUR'},
+   de:{linked:'Verknüpfter Fehlerbericht: ',prepare:'KI-KORREKTUR VORBEREITEN',detach:'Verknüpfung lösen',verify:'KORREKTUR PRÜFEN',sha:'SHA des bereitgestellten Commits',note:'Nachweis des Fehlers und der Korrektur',confirm:'GEPRÜFTE KORREKTUR BESTÄTIGEN',closed:'Korrektur durch Deployment-Nachweis bestätigt (#42). Der Bericht ist abgeschlossen.',unavailable:/Fehlerberichte sind vorübergehend nicht verfügbar/,status:'DEINE AKTION'},
+  }[locale]
+  const link=id=>page.getByText(ui.linked+id.slice(0,8),{exact:true})
   const [promptName,executeName]={
    nl:['AI tekstuitvoering opdracht','AI OPDRACHT UITVOEREN'],en:['AI change request','Run AI request'],
    fr:['Demande de modification pour l’IA','Exécuter la demande IA'],de:['KI-Änderungsauftrag','KI-Auftrag ausführen'],
@@ -155,10 +161,10 @@ try{
   if(beforeTimeout){
    await visit('ok')
    const panel=page.getByRole('article').filter({hasText:'Incident A'})
-   await tap(panel.getByRole('button',{name:'HERSTEL CONTROLEREN',exact:true}))
-   await panel.getByRole('textbox',{name:'Gedeployde commit-SHA'}).fill('a'.repeat(40))
-   await panel.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).fill('Fixture proof that is long enough to approve by hand.')
-   const confirm=panel.getByRole('button',{name:'BEVESTIG GECONTROLEERD HERSTEL',exact:true})
+   await tap(panel.getByRole('button',{name:ui.verify,exact:true}))
+   await panel.getByRole('textbox',{name:ui.sha}).fill('a'.repeat(40))
+   await panel.getByRole('textbox',{name:ui.note}).fill('Fixture proof that is long enough to approve by hand.')
+   const confirm=panel.getByRole('button',{name:ui.confirm,exact:true})
    closureMode='hung'
    const prior=closed.length
    await tap(confirm)
@@ -179,9 +185,9 @@ try{
 
   await link(ids[0]).waitFor()
   assert.match(await prompt.inputValue(),/synthetic only 0/)
-  await page.getByRole('article').filter({hasText:'Incident A'}).waitFor()
+  await page.getByRole('article').filter({hasText:'Incident A'}).getByText(ui.status,{exact:true}).waitFor()
   assert.equal(await page.getByRole('article').filter({hasText:'Incident A'}).count(),1)
-  await tap(page.getByRole('article').filter({hasText:'Incident B'}).getByRole('button',{name:'AI OPLOSSEN',exact:true}))
+  await tap(page.getByRole('article').filter({hasText:'Incident B'}).getByRole('button',{name:ui.prepare,exact:true}))
   await link(ids[1]).waitFor()
   await prompt.fill('Explicit direction about incident B only')
   const beforeSelectionRefresh=exactReads.length
@@ -198,6 +204,10 @@ try{
   assert.equal(await prompt.inputValue(),'Explicit direction about incident B only')
   const execute=page.getByRole('button',{name:executeName,exact:true})
   assert.equal(await execute.isDisabled(),true,'Do not submit an AI proposal with an unchecked existing incident')
+  await prompt.fill('Edited draft still awaiting verified incident B')
+  assert.equal(await execute.isDisabled(),true,'Editing a draft cannot verify its linked incident')
+  await page.getByText(copy[1],{exact:true}).waitFor()
+  await prompt.fill('Explicit direction about incident B only')
   readMode='closed'
   await refresh()
   await page.getByText(copy[0],{exact:true}).waitFor()
@@ -211,7 +221,7 @@ try{
   await tap(page.getByRole('button',{name:executeName,exact:true}))
   await page.getByText('Fixture only',{exact:true}).waitFor()
   assert.deepEqual(posts.slice(before),[{message:'Explicit direction about incident B only',errorReportId:ids[1]}])
-  await tap(page.getByRole('button',{name:'Loskoppelen',exact:true}))
+  await tap(page.getByRole('button',{name:ui.detach,exact:true}))
   const afterDetach=exactReads.length
   await refresh()
   assert.equal(exactReads.length,afterDetach,'an explicitly disconnected incident is not verified again')
@@ -221,21 +231,21 @@ try{
   await page.getByRole('article').filter({hasText:'Incident B'}).waitFor()
   assert.equal(await link(ids[0]).count(),0,'a closed incident is not auto-linked')
   await visit('down')
-  await page.getByText(/Foutrapporten zijn tijdelijk niet beschikbaar/).waitFor()
+  await page.getByText(ui.unavailable).waitFor()
   readMode='ok'
   await refresh()
   await link(ids[0]).waitFor()
-  await tap(page.getByRole('article').filter({hasText:'Incident A'}).getByRole('button',{name:'HERSTEL CONTROLEREN',exact:true}))
-  await page.getByRole('textbox',{name:'Gedeployde commit-SHA'}).fill('a'.repeat(40))
+  await tap(page.getByRole('article').filter({hasText:'Incident A'}).getByRole('button',{name:ui.verify,exact:true}))
+  await page.getByRole('textbox',{name:ui.sha}).fill('a'.repeat(40))
   const note='Local fixture: visibly repeated and checked the exact original path.'
-  await page.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).fill(note)
+  await page.getByRole('textbox',{name:ui.note}).fill(note)
   const message={
    nl:'De afsluiting is niet bevestigd. Controleer eerst de afsluitstatus.',
    en:'Closure is not confirmed. Check the closure status first.',
    fr:'La clôture n’est pas confirmée. Vérifiez d’abord son statut.',
    de:'Der Abschluss ist nicht bestätigt. Prüfe zuerst den Abschlussstatus.',
   }[locale]
-  const confirm=page.getByRole('button',{name:'BEVESTIG GECONTROLEERD HERSTEL',exact:true})
+  const confirm=page.getByRole('button',{name:ui.confirm,exact:true})
   const status=page.locator('[data-incident-closure-status]')
   const labels={
    nl:['Afsluitstatus controleren','Het rapport is nog open. Je kunt het herstel opnieuw bevestigen.','Het rapport is niet meer open. De vorige afsluiting is niet bevestigd.'],
@@ -246,10 +256,10 @@ try{
   for(const mode of ['conflict','wrong-report','hung']){
    closureMode=mode
    const prior=closed.length
-   await tap(page.getByRole('button',{name:'BEVESTIG GECONTROLEERD HERSTEL',exact:true}))
+   await tap(page.getByRole('button',{name:ui.confirm,exact:true}))
    await page.getByText(message,{exact:true}).waitFor()
    assert.equal(await page.getByRole('article').filter({hasText:'Incident A'}).count(),1)
-   assert.equal(await page.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).inputValue(),note)
+   assert.equal(await page.getByRole('textbox',{name:ui.note}).inputValue(),note)
    assert.equal(await link(ids[0]).count(),1)
    assert.equal(closed.length,prior+1,'an unconfirmed closure is not retried automatically')
    assert.equal(await confirm.isDisabled(),true)
@@ -264,7 +274,7 @@ try{
    await tap(status)
    await page.getByText(labels[1],{exact:true}).waitFor()
    assert.equal(await confirm.isEnabled(),true)
-   assert.equal(await page.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).inputValue(),note)
+   assert.equal(await page.getByRole('textbox',{name:ui.note}).inputValue(),note)
    assert.equal(closed.length,prior+1,'status verification is read-only')
   }
   closureMode='wrong-report'
@@ -278,14 +288,14 @@ try{
   assert.equal(closed.length,priorMissing+1,'an absent report never issues another closure request')
   await visit('ok')
   await link(ids[0]).waitFor()
-  await tap(page.getByRole('article').filter({hasText:'Incident A'}).getByRole('button',{name:'HERSTEL CONTROLEREN',exact:true}))
-  await page.getByRole('textbox',{name:'Gedeployde commit-SHA'}).fill('a'.repeat(40))
-  await page.getByRole('textbox',{name:'Reproductie- en herstelbewijs'}).fill(note)
+  await tap(page.getByRole('article').filter({hasText:'Incident A'}).getByRole('button',{name:ui.verify,exact:true}))
+  await page.getByRole('textbox',{name:ui.sha}).fill('a'.repeat(40))
+  await page.getByRole('textbox',{name:ui.note}).fill(note)
   closureMode='ok'
   const priorClosed=closed.length
-  await tap(page.getByRole('button',{name:'BEVESTIG GECONTROLEERD HERSTEL',exact:true}))
-  await page.getByText('Herstel bevestigd met deploymentbewijs (#42). Het rapport is afgesloten.',{exact:true}).waitFor()
-  await page.getByText(/Foutrapporten zijn tijdelijk niet beschikbaar/).waitFor()
+  await tap(page.getByRole('button',{name:ui.confirm,exact:true}))
+  await page.getByText(ui.closed,{exact:true}).waitFor()
+  await page.getByText(ui.unavailable).waitFor()
   assert.equal(await page.getByRole('article').filter({hasText:'Incident A'}).count(),0)
   assert.equal(await link(ids[0]).count(),0)
   assert.deepEqual(closed.slice(priorClosed),[{action:'resolve',reportId:ids[0],sha:'a'.repeat(40),note}])

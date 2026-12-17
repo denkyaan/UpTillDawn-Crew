@@ -106,6 +106,13 @@ const proposalReadCopy={
  en:['AI needs GitHub read access to create a draft. Check read status in Connections.','AI change request','Run AI request','AI is preparing a draft…','Describe the change. AI prepares a draft; nothing is published.'],
  de:['Die KI benötigt GitHub-Lesezugriff für einen Entwurf. Prüfe den Lesestatus unter Verbindungen.','KI-Änderungsauftrag','KI-Auftrag ausführen','Die KI erstellt einen Entwurf…','Beschreibe die Änderung. Die KI erstellt einen Entwurf; nichts wird veröffentlicht.'],
 } as const
+const incidentUi={
+ nl:{linked:'Foutrapport gekoppeld:',detach:'Loskoppelen',heading:'AI foutherstel',intro:'Gebruikersrapporten worden op de achtergrond geanalyseerd. Alleen fouten waarvoor makeractie nodig is komen hier bovenaan.',loading:'Foutrapporten laden…',unavailable:'Foutrapporten zijn tijdelijk niet beschikbaar. Probeer opnieuw; dit betekent niet dat alle fouten zijn opgelost.',empty:'Geen open foutrapporten in de recente lijst.',error:'Fout',diagnosis:'AI-diagnose:',action:'Makeractie:',prepare:'AI OPLOSSEN',verify:'HERSTEL CONTROLEREN',explanation:'Een AI-diagnose is geen reparatie. Test de fout opnieuw en geef de SHA van een daarna geslaagde deployment op. Productie vereist een afzonderlijk bevestigde productierelease.',sha:'Gedeployde commit-SHA',note:'Reproductie- en herstelbewijs',hint:'Welke fout kwam voor, welke stappen zijn herhaald en wat is het geteste resultaat?',shaHint:'Geef de volledige SHA van de gecontroleerde, gedeployde versie in.',noteHint:'Beschrijf de herhaalde test en het resultaat in minimaal 30 tekens.',confirm:'BEVESTIG GECONTROLEERD HERSTEL',closed:'Herstel bevestigd met deploymentbewijs (#{run}). Het rapport is afgesloten.',status:['MAKERACTIE','IN BEHANDELING','AI ANALYSEERT','GERAPPORTEERD','OPGELOST','MISLUKT','AFGEWEZEN']},
+ en:{linked:'Linked error report:',detach:'Unlink',heading:'AI error recovery',intro:'User reports are analysed in the background. Reports needing Maker attention appear first.',loading:'Loading error reports…',unavailable:'Error reports are temporarily unavailable. Try again; this does not mean all errors have been resolved.',empty:'No open error reports in the recent list.',error:'Error',diagnosis:'AI diagnosis:',action:'Maker action:',prepare:'PREPARE AI FIX',verify:'VERIFY THE FIX',explanation:'An AI diagnosis is not a fix. Retest the error and enter the SHA of a subsequent successful deployment. Production requires a separately verified release.',sha:'Deployed commit SHA',note:'Evidence of the error and the fix',hint:'What failed, which steps did you repeat, and what was the result?',shaHint:'Enter the full SHA of the verified deployed version.',noteHint:'Describe the repeated test and outcome in at least 30 characters.',confirm:'CONFIRM VERIFIED FIX',closed:'Fix confirmed by deployment evidence (#{run}). The report is closed.',status:['MAKER ACTION','IN PROGRESS','AI ANALYSING','REPORTED','RESOLVED','FAILED','DISMISSED']},
+ fr:{linked:'Signalement lié :',detach:'Dissocier',heading:'Correction des erreurs par IA',intro:'Les signalements sont analysés en arrière-plan. Ceux qui nécessitent une intervention du Créateur apparaissent en premier.',loading:'Chargement des signalements…',unavailable:'Les signalements sont temporairement indisponibles. Réessayez ; cela ne signifie pas que toutes les erreurs sont corrigées.',empty:'Aucun signalement ouvert dans la liste récente.',error:'Erreur',diagnosis:'Diagnostic IA :',action:'Action du Créateur :',prepare:'PRÉPARER UNE CORRECTION PAR IA',verify:'VÉRIFIER LA CORRECTION',explanation:'Un diagnostic IA ne corrige pas une erreur. Refaites le test et saisissez le SHA d’un déploiement réussi après la correction. La version de production doit être vérifiée séparément.',sha:'SHA du commit déployé',note:'Preuve de l’erreur et de sa correction',hint:'Quelle erreur est survenue, quelles étapes avez-vous répétées et quel résultat avez-vous obtenu ?',shaHint:'Saisissez le SHA complet de la version déployée et vérifiée.',noteHint:'Décrivez le test répété et son résultat en au moins 30 caractères.',confirm:'CONFIRMER LA CORRECTION VÉRIFIÉE',closed:'Correction confirmée par le déploiement (nº {run}). Le signalement est clôturé.',status:['ACTION DU CRÉATEUR','EN COURS','ANALYSE IA','SIGNALÉ','CORRIGÉ','ÉCHEC','ÉCARTÉ']},
+ de:{linked:'Verknüpfter Fehlerbericht:',detach:'Verknüpfung lösen',heading:'KI-gestützte Fehlerbehebung',intro:'Fehlerberichte werden im Hintergrund analysiert. Berichte, die deine Aktion erfordern, stehen an erster Stelle.',loading:'Fehlerberichte werden geladen…',unavailable:'Fehlerberichte sind vorübergehend nicht verfügbar. Versuche es erneut. Das bedeutet nicht, dass alle Fehler behoben sind.',empty:'Keine offenen Fehlerberichte in der aktuellen Liste.',error:'Fehler',diagnosis:'KI-Diagnose:',action:'Deine Aktion:',prepare:'KI-KORREKTUR VORBEREITEN',verify:'KORREKTUR PRÜFEN',explanation:'Eine KI-Diagnose behebt keinen Fehler. Wiederhole den Test und gib den SHA eines danach erfolgreichen Deployments ein. Die Produktionsversion muss separat bestätigt werden.',sha:'SHA des bereitgestellten Commits',note:'Nachweis des Fehlers und der Korrektur',hint:'Welcher Fehler trat auf, welche Schritte hast du wiederholt und was war das Ergebnis?',shaHint:'Gib den vollständigen SHA der geprüften bereitgestellten Version ein.',noteHint:'Beschreibe den wiederholten Test und sein Ergebnis in mindestens 30 Zeichen.',confirm:'GEPRÜFTE KORREKTUR BESTÄTIGEN',closed:'Korrektur durch Deployment-Nachweis bestätigt (#{run}). Der Bericht ist abgeschlossen.',status:['DEINE AKTION','IN BEARBEITUNG','KI ANALYSIERT','GEMELDET','BEHOBEN','FEHLGESCHLAGEN','VERWORFEN']},
+} as const
+const incidentStatuses=['needs_maker','maker_working','processing','reported','resolved','failed','dismissed']
 const incidentClosureUnconfirmed={
  nl:'De afsluiting is niet bevestigd. Controleer eerst de afsluitstatus.',
  en:'Closure is not confirmed. Check the closure status first.',
@@ -166,16 +173,6 @@ type TextAiResult={
   sourceSelection:string
 }
 
-function reportStatusLabel(status:string){
-  if(status==='needs_maker')return 'MAKERACTIE'
-  if(status==='maker_working')return 'IN BEHANDELING'
-  if(status==='processing')return 'AI ANALYSEERT'
-  if(status==='reported')return 'GERAPPORTEERD'
-  if(status==='resolved'||status==='auto_resolved')return 'OPGELOST'
-  if(status==='failed')return 'MISLUKT'
-  return status
-}
-
 async function api<T>(url:string,body?:unknown,method=body?'POST':'GET',signal?:AbortSignal):Promise<T>{
   const response=await fetch(url,{method,cache:'no-store',signal,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})})
   const data=await response.json()
@@ -190,6 +187,7 @@ export function GodStudio(){
     ()=>'nl' as SupportedUiLocale,
   )
   const t=navNames[locale]
+  const incident=incidentUi[locale]
   const dbAccess=databaseAccessCopy[locale]
   const checksCopy=releaseChecksCopy[locale]
   const [environment,setEnvironment]=useState<'main'|'production'>(currentGodEnvironment(process.env.NEXT_PUBLIC_SUPABASE_URL)||'main')
@@ -618,8 +616,8 @@ export function GodStudio(){
 
   async function resolveErrorReport(reportId:string){
     if(closureReviews.has(reportId)){setMessage(incidentClosureUnconfirmed[locale]);return}
-    if(!/^[a-f0-9]{40}$/i.test(verifiedReleaseSha.trim()))throw new Error('Geef de volledige SHA van de gecontroleerde, gedeployde versie in.')
-    if(verificationNote.trim().length<30)throw new Error('Beschrijf de herhaalde test en het resultaat in minimaal 30 tekens.')
+    if(!/^[a-f0-9]{40}$/i.test(verifiedReleaseSha.trim()))throw new Error(incident.shaHint)
+    if(verificationNote.trim().length<30)throw new Error(incident.noteHint)
     const sha=verifiedReleaseSha.trim().toLowerCase()
     let result:{ok?:unknown;reportId?:unknown;evidence?:{runId:number;sha:string;environment:string}}
     try{
@@ -642,7 +640,7 @@ export function GodStudio(){
     if(selectedErrorReport===reportId)detachErrorReport(true)
     setVerifyReportId(null);setVerifiedReleaseSha('');setVerificationNote('')
     await loadErrorReports().catch(()=>{})
-    setMessage('Herstel bevestigd met deploymentbewijs (#'+proof.runId+'). Het rapport is afgesloten.')
+    setMessage(incident.closed.replace('{run}',String(proof.runId)))
   }
   function inspectFrame(frame:HTMLIFrameElement){
     try{
@@ -707,13 +705,13 @@ export function GodStudio(){
           <p className="text-sm text-muted-foreground">{proposalReadCopy[locale][4]}</p>
         </div>
         {selectedErrorReport&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 p-3 text-sm">
-          <span>Foutrapport gekoppeld: {selectedErrorReport.slice(0,8)}</span>
-          <button type="button" disabled={busy} onClick={()=>detachErrorReport()} className="rounded-lg border px-3 py-2">Loskoppelen</button>
+          <span>{incident.linked} {selectedErrorReport.slice(0,8)}</span>
+          <button type="button" disabled={busy} onClick={()=>detachErrorReport()} className="rounded-lg border px-3 py-2">{incident.detach}</button>
         </div>}
         <textarea
           aria-label={proposalReadCopy[locale][1]}
           value={textAiPrompt}
-          onChange={event=>{incidentIntent.current=true;setIncidentLinkStatus('idle');setTextAiPrompt(event.target.value)}}
+          onChange={event=>{incidentIntent.current=true;if(!selectedErrorReport)setIncidentLinkStatus('idle');setTextAiPrompt(event.target.value)}}
           rows={7}
           maxLength={8000}
           placeholder="Bijvoorbeeld: voeg bij elke foutmelding een rapportageknop toe en laat de achtergrond-AI de oorzaak analyseren."
@@ -737,42 +735,42 @@ export function GodStudio(){
 
       <div className="space-y-3 rounded-2xl border p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><h2 className="text-xl font-black">AI foutherstel</h2><p className="text-sm text-muted-foreground">Gebruikersrapporten worden op de achtergrond geanalyseerd. Alleen fouten waarvoor makeractie nodig is komen hier bovenaan.</p></div>
+          <div><h2 className="text-xl font-black">{incident.heading}</h2><p className="text-sm text-muted-foreground">{incident.intro}</p></div>
           <button type="button" disabled={busy} onClick={()=>void action(loadErrorReports)} className="rounded-xl border px-4 py-2">{incidentLinkCopy[locale].refresh}</button>
         </div>
         {incidentLinkStatus!=='idle'&&<p role={incidentLinkStatus==='loading'?'status':'alert'} className="rounded-xl border p-4 text-sm">
           {incidentLinkCopy[locale][incidentLinkStatus]}
         </p>}
-        {errorReportsStatus==='loading'&&<p role="status" className="rounded-xl border border-dashed p-4 text-sm">Foutrapporten laden…</p>}
-        {errorReportsStatus==='error'&&<p role="alert" className="rounded-xl border border-red-500/40 p-4 text-sm">Foutrapporten zijn tijdelijk niet beschikbaar. Probeer opnieuw; dit betekent niet dat alle fouten zijn opgelost.</p>}
-        {errorReportsStatus==='ready'&&!visibleErrorReports.length&&<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Geen open foutrapporten in de recente lijst.</p>}
+        {errorReportsStatus==='loading'&&<p role="status" className="rounded-xl border border-dashed p-4 text-sm">{incident.loading}</p>}
+        {errorReportsStatus==='error'&&<p role="alert" className="rounded-xl border border-red-500/40 p-4 text-sm">{incident.unavailable}</p>}
+        {errorReportsStatus==='ready'&&!visibleErrorReports.length&&<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{incident.empty}</p>}
         {visibleErrorReports.map(report=><article key={report.id} className={"space-y-3 rounded-xl border p-4 "+(report.status==='needs_maker'?'border-amber-500/50':'')}>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <p className="font-bold">{report.error_name||'Fout'} · {report.route}</p>
+              <p className="font-bold">{report.error_name||incident.error} · {report.route}</p>
               <p className="mt-1 text-sm text-muted-foreground">{report.error_message}</p>
             </div>
-            <span className="rounded-full border px-2 py-1 text-xs font-black">{reportStatusLabel(report.status)}</span>
+            <span className="rounded-full border px-2 py-1 text-xs font-black">{incident.status[incidentStatuses.indexOf(report.status==='auto_resolved'?'resolved':report.status)]??report.status}</span>
           </div>
-          {report.ai_summary&&<p className="text-sm"><b>AI-diagnose:</b> {report.ai_summary}</p>}
-          {report.maker_action&&<p className="rounded-lg border border-amber-500/30 p-3 text-sm"><b>Makeractie:</b> {report.maker_action}</p>}
+          {report.ai_summary&&<p className="text-sm"><b>{incident.diagnosis}</b> {report.ai_summary}</p>}
+          {report.maker_action&&<p className="rounded-lg border border-amber-500/30 p-3 text-sm"><b>{incident.action}</b> {report.maker_action}</p>}
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy||incidentUnverified&&selectedErrorReport===report.id} onClick={()=>{
               selectErrorReport(report.id,makerIncidentPrompt(report))
               window.scrollTo({top:0,behavior:'smooth'})
-            }} className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-bold text-white">AI OPLOSSEN</button>
-            <button type="button" aria-expanded={verifyReportId===report.id} disabled={busy} onClick={()=>{setVerifyReportId(id=>id===report.id?null:report.id);setVerifiedReleaseSha('');setVerificationNote('')}} className="rounded-lg border px-3 py-2 text-sm font-bold">HERSTEL CONTROLEREN</button>
+            }} className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-bold text-white">{incident.prepare}</button>
+            <button type="button" aria-expanded={verifyReportId===report.id} disabled={busy} onClick={()=>{setVerifyReportId(id=>id===report.id?null:report.id);setVerifiedReleaseSha('');setVerificationNote('')}} className="rounded-lg border px-3 py-2 text-sm font-bold">{incident.verify}</button>
           </div>
           {verifyReportId===report.id&&<div className="space-y-3 rounded-lg border border-amber-500/40 p-3">
-            <p className="text-sm">Een AI-diagnose is geen reparatie. Test de fout opnieuw en geef de SHA van een daarna geslaagde deployment op. Productie vereist een afzonderlijk bevestigde productierelease.</p>
-            <label className="block text-sm font-semibold">Gedeployde commit-SHA
-              <input aria-label="Gedeployde commit-SHA" value={verifiedReleaseSha} onChange={event=>setVerifiedReleaseSha(event.target.value)} maxLength={40} spellCheck={false} autoComplete="off" className="mt-1 block w-full rounded border bg-background p-2 font-mono text-xs"/>
+            <p className="text-sm">{incident.explanation}</p>
+            <label className="block text-sm font-semibold">{incident.sha}
+              <input aria-label={incident.sha} value={verifiedReleaseSha} onChange={event=>setVerifiedReleaseSha(event.target.value)} maxLength={40} spellCheck={false} autoComplete="off" className="mt-1 block w-full rounded border bg-background p-2 font-mono text-xs"/>
             </label>
-            <label className="block text-sm font-semibold">Reproductie- en herstelbewijs
-              <textarea aria-label="Reproductie- en herstelbewijs" value={verificationNote} onChange={event=>setVerificationNote(event.target.value)} maxLength={4000} rows={3} className="mt-1 block w-full rounded border bg-background p-2 text-sm" placeholder="Welke fout kwam voor, welke stappen zijn herhaald en wat is het geteste resultaat?"/>
+            <label className="block text-sm font-semibold">{incident.note}
+              <textarea aria-label={incident.note} value={verificationNote} onChange={event=>setVerificationNote(event.target.value)} maxLength={4000} rows={3} className="mt-1 block w-full rounded border bg-background p-2 text-sm" placeholder={incident.hint}/>
             </label>
             {closureReviews.has(report.id)&&<button data-incident-closure-status type="button" disabled={busy} onClick={()=>void action(()=>checkClosureStatus(report.id))} className="rounded-lg border px-3 py-2 text-sm">{closureStatusCopy[locale][0]}</button>}
-            <button type="button" disabled={busy||closureReviews.has(report.id)||!/^[a-f0-9]{40}$/i.test(verifiedReleaseSha.trim())||verificationNote.trim().length<30} onClick={()=>void action(()=>resolveErrorReport(report.id))} className="rounded-lg border border-violet-500 px-3 py-2 text-sm font-bold disabled:opacity-50">BEVESTIG GECONTROLEERD HERSTEL</button>
+            <button type="button" disabled={busy||closureReviews.has(report.id)||!/^[a-f0-9]{40}$/i.test(verifiedReleaseSha.trim())||verificationNote.trim().length<30} onClick={()=>void action(()=>resolveErrorReport(report.id))} className="rounded-lg border border-violet-500 px-3 py-2 text-sm font-bold disabled:opacity-50">{incident.confirm}</button>
           </div>}
         </article>)}
       </div>
