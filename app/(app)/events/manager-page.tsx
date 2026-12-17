@@ -12,6 +12,7 @@ import { ArchiveEventButton } from '@/components/events/archive-event-button'
 import { ArchiveCenter } from '@/components/events/archive-center'
 import { ContextLink } from '@/components/admin/context-link'
 import {eventCommandPath,eventCommandDestination,eventWorkplaceRecoveryPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
+import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import { EmergencyInformationPanel } from '@/components/crew/emergency-information-panel'
 import { EventDocumentsPanel } from '@/components/crew/event-documents-panel'
 import { nlStatus } from '@/lib/ui-nl'
@@ -55,13 +56,12 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     .select('event_id,user_id,response,setup_available,breakdown_available,updated_at,queue_joined_at')
   const scopedAvailability=user.isAdmin?availabilityQuery:availabilityQuery.eq('user_id',user.id)
 
-  const [eventsResult,membershipResult,shiftResult,availabilityResult,responsibleResult,emergencyResult]=await boundedQueries([
+  const [eventsResult,membershipResult,shiftResult,availabilityResult,responsibleResult]=await boundedQueries([
     s.from('events').select('id,name,venue,address,start_at,end_at,registration_deadline,max_joiners,status,latitude,longitude,checkin_radius_m,archived_at,archived_by,archive_reason,restored_at,restored_by,pre_archive_status').order('start_at'),
     s.from('event_members').select('event_id,user_id'),
     s.from('shifts').select('event_id,workplace_id,workplaces(name)').eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined'),
     scopedAvailability,
     s.from('responsible_assignments').select('event_id,workplace_id,workplaces(name,is_active)').eq('user_id',user.id),
-    s.from('event_emergency_information').select('*'),
   ],3)
   const locale=await requestUiLocale()
   const workplaceSetup={
@@ -72,21 +72,24 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
   }[locale]
   const checklistLabel=user.isAdmin?({nl:"Dossier & checklist",en:"Dossier & checklist",fr:"Dossier et checklist",de:"Dossier und Checkliste"})[locale]:"COMMAND CENTER"
   const recoveryCopy={
-    nl:{events:'Evenementen konden niet worden geladen.',templates:'De evenementsjablonen konden niet worden geladen.',members:'Bevestigde deelnemers konden niet worden geladen.',availability:'De beschikbaarheid kon niet worden geladen.',retry:'Opnieuw proberen'},
-    fr:{events:'Impossible de charger les événements.',templates:'Impossible de charger les modèles d’événement.',members:'Impossible de charger les participants confirmés.',availability:'Impossible de charger les disponibilités.',retry:'Réessayer'},
-    en:{events:'Unable to load events.',templates:'Unable to load event templates.',members:'Unable to load confirmed participants.',availability:'Unable to load availability.',retry:'Try again'},
-    de:{events:'Veranstaltungen konnten nicht geladen werden.',templates:'Veranstaltungsvorlagen konnten nicht geladen werden.',members:'Bestätigte Teilnehmende konnten nicht geladen werden.',availability:'Die Verfügbarkeit konnte nicht geladen werden.',retry:'Erneut versuchen'},
+    nl:{events:'Evenementen konden niet worden geladen.',templates:'De evenementsjablonen konden niet worden geladen.',members:'Bevestigde deelnemers konden niet worden geladen.',availability:'De beschikbaarheid kon niet worden geladen.',emergency:'Noodinformatie kon niet worden geladen.',retry:'Opnieuw proberen'},
+    fr:{events:'Impossible de charger les événements.',templates:'Impossible de charger les modèles d’événement.',members:'Impossible de charger les participants confirmés.',availability:'Impossible de charger les disponibilités.',emergency:'Impossible de charger les informations d’urgence.',retry:'Réessayer'},
+    en:{events:'Unable to load events.',templates:'Unable to load event templates.',members:'Unable to load confirmed participants.',availability:'Unable to load availability.',emergency:'Unable to load emergency information.',retry:'Try again'},
+    de:{events:'Veranstaltungen konnten nicht geladen werden.',templates:'Veranstaltungsvorlagen konnten nicht geladen werden.',members:'Bestätigte Teilnehmende konnten nicht geladen werden.',availability:'Die Verfügbarkeit konnte nicht geladen werden.',emergency:'Notfallinformationen konnten nicht geladen werden.',retry:'Erneut versuchen'},
   }[locale]
   const retryHref=params.event
     ? eventWorkplaceRecoveryPath(workspace,params.event,params.workplace_setup==='retry')
     : workspace==='administration'?eventCommandDestination(workspace,'events')+'?view=management':eventCommandDestination(workspace,'events')
-  const retryRead=(message:string)=><div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/60 p-3">
-    <p>{message}</p>
+  const retryRead=(message:string,emergency=false)=><div role="alert" data-event-emergency-recovery={emergency||undefined} className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/60 p-3">
+    <p data-no-translate={emergency||undefined}>{message}</p>
     <Link prefetch={false} href={retryHref} replace className="rounded-lg border px-3 py-2 text-sm font-bold">{recoveryCopy.retry}</Link>
   </div>
-  const templateResult=user.isAdmin
-    ? await boundedSetupRead(signal=>s.from('event_templates').select('id,name,sections,source_event_id,created_at').order('updated_at',{ascending:false}).abortSignal(signal))
-    : {data:[],error:null}
+  const [templateResult,emergencyResult]=await Promise.all([
+    user.isAdmin
+      ? boundedSetupRead(signal=>s.from('event_templates').select('id,name,sections,source_event_id,created_at').order('updated_at',{ascending:false}).abortSignal(signal))
+      : {data:[],error:null},
+    boundedSetupRead(signal=>s.from('event_emergency_information').select('*').abortSignal(signal)),
+  ])
   const peopleResult=user.isAdmin
     ? await s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,preferred_workplace_id').eq('approved',true).order('full_name')
     : {data:[],error:null}
@@ -156,7 +159,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     adminShiftsByEventAndUser.set(key,rows)
   }
   const peopleById=new Map(people.map(person=>[person.id,person]))
-  const emergencyByEvent=new Map((emergencyResult.data||[]).map(row=>[row.event_id,row]))
+  const emergencyByEvent=observeEventEmergencyRead(emergencyResult)
 
   const focusedArchiveId=archivedEvents.find(event=>event.id===params.event)?.id
   const archiveCenter=user.isAdmin?<AdminOnly><ArchiveCenter workspace={workspace} locale={locale} focusedEventId={focusedArchiveId} events={archivedEvents.map(event=>({id:event.id,name:event.name,venue:event.venue,address:event.address,startAt:event.start_at,endAt:event.end_at,archivedAt:event.archived_at,archivedByName:event.archived_by?peopleById.get(event.archived_by)?.full_name||null:null,archiveReason:event.archive_reason,preArchiveStatus:event.pre_archive_status}))}/></AdminOnly>:null
@@ -305,7 +308,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
             {user.isAdmin&&<ContextLink href={eventCommandDestination(workspace,'workplaces')} context={{eventId:event.id}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold" title="Open werkplaatsen, verantwoordelijken, personeel en shifts voor dit evenement.">Werkplaatsen & shifts</ContextLink>}
           </div>
           {!user.isAdmin&&assigned&&<Link prefetch={false} href={'/briefings?event='+encodeURIComponent(event.id)} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold">Briefing</Link>}
-          <EmergencyInformationPanel
+          {emergencyByEvent?<EmergencyInformationPanel
             locale={locale}
             compact
             canEdit={user.isAdmin}
@@ -320,7 +323,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
               procedure:emergencyByEvent.get(event.id)?.procedure||null,
               updatedAt:emergencyByEvent.get(event.id)?.updated_at||null,
             }}
-          />
+          />:retryRead(recoveryCopy.emergency,true)}
 
           <EventDocumentsPanel
             eventId={event.id}

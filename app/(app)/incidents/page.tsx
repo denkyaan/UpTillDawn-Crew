@@ -12,6 +12,7 @@ import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {incidentMetadataLabel,incidentTimeFormatter} from '@/lib/events/incident-presentation'
 import {incidentDossierCopy} from '@/lib/events/incident-dossier-copy'
+import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import {readIncidentMedia} from '@/lib/crew/incident-media'
 
 export const dynamic='force-dynamic'
@@ -97,14 +98,8 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const activeEventIds=new Set((events||[]).map(event=>event.id))
   const activeShifts=(shiftError?[]:shifts||[]).filter(shift=>activeEventIds.has(shift.event_id))
   const currentContext=currentContexts?.find(row=>!promotionHelp||activeEventIds.has(row.event_id))||null
-  const emergencyByEvent=new Map<string,NonNullable<typeof emergencyRows>[number]>()
-  const emergencyUnavailable=Boolean(emergencyError)||!Array.isArray(emergencyRows)||emergencyRows.some(row=>{
-    if(!row||typeof row.event_id!=='string'||!row.event_id.trim()||emergencyByEvent.has(row.event_id)||
-      [row.emergency_number,row.first_aid_contact,row.security_contact,row.assembly_point,row.procedure,row.updated_at]
-        .some(value=>value!=null&&typeof value!=='string'))return true
-    emergencyByEvent.set(row.event_id,row)
-    return false
-  })
+  const emergencyByEvent=observeEventEmergencyRead({data:emergencyRows,error:emergencyError})
+  const emergencyUnavailable=emergencyByEvent===null
   if(dossier&&!isAdmin&&(currentContextError||(shiftError&&currentContext?.event_id!==dossierEvent)))return dossierUnavailable(true)
   if(!dossier&&(eventError||currentContextError||(!isAdmin&&shiftError&&!currentContext)))return helpLoadFailed()
 
@@ -194,7 +189,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   )
   const contexts=[...contextMap.values()]
   const emergencyEvent=dossier?null:(events||[]).find(event=>event.id===(params.event||currentContext?.event_id||activeShift?.event_id))||null
-  const emergencyInfo=emergencyEvent?emergencyByEvent.get(emergencyEvent.id)||null:null
+  const emergencyInfo=emergencyEvent?emergencyByEvent?.get(emergencyEvent.id)||null:null
 
   const paths=[...new Set(visibleIncidents.flatMap(row=>row.photo_path?[row.photo_path]:[]))]
   const {urls:signedMedia,incomplete:mediaReadFailed}=await readIncidentMedia(paths,

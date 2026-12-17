@@ -30,6 +30,8 @@ const deadlineBefore=process.env.UPT_INCIDENT_LIST_DEADLINE_BEFORE==='1'||proces
 const malformedEmergencyOnly=process.env.UPT_INCIDENT_MALFORMED_EMERGENCY==='1'
 const malformedEmergencyBefore=process.env.UPT_INCIDENT_MALFORMED_EMERGENCY_BEFORE==='1'
 const emergencyContact='Synthetic first-aid desk'
+const emergencyRow=event_id=>({event_id,emergency_number:'112',first_aid_contact:emergencyContact,
+ security_contact:null,assembly_point:null,procedure:null,updated_at:'2026-01-01T00:00:00Z'})
 const mediaPartialOnly=process.env.UPT_INCIDENT_MEDIA_PARTIAL_ONLY==='1'
 const mediaDeadlineOnly=process.env.UPT_INCIDENT_MEDIA_DEADLINE_ONLY==='1'
 const mediaBefore=process.env.UPT_INCIDENT_MEDIA_BEFORE==='1'
@@ -103,7 +105,7 @@ try{
      if(malformedEmergencyOnly&&key==='event_emergency_information'){
       if(emergencyState==='missing')return r.fulfill({status:200,body:'null',contentType:'application/json',headers})
       const rows=emergencyState==='broken'?[null]:emergencyState==='empty'?[]:[
-       {event_id:one,first_aid_contact:emergencyContact},{event_id:two,first_aid_contact:emergencyContact}]
+       emergencyRow(one),emergencyRow(two)]
       return r.fulfill({status:200,json:rows,headers})
      }
      if(key==='incidents'){
@@ -143,7 +145,7 @@ try{
       key==='shifts'&&role!=='admin'?[shift]:
       key==='responsible_assignments'?[{event_id:two,workplace_id:workplace}]:
       key==='events'?matching:
-      key==='event_emergency_information'&&emergencyDeadlineOnly?[{event_id:one,first_aid_contact:emergencyContact},{event_id:two,first_aid_contact:emergencyContact}]:[]
+      key==='event_emergency_information'&&emergencyDeadlineOnly?[emergencyRow(one),emergencyRow(two)]:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
     })

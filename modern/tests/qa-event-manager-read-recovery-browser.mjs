@@ -5,6 +5,8 @@ import {resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {decode} from '../../lib/migration/wire.ts'
 
+const verifyEmergency=process.env.UPT_EVENT_EMERGENCY_OBSERVATION==='1'
+const reproduceEmergency=verifyEmergency&&process.env.UPT_EVENT_EMERGENCY_BEFORE==='1'
 const verifySetup=process.env.UPT_EVENT_WORKPLACE_SETUP_ONLY==='1'
 const reproduceSetup=verifySetup&&process.env.UPT_EVENT_WORKPLACE_SETUP_BEFORE==='1'
 
@@ -42,13 +44,21 @@ const workplaceCopy={
  en:['Could not load workplaces.','Workplace name','Description (optional)'],
  de:['Arbeitsplätze konnten nicht geladen werden.','Name des Arbeitsplatzes','Beschreibung (optional)'],
 }
+const emergencyCopy={
+ nl:'Noodinformatie kon niet worden geladen.',
+ fr:'Impossible de charger les informations d’urgence.',
+ en:'Unable to load emergency information.',
+ de:'Notfallinformationen konnten nicht geladen werden.',
+}
+const emergencyContact='Synthetic first-aid desk'
 let browser
 try {
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[error,retry,templatesError]] of Object.entries(copy)){
-  await Promise.all([false,true].map(async mobile=>{
+  if(reproduceEmergency&&locale!=='nl')continue
+  await Promise.all((reproduceEmergency?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
-   let down=false,templatesDown=false,writes=0,admin=true, stalled=null
+   let down=false,templatesDown=false,writes=0,admin=true, stalled=null, emergency='absent'
    const pending=[],submissions=[]
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -80,6 +90,13 @@ try {
      if(stalled&&(key===stalled||stalled==='workspace'&&exactWorkplaceList))
       return new Promise(resolve=>pending.push(async()=>{await r.abort().catch(()=>{});resolve()}))
      if((key==='events'&&down)||(key==='event_templates'&&templatesDown))return r.fulfill({status:400,headers,json:{code:'PGRST000',message:'PRIVATE diagnostic'}})
+     if(verifyEmergency&&key==='event_emergency_information'){
+      if(emergency==='down')return r.fulfill({status:400,headers,json:{code:'PGRST000',message:'PRIVATE diagnostic'}})
+      if(emergency==='absent')return r.fulfill({status:200,body:'null',contentType:'application/json',headers})
+      const rows=emergency==='invalid'?[null]:emergency==='empty'?[]:[
+       {event_id:event.id,emergency_number:'112',first_aid_contact:emergencyContact,security_contact:null,assembly_point:null,procedure:null,updated_at:'2026-01-01T00:00:00Z'}]
+      return r.fulfill({status:200,json:rows,headers})
+     }
      const context=admin?profile:{...profile,role:'responsible_lead',effective_role:'responsible_lead'}
      const json=key==='upt_current_session_context'?[context]:loc.pathname==='/auth/v1/user'?actor:
       key==='profiles'?[context]:key==='upt_current_profile_completion'?[{required:false,completed:true}]:
@@ -89,7 +106,7 @@ try {
      const result=(r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json)?json[0]??null:json
      return r.fulfill({status:200,json:result,headers})
     })
-    for(const mode of verifySetup?['administration','admin']:['administration','admin','responsible']){
+    for(const mode of reproduceEmergency?['administration']:verifySetup?['administration','admin']:['administration','admin','responsible']){
      admin=mode!=='responsible'
      const office=mode==='administration'
      const path=(office?'/portals/administration/modules/events?view=management&':'/events?')+'event='+eventId+(admin?'&workplace_setup=retry':'')
@@ -101,6 +118,43 @@ try {
       down=false
       await page.goto(origin+path)
       await row.waitFor()
+      if(verifyEmergency){
+       const form=scope.locator('input[name="emergency_number"]')
+       const notice=scope.locator('[data-event-emergency-recovery]')
+       if(reproduceEmergency){
+        assert.equal(await form.count(),1)
+        assert.equal(await form.inputValue(),'112')
+        assert.equal(await notice.count(),0)
+        console.log('REPRO: missing emergency data presents a prefilled edit form as if nothing was saved')
+        continue
+       }
+       for(const failure of ['absent','invalid','down','stall']){
+        emergency=failure
+        stalled=failure==='stall'?'event_emergency_information':null
+        await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+        await row.waitFor()
+        const reload=notice.getByRole('link',{name:retry,exact:true})
+        await reload.waitFor()
+        assert.ok((await notice.textContent()).includes(emergencyCopy[locale]))
+        assert.equal(await form.count(),0)
+        assert.equal(await reload.getAttribute('href'),path)
+        const empty=failure==='down'
+        emergency=empty?'empty':'known'
+        stalled=null
+        await (mobile?reload.tap():reload.click())
+        await notice.waitFor({state:'detached'})
+        await row.waitFor()
+        if(admin)assert.equal(await form.count(),1)
+        else assert.equal(await form.count(),0)
+        if(!empty)await scope.locator("p").getByText(emergencyContact,{exact:true}).waitFor()
+        assert.equal(page.url(),origin+path)
+        await Promise.all(pending.splice(0).map(stop=>stop()))
+       }
+       assert.equal(writes,0)
+       console.log('PASS event emergency read failures never expose an unverified edit form',mode,locale,mobile?'mobile':'desktop')
+       emergency='absent'
+       continue
+      }
       if(verifySetup){
        const form=scope.locator('details[open] form').filter({has:page.locator('input[name=name]')}).filter({has:page.locator('input[name=description]')}).first()
        await form.waitFor()
