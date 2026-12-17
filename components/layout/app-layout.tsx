@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { confirmedPushUnreadCount } from "@/lib/push-security"
 import { navigationSeenStorage } from "@/lib/navigation-seen-storage"
 import dynamic from "next/dynamic"
 import Link from "next/link"
@@ -40,11 +41,14 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const navigationSeen=useMemo(()=>navigationSeenStorage(()=>window.localStorage),[])
   const refreshInFlight=useRef(false)
   const lastRefreshAttemptAt=useRef(0)
-  const [chatMissed,setChatMissed]=useState(0)
+  const [chatBadge,setChatBadge]=useState<{actor:string;count:number}|null>(null)
+  const chatMissed=chatBadge?.actor===user?.id?chatBadge?.count??0:0
   const [incidentMissed,setIncidentMissed]=useState(0)
   const [taskMissed,setTaskMissed]=useState(0)
-  const [notificationMissed,setNotificationMissed]=useState(0)
-  const [notificationFeatureCounts,setNotificationFeatureCounts]=useState<Record<string,number>>({})
+  const [notificationBadges,setNotificationBadges]=useState<{actor:string;total:number;features:Record<string,number>}|null>(null)
+  const ownBadges=notificationBadges?.actor===user?.id?notificationBadges:null
+  const notificationMissed=ownBadges?.total??0
+  const notificationFeatureCounts=ownBadges?.features??{}
   const [context,setContext]=useState<RoleUiContext>(emptyContext)
   const [verifiedWorkplaceContext,setVerifiedWorkplaceContext]=useState<{key:string;assigned:boolean}|null>(null)
   const [rules,setRules]=useState<RoleUiRule[]>([])
@@ -143,21 +147,27 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       supabase.rpc("upt_chat_unread_total").abortSignal(badgeSignal),
       supabase.from("crew_notifications").select("id,link,kind").eq("user_id",user.id).is("read_at",null).limit(500).abortSignal(badgeSignal),
     ] as const
-    const applyNotificationBadges=(rows: {link:string|null}[]|null)=>{
-      setNotificationMissed(rows?.length||0)
-      const featureCounts:Record<string,number>={}
-      for(const row of rows||[]){
+    const actor=user.id
+    function applyBadgeReads(chat:{data:unknown;error:unknown},notices:{data:unknown;error:unknown}){
+      // A missed refresh does not mark a known unread item as read.
+      const count=chat.error?null:confirmedPushUnreadCount(chat.data)
+      if(count!==null)setChatBadge({actor,count})
+      const rows=notices.data
+      if(notices.error||!Array.isArray(rows))return
+      const features:Record<string,number>={}
+      for(const row of rows){
+        if(!row||typeof row.id!=="string"||(row.link!==null&&typeof row.link!=="string"))return
         const key=featureForNotificationLink(row.link)
-        if(key)featureCounts[key]=(featureCounts[key]||0)+1
+        if(key)features[key]=(features[key]||0)+1
       }
-      setNotificationFeatureCounts(featureCounts)
+      setNotificationBadges({actor,total:rows.length,features})
     }
     const dedicatedPortal=pathname.startsWith("/portals/promotion")||
       pathname.startsWith("/portals/administration")
     if(dedicatedPortal){
       const [
-        {data:chatUnreadTotal},
-        {data:unreadNotifications},
+        chatRead,
+        notificationRead,
         {data:activeShifts},
       ]=await boundedQueries([
         ...badgeQueries,
@@ -165,8 +175,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           .eq("user_id",user.id).neq("status","cancelled")
           .lte("scheduled_start",nowIso).gte("scheduled_end",nowIso).limit(1).abortSignal(badgeSignal),
       ],2)
-      setChatMissed(Number(chatUnreadTotal||0))
-      applyNotificationBadges(unreadNotifications)
+      applyBadgeReads(chatRead,notificationRead)
       const shiftActive=Boolean(activeShifts?.length)
       setContext({assignedEvent:false,assignedWorkplaceRole:shiftActive,eventActive:shiftActive,shiftActive})
       return
@@ -176,8 +185,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       {data:memberships},
       {data:shifts,error:shiftsError},
       {data:responsibleAssignments,error:responsibleAssignmentsError},
-      {data:chatUnreadTotal},
-      {data:unreadNotifications},
+      chatRead,
+      notificationRead,
     ]=await boundedQueries([
       supabase.from("events").select("id,start_at,end_at,status").neq("status","archived").gte("end_at",nowIso).abortSignal(badgeSignal),
       supabase.from("event_members").select("event_id,event_role").eq("user_id",user.id).abortSignal(badgeSignal),
@@ -185,7 +194,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       supabase.from("responsible_assignments").select("event_id,workplace_id").eq("user_id",user.id).abortSignal(badgeSignal),
       ...badgeQueries,
     ],3)
-    applyNotificationBadges(unreadNotifications)
+    applyBadgeReads(chatRead,notificationRead)
 
     const eventRows=events||[]
     const assignedIds=new Set([...(memberships||[]),...(shifts||[]),...(responsibleAssignments||[])].map(row=>row.event_id))
@@ -239,8 +248,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       }).length
       setTaskMissed(count)
     }
-
-    setChatMissed(Number(chatUnreadTotal||0))
 
     if(pathname.startsWith("/incidents")){navigationSeen.write(incidentKey,nowIso);setIncidentMissed(0)}
     else if(activeUiRole==="admin"){

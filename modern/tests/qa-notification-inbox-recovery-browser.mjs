@@ -8,11 +8,12 @@ import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs
 
 const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
 const verifyAdminPayload=verifyPayload&&process.env.UPT_INBOX_ADMINISTRATION==='1'
+const verifyBadgeFreshness=process.env.UPT_INBOX_BADGE_FRESHNESS==='1'
 const verifyShellStorage=process.env.UPT_INBOX_SHELL_STORAGE==='1'
 const verifyPromotionLinks=process.env.UPT_INBOX_PROMOTION_LINKS==='1'
 const verifyStall=process.env.UPT_INBOX_STALLED_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_INBOX_STALLED_READS_BEFORE==='1'
-const port=verifyShellStorage?55445:verifyPromotionLinks?55444:verifyAdminPayload?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const port=verifyBadgeFreshness?55446:verifyShellStorage?55445:verifyPromotionLinks?55444:verifyAdminPayload?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
@@ -117,6 +118,8 @@ try{
      // The shared layout may separately fetch user-scoped badge data.
      if(selection!=='read_at'&&selection!=='id,title,body,kind,link,read_at,created_at'){
       assert.ok(method==='GET'||method==='HEAD',method)
+      if(stage==='freshness-ready')return r.fulfill({status:200,json:promotedRows.slice(1,3).map(({id,link,kind})=>({id,link,kind})),headers})
+      if(stage==='freshness-invalid')return r.fulfill({status:200,json:null,headers})
       return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range, Retry-After'}})
      }
      assert.equal(method,'GET')
@@ -135,7 +138,7 @@ try{
      listReads++
      assert.equal(loc.searchParams.get('limit'),'51')
      assert.equal(loc.searchParams.get('read_at'),'is.null')
-     if(stage==='shell-storage')return r.fulfill({status:200,json:[],headers})
+     if(stage==='shell-storage'||stage.startsWith('freshness-'))return r.fulfill({status:200,json:[],headers})
      if(stage==='promotion-targets')return r.fulfill({status:200,json:promotedRows,headers})
      if(stage==='list-missing')return r.fulfill({status:200,json:null,headers})
      if(stage==='list-invalid-row')return r.fulfill({status:200,json:[null],headers})
@@ -152,6 +155,41 @@ try{
    const inbox=page.locator('main').last()
    const retry=inbox.getByRole('link',{name:retryLabel,exact:true})
    const remove=inbox.getByRole('button',{name:removeLabel,exact:true})
+   if(verifyBadgeFreshness){
+    stage='freshness-ready'
+    const path=(mobile?'/notifications':'/portals/promotion/notifications')+'?view=unread'
+    await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+    const bell=page.locator('header a').filter({has:page.locator('span[id]')}).first()
+    await bell.getByText('2',{exact:true}).waitFor()
+    const badgeTitle={nl:'Meldingen',fr:'Notifications',en:'Notifications',de:'Benachrichtigungen'}[locale]
+    const notificationLink=page.locator('header').getByRole('link',{name:badgeTitle,exact:true}).first()
+    const refresh=async()=>{
+     const completed=page.waitForResponse(resp=>{
+      const url=new URL(resp.url())
+      return url.pathname==='/rest/v1/crew_notifications'&&url.searchParams.get('select')==='id,link,kind'
+     })
+     const trigger=()=>page.evaluate(()=>window.dispatchEvent(new Event('uptilldawn-chat-read')))
+     // The ordinary portal can still be finishing independent task/incident reads.
+     // Request the next refresh after the in-flight guard releases.
+     const retry=setInterval(()=>void trigger().catch(()=>{}),150)
+     try{
+      await trigger()
+      const response=await completed
+      assert.equal(response.status(),200)
+     }finally{clearInterval(retry)}
+     // Let the late result commit; a count disappearing is the regression.
+     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+    }
+    stage='freshness-invalid'
+    await refresh()
+    assert.equal(await notificationLink.getByText('2',{exact:true}).count(),1,'Unknown counts must not dismiss confirmed unread items')
+    stage='freshness-empty'
+    await refresh()
+    await notificationLink.getByText('2',{exact:true}).waitFor({state:'detached'})
+    assert.equal(writes,0)
+    console.log('PASS shell retains unread badge until an authoritative empty refresh',locale,mobile?'mobile':'desktop')
+    continue
+   }
    if(verifyShellStorage){
     stage='shell-storage'
     const shellBadge=page.waitForRequest(req=>{

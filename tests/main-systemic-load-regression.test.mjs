@@ -49,7 +49,9 @@ test('client auth uses one signed PostgREST session context and keeps maker/role
 test('Administration/Promotion shell reads only badges and active shift while preserving live urgent help',()=>{
  assert.match(shell,/const dedicatedPortal=pathname\.startsWith\("\/portals\/promotion"\)/)
  assert.match(shell,/supabase\.rpc\("upt_chat_unread_total"\)/)
- assert.match(shell,/const featureCounts:Record<string,number>=\{\}/)
+ assert.match(shell,/const features:Record<string,number>=\{\}/)
+ assert.match(shell,/if\(notices\.error\|\|!Array\.isArray\(rows\)\)return/)
+ assert.match(shell,/setNotificationBadges\(\{actor,total:rows\.length,features\}\)/)
  assert.match(shell,/const shiftActive=Boolean\(activeShifts\?\.length\)/)
  assert.match(shell,/setContext\(\{assignedEvent:false,assignedWorkplaceRole:shiftActive,eventActive:shiftActive,shiftActive\}/)
  assert.match(shell,/featureForNotificationLink\(/)
