@@ -1,4 +1,6 @@
-import {confirmPlatformInsert,PlatformOperationFailure,platformOperationFailure,platformOperationReceipt} from '../../../lib/administration/platform-operation-receipts.ts'
+import {parseEventUpdate} from "../../../lib/events/event-update-form.ts"
+import {eventConfigurationUnconfirmedResponse} from "../../../lib/events/event-configuration-receipt.ts"
+import {confirmPlatformRow,confirmPlatformInsert,PlatformOperationFailure,platformOperationFailure,platformOperationReceipt} from '../../../lib/administration/platform-operation-receipts.ts'
 import {salesEuroToCents} from '../../../lib/sales/euro-amount.ts'
 import {ChecklistItemMutationUnconfirmed,checklistItemMutationUnconfirmed,mutateChecklistItem} from "../../../lib/crew/checklist-item-mutation.ts"
 import {confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
@@ -29,23 +31,11 @@ const ids=new Set<string>(megaOperationsActionIds)
 export const megaOperationsAllowed=(id:string|null):id is MegaOperationsActionId=>
  typeof id==="string"&&ids.has(id)
 const title=z.string().trim().min(1).max(200)
-const date=z.string().datetime({offset:true})
 const manager=(role:string)=>["admin","responsible_lead"].includes(role)
 function optionalUuid(fd:FormData,key:string){
  const raw=String(fd.get(key)||"")
  return raw?uuid(raw):null
 }
-function eventLocation(fd:FormData){
- const venue=String(fd.get("venue")||"").trim().slice(0,200)
- const address=String(fd.get("address")||"").trim().slice(0,500)
- const latitudeRaw=String(fd.get("latitude")||"").trim()
- const longitudeRaw=String(fd.get("longitude")||"").trim()
- const latitude=latitudeRaw?z.coerce.number().min(-90).max(90).parse(latitudeRaw):null
- const longitude=longitudeRaw?z.coerce.number().min(-180).max(180).parse(longitudeRaw):null
- if((latitude===null)!==(longitude===null))throw Error("Invalid map location")
- return {venue,address,latitude,longitude}
-}
-
 export async function megaOperationsResponse(
  req:Request,db:NativeAdminActionDb,selected:MegaOperationsActionId
 ):Promise<Response>{
@@ -167,22 +157,16 @@ export async function megaOperationsResponse(
     return done()
    }
    case "updateEvent":{
-    const start=date.parse(fd.get("start_at")),end=date.parse(fd.get("end_at"))
-    if(Date.parse(end)<=Date.parse(start))throw Error("Invalid event times")
-    const deadline=String(fd.get("registration_deadline")||"").trim()
-    const deadlineDate=deadline?date.parse(deadline):start
-    if(Date.parse(deadlineDate)>Date.parse(start))throw Error("Invalid registration deadline")
-    const max=String(fd.get("max_joiners")||"").trim()
-    const maxJoiners=max?z.coerce.number().int().min(1).max(10000).parse(max):null
-    const event=uuid(fd.get("event_id"))
-    const {data:updated,error}=await client.from("events").update({
-     name:title.parse(fd.get("name")),...eventLocation(fd),
-     start_at:start,end_at:end,start_date:start,end_date:end,
-     registration_deadline:deadlineDate,max_joiners:maxJoiners,
-     checkin_radius_m:z.coerce.number().int().min(10).max(10000).parse(fd.get("radius"))
-    }).eq("id",event).select("id").maybeSingle()
-    if(error||updated?.id!==event)throw Error("Event update unconfirmed")
-    return done()
+    const input=parseEventUpdate(fd)
+    if("code" in input)return done({code:input.code},false)
+    try{
+     await confirmPlatformRow(input.id,(id,signal)=>client.from("events").update(input.values)
+      .eq("id",id).select("id").retry(false).abortSignal(signal).maybeSingle())
+    }catch(error){
+     if(error instanceof PlatformOperationFailure&&error.kind==="rejected")return done({code:"event_edit_rejected"},false)
+     return eventConfigurationUnconfirmedResponse(req)
+    }
+    return done({saved:true})
    }
   }
   return failure(404,"unknown_action")

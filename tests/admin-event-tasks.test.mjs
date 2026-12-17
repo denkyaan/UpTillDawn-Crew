@@ -25,7 +25,7 @@ test('event task overview stays within admin and has all locales',()=>{
 test('admin creates tasks through existing authorized server action with eligible event members',()=>{
  assert.ok(page.includes('<TaskCreateForm createAction={createTask}'))
  const form=readFileSync('components/crew/task-create-form.tsx','utf8')
- assert.ok(form.includes('await createAction(data)'))
+ assert.match(form,/const result=await .*createAction\(data\)/)
  assert.ok(form.includes('blocked.current'))
  assert.ok(page.includes('name="event_id" value={selectedEvent}'))
  assert.ok(page.includes('name="user_id" required'))

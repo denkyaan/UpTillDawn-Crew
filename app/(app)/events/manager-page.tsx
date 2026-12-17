@@ -1,6 +1,8 @@
 
 import {operationalClock} from '@/lib/events/operational-clock'
 import Link from 'next/link'
+import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
+import {eventUpdateCopy} from '@/lib/events/event-update-copy'
 import { DateInput } from '@/components/crew/date-input'
 import { AdminOnly } from '@/components/auth/admin-only'
 import { GeoapifyPlaceFields } from '@/components/events/geoapify-place-fields'
@@ -468,7 +470,8 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
 
             <details className="rounded-xl border p-3">
               <summary className="cursor-pointer font-semibold">Alle informatie bewerken</summary>
-              <form action={updateEvent} className="mt-3 grid gap-3">
+              <ConfirmedWriteForm createAction={updateEvent} messages={eventUpdateCopy(locale)} keepValues timeoutMs={15_000}
+                className="mt-3 grid gap-3" submitLabel="WIJZIGINGEN OPSLAAN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold">
                 <input type="hidden" name="event_id" value={event.id}/>
                 <input aria-label="Evenementnaam" name="name" required maxLength={200} defaultValue={event.name} className={input}/>
                 <GeoapifyPlaceFields defaultVenue={event.venue} defaultAddress={event.address} defaultLatitude={event.latitude} defaultLongitude={event.longitude}/>
@@ -479,8 +482,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                   <label className="grid gap-1 text-sm">Maximum bevestigde deelnemers<input name="max_joiners" type="number" min="1" max="10000" defaultValue={event.max_joiners??''} placeholder="Onbeperkt" className={input}/></label>
                   <label className="grid gap-1 text-sm">GPS-radius (m)<input name="radius" type="number" min={10} max={10000} defaultValue={event.checkin_radius_m} className={input}/></label>
                 </div>
-                <button className="rounded-xl bg-violet-600 p-3 font-bold">WIJZIGINGEN OPSLAAN</button>
-              </form>
+              </ConfirmedWriteForm>
             </details>
 
             <details className="rounded-xl border p-3">

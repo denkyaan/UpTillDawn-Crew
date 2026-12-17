@@ -164,27 +164,36 @@ test('Next event creation keeps a verified zero coordinate and writes explicit s
  assert.deepEqual(state.effects,['/events'])
 })
 test('Next event create/update reject incomplete positions, past-end times and invalid participant limits before writing',async()=>{
- for(const method of ['createEvent','updateEvent']){
-  for(const fields of [{longitude:''},{latitude:'91'},{registration_deadline:end},{end_at:start},{max_joiners:'0'}]){
-   setup({role:'admin',from:assertNoWrite})
-   await assert.rejects(actions[method](form({...eventForm,...fields})),error=>error.message!=='Unexpected database write')
-   assert.deepEqual(state.effects,[])
-  }
+ for(const [fields,code] of [
+  [{longitude:''},'event_edit_invalid'],[{latitude:'91'},'event_edit_invalid'],
+  [{registration_deadline:end},'event_edit_deadline'],[{end_at:start},'event_edit_dates'],[{max_joiners:'0'},'event_edit_invalid'],
+ ]){
+  setup({role:'admin',from:assertNoWrite})
+  await assert.rejects(actions.createEvent(form({...eventForm,...fields})),error=>error.message!=='Unexpected database write')
+  assert.deepEqual(await actions.updateEvent(form({...eventForm,...fields})),{code})
+  assert.deepEqual(state.effects,[])
  }
 })
 test('Next event update only confirms when the exact edited record is returned',async()=>{
  for(const receipt of [null,{id:uuid(99)},{id:base.event_id}]){
   const writes=[]
-  setup({role:'admin',from:updateDb('events',base.event_id,receipt,writes)})
+  const from=updateDb('events',base.event_id,receipt,writes)
+  let retries=0,signals=0
+  setup({role:'admin',from:table=>Object.assign(from(table),{
+   retry(value){assert.equal(value,false);retries++;return this},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);signals++;return this},
+  })})
   const pending=actions.updateEvent(form(eventForm))
   if(receipt?.id===base.event_id){
-   await pending
-   assert.deepEqual(state.effects,['/events'])
+   assert.deepEqual(await pending,{saved:true})
+   assert.deepEqual(state.effects,['/events','/portals/administration/modules/events'])
   }else{
-   await assert.rejects(pending,/Opslaan mislukt/)
+   await assert.rejects(pending,{cause:'platform_operation_unknown'})
    assert.deepEqual(state.effects,[])
   }
   assert.equal(writes.length,2)
+  assert.equal(retries,1)
+  assert.equal(signals,1)
   assert.deepEqual(writes[1],['select','id'])
   assert.deepEqual([writes[0][1].latitude,writes[0][1].longitude],[0,4.52])
  }

@@ -2,6 +2,8 @@
 
 import {confirmCrewAction} from '@/lib/crew/crew-confirmation-receipt'
 import {confirmHandoverWrite,handoverSaveCopy} from '@/lib/operations/handover-save-receipt'
+import {parseEventUpdate} from '@/lib/events/event-update-form'
+import {confirmPlatformRow,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
 import {confirmEmergencySave} from '@/lib/events/emergency-save-confirmation'
 
 import {priceListDocumentTitle} from '@/lib/crew/price-list-document-title'
@@ -1211,23 +1213,18 @@ export async function updateEventEmergencyInformation(fd:FormData){
 }
 export async function updateEvent(fd:FormData){
  const {s}=await adminClient()
- const [start,end]=dates(fd,'start_at','end_at')
- const registrationDeadline=optionalIso(fd,'registration_deadline')||start
- const maxJoiners=optionalPositiveInt(fd,'max_joiners')
- if(Date.parse(registrationDeadline)>Date.parse(start))throw new Error('De aanmelddeadline moet vóór of op de start van het evenement liggen.')
- const location=await eventLocation(fd)
- const eventId=uuid.parse(fd.get('event_id'))
- const {data:updated,error}=await s.from('events').update({
-  name:text.parse(fd.get('name')),
-  venue:location.venue,
-  address:location.address,
-  latitude:location.latitude,longitude:location.longitude,
-  start_at:start,end_at:end,start_date:start,end_date:end,
-  registration_deadline:registrationDeadline,
-  max_joiners:maxJoiners,
-  checkin_radius_m:z.coerce.number().int().min(10).max(10000).parse(fd.get('radius')),
- }).eq('id',eventId).select('id').maybeSingle()
- check(error??(updated?.id!==eventId?{code:'CREW_UPDATE_UNCONFIRMED'}:null));await revalidatePath('/events')
+ const input=parseEventUpdate(fd)
+ if('code' in input)return {code:input.code}
+ try{
+  await confirmPlatformRow(input.id,(id,signal)=>s.from('events').update(input.values)
+   .eq('id',id).select('id').retry(false).abortSignal(signal).maybeSingle())
+ }catch(error){
+  if(error instanceof PlatformOperationFailure&&error.kind==='rejected')return {code:'event_edit_rejected'}
+  throw error
+ }
+ await revalidatePath('/events')
+ await revalidatePath('/portals/administration/modules/events')
+ return {saved:true}
 }
 /** @deprecated Historical alias. Events are archived through the canonical archive RPC. */
 export async function deleteEvent(fd:FormData){

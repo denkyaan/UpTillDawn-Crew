@@ -65,14 +65,14 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},platformInsert}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
   let inserted
   const platform=["staff_pay_rates","knowledge_articles"].includes(table)
   const q={
-   select:()=>q,eq:()=>q,neq:()=>q,is:()=>q,lte:()=>q,retry:value=>{if(platform)calls.push(["retry",value]);return q},abortSignal:signal=>{if(platform)calls.push(["signal",signal]);return q},
+   select:()=>q,eq:(...args)=>{if(table==="events")calls.push(["event-eq",...args]);return q},neq:()=>q,is:()=>q,lte:()=>q,retry:value=>{if(platform)calls.push(["retry",value]);if(table==="events")calls.push(["event-retry",value]);return q},abortSignal:signal=>{if(platform)calls.push(["signal",signal]);if(table==="events")calls.push(["event-signal",signal]);return q},
    in:()=>q,order:()=>q,limit:()=>q,
    insert:(data)=>{inserted=data;calls.push(["insert",table,data]);return q},
    update:(data)=>{calls.push(["update",table,data]);return q},
@@ -81,7 +81,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
     (assignment===undefined?{id:task,tasks:{event_id:event,workplace_id:workplace}}:assignment):null,error}),
    maybeSingle:async()=>platform?(platformInsert?platformInsert(inserted):{data:{id:inserted?.id},error}):({data:table==="task_assignments"?
     (assignment===undefined?{tasks:{promotion_only:true,event_id:null}}:assignment):
-    table==="checklist_items"?(checklistRow===undefined?{id:task,photo_path:null}:checklistRow):table==="events"?eventReceipt:null,error}),
+    table==="checklist_items"?(checklistRow===undefined?{id:task,photo_path:null}:checklistRow):table==="events"?eventReceipt:null,error:table==="events"?eventError:error}),
    then:(ok,no)=>Promise.resolve({
     data:table==="crew_notifications"?[]:null,error
    }).then(ok,no)
@@ -457,19 +457,65 @@ test("inventory receipt responses distinguish rejected, denied and ambiguous out
 })
 
 
-test("Main event edit returns success only on positive exact-row evidence",async()=>{
+test("Main event edit confirms only the selected row, scopes the update and does not retry",async()=>{
  const [name,fields]=operations.find(([n])=>n.endsWith("#updateEvent"))
  const action=id(name)
- for(const [eventReceipt,status] of [[null,422],[{id:task},422],[{id:event},200]]){
+ for(const [eventReceipt,status] of [[null,409],[{id:task},409],[{id:event},200]]){
   const f=fixture({eventReceipt})
   const response=await megaOperationsResponse(request(name,{...fields,latitude:"0",longitude:"4.5"}),f.db,action)
   assert.equal(response.status,status)
   const writes=f.calls.filter(x=>x[0]==="update"&&x[1]==="events")
   assert.equal(writes.length,1)
   assert.deepEqual([writes[0][2].latitude,writes[0][2].longitude],[0,4.5])
+  assert.deepEqual(f.calls.filter(x=>x[0]==="event-eq"),[["event-eq","id",event]])
+  assert.deepEqual(f.calls.filter(x=>x[0]==="event-retry"),[["event-retry",false]])
+  assert.equal(f.calls.filter(x=>x[0]==="event-signal"&&x[1] instanceof AbortSignal).length,1)
   const envelope=await response.json()
   assert.equal(envelope.refresh===true,status===200)
+  if(status===200)assert.deepEqual(decode(envelope.value,new FormData()),{saved:true})
+  else assert.equal(envelope.code,"event_configuration_unconfirmed")
  }
+})
+
+test("Main event edit rejects unusable dates and map data without writing",async()=>{
+ const [name,fields]=operations.find(([n])=>n.endsWith("#updateEvent"))
+ for(const [changes,code] of [
+  [{end_at:fields.start_at},"event_edit_dates"],
+  [{registration_deadline:fields.end_at},"event_edit_deadline"],
+  [{latitude:"0"},"event_edit_invalid"],
+  [{max_joiners:"2.5"},"event_edit_invalid"],
+  [{radius:""},"event_edit_invalid"],
+ ]){
+  const f=fixture()
+  const response=await megaOperationsResponse(request(name,{...fields,...changes}),f.db,id(name))
+  const result=await response.json()
+  assert.equal(result.refresh,false)
+  assert.deepEqual(decode(result.value,new FormData()),{code})
+  assert.equal(f.calls.some(x=>x[0]==="update"),false)
+ }
+})
+
+test("Main event edit reports a definite database rejection without refresh or database diagnostics",async()=>{
+ const [name,fields]=operations.find(([n])=>n.endsWith("#updateEvent"))
+ const f=fixture({eventError:{code:"23514",message:"PRIVATE database diagnostic"}})
+ const response=await megaOperationsResponse(request(name,fields),f.db,id(name))
+ const result=await response.json()
+ assert.equal(result.refresh,false)
+ assert.deepEqual(decode(result.value,new FormData()),{code:"event_edit_rejected"})
+ assert.doesNotMatch(JSON.stringify(result),/PRIVATE/)
+ assert.equal(f.calls.filter(x=>x[0]==="update").length,1)
+})
+
+test("Main event edit normalizes optional values without converting absent coordinates to zero",async()=>{
+ const [name,fields]=operations.find(([n])=>n.endsWith("#updateEvent"))
+ const f=fixture()
+ const result=await megaOperationsResponse(request(name,{...fields,name:" Edited event ",venue:" Venue ",address:" Address ",registration_deadline:"",max_joiners:""}),f.db,id(name))
+ assert.equal(result.status,200)
+ assert.deepEqual(f.calls.find(x=>x[0]==="update")[2],{
+  name:"Edited event",venue:"Venue",address:"Address",latitude:null,longitude:null,
+  start_at:fields.start_at,end_at:fields.end_at,start_date:fields.start_at,end_date:fields.end_at,
+  registration_deadline:fields.start_at,max_joiners:null,checkin_radius_m:100
+ })
 })
 
 test("event document archive without a confirmation never reports success or tries storage removal",async()=>{

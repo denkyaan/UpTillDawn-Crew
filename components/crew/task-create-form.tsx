@@ -1,6 +1,7 @@
 'use client'
 
 import {useRef,useState,type FormEvent,type ReactNode} from 'react'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
@@ -9,7 +10,7 @@ const refresh={nl:'Taken opnieuw laden',fr:'Recharger les tâches',en:'Reload ta
 
 type WriteFormProps={
  createAction:(form:FormData)=>Promise<unknown>;children:ReactNode;className?:string
- submitLabel:string;submitClassName:string;keepValues?:boolean
+ submitLabel:string;submitClassName:string;keepValues?:boolean;timeoutMs?:number
 }
 type FormMessages={saved:string;unknown:string;refresh:string;errors?:Readonly<Record<string,string>>}
 type Feedback='ready'|'saving'|'saved'|'unconfirmed'|{error:string}
@@ -18,7 +19,7 @@ export function TaskCreateForm({locale,...props}:WriteFormProps&{locale:Supporte
  return <ConfirmedWriteForm {...props} messages={{saved:saved[locale],unknown:driverTripSaveCopy[locale],refresh:refresh[locale]}}/>
 }
 
-export function ConfirmedWriteForm({createAction,children,className,submitLabel,submitClassName,keepValues=false,messages}:WriteFormProps&{messages:FormMessages}){
+export function ConfirmedWriteForm({createAction,children,className,submitLabel,submitClassName,keepValues=false,timeoutMs,messages}:WriteFormProps&{messages:FormMessages}){
  const busy=useRef(false)
  const blocked=useRef(false)
  const [state,setState]=useState<Feedback>('ready')
@@ -31,7 +32,7 @@ export function ConfirmedWriteForm({createAction,children,className,submitLabel,
   setState('saving')
   let code:unknown
   try{
-   const result=await createAction(data)
+   const result=await (timeoutMs?withRequestDeadline(timeoutMs,()=>createAction(data)):createAction(data))
    if(result&&typeof result==='object'&&'saved' in result&&result.saved===true){
     if(!keepValues)form.reset()
     setState('saved')
