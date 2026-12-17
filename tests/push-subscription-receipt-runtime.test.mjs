@@ -6,25 +6,25 @@ import {nativePushSubscription as main} from '../modern/src/api/native-push-tran
 const source=new URL('../app/api/push/subscription/route.ts',import.meta.url).href
 const hook=registerHooks({resolve(id,ctx,next){
  if(ctx.parentURL===source){
-  if(id==='@/lib/supabase/crew-server')return {url:'data:text/javascript,export const createClient=async()=>globalThis.__pushReceiptFixture.db',shortCircuit:true}
-  if(id==='@/lib/actions/auth')return {url:'data:text/javascript,export const getCurrentUser=async()=>globalThis.__pushReceiptFixture.actor',shortCircuit:true}
+  if(id==='@/lib/supabase/crew-server')return {url:'data:text/javascript,export const createClient=async()=>{if(globalThis.__pushReceiptFixture.clientThrows)throw Error("fixture-private"); return globalThis.__pushReceiptFixture.db}',shortCircuit:true}
+  if(id==='@/lib/actions/auth')return {url:'data:text/javascript,export const getCurrentUser=async()=>{if(globalThis.__pushReceiptFixture.authThrows)throw Error("fixture-private"); return globalThis.__pushReceiptFixture.actor}',shortCircuit:true}
   if(id.startsWith('@/lib/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
  }
  return next(id,ctx)
 }})
-const {POST:next}=await import(source).finally(()=>hook.deregister())
+const {POST:next,DELETE:removeNext}=await import(source).finally(()=>hook.deregister())
 
 const id='1943397b-a8c0-496c-9e44-2051a3303341'
 const fixture={endpoint:'https://push.example.invalid/fixture-only',keys:{p256dh:'A'.repeat(32),auth:'B'.repeat(16)}}
-async function request(runtime,{data=id,error=null,body={...fixture,locale:'fr'},actor={id}}={}){
+async function request(runtime,{data=id,error=null,body={...fixture,locale:'fr'},actor={id},method='POST',authThrows=false,clientThrows=false,rpcThrows=false}={}){
  const calls=[]
- const db={async rpc(name,args){calls.push([name,args]);return {data,error}}}
+ const db={async rpc(name,args){calls.push([name,args]);if(rpcThrows)throw Error('fixture-private');return {data,error}}}
  const req=new Request('http://127.0.0.1/api/push/subscription',{
-  method:'POST',headers:{'Content-Type':'application/json','User-Agent':'Fixture '+('x'.repeat(520))},body:JSON.stringify(body),
+  method,headers:{'Content-Type':'application/json','User-Agent':'Fixture '+('x'.repeat(520))},body:JSON.stringify(body),
  })
- globalThis.__pushReceiptFixture={db,actor}
+ globalThis.__pushReceiptFixture={db,actor,authThrows,clientThrows}
  try{
-  return {res:runtime==='Main'?await main(db,req,'POST'):await next(req),calls}
+  return {res:runtime==='Main'?await main(db,req,method):await (method==='POST'?next:removeNext)(req),calls}
  }finally{delete globalThis.__pushReceiptFixture}
 }
 
@@ -55,3 +55,28 @@ test('expired Next session never attempts to save notification registration',asy
  assert.equal(res.status,401)
  assert.deepEqual(calls,[])
 })
+
+for(const method of ['POST','DELETE']){
+ test('Next '+method+' returns a bounded JSON failure on authentication, client or RPC transport errors',async()=>{
+  for(const [failure,status,attempts] of [['authThrows',503,0],['clientThrows',500,0],['rpcThrows',500,1]]){
+   const {res,calls}=await request('Next',{method,[failure]:true})
+   assert.equal(res.status,status)
+   assert.match(res.headers.get('content-type'),/^application\/json/)
+   const body=await res.json()
+   assert.equal(typeof body.error,'string')
+   assert.doesNotMatch(body.error,/fixture-private/)
+   assert.equal(calls.length,attempts)
+  }
+ })
+}
+for(const runtime of ['Main','Next']){
+ test(runtime+' only removes the supplied subscription and handles retry safely',async t=>{
+  t.mock.method(console,'error',()=>{})
+  for(const [error,status] of [[null,200],[{code:'FIXTURE_UNAVAILABLE'},500]]){
+   const {res,calls}=await request(runtime,{method:'DELETE',body:{endpoint:fixture.endpoint},data:null,error})
+   assert.equal(res.status,status)
+   assert.deepEqual(calls,[['upt_remove_push_subscription',{p_endpoint:fixture.endpoint}]])
+   assert.deepEqual(await res.json(),error?{error:'Push-subscriptie verwijderen mislukt.'}:{ok:true})
+  }
+ })
+}

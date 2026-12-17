@@ -19,7 +19,7 @@ function fixture(t,{permission='granted',prompt='granted',device='desktop',stand
  const makeSub=(key=[251,255],id=endpoint,body={endpoint:id,keys})=>({
   endpoint:id,options:{applicationServerKey:key===null?null:new Uint8Array(key).buffer},
   toJSON:()=>body,
-  unsubscribe:async()=>{receipts.push(['unsubscribe',id]);return true},
+  unsubscribe:async()=>{receipts.push(['unsubscribe',id]);subscription=null;return true},
  })
  let subscription=current?makeSub(...current):null
  const pushManager={
@@ -37,7 +37,10 @@ function fixture(t,{permission='granted',prompt='granted',device='desktop',stand
   clearAppBadge:async()=>{receipts.push(['clear badge'])},
  }
  const Notification={permission,requestPermission:async()=>{receipts.push(['prompt']);return prompt}}
- const globalValues={navigator,Notification,document:{documentElement:{lang:'fr'}},window:{
+ const stored=new Map()
+ const cache={put:async(key,value)=>{stored.set(key,value)},delete:async key=>stored.delete(key)}
+ const caches={match:async key=>stored.get(key),open:async()=>cache}
+ const globalValues={navigator,Notification,caches,document:{documentElement:{lang:'fr'}},window:{
   navigator,Notification,PushManager:class{},matchMedia:()=>({matches:standalone}),atob:globalThis.atob,
  }}
  for(const [name,value] of Object.entries(globalValues)){
@@ -160,3 +163,15 @@ for(const unreadCount of [null,'6',-1,2.5])
   await push.refreshPushBadge()
   assert.deepEqual(f.receipts,[configCall])
  })
+
+test('settings opt-out survives reopening and blocks background enrollment until an explicit enable',async t=>{
+ const f=fixture(t,{current:[[251,255]]})
+ await push.pausePushNotifications()
+ f.receipts.length=0
+ assert.equal(await push.getPushState(),'default')
+ assert.equal(await push.enablePushNotifications({requestPermission:false}),'default')
+ await push.refreshPushBadge()
+ assert.deepEqual(f.receipts,[])
+ assert.equal(await push.enablePushNotifications(),'granted')
+ assert.ok(f.receipts.some(([kind])=>kind==='POST'))
+})

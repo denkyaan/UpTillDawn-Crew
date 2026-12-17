@@ -8,6 +8,20 @@ export type PushState="unsupported"|"needs_install"|"default"|"denied"|"granted"
 
 type PushConfig={publicKey:string;unreadCount:number|null}
 const pushRegistration=(signal:AbortSignal)=>pushStep(signal,()=>navigator.serviceWorker.ready)
+const pushPreferenceCache="uptilldawn-push-preference-v1"
+const pushPausedPath="/__local_push_paused"
+let pausedInMemory=false
+let pauseRevision=0
+async function pushPaused(){
+  return pausedInMemory||(typeof caches!=="undefined"&&Boolean(await caches.match(pushPausedPath,{cacheName:pushPreferenceCache})))
+}
+async function setPushPaused(value:boolean){
+  if(typeof caches==="undefined")throw Error("Push device preference unavailable")
+  const cache=await caches.open(pushPreferenceCache)
+  if(value)await cache.put(pushPausedPath,new Response("1"))
+  else await cache.delete(pushPausedPath)
+  pausedInMemory=false
+}
 
 
 function base64UrlToUint8Array(value:string){
@@ -113,6 +127,7 @@ export async function getPushState():Promise<PushState>{
   if(Notification.permission==="default")return "default"
   try{
     return await pushRuntime<PushState>(async signal=>{
+      if(await pushStep(signal,pushPaused))return "default"
       const registration=await pushRegistration(signal)
       return await pushStep(signal,()=>registration.pushManager.getSubscription())?"granted":"default"
     })
@@ -129,7 +144,11 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
     if(permission==="denied")return "denied"
     if(permission!=="granted")return "default"
 
+    const revision=pauseRevision
     return await pushRuntime<PushState>(async signal=>{
+      const wasPaused=await pushStep(signal,pushPaused)
+      const interrupted=async()=>revision!==pauseRevision||(!requestPermission&&await pushPaused())
+      if(wasPaused&&!requestPermission)return "default"
       const [registration,config]=await Promise.all([
         pushRegistration(signal),
         pushStep(signal,()=>fetchPushConfig(signal)),
@@ -139,11 +158,24 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
         await detach(subscription,signal)
         subscription=null
       }
-      subscription??=await pushStep(signal,()=>registration.pushManager.subscribe({
-        userVisibleOnly:true,applicationServerKey:base64UrlToUint8Array(config.publicKey),
-      }))
+      if(await pushStep(signal,interrupted))return "default"
+      if(!subscription){
+        subscription=await pushStep(signal,async()=>{
+          const created=await registration.pushManager.subscribe({
+            userVisibleOnly:true,applicationServerKey:base64UrlToUint8Array(config.publicKey),
+          })
+          if(await interrupted()){
+            await created.unsubscribe()
+            return null
+          }
+          return created
+        })
+      }
+      if(!subscription||await pushStep(signal,interrupted))return "default"
       const current=subscription
       await pushStep(signal,()=>saveSubscription(current,signal))
+      if(await pushStep(signal,interrupted))return "default"
+      if(wasPaused&&requestPermission)await pushStep(signal,()=>setPushPaused(false))
       await pushStep(signal,()=>syncAppBadgeCount(config.unreadCount))
       return "granted"
     })
@@ -151,6 +183,20 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
     console.error("[Push] enable failed")
     return "error"
   }
+}
+
+// Only the settings button persists a device opt-out. Logout just detaches.
+export async function pausePushNotifications():Promise<PushState>{
+  if(!supportsWebPush())return "unsupported"
+  pauseRevision++
+  pausedInMemory=true
+  let stored=false
+  try{
+    await pushRuntime(signal=>pushStep(signal,()=>setPushPaused(true)))
+    stored=true
+  }catch{}
+  const state=await disablePushNotifications()
+  return stored?state:"error"
 }
 
 export async function clearLocalPushSubscription():Promise<void>{
@@ -177,8 +223,9 @@ export async function refreshPushBadge(){
   if(!supportsWebPush()||Notification.permission!=="granted")return
   try{
     await pushRuntime(async signal=>{
+      if(await pushStep(signal,pushPaused))return
       const config=await pushStep(signal,()=>fetchPushConfig(signal))
-      await pushStep(signal,()=>syncAppBadgeCount(config.unreadCount))
+      if(!await pushStep(signal,pushPaused))await pushStep(signal,()=>syncAppBadgeCount(config.unreadCount))
     })
   }catch{}
 }
