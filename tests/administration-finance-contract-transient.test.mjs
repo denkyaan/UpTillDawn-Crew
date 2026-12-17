@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
+import {withRequestDeadline} from '../lib/request-deadline.ts'
 import * as artistWorkspace from '../lib/events/event-artist-workspace.ts'
 
 const root='app/(app)/portals/administration/'
@@ -25,6 +26,7 @@ function extract(path,grants=transient,role=staff,additionalExport='',overrides=
  const bindings={
   '@/lib/administration/finance-workspace':financeWorkspace,
   '@/lib/events/event-artist-workspace':artistWorkspace,
+  '@/lib/request-deadline':{withRequestDeadline},
   '@/lib/actions/auth':{getCurrentUser:async()=>role},
   '@/lib/supabase/crew-server':{createClient:async()=>db},
   '@/lib/portal-access-server':{currentPortalAssignments:async()=>grants},
@@ -115,17 +117,26 @@ test('original signed agreement action returns its observed state to the current
 const agreementRoute='modules/artists/[id]/agreement/page.tsx'
 const agreementAdmin={...staff,isAdmin:true,realIsAdmin:true}
 const noError=data=>({data,error:null})
-test('agreement route leaves retry on the same workspace when any required booking read fails',async()=>{
+function viewText(value){
+ if(typeof value==='string')return value
+ if(Array.isArray(value))return value.map(viewText).join(' ')
+ if(value&&typeof value==='object')return viewText(value.props?.children)
+ return ''
+}
+test('missing required artist data keeps the selected workspace on retry; missing history does not hide a draft',async()=>{
  const event='00000000-0000-4000-8000-000000000071'
  const contact='00000000-0000-4000-8000-000000000072'
  const version='00000000-0000-4000-8000-000000000073'
+ const stamp='2035-01-01T11:00:00Z'
  const good={
-  admin_artist_bookings:noError({id:uuid,event_id:event,agency_contact_id:contact}),
-  events:noError({name:'Fixture event'}),
-  admin_counterparties:noError({name:'Fixture agency'}),
-  admin_artist_agreement_versions:noError([{id:version}]),
+  admin_artist_bookings:noError({id:uuid,event_id:event,agency_contact_id:contact,artist_name:'Fixture artist',status:'negotiating',
+   performance_at:stamp,fee_amount:25,currency:'EUR',rider_notes:'Fixture rider',agreement_payment_terms:'Terms',
+   agreement_cancellation_terms:'Terms',agreement_liability_terms:'Terms',agreement_governing_law:'Terms'}),
+  events:noError({name:'Fixture event',start_at:stamp}),
+  admin_counterparties:noError({name:'Fixture agency',email:'fixture@example.invalid'}),
+  admin_artist_agreement_versions:noError([{id:version,version_number:1,created_at:stamp,approved_at:stamp,snapshot:{fixture:true}}]),
   admin_artist_agreement_signature_requests:noError([]),
-  administration_contract_signing_requests:noError([]),
+  administration_contract_signing_requests:noError([{document_id:version,document_version:1,status:'sent',envelope_id:null,signed_pdf_path:null}]),
  }
  for(const inAdmin of [false,true])for(const bad of Object.keys(good)){
   const reads=[]
@@ -133,18 +144,34 @@ test('agreement route leaves retry on the same workspace when any required booki
    assert.ok(Object.hasOwn(good,table))
    reads.push(table)
    const result=table===bad?transient:good[table]
-   const q={select:()=>q,eq:()=>q,order:()=>q,limit:()=>q,in:()=>q,
+   const q={select:()=>q,eq:()=>q,order:()=>q,limit:()=>q,in:()=>q,retry:enabled=>{assert.equal(enabled,false);return q},
+    abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
     maybeSingle:async()=>result,then:(resolve,reject)=>Promise.resolve(result).then(resolve,reject)}
    return q
   }}
+  const history=bad.endsWith('signature_requests')||bad==='administration_contract_signing_requests'
   const {exports,unavailable}=extract(agreementRoute,transient,agreementAdmin,'',{
    '@/lib/supabase/crew-server':{createClient:async()=>db},
-   '@/lib/administration/documenso':{checkSigningConnection:()=>assert.fail('No provider call after incomplete reads')},
+   '@/lib/administration/documenso':{checkSigningConnection:async()=>{
+    assert.ok(history,'No readiness check after incomplete required reads')
+    return {configured:false}
+   },signingDispatchEnabled:()=>false},
   })
   const result=await exports.default({params:Promise.resolve({id:uuid,...(inAdmin?{adminArtistEvent:event}:{})})})
-  assert.equal(result.type,unavailable)
-  assert.equal(result.props.inAdmin,inAdmin)
-  assert.equal(result.props.locale,'fr')
+  if(history){
+   assert.equal(result.type,'main')
+   const rendered=viewText(result)
+   assert.match(rendered,/Projet d’accord de réservation/)
+   assert.match(rendered,/L’historique des signatures est incomplet/)
+   assert.match(rendered,/Enregistrer une version du projet/)
+   assert.equal(rendered.includes('sent'),bad==='admin_artist_agreement_signature_requests')
+   const back=result.props.children[0].props.href
+   assert.equal(back,inAdmin?artistWorkspace.eventArtistWorkspacePath(event,{view:'booking',bookingId:uuid}):'/portals/administration/modules/artists/'+uuid)
+  }else{
+   assert.equal(result.type,unavailable)
+   assert.equal(result.props.inAdmin,inAdmin)
+   assert.equal(result.props.locale,'fr')
+  }
   assert.ok(reads.includes(bad))
   if(bad==='admin_artist_bookings')assert.deepEqual(reads,[bad])
   if(bad==='admin_artist_agreement_versions')assert.ok(!reads.includes('admin_artist_agreement_signature_requests'))
