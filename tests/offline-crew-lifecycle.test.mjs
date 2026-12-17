@@ -78,7 +78,7 @@ function setup(t){
  const ok={data:null,error:null}
  client={
   auth:{getUser:async()=>({data:{user:owner?{id:owner}:null},error:null})},
-  rpc:async(name,args)=>{calls.push([name,args]);return name==='upt_send_chat_message_operation_v2'?{...ok,data:receipt}:ok},
+  rpc:async(name,args)=>{calls.push([name,args]);return {...ok,data:name==='upt_send_chat_message_operation_v2'?receipt:{id:receipt}}},
   storage:{from:()=>({upload:async()=>ok,list:async()=>({data:[],error:null})})}
  }
  return {db,net,calls,notifications,ok,owner:value=>{owner=value}}
@@ -115,12 +115,35 @@ test('an invalid offline chat receipt retains the message and retries with the s
  ])
 })
 
+test('offline incident stays queued until the same operation returns a valid receipt',async t=>{
+ const x=setup(t)
+ const payload={event_id:b,message:'Synthetic incident',urgency:'high'}
+ const id=await queue.enqueue(a,'incident',payload)
+ const subsequent=await queue.enqueue(a,'task',{id:'task'})
+ let result=null
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  return {...x.ok,data:args.p_id===id?result:{id:receipt}}
+ }
+ x.net.onLine=true
+ for(const [index,invalid] of [null,[],{}, {id:'pending'}].entries()){
+  result=invalid
+  await queue.synchronize(a)
+  assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts,row.payload]),[[id,index+1,payload]])
+ }
+ result={id:receipt}
+ await queue.synchronize(a)
+ assert.deepEqual(await queue.queued(a),[])
+ const incidentCall=['upt_sync_operation',{p_id:id,p_type:'incident',p_payload:payload}]
+ assert.deepEqual(x.calls,[incidentCall,['upt_sync_operation',{p_id:subsequent,p_type:'task',p_payload:{id:'task'}}],...Array(4).fill(incidentCall)])
+})
+
 test('interrupted response retains operation and subsequent pending work, retry uses the same ID',async t=>{
  const x=setup(t)
  const first=await queue.enqueue(a,'incident',{message:'Offline'})
  const second=await queue.enqueue(a,'task',{id:'task'})
  let replyLost=true
- client.rpc=async(name,args)=>{x.calls.push([name,args]);if(replyLost)throw Error('offline');return x.ok}
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);if(replyLost)throw Error('offline');return {...x.ok,data:{id:receipt}}}
  x.net.onLine=true
  await queue.synchronize(a)
  assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[first,1],[second,0]])
@@ -172,7 +195,7 @@ test('a refused time action blocks dependent time actions but not unrelated queu
  const first=await queue.enqueue(a,'start_break',{})
  const dependent=await queue.enqueue(a,'stop_break',{})
  const incident=await queue.enqueue(a,'incident',{})
- client.rpc=async(name,args)=>{x.calls.push([name,args]);return args.p_id===first?{error:{message:'conflict'}}:x.ok}
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return args.p_id===first?{error:{message:'conflict'}}:{...x.ok,data:{id:receipt}}}
  x.net.onLine=true
  await queue.synchronize(a)
  assert.deepEqual(x.calls.map(([,args])=>args.p_id),[first,incident])
@@ -258,7 +281,7 @@ test('after an authenticated session changes during reconnect, the remaining wor
  client.rpc=async(name,args)=>{
   x.calls.push([name,args])
   x.owner(b)
-  return x.ok
+  return {...x.ok,data:{id:receipt}}
  }
  x.net.onLine=true
  await assert.rejects(queue.synchronize(a),/SYNC_SESSION_MISMATCH/)
@@ -275,24 +298,32 @@ test('incident photo waits for an incident ID before storing or attaching the fi
  const file=new File(['synthetic incident attachment'],'incident.png',{type:'image/png'})
  const id=await queue.enqueueIncidentPhoto(a,{message:'Offline'},file)
  const [pending]=await queue.queuedUploads(a)
- let acknowledged=false
+ let incidentResult=null, attachmentResult=b, uploaded=false
  client.rpc=async(name,args)=>{
   x.calls.push([name,args])
-  if(name==='upt_sync_operation')return {...x.ok,data:acknowledged?{id:'confirmed-incident'}:null}
-  return x.ok
+  if(name==='upt_sync_operation')return {...x.ok,data:incidentResult}
+  return {...x.ok,data:attachmentResult}
  }
  client.storage.from=bucket=>{
   assert.equal(bucket,'incident-photos')
-  return {upload:async(path)=>{x.calls.push(['upload',path]);return x.ok}}
+  return {upload:async(path)=>{x.calls.push(['upload',path]);if(uploaded)return {error:Error('already stored')};uploaded=true;return x.ok},
+   list:async(_folder,{search})=>({data:[{name:search}],error:null})}
  }
  x.net.onLine=true
  await assert.rejects(queue.synchronizeUploads(a),/Incident werd niet bevestigd/)
  const incident=['upt_sync_operation',{p_id:pending.payload.incident_operation_id,p_type:'incident',p_payload:{message:'Offline'}}]
  assert.deepEqual(x.calls,[incident])
  assert.equal((await queue.queuedUploads(a))[0].id,id)
- acknowledged=true
+ incidentResult={id:'pending'}
+ await assert.rejects(queue.synchronizeUploads(a),/Incident werd niet bevestigd/)
+ assert.deepEqual(x.calls,[incident,incident])
+ incidentResult={id:receipt}
+ await assert.rejects(queue.synchronizeUploads(a),/Incident werd niet bevestigd/)
+ assert.deepEqual((await queue.queuedUploads(a)).map(row=>[row.id,row.attempts]),[[id,3]])
+ attachmentResult=receipt
  await queue.synchronize(a)
- assert.deepEqual(x.calls,[incident,incident,['upload',pending.storagePath],
-  ['upt_attach_incident_photo',{p_operation:id,p_incident:'confirmed-incident',p_photo_path:pending.storagePath}]])
+ const attach=['upt_attach_incident_photo',{p_operation:id,p_incident:receipt,p_photo_path:pending.storagePath}]
+ assert.deepEqual(x.calls,[incident,incident,incident,['upload',pending.storagePath],attach,
+  incident,['upload',pending.storagePath],attach])
  assert.deepEqual(await queue.queuedUploads(a),[])
 })

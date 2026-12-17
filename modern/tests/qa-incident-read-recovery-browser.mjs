@@ -27,7 +27,9 @@ const metadata={nl:'Technisch · Hoog',fr:'Technique · Élevée',en:'Technical 
 const emergencyDeadlineOnly=process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_ONLY==='1'
 const listDeadlineOnly=process.env.UPT_INCIDENT_LIST_DEADLINE_ONLY==='1'
 const deadlineBefore=process.env.UPT_INCIDENT_LIST_DEADLINE_BEFORE==='1'||process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_BEFORE==='1'
-const removeAttachmentOnly=process.env.UPT_INCIDENT_REMOVE_ATTACHMENT==='1'
+const replayReceipt=process.env.UPT_INCIDENT_REPLAY_RECEIPT==='1'
+const removeAttachmentOnly=replayReceipt||process.env.UPT_INCIDENT_REMOVE_ATTACHMENT==='1'
+const queueRetry={nl:'Opnieuw proberen',fr:'Réessayer',en:'Retry',de:'Erneut versuchen'}
 const attachmentCopy={
  nl:['Bijlage verwijderen','De melding kon niet worden bewaard','Melding op dit toestel bewaard'],
  fr:['Retirer la pièce jointe','Le signalement n’a pas pu être enregistré','Signalement enregistré sur cet appareil'],
@@ -67,7 +69,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'incident-read-recovery-routed',
- tracked:['app/(app)/incidents/page.tsx'],
+ tracked:['app/(app)/incidents/page.tsx',...(replayReceipt?['lib/crew-queue.ts']:[])],
 }):null
 let browser
 try{
@@ -84,7 +86,8 @@ try{
     let role='admin', outage='', noContext=false, targetCase='', mediaError='', mediaMissing='', mediaHeld=false
     let holdIncidentList=false, holdEmergency=false, emergencyState='known', malformedHelp=''
     const targetReads=[],signedBatches=[]
-    const writes=[]
+    const writes=[], replays=[]
+    let incidentReceipt=null
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     const shift={id:'fixture-shift',event_id:two,workplace_id:workplace,scheduled_start:'2025-01-01T00:00:00Z',
      scheduled_end:'2034-01-02T00:00:00Z',events:{name:'Synthetic Beta'},workplaces:{name:'Fixture post B'}}
@@ -93,6 +96,10 @@ try{
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(replayReceipt&&key==='upt_sync_operation'&&method==='POST'){
+      replays.push(r.request().postDataJSON())
+      return r.fulfill({status:200,body:JSON.stringify(incidentReceipt),contentType:'application/json',headers})
+     }
      if(loc.pathname==='/storage/v1/object/sign/incident-photos'&&method==='POST'){
       const {paths,expiresIn}=r.request().postDataJSON()
       assert.equal(expiresIn,300)
@@ -223,7 +230,7 @@ try{
      assert.equal(await removeButton.count(),0)
      await touch(submit)
      await form.getByRole('status').filter({hasText:saved}).waitFor()
-     const [operations,uploads]=await page.evaluate(()=>new Promise((resolve,reject)=>{
+     const readQueue=()=>page.evaluate(()=>new Promise((resolve,reject)=>{
       const req=indexedDB.open('uptilldawn-operations',2)
       req.onerror=()=>reject(req.error)
       req.onsuccess=()=>{
@@ -233,6 +240,7 @@ try{
        tx.oncomplete=()=>{db.close();resolve([a.result,b.result])}
       }
      }))
+     const [operations,uploads]=await readQueue()
      assert.deepEqual(uploads,[])
      assert.equal(operations.length,1)
      assert.equal(operations[0].userId,actorId)
@@ -242,8 +250,32 @@ try{
      assert.equal(await message.inputValue(),'')
      assert.equal(page.url(),formUrl)
      assert.deepEqual(writes,[])
+     if(replayReceipt){
+      const [original]=operations
+      const expected={p_id:original.id,p_type:'incident',p_payload:original.payload}
+      const attention=page.locator('[data-sync-state="error"]')
+      const retryButton=attention.getByRole('button',{name:queueRetry[locale],exact:true})
+      assert.deepEqual(replays,[])
+      await page.evaluate(()=>{
+       Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true})
+       window.dispatchEvent(new Event('online'))
+      })
+      await retryButton.waitFor()
+      assert.deepEqual(replays,[expected])
+      const [retained]=await readQueue()
+      assert.deepEqual(retained.map(({id,payload,attempts})=>({id,payload,attempts})),[
+       {id:original.id,payload:original.payload,attempts:1},
+      ])
+      incidentReceipt={id:bravo.id}
+      await touch(retryButton)
+      await attention.waitFor({state:'hidden'})
+      await page.locator('[data-sync-state]').waitFor({state:'hidden'})
+      assert.deepEqual(replays,[expected,expected])
+      assert.deepEqual(await readQueue(),[[],[]])
+      assert.equal(page.url(),formUrl)
+     }
      await evidence?.finish(page)
-     console.log('PASS routed incident attachment removal preserves draft and queues exactly one text report',locale,mobile?'mobile':'desktop')
+     console.log(replayReceipt?'PASS routed incident retains unknown receipt and retries the same operation':'PASS routed incident attachment removal preserves draft and queues exactly one text report',locale,mobile?'mobile':'desktop')
      return
     }
     if(malformedHelpOnly){
