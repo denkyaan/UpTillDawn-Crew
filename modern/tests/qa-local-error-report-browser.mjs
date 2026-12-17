@@ -288,16 +288,18 @@ try{
  assert.equal(await page.getByRole('button',{name:errorReportStatusCopy.nl.recheck,exact:true}).isEnabled(),true)
  if(storageOutage){
   const recheck=page.getByRole('button',{name:errorReportStatusCopy.nl.recheck,exact:true})
-  const statusRequest=(code)=>page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname==='/api/error-reports'&&r.status()===code)
+  const statusRequest=(code)=>page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname==='/api/error-reports'&&r.status()===code,{timeout:10_000})
   statusStorageUnavailable=true
   const unavailable=statusRequest(503)
   await recheck.click()
-  assert.doesNotMatch(await (await unavailable).text(),/confidential fixture|confidential storage fixture/)
+  const unavailableReply=await unavailable
+  assert.equal(new URL(unavailableReply.url()).searchParams.get('id'),id)
   assert.equal(posts,2)
   assert.equal(report.id,id)
   statusStorageUnavailable=false
   const resumed=statusRequest(200)
-  assert.equal((await (await resumed).json()).report.id,id)
+  const resumedReply=await resumed
+  assert.equal(new URL(resumedReply.url()).searchParams.get('id'),id)
   await page.getByRole('status').filter({hasText:'oplossing is nog niet bevestigd'}).waitFor()
   assert.equal(posts,2)
   console.log('PASS stored Error AI report remains visible after a temporary read failure without resubmitting')

@@ -81,7 +81,7 @@ test('administration bottom navigation highlights exactly one category',()=>{
 test('shared administration notification inbox resolves links inside administration portal',()=>{
  const inbox=readFileSync('app/(app)/notifications/page.tsx','utf8')
  assert.ok(inbox.includes("import { administrationNotificationHref } from '@/lib/administration/navigation'"))
- assert.ok(inbox.includes("params.scope==='administration'?administrationNotificationHref(n.link):safeNotificationLink(n.link)"))
+ assert.match(inbox,/scope==='administration'\?administrationNotificationHref\(n\.link\):\s*scope==='promotion'\?promotionNotificationHref\(n\.link\):safeNotificationLink\(n\.link\)/)
  assert.ok(inbox.includes('<NotificationOpenLink href={safeLink}'))
  assert.ok(navigation.includes('if(url.pathname.startsWith("/portals/"))return null'))
 })

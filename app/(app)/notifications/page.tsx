@@ -14,7 +14,7 @@ import { NotificationOpenLink } from '@/components/admin/notification-open-link'
 import { requestUiLocale } from '@/lib/server-locale'
 import { translateRuntimeUi } from '@/lib/ui-translation-runtime'
 import { administrationNotificationHref } from '@/lib/administration/navigation'
-import { safeNotificationPath } from '@/lib/portal-access'
+import { promotionNotificationHref, safeNotificationPath } from '@/lib/portal-access'
 
 export const dynamic = 'force-dynamic'
 const unconfirmedInboxRead={data:null,error:{code:'notification_inbox_read_unconfirmed'}}
@@ -99,7 +99,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     {inboxHasRows&&<NotificationDismissButton action={markAllNotificationsRead} locale={locale}/>}
     </div>}
     {error ? null : !visibleRows?.length ? <p>{page>1?labels.emptyPage:selectedView==='unread'?labels.empty:translateRuntimeUi("Geen meldingen.",locale)}</p> : visibleRows.map(n => {
-      const safeLink=params.scope==='administration'?administrationNotificationHref(n.link):safeNotificationLink(n.link)
+      const safeLink=scope==='administration'?administrationNotificationHref(n.link):
+        scope==='promotion'?promotionNotificationHref(n.link):safeNotificationLink(n.link)
       return <article key={n.id} className={`rounded-xl border p-4 ${n.read_at ? '' : 'border-violet-500'}`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>

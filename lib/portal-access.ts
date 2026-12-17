@@ -59,6 +59,22 @@ export function safeNotificationPath(value: unknown): string {
   return url.pathname + url.search + url.hash
 }
 
+const promotionRoot = "/portals/promotion"
+const promotionNotificationRoutes = new Set([
+  promotionRoot,
+  ...["chats", "help", "notifications", "profile", "staff", "sync", "tasks"]
+    .map(page => `${promotionRoot}/${page}`),
+])
+
+/** A promotion notification can only open an existing page in its own portal. */
+export function promotionNotificationHref(value: unknown): string | null {
+  const safe = safeNotificationPath(value)
+  if (safe === "/notifications" && value !== safe) return null
+  const path = safe.split(/[?#]/, 1)[0]
+  if (path === "/notifications") return promotionRoot + safe
+  return promotionNotificationRoutes.has(path) ? safe : null
+}
+
 /** Resolve the same visible portal set for the chooser, switch controls and
  * server-side portal switch route. The RLS-guarded portal layout remains
  * authoritative; this never grants database permissions.

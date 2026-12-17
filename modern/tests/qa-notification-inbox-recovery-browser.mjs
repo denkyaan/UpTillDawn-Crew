@@ -8,9 +8,10 @@ import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs
 
 const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
 const verifyAdminPayload=verifyPayload&&process.env.UPT_INBOX_ADMINISTRATION==='1'
+const verifyPromotionLinks=process.env.UPT_INBOX_PROMOTION_LINKS==='1'
 const verifyStall=process.env.UPT_INBOX_STALLED_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_INBOX_STALLED_READS_BEFORE==='1'
-const port=verifyAdminPayload?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const port=verifyPromotionLinks?55444:verifyAdminPayload?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
@@ -64,6 +65,12 @@ try{
    let bulkReceipt=null
    const stall=r=>new Promise(resolve=>pending.push(async()=>{await r.abort().catch(()=>{});resolve()}))
    const row={id:'8bf9ce34-a2c7-4a1f-bfff-76b309e31be5',title:'Fixture inbox row',body:null,kind:'task',link:null,read_at:null,created_at:'2026-03-08T10:00:00Z'}
+   const promotedRows=[
+    {...row,title:'Other portal fixture',link:'/tasks'},
+    {...row,id:'8bf9ce34-a2c7-4a1f-bfff-76b309e31be6',title:'Promotion task fixture',link:'/portals/promotion/tasks?status=open#today'},
+    {...row,id:'8bf9ce34-a2c7-4a1f-bfff-76b309e31be7',title:'Inbox link fixture',link:'/notifications?view=all#today'},
+    {...row,id:'8bf9ce34-a2c7-4a1f-bfff-76b309e31be8',title:'Obsolete destination fixture',link:'/portals/promotion/archive'},
+   ]
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -115,6 +122,7 @@ try{
      listReads++
      assert.equal(loc.searchParams.get('limit'),'51')
      assert.equal(loc.searchParams.get('read_at'),'is.null')
+     if(stage==='promotion-targets')return r.fulfill({status:200,json:promotedRows,headers})
      if(stage==='list-missing')return r.fulfill({status:200,json:null,headers})
      if(stage==='list-invalid-row')return r.fulfill({status:200,json:[null],headers})
      if(stage==='list-error')return r.fulfill({status:503,json:dbFailure,headers})
@@ -130,6 +138,26 @@ try{
    const inbox=page.locator('main').last()
    const retry=inbox.getByRole('link',{name:retryLabel,exact:true})
    const remove=inbox.getByRole('button',{name:removeLabel,exact:true})
+   if(verifyPromotionLinks){
+    stage='promotion-targets'
+    const path='/portals/promotion/notifications'
+    await page.goto(origin+path+'?view=unread',{waitUntil:'domcontentloaded'})
+    const article=title=>inbox.locator('article').filter({has:page.getByRole('heading',{name:title,exact:true})})
+    await article('Other portal fixture').waitFor()
+    for(const title of ['Other portal fixture','Obsolete destination fixture']){
+     const row=article(title)
+     await row.waitFor()
+     assert.equal(await row.getByRole('link').count(),0,title+' must not leave the current portal or dead-end')
+    }
+    const valid=article('Promotion task fixture').getByRole('link')
+    assert.equal(await valid.getAttribute('href'),'/portals/promotion/tasks?status=open#today')
+    assert.equal(await article('Inbox link fixture').getByRole('link').getAttribute('href'),path+'?view=all#today')
+    await (mobile?valid.tap():valid.click())
+    await page.waitForURL(url=>url.pathname==='/portals/promotion/tasks'&&url.search==='?status=open'&&url.hash==='#today')
+    assert.equal(writes,0)
+    console.log('PASS promotion inbox opens known destinations in the same portal',locale,mobile?'mobile':'desktop')
+    continue
+   }
    const paths=verifyAdminPayload?['/portals/administration/modules/notifications']:['/notifications','/portals/promotion/notifications']
    for(const path of paths){
     const url=origin+path+'?view=unread'
