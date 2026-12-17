@@ -41,11 +41,12 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,jsx:'au
      window.calls.push({name,args})
      if(window.behavior==='reject')throw Error('fixture transport stopped')
      if(window.behavior==='hold')await new Promise(r=>{window.release=r})
-     if(window.behavior==='error')return {status:403,error:{message:'fixture denied'}}
+     if(window.behavior==='error')return {status:403,error:{code:'42501',message:'fixture denied'}}
      if(window.behavior==='unknown')return {status:503,error:{message:'fixture unconfirmed'}}
-     window.last=name;return {error:null}
+     if(window.behavior==='malformed')return {status:200,error:null,data:{id:'unrelated-fixture'}}
+     window.last=name;return {status:204,error:null,data:null}
     }
-    const request={then(resolve,reject){return run().then(resolve,reject)},abortSignal(signal){window.lastSignal=signal;return request}}
+    const request={then(resolve,reject){return run().then(resolve,reject)},abortSignal(signal){window.lastSignal=signal;return request},retry(enabled){if(enabled!==false)throw Error('Fixture write must not retry');return request}}
     return request
    }})
    `}))
@@ -57,6 +58,7 @@ const labels={
  fr:['CONFIRMER LA TÂCHE','Impossible de confirmer la tâche.','EN COURS','TERMINÉE','Impossible d’enregistrer la modification.','ACCUSER RÉCEPTION','MARQUER COMME RÉSOLU','Réception de l’incident confirmée.','Résolu','Impossible de confirmer l’action.'],
  de:['AUFGABE BESTÄTIGEN','Die Aufgabe konnte nicht bestätigt werden.','IN ARBEIT','ABGESCHLOSSEN','Änderung konnte nicht gespeichert werden.','BESTÄTIGEN','ALS GELÖST MARKIEREN','Vorfall bestätigt.','Gelöst','Die Aktion konnte nicht bestätigt werden.'],
 }
+const receiptOnly=process.env.UPT_INCIDENT_RECEIPT_ONLY==='1'
 const priorIncidentDeadline=process.env.UPT_INCIDENT_DEADLINE_BEFORE==='1',onlyIncidentDeadline=process.env.UPT_INCIDENT_DEADLINE_ONLY==='1'||priorIncidentDeadline
 const incidentDeadlineCopy={
  nl:['Actie niet bevestigd. Controleer eerst de status.','Status controleren'],
@@ -139,6 +141,24 @@ try{
      assert.equal((await calls()).length,0)
      console.log('PASS incident deadline offers read-only recheck',locale,mobile?'mobile':'desktop')
     }
+    const checkIncidentReceipt=async()=>{
+     const [message,checkLabel]=incidentDeadlineCopy[locale]
+     const currentUrl=page.url()
+     for(const behavior of ['malformed','reject']){
+      await stage(behavior)
+      await tap(incidentButton)
+      await alert(incident,message).waitFor({timeout:2000})
+      assert.equal(await incidentButton.isDisabled(),true)
+      assert.equal(await resolveButton.isDisabled(),true)
+      assert.equal((await calls()).length,1)
+      assert.equal(await page.evaluate(()=>window.refreshCount),0)
+      await tap(incident.getByRole('link',{name:checkLabel,exact:true}))
+      await incidentButton.waitFor()
+      assert.equal((await calls()).length,0)
+      assert.equal(page.url(),currentUrl)
+     }
+    }
+    if(receiptOnly){await checkIncidentReceipt();continue}
     if(onlyIncidentDeadline){await checkIncidentDeadline();continue}
     await taskButton.waitFor()
     assert.equal(await task.locator('output').textContent(),inProgress)
@@ -167,7 +187,7 @@ try{
      ...Array.from({length:2},()=>({name:'upt_update_task_status',args:{p_assignment:'task-fixture',p_status:'IN PROGRESS'}})),
     ])
 
-    await stage('reject')
+    await stage('error')
     await tap(incidentButton)
     await alert(incident,incidentError).waitFor()
     assert.equal(await incidentButton.isEnabled(),true)
@@ -190,6 +210,7 @@ try{
     await page.reload({waitUntil:'domcontentloaded'})
     await incidentButton.waitFor()
     await checkIncidentDeadline()
+    await checkIncidentReceipt()
     await evidence?.finish(page)
     console.log('PASS local task and incident action recovery',locale,mobile?'mobile':'desktop')
    }finally{await page.close()}
