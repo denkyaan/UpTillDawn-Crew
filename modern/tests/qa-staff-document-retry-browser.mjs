@@ -27,7 +27,13 @@ const stubs={
       {id:"unlimited-event",name:"Unlimited fixture",start_at:when(3600000),end_at:when(7200000),max_joiners:null,status:"published"},
      ])
     }
-    if(name==="event_documents")return query([{id:"fixture-doc",title:"Fixture safety plan",kind:"safety",file_name:"fixture.pdf",storage_path:"fixture.pdf",offline_critical:false}])
+    if(name==="event_documents"){
+     window.fixture.documentReads++
+     const row={id:"fixture-doc",title:"Fixture safety plan",kind:"safety",description:null,
+      file_name:"fixture.pdf",file_size_bytes:null,storage_path:"fixture.pdf",offline_critical:false,audience:"event",workplace_id:null}
+     if(window.fixture.malformed&&window.fixture.documentReads===1)delete row.description
+     return query([row])
+    }
     return query([])
    }, storage:{from(){return {async createSignedUrls(){
     window.fixture.storageCalls++
@@ -41,7 +47,8 @@ const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWor
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import {StaffEventsClient} from './components/crew/staff-events-client'
-  window.fixture={storageCalls:0,expiry:new URL(location.href).searchParams.has("expiry")}
+  const scenario=new URL(location.href).searchParams
+  window.fixture={storageCalls:0,documentReads:0,expiry:scenario.has("expiry"),malformed:scenario.has("malformed")}
   createRoot(document.querySelector('main')).render(<StaffEventsClient userId="fixture-staff" focusEvent="limited-event"/>)
  `},
  define:{'process.env.NODE_ENV':'"production"'},
@@ -64,7 +71,11 @@ try{
   await page.route('http://127.0.0.1:39582/**',route=>route.fulfill(route.request().url().endsWith('/bundle.js')
    ?{contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)}
    :{contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+lang+'"><main></main><script src="/bundle.js"></script></html>'}))
-  await page.goto('http://127.0.0.1:39582/events')
+  await page.goto('http://127.0.0.1:39582/events?malformed=1')
+  const invalidList=page.getByRole('alert').filter({has:page.getByRole('button',{name:retryName,exact:true})})
+  await invalidList.waitFor()
+  assert.equal(await page.evaluate(()=>window.fixture.storageCalls),0,'A malformed list must not request private links')
+  await invalidList.getByRole('button',{name:retryName,exact:true}).click()
   await page.getByText('Fixture safety plan',{exact:false}).waitFor()
   await page.waitForFunction(()=>window.fixture.storageCalls===1)
   await page.getByText(unavailableLabels[lang],{exact:false}).waitFor()
@@ -100,5 +111,5 @@ try{
   await expiry.close()
  }
  evidence?.write()
- console.log('PASS: interrupted and expired Staff document links can be requested again in NL/FR/EN/DE')
+ console.log('PASS: malformed Staff document lists, interrupted signing and expired links can be retried in NL/FR/EN/DE')
 }finally{await browser.close()}
