@@ -13,13 +13,14 @@ function request(action,fields){
  const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
  return [new Request(origin+'/api/migration/actions',{method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),id]
 }
-function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=false,updateFails=false}={}){
+function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=false,updateFails=false,role='admin',leadAssignment=true,featureAllowed=true,leadMembers=true,shiftUsers=[first,second]}={}){
  const changes=[],reads=[]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
   rpc:async(name,args)=>{
-   if(name==='upt_current_session_context')return {data:[{id:actor,approved:true,role:'admin',effective_role:'admin',is_owner:false,account_blocked:false}],error:null}
-   if(name==='upt_is_admin')return {data:true,error:null}
+   if(name==='upt_current_session_context')return {data:[{id:actor,approved:true,role,effective_role:role,is_owner:false,account_blocked:false}],error:null}
+   if(name==='upt_is_admin')return {data:role==='admin',error:null}
+   if(name==='upt_feature_allowed'){reads.push([name,args]);return {data:featureAllowed,error:null}}
    if(name==='upt_create_assigned_task'){changes.push([name,args]);return {data:task,error:null}}
    if(name==='upt_assign_task'){changes.push([name,args]);return assignmentUnknown?{data:null,error:{code:'FETCH_ERROR'}}:assignmentFails?{data:null,error:{code:'P0001'}}:{data:briefing,error:null}}
    assert.fail('Unexpected RPC: '+name)
@@ -29,6 +30,7 @@ function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=fals
    const q={
     select:()=>q,retry:()=>q,abortSignal:()=>q,eq:(key,value)=>{filters.push([key,value]);return q},
     in:(key,value)=>{filters.push([key,value]);return q},
+    neq:(key,value)=>{filters.push(['!='+key,value]);return q},
     update(value){operation='update';payload=value;return q},
     insert(value){operation='insert';payload=value;return q},
     delete(){operation='delete';return q},
@@ -41,7 +43,10 @@ function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=fals
       changes.push([operation,table,payload,filters])
       return updateFails?{data:null,error:{code:'23514'}}:{data:{id:briefing,...payload},error:null}
      }
-     reads.push([table,filters]);assert.equal(table,'task_assignments')
+     reads.push([table,filters])
+     if(table==='event_members')return {data:leadMembers?{event_id:event}:null,error:null}
+     if(table==='responsible_assignments')return {data:leadAssignment?{workplace_id:workplace}:null,error:null}
+     assert.equal(table,'task_assignments')
      return {data:null,error:null}
     },
     single:async()=>{
@@ -59,6 +64,7 @@ function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=fals
       return Promise.resolve({error:operation==='update'&&updateFails?{message:'fixture unavailable'}:null}).then(resolve,reject)
      }
      reads.push([table,filters])
+     if(table==='shifts')return Promise.resolve({data:shiftUsers.map(user_id=>({user_id})),error:null}).then(resolve,reject)
      assert.ok(['event_members','event_availability'].includes(table))
      const data=table==='event_availability'&&unavailable?[{user_id:first}]:[{user_id:first},{user_id:second}]
      return Promise.resolve({data,error:null}).then(resolve,reject)
@@ -111,3 +117,44 @@ test('new briefing stays on its workplace event and an edit checks the exact bri
  assert.deepEqual(w.reads,[['briefings',[['id',briefing]]]])
  assert.deepEqual(w.changes,[['update','briefings',{title:'Crew briefing',body:'Veiligheidsinstructies lezen'},[['id',briefing]]]])
 })
+
+test('a responsible lead assigns tasks only to available staff with a current shift at that workplace',async()=>{
+ const f=fixture({role:'responsible_lead'})
+ assert.equal((await call(f,'createTask',taskFields)).status,200)
+ assert.deepEqual(f.reads.find(([name])=>name==='responsible_assignments')?.[1],
+  [['event_id',event],['workplace_id',workplace],['user_id',actor]])
+ assert.deepEqual(f.reads.find(([name])=>name==='upt_feature_allowed')?.[1],
+  {p_feature:'tasks',p_event:event,p_workplace:workplace})
+ assert.deepEqual(f.reads.find(([name])=>name==='shifts')?.[1],
+  [['event_id',event],['workplace_id',workplace],['!=status','cancelled'],['user_id',[first,second]]])
+ assert.deepEqual(f.changes.map(([op,args])=>[op,args.p_user]),[['upt_create_assigned_task',first],['upt_assign_task',second]])
+})
+
+for(const [description,options,fields,lastRead] of [
+ ['no selected workplace',{},taskFields.filter(([name])=>name!=='workplace_id'),null],
+ ['no lead assignment',{leadAssignment:false},taskFields,'responsible_assignments'],
+ ['the tasks feature is unavailable',{featureAllowed:false},taskFields,'upt_feature_allowed'],
+ ['a recipient has no current shift here',{shiftUsers:[first]},taskFields,'shifts'],
+]){
+ test('a responsible lead gets no partial task when '+description,async()=>{
+  const f=fixture({role:'responsible_lead',...options})
+  assert.equal((await call(f,'createTask',fields)).status,422)
+  assert.deepEqual(f.changes,[])
+  assert.equal(f.reads.at(-1)?.[0]??null,lastRead)
+ })
+}
+
+for(const [description,options,status] of [
+ ['assigned to the event with briefings enabled',{},200],
+ ['not assigned to the event',{leadMembers:false},422],
+ ['assigned but briefings are disabled',{featureAllowed:false},422],
+]){
+ test('briefing creation for a responsible lead '+description,async()=>{
+  const f=fixture({role:'responsible_lead',...options})
+  assert.equal((await call(f,'createBriefing',[['workplace_id',workplace],['title','Briefing'],['body','Parkeerplaatsen aanduiden']])).status,status)
+  assert.deepEqual(f.reads.find(([name])=>name==='event_members')?.[1],
+   [['event_id',event],['user_id',actor],['event_role',['responsible_lead','admin']]])
+  assert.equal(f.changes.length,status===200?1:0)
+  if(status===200)assert.equal(f.changes[0][2].event_id,event)
+ })
+}
