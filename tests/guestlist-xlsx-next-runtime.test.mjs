@@ -75,6 +75,14 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   assert.match((await malformed.json()).error,/aanhalingstekens/)
   assert.equal(writes.length,2)
   for(const [label,submit] of [['Next',POST],['Main',request=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,request)]]){
+   receipt={inserted:2,duplicates:0,supplemented:0};validated=false
+   const headerless=await submit(request('DJ Mira;artist;2;Water;Stage\nCrew Jade;gast;1;Tea;Entrance'))
+   assert.equal(headerless.status,200,label)
+   assert.deepEqual(await headerless.json(),receipt)
+   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[
+    {name:'DJ Mira',type:'artist',spots:'2',notes:'Stage',drinks:'Water',hospitality_notes:''},
+    {name:'Crew Jade',type:'guest',spots:'1',notes:'Entrance',drinks:'Tea',hospitality_notes:''},
+   ]},label)
    for(const malformedReceipt of [null,{}, {inserted:1}, {inserted:'1',duplicates:0,supplemented:0},
     {inserted:0,duplicates:0,supplemented:0}, {inserted:1,duplicates:0,supplemented:1}]){
     receipt=malformedReceipt;validated=false

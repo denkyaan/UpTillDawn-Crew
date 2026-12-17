@@ -2,7 +2,7 @@ import {getCloudflareContext} from '@opennextjs/cloudflare'
 import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
-import {parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
+import {hasGuestlistHeader,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from '@/lib/events/guestlist-import-receipt'
 import {readBoundedFormData} from '@/lib/bounded-form-data'
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
@@ -64,9 +64,8 @@ function mapRow(row:Record<string,string>){
 
 function rowsFromMatrix(matrix:string[][]){
   if(!matrix.length)return []
-  const known=new Set(['name','naam','artist','artiest','guest','gast','type','soort','spots','plaatsen','aantal','drank','drinks','hospitality','notes','notitie'])
   const first=matrix[0].map(normalize)
-  const hasHeader=first.some(value=>known.has(value))
+  const hasHeader=hasGuestlistHeader(first)
   const headers=hasHeader
     ? first.map((value,index)=>value||'column_'+index)
     : ['name','type','spots','drinks','notes','hospitality_notes']

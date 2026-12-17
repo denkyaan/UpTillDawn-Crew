@@ -7,7 +7,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
 import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
-import {parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
+import {hasGuestlistHeader,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
 
@@ -38,8 +38,7 @@ function mapRow(row:Row):Entry{
 function matrixRows(matrix:string[][]):Entry[]{
  if(!matrix.length)return []
  const first=matrix[0].map(normalize)
- const names=new Set(["name","naam","artist","artiest","guest","gast","type","soort","spots","plaatsen","aantal","drank","drinks","hospitality","notes","notitie"])
- const hasHeader=first.some(x=>names.has(x)),headers=hasHeader?
+ const hasHeader=hasGuestlistHeader(first),headers=hasHeader?
   first.map((v,i)=>v||"column_"+i):
   ["name","type","spots","drinks","notes","hospitality_notes"]
  const values=hasHeader?matrix.slice(1):matrix

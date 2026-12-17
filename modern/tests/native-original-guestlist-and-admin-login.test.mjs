@@ -124,3 +124,22 @@ test("malformed guestlist does not import valid prefix rows",async()=>{
  assert.match((await result.json()).error,/aanhalingstekens/)
  assert.deepEqual(f.calls.map(x=>x.name),["upt_is_approved","upt_is_admin"])
 })
+
+test('headerless guest lists retain the first artist and later guests',async()=>{
+ const rows=[
+  ['DJ Mira','artist','2','Water','Stage'],
+  ['Crew Jade','guest','1','Tea','Entrance']
+ ]
+ const files=[
+  new File([rows.map(row=>row.join(';')).join('\n')],'guests.csv',{type:'text/csv'}),
+  new File([buildXlsx([{name:'Guestlist',rows}])],'guests.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+ ]
+ for(const file of files){
+  const f=db()
+  const response=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+  assert.equal(response.status,200,file.name)
+  const write=f.calls.find(call=>call.name==='upt_guestlist_import')
+  assert.deepEqual(write?.args.p_entries?.map(row=>[row.name,row.type,row.spots]),
+   [['DJ Mira','artist','2'],['Crew Jade','guest','1']],file.name)
+ }
+})

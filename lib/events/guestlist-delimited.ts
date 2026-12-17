@@ -34,3 +34,17 @@ export function parseGuestlistDelimited(text:string):string[][] {
   throw Error('Ongeldig CSV- of tekstbestand. Controleer de aanhalingstekens.')
  }
 }
+
+const guestlistHeaderNames=new Set([
+ 'name','naam','artist','artiest','guest','gast','type','soort','spots','plaatsen','aantal',
+ 'drank','drinks','hospitality','notes','notitie',
+])
+const defaultGuestlistKinds=new Set(['artist','artiest','performer','guest','gast'])
+
+/** A positional import can start with an ordinary artist/guest data row. Its
+ * type looks like a column label, but a name, type and optional number of
+ * spots are data. A real named header such as Artist, Spots, Notes still wins. */
+export function hasGuestlistHeader(first:readonly string[]):boolean{
+ if(first[0]&&defaultGuestlistKinds.has(first[1])&&(!first[2]||/^\d+$/.test(first[2])))return false
+ return first.some(value=>guestlistHeaderNames.has(value))
+}
