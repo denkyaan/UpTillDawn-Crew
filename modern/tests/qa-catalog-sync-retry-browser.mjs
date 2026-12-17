@@ -27,7 +27,7 @@ const words={
 const retryReadCopy={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
 const readRecoveryOnly=process.env.UPT_CATALOG_READ_RECOVERY_ONLY==='1'
 const writeRecoveryOnly=process.env.UPT_CATALOG_WRITE_RECOVERY_ONLY==='1'
-let site,failed=true,received=[],calls=[]
+let site,syncReply=null,received=[],calls=[]
 const mockDb={auth:{getUser:async()=>({data:{user:actor},error:null})},
  rpc:async(name,args)=>{
   calls.push([name,args])
@@ -35,7 +35,7 @@ const mockDb={auth:{getUser:async()=>({data:{user:actor},error:null})},
   if(name==='upt_create_workplace_catalog'||name==='upt_create_workplace_catalog_item')return {data:writeRecoveryOnly?null:testWorkplace,error:null}
   assert.equal(name,'upt_sync_workplace_catalog_to_event')
   assert.deepEqual(args,{p_event:event})
-  return failed?{data:null,error:{message:'do not expose this fixture'}}:{data:{workplaces:1,items:0},error:null}
+  return {data:syncReply,error:null}
  },
  from:table=>{
   assert.equal(table,'events')
@@ -75,7 +75,7 @@ try{
   const [retryLabel,warning,done]=words[locale]
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
-   failed=true;received=[];calls=[]
+   syncReply=null;received=[];calls=[]
    let readMode=readRecoveryOnly?'unavailable':'ready'
    const route=mobile?'/portals/administration/modules/inventory?scope=standard':'/inventory?event='+event
    const target=site+route
@@ -158,18 +158,27 @@ try{
    assert.equal(page.url(),target)
    assert.deepEqual(received,[createId])
    assert.equal(calls.filter(([name])=>name==='upt_create_workplace_catalog').length,1)
-   failed=false
+   syncReply={workplaces:1,items:-1}
+   const [unconfirmed]=await Promise.all([
+    page.waitForResponse(r=>r.request().headers()['x-uptilldawn-action-hint']===retryId),
+    retry.click(),
+   ])
+   assert.equal(unconfirmed.status(),200)
+   assert.match(await unconfirmed.headerValue('set-cookie'),/^upt-save-success=catalog_sync_incomplete;/)
+   assert.deepEqual(received,[createId,retryId])
+   await page.getByText(warning,{exact:true}).waitFor()
+   syncReply={workplaces:1,items:0}
    await retry.click()
    await page.getByText(done,{exact:true}).waitFor()
    assert.equal(page.url(),target)
-   assert.deepEqual(received,[createId,retryId])
+   assert.deepEqual(received,[createId,retryId,retryId])
    assert.equal(calls.filter(([name])=>name==='upt_create_workplace_catalog').length,1)
-   assert.equal(calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event').length,2)
+   assert.equal(calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event').length,3)
    console.log('PASS saved catalog with partial event sync, followed by isolated retry',locale,mobile?'administration mobile':'inventory desktop')
    readMode='unavailable'
    await page.goto(target,{waitUntil:'domcontentloaded'})
    await checkRead()
-   assert.deepEqual(received,[createId,retryId])
+   assert.deepEqual(received,[createId,retryId,retryId])
 
   }finally{await ctx.close()}
  }

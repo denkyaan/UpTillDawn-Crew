@@ -90,7 +90,7 @@ function post(key,fields={},options={}){
 function fixture({
  signed=true,approved=true,admin=true,blocked=false,role="responsible_lead",
  effectiveRole=role,events=[{id:event},{id:other}],workplaceEvent=event,
- businessError=null,createdEvent=created,createdChecklist=created,createdCatalogEntry=created,catalogError=null,futureError=null,archiveReply
+ businessError=null,createdEvent=created,createdChecklist=created,createdCatalogEntry=created,catalogError=null,futureError=null,syncReceipt={workplaces:1,items:0},archiveReply
 }={}){
  const calls=[]
  const db={
@@ -101,7 +101,7 @@ function fixture({
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked,role}],error:null}
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
-   if(name==="upt_sync_workplace_catalog_to_event"&&catalogError)return {data:null,error:catalogError}
+   if(name==="upt_sync_workplace_catalog_to_event")return {data:catalogError?null:syncReceipt,error:catalogError}
    if(["upt_create_workplace_catalog","upt_create_workplace_catalog_item"].includes(name))return {data:businessError?null:createdCatalogEntry,error:businessError}
    if(name==="upt_create_operational_checklist")return {data:businessError?null:createdChecklist,error:businessError}
    if(["upt_apply_event_template_v2","upt_capture_event_template","upt_duplicate_event"].includes(name))return {data:businessError?null:createdEvent,error:businessError}
@@ -115,7 +115,7 @@ function fixture({
      neq:(column,value)=>({
       gte:async(field,cutoff)=>{
        calls.push(["future-events",{cols,column,value,field,cutoff}])
-       return {data:events,error:futureError}
+       return {data:events,error:futureError,count:events?.length??null}
       }
      })
     })
@@ -303,7 +303,7 @@ test("public Main-QA write flag blocks all ten before any original source forwar
 test("catalog remains saved but incomplete sync provides a warning; explicit retry never repeats the catalog write",async()=>{
  const [name,fields,rpc]=cases[0]
  const key=id(name),retry=id("workplace-catalog.ts#syncCatalogToEvent")
- for(const options of [{futureError:{message:"fixture list unavailable"}},{catalogError:{message:"fixture event unavailable"}}]){
+ for(const options of [{futureError:{message:"fixture list unavailable"}},{catalogError:{message:"fixture event unavailable"}},{syncReceipt:null},{syncReceipt:{workplaces:0,items:-1}}]){
   const f=fixture(options),response=await nativeCatalogActionResponse(post(key,fields),f.db,key)
   assert.equal(response.status,200)
   assert.match(response.headers.get("set-cookie"),/^upt-save-success=catalog_sync_incomplete;/)

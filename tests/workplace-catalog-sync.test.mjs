@@ -19,7 +19,7 @@ const actions=await import(source).finally(()=>hook.deregister())
 const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const event=id(1), other=id(2)
 const complete={data:[{id:event},{id:other}],error:null,count:2}
-const ok={data:null,error:null}
+const ok={data:{workplaces:1,items:0},error:null}
 const blank=()=>new FormData()
 const retry=()=>{const f=blank();f.set('catalog_sync_scope','future');return f}
 const catalog=()=>{const f=blank();f.set('name','Fixture workplace');return f}
@@ -35,6 +35,20 @@ test('complete, empty and invalid scoped listings are distinct; valid duplicate 
  assert.deepEqual(calls,[event,other,event])
  assert.equal(await syncFutureWorkplaceCatalog(async()=>({...complete,data:[{id:other}]}),sync),'incomplete')
  assert.deepEqual(calls,[event,other,event,other])
+})
+test('an unconfirmed event count or sync receipt cannot report fully synchronized',async()=>{
+ const good={data:{workplaces:0,items:0},error:null}
+ assert.equal(await syncFutureWorkplaceCatalog(async()=>({data:[],error:null}),async()=>good),'incomplete')
+ for(const data of [null,{},[],{workplaces:0},{workplaces:0,items:-1},{workplaces:'0',items:0}]){
+  const calls=[]
+  const result=await syncFutureWorkplaceCatalog(async()=>complete,async id=>{
+   calls.push(id)
+   return id===event?{error:null,data}:good
+  })
+  assert.equal(result,'incomplete')
+  assert.deepEqual(calls,[event,other])
+ }
+ assert.equal(await syncFutureWorkplaceCatalog(async()=>complete,async()=>good),'complete')
 })
 test('follow-up stays bounded when a scoped event stalls; independent confirmed events are not replayed',async()=>{
  const calls=[],signals=[]
@@ -55,7 +69,7 @@ function fixture(t,state){
    calls.push([name,args])
    if(name==='upt_is_approved')return Promise.resolve({data:true,error:null})
    if(name==='upt_is_admin')return Promise.resolve({data:state.admin!==false,error:null})
-   if(name==='upt_sync_workplace_catalog_to_event')return response(state.eventError&&args.p_event===event?{error:{message:'fixture unavailable'}}:ok)
+   if(name==='upt_sync_workplace_catalog_to_event')return response(state.eventError&&args.p_event===event?{error:{message:'fixture unavailable'}}:state.eventReceiptMissing&&args.p_event===event?{data:null,error:null}:ok)
    const data=Object.hasOwn(state,'receipt')?state.receipt:id(4)
    return response(state.primaryError?{data:null,error:{code:'P0001',message:'fixture refused'}}:{data,error:null})
   },
@@ -73,7 +87,7 @@ function fixture(t,state){
  t.after(()=>delete globalThis.__fakeWorkplaceSync)
  return {calls,paths,notices}
 }
-for(const state of [{listError:true},{eventError:true}]){
+for(const state of [{listError:true},{eventError:true},{eventReceiptMissing:true}]){
  test('original catalog save reports incomplete sync without replaying the durable write: '+Object.keys(state)[0],async t=>{
   const f=fixture(t,state)
   await actions.createCatalogWorkplace(catalog())
@@ -81,7 +95,7 @@ for(const state of [{listError:true},{eventError:true}]){
   assert.ok(f.paths.includes('/events'))
   assert.equal(f.calls.filter(([name])=>name==='upt_create_workplace_catalog').length,1)
   assert.equal(f.calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event').length,state.listError?0:2)
-  state.listError=false;state.eventError=false
+  state.listError=false;state.eventError=false;state.eventReceiptMissing=false
   f.calls.length=0;f.notices.length=0
   await actions.syncCatalogToEvent(retry())
   assert.deepEqual(f.notices,['catalog_synced'])
