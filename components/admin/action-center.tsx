@@ -41,7 +41,7 @@ export function sortActionQueue(items:ActionQueueItem[]){
   })
 }
 
-export function AdminActionCenter({items}:{items:ActionQueueItem[]}){
+export function AdminActionCenter({items,complete=true}:{items:ActionQueueItem[];complete?:boolean}){
   const [expanded,setExpanded]=useState(false)
   const sorted=sortActionQueue(items)
   const visibleActions=expanded?sorted:sorted.slice(0,12)
@@ -62,12 +62,12 @@ export function AdminActionCenter({items}:{items:ActionQueueItem[]}){
       <div className="flex items-center gap-2 text-xs font-black">
         {counts.critical>0&&<span className="rounded-full border border-red-500/50 px-2 py-1 text-red-500">{counts.critical} KRITIEK</span>}
         {counts.high>0&&<span className="rounded-full border border-amber-500/50 px-2 py-1 text-amber-500">{counts.high} HOOG</span>}
-        <span className="rounded-full border px-2 py-1">{urgent} URGENT</span>
-        <span className="rounded-full border px-2 py-1">{sorted.length} OPEN</span>
+        {complete&&<span className="rounded-full border px-2 py-1">{urgent} URGENT</span>}
+        {complete&&<span className="rounded-full border px-2 py-1">{sorted.length} OPEN</span>}
       </div>
     </div>
 
-    {!sorted.length&&<p className="rounded-xl border border-dashed p-4 text-muted-foreground">Geen directe acties vereist.</p>}
+    {!sorted.length&&complete&&<p className="rounded-xl border border-dashed p-4 text-muted-foreground">Geen directe acties vereist.</p>}
 
     <div className="grid gap-2">
       {visibleActions.map((item,index)=><ContextLink

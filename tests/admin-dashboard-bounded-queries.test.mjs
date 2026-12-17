@@ -6,11 +6,11 @@ const source=readFileSync('app/(app)/admin/page.tsx','utf8')
 
 test('Admin thirteen concurrent reads have one deadline and a four-request cap',()=>{
  assert.match(source,/const adminOverviewSignal=browserTimeoutSignal\(15_000\)/)
- assert.match(source,/\[events,sessions,pendingIns,pendingOuts,incidents,assignments,shifts,profiles,workplaces,syncIssues,responsibleAssignments,pendingProfiles,operationalAlerts\]=await boundedQueries\(\[/)
- const batch=source.slice(source.indexOf(']=await boundedQueries(['),source.indexOf('],4)'))
+ assert.match(source,/const observed=await boundedQueries\(\[/)
+ const batch=source.slice(source.indexOf('const observed=await boundedQueries(['),source.indexOf('],4)'))
  assert.equal((batch.match(/\.abortSignal\(adminOverviewSignal\)/g)||[]).length,13)
  assert.match(source,/\],4\)/)
- assert.match(source,/const \[approvedChecks,historicalEventCheck,sessionBreaks\]=await Promise\.all\(\[/)
+ assert.match(source,/const \[approvedRead,historyRead,breakRead\]=await Promise\.all\(\[/)
 })
 test('Bounded lazy reads preserve ordered values and failure propagation',async()=>{
  let active=0,peak=0
@@ -32,5 +32,5 @@ test('Admin never shows a fabricated zero or empty incident state on failed sour
   assert.ok(row&&row.includes('.error?null:'),label)
  }
  assert.match(source,/incidents\.error\?<p role="status"/)
- assert.match(source,/sessionBreaks\.error\?<p role="status"/)
+ assert.match(source,/runningShiftsUnavailable\?<p role="status"/)
 })
