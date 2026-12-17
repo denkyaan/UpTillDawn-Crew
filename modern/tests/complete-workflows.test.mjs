@@ -14,7 +14,7 @@ test("mounted promotion proof uses an owned started assignment and preserves pho
  assert.ok(src.includes('rpc("upt_submit_promotion_evidence"'))
  assert.ok(src.includes('.eq("id",id).eq("user_id",actor.id).maybeSingle()'))
  assert.ok(src.includes('assignment.status!=="IN PROGRESS"'))
- assert.ok(src.includes('confirmPromotionPhoto(client,actor.id,id,false,proof)'))
+ assert.ok(src.includes('confirmPromotionPhoto(client,actor.id,id,false,proof,req.signal)'))
  assert.ok(src.includes('promotion_photo_unconfirmed'))
  assert.ok(!src.includes('client.storage.from("work-media").remove([proof.path])'))
  assert.ok(screen.includes("action={submitPromotionEvidence}"))

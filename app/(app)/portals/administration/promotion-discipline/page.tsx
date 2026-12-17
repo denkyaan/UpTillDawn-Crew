@@ -1,3 +1,4 @@
+import {promotionPhotoFields,promotionPhotoReceipt} from "@/lib/promotion-action-receipt"
 import Link from "next/link"
 import {PromotionVisualReview} from "@/components/promotion-visual-review"
 import {createHash,randomUUID} from "node:crypto"
@@ -48,8 +49,13 @@ async function registerReference(form:FormData){
  const path=`${actor.id}/promotion-reference/${randomUUID()}.${ext}`
  const {error:uploadError}=await db.storage.from("work-media").upload(path,bytes,{contentType:file.type,upsert:false})
  if(uploadError)throw new Error("Reference upload failed")
- const {error}=await db.rpc("upt_admin_register_promotion_reference" as never,{p_task:task,p_path:path,p_sha256:sha} as never)
- if(error){await db.storage.from("work-media").remove([path]);throw new Error("Reference registration failed")}
+ const expected=promotionPhotoFields(actor.id,task,true,path,sha)
+ const receipt=await promotionPhotoReceipt(
+  ()=>db.rpc("upt_admin_register_promotion_reference" as never,{p_task:task,p_path:path,p_sha256:sha} as never),
+  ()=>db.from("promotion_reference_media" as never).select("id,task_id,created_by,storage_path,sha256")
+   .eq("task_id",task).eq("created_by",actor.id).eq("storage_path",path).eq("sha256",sha).maybeSingle(),expected)
+ if(receipt==="rejected"){await db.storage.from("work-media").remove([path]);throw new Error("Reference registration failed")}
+ if(receipt!=="confirmed")throw new Error("Foto-opslag niet bevestigd. Controleer de referenties voordat je opnieuw uploadt.")
  revalidatePath("/portals/administration/promotion-discipline")
  revalidatePath("/admin/management/promotion-discipline")
 }

@@ -1,3 +1,4 @@
+import {promotionPhotoFields,promotionPhotoReceipt,promotionReceipt} from "@/lib/promotion-action-receipt"
 import {promotionRestrictionRecovery} from "@/lib/promotion-recovery-copy"
 import {PromotionUnavailable} from "@/components/promotion/promotion-unavailable"
 import {withRequestDeadline} from "@/lib/request-deadline"
@@ -44,11 +45,11 @@ async function changePromotionTaskStatus(formData:FormData){
  const status=String(formData.get("status")??"")
  if(!validAssignmentId(id)||status!=="IN PROGRESS")throw new Error("Invalid promotion task transition")
  const {data:blocked,error:blockError}=await db.rpc("upt_promotion_is_blocked" as never)
- if(blockError||blocked)throw new Error("Promotion access blocked")
+ if(blockError||blocked!==false)throw new Error("Promotion access blocked")
  const {data:assigned,error:assignmentError}=await db.from("task_assignments").select("id,status,confirmed_at,portal_scope").eq("id",id).eq("user_id",user.id).maybeSingle()
- if(assignmentError||!assigned||assigned.portal_scope==="event_operations"||(assigned.status!=="NOT STARTED"&&(assigned.status!=="IN PROGRESS"||assigned.confirmed_at!==null)))throw new Error("Only your open assignment can be started or confirmed")
- const {error}=await db.rpc("upt_start_promotion_task",{p_assignment:id})
- if(error)throw new Error("Task status update failed")
+ if(assignmentError||assigned?.id!==id||assigned.portal_scope==="event_operations"||(assigned.status!=="NOT STARTED"&&(assigned.status!=="IN PROGRESS"||assigned.confirmed_at!==null)))throw new Error("Only your open assignment can be started or confirmed")
+ const receipt=await promotionReceipt(()=>db.rpc("upt_start_promotion_task",{p_assignment:id}),id)
+ if(receipt!=="confirmed")throw new Error(receipt==="rejected"?"Task status update failed":"Taakstatus niet bevestigd. Controleer de takenlijst voordat je het opnieuw probeert.")
  revalidatePath("/portals/promotion/tasks")
 }
 async function submitPromotionEvidence(formData:FormData){
@@ -59,9 +60,9 @@ async function submitPromotionEvidence(formData:FormData){
  if(!validAssignmentId(assignment)||!(file instanceof File))throw new Error("Invalid promotion evidence submission")
  if(!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size<1||file.size>10*1024*1024)throw new Error("Invalid image")
  const {data:blocked,error:blockError}=await db.rpc("upt_promotion_is_blocked" as never)
- if(blockError||blocked)throw new Error("Promotion access blocked")
+ if(blockError||blocked!==false)throw new Error("Promotion access blocked")
  const {data:assigned,error:assignmentError}=await db.from("task_assignments").select("id,status,portal_scope").eq("id",assignment).eq("user_id",user.id).maybeSingle()
- if(assignmentError||!assigned||assigned.portal_scope==="event_operations"||assigned.status!=="IN PROGRESS")throw new Error("Assignment must be in progress to submit evidence")
+ if(assignmentError||assigned?.id!==assignment||assigned.portal_scope==="event_operations"||assigned.status!=="IN PROGRESS")throw new Error("Assignment must be in progress to submit evidence")
  const bytes=Buffer.from(await file.arrayBuffer())
  if(bytes.length!==file.size||bytes.length>10*1024*1024)throw new Error("Invalid image size")
  // Validate actual file signatures, not only browser-supplied MIME types.
@@ -74,12 +75,17 @@ async function submitPromotionEvidence(formData:FormData){
  const path=`${user.id}/promotion/${randomUUID()}.${ext}`
  const {error:uploadError}=await db.storage.from("work-media").upload(path,bytes,{contentType:file.type,upsert:false})
  if(uploadError)throw new Error("Evidence upload failed")
- const {error:saveError}=await db.rpc("upt_submit_promotion_evidence" as never,{p_assignment:assignment,p_storage_path:path,p_sha256:sha} as never)
- if(saveError){
+ const expected=promotionPhotoFields(user.id,assignment,false,path,sha)
+ const receipt=await promotionPhotoReceipt(
+  ()=>db.rpc("upt_submit_promotion_evidence" as never,{p_assignment:assignment,p_storage_path:path,p_sha256:sha} as never),
+  ()=>db.from("promotion_evidence" as never).select("id,assignment_id,submitted_by,storage_path,evidence_sha256")
+   .eq("assignment_id",assignment).eq("submitted_by",user.id).eq("storage_path",path).eq("evidence_sha256",sha).maybeSingle(),expected)
+ if(receipt==="rejected"){
   const {error:cleanupError}=await db.storage.from("work-media").remove([path])
   if(cleanupError)throw new Error("Evidence registration failed; uploaded file cleanup also failed")
   throw new Error("Evidence registration failed")
  }
+ if(receipt!=="confirmed")throw new Error("Foto-opslag niet bevestigd. Controleer de fotolijst voordat je opnieuw uploadt.")
  revalidatePath("/portals/promotion/tasks")
 }
 const promotionEvidenceCopy={

@@ -1,3 +1,4 @@
+import {promotionPhotoFields,promotionPhotoReceipt,promotionReceipt} from "../../../lib/promotion-action-receipt.ts"
 import {confirmRosterAction,RosterActionUnconfirmed,rosterActionUnconfirmedResponse} from "../../../lib/administration/roster-action-receipt.ts"
 import {confirmAdditionalTaskAssignment,confirmEventTaskEdit,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
@@ -82,32 +83,19 @@ function promotionPhotoResponse(request:Request){
  return Response.json({code:"promotion_photo_unconfirmed",error:promotionPhotoCopy[locale]},
   {status:409,headers:{"Cache-Control":"private, no-store"}})
 }
-async function confirmPromotionPhoto(db:MegaDb,actor:string,subject:string,reference:boolean,proof:{path:string;hash:string}){
+async function confirmPromotionPhoto(db:MegaDb,actor:string,subject:string,reference:boolean,proof:{path:string;hash:string},signal:AbortSignal){
  const table=reference?"promotion_reference_media":"promotion_evidence"
- const expected={
-  [reference?"task_id":"assignment_id"]:subject,
-  [reference?"created_by":"submitted_by"]:actor,
-  storage_path:proof.path,
-  [reference?"sha256":"evidence_sha256"]:proof.hash,
- }
- let timer:ReturnType<typeof setTimeout>|undefined
- try{
-  const result=await Promise.race([
-   reference?db.rpc("upt_admin_register_promotion_reference",{p_task:subject,p_path:proof.path,p_sha256:proof.hash}):
-    db.rpc("upt_submit_promotion_evidence",{p_assignment:subject,p_storage_path:proof.path,p_sha256:proof.hash}),
-   new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),8000)}),
-  ])
-  if(result&&!result.error&&typeof result.data==="string"&&uuid(result.data))return
- }catch{/* The upload may already be linked to committed metadata. */}
- finally{clearTimeout(timer)}
- try{
-  let query=db.from(table).select("id,"+Object.keys(expected).join(","))
-  for(const [key,value] of Object.entries(expected))query=query.eq(key,value)
-  const {data,error}=await query.retry(false).abortSignal(AbortSignal.timeout(6000)).maybeSingle()
-  if(!error&&data&&typeof data.id==="string"&&uuid(data.id)&&
-     Object.entries(expected).every(([key,value])=>data[key]===value))return
- }catch{/* No deletion or replay after an uncertain result. */}
- throw new PromotionPhotoUnconfirmed()
+ const expected=promotionPhotoFields(actor,subject,reference,proof.path,proof.hash)
+ const receipt=await promotionPhotoReceipt(
+  ()=>reference?db.rpc("upt_admin_register_promotion_reference",{p_task:subject,p_path:proof.path,p_sha256:proof.hash}):
+   db.rpc("upt_submit_promotion_evidence",{p_assignment:subject,p_storage_path:proof.path,p_sha256:proof.hash}),
+  ()=>{
+   let query=db.from(table).select("id,"+Object.keys(expected).join(","))
+   for(const [key,value] of Object.entries(expected))query=query.eq(key,value)
+   return query.maybeSingle()
+  },expected,signal)
+ if(receipt==="rejected")throw Error("Promotion photo rejected")
+ if(receipt!=="confirmed")throw new PromotionPhotoUnconfirmed()
 }
 
 export async function finalOperationsActionResponse(
@@ -210,28 +198,29 @@ export async function finalOperationsActionResponse(
     const task=uuid(fd.get("task_id")),file=fd.get("reference")
     if(!(file instanceof File))throw Error("Reference image required")
     const proof=await photo(client,actor.id,file,"promotion-reference")
-    await confirmPromotionPhoto(client,actor.id,task,true,proof)
+    await confirmPromotionPhoto(client,actor.id,task,true,proof,req.signal)
     break
    }
    case "changePromotionTaskStatus":
    case "submitPromotionEvidence":{
     const id=uuid(fd.get("assignment_id"))
     const {data:blocked,error:blockError}=await client.rpc("upt_promotion_is_blocked")
-    if(blockError||blocked)throw Error("Promotion blocked")
+    if(blockError||blocked!==false)throw Error("Promotion blocked")
     const {data:assignment,error}=await client.from("task_assignments")
      .select("id,status,confirmed_at,portal_scope").eq("id",id).eq("user_id",actor.id).maybeSingle()
-    if(error||!assignment||assignment.portal_scope==="event_operations")throw Error("Promotion assignment not owned")
+    if(error||assignment?.id!==id||assignment.portal_scope==="event_operations")throw Error("Promotion assignment not owned")
     if(name==="changePromotionTaskStatus"){
      if(fd.get("status")!=="IN PROGRESS"||
        !(assignment.status==="NOT STARTED"||assignment.status==="IN PROGRESS"&&assignment.confirmed_at===null))
       throw Error("Invalid status transition")
-     chk(await client.rpc("upt_start_promotion_task",{p_assignment:id}))
+     const receipt=await promotionReceipt(()=>client.rpc("upt_start_promotion_task",{p_assignment:id}),id,req.signal)
+     if(receipt!=="confirmed")throw Error("Promotion task start not confirmed")
     }else{
      if(assignment.status!=="IN PROGRESS")throw Error("Only started tasks accept evidence")
      const file=fd.get("evidence")
      if(!(file instanceof File))throw Error("Evidence photo required")
      const proof=await photo(client,actor.id,file,"promotion")
-     await confirmPromotionPhoto(client,actor.id,id,false,proof)
+     await confirmPromotionPhoto(client,actor.id,id,false,proof,req.signal)
     }
     break
    }
