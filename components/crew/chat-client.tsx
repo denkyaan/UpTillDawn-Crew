@@ -140,8 +140,17 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const [searchAttachment,setSearchAttachment]=useState('')
   const [searchFrom,setSearchFrom]=useState('')
   const [searchTo,setSearchTo]=useState('')
-  const [searchResults,setSearchResults]=useState<ChatSearchResult[]>([])
-  const [searchBusy,setSearchBusy]=useState(false)
+  const [searchState,setSearchState]=useState<{scope:string;phase:'loading'|'ready'|'error';results:ChatSearchResult[]}|null>(null)
+  const searchRequest=useRef<AbortController|null>(null)
+  function clearSearch(){
+    searchRequest.current?.abort()
+    searchRequest.current=null
+    setSearchState(null)
+  }
+  function toggleSearch(open:boolean){
+    clearSearch()
+    setSearchOpen(open)
+  }
   const [pinsOpen,setPinsOpen]=useState(false)
   const [profileOpen,setProfileOpen]=useState(false)
   const [readerState,setReaderState]=useState<{scope:string;messageId:string;phase:'loading'|'ready'|'error';people:ChatReader[]}|null>(null)
@@ -192,6 +201,10 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const effectiveSelected=selected&&channels.some(channel=>channel.id===selected)?selected:defaultChannelId||channels[0]?.id||''
   const current=cache[effectiveSelected]||{messages:EMPTY_MESSAGES,attachments:{},replyTargets:{},hasMore:false}
   const translationScope=JSON.stringify([userId,effectiveSelected])
+  const activeSearch=searchState?.scope===translationScope?searchState:null
+  const searchBusy=activeSearch?.phase==='loading'
+  const searchResults=activeSearch?.results??[]
+  useEffect(()=>()=>{searchRequest.current?.abort();searchRequest.current=null},[translationScope])
   const loadingOlder=olderRead?.scope===translationScope&&olderRead.phase==="loading"
   const olderFailed=olderRead?.scope===translationScope&&olderRead.phase==="failed"
   useEffect(()=>()=>{olderRequest.current?.abort();olderRequest.current=null},[translationScope])
@@ -529,8 +542,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     setPrivatePickerOpen(false)
     setStatus('')
     setMentionState(null)
-    setSearchOpen(false)
-    setSearchResults([])
+    toggleSearch(false)
     setPinsOpen(false)
     setProfileOpen(false)
   }
@@ -734,11 +746,13 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   }
 
   async function runSearch(){
-    if(!effectiveSelected||searchBusy)return
-    setSearchBusy(true)
+    if(!effectiveSelected||searchRequest.current)return
+    const request=new AbortController()
+    searchRequest.current=request
+    const scope=translationScope
+    setSearchState({scope,phase:'loading',results:[]})
     try{
-      const s=createClient()
-      const {data,error}=await s.rpc('upt_search_chat_messages',{
+      const {data,error}=await withRequestDeadline(8000,signal=>createClient().rpc('upt_search_chat_messages',{
         p_channel:effectiveSelected,
         p_query:searchQuery.trim()||undefined,
         p_sender:searchSender||undefined,
@@ -746,12 +760,18 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         p_from:searchFrom?new Date(`${searchFrom}T00:00:00`).toISOString():undefined,
         p_to:searchTo?new Date(`${searchTo}T23:59:59.999`).toISOString():undefined,
         p_limit:50,
-      })
-      if(error)throw error
-      setSearchResults((data||[]) as ChatSearchResult[])
+      }).retry(false).abortSignal(signal),request.signal)
+      if(error||!Array.isArray(data)||data.some(row=>!row||typeof row.id!=='string'||!row.id||
+        (row.body!==null&&typeof row.body!=='string')||
+        typeof row.created_at!=='string'||!Number.isFinite(Date.parse(row.created_at))||
+        (row.sender_id!==null&&typeof row.sender_id!=='string'))||
+        new Set(data.map(row=>row.id)).size!==data.length)throw Error('CHAT_SEARCH_UNCONFIRMED')
+      if(searchRequest.current===request)setSearchState({scope,phase:'ready',results:data})
     }catch{
-      setStatus('Zoeken mislukt.')
-    }finally{setSearchBusy(false)}
+      if(searchRequest.current===request)setSearchState({scope,phase:'error',results:[]})
+    }finally{
+      if(searchRequest.current===request)searchRequest.current=null
+    }
   }
 
   async function togglePin(messageId:string,pinned:boolean){
@@ -950,9 +970,9 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
             <option value="muted">{translateRuntimeUi('Gedempt',uiLocale)}</option>
           </select>
         </label>
-        <button type="button" onClick={()=>{setSearchOpen(open=>!open);setPinsOpen(false);setProfileOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Zoeken in chat',uiLocale)} title={translateRuntimeUi('Zoeken in chat',uiLocale)}><Search className="h-4 w-4"/></button>
-        <button type="button" onClick={()=>{setPinsOpen(open=>!open);setSearchOpen(false);setProfileOpen(false);void loadPins(effectiveSelected)}} className="relative rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Vastgepind',uiLocale)} title={translateRuntimeUi('Vastgepind',uiLocale)}><Pin className="h-4 w-4"/>{currentPins.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-violet-600 px-1 text-[9px] font-black text-white">{currentPins.length}</span>}</button>
-        {privatePeer&&<button type="button" onClick={()=>{setProfileOpen(open=>!open);setSearchOpen(false);setPinsOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Contact',uiLocale)} title={translateRuntimeUi('Contact',uiLocale)}><Phone className="h-4 w-4"/></button>}
+        <button type="button" onClick={()=>{toggleSearch(!searchOpen);setPinsOpen(false);setProfileOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Zoeken in chat',uiLocale)} title={translateRuntimeUi('Zoeken in chat',uiLocale)}><Search className="h-4 w-4"/></button>
+        <button type="button" onClick={()=>{setPinsOpen(open=>!open);toggleSearch(false);setProfileOpen(false);void loadPins(effectiveSelected)}} className="relative rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Vastgepind',uiLocale)} title={translateRuntimeUi('Vastgepind',uiLocale)}><Pin className="h-4 w-4"/>{currentPins.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-violet-600 px-1 text-[9px] font-black text-white">{currentPins.length}</span>}</button>
+        {privatePeer&&<button type="button" onClick={()=>{setProfileOpen(open=>!open);toggleSearch(false);setPinsOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Contact',uiLocale)} title={translateRuntimeUi('Contact',uiLocale)}><Phone className="h-4 w-4"/></button>}
       </div>
       {profileOpen&&privatePeer&&<div className="mt-3 rounded-2xl border bg-card p-3 shadow-sm">
         <div className="flex items-center gap-3"><ChannelAvatar src={profilePhotoUrls[privatePeer.id]}/><div className="min-w-0"><p className="truncate font-black">{privatePeer.full_name}</p><p className="text-xs text-muted-foreground">{privatePeer.phone_number||translateRuntimeUi('Geen telefoonnummer beschikbaar.',uiLocale)}</p></div></div>
@@ -966,14 +986,15 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       </div>}
       {searchOpen&&<div className="mt-3 rounded-2xl border bg-card p-3 shadow-sm">
         <div className="grid gap-2 sm:grid-cols-2">
-          <input value={searchQuery} onChange={event=>setSearchQuery(event.target.value)} placeholder={translateRuntimeUi('Zoek in chat…',uiLocale)} className="rounded-xl border bg-background px-3 py-2 text-sm sm:col-span-2"/>
-          <select value={searchSender} onChange={event=>setSearchSender(event.target.value)} className="rounded-xl border bg-background px-3 py-2 text-sm"><option value="">{translateRuntimeUi('Iedereen',uiLocale)}</option>{currentPeople.map(person=><option key={person.id} value={person.id}>{person.full_name}</option>)}</select>
-          <select value={searchAttachment} onChange={event=>setSearchAttachment(event.target.value)} className="rounded-xl border bg-background px-3 py-2 text-sm"><option value="">{translateRuntimeUi('Alle berichten',uiLocale)}</option><option value="any">{translateRuntimeUi('Elke bijlage',uiLocale)}</option><option value="media">{translateRuntimeUi('Afbeeldingen/video',uiLocale)}</option><option value="file">{translateRuntimeUi('Documenten',uiLocale)}</option></select>
-          <label className="text-[11px] text-muted-foreground">{translateRuntimeUi('Van datum',uiLocale)}<input type="date" value={searchFrom} onChange={event=>setSearchFrom(event.target.value)} className="mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground"/></label>
-          <label className="text-[11px] text-muted-foreground">{translateRuntimeUi('Tot datum',uiLocale)}<input type="date" value={searchTo} onChange={event=>setSearchTo(event.target.value)} className="mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground"/></label>
+          <input value={searchQuery} onChange={event=>{clearSearch();setSearchQuery(event.target.value)}} placeholder={translateRuntimeUi('Zoek in chat…',uiLocale)} className="rounded-xl border bg-background px-3 py-2 text-sm sm:col-span-2"/>
+          <select value={searchSender} onChange={event=>{clearSearch();setSearchSender(event.target.value)}} className="rounded-xl border bg-background px-3 py-2 text-sm"><option value="">{translateRuntimeUi('Iedereen',uiLocale)}</option>{currentPeople.map(person=><option key={person.id} value={person.id}>{person.full_name}</option>)}</select>
+          <select value={searchAttachment} onChange={event=>{clearSearch();setSearchAttachment(event.target.value)}} className="rounded-xl border bg-background px-3 py-2 text-sm"><option value="">{translateRuntimeUi('Alle berichten',uiLocale)}</option><option value="any">{translateRuntimeUi('Elke bijlage',uiLocale)}</option><option value="media">{translateRuntimeUi('Afbeeldingen/video',uiLocale)}</option><option value="file">{translateRuntimeUi('Documenten',uiLocale)}</option></select>
+          <label className="text-[11px] text-muted-foreground">{translateRuntimeUi('Van datum',uiLocale)}<input type="date" value={searchFrom} onChange={event=>{clearSearch();setSearchFrom(event.target.value)}} className="mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground"/></label>
+          <label className="text-[11px] text-muted-foreground">{translateRuntimeUi('Tot datum',uiLocale)}<input type="date" value={searchTo} onChange={event=>{clearSearch();setSearchTo(event.target.value)}} className="mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground"/></label>
         </div>
         <button type="button" disabled={searchBusy} onClick={()=>void runSearch()} className="mt-2 w-full rounded-xl bg-violet-600 px-3 py-2 text-sm font-black text-white disabled:opacity-50">{searchBusy?translateRuntimeUi('Zoeken…',uiLocale):translateRuntimeUi('Zoek',uiLocale)}</button>
-        <div className="mt-2 max-h-52 overflow-y-auto">{searchResults.length?searchResults.map(result=><button key={result.id} type="button" onClick={()=>{void ensureMessageVisible(result.id);setSearchOpen(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted"><span className="block truncate text-sm font-semibold">{result.body||translateRuntimeUi('Bestand',uiLocale)}</span><span className="text-[10px] text-muted-foreground">{result.sender_id?directory.get(result.sender_id)?.full_name||translateRuntimeUi('Personeelslid',uiLocale):'Up Till Dawn'} · {new Date(result.created_at).toLocaleString()}</span></button>):<p className="px-3 py-3 text-sm text-muted-foreground">{translateRuntimeUi('Geen zoekresultaten.',uiLocale)}</p>}</div>
+        {activeSearch?.phase==='error'&&<p role="alert" className="px-3 py-3 text-sm text-destructive">{translateRuntimeUi('Zoeken mislukt.',uiLocale)}</p>}
+        <div className="mt-2 max-h-52 overflow-y-auto">{searchResults.length?searchResults.map(result=><button key={result.id} type="button" onClick={()=>{void ensureMessageVisible(result.id);toggleSearch(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted"><span className="block truncate text-sm font-semibold">{result.body||translateRuntimeUi('Bestand',uiLocale)}</span><span className="text-[10px] text-muted-foreground">{result.sender_id?directory.get(result.sender_id)?.full_name||translateRuntimeUi('Personeelslid',uiLocale):'Up Till Dawn'} · {new Date(result.created_at).toLocaleString()}</span></button>):activeSearch?.phase==='ready'?<p className="px-3 py-3 text-sm text-muted-foreground">{translateRuntimeUi('Geen zoekresultaten.',uiLocale)}</p>:null}</div>
       </div>}
       {pickerOpen&&<div className="absolute left-3 right-3 top-[4.5rem] z-40 max-h-[65vh] overflow-y-auto rounded-2xl border bg-card p-2 shadow-2xl">
         <div className="flex items-center justify-between px-2 py-1"><p className="text-sm font-black">{translateRuntimeUi('Gesprekken',uiLocale)}</p><button type="button" onClick={()=>setPickerOpen(false)} aria-label={translateRuntimeUi('Sluiten',uiLocale)} className="rounded-full p-2"><X className="h-4 w-4"/></button></div>

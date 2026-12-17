@@ -31,7 +31,7 @@ const base={event_id:uuid(1),workplace_id:uuid(2)}
 const routes=['/operations','/notifications']
 const inboxRoutes=['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications']
 const stockReceipts=new Set(['upt_create_inventory_item','upt_issue_inventory','upt_request_inventory_settlement','upt_cancel_inventory_settlement'])
-function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=null,error=null,from,profiles,inboxCount=0,confirmationData}={}){
+function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=null,error=null,from,profiles,inboxCount=0,confirmationData,shiftReceipt=[]}={}){
  state.effects=[]
  const calls=[]
  state.db={
@@ -43,6 +43,19 @@ function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead
    if(name==='upt_current_profile')return {data:[{approved,role,account_blocked:blocked}],error:null}
    if(name==='upt_current_effective_role')return {data:effective,error:null}
    calls.push([name,args])
+   if(name==='upt_shift_change_requests'){
+    const pending=Promise.resolve({error:null,data:shiftReceipt})
+    return Object.assign(pending,{
+     select(fields){assert.equal(fields,'id,status,replacement_response,replacement_user_id,requester_id,decision_reason');return this},
+     eq(field,id){assert.deepEqual([field,id],['id',requestId]);return this},
+     retry(value){assert.equal(value,false);return this},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+    })
+   }
+   if(['upt_respond_shift_change','upt_cancel_shift_change','upt_decide_shift_change'].includes(name)){
+    const pending=Promise.resolve({error,data:null})
+    return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
+   }
    if(['upt_mark_notification_read','upt_acknowledge_briefing','upt_acknowledge_personal_instruction'].includes(name)){
     const data=confirmationData===undefined?(name==='upt_acknowledge_personal_instruction'?uuid(70):null):confirmationData
     const pending=Promise.resolve({error,data})
@@ -312,13 +325,23 @@ test('Next shift responses and change requests send distinct commands and never 
  ]){
   const options={role:method==='decideShiftChange'?'admin':'staff'}
   const fields={...rosterForm,...extra}
+  const decisionReceipt=method==='respondShiftChange'?{id:requestId,status:'pending',replacement_response:'accepted',replacement_user_id:uuid(3)}
+   :method==='cancelShiftChange'?{id:requestId,status:'cancelled',requester_id:uuid(3)}
+   :method==='decideShiftChange'?{id:requestId,status:'rejected',decision_reason:why}:null
+  const expected=[[rpc,args],...(decisionReceipt?[['upt_shift_change_requests',undefined]]:[])]
   const failed=setup({...options,error:{code:'PGRST000'}})
-  await assert.rejects(actions[method](form(fields)),rpc==='upt_request_shift_change'?/Aanvraag niet bevestigd/:/Opslaan mislukt/,method)
-  assert.deepEqual(failed,[[rpc,args]],method)
+  await assert.rejects(actions[method](form(fields)),decisionReceipt||rpc==='upt_request_shift_change'?/Aanvraag niet bevestigd/:/Opslaan mislukt/,method)
+  assert.deepEqual(failed,expected,method)
   assert.deepEqual(state.effects,[],method)
-  const success=setup(options)
+  if(decisionReceipt){
+   const rejected=setup({...options,error:{code:'P0001'}})
+   await assert.rejects(actions[method](form(fields)),/Opslaan mislukt/,method)
+   assert.deepEqual(rejected,[[rpc,args]],method)
+   assert.deepEqual(state.effects,[],method)
+  }
+  const success=setup({...options,shiftReceipt:decisionReceipt?[decisionReceipt]:[]})
   await actions[method](form(fields))
-  assert.deepEqual(success,[[rpc,args]],method)
+  assert.deepEqual(success,expected,method)
   assert.deepEqual(state.effects,routes,method)
  }
 })
