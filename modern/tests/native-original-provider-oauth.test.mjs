@@ -21,7 +21,7 @@ const env={
  UPT_BILLIT_OAUTH_CLIENT_SECRET:"billit-secret-123456789"
 }
 const req=(path,cookie)=>new Request(origin+path,{headers:cookie?{Cookie:cookie}:{}})
-function fixture({permission=true,vault=null,session=null}={}){
+function fixture({permission=true,vault=null,session=null,selection={data:{id:event},error:null}}={}){
  const calls=[]
  const db={
   rpc:async(name,args)=>{
@@ -34,7 +34,11 @@ function fixture({permission=true,vault=null,session=null}={}){
     return {data:{configured:true},error:null}
    throw Error("unexpected "+name)
   },
-  from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{id:event},error:null})})})})
+  from:()=>({select:()=>({eq:()=>({abortSignal:signal=>({maybeSingle:async()=>{
+   assert.ok(signal instanceof AbortSignal)
+   if(selection instanceof Error)throw selection
+   return selection
+  }})})})})
  }
  return {db,calls}
 }
@@ -205,4 +209,23 @@ test("Worker-compatible token exchange rejects redirects instead of forwarding a
   assert.ok(!f.calls.some(row=>row.args?.p_action==="save"))
  }
  assert.equal(requests,3)
+})
+
+test("unavailable Weeztix event data interrupts start and does not report a finished connection",async()=>{
+ const base={...env,UPT_WEEZTIX_OAUTH_CLIENT_ID:"weeztix-app",UPT_WEEZTIX_OAUTH_CLIENT_SECRET:"weeztix-secret-long"}
+ for(const selection of [{data:{},error:null},{data:{id:user},error:null},Error('synthetic read interruption')]){
+  const f=fixture({selection}),state="b".repeat(64)
+  const start=await nativeOriginalWeeztixOAuth(f.db,user,req(
+   "/api/administration/integrations/weeztix/start?eventId="+event),base,"start")
+  assert.equal(start.status,503)
+  assert.deepEqual(await start.json(),{error:"events_unavailable"})
+  assert.equal(start.headers.get("location"),null)
+  const end=await nativeOriginalWeeztixOAuth(f.db,user,req(
+   "/api/administration/integrations/weeztix/callback?state="+state+"&code=fixture-code",
+   "upt_weeztix_oauth_state="+state+":"+user+":"+event
+  ),base,"callback")
+  assert.equal(end.status,303)
+  assert.match(end.headers.get("location"),/weeztix_oauth=failed$/)
+  assert.equal(f.calls.some(x=>x.args?.p_action==="save"),false)
+ }
 })

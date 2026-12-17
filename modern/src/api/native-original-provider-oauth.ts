@@ -1,3 +1,4 @@
+import {confirmedWeeztixEvent,weeztixClientPair} from "../../../lib/administration/weeztix-oauth-selection.ts"
 import {providerReturnPath,providerWorkspacePayload,readProviderWorkspacePayload,wantsAdminProviderWorkspace} from "../../../lib/administration/provider-return-workspace.ts"
 // Source-compatible original Administration OAuth GET routes for SumUp, Billit
 // (Peppol) and Weeztix. Never rely on browser provider claims or on a legacy
@@ -208,19 +209,17 @@ export async function nativeOriginalWeeztixOAuth(
  if(phase==="start"){
   let config:Awaited<ReturnType<typeof vaultRead>>
   try{config=await vaultRead(db,env)}catch{return json("connection_unavailable",503)}
-  const clientId=env.UPT_WEEZTIX_OAUTH_CLIENT_ID||
-    config?.WEEZTIX_CLIENT_ID
-  const clientSecret=env.UPT_WEEZTIX_OAUTH_CLIENT_SECRET||
-    config?.WEEZTIX_CLIENT_SECRET
-  if(!clientId||clientId.length<3||!clientSecret)
+  const credentials=weeztixClientPair(env.UPT_WEEZTIX_OAUTH_CLIENT_ID,env.UPT_WEEZTIX_OAUTH_CLIENT_SECRET,config)
+  if(!credentials)
    return json("oauth_app_registration_required",409)
   const eventId=new URL(request.url).searchParams.get("eventId")||""
   if(!uuid.test(eventId))return json("select_event_first",422)
-  const {data:event,error}=await db.from("events").select("id").eq("id",eventId).maybeSingle()
-  if(error)return json("events_unavailable",503)
-  if(!event)return json("unknown_event",404)
+  const selected=await confirmedWeeztixEvent(eventId,request.signal,signal=>
+   db.from("events").select("id").eq("id",eventId).abortSignal(signal).maybeSingle())
+  if(selected==="unavailable")return json("events_unavailable",503)
+  if(selected==="missing")return json("unknown_event",404)
   const s=state(),target=new URL(WEEZTIX_AUTH_BASE)
-  target.searchParams.set("client_id",clientId)
+  target.searchParams.set("client_id",credentials.clientId)
   target.searchParams.set("redirect_uri",uri)
   target.searchParams.set("response_type","code")
   target.searchParams.set("state",s)
@@ -239,11 +238,12 @@ export async function nativeOriginalWeeztixOAuth(
   return finish(request,"weeztix","failed",adminTool)
  let config:Awaited<ReturnType<typeof vaultRead>>
  try{config=await vaultRead(db,env)}catch{return finish(request,"weeztix","failed",adminTool)}
- const clientId=env.UPT_WEEZTIX_OAUTH_CLIENT_ID||config?.WEEZTIX_CLIENT_ID
- const clientSecret=env.UPT_WEEZTIX_OAUTH_CLIENT_SECRET||config?.WEEZTIX_CLIENT_SECRET
- if(!clientId||!clientSecret)return finish(request,"weeztix","failed",adminTool)
- const {data:event,error}=await db.from("events").select("id").eq("id",eventId).maybeSingle()
- if(error||!event)return finish(request,"weeztix","failed",adminTool)
+ const credentials=weeztixClientPair(env.UPT_WEEZTIX_OAUTH_CLIENT_ID,env.UPT_WEEZTIX_OAUTH_CLIENT_SECRET,config)
+ if(!credentials)return finish(request,"weeztix","failed",adminTool)
+ const selected=await confirmedWeeztixEvent(eventId,request.signal,signal=>
+  db.from("events").select("id").eq("id",eventId).abortSignal(signal).maybeSingle())
+ if(selected!=="confirmed")return finish(request,"weeztix","failed",adminTool)
+ const {clientId,clientSecret}=credentials
  const tokens=await requestWeeztixOAuthTokens({
   grant_type:"authorization_code",client_id:clientId,client_secret:clientSecret,
   redirect_uri:uri,code
