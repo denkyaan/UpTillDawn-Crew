@@ -30,15 +30,15 @@ export function OwnRegisterReviewPages({locale,eventId,workplaceId,salesBase,lat
  const t=copy[locale]
  const [page,setPage]=useState<{rows:Correction[];hasOlder:boolean}|null>(null)
  const [anchors,setAnchors]=useState<Correction[]>([])
- const [error,setError]=useState<'older'|'previous'|null>(null)
+ const [error,setError]=useState(false)
  const [pending,setPending]=useState(false)
  const busy=useRef(false)
  async function load(direction:'older'|'previous'){
   if(busy.current)return
-  if(direction==='previous'&&anchors.length===1){setPage(null);setAnchors([]);setError(null);return}
+  if(direction==='previous'&&anchors.length===1){setPage(null);setAnchors([]);setError(false);return}
   const anchor=(direction==='older'?(page?.rows??latest).at(-1):anchors.at(-2))
   if(!anchor)return
-  busy.current=true;setPending(true);setError(null)
+  busy.current=true;setPending(true);setError(false)
   const controller=new AbortController()
   let timer:ReturnType<typeof setTimeout>|undefined
   try{
@@ -48,18 +48,18 @@ export function OwnRegisterReviewPages({locale,eventId,workplaceId,salesBase,lat
    const result=await Promise.race([task,new Promise<null>(resolve=>{timer=setTimeout(()=>{resolve(null);controller.abort()},8000)})])
    const checked=result&&!result.error?parseOwnRegisterReviewPage(result.data,eventId,workplaceId,anchor):null
    if(!checked||checked.rows.some(row=>latest.some(recent=>recent.caseId===row.caseId||recent.receiptId===row.receiptId))){
-    setError(direction);return
+    setError(true);return
    }
    setPage(checked);setAnchors(direction==='older'?[...anchors,anchor]:anchors.slice(0,-1))
-  }catch{setError(direction)}
+  }catch{setError(true)}
   finally{clearTimeout(timer);busy.current=false;setPending(false)}
  }
  return <div className="space-y-2" aria-busy={pending} data-own-correction-older>
   {page&&(page.rows.length?
    <OwnRegisterCaseList cases={page.rows} locale={locale} eventId={eventId} salesBase={salesBase} labels={labels}/>:<p>{t[3]}</p>)}
   <div className="flex flex-wrap gap-3">
-   {page&&<button type="button" className="rounded border p-2" disabled={pending||error==='older'} onClick={()=>void load('previous')}>{t[1]}</button>}
-   {(!page||page.hasOlder)&&<button type="button" className="rounded border p-2" disabled={pending||error==='previous'} onClick={()=>void load('older')}>{t[0]}</button>}
+   {page&&<button type="button" className="rounded border p-2" disabled={pending} onClick={()=>void load('previous')}>{t[1]}</button>}
+   {(!page||page.hasOlder)&&<button type="button" className="rounded border p-2" disabled={pending} onClick={()=>void load('older')}>{t[0]}</button>}
   </div>
   {pending&&<p role="status">{t[4]}</p>}
   {error&&<p role="status" data-own-correction-older-error>{t[2]}</p>}
