@@ -55,18 +55,24 @@ origin='http://127.0.0.1:'+server.address().port
 const evidence=process.env.UPT_BROWSER_EVIDENCE_ALL==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'staff-optional-equipment',allSources:true,
 }):null
+const attachmentOnly=process.env.UPT_STAFF_ATTACHMENT_LIST_ONLY==='1'
+const attachmentBefore=process.env.UPT_STAFF_ATTACHMENT_LIST_BEFORE==='1'
+const attachmentRetry={
+ nl:'Taakbijlagen opnieuw laden', fr:'Recharger les pièces jointes', en:'Reload task attachments', de:'Aufgabenanhänge neu laden',
+}
 const optionalShapeOnly=process.env.UPT_STAFF_EQUIPMENT_SHAPE_ONLY==='1'
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const locale of Object.keys(equipmentCopy)){
-  await Promise.all([false,true].map(async mobile=>{
+  await Promise.all((attachmentBefore?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let materialMode='unavailable',settlementMode='healthy',mediaMode='stalled'
+    let materialMode='unavailable',settlementMode='healthy',mediaMode=attachmentOnly?'healthy':'stalled'
+    let attachmentsMode=attachmentOnly?'unavailable':'healthy'
     const mediaReads=[],openedMedia=[]
     let settlementReads=0
     const materialReads=[]
@@ -80,7 +86,7 @@ try{
      if(loc.pathname==='/storage/v1/object/sign/work-media'&&method==='POST'){
       const input=r.request().postDataJSON()
       assert.equal(input.expiresIn,300)
-      assert.deepEqual(input.paths,[attachmentPath,photoPath])
+      assert.deepEqual(input.paths,attachmentOnly&&attachmentsMode!=='healthy'?[photoPath]:[attachmentPath,photoPath])
       mediaReads.push(mediaMode)
       if(mediaMode==='stalled')return
       return r.fulfill({status:200,headers,json:input.paths.map(path=>mediaMode==='partial'&&path===photoPath
@@ -93,6 +99,13 @@ try{
       return r.fulfill({status:200,headers,contentType:'text/html',body:'<main>Fixture proof file</main>'})
      }
      if(['task_assignments','operational_checklists','work_attachments','checklist_items'].includes(key))reads.push([key,loc.search])
+     if(key==='work_attachments'&&attachmentsMode!=='healthy'){
+      assert.ok(loc.searchParams.get('task_id')?.includes(target))
+      assert.ok(!loc.searchParams.get('task_id')?.includes(foreign))
+      if(attachmentsMode==='unavailable')return r.fulfill({status:403,headers,json:{message:'fixture unavailable'}})
+      if(attachmentsMode==='malformed')return r.fulfill({status:200,headers,json:[{id:id(74),task_id:foreign,storage_path:attachmentPath}]})
+      if(attachmentsMode==='stalled')return
+     }
      if(method==='POST'&&/upt_(confirm_task_assignment|update_task_status|request_inventory_settlement|cancel_inventory_settlement)/.test(key))actions.push(key)
      const shift=(event_id)=>({event_id,workplace_id:post,scheduled_start:locTime(-1800000),scheduled_end:locTime(1800000)})
      if(['inventory_items','inventory_movements'].includes(key)){
@@ -136,6 +149,42 @@ try{
     const goto=url=>page.goto(origin+url,{waitUntil:'domcontentloaded'}),touch=link=>mobile?link.tap():link.click()
     const [warn,retryMaterial,quantity,issued]=equipmentCopy[locale]
     await goto(path())
+    if(attachmentOnly){
+     if(attachmentBefore){
+      await page.getByText('Taken konden niet worden geladen.',{exact:false}).first().waitFor()
+      assert.equal(await page.getByText('Fixture notified task',{exact:true}).count(),0)
+      console.log('Reproduced: task attachment list outage hid the signed task and checklist')
+      return
+     }
+     const panel=page.locator('[data-staff-attachment-list-retry]')
+     const retry=panel.getByRole('button',{name:attachmentRetry[locale],exact:true})
+     const shownTask=page.getByText('Fixture notified task',{exact:true})
+     const proof=page.getByRole('link',{name:mediaCopy[locale][2],exact:true})
+     await shownTask.waitFor()
+     await page.getByText('Fixture current checklist',{exact:true}).waitFor()
+     await proof.waitFor()
+     await retry.waitFor()
+     assert.equal(await page.locator('a[href*="task-note.html"]').count(),0)
+     const coreReads=()=>reads.filter(([key])=>key!=='work_attachments').length
+     const baseline=coreReads()
+     for(const mode of ['malformed','stalled']){
+      attachmentsMode=mode
+      await Promise.all([page.waitForRequest(req=>req.url().includes('/rest/v1/work_attachments')),touch(retry)])
+      await retry.waitFor()
+      assert.ok(await shownTask.isVisible())
+      assert.ok(await proof.isVisible())
+      assert.equal(await page.locator('a[href*="task-note.html"]').count(),0)
+     }
+     attachmentsMode='healthy'
+     await touch(retry)
+     await page.locator('a[href*="task-note.html"]').waitFor()
+     assert.equal(await panel.count(),0)
+     assert.equal(coreReads(),baseline,'retry must only reread signed attachment metadata')
+     assert.equal(page.url(),origin+path())
+     assert.deepEqual(actions,[])
+     console.log('PASS attachment list recovery retains tasks, checklist and proof',locale,mobile?'mobile':'desktop')
+     return
+    }
     const notice=page.getByRole('status').filter({hasText:warn})
     const field=page.getByRole('spinbutton',{name:quantity,exact:true})
     const checkOptionalShape=async()=>{
@@ -255,6 +304,7 @@ try{
     console.log('PASS optional equipment recovery leaves staff tasks and draft usable',locale,mobile?'mobile':'desktop')
    }finally{await ctx.close()}
   }))
+  if(attachmentBefore)break
  }
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -15,6 +15,7 @@ import {findResponsibleNotificationTarget,notificationTargetId,responsibleNotifi
 import {TaskControls} from "@/components/crew/task-controls"
 import {taskStatusLabel} from "@/lib/crew-task-copy"
 import {staffEquipmentLabel} from "@/lib/staff-equipment-copy"
+import {readStaffTaskAttachments,type StaffTaskAttachment} from "@/lib/crew/staff-task-attachments"
 import {signedWorkMediaWithExpiry} from "@/lib/crew/signed-work-media"
 import {loadStaffEquipmentStatus,staffEquipmentMovements,staffEquipmentNames,type StaffEquipmentMovement,type StaffEquipmentName} from "@/lib/staff-equipment-status"
 import {completeOperationalChecklistItem,reopenOperationalChecklistItem,requestInventorySettlement,cancelInventorySettlement} from "@/lib/actions/uptilldawn"
@@ -28,7 +29,13 @@ type Issue={id:string;item_id:string;user_id:string;quantity:number;outstanding_
 type Request={id:string;issue_id:string;status:string;condition:string;quantity:number;notes:string|null;decision_note:string|null;user_id:string}
 type Movement=StaffEquipmentMovement
 type Inventory=StaffEquipmentName
-type Attachment={id:string;task_id:string;storage_path:string;mime_type:string|null}
+const noAttachments:StaffTaskAttachment[]=[]
+const attachmentCopy={
+ nl:['Taakbijlagen zijn niet beschikbaar.','Taakbijlagen opnieuw laden'],
+ fr:['Les pièces jointes des tâches sont indisponibles.','Recharger les pièces jointes'],
+ en:['Task attachments are unavailable.','Reload task attachments'],
+ de:['Aufgabenanhänge sind nicht verfügbar.','Aufgabenanhänge neu laden'],
+} as const
 const translations={
  nl:{title:"Taken",loading:"Taken en werkmateriaal laden…",failed:"Taken konden niet worden geladen.",retry:"Opnieuw proberen",wait:"Taken zijn beschikbaar vanaf de start van je toegewezen shift.",noTasks:"Geen toegewezen taken.",confirm:"Wacht op bevestiging",check:"Operationele checklists",noCheck:"Geen checklists beschikbaar.",done:"KLAAR",open:"OPEN",complete:"PUNT VOLTOOIEN",reopen:"PUNT HEROPENEN",required:"VERPLICHT",photo:"FOTO VERPLICHT",proof:"Bekijk bewijsfoto",material:"Mijn materiaal",noMaterial:"Er staat momenteel geen materiaal op jouw naam.",outstanding:"Uitstaand",pending:"Melding wacht op controle",cancel:"MELDING ANNULEREN",note:"Notitie (optioneel)",quantity:"Aantal verwerken",returned:"RETOUR MELDEN",damaged:"BESCHADIGD MELDEN",missing:"VERMIST MELDEN",history:"Recente materiaalmeldingen",movements:"Recente materiaalmutaties",submitError:"Wijziging kon niet worden opgeslagen.",stateError:"Huidige status is tijdelijk niet beschikbaar.",attachments:"Bijlagen",openFile:"OPENEN",waiting:"Wacht op bevestiging",confirmed:"Bevestigd",event:"Evenement",workplace:"Werkplek",reload:"Vernieuwen"},
  fr:{title:"Tâches",loading:"Chargement des tâches et du matériel…",failed:"Impossible de charger les tâches.",retry:"Réessayer",wait:"Les tâches sont disponibles à partir du début de votre service.",noTasks:"Aucune tâche assignée.",confirm:"En attente de confirmation",check:"Checklists opérationnelles",noCheck:"Aucune checklist disponible.",done:"TERMINÉ",open:"OUVERT",complete:"TERMINER LE POINT",reopen:"ROUVRIR LE POINT",required:"OBLIGATOIRE",photo:"PHOTO OBLIGATOIRE",proof:"Voir la photo",material:"Mon matériel",noMaterial:"Aucun matériel à votre nom.",outstanding:"En attente",pending:"Déclaration en attente de validation",cancel:"ANNULER LA DÉCLARATION",note:"Note (facultatif)",quantity:"Quantité à traiter",returned:"SIGNALER UN RETOUR",damaged:"SIGNALER UN DOMMAGE",missing:"SIGNALER UNE PERTE",history:"Déclarations récentes",movements:"Mouvements récents",submitError:"Impossible d'enregistrer la modification.",stateError:"État temporairement indisponible.",attachments:"Pièces jointes",openFile:"OUVRIR",waiting:"En attente de confirmation",confirmed:"Confirmé",event:"Événement",workplace:"Poste",reload:"Actualiser"},
@@ -83,7 +90,12 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  const [settlementRetry,setSettlementRetry]=useState(0)
  const equipmentKey=JSON.stringify([taskKey,settlementRetry])
  const [settlementFailedKey,setSettlementFailedKey]=useState<string|null>(null)
- const [attachments,setAttachments]=useState<Attachment[]>([])
+ const [attachmentRetry,setAttachmentRetry]=useState(0)
+ const [attachmentList,setAttachmentList]=useState<{scope:string;attempt:number;rows:StaffTaskAttachment[]|null}|null>(null)
+ const attachmentFailed=attachmentList?.scope===taskKey&&attachmentList.attempt===attachmentRetry&&attachmentList.rows===null
+ const attachments=attachmentList?.scope===taskKey?attachmentList.rows??noAttachments:noAttachments
+ const taskIds=useMemo(()=>assignments.flatMap(row=>row.tasks?[row.tasks.id]:[]),[assignments])
+ const initialAttachmentRead=taskIds.length>0&&attachmentList?.scope!==taskKey
  const [mediaRetry,setMediaRetry]=useState(0)
  const [signedMedia,setSignedMedia]=useState<{scope:string;attempt:number;urls:Map<string,string>;expiresAt:number}|null>(null)
  const paths=useMemo(()=>[...new Set([
@@ -114,7 +126,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     if(!alive)return
     setHasOpenAssigned(open);setActive(current.length>0)
     if(!open||!current.length){
-     setAssignments([]);setChecklists([]);setChecklistItems([]);setAttachments([]);setActiveTaskKey(null)
+     setAssignments([]);setChecklists([]);setChecklistItems([]);setActiveTaskKey(null)
      setLoading(false);setError(false);return
     }
     const eventIds=new Set(current.map(row=>row.event_id))
@@ -127,27 +139,36 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
      (row.portal_scope===null||row.portal_scope==="event_operations")&&row.tasks?.event_id&&eventIds.has(row.tasks.event_id)) as Task[]
     const checkRows=(checks.data??[]).filter(row=>eventIds.has(row.event_id)) as Checklist[]
     const idsForCheck=checkRows.map(c=>c.id)
-    const idsForTask=ownTasks.map(t=>t.tasks?.id).filter((x):x is string=>Boolean(x))
-    const [itemsResult,filesResult]=await boundedQueries([
-     idsForCheck.length?db.from("checklist_items").select("id,checklist_id,label,required,requires_photo,completed_at,completed_by,photo_path").in("checklist_id",idsForCheck).order("sort_order").abortSignal(signal):Promise.resolve({data:[],error:null}),
-     idsForTask.length?db.from("work_attachments").select("id,task_id,storage_path,mime_type").in("task_id",idsForTask).order("created_at").abortSignal(signal):Promise.resolve({data:[],error:null}),
-    ],2)
-    if(itemsResult.error||filesResult.error)throw Error("Task attachments/checklist unavailable")
-    const fileRows=((filesResult.data??[]) as Attachment[]).filter(row=>idsForTask.includes(row.task_id))
+    const itemsResult=idsForCheck.length?await db.from("checklist_items")
+     .select("id,checklist_id,label,required,requires_photo,completed_at,completed_by,photo_path")
+     .in("checklist_id",idsForCheck).order("sort_order").abortSignal(signal):{data:[],error:null}
+    if(itemsResult.error)throw Error("Checklist items unavailable")
     const itemRows=((itemsResult.data??[]) as Item[]).filter(row=>idsForCheck.includes(row.checklist_id))
     if(!alive)return
     setAssignments(ownTasks);setChecklists(checkRows);setChecklistItems(itemRows)
     setActiveTaskKey(taskKey)
-    setAttachments(fileRows)
     setLoading(false);setError(false)
    }catch{if(alive){setError(true);setLoading(false)}}
   })()
   return()=>{alive=false}
  },[db,userId,taskKey])
+ // Attachment metadata is optional; the signed task and checklist controls
+ // remain usable. A retry rereads metadata, not assignments or writes.
+ useEffect(()=>{
+  if(!active||loading||error||activeTaskKey!==taskKey||!taskIds.length)return
+  const controller=new AbortController()
+  const finish=(rows:StaffTaskAttachment[]|null)=>{
+   if(!controller.signal.aborted)setAttachmentList({scope:taskKey,attempt:attachmentRetry,rows})
+  }
+  void readStaffTaskAttachments(taskIds,signal=>db.from("work_attachments")
+   .select("id,task_id,storage_path").in("task_id",taskIds).order("created_at").retry(false).abortSignal(signal),
+   controller.signal).then(finish,()=>finish(null))
+  return()=>controller.abort()
+ },[db,active,loading,error,activeTaskKey,taskKey,taskIds,attachmentRetry])
  // The issued paths belong to the currently verified tasks and checklists.
  // Independent link recovery never reloads tasks or bypasses Storage access.
  useEffect(()=>{
-  if(!active||loading||error||activeTaskKey!==taskKey||!paths.length)return
+  if(!active||loading||error||activeTaskKey!==taskKey||!paths.length||initialAttachmentRead)return
   let alive=true, expiry:ReturnType<typeof setTimeout>|undefined
   const result=signedWorkMediaWithExpiry(paths,
    (batch,seconds)=>db.storage.from("work-media").createSignedUrls(batch,seconds),3500)
@@ -160,7 +181,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     ?{...snapshot,urls:noMedia}:current),Math.max(0,expiresAt-Date.now()))
   })
   return()=>{alive=false;clearTimeout(expiry)}
- },[db,active,loading,error,activeTaskKey,taskKey,paths,mediaRetry])
+ },[db,active,loading,error,activeTaskKey,taskKey,paths,mediaRetry,initialAttachmentRead])
  // An unverified material read must not take working tasks and checklists down.
  // Recheck only signed reads; the retry never resubmits a material report.
  useEffect(()=>{
@@ -201,6 +222,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  const [equipmentNotice,retryEquipment]=equipmentCopy[locale]
  const [settlementLoading,settlementNotice,retrySettlement]=settlementCopy[locale]
  const [mediaLoading,mediaUnavailable,retryMedia]=mediaCopy[locale]
+ const [attachmentUnavailable,retryAttachments]=attachmentCopy[locale]
  const mediaInFlight=currentMedia?.attempt!==mediaRetry
  const renewMedia=()=>setMediaRetry(n=>n+1)
  const mediaLinkClick=(event:React.MouseEvent<HTMLAnchorElement>)=>{
@@ -230,6 +252,9 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
   {!loading&&!error&&!hasOpenAssigned?<p className="text-muted-foreground">{t.wait} <Link prefetch={false} href="/events" className="underline">{t.event}</Link></p>:null}
   {!loading&&!error&&hasOpenAssigned&&!active?<p className="rounded-xl border p-4 text-muted-foreground">{t.wait}</p>:null}
   {!loading&&!error&&active?<div className="space-y-5">
+   {attachmentFailed?<p role="status" data-staff-attachment-list-retry data-no-translate className="text-sm text-muted-foreground">
+    {attachmentUnavailable}{' '}<button type="button" className="underline" onClick={()=>setAttachmentRetry(n=>n+1)}>{retryAttachments}</button>
+   </p>:null}
    {activeTaskKey===taskKey&&paths.length>0&&(mediaInFlight||paths.some(path=>!urls.has(path)))?<p role="status" data-staff-media-retry data-no-translate className="text-sm text-muted-foreground">
     {mediaInFlight?mediaLoading:<>{mediaUnavailable}{' '}<button type="button" className="underline" onClick={renewMedia}>{retryMedia}</button></>}
    </p>:null}
