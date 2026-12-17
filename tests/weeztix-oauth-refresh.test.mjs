@@ -120,7 +120,7 @@ test("Weeztix accepts complete streamed JSON and rejects replies beyond the actu
  const control=t.mock.method(globalThis,"fetch",async()=>results.shift())
  const send=()=>requestWeeztixOAuthTokens({grant_type:"authorization_code",code:"fixture-code"})
  assert.equal((await send())?.WEEZTIX_ACCESS_TOKEN,expected.access_token)
- for(const _ of [1,2,3])assert.equal(await send(),null)
+ for(let remaining=3;remaining>0;remaining--)assert.equal(await send(),null)
  assert.equal(control.mock.callCount(),4)
  for(const {arguments:[url,options]} of control.mock.calls){
   assert.equal(url,WEEZTIX_TOKEN_ENDPOINT)
