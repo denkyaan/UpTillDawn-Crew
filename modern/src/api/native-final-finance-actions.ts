@@ -48,27 +48,27 @@ async function access(db:MegaDb,a:AuthContext,adminOnly=false){
   ["administrative_staff","admin"].includes(r.role)&&r.approved===true&&r.revoked_at===null))
   throw Error("Administration access required")
 }
-async function settlement(db:MegaDb,id:string){
- const [d,p,c]=await Promise.all([
-  db.from("admin_financial_documents").select("kind,status,gross_amount").eq("id",id).maybeSingle(),
-  db.from("admin_financial_payments").select("amount",{count:"exact"}).eq("document_id",id).limit(1000),
-  db.from("admin_financial_documents").select("gross_amount",{count:"exact"})
-   .eq("kind","credit_note").eq("original_invoice_id",id)
-   .in("status",["approved","issued","paid"]).limit(1000)
- ])
- if(d.error||!d.data||p.error||c.error||p.count===null||c.count===null||
-  p.count>1000||c.count>1000||p.data?.length!==p.count||c.data?.length!==c.count)
-  return null
+async function settlement(db:MegaDb,id:string,parent?:AbortSignal){
  try{
+  const [d,p,c]=await withRequestDeadline(6000,signal=>Promise.all([
+   db.from("admin_financial_documents").select("id,kind,status,gross_amount").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),
+   db.from("admin_financial_payments").select("amount",{count:"exact"}).eq("document_id",id).limit(1000).retry(false).abortSignal(signal),
+   db.from("admin_financial_documents").select("gross_amount",{count:"exact"})
+    .eq("kind","credit_note").eq("original_invoice_id",id)
+    .in("status",["approved","issued","paid"]).limit(1000).retry(false).abortSignal(signal)
+  ]),parent)
+  if(d.error!==null||d.data?.id!==id||p.error!==null||c.error!==null||
+   !Array.isArray(p.data)||!Array.isArray(c.data)||p.count===null||c.count===null||p.count>1000||c.count>1000||
+   p.data.length!==p.count||c.data.length!==c.count)return null
   const grossCents=financialAmountCents(d.data.gross_amount)
-  const paidCents=totalFinancialCents((p.data||[]).map((x:{amount:unknown})=>x.amount))
-  const creditedCents=totalFinancialCents((c.data||[]).map((x:{gross_amount:unknown})=>x.gross_amount))
+  const paidCents=totalFinancialCents(p.data.map((x:{amount:unknown})=>x.amount))
+  const creditedCents=totalFinancialCents(c.data.map((x:{gross_amount:unknown})=>x.gross_amount))
   return {...d.data,grossCents,paidCents,creditedCents,
    ...reconcileFinanceInvoice(grossCents,paidCents,creditedCents,d.data.status)}
  }catch{return null}
 }
-async function outstanding(db:MegaDb,id:string){
- const row=await settlement(db,id)
+async function outstanding(db:MegaDb,id:string,parent?:AbortSignal){
+ const row=await settlement(db,id,parent)
  if(!row||row.kind!=="sales_invoice"||row.grossCents<=0||row.overpaymentCents!==0)
   return null
  return row.outstandingCents/100
@@ -132,12 +132,12 @@ function revision(fd:FormData){
  if(!/^[1-9]\d{0,9}$/.test(raw)||Number(raw)>2147483647)throw Error("Invalid revision")
  return Number(raw)
 }
-async function remindable(db:MegaDb,id:string){
+async function remindable(db:MegaDb,id:string,parent:AbortSignal){
  const {data,error}=await db.from("admin_financial_documents")
   .select("kind,status,due_date,gross_amount").eq("id",id).maybeSingle()
  const today=todayBelgium()
  if(error||!data||!overdueCustomerInvoice(data,today))throw Error("Not overdue")
- const amount=await outstanding(db,id)
+ const amount=await outstanding(db,id,parent)
  if(!eligiblePaymentReminder(data,today,amount??0))throw Error("No unpaid balance")
 }
 export async function finalFinanceResponse(
@@ -266,7 +266,7 @@ export async function finalFinanceResponse(
     const subject=str(fd,"subject"),body=str(fd,"body")
     if(!validReminderRecipient(recipient)||
       !subject||subject.length>200||!body||body.length>10000)return error()
-    await remindable(client,doc)
+    await remindable(client,doc,req.signal)
     const {data,error:lookupError}=await client.from("admin_payment_reminders")
      .select("reminder_number").eq("document_id",doc).order("reminder_number",{ascending:false}).limit(1)
     if(lookupError)return error()
@@ -296,7 +296,7 @@ export async function finalFinanceResponse(
       .select("document_id").eq("id",id).eq("status","draft").maybeSingle()
      if(error)return error()
      if(!r)return conflict()
-     await remindable(client,uuid(r.document_id))
+     await remindable(client,uuid(r.document_id),req.signal)
     }
     const patch=status==="approved"?{
      status,approved_by:actor.id,approved_at:new Date().toISOString()
@@ -318,7 +318,7 @@ export async function finalFinanceResponse(
     if(previous==="saved")return save()
     if(previous==="conflict")return error()
     if(previous==="unconfirmed")return unconfirmed()
-    const state=await settlement(client,doc)
+    const state=await settlement(client,doc,req.signal)
     if(!state||!["approved","issued","paid"].includes(state.status)||cents>state.outstandingCents){
      const replay=await financePaymentReceipt(key,read,req.signal)
      return replay==="saved"?save():replay==="unconfirmed"||!state&&replay==="missing"?unconfirmed():error()
@@ -339,7 +339,7 @@ export async function finalFinanceResponse(
      approved:["issued","paid","void"],issued:["paid","void"]}
     if(!transitions[current]?.includes(status))return conflict()
     if(status==="paid"){
-     const s=await settlement(client,id)
+     const s=await settlement(client,id,req.signal)
      if(!s||s.grossCents<=0||s.outstandingCents!==0||s.overpaymentCents!==0)
       return error()
     }

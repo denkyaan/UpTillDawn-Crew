@@ -464,14 +464,16 @@ export async function updatePaymentReminder(formData: FormData) {
 /** Query every relevant ledger entry, never assuming the first PostgREST page is complete.
  * Database triggers remain the authoritative protection against concurrent settlements. */
 async function loadFinancialSettlement(db: SupabaseClient, documentId: string) {
-    const [{ data: document, error: documentError }, { data: payments, error: paymentsError, count: paymentCount }, { data: credits, error: creditsError, count: creditCount }] = await Promise.all([
-        db.from('admin_financial_documents').select('kind,status,gross_amount').eq('id', documentId).maybeSingle(),
-        db.from('admin_financial_payments').select('amount', { count: 'exact' }).eq('document_id', documentId).limit(1000),
-        db.from('admin_financial_documents').select('gross_amount', { count: 'exact' }).eq('kind', 'credit_note').eq('original_invoice_id', documentId).in('status', ['approved', 'issued', 'paid']).limit(1000)
-    ]);
-    if (documentError || !document || paymentsError || creditsError || paymentCount === null || creditCount === null || paymentCount > 1000 || creditCount > 1000 || payments?.length !== paymentCount || credits?.length !== creditCount)
-        return null;
     try {
+        const [{ data: document, error: documentError }, { data: payments, error: paymentsError, count: paymentCount }, { data: credits, error: creditsError, count: creditCount }] = await withRequestDeadline(6000, signal => Promise.all([
+            db.from('admin_financial_documents').select('id,kind,status,gross_amount').eq('id', documentId).retry(false).abortSignal(signal).maybeSingle(),
+            db.from('admin_financial_payments').select('amount', { count: 'exact' }).eq('document_id', documentId).limit(1000).retry(false).abortSignal(signal),
+            db.from('admin_financial_documents').select('gross_amount', { count: 'exact' }).eq('kind', 'credit_note').eq('original_invoice_id', documentId).in('status', ['approved', 'issued', 'paid']).limit(1000).retry(false).abortSignal(signal)
+        ]));
+        if (documentError !== null || document?.id !== documentId || paymentsError !== null || creditsError !== null ||
+            !Array.isArray(payments) || !Array.isArray(credits) || paymentCount === null || creditCount === null ||
+            paymentCount > 1000 || creditCount > 1000 || payments?.length !== paymentCount || credits?.length !== creditCount)
+            return null;
         const grossCents = financialAmountCents(document.gross_amount);
         const paidCents = totalFinancialCents((payments ?? []).map(payment => payment.amount));
         const creditedCents = totalFinancialCents((credits ?? []).map(credit => credit.gross_amount));

@@ -73,7 +73,10 @@ test('original reminder actions require the exact saved row and stay in the sele
     let payload,selected
     const filters=[]
     const q={select:(name)=>{selected=name;return q},eq:(k,v)=>{filters.push([k,v]);return q},
-     order:()=>q,limit:()=>q,in:()=>q,insert:(value)=>{payload=value;return q},
+     order:()=>q,limit:()=>q,in:()=>q,
+     retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     insert:(value)=>{payload=value;return q},
      update:(value)=>{payload=value;return q},
      maybeSingle:async()=>({data:{id:party,kind:'sales_invoice',status:'issued',due_date:'2020-01-01',gross_amount:'20.00'},error:null}),
      then:(ok,bad)=>Promise.resolve().then(()=>{

@@ -1,3 +1,5 @@
+import {financialAmountCents,totalFinancialCents,reconcileFinanceInvoice} from '../lib/administration/finance-reconciliation.ts'
+import {withRequestDeadline} from '../lib/request-deadline.ts'
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from '../lib/administration/finance-payment-receipt.ts'
 import {confirmPaymentReminder} from '../lib/administration/payment-reminder-draft.ts'
 import {adminFinancePath,officeFinancePath} from '../lib/administration/finance-workspace.ts'
@@ -164,5 +166,39 @@ test('reminder mutations reject missing, coercible and out-of-range revisions',a
  for(const revision of ['', '0', '-1', '1.0', '1e0', '2147483648']){
   await redirectsTo(()=>edit(form({expected_revision:revision})),failure)
   await redirectsTo(()=>finalize(form({expected_revision:revision})),failure)
+ }
+})
+
+test('financial settlement binds the selected invoice and returns unavailable for a slow or incomplete ledger',async()=>{
+ const other='44444444-4444-4444-8444-444444444444'
+ for(const mode of ['exact','different','partial','offline']){
+  const reads=[]
+  const db={from(table){
+   let fields='',filters=[],signal
+   const q={select(value){fields=value;return q},eq(...pair){filters.push(pair);return q},
+    in:(...pair)=>{filters.push(pair);return q},limit:n=>{assert.equal(n,1000);return q},
+    abortSignal:value=>{signal=value;return q},retry:on=>{assert.equal(on,false);return q},
+    maybeSingle:async()=>({data:{id:mode==='different'?other:invoiceId,status:'issued',kind:'sales_invoice',gross_amount:'100.00'},error:null}),
+    then(resolve,reject){
+     reads.push({table,fields,filters,signal})
+     const reply=table==='admin_financial_payments'
+      ?{data:[{amount:'30.50'}],count:mode==='partial'?2:1,error:null}
+      :{data:[{gross_amount:'19.50'}],count:1,error:null}
+     return (mode==='offline'&&table==='admin_financial_payments'?new Promise(()=>{}):Promise.resolve(reply)).then(resolve,reject)
+    }}
+   return q
+  }}
+  const load=action('loadFinancialSettlement','recordFinancialPayment',db,{
+   financialAmountCents,totalFinancialCents,reconcileFinanceInvoice,
+   withRequestDeadline:(ms,fn)=>{assert.equal(ms,6000);return withRequestDeadline(mode==='offline'?10:6000,fn)}
+  })
+  const balance=await load(db,invoiceId)
+  assert.deepEqual(reads.map(row=>row.filters[0]),[['document_id',invoiceId],['kind','credit_note']])
+  if(mode==='exact'){
+   assert.equal(balance.outstandingCents,5000)
+   assert.equal(balance.paidCents,3050)
+   assert.equal(balance.creditedCents,1950)
+  }else assert.equal(balance,null)
+  assert.ok(reads.every(row=>row.signal.aborted===(mode==='offline')))
  }
 })

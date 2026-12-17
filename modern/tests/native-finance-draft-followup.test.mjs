@@ -7,7 +7,7 @@ const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,doc,party,event,line,payment]=Array.from({length:6},(_,i)=>key(i+1))
 const base='/admin/management/finance'
 const origin='https://fixture.invalid'
-function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowId=doc,eventRowId=event,terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,reminderHistory=[],admin=true}={}){
+function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowId=doc,settlementRowId=invoiceRowId,eventRowId=event,terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,reminderHistory=[],admin=true}={}){
  const changes=[],reads=[],pendingPayments=[...paymentReads]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -35,7 +35,7 @@ function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowI
      }
      if(table==='admin_payment_reminders')return {data:reminderDocument?{document_id:reminderDocument}:null,error:null}
      const data={
-      admin_financial_documents:{id:invoiceRowId,kind,status,currency,issue_date:'2028-02-28',counterparty_id:party,gross_amount:'100.00',due_date:dueDate},
+      admin_financial_documents:{id:select.includes("gross_amount")&&!select.includes("due_date")?settlementRowId:invoiceRowId,kind,status,currency,issue_date:'2028-02-28',counterparty_id:party,gross_amount:'100.00',due_date:dueDate},
       admin_counterparties:{id:party,kind:partyKind,payment_terms_days:terms},
       events:{id:eventRowId}
      }[table]
@@ -333,4 +333,14 @@ test('status updates cannot confirm a different document or a lost transition',a
   assert.deepEqual(await run(f,'updateFinancialStatus',fields),{redirect:base+'?draftUnconfirmed=1'})
   assert.equal(f.changes.length,1)
  }
+})
+
+test('payment and paid transition refuse a balance returned for a different invoice',async()=>{
+ const paymentFields={document_id:doc,payment_id:payment,amount:'50.00',paid_on:'2028-02-29'}
+ const charged=fixture({status:'issued',settlementRowId:line})
+ assert.deepEqual(await run(charged,'recordFinancialPayment',paymentFields),{redirect:base+'?paymentUnconfirmed=1'})
+ assert.deepEqual(charged.changes,[])
+ const paid=fixture({status:'issued',settlementRowId:line,credited:'70.00',writeResult:{data:[{id:doc,status:'paid'}],error:null}})
+ assert.deepEqual(await run(paid,'updateFinancialStatus',{document_id:doc,status:'paid'}),{redirect:base+'?error=1'})
+ assert.deepEqual(paid.changes,[])
 })
