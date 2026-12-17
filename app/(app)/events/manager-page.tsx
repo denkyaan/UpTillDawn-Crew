@@ -12,6 +12,7 @@ import { ArchiveEventButton } from '@/components/events/archive-event-button'
 import { ArchiveCenter } from '@/components/events/archive-center'
 import { ContextLink } from '@/components/admin/context-link'
 import {eventCommandPath,eventCommandDestination,eventWorkplaceRecoveryPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
+import {observeManagerEventList,observeManagerTemplateList} from '@/lib/events/event-manager-list-observation'
 import {observeEventMembership,observeEventAvailability} from '@/lib/events/event-staffing-observation'
 import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import { EmergencyInformationPanel } from '@/components/crew/emergency-information-panel'
@@ -102,7 +103,9 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     : [{data:[],error:null},{data:[],error:null}]
 
   const nowMs=new Date().getTime()
-  const events=eventsResult.error?[]:eventsResult.data||[]
+  const eventRead=observeManagerEventList(eventsResult)
+  const templateRead=observeManagerTemplateList(templateResult)
+  const events=eventRead??[]
   const people=peopleResult.data||[]
   const activeEvents=events.filter(event=>event.status!=='archived')
   const archivedEvents=events.filter(event=>event.status==='archived').sort((a,b)=>Number(b.id===params.event)-Number(a.id===params.event)||Date.parse(b.archived_at||b.end_at)-Date.parse(a.archived_at||a.end_at))
@@ -173,10 +176,10 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
       <p className="text-sm text-muted-foreground">Beheer de volledige eventlevenscyclus: planning, briefing, readiness, documenten, afsluiting en archief. Klik op een evenement om de context mee te nemen naar andere modules.</p>
     </div>
 
-    {eventsResult.error&&retryRead(recoveryCopy.events)}
-    {!eventsResult.error&&!membershipsKnown&&retryRead(recoveryCopy.members)}
-    {!eventsResult.error&&!availabilityKnown&&retryRead(recoveryCopy.availability)}
-    {!eventsResult.error&&user.isAdmin&&!workplaceListKnown&&retryRead(workplaceCopy.unavailable)}
+    {eventRead===null&&retryRead(recoveryCopy.events)}
+    {eventRead!==null&&!membershipsKnown&&retryRead(recoveryCopy.members)}
+    {eventRead!==null&&!availabilityKnown&&retryRead(recoveryCopy.availability)}
+    {eventRead!==null&&user.isAdmin&&!workplaceListKnown&&retryRead(workplaceCopy.unavailable)}
     {focusedArchiveId&&archiveCenter}
     {user.isAdmin&&<AdminOnly><ConfirmedWriteForm id="event-aanmaken" createAction={createEvent} messages={eventCreateCopy(locale)} timeoutMs={25000} submitLabel="EVENEMENT AANMAKEN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold disabled:opacity-50" className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
       <input type="hidden" name="event_workspace" value={workspace}/>
@@ -205,19 +208,19 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
         <p className="text-sm text-muted-foreground">Sla een bestaand event op als template of maak een nieuw event vanuit werkplekken, briefing, taken, checklists en inventory.</p>
       </div>
       <div className="grid gap-4 xl:grid-cols-2">
-        <ConfirmedWriteForm createAction={captureEventTemplate} timeoutMs={15000} messages={eventTemplateCopy(locale)} disabled={Boolean(eventsResult.error)} submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50" submitLabel="TEMPLATE OPSLAAN" className="grid gap-2 rounded-xl border p-3">
+        <ConfirmedWriteForm createAction={captureEventTemplate} timeoutMs={15000} messages={eventTemplateCopy(locale)} disabled={eventRead===null} submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50" submitLabel="TEMPLATE OPSLAAN" className="grid gap-2 rounded-xl border p-3">
           <b>Template maken van bestaand event</b>
-          <select name="event_id" disabled={Boolean(eventsResult.error)} required className={input}><option value="">Bron-event…</option>{activeEvents.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
+          <select name="event_id" disabled={eventRead===null} required className={input}><option value="">Bron-event…</option>{activeEvents.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
           <input name="template_name" required minLength={3} maxLength={200} placeholder="Templatenaam" className={input}/>
           <div className="grid grid-cols-2 gap-2 text-sm">
             {['workplaces','briefing','tasks','checklists','inventory'].map(section=><label key={section} className="flex items-center gap-2 rounded-lg border p-2"><input type="checkbox" name={'section_'+section} defaultChecked/>{section}</label>)}
           </div>
         </ConfirmedWriteForm>
-        <ConfirmedWriteForm createAction={applyEventTemplate} timeoutMs={15000} messages={eventTemplateCopy(locale)} disabled={Boolean(templateResult.error)} submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50" submitLabel="EVENT VAN TEMPLATE MAKEN" className="grid gap-2 rounded-xl border p-3">
+        <ConfirmedWriteForm createAction={applyEventTemplate} timeoutMs={15000} messages={eventTemplateCopy(locale)} disabled={templateRead===null} submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50" submitLabel="EVENT VAN TEMPLATE MAKEN" className="grid gap-2 rounded-xl border p-3">
           <input type="hidden" name="event_workspace" value={workspace}/>
           <b>Nieuw event vanuit template</b>
-          {templateResult.error&&retryRead(recoveryCopy.templates)}
-          <select name="template_id" disabled={Boolean(templateResult.error)} required className={input}><option value="">Template…</option>{(templateResult.error?[]:templateResult.data||[]).map(template=><option key={template.id} value={template.id}>{template.name}</option>)}</select>
+          {templateRead===null&&retryRead(recoveryCopy.templates)}
+          <select name="template_id" disabled={templateRead===null} required className={input}><option value="">Template…</option>{(templateRead??[]).map(template=><option key={template.id} value={template.id}>{template.name}</option>)}</select>
           <input name="name" required maxLength={200} placeholder="Naam nieuw evenement" className={input}/>
           <DateInput name="start_at" required/>
           <DateInput name="end_at" required/>
@@ -226,7 +229,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
       </div>
     </section></AdminOnly>}
 
-    {!eventsResult.error&&!visibleEvents.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen evenementen beschikbaar.</p>}
+    {eventRead!==null&&!visibleEvents.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen evenementen beschikbaar.</p>}
 
     <div className="space-y-3">{visibleEvents.map(event=>{
       const started=startedEventIds.has(event.id)

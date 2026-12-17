@@ -5,6 +5,8 @@ import {resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {decode} from '../../lib/migration/wire.ts'
 
+const malformedEventLists=process.env.UPT_EVENT_LIST_OBSERVATION==='1'
+const reproduceEventLists=process.env.UPT_EVENT_LIST_BEFORE==='1'
 const verifyEmergency=process.env.UPT_EVENT_EMERGENCY_OBSERVATION==='1'
 const reproduceEmergency=verifyEmergency&&process.env.UPT_EVENT_EMERGENCY_BEFORE==='1'
 const verifySetup=process.env.UPT_EVENT_WORKPLACE_SETUP_ONLY==='1'
@@ -55,8 +57,8 @@ let browser
 try {
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[error,retry,templatesError]] of Object.entries(copy)){
-  if(reproduceEmergency&&locale!=='nl')continue
-  await Promise.all((reproduceEmergency?[false]:[false,true]).map(async mobile=>{
+  if((reproduceEmergency||reproduceEventLists)&&locale!=='nl')continue
+  await Promise.all((reproduceEmergency||reproduceEventLists?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
    let down=false,templatesDown=false,writes=0,admin=true, stalled=null, emergency='absent'
    const pending=[],submissions=[]
@@ -89,6 +91,8 @@ try {
      const exactWorkplaceList=key==='workplaces'&&loc.searchParams.get('select')?.includes('catalog_workplace_id')
      if(stalled&&(key===stalled||stalled==='workspace'&&exactWorkplaceList))
       return new Promise(resolve=>pending.push(async()=>{await r.abort().catch(()=>{});resolve()}))
+     if(malformedEventLists&&(key==='events'&&down||key==='event_templates'&&templatesDown))
+      return r.fulfill({status:200,body:key==='events'?'null':'[null]',contentType:'application/json',headers})
      if((key==='events'&&down)||(key==='event_templates'&&templatesDown))return r.fulfill({status:400,headers,json:{code:'PGRST000',message:'PRIVATE diagnostic'}})
      if(verifyEmergency&&key==='event_emergency_information'){
       if(emergency==='down')return r.fulfill({status:400,headers,json:{code:'PGRST000',message:'PRIVATE diagnostic'}})
@@ -106,7 +110,7 @@ try {
      const result=(r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json)?json[0]??null:json
      return r.fulfill({status:200,json:result,headers})
     })
-    for(const mode of reproduceEmergency?['administration']:verifySetup?['administration','admin']:['administration','admin','responsible']){
+    for(const mode of reproduceEmergency||reproduceEventLists?['administration']:verifySetup?['administration','admin']:['administration','admin','responsible']){
      admin=mode!=='responsible'
      const office=mode==='administration'
      const path=(office?'/portals/administration/modules/events?view=management&':'/events?')+'event='+eventId+(admin?'&workplace_setup=retry':'')
@@ -209,6 +213,7 @@ try {
       await recovery.waitFor()
       assert.equal(await recovery.getAttribute('href'),path)
       assert.equal(await row.count(),0)
+      if(malformedEventLists)assert.equal(await scope.getByText('Geen evenementen beschikbaar.',{exact:true}).count(),0)
       assert.equal(await scope.getByText('PRIVATE diagnostic').count(),0)
       assert.equal(await page.locator('html').getAttribute('lang'),locale)
       if(admin){
