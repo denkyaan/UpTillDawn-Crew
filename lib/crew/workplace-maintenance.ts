@@ -42,3 +42,34 @@ export async function saveWorkplace(
  }
  return {saved:true} as const
 }
+
+type WorkplaceOrder={data?:{sort_order?:unknown}|null;error?:unknown}
+
+/** Existing display order is a precondition, not an excuse to guess or to
+ * start another insert after the connection to the first write was lost. */
+export async function insertWorkplace(
+ order:number|null,read:(signal:AbortSignal)=>PromiseLike<WorkplaceOrder>,
+ insert:(id:string,order:number,signal:AbortSignal)=>PromiseLike<Receipt>,
+ parent?:AbortSignal,
+){
+ let next=order
+ if(next===null){
+  try{
+   const result=await withRequestDeadline(3500,read,parent)
+   if(result?.error===null){
+    const previous=result.data===null?-10:result.data?.sort_order
+    if(typeof previous==='number'&&Number.isInteger(previous)&&previous>=-10&&previous<=10000)
+     next=Math.min(10000,previous+10)
+   }
+  }catch{/* No insert has started. */}
+ }
+ if(next===null||parent?.aborted)return {code:'workplace_edit_rejected'} as const
+ const verifiedOrder=next
+ try{
+  await confirmPlatformRow(crypto.randomUUID(),(id,signal)=>insert(id,verifiedOrder,parent?AbortSignal.any([signal,parent]):signal))
+ }catch(error){
+  if(error instanceof PlatformOperationFailure&&error.kind==='rejected')return {code:'workplace_edit_rejected'} as const
+  throw error
+ }
+ return {saved:true} as const
+}

@@ -58,11 +58,12 @@ function fixture({owner=false,admin=true,approved=true,blocked=false,verified=tr
  const calls=[]
  const actor={id:user,role:"admin",approved,account_blocked:blocked,is_owner:owner,effective_role:"admin"}
  let deleted=false
+ let insertedWorkplace=null
  const queries=(name)=>{
   const q={
    select:()=>q,eq:()=>q,neq:()=>q,in:()=>q,order:()=>q,limit:()=>q,
    retry(enabled){assert.equal(enabled,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
-   insert:payload=>{calls.push(["insert",name,payload]);return q},
+   insert:payload=>{calls.push(["insert",name,payload]);if(name==="workplaces")insertedWorkplace=payload.id;return q},
    upsert:payload=>{calls.push(["upsert",name,payload]);return q},
    update:payload=>{calls.push(["update",name,payload]);return q},
    delete:()=>{deleted=true;calls.push(["delete",name]);return q},
@@ -74,7 +75,7 @@ function fixture({owner=false,admin=true,approved=true,blocked=false,verified=tr
    maybeSingle:async()=>({data:
     name==="event_availability"?{response:"can",setup_available:true,breakdown_available:true}:
     name==="event_members"?{user_id:target}:
-    name==="responsible_assignments"?{event_id:event,workplace_id:workplace,user_id:target}:name==="workplaces"?workplaceReceipt:null,
+    name==="responsible_assignments"?{event_id:event,workplace_id:workplace,user_id:target}:name==="workplaces"?(insertedWorkplace?{id:insertedWorkplace}:workplaceReceipt):null,
     error:null}),
    then:(ok,no)=>{
     let data=null
@@ -317,15 +318,18 @@ test("workplace creation computes the next order within the selected event",asyn
   f.db.from=table=>{
    const q=original(table)
    if(table!=="workplaces")return q
-   return {...q,
-    select:(...args)=>{reads.push(["select",...args]);return {
-     eq:(...args)=>{reads.push(["eq",...args]);return {
-      order:(...args)=>{reads.push(["order",...args]);return {
-       limit:(...args)=>{reads.push(["limit",...args]);return {maybeSingle:async()=>({data:prior,error:null})}}
-      }}
-     }}
-    }},
+   const read={
+    eq:(...args)=>{reads.push(["eq",...args]);return read},
+    order:(...args)=>{reads.push(["order",...args]);return read},
+    limit:(...args)=>{reads.push(["limit",...args]);return read},
+    retry:enabled=>{assert.equal(enabled,false);return read},
+    abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return read},
+    maybeSingle:async()=>({data:prior,error:null}),
    }
+   return {...q,select:columns=>{
+    if(columns==='id')return q
+    reads.push(["select",columns]);return read
+   }}
   }
   const r=await megaCrewEventResponse(post(name,{event_id:event,name:"Inkom",default_shift_start:start,default_shift_end:end}),f.db,id(name))
   assert.equal(r.status,200)
@@ -344,12 +348,38 @@ test("workplace creation never inserts if the event sequence cannot be verified"
   return q
  }
  const r=await megaCrewEventResponse(post(name,{event_id:event,name:"Inkom",default_shift_start:start,default_shift_end:end}),f.db,id(name))
- assert.equal(r.status,422)
- assert.doesNotMatch(await r.text(),/PRIVATE/)
+ assert.equal(r.status,200)
+ const body=await r.json()
+ assert.equal(body.refresh,false)
+ assert.deepEqual(decode(body.value,new FormData()),{code:'workplace_edit_rejected'})
  assert.ok(f.calls.some(x=>x[0]==="from"&&x[1]==="workplaces"))
  assert.equal(f.calls.some(x=>x[0]==="insert"),false)
 })
 
+test("Main workplace creation requires the exact new receipt before refreshing",async()=>{
+ const [name,fields]=cases.find(([n])=>n.endsWith("#addWorkplace"))
+ for(const [receipt,status,refresh] of [[null,409,false],[{id:workplace},409,false],['exact',200,true],['duplicate',200,false]]){
+  const f=fixture(), original=f.db.from
+  f.db.from=table=>{
+   const q=original(table)
+   if(table==="workplaces"){
+    let row
+    const insert=q.insert
+    q.insert=values=>{row=values;return insert(values)}
+    q.select=cols=>{assert.equal(cols,'id');return q}
+    q.maybeSingle=async()=>({data:receipt==='exact'?{id:row.id}:receipt==='duplicate'?null:receipt,
+     error:receipt==='duplicate'?{code:'23505',message:'PRIVATE diagnostic'}:null})
+   }
+   return q
+  }
+  const r=await megaCrewEventResponse(post(name,fields),f.db,id(name))
+  assert.equal(r.status,status)
+  const body=await r.json()
+  assert.equal(body.refresh===true,refresh)
+  assert.equal(f.calls.filter(x=>x[0]==="insert"&&x[1]==="workplaces").length,1)
+  assert.doesNotMatch(JSON.stringify(body),/PRIVATE/)
+ }
+})
 
 test("Main workplace edit does not count the preliminary existence read as update evidence",async()=>{
  const [name,fields]=cases.find(([n])=>n.endsWith("#updateWorkplace"))

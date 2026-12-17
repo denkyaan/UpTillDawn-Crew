@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {parseWorkplaceUpdate} from '../src/shared/workplace-update-form.ts'
-import {saveWorkplace,workplaceMaintenanceCopy} from '../../lib/crew/workplace-maintenance.ts'
+import {insertWorkplace,saveWorkplace,workplaceMaintenanceCopy} from '../../lib/crew/workplace-maintenance.ts'
 
 const id='71000000-0000-4000-8000-000000000001',event='71000000-0000-4000-8000-000000000002'
 const start='2026-12-19T20:00:00+01:00',end='2026-12-20T05:30:00+01:00'
@@ -61,4 +61,20 @@ test('workplace maintenance exposes distinct actions and errors in four language
  for(const key of ['title','help','failed','saved','unknown','refresh'])assert.equal(new Set(copies.map(c=>c[key])).size,4,key)
  for(const key of ['workplace_edit_invalid','workplace_edit_dates','workplace_edit_capacity','workplace_edit_rejected'])
   assert.equal(new Set(copies.map(c=>c.errors[key])).size,4,key)
+})
+
+test('new workplace order requires a valid read; explicit zero skips lookup',async()=>{
+ for(const [order,data,expected] of [[null,null,0],[null,{sort_order:9998},10000],[null,{sort_order:7},17],[0,undefined,0]]){
+  let reads=0,writes=0
+  const result=await insertWorkplace(order,async()=>{reads++;return {data,error:null}},
+   async(id,order,signal)=>{writes++;assert.match(id,/^[a-f0-9-]{36}$/);assert.equal(order,expected);
+    assert.ok(signal instanceof AbortSignal);return {data:{id},error:null}})
+  assert.deepEqual(result,{saved:true})
+  assert.equal(reads,order===null?1:0)
+  assert.equal(writes,1)
+ }
+ for(const data of [undefined,{},[],{sort_order:null},{sort_order:'7'},{sort_order:-20}]){
+  assert.deepEqual(await insertWorkplace(null,async()=>({data,error:null}),()=>assert.fail('write with unconfirmed order')),
+   {code:'workplace_edit_rejected'})
+ }
 })

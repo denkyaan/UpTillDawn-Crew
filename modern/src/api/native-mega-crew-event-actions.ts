@@ -1,6 +1,6 @@
-import {saveWorkplace} from "../../../lib/crew/workplace-maintenance.ts"
+import {insertWorkplace,saveWorkplace} from "../../../lib/crew/workplace-maintenance.ts"
 import {PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
-import {parseWorkplaceUpdate} from "../shared/workplace-update-form.ts"
+import {parseWorkplaceCreation,parseWorkplaceUpdate} from "../shared/workplace-update-form.ts"
 import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedMessage} from '../../../lib/events/event-configuration-receipt.ts'
 // Eighth source-exact original action wave: event creation, safe staffing,
 // responsible coverage and lifecycle state. Same screens; QA writes disabled.
@@ -9,9 +9,8 @@ import {confirmResponsibleAssignment,ResponsibleAssignmentFailure,responsibleAss
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
-import {workplaceCapacityIsValid} from "../../../lib/workplace-capacity.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {approvedAdmin,parseMegaRequest,uuid,option,done,failure,redirect,capacityActionFailure} from "./native-mega-helpers.ts"
+import {approvedAdmin,parseMegaRequest,uuid,done,failure,redirect,capacityActionFailure} from "./native-mega-helpers.ts"
 
 export const megaCrewEventActionIds=[
  "lib/actions/events.ts#createEvent",
@@ -48,15 +47,6 @@ function location(fd:FormData,override?:{venue?:string|null;address?:string|null
  const longitude=lonRaw?z.coerce.number().min(-180).max(180).parse(lonRaw):null
  if((latitude===null)!==(longitude===null))throw Error("Invalid geographic location")
  return {venue,address,latitude,longitude}
-}
-function capacities(fd:FormData){
- const minimumStaff=num().parse(fd.get("minimum_staff")||0)
- const targetStaff=num().parse(fd.get("target_staff")||0)
- const maxRaw=String(fd.get("maximum_staff")||"").trim()
- const maximumStaff=maxRaw?num().parse(maxRaw):null
- if(!workplaceCapacityIsValid({workplaceId:"form",
-   minimumStaff,targetStaff,maximumStaff}))throw Error("Invalid capacity")
- return {minimum_staff:minimumStaff,target_staff:targetStaff,maximum_staff:maximumStaff}
 }
 function memberRole(role:string){
  return role==="responsible_lead"?"responsible_lead":role==="admin"?"admin":"employee"
@@ -177,23 +167,14 @@ export async function megaCrewEventResponse(
     }
    }
    case "addWorkplace":{
-    const event=uuid(fd.get("event_id"))
-    const [start,end]=dates(fd,"default_shift_start","default_shift_end")
-    const requested=String(fd.get("sort_order")||"").trim()
-    let order:number
-    if(requested)order=num().parse(requested)
-    else{
-     const {data,error}=await client.from("workplaces").select("sort_order")
-      .eq("event_id",event).order("sort_order",{ascending:false}).limit(1).maybeSingle()
-     if(error)throw Error("Workplace sequence lookup failed")
-     order=Math.min(10000,(data?.sort_order??-10)+10)
-    }
-    requireValid(await client.from("workplaces").insert({
-     event_id:event,name:title.parse(fd.get("name")),description:option(fd,"description",1000)||null,
-     sort_order:order,default_shift_start:start,default_shift_end:end,
-     is_active:true,...capacities(fd)
-    }))
-    break
+    const input=parseWorkplaceCreation(fd)
+    if("code" in input)return done({code:input.code},false)
+    const result=await insertWorkplace(input.values.sort_order,
+     signal=>client.from("workplaces").select("sort_order").eq("event_id",input.event).order("sort_order",{ascending:false})
+      .limit(1).retry(false).abortSignal(signal).maybeSingle(),
+     (id,order,signal)=>client.from("workplaces").insert({...input.values,id,event_id:input.event,sort_order:order})
+      .select("id").retry(false).abortSignal(signal).maybeSingle(),req.signal)
+    return done(result,"saved" in result)
    }
    case "updateWorkplace":{
     const input=parseWorkplaceUpdate(fd)

@@ -203,24 +203,36 @@ test('Next event update only confirms when the exact edited record is returned',
   assert.deepEqual([writes[0][1].latitude,writes[0][1].longitude],[0,4.52])
  }
 })
-test('Next workplace creation derives scoped order and rejects inverted staffing capacity',async()=>{
- const writes=[]
- const from=table=>{
-  assert.equal(table,'workplaces')
-  const query={select(fields){assert.equal(fields,'sort_order');return query},
-   eq(key,value){assert.deepEqual([key,value],['event_id',base.event_id]);return query},
-   order(key,options){assert.deepEqual([key,options],['sort_order',{ascending:false}]);return query},
-   limit(n){assert.equal(n,1);return query},maybeSingle:async()=>({data:{sort_order:30},error:null}),
-   insert:async row=>{writes.push(row);return {error:null}}}
-  return query
+test('Next workplace creation derives scoped order and confirms only the new row',async()=>{
+ for(const receipt of ['matched','missing','rejected']){
+  const writes=[]
+  const from=table=>{
+   assert.equal(table,'workplaces')
+   let draft
+   const query={select(fields){assert.equal(fields,draft?'id':'sort_order');return query},
+    eq(key,value){assert.deepEqual([key,value],['event_id',base.event_id]);return query},
+    order(key,options){assert.deepEqual([key,options],['sort_order',{ascending:false}]);return query},
+    limit(n){assert.equal(n,1);return query},retry(enabled){assert.equal(enabled,false);return query},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
+    maybeSingle:async()=>draft?{data:receipt==='matched'?{id:draft.id}:null,error:receipt==='rejected'?{code:'23505'}:null}:
+     {data:{sort_order:30},error:null},
+    insert(row){draft=row;writes.push(row);return query}}
+   return query
+  }
+  setup({role:'admin',from})
+  assert.deepEqual(await actions.addWorkplace(form({...workplaceForm,minimum_staff:'5'})),{code:'workplace_edit_capacity'})
+  assert.deepEqual(writes,[])
+  const pending=actions.addWorkplace(form(workplaceForm))
+  if(receipt==='matched')assert.deepEqual(await pending,{saved:true})
+  else if(receipt==='rejected')assert.deepEqual(await pending,{code:'workplace_edit_rejected'})
+  else await assert.rejects(pending,{cause:'platform_operation_unknown'})
+  assert.equal(writes.length,1)
+  const {id,...row}=writes[0]
+  assert.match(id,/^[a-f0-9-]{36}$/)
+  assert.deepEqual(row,{event_id:base.event_id,name:'Entrance',description:null,sort_order:40,default_shift_start:start,default_shift_end:end,
+   is_active:true,minimum_staff:1,target_staff:2,maximum_staff:4})
+  assert.deepEqual(state.effects,receipt==='matched'?['/events','/workplaces','/shifts']:[])
  }
- setup({role:'admin',from})
- await assert.rejects(actions.addWorkplace(form({...workplaceForm,minimum_staff:'5'})),/Bezetting/)
- assert.deepEqual(writes,[])
- await actions.addWorkplace(form(workplaceForm))
- assert.deepEqual(writes,[{event_id:base.event_id,name:'Entrance',description:null,sort_order:40,default_shift_start:start,default_shift_end:end,
-  is_active:true,minimum_staff:1,target_staff:2,maximum_staff:4}])
- assert.deepEqual(state.effects,['/workplaces','/shifts'])
 })
 test('Next workplace edit must confirm the same row, even when the preliminary lookup found it',async()=>{
  for(const receipt of [null,{id:base.workplace_id}]){

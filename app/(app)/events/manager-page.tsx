@@ -2,6 +2,7 @@
 import {operationalClock} from '@/lib/events/operational-clock'
 import Link from 'next/link'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
+import {workplaceMaintenanceCopy} from '@/lib/crew/workplace-maintenance'
 import {eventUpdateCopy} from '@/lib/events/event-update-copy'
 import { DateInput } from '@/components/crew/date-input'
 import { AdminOnly } from '@/components/auth/admin-only'
@@ -389,15 +390,14 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
 
               {workplaceListKnown&&!eventWorkplaces.length&&<div className="rounded-xl border border-amber-500/40 p-3">
                 <p className="text-sm font-semibold">Maak eerst minstens één werkplek voor dit evenement.</p>
-                <form action={addWorkplace} className="mt-3 grid gap-2 md:grid-cols-2">
+                <ConfirmedWriteForm createAction={addWorkplace} timeoutMs={15000} messages={workplaceMaintenanceCopy(locale)} submitClassName="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white md:col-span-2" submitLabel="WERKPLEK TOEVOEGEN" className="mt-3 grid gap-2 md:grid-cols-2">
                   <input type="hidden" name="event_id" value={event.id}/>
                   <label data-no-translate className="grid gap-1 text-sm">{workplaceCopy.nameLabel}<input name="name" required maxLength={200} className={input}/></label>
                   <label data-no-translate className="grid gap-1 text-sm">{workplaceCopy.descriptionLabel}<input name="description" maxLength={1000} className={input}/></label>
                   <div data-no-translate><DateInput name="default_shift_start" initial={event.start_at} label={workplaceCopy.start} timeZoneLabel={workplaceCopy.zone}/></div>
                   <div data-no-translate><DateInput name="default_shift_end" initial={event.end_at} label={workplaceCopy.end} timeZoneLabel={workplaceCopy.zone}/></div>
                   <p data-no-translate className="text-sm text-muted-foreground md:col-span-2">{workplaceCopy.help}</p>
-                  <button className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white md:col-span-2">WERKPLEK TOEVOEGEN</button>
-                </form>
+                </ConfirmedWriteForm>
               </div>}
 
               {staffingKnown&&(canRows.length

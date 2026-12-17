@@ -520,7 +520,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
 
       <details className="rounded-2xl border p-4">
         <summary className="cursor-pointer font-semibold">Eigen / extra werkplek toevoegen</summary>
-      <form action={addWorkplace} className="mt-3 grid gap-2 md:grid-cols-2">
+      <ConfirmedWriteForm createAction={addWorkplace} timeoutMs={15000} messages={maintenanceCopy} submitClassName="rounded-lg bg-violet-600 px-4 py-3 font-bold md:col-span-2" submitLabel="EXTRA WERKPLEK TOEVOEGEN" className="mt-3 grid gap-2 md:grid-cols-2">
         <label className="grid gap-1 text-sm font-semibold">Evenement<select name="event_id" required className="rounded-lg border bg-background p-3 font-normal">
           <option value="">Evenement…</option>
           {events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}
@@ -540,8 +540,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
           </div>
           <p className="mt-1 text-xs text-muted-foreground">Deze uren worden automatisch voorgesteld wanneer je personeel aan deze werkplek koppelt.</p>
         </div>
-                <button className="rounded-lg bg-violet-600 px-4 py-3 font-bold md:col-span-2">EXTRA WERKPLEK TOEVOEGEN</button>
-      </form>
+      </ConfirmedWriteForm>
       </details>
     </AdminOnly>}
 
