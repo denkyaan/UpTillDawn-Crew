@@ -7,7 +7,7 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 const root=resolve(import.meta.dirname,'../..')
 const evidencePlan=browserEvidencePlan({root,fixture:'staff-event-decline',tracked:['components/crew/staff-events-client.tsx'],bundleUrl:'http://127.0.0.1:39582/bundle.js'})
 const stubs={
- 'next/link':'export default function Link(){return null}',
+  'next/link':`import React from "react";export default function Link({href,children}){return React.createElement("a",{href},children)}`,
  'next/navigation':'export const useRouter=()=>({refresh(){}})',
   '@/lib/actions/uptilldawn':`export async function setEventAvailability(form){
   window.fixture.calls.push(Object.fromEntries(form))
@@ -49,7 +49,7 @@ const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWor
  define:{'process.env.NODE_ENV':'"production"'},
  plugins:[{name:'staff-event-fixture',setup(plugin){
   plugin.onResolve({filter:/.*/},({path})=>Object.hasOwn(stubs,path)?{path,namespace:'fixture'}:undefined)
-  plugin.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:stubs[path]}))
+  plugin.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:stubs[path],resolveDir:root}))
  }}],
 })
 
@@ -79,7 +79,12 @@ try{
    :{contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+lang+'"><main></main><script src="/bundle.js"></script></html>'}))
   for(const mode of ['before','member','after','shift-only']){
    await page.goto('http://127.0.0.1:39582/events?mode='+mode)
-   const form=page.locator('details').first().locator('form')
+   const expanded=page.locator('details[open]')
+   const form=expanded.locator('form')
+   await form.waitFor()
+   const timesheet=expanded.locator('a[href="/timesheets?event=limited-event"]')
+   if(mode==='member')await timesheet.waitFor({timeout:5000})
+   else assert.equal(await timesheet.count(),0,'An event without confirmed membership must not link to an unavailable timesheet')
    const reason=form.getByLabel(labels[0])
    if(mode!=='after'){
     assert.equal(await reason.count(),0)

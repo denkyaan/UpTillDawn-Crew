@@ -306,7 +306,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
     {isExpanded?<div className="space-y-4 border-t p-4">
      <nav className="flex flex-wrap gap-2">
       <Link prefetch={false} href={"/events/"+event.id+"/command"} className="rounded-lg bg-violet-600 px-3 py-2 font-semibold text-white">{t.command}</Link>
-      <Link prefetch={false} href={"/timesheets?event="+encodeURIComponent(event.id)} className="rounded-lg border px-3 py-2">{t.timesheets}</Link>
+      {assigned.get(event.id)===true?<Link prefetch={false} href={"/timesheets?event="+encodeURIComponent(event.id)} className="rounded-lg border px-3 py-2">{t.timesheets}</Link>:null}
       {assignedToEvent?<Link prefetch={false} href={"/briefings?event="+encodeURIComponent(event.id)} className="rounded-lg border px-3 py-2">{t.briefing}</Link>:null}
      </nav>
      {emergencyResult?.rows?<EmergencyInformationPanel compact canEdit={false} locale={locale} info={{
