@@ -52,8 +52,8 @@ async function registerReference(form:FormData){
  const expected=promotionPhotoFields(actor.id,task,true,path,sha)
  const receipt=await promotionPhotoReceipt(
   ()=>db.rpc("upt_admin_register_promotion_reference" as never,{p_task:task,p_path:path,p_sha256:sha} as never),
-  ()=>db.from("promotion_reference_media" as never).select("id,task_id,created_by,storage_path,sha256")
-   .eq("task_id",task).eq("created_by",actor.id).eq("storage_path",path).eq("sha256",sha).maybeSingle(),expected)
+  signal=>db.from("promotion_reference_media" as never).select("id,task_id,created_by,storage_path,sha256")
+   .eq("task_id",task).eq("created_by",actor.id).eq("storage_path",path).eq("sha256",sha).retry(false).abortSignal(signal).maybeSingle(),expected)
  if(receipt==="rejected"){await db.storage.from("work-media").remove([path]);throw new Error("Reference registration failed")}
  if(receipt!=="confirmed")throw new Error("Foto-opslag niet bevestigd. Controleer de referenties voordat je opnieuw uploadt.")
  revalidatePath("/portals/administration/promotion-discipline")

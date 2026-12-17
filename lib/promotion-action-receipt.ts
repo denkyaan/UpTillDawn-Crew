@@ -33,11 +33,11 @@ export function promotionPhotoFields(actor:string,subject:string,reference:boole
   [reference?'sha256':'evidence_sha256']:hash,
  }
 }
-export async function promotionPhotoReceipt(write:()=>Read,read:()=>Read,expected:Record<string,string>,parent?:AbortSignal){
+export async function promotionPhotoReceipt(write:()=>Read,read:(signal:AbortSignal)=>PromiseLike<Receipt>,expected:Record<string,string>,parent?:AbortSignal){
  const outcome=await promotionReceipt(write,undefined,parent)
  if(outcome!=='unknown')return outcome
  try{
-  const {data,error}=await bounded(read,6000,parent)
+  const {data,error}=await withRequestDeadline(6000,read,parent)
   if(error===null&&data&&typeof data==='object'&&'id' in data&&uuidReceipt(data.id)&&
     Object.entries(expected).every(([key,value])=>(data as Record<string,unknown>)[key]===value))return 'confirmed'
  }catch{/* Leave both uploaded content and the user's draft alone. */}

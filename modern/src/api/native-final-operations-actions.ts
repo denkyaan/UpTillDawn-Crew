@@ -89,10 +89,11 @@ async function confirmPromotionPhoto(db:MegaDb,actor:string,subject:string,refer
  const receipt=await promotionPhotoReceipt(
   ()=>reference?db.rpc("upt_admin_register_promotion_reference",{p_task:subject,p_path:proof.path,p_sha256:proof.hash}):
    db.rpc("upt_submit_promotion_evidence",{p_assignment:subject,p_storage_path:proof.path,p_sha256:proof.hash}),
-  ()=>{
+  readSignal=>{
    let query=db.from(table).select("id,"+Object.keys(expected).join(","))
    for(const [key,value] of Object.entries(expected))query=query.eq(key,value)
-   return query.maybeSingle()
+   const once=query.retry?.(false)??query
+   return (once.abortSignal?.(readSignal)??once).maybeSingle()
   },expected,signal)
  if(receipt==="rejected")throw Error("Promotion photo rejected")
  if(receipt!=="confirmed")throw new PromotionPhotoUnconfirmed()

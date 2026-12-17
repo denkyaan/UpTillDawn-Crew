@@ -52,7 +52,9 @@ function fixture({
   },
   from(table){
    const filters=[]
-   const q={select(){return q},eq(...args){filters.push(args);return q},async maybeSingle(){
+   const q={select(){return q},eq(...args){filters.push(args);return q},
+    retry(enabled){assert.equal(enabled,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    async maybeSingle(){
     queries.push([table,Object.fromEntries(filters)])
     if(table==='task_assignments')return ok({id:readId,status,confirmed_at:null,portal_scope:scope})
     if(lookup==='lost')return {data:null,error:{code:'FETCH_ERROR'}}

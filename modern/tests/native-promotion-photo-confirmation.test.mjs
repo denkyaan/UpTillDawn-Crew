@@ -36,7 +36,7 @@ for(const reference of [false,true])for(const mode of ['accepted','lost','mismat
     const path=args.p_storage_path??args.p_path
     assert.ok(kept.has(path))
     expected={[key]:subject,[actorKey]:actor,storage_path:path,[hashKey]:args.p_sha256}
-    if(mode==='accepted')return {data:receipt}
+    if(mode==='accepted')return {data:receipt,error:null}
     if(mode==='rejected')return {error:{code:'42501'}}
     if(mode==='lost')return {data:null,error:{message:'gateway lost the response'}}
     throw Error('connection closed')
@@ -51,7 +51,7 @@ for(const reference of [false,true])for(const mode of ['accepted','lost','mismat
     const q={select:()=>q,eq:(key,value)=>{where[key]=value;return q},retry:()=>q,abortSignal:()=>q,
      maybeSingle:async()=>{
       if(mode==='no-read')throw Error('offline')
-      return {data:mode==='lost'?{id:receipt,...expected}:mode==='mismatch'?{id:receipt,...expected,[hashKey]:'0'.repeat(64)}:null}
+      return {data:mode==='lost'?{id:receipt,...expected}:mode==='mismatch'?{id:receipt,...expected,[hashKey]:'0'.repeat(64)}:null,error:null}
      }}
     return q
    },
@@ -63,12 +63,14 @@ for(const reference of [false,true])for(const mode of ['accepted','lost','mismat
   }
   const response=await finalOperationsActionResponse(request,db,action)
   assert.equal(kept.size,1,'never remove potentially registered media')
-  assert.deepEqual(calls,mode==='accepted'?['upload',rpc]:['upload',rpc,'lookup'])
-  if(mode!=='accepted')assert.deepEqual(where,expected)
+  const lookedUp=!['accepted','rejected'].includes(mode)
+  assert.deepEqual(calls,lookedUp?['upload',rpc,'lookup']:['upload',rpc])
+  if(lookedUp)assert.deepEqual(where,expected)
   const ok=mode==='accepted'||mode==='lost'
-  assert.equal(response.status,ok?200:409)
+  assert.equal(response.status,ok?200:mode==='rejected'?422:409)
   const result=await response.json()
   if(ok)assert.equal(result.refresh,true)
+  else if(mode==='rejected')assert.equal(result.code,'action_failed')
   else{
    assert.equal(result.code,'promotion_photo_unconfirmed')
    assert.match(result.error,{fr:/avant de/i,en:/before uploading again/i,de:/vor einem weiteren Upload/i,nl:/voordat je opnieuw uploadt/i}[language])

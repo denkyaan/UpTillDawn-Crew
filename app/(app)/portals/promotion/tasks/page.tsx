@@ -78,8 +78,8 @@ async function submitPromotionEvidence(formData:FormData){
  const expected=promotionPhotoFields(user.id,assignment,false,path,sha)
  const receipt=await promotionPhotoReceipt(
   ()=>db.rpc("upt_submit_promotion_evidence" as never,{p_assignment:assignment,p_storage_path:path,p_sha256:sha} as never),
-  ()=>db.from("promotion_evidence" as never).select("id,assignment_id,submitted_by,storage_path,evidence_sha256")
-   .eq("assignment_id",assignment).eq("submitted_by",user.id).eq("storage_path",path).eq("evidence_sha256",sha).maybeSingle(),expected)
+  signal=>db.from("promotion_evidence" as never).select("id,assignment_id,submitted_by,storage_path,evidence_sha256")
+   .eq("assignment_id",assignment).eq("submitted_by",user.id).eq("storage_path",path).eq("evidence_sha256",sha).retry(false).abortSignal(signal).maybeSingle(),expected)
  if(receipt==="rejected"){
   const {error:cleanupError}=await db.storage.from("work-media").remove([path])
   if(cleanupError)throw new Error("Evidence registration failed; uploaded file cleanup also failed")
