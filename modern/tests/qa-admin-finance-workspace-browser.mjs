@@ -36,6 +36,13 @@ const attachmentConfirmation={
  en:'Saving the attachment could not be confirmed.',
  de:'Das Speichern des Anhangs ist nicht bestätigt.',
 }
+const paymentConfirmationOnly=process.env.UPT_FINANCE_PAYMENT_CONFIRMATION_ONLY==='1'
+const paymentConfirmation={
+ nl:'De boeking is niet bevestigd.',
+ fr:'L’enregistrement du paiement n’est pas confirmé.',
+ en:'The payment record was not confirmed.',
+ de:'Die Buchung ist nicht bestätigt.',
+}
 const csvOnly=process.env.UPT_FINANCE_CSV_ONLY==='1'
 const reconciliationOnly=process.env.UPT_FINANCE_RECONCILIATION_CSV_ONLY==='1'
 const reconciliationFailure={
@@ -461,6 +468,17 @@ try{
      assert.equal(draftSaves+unexpectedWrites,0)
      await financeEvidence?.finish(page)
      console.log('PASS stalled ledger can recover without writes in the same portal',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
+   if(paymentConfirmationOnly){
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target+'?paymentUnconfirmed=1'
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     await page.getByRole('alert').filter({hasText:paymentConfirmation[locale]}).waitFor()
+     assert.equal(page.url(),url,'stay in the exact workspace when confirming a recorded payment')
+     assert.equal(draftSaves+unexpectedWrites,0)
+     console.log('PASS payment receipt warning without replay',target,locale,mobile?'mobile':'desktop')
     }
     continue
    }

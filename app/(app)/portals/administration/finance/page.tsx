@@ -1,3 +1,4 @@
+import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields,financePaymentUnconfirmed} from '@/lib/administration/finance-payment-receipt'
 import {confirmFinanceWrite,financeContactUnconfirmed,financeDraftUnconfirmed} from '@/lib/administration/finance-contact-write'
 import {FinancialAttachmentDownload} from "@/components/administration/financial-attachment-download"
 import {FinanceCsvDownload} from "@/components/administration/finance-csv-download"
@@ -497,37 +498,25 @@ async function recordFinancialPayment(formData:FormData) {
  try {amountCents=financialAmountCents(amount)}catch{redirect(location+'?error=1')}
  if(amountCents<=0)redirect(location+'?error=1')
  const db=supabase as unknown as SupabaseClient
- const matchesPayment=(payment:{document_id:string;amount:unknown;paid_on:string;bank_reference:string|null})=>
-  payment.document_id===documentId&&Number(payment.amount)===amount&&payment.paid_on===paidOn&&payment.bank_reference===(bankReference||null)
- const existingPayment=async()=>{
-  const {data,error}=await db.from('admin_financial_payments').select('document_id,amount,paid_on,bank_reference').eq('id',paymentId).maybeSingle()
-  if(error)redirect(location+'?error=1')
-  return data
- }
- // A response can be lost after a successful insert. Recognize an exact replay
- // before checking the now-reduced balance, without accepting altered payloads.
- const previous=await existingPayment()
- if(previous){
-  if(!matchesPayment(previous))redirect(location+'?error=1')
-  revalidatePath(officeFinancePath)
- revalidatePath(adminFinancePath)
-  redirect(location)
- }
- const requireRecordedReplay=async()=>{
-  const recorded=await existingPayment()
-  if(!recorded||!matchesPayment(recorded))redirect(location+'?error=1')
- }
- const settlement=await loadFinancialSettlement(db,documentId)
- if(!settlement||!['approved','issued','paid'].includes(settlement.status)||amountCents>settlement.outstandingCents){
-  // A concurrent replay may have used the remaining balance after our lookup.
-  await requireRecordedReplay()
- }else{
-  const {error}=await db.from('admin_financial_payments').insert({
-   id:paymentId,document_id:documentId,amount,paid_on:paidOn,bank_reference:bankReference||null
-  })
-  // Primary-key uniqueness decides the winner if both requests passed the
-  // balance check. Do not treat unrelated insert failures as successful replays.
-  if(error)await requireRecordedReplay()
+ const key={id:paymentId,documentId,cents:amountCents,paidOn,reference:bankReference||null}
+ const read=(signal:AbortSignal)=>db.from('admin_financial_payments').select(financePaymentReceiptFields)
+  .eq('id',paymentId).abortSignal(signal).maybeSingle()
+ const previous=await financePaymentReceipt(key,read)
+ if(previous==='conflict')redirect(location+'?error=1')
+ if(previous==='unconfirmed')redirect(location+'?paymentUnconfirmed=1')
+ if(previous!=='saved'){
+  const settlement=await loadFinancialSettlement(db,documentId)
+  if(!settlement||!['approved','issued','paid'].includes(settlement.status)||amountCents>settlement.outstandingCents){
+   const replay=await financePaymentReceipt(key,read)
+   if(replay==='unconfirmed'||!settlement&&replay==='missing')redirect(location+'?paymentUnconfirmed=1')
+   if(replay!=='saved')redirect(location+'?error=1')
+  }else{
+   const result=await confirmFinancePayment(key,signal=>db.from('admin_financial_payments').insert({
+    id:paymentId,document_id:documentId,amount,paid_on:paidOn,bank_reference:key.reference,
+   }).retry(false).abortSignal(signal),read)
+   if(result==='unconfirmed')redirect(location+'?paymentUnconfirmed=1')
+   if(result!=='saved')redirect(location+'?error=1')
+  }
  }
  revalidatePath(officeFinancePath)
  revalidatePath(adminFinancePath)
@@ -611,7 +600,7 @@ async function uploadFinancialAttachment(formData:FormData) {
 }
 
 export const dynamic = 'force-dynamic'
-export default async function FinancePage({searchParams,adminTool=false}:{searchParams:Promise<{error?:string;conflict?:string;duplicate?:string;attachmentUnconfirmed?:string;contactUnconfirmed?:string;reminderUnconfirmed?:string;draftUnconfirmed?:string}>;adminTool?:boolean}) {
+export default async function FinancePage({searchParams,adminTool=false}:{searchParams:Promise<{error?:string;conflict?:string;duplicate?:string;attachmentUnconfirmed?:string;contactUnconfirmed?:string;reminderUnconfirmed?:string;draftUnconfirmed?:string;paymentUnconfirmed?:string}>;adminTool?:boolean}) {
  const access=await financeAccess(adminTool)
  const workspaceField=adminTool?<input type="hidden" name={financeWorkspaceField} value="admin"/>:null
  const locale = await requestUiLocale()
@@ -728,7 +717,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   <div data-finance-related-unavailable={kind}><p role="alert">{relatedCopy[index]}</p><a className="underline" href="">{relatedCopy[3]}</a></div>
  const balance=(id:string)=>balances!.get(id)!
  const retryQuery=new URLSearchParams()
- for(const key of ['error','conflict','duplicate','attachmentUnconfirmed','contactUnconfirmed','reminderUnconfirmed','draftUnconfirmed'] as const)if(params[key]==='1')retryQuery.set(key,'1')
+ for(const key of ['error','conflict','duplicate','attachmentUnconfirmed','contactUnconfirmed','reminderUnconfirmed','draftUnconfirmed','paymentUnconfirmed'] as const)if(params[key]==='1')retryQuery.set(key,'1')
  const retryHref=financeWorkspacePath(adminTool)+(retryQuery.size?'?'+retryQuery.toString():'')
  const catalogueCopy={
   nl:['Evenementen of relaties konden niet volledig worden geladen. Laad de keuzelijsten opnieuw vóór je opslaat.','Keuzelijsten opnieuw laden','Huidige relatie niet beschikbaar'],
@@ -815,6 +804,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
    {params.error==='1' && <p role="alert" className="mt-3 text-sm text-red-400">{t.error}</p>}
    {params.contactUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{financeContactUnconfirmed[locale]}</p>}
    {params.reminderUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{reminderUnconfirmed[locale]}</p>}
+   {params.paymentUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{financePaymentUnconfirmed[locale]}</p>}
    {params.draftUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{financeDraftUnconfirmed[locale]}</p>}
    {params.attachmentUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{uploadLabels[locale].unconfirmed}</p>}
    {params.duplicate==='1' && <p role="status" className="mt-3 text-sm text-amber-500">{uploadLabels[locale].duplicate}</p>}

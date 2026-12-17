@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/finance/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { financePaymentReceipt, confirmFinancePayment, financePaymentReceiptFields } from "@/lib/administration/finance-payment-receipt";
 import { confirmFinanceWrite } from "@/lib/administration/finance-contact-write";
 import { confirmFinancialAttachment, type FinancialAttachmentDb } from "@/lib/administration/financial-attachment-confirmation";
 import { canUseAdminFinance, financeWorkspaceField, financeWorkspacePath, officeFinancePath, adminFinancePath } from "@/lib/administration/finance-workspace";
@@ -510,46 +511,32 @@ export async function recordFinancialPayment(formData: FormData) {
     if (amountCents <= 0)
         redirect(location + '?error=1');
     const db = supabase as unknown as SupabaseClient;
-    const matchesPayment = (payment: {
-        document_id: string;
-        amount: unknown;
-        paid_on: string;
-        bank_reference: string | null;
-    }) => payment.document_id === documentId && Number(payment.amount) === amount && payment.paid_on === paidOn && payment.bank_reference === (bankReference || null);
-    const existingPayment = async () => {
-        const { data, error } = await db.from('admin_financial_payments').select('document_id,amount,paid_on,bank_reference').eq('id', paymentId).maybeSingle();
-        if (error)
-            redirect(location + '?error=1');
-        return data;
-    };
-    // A response can be lost after a successful insert. Recognize an exact replay
-    // before checking the now-reduced balance, without accepting altered payloads.
-    const previous = await existingPayment();
-    if (previous) {
-        if (!matchesPayment(previous))
-            redirect(location + '?error=1');
-        revalidatePath(officeFinancePath);
-        revalidatePath(adminFinancePath);
-        redirect(location);
-    }
-    const requireRecordedReplay = async () => {
-        const recorded = await existingPayment();
-        if (!recorded || !matchesPayment(recorded))
-            redirect(location + '?error=1');
-    };
-    const settlement = await loadFinancialSettlement(db, documentId);
-    if (!settlement || !['approved', 'issued', 'paid'].includes(settlement.status) || amountCents > settlement.outstandingCents) {
-        // A concurrent replay may have used the remaining balance after our lookup.
-        await requireRecordedReplay();
-    }
-    else {
-        const { error } = await db.from('admin_financial_payments').insert({
-            id: paymentId, document_id: documentId, amount, paid_on: paidOn, bank_reference: bankReference || null
-        });
-        // Primary-key uniqueness decides the winner if both requests passed the
-        // balance check. Do not treat unrelated insert failures as successful replays.
-        if (error)
-            await requireRecordedReplay();
+    const key = { id: paymentId, documentId, cents: amountCents, paidOn, reference: bankReference || null };
+    const read = (signal: AbortSignal) => db.from('admin_financial_payments').select(financePaymentReceiptFields)
+        .eq('id', paymentId).abortSignal(signal).maybeSingle();
+    const previous = await financePaymentReceipt(key, read);
+    if (previous === 'conflict')
+        redirect(location + '?error=1');
+    if (previous === 'unconfirmed')
+        redirect(location + '?paymentUnconfirmed=1');
+    if (previous !== 'saved') {
+        const settlement = await loadFinancialSettlement(db, documentId);
+        if (!settlement || !['approved', 'issued', 'paid'].includes(settlement.status) || amountCents > settlement.outstandingCents) {
+            const replay = await financePaymentReceipt(key, read);
+            if (replay === 'unconfirmed' || !settlement && replay === 'missing')
+                redirect(location + '?paymentUnconfirmed=1');
+            if (replay !== 'saved')
+                redirect(location + '?error=1');
+        }
+        else {
+            const result = await confirmFinancePayment(key, signal => db.from('admin_financial_payments').insert({
+                id: paymentId, document_id: documentId, amount, paid_on: paidOn, bank_reference: key.reference,
+            }).retry(false).abortSignal(signal), read);
+            if (result === 'unconfirmed')
+                redirect(location + '?paymentUnconfirmed=1');
+            if (result !== 'saved')
+                redirect(location + '?error=1');
+        }
     }
     revalidatePath(officeFinancePath);
     revalidatePath(adminFinancePath);

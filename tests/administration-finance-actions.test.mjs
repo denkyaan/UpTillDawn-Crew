@@ -1,3 +1,4 @@
+import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from '../lib/administration/finance-payment-receipt.ts'
 import {confirmPaymentReminder} from '../lib/administration/payment-reminder-draft.ts'
 import {adminFinancePath,officeFinancePath} from '../lib/administration/finance-workspace.ts'
 import test from 'node:test'
@@ -27,7 +28,7 @@ function action(name,next,db,overrides={}){
   financialAmountCents:amount=>Math.round(amount*100),
   loadFinancialSettlement:async()=>({status:'approved',outstandingCents:10000}),
   reminderOutstanding:async()=>100,
-  confirmPaymentReminder,
+  confirmPaymentReminder,financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields,
   belgianToday:()=> '2026-11-07',
   ...overrides,
  })
@@ -43,12 +44,13 @@ test('repeated payment submissions reuse the rendered ledger ID, including witho
   const query={
    select:()=>query,
    eq:(_key,value)=>{id=value;return query},
+   abortSignal:()=>query,
    maybeSingle:async()=>({data:rows.get(id)??null,error:null}),
-   insert:async row=>{
-   if(rows.has(row.id))return {error:{code:'23505'}}
-   rows.set(row.id,row)
-   return {error:null}
-   },
+   insert:row=>({retry(value){assert.equal(value,false);return this},async abortSignal(){
+    if(rows.has(row.id))return {error:{code:'23505'}}
+    rows.set(row.id,row)
+    return {error:null}
+   }}),
   }
   return query
  }}
@@ -78,7 +80,8 @@ test('a full-payment replay succeeds when another request settles the invoice du
   const query={
    select:()=>query,
    eq:()=>query,
-   maybeSingle:async()=>({data:++lookups===1?null:{document_id:invoiceId,amount:'100.00',paid_on:'2026-11-07',bank_reference:null},error:null}),
+   abortSignal:()=>query,
+   maybeSingle:async()=>({data:++lookups===1?null:{id:paymentId,document_id:invoiceId,amount:'100.00',paid_on:'2026-11-07',bank_reference:null},error:null}),
    insert:()=>assert.fail('A replay must not insert another payment'),
   }
   return query
@@ -90,7 +93,7 @@ test('a full-payment replay succeeds when another request settles the invoice du
 
 test('an unrelated payment insert failure cannot be reported as a successful replay',async()=>{
  const db={from:()=>{
-  const query={select:()=>query,eq:()=>query,maybeSingle:async()=>({data:null,error:null}),insert:async()=>({error:{code:'23505'}})}
+  const query={select:()=>query,eq:()=>query,abortSignal:()=>query,maybeSingle:async()=>({data:null,error:null}),insert:()=>({retry:()=>({abortSignal:async()=>({error:{code:'23505'}})})})}
   return query
  }}
  const record=action('recordFinancialPayment','updateFinancialStatus',db)

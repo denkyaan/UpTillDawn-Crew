@@ -22,7 +22,8 @@ function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowI
     select(value){select=value;return q},
     eq(k,v){filters.push([k,v]);return q},
     in(k,v){filters.push([k,v]);return q},
-    limit:()=>q,order:()=>q,
+    limit:()=>q,order:()=>q,retry(value){assert.equal(value,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
     update(value){action='update';payload=value;return q},
     insert(value){action='insert';payload=value;return q},
     delete(){action='delete';return q},
@@ -156,7 +157,7 @@ test('draft reminder edit compares revisions and reports if its row changed mean
 
 test('recorded payment is acknowledged once after an uncertain response, but a different amount is rejected',async()=>{
  const fields={document_id:doc,payment_id:payment,amount:'50.00',paid_on:'2028-02-29',bank_reference:'Fixture settlement'}
- const stored={document_id:doc,amount:'50.00',paid_on:fields.paid_on,bank_reference:fields.bank_reference}
+ const stored={id:payment,document_id:doc,amount:'50.00',paid_on:fields.paid_on,bank_reference:fields.bank_reference}
  const uncertain=fixture({status:'issued',paymentReads:[null,stored],writeResult:{data:null,error:{message:'unconfirmed fixture write'}}})
  assert.deepEqual(await run(uncertain,'recordFinancialPayment',fields),{redirect:base})
  assert.deepEqual(uncertain.changes,[['insert','admin_financial_payments',{id:payment,...stored,amount:50},[]]])
@@ -166,6 +167,12 @@ test('recorded payment is acknowledged once after an uncertain response, but a d
  const different=fixture({status:'issued',paymentReads:[stored]})
  assert.deepEqual(await run(different,'recordFinancialPayment',{...fields,amount:'49.99'}),{redirect:base+'?error=1'})
  assert.deepEqual(different.changes,[])
+ for(const read of [null,{...stored,id:line}]){
+  const missing=fixture({status:'issued',paymentReads:[null,read],writeResult:{data:null,error:null}})
+  assert.deepEqual(await run(missing,'recordFinancialPayment',fields),{redirect:base+'?paymentUnconfirmed=1'})
+  assert.equal(missing.changes.length,1)
+  assert.equal(missing.reads.filter(r=>r[0]==='admin_financial_payments'&&r[1][0]?.[0]==='id').length,2)
+ }
 })
 
 test('invoice status becomes paid only when payments and credits exactly settle it',async()=>{

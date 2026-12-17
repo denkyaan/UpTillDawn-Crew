@@ -186,3 +186,37 @@ test('original invoice editing uses the exact draft and exact one-write receipt 
   } finally {delete globalThis.__financeContactFixture}
  }
 })
+
+test('original ledger action does not show success when no matching payment receipt exists',async()=>{
+ const writes=[],reads=[]
+ globalThis.__financeContactFixture={from(table){
+  let fields,lookup,inserted=false,countRequested=false
+  const q={
+   select(columns,options){fields=columns;countRequested=options?.count==='exact';return q},
+   eq(key,id){if(key==='id')lookup=id;return q},
+   in(){return q},limit(){return q},retry(value){assert.equal(value,false);return q},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+   insert(payload){inserted=true;writes.push(payload);return q},
+   maybeSingle:async()=>{
+    reads.push([table,lookup])
+    if(table==='admin_financial_documents')return {data:{id:party,kind:'sales_invoice',status:'issued',gross_amount:'20.00'},error:null}
+    return {data:null,error:null}
+   },
+   then(resolve,reject){
+    const value=inserted?{data:null,error:null}:countRequested?{data:[],count:0,error:null}:null
+    assert.ok(fields||inserted)
+    return Promise.resolve(value).then(resolve,reject)
+   },
+  }
+  return q
+ }}
+ const fd=new FormData()
+ for(const [key,value] of Object.entries({admin_finance_workspace:'office',document_id:party,payment_id:other,amount:'12.00',paid_on:'2026-12-01'}))fd.set(key,value)
+ try{
+  await assert.rejects(handlers.recordFinancialPayment(fd),{location:office+'?paymentUnconfirmed=1'})
+  assert.equal(writes.length,1,'never replay a write without knowing what happened')
+  assert.deepEqual(reads.filter(row=>row[0]==='admin_financial_payments'),[
+   ['admin_financial_payments',other],['admin_financial_payments',other],
+  ])
+ }finally{delete globalThis.__financeContactFixture}
+})

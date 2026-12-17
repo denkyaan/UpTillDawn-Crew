@@ -1,3 +1,4 @@
+import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from "../../../lib/administration/finance-payment-receipt.ts"
 import {confirmFinanceWrite} from "../../../lib/administration/finance-contact-write.ts"
 import {creditNoteDraftCurrency,isCreditNoteSource} from "../../../lib/administration/credit-note-source.ts"
 import {confirmFinancialAttachment} from "../../../lib/administration/financial-attachment-confirmation.ts"
@@ -308,30 +309,23 @@ export async function finalFinanceResponse(
     if(!decimal.test(amountRaw)||!isDate(paidOn)||!paidOn||reference.length>200)return error()
     const amount=Number(amountRaw),cents=financialAmountCents(amount)
     if(amount<=0||amount>999999999||cents<=0)return error()
-    const existingPayment=async()=>{
-     const r=await client.from("admin_financial_payments")
-      .select("document_id,amount,paid_on,bank_reference").eq("id",payment).maybeSingle()
-     if(r.error)throw Error("Payment lookup failed")
-     return r.data
-    }
-    const matches=(p:any)=>p?.document_id===doc&&Number(p.amount)===amount&&
-      p.paid_on===paidOn&&p.bank_reference===(reference||null)
-    const previous=await existingPayment()
-    if(previous)return matches(previous)?save():error()
+    const key={id:payment,documentId:doc,cents,paidOn,reference:reference||null}
+    const unconfirmed=()=>redirect(location+"?paymentUnconfirmed=1")
+    const read=(signal:AbortSignal)=>client.from("admin_financial_payments").select(financePaymentReceiptFields)
+     .eq("id",payment).abortSignal(signal).maybeSingle()
+    const previous=await financePaymentReceipt(key,read,req.signal)
+    if(previous==="saved")return save()
+    if(previous==="conflict")return error()
+    if(previous==="unconfirmed")return unconfirmed()
     const state=await settlement(client,doc)
-    if(!state||!["approved","issued","paid"].includes(state.status)||
-      cents>state.outstandingCents){
-     const replay=await existingPayment()
-     return matches(replay)?save():error()
+    if(!state||!["approved","issued","paid"].includes(state.status)||cents>state.outstandingCents){
+     const replay=await financePaymentReceipt(key,read,req.signal)
+     return replay==="saved"?save():replay==="unconfirmed"||!state&&replay==="missing"?unconfirmed():error()
     }
-    const result=await client.from("admin_financial_payments").insert({
-     id:payment,document_id:doc,amount,paid_on:paidOn,bank_reference:reference||null
-    })
-    if(result.error){
-     const replay=await existingPayment()
-     return matches(replay)?save():error()
-    }
-    return save()
+    const result=await confirmFinancePayment(key,signal=>client.from("admin_financial_payments").insert({
+     id:payment,document_id:doc,amount,paid_on:paidOn,bank_reference:key.reference
+    }).retry(false).abortSignal(signal),read,req.signal)
+    return result==="saved"?save():result==="unconfirmed"?unconfirmed():error()
    }
    case "updateFinancialStatus":{
     const id=uuid(fd.get("document_id")),status=str(fd,"status")
