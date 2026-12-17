@@ -1,6 +1,6 @@
 // Generated from app/(app)/admin/management/event-tasks/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
-import { confirmAdditionalTaskAssignment, confirmEventTaskEdit } from "@/lib/crew/task-assignment-confirmation";
+import { confirmAdditionalTaskAssignment, confirmEventTaskEdit, confirmTaskAssignmentRemoval } from "@/lib/crew/task-assignment-confirmation";
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/actions/auth";
 import { createClient } from "@/lib/supabase/crew-server";
@@ -24,8 +24,7 @@ export async function updateAssignment(form: FormData) {
             .select("id,tasks(event_id)").eq("id", assignment).retry(false).abortSignal(signal).maybeSingle());
         if (target.error !== null || target.data?.id !== assignment || !target.data.tasks?.event_id)
             throw Error("Event task required");
-        const result = await withRequestDeadline(8000, () => db.rpc("upt_remove_task_assignment", { p_assignment: assignment }));
-        if (result.error !== null || result.data !== null)
+        if (!await confirmTaskAssignmentRemoval(() => db.rpc("upt_remove_task_assignment", { p_assignment: assignment })))
             throw Error("Task assignment update failed");
     }
     else {

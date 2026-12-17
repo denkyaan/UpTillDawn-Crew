@@ -1,4 +1,4 @@
-import {confirmAdditionalTaskAssignment,confirmEventTaskEdit} from '@/lib/crew/task-assignment-confirmation'
+import {confirmAdditionalTaskAssignment,confirmEventTaskEdit,confirmTaskAssignmentRemoval} from '@/lib/crew/task-assignment-confirmation'
 import {TaskCreateForm} from '@/components/crew/task-create-form'
 import Link from "next/link"
 import {createTask} from "@/lib/actions/uptilldawn"
@@ -47,8 +47,8 @@ async function updateAssignment(form:FormData){
   const target=await withRequestDeadline(6000,signal=>db.from("task_assignments")
    .select("id,tasks(event_id)").eq("id",assignment).retry(false).abortSignal(signal).maybeSingle())
   if(target.error!==null||target.data?.id!==assignment||!target.data.tasks?.event_id)throw Error("Event task required")
-  const result=await withRequestDeadline(8000,()=>db.rpc("upt_remove_task_assignment",{p_assignment:assignment}))
-  if(result.error!==null||result.data!==null)throw Error("Task assignment update failed")
+  if(!await confirmTaskAssignmentRemoval(()=>db.rpc("upt_remove_task_assignment",{p_assignment:assignment})))
+   throw Error("Task assignment update failed")
  }else{
   const target=await withRequestDeadline(6000,signal=>db.from("tasks").select("id,event_id")
    .eq("id",task).retry(false).abortSignal(signal).maybeSingle())

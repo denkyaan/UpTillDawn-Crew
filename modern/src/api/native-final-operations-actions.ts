@@ -127,8 +127,8 @@ export async function finalOperationsActionResponse(
       .select("id,tasks(event_id)").eq("id",assignment).retry(false).abortSignal(signal).maybeSingle()) as
       {data:{id?:unknown;tasks?:{event_id?:unknown}}|null;error:unknown}
      if(target.error!==null||target.data?.id!==assignment||!target.data.tasks?.event_id)throw Error("Event task required")
-     const result=await withRequestDeadline(8000,()=>client.rpc("upt_remove_task_assignment",{p_assignment:assignment}))
-     if(result.error!==null||result.data!==null)throw new TaskSaveUnconfirmed()
+     if(!await confirmTaskAssignmentRemoval(()=>client.rpc("upt_remove_task_assignment",{p_assignment:assignment})))
+      throw Error("Task assignment update failed")
     }else{
      const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))
      const target=await withRequestDeadline(6000,signal=>client.from("tasks").select("id,event_id")

@@ -237,3 +237,28 @@ test('promotion actions do not claim success when the targeted task operation is
   assert.deepEqual(writes.map(r=>r[0]),[rpc])
  }
 })
+
+test('event assignment removal distinguishes delayed proof from definitive rejection in all four languages',async()=>{
+ const source='app/(app)/admin/management/event-tasks/page.tsx#updateAssignment'
+ for(const [locale,copy] of Object.entries({
+  nl:'Verwijdering niet bevestigd.',fr:'Suppression non confirmée.',
+  en:'Removal unconfirmed.',de:'Entfernung nicht bestätigt.',
+ })){
+  for(const [reply,status] of [[Error('response lost'),409],[{data:undefined,error:null},409],
+   [{data:null,error:{code:'P0001'}},422],[{data:null,error:null},200]]){
+   const f=administrationFixture({taskWrite:{upt_remove_task_assignment:reply}})
+   const req=request(source,{operation:'remove',assignment_id:assignment})
+   req.headers.set('accept-language',locale)
+   const result=await finalOperationsActionResponse(req,f.db,source)
+   assert.equal(result.status,status,locale)
+   assert.deepEqual(f.writes,[['upt_remove_task_assignment',{p_assignment:assignment}]])
+   if(status===409){
+    assert.equal(result.headers.get('cache-control'),'private, no-store')
+    const body=await result.json()
+    assert.equal(body.code,'task_removal_unconfirmed')
+    assert.ok(body.error.startsWith(copy))
+    assert.equal(body.refresh,undefined)
+   }
+  }
+ }
+})
