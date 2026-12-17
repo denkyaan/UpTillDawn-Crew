@@ -11,12 +11,13 @@ import {MakerOverview} from './maker-overview'
 import {MakerLogs} from './maker-logs'
 import {GOD_ENVIRONMENTS,currentGodEnvironment} from '@/lib/god-mode-environments'
 import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLocale} from '@/lib/locale-preferences'
-import {editablePath,summarizeChanges,type SourceChange,type SourceEntry,type SourceTarget} from '@/lib/god-studio'
+import {editablePath,summarizeChanges,STUDIO_REPOSITORY,type SourceChange,type SourceEntry,type SourceTarget} from '@/lib/god-studio'
 import {humanizeAppError} from '@/lib/client-error-message'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {confirmedGodGithubConnectionReply,GOD_GITHUB_CONNECTION_UNCONFIRMED} from '@/lib/god-github-connection-receipt'
 import {confirmedGodSqlCredentialReply} from '@/lib/god-managed-sql'
 import {readGodSourceWorkflowChecks,type GodSourceWorkflowRun} from '@/lib/god-studio-workflow-checks'
+import {readGodProposalSaveReceipt} from '@/lib/god-source-proposal-receipt'
 import {readGodStudioHistory,type GodHistoryCommit as Commit,type GodHistoryPull as Pull} from '@/lib/god-studio-history'
 import {translateGodUi} from '@/lib/ui-translation-catalog-god'
 import {makerIncidentPrompt,pendingMakerIncidents,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
@@ -155,6 +156,12 @@ const githubChangeUnconfirmed={
  en:'The change was not confirmed. Refresh the GitHub status first.',
  de:'Die Änderung ist nicht bestätigt. Aktualisiere zuerst den GitHub-Status.',
 } as const
+const sourceSaveCopy={
+ nl:{unconfirmed:'Opslaan is niet bevestigd. Je concept is behouden.',review:'Controleer open voorstellen',resume:'Ik heb de voorstellen nagekeken'},
+ fr:{unconfirmed:'Enregistrement non confirmé. Votre brouillon a été conservé.',review:'Vérifier les propositions ouvertes',resume:'J’ai vérifié les propositions'},
+ en:{unconfirmed:'Save was not confirmed. Your draft was kept.',review:'Check open proposals',resume:'I checked the proposals'},
+ de:{unconfirmed:'Speichern nicht bestätigt. Dein Entwurf wurde behalten.',review:'Offene Vorschläge prüfen',resume:'Ich habe die Vorschläge geprüft'},
+} as const
 type Proposal={number:number;url:string;sha:string;branch:string}
 type Run=GodSourceWorkflowRun
 type PullChecks={number:number;sha:string}&({state:'loading'|'failed'}|{state:'loaded';runs:Run[]})
@@ -264,6 +271,8 @@ export function GodStudio(){
   const [restore,setRestore]=useState('')
   const requestId=useRef(0)
   const uploadRef=useRef<HTMLInputElement>(null)
+  const [saveNeedsReview,setSaveNeedsReview]=useState(false)
+  const [saveHistoryChecked,setSaveHistoryChecked]=useState(false)
   const [failedImport,setFailedImport]=useState<File|null>(null)
   const changes=Object.entries(drafts).filter(([file,content])=>content===null||!files.some(f=>f.path===file)||content!==originals[file]).map(([file,content])=>({path:file,content}))
   const fileReady=Object.hasOwn(originals,path)||Object.hasOwn(drafts,path)
@@ -291,7 +300,7 @@ export function GodStudio(){
     return true
   }
 
-  async function action(task:()=>Promise<void>){
+  async function action(task:()=>Promise<unknown>){
     if(busy)return
     setBusy(true);setMessage('')
     try{await task()}catch(error){setMessage(humanizeAppError(error))}
@@ -495,10 +504,34 @@ export function GodStudio(){
     setOriginals(current=>({...current,...Object.fromEntries(loaded)}));setDrafts(current=>({...current,...Object.fromEntries(data.changes.map(c=>[c.path,c.content]))}));setTitle(data.title)
   }
   async function save(){
-    const result=await api<{proposal:Proposal}>('/api/god/source',{action:'save',base,title,changes})
-    setProposal(result.proposal);setDrafts({});setTab('versions');setMessage('Codevoorstel opgeslagen. GitHub voert de tests uit. De live app is nog niet gewijzigd.')
-    await loadHistory()
+    if(saveNeedsReview)return
+    const submitted=changes
+    try{
+      const data=await withRequestDeadline(12_000,signal=>api<unknown>('/api/god/source',
+        {action:'save',base,title,changes:submitted},'POST',signal))
+      const receipt=readGodProposalSaveReceipt(data,STUDIO_REPOSITORY)
+      if(!receipt)throw Error('UNCONFIRMED_PROPOSAL')
+      setProposal(receipt)
+      setDrafts(current=>{
+        const remaining={...current}
+        for(const change of submitted)if(remaining[change.path]===change.content)delete remaining[change.path]
+        return remaining
+      })
+      setTab('versions')
+      setMessage('Codevoorstel opgeslagen. GitHub voert de tests uit. De live app is nog niet gewijzigd.')
+      await loadHistory()
+    }catch(error){
+      if(error instanceof MakerRequestError&&[400,401,403,409,428].includes(error.status))throw error
+      setSaveNeedsReview(true);setSaveHistoryChecked(false)
+    }
   }
+  async function checkSaveHistory(){
+    if(await loadHistory()){
+      setSaveHistoryChecked(true)
+      setTab('versions')
+    }else setMessage(historyFailureCopy[locale])
+  }
+
   async function loadPullChecks(pull:Pull){
     const target={number:pull.number,sha:pull.head.sha}
     setPullChecks({...target,state:'loading'})
@@ -518,7 +551,8 @@ export function GodStudio(){
       const verified=readGodStudioHistory(data)
       if(!verified)throw Error('Unconfirmed history')
       setHistory(verified.commits);setPulls(verified.pulls);setHistoryState('ready')
-    }catch{setHistoryState('failed')}
+      return true
+    }catch{setHistoryState('failed');return false}
   }
   async function askAi(){
     if(!fileReady)return
@@ -691,7 +725,12 @@ export function GodStudio(){
       </div>:null)}
     </nav>
     {environment==='production'&&<p className="rounded-xl border border-amber-500/40 p-3 text-sm">{t.warning}</p>}
-    {message&&<p role="status" className="whitespace-pre-wrap rounded-xl border border-violet-500/40 p-3 text-sm">{message}</p>}
+        {saveNeedsReview&&environment===localEnvironment&&<div className="flex flex-wrap items-center gap-2">
+      <p role="alert" data-no-translate className="text-sm">{sourceSaveCopy[locale].unconfirmed}</p>
+      <button type="button" disabled={busy} onClick={()=>void action(checkSaveHistory)} className="rounded border px-3 py-2 text-sm">{sourceSaveCopy[locale].review}</button>
+      {tab==='versions'&&saveHistoryChecked&&historyState==='ready'&&<button type="button" disabled={busy} onClick={()=>{setSaveNeedsReview(false);setSaveHistoryChecked(false);setTab('source')}} className="rounded border px-3 py-2 text-sm">{sourceSaveCopy[locale].resume}</button>}
+    </div>}
+{message&&<p role="status" className="whitespace-pre-wrap rounded-xl border border-violet-500/40 p-3 text-sm">{message}</p>}
     {environment!==localEnvironment&&tab!=='overview'&&tab!=='logs'?<section className="rounded-xl border border-amber-500/50 p-5">
       <a href={GOD_ENVIRONMENTS[environment].origin+'/god-mode'} className="font-bold text-violet-400 underline">{GOD_ENVIRONMENTS[environment].label}</a>
       <p className="mt-2 text-sm text-muted-foreground">{t.warning}</p>
@@ -794,7 +833,7 @@ export function GodStudio(){
         <button type="button" disabled={busy||!base||fileRead?.path===path&&fileRead.state==='loading'} onClick={()=>void open(path,line)} className="rounded border px-3 py-2 text-sm">{sourceFileCopy[locale].retry}</button>
       </div>:drafts[path]===null?<div className="rounded-xl border border-red-500 p-4">Bestand gemarkeerd voor verwijdering. <button onClick={()=>setDrafts(current=>{const next={...current};delete next[path];return next})} className="underline">Ongedaan maken</button></div>:<CodeEditor key={path} path={path} line={line} value={value} onChange={content=>{if(pinManualBase())setDrafts(current=>({...current,[path]:content}))}} readOnly={busy}/>}</>:<div className="grid min-h-80 place-items-center rounded-xl border border-dashed p-6 text-center text-muted-foreground">Open een bestand of kies een knop onder Knoppen & onderdelen.</div>}</section></div>
       <section className="space-y-3 rounded-xl border p-4"><h2 className="font-black">AI-programmeur</h2><p className="text-sm text-muted-foreground">De AI krijgt het geopende bestand en je gewijzigde bestanden. Open aanvullende bestanden en bewerk ze in het concept om die context mee te geven. Voorstellen worden nooit automatisch gepubliceerd.</p><textarea aria-label="Codeopdracht aan AI" rows={3} value={aiPrompt} onChange={e=>setAiPrompt(e.target.value)} placeholder="Voeg een knop toe die… / Verander deze workflow zodat…" className="w-full rounded-xl border bg-background p-3"/><button disabled={busy||!path||!fileReady||!aiPrompt.trim()} onClick={()=>void action(askAi)} className="rounded-xl bg-violet-600 px-4 py-2 font-bold text-white disabled:opacity-50">Codevoorstel maken</button>{aiReply&&<div className="space-y-3"><p className="whitespace-pre-wrap text-sm">{aiReply.answer}</p>{aiReply.changes.map(c=><details key={c.path} className="rounded border p-2"><summary>{c.content===null?'Verwijderen':'Wijzigen'}: {c.path}</summary><pre className="max-h-64 overflow-auto text-xs">{c.content??'Bestand verwijderen'}</pre></details>)}<button disabled={busy||!aiReply.changes.length} onClick={()=>void action(applyAi)} className="rounded border px-4 py-2">Voorstel in concept overnemen</button></div>}</section>
-      {changes.length>0&&<section className="space-y-3 rounded-xl border border-amber-500/40 p-4"><h2 className="font-black">Wijzigingen controleren</h2>{changes.map(change=>{const diff=summarizeChanges(originals[change.path]||'',change.content||'');return <details key={change.path} className="rounded border p-3"><summary className="break-all font-mono text-xs">{change.content===null?'Verwijderen':files.some(f=>f.path===change.path)?'Wijzigen':'Toevoegen'} · {change.path}</summary><p className="mt-2 text-xs">Vanaf regel {diff.line}</p><pre className="max-h-60 overflow-auto text-xs text-red-400">{diff.removed.map(l=>'- '+l).join('\n')}</pre><pre className="max-h-60 overflow-auto text-xs text-green-400">{diff.added.map(l=>'+ '+l).join('\n')}</pre></details>})}<input aria-label="Beschrijving codewijziging" value={title} onChange={e=>setTitle(e.target.value)} placeholder="Beschrijf wat je verandert" className="w-full rounded-xl border bg-background p-3"/><button disabled={busy||title.trim().length<3||!connected} onClick={()=>void action(save)} className="rounded-xl bg-violet-600 px-5 py-3 font-black text-white disabled:opacity-50">Concept opslaan & tests starten</button>{!connected&&<p className="text-sm">Verbind GitHub onder Koppelingen om code op te slaan.</p>}</section>}
+      {changes.length>0&&<section className="space-y-3 rounded-xl border border-amber-500/40 p-4"><h2 className="font-black">Wijzigingen controleren</h2>{changes.map(change=>{const diff=summarizeChanges(originals[change.path]||'',change.content||'');return <details key={change.path} className="rounded border p-3"><summary className="break-all font-mono text-xs">{change.content===null?'Verwijderen':files.some(f=>f.path===change.path)?'Wijzigen':'Toevoegen'} · {change.path}</summary><p className="mt-2 text-xs">Vanaf regel {diff.line}</p><pre className="max-h-60 overflow-auto text-xs text-red-400">{diff.removed.map(l=>'- '+l).join('\n')}</pre><pre className="max-h-60 overflow-auto text-xs text-green-400">{diff.added.map(l=>'+ '+l).join('\n')}</pre></details>})}<input aria-label="Beschrijving codewijziging" value={title} onChange={e=>setTitle(e.target.value)} placeholder="Beschrijf wat je verandert" className="w-full rounded-xl border bg-background p-3"/><button disabled={busy||saveNeedsReview||title.trim().length<3||!connected} onClick={()=>void action(save)} className="rounded-xl bg-violet-600 px-5 py-3 font-black text-white disabled:opacity-50">Concept opslaan & tests starten</button>{!connected&&<p className="text-sm">Verbind GitHub onder Koppelingen om code op te slaan.</p>}</section>}
     </div>}
     {tab==='elements'&&<section className="space-y-4"><h2 className="text-xl font-black">Van knop naar programmering</h2><p className="text-sm text-muted-foreground">Selecteer een knop, invoerveld, formulier of functie. De editor opent het bijbehorende bestand en de regel.</p><div className="flex flex-wrap gap-2"><input aria-label="Pagina inspecteren" value={previewPath} onChange={e=>setPreviewPath(e.target.value)} className="min-w-0 flex-1 rounded-xl border bg-background p-3"/><button onClick={()=>{if(!previewPath.startsWith('/')||previewPath.startsWith('//')||previewPath.startsWith('/god-mode')){setMessage('Gebruik een intern app-pad, bijvoorbeeld /events.');return}setPreview(previewPath)}} className="rounded-xl border px-4 py-2">Pagina inspecteren</button><select aria-label="Schermbreedte" value={previewWidth} onChange={e=>setPreviewWidth(e.target.value)} className="rounded-xl border bg-background p-2"><option value="100%">Desktop</option><option value="390px">Mobiel</option><option value="768px">Tablet</option></select></div>{preview&&<div className="overflow-auto rounded-xl border bg-zinc-950 p-2"><p className="p-2 text-xs text-zinc-400">Selectiestand: klikken selecteert een onderdeel. De pagina toont je huidige gewone app-sessie; meld daar eerst aan als dat nodig is.</p><iframe title="App onderdelen selecteren" src={preview} onLoad={e=>inspectFrame(e.currentTarget)} className="mx-auto h-[55vh] max-w-full bg-white" style={{width:previewWidth}}/></div>}<input aria-label="Onderdeel zoeken" value={elementSearch} onChange={e=>setElementSearch(e.target.value)} placeholder="Zoek knoptekst, functienaam of bestand…" className="w-full rounded-xl border bg-background p-3"/><div className="max-h-[65vh] space-y-2 overflow-auto">{indexed.map((t,i)=><button key={`${t.file}:${t.line}:${i}`} disabled={!base} onClick={()=>void open(t.file,t.line)} className="block w-full rounded-xl border p-3 text-left hover:border-violet-500"><span className="text-xs font-bold text-violet-400">{t.kind}</span><p className="break-words text-sm">{t.label||t.handler}</p><p className="mt-1 break-all font-mono text-xs text-muted-foreground">{t.file}:{t.line} {t.handler}</p></button>)}</div></section>}
     {tab==='data'&&<GodDataEditor locale={locale}/>}

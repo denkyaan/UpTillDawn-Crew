@@ -21,3 +21,15 @@ export function confirmedGodProposalPull(value:unknown,repository:string,branch:
   base?.ref!=='main'||record(base.repo)?.full_name!==repository)return null
  return {number,url}
 }
+
+export function readGodProposalSaveReceipt(input:unknown,repository:string){
+ const envelope=record(input)
+ const proposal=record(envelope?.proposal)
+ if(envelope?.ok!==true||!proposal)return null
+ const {number,url,sha,branch}=proposal
+ if(typeof number!=='number'||!Number.isSafeInteger(number)||number<1||
+  url!=='https://github.com/'+repository+'/pull/'+number||
+  typeof sha!=='string'||!/^[a-f0-9]{40}$/.test(sha)||
+  typeof branch!=='string'||!/^god-mode\/\d{13}-[a-f0-9]{8}$/.test(branch))return null
+ return {number,url,sha,branch}
+}
