@@ -1,8 +1,14 @@
+import {readProviderMappingRows,type ProviderMappingRow} from './provider-event-mapping.ts'
+
 const fields='id,provider,external_event_id,event_id,enabled,created_at'
 const pageSize=200
 const limit=2000
-type MappingRow={id:string;provider:string;external_event_id:string;event_id:string;enabled:boolean;created_at:string}
-type Page={data:ReadonlyArray<MappingRow>|null;error:unknown;count:number|null}
+type MappingRow=ProviderMappingRow&{created_at:string}
+function hasRecordedTimestamp(row:ProviderMappingRow):row is MappingRow{
+ const timestamp=(row as {created_at?:unknown}).created_at
+ return typeof timestamp==='string'&&Number.isFinite(Date.parse(timestamp))
+}
+type Page={data:unknown;error:unknown;count:number|null}
 type Query={
  order(column:'created_at'|'id',options:{ascending:false}):Query
  range(from:number,to:number):PromiseLike<Page>
@@ -21,12 +27,14 @@ export async function readProviderMappingSnapshot(db:MappingClient):Promise<Mapp
   for(let offset=0;offset<limit;offset+=pageSize){
    const {data,error,count}=await db.from('admin_provider_event_mappings').select(fields,{count:'exact'})
     .order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+pageSize-1)
-   if(error||!data||count===null||!Number.isSafeInteger(count)||count<0||count>limit)return null
+   if(error||count===null||!Number.isSafeInteger(count)||count<0||count>limit)return null
+   const page=readProviderMappingRows(data)
    expected??=count
-   if(count!==expected||data.length!==Math.min(pageSize,expected-offset))return null
-   for(const row of data){
-    if(!row||typeof row.id!=='string'||ids.has(row.id))return null
-    ids.add(row.id)
+   if(page===null||count!==expected||page.length!==Math.min(pageSize,expected-offset))return null
+   for(const row of page){
+    const id=row.id.toLowerCase()
+    if(!hasRecordedTimestamp(row)||ids.has(id))return null
+    ids.add(id)
     rows.push(row)
    }
    if(rows.length===expected)return rows

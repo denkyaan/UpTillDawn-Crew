@@ -81,6 +81,14 @@ test("provider mappings include older active entries and refuse incomplete or dr
   assert.deepEqual(await refused.json(),{error:"mapping_read_failed"})
  }
 })
+test("provider mappings never return malformed stored rows as available",async()=>{
+ for(const patch of [{id:"invalid"},{provider:"unknown"},{external_event_id:null},{event_id:"invalid"},{enabled:"false"},{created_at:"invalid"}]){
+  const malformed=dbFixture({mappingsResult:[{...mappings[0],...patch}]})
+  const response=await administrationReportResponse(malformed.db,"provider-mappings",origin)
+  assert.equal(response.status,503,JSON.stringify(patch))
+  assert.deepEqual(await response.json(),{error:"mapping_read_failed"})
+ }
+})
 test("provider reconciliation report and BOTH CSV variants retain source outputs byte-for-byte",async()=>{
  const expected=reportProviderTransactions(payments)
  for(const [query,filename,csv] of [

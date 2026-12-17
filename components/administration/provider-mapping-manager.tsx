@@ -3,7 +3,7 @@
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {useEffect,useRef,useState} from "react"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
-type Mapping={id:string;provider:"eventix"|"sumup"|"eventpay";external_event_id:string;event_id:string;enabled:boolean}
+import {readProviderMappingRows,type ProviderMappingRow as Mapping} from "@/lib/administration/provider-event-mapping"
 type EventChoice={id:string;name:string}
 const providerNames={eventix:"Eventix",sumup:"SumUp",eventpay:"EventPay"} as const
 const copy={
@@ -16,8 +16,9 @@ async function getMappings(signal:AbortSignal){
  const response=await fetch("/api/administration/provider-mappings",{cache:"no-store",signal})
  if(!response.ok)throw Error()
  const data=await response.json()
- if(!Array.isArray(data.mappings))throw Error()
- return data
+ const mappings=readProviderMappingRows(data?.mappings)
+ if(mappings===null)throw Error()
+ return {mappings,canActivate:data.canActivate===true}
 }
 export default function ProviderMappingManager({locale,events}:{locale:SupportedUiLocale;events:EventChoice[]}){
  const t=copy[locale], [mappings,setMappings]=useState<Mapping[]>([]),[provider,setProvider]=useState<"eventix"|"sumup"|"eventpay">("eventix"),[eventId,setEventId]=useState(events[0]?.id??""),[externalEventId,setExternalEventId]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(false),[readFailed,setReadFailed]=useState(false),[canActivate,setCanActivate]=useState(false)

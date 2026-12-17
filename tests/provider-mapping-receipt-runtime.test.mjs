@@ -13,7 +13,7 @@ const hooks=registerHooks({resolve(id,context,next){
  }
  return next(id,context)
 }})
-const [{POST},{PATCH}]=await Promise.all(sources.map(source=>import(source))).finally(()=>hooks.deregister())
+const [{GET,POST},{PATCH}]=await Promise.all(sources.map(source=>import(source))).finally(()=>hooks.deregister())
 
 const actor='123e4567-e89b-42d3-a456-426614174001',event='123e4567-e89b-42d3-a456-426614174002'
 const mapping='123e4567-e89b-42d3-a456-426614174003',another='123e4567-e89b-42d3-a456-426614174004'
@@ -78,5 +78,26 @@ test('both runtimes bound streamed mapping payload bytes before accessing data',
   assert.deepEqual(await attempt(runtime,{method,body:tooLarge}),{
    status:413,data:{error:'payload_too_large'},changes:[]
   })
+ }
+})
+
+test('Next reports unavailable instead of serving unreadable provider mappings',async()=>{
+ const good={...created,created_at:'2026-11-22T11:00:00Z'}
+ for(const rows of [[],[good],[null],[{...good,enabled:'false'}],[{...good,provider:'unknown'}]]){
+  let reads=0
+  const chain={order:()=>chain,range:async()=>{reads++;return {data:rows,count:rows.length,error:null}}}
+  globalThis.mappingFixture={ok:true,db:{from(table){assert.equal(table,'admin_provider_event_mappings');return {select:()=>chain}}}}
+  try{
+   const response=await GET()
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+   assert.equal(reads,1)
+   if(rows.length===0||rows[0]===good){
+    assert.equal(response.status,200)
+    assert.deepEqual(await response.json(),{mappings:rows,canActivate:true})
+   }else{
+    assert.equal(response.status,503)
+    assert.deepEqual(await response.json(),{error:'mapping_read_failed'})
+   }
+  }finally{delete globalThis.mappingFixture}
  }
 })
