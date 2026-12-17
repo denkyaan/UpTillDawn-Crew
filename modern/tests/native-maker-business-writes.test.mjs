@@ -195,6 +195,13 @@ test("Maker report closure requires latest successful Main deploy strictly newer
   const conflict=await run(changed,"report",request("/api/god/error-reports","POST",payload))
   assert.equal(conflict.status,409,'a recurrence after the earlier read cannot be acknowledged as a repair')
   assert.equal(changed.calls.filter(x=>x.name==="upt_god_error_report_resolve_verified").length,1)
+  for(const outcome of [{stillCurrent:null},{stillCurrent:"true"},{changeError:{message:"synthetic connection failure"}}]){
+   const unknown=fixture(outcome)
+   const result=await run(unknown,"report",request("/api/god/error-reports","POST",payload))
+   assert.equal(result.status,503,"uncertain transport is not an authoritative changed-report decision")
+   assert.equal((await result.json()).code,"maker_report_unconfirmed")
+   assert.equal(unknown.calls.filter(x=>x.name==="upt_god_error_report_resolve_verified").length,1)
+  }
   auditOnly=true
   const skipped=fixture()
   assert.equal((await run(skipped,"report",request("/api/god/error-reports","POST",payload))).status,409)

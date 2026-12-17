@@ -10,16 +10,16 @@ const mocked={
  export const studioBody=request=>request.json()
  export const studioResponse=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}})
  export const studioFailure=error=>studioResponse({error:error instanceof StudioError?error.message:'generic'},error instanceof StudioError?error.status:500)
- export const studioManagedGitHubEnv=()=>{throw Error('Unexpected config')}
- export const studioPublicRepositoryReader=()=>{throw Error('Unexpected provider request')}
+ export const studioManagedGitHubEnv=()=>({})
+ export const studioPublicRepositoryReader=()=>({read:()=>{throw Error('Unexpected provider request')}})
  `,
- '@/lib/god-managed-github-read':"export function godEvidenceReadCredential(){throw Error('Unexpected credential read')}",
- '@/lib/god-mode-environments':"export function currentGodEnvironment(){throw Error('Unexpected environment')}",
+ '@/lib/god-managed-github-read':"export function godEvidenceReadCredential(){return {managed:true,credential:undefined}}",
+ '@/lib/god-mode-environments':"export function currentGodEnvironment(){return 'main'}",
  '@/lib/god-mode-resolution-evidence':`
  export class IncidentReleaseReadError extends Error{}
- export const evaluateReleaseEvidence=()=>{throw Error('Unexpected evidence check')}
- export const readIncidentDeploymentEvidence=evaluateReleaseEvidence
- export const verifiedIncidentNote=evaluateReleaseEvidence
+ export const evaluateReleaseEvidence=({sha})=>({ok:true,runId:123,environment:'main',sha})
+ export const readIncidentDeploymentEvidence=()=>({})
+ export const verifiedIncidentNote=note=>note
  `,
 }
 const hook=registerHooks({resolve(id,s,next){
@@ -100,4 +100,49 @@ test('cancelled Maker write or confirmation stops waiting without replaying',asy
   assert.equal(signal.aborted,true)
   assert.deepEqual(calls,pending===write[0]?[write]:[write,read])
  }
+})
+
+test('original Maker closure distinguishes a confirmed write, an explicit conflict and an unknown outcome',async t=>{
+ t.after(()=>delete globalThis.godWorkingReportFixture)
+ const make=(signal)=>new Request('https://fixture.invalid/api/god/error-reports',{
+  method:'POST',headers:{'Content-Type':'application/json'},signal,
+  body:JSON.stringify({action:'resolve',reportId:id,note:'Synthetic retest completed in the expected workspace.',sha:'a'.repeat(40)})
+ })
+ for(const [data,error,status,code] of [
+  [true,null,200,undefined],[false,null,409,'maker_report_changed'],[null,null,503,'maker_report_unconfirmed'],
+  [true,{message:'private detail'},503,'maker_report_unconfirmed'],['true',null,503,'maker_report_unconfirmed'],
+ ]){
+  const calls=[]
+  globalThis.godWorkingReportFixture={authorize:async()=>({token:'signed fixture',client:{rpc(name,args){
+   calls.push(name)
+   const result=Promise.resolve(name==='upt_god_open_error_report'?{data:confirmed,error:null}:{data,error})
+   if(name!=='upt_god_open_error_report'){
+    assert.equal(name,'upt_god_error_report_resolve_verified')
+    assert.deepEqual([args.p_report,args.p_expected_last_reported_at,args.p_expected_reported_count],[id,date,1])
+   }
+   return Object.assign(result,{retry(value){assert.equal(value,false);return result},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return result}})
+  }}})}
+  const response=await POST(make())
+  assert.equal(response.status,status)
+  const output=await response.json()
+  assert.equal(output.code,code)
+  assert.equal(output.ok,status===200?true:undefined)
+  assert.doesNotMatch(JSON.stringify(output),/private detail/)
+  assert.deepEqual(calls,['upt_god_open_error_report','upt_god_error_report_resolve_verified'])
+ }
+ const controller=new AbortController(),calls=[]
+ let enter,writeSignal
+ const started=new Promise(resolve=>{enter=resolve})
+ globalThis.godWorkingReportFixture={authorize:async()=>({token:'signed fixture',client:{rpc(name){
+  calls.push(name)
+  if(name==='upt_god_open_error_report')return Promise.resolve({data:confirmed,error:null})
+  const pending=new Promise(()=>{})
+  return Object.assign(pending,{retry(value){assert.equal(value,false);return pending},abortSignal(signal){writeSignal=signal;enter();return pending}})
+ }}})}
+ const result=POST(make(controller.signal))
+ await started
+ controller.abort()
+ assert.equal((await result).status,503)
+ assert.equal(writeSignal.aborted,true)
+ assert.deepEqual(calls,['upt_god_open_error_report','upt_god_error_report_resolve_verified'])
 })

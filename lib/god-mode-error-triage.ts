@@ -125,3 +125,16 @@ export async function confirmMakerWorking(
   return makerWorkingReceiptStatus(await readMakerReport(read,parent),expected)
  }catch{return 503}
 }
+
+/** Only an explicit database decision is authoritative; never replay a closure write. */
+export async function confirmMakerClosure(parent:AbortSignal,write:()=>MakerRead):Promise<200|409|503>{
+ try{
+  const result=await withRequestDeadline(4500,signal=>{
+   const call=write()
+   const once=call.retry?.(false)??call
+   return once.abortSignal?.(signal)??once
+  },parent)
+  if(result?.error!==null)return 503
+  return result.data===true?200:result.data===false?409:503
+ }catch{return 503}
+}

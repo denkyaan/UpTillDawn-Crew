@@ -1,4 +1,4 @@
-import {makerReportListLimit,readMakerReport,confirmMakerWorking,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
+import {makerReportListLimit,readMakerReport,confirmMakerWorking,confirmMakerClosure,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
 import { z } from 'zod'
 import { authorizeStudio, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
 import {godEvidenceReadCredential} from '@/lib/god-managed-github-read'
@@ -61,14 +61,14 @@ export async function POST(request:Request){
     const release=await readIncidentDeploymentEvidence(environment,path=>reader.read(path))
     const evidence=evaluateReleaseEvidence({environment,sha:body.sha,report,...release})
     if(!evidence.ok)throw new StudioError(evidence.reason,409)
-    const {data:closed,error}=await context.client.rpc('upt_god_error_report_resolve_verified',{
+    const closure=await confirmMakerClosure(request.signal,()=>context.client.rpc('upt_god_error_report_resolve_verified',{
       p_token:context.token,
       p_report:body.reportId,
       p_note:verifiedIncidentNote(body.note,evidence),
       p_expected_last_reported_at:report.last_reported_at,
       p_expected_reported_count:report.reported_count,
-    })
-    if(error||closed!==true)return studioResponse({error:'Het foutrapport is intussen gewijzigd of de afsluiting is niet bevestigd. Vernieuw de status.',code:'maker_report_changed'},409)
+    }))
+    if(closure!==200)return studioResponse({error:'Het foutrapport is intussen gewijzigd of de afsluiting is niet bevestigd. Vernieuw de status.',code:closure===409?'maker_report_changed':'maker_report_unconfirmed'},closure)
     return studioResponse({ok:true,reportId:body.reportId,evidence:{sha:evidence.sha,runId:evidence.runId,environment,...(evidence.runAttempt?{runAttempt:evidence.runAttempt}:{})}})
   }catch(error){
     if(error instanceof IncidentReleaseReadError)return studioResponse({error:error.message},503)

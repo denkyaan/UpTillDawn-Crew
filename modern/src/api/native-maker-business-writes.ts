@@ -2,7 +2,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmGodGithubConnectionWrite,GOD_GITHUB_CONNECTION_UNCONFIRMED} from "../../../lib/god-github-connection-receipt.ts"
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {godAutomationRuleArgs,godAutomationRuleFields,parseGodAutomationRuleUpdate} from "../../../lib/god-automation-rule-update.ts"
-import {confirmMakerWorking,readMakerReport,validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
+import {confirmMakerWorking,confirmMakerClosure,readMakerReport,validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
 import {ManagedGodGitHubError} from "../../../lib/god-github-installation.ts"
 import {godEvidenceReadCredential,type ManagedGodGitHubBindings} from "../../../lib/god-managed-github-read.ts"
@@ -119,11 +119,11 @@ async function errorReport(db:SupabaseClient,token:string,request:Request,env:Bu
   environment:"main",sha:input.sha,report,...release
  })
  if(!evidence.ok)throw new SourceError(evidence.reason,409)
- const {data:closed,error}=await db.rpc("upt_god_error_report_resolve_verified",{
+ const closure=await confirmMakerClosure(request.signal,()=>db.rpc("upt_god_error_report_resolve_verified",{
   p_token:token,p_report:input.reportId,p_note:verifiedIncidentNote(input.note,evidence),
   p_expected_last_reported_at:report.last_reported_at,p_expected_reported_count:report.reported_count,
- })
- if(error||closed!==true)return reply({error:"Het foutrapport is intussen gewijzigd of de afsluiting is niet bevestigd. Vernieuw de status.",code:"maker_report_changed"},409)
+ }))
+ if(closure!==200)return reply({error:"Het foutrapport is intussen gewijzigd of de afsluiting is niet bevestigd. Vernieuw de status.",code:closure===409?"maker_report_changed":"maker_report_unconfirmed"},closure)
  return reply({ok:true,reportId:input.reportId,evidence:{sha:evidence.sha,runId:evidence.runId,environment:"main"}})
 }
 async function connection(db:SupabaseClient,token:string,request:Request,disconnect:boolean){
