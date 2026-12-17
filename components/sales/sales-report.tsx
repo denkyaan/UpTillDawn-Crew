@@ -20,6 +20,8 @@ import {integrationServicesForWorkspace} from '@/lib/administration/integration-
 import {ExternalServicesReadiness} from '@/components/admin/external-services-readiness'
 import {PriceListSaveForm} from '@/components/sales/price-list-save-form'
 import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
+import {VerifiedXlsxDownload} from '@/components/administration/verified-xlsx-download'
+import {salesExportFilename} from '@/lib/sales/sales-export-scope'
 import {ReloadRegisterReport} from '@/components/sales/reload-register-report'
 import {parseOwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
 import {SalesPriceListFiles} from '@/components/sales/price-list-files'
@@ -437,9 +439,9 @@ export async function SalesReport({
       <p id="sales-open-event-help" className="text-sm text-muted-foreground">{salesCopy.eventHelp}</p>
       {isAdmin&&selected&&canShowSales&&<div className="space-y-1">
         <div data-no-translate>
-          <a className="underline" aria-describedby="sales-export-help" download data-sales-export
-            href={'/api/uptilldawn/sales-export?'+new URLSearchParams({event:selected.id,...(selectedWorkplaceId?{workplace:selectedWorkplaceId}:{})})}>
-            {selectedWorkplaceId?deskExportCopy[0]:sourceCopy.export}</a>
+          <VerifiedXlsxDownload locale={locale} className="underline" describedBy="sales-export-help" salesExport
+            filename={salesExportFilename(selected.id,selectedWorkplaceId||null)} href={'/api/uptilldawn/sales-export?'+new URLSearchParams({event:selected.id,...(selectedWorkplaceId?{workplace:selectedWorkplaceId}:{})})}>
+            {selectedWorkplaceId?deskExportCopy[0]:sourceCopy.export}</VerifiedXlsxDownload>
           <p id="sales-export-help" className="text-sm text-muted-foreground">{selectedWorkplaceId?deskExportCopy[1]:sourceCopy.exportScope}</p>
         </div>
         {selectedWorkplaceId&&<>

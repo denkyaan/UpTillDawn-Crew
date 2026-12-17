@@ -1,3 +1,4 @@
+import {VerifiedXlsxDownload} from '@/components/administration/verified-xlsx-download'
 import {readAutomationRuns,readAutomationTasks} from "@/lib/administration/automation-observations"
 import {PayrollDownload} from '@/components/administration/payroll-download'
 import {operationalClock} from '@/lib/events/operational-clock'
@@ -253,7 +254,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
   return <main className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
    {moduleHeading(adminModule.title[locale],intro[locale],locale,adminTool)}
    {payrollSection(locale,payrollEvents.error?null:payrollEvents.data,page,route)}
-   {canUseAdminTools&&<a href="/api/uptilldawn/export" className="inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:'Uren exporteren (Excel)',fr:'Exporter les heures (Excel)',en:'Export work hours (Excel)',de:'Arbeitsstunden exportieren (Excel)'} as const)[locale]}</a>}
+   {canUseAdminTools&&<VerifiedXlsxDownload href="/api/uptilldawn/export" filename="uptilldawn-uren.xlsx" locale={locale} className="rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:'Uren exporteren (Excel)',fr:'Exporter les heures (Excel)',en:'Export work hours (Excel)',de:'Arbeitsstunden exportieren (Excel)'} as const)[locale]}</VerifiedXlsxDownload>}
   </main>
  }
  const parsedPage=Number(requestedPage)

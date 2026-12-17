@@ -1,10 +1,12 @@
 'use client'
 
+import {confirmedExportBlob} from '../../lib/administration/export-download'
 import {useEffect,useRef,useState,type MouseEvent,type ReactNode} from 'react'
 
 type Copy={unavailable:string;loading:string;empty?:string;tooLarge?:string}
 
-export function VerifiedCsvDownload({href,filename,emptyError,timeoutMs,className,copy,children}:{
+export function VerifiedFileDownload({href,filename,format='csv',emptyError,timeoutMs,className,copy,children,describedBy,salesExport}:{
+ format?:'csv'|'xlsx';describedBy?:string;salesExport?:boolean
  href:string;filename:string;emptyError?:string;timeoutMs:number;className:string;copy:Copy;children:ReactNode
 }){
  const current=useRef<AbortController|null>(null)
@@ -25,10 +27,9 @@ export function VerifiedCsvDownload({href,filename,emptyError,timeoutMs,classNam
     result='tooLarge'
    }else if(response.status===422&&copy.empty&&emptyError){
     if((await response.json())?.error===emptyError)result='empty'
-   }else if(response.ok&&response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()==='text/csv'&&
-    response.headers.get('content-disposition')==='attachment; filename="'+filename+'"'){
-    const file=await response.blob()
-    if(current.current===controller&&!controller.signal.aborted&&file.size>0){
+   }else{
+    const file=await confirmedExportBlob(response,filename,format)
+    if(current.current===controller&&!controller.signal.aborted&&file){
      const url=URL.createObjectURL(file)
      const link=document.createElement('a')
      link.href=url
@@ -45,7 +46,9 @@ export function VerifiedCsvDownload({href,filename,emptyError,timeoutMs,classNam
   }
  }
  return <div className="space-y-1">
-  <a href={href} className={className+" inline-block"} onClick={download} aria-busy={state==='loading'}>{children}</a>
+  <a href={href} className={className+" inline-block"} onClick={download} aria-describedby={describedBy} data-sales-export={salesExport?true:undefined} aria-busy={state==='loading'}>{children}</a>
   {state!=='idle'&&<p data-no-translate className="text-sm text-muted-foreground" role={state==='loading'?'status':'alert'}>{copy[state]}</p>}
  </div>
 }
+
+export const VerifiedCsvDownload=VerifiedFileDownload
