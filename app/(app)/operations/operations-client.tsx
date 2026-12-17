@@ -13,6 +13,7 @@ import { lateMinutes, noShowGraceMinutes } from '@/lib/no-show-policy'
 import {findOperationalAlertApproval,operationalAlertFollowup,operationalAlertPhase} from '@/lib/operations-alert-followup'
 import {operationsAlertHref,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from '@/lib/locale-preferences'
+import {operationalWriteOutcome} from '@/lib/crew-operational-write-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {operationalClock} from '@/lib/events/operational-clock'
 import {parseBrusselsRosterTime,RosterTimeError,type BrusselsClockOccurrence} from '@/lib/administration/roster-local-time'
@@ -31,6 +32,15 @@ const approvalReasonCopy={
  de:['Ablehnungsgrund','Nur erforderlich, wenn du den Antrag ablehnst.'],
 } satisfies Record<SupportedUiLocale,readonly [string,string]>
 
+const attendanceCopy={
+ nl:{unknown:'Beslissing niet bevestigd. Controleer eerst de status.',check:'Status controleren',failed:'De server heeft deze beslissing geweigerd.',pending:'De aanvraag staat nog open. Je kunt opnieuw beslissen.',approved:'Goedgekeurd.',rejected:'Afgewezen.'},
+ en:{unknown:'Decision not confirmed. Check its status first.',check:'Check status',failed:'The server rejected this decision.',pending:'The request is still pending. You can decide again.',approved:'Approved.',rejected:'Rejected.'},
+ fr:{unknown:'Décision non confirmée. Vérifiez d’abord son statut.',check:'Vérifier le statut',failed:'Le serveur a refusé cette décision.',pending:'La demande est toujours en attente. Vous pouvez statuer à nouveau.',approved:'Approuvée.',rejected:'Refusée.'},
+ de:{unknown:'Entscheidung nicht bestätigt. Prüfe zuerst den Status.',check:'Status prüfen',failed:'Der Server hat diese Entscheidung abgelehnt.',pending:'Der Antrag ist noch offen. Du kannst erneut entscheiden.',approved:'Genehmigt.',rejected:'Abgelehnt.'},
+} as const
+type AttendanceFeedback=Exclude<keyof typeof attendanceCopy.nl,'check'>
+type AttendanceRequest=Pick<Tables<'check_ins'>,'id'|'user_id'|'event_id'|'workplace_id'>&{kind:'in'|'out'}
+
 type Summary=Database['public']['Functions']['upt_work_session_time_summary']['Returns'][number]
 type CrewMember={id:string;full_name:string|null;phone_number:string|null;profile_photo_url:string|null}
 type OperationalAlert=Database['public']['Functions']['upt_operational_alerts']['Returns'][number]
@@ -43,6 +53,10 @@ export default function OperationsClient(p:Props){
  const router=useRouter();const [busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejectionReasons,setRejectionReasons]=useState<Record<string,string>>({}),[alertNow,setAlertNow]=useState(0)
  const s=useMemo(()=>createClient(),[])
  const driverWriteBusy=useRef(false)
+ const attendanceBusy=useRef(false)
+ const attendanceHold=useRef(new Set<string>())
+ const [attendance,setAttendance]=useState<Record<string,AttendanceFeedback>>({})
+ const markAttendance=(key:string,feedback:AttendanceFeedback)=>setAttendance(old=>({...old,[key]:feedback}))
  const [followupLocale,setFollowupLocale]=useState<SupportedUiLocale>('nl')
  useEffect(()=>{const apply=()=>setFollowupLocale(activeUiLocale());apply();window.addEventListener(LANGUAGE_APPLIED_EVENT,apply);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,apply)},[])
  useEffect(()=>{const first=window.setTimeout(()=>setAlertNow(Date.now()),0);return()=>window.clearTimeout(first)},[])
@@ -93,15 +107,40 @@ export default function OperationsClient(p:Props){
   }finally{driverWriteBusy.current=false;setBusy(false);if(refresh)router.refresh()}
  }
  async function work(type:string,payload:Record<string,string>){await enqueue(p.userId,type,payload);setMsg('Actie bewaard. Alleen de bevestigde serverstatus geldt.')}
- async function decide(kind:'in'|'out',id:string,approve:boolean){
-  const notes=(rejectionReasons[id]||'').trim()
-  if(!approve&&!notes){setMsg('Vul eerst een reden voor de afwijzing in.');return}
-  const result=kind==='in'
-   ?await s.rpc('upt_decide_check_in',{p_check_in:id,p_approve:approve,p_notes:notes||undefined})
-   :await s.rpc('upt_decide_check_out',{p_check_out:id,p_approve:approve,p_notes:notes||undefined})
-  if(result.error)throw result.error
-  if(!approve)setRejectionReasons(current=>({...current,[id]:''}))
-  setMsg(approve?'Goedgekeurd. De effectieve tijd is automatisch toegepast.':'Afgewezen. Het personeelslid ontvangt de reden en moet opnieuw aanvragen.')
+ async function decide({kind,id}:AttendanceRequest,approve:boolean){
+  const key=kind+':'+id,notes=(rejectionReasons[id]||'').trim()
+  if(busy||attendanceBusy.current||attendanceHold.current.has(key)||(!approve&&!notes))return
+  attendanceBusy.current=true;setBusy(true);setMsg('')
+  try{
+   const response=await withRequestDeadline(10_000,signal=>(kind==='in'
+    ?s.rpc('upt_decide_check_in',{p_check_in:id,p_approve:approve,p_notes:notes||undefined})
+    :s.rpc('upt_decide_check_out',{p_check_out:id,p_approve:approve,p_notes:notes||undefined})).retry(false).abortSignal(signal)).catch(()=>null)
+   const outcome=operationalWriteOutcome(response,id)
+   if(outcome==='rejected'){markAttendance(key,'failed');return}
+   attendanceHold.current.add(key)
+   if(outcome==='unconfirmed'){markAttendance(key,'unknown');return}
+   const status=approve?'approved':'rejected'
+   markAttendance(key,status);setMsg(attendanceCopy[followupLocale][status])
+   if(!approve)setRejectionReasons(current=>({...current,[id]:''}))
+   router.refresh()
+  }finally{attendanceBusy.current=false;setBusy(false)}
+ }
+ async function recheckAttendance({kind,id,user_id,event_id,workplace_id}:AttendanceRequest){
+  const key=kind+':'+id
+  if(busy||attendanceBusy.current||!attendanceHold.current.has(key)||attendance[key]!=='unknown')return
+  attendanceBusy.current=true;setBusy(true)
+  try{
+   const query=s.from(kind==='in'?'check_ins':'check_outs').select('id,user_id,event_id,workplace_id,status')
+    .eq('id',id).eq('user_id',user_id).eq('event_id',event_id)
+   const {data,error}=await withRequestDeadline(8_000,signal=>(workplace_id?query.eq('workplace_id',workplace_id):query.is('workplace_id',null))
+    .retry(false).abortSignal(signal).maybeSingle())
+   if(error||data?.id!==id||data.user_id!==user_id||data.event_id!==event_id||data.workplace_id!==workplace_id)return
+   if(data.status==='pending'){attendanceHold.current.delete(key);markAttendance(key,'pending')}
+   if(data.status==='approved'||data.status==='rejected'){
+    markAttendance(key,data.status);setMsg(attendanceCopy[followupLocale][data.status]);router.refresh()
+   }
+  }catch{/* Keep the draft and the status check available after a failed read. */}
+  finally{attendanceBusy.current=false;setBusy(false)}
  }
  const pendingStop=p.activeSession?p.checkouts.find(row=>row.user_id===p.userId&&row.status==='pending'&&(row.work_session_id===p.activeSession?.id||row.event_id===p.activeSession?.event_id)):null
  const approvals=(p.manager?[
@@ -141,7 +180,7 @@ export default function OperationsClient(p:Props){
  </section>}
  {p.manager&&Boolean(p.driverDashboard?.length)&&<DriverBackstageDashboard rows={p.driverDashboard||[]}/>} 
  {p.manager&&p.liveSessions!==null&&<section data-operations-live-crew className="space-y-3 rounded-2xl border p-4"><div className="flex items-center justify-between gap-3"><h2 className="text-xl font-bold">Actuele personeelstatus</h2><span data-live-count className="text-sm text-muted-foreground">{p.liveSessions.length} actief</span></div>{!p.liveSessions.length&&<p data-live-empty className="text-muted-foreground">Momenteel is er geen zichtbaar personeel aan het werk.</p>}{p.liveSessions.map(ws=>{const crew=p.crewDirectory.find(m=>m.id===ws.user_id);const onBreak=p.liveBreaks?.some(b=>b.work_session_id===ws.session_id&&!b.ended_at);return <article key={ws.session_id} className="rounded-xl border p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-bold">{crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{ws.workplace_name||'Werkplek'} · gestart <time dateTime={ws.started_at}>{operationalClock(ws.started_at,followupLocale)}</time></p>{crew?.phone_number&&<a className="text-sm underline" href={`tel:${crew.phone_number}`}>{crew.phone_number}</a>}</div>{onBreak!==undefined&&<span data-live-activity={onBreak?'break':'work'} className={`rounded-full px-3 py-1 text-xs font-bold ${onBreak?'bg-amber-500/20 text-amber-300':'bg-emerald-500/20 text-emerald-300'}`}>{onBreak?'PAUZE':'AAN HET WERK'}</span>}</div></article>})}</section>}
- {p.manager&&<section id="operations-approvals" className="space-y-3"><h2 className="text-xl font-bold">Goedkeuringen</h2>{!approvals.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen openstaande aanvragen.</p>}{approvals.map(request=>{const crew=p.crewDirectory.find(member=>member.id===request.user_id);const held=p.crewDirectoryUnavailable&&!crew?.full_name;const focused=request.user_id===p.focusUserId||request.workplace_id===p.focusWorkplaceId;return <article id={'operations-approval-'+request.id} data-focus-match={focused?'true':'false'} key={request.id} className={'space-y-3 rounded-xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}><div><p className="font-bold">{request.kind==='in'?'Starturen':'Stopuren'} · {crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{p.workplaces.find(w=>w.id===request.workplace_id)?.name||'Werkplek'} · aangevraagd <time dateTime={request.requested_at}>{operationalClock(request.requested_at,followupLocale)}</time></p>{request.remote&&<span className="mt-2 inline-block rounded-full border px-2 py-1 text-xs font-bold">REMOTE</span>}{request.kind==='in'&&request.early_reason&&<p className="mt-2 rounded-lg border border-amber-500/40 p-3 text-sm">Reden vroegstart: {request.early_reason}</p>}</div><div data-no-translate className="grid gap-1 text-sm"><label className="grid gap-1"><span>{approvalReasonCopy[followupLocale][0]}</span><input aria-describedby={'operations-rejection-help-'+request.id} value={rejectionReasons[request.id]||''} onChange={event=>setRejectionReasons(current=>({...current,[request.id]:event.target.value}))} maxLength={500} className="w-full rounded-lg border bg-background p-3"/></label><span id={'operations-rejection-help-'+request.id} className="text-xs text-muted-foreground">{approvalReasonCopy[followupLocale][1]}</span></div><div className="flex flex-wrap gap-3"><button data-action={`${request.kind}-approve`} disabled={busy||held} className="rounded-lg bg-violet-600 p-3 font-bold text-white" onClick={()=>run(()=>decide(request.kind,request.id,true))}>GOEDKEUREN</button><button disabled={busy||held||!(rejectionReasons[request.id]||'').trim()} className="rounded-lg border p-3 font-bold disabled:opacity-50" onClick={()=>run(()=>decide(request.kind,request.id,false))}>AFWIJZEN</button></div></article>})}</section>}
+ {p.manager&&<section id="operations-approvals" className="space-y-3"><h2 className="text-xl font-bold">Goedkeuringen</h2>{!approvals.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen openstaande aanvragen.</p>}{approvals.map(request=>{const crew=p.crewDirectory.find(member=>member.id===request.user_id);const held=p.crewDirectoryUnavailable&&!crew?.full_name;const key=request.kind+':'+request.id;const feedback=attendance[key];const blocked=attendanceHold.current.has(key);const copy=attendanceCopy[followupLocale];const focused=request.user_id===p.focusUserId||request.workplace_id===p.focusWorkplaceId;return <article id={'operations-approval-'+request.id} data-focus-match={focused?'true':'false'} key={request.id} className={'space-y-3 rounded-xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}><div><p className="font-bold">{request.kind==='in'?'Starturen':'Stopuren'} · {crew?.full_name||'Personeelslid'}</p><p className="text-sm text-muted-foreground">{p.workplaces.find(w=>w.id===request.workplace_id)?.name||'Werkplek'} · aangevraagd <time dateTime={request.requested_at}>{operationalClock(request.requested_at,followupLocale)}</time></p>{request.remote&&<span className="mt-2 inline-block rounded-full border px-2 py-1 text-xs font-bold">REMOTE</span>}{request.kind==='in'&&request.early_reason&&<p className="mt-2 rounded-lg border border-amber-500/40 p-3 text-sm">Reden vroegstart: {request.early_reason}</p>}</div><div data-no-translate className="grid gap-1 text-sm"><label className="grid gap-1"><span>{approvalReasonCopy[followupLocale][0]}</span><input aria-describedby={'operations-rejection-help-'+request.id} value={rejectionReasons[request.id]||''} onChange={event=>setRejectionReasons(current=>({...current,[request.id]:event.target.value}))} maxLength={500} className="w-full rounded-lg border bg-background p-3"/></label><span id={'operations-rejection-help-'+request.id} className="text-xs text-muted-foreground">{approvalReasonCopy[followupLocale][1]}</span></div><div className="flex flex-wrap gap-3"><button data-action={`${request.kind}-approve`} disabled={busy||held||blocked} className="rounded-lg bg-violet-600 p-3 font-bold text-white" onClick={()=>void decide(request,true)}>GOEDKEUREN</button><button data-action={`${request.kind}-reject`} disabled={busy||held||blocked||!(rejectionReasons[request.id]||'').trim()} className="rounded-lg border p-3 font-bold disabled:opacity-50" onClick={()=>void decide(request,false)}>AFWIJZEN</button></div>{feedback&&<div data-no-translate className="space-y-2"><p role="status" data-attendance-feedback={feedback}>{copy[feedback]}</p>{feedback==='unknown'&&<button type="button" disabled={busy} data-action="attendance-recheck" className="rounded-lg border p-3" onClick={()=>void recheckAttendance(request)}>{copy.check}</button>}</div>}</article>})}</section>}
  {p.isAdmin&&p.timeReviews!==null&&<section className="space-y-3"><h2 className="text-xl font-bold">Tijdcorrectie — vroegstartcontrole</h2>{!p.timeReviews.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen vroegstarts te controleren.</p>}{p.timeReviews.map(review=>{const name=p.crewDirectory.find(member=>member.id===review.user_id)?.full_name;return <EarlyReviewControls key={review.id} review={review} locale={followupLocale} name={name||'Personeelslid'} held={p.crewDirectoryUnavailable&&!name}/>})}</section>}
  </main>
 }

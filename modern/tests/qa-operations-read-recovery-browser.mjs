@@ -36,6 +36,8 @@ const dashboardNotice={
  fr:'Certaines données des trajets sont indisponibles. Les trajets affichés restent consultables.',
  de:'Einige Fahrtdaten konnten nicht geladen werden. Die angezeigten Fahrtdaten sind weiterhin verfügbar.',
 }
+const decisionOnly=process.env.UPT_OPERATIONS_DECISION_ONLY==='1'
+const decisionCheck={nl:'Status controleren',en:'Check status',fr:'Vérifier le statut',de:'Status prüfen'}
 const directoryOnly=process.env.UPT_OPERATIONS_DIRECTORY_ONLY==='1'
 const directoryBefore=process.env.UPT_OPERATIONS_DIRECTORY_BEFORE==='1'
 const directoryNotice={
@@ -108,7 +110,8 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let role='admin', outage='',checkApprovals=false,earlyReads=0,liveFixture=liveOnly,directoryFixture=false,dashboardFixture=false
-    const changes=[],reviewReads=[],directoryCalls=[],dashboardCalls=[]
+    const changes=[],reviewReads=[],directoryCalls=[],dashboardCalls=[],decisions=[],decisionReads=[]
+    let decisionMode='', decisionRead=''
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -190,6 +193,19 @@ try{
        (!workplaceFilter||workplaceFilter.includes(row.workplace_id))&&
        (!reviewerFilter||row.reviewer_kind!=='admin')).slice(offset,offset+limit)
      }
+     if(decisionOnly&&method==='POST'&&/^upt_decide_check_(in|out)$/.test(key)){
+      const args=r.request().postDataJSON()
+      decisions.push([key,args])
+      const id=args.p_check_in??args.p_check_out
+      if(decisionMode==='rejected')return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
+      const receipt=decisionMode==='exact'?id:decisionMode==='wrong'?unavailable:null
+      return r.fulfill({status:200,body:JSON.stringify(receipt),contentType:'application/json',headers})
+     }
+     if(decisionOnly&&['check_ins','check_outs'].includes(key)&&loc.searchParams.has('id')){
+      const id=key==='check_ins'?'in-earlier-pending':'out-earlier-pending'
+      decisionReads.push([key,loc.searchParams.get('id'),loc.searchParams.get('user_id'),loc.searchParams.get('event_id'),loc.searchParams.get('workplace_id')])
+      json={id,user_id:decisionRead==='wrong'?actorId:staff,event_id:two,workplace_id:workplace,status:decisionRead==='wrong'?'pending':decisionRead}
+     }
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
     })
@@ -200,6 +216,57 @@ try{
     const target=origin+'/operations'+query
     const office=origin+'/portals/administration/modules/operations'+query
     const start=async path=>{await evidence?.start(page);await goto(path)}
+    if(decisionOnly){
+     checkApprovals=true
+     for(const [roleName,dst] of [['responsible_lead',target],['admin',office]]){
+      role=roleName
+      decisions.length=decisionReads.length=0
+      await start(dst)
+      for(const [kind,approve] of [['in',true],['out',false]]){
+       const id=kind+'-earlier-pending'
+       const row=page.locator('#operations-approval-'+id)
+       const button=row.locator(`[data-action="${kind}-${approve?'approve':'reject'}"]`)
+       const review=row.getByRole('button',{name:decisionCheck[locale],exact:true})
+       const input=row.getByRole('textbox'), notes='Synthetic rejection reason'
+       const feedback=state=>row.locator('[data-attendance-feedback="'+state+'"]').waitFor()
+       if(!approve)await input.fill(notes)
+       decisionMode=approve?'missing':'wrong'
+       const before=decisions.length
+       await touch(button)
+       await feedback('unknown')
+       assert.equal(await button.isDisabled(),true)
+       if(!approve)assert.equal(await input.inputValue(),notes)
+       const expected=['upt_decide_check_'+kind,{['p_check_'+kind]:id,p_approve:approve,...(approve?{}:{p_notes:notes})}]
+       assert.deepEqual(decisions.slice(before),[expected])
+       decisionRead='wrong'
+       await touch(review)
+       await review.waitFor()
+       await page.locator('[data-action="attendance-recheck"]:enabled').waitFor()
+       assert.equal(await button.isDisabled(),true)
+       decisionRead=approve?'pending':'rejected'
+       await touch(review)
+       await feedback(decisionRead)
+       assert.deepEqual(decisions.slice(before),[expected])
+       assert.deepEqual(decisionReads.slice(-2),Array(2).fill([kind==='in'?'check_ins':'check_outs','eq.'+id,'eq.'+staff,'eq.'+two,'eq.'+workplace]))
+       if(approve){
+        decisionMode='rejected'
+        await touch(button)
+        await feedback('failed')
+        assert.doesNotMatch(await row.textContent(),/PRIVATE/)
+        decisionMode='exact'
+        await touch(button)
+        await feedback('approved')
+        assert.deepEqual(decisions.slice(before),[expected,expected,expected])
+       }else{
+        assert.equal(await input.inputValue(),notes)
+       }
+       assert.equal(await button.isDisabled(),true)
+       assert.equal(page.url(),dst)
+      }
+      console.log('PASS attendance exact receipt and scoped status recovery',role,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     if(approvalRecoveryOnly){
      checkApprovals=true
      for(const [failure,path,portalRole] of [['pending-hang',target,'responsible_lead'],['pending-incomplete',office,'admin']]){
