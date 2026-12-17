@@ -1,6 +1,7 @@
 import {ConfirmedWriteForm} from './task-create-form'
 import {checklistCompletionMessages} from '@/lib/crew/checklist-completion-result'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {validOperationalChecklists,validOperationalChecklistTemplates} from '@/lib/crew/checklist-read-shapes'
 import {readChecklistItemPages} from '@/lib/crew/checklist-item-pages'
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import { signedWorkMedia } from '@/lib/crew/signed-work-media'
@@ -40,7 +41,7 @@ async function checklistLabels<Row>(ids:string[],read:(chunk:string[])=>PromiseL
   const rows:Row[]=[]
   for(let offset=0;offset<ids.length&&!deadline.aborted;offset+=100){
     const {data}=await read(ids.slice(offset,offset+100))
-    if(data)rows.push(...data)
+    if(Array.isArray(data))rows.push(...data.filter(row=>row!==null&&typeof row==='object'))
   }
   return rows
 }
@@ -100,7 +101,8 @@ export async function OperationalChecklistPanel({
       .order('title').abortSignal(deadline):{data:[],error:null},
   ])
 
-  if(error)return readFailure('read')
+  if(error||!validOperationalChecklists(checklists))return readFailure('read')
+  const templatesUnavailable=Boolean(templateError)||!validOperationalChecklistTemplates(templates)
 
   const visibleChecklists=(checklists||[]).filter(row=>(!kinds||kinds.includes(row.kind as ChecklistKind)) &&
     (!scope||(row.event_id===scope.eventId&&(!scope.workplaceId||row.workplace_id===scope.workplaceId))))
@@ -131,7 +133,7 @@ export async function OperationalChecklistPanel({
 
     {canManage&&<ChecklistTemplatePanel
       workplaces={workplaceOptions.map(option=>({...option,catalogWorkplaceId:workplacesById.get(option.id)?.catalog_workplace_id??null}))}
-      templates={templates||[]} failed={Boolean(templateError)} locale={locale} expanded={templatesExpanded}/>}
+      templates={templatesUnavailable?[]:(templates||[]).filter(row=>!kinds||kinds.includes(row.kind as ChecklistKind))} failed={templatesUnavailable} locale={locale} expanded={templatesExpanded}/>}
 
     {canManage&&workplaceOptions.length>0&&<details data-checklist-create data-no-translate className="rounded-xl border p-3">
       <summary className="cursor-pointer font-semibold">{copy.create}</summary>
