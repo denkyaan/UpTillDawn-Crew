@@ -584,3 +584,13 @@ only reads the active role, and the original role can then be restored
 explicitly. The same fixture covers four languages on mobile and desktop.
 Direct tests check exact signed-preview receipts and abort handling for the
 original and Main Worker routes with synthetic RPC results.
+
+### Administration keyboard navigation
+
+`tests/administration-overview-link-browser.mjs` opens the Administration
+navigation with Enter or Space, focuses its first subtab, and restores focus
+to the category on Escape. Activating a subtab still navigates within
+Administration and closes the panel. It also checks the Overview link and
+history across four languages on desktop and mobile. Optional source evidence
+covers the actual menu component and route helpers, not every destination's
+contents.
