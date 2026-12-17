@@ -113,7 +113,7 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
     <Link href={destination('timesheets')} className="rounded-xl border px-4 py-3 font-bold">Werkstaten</Link>
     <Link href={destination('inventory')} className="rounded-xl border px-4 py-3 font-bold">INVENTORY</Link>
     <Link href={destination('guestlist')} className="rounded-xl border px-4 py-3 font-bold">GUESTLIST</Link>
-    <Link href={destination('sales')} className="rounded-xl border px-4 py-3 font-bold">SALES</Link>
+    {(isAdmin||workspace==='administration')&&<Link href={destination('sales')} className="rounded-xl border px-4 py-3 font-bold">SALES</Link>}
    </div>
   </header>
 

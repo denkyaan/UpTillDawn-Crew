@@ -143,6 +143,32 @@ try{
    })
    const page=await ctx.newPage(),path=origin+'/portals/administration/modules/events/'+eventId+'/command'
    page.setDefaultTimeout(15000)
+   const crewSalesHref='/sales?event='+eventId
+   const officeSalesHref='/portals/administration/sales?event='+eventId
+   const salesInDossier=href=>page.locator('main header a[href="'+href+'"]')
+   if(process.env.UPT_DOSSIER_SALES_LINKS_ONLY==='1'){
+    stage='verified-empty'
+    const crew=origin+'/events/'+eventId+'/command'
+    for(const [target,href] of [[path,officeSalesHref],[crew,crewSalesHref]]){
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     await page.getByRole('heading',{name:record.name,exact:true}).waitFor()
+     const link=salesInDossier(href)
+     assert.equal(await link.count(),1,'authorized sales link stays in the active portal')
+     await (mobile?link.tap():link.click())
+     await page.waitForURL(origin+href)
+    }
+    await page.goto(crew,{waitUntil:'domcontentloaded'})
+    for(const role of ['responsible_lead','staff']){
+     alertRole=role
+     await page.reload({waitUntil:'domcontentloaded'})
+     await page.getByRole('heading',{name:record.name,exact:true}).waitFor()
+     assert.equal(page.url(),crew)
+     assert.equal(await salesInDossier(crewSalesHref).count(),0,role+' must not see an admin-only sales link')
+    }
+    assert.equal(writes,0)
+    console.log('PASS dossier Sales link only appears in authorized workspace',locale,mobile?'mobile':'desktop')
+    continue
+   }
    if(process.env.UPT_END_REPORT_RETRY_ONLY==='1'){
     for(const target of [path,origin+'/events/'+eventId+'/command']){
      stage='truncated'
@@ -361,8 +387,10 @@ try{
    await (mobile?retryLink.tap():retryLink.click())
    await panel.waitFor()
    assert.equal(page.url(),crewPath)
+   assert.equal(await salesInDossier(crewSalesHref).count(),1)
    await page.goto(path,{waitUntil:'domcontentloaded'})
    await panel.waitFor()
+   assert.equal(await salesInDossier(officeSalesHref).count(),1)
    const closePanel=page.locator('[data-event-close]')
    assert.equal(await closePanel.count(),0,'already closed events cannot be closed again')
    assert.equal(await page.locator('dialog form input[name="event_id"][value="'+eventId+'"]').count(),1)
@@ -422,6 +450,7 @@ try{
    await page.goto(origin+'/events/'+eventId+'/command',{waitUntil:'domcontentloaded'})
    await page.locator('[data-event-alerts="verified"]').waitFor()
    assert.equal(await page.locator('[data-event-end-report]').count(),0)
+   assert.equal(await salesInDossier(crewSalesHref).count(),0,'responsible must not see an admin-only sales link')
    alertRole='staff'
    const previousReads=alertReads,previousRegisterReads=registerReads
    await page.reload()
@@ -429,6 +458,7 @@ try{
    assert.equal(alertReads,previousReads,'staff must not query the operational alerts RPC')
    assert.equal(await alerts.count(),0)
    assert.equal(registerReads,previousRegisterReads)
+   assert.equal(await salesInDossier(crewSalesHref).count(),0,'staff must not see an admin-only sales link')
    console.log('PASS Office / Admin / Responsible alerts and event register with read retry; staff receives no privileged reads',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
