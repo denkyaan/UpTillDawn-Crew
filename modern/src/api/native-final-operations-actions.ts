@@ -1,3 +1,4 @@
+import {confirmRosterAction,RosterActionUnconfirmed,rosterActionUnconfirmedResponse} from "../../../lib/administration/roster-action-receipt.ts"
 import {confirmAdditionalTaskAssignment,confirmEventTaskEdit,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
@@ -239,9 +240,9 @@ export async function finalOperationsActionResponse(
     if(!title||title.length>180||detail.length>2000)throw Error("Invalid proposal")
     const start=parseBrusselsRosterTime(str(fd,"start")),end=parseBrusselsRosterTime(str(fd,"end"))
     if(end<=start)throw Error("Invalid shift time interval")
-    chk(await client.rpc("upt_admin_roster_create",{
+    await confirmRosterAction(()=>client.rpc("upt_admin_roster_create",{
      p_event:event,p_title:title,p_details:detail,p_start:start.toISOString(),p_end:end.toISOString()
-    }))
+    }),"create","Roster proposal rejected",req.signal)
     break
    }
    case "shiftAction":{
@@ -250,9 +251,10 @@ export async function finalOperationsActionResponse(
     if(action==="apply"&&!actor.is_owner&&!await approvedAdmin(client,actor))
      throw Error("Admin approval required")
     if(action==="target"){
-     chk(await client.rpc("upt_admin_roster_target",{p_id:id,p_shift:uuid(fd.get("shift"))}))
+     const shift=uuid(fd.get("shift"))
+     await confirmRosterAction(()=>client.rpc("upt_admin_roster_target",{p_id:id,p_shift:shift}),"transition","Roster transition rejected",req.signal)
     }else{
-     chk(await client.rpc("upt_admin_roster_apply",{p_id:id}))
+     await confirmRosterAction(()=>client.rpc("upt_admin_roster_apply",{p_id:id}),"transition","Roster transition rejected",req.signal)
     }
     break
    }
@@ -261,10 +263,10 @@ export async function finalOperationsActionResponse(
     const role=str(fd,"role"),kind=str(fd,"kind")||"event"
     if(!role||role.length>200||!["event","setup","breakdown"].includes(kind))
      throw Error("Invalid shift")
-    chk(await client.rpc("upt_admin_roster_plan_new",{
+    await confirmRosterAction(()=>client.rpc("upt_admin_roster_plan_new",{
      p_id:id,p_workplace:workplace,p_user:user,p_role_name:role,
      p_shift_kind:kind,p_overlap_allowed:fd.get("overlap")==="on"
-    }))
+    }),"transition","Roster preparation rejected",req.signal)
     break
    }
    case "changeStatus":{
@@ -273,15 +275,15 @@ export async function finalOperationsActionResponse(
       action==="reject"&&!note)throw Error("Invalid roster status")
     if(action!=="submit"){
      if(!actor.is_owner&&!await approvedAdmin(client,actor))throw Error("Admin review only")
-     const {data,error}=await client.from("admin_roster_proposals").select("created_by,status")
+     const {data,error}=await client.from("admin_roster_proposals").select("id,created_by,status")
       .eq("id",id).maybeSingle()
-     if(error||!data||data.status!=="submitted"||data.created_by===actor.id)
+     if(error||data?.id!==id||!data.created_by||data.status!=="submitted"||data.created_by===actor.id)
       throw Error("Self-approval or invalid status")
     }
-    if(action==="submit")chk(await client.rpc("upt_admin_roster_submit",{p_id:id}))
-    else chk(await client.rpc("upt_admin_roster_review",{
+    if(action==="submit")await confirmRosterAction(()=>client.rpc("upt_admin_roster_submit",{p_id:id}),"transition","Roster transition rejected",req.signal)
+    else await confirmRosterAction(()=>client.rpc("upt_admin_roster_review",{
      p_id:id,p_approve:action==="approve",p_note:note
-    }))
+    }),"transition","Roster review rejected",req.signal)
     break
    }
    case "saveAdministrationEventDraft":{
@@ -316,6 +318,7 @@ export async function finalOperationsActionResponse(
   }
   return done()
  }catch(error){
+  if(error instanceof RosterActionUnconfirmed)return rosterActionUnconfirmedResponse(req)
   if(error instanceof PromotionPhotoUnconfirmed)return promotionPhotoResponse(req)
   if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req)
   return failure(422,"action_failed")

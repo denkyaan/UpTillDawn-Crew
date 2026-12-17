@@ -1,3 +1,4 @@
+import {confirmRosterAction} from "@/lib/administration/roster-action-receipt"
 import {administrationPageAccess} from "@/lib/administration/page-access"
 import {canOpenAdminWorkflow,type WorkflowWorkspace} from "@/lib/administration/admin-workflow-scope"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
@@ -32,8 +33,7 @@ async function createProposal(form:FormData){
  if(details.length>2000)throw new Error("Roster details too long")
  const startAt=parseBrusselsRosterTime(start),endAt=parseBrusselsRosterTime(end)
  if(endAt<=startAt)throw new Error("Invalid roster time range")
- const {error}=await (db as unknown as SupabaseClient).rpc("upt_admin_roster_create",{p_event:event,p_title:title,p_details:details,p_start:startAt.toISOString(),p_end:endAt.toISOString()})
- if(error)throw new Error("Roster proposal could not be created")
+ await confirmRosterAction(()=>(db as unknown as SupabaseClient).rpc("upt_admin_roster_create",{p_event:event,p_title:title,p_details:details,p_start:startAt.toISOString(),p_end:endAt.toISOString()}),"create","Roster proposal could not be created")
  revalidatePath(route)
  revalidatePath(adminRoute)
 }
@@ -49,8 +49,7 @@ async function shiftAction(form:FormData){
  if(rpc==="upt_admin_roster_apply"&&!user.realIsAdmin&&!user.isOwner)throw new Error("Admin required")
  if(rpc==="upt_admin_roster_target"&&!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(shift))throw new Error("Invalid shift identifier")
  const args=rpc==="upt_admin_roster_target"?{p_id:id,p_shift:shift}:{p_id:id}
- const {error}=await (db as unknown as SupabaseClient).rpc(rpc,args)
- if(error)throw new Error("Roster shift action failed")
+ await confirmRosterAction(()=>(db as unknown as SupabaseClient).rpc(rpc,args),"transition","Roster shift action failed")
  revalidatePath(route)
  revalidatePath(adminRoute)
 }
@@ -66,11 +65,10 @@ async function planNewShift(form:FormData){
  const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
  if(![id,workplace,staff].every(value=>uuid.test(value))||
   !role||role.length>200||!["event","setup","breakdown"].includes(kind))throw Error("Invalid roster assignment")
- const {error}=await (db as unknown as SupabaseClient).rpc("upt_admin_roster_plan_new",{
+ await confirmRosterAction(()=>(db as unknown as SupabaseClient).rpc("upt_admin_roster_plan_new",{
   p_id:id,p_workplace:workplace,p_user:staff,p_role_name:role,
   p_shift_kind:kind,p_overlap_allowed:overlap
- })
- if(error)throw Error("New shift proposal could not be prepared")
+ }),"transition","New shift proposal could not be prepared")
  revalidatePath(route)
  revalidatePath(adminRoute)
 }
@@ -85,12 +83,11 @@ async function changeStatus(form:FormData){
  if(note.length>2000||(action==="reject"&&!note))throw new Error("Rejection requires a reason")
  if(action!=="submit"&&!user.realIsAdmin&&!user.isOwner)throw new Error("Admin required for roster review")
  if(action!=="submit"){
-  const {data:proposal,error:lookupError}=await (db as unknown as SupabaseClient).from("admin_roster_proposals").select("created_by,status").eq("id",id).maybeSingle()
-  if(lookupError||!proposal||proposal.status!=="submitted")throw new Error("Roster is not awaiting review")
+  const {data:proposal,error:lookupError}=await (db as unknown as SupabaseClient).from("admin_roster_proposals").select("id,created_by,status").eq("id",id).maybeSingle()
+  if(lookupError||proposal?.id!==id||!proposal.created_by||proposal.status!=="submitted")throw new Error("Roster is not awaiting review")
   if(proposal.created_by===user.id)throw new Error("Roster creator cannot review their own proposal")
  }
- const result=action==="submit"?await (db as unknown as SupabaseClient).rpc("upt_admin_roster_submit",{p_id:id}):await (db as unknown as SupabaseClient).rpc("upt_admin_roster_review",{p_id:id,p_approve:action==="approve",p_note:note})
- if(result.error)throw new Error("Roster transition failed")
+ await confirmRosterAction(()=>action==="submit"?(db as unknown as SupabaseClient).rpc("upt_admin_roster_submit",{p_id:id}):(db as unknown as SupabaseClient).rpc("upt_admin_roster_review",{p_id:id,p_approve:action==="approve",p_note:note}),"transition","Roster transition failed")
  revalidatePath(route)
  revalidatePath(adminRoute)
 }
