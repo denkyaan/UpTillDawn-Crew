@@ -2,7 +2,7 @@
 import "server-only"
 import { financePaymentReceipt, confirmFinancePayment, financePaymentReceiptFields } from "@/lib/administration/finance-payment-receipt";
 import { confirmFinanceWrite, readFinanceStatus } from "@/lib/administration/finance-contact-write";
-import { confirmFinancialAttachment, type FinancialAttachmentDb } from "@/lib/administration/financial-attachment-confirmation";
+import { confirmFinancialAttachment, inspectFinancialAttachmentDuplicate, type FinancialAttachmentDb } from "@/lib/administration/financial-attachment-confirmation";
 import { canUseAdminFinance, financeWorkspaceField, financeWorkspacePath, officeFinancePath, adminFinancePath } from "@/lib/administration/finance-workspace";
 import { parseInvoiceLineForm } from "@/lib/administration/invoice-line-form";
 import { confirmPaymentReminder, eligiblePaymentReminder, nextPaymentReminderNumber, overdueCustomerInvoice, validReminderRecipient } from "@/lib/administration/payment-reminder-draft";
@@ -626,12 +626,11 @@ export async function uploadFinancialAttachment(formData: FormData) {
     // Check before uploading, then rely on the unique database index for
     // concurrent requests. Historical objects with unknown hashes remain
     // visible without claiming that their integrity has been established.
-    const { data: existing, error: checkError } = await (supabase as unknown as SupabaseClient)
-        .from('admin_financial_attachments').select('id')
-        .eq('document_id', documentId).eq('sha256', payload.sha256).limit(1).maybeSingle();
-    if (checkError)
-        redirect(location + '?error=1');
-    if (existing)
+    const metadata = supabase as unknown as SupabaseClient;
+    const preflight = await inspectFinancialAttachmentDuplicate(metadata as unknown as FinancialAttachmentDb, documentId, payload.sha256);
+    if (preflight === 'unconfirmed')
+        redirect(location + '?attachmentUnconfirmed=1');
+    if (preflight === 'duplicate')
         redirect(location + '?duplicate=1');
     const path = user.id + '/' + randomUUID() + '.' + validation.extension;
     const { error: uploadError } = await supabase.storage.from('admin-financial-attachments').upload(path, payload.bytes, { contentType: validation.mime, upsert: false });
@@ -642,7 +641,6 @@ export async function uploadFinancialAttachment(formData: FormData) {
         mime_type: validation.mime, size_bytes: validation.size, uploaded_by: user.id,
         sha256: payload.sha256,
     };
-    const metadata = supabase as unknown as SupabaseClient;
     const outcome = await confirmFinancialAttachment(metadata as unknown as FinancialAttachmentDb, attachment, () => metadata.from('admin_financial_attachments').insert(attachment));
     if (outcome === 'duplicate') {
         try {

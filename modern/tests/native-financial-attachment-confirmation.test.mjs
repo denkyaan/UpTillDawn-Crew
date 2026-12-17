@@ -10,7 +10,7 @@ const origin='https://fixture.invalid'
 const action='app/(app)/portals/administration/finance/page.tsx#uploadFinancialAttachment'
 const payload='%PDF-1.7\nSynthetic invoice.\n%%EOF'
 const sha=createHash('sha256').update(payload).digest('hex')
-function fixture({commit=true,reply='lost',observed={},documentRow={id:document,status:'draft'},documentError=null}={}){
+function fixture({commit=true,reply='lost',observed={},documentRow={id:document,status:'draft'},documentError=null,duplicateRow=null,duplicateError=null,throwOnLookup=false,abortLookup}={}){
  const changes=[],reads=[],objects=new Set()
  let row=null
  const db={
@@ -21,18 +21,23 @@ function fixture({commit=true,reply='lost',observed={},documentRow={id:document,
    assert.fail('Unexpected RPC: '+name)
   },
   from(table){
-   let columns,filtered=[],deadline=false,retryDisabled=false
+   let columns,filtered=[],deadline=false,retryDisabled=false,readSignal
    const q={
     select(value){columns=value;return q},
     eq(k,v){filtered.push([k,v]);return q},
     limit:()=>q,
     retry(value){retryDisabled=value===false;return q},
-    abortSignal(signal){deadline=signal instanceof AbortSignal;return q},
+    abortSignal(signal){readSignal=signal;deadline=signal instanceof AbortSignal;return q},
     async maybeSingle(){
      if(table==='admin_financial_documents')return {data:documentRow,error:documentError}
      assert.equal(table,'admin_financial_attachments')
      reads.push({columns,filtered,retryDisabled,deadline})
-     if(columns==='id')return {data:null,error:null}
+     if(columns==='id'||columns==='id,document_id,sha256'){
+      if(abortLookup){abortLookup.abort();return new Promise(()=>{})}
+      if(throwOnLookup)throw new Error('Synthetic interrupted duplicate check')
+      assert.equal(readSignal?.aborted??false,false)
+      return {data:duplicateRow,error:duplicateError}
+     }
      return {data:row?{...row,...observed}:null,error:null}
     },
     async insert(value){
@@ -56,7 +61,7 @@ function fixture({commit=true,reply='lost',observed={},documentRow={id:document,
  }
  return {db,reads,changes,objects}
 }
-async function post(f,admin=false){
+async function post(f,admin=false,signal){
  const fd=new FormData()
  fd.set('document_id',document)
  fd.set('file',new File([payload],'invoice.pdf',{type:'application/pdf'}))
@@ -64,7 +69,7 @@ async function post(f,admin=false){
  const body=new FormData()
  body.set('_id',action);body.set('_args',JSON.stringify(encode([fd],body)))
  const result=await finalFinanceResponse(new Request(origin+'/api/migration/actions',{method:'POST',
-  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body}),f.db,action)
+  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body,signal}),f.db,action)
  assert.equal(result.status,200)
  return result.json()
 }
@@ -120,4 +125,29 @@ test('an empty attachment insert response triggers one exact signed read, never 
   assert.equal(f.reads.length,2)
   assert.equal(f.objects.size,1)
  }
+})
+
+test('finance attachment preflight requires exact document and checksum and performs no upload on uncertainty',async()=>{
+ const expected={id,document_id:document,sha256:sha}
+ for(const admin of [false,true])for(const [options,result] of [
+  [{duplicateRow:{...expected,document_id:key(30)}},'attachmentUnconfirmed'],
+  [{duplicateRow:expected},'duplicate'],
+  [{duplicateRow:{...expected,sha256:'c'.repeat(64)}},'attachmentUnconfirmed'],
+  [{duplicateRow:{...expected,id:null}},'attachmentUnconfirmed'],
+  [{duplicateRow:[]},'attachmentUnconfirmed'],
+  [{duplicateError:{code:'502'}},'attachmentUnconfirmed'],
+  [{throwOnLookup:true},'attachmentUnconfirmed'],
+ ]){
+  const f=fixture(options),destination=admin?'/admin/management/finance':'/portals/administration/finance'
+  assert.deepEqual(await post(f,admin),{redirect:destination+'?'+result+'=1'})
+  assert.deepEqual(f.changes,[])
+  assert.deepEqual(f.reads,[{columns:'id,document_id,sha256',filtered:[['document_id',document],['sha256',sha]],deadline:true,retryDisabled:true}])
+ }
+})
+
+test('cancelling while the duplicate check hangs cannot upload an attachment',async()=>{
+ const abortLookup=new AbortController(),f=fixture({abortLookup})
+ assert.deepEqual(await post(f,false,abortLookup.signal),{redirect:'/portals/administration/finance?attachmentUnconfirmed=1'})
+ assert.equal(f.reads.length,1)
+ assert.deepEqual(f.changes,[])
 })

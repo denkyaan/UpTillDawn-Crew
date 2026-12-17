@@ -15,6 +15,23 @@ export type FinancialAttachmentDb={from(relation:'admin_financial_attachments'):
 const fields=['document_id','storage_path','original_name','mime_type','size_bytes','uploaded_by','sha256'] as const
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
+/** Only an exact matching row or an authoritative empty read permits a
+ * duplicate result or a new upload. An unavailable check permits neither. */
+export async function inspectFinancialAttachmentDuplicate(
+ db:FinancialAttachmentDb,documentId:string,sha256:string,parent?:AbortSignal,
+):Promise<'duplicate'|'absent'|'unconfirmed'>{
+ try{
+  const result=await withRequestDeadline(6000,signal=>db.from('admin_financial_attachments')
+   .select('id,document_id,sha256').eq('document_id',documentId).eq('sha256',sha256)
+   .retry(false).abortSignal(signal).maybeSingle(),parent)
+  if(result.error!==null)return 'unconfirmed'
+  if(result.data===null)return 'absent'
+  const row=typeof result.data==='object'&&result.data!==null?result.data as Partial<Attachment>&{id?:unknown}:null
+  if(row&&typeof row.id==='string'&&uuid.test(row.id)&&row.document_id===documentId&&row.sha256===sha256)return 'duplicate'
+ }catch{/* A failed read is not proof of an existing attachment. */}
+ return 'unconfirmed'
+}
+
 /** An uncertain response is not a storage rollback. Verify exact metadata
  * with the same signed scope before telling the user the file is attached. */
 export async function confirmFinancialAttachment(

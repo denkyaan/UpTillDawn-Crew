@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
+import {createHash} from 'node:crypto'
 
 const party='71000000-0000-4000-8000-000000000022'
 const other='71000000-0000-4000-8000-000000000023'
@@ -261,8 +262,9 @@ test('original status updates require the selected document and the new status, 
 
 test('original Finance attachment reads the exact editable document and keeps ambiguous files intact',async()=>{
  const content='%PDF-1.7\nSynthetic finance attachment.\n%%EOF'
+ const sha=createHash('sha256').update(content).digest('hex')
  for(const [workspace,base] of [['admin',admin],['office',office]])
- for(const mode of ['saved','wrong-target','read-error','not-editable','no-file','unknown','recovered','duplicate']){
+ for(const mode of ['saved','wrong-target','read-error','not-editable','no-file','unknown','recovered','duplicate','existing','foreign-duplicate','wrong-checksum','duplicate-lookup-failed']){
   const changes=[],reads=[]
   let metadata,current
   globalThis.__financeContactFixture={
@@ -276,7 +278,11 @@ test('original Finance attachment reads the exact editable document and keeps am
       if(table==='admin_financial_documents')return {data:{id:mode==='wrong-target'?other:party,
        status:mode==='not-editable'?'approved':'draft'},error:mode==='read-error'?{code:'502'}:null}
       assert.equal(table,'admin_financial_attachments')
-      if(columns==='id')return {data:null,error:null}
+      if(columns==='id'||columns==='id,document_id,sha256'){
+       const existing={id:other,document_id:mode==='foreign-duplicate'?other:party,sha256:mode==='wrong-checksum'?'c'.repeat(64):sha}
+       return {data:['existing','foreign-duplicate','wrong-checksum'].includes(mode)?existing:null,
+        error:mode==='duplicate-lookup-failed'?{code:'502'}:null}
+      }
       return {data:mode==='recovered'?{id:other,...metadata}:null,error:null}
      },
      async insert(row){
@@ -305,10 +311,13 @@ test('original Finance attachment reads the exact editable document and keeps am
   if(mode!=='no-file')fd.set('file',new File([content],'synthetic.pdf',{type:'application/pdf'}))
   try{
    const valid=['saved','unknown','recovered','duplicate'].includes(mode)
-   const suffix=valid?(mode==='unknown'?'?attachmentUnconfirmed=1':mode==='duplicate'?'?duplicate=1':''):'?error=1'
+   const suffix=['unknown','foreign-duplicate','wrong-checksum','duplicate-lookup-failed'].includes(mode)?'?attachmentUnconfirmed=1':
+    ['existing','duplicate'].includes(mode)?'?duplicate=1':valid?'':'?error=1'
    await assert.rejects(handlers.uploadFinancialAttachment(fd),{location:base+suffix})
    assert.deepEqual(changes,valid?['upload','link',...(mode==='duplicate'?['remove']:[])]:[])
    if(mode!=='no-file')assert.deepEqual(reads[0],{columns:'id,status',filters:[['id',party]],bounded:true,unretried:true})
+   if(reads.length>1)assert.deepEqual(reads[1],{columns:'id,document_id,sha256',
+    filters:[['document_id',party],['sha256',sha]],bounded:true,unretried:true})
    if(mode==='unknown'||mode==='recovered'){
     assert.equal(reads.length,3)
     assert.deepEqual(reads[2].filters,[['document_id',party],['sha256',metadata.sha256],

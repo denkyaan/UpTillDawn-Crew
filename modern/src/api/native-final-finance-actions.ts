@@ -2,7 +2,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from "../../../lib/administration/finance-payment-receipt.ts"
 import {confirmFinanceWrite,readFinanceStatus} from "../../../lib/administration/finance-contact-write.ts"
 import {creditNoteDraftCurrency,isCreditNoteSource} from "../../../lib/administration/credit-note-source.ts"
-import {confirmFinancialAttachment} from "../../../lib/administration/financial-attachment-confirmation.ts"
+import {confirmFinancialAttachment,inspectFinancialAttachmentDuplicate} from "../../../lib/administration/financial-attachment-confirmation.ts"
 import {financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {parseInvoiceLineForm} from "../../../lib/administration/invoice-line-form.ts"
 // Source-exact finance actions — draft documents, counterparties, invoice lines,
@@ -30,9 +30,6 @@ export const finalFinanceActionAllowed=(id:string|null):id is FinalFinanceAction
  typeof id==="string"&&known.has(id)
 const str=(fd:FormData,key:string)=>String(fd.get(key)??"").trim()
 const chk=(r:{error?:unknown})=>{if(r.error)throw Error("Finance database rejected operation")}
-const one=(r:{data?:unknown,error?:unknown})=>{
- if(r.error||!Array.isArray(r.data)||r.data.length!==1)throw Error("Concurrent finance edit")
-}
 const decimal=/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/
 const email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const isDate=(value:string)=>!value||/^\d{4}-\d{2}-\d{2}$/.test(value)&&
@@ -362,10 +359,9 @@ export async function finalFinanceResponse(
      return error()
     const digest=await crypto.subtle.digest("SHA-256",bytes)
     const sha=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("")
-    const {data:existing,error:checkError}=await client.from("admin_financial_attachments")
-     .select("id").eq("document_id",doc).eq("sha256",sha).limit(1).maybeSingle()
-    if(checkError)return error()
-    if(existing)return redirect(location+"?duplicate=1")
+    const preflight=await inspectFinancialAttachmentDuplicate(client,doc,sha,req.signal)
+    if(preflight==='unconfirmed')return redirect(location+"?attachmentUnconfirmed=1")
+    if(preflight==='duplicate')return redirect(location+"?duplicate=1")
     const path=actor.id+"/"+crypto.randomUUID()+"."+validation.extension
     const storage=client.storage.from("admin-financial-attachments")
     chk(await storage.upload(path,bytes,{contentType:validation.mime,upsert:false}))

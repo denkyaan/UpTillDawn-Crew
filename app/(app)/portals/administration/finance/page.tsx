@@ -2,7 +2,7 @@ import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields,
 import {confirmFinanceWrite,readFinanceStatus,financeContactUnconfirmed,financeDraftUnconfirmed} from '@/lib/administration/finance-contact-write'
 import {FinancialAttachmentDownload} from "@/components/administration/financial-attachment-download"
 import {FinanceCsvDownload} from "@/components/administration/finance-csv-download"
-import {confirmFinancialAttachment,type FinancialAttachmentDb} from '@/lib/administration/financial-attachment-confirmation'
+import {confirmFinancialAttachment,inspectFinancialAttachmentDuplicate,type FinancialAttachmentDb} from '@/lib/administration/financial-attachment-confirmation'
 import {canUseAdminFinance,financeWorkspaceField,financeWorkspacePath,officeFinancePath,adminFinancePath} from "@/lib/administration/finance-workspace"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import {parseInvoiceLineForm} from '@/lib/administration/invoice-line-form'
@@ -580,11 +580,10 @@ async function uploadFinancialAttachment(formData:FormData) {
  // Check before uploading, then rely on the unique database index for
  // concurrent requests. Historical objects with unknown hashes remain
  // visible without claiming that their integrity has been established.
- const {data:existing,error:checkError}=await (supabase as unknown as SupabaseClient)
-  .from('admin_financial_attachments').select('id')
-  .eq('document_id',documentId).eq('sha256',payload.sha256).limit(1).maybeSingle()
- if(checkError)redirect(location+'?error=1')
- if(existing)redirect(location+'?duplicate=1')
+ const metadata=supabase as unknown as SupabaseClient
+ const preflight=await inspectFinancialAttachmentDuplicate(metadata as unknown as FinancialAttachmentDb,documentId,payload.sha256)
+ if(preflight==='unconfirmed')redirect(location+'?attachmentUnconfirmed=1')
+ if(preflight==='duplicate')redirect(location+'?duplicate=1')
  const path=user.id+'/'+randomUUID()+'.'+validation.extension
  const {error:uploadError}=await supabase.storage.from('admin-financial-attachments').upload(path,payload.bytes,{contentType:validation.mime,upsert:false})
  if(uploadError) redirect(location+'?error=1')
@@ -593,7 +592,6 @@ async function uploadFinancialAttachment(formData:FormData) {
   mime_type:validation.mime,size_bytes:validation.size,uploaded_by:user.id,
   sha256:payload.sha256,
  }
- const metadata=supabase as unknown as SupabaseClient
  const outcome=await confirmFinancialAttachment(metadata as unknown as FinancialAttachmentDb,attachment,
   ()=>metadata.from('admin_financial_attachments').insert(attachment))
  if(outcome==='duplicate'){

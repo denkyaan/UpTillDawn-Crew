@@ -35,7 +35,8 @@ test('finance upload stores the exact hashed bytes and applies a preflight and d
  assert.match(action,/validateUploadSecurity\(file\)/)
  assert.match(action,/financialAttachmentPayload\(file\)/)
  assert.match(action,/payload\.bytes\.byteLength!==validation\.size/)
- assert.match(action,/\.eq\('document_id',documentId\)\.eq\('sha256',payload\.sha256\)/)
+ assert.match(action,/inspectFinancialAttachmentDuplicate\(metadata[^\n]*,documentId,payload\.sha256\)/)
+ assert.ok(action.indexOf("if(preflight==='unconfirmed')")<action.indexOf('.upload('))
  assert.match(action,/\.upload\(path,payload\.bytes,\{contentType:validation\.mime,upsert:false\}\)/)
  assert.match(action,/sha256:payload\.sha256/)
  assert.match(action,/\.remove\(\[path\]\)/)
@@ -44,6 +45,7 @@ test('finance upload stores the exact hashed bytes and applies a preflight and d
  assert.match(action,/if\(outcome==='unconfirmed'\)redirect\(location\+'\?attachmentUnconfirmed=1'\)/)
  const confirmation=readFileSync('lib/administration/financial-attachment-confirmation.ts','utf8')
  assert.match(confirmation,/result\.error\.code==='23505'/)
+ assert.match(confirmation,/\.eq\('document_id',documentId\)\.eq\('sha256',sha256\)/)
  assert.match(confirmation,/\.eq\('document_id',attachment\.document_id\)\.eq\('sha256',attachment\.sha256\)/)
  assert.match(confirmation,/\.eq\('storage_path',attachment\.storage_path\)\.eq\('uploaded_by',attachment\.uploaded_by\)/)
  for(const locale of ['nl','fr','en','de']){
