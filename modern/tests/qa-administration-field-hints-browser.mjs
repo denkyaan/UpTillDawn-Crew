@@ -92,6 +92,17 @@ try {
    const register=page.locator('[data-token-settings]')
    await help(register.locator('input[inputmode=numeric]'),words.strip,'5')
    const price=register.locator('input[required][inputmode=decimal]').first()
+   const [priceHint,tileHint]={
+    nl:['De prijs van één papieren bonnetje.','Dit bedrag telt op bij het totaal aan de tokenkassa.'],
+    en:['The price of one paper voucher.','This amount is added to the total at the token desk.'],
+    fr:['Le prix d’un ticket papier.','Ce montant s’ajoute au total à la caisse des jetons.'],
+    de:['Der Preis für einen Papierbon.','Dieser Betrag wird an der Token-Kasse zum Gesamtbetrag addiert.'],
+   }[locale]
+   await help(price,priceHint)
+   const amountTiles=await register.locator('fieldset fieldset input').all()
+   assert.equal(amountTiles.length,5)
+   for(const tile of amountTiles)await help(tile,tileHint)
+
    await help(register.locator('input[required][inputmode=decimal]').nth(1),words.min,'5')
    const cup=register.locator('[data-eco-cup-preview]'),activate=control=>mobile?control.tap():control.click()
    const [heading,amount,note]={
@@ -167,7 +178,7 @@ try {
    }
    assert.equal(ids.size,4)
    assert.equal(writes,3)
-   console.log(JSON.stringify({locale,mobile,describedFields:7,ecoCupCompatibility:true,writes}))
+   console.log(JSON.stringify({locale,mobile,describedFields:13,ecoCupCompatibility:true,writes}))
   }finally{await context.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
