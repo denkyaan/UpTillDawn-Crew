@@ -2,6 +2,7 @@
 import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
 import {saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
+import {parseDriverRouteEstimate} from "../../../lib/operations/driver-route-estimate.ts"
 import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentCountUnavailable,workAttachmentCountUnavailableResponse,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
@@ -246,11 +247,9 @@ async function geoPoint(key:string,address:string){
 async function routeEstimate(key:string,from:{latitude:number;longitude:number},to:{latitude:number;longitude:number}){
  const query=new URLSearchParams({waypoints:from.latitude+","+from.longitude+"|"+to.latitude+","+to.longitude,mode:"drive"})
  const data=await geoapify(key,"routing",query)
- const props=data.features?.[0]?.properties
- if(!Number.isFinite(props?.time)||props.time<0||props.time>1440*60||
-    !Number.isFinite(props.distance)||props.distance<0||props.distance>2000*1000)
-  throw Error("No valid route estimate")
- return {minutes:Math.max(1,Math.ceil(props.time/60)),kilometers:Math.round(props.distance/10)/100}
+ const estimate=parseDriverRouteEstimate(data.features?.[0]?.properties)
+ if(!estimate)throw Error("No valid route estimate")
+ return estimate
 }
 class DriverTripUnconfirmed extends Error{}
 async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>)){

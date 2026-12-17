@@ -82,7 +82,7 @@ test('an unavailable address service reports failure instead of an empty success
 })
 
 test('driving uses the exact ordered points and reports rounded duration and distance',async t=>{
- const calls=fixture(t,[route(181,789),route(0,undefined)])
+ const calls=fixture(t,[route(181,789),route(0,0)])
  assert.deepEqual(await drivingRouteGeoapify(from,to),{minutes:4,kilometers:0.79})
  assert.equal(await drivingMinutesGeoapify(from,to),1)
  assert.ok(calls.every(url=>url.pathname==='/v1/routing'&&url.searchParams.get('mode')==='drive'))
@@ -94,4 +94,10 @@ test('a refused or invalid route never invents a drive time',async t=>{
  await assert.rejects(drivingRouteGeoapify(from,to),/Autoroute kon niet/)
  await assert.rejects(drivingRouteGeoapify(from,to),/Autorijtijd kon niet/)
  await assert.rejects(drivingRouteGeoapify(from,to),/Autorijtijd kon niet/)
+})
+
+test('a provider response without a real bounded distance cannot book as zero kilometers',async t=>{
+ fixture(t,[route(180),route(180,-1),route(180,2000001),route(86401,5000),route(0,0)])
+ for(let i=0;i<4;i++)await assert.rejects(drivingRouteGeoapify(from,to),/Autorijtijd kon niet/)
+ assert.deepEqual(await drivingRouteGeoapify(from,to),{minutes:1,kilometers:0})
 })

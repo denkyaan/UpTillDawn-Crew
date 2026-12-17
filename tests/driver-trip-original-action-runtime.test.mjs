@@ -7,7 +7,7 @@ const stubs={
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+context+'.db',
  '@/lib/save-success':'export const revalidatePath=async path=>'+context+'.effects.push(path);export const markSaveSuccess=async()=>{}',
  '@/lib/actions/auth':'export const getCurrentUser=async()=>{throw Error("unexpected lookup")}',
- '@/lib/geoapify':'export const geocodeGeoapify=async()=>{throw Error("no real provider")};export const drivingRouteGeoapify=geocodeGeoapify',
+ '@/lib/geoapify':'export const geocodeGeoapify=async address=>'+context+'.geocode(address);export const drivingRouteGeoapify=async (...points)=>'+context+'.route(...points)',
  'next/navigation':'export const redirect=()=>{throw Error("unexpected navigation")}',
  'server-only':'export {}',
 }
@@ -31,9 +31,10 @@ function input(values={}){
   data.set(key,value)
  return data
 }
-async function fixture(t,{detail={data:null,error:null},read={data:saved,error:null},created=task,cleanup={error:null},shiftData=shiftRow,approved=true}={}){
+async function fixture(t,{detail={data:null,error:null},read={data:saved,error:null},created=task,cleanup={error:null},shiftData=shiftRow,approved=true,
+ geocode=()=>{throw Error('unexpected provider')},route=()=>{throw Error('unexpected provider')}}={}){
  const calls=[],effects=[]
- globalThis.driverTripOriginalFixture={effects,db:{
+ globalThis.driverTripOriginalFixture={effects,geocode,route,db:{
   auth:{getUser:async()=>({data:{user:{id:driver}},error:null})},
   rpc:async(name,args)=>{
    if(name==='upt_is_approved'||name==='upt_is_admin')return {data:approved,error:null}
@@ -94,4 +95,28 @@ test('original route only cleans a definitively rejected trip and refuses an unk
  const invalid=await fixture(t,{created:'unconfirmed'})
  await assert.rejects(createDriverTransportTask(input()),/Opslag niet bevestigd/)
  assert.ok(!invalid.calls.some(([kind])=>kind==='delete'||kind==='upt_set_driver_task_details'))
+})
+
+test('original online route uses the selected event and refuses unavailable estimates without creating a task',async t=>{
+ const venue={latitude:50.88,longitude:4.71},destination={latitude:50.91,longitude:4.78}
+ for(const [source,places] of [[shiftRow.events,['Event fixture','Fixture street']],[venue,['Fixture street']]]){
+  const geocoded=[]
+  const f=await fixture(t,{shiftData:{...shiftRow,events:source},geocode:address=>{
+   geocoded.push(address)
+   return address==='Event fixture'?venue:destination
+  },route:(from,to)=>{assert.deepEqual([from,to],[venue,destination]);return {minutes:25,kilometers:10.4}}})
+  await createDriverTransportTask(input({use_online_route:'on'}))
+  assert.deepEqual(geocoded,places)
+  const command=f.calls.find(([key])=>key==='upt_set_driver_task_details')[1]
+  assert.equal(command.p_estimated_drive_minutes,25)
+  assert.equal(command.p_expected_km,10.4)
+  assert.equal(command.p_notify_at,saved.notify_at)
+  assert.deepEqual(f.effects,['/workplaces','/tasks'])
+ }
+ for(const failure of [{geocode:()=>null},{geocode:()=>destination,route:()=>{throw Error('fixture route not confirmed')}}]){
+  const f=await fixture(t,{shiftData:{...shiftRow,events:venue},...failure})
+  await assert.rejects(createDriverTransportTask(input({use_online_route:'on'})),/vul reistijd en kilometers handmatig in/)
+  assert.ok(!f.calls.some(([kind])=>kind==='upt_create_assigned_task'||kind==='upt_set_driver_task_details'))
+  assert.deepEqual(f.effects,[])
+ }
 })

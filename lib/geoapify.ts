@@ -2,6 +2,7 @@ import "server-only"
 
 import type {AddressSuggestion} from './address-suggestions.ts'
 import {parseGeoapifySuggestions,unavailableGeoapifySuggestions} from './geoapify-suggestions.ts'
+import {parseDriverRouteEstimate} from './operations/driver-route-estimate.ts'
 
 export type GeoapifyLocation = AddressSuggestion
 
@@ -60,10 +61,9 @@ export async function drivingRouteGeoapify(
   })
   if(!response.ok)throw new Error("Autoroute kon niet worden berekend.")
   const payload=await response.json() as {features?:Array<{properties?:{time?:number;distance?:number}}>}
-  const properties=payload.features?.[0]?.properties
-  if(typeof properties?.time!=="number"||!Number.isFinite(properties.time)||properties.time<0)throw new Error("Autorijtijd kon niet worden berekend.")
-  const distance=typeof properties.distance==="number"&&Number.isFinite(properties.distance)?properties.distance:0
-  return {minutes:Math.max(1,Math.ceil(properties.time/60)),kilometers:Math.max(0,Math.round(distance/10)/100)}
+  const estimate=parseDriverRouteEstimate(payload?.features?.[0]?.properties)
+  if(!estimate)throw new Error("Autorijtijd kon niet worden berekend.")
+  return estimate
 }
 export async function drivingMinutesGeoapify(from:{latitude:number;longitude:number},to:{latitude:number;longitude:number}){
   return (await drivingRouteGeoapify(from,to)).minutes
