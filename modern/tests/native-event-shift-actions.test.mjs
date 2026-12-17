@@ -46,18 +46,31 @@ function post(key,fields={},opt={}){
   },body:fd
  })
 }
-function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null,lifecycleReply,shiftReply={data:request,error}}={}){
+function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null,lifecycleReply,decisionReply,shiftReply={data:request,error}}={}){
  const calls=[]
+ let decision=null
  const db={
   auth:{getUser:async()=>({data:{user:hasUser?{id:user}:null},error:null})},
-  rpc:async(name,args)=>{
+  rpc(name,args){
    calls.push([name,args])
+   if(name==="upt_shift_change_requests")return {
+    select(fields){assert.equal(fields,"id,status,replacement_response,replacement_user_id,requester_id,decision_reason");return this},
+    eq(column,value){assert.deepEqual([column,value],["id",request]);return this},
+    retry(flag){assert.equal(flag,false);return this},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve(decisionReply??{data:decision?[decision]:[],error:null})},
+   }
+   if(["upt_respond_shift_change","upt_decide_shift_change","upt_cancel_shift_change"].includes(name))
+    decision={id:args.p_request,requester_id:user,replacement_user_id:user,
+     status:args.p_decision??(args.p_response==="accepted"?"pending":args.p_response==="declined"?"rejected":"cancelled"),
+     replacement_response:args.p_response??"accepted",decision_reason:args.p_reason??null}
+   return (async()=>{
    if(name==="upt_is_approved")return {data:approved,error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked}],error:null}
    if(name.endsWith("_event")&&lifecycleReply!==undefined)return lifecycleReply
    if(name==="upt_request_shift_change")return shiftReply
    return {data:null,error}
+   })()
   }
  }
  return {db,calls}
@@ -102,11 +115,12 @@ test("6 admin paths and 6 shift self-service paths validate different ORIGINAL s
   assert.equal(response.status,200,name)
   assert.equal(response.headers.get("cache-control"),"private, no-store")
   assert.deepEqual(await response.json(),{value:["undefined"],refresh:true},name)
-  assert.deepEqual(f.calls,isAdmin?[
+  const expected=isAdmin?[
    ["upt_is_approved",undefined],["upt_is_admin",{uid:user}],[rpc,args]
-  ]:[
-   ["upt_current_profile",undefined],[rpc,args]
-  ],name)
+  ]:[["upt_current_profile",undefined],[rpc,args]]
+  if(["upt_respond_shift_change","upt_decide_shift_change","upt_cancel_shift_change"].includes(rpc))
+   expected.push(["upt_shift_change_requests",undefined])
+  assert.deepEqual(f.calls,expected,name)
   for(const options of [
    {hasUser:false},{approved:false},...(isAdmin?[{admin:false}]:[{blocked:true}])
   ]){
@@ -176,12 +190,15 @@ test('Main roster explains the exact database capacity conflict without exposing
    ['P0001','Maximumbezetting met interne diagnose','action_failed'],
    ['PGRST000','Maximumbezetting van deze werkplek wordt overschreden.','action_failed'],
   ]){
-   const f=fixture({error:{code,message,details:'Private fixture details'}})
+   const uncertain=method==="#decideShiftChange"&&code==="PGRST000"
+   const f=fixture({error:{code,message,details:'Private fixture details'},
+    decisionReply:uncertain?{data:[],error:null}:undefined})
    const result=await nativeWaveThreeActionResponse(post(key,fields),f.db,key)
-   assert.equal(result.status,422)
+   assert.equal(result.status,uncertain?409:422)
    assert.equal(result.headers.get('cache-control'),'private, no-store')
    const body=await result.json()
-   assert.deepEqual(body,expected==='workplace_capacity_exceeded'?
+   if(uncertain)assert.equal(body.code,"shift_request_unconfirmed")
+   else assert.deepEqual(body,expected==='workplace_capacity_exceeded'?
     {code:expected,error:'Maximumbezetting van deze werkplek wordt overschreden.'}:
     {code:expected,error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.'})
    assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
@@ -223,5 +240,21 @@ for(const [locale,copy] of [
   const response=await nativeWaveThreeActionResponse(post(key,fields,{locale}),denied.db,key)
   assert.equal(response.status,422)
   assert.equal(denied.calls.filter(([n])=>n===rpc).length,1)
+ }
+})
+
+test("a void decision does not report success for a stale or unconfirmed shift request",async()=>{
+ for(const [name,fields,rpc] of cases.filter(row=>["upt_respond_shift_change","upt_decide_shift_change","upt_cancel_shift_change"].includes(row[2]))){
+  for(const rows of [[],[{id:other,status:"pending",replacement_response:"accepted",replacement_user_id:user}],[{
+   id:request,status:"rejected",replacement_response:"pending",decision_reason:"Planning gewijzigd; aanvraag vervallen.",requester_id:user,
+  }]]){
+   const key=id(name),f=fixture({decisionReply:{data:rows,error:null}})
+   const response=await nativeWaveThreeActionResponse(post(key,fields,{locale:"en"}),f.db,key)
+   assert.equal(response.status,409,name)
+   const result=await response.json()
+   assert.equal(result.code,"shift_request_unconfirmed")
+   assert.equal(result.refresh,undefined)
+   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+  }
  }
 })

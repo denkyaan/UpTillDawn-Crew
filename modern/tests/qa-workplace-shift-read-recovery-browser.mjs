@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {nativeWaveThreeActionResponse} from '../src/api/native-event-shift-actions.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 let origin
@@ -47,6 +48,13 @@ const copy={
  en:['Scheduling warning','Try again','Some staffing information could not be loaded.'],
  de:['Hinweis zum Dienstplan','Erneut versuchen','Einige Besetzungsdaten konnten nicht geladen werden.'],
 }
+const decisionOnly=process.env.UPT_SHIFT_DECISION_ONLY==='1'
+const decisionLabels={
+ nl:['GOEDKEUREN','AFWIJZEN','Aanvraag niet bevestigd.','Wijziging bevestigd.','Reden voor afwijzing','Status vernieuwen'],
+ fr:['APPROUVER','REJETER','Demande non confirmée.','Modification confirmée.','Motif du rejet','Actualiser le statut'],
+ en:['APPROVE','REJECT','Request unconfirmed.','Change confirmed.','Reason for rejection','Refresh status'],
+ de:['GENEHMIGEN','ZURÜCKWEISEN','Anfrage nicht bestätigt.','Änderung bestätigt.','Grund für die Zurückweisung','Status aktualisieren'],
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,[title,retry,staffingWarning]] of Object.entries(copy))for(const mobile of [false,true]){
@@ -55,11 +63,39 @@ try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
   const candidateReads=[]
-  let stage='',isAdmin=false,isResponsible=false,healthyResponsible=false,writes=0
+  let stage='',isAdmin=decisionOnly,isResponsible=false,healthyResponsible=false,writes=0
+  let observed=0,decisionScenario='stale',decisionMutation=null
+  const fixtureRequest=decisionOnly?{...knownRequest,replacement_response:'accepted'}:knownRequest
   await ctx.route('**/*',async r=>{
    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
    if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')))writes++
+   if(decisionOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
+    const selected='lib/actions/uptilldawn.ts#decideShiftChange'
+    const request=new Request(loc.href,{method,headers:{...r.request().headers(),origin},body:r.request().postDataBuffer()})
+    const response=await nativeWaveThreeActionResponse(request,{
+     auth:{getUser:async()=>({data:{user:actor},error:null})},
+     rpc(name,args){
+      if(name==='upt_is_approved'||name==='upt_is_admin')return Promise.resolve({data:true,error:null})
+      if(name==='upt_decide_shift_change'){
+       decisionMutation=args
+       return {retry(flag){assert.equal(flag,false);return this},abortSignal(){return Promise.resolve({data:null,error:null})}}
+      }
+      assert.equal(name,'upt_shift_change_requests')
+      return {
+       select(fields){assert.match(fields,/^id,status,/);return this},
+       eq(key,id){assert.deepEqual([key,id],['id',knownRequest.id]);return this},
+       retry(flag){assert.equal(flag,false);return this},
+       abortSignal(){
+        observed++
+        const reason=decisionScenario==='stale'?'Planning gewijzigd; aanvraag vervallen.':decisionMutation.p_reason
+        return Promise.resolve({data:[{...fixtureRequest,status:'rejected',decision_reason:reason}],error:null})
+       },
+      }
+     },
+    },selected)
+    return r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})
+   }
    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Retry-After','retry-after':'0'}
    if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -78,7 +114,7 @@ try{
     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
     key==='events'?[event]:key==='workplaces'?[work]:key==='shifts'?[shift,historicalShift]:
     key==='responsible_assignments'&&healthyResponsible?[responsible]:
-    key==='upt_visible_operational_profiles'||key==='upt_responsible_event_members'?[{id:actorId,full_name:profile.full_name,role:mode}]:key==='upt_shift_change_requests'?[knownRequest]:
+    key==='upt_visible_operational_profiles'||key==='upt_responsible_event_members'?[{id:actorId,full_name:profile.full_name,role:mode}]:key==='upt_shift_change_requests'?[fixtureRequest]:
     key==='upt_shift_change_candidates'&&r.request().postDataJSON().p_shift===shiftId?[{user_id:candidateId,full_name:'Future cover fixture'}]:[]
    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
    return r.fulfill({status:200,json,headers})
@@ -89,6 +125,40 @@ try{
   const shiftHours=async()=>{
    const rows=await page.locator('article').filter({hasText:'Fixture shift'}).allTextContents()
    return new Set(rows.flatMap(text=>[...text.matchAll(/\b(\d{2}):00:00\b/g)].map(([,hour])=>hour)))
+  }
+
+  if(decisionOnly){
+   const [approve,reject,uncertain,confirmed,reason,refresh]=decisionLabels[locale]
+   const activate=control=>mobile?control.tap():control.click()
+   await evidence?.start(page)
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   const card=page.locator('article').filter({hasText:'Verified shift request fixture'})
+   const approveButton=card.getByRole('button',{name:approve,exact:true})
+   const rejectButton=card.getByRole('button',{name:reject,exact:true})
+   const field=card.getByRole('textbox',{name:reason,exact:true})
+   await field.fill('Fixture rejection')
+   await activate(rejectButton)
+   await card.getByRole('alert').getByText(uncertain,{exact:false}).waitFor()
+   assert.equal(await field.inputValue(),'Fixture rejection')
+   assert.equal(await rejectButton.isDisabled(),true)
+   assert.equal(await approveButton.isDisabled(),true)
+   assert.equal(page.url(),url)
+   assert.equal(writes,1)
+   assert.equal(observed,1)
+   assert.deepEqual(decisionMutation,{p_request:knownRequest.id,p_decision:'rejected',p_reason:'Fixture rejection'})
+   decisionScenario='confirmed'
+   await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),activate(card.getByRole('button',{name:refresh,exact:true}))])
+   await field.fill('Fixture confirmed reason')
+   await activate(rejectButton)
+   await card.getByRole('status').getByText(confirmed,{exact:false}).waitFor()
+   assert.equal(await rejectButton.isDisabled(),true,'Stale view cannot submit an already confirmed decision')
+   assert.equal(await approveButton.isDisabled(),true)
+   assert.equal(page.url(),url)
+   assert.equal(writes,2)
+   assert.equal(observed,2)
+   await evidence?.finish(page)
+   console.log('PASS routed shift decision uncertain vs exact receipt',locale,mobile?'mobile':'desktop')
+   continue
   }
 
   for(const [failure,admin] of [['upt_shift_change_requests',true],['upt_claimable_shifts',false],['upt_shift_change_candidates',false]]){

@@ -9,7 +9,7 @@ import {
   respondShiftChange,
 } from '@/lib/actions/uptilldawn'
 import { shiftChangeIsReadyForApproval, type ShiftChangeType } from '@/lib/shift-change-requests'
-import {ShiftRequestForm} from './shift-request-form'
+import {ShiftDecisionScope,ShiftRequestForm} from './shift-request-form'
 
 export type ShiftChangeRequestView={
   id:string
@@ -307,38 +307,40 @@ export function ShiftChangeCenter({
             <span className="rounded-full border px-3 py-1 text-xs font-black">{statusLabel(row,c)}</span>
           </div>
 
+          <ShiftDecisionScope key={row.id+':'+row.status+':'+row.replacementResponse+':'+String(row.isStale)}>
           {nominee&&row.replacementResponse==='pending'&&!row.isStale&&<div className="grid gap-2 sm:grid-cols-2">
-            <form action={respondShiftChange}>
+            <ShiftRequestForm locale={locale} action={respondShiftChange}>
               <input type="hidden" name="request_id" value={row.id}/>
               <input type="hidden" name="response" value="accepted"/>
               <button className="w-full rounded-lg bg-emerald-600 p-3 font-bold text-white">{c.accept}</button>
-            </form>
-            <form action={respondShiftChange}>
+            </ShiftRequestForm>
+            <ShiftRequestForm locale={locale} action={respondShiftChange}>
               <input type="hidden" name="request_id" value={row.id}/>
               <input type="hidden" name="response" value="declined"/>
               <button className="w-full rounded-lg border border-red-500/50 p-3 font-bold text-red-600">{c.decline}</button>
-            </form>
+            </ShiftRequestForm>
           </div>}
 
-          {row.requesterId===userId&&<form action={cancelShiftChange}>
+          {row.requesterId===userId&&<ShiftRequestForm locale={locale} action={cancelShiftChange}>
             <input type="hidden" name="request_id" value={row.id}/>
             <button className="rounded-lg border px-3 py-2 text-sm font-bold">{c.cancel}</button>
-          </form>}
+          </ShiftRequestForm>}
 
           {isAdmin&&<div className="grid gap-2 border-t pt-3 sm:grid-cols-2">
-            <form action={decideShiftChange} className="grid gap-2">
+            <ShiftRequestForm locale={locale} action={decideShiftChange} className="grid gap-2">
               <input type="hidden" name="request_id" value={row.id}/>
               <input type="hidden" name="decision" value="approved"/>
               <button disabled={!ready} className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-40">{c.approve}</button>
               {!ready&&<p className="text-xs text-muted-foreground">{row.isStale?c.changed:!valid||row.replacementResponse!=='pending'?c.invalidRequest:c.awaitConfirmation}</p>}
-            </form>
-            <form action={decideShiftChange} className="grid gap-2">
+            </ShiftRequestForm>
+            <ShiftRequestForm locale={locale} action={decideShiftChange} className="grid gap-2">
               <input type="hidden" name="request_id" value={row.id}/>
               <input type="hidden" name="decision" value="rejected"/>
               <label className="grid gap-1">{c.rejectionReason}<input name="reason" required minLength={3} maxLength={500} className="rounded-lg border bg-background p-3"/></label>
               <button className="rounded-lg border border-red-500/50 p-3 font-bold text-red-600">{c.reject}</button>
-            </form>
+            </ShiftRequestForm>
           </div>}
+          </ShiftDecisionScope>
         </article>
       })}
     </div>}

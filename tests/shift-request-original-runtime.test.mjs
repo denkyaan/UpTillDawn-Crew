@@ -16,7 +16,7 @@ const hook=registerHooks({resolve(id,ctx,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
  return next(id,ctx)
 }})
-const {requestShiftReplacement,requestShiftSwap,claimOpenShift}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
+const {requestShiftReplacement,requestShiftSwap,claimOpenShift,respondShiftChange,cancelShiftChange,decideShiftChange}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
 const {confirmShiftRequest}=await import('../lib/crew/shift-change-request-receipt.ts')
 const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,shift,replacement,target,receipt]=[1,2,3,4,5].map(id)
@@ -85,3 +85,40 @@ test('a stalled request is bounded, aborts transport, and cannot be replayed',as
   {signal:AbortSignal.abort()}),/Aanvraag niet bevestigd/)
  assert.equal(calls,1)
 })
+
+for(const [run,method,fields,exact] of [
+ [respondShiftChange,'upt_respond_shift_change',{response:'accepted'},{status:'pending',replacement_response:'accepted'}],
+ [respondShiftChange,'upt_respond_shift_change',{response:'declined'},{status:'rejected',replacement_response:'declined'}],
+ [cancelShiftChange,'upt_cancel_shift_change',{},{status:'cancelled'}],
+ [decideShiftChange,'upt_decide_shift_change',{decision:'approved'},{status:'approved'}],
+ [decideShiftChange,'upt_decide_shift_change',{decision:'rejected',reason:'No availability'},{status:'rejected',decision_reason:'No availability'}],
+]){
+ test('Next '+method+' confirms requested state on the exact signed request',async t=>{
+  const id=receipt
+  for(const [name,rows] of [
+   ['absent',[]],['unrelated',[{...exact,id:target,replacement_user_id:actor,requester_id:actor}]],
+   ['stale',[{id,status:'rejected',replacement_response:'pending',requester_id:actor,replacement_user_id:actor,decision_reason:'Planning gewijzigd; aanvraag vervallen.'}]],
+   ['confirmed',[{...exact,id,replacement_user_id:actor,requester_id:actor}]],
+  ]){
+   const f=fixture(t)
+   const old=globalThis.shiftRequestOriginalFixture.db.rpc
+   globalThis.shiftRequestOriginalFixture.db.rpc=(key,args)=>{
+    if(key==='upt_is_approved'||key==='upt_is_admin')return Promise.resolve({data:true,error:null})
+    if(key===method)return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){
+     assert.ok(signal instanceof AbortSignal)
+     f.writes.push(args);return Promise.resolve({data:null,error:null})
+    }}
+    if(key==='upt_shift_change_requests')return {
+     select(value){assert.equal(value,'id,status,replacement_response,replacement_user_id,requester_id,decision_reason');return this},
+     eq(key,value){assert.deepEqual([key,value],['id',id]);return this},
+     retry(enabled){assert.equal(enabled,false);return this},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:rows,error:null})},
+    }
+    return old(key,args)
+   }
+   if(name==='confirmed'){await run(form({request_id:id,...fields}));assert.ok(f.effects.includes('/shifts'))}
+   else{await assert.rejects(run(form({request_id:id,...fields})),/Aanvraag niet bevestigd/);assert.deepEqual(f.effects,[])}
+   assert.equal(f.writes.length,1)
+  }
+ })
+}

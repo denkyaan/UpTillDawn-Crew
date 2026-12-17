@@ -1,4 +1,4 @@
-import {confirmShiftRequest,ShiftRequestUnconfirmed,shiftRequestUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
+import {confirmShiftDecision,confirmShiftRequest,ShiftRequestUnconfirmed,shiftRequestUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
 import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedResponse} from '../../../lib/events/event-configuration-receipt.ts'
 // Third independent, disabled-by-default server-action wave: event lifecycle
 // and self-service shift changes. Exact original source IDs and Supabase RPCs.
@@ -161,21 +161,42 @@ export async function nativeWaveThreeActionResponse(
    if(!result.confirmed)return failure(422,"action_failed")
    return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
   }
+  const once=(operation:ReturnType<NativeAdminActionDb["rpc"]>,signal:AbortSignal)=>{
+   const mutation=operation as typeof operation&{
+    retry?:(enabled:boolean)=>typeof operation
+    abortSignal?:(abortSignal:AbortSignal)=>typeof operation
+   }
+   const request=(mutation.retry?.(false)??mutation) as typeof mutation
+   return request.abortSignal?.(signal)??request
+  }
+  if(command.rpc==="upt_respond_shift_change"||command.rpc==="upt_cancel_shift_change"||command.rpc==="upt_decide_shift_change"){
+   const id=uuid.parse(command.args.p_request)
+   const result=await confirmShiftDecision(id,
+    command.rpc==="upt_respond_shift_change"?{kind:"respond",actorId:user.id,response:enumResponse.parse(command.args.p_response)}
+     :command.rpc==="upt_cancel_shift_change"?{kind:"cancel",actorId:user.id}
+     :{kind:"decide",status:enumDecision.parse(command.args.p_decision),reason:String(command.args.p_reason??"")},
+    signal=>once(db.rpc(command.rpc,command.args),signal),
+    signal=>{
+     const operation=db.rpc("upt_shift_change_requests")
+     const filter=operation as typeof operation&{
+      select?:(columns:string)=>typeof operation
+      eq?:(column:string,value:string)=>typeof operation
+     }
+     const columns=filter.select?.("id,status,replacement_response,replacement_user_id,requester_id,decision_reason")??filter
+     const query=(columns as typeof filter).eq?.("id",id)
+     if(!query)throw new ShiftRequestUnconfirmed()
+     return once(query,signal)
+    },{signal:request.signal})
+   if(!result.confirmed)return (command.rpc==="upt_decide_shift_change"?capacityActionFailure(result.error):null)??failure(422,"action_failed")
+   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+  }
   if(command.rpc==="upt_request_shift_change"){
-   const result=await confirmShiftRequest(signal=>{
-    const operation=db.rpc(command.rpc,command.args)
-    const mutation=operation as typeof operation&{
-     retry?:(enabled:boolean)=>typeof operation
-     abortSignal?:(abortSignal:AbortSignal)=>typeof operation
-    }
-    const once=(mutation.retry?.(false)??mutation) as typeof mutation
-    return once.abortSignal?.(signal)??once
-   },{signal:request.signal})
+   const result=await confirmShiftRequest(signal=>once(db.rpc(command.rpc,command.args),signal),{signal:request.signal})
    if(result==="rejected")return failure(422,"action_failed")
    return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
   }
   const {error}=await db.rpc(command.rpc,command.args)
-  if(error)return ((command.rpc==="upt_confirm_shift"||command.rpc==="upt_reassign_shift"||command.rpc==="upt_decide_shift_change")?capacityActionFailure(error):null)??failure(422,"action_failed")
+  if(error)return ((command.rpc==="upt_confirm_shift"||command.rpc==="upt_reassign_shift")?capacityActionFailure(error):null)??failure(422,"action_failed")
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
  }catch(error){
   if(error instanceof ShiftRequestUnconfirmed)return shiftRequestUnconfirmedResponse(request)

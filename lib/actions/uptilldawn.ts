@@ -34,7 +34,7 @@ import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 import {confirmResponsibleAssignment,ResponsibleAssignmentFailure} from '@/lib/crew/responsible-assignment-result'
 import { workplaceCapacityError } from '@/lib/workplace-capacity'
 import { declineRequiresReason } from '@/lib/crew-self-service'
-import {confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
+import {confirmShiftDecision,confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
 import {archiveEventDocumentAndCleanup,confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
@@ -459,34 +459,39 @@ export async function claimOpenShift(fd:FormData){
  if(result==='rejected')check({code:'SHIFT_REQUEST_REJECTED'})
  await revalidatePath('/shifts');await revalidatePath('/notifications')
 }
+const decisionFields='id,status,replacement_response,replacement_user_id,requester_id,decision_reason' as const
+const observeShiftDecision=(s:Awaited<ReturnType<typeof createClient>>,id:string,signal:AbortSignal)=>
+ s.rpc('upt_shift_change_requests').select(decisionFields).eq('id',id).retry(false).abortSignal(signal)
+
 export async function respondShiftChange(fd:FormData){
- const {s}=await approvedClient()
- const {error}=await s.rpc('upt_respond_shift_change',{
-  p_request:uuid.parse(fd.get('request_id')),
-  p_response:z.enum(['accepted','declined']).parse(fd.get('response')),
- })
- check(error)
+ const {s,user}=await approvedClient()
+ const id=uuid.parse(fd.get('request_id'))
+ const response=z.enum(['accepted','declined']).parse(fd.get('response'))
+ const result=await confirmShiftDecision(id,{kind:'respond',actorId:user.id,response},
+  signal=>s.rpc('upt_respond_shift_change',{p_request:id,p_response:response}).retry(false).abortSignal(signal),
+  signal=>observeShiftDecision(s,id,signal))
+ if(!result.confirmed)check(result.error)
  await revalidatePath('/shifts');await revalidatePath('/notifications')
 }
 export async function cancelShiftChange(fd:FormData){
- const {s}=await approvedClient()
- const {error}=await s.rpc('upt_cancel_shift_change',{
-  p_request:uuid.parse(fd.get('request_id')),
- })
- check(error)
+ const {s,user}=await approvedClient()
+ const id=uuid.parse(fd.get('request_id'))
+ const result=await confirmShiftDecision(id,{kind:'cancel',actorId:user.id},
+  signal=>s.rpc('upt_cancel_shift_change',{p_request:id}).retry(false).abortSignal(signal),
+  signal=>observeShiftDecision(s,id,signal))
+ if(!result.confirmed)check(result.error)
  await revalidatePath('/shifts');await revalidatePath('/notifications')
 }
 export async function decideShiftChange(fd:FormData){
  const {s}=await adminClient()
+ const id=uuid.parse(fd.get('request_id'))
  const decision=z.enum(['approved','rejected']).parse(fd.get('decision'))
  const reason=String(fd.get('reason')||'').trim().slice(0,500)
  if(decision==='rejected'&&reason.length<3)throw new Error('Geef een reden voor de afwijzing.')
- const {error}=await s.rpc('upt_decide_shift_change',{
-  p_request:uuid.parse(fd.get('request_id')),
-  p_decision:decision,
-  ...(reason?{p_reason:reason}:{}),
- })
- shiftMutationCheck(error)
+ const result=await confirmShiftDecision(id,{kind:'decide',status:decision,reason},
+  signal=>s.rpc('upt_decide_shift_change',{p_request:id,p_decision:decision,...(reason?{p_reason:reason}:{})}).retry(false).abortSignal(signal),
+  signal=>observeShiftDecision(s,id,signal))
+ if(!result.confirmed)shiftMutationCheck(result.error)
  await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations');await revalidatePath('/notifications')
 }
 
