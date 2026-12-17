@@ -8,8 +8,8 @@ const labels={
 export function workflowCopy(locale:Locale){return labels[locale]}
 
 export const promotionEvidenceStateCopy={
- nl:{pending:"Wacht op controle",verified:"Goedgekeurd",rejected:"Afgewezen",inconclusive:"Niet eenduidig",reload:"Vernieuwen",loading:"Bewijzen ophalen…",unavailable:"Bewijzen konden niet worden opgehaald. Probeer opnieuw."},
- fr:{pending:"En attente de vérification",verified:"Approuvé",rejected:"Refusé",inconclusive:"Non concluant",reload:"Actualiser",loading:"Chargement des preuves…",unavailable:"Impossible de charger les preuves. Réessayez."},
- en:{pending:"Awaiting review",verified:"Approved",rejected:"Rejected",inconclusive:"Inconclusive",reload:"Refresh",loading:"Loading evidence…",unavailable:"Could not load evidence. Try again."},
- de:{pending:"Wartet auf Überprüfung",verified:"Genehmigt",rejected:"Abgelehnt",inconclusive:"Nicht eindeutig",reload:"Aktualisieren",loading:"Nachweise werden geladen…",unavailable:"Nachweise konnten nicht geladen werden. Versuche es erneut."},
+ nl:{pending:"Wacht op controle",verified:"Goedgekeurd",rejected:"Afgewezen",inconclusive:"Niet eenduidig",reload:"Vernieuwen",loading:"Bewijzen ophalen…",refreshBeforeReview:"Vernieuw de bewijzen om te controleren of de beslissing is opgeslagen.",unavailable:"Bewijzen konden niet worden opgehaald. Probeer opnieuw."},
+ fr:{pending:"En attente de vérification",verified:"Approuvé",rejected:"Refusé",inconclusive:"Non concluant",reload:"Actualiser",loading:"Chargement des preuves…",refreshBeforeReview:"Actualisez les preuves pour vérifier si la décision a été enregistrée.",unavailable:"Impossible de charger les preuves. Réessayez."},
+ en:{pending:"Awaiting review",verified:"Approved",rejected:"Rejected",inconclusive:"Inconclusive",reload:"Refresh",loading:"Loading evidence…",refreshBeforeReview:"Refresh the evidence list to check whether the decision was saved.",unavailable:"Could not load evidence. Try again."},
+ de:{pending:"Wartet auf Überprüfung",verified:"Genehmigt",rejected:"Abgelehnt",inconclusive:"Nicht eindeutig",reload:"Aktualisieren",loading:"Nachweise werden geladen…",refreshBeforeReview:"Aktualisiere die Nachweise, um zu prüfen, ob die Entscheidung gespeichert wurde.",unavailable:"Nachweise konnten nicht geladen werden. Versuche es erneut."},
 } as const

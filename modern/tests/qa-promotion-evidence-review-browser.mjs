@@ -13,7 +13,13 @@ const stubs={
  '../lib/session':'export const useSession=()=>({identity:window.fixture.identity})',
  '../lib/use-locale':'export const useLocale=()=>({locale:document.documentElement.lang})',
  '../lib/operational-mutations':'export const writesAvailable=()=>true',
- './supabase':`export const supabase=()=>({from(name){
+ './operational-writes':`export const requireUuid=value=>value;export const verifyOwnSession=async()=>window.fixture.identity.id`,
+ './supabase':`export const supabase=()=>({async rpc(name,payload){
+  if(name!=="upt_admin_review_promotion_evidence")throw Error("unexpected rpc");
+  window.fixture.writes.push(payload);
+  window.fixture.rows=window.fixture.rows.map(row=>row.id===payload.p_evidence?{...row,verification_status:payload.p_status,verified_at:'2026-12-15T12:45:00Z'}:row);
+  return {data:null,error:{message:'receipt lost'}};
+ },from(name){
   if(name!=="promotion_evidence")throw Error("unexpected table");
   const query={select:()=>query,order:()=>query,limit:()=>query,abortSignal:async()=>{
    window.fixture.reads++;return {data:window.fixture.rows,error:null};
@@ -25,7 +31,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:f
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import PromotionEvidenceReview from './modern/src/components/promotion-evidence-review'
-  window.fixture={identity:null,rows:null,reads:0}
+  window.fixture={identity:null,rows:null,reads:0,writes:[]}
   const page=createRoot(document.querySelector('main'))
   window.fixture.open=role=>{
    window.fixture.identity=role?{role,id:'10000000-0000-4000-8000-000000000001'}:null
@@ -46,6 +52,12 @@ const copy={
  fr:['Actualiser','Impossible de charger les preuves. Réessayez.','En attente de vérification','Aucune preuve envoyée.'],
  en:['Refresh','Could not load evidence. Try again.','Awaiting review','No evidence submitted yet.'],
  de:['Aktualisieren','Nachweise konnten nicht geladen werden. Versuche es erneut.','Wartet auf Überprüfung','Noch keine Nachweise eingereicht.'],
+}
+const decisionCopy={
+ nl:['Beoordelen','Motivering (minimaal 10 tekens)','Goedkeuren','Beoordeling niet bevestigd.','Goedgekeurd'],
+ fr:['Examiner','Motivation (10 caractères minimum)','Valider','Décision non confirmée.','Approuvé'],
+ en:['Review','Reason (minimum 10 characters)','Verify','Review was not confirmed.','Approved'],
+ de:['Prüfen','Begründung (mindestens 10 Zeichen)','Bestätigen','Prüfung nicht bestätigt.','Genehmigt'],
 }
 const row={id:'10000000-0000-4000-8000-000000000002',assignment_id:'10000000-0000-4000-8000-000000000003',
  verification_status:'pending',submitted_at:'2026-12-15T12:40:00Z',verified_at:null}
@@ -79,12 +91,27 @@ try{
    await page.getByRole('button',{name:refresh,exact:true}).click()
    await page.getByText(status,{exact:true}).waitFor()
    assert.equal(await page.getByRole('alert').count(),0)
+   const [review,reason,verify,unconfirmed,approved]=decisionCopy[lang]
+   await page.getByRole('button',{name:review,exact:true}).click()
+   const note=page.getByRole('textbox',{name:reason,exact:true})
+   await note.fill('Test of uncertain response')
+   const verifyButton=page.getByRole('button',{name:verify,exact:true})
+   await verifyButton.click()
+   await page.getByText(unconfirmed,{exact:true}).waitFor()
+   assert.equal(await note.inputValue(),'Test of uncertain response')
+   assert.equal(await verifyButton.isDisabled(),true,'Do not repeat an unconfirmed decision before refreshing')
+   assert.equal(await page.getByText(approved,{exact:true}).count(),0)
+   assert.equal(await page.evaluate(()=>window.fixture.writes.length),1)
+   await page.getByRole('button',{name:refresh,exact:true}).click()
+   await page.getByText(approved,{exact:true}).waitFor()
+   assert.equal(await page.getByRole('button',{name:review,exact:true}).count(),0)
+   assert.equal(await page.evaluate(()=>window.fixture.writes.length),1,'Refreshing never resubmits the decision')
    await page.evaluate(()=>{window.fixture.rows=[]})
    await page.getByRole('button',{name:refresh,exact:true}).click()
    await page.getByText(empty,{exact:true}).waitFor()
    assert.equal(await page.getByRole('alert').count(),0)
    assert.equal(await page.getByText(status,{exact:true}).count(),0)
-   assert.equal(await page.evaluate(()=>window.fixture.reads),3)
+   assert.equal(await page.evaluate(()=>window.fixture.reads),4)
    assert.deepEqual(runtimeErrors,[])
    await evidence?.finish(page)
    console.log('PASS promotion evidence unavailable, retry and confirmed empty',lang,mobile?'mobile':'desktop')
