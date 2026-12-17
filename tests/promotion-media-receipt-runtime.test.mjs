@@ -72,7 +72,7 @@ function fixture({
  return {db,user,sent,queries,refresh,uploads,removed}
 }
 async function execute(runtime,kind,f,outcome='confirmed',invalid=false){
- const module=kind==='registerReference'?reference:evidence
+ const actions=kind==='registerReference'?reference:evidence
  const form=new FormData()
  for(const [name,value] of Object.entries({assignment_id:subject,task_id:subject,status:'IN PROGRESS'}))
   form.set(name,value)
@@ -90,8 +90,8 @@ async function execute(runtime,kind,f,outcome='confirmed',invalid=false){
  globalThis.promoMediaFixture=f
  try{
   if(runtime==='Next'){
-   if(outcome==='confirmed')await module[kind](form)
-   else await assert.rejects(module[kind](form),error=>error.name!=='AssertionError'&&
+   if(outcome==='confirmed')await actions[kind](form)
+   else await assert.rejects(actions[kind](form),error=>error.name!=='AssertionError'&&
      (outcome!=='unknown'||/niet bevestigd/.test(error.message)))
    return
   }
