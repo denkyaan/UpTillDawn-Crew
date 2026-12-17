@@ -21,9 +21,16 @@ const id='40000000-0000-4000-8000-000000000001',other='40000000-0000-4000-8000-0
 const base='/portals/administration/modules/artists'
 const history='[2026-12-01T10:00:00Z] [email_sent] ['+other+'] Existing contact log'
 const earlier={id,event_id:event,status:'enquiry',internal_notes:'Earlier note\n'+history,agency_contact_id:null,performance_at:null,fee_amount:null,updated_at:'2026-12-01T10:00:00Z',follow_up_at:null}
-function fixture(t,{source=earlier,receipt={id},eventScoped=false,operator={realIsAdmin:true},status='negotiating',readError=false}={}){
- const reads=[],writes=[],revalidations=[]
+function fixture(t,{source=earlier,receipt={id},eventScoped=false,operator={realIsAdmin:true},status='negotiating',readError=false,agency=null}={}){
+ const reads=[],writes=[],revalidations=[],agencyReads=[]
  const db={from(table){
+  if(table==='admin_counterparties'){
+   const q={select:()=>q,eq(key,value){assert.equal(key,'id');agencyReads.push(value);return q},
+    retry(value){assert.equal(value,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    maybeSingle:async()=>({data:agency,error:null})}
+   return q
+  }
   assert.equal(table,'admin_artist_bookings')
   function query(payload){
    const filters=[]
@@ -53,7 +60,7 @@ function fixture(t,{source=earlier,receipt={id},eventScoped=false,operator={real
  if(eventScoped)values.admin_artist_event=event
  const fd=new FormData()
  for(const [k,v] of Object.entries(values))fd.set(k,v)
- return {reads,writes,revalidations,run:()=>updateBooking(fd)}
+ return {reads,writes,revalidations,agencyReads,run:()=>updateBooking(fd)}
 }
 test('original booking save keeps event scope and existing communication history',async t=>{
  for(const eventScoped of [false,true])await t.test(String(eventScoped),async sub=>{
@@ -75,6 +82,20 @@ test('original booking update never writes after a mismatched read or reports a 
   await assert.rejects(f.run(),error=>!('location' in error))
   assert.equal(f.writes.length,['wrong-write','missing-write'].includes(mode)?1:0)
   assert.deepEqual(f.revalidations,[])
+ })
+})
+
+test('original artist confirmation uses current agency classification and exact booking revision',async t=>{
+ for(const kind of ['supplier','both','customer','missing-receipt'])await t.test(kind,async sub=>{
+  const source={...earlier,status:'negotiating',agency_contact_id:other,performance_at:'2027-01-01T22:00:00Z',fee_amount:120}
+  const f=fixture(sub,{source,eventScoped:true,status:'confirmed',
+   agency:{id:other,email:'qa@example.invalid',kind:kind==='missing-receipt'?'supplier':kind},...(kind==='missing-receipt'?{receipt:null}:{})})
+  const valid=['supplier','both'].includes(kind)
+  if(valid)await assert.rejects(f.run(),{location:'/events/'+event+'/command?artists=booking&booking='+id})
+  else await assert.rejects(f.run(),e=>!('location' in e))
+  assert.deepEqual(f.agencyReads,[other])
+  assert.equal(f.writes.length,kind==='customer'?0:1)
+  if(f.writes.length)assert.ok(f.writes[0].filters.some(([key,value])=>key==='updated_at'&&value===source.updated_at))
  })
 })
 

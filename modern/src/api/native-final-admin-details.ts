@@ -192,12 +192,12 @@ export async function finalAdminDetailsResponse(
     if(!followUp)throw Error("Invalid follow-up date")
     const details=edit?.values??old
     const confirming=status==="confirmed"&&old.status!=="confirmed"
-    if(confirming&&(!details.agency_contact_id||!details.performance_at||details.fee_amount===null))throw Error("Incomplete booking")
+    if(confirming&&(!details.agency_contact_id||!details.performance_at||details.fee_amount===null||!old.updated_at))throw Error("Incomplete booking")
     if(details.agency_contact_id&&(confirming||edit&&details.agency_contact_id!==old.agency_contact_id)){
      const {data:agency,error:agencyError}=await client.from("admin_counterparties")
       .select("id,email,kind").eq("id",details.agency_contact_id).maybeSingle()
      if(agencyError||agency?.id!==details.agency_contact_id||
-      (edit&&details.agency_contact_id!==old.agency_contact_id&&!["supplier","both"].includes(agency.kind))||
+      !["supplier","both"].includes(agency.kind)||
       confirming&&(!agency.email||!emailValid(agency.email)))throw Error("Valid agency required")
     }
     const prior=(old.internal_notes??"").split("\n")
@@ -209,7 +209,7 @@ export async function finalAdminDetailsResponse(
      updated_at:new Date().toISOString()
     }).eq("id",booking).eq("status",old.status)
     if(adminEvent)q=q.eq("event_id",adminEvent)
-    if(edit)q=q.eq("updated_at",edit.revision)
+    if(edit||confirming)q=q.eq("updated_at",edit?.revision??old.updated_at)
     else if("follow_up_at" in followUp&&!closed)q=old.follow_up_at===null?q.is("follow_up_at",null):q.eq("follow_up_at",old.follow_up_at)
     q=old.internal_notes===null?q.is("internal_notes",null):q.eq("internal_notes",old.internal_notes)
     await confirmPlatformRow(booking,(_rowId,signal)=>q.select("id").retry(false).abortSignal(signal).maybeSingle())

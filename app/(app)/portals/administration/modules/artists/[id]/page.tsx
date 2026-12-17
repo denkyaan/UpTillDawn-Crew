@@ -74,17 +74,17 @@ async function updateBooking(form:FormData){
  if(!followUp)throw new Error("Invalid follow-up date")
  const details=edit?.values??booking
  const confirming=status==="confirmed"&&booking.status!=="confirmed"
- if(confirming&&(!details.agency_contact_id||!details.performance_at||details.fee_amount===null))throw new Error("Complete the agency, performance date and agreed fee before confirming")
+ if(confirming&&(!details.agency_contact_id||!details.performance_at||details.fee_amount===null||!booking.updated_at))throw new Error("Complete the agency, performance date and agreed fee before confirming")
  if(details.agency_contact_id&&(confirming||edit&&details.agency_contact_id!==booking.agency_contact_id)){
-  const {data:agency,error:agencyError}=await db.from("admin_counterparties").select("id,email,kind").eq("id",details.agency_contact_id).maybeSingle()
-  if(agencyError||agency?.id!==details.agency_contact_id||(edit&&details.agency_contact_id!==booking.agency_contact_id&&!["supplier","both"].includes(agency.kind))||confirming&&(!agency.email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email)))throw new Error("A valid agency is required")
+  const {data:agency,error:agencyError}=await withRequestDeadline(3500,signal=>db.from("admin_counterparties").select("id,email,kind").eq("id",details.agency_contact_id!).retry(false).abortSignal(signal).maybeSingle())
+  if(agencyError||agency?.id!==details.agency_contact_id||!["supplier","both"].includes(agency.kind)||confirming&&(!agency.email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email)))throw new Error("A valid agency is required")
  }
 
  const history=(booking.internal_notes??"").split("\n").filter(line=>/^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /.test(line))
  const notes=[internal_notes,...history].filter(Boolean).join("\n")
  let updateQuery=db.from("admin_artist_bookings").update({...edit?.values,status,rider_notes:rider_notes||null,internal_notes:notes||null,...followUp,updated_at:new Date().toISOString()}).eq("id",id).eq("status",booking.status)
  if(adminEvent)updateQuery=updateQuery.eq("event_id",adminEvent)
- if(edit)updateQuery=updateQuery.eq("updated_at",edit.revision)
+ if(edit||confirming)updateQuery=updateQuery.eq("updated_at",edit?.revision??booking.updated_at)
  else if("follow_up_at" in followUp&&!["confirmed","cancelled"].includes(status))updateQuery=booking.follow_up_at===null?updateQuery.is("follow_up_at",null):updateQuery.eq("follow_up_at",booking.follow_up_at)
  await confirmPlatformRow(id,(_rowId,signal)=>(booking.internal_notes===null?updateQuery.is("internal_notes",null):updateQuery.eq("internal_notes",booking.internal_notes))
   .select("id").retry(false).abortSignal(signal).maybeSingle())
