@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {eventArtistFormEvent,eventArtistId,eventArtistContextField,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from "next/link"
@@ -217,13 +218,28 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
  const versions=revisionResult.data
  if(versions.some(v=>!eventArtistId(v?.id)))return unavailable()
  const versionIds=versions.map(v=>v.id)
+ const historyUnavailable={data:null,error:true}
  const [signatureResult,ledgerResult]=versionIds.length?await Promise.all([
-  db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,recipient_email,created_at,status").in("agreement_version_id",versionIds).order("created_at",{ascending:false}).limit(30),
-  db.from("administration_contract_signing_requests" as never).select("document_id,document_version,status,envelope_id,signed_pdf_path").eq("document_type","artist").in("document_id",versionIds),
+  withRequestDeadline(4200,signal=>db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,recipient_email,created_at,status")
+   .in("agreement_version_id",versionIds).order("created_at",{ascending:false}).limit(30).retry(false).abortSignal(signal)).catch(()=>historyUnavailable),
+  withRequestDeadline(4200,signal=>db.from("administration_contract_signing_requests" as never).select("document_id,document_version,status,envelope_id,signed_pdf_path")
+   .eq("document_type","artist").in("document_id",versionIds).retry(false).abortSignal(signal)).catch(()=>historyUnavailable),
  ]):[{data:[],error:null},{data:[],error:null}]
- if(signatureResult.error||ledgerResult.error||!Array.isArray(signatureResult.data)||!Array.isArray(ledgerResult.data))return unavailable()
- const signatureRequests=signatureResult.data
- const signingRows=ledgerResult.data as unknown as {document_id:string;document_version:number;status:string;envelope_id:string|null;signed_pdf_path:string|null}[]
+ const isDate=(value:unknown):value is string=>typeof value==="string"&&Number.isFinite(Date.parse(value))
+ const hasText=(value:unknown):value is string=>typeof value==="string"&&Boolean(value.trim())
+ const isEmail=(value:unknown):value is string=>hasText(value)&&value.trim().length<=320&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
+ const approvedById=new Map(versions.filter(v=>isDate(v.approved_at)&&Number.isSafeInteger(v.version_number)&&v.version_number>0)
+  .map(v=>[v.id,v.version_number]))
+ const signatureList=!signatureResult.error&&Array.isArray(signatureResult.data)?signatureResult.data:null
+ const signatureRequests=signatureList?.filter(r=>eventArtistId(r?.id)&&approvedById.has(r.agreement_version_id)&&
+  isEmail(r.recipient_email)&&isDate(r.created_at)&&(r.status==="prepared"||r.status==="cancelled"))??[]
+ type SigningRow={document_id:string;document_version:number;status:string;envelope_id:string|null;signed_pdf_path:string|null}
+ const ledgerList=!ledgerResult.error&&Array.isArray(ledgerResult.data)?ledgerResult.data as unknown as SigningRow[]:null
+ const signingRows=ledgerList?.filter(r=>r&&approvedById.get(r.document_id)===r.document_version&&
+  Number.isSafeInteger(r.document_version)&&["draft","sent","completed","rejected","cancelled"].includes(r.status)&&
+  (r.envelope_id===null||(typeof r.envelope_id==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(r.envelope_id)))&&
+  (r.signed_pdf_path===null||(r.status==="completed"&&hasText(r.signed_pdf_path))))??[]
+ const signingHistoryIncomplete=signatureList?.length!==signatureRequests.length||ledgerList?.length!==signingRows.length
  // Signing readiness is supplementary: the confirmed internal agreement
  // remains usable when the status endpoint fails.
  const [signingConnection,locale]=await Promise.all([
@@ -237,25 +253,32 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
   en:{back:"Back to booking",title:"Booking agreement draft",warning:"Internal draft only, not a signed contract. Review all terms and obtain explicit agreement from both parties.",artist:"Artist",agency:"Agency",event:"Event",performance:"Performance",fee:"Agreed fee",rider:"Rider and agreements",missing:"Not provided",status:"Booking status",terms:"Complete before signing",conditions:"Payment terms, cancellation, technical obligations, liability, governing law and signatures have not been agreed here.",noSend:"This draft is not automatically sent or signed."},
   de:{back:"Zurück zur Buchung",title:"Entwurf der Buchungsvereinbarung",warning:"Nur interner Entwurf, kein unterzeichneter Vertrag. Alle Bedingungen prüfen und die ausdrückliche Zustimmung beider Parteien einholen.",artist:"Künstler",agency:"Agentur",event:"Veranstaltung",performance:"Auftritt",fee:"Vereinbarte Gage",rider:"Rider und Vereinbarungen",missing:"Nicht angegeben",status:"Buchungsstatus",terms:"Vor Unterzeichnung ergänzen",conditions:"Zahlungsbedingungen, Stornierung, technische Pflichten, Haftung, anwendbares Recht und Unterschriften sind noch festzulegen.",noSend:"Dieser Entwurf wird weder automatisch versendet noch unterzeichnet."}
  } as const)[locale]
+ const activeBooking=["enquiry","negotiating","confirmed"].includes(booking.status)
+ const editableBooking=booking.status==="enquiry"||booking.status==="negotiating"
+ const validFee=typeof booking.fee_amount==="number"&&Number.isFinite(booking.fee_amount)&&booking.fee_amount>=0&&
+  typeof booking.currency==="string"&&/^[A-Z]{3}$/.test(booking.currency)
+ const agencyEmail=eventArtistId(booking.agency_contact_id)&&isEmail(agencyResult.data?.email)?agencyResult.data.email.trim().toLowerCase():null
+ const backPath=adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking.id}):`${base}/${booking.id}`
  const missingFields=[
-  !agencyResult.data?.name&&copy.agency,
-  !agencyResult.data?.email&&"Email",
-  !eventResult.data?.name&&copy.event,
-  !booking.performance_at&&copy.performance,
-  booking.fee_amount===null&&copy.fee,
-  !booking.rider_notes&&copy.rider,
-  !booking.agreement_payment_terms&&({nl:"Betalingsvoorwaarden",fr:"Conditions de paiement",en:"Payment terms",de:"Zahlungsbedingungen"} as const)[locale],
-  !booking.agreement_cancellation_terms&&({nl:"Annuleringsvoorwaarden",fr:"Conditions d’annulation",en:"Cancellation terms",de:"Stornierungsbedingungen"} as const)[locale],
-  !booking.agreement_liability_terms&&({nl:"Aansprakelijkheid",fr:"Responsabilité",en:"Liability",de:"Haftung"} as const)[locale],
-  !booking.agreement_governing_law&&({nl:"Toepasselijk recht",fr:"Droit applicable",en:"Governing law",de:"Anwendbares Recht"} as const)[locale]
+  !hasText(booking.artist_name)&&copy.artist,
+  !hasText(agencyResult.data?.name)&&copy.agency,
+  !isEmail(agencyResult.data?.email)&&"Email",
+  (!hasText(eventResult.data?.name)||!isDate(eventResult.data?.start_at))&&copy.event,
+  !isDate(booking.performance_at)&&copy.performance,
+  !validFee&&copy.fee,
+  !hasText(booking.rider_notes)&&copy.rider,
+  !hasText(booking.agreement_payment_terms)&&({nl:"Betalingsvoorwaarden",fr:"Conditions de paiement",en:"Payment terms",de:"Zahlungsbedingungen"} as const)[locale],
+  !hasText(booking.agreement_cancellation_terms)&&({nl:"Annuleringsvoorwaarden",fr:"Conditions d’annulation",en:"Cancellation terms",de:"Stornierungsbedingungen"} as const)[locale],
+  !hasText(booking.agreement_liability_terms)&&({nl:"Aansprakelijkheid",fr:"Responsabilité",en:"Liability",de:"Haftung"} as const)[locale],
+  !hasText(booking.agreement_governing_law)&&({nl:"Toepasselijk recht",fr:"Droit applicable",en:"Governing law",de:"Anwendbares Recht"} as const)[locale]
  ].filter(Boolean).map(String)
- const date=booking.performance_at?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"full",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(booking.performance_at)):copy.missing
+ const date=isDate(booking.performance_at)?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"full",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(booking.performance_at)):copy.missing
  return <main className="mx-auto w-full max-w-3xl space-y-5 p-4 sm:p-6">
-  <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking.id}):`${base}/${booking.id}`} className="text-sm font-semibold text-violet-400">← {copy.back}</Link>
+  <Link href={backPath} className="text-sm font-semibold text-violet-400">← {copy.back}</Link>
   <h1 className="text-2xl font-bold">{copy.title}</h1>
   <p role="status" className="rounded-xl border p-4 text-sm">{copy.warning}</p>
   <dl className="grid gap-3 rounded-2xl border bg-card p-5 text-sm">
-   {([[copy.artist,booking.artist_name],[copy.agency,agencyResult.data?.name??copy.missing],["Email",agencyResult.data?.email??copy.missing],[copy.event,eventResult.data?.name??copy.missing],[copy.performance,date],[copy.fee,booking.fee_amount!=null?new Intl.NumberFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{style:"currency",currency:booking.currency}).format(booking.fee_amount):copy.missing],[copy.status,booking.status],[copy.rider,booking.rider_notes||copy.missing],
+   {([[copy.artist,booking.artist_name],[copy.agency,agencyResult.data?.name??copy.missing],["Email",agencyResult.data?.email??copy.missing],[copy.event,eventResult.data?.name??copy.missing],[copy.performance,date],[copy.fee,validFee&&booking.fee_amount!==null?new Intl.NumberFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{style:"currency",currency:booking.currency}).format(booking.fee_amount):copy.missing],[copy.status,booking.status],[copy.rider,booking.rider_notes||copy.missing],
    [({nl:"Betalingsvoorwaarden",fr:"Conditions de paiement",en:"Payment terms",de:"Zahlungsbedingungen"} as const)[locale],booking.agreement_payment_terms||copy.missing],
    [({nl:"Annuleringsvoorwaarden",fr:"Conditions d’annulation",en:"Cancellation terms",de:"Stornierungsbedingungen"} as const)[locale],booking.agreement_cancellation_terms||copy.missing],
    [({nl:"Aansprakelijkheid",fr:"Responsabilité",en:"Liability",de:"Haftung"} as const)[locale],booking.agreement_liability_terms||copy.missing],
@@ -269,7 +292,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
   <section className="space-y-3 rounded-2xl border p-5">
    <h2 className="font-semibold">{({nl:"Contractcontrole",fr:"Vérification du contrat",en:"Contract review",de:"Vertragsprüfung"} as const)[locale]}</h2>
    <p className="text-sm text-muted-foreground">{({nl:"Leg vóór verzending schriftelijk vast: betaaltermijn, annuleringsregeling, technische rider, aansprakelijkheid en toepasselijk recht. Laat beide partijen de definitieve versie goedkeuren.",fr:"Avant tout envoi, précisez par écrit les délais de paiement, l’annulation, le rider technique, la responsabilité et le droit applicable. Faites approuver la version finale par les deux parties.",en:"Before sending, document payment terms, cancellation, technical rider, liability and governing law in writing. Obtain both parties’ approval of the final version.",de:"Vor dem Versand Zahlungsfristen, Stornierung, technischen Rider, Haftung und anwendbares Recht schriftlich festhalten. Die endgültige Fassung von beiden Parteien genehmigen lassen."} as const)[locale]}</p>
-   <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:booking.id}):`${base}/${booking.id}`} className="inline-flex rounded-xl border px-4 py-3 text-sm font-semibold">{copy.back}</Link>
+   <Link href={backPath} className="inline-flex rounded-xl border px-4 py-3 text-sm font-semibold">{copy.back}</Link>
   </section>
   <form action={saveTerms} className="grid gap-3 rounded-2xl border p-5">
    <input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}
@@ -279,14 +302,14 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
     ["agreement_cancellation_terms",{nl:"Annuleringsvoorwaarden",fr:"Conditions d’annulation",en:"Cancellation terms",de:"Stornierungsbedingungen"}[locale],booking.agreement_cancellation_terms],
     ["agreement_liability_terms",{nl:"Aansprakelijkheid",fr:"Responsabilité",en:"Liability",de:"Haftung"}[locale],booking.agreement_liability_terms],
     ["agreement_governing_law",{nl:"Toepasselijk recht",fr:"Droit applicable",en:"Governing law",de:"Anwendbares Recht"}[locale],booking.agreement_governing_law]
-   ] as [string,string,string|null][]).map(([name,label,value])=><label key={name} className="text-sm font-semibold">{label}<textarea name={name} maxLength={3000} rows={3} defaultValue={value??""} disabled={booking.status==="confirmed"||booking.status==="cancelled"} className="mt-1 w-full rounded-lg border bg-background p-3 font-normal"/></label>)}
-   {booking.status!=="confirmed"&&booking.status!=="cancelled"&&<button className="rounded-xl bg-violet-600 px-4 py-3 font-semibold text-white">{({nl:"Voorwaarden opslaan",fr:"Enregistrer les conditions",en:"Save conditions",de:"Bedingungen speichern"} as const)[locale]}</button>}
+   ] as [string,string,string|null][]).map(([name,label,value])=><label key={name} className="text-sm font-semibold">{label}<textarea name={name} maxLength={3000} rows={3} defaultValue={value??""} disabled={!editableBooking} className="mt-1 w-full rounded-lg border bg-background p-3 font-normal"/></label>)}
+   {editableBooking&&<button className="rounded-xl bg-violet-600 px-4 py-3 font-semibold text-white">{({nl:"Voorwaarden opslaan",fr:"Enregistrer les conditions",en:"Save conditions",de:"Bedingungen speichern"} as const)[locale]}</button>}
   </form>
   <section className="space-y-3 rounded-2xl border p-5">
    <h2 className="font-semibold">{({nl:"Contractversies",fr:"Versions du contrat",en:"Agreement versions",de:"Vertragsversionen"} as const)[locale]}</h2>
-   {missingFields.length===0&&booking.status!=="cancelled"&&<form action={snapshotAgreement}><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<button className="rounded-xl border px-4 py-3 text-sm font-semibold">{({nl:"Nieuwe conceptversie vastleggen",fr:"Enregistrer une version du projet",en:"Save new draft version",de:"Neue Entwurfsversion speichern"} as const)[locale]}</button></form>}
-   <ol className="space-y-2 text-sm">{(versions??[]).map(version=><li key={version.id} className="rounded-lg border p-3"><strong>{version.version_number}</strong> · {new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short"}).format(new Date(version.created_at))}{version.approved_at?<span className="ml-2">{({nl:"Intern goedgekeurd",fr:"Approuvé en interne",en:"Internally approved",de:"Intern genehmigt"} as const)[locale]}</span>:version.created_by!==user.id&&(user.realIsAdmin||user.isOwner)?<form action={approveAgreement} className="mt-2"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><button className="rounded-lg border px-3 py-2 font-semibold">{({nl:"Intern goedkeuren",fr:"Approuver en interne",en:"Approve internally",de:"Intern genehmigen"} as const)[locale]}</button></form>:<span className="ml-2">{({nl:"Wacht op tweede goedkeurder",fr:"En attente d'un autre approbateur",en:"Awaiting another approver",de:"Wartet auf zweite Freigabe"} as const)[locale]}</span>}{version.approved_at&&<Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"signing",bookingId:booking.id,versionId:version.id}):base+"/"+booking.id+"/agreement/signing-check/"+version.id} className="mt-2 mr-2 inline-block rounded-lg border px-3 py-2">{({nl:"Ondertekencontrole",fr:"Contrôle de signature",en:"Signing checks",de:"Signaturprüfung"} as const)[locale]}</Link>}
-   {version.approved_at&&<a className="mt-2 inline-block rounded-lg border px-3 py-2" href={base+"/"+booking.id+"/agreement/print/"+version.id} target="_blank" rel="noopener noreferrer">{({nl:"Afdrukvoorbeeld",fr:"Aperçu imprimable",en:"Print preview",de:"Druckvorschau"} as const)[locale]}</a>}<details className="mt-2"><summary className="cursor-pointer">{({nl:"Opgeslagen inhoud bekijken",fr:"Voir le contenu enregistré",en:"View saved content",de:"Gespeicherten Inhalt ansehen"} as const)[locale]}</summary><pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(version.snapshot,null,2)}</pre></details></li>)}</ol>
+   {missingFields.length===0&&activeBooking&&<form action={snapshotAgreement}><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<button className="rounded-xl border px-4 py-3 text-sm font-semibold">{({nl:"Nieuwe conceptversie vastleggen",fr:"Enregistrer une version du projet",en:"Save new draft version",de:"Neue Entwurfsversion speichern"} as const)[locale]}</button></form>}
+   <ol className="space-y-2 text-sm">{(versions??[]).map(version=><li key={version.id} className="rounded-lg border p-3"><strong>{version.version_number}</strong> · {isDate(version.created_at)?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(version.created_at)):copy.missing}{approvedById.has(version.id)?<span className="ml-2">{({nl:"Intern goedgekeurd",fr:"Approuvé en interne",en:"Internally approved",de:"Intern genehmigt"} as const)[locale]}</span>:version.approved_at===null&&eventArtistId(version.created_by)&&version.created_by!==user.id&&(user.realIsAdmin||user.isOwner)?<form action={approveAgreement} className="mt-2"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><button className="rounded-lg border px-3 py-2 font-semibold">{({nl:"Intern goedkeuren",fr:"Approuver en interne",en:"Approve internally",de:"Intern genehmigen"} as const)[locale]}</button></form>:<span className="ml-2">{({nl:"Wacht op tweede goedkeurder",fr:"En attente d'un autre approbateur",en:"Awaiting another approver",de:"Wartet auf zweite Freigabe"} as const)[locale]}</span>}{approvedById.has(version.id)&&<Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"signing",bookingId:booking.id,versionId:version.id}):base+"/"+booking.id+"/agreement/signing-check/"+version.id} className="mt-2 mr-2 inline-block rounded-lg border px-3 py-2">{({nl:"Ondertekencontrole",fr:"Contrôle de signature",en:"Signing checks",de:"Signaturprüfung"} as const)[locale]}</Link>}
+   {approvedById.has(version.id)&&<a className="mt-2 inline-block rounded-lg border px-3 py-2" href={base+"/"+booking.id+"/agreement/print/"+version.id} target="_blank" rel="noopener noreferrer">{({nl:"Afdrukvoorbeeld",fr:"Aperçu imprimable",en:"Print preview",de:"Druckvorschau"} as const)[locale]}</a>}<details className="mt-2"><summary className="cursor-pointer">{({nl:"Opgeslagen inhoud bekijken",fr:"Voir le contenu enregistré",en:"View saved content",de:"Gespeicherten Inhalt ansehen"} as const)[locale]}</summary><pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(version.snapshot,null,2)}</pre></details></li>)}</ol>
   </section>
   <section className="space-y-3 rounded-2xl border p-5">
    <h2 className="font-semibold">{({nl:"Ondertekening voorbereiden",fr:"Préparer la signature",en:"Prepare signing",de:"Unterschrift vorbereiten"} as const)[locale]}</h2>
@@ -294,7 +317,9 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
    {!canDispatch&&<p className="text-sm text-muted-foreground">{({nl:"Automatisch verzenden is nog uitgeschakeld.",fr:"L'envoi automatique est encore désactivé.",en:"Automatic sending is still disabled.",de:"Automatischer Versand ist noch deaktiviert."} as const)[locale]}</p>}
 
    <p className="text-sm">{({nl:"Enkel intern goedgekeurde versies. Dit registreert een voorbereiding en verstuurt nog geen uitnodiging.",fr:"Versions approuvées uniquement. Cette étape prépare une demande sans envoyer d’invitation.",en:"Approved versions only. This records a preparation and does not send an invitation.",de:"Nur genehmigte Versionen. Dies erfasst eine Vorbereitung und versendet keine Einladung."} as const)[locale]}</p>
-   {(versions??[]).filter(version=>Boolean(version.approved_at)).map(version=><form key={version.id} action={prepareSignature} className="flex flex-wrap items-end gap-2 rounded-lg border p-3"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><label className="flex-1 text-sm">{({nl:"Ontvanger",fr:"Destinataire",en:"Recipient",de:"Empfänger"} as const)[locale]} · {version.version_number}<input type="email" name="recipient_email" required maxLength={320} defaultValue={agencyResult.data?.email??""} className="mt-1 w-full rounded-lg border bg-background p-2"/></label><button className="rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:"Voorbereiden",fr:"Préparer",en:"Prepare",de:"Vorbereiten"} as const)[locale]}</button></form>)}
+   {activeBooking&&!agencyEmail&&approvedById.size>0&&<p role="status" className="text-sm">{({nl:"Vul eerst een geldig e-mailadres voor het agentschap in bij de boeking.",fr:"Renseignez d’abord une adresse e-mail valide pour l’agence dans la réservation.",en:"First add a valid agency email address to the booking.",de:"Zuerst eine gültige E-Mail-Adresse der Agentur in der Buchung hinterlegen."} as const)[locale]}</p>}
+   {activeBooking&&agencyEmail&&versions.filter(version=>approvedById.has(version.id)).map(version=><form key={version.id} action={prepareSignature} className="flex flex-wrap items-end gap-2 rounded-lg border p-3"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><label className="flex-1 text-sm">{({nl:"Ontvanger",fr:"Destinataire",en:"Recipient",de:"Empfänger"} as const)[locale]} · {version.version_number}<input type="email" name="recipient_email" required maxLength={320} value={agencyEmail} readOnly className="mt-1 w-full rounded-lg border bg-background p-2"/></label><button className="rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:"Voorbereiden",fr:"Préparer",en:"Prepare",de:"Vorbereiten"} as const)[locale]}</button></form>)}
+   {signingHistoryIncomplete&&<p role="status" className="text-sm">{({nl:"De ondertekenhistoriek is onvolledig. Herlaad deze pagina om opnieuw te controleren.",fr:"L’historique des signatures est incomplet. Rechargez cette page pour vérifier à nouveau.",en:"The signing history is incomplete. Reload this page to check again.",de:"Der Signaturverlauf ist unvollständig. Diese Seite neu laden, um erneut zu prüfen."} as const)[locale]}</p>}
    <div className="space-y-2 text-sm" aria-label={({nl:"Ondertekenstatus Documenso",fr:"Statut de signature Documenso",en:"Documenso signing status",de:"Documenso-Signaturstatus"} as const)[locale]}>
     {signingRows.map(record=><div key={record.document_id} className="rounded-lg border p-3">
      <p className="font-semibold" data-signing-ledger-state={record.status}>{({nl:"Ondertekenstatus",fr:"État de signature",en:"Signing status",de:"Signaturstatus"} as const)[locale]} · v{record.document_version}: {record.status}</p>
@@ -303,7 +328,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
       bookingId={booking.id} versionId={record.document_id} version={record.document_version} adminEvent={adminEvent}/> }
     </div>)}
    </div>
-   <ul className="space-y-1 text-sm">{(signatureRequests??[]).map(request=><li key={request.id} className="rounded-lg border p-2">{request.recipient_email} · {new Date(request.created_at).toLocaleDateString()} · {request.status==="cancelled"?({nl:"Geannuleerd",fr:"Annulé",en:"Cancelled",de:"Storniert"} as const)[locale]:({nl:"Voorbereid",fr:"Préparé",en:"Prepared",de:"Vorbereitet"} as const)[locale]}{request.status==="prepared"&&<form action={cancelSignaturePreparation} className="mt-2"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="request_id" value={request.id}/><button className="rounded-lg border px-3 py-2">{({nl:"Voorbereiding annuleren",fr:"Annuler la préparation",en:"Cancel preparation",de:"Vorbereitung stornieren"} as const)[locale]}</button></form>}</li>)}</ul>
+   <ul className="space-y-1 text-sm">{(signatureRequests??[]).map(request=><li key={request.id} className="rounded-lg border p-2">{request.recipient_email} · {new Date(request.created_at).toLocaleDateString(locale,{timeZone:"Europe/Brussels"})} · {request.status==="cancelled"?({nl:"Geannuleerd",fr:"Annulé",en:"Cancelled",de:"Storniert"} as const)[locale]:({nl:"Voorbereid",fr:"Préparé",en:"Prepared",de:"Vorbereitet"} as const)[locale]}{request.status==="prepared"&&<form action={cancelSignaturePreparation} className="mt-2"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="request_id" value={request.id}/><button className="rounded-lg border px-3 py-2">{({nl:"Voorbereiding annuleren",fr:"Annuler la préparation",en:"Cancel preparation",de:"Vorbereitung stornieren"} as const)[locale]}</button></form>}</li>)}</ul>
   </section>
   <p className="text-sm text-muted-foreground">{copy.noSend}</p>
  </main>
