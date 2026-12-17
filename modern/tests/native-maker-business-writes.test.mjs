@@ -465,3 +465,34 @@ test('Main stops waiting on a cancelled report status change without repeating t
  assert.equal(called,1)
  assert.equal(f.calls.some(x=>x.name==='upt_god_open_error_report'),false)
 })
+
+test("Main automation cancellation on signed rule read or save does not replay a mutation",async()=>{
+ const path="/api/god/automation-rules"
+ for(const stage of ["owner","read","write"]){
+  const controller=new AbortController()
+  const f=fixture()
+  let calls=0,aborts=0,retries=0,writes=0
+  const rpc=f.db.rpc,table=f.db.from
+  const stop=()=>({
+   retry(value){assert.equal(value,false);retries++;return this},
+   abortSignal(signal){
+    calls++
+    const blocked=new Promise(()=>{})
+    setImmediate(()=>controller.abort())
+    signal.addEventListener("abort",()=>aborts++,{once:true})
+    return blocked
+   }
+  })
+  f.db.rpc=(name,args)=>{
+   if(name==="upt_save_automation_rule"){writes++;if(stage==="write")return stop()}
+   if(name==="upt_current_is_owner"&&stage==="owner")return stop()
+   return rpc(name,args)
+  }
+  f.db.from=stage==="read"?()=>({select:()=>({eq:()=>({single:stop})})}):table
+  const req=new Request(request(path,"POST",{automation_key:"crew-reminder",enabled:true}),{signal:controller.signal})
+  const response=await run(f,"automation",req)
+  assert.equal(response.status,503,stage)
+  assert.match((await response.json()).error,stage==="write"?/Wijziging niet bevestigd/:/tijdelijk niet controleerbaar/)
+  assert.deepEqual([calls,aborts,retries,writes],[1,1,1,stage==="write"?1:0],stage)
+ }
+})

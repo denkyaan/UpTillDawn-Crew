@@ -1,3 +1,23 @@
+import {withRequestDeadline} from './request-deadline.ts'
+
+export const automationReadUnavailable='De automatiseringsinstellingen zijn tijdelijk niet controleerbaar.'
+export const automationSaveUnconfirmed='Wijziging niet bevestigd. Controleer eerst de actuele status.'
+
+type AutomationRequest<T> = PromiseLike<T> & {
+ retry?:(enabled:boolean)=>AutomationRequest<T>
+ abortSignal?:(signal:AbortSignal)=>PromiseLike<T>
+}
+
+// Never repeat a save: the transaction and its audit entry may have committed.
+export async function godAutomationRequest<T>(load:()=>AutomationRequest<T>,parent:AbortSignal):Promise<T|null>{
+ try{
+  return await withRequestDeadline(4500,signal=>{
+   const query=load(),once=query.retry?.(false)??query
+   return once.abortSignal?.(signal)??once
+  },parent)
+ }catch{return null}
+}
+
 type Channel='in_app'|'push'|'email'
 type AutomationSettings={
  delay_minutes:number

@@ -18,12 +18,13 @@ const route=await import(endpoint).finally(()=>hooks.deregister())
 const name='event_close_ready'
 const current={automation_key:name,channels:['in_app','push'],delay_minutes:0,
  reminder_minutes:null,escalation_minutes:null,cooldown_minutes:60,max_retries:3}
-async function run({body,stored=current,list=[current],owner=true,ownerError=null,rpcError=null}={}){
+async function run({body,stored=current,list=[current],owner=true,ownerError=null,rpcError=null, signal, stallSave=false}={}){
  const read=[],writes=[]
  globalThis.makerAutomationRouteFixture={client:{
   rpc:async (rpc,args)=>{
    if(rpc==='upt_current_is_owner')return {data:owner,error:ownerError}
    assert.equal(rpc,'upt_save_automation_rule');writes.push(args)
+   if(stallSave)return new Promise(()=>{})
    return {data:null,error:rpcError}
   },
   from:table=>{
@@ -34,8 +35,8 @@ async function run({body,stored=current,list=[current],owner=true,ownerError=nul
    })}
   },
  }}
- const request=new Request('https://fixture.invalid/api/god/automation-rules',body===undefined?{}:
-  {method:'POST',body:typeof body==='string'?body:JSON.stringify(body)})
+ const request=new Request('https://fixture.invalid/api/god/automation-rules',body===undefined?{signal}:
+  {signal,method:'POST',body:typeof body==='string'?body:JSON.stringify(body)})
  try{
   const result=await (body===undefined?route.GET(request):route.POST(request))
   assert.equal(result.headers.get('cache-control'),'no-store')
@@ -97,4 +98,22 @@ test('original automation rules do not treat an interrupted owner check as a den
   assert.deepEqual(failed.read,[])
   assert.deepEqual(failed.writes,[])
  }
+})
+
+test('original automation writes distinguish unavailable access from denial',async()=>{
+ for(const [owner,ownerError,status] of [[false,null,403],[null,null,503],[true,{message:'fixture outage'},503]]){
+  const failed=await run({body:{automation_key:name,enabled:true},owner,ownerError})
+  assert.equal(failed.status,status)
+  assert.deepEqual(failed.read,[])
+  assert.deepEqual(failed.writes,[])
+ }
+})
+
+test('interrupted original rule save is unconfirmed and is not replayed',async()=>{
+ const controller=new AbortController()
+ const pending=run({body:{automation_key:name,enabled:true},signal:controller.signal,stallSave:true})
+ setTimeout(()=>controller.abort(),25)
+ const result=await pending
+ assert.equal(result.status,503)
+ assert.equal(result.writes.length,1)
 })

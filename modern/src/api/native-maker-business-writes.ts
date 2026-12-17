@@ -1,7 +1,7 @@
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmGodGithubConnectionWrite,GOD_GITHUB_CONNECTION_UNCONFIRMED} from "../../../lib/god-github-connection-receipt.ts"
-import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
-import {godAutomationRuleArgs,godAutomationRuleFields,parseGodAutomationRuleUpdate} from "../../../lib/god-automation-rule-update.ts"
+import {GOD_SESSION_UNAVAILABLE,godSessionState,SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
+import {automationReadUnavailable,automationSaveUnconfirmed,godAutomationRequest,godAutomationRuleArgs,godAutomationRuleFields,parseGodAutomationRuleUpdate} from "../../../lib/god-automation-rule-update.ts"
 import {confirmMakerWorking,confirmMakerClosure,readMakerReport,validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
 import {ManagedGodGitHubError} from "../../../lib/god-github-installation.ts"
@@ -46,18 +46,20 @@ async function makerBody(request:Request,max=32_768){
  catch(error){const failure=godRequestJsonFailure(error);throw new SourceError(failure.copy,failure.status)}
 }
 async function automation(db:SupabaseClient,request:Request){
- const {data:owner,error:ownerError}=await db.rpc("upt_current_is_owner")
- if(ownerError||owner!==true)
+ const owner=await signedReadAccess(()=>db.rpc("upt_current_is_owner"),request.signal)
+ if(owner==="unavailable")throw new SourceError(SIGNED_ACCESS_UNAVAILABLE,503)
+ if(owner!=="active")
   throw new SourceError("Alleen de maker kan automatiseringen beheren.",403)
  const body=parseGodAutomationRuleUpdate(await makerBody(request))
  if(!body)throw new SourceError("Ongeldige automatiseringsinstelling.",400)
- const {data:current,error:readError}=await db.from("automation_rules")
+ const current=await godAutomationRequest(()=>db.from("automation_rules")
   .select(godAutomationRuleFields)
-  .eq("automation_key",body.automation_key).single()
- const args=readError?null:godAutomationRuleArgs(body,current)
- if(!args)throw new SourceError("De automatiseringsinstellingen zijn tijdelijk niet controleerbaar.",503)
- const {error}=await db.rpc("upt_save_automation_rule",args)
- if(error)throw new SourceError(generic,500)
+  .eq("automation_key",body.automation_key).single(),request.signal)
+ const args=!current||current.error?null:godAutomationRuleArgs(body,current.data)
+ if(!args)throw new SourceError(automationReadUnavailable,503)
+ const saved=await godAutomationRequest(()=>db.rpc("upt_save_automation_rule",args),request.signal)
+ if(!saved)throw new SourceError(automationSaveUnconfirmed,503)
+ if(saved.error)throw new SourceError(generic,500)
  return reply({ok:true})
 }
 const dataSchema=z.object({

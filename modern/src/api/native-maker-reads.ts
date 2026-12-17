@@ -1,3 +1,4 @@
+import {automationReadUnavailable,godAutomationRequest} from "../../../lib/god-automation-rule-update.ts"
 import {confirmedErrorReportRead,ERROR_REPORT_READ_UNAVAILABLE} from '../../../lib/error-report-storage-read.ts'
 import {GOD_SESSION_UNAVAILABLE,godSessionState,SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
 import {readGodRoleRules} from "../../../lib/god-role-rule-receipt.ts"
@@ -44,12 +45,11 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
    const owner=await signedAccess(db,"upt_current_is_owner",request.signal)
    if(owner==="unavailable")return studioMessage(SIGNED_ACCESS_UNAVAILABLE,503)
    if(owner!=="active")return studioMessage("Alleen de maker kan automatiseringen beheren.",403)
-   const {data,error}=await db.from("automation_rules")
+   const result=await godAutomationRequest(()=>db.from("automation_rules")
     .select("automation_key,label,description,enabled,trigger_key,action_key,delay_minutes,reminder_minutes,escalation_minutes,audience,channels,auto_action,audit_enabled,cooldown_minutes,max_retries,last_run_at,settings")
-    .order("automation_key")
-   if(error)return failed()
-   if(!Array.isArray(data))return studioMessage("De automatiseringsinstellingen zijn tijdelijk niet controleerbaar.",503)
-   return studio({rules:data})
+    .order("automation_key"),request.signal)
+   if(!result||result.error||!Array.isArray(result.data))return studioMessage(automationReadUnavailable,503)
+   return studio({rules:result.data})
   }
   if(path==="/api/god/preview-role"){
    const owner=await signedAccess(db,"upt_current_is_owner",request.signal)

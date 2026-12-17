@@ -7260,14 +7260,14 @@
   },
   {
     "file": "app/api/god/automation-rules/route.ts",
-    "line": 4,
+    "line": 5,
     "kind": "functie",
     "label": "GET",
     "handler": "GET"
   },
   {
     "file": "app/api/god/automation-rules/route.ts",
-    "line": 21,
+    "line": 23,
     "kind": "functie",
     "label": "POST",
     "handler": "POST"
@@ -16192,24 +16192,10 @@
   },
   {
     "file": "lib/automation-engine.ts",
-    "line": 59,
+    "line": 54,
     "kind": "functie",
-    "label": "matchingAutomationRules",
-    "handler": "matchingAutomationRules"
-  },
-  {
-    "file": "lib/automation-engine.ts",
-    "line": 68,
-    "kind": "functie",
-    "label": "automationDueAt",
-    "handler": "automationDueAt"
-  },
-  {
-    "file": "lib/automation-engine.ts",
-    "line": 72,
-    "kind": "functie",
-    "label": "automationIsNotificationOnly",
-    "handler": "automationIsNotificationOnly"
+    "label": "parseAutomationDelayMinutes",
+    "handler": "parseAutomationDelayMinutes"
   },
   {
     "file": "lib/break-compliance.ts",
