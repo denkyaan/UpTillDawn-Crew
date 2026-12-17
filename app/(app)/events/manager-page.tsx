@@ -501,7 +501,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
               </ConfirmedWriteForm>
             </details>
 
-            <ArchiveEventButton eventId={event.id} eventName={event.name} eventStatus={event.status}/>
+            <ArchiveEventButton eventId={event.id} eventName={event.name} eventStatus={event.status} locale={locale}/>
           </div></AdminOnly>}
         </div>
       </details>

@@ -213,6 +213,6 @@ export async function EventCommand({params,workspace='crew'}:{params:Promise<{id
   </section>}
 
   {isAdmin&&!closed&&<CloseEventForm key={id} eventId={id} locale={locale}/>}
-  {isAdmin&&snapshot.event.status==='closed'&&<ArchiveEventButton eventId={id} eventName={snapshot.event.name} eventStatus={snapshot.event.status}/>}
+  {isAdmin&&snapshot.event.status==='closed'&&<ArchiveEventButton eventId={id} eventName={snapshot.event.name} eventStatus={snapshot.event.status} locale={locale}/>}
  </main>
 }

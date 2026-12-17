@@ -11,9 +11,10 @@ const {outputFiles}=await build({
   import {ArchiveEventButton} from './components/events/archive-event-button'
   const id='11111111-1111-4111-8111-111111111111',name='Fixture weekend'
   const item={id,name,venue:'Fixture club',startAt:'2026-12-25T19:00:00Z',endAt:'2026-12-26T05:00:00Z'}
+  const locale=new URL(location.href).searchParams.get('locale')||'nl'
   createRoot(document.querySelector('main')).render(location.search.includes('restore')
-   ?<ArchiveCenter events={[item]} locale="nl"/>
-   :<ArchiveEventButton eventId={id} eventName={name} eventStatus="published"/>)
+   ?<ArchiveCenter events={[item]} locale={locale}/>
+   :<ArchiveEventButton eventId={id} eventName={name} eventStatus="published" locale={locale}/>)
  `},bundle:true,jsx:'automatic',write:false,define:{'process.env.NODE_ENV':'"development"'},
  plugins:[{name:'fake-event-actions-loopback-only',setup(builder){
   builder.onResolve({filter:/^(next\/link|@\/lib\/actions\/events)$/},args=>({path:args.path,namespace:'local'}))
@@ -36,9 +37,17 @@ await new Promise(done=>server.listen(0,'127.0.0.1',done))
 const origin='http://127.0.0.1:'+server.address().port
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- for(const action of ['archive','restore'])for(const width of [390,1280]){
+ const locales={
+  nl:['Archiveren','Herstellen','Status vernieuwen','niet worden bevestigd','Evenement archiveren?','Evenement herstellen?','Evenementenarchief','Reden voor geforceerd archiveren','Notitie bij herstel (optioneel)','Sluit eerst alle actieve werkuren.'],
+  fr:['Archiver','Restaurer','Actualiser le statut','n’est pas confirmé','Archiver l’événement ?','Restaurer l’événement ?','Archives des événements','Motif de l’archivage forcé','Note de restauration (facultative)','Clôturez d’abord toutes les heures de travail en cours.'],
+  en:['Archive','Restore','Refresh status','was not confirmed','Archive event?','Restore event?','Event archive','Reason for forced archiving','Restore note (optional)','End all active work sessions first.'],
+  de:['Archivieren','Wiederherstellen','Status aktualisieren','ist nicht bestätigt','Veranstaltung archivieren?','Veranstaltung wiederherstellen?','Veranstaltungsarchiv','Grund für erzwungene Archivierung','Hinweis zur Wiederherstellung (optional)','Beende zuerst alle laufenden Arbeitssitzungen.'],
+ }
+ const before=process.env.UPT_ARCHIVE_LOCALE_BEFORE==='1'
+ for(const [locale,copy] of Object.entries(locales))for(const action of ['archive','restore'])for(const width of [390,1280]){
+  if(before&&(locale!=='fr'||action!=='archive'||width!==390))continue
   const page=await browser.newPage({viewport:{width,height:900}})
-  const label=action==='archive'?'Archiveren':'Herstellen'
+  const label=copy[action==='archive'?0:1]
   const writes=[]
   let uncertain=false
   await page.route('**/*',async route=>{
@@ -46,24 +55,27 @@ try{
    if(url.origin!==origin)return route.abort()
    if(url.pathname!=='/fixture-write')return route.continue()
    writes.push(route.request().postDataJSON())
-   if(!uncertain)return route.fulfill({json:{error:'Fixture rejected before changes'}})
+   if(!uncertain)return route.fulfill({json:{error:'Sluit eerst alle actieve werkuren.'}})
    if(action==='archive')return route.fulfill({json:{error:'Fixture missing confirmation',unconfirmed:true}})
    return route.fulfill({status:503})
   })
-  await page.goto(origin+'/events?'+action)
+  const path=origin+'/events?'+action+'&locale='+locale
+  await page.goto(path)
+  if(action==='restore')await page.getByRole('heading',{name:copy[6],exact:true}).waitFor()
   await page.getByRole('button',{name:label,exact:true}).click()
   const dialog=page.getByRole('dialog'),submit=dialog.getByRole('button',{name:label.toUpperCase(),exact:true})
-  const note=dialog.locator('textarea')
+  await dialog.getByRole('heading',{name:copy[action==='archive'?4:5],exact:true}).waitFor()
+  const note=dialog.getByRole('textbox',{name:copy[action==='archive'?7:8],exact:true})
   await note.fill('Keep this fixture note')
   await submit.click()
-  await dialog.getByText('Fixture rejected before changes').waitFor()
+  await dialog.getByText(copy[9],{exact:true}).waitFor()
   assert.equal(await submit.isEnabled(),true)
   assert.equal(await note.inputValue(),'Keep this fixture note')
   uncertain=true
   await submit.click()
-  const status=dialog.getByRole('button',{name:'Status vernieuwen'})
+  const status=dialog.getByRole('button',{name:copy[2]})
   await status.waitFor()
-  assert.match(await dialog.getByRole('alert').innerText(),action==='archive'?/missing confirmation/:/niet worden bevestigd/)
+  assert.ok((await dialog.getByRole('alert').innerText()).includes(copy[3]))
   assert.equal(await note.inputValue(),'Keep this fixture note')
   assert.equal(await submit.isEnabled(),false)
   // A keyboard submission or a queued form action may not replay it either.
@@ -76,9 +88,9 @@ try{
   const reloaded=page.waitForNavigation()
   await status.click()
   await reloaded
-  assert.equal(page.url(),origin+'/events?'+action)
+  assert.equal(page.url(),path)
   assert.equal(writes.length,2)
   await page.close()
-  console.log('PASS '+action+' '+width+' retains input; refresh never replays')
+  console.log('PASS '+locale+' '+action+' '+width+' retains input; refresh never replays')
  }
 }finally{await browser.close();server.close()}
