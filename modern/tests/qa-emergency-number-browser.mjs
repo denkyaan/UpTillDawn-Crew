@@ -50,6 +50,7 @@ try{
    b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`export async function updateEventEmergencyInformation(form){
     window.fixtureWrites=(window.fixtureWrites||0)+1;
     await new Promise(resolve=>{window.releaseFixtureSave=resolve});
+    if(window.fixtureLateSuccess)return;
     if(form.get('emergency_number')!=='112' || form.get('procedure')!=='Draft for the fixture')throw Error('Unexpected draft');
     throw Error('Fixture response unconfirmed',{cause:window.fixtureRejected?'emergency_save_rejected':undefined});
    }`}))
@@ -125,6 +126,30 @@ try{
     assert.equal(page.url(),before)
     assert.equal(await page.evaluate(()=>window.fixtureWrites||0),0)
 
+   })
+   await visit('complete',async()=>{
+    await page.clock.install()
+    await page.locator('summary').click()
+    const form=page.locator('[data-emergency-save-form]')
+    const phone=form.locator('input[name=emergency_number]')
+    const procedure=form.locator('textarea[name=procedure]')
+    const button=form.locator('button[type="submit"]')
+    const before=page.url()
+    await phone.fill('112')
+    await procedure.fill('Draft for the fixture')
+    await page.evaluate(()=>window.fixtureLateSuccess=true)
+    await button.click()
+    await page.waitForFunction(()=>typeof window.releaseFixtureSave==='function')
+    await page.clock.fastForward(16_000)
+    const unconfirmed=form.getByRole('alert').getByText(emergencySaveUnconfirmedCopy[locale],{exact:true})
+    await unconfirmed.waitFor()
+    await page.evaluate(()=>window.releaseFixtureSave())
+    await form.evaluate(element=>element.requestSubmit())
+    assert.equal(await unconfirmed.isVisible(),true)
+    assert.equal(await button.isDisabled(),true)
+    assert.equal(await page.evaluate(()=>window.fixtureWrites),1)
+    assert.equal(await procedure.inputValue(),'Draft for the fixture')
+    assert.equal(page.url(),before)
    })
    await visit('no_address',async()=>{
     await page.getByText(incomplete,{exact:true}).waitFor()

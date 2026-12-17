@@ -4,6 +4,7 @@ import {useRef,useState,type FormEvent,type ReactNode} from 'react'
 import {updateEventEmergencyInformation} from '@/lib/actions/uptilldawn'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import {emergencySaveReviewCopy,emergencySaveUnconfirmedCopy} from '@/lib/events/emergency-save-copy'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
 export function EmergencyInformationSaveForm({children,locale,invalidNumber}:{
@@ -28,7 +29,9 @@ export function EmergencyInformationSaveForm({children,locale,invalidNumber}:{
   active.current=true
   setBusy(true)
   setIssue(null)
-  try{await updateEventEmergencyInformation(payload)}
+  // The RPC has its own budget, but a stalled browser response may never
+  // reach that result. Treat the outcome as unknown, never as a rejected save.
+  try{await withRequestDeadline(15_000,()=>updateEventEmergencyInformation(payload))}
   catch(error){
    if(error instanceof Error&&error.cause==='emergency_save_rejected')setIssue('rejected')
    else {reviewRequired.current=true;setIssue('unconfirmed')}
