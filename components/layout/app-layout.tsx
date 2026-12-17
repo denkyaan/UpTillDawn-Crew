@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { navigationSeenStorage } from "@/lib/navigation-seen-storage"
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
@@ -36,6 +37,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname=usePathname()
   const {user,roles,isAdmin}=useAuth()
   const supabase=useMemo(()=>createClient(),[])
+  const navigationSeen=useMemo(()=>navigationSeenStorage(()=>window.localStorage),[])
   const refreshInFlight=useRef(false)
   const lastRefreshAttemptAt=useRef(0)
   const [chatMissed,setChatMissed]=useState(0)
@@ -131,11 +133,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     // Keep routine nav badges responsive during Supabase gateway timeouts.
     // Failed reads must settle; they must not accumulate on the next focus.
     const badgeSignal=badgeController.signal
-    const incidentKey=`uptilldawn-last-incidents-view:${user.id}`
-    const taskKey=`uptilldawn-last-tasks-view:${user.id}`
-    let incidentSince=window.localStorage.getItem(incidentKey)
-    const taskSince=window.localStorage.getItem(taskKey)||"1970-01-01T00:00:00.000Z"
-    if(!incidentSince){incidentSince=nowIso;window.localStorage.setItem(incidentKey,incidentSince)}
     // Dedicated Promotion/Administration pages use their own scoped actions
     // and navigation. Their shared shell needs only unread badges and the
     // active shift for the urgent HELP affordance, not the complete events,
@@ -216,7 +213,14 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       [...responsibleWorkplaceIds].filter(workplaceId=>activeShiftWorkplaceIds.has(workplaceId))
     )
 
-    if(pathname.startsWith("/tasks")){window.localStorage.setItem(taskKey,nowIso);setTaskMissed(0)}
+    const incidentKey=`uptilldawn-last-incidents-view:${user.id}`
+    const taskKey=`uptilldawn-last-tasks-view:${user.id}`
+    const taskSince=navigationSeen.read(taskKey)||"1970-01-01T00:00:00.000Z"
+    const storedIncidentSince=navigationSeen.read(incidentKey)
+    const incidentSince=storedIncidentSince||nowIso
+    if(!storedIncidentSince)navigationSeen.write(incidentKey,incidentSince)
+
+    if(pathname.startsWith("/tasks")){navigationSeen.write(taskKey,nowIso);setTaskMissed(0)}
     else if(activeUiRole==="admin"){
       const {count}=await supabase.from("task_assignments").select("id,tasks!inner(event_id)",{count:"exact",head:true}).not("tasks.event_id","is",null).gt("created_at",taskSince).neq("status","COMPLETED")
       setTaskMissed(count??0)
@@ -238,7 +242,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
     setChatMissed(Number(chatUnreadTotal||0))
 
-    if(pathname.startsWith("/incidents")){window.localStorage.setItem(incidentKey,nowIso);setIncidentMissed(0)}
+    if(pathname.startsWith("/incidents")){navigationSeen.write(incidentKey,nowIso);setIncidentMissed(0)}
     else if(activeUiRole==="admin"){
       const {count}=await supabase.from("incidents").select("id",{count:"exact",head:true}).gt("created_at",incidentSince)
       setIncidentMissed(count??0)
@@ -254,7 +258,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       setIncidentMissed(count??0)
     }else setIncidentMissed(0)
     }finally{clearTimeout(badgeTimer);refreshInFlight.current=false}
-  },[activeUiRole,pathname,supabase,user,workplaceContextKey])
+  },[activeUiRole,navigationSeen,pathname,supabase,user,workplaceContextKey])
 
   useEffect(()=>{
     // Stable user-specific jitter keeps simultaneous event logins from

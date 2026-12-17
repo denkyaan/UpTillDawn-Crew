@@ -8,10 +8,11 @@ import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs
 
 const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
 const verifyAdminPayload=verifyPayload&&process.env.UPT_INBOX_ADMINISTRATION==='1'
+const verifyShellStorage=process.env.UPT_INBOX_SHELL_STORAGE==='1'
 const verifyPromotionLinks=process.env.UPT_INBOX_PROMOTION_LINKS==='1'
 const verifyStall=process.env.UPT_INBOX_STALLED_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_INBOX_STALLED_READS_BEFORE==='1'
-const port=verifyPromotionLinks?55444:verifyAdminPayload?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const port=verifyShellStorage?55445:verifyPromotionLinks?55444:verifyAdminPayload?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
@@ -57,6 +58,18 @@ try{
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+   if(verifyShellStorage)await ctx.addInitScript(()=>{
+    const get=Storage.prototype.getItem, set=Storage.prototype.setItem
+    const blocked=key=>/^uptilldawn-last-(incidents|tasks)-view:/.test(key)
+    Storage.prototype.getItem=function(key){
+     if(blocked(key))throw new DOMException('Fixture preference storage denied','SecurityError')
+     return get.call(this,key)
+    }
+    Storage.prototype.setItem=function(key,value){
+     if(blocked(key))throw new DOMException('Fixture preference storage denied','SecurityError')
+     return set.call(this,key,value)
+    }
+   })
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    const assignments=verifyAdminPayload?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
     [{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null}]
@@ -122,6 +135,7 @@ try{
      listReads++
      assert.equal(loc.searchParams.get('limit'),'51')
      assert.equal(loc.searchParams.get('read_at'),'is.null')
+     if(stage==='shell-storage')return r.fulfill({status:200,json:[],headers})
      if(stage==='promotion-targets')return r.fulfill({status:200,json:promotedRows,headers})
      if(stage==='list-missing')return r.fulfill({status:200,json:null,headers})
      if(stage==='list-invalid-row')return r.fulfill({status:200,json:[null],headers})
@@ -138,6 +152,19 @@ try{
    const inbox=page.locator('main').last()
    const retry=inbox.getByRole('link',{name:retryLabel,exact:true})
    const remove=inbox.getByRole('button',{name:removeLabel,exact:true})
+   if(verifyShellStorage){
+    stage='shell-storage'
+    const shellBadge=page.waitForRequest(req=>{
+     const url=new URL(req.url())
+     return url.pathname==='/rest/v1/crew_notifications'&&url.searchParams.get('select')==='id,link,kind'
+    },{timeout:10000})
+    const chatBadge=page.waitForRequest(req=>new URL(req.url()).pathname==='/rest/v1/rpc/upt_chat_unread_total',{timeout:10000})
+    await Promise.all([shellBadge,chatBadge,page.goto(origin+((mobile?'/notifications':'/portals/promotion/notifications')+'?view=unread'),{waitUntil:'domcontentloaded'})])
+    await inbox.getByText(emptyLabel,{exact:true}).waitFor()
+    assert.equal(writes,0)
+    console.log('PASS shell badges still load without preference storage',locale,mobile?'mobile':'desktop')
+    continue
+   }
    if(verifyPromotionLinks){
     stage='promotion-targets'
     const path='/portals/promotion/notifications'
