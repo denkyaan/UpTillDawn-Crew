@@ -2,7 +2,7 @@
 
 import {confirmCrewAction} from '@/lib/crew/crew-confirmation-receipt'
 import {confirmHandoverWrite,handoverSaveCopy} from '@/lib/operations/handover-save-receipt'
-import {parseEventUpdate} from '@/lib/events/event-update-form'
+import {parseEventUpdate} from '@/modern/src/shared/event-update-form'
 import {confirmPlatformRow,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
 import {confirmEmergencySave} from '@/lib/events/emergency-save-confirmation'
 

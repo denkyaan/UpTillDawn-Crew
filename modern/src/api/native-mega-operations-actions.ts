@@ -1,4 +1,4 @@
-import {parseEventUpdate} from "../../../lib/events/event-update-form.ts"
+import {parseEventUpdate} from "../shared/event-update-form.ts"
 import {eventConfigurationUnconfirmedResponse} from "../../../lib/events/event-configuration-receipt.ts"
 import {confirmPlatformRow,confirmPlatformInsert,PlatformOperationFailure,platformOperationFailure,platformOperationReceipt} from '../../../lib/administration/platform-operation-receipts.ts'
 import {salesEuroToCents} from '../../../lib/sales/euro-amount.ts'
