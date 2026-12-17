@@ -206,3 +206,55 @@ test("the standalone worker rejects a stale original bridge request before routi
  assert.equal(direct.status,508)
  assert.deepEqual(await direct.json(),{error:"main_backend_recursion_blocked"})
 })
+
+test("ownership or approval outage is not an authoritative refusal and never starts the protected read",async()=>{
+ const checks=[
+  ["upt_current_is_owner",403,true,f=>makerReadResponse(f.db,get("/api/god/automation-rules"),cookie,"/api/god/automation-rules")],
+  ["upt_current_is_owner",403,true,f=>makerReadResponse(f.db,get("/api/god/preview-role"),cookie,"/api/god/preview-role")],
+  ["upt_current_is_owner",403,false,f=>godSourceReadResponse(f.db,cookie,["upt_god_upload_security_audit"])],
+  ["upt_is_approved",401,false,f=>userErrorReportReadResponse(f.db,get("/api/error-reports?id="+validId))],
+ ]
+ for(const [gate,denial,requiresGod,run] of checks){
+  for(const [result,status] of [
+   [{data:false,error:null},denial], [{data:null,error:null},503],
+   [{data:"true",error:null},503], [{data:false,error:{message:"synthetic outage"}},503],
+   [new Error("synthetic transport error"),503],
+  ]){
+   const f=fixture(),rpc=f.db.rpc
+   const calls=[]
+   f.db.rpc=(name,args)=>{
+    calls.push(name)
+    if(name!==gate)return rpc(name,args)
+    if(result instanceof Error)throw result
+    return Promise.resolve(result)
+   }
+   const response=await run(f)
+   assert.equal(response.status,status,gate+" expected "+status)
+   assert.match(response.headers.get("cache-control"),/no-store/)
+   assert.deepEqual(calls,requiresGod?["upt_god_session_valid",gate]:[gate])
+   assert.ok(!f.calls.some(([name])=>name==="from"))
+  }
+ }
+})
+
+test("stalled Maker ownership read times out, requests no retry and never loads preview",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const f=fixture(),rpc=f.db.rpc
+ let gateCalls=0,retries=[],signal
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_current_is_owner")return rpc(name,args)
+  gateCalls++
+  return {retry:enabled=>{retries.push(enabled);return {
+   abortSignal:value=>{signal=value;return new Promise(()=>{})}
+  }}}
+ }
+ const response=makerReadResponse(f.db,get("/api/god/preview-role"),cookie,"/api/god/preview-role")
+ await new Promise(resolve=>setImmediate(resolve))
+ t.mock.timers.tick(4500)
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(signal?.aborted,true)
+ assert.equal((await response).status,503)
+ assert.equal(gateCalls,1)
+ assert.deepEqual(retries,[false])
+ assert.deepEqual(f.calls,[["upt_god_session_valid",{p_token:"maker-token"}]])
+})

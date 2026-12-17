@@ -216,7 +216,7 @@ export async function nativeOriginalViewData(
  }
  if(body.id==="god-session-rpc"){
   if(!identity.is_owner)return unavailable(403)
-  return godSourceReadResponse(db,cookieHeader,body.args)
+  return godSourceReadResponse(db,cookieHeader,body.args,request.signal)
  }
  const page=await administrationAccess(db,identity)
  if(page!==200&&body.id!=="external-services"&&body.id!=="external-services-view")

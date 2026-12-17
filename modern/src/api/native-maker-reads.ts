@@ -21,6 +21,13 @@ const studio=(value:unknown,status=200)=>Response.json(value,{status,headers:{
 const failed=()=>studio({error:"De actie kon niet worden voltooid. Vernieuw de status voordat je opnieuw opslaat."},500)
 const studioMessage=(text:string,status:number)=>studio({error:text},status)
 const unavailable=(status:number)=>Response.json({error:"view_data_unavailable"},{status,headers:{"Cache-Control":"private, no-store"}})
+const accessUnavailable="De toegang is tijdelijk niet controleerbaar. Probeer opnieuw."
+// Keep explicit denial distinct from a failed, stalled or malformed DB read.
+const signedAccess=(db:ReadDb,name:"upt_current_is_owner"|"upt_is_approved",parent?:AbortSignal)=>
+ godSessionState(signal=>{
+  const rpc=db.rpc(name),once=rpc.retry?.(false)??rpc
+  return once.abortSignal?.(signal)??once
+ },parent)
 const tokenFrom=(header:string)=>parseCookieHeader(header).find(x=>x.name==="uptilldawn-god-session")?.value||""
 export function godRequestCrossSite(request:Request):boolean{
  const site=request.headers.get("sec-fetch-site"),origin=request.headers.get("origin")
@@ -38,8 +45,9 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
   if(state==="expired")return studioMessage("God Mode sessie verlopen.",401)
   const url=new URL(request.url)
   if(path==="/api/god/automation-rules"){
-   const {data:owner,error:ownerError}=await db.rpc("upt_current_is_owner")
-   if(ownerError||owner!==true)return studioMessage("Alleen de maker kan automatiseringen beheren.",403)
+   const owner=await signedAccess(db,"upt_current_is_owner",request.signal)
+   if(owner==="unavailable")return studioMessage(accessUnavailable,503)
+   if(owner!=="active")return studioMessage("Alleen de maker kan automatiseringen beheren.",403)
    const {data,error}=await db.from("automation_rules")
     .select("automation_key,label,description,enabled,trigger_key,action_key,delay_minutes,reminder_minutes,escalation_minutes,audience,channels,auto_action,audit_enabled,cooldown_minutes,max_retries,last_run_at,settings")
     .order("automation_key")
@@ -48,8 +56,9 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
    return studio({rules:data})
   }
   if(path==="/api/god/preview-role"){
-   const {data:owner,error:ownerError}=await db.rpc("upt_current_is_owner")
-   if(ownerError||owner!==true)return studioMessage("Alleen de maker kan rolvoorbeelden openen.",403)
+   const owner=await signedAccess(db,"upt_current_is_owner",request.signal)
+   if(owner==="unavailable")return studioMessage(accessUnavailable,503)
+   if(owner!=="active")return studioMessage("Alleen de maker kan rolvoorbeelden openen.",403)
    const data=await confirmedMakerPreviewRole(request.signal,signal=>{
     const rpc=db.rpc("upt_current_effective_role"),once=rpc.retry?.(false)??rpc
     return once.abortSignal?.(signal)??once
@@ -96,10 +105,11 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
 }
 /** Legacy view-data God RPC whitelist; original owner and no-cookie behavior
  * are intentionally different from the authenticated Maker studio GETs. */
-export async function godSourceReadResponse(db:ReadDb,cookieHeader:string,args:unknown[]):Promise<Response>{
+export async function godSourceReadResponse(db:ReadDb,cookieHeader:string,args:unknown[],signal?:AbortSignal):Promise<Response>{
  try{
-  const {data:owner,error:ownerError}=await db.rpc("upt_current_is_owner")
-  if(ownerError||owner!==true)return unavailable(403)
+  const owner=await signedAccess(db,"upt_current_is_owner",signal)
+  if(owner==="unavailable")return unavailable(503)
+  if(owner!=="active")return unavailable(403)
   const fn=args[0]
   if(fn!=="upt_god_session_valid"&&fn!=="upt_god_upload_security_audit")return unavailable(400)
   const token=tokenFrom(cookieHeader)
@@ -118,8 +128,9 @@ export async function godSourceReadResponse(db:ReadDb,cookieHeader:string,args:u
 export async function userErrorReportReadResponse(db:ReadDb,request:Request):Promise<Response>{
  if(godRequestCrossSite(request))return Response.json({error:"Ongeldige oorsprong."},{status:403})
  try{
-  const {data:approved,error:approvalError}=await db.rpc("upt_is_approved")
-  if(approvalError||approved!==true)return Response.json({error:"Aanmelden vereist."},{status:401})
+  const approved=await signedAccess(db,"upt_is_approved",request.signal)
+  if(approved==="unavailable")return studioMessage(accessUnavailable,503)
+  if(approved!=="active")return studioMessage("Aanmelden vereist.",401)
   const id=new URL(request.url).searchParams.get("id")
   if(!id||!z.string().uuid().safeParse(id).success)
    return Response.json({error:"Ongeldig foutrapport."},{status:400})
