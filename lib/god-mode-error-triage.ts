@@ -109,3 +109,19 @@ export async function readMakerReport(read:()=>MakerRead,parent:AbortSignal):Pro
   return error?undefined:data
  }catch{return undefined}
 }
+
+/** Never replay a status write when its transport outcome is unknown. */
+export async function confirmMakerWorking(
+ expected:string,parent:AbortSignal,
+ write:()=>MakerRead,read:()=>MakerRead,
+):Promise<200|409|503>{
+ try{
+  const receipt=await withRequestDeadline(4500,signal=>{
+   const call=write()
+   const once=call.retry?.(false)??call
+   return once.abortSignal?.(signal)??once
+  },parent)
+  if(receipt?.error!==null||receipt.data!==null)return 503
+  return makerWorkingReceiptStatus(await readMakerReport(read,parent),expected)
+ }catch{return 503}
+}

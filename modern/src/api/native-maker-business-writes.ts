@@ -2,7 +2,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmGodGithubConnectionWrite,GOD_GITHUB_CONNECTION_UNCONFIRMED} from "../../../lib/god-github-connection-receipt.ts"
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
 import {godAutomationRuleArgs,godAutomationRuleFields,parseGodAutomationRuleUpdate} from "../../../lib/god-automation-rule-update.ts"
-import {makerWorkingReceiptStatus,validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
+import {confirmMakerWorking,readMakerReport,validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
 import {ManagedGodGitHubError} from "../../../lib/god-github-installation.ts"
 import {godEvidenceReadCredential,type ManagedGodGitHubBindings} from "../../../lib/god-managed-github-read.ts"
@@ -95,24 +95,17 @@ async function errorReport(db:SupabaseClient,token:string,request:Request,env:Bu
  try{input=reportSchema.parse(await makerBody(request,10_240))}
  catch(error){if(error instanceof SourceError)throw error;throw new SourceError("Ongeldige aanvraag.",400)}
  if(input.action==="mark_working"){
-  const {error}=await db.rpc("upt_god_error_report_mark_working",{
-   p_token:token,p_report:input.reportId
-  })
-  if(error)throw new SourceError("Foutrapport kon niet worden bijgewerkt.",503)
-  const {data:status,error:readError}=await db.rpc("upt_god_open_error_report",{
-   p_token:token,p_report:input.reportId
-  })
-  const receipt=readError?503:makerWorkingReceiptStatus(status,input.reportId)
+  const scope={p_token:token,p_report:input.reportId}
+  const receipt=await confirmMakerWorking(input.reportId,request.signal,
+   ()=>db.rpc("upt_god_error_report_mark_working",scope),()=>db.rpc("upt_god_open_error_report",scope))
   if(receipt===503)throw new SourceError("De status van het foutrapport is niet bevestigd. Vernieuw de lijst.",503)
   if(receipt===409)throw new SourceError("Het foutrapport staat niet in behandeling. Vernieuw de lijst.",409)
   return reply({ok:true})
  }
  // Main candidate is permanently pinned to Main QA Auth. It can inspect but
  // cannot write to a different environment's God Mode or close production bugs.
- const {data,error:reportsError}=await db.rpc("upt_god_open_error_report",{
-  p_token:token,p_report:input.reportId
- })
- if(reportsError||!validExactMakerReport(data,input.reportId))throw new SourceError("Foutrapporten zijn tijdelijk niet controleerbaar.",503)
+ const data=await readMakerReport(()=>db.rpc("upt_god_open_error_report",{p_token:token,p_report:input.reportId}),request.signal)
+ if(!validExactMakerReport(data,input.reportId))throw new SourceError("Foutrapporten zijn tijdelijk niet controleerbaar.",503)
  if(data===null)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
  const report=data as ErrorReportEvidence
  const resolved=await godEvidenceReadCredential(async()=>{

@@ -1,4 +1,4 @@
-import {makerReportListLimit,readMakerReport,makerWorkingReceiptStatus,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
+import {makerReportListLimit,readMakerReport,confirmMakerWorking,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
 import { z } from 'zod'
 import { authorizeStudio, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
 import {godEvidenceReadCredential} from '@/lib/god-managed-github-read'
@@ -35,10 +35,10 @@ export async function POST(request:Request){
     const context=await authorizeStudio(request)
     const body=postSchema.parse(await studioBody(request))
     if(body.action==='mark_working'){
-      const {error}=await context.client.rpc('upt_god_error_report_mark_working',{p_token:context.token,p_report:body.reportId})
-      if(error)throw new StudioError('Foutrapport kon niet worden bijgewerkt.',503)
-      const {data:status, error:readError}=await context.client.rpc('upt_god_open_error_report',{p_token:context.token,p_report:body.reportId})
-      const receipt=readError?503:makerWorkingReceiptStatus(status,body.reportId)
+      const scope={p_token:context.token,p_report:body.reportId}
+      const receipt=await confirmMakerWorking(body.reportId,request.signal,
+        ()=>context.client.rpc('upt_god_error_report_mark_working',scope),
+        ()=>context.client.rpc('upt_god_open_error_report',scope))
       if(receipt===503)throw new StudioError('De status van het foutrapport is niet bevestigd. Vernieuw de lijst.',503)
       if(receipt===409)throw new StudioError('Het foutrapport staat niet in behandeling. Vernieuw de lijst.',409)
       return studioResponse({ok:true})
@@ -48,8 +48,8 @@ export async function POST(request:Request){
     // linked to the actual incident and a meaningful Maker verification note.
     const environment=currentGodEnvironment(process.env.NEXT_PUBLIC_SUPABASE_URL)
     if(!environment)throw new StudioError('Onbekende Maker-omgeving.',503)
-    const {data,error:readError}=await context.client.rpc('upt_god_open_error_report',{p_token:context.token,p_report:body.reportId})
-    if(readError||!validExactMakerReport(data,body.reportId))throw new StudioError('Foutrapporten zijn tijdelijk niet controleerbaar.',503)
+    const data=await readMakerReport(()=>context.client.rpc('upt_god_open_error_report',{p_token:context.token,p_report:body.reportId}),request.signal)
+    if(!validExactMakerReport(data,body.reportId))throw new StudioError('Foutrapporten zijn tijdelijk niet controleerbaar.',503)
     if(data===null)throw new StudioError('Foutrapport niet meer gevonden. Vernieuw de lijst.',409)
     const report=data as ErrorReportEvidence
     const resolved=await godEvidenceReadCredential(async()=>{

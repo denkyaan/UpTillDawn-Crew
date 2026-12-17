@@ -40,9 +40,8 @@ function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoE
     if(connectionReceipt instanceof Error)throw connectionReceipt
     return connectionReceipt
    }
-   if(name==="upt_save_automation_rule"||name==="upt_god_data_mutate"||
-      name==="upt_god_error_report_mark_working")
-    return {data:{saved:true},error:changeError}
+   if(name==="upt_god_error_report_mark_working")return {data:null,error:changeError}
+   if(name==="upt_save_automation_rule"||name==="upt_god_data_mutate")return {data:{saved:true},error:changeError}
    throw Error("unexpected RPC "+name)
  }
  return {db,calls}
@@ -433,4 +432,29 @@ test('Main automation toggles preserve null timing and reject uncertain prior se
   assert.equal((await run(bad,"automation",request(path,"POST",{...body,...fields}))).status,400)
   assert.ok(!bad.calls.some(x=>x.name==="upt_save_automation_rule"))
  }
+})
+
+test('Main stops waiting on a cancelled report status change without repeating the write',async()=>{
+ const action='upt_god_error_report_mark_working'
+ const f=fixture(),regular=f.db.rpc
+ const controller=new AbortController()
+ let called=0,signal,entered
+ const started=new Promise(resolve=>{entered=resolve})
+ f.db.rpc=(name,args)=>{
+  if(name!==action)return regular(name,args)
+  called++
+  assert.deepEqual(args,{p_token:"signed-maker-token",p_report:uuid})
+  const pending=new Promise(()=>{})
+  return Object.assign(pending,{
+   retry(on){assert.equal(on,false);return pending},
+   abortSignal(inner){signal=inner;entered();return pending},
+  })
+ }
+ const response=run(f,'report',new Request(request('/api/god/error-reports','POST',{action:'mark_working',reportId:uuid}),{signal:controller.signal}))
+ await Promise.race([started,response.then(()=>assert.fail('No report write started'))])
+ controller.abort()
+ assert.equal((await response).status,503)
+ assert.equal(signal.aborted,true)
+ assert.equal(called,1)
+ assert.equal(f.calls.some(x=>x.name==='upt_god_open_error_report'),false)
 })

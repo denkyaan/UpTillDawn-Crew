@@ -75,3 +75,29 @@ test('Next does not claim success for missing, unchanged, wrong or unavailable w
   assert.deepEqual(calls,input.writeError?[write]:[write,read])
  }
 })
+
+test('cancelled Maker write or confirmation stops waiting without replaying',async t=>{
+ t.after(()=>delete globalThis.godWorkingReportFixture)
+ for(const pending of ['upt_god_error_report_mark_working','upt_god_open_error_report']){
+  const controller=new AbortController()
+  let started,signal
+  const entered=new Promise(resolve=>{started=resolve})
+  const calls=[]
+  globalThis.godWorkingReportFixture={authorize:async()=>({token:'signed fixture',client:{
+   rpc(name,args){
+    calls.push([name,args])
+    const result=name===pending?new Promise(()=>{}):Promise.resolve({data:null,error:null})
+    return Object.assign(result,{
+     retry(enabled){assert.equal(enabled,false);return result},
+     abortSignal(inner){if(name===pending){signal=inner;started()}return result},
+    })
+   },
+  }})}
+  const response=POST(new Request(request(),{signal:controller.signal}))
+  await entered
+  controller.abort()
+  assert.equal((await response).status,503)
+  assert.equal(signal.aborted,true)
+  assert.deepEqual(calls,pending===write[0]?[write]:[write,read])
+ }
+})
