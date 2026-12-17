@@ -4,7 +4,7 @@ import {confirmAdditionalTaskAssignment,confirmEventTaskEdit,TaskSaveUnconfirmed
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {administrationDraftLocation} from "../../../lib/administration/event-draft-location.ts"
-import {administrationDraftReturnPath} from "../../../lib/administration/event-draft-return.ts"
+import {confirmedDraftReturn,DraftSaveUnconfirmed,draftSaveUnconfirmedResponse} from "../../../lib/administration/event-draft-receipt.ts"
 import {confirmedNotificationInboxCount,notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
 // Original inline event-task, promotion, roster and administration mutations.
 // These are selected by immutable source IDs; the Worker enforces the public
@@ -12,7 +12,7 @@ import {confirmedNotificationInboxCount,notificationInboxIntent} from "../../../
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,approvedAdmin,uuid,done,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
+import {parseMegaRequest,approvedAdmin,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 export const finalOperationsActionIds=[
  "app/(app)/admin/management/event-tasks/page.tsx#updateAssignment",
@@ -288,10 +288,9 @@ export async function finalOperationsActionResponse(
      p_event_id:event?uuid(event):null,p_name:name,p_start_at:start.toISOString(),
      p_end_at:end.toISOString(),p_venue:venue||null
     }
-    const draftResult=location?await client.rpc("upt_administration_save_located_event_draft",{...args,...location}):
-     await client.rpc("upt_administration_save_event_draft",args)
-    chk(draftResult)
-    return Response.json({redirect:administrationDraftReturnPath(draftResult.data)},{headers:{"Cache-Control":"private, no-store"}})
+    const returnTo=await confirmedDraftReturn(()=>location?client.rpc("upt_administration_save_located_event_draft",{...args,...location}):
+     client.rpc("upt_administration_save_event_draft",args),event,req.signal)
+    return redirect(returnTo)
    }
    case "markAdministrationNotificationRead":{
     const raw=str(fd,"notification_id")
@@ -308,6 +307,7 @@ export async function finalOperationsActionResponse(
   }
   return done()
  }catch(error){
+  if(error instanceof DraftSaveUnconfirmed)return draftSaveUnconfirmedResponse(req)
   if(error instanceof RosterActionUnconfirmed)return rosterActionUnconfirmedResponse(req)
   if(error instanceof PromotionPhotoUnconfirmed)return promotionPhotoResponse(req)
   if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req)

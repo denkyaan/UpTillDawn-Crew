@@ -1,3 +1,4 @@
+import {confirmedDraftReturn} from '../lib/administration/event-draft-receipt.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -32,6 +33,7 @@ function extract(path,name,{status=503,admin=false}={}){
   '@/lib/administration/access':{administrationAccess:async()=>status===200?{ok:true,db,user}:{ok:false,status}},
   '@/lib/administration/event-draft-location':{administrationDraftLocation},
   '@/lib/administration/event-draft-return':{administrationDraftReturnPath},
+  '@/lib/administration/event-draft-receipt':{confirmedDraftReturn},
   '@/lib/administration/deadline':{administrationDeadline:()=>null},
   '@/lib/actions/uptilldawn':{markAllNotificationsRead:async()=>effects.push(['bulk'])},
   'next/cache':{revalidatePath:path=>effects.push(['revalidate',path])},
