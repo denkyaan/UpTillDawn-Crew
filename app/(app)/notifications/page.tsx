@@ -1,3 +1,4 @@
+import {CrewConfirmationForm} from '@/components/crew/crew-confirmation-form'
 import {confirmedPushUnreadCount} from "@/lib/push-security"
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {withRequestDeadline} from "@/lib/request-deadline"
@@ -109,10 +110,10 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
         <div className="mt-3 flex flex-wrap gap-2">
           {safeLink && <NotificationOpenLink href={safeLink} title={translateRuntimeUi("Opent direct in de juiste context",locale)} className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-bold">{translateRuntimeUi("OPENEN",locale)}</NotificationOpenLink>}
           <NotificationDismissButton action={markAllNotificationsRead} locale={locale} id={n.id}/>
-          {!n.read_at && <form action={markNotificationRead}>
+          {!n.read_at && <CrewConfirmationForm action={markNotificationRead} locale={locale}>
             <input type="hidden" name="notification_id" value={n.id}/>
             <button className="rounded-lg border px-3 py-2 text-sm">{translateRuntimeUi("Markeer gelezen",locale)}</button>
-          </form>}
+          </CrewConfirmationForm>}
         </div>
       </article>
     })}

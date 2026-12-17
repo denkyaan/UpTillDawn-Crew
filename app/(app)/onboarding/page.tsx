@@ -1,3 +1,4 @@
+import {CrewConfirmationForm} from '@/components/crew/crew-confirmation-form'
 import {cache} from 'react'
 import Link from 'next/link'
 import {redirect} from 'next/navigation'
@@ -83,23 +84,23 @@ export default async function OnboardingPage({searchParams}:{searchParams:Promis
      {key==='briefing'&&!done&&data.briefingsCurrent===false?<Link
       href={'/briefings?event='+encodeURIComponent(selected.id)} className="rounded-lg border px-3 py-2 text-sm font-bold">{t.openBriefings}</Link>:
       done?<span className="rounded-full border border-emerald-500/50 px-3 py-1 text-xs font-bold text-emerald-600">{t.ready}</span>:
-      <form action={completeEventOnboardingStep}>
+      <CrewConfirmationForm action={completeEventOnboardingStep} locale={locale}>
        <input type="hidden" name="event_id" value={selected.id}/>
        <input type="hidden" name="step" value={key}/>
        <button type="submit" className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-bold text-white">{t.confirm}</button>
-      </form>}
+      </CrewConfirmationForm>}
     </div>
    })}</section>
    <section className="rounded-2xl border p-4">
     {data.ready?<div><h2 className="text-xl font-bold text-emerald-600">{t.readyTitle}</h2>
      <p className="text-sm text-muted-foreground">{t.readyDesc}</p></div>:
-     <form action={completeEventOnboardingStep} className="space-y-2">
+     <CrewConfirmationForm action={completeEventOnboardingStep} locale={locale} className="space-y-2">
       <input type="hidden" name="event_id" value={selected.id}/>
       <input type="hidden" name="step" value="confirmed"/>
       <p className="text-sm text-muted-foreground">{t.finishDesc}</p>
       <button type="submit" disabled={data.completed.size!==stepKeys.length}
        className="w-full rounded-xl bg-emerald-700 p-3 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{t.finish}</button>
-     </form>}
+     </CrewConfirmationForm>}
    </section>
   </>}
   </>}

@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {nativeWaveTwoActionResponse} from '../src/api/native-platform-actions.ts'
 
 const db='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,db,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -36,6 +37,8 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const old=process.env.UPT_ONBOARDING_BEFORE==='1'
+ const copy={nl:/wijziging niet bevestigd/i,fr:/modification n’est pas confirmée/i,en:/change was not confirmed/i,de:/änderung ist nicht bestätigt/i}
+ const action='lib/actions/onboarding.ts#completeEventOnboardingStep'
  for(const [locale,[ready,missing,retry]] of Object.entries(translations)){
   await Promise.all((old?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
@@ -49,6 +52,25 @@ try{
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
+      const headers=new Headers(r.request().headers())
+      headers.set('Origin',origin);headers.set('Cookie','uptilldawn-language='+locale)
+      const req=new Request(loc,{method,headers,body:r.request().postDataBuffer()})
+      const dbFixture={
+       auth:{getUser:async()=>({data:{user:{id:actorId}},error:null})},
+       rpc:async(name,args)=>{
+        if(name==='upt_is_approved')return {data:true,error:null}
+        assert.equal(name,'upt_complete_event_onboarding_step')
+        assert.deepEqual(args,{p_event:event,p_step:'confirmed'})
+        mutations.push(args)
+        if(mutations.length===1)return {data:{unknown:true},error:null}
+        response=evidence([...requiredSteps,'confirmed'],true)
+        return {data:null,error:null}
+       },
+      }
+      const result=await nativeWaveTwoActionResponse(req,dbFixture,action)
+      return r.fulfill({status:result.status,json:await result.json()})
+     }
      if(loc.origin!==db)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      if(key==='upt_event_onboarding_status')statusRequests.push(r.request().postDataJSON().p_event)
@@ -115,9 +137,18 @@ try{
     assert.equal(await readyHeading.count(),0)
     assert.equal(await write.locator('input[name=event_id]').inputValue(),event)
 
-    response=evidence([...requiredSteps,'confirmed'],true)
-    await page.reload({waitUntil:'domcontentloaded'})
+    const actionResponse=()=>page.waitForResponse(result=>new URL(result.url()).pathname==='/api/migration/actions')
+    const [uncertain]=await Promise.all([actionResponse(),touch(finish)])
+    assert.equal(uncertain.status(),409)
+    await page.getByText(copy[locale]).first().waitFor()
+    assert.equal(await readyHeading.count(),0)
+    assert.equal(page.url(),href(event))
+    assert.equal(mutations.length,1)
+    assert.equal(await finish.isEnabled(),true)
+    const [accepted]=await Promise.all([actionResponse(),touch(finish)])
+    assert.equal(accepted.status(),200)
     await readyHeading.waitFor()
+    assert.equal(mutations.length,2)
     assert.equal(await write.count(),0)
     assert.ok(statusRequests.length>=4&&statusRequests.every(id=>id===event))
     const currentCount=statusRequests.length
@@ -135,8 +166,8 @@ try{
     assert.equal(await unavailable.count(),0)
     assert.equal(await write.count(),0)
     assert.equal(statusRequests.length,currentCount)
-    assert.deepEqual(mutations,[])
-    console.log(locale,mobile?'mobile':'desktop','assignment/event load recovery, exact preparation event, effective briefing and final confirmation')
+    assert.deepEqual(mutations,[{p_event:event,p_step:'confirmed'},{p_event:event,p_step:'confirmed'}])
+    console.log(locale,mobile?'mobile':'desktop','onboarding read recovery, uncertain response remains local, confirmed user retry')
    }finally{await ctx.close()}
   }))
   if(old)break
