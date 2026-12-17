@@ -644,7 +644,7 @@ app.get("/api/v1/session",async c=>{
 
 // Verified per-request identity: never trust browser-supplied roles. The
 // publishable Supabase key is used with the current signed user's JWT only.
-async function scopedActor(c:{req:{header:(key:string)=>string|undefined};env:Bindings}){
+async function scopedActor(c:{req:{header:(key:string)=>string|undefined};env:Bindings},signal?:AbortSignal){
  const auth=c.req.header("Authorization")||""
  const match=/^Bearer ([A-Za-z0-9._~+-]{30,8192})$/.exec(auth)
  if(!match)return {error:"authentication_required" as const,status:401 as const}
@@ -655,8 +655,10 @@ async function scopedActor(c:{req:{header:(key:string)=>string|undefined};env:Bi
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
  })
  const {data:claims,error:claimsError}=await db.auth.getClaims(match[1])
+ signal?.throwIfAborted()
  if(claimsError||!claims?.claims?.sub)return {error:"authentication_required" as const,status:401 as const}
- const {data:context,error}=await db.rpc("upt_current_session_context")
+ const contextQuery=db.rpc("upt_current_session_context")
+ const {data:context,error}=await (signal?contextQuery.retry(false).abortSignal(signal):contextQuery)
  if(error)return {error:"identity_unavailable" as const,status:503 as const}
  const identity=parseIdentity(Array.isArray(context)?context[0]:null)
  if(!identity||identity.id!==claims.claims.sub||!isActive(identity))
@@ -794,20 +796,28 @@ app.post("/api/v1/integrations/oauth/complete",async c=>{
 })
 
 app.get("/api/v1/god/diagnostics",async c=>{
- const actor=await scopedActor(c)
+ c.header("Cache-Control","private, no-store")
+ const signal=c.req.raw.signal
+ const actor=await withRequestDeadline(3500,readSignal=>scopedActor(c,readSignal),signal).catch(()=>null)
+ if(!actor)return c.json({error:"identity_unavailable"},503)
  if("error" in actor)return c.json({error:actor.error},actor.status)
  // Technical Maker does not receive business/financial integration authority.
  if(!actor.identity.is_owner)return c.json({error:"access_denied"},403)
- const {data:owner,error:ownerError}=await actor.db.rpc("upt_current_is_owner")
- if(ownerError)return c.json({error:"maker_check_unavailable"},503)
- if(owner!==true)return c.json({error:"access_denied"},403)
+ const ownership=await withRequestDeadline(2500,readSignal=>actor.db.rpc("upt_current_is_owner")
+  .retry(false).abortSignal(readSignal),signal).catch(()=>null)
+ if(!ownership||ownership.error)return c.json({error:"maker_check_unavailable"},503)
+ if(ownership.data!==true)return c.json({error:"access_denied"},403)
  // Ephemeral God token exists on the Worker stack ONLY for this one request.
  // Never serialize it to JSON, use browser storage or place it in a cookie.
- const {data:token,error:loginError}=await actor.db.rpc("upt_god_login_owner")
- if(loginError||typeof token!=="string"||!token)return c.json({error:"maker_session_unavailable"},503)
+ const session=await withRequestDeadline(2500,readSignal=>actor.db.rpc("upt_god_login_owner")
+  .retry(false).abortSignal(readSignal),signal).catch(()=>null)
+ const token=session?.data
+ if(!session||session.error||typeof token!=="string"||!token)return c.json({error:"maker_session_unavailable"},503)
  try{
-  const {data:snapshot,error}=await actor.db.rpc("upt_god_maker_log_snapshot",{p_token:token,p_limit:20})
-  if(error||!isGodLogSnapshot(snapshot,20))
+  const result=await withRequestDeadline(3000,readSignal=>actor.db
+   .rpc("upt_god_maker_log_snapshot",{p_token:token,p_limit:20}).retry(false).abortSignal(readSignal),signal).catch(()=>null)
+  const snapshot=result?.data
+  if(!result||result.error||!isGodLogSnapshot(snapshot,20))
    return c.json({error:"diagnostics_unavailable"},503)
   // No raw stack traces, metadata, client context, secrets or personal IDs.
   return c.json({
@@ -828,8 +838,9 @@ app.get("/api/v1/god/diagnostics",async c=>{
    }))
   })
  }finally{
-  // Session token must be invalidated even on a failed database read.
-  try{await actor.db.rpc("upt_god_logout",{p_token:token})}catch{/* Never disclose privileged token. */}
+  // Invalidate issued sessions even when the caller has disconnected.
+  await withRequestDeadline(750,cleanupSignal=>actor.db.rpc("upt_god_logout",{p_token:token})
+   .retry(false).abortSignal(cleanupSignal)).catch(()=>null)
  }
 })
 

@@ -20,7 +20,7 @@ const empty={errors:[],audit:[],recovery:[]}
 const saved={audit:[{id:key(4),action:'fixture',entity_type:'event',created_at:'2026-01-01T10:00:00Z'}],
  recovery:[{id:key(3),check_type:'fixture',status:'complete',checked_at:'2026-01-01T10:00:00Z'}],errors:[{id:key(2),error_name:'TypeError',route:'/events',
  error_message:'Synthetic report',status:'open',reported_count:1,created_at:'2026-01-01T10:00:00Z'}]}
-function fixture(t,{snapshot=empty,validSession=true,owner=true}={}){
+function fixture(t,{snapshot=empty,validSession=true,owner=true,readSnapshot,logout,readClaims}={}){
  const previous=globalThis.fetch
  const calls=[]
  globalThis.fetch=async (input,init)=>{
@@ -30,21 +30,22 @@ function fixture(t,{snapshot=empty,validSession=true,owner=true}={}){
   assert.equal(req.headers.get('authorization'),'Bearer '+token)
   const name=url.pathname.split('/').at(-1)
   calls.push(name)
-  if(url.pathname==='/auth/v1/user')return Response.json({id:actor,app_metadata:{},user_metadata:{}})
+  if(url.pathname==='/auth/v1/user')return readClaims?readClaims():Response.json({id:actor,app_metadata:{},user_metadata:{}})
   if(name==='upt_current_session_context')return Response.json([{id:actor,role:'staff',
    approved:true,account_blocked:false,is_owner:owner}])
   if(name==='upt_current_is_owner')return Response.json(owner)
   if(name==='upt_god_login_owner')return Response.json(makerToken)
   if(name==='upt_god_session_valid'||name==='upt_god_logout'){
    assert.deepEqual(await req.json(),{p_token:makerToken})
+   if(name==='upt_god_logout'&&logout)return logout(req)
    return Response.json(validSession)
   }
   assert.equal(name,'upt_god_maker_log_snapshot')
   assert.deepEqual(await req.json(),{p_token:makerToken,p_limit:20})
-  return Response.json(snapshot)
+  return readSnapshot?readSnapshot(req):Response.json(snapshot)
  }
  t.after(()=>{globalThis.fetch=previous})
- const request=path=>app.request(new Request(MAIN_ORIGIN+path,{headers:path.startsWith('/api/v1/')?
+ const request=(path,signal)=>app.request(new Request(MAIN_ORIGIN+path,{signal,headers:path.startsWith('/api/v1/')?
   {Authorization:'Bearer '+token}:{Cookie:cookie+'; uptilldawn-god-session='+makerToken}}),{},env)
  return {request,calls}
 }
@@ -93,4 +94,59 @@ test('expired Maker session cannot open the exact log route',async t=>{
  const f=fixture(t,{validSession:false})
  assert.equal((await f.request(original)).status,401)
  assert.deepEqual(f.calls,['upt_current_session_context','upt_god_session_valid'])
+})
+
+test('disconnected Maker diagnostics cancel the exact read and revoke the issued session',{timeout:5000},async t=>{
+ let onRead,completeRead
+ const readStarted=new Promise(resolve=>{onRead=resolve})
+ const f=fixture(t,{snapshot:saved,readSnapshot:req=>{
+  onRead(req.signal)
+  return new Promise(resolve=>{completeRead=()=>resolve(Response.json(saved))})
+ }})
+ const client=new AbortController()
+ const pending=f.request(diagnostics,client.signal)
+ const upstream=await readStarted
+ try{
+  client.abort()
+  const response=await pending
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('Cache-Control'),'private, no-store')
+  assert.deepEqual(await response.json(),{error:'diagnostics_unavailable'})
+  assert.equal(upstream.aborted,true)
+  assert.equal(f.calls.filter(x=>x==='upt_god_maker_log_snapshot').length,1)
+  assert.equal(f.calls.at(-1),'upt_god_logout')
+ }finally{completeRead()}
+})
+test('a stalled session cleanup cannot hide a valid Maker diagnostic snapshot',{timeout:5000},async t=>{
+ let cleanupSignal
+ const f=fixture(t,{snapshot:saved,logout:req=>{
+  cleanupSignal=req.signal
+  return new Promise(()=>{})
+ }})
+ const response=await f.request(diagnostics)
+ assert.equal(response.status,200)
+ assert.equal(response.headers.get('Cache-Control'),'private, no-store')
+ assert.equal(cleanupSignal?.aborted,true)
+ assert.equal((await response.json()).errors.length,1)
+ assert.equal(f.calls.filter(x=>x==='upt_god_logout').length,1)
+})
+
+test('a late identity reply after disconnect never opens a Maker session',{timeout:5000},async t=>{
+ let onRead,release
+ const readStarted=new Promise(resolve=>{onRead=resolve})
+ const f=fixture(t,{readClaims:()=>new Promise(resolve=>{
+  release=()=>resolve(Response.json({id:actor,app_metadata:{},user_metadata:{}}))
+  onRead()
+ })})
+ const client=new AbortController()
+ const pending=f.request(diagnostics,client.signal)
+ await readStarted
+ try{
+  client.abort()
+  const response=await pending
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{error:'identity_unavailable'})
+ }finally{release()}
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(f.calls,['user'])
 })
