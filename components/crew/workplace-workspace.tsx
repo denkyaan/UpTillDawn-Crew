@@ -1,3 +1,4 @@
+import {confirmedInactiveWorkplaces} from '@/lib/crew/inactive-workplace-read'
 import {confirmedWorkplaceCatalog} from '@/lib/crew/workplace-catalog-read'
 import {confirmedPlanningAvailability} from '@/lib/crew/planning-availability'
 import {withRequestDeadline} from '@/lib/request-deadline'
@@ -175,11 +176,9 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     catalogWorkplaces=confirmedWorkplaceCatalog(catalogResult)
     const adminEventById=new Map((eventRows||[]).map(event=>[event.id,{name:event.name,start_at:event.start_at,end_at:event.end_at}]))
     workplaces=(workplaceRows||[]).map(workplace=>({...workplace,events:adminEventById.get(workplace.event_id)||null}))
-    inactiveWorkplacesFailed=!inactiveRows||Boolean(inactiveRows.error)||!Array.isArray(inactiveRows.data)
-    if(!inactiveWorkplacesFailed&&inactiveRows?.data)inactiveWorkplaces=inactiveRows.data.flatMap(workplace=>{
-      const event=adminEventById.get(workplace.event_id)
-      return event&&workplace.is_active===false?[{...workplace,events:event}]:[]
-    })
+    const confirmedInactive=confirmedInactiveWorkplaces(inactiveRows,adminEventById)
+    inactiveWorkplacesFailed=confirmedInactive===null
+    inactiveWorkplaces=confirmedInactive||[]
     const verifiedShifts=!shiftRowsError&&Array.isArray(shiftRows)?shiftRows:null
     shiftsLoaded=verifiedShifts!==null
     const verifiedResponsible=!responsibleRowsError&&Array.isArray(responsibleRows)?responsibleRows:null

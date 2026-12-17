@@ -33,6 +33,8 @@ const candidateId='635fed14-00f9-4add-ae55-000000000009'
 const artistId='635fed14-00f9-4add-ae55-000000000033'
 const copy={nl:'Beschikbaarheid opnieuw laden',fr:'Recharger les disponibilités',en:'Reload availability',de:'Verfügbarkeit neu laden'}
 const catalogCopy={nl:'Standaardwerkposten opnieuw laden',fr:'Recharger les postes standard',en:'Reload standard stations',de:'Standardarbeitsplätze neu laden'}
+const section=process.env.QA_WORKPLACE_READ_CASES||'all'
+assert.ok(['all','inactive'].includes(section))
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,retry] of Object.entries(copy))for(const mobile of [false,true]){
@@ -40,7 +42,7 @@ try{
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
-  let stage='malformed',catalogStage='empty',writes=0,availabilityReads=0,catalogReads=0
+  let stage='malformed',catalogStage='empty',inactiveStage='empty',writes=0,availabilityReads=0,catalogReads=0,inactiveReads=0
   await ctx.route('**/*',async r=>{
    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -48,6 +50,13 @@ try{
    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Retry-After','retry-after':'0'}
    if(method==='OPTIONS')return r.fulfill({status:204,headers})
+   if(key==='workplaces'&&loc.searchParams.get('is_active')==='eq.false'){
+    inactiveReads++
+    if(inactiveStage==='malformed')return r.fulfill({status:200,json:[null],headers})
+    if(inactiveStage==='partial')return r.fulfill({status:200,json:[{...work,name:'Fixture inactive workplace',id:'635fed14-00f9-4add-ae55-000000000022',is_active:false}],headers})
+    if(inactiveStage==='empty')return r.fulfill({status:200,json:[],headers})
+    return r.fulfill({status:200,json:[{...work,name:'Fixture inactive workplace',id:'635fed14-00f9-4add-ae55-000000000022',description:null,is_active:false}],headers})
+   }
    if(key==='workplace_catalog'){
     catalogReads++
     if(catalogStage==='malformed')return r.fulfill({status:200,json:{unexpected:true},headers})
@@ -77,7 +86,7 @@ try{
   const officeUrl=origin+'/portals/administration/modules/workplaces'+new URL(url).search
   const cases=[[url,'offline'],[officeUrl,'malformed'],[url,'wrong-row'],[officeUrl,'empty']]
   if(locale==='nl'&&!mobile)cases.push([officeUrl,'stalled'])
-  for(const [target,failure] of cases){
+  if(section==='all')for(const [target,failure] of cases){
    const before=availabilityReads
    stage=failure
    await page.goto(target,{waitUntil:'domcontentloaded'})
@@ -103,7 +112,7 @@ try{
    console.log('PASS confirmed shift survives availability read',failure,locale,mobile?'mobile':'desktop',new URL(target).pathname)
   }
   stage='healthy'
-  for(const [target,failure] of [[url,'malformed'],[officeUrl,'offline']]){
+  if(section==='all')for(const [target,failure] of [[url,'malformed'],[officeUrl,'offline']]){
    const before=catalogReads
    catalogStage=failure
    await page.goto(target,{waitUntil:'domcontentloaded'})
@@ -122,6 +131,26 @@ try{
    assert.equal(page.url(),target)
    assert.equal(writes,0)
    console.log('PASS confirmed shift survives catalog read',failure,locale,mobile?'mobile':'desktop',new URL(target).pathname)
+  }
+  for(const [target,failure] of [[url,'malformed'],[officeUrl,'partial']]){
+   const before=inactiveReads
+   inactiveStage=failure
+   await page.goto(target,{waitUntil:'domcontentloaded'})
+   const driverForm=page.locator('details').filter({has:page.locator('select[name="guestlist_entry_id"]')}).first()
+   await driverForm.waitFor()
+   const notice=page.locator('[data-workplace-maintenance-failure]')
+   await notice.getByRole('status').waitFor()
+   assert.equal(await page.locator('[data-inactive-workplace]').count(),0)
+   assert.equal(await inactiveReads,before+1)
+   inactiveStage='healthy'
+   await notice.getByRole('link').click()
+   await page.locator('[data-inactive-workplace]').getByText('Fixture inactive workplace',{exact:true}).waitFor()
+   await driverForm.waitFor()
+   assert.equal(await notice.count(),0)
+   assert.equal(await inactiveReads,before+2)
+   assert.equal(page.url(),target)
+   assert.equal(writes,0)
+   console.log('PASS confirmed shift survives inactive read',failure,locale,mobile?'mobile':'desktop',new URL(target).pathname)
   }
  }finally{await ctx.close()}
  }
