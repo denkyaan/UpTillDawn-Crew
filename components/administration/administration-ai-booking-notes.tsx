@@ -27,6 +27,12 @@ const checkedCopy={
  fr:"Notes enregistrées vérifiées. Rien n’a été renvoyé.",
  de:"Gespeicherte Notizen geprüft. Nichts wurde erneut gesendet.",
 } as const
+const auditUnavailable={
+ nl:"Recente wijzigingen konden niet worden geladen.",
+ fr:"Impossible de charger les modifications récentes.",
+ en:"Recent changes could not be loaded.",
+ de:"Die letzten Änderungen konnten nicht geladen werden.",
+} as const
 const notesPath="/api/administration/assistant/booking-notes"
 const bookingPath=(id:string)=>notesPath+"?bookingId="+encodeURIComponent(id)
 const jsonWithin=<T,>(url:string,timeout:number,init?:RequestInit)=>withRequestDeadline(timeout,async signal=>{
@@ -43,14 +49,17 @@ function verifiedBooking(payload:BookingRead|null,id:string){
  return row?.id===id&&typeof row.artist_name==="string"&&typeof row.status==="string"&&
   (row.internal_notes===null||typeof row.internal_notes==="string")?row:null
 }
-const auditRows=(payload:BookingRead|null)=>Array.isArray(payload?.audit)?payload.audit:[]
+const auditRows=(payload:BookingRead|null)=>Array.isArray(payload?.audit)&&
+ payload.audit.every(entry=>entry&&typeof entry.id==="string"&&typeof entry.changed_at==="string"&&
+  Number.isFinite(Date.parse(entry.changed_at))&&[entry.previous_length,entry.new_length].every(n=>Number.isSafeInteger(n)&&n>=0))
+ ?payload.audit:null
 
 export function AdministrationAiBookingNotes({locale,initialBookingId,lockedBooking=false}:{locale:SupportedUiLocale;initialBookingId?:string;lockedBooking?:boolean}){
  const t=labels[locale]
  const [id,setId]=useState(initialBookingId??"")
  const [manualId,setManualId]=useState(initialBookingId??"")
  const [booking,setBooking]=useState<Booking|null>(null)
- const [audit,setAudit]=useState<AuditEntry[]>([])
+ const [audit,setAudit]=useState<AuditEntry[]|null>(null)
  const [choices,setChoices]=useState<Array<Pick<Booking,"id"|"artist_name"|"status">>>([])
  const [search,setSearch]=useState("")
  const [page,setPage]=useState(0)
@@ -112,6 +121,17 @@ export function AdministrationAiBookingNotes({locale,initialBookingId,lockedBook
   }catch{if(selectionRef.current===targetId&&requestRef.current===requestId)setFeedback(loadError)}finally{busyRef.current=false;setBusy(false)}
  },[locale,t.conflict,t.error,savedRefreshPending])
  useEffect(()=>{if(initialBookingId&&initialLoadRef.current!==initialBookingId&&/^[0-9a-f-]{36}$/i.test(initialBookingId)){initialLoadRef.current=initialBookingId;queueMicrotask(()=>{void load(initialBookingId)})}},[initialBookingId,load])
+ async function reloadAudit(targetId:string){
+  if(busyRef.current||busy)return
+  busyRef.current=true
+  setBusy(true)
+  try{
+   const {response,payload}=await jsonWithin<BookingRead>(bookingPath(targetId),8000)
+   if(selectionRef.current===targetId&&response.ok&&verifiedBooking(payload,targetId))
+    setAudit(auditRows(payload))
+  }catch{/* Keep the existing warning and draft; another explicit retry is safe. */}
+  finally{busyRef.current=false;setBusy(false)}
+ }
  async function listBookings(nextPage=0){
   if(busy)return
   const listRequestId=++listRequestRef.current
@@ -158,7 +178,7 @@ export function AdministrationAiBookingNotes({locale,initialBookingId,lockedBook
    if(response.ok&&payload?.bookingId===targetId&&payload.unchanged===true&&payload.saved===false){setFeedback(t.unchanged);return}
    if(!response.ok||payload?.bookingId!==targetId||payload.saved!==true)throw new Error()
    // A confirmed save is distinct from a subsequent view refresh.
-   setBooking(null);setNotes("");setInstruction("");setAudit([]);setSavedRefreshPending(true);setFeedback(t.success)
+   setBooking(null);setNotes("");setInstruction("");setAudit(null);setSavedRefreshPending(true);setFeedback(t.success)
    try{
     const {response,payload}=await jsonWithin<BookingRead>(bookingPath(targetId),8000)
     if(!current())return
@@ -193,7 +213,8 @@ export function AdministrationAiBookingNotes({locale,initialBookingId,lockedBook
    </>}
   </div>}
   {savedRefreshPending&&<button type="button" disabled={busy} onClick={()=>void load(id)} className="rounded-lg border px-3 py-2 text-sm">{t.reload}</button>}
-  {booking&&audit.length>0&&<section className="space-y-2 rounded-xl border p-3"><h3 className="font-semibold">{t.audit}</h3><ol className="space-y-1 text-xs">{audit.map(entry=><li key={entry.id}><time dateTime={entry.changed_at}>{operationalClock(entry.changed_at,locale)}</time> · {t.before}: {entry.previous_length} · {t.after}: {entry.new_length}</li>)}</ol></section>}
+  {booking&&audit===null&&<div role="alert" className="flex flex-wrap items-center gap-2"><p>{auditUnavailable[locale]}</p><button type="button" disabled={busy} onClick={()=>void reloadAudit(booking.id)} className="rounded-lg border px-3 py-2 text-sm">{t.reload}</button></div>}
+  {booking&&audit&&audit.length>0&&<section className="space-y-2 rounded-xl border p-3"><h3 className="font-semibold">{t.audit}</h3><ol className="space-y-1 text-xs">{audit.map(entry=><li key={entry.id}><time dateTime={entry.changed_at}>{operationalClock(entry.changed_at,locale)}</time> · {t.before}: {entry.previous_length} · {t.after}: {entry.new_length}</li>)}</ol></section>}
   {feedback&&<p role="status" className="text-sm">{feedback}</p>}
  </section>
 }

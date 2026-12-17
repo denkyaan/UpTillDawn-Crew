@@ -2,6 +2,7 @@
 // Signed SSR session and upt_can_manage_administration are enforced in Worker;
 // financial/artist RLS remains authoritative. No Next runtime or proxy.
 import {z} from "zod"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
 const schema=z.object({
@@ -30,8 +31,11 @@ export async function nativeBookingNotesGet(db:SupabaseClient,request:Request){
  if(error)return Response.json({error:"Read failed"},{status:500})
  if(!data)return Response.json({error:"Not found"},{status:404})
  if(data.id!==bookingId.toLowerCase())return Response.json({error:"Read failed"},{status:500})
- const {data:audit,error:auditError}=await db.from("admin_artist_booking_note_audit" as "admin_artist_bookings").select("*").filter("booking_id","eq",bookingId).order("changed_at",{ascending:false}).limit(10)
- return Response.json({booking:data,audit:auditError||!Array.isArray(audit)?null:audit})
+ // History is optional: don't hide already confirmed notes when its read stalls or fails.
+ const audit=await withRequestDeadline(2500,signal=>db.from("admin_artist_booking_note_audit" as "admin_artist_bookings")
+  .select("*").filter("booking_id","eq",bookingId).order("changed_at",{ascending:false}).limit(10)
+  .retry(false).abortSignal(signal),request.signal).catch(()=>null)
+ return Response.json({booking:data,audit:audit?.error===null&&Array.isArray(audit.data)?audit.data:null})
 }
 export async function nativeBookingNotesPost(db:SupabaseClient,request:Request){
  const origin=request.headers.get("origin")

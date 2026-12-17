@@ -12,7 +12,14 @@ const signingCopy={
  de:['Der Signaturstatus konnte nicht geprüft werden. Es wurde nichts gesendet.','Erneut versuchen','Der Versand bleibt gesperrt.'],
 }
 const notesBefore=process.env.UPT_BOOKING_NOTES_BEFORE==='1'
-const notesOnly=notesBefore||process.env.UPT_BOOKING_NOTES_ONLY==='1'
+const noteAuditOnly=process.env.UPT_BOOKING_NOTE_AUDIT_ONLY==='1'
+const notesOnly=notesBefore||noteAuditOnly||process.env.UPT_BOOKING_NOTES_ONLY==='1'
+const noteHistoryUnavailable={
+ nl:'Recente wijzigingen konden niet worden geladen.',
+ fr:'Impossible de charger les modifications récentes.',
+ en:'Recent changes could not be loaded.',
+ de:'Die letzten Änderungen konnten nicht geladen werden.',
+}
 const noteCopy={
  nl:['Nieuwe interne notities','Bevestigen en opslaan','Notities opgeslagen.','Opnieuw laden','maar de boeking kon niet opnieuw worden geladen','Opslaan niet bevestigd'],
  en:['New internal notes','Confirm and save','Notes saved.','Reload','but the booking could not be reloaded','Saving was not confirmed'],
@@ -173,7 +180,10 @@ try {
      if(noteMode==='initial-stall'||noteMode==='refresh-stall')return
      const row=noteMode==='wrong-booking'?{...book,id:foreign,artist_name:'Unrelated fixture'}:
       noteMode==='confirmed'?{...book,internal_notes:'Fixture note'}:book
-     return r.fulfill({status:200,json:{booking:row,audit:[]}})
+     const audit=noteAuditOnly?(noteMode==='initial'?null:[{
+      id:version,changed_at:'2035-02-01T10:00:00Z',previous_length:4,new_length:19
+     }]):[]
+     return r.fulfill({status:200,json:{booking:row,audit}})
     }
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -328,6 +338,30 @@ try {
      assert.ok(condition())
     }
     await page.goto(exact)
+    if(noteAuditOnly){
+     const unavailable=page.getByRole('alert').filter({hasText:noteHistoryUnavailable[locale]})
+     const retry=unavailable.getByRole('button',{name:reloadLabel,exact:true})
+     await unavailable.waitFor({timeout:4000})
+     await notes.fill('Unsaved note draft')
+     assert.equal(await save.isEnabled(),true)
+     noteMode='wrong-booking'
+     await click(retry)
+     await until(()=>noteReads===2)
+     await retry.and(page.locator('button:not([disabled])')).waitFor()
+     assert.equal(await notes.inputValue(),'Unsaved note draft')
+     assert.equal(await page.getByText('Unrelated fixture',{exact:true}).count(),0)
+     noteMode='audit-ready'
+     await click(retry)
+     await until(()=>noteReads===3)
+     await unavailable.waitFor({state:'detached'})
+     await page.locator('time[datetime="2035-02-01T10:00:00Z"]').waitFor()
+     assert.equal(await notes.inputValue(),'Unsaved note draft')
+     assert.equal(await save.isEnabled(),true)
+     assert.equal(page.url(),exact)
+     assert.equal(noteWrites,0)
+     console.log('PASS optional booking history retry keeps selected draft',locale,mobile?'mobile':'desktop')
+     continue
+    }
     await notes.fill('Fixture note')
     await click(save)
     await until(()=>noteReads===2)

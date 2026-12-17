@@ -25,9 +25,14 @@ function fixture({row=booking,readError=null,auditError=null,writeError=null,upd
     reads.push({table,fields,filters})
     return {data:row,error:readError}
    },
-   async limit(n){
-    reads.push({table,fields,filters,ordered,n})
-    return {data:[{id:key(4),booking_id:bookingId}],error:auditError}
+   retry(flag){assert.equal(flag,false);return q},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+   limit(n){
+    q.then=(ok,bad)=>{
+     reads.push({table,fields,filters,ordered,n})
+     return Promise.resolve({data:[{id:key(4),booking_id:bookingId}],error:auditError}).then(ok,bad)
+    }
+    return q
    },
   }
   return q

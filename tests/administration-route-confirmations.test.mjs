@@ -73,7 +73,14 @@ function fixture(t,opts={}){
     return Promise.resolve(data)
    }
    q.range=(...args)=>complete('range',args,result('list',[]))
-   q.limit=(...args)=>complete('limit',args,result('audit',[{id:id(6),booking_id:bookingId}]))
+   q.retry=flag=>{assert.equal(flag,false);return q}
+   q.abortSignal=signal=>{info.signal=signal;return q}
+   q.limit=(...args)=>{
+    q.then=(ok,bad)=>(opts.auditStalled?(log.push(info),new Promise(()=>{})):
+     opts.auditRejected?(log.push(info),Promise.reject(Error('Synthetic audit transport failure'))):
+     complete('limit',args,result('audit',[{id:id(6),booking_id:bookingId}]))).then(ok,bad)
+    return q
+   }
    q.maybeSingle=()=>{
     if(table==='admin_provider_event_mappings')return complete('maybeSingle',[],result('mapping',{
      id:mappingId,event_id:eventId,external_event_id:'FIXTURE-EVENT',provider:'eventpay',enabled:true,
@@ -125,6 +132,22 @@ for(const [runtime,readNote,saveNote,importCsv] of [
   const invalid=fixture(t)
   await error(await readNote(invalid,get(bookingPath,'?page=-1')),400,'Invalid search')
   assert.deepEqual(invalid.log,[])
+ })
+ test(runtime+' keeps confirmed booking notes when the optional history transport fails or stalls',async t=>{
+  const target=get(bookingPath,'?bookingId='+bookingId)
+  const rejected=fixture(t,{auditRejected:true})
+  const result=await readNote(rejected,target)
+  assert.deepEqual(await result.json(),{booking,audit:null})
+  assert.deepEqual(mutations(rejected.log),[])
+  const nativeTimeout=globalThis.setTimeout
+  globalThis.setTimeout=(fn,ms,...args)=>nativeTimeout(fn,ms===2500?10:ms,...args)
+  try{
+   const stalled=fixture(t,{auditStalled:true})
+   const response=await readNote(stalled,target)
+   assert.deepEqual(await response.json(),{booking,audit:null})
+   assert.equal(stalled.log[1].signal.aborted,true)
+   assert.deepEqual(mutations(stalled.log),[])
+  }finally{globalThis.setTimeout=nativeTimeout}
  })
  test(runtime+' keeps booking reads and save confirmations attached to the selected booking',async t=>{
   const incomplete=fixture(t,{audit:null})
