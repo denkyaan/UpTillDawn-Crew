@@ -1,3 +1,4 @@
+import {confirmedGodProposalPull,confirmedGodProposalRef,godProposalUnconfirmed} from "../../../lib/god-source-proposal-receipt.ts"
 import {godRepositoryCredential} from "../../../lib/god-repository-credential.ts"
 import {godGitHubRequest,godBoundedJson} from "../../../lib/god-github-read.ts"
 // Original Maker source change proposals, history restore and CI-gated Main
@@ -65,17 +66,18 @@ async function mainHead(key:string):Promise<string>{
 async function propose(key:string,base:string,tree:string,title:string){
  const commit=await githubMutation("/git/commits",key,"POST",{message:title,tree,parents:[base]}) as
   {sha:unknown}
- const committed=sha.safeParse(commit.sha)
+ const committed=sha.safeParse(commit?.sha)
  if(!committed.success)throw new MakerExecutionError("GitHub gaf geen geldige commit terug.",503)
  const branch="god-mode/"+Date.now()+"-"+crypto.randomUUID().slice(0,8)
- await githubMutation("/git/refs",key,"POST",{ref:"refs/heads/"+branch,sha:committed.data})
+ const ref=await githubMutation("/git/refs",key,"POST",{ref:"refs/heads/"+branch,sha:committed.data})
+ if(!confirmedGodProposalRef(ref,branch,committed.data))throw new MakerExecutionError(godProposalUnconfirmed,503)
  const pull=await githubMutation("/pulls",key,"POST",{
   title,head:branch,base:"main",
   body:"Gemaakt in God Mode. Controleer gewijzigde code en CI-resultaten vóór publicatie."
- }) as Partial<Pull>
- if(typeof pull.number!=="number"||typeof pull.html_url!=="string")
-  throw new MakerExecutionError("Het voorstel kon niet als pull request worden geopend.",503)
- return {sha:committed.data,branch,number:pull.number,url:pull.html_url}
+ })
+ const confirmed=confirmedGodProposalPull(pull,repository,branch,committed.data)
+ if(!confirmed)throw new MakerExecutionError(godProposalUnconfirmed,503)
+ return {sha:committed.data,branch,...confirmed}
 }
 async function save(key:string,body:z.infer<typeof set>){
  if(new Set(body.changes.map(c=>c.path)).size!==body.changes.length)

@@ -170,8 +170,12 @@ test("source save uses exact main base, preserves executable file mode and creat
   ]})
   if(name.endsWith("/git/trees")&&opts.method==="POST")return Response.json({sha:b})
   if(name.endsWith("/git/commits")&&opts.method==="POST")return Response.json({sha:c})
-  if(name.endsWith("/git/refs")&&opts.method==="POST")return Response.json({ref:payload.ref})
-  if(name.endsWith("/pulls")&&opts.method==="POST")return Response.json({number:449,html_url:"https://github.com/test/pull/449"})
+  if(name.endsWith("/git/refs")&&opts.method==="POST")return Response.json({ref:payload.ref,object:{sha:c}})
+  if(name.endsWith("/pulls")&&opts.method==="POST")return Response.json({
+   number:449,html_url:"https://github.com/denkyaan/UpTillDawn-Crew/pull/449",state:"open",
+   head:{ref:payload.head,sha:c,repo:{full_name:"denkyaan/UpTillDawn-Crew"}},
+   base:{ref:payload.base,repo:{full_name:"denkyaan/UpTillDawn-Crew"}},
+  })
   throw Error("Unexpected Github call "+name)
  }
  try{
@@ -189,6 +193,38 @@ test("source save uses exact main base, preserves executable file mode and creat
   }])
   assert.ok(seen.every(x=>x.name.startsWith("https://api.github.com/repos/denkyaan/UpTillDawn-Crew/")))
   assert.ok(seen.every(x=>x.name.includes("production")===false))
+ }finally{globalThis.fetch=old}
+})
+test("native restore cannot report a PR from a different branch or use an unconfirmed ref",async()=>{
+ const repository="denkyaan/UpTillDawn-Crew"
+ const f=fixture(),old=globalThis.fetch
+ let mode="wrong-ref"
+ let writes=[]
+ globalThis.fetch=async(url,opts)=>{
+  const path=new URL(url).pathname.replace("/repos/"+repository,"")
+  const payload=opts.body?JSON.parse(opts.body):null
+  if(opts.method==="POST")writes.push(path)
+  if(path==="/git/ref/heads/main")return Response.json({object:{sha:a}})
+  if(path==="/git/commits/"+b)return Response.json({sha:b,tree:{sha:a}})
+  if(path==="/git/commits")return Response.json({sha:c})
+  if(path==="/git/refs")return Response.json({ref:payload.ref,object:{sha:mode==="wrong-ref"?b:c}})
+  if(path==="/pulls")return Response.json({
+   number:449,html_url:"https://github.com/"+repository+"/pull/449",state:"open",
+   head:{ref:mode==="wrong-pull"?"god-mode/other":payload.head,sha:c,repo:{full_name:repository}},
+   base:{ref:"main",repo:{full_name:repository}},
+  })
+  throw Error("Unexpected synthetic request "+path)
+ }
+ try{
+  for(const [stage,status,count] of [["wrong-ref",503,2],["wrong-pull",503,3],["valid",200,3]]){
+   mode=stage;writes=[]
+   const r=await source(f,{action:"restore",base:a,target:b})
+   assert.equal(r.status,status)
+   assert.deepEqual(writes,["/git/commits","/git/refs","/pulls"].slice(0,count))
+   const body=await r.json()
+   if(status!==200){assert.equal(body.ok,undefined);assert.equal(body.proposal,undefined)}
+   else {assert.equal(body.proposal.number,449);assert.equal(body.proposal.sha,c)}
+  }
  }finally{globalThis.fetch=old}
 })
 test("source proposal refuses a stale Main SHA before it can create a commit",async()=>{

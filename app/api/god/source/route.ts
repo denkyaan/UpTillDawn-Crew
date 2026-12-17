@@ -1,3 +1,4 @@
+import {confirmedGodProposalPull,confirmedGodProposalRef,godProposalUnconfirmed} from '@/lib/god-source-proposal-receipt'
 import {readGodProviderHistory} from '@/lib/god-studio-history'
 import {readGodSourceWorkflowChecks} from '@/lib/god-studio-workflow-checks'
 import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,godGitHubConnectionStatus} from '@/lib/god-managed-github-read'
@@ -85,11 +86,16 @@ export async function GET(request: Request) {
 }
 
 async function createProposal(key: string, base: string, tree: string, title: string) {
-  const commit = await github<{sha: string}>('/git/commits', key, 'POST', {message: title, tree, parents: [base]})
+  const commit = await github<{sha?:unknown}>('/git/commits', key, 'POST', {message: title, tree, parents: [base]})
+  const committed=shaSchema.safeParse(commit?.sha)
+  if(!committed.success)throw new StudioError(godProposalUnconfirmed,503)
   const branch = `god-mode/${Date.now()}-${crypto.randomUUID().slice(0,8)}`
-  await github('/git/refs', key, 'POST', {ref: `refs/heads/${branch}`, sha: commit.sha})
-  const pull = await github<Pull>('/pulls', key, 'POST', {title, head: branch, base: 'main', body: 'Gemaakt in God Mode. Controleer de gewijzigde code en de CI-resultaten vóór publicatie.'})
-  return {sha: commit.sha, branch, number: pull.number, url: pull.html_url}
+  const ref=await github('/git/refs', key, 'POST', {ref: `refs/heads/${branch}`, sha: committed.data})
+  if(!confirmedGodProposalRef(ref,branch,committed.data))throw new StudioError(godProposalUnconfirmed,503)
+  const pull = await github('/pulls', key, 'POST', {title, head: branch, base: 'main', body: 'Gemaakt in God Mode. Controleer de gewijzigde code en de CI-resultaten vóór publicatie.'})
+  const confirmed=confirmedGodProposalPull(pull,STUDIO_REPOSITORY,branch,committed.data)
+  if(!confirmed)throw new StudioError(godProposalUnconfirmed,503)
+  return {sha:committed.data,branch,...confirmed}
 }
 
 export async function POST(request: Request) {
@@ -113,14 +119,18 @@ export async function POST(request: Request) {
         return {path: change.path, mode: existing?.mode || '100644', type: 'blob', ...(change.content === null ? {sha: null} : {content: change.content})}
       })
       const tree = await github<{sha: string}>('/git/trees', key, 'POST', {base_tree: base.tree.sha, tree: entries})
-      const proposal = await createProposal(key, body.base, tree.sha, body.title)
+      const target=shaSchema.safeParse(tree?.sha)
+      if(!target.success)throw new StudioError(godProposalUnconfirmed,503)
+      const proposal = await createProposal(key, body.base, target.data, body.title)
       return studioResponse({ok: true, proposal})
     }
     if (action === 'restore') {
       const body = z.object({action: z.literal('restore'), target: shaSchema, base: shaSchema}).strict().parse(raw)
       if (await currentHead(key) !== body.base) throw new StudioError('Main is gewijzigd. Vernieuw eerst de versiegeschiedenis.', 409)
       const target = await github<GitCommit>(`/git/commits/${body.target}`, key)
-      const proposal = await createProposal(key, body.base, target.tree.sha, `Herstel broncode naar ${body.target.slice(0,8)}`)
+      const restoreTree=shaSchema.safeParse(target?.tree?.sha)
+      if(!restoreTree.success)throw new StudioError('Onbekende herstelversie.',409)
+      const proposal = await createProposal(key, body.base, restoreTree.data, `Herstel broncode naar ${body.target.slice(0,8)}`)
       return studioResponse({ok: true, proposal, notice: 'Herstelt broncode; bestaande databasegegevens worden niet teruggedraaid.'})
     }
     const body = z.object({action: z.literal('publish'), number: z.number().int().positive(), sha: shaSchema}).strict().parse(raw)
