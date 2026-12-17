@@ -186,4 +186,4 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 }
 
 export function useAuth(){return useContext(AuthContext)}
-export function useDisplayName():string{const{profile,user}=useAuth();if(profile?.full_name)return profile.full_name;if(user?.email)return user.email.split("@")[0];return "Personeel"}
+export function useDisplayName(fallback="Personeel"):string{const{profile,user}=useAuth();if(profile?.full_name)return profile.full_name;if(user?.email)return user.email.split("@")[0];return fallback}
