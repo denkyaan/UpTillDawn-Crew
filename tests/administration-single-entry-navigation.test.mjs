@@ -77,7 +77,7 @@ test('Contracts tab can start a new agreement in the existing DJ workflow',()=>{
  const create=read('app/(app)/portals/administration/modules/artists/new/page.tsx')
  assert.match(detail,/adminArtistRegisterPath:"\/portals\/administration\/modules\/artists"\)\+"\/new\?contract=1"/)
  assert.match(create,/contract_context/)
- assert.match(create,/booking\.id\+"\/agreement"/)
+ assert.match(create,/booking=await confirmPlatformInsert\([\s\S]*?redirect\(path\+"\/"\+booking\+"\/agreement"\)/)
 })
 
 test('administration workstate display names remain scoped by authenticated portal authorization',()=>{

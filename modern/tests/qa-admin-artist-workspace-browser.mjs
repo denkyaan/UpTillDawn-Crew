@@ -77,7 +77,8 @@ try {
  const archivedRecord={...summerRecord,id:'55aa86bc-306a-4f69-be21-2fcff741642d',name:'Fictief archiefevenement',status:'archived'}
  const eventRow=({id,name,status,startAt,endAt})=>({id,name,status,created_by:actorId,start_at:startAt,end_at:endAt,venue:'Fictieve zaal',address:null,archived_at:status==='archived'?'2035-07-02T10:00:00Z':null})
  const snapshot={event:record,staffing:{workplaces:0,responsibles:0,targetStaff:0,scheduledCrew:0,confirmedMembers:0,waitlist:0},briefing:{required:0,acknowledged:0},checklists:{openingTotal:0,openingCompleted:0,closingTotal:0,closingCompleted:0},inventory:{items:0,lowStock:0,missing:0,damaged:0,assets:0,consumables:0},operations:{openIncidents:0,activeSessions:0,guestlistEntries:0,guestSpots:0,guestCheckedIn:0},sales:{netCents:0,merchCents:0,tokenCents:0},readiness:{responsiblesReady:false,staffingReady:false,briefingReady:false,openingReady:false,inventoryReady:false,noOpenIncidents:true}}
- const bookingId='b452994d-64ce-4861-bd1f-44d0dfc29791'
+ const existingBookingId='b452994d-64ce-4861-bd1f-44d0dfc29791'
+ let bookingId=existingBookingId
  const foreign='e7253bbc-eedc-4c62-9cd9-a4ca2cee8a08', version='d23526bc-fd6a-4b6c-b703-210227d243eb'
  const create='app/(app)/portals/administration/modules/artists/new/page.tsx#createBooking'
  const terms='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#saveTerms'
@@ -91,6 +92,7 @@ try {
   de:['Künstler und Vertragsakten','Neuer DJ-Vertrag','Entwurf der Buchungsvereinbarung','Interne Buchungsnotizen ändern','Prüfung vor Unterzeichnung'],
  }
  for(const [locale,words] of Object.entries(chapter))for(const mobile of registerBefore?[false]:[false,true]){
+  bookingId=existingBookingId
   const ctx=await browser.newContext({locale,serviceWorkers:'block',timezoneId:clockOnly||historyOnly?'America/New_York':undefined,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -113,12 +115,17 @@ try {
       in(){return q},
       maybeSingle:async()=>{
        if(table==='events'){assert.equal(conditions.id,eventId);return {data:{id:eventId},error:null}}
+       if(q.inserted)return {data:{id:q.inserted},error:null}
        assert.deepEqual(conditions,{id:bookingId,event_id:eventId})
        if(q.updating)updates++
        return {data:{id:bookingId,event_id:eventId},error:null}
       },
-      insert(value){assert.equal(value.event_id,eventId);assert.equal(value.status,'enquiry');inserts++;return q},
-      single:async()=>({data:{id:bookingId},error:null}),
+      insert(value){
+       assert.equal(value.event_id,eventId);assert.equal(value.status,'enquiry');assert.match(value.id,/^[a-f0-9-]{36}$/)
+       q.inserted=value.id;bookingId=value.id;book.id=value.id;inserts++;return q
+      },
+      retry(enabled){assert.equal(enabled,false);return q},
+      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
       update(value){assert.equal(value.agreement_payment_terms,'QA payment terms');q.updating=true;return q}
      }
      return q

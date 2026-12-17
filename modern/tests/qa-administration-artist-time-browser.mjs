@@ -78,10 +78,19 @@ try {
       }
       return q
      },
-     insert:row=>({select:()=>({single:async()=>{
-     assert.equal(row.performance_at,'2030-07-12T19:30:00.000Z')
-     assert.equal(row.event_id,eventId);writes++;return {data:{id:booking},error:null}
-    }})})}
+     insert:row=>{
+      const q={
+       select(column){assert.equal(column,'id');return q},
+       retry(enabled){assert.equal(enabled,false);return q},
+       abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+       async maybeSingle(){
+        assert.match(row.id,/^[a-f0-9-]{36}$/)
+        assert.equal(row.performance_at,'2030-07-12T19:30:00.000Z')
+        assert.equal(row.event_id,eventId);writes++;return {data:{id:row.id},error:null}
+       },
+      }
+      return q
+     }}
     throw Error('unexpected table: '+table)
    }}
    await ctx.route('**/*',async r=>{
