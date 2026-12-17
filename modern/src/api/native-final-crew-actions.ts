@@ -70,7 +70,10 @@ async function workplaceEvent(fd:FormData,db:MegaDb,checkActive=false){
  if(!workplace)return {event:uuid(fd.get("event_id")),workplace}
  const {data,error}=await db.from("workplaces").select("event_id,is_active").eq("id",workplace).single()
  if(error||!data||checkActive&&!data.is_active)throw Error("Workplace unavailable")
- return {event:uuid(data.event_id),workplace}
+ const event=uuid(data.event_id)
+ const selected=String(fd.get("event_id")??"").trim()
+ if(selected&&uuid(selected)!==event)throw Error("Selected event no longer matches the workplace")
+ return {event,workplace}
 }
 async function attachments(fd:FormData){
  const files=[...fd.getAll("photos"),fd.get("briefing_document")]

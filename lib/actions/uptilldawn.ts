@@ -556,7 +556,9 @@ export async function createBriefing(fd:FormData){
  if(workplaceId){
   const {data:w,error:wError}=await s.from('workplaces').select('event_id').eq('id',workplaceId).single()
   check(wError);if(!w)throw new Error('Werkplek niet gevonden.')
-  eventId=w.event_id
+  eventId=uuid.parse(w.event_id)
+  const selectedEvent=String(fd.get('event_id')??'').trim()
+  if(selectedEvent&&uuid.parse(selectedEvent)!==eventId)throw new Error('De gekozen werkplek hoort niet meer bij dit evenement.')
  }else{
   eventId=uuid.parse(fd.get('event_id'))
  }
@@ -587,7 +589,9 @@ export async function createPersonalInstruction(fd:FormData){
  if(workplaceId){
   const {data:w,error:wError}=await s.from('workplaces').select('event_id').eq('id',workplaceId).single()
   check(wError);if(!w)throw new Error('Werkplek niet gevonden.')
-  eventId=w.event_id
+  eventId=uuid.parse(w.event_id)
+  const selectedEvent=String(fd.get('event_id')??'').trim()
+  if(selectedEvent&&uuid.parse(selectedEvent)!==eventId)throw new Error('De gekozen werkplek hoort niet meer bij dit evenement.')
  }else{
   eventId=uuid.parse(fd.get('event_id'))
  }
@@ -895,7 +899,9 @@ export async function createTask(fd:FormData){
   workplaceId=uuid.parse(rawWorkplace)
   const {data:w,error:wError}=await s.from('workplaces').select('event_id,is_active').eq('id',workplaceId).single()
   check(wError);if(!w||!w.is_active)throw new Error('Werkplek niet gevonden.')
-  eventId=w.event_id
+  eventId=uuid.parse(w.event_id)
+  const selectedEvent=String(fd.get('event_id')??'').trim()
+  if(selectedEvent&&uuid.parse(selectedEvent)!==eventId)throw new Error('De gekozen werkplek hoort niet meer bij dit evenement.')
  }else{
   eventId=uuid.parse(fd.get('event_id'))
  }

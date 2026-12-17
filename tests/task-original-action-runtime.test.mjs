@@ -211,3 +211,11 @@ for(const [label,result,message] of [
   assert.deepEqual(f.effects,[])
  })
 }
+
+test('original task form preserves the event chosen from a stale workplace selection',async t=>{
+ const f=fixture(t),form=input(workplace)
+ form.set('event_id',second)
+ await assert.rejects(createTask(form),/gekozen werkplek hoort niet meer bij dit evenement/)
+ assert.deepEqual(f.calls,[])
+ assert.deepEqual(f.effects,[])
+})

@@ -246,3 +246,13 @@ test('lost emergency-save response times out without retry',async()=>{
  assert.equal(reads,1)
  assert.equal(actual.aborted,true)
 })
+
+test('original briefing and instruction do not save into a different event from the one selected',async t=>{
+ for(const action of [createBriefing,createPersonalInstruction]){
+  const f=creationFixture(t),form=newForm(true)
+  form.set('event_id',recipient)
+  await assert.rejects(action(form),/gekozen werkplek hoort niet meer bij dit evenement/)
+  assert.deepEqual(f.log,[])
+  assert.deepEqual(f.effects,[])
+ }
+})
