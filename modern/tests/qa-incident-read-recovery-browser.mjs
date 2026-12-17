@@ -27,6 +27,8 @@ const metadata={nl:'Technisch · Hoog',fr:'Technique · Élevée',en:'Technical 
 const emergencyDeadlineOnly=process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_ONLY==='1'
 const listDeadlineOnly=process.env.UPT_INCIDENT_LIST_DEADLINE_ONLY==='1'
 const deadlineBefore=process.env.UPT_INCIDENT_LIST_DEADLINE_BEFORE==='1'||process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_BEFORE==='1'
+const malformedHelpOnly=process.env.UPT_INCIDENT_MALFORMED_HELP==='1'
+const malformedHelpBefore=malformedHelpOnly&&process.env.UPT_INCIDENT_MALFORMED_HELP_BEFORE==='1'
 const malformedEmergencyOnly=process.env.UPT_INCIDENT_MALFORMED_EMERGENCY==='1'
 const malformedEmergencyBefore=process.env.UPT_INCIDENT_MALFORMED_EMERGENCY_BEFORE==='1'
 const emergencyContact='Synthetic first-aid desk'
@@ -65,15 +67,15 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const before=process.env.UPT_INCIDENT_RECOVERY_BEFORE==='1'
  for(const [locale,retry] of Object.entries(labels)){
-  if((deadlineBefore||malformedEmergencyBefore)&&locale!=='nl')continue
-  await Promise.all((before||deadlineBefore||malformedEmergencyBefore?[false]:[false,true]).map(async mobile=>{
+  if((deadlineBefore||malformedEmergencyBefore||malformedHelpBefore)&&locale!=='nl')continue
+  await Promise.all((before||deadlineBefore||malformedEmergencyBefore||malformedHelpBefore?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,timezoneId:'America/New_York',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let role='admin', outage='', noContext=false, targetCase='', mediaError='', mediaMissing='', mediaHeld=false
-    let holdIncidentList=false, holdEmergency=false, emergencyState='known'
+    let holdIncidentList=false, holdEmergency=false, emergencyState='known', malformedHelp=''
     const targetReads=[],signedBatches=[]
     const writes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -95,6 +97,12 @@ try{
      if(loc.pathname.startsWith('/storage/v1/object/sign/incident-photos/')&&method==='GET')
       return r.fulfill({status:200,body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRysAAAAASUVORK5CYII=','base64'),contentType:'image/png',headers})
      const exact=loc.searchParams.get('id')
+     if(malformedHelp===key&&(key!=='events'||loc.searchParams.get('select')==='id,name,address')&&
+       (key!=='responsible_assignments'||loc.searchParams.get('select')==='event_id,workplace_id')&&
+       (key!=='shifts'||loc.searchParams.get('select')?.includes('events(name),workplaces(name)'))){
+      const payload=key==='upt_current_work_context'||key==='events'?'null':'[null]'
+      return r.fulfill({status:200,body:payload,contentType:'application/json',headers})
+     }
      if(outage==='shifts'&&key==='shifts'&&loc.searchParams.get('select')?.includes('events(name),workplaces(name)'))
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(outage==='events'&&key==='events'&&loc.searchParams.get('select')==='id,name,address')
@@ -182,6 +190,34 @@ try{
     }
     const target=origin+'/incidents'+query
     const office=origin+'/portals/administration/modules/incidents'+query+'&help=1'
+    if(malformedHelpOnly){
+     const promotion=origin+'/portals/promotion/help'
+     const scenarios=malformedHelpBefore?[['staff',target,'incidents','list'],['staff',promotion,'upt_current_work_context','context']]:
+      [['staff',target,'incidents','list'],['admin',office,'incidents','list'],['staff',promotion,'incidents','list'],
+       ['staff',promotion,'upt_current_work_context','context'],['staff',promotion,'shifts','context'],['admin',office,'events','context']]
+     for(const [activeRole,base,relation,kind] of scenarios){
+      role=activeRole
+      malformedHelp=relation
+      await start(base)
+      const warning=page.locator('[data-incident-read-retry="'+kind+'"]')
+      if(malformedHelpBefore){
+       await assert.rejects(warning.waitFor({timeout:3000}),{name:'TimeoutError'})
+       console.log('REPRO: malformed successful Help read has no retry',relation)
+       continue
+      }
+      try{await warning.waitFor()}catch(error){throw new Error('Missing retry for '+relation+' on '+base+' ('+await page.locator('main').first().textContent().catch(()=>null)+')',{cause:error})}
+      if(kind==='list'&&activeRole==='staff')await page.getByLabel(intakeLabels[locale][3],{exact:true}).waitFor()
+      assert.equal(page.url(),base)
+      malformedHelp=''
+      await touch(warning.getByRole('link',{name:retry,exact:true}))
+      await online(base)
+      assert.equal(await warning.count(),0)
+      await evidence?.finish(page)
+     }
+     assert.deepEqual(writes,[])
+     if(!malformedHelpBefore)console.log('PASS malformed Help reads recover without changing portals',locale,mobile?'mobile':'desktop')
+     return
+    }
     if(malformedEmergencyOnly){
      const promotion=origin+'/portals/promotion/help'
      const scenarios=malformedEmergencyBefore?[['staff',target]]:[['staff',target],['staff',promotion],['admin',office]]
