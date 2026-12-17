@@ -1,3 +1,4 @@
+import {confirmedPlanningShifts,confirmedPlanningResponsibilities} from '@/lib/crew/planning-staffing-read'
 import {confirmedOperationalProfiles} from '@/lib/crew/operational-profile-read'
 import {confirmedInactiveWorkplaces} from '@/lib/crew/inactive-workplace-read'
 import {confirmedWorkplaceCatalog} from '@/lib/crew/workplace-catalog-read'
@@ -181,9 +182,9 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     const confirmedInactive=confirmedInactiveWorkplaces(inactiveRows,adminEventById)
     inactiveWorkplacesFailed=confirmedInactive===null
     inactiveWorkplaces=confirmedInactive||[]
-    const verifiedShifts=!shiftRowsError&&Array.isArray(shiftRows)?shiftRows:null
+    const verifiedShifts=confirmedPlanningShifts(shiftRows,shiftRowsError)
     shiftsLoaded=verifiedShifts!==null
-    const verifiedResponsible=!responsibleRowsError&&Array.isArray(responsibleRows)?responsibleRows:null
+    const verifiedResponsible=confirmedPlanningResponsibilities(responsibleRows,responsibleRowsError)
     const verifiedMembers=confirmedOperationalProfiles(profileResult)
     responsibleLoaded=verifiedResponsible!==null
     allMembersLoaded=verifiedMembers!==null
@@ -307,9 +308,9 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
         s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').in('workplace_id',workplaceIds).neq('status','cancelled').neq('response_status','declined').order('scheduled_start'),
         s.from('responsible_assignments').select('event_id,workplace_id,user_id').in('workplace_id',workplaceIds),
       ])
-      const verifiedShifts=!shiftRowsError&&Array.isArray(shiftRows)?shiftRows:null
+      const verifiedShifts=confirmedPlanningShifts(shiftRows,shiftRowsError)
       shiftsLoaded=verifiedShifts!==null
-      const verifiedResponsible=!responsibleRowsError&&Array.isArray(responsibleRows)?responsibleRows:null
+      const verifiedResponsible=confirmedPlanningResponsibilities(responsibleRows,responsibleRowsError)
       responsibleLoaded=verifiedResponsible!==null
       const memberResults=await Promise.all(workplaces.map(async workplace=>({
         workplaceId:workplace.id,
@@ -360,7 +361,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
         s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').eq('user_id',user.id).in('workplace_id',workplaceIds).neq('status','cancelled').order('scheduled_start'),
         s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,role').eq('id',user.id).single(),
       ])
-      const verifiedShifts=!shiftRowsError&&Array.isArray(shiftRows)?shiftRows:null
+      const verifiedShifts=confirmedPlanningShifts(shiftRows,shiftRowsError,user.id)
       shiftsLoaded=verifiedShifts!==null
       if(profileRow)peopleById=new Map([[profileRow.id,profileRow]])
       plannerShifts=(verifiedShifts||[]).map(shift=>({

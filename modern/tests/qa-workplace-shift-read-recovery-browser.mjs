@@ -68,6 +68,8 @@ try{
    const coverageAssignment=key==='responsible_assignments'&&!loc.searchParams.has('user_id')
    if(stage===key||stage==='shift-error'&&detailShift||stage==='assignment-error'&&coverageAssignment)
     return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
+   if(stage==='null-shift-row'&&detailShift)return r.fulfill({status:200,json:[null],headers})
+   if(stage==='null-assignment-row'&&coverageAssignment)return r.fulfill({status:200,json:[null],headers})
    if(stage==='malformed-shifts'&&detailShift)return r.fulfill({status:200,json:{unexpected:true},headers})
    if(stage==='empty-shifts'&&detailShift)return r.fulfill({status:200,json:[],headers})
    const mode=isAdmin?'admin':isResponsible?'responsible_lead':'staff'
@@ -144,7 +146,7 @@ try{
   const noResponsible=card.locator('[data-workplace-no-responsible]')
   const responsibleCoverage=card.locator('[data-workplace-responsible-coverage]')
   const roleShift=card.getByText('Historical fixture shift',{exact:false}).first()
-  for(const [role,initial] of [['admin','shift-error'],['responsible_lead','malformed-shifts'],['staff','shift-error']]){
+  for(const [role,initial] of [['admin','shift-error'],['responsible_lead','malformed-shifts'],['staff','shift-error'],['admin','null-shift-row'],['responsible_lead','null-shift-row'],['staff','null-shift-row']]){
    isAdmin=role==='admin'
    isResponsible=role==='responsible_lead'
    healthyResponsible=role!=='staff'
@@ -178,7 +180,7 @@ try{
    assert.equal(await staffing.count(),0)
    console.log('PASS primary shift recovery, confirmed empty and loaded',role,locale,mobile?'mobile':'desktop')
   }
-  for(const [role,failure] of [['admin','assignment-error'],['responsible_lead','upt_responsible_event_members']]){
+  for(const [role,failure] of [['admin','assignment-error'],['responsible_lead','upt_responsible_event_members'],['admin','null-assignment-row'],['responsible_lead','null-assignment-row']]){
    isAdmin=role==='admin'
    isResponsible=!isAdmin
    healthyResponsible=true
