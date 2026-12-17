@@ -244,7 +244,9 @@ test("a signed provider return keeps its workspace if configuration disappears a
   assert.equal(result.status,303)
   const target=new URL(result.headers.get("location"))
   assert.ok(target.pathname.startsWith(admin?"/admin/":"/portals/administration/"),target.pathname)
-  assert.equal(target.searchParams.get(provider+"_oauth"),"failed")
+  assert.deepEqual([...target.searchParams],[[provider+"_oauth","failed"]],
+   "redirect only includes the outcome, never the authorization code or state")
+  assert.equal(target.origin,origin)
   assert.match(result.headers.get("set-cookie"),/Max-Age=0/)
   assert.equal(f.calls.filter(call=>call.args?.p_action==="save").length,0)
  }
@@ -268,7 +270,9 @@ test("confirmed original OAuth replies save one encrypted connection in the orig
   assert.equal(result.status,303)
   const target=new URL(result.headers.get("location"))
   assert.equal(target.pathname,portal)
-  assert.equal(target.searchParams.get(provider+"_oauth"),"authorized")
+  assert.deepEqual([...target.searchParams],[[provider+"_oauth","authorized"]],
+   "redirect only includes the outcome, never the authorization code or state")
+  assert.equal(target.origin,origin)
   assert.match(result.headers.get("set-cookie"),/Max-Age=0/)
   const writes=f.calls.filter(call=>call.args?.p_action==="save")
   assert.equal(writes.length,1)
