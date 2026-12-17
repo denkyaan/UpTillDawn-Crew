@@ -24,6 +24,8 @@ type ChatPerson=Database['public']['Functions']['upt_chat_channel_people']['Retu
 type ChatSummary=Database['public']['Functions']['upt_chat_channel_summaries']['Returns'][number]
 type ChatPin=Database['public']['Functions']['upt_chat_pins']['Returns'][number]
 type ChatSearchResult=Database['public']['Functions']['upt_search_chat_messages']['Returns'][number]
+type PinIntent={messageId:string;pinned:boolean}
+type PinRead={phase:'loading'|'ready'|'error';rows:ChatPin[];pending?:PinIntent;notice?:'confirmed'|'unchanged'}
 type ChatMuteMode='all'|'mentions'|'muted'
 type ChatMuteCheck={wanted:ChatMuteMode;phase:'pending'|'unconfirmed'|'unchanged'|'confirmed'}
 const isChatMuteMode=(mode:unknown):mode is ChatMuteMode=>mode==='all'||mode==='mentions'||mode==='muted'
@@ -141,7 +143,12 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     const requests=muteRequests.current
     return()=>{for(const request of requests.values())request.abort();requests.clear()}
   },[userId])
-  const [pinsByChannel,setPinsByChannel]=useState<Record<string,ChatPin[]>>({})
+  const [pinReads,setPinReads]=useState<Record<string,PinRead>>({})
+  const pinRequests=useRef(new Map<string,AbortController>())
+  useEffect(()=>{
+    const requests=pinRequests.current
+    return()=>{for(const request of requests.values())request.abort();requests.clear()}
+  },[userId])
   const [typingUsers,setTypingUsers]=useState<string[]>([])
   const [olderRead,setOlderRead]=useState<{scope:string;phase:"loading"|"failed"}|null>(null)
   const olderRequest=useRef<AbortController|null>(null)
@@ -622,11 +629,37 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     finally{stateInFlightRef.current=false}
   }
 
-  async function loadPins(channelId:string){
-    const s=createClient()
-    const {data,error}=await s.rpc('upt_chat_pins',{p_channel:channelId})
-    if(error)return
-    setPinsByChannel(previous=>({...previous,[channelId]:(data||[]) as ChatPin[]}))
+  async function loadPins(channelId:string,intent?:PinIntent,submit=false){
+    if(!channelId)return
+    const scope=JSON.stringify([userId,channelId])
+    if(pinRequests.current.has(scope))return
+    const request=new AbortController()
+    pinRequests.current.set(scope,request)
+    setPinReads(previous=>({...previous,[scope]:{phase:'loading',rows:previous[scope]?.rows??[],pending:intent}}))
+    try{
+      const rows=await withRequestDeadline(8000,async signal=>{
+        const s=createClient()
+        if(intent&&submit)await Promise.resolve().then(()=>s.rpc('upt_toggle_chat_pin',{p_message:intent.messageId,p_pinned:intent.pinned})
+          .retry(false).abortSignal(signal)).catch(()=>null)
+        signal.throwIfAborted()
+        const {data,error}=await s.rpc('upt_chat_pins',{p_channel:channelId}).retry(false).abortSignal(signal)
+        if(error||!Array.isArray(data)||data.length>5||data.some(row=>!row||typeof row.message_id!=='string'||!row.message_id||
+          (row.body!==null&&typeof row.body!=='string')||typeof row.pinned_at!=='string'||!Number.isFinite(Date.parse(row.pinned_at)))||
+          new Set(data.map(row=>row.message_id)).size!==data.length)throw Error('CHAT_PINS_UNCONFIRMED')
+        return data
+      },request.signal)
+      if(!request.signal.aborted){
+        const notice=intent?(rows.some(row=>row.message_id===intent.messageId)===intent.pinned?'confirmed':'unchanged'):undefined
+        setPinReads(previous=>({...previous,[scope]:{phase:'ready',rows,notice,pending:intent}}))
+      }
+    }catch{
+      if(!request.signal.aborted)setPinReads(previous=>({...previous,[scope]:{phase:'error',rows:previous[scope]?.rows??[],pending:intent}}))
+    }finally{if(pinRequests.current.get(scope)===request)pinRequests.current.delete(scope)}
+  }
+
+  function togglePin(messageId:string,pinned:boolean){
+    if(activePins?.phase!=='ready')return
+    void loadPins(effectiveSelected,{messageId,pinned},true)
   }
 
   async function markCurrentRead(){
@@ -793,14 +826,6 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     }
   }
 
-  async function togglePin(messageId:string,pinned:boolean){
-    const s=createClient()
-    const {error}=await s.rpc('upt_toggle_chat_pin',{p_message:messageId,p_pinned:pinned})
-    if(error){setStatus(error.message);return}
-    await loadPins(effectiveSelected)
-    await refreshChannelStates()
-    setStatus(pinned?'Bericht vastgepind.':'Pin verwijderd.')
-  }
 
   async function checkMuteMode(wanted:string,submit:boolean){
     const channelId=effectiveSelected,scope=translationScope
@@ -968,7 +993,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const currentState=channelStates[effectiveSelected]
   const muteCheck=muteChecks[translationScope]
   const verifiedMuteMode=verifiedMuteModes[translationScope]??currentState?.mute_mode??'mentions'
-  const currentPins=pinsByChannel[effectiveSelected]||[]
+  const activePins=pinReads[translationScope]
+  const currentPins=activePins?.rows??[]
   const pinnedIds=new Set(currentPins.map(pin=>pin.message_id))
   const privatePeerId=selectedChannel?.kind==='private'&&selectedChannel.name!=='Up Till Dawn · persoonlijk'?privatePeerIds[selectedChannel.id]:undefined
   const privatePeer=privatePeerId?directory.get(privatePeerId):undefined
@@ -983,6 +1009,12 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     fr:{empty:'Pas encore lu',failed:'Impossible de charger les confirmations de lecture.',retry:'Réessayer'},
     en:{empty:'Not read yet',failed:'Could not load read receipts.',retry:'Try again'},
     de:{empty:'Noch nicht gelesen',failed:'Lesebestätigungen konnten nicht geladen werden.',retry:'Erneut versuchen'},
+  }[uiLocale]
+  const pinCopy={
+    nl:{load:'Vastgepinde berichten konden niet worden geladen.',check:'Pinwijziging niet bevestigd.',unchanged:'Pin niet gewijzigd.'},
+    fr:{load:'Impossible de charger les messages épinglés.',check:'Modification de l’épinglage non confirmée.',unchanged:'Épinglage inchangé.'},
+    en:{load:'Pinned messages could not be loaded.',check:'Pin change not confirmed.',unchanged:'Pin unchanged.'},
+    de:{load:'Angeheftete Nachrichten konnten nicht geladen werden.',check:'Änderung der Anheftung nicht bestätigt.',unchanged:'Anheftung unverändert.'},
   }[uiLocale]
   return <>{currentReaders&&<div role="dialog" aria-modal="true" aria-label={receiptLabel} className="fixed inset-0 z-[100] flex items-end justify-center bg-black/60 p-4 sm:items-center"><div className="w-full max-w-md rounded-2xl border bg-background p-5 shadow-xl"><div className="mb-4 flex items-center justify-between"><h2 className="font-bold">{receiptLabel}</h2><button type="button" onClick={closeReaders} aria-label={translateRuntimeUi("Sluiten",uiLocale)}><X className="h-5 w-5"/></button></div>{currentReaders.phase==='loading'?<p role="status" className="text-sm text-muted-foreground">…</p>:currentReaders.phase==='error'?<div data-no-translate className="space-y-2"><p role="alert" className="text-sm text-muted-foreground">{receiptCopy.failed}</p><button type="button" className="rounded-xl border px-3 py-2 text-sm" onClick={()=>void showReaders(currentReaders.messageId)}>{receiptCopy.retry}</button></div>:currentReaders.people.length?currentReaders.people.map(person=><div key={person.user_id} className="flex items-center gap-3 border-t py-3"><ChannelAvatar src={profilePhotoUrls[person.user_id]} size="sm"/><span className="font-medium">{person.full_name}</span></div>):<p className="text-sm text-muted-foreground">{receiptCopy.empty}</p>}</div></div>}<section className="relative flex min-h-[calc(100dvh-9rem)] flex-col overflow-hidden bg-background md:min-h-[70vh] md:rounded-3xl md:border">
     <header className="sticky top-0 z-30 border-b bg-background/95 px-3 py-3 backdrop-blur md:px-4">
@@ -1007,7 +1039,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
           </select>
         </label>
         <button type="button" onClick={()=>{toggleSearch(!searchOpen);setPinsOpen(false);setProfileOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Zoeken in chat',uiLocale)} title={translateRuntimeUi('Zoeken in chat',uiLocale)}><Search className="h-4 w-4"/></button>
-        <button type="button" onClick={()=>{setPinsOpen(open=>!open);toggleSearch(false);setProfileOpen(false);void loadPins(effectiveSelected)}} className="relative rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Vastgepind',uiLocale)} title={translateRuntimeUi('Vastgepind',uiLocale)}><Pin className="h-4 w-4"/>{currentPins.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-violet-600 px-1 text-[9px] font-black text-white">{currentPins.length}</span>}</button>
+        <button type="button" onClick={()=>{setPinsOpen(open=>!open);toggleSearch(false);setProfileOpen(false);if(!pinsOpen&&activePins?.phase!=='error')void loadPins(effectiveSelected)}} className="relative rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Vastgepind',uiLocale)} title={translateRuntimeUi('Vastgepind',uiLocale)}><Pin className="h-4 w-4"/>{currentPins.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-violet-600 px-1 text-[9px] font-black text-white">{currentPins.length}</span>}</button>
         {privatePeer&&<button type="button" onClick={()=>{setProfileOpen(open=>!open);toggleSearch(false);setPinsOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Contact',uiLocale)} title={translateRuntimeUi('Contact',uiLocale)}><Phone className="h-4 w-4"/></button>}
       </div>
       {profileOpen&&privatePeer&&<div className="mt-3 rounded-2xl border bg-card p-3 shadow-sm">
@@ -1015,12 +1047,14 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       </div>}
       {muteCheck?.phase==='unconfirmed'&&<div className="mt-2 flex flex-wrap items-center gap-2 text-xs"><p role="alert">{translateRuntimeUi('Meldingsinstelling niet bevestigd.',uiLocale)}</p><button type="button" className="rounded-lg border px-2 py-1" onClick={()=>void checkMuteMode(muteCheck.wanted,false)}>{translateRuntimeUi('Opnieuw controleren',uiLocale)}</button></div>}
       {muteCheck&&muteCheck.phase!=='unconfirmed'&&<p role="status" className="mt-2 text-xs text-muted-foreground">{translateRuntimeUi(muteCheck.phase==='confirmed'?'Meldingen bijgewerkt.':muteCheck.phase==='unchanged'?'Meldingsinstelling niet gewijzigd.':'Meldingsinstelling controleren…',uiLocale)}</p>}
+      {activePins?.phase==='error'&&(pinsOpen||activePins.pending||currentState?.can_pin)&&<div className="mt-2 flex flex-wrap items-center gap-2 text-xs"><p role="alert">{activePins.pending?pinCopy.check:pinCopy.load}</p><button type="button" className="rounded-lg border px-2 py-1" onClick={()=>void loadPins(effectiveSelected,activePins.pending)}>{translateRuntimeUi('Opnieuw controleren',uiLocale)}</button></div>}
+      {activePins?.notice&&<p role="status" className="mt-2 text-xs text-muted-foreground">{activePins.notice==='unchanged'?pinCopy.unchanged:translateRuntimeUi(activePins.pending?.pinned?'Bericht vastgepind.':'Pin verwijderd.',uiLocale)}</p>}
       {pinsOpen&&<div className="mt-3 max-h-56 overflow-y-auto rounded-2xl border bg-card p-2 shadow-sm">
-        <p className="px-2 py-1 text-xs font-black">{translateRuntimeUi('Vastgepind',uiLocale)} · {currentPins.length}/5</p>
+        <p className="px-2 py-1 text-xs font-black">{translateRuntimeUi('Vastgepind',uiLocale)}{activePins?.phase==='ready'?` · ${currentPins.length}/5`:''}</p>
         {currentPins.length?currentPins.map(pin=><button key={pin.message_id} type="button" onClick={()=>{void ensureMessageVisible(pin.message_id);setPinsOpen(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted">
           <span className="block truncate text-sm font-semibold">{pin.body||translateRuntimeUi('Bestand',uiLocale)}</span>
           <span className="text-[10px] text-muted-foreground">{new Date(pin.pinned_at).toLocaleString()}</span>
-        </button>):<p className="px-3 py-4 text-sm text-muted-foreground">{translateRuntimeUi('Geen vastgepinde berichten.',uiLocale)}</p>}
+        </button>):activePins?.phase==='ready'?<p className="px-3 py-4 text-sm text-muted-foreground">{translateRuntimeUi('Geen vastgepinde berichten.',uiLocale)}</p>:activePins?.phase==='loading'?<p role="status" className="px-3 py-4 text-sm text-muted-foreground">…</p>:null}
       </div>}
       {searchOpen&&<div className="mt-3 rounded-2xl border bg-card p-3 shadow-sm">
         <div className="grid gap-2 sm:grid-cols-2">
@@ -1110,7 +1144,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
                   ?setOriginalMessages(previous=>rememberChatTranslation(previous,originalKey,true))
                   :void translateMessage(message.id,message.body||'',cachedTranslation)} className="underline">{translateRuntimeUi(translated!==undefined?'Origineel':translating===translationKey?'Vertalen…':'Vertaal',uiLocale)}</button>}
                 {!moderated&&selectedChannel.name!=='Up Till Dawn · persoonlijk'&&<button type="button" onClick={()=>{draftRevision.current.reply+=1;setReplyTo(message);setPendingDraftReplyId(null);requestAnimationFrame(()=>textareaRef.current?.focus())}} className="font-semibold underline">{translateRuntimeUi('Antwoorden',uiLocale)}</button>}
-                {!moderated&&currentState?.can_pin&&<button type="button" onClick={()=>void togglePin(message.id,!isPinned)} className="font-semibold underline">{translateRuntimeUi(isPinned?'Pin verwijderen':'Vastpinnen',uiLocale)}</button>}
+                {!moderated&&currentState?.can_pin&&<button type="button" disabled={activePins?.phase!=='ready'} onClick={()=>togglePin(message.id,!isPinned)} className="font-semibold underline">{translateRuntimeUi(isPinned?'Pin verwijderen':'Vastpinnen',uiLocale)}</button>}
                 {isAdmin&&!moderated&&<button type="button" disabled={busy} onClick={()=>moderate(message.id)} className="underline">Modereer</button>}
               </div>
             </div>
