@@ -131,8 +131,8 @@ test('signature preparation stores a draft for the approved version and current 
  const reads=[
   ['admin_artist_agreement_versions','id,version_number,approved_at',verified,[['eq','id',versionId],['eq','booking_id',booking]]],
   ['admin_artist_agreement_versions','id,version_number,approved_at',verified,[['eq','id',versionId],['eq','version_number',3]]],
-  ['admin_artist_bookings','agency_contact_id,status',{agency_contact_id:agency,status:'negotiating'}],
-  ['admin_counterparties','email',agencyData],
+  ['admin_artist_bookings','id,event_id,agency_contact_id,status',{id:booking,event_id:event,agency_contact_id:agency,status:'negotiating'}],
+  ['admin_counterparties','id,email',{id:agency,...agencyData}],
  ]
  const f=fixture({reads,results:[{data:{id:requestId,agreement_version_id:versionId,recipient_email:email,status:'prepared'},error:null}]})
  assert.deepEqual(await run(f,'prepareSignature',{id:booking,version_id:versionId,recipient_email:' AGENT@EXAMPLE.INVALID '}),{redirect})

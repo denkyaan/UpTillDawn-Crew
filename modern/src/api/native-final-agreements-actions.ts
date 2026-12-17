@@ -126,16 +126,16 @@ export async function finalAgreementsResponse(
    const {data:trusted,error:tError}=await client.from("admin_artist_agreement_versions")
     .select("id,version_number,approved_at").eq("id",version)
     .eq("version_number",approved.version_number).maybeSingle()
-   if(tError||trusted?.id!==version||
+   if(tError||trusted?.id!==version||trusted.version_number!==approved.version_number||
       trusted.approved_at!==approved.approved_at)
     throw Error("Agreement approval changed")
-   const {data:target,error:bookingError}=await client.from("admin_artist_bookings")
-    .select("agency_contact_id,status").eq("id",booking).maybeSingle()
-   if(bookingError||!target?.agency_contact_id||target.status==="cancelled")
-    throw Error("Booking unavailable")
+   const bookingQuery=client.from("admin_artist_bookings").select("id,event_id,agency_contact_id,status").eq("id",booking)
+   const {data:target,error:bookingError}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).maybeSingle()
+   if(bookingError||target?.id!==booking||(adminEvent&&target.event_id!==adminEvent)||!eventArtistId(target.agency_contact_id)||
+     !["enquiry","negotiating","confirmed"].includes(target.status))throw Error("Booking unavailable")
    const {data:agency,error:agencyError}=await client.from("admin_counterparties")
-    .select("email").eq("id",target.agency_contact_id).maybeSingle()
-   if(agencyError||!agency?.email||agency.email.trim().toLowerCase()!==recipient)
+    .select("id,email").eq("id",target.agency_contact_id).maybeSingle()
+   if(agencyError||agency?.id!==target.agency_contact_id||typeof agency.email!=="string"||agency.email.trim().toLowerCase()!==recipient)
     throw Error("Signer mismatch")
    const {data:created,error:insertError}=await client.from("admin_artist_agreement_signature_requests")
     .insert({agreement_version_id:version,recipient_email:recipient})

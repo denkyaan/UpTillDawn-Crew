@@ -163,12 +163,33 @@ for(const runtime of ['original','Main']){
   ]){
    const steps=[row(versions,record,[['booking_id',booking],['id',version]])]
    if(runtime==='Main'&&record.id===version)steps.push(row(versions,approved,[['id',version],['version_number',2]]))
-   steps.push(row(bookingTable,bookingRow,[['id',booking]]),row(counterparty,{email:contact},[['id',agency]]),row(requests,receipt))
+   steps.push(row(bookingTable,bookingRow,[['id',booking]]),row(counterparty,{id:agency,email:contact},[['id',agency]]),row(requests,receipt))
    const f=fixture(steps)
    await execute(runtime,'prepareSignature',f,form(),ok?redirect:null)
    assert.equal(f.seen.length,write?1:0)
    if(ok)assert.deepEqual(f.seen[0],['insert',requests,{agreement_version_id:version,recipient_email:recipient}])
   }
+ })
+ test(runtime+' signature preparation rejects changed event, dossier, status, or party receipts',async()=>{
+  for(const [target,party] of [
+   [{...bookingRow,id:other},undefined],
+   [{...bookingRow,event_id:other},undefined],
+   [{...bookingRow,status:null},undefined],
+   [bookingRow,{id:other,email:recipient}],
+  ]){
+   const steps=[selection,row(versions,approved),...(runtime==='Main'?[row(versions,approved)]:[]),
+    row(bookingTable,target,[['id',booking],['event_id',event]]),...(party?[row(counterparty,party,[['id',agency]])]:[])]
+   const f=fixture(steps)
+   await execute(runtime,'prepareSignature',f,form({admin_artist_event:event}))
+   assert.equal(f.queries(),steps.length)
+   assert.deepEqual(f.seen,[])
+  }
+ })
+ if(runtime==='Main')test('Main signature preparation ignores an approval receipt for another revision',async()=>{
+  const f=fixture([row(versions,approved),row(versions,{...approved,version_number:approved.version_number+1})])
+  await execute(runtime,'prepareSignature',f)
+  assert.equal(f.queries(),2)
+  assert.deepEqual(f.seen,[])
  })
  test(runtime+' signature cancellation requires matching records and an actual boolean receipt',async()=>{
   for(const [record,belonging,receipt,expectedCancel] of [

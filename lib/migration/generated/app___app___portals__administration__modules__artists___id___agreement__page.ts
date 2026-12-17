@@ -157,13 +157,16 @@ export async function prepareSignature(form: FormData) {
     const approvalVerified = await createApprovedArtistVersionVerifier(db as unknown as ApprovedArtistVersionReader)({ documentType: "artist", documentId: versionId, version: version.version_number, approvedAt: version.approved_at });
     if (!approvalVerified)
         throw new Error("Approved agreement version verification failed");
-    const { data: booking, error: bookingError } = await db.from("admin_artist_bookings").select("agency_contact_id,status").eq("id", id).maybeSingle();
-    if (bookingError || !booking?.agency_contact_id || booking.status === "cancelled")
+    const bookingQuery = db.from("admin_artist_bookings").select("id,event_id,agency_contact_id,status").eq("id", id);
+    const { data: booking, error: bookingError } = await (adminEvent ? bookingQuery.eq("event_id", adminEvent) : bookingQuery).maybeSingle();
+    const agencyId = eventArtistId(booking?.agency_contact_id);
+    if (bookingError || booking?.id !== id || (adminEvent && booking.event_id !== adminEvent) || !agencyId ||
+        !["enquiry", "negotiating", "confirmed"].includes(booking.status))
         throw new Error("Booking unavailable");
-    const { data: agency, error: agencyError } = await db.from("admin_counterparties").select("email").eq("id", booking.agency_contact_id).maybeSingle();
+    const { data: agency, error: agencyError } = await db.from("admin_counterparties").select("id,email").eq("id", agencyId).maybeSingle();
     if (agencyError)
         throw new Error("Agency contact lookup failed");
-    if (!agency?.email || agency.email.trim().toLowerCase() !== email)
+    if (agency?.id !== agencyId || typeof agency.email !== "string" || agency.email.trim().toLowerCase() !== email)
         throw new Error("Agency email mismatch");
     const { data: created, error } = await db.from("admin_artist_agreement_signature_requests")
         .insert({ agreement_version_id: versionId, recipient_email: email })
