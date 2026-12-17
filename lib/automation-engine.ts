@@ -72,3 +72,12 @@ export function automationDueAt(triggeredAt:number,rule:AutomationRule):number{
 export function automationIsNotificationOnly(rule:AutomationRule){
   return rule.action.startsWith('notify-')||rule.action==='create-alert'
 }
+
+
+// Keep the God Mode proposal within the stored delay_minutes constraint.
+export const maxAutomationDelayMinutes=43_200
+export function parseAutomationDelayMinutes(value:string):number|null{
+  if(!/^[0-9]{1,5}$/.test(value))return null
+  const minutes=Number(value)
+  return minutes<=maxAutomationDelayMinutes?minutes:null
+}

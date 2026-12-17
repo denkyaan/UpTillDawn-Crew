@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { AutomationAction, AutomationTrigger } from '@/lib/automation-engine'
+import { maxAutomationDelayMinutes, parseAutomationDelayMinutes, type AutomationAction, type AutomationTrigger } from '@/lib/automation-engine'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import { makerAutomationHealth } from '@/lib/maker-automation-health'
 import { activeUiLocale, LANGUAGE_APPLIED_EVENT } from '@/lib/locale-preferences'
@@ -14,7 +14,7 @@ const actions = ['notify-user','notify-responsible','notify-admin','create-task'
 const formCopy={
  nl:{
   builder:'Automatiseringen',heading:'Automaties maken en bewerken',intro:'Kies een trigger, actie en voorwaarden. Dit maakt een voorstel; het activeert niets.',
-  newName:'Nieuwe automatisatie',name:'Naam',status:'Status',on:'Actief',off:'Uitgeschakeld',trigger:'Trigger',action:'Actie',delay:'Vertraging (minuten)',
+  newName:'Nieuwe automatisatie',name:'Naam',status:'Status',on:'Actief',off:'Uitgeschakeld',trigger:'Trigger',action:'Actie',delay:'Vertraging (minuten)',delayHelp:'Geef een geheel aantal minuten op: 0 tot 43.200.',
   event:'Evenementscope',eventHelp:'Laat leeg voor alle evenementen.',workplace:'Werkplekscope',workplaceHelp:'Laat leeg voor alle werkplekken.',
   condition:'Extra voorwaarde',conditionHelp:'Bijvoorbeeld: alleen als niemand is ingeklokt.',message:'Bericht of sjabloon',messageHelp:'Tekst of instructie voor de actie (optioneel).',
   prepare:'AI-implementatievoorstel maken',summary:'Samenvatting',when:'Wanneer',then:'Dan',after:'Na',minute:'min.',existing:'Bestaande automaties',edit:'Bewerken via AI',
@@ -23,7 +23,7 @@ const formCopy={
  },
  fr:{
   builder:'Automatisations',heading:'Créer et modifier les automatisations',intro:'Choisissez un déclencheur, une action et des conditions. Cela crée une proposition sans rien activer.',
-  newName:'Nouvelle automatisation',name:'Nom',status:'Statut',on:'Active',off:'Désactivée',trigger:'Déclencheur',action:'Action',delay:'Délai (minutes)',
+  newName:'Nouvelle automatisation',name:'Nom',status:'Statut',on:'Active',off:'Désactivée',trigger:'Déclencheur',action:'Action',delay:'Délai (minutes)',delayHelp:'Saisissez un nombre entier de minutes, de 0 à 43 200.',
   event:'Événements concernés',eventHelp:'Laissez vide pour inclure tous les événements.',workplace:'Postes concernés',workplaceHelp:'Laissez vide pour inclure tous les postes.',
   condition:'Condition supplémentaire',conditionHelp:'Par exemple : seulement si personne n’a pointé.',message:'Message ou modèle',messageHelp:'Texte ou consigne pour l’action (facultatif).',
   prepare:'Créer une proposition avec l’IA',summary:'Résumé',when:'Quand',then:'Alors',after:'Après',minute:'min',existing:'Automatisations existantes',edit:'Modifier avec l’IA',
@@ -32,7 +32,7 @@ const formCopy={
  },
  en:{
   builder:'Automation Builder',heading:'Create and edit automations',intro:'Choose a trigger, action, and conditions. This creates a proposal without activating anything.',
-  newName:'New automation',name:'Name',status:'Status',on:'Enabled',off:'Disabled',trigger:'Trigger',action:'Action',delay:'Delay (minutes)',
+  newName:'New automation',name:'Name',status:'Status',on:'Enabled',off:'Disabled',trigger:'Trigger',action:'Action',delay:'Delay (minutes)',delayHelp:'Enter a whole number of minutes from 0 to 43,200.',
   event:'Event scope',eventHelp:'Leave blank to include all events.',workplace:'Workplace scope',workplaceHelp:'Leave blank to include all workplaces.',
   condition:'Additional condition',conditionHelp:'For example: only when nobody has clocked in.',message:'Message or template',messageHelp:'Text or instructions for the action (optional).',
   prepare:'Create AI implementation proposal',summary:'Summary',when:'When',then:'Then',after:'After',minute:'min',existing:'Existing automations',edit:'Edit with AI',
@@ -41,7 +41,7 @@ const formCopy={
  },
  de:{
   builder:'Automatisierungen',heading:'Automatisierungen erstellen und bearbeiten',intro:'Wähle Auslöser, Aktion und Bedingungen. So entsteht ein Vorschlag, ohne etwas zu aktivieren.',
-  newName:'Neue Automatisierung',name:'Name',status:'Status',on:'Aktiv',off:'Deaktiviert',trigger:'Auslöser',action:'Aktion',delay:'Verzögerung (Minuten)',
+  newName:'Neue Automatisierung',name:'Name',status:'Status',on:'Aktiv',off:'Deaktiviert',trigger:'Auslöser',action:'Aktion',delay:'Verzögerung (Minuten)',delayHelp:'Gib eine ganze Minutenzahl zwischen 0 und 43.200 ein.',
   event:'Betroffene Veranstaltungen',eventHelp:'Leer lassen, um alle Veranstaltungen einzubeziehen.',workplace:'Betroffene Arbeitsplätze',workplaceHelp:'Leer lassen, um alle Arbeitsplätze einzubeziehen.',
   condition:'Zusätzliche Bedingung',conditionHelp:'Zum Beispiel: nur wenn sich niemand eingestempelt hat.',message:'Nachricht oder Vorlage',messageHelp:'Text oder Anweisung für die Aktion (optional).',
   prepare:'KI-Umsetzungsvorschlag erstellen',summary:'Zusammenfassung',when:'Wann',then:'Dann',after:'Nach',minute:'Min.',existing:'Bestehende Automatisierungen',edit:'Mit KI bearbeiten',
@@ -94,7 +94,8 @@ export function GodAutomationBuilder({
   const proposalName=name.trim()||copy.newName
   const [trigger,setTrigger]=useState<AutomationTrigger>('shift-starting')
   const [action,setAction]=useState<AutomationAction>('notify-user')
-  const [delay,setDelay]=useState(0)
+  const [delayInput,setDelay]=useState('0')
+  const delay=parseAutomationDelayMinutes(delayInput)
   const [eventScope,setEventScope]=useState('')
   const [workplaceScope,setWorkplaceScope]=useState('')
   const [condition,setCondition]=useState('')
@@ -156,13 +157,14 @@ export function GodAutomationBuilder({
     }
   }
 
-  function prompt() {
-    return [
+  function prepareProposal() {
+    if(delay===null)return
+    const proposal=[
       'Breid de bestaande automation-engine van Up Till Dawn uit met een configureerbare automatisering.',
       `Naam: ${proposalName}.`,
       `Trigger: ${trigger}.`,
       `Actie: ${action}.`,
-      `Vertraging: ${Math.max(0,delay)} minuten.`,
+      `Vertraging: ${delay} minuten.`,
       eventScope?`Evenementscope: ${eventScope}.`:'',
       workplaceScope?`Werkplekscope: ${workplaceScope}.`:'',
       condition?`Extra voorwaarde: ${condition}.`:'',
@@ -170,6 +172,7 @@ export function GodAutomationBuilder({
       `Standaard actief: ${enabled?'ja':'nee'}.`,
       'Maak dit persistent en bewerkbaar vanuit God Mode, met validatie, auditlogging en bestaande autorisatie. Gebruik de bestaande automation-engine in plaats van een tweede systeem. Voeg zo nodig een nieuwe Supabase-migratie en God Mode API toe. Laat bestaande automaties compatibel.',
     ].filter(Boolean).join(' ')
+    onPrepareAi(proposal,'lib/automation-engine.ts',1)
   }
 
   return <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
@@ -185,7 +188,7 @@ export function GodAutomationBuilder({
         <label className="text-sm">{copy.status}<select value={enabled?'on':'off'} onChange={e=>setEnabled(e.target.value==='on')} className="mt-1 w-full rounded-xl border bg-background p-3"><option value="on">{copy.on}</option><option value="off">{copy.off}</option></select></label>
         <label className="text-sm">{copy.trigger}<select value={trigger} onChange={e=>setTrigger(e.target.value as AutomationTrigger)} className="mt-1 w-full rounded-xl border bg-background p-3">{triggers.map((value,index)=><option key={value} value={value}>{copy.triggers[index]}</option>)}</select></label>
         <label className="text-sm">{copy.action}<select value={action} onChange={e=>setAction(e.target.value as AutomationAction)} className="mt-1 w-full rounded-xl border bg-background p-3">{actions.map((value,index)=><option key={value} value={value}>{copy.actions[index]}</option>)}</select></label>
-        <label className="text-sm">{copy.delay}<input type="number" min={0} value={delay} onChange={e=>setDelay(Number(e.target.value)||0)} className="mt-1 w-full rounded-xl border bg-background p-3"/></label>
+        <div className="text-sm"><label htmlFor="god-automation-delay">{copy.delay}</label><input id="god-automation-delay" type="number" min={0} max={maxAutomationDelayMinutes} step={1} value={delayInput} onChange={e=>setDelay(e.target.value)} aria-invalid={delay===null} aria-describedby="god-automation-delay-help" className="mt-1 w-full rounded-xl border bg-background p-3"/><span id="god-automation-delay-help" className="block text-xs text-muted-foreground">{copy.delayHelp}</span></div>
         <div className="text-sm"><label htmlFor="god-automation-event">{copy.event}</label><input id="god-automation-event" value={eventScope} onChange={e=>setEventScope(e.target.value)} aria-describedby="god-automation-event-help" className="mt-1 w-full rounded-xl border bg-background p-3"/><span id="god-automation-event-help" className="block text-xs text-muted-foreground">{copy.eventHelp}</span></div>
         <div className="text-sm"><label htmlFor="god-automation-workplace">{copy.workplace}</label><input id="god-automation-workplace" value={workplaceScope} onChange={e=>setWorkplaceScope(e.target.value)} aria-describedby="god-automation-workplace-help" className="mt-1 w-full rounded-xl border bg-background p-3"/><span id="god-automation-workplace-help" className="block text-xs text-muted-foreground">{copy.workplaceHelp}</span></div>
         <div className="text-sm"><label htmlFor="god-automation-condition">{copy.condition}</label><input id="god-automation-condition" value={condition} onChange={e=>setCondition(e.target.value)} aria-describedby="god-automation-condition-help" className="mt-1 w-full rounded-xl border bg-background p-3"/><span id="god-automation-condition-help" className="block text-xs text-muted-foreground">{copy.conditionHelp}</span></div>
@@ -193,7 +196,7 @@ export function GodAutomationBuilder({
 
       <div className="block text-sm"><label htmlFor="god-automation-message">{copy.message}</label><textarea id="god-automation-message" rows={4} value={message} onChange={e=>setMessage(e.target.value)} aria-describedby="god-automation-message-help" className="mt-1 w-full rounded-xl border bg-background p-3"/><span id="god-automation-message-help" className="block text-xs text-muted-foreground">{copy.messageHelp}</span></div>
 
-      <button onClick={()=>onPrepareAi(prompt(),'lib/automation-engine.ts',1)} className="rounded-xl bg-violet-600 px-5 py-3 font-black text-white">{copy.prepare}</button>
+      <button type="button" disabled={delay===null} onClick={prepareProposal} className="rounded-xl bg-violet-600 px-5 py-3 font-black text-white disabled:opacity-50">{copy.prepare}</button>
     </section>
 
     <aside className="space-y-4">
@@ -203,7 +206,7 @@ export function GodAutomationBuilder({
         <dl className="mt-3 space-y-2 text-sm">
           <div><dt className="text-muted-foreground">{copy.when}</dt><dd>{copy.triggers[triggers.findIndex(value=>value===trigger)]}</dd></div>
           <div><dt className="text-muted-foreground">{copy.then}</dt><dd>{copy.actions[actions.findIndex(value=>value===action)]}</dd></div>
-          <div><dt className="text-muted-foreground">{copy.after}</dt><dd>{delay} {copy.minute}</dd></div>
+          <div><dt className="text-muted-foreground">{copy.after}</dt><dd>{delay===null?null:delay+" "+copy.minute}</dd></div>
           <div><dt className="text-muted-foreground">{copy.status}</dt><dd>{enabled?copy.on:copy.off}</dd></div>
         </dl>
       </section>

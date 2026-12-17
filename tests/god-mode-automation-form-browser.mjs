@@ -30,7 +30,14 @@ const labels={
  fr:['Créer et modifier les automatisations','Nom','Nouvelle automatisation','Événements concernés','Laissez vide pour inclure tous les événements.','Postes concernés','Condition supplémentaire','Message ou modèle','Déclencheur','Tâche en retard','Action','Créer une tâche','Créer une proposition avec l’IA','Modifier avec l’IA','Désactiver'],
  de:['Automatisierungen erstellen und bearbeiten','Name','Neue Automatisierung','Betroffene Veranstaltungen','Leer lassen, um alle Veranstaltungen einzubeziehen.','Betroffene Arbeitsplätze','Zusätzliche Bedingung','Nachricht oder Vorlage','Auslöser','Aufgabe überfällig','Aktion','Aufgabe erstellen','KI-Umsetzungsvorschlag erstellen','Mit KI bearbeiten','Deaktivieren'],
 }
+const extra={
+ nl:['Vertraging (minuten)','Automatiseringen opnieuw ophalen','Inschakelen','Wijziging niet bevestigd. Controleer eerst de actuele status.'],
+ en:['Delay (minutes)','Reload automations','Enable','Change not confirmed. Check the current status first.'],
+ fr:['Délai (minutes)','Recharger les automatisations','Activer','Modification non confirmée. Vérifiez d’abord le statut actuel.'],
+ de:['Verzögerung (Minuten)','Automatisierungen neu laden','Aktivieren','Änderung nicht bestätigt. Bitte zuerst den aktuellen Status prüfen.'],
+}
 const writes=[]
+let storedEnabled=true,unconfirmed=false
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1')
  if(url.pathname==='/fixture.js'){
@@ -39,10 +46,13 @@ const server=createServer(async(req,res)=>{
  }
  if(url.pathname==='/api/god/automation-rules'){
   res.setHeader('content-type','application/json')
-  if(req.method==='GET')return res.end(JSON.stringify({rules:[{automation_key:'fixture_rule',label:'Fixture rule',description:'Fixture only',enabled:true}]}))
+  if(req.method==='GET')return res.end(JSON.stringify({rules:[{automation_key:'fixture_rule',label:'Fixture rule',description:'Fixture only',enabled:storedEnabled}]}))
   const parts=[]
   for await(const part of req)parts.push(part)
-  writes.push(JSON.parse(Buffer.concat(parts).toString()))
+  const write=JSON.parse(Buffer.concat(parts).toString())
+  writes.push(write)
+  storedEnabled=write.enabled
+  if(unconfirmed){res.statusCode=503;return res.end('{"ok":false}')}
   return res.end('{"ok":true}')
  }
  if(url.pathname!=='/'){res.statusCode=404;return res.end()}
@@ -62,6 +72,9 @@ try{
    await evidence?.start(page)
    const touch=x=>mobile?x.tap():x.click()
    const [heading,name,defaultName,event,eventHelp,workplace,condition,message,trigger,triggerLabel,action,actionLabel,prepare,edit,disable]=ui
+   storedEnabled=true
+   unconfirmed=false
+   const [delayLabel,reload,enable,uncertain]=extra[locale]
    await page.goto(origin+'/?locale='+locale)
    await page.getByRole('heading',{name:heading,exact:true}).waitFor()
    assert.equal(await page.getByRole('textbox',{name,exact:true}).inputValue(),defaultName)
@@ -76,18 +89,38 @@ try{
    await page.getByRole('combobox',{name:trigger,exact:true}).selectOption({label:triggerLabel})
    await page.getByRole('combobox',{name:action,exact:true}).selectOption({label:actionLabel})
    const before=writes.length
-   await touch(page.getByRole('button',{name:prepare,exact:true}))
+   const proposal=page.getByRole('button',{name:prepare,exact:true})
+   const delay=page.getByRole('spinbutton',{name:delayLabel,exact:true})
+   for(const invalid of ['','-1','1.5','43201']){
+    await delay.fill(invalid)
+    assert.equal(await delay.getAttribute('aria-invalid'),'true')
+    assert.equal(await proposal.isEnabled(),false)
+   }
+   assert.equal(await page.evaluate(()=>window.lastProposal),undefined)
+   await delay.fill('43200')
+   assert.equal(await delay.getAttribute('aria-invalid'),'false')
+   await touch(proposal)
    const [prompt,path,line]=await page.evaluate(()=>window.lastProposal)
    assert.equal(path,'lib/automation-engine.ts')
    assert.equal(line,1)
-   for(const expected of ['Fixture plan','Fixture event','Fixture workplace','Fixture condition','Fixture copy','task-overdue','create-task'])assert.ok(prompt.includes(expected),expected)
+   for(const expected of ['Fixture plan','Fixture event','Fixture workplace','Fixture condition','Fixture copy','task-overdue','create-task','43200 minuten'])assert.ok(prompt.includes(expected),expected)
    await touch(page.getByRole('button',{name:edit,exact:true}))
    assert.match(await page.evaluate(()=>window.lastProposal[0]),/fixture_rule/)
    assert.equal(writes.length,before,'proposal buttons do not modify automation rules')
-   const saved=page.waitForResponse(r=>r.url().endsWith('/api/god/automation-rules')&&r.request().method()==='POST')
+   unconfirmed=true
    await touch(page.getByRole('button',{name:disable,exact:true}))
-   await saved
-   assert.deepEqual(writes.slice(before),[{automation_key:'fixture_rule',enabled:false}])
+   await page.getByText(uncertain,{exact:true}).waitFor()
+   assert.equal(await page.getByRole('button',{name:disable,exact:true}).isEnabled(),false)
+   await touch(page.getByRole('button',{name:reload,exact:true}))
+   const enableButton=page.getByRole('button',{name:enable,exact:true})
+   await enableButton.waitFor()
+   assert.deepEqual(writes.slice(before),[{automation_key:'fixture_rule',enabled:false}],'reload never repeats the write')
+   assert.equal(await scope.inputValue(),'Fixture event')
+   assert.equal(await delay.inputValue(),'43200')
+   unconfirmed=false
+   await touch(enableButton)
+   await page.getByRole('button',{name:disable,exact:true}).waitFor()
+   assert.deepEqual(writes.slice(before),[{automation_key:'fixture_rule',enabled:false},{automation_key:'fixture_rule',enabled:true}])
    await evidence?.finish(page)
    console.log('PASS localized automation form and proposal controls',locale,mobile?'mobile':'desktop')
   }finally{await page.close()}
