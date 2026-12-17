@@ -255,7 +255,12 @@ test("Online Driver trip saves verified distance and rejects incomplete or impos
    })
    const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:source}})
    const response=await finalCrewActionResponse(post(id,fields),f.db,id,async()=>"fixture-only")
-   assert.equal(response.status,status)
+   assert.equal(response.status,200)
+   const body=await response.json()
+   if(status!==200){
+    assert.deepEqual(body.value,encode({code:"driver_route_unavailable"},new FormData()))
+    assert.equal(body.refresh,false)
+   }
    assert.equal(queries.length,source.address?3:2)
    assert.equal(f.calls.filter(x=>x[1]==="upt_create_assigned_task").length,status===200?1:0)
    assert.equal(f.calls.some(x=>x[0]==="delete"),false)

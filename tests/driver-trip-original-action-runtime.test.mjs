@@ -115,7 +115,7 @@ test('original online route uses the selected event and refuses unavailable esti
  }
  for(const failure of [{geocode:()=>null},{geocode:()=>destination,route:()=>{throw Error('fixture route not confirmed')}}]){
   const f=await fixture(t,{shiftData:{...shiftRow,events:venue},...failure})
-  await assert.rejects(createDriverTransportTask(input({use_online_route:'on'})),/vul reistijd en kilometers handmatig in/)
+  assert.deepEqual(await createDriverTransportTask(input({use_online_route:'on'})),{code:'driver_route_unavailable'})
   assert.ok(!f.calls.some(([kind])=>kind==='upt_create_assigned_task'||kind==='upt_set_driver_task_details'))
   assert.deepEqual(f.effects,[])
  }

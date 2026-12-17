@@ -271,16 +271,18 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
   throw Error("Valid Driver shift required")
  let minutes:number,kilometers:number
  if(fd.get("use_online_route")==="on"){
-  const ev=shift.events
-  const eventAddress=String(ev.address||"").trim()
-  if((ev.latitude==null||ev.longitude==null)&&!eventAddress)throw Error("Event address or coordinates required; enter a manual route instead")
-  const geoKey=typeof geoKeySource==="string"?geoKeySource:await geoKeySource()
-  const start=ev.latitude!=null&&ev.longitude!=null
-   ?{latitude:Number(ev.latitude),longitude:Number(ev.longitude)}
-   :await geoPoint(geoKey,eventAddress)
-  const end=await geoPoint(geoKey,address)
-  const route=await routeEstimate(geoKey,start,end)
-  minutes=route.minutes;kilometers=route.kilometers
+  try{
+   const ev=shift.events
+   const eventAddress=String(ev.address||"").trim()
+   if((ev.latitude==null||ev.longitude==null)&&!eventAddress)return {code:"driver_route_unavailable" as const}
+   const geoKey=typeof geoKeySource==="string"?geoKeySource:await geoKeySource()
+   const start=ev.latitude!=null&&ev.longitude!=null
+    ?{latitude:Number(ev.latitude),longitude:Number(ev.longitude)}
+    :await geoPoint(geoKey,eventAddress)
+   const end=await geoPoint(geoKey,address)
+   const route=await routeEstimate(geoKey,start,end)
+   minutes=route.minutes;kilometers=route.kilometers
+  }catch{return {code:"driver_route_unavailable" as const}}
  }else{
   const m=String(fd.get("manual_travel_minutes")??"").trim()
   const k=String(fd.get("manual_route_km")??"").trim()
@@ -335,7 +337,10 @@ export async function finalCrewActionResponse(
    case "createTask":await task(fd,client,actor);return done({saved:true})
    case "createEventDocument":await document(fd,client,actor,false);break
    case "createPriceListDocument":await document(fd,client,actor,true);break
-   case "createDriverTransportTask":await driver(fd,client,actor,geoKey);break
+   case "createDriverTransportTask":{
+    const result=await driver(fd,client,actor,geoKey)
+    return result?done(result,false):done()
+   }
    default:return failure(404,"unknown_action")
   }
   return done()

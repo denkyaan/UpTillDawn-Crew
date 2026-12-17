@@ -12,7 +12,7 @@ const evidencePlan=browserEvidencePlan({root,fixture:'driver-transport-form',
  tracked:['components/crew/driver-transport-form.tsx'],bundleUrl})
 const stubs={
  '@/lib/locale-preferences':'export const activeUiLocale=()=>document.documentElement.lang; export const LANGUAGE_APPLIED_EVENT="fixture-language"',
- '@/lib/actions/uptilldawn':'export async function createDriverTransportTask(fields){window.fixtureSubmissions.push(Object.fromEntries(fields));if(window.fixtureReject){await new Promise(r=>window.finishFixture=r);throw Error("Fixture confirmation lost")}}',
+ '@/lib/actions/uptilldawn':'export async function createDriverTransportTask(fields){window.fixtureSubmissions.push(Object.fromEntries(fields));if(window.routeOffline)return {code:"driver_route_unavailable"};if(window.fixtureReject){await new Promise(r=>window.finishFixture=r);throw Error("Fixture confirmation lost")}}',
 }
 const {outputFiles}=await build({...evidencePlan.buildOptions,absWorkingDir:root,write:false,bundle:true,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
@@ -42,6 +42,12 @@ const notices={
  fr:['Choisissez une heure valide et sans ambiguïté à Bruxelles.','Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.','Trajet enregistré.'],
  en:['Choose a valid, unambiguous Brussels time.','Save unconfirmed. Check Tasks before retrying.','Trip saved.'],
  de:['Wähle eine gültige, eindeutige Brüsseler Uhrzeit.','Speichern nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.','Fahrt gespeichert.'],
+}
+const routeNotice={
+ nl:'Online route niet beschikbaar. Er is geen rit opgeslagen. Vul reistijd en afstand handmatig in.',
+ fr:'Itinéraire en ligne indisponible. Aucun trajet n’a été enregistré. Saisissez la durée et la distance manuellement.',
+ en:'Online route unavailable. No trip was saved. Enter the travel time and distance manually.',
+ de:'Online-Route nicht verfügbar. Es wurde keine Fahrt gespeichert. Gib Fahrzeit und Entfernung manuell ein.',
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
@@ -105,7 +111,19 @@ try{
     assert.equal(await name.inputValue(),'Fixture passenger')
    }
    await scheduled.fill('2026-12-19T20:30')
-   await page.evaluate(()=>window.fixtureReject=true)
+   await online.check()
+   await page.evaluate(()=>window.routeOffline=true)
+   await tap()
+   await form.getByRole('alert').filter({hasText:routeNotice[locale]}).waitFor()
+   assert.equal(await online.isChecked(),false)
+   assert.equal(await name.inputValue(),'Fixture passenger')
+   assert.equal(await scheduled.inputValue(),'2026-12-19T20:30')
+   assert.equal(await minutes.inputValue(),'24')
+   assert.equal(await km.inputValue(),'18.5')
+   const attemptedRoute=await page.evaluate(()=>window.fixtureSubmissions)
+   assert.equal(attemptedRoute.length,1,'manual recovery must not submit automatically')
+   assert.equal(attemptedRoute[0].use_online_route,'on')
+   await page.evaluate(()=>{window.routeOffline=false;window.fixtureSubmissions=[];window.fixtureReject=true})
    await tap()
    await page.waitForFunction(()=>typeof window.finishFixture==='function')
    assert.equal(await form.getByRole("button",{name:savingLabels[locale],exact:true}).isDisabled(),true)

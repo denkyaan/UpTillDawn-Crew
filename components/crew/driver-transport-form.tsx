@@ -11,7 +11,7 @@ export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists
  const [artistId,setArtistId]=useState(""),[artistName,setArtistName]=useState(""),[manualName,setManualName]=useState("")
  const [onlineRoute,setOnlineRoute]=useState(false)
  const [formRevision,setFormRevision]=useState(0)
- const [saving,setSaving]=useState(false),[notice,setNotice]=useState<'time'|'unconfirmed'|'saved'|null>(null)
+ const [saving,setSaving]=useState(false),[notice,setNotice]=useState<'time'|'route'|'unconfirmed'|'saved'|null>(null)
  const pending=useRef(false)
  const id=useId()
  const resetDraft=()=>{setArtistId("");setArtistName("");setManualName("");setOnlineRoute(false);setFormRevision(v=>v+1)}
@@ -22,7 +22,11 @@ export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists
   try{parseBrusselsRosterTime(String(fields.get('scheduled_at')||''))}
   catch{setNotice('time');return}
   pending.current=true;setSaving(true);setNotice(null)
-  try{await createDriverTransportTask(fields);resetDraft();setNotice('saved')}
+  try{
+   const result=await createDriverTransportTask(fields)
+   if(result?.code==='driver_route_unavailable'){setOnlineRoute(false);setNotice('route');return}
+   resetDraft();setNotice('saved')
+  }
   catch{setNotice('unconfirmed')}
   finally{pending.current=false;setSaving(false)}
  }
@@ -56,7 +60,9 @@ export function DriverTransportForm({shiftId,artists=[]}:{shiftId:string;artists
     ?t(l,"Rit opgeslagen.","Trip saved.","Trajet enregistré.","Fahrt gespeichert.")
     :notice==='time'
      ?t(l,"Kies een geldig, eenduidig tijdstip in Brussel.","Choose a valid, unambiguous Brussels time.","Choisissez une heure valide et sans ambiguïté à Bruxelles.","Wähle eine gültige, eindeutige Brüsseler Uhrzeit.")
-     :t(l,"Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.","Save unconfirmed. Check Tasks before retrying.","Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.","Speichern nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.")}</p>}
+     :notice==='route'
+      ?t(l,"Online route niet beschikbaar. Er is geen rit opgeslagen. Vul reistijd en afstand handmatig in.","Online route unavailable. No trip was saved. Enter the travel time and distance manually.","Itinéraire en ligne indisponible. Aucun trajet n’a été enregistré. Saisissez la durée et la distance manuellement.","Online-Route nicht verfügbar. Es wurde keine Fahrt gespeichert. Gib Fahrzeit und Entfernung manuell ein.")
+      :t(l,"Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.","Save unconfirmed. Check Tasks before retrying.","Enregistrement non confirmé. Vérifiez les tâches avant de réessayer.","Speichern nicht bestätigt. Prüfe die Aufgaben vor einem neuen Versuch.")}</p>}
    <button className="rounded-lg bg-violet-600 p-3 font-bold text-white disabled:opacity-70 md:col-span-2">{saving?t(l,"Opslaan…","Saving…","Enregistrement…","Wird gespeichert…"):t(l,"RIT TOEVOEGEN","ADD TRIP","AJOUTER LE TRAJET","FAHRT HINZUFÜGEN")}</button>
    </fieldset>
   </form>

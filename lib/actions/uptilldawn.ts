@@ -1237,7 +1237,7 @@ export async function createDriverTransportTask(fd:FormData){
    const route=await drivingRouteGeoapify(eventPoint,destination)
    driveMinutes=route.minutes
    expectedKm=route.kilometers
-  }catch{throw new Error('Online routeberekening niet beschikbaar. Schakel online route uit en vul reistijd en kilometers handmatig in.')}
+  }catch{return {code:'driver_route_unavailable' as const}}
  }else{
   const minutesRaw=String(fd.get('manual_travel_minutes')??'').trim()
   const kmRaw=String(fd.get('manual_route_km')??'').trim()
