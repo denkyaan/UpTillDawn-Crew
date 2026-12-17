@@ -11,3 +11,16 @@ export async function godSessionState(
   return error?'unavailable':data===true?'active':data===false?'expired':'unavailable'
  }catch{return 'unavailable'}
 }
+
+type SignedCheck = PromiseLike<{data:unknown;error:unknown}> & {
+ retry?:(enabled:boolean)=>SignedCheck
+ abortSignal?:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>
+}
+
+/** For protected reads, only the database can confirm access or deny it. */
+export const SIGNED_ACCESS_UNAVAILABLE='De toegang is tijdelijk niet controleerbaar. Probeer opnieuw.'
+export const signedReadAccess=(read:()=>SignedCheck,parent?:AbortSignal)=>
+ godSessionState(signal=>{
+  const check=read(),once=check.retry?.(false)??check
+  return once.abortSignal?.(signal)??once
+ },parent)

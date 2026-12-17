@@ -1,3 +1,4 @@
+import {SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from '@/lib/god-session-check'
 import {boundedErrorReportBody,confirmedErrorReportWrite,startErrorReportAnalysis} from '../../../lib/error-report-ingest-receipt.ts'
 import {errorReportPath} from '@/lib/error-ai-diagnostic-context'
 import { getCloudflareContext } from '@opennextjs/cloudflare'
@@ -24,18 +25,29 @@ function crossSite(request:Request){
   return site==='cross-site'||Boolean(origin&&origin!==new URL(request.url).origin)
 }
 
-async function authenticatedClient(){
+async function signedAccount(){
   const s=await createClient()
-  const {data:{user},error:sessionError}=await s.auth.getUser()
-  if(sessionError||!user)return {s,user:null,approved:false}
+  const {data:{user},error}=await s.auth.getUser()
+  return {s,user,error}
+}
+
+async function authenticatedClient(){
+  const {s,user,error}=await signedAccount()
+  if(error||!user)return {s,user:null,approved:false}
   const {data:approved,error:approvalError}=await s.rpc('upt_is_approved')
   return {s,user,approved:!approvalError&&approved===true}
 }
 
 export async function GET(request:Request){
   if(crossSite(request))return Response.json({error:'Ongeldige oorsprong.'},{status:403})
-  const {s,user,approved}=await authenticatedClient()
-  if(!user||!approved)return Response.json({error:'Aanmelden vereist.'},{status:401})
+  const privateStatus=(error:string,status:number)=>Response.json({error},{status,headers:{'Cache-Control':'no-store'}})
+  const session=await signedAccount().catch(()=>null)
+  if(!session)return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
+  const {s,user,error:sessionError}=session
+  if(sessionError||!user)return privateStatus('Aanmelden vereist.',401)
+  const approved=await signedReadAccess(()=>s.rpc('upt_is_approved'),request.signal)
+  if(approved==='unavailable')return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
+  if(approved!=='active')return privateStatus('Aanmelden vereist.',401)
   const id=new URL(request.url).searchParams.get('id')
   if(!id||!z.string().uuid().safeParse(id).success)return Response.json({error:'Ongeldig foutrapport.'},{status:400})
 

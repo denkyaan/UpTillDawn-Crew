@@ -18,18 +18,18 @@ const route=await import(endpoint).finally(()=>hooks.deregister())
 const name='event_close_ready'
 const current={automation_key:name,channels:['in_app','push'],delay_minutes:0,
  reminder_minutes:null,escalation_minutes:null,cooldown_minutes:60,max_retries:3}
-async function run({body,stored=current,list=[current],owner=true,rpcError=null}={}){
+async function run({body,stored=current,list=[current],owner=true,ownerError=null,rpcError=null}={}){
  const read=[],writes=[]
  globalThis.makerAutomationRouteFixture={client:{
   rpc:async (rpc,args)=>{
-   if(rpc==='upt_current_is_owner')return {data:owner,error:null}
+   if(rpc==='upt_current_is_owner')return {data:owner,error:ownerError}
    assert.equal(rpc,'upt_save_automation_rule');writes.push(args)
    return {data:null,error:rpcError}
   },
   from:table=>{
    assert.equal(table,'automation_rules')
    return {select:fields=>({
-    order:async field=>{assert.equal(field,'automation_key');return {data:list,error:null}},
+    order:async field=>{assert.equal(field,'automation_key');read.push({field});return {data:list,error:null}},
     eq:(column,key)=>{read.push({fields,column,key});return {single:async()=>({data:stored,error:null})}},
    })}
   },
@@ -88,4 +88,13 @@ test('original maker returns a real empty list only when the query returned an a
  assert.deepEqual((await run({list:[]})).data,{rules:[]})
  assert.deepEqual((await run()).data,{rules:[current]})
  for(const list of [null,{}])assert.equal((await run({list})).status,503)
+})
+
+test('original automation rules do not treat an interrupted owner check as a denial',async()=>{
+ for(const [owner,ownerError,status] of [[false,null,403],[null,null,503],[true,{message:'fixture outage'},503]]){
+  const failed=await run({owner,ownerError})
+  assert.equal(failed.status,status)
+  assert.deepEqual(failed.read,[])
+  assert.deepEqual(failed.writes,[])
+ }
 })

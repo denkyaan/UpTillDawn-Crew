@@ -1,3 +1,4 @@
+import {SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from '@/lib/god-session-check'
 import { z } from 'zod'
 import { authorizeStudio, studioFailure, studioResponse } from '@/lib/god-studio-server'
 
@@ -11,8 +12,9 @@ const role = z.enum(makerPreviewRoles)
 export async function GET(request: Request) {
   try {
     const { client } = await authorizeStudio(request)
-    const { data: isOwner, error: ownerError } = await client.rpc('upt_current_is_owner')
-    if (ownerError || isOwner !== true) return studioResponse({ error: 'Alleen de maker kan rolvoorbeelden openen.' }, 403)
+    const owner=await signedReadAccess(()=>client.rpc('upt_current_is_owner'),request.signal)
+    if(owner==='unavailable')return studioResponse({error:SIGNED_ACCESS_UNAVAILABLE},503)
+    if (owner !== 'active') return studioResponse({ error: 'Alleen de maker kan rolvoorbeelden openen.' }, 403)
     const data=await confirmedMakerPreviewRole(request.signal,signal=>client.rpc('upt_current_effective_role').retry(false).abortSignal(signal))
     if (!data) return studioResponse({ error: 'De actieve voorbeeldrol is niet beschikbaar.' }, 503)
     return studioResponse({ role: data })

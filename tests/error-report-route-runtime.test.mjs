@@ -11,7 +11,7 @@ const imports=registerHooks({resolve(id,context,next){
   if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>'+state+'.context()')
   if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>'+state+'.db')
   if(id==='@/lib/error-report-ai')return bridge('export const processErrorReport=(...args)=>'+state+'.process(...args)')
-  if(id==='@/lib/strict-json-body'||id==='@/lib/error-ai-diagnostic-context')return next(new URL('../../../lib/'+id.split('/').at(-1)+'.ts',source).href,context)
+  if(id==='@/lib/strict-json-body'||id==='@/lib/error-ai-diagnostic-context'||id==='@/lib/god-session-check')return next(new URL('../../../lib/'+id.split('/').at(-1)+'.ts',source).href,context)
  }
  return next(id,context)
 }})
@@ -31,7 +31,10 @@ function request(method,body,options={}){
 function fixture(t,opts={}){
  const calls=[],jobs=[],scheduled=[]
  const db={
-  auth:{getUser:async()=>opts.auth??{data:{user:actor},error:null}},
+  auth:{getUser:async()=>{
+   if(opts.auth instanceof Error)throw opts.auth
+   return opts.auth??{data:{user:actor},error:null}
+  }},
   rpc:async(name,args)=>{
    calls.push([name,args])
    if(name==='upt_is_approved')return opts.approval??{data:true,error:null}
@@ -180,4 +183,26 @@ test('Next cancels an interrupted error report before storing or scheduling it',
   assert.deepEqual(f.calls.map(([name])=>name),['upt_is_approved'])
   assert.deepEqual(f.scheduled,[])
  }finally{clearTimeout(late)}
+})
+
+for(const [label,approval,status] of [
+ ['explicit refusal',{data:false,error:null},401],
+ ['missing confirmation',{data:null,error:null},503],
+ ['temporary outage',{data:true,error:{message:'fixture outage'}},503],
+])test('Next error report status stops before reading on '+label,async t=>{
+ const f=fixture(t,{approval})
+ const result=await GET(request('GET',null,{query:'?id='+report}))
+ assert.equal(result.status,status)
+ assert.match(result.headers.get('cache-control'),/no-store/)
+ assert.deepEqual(f.calls,[['upt_is_approved',undefined]])
+ assert.deepEqual(f.jobs,[])
+})
+
+test('Next error report status safely reports an interrupted signed account read',async t=>{
+ const f=fixture(t,{auth:new Error('fixture authentication transport')})
+ const result=await GET(request('GET',null,{query:'?id='+report}))
+ assert.equal(result.status,503)
+ assert.match(result.headers.get('cache-control'),/no-store/)
+ assert.doesNotMatch(JSON.stringify(await result.json()),/fixture authentication transport/)
+ assert.deepEqual(f.calls,[])
 })

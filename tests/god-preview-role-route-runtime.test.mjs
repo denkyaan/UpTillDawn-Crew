@@ -24,14 +24,14 @@ const readId='upt_current_effective_role',writeId='upt_set_admin_role_mode'
 const get=signal=>new Request(url,{signal})
 const post=(body,options={})=>new Request(url,{...options,method:'POST',
  body:typeof body==='string'||body instanceof ReadableStream?body:JSON.stringify(body)})
-function fixture(t,{owner=true,value='staff',error=null,suspend=false,authorize=true}={}){
+function fixture(t,{owner=true,ownerError=null,value='staff',error=null,suspend=false,authorize=true}={}){
  const calls=[]
  let started
  const reading=new Promise(resolve=>{started=resolve})
  const db={rpc(name,args){
   calls.push([name,args])
   if(name==='upt_god_session_valid')return Promise.resolve({data:true,error:null})
-  if(name==='upt_current_is_owner')return Promise.resolve({data:owner,error:null})
+  if(name==='upt_current_is_owner')return Promise.resolve({data:owner,error:ownerError})
   assert.ok([readId,writeId].includes(name))
   return {
    retry(enabled){assert.equal(enabled,false);return this},
@@ -123,5 +123,36 @@ test('original preview role preserves the distinct authorization service failure
  const f=fixture(t,{authorize:false})
  assert.equal((await route.GET(get())).status,503)
  assert.equal((await route.POST(post({role:'staff'}))).status,503)
+ assert.deepEqual(f.roleCalls(),[])
+})
+
+for(const [runtime,read] of runtimes){
+ test(runtime+' keeps role preview unavailable while ownership cannot be confirmed',async t=>{
+  const f=fixture(t,{owner:true,ownerError:{message:'fixture outage'}})
+  const result=await read(f.db,get())
+  assert.equal(result.status,503)
+  assert.match(result.headers.get('cache-control'),/no-store/)
+  assert.deepEqual(f.roleCalls(),[])
+ })
+}
+
+test('original preview stops an interrupted ownership check without reading the role',async t=>{
+ const f=fixture(t),rpc=f.db.rpc,controller=new AbortController()
+ let ready,checkCount=0
+ const started=new Promise(resolve=>{ready=resolve})
+ f.db.rpc=(name,args)=>{
+  if(name!=='upt_current_is_owner')return rpc(name,args)
+  checkCount++
+  return {
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(signal){ready(signal);return new Promise(()=>{})},
+  }
+ }
+ const response=route.GET(get(controller.signal))
+ const signal=await started
+ controller.abort()
+ assert.equal((await response).status,503)
+ assert.equal(signal.aborted,true)
+ assert.equal(checkCount,1)
  assert.deepEqual(f.roleCalls(),[])
 })
