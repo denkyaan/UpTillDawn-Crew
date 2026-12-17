@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation'
 import { eventWorkplaceRecoveryPath } from '@/lib/events/event-command-navigation'
 
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
-import { confirmWorkplaceCatalogCreation } from '@/lib/events/workplace-catalog-creation-receipt'
+import { confirmWorkplaceCatalogCreation, confirmWorkplaceCatalogUpdate } from '@/lib/events/workplace-catalog-creation-receipt'
 import { tryEventWorkplaceSetup } from '@/lib/events/workplace-setup'
 import { syncFutureWorkplaceCatalog } from '@/lib/events/workplace-catalog-sync'
 import { z } from 'zod'
@@ -64,7 +64,7 @@ export async function createCatalogWorkplace(fd:FormData){
     p_minimum_staff:c.minimum,
     p_target_staff:c.target,
     p_maximum_staff:c.maximum,
-  }).abortSignal(signal))
+  }).retry(false).abortSignal(signal))
   if(!receipt)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
   await finishCatalogSave(s)
 }
@@ -72,7 +72,7 @@ export async function createCatalogWorkplace(fd:FormData){
 export async function updateCatalogWorkplace(fd:FormData){
   const s=await adminClient()
   const c=capacity(fd)
-  const {error}=await s.rpc('upt_update_workplace_catalog',{
+  const confirmed=await confirmWorkplaceCatalogUpdate(signal=>s.rpc('upt_update_workplace_catalog',{
     p_workplace:uuid.parse(fd.get('workplace_id')),
     p_name:text.parse(fd.get('name')),
     p_description:String(fd.get('description')||'').trim().slice(0,1000)||undefined,
@@ -81,8 +81,8 @@ export async function updateCatalogWorkplace(fd:FormData){
     p_target_staff:c.target,
     p_maximum_staff:c.maximum,
     p_is_active:fd.get('is_active')==='on',
-  })
-  if(error)throw new Error(error.message)
+  }).retry(false).abortSignal(signal))
+  if(!confirmed)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
   await finishCatalogSave(s)
 }
 
@@ -93,21 +93,21 @@ export async function createCatalogItem(fd:FormData){
     p_name:text.parse(fd.get('name')),
     p_category:String(fd.get('category')||'').trim().slice(0,120)||undefined,
     p_quantity:z.coerce.number().int().min(0).max(100000).parse(fd.get('quantity')||0),
-  }).abortSignal(signal))
+  }).retry(false).abortSignal(signal))
   if(!receipt)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
   await finishCatalogSave(s)
 }
 
 export async function updateCatalogItem(fd:FormData){
   const s=await adminClient()
-  const {error}=await s.rpc('upt_update_workplace_catalog_item',{
+  const confirmed=await confirmWorkplaceCatalogUpdate(signal=>s.rpc('upt_update_workplace_catalog_item',{
     p_item:uuid.parse(fd.get('item_id')),
     p_name:text.parse(fd.get('name')),
     p_category:String(fd.get('category')||'').trim().slice(0,120)||undefined,
     p_quantity:z.coerce.number().int().min(0).max(100000).parse(fd.get('quantity')||0),
     p_is_active:fd.get('is_active')==='on',
-  })
-  if(error)throw new Error(error.message)
+  }).retry(false).abortSignal(signal))
+  if(!confirmed)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
   await finishCatalogSave(s)
 }
 

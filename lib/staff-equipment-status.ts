@@ -4,22 +4,43 @@ type OwnedRow = {id:string;user_id:string}
 type ReadResult<T> = {data:T[]|null;error:unknown}
 type Read<T> = (signal:AbortSignal)=>PromiseLike<ReadResult<T>>
 
-function verifiedRows<T extends OwnedRow>(result:ReadResult<T>,userId:string):T[]{
- if(result.error||!Array.isArray(result.data))throw new Error('Equipment status unavailable')
+type OwnedIssue=OwnedRow&{item_id:string;quantity:number;outstanding_quantity:number;notes:string|null}
+type OwnedRequest=OwnedRow&{issue_id:string;quantity:number;condition:string;status:string}
+
+function verifiedRows<T extends OwnedRow>(result:ReadResult<T>,userId:string,valid:(row:T)=>boolean):T[]{
+ if(result.error!==null||!Array.isArray(result.data))throw new Error('Equipment status unavailable')
  const seen=new Set<string>()
  for(const row of result.data){
-  if(!row||row.user_id!==userId||typeof row.id!=='string'||!row.id||seen.has(row.id))throw new Error('Equipment status unavailable')
+  if(!row||row.user_id!==userId||typeof row.id!=='string'||!row.id||seen.has(row.id)||!valid(row))
+   throw new Error('Equipment status unavailable')
   seen.add(row.id)
  }
  return result.data
 }
 
-export function loadStaffEquipmentStatus<I extends OwnedRow,R extends OwnedRow>(
+const isText=(value:unknown)=>typeof value==='string'&&value.length>0
+const isNote=(value:unknown)=>value===null||typeof value==='string'
+const isCount=(value:number,min:number)=>Number.isSafeInteger(value)&&value>=min
+const requestStates=new Set(['pending','approved','rejected','cancelled'])
+const conditions=new Set(['returned','damaged','missing'])
+
+export function loadStaffEquipmentStatus<I extends OwnedIssue,R extends OwnedRequest>(
  userId:string,issues:Read<I>,requests:Read<R>,signal?:AbortSignal,timeoutMs=4500,
 ):Promise<[I[],R[]]>{
  return withRequestDeadline(timeoutMs,async deadline=>{
   const [issueRows,requestRows]=await Promise.all([issues(deadline),requests(deadline)])
-  return [verifiedRows(issueRows,userId),verifiedRows(requestRows,userId)]
+  const pending=new Set<string>()
+  return [
+   verifiedRows(issueRows,userId,row=>isText(row.item_id)&&isCount(row.quantity,1)&&isCount(row.outstanding_quantity,0)&&
+    row.outstanding_quantity<=row.quantity&&isNote(row.notes)),
+   verifiedRows(requestRows,userId,row=>{
+    if(!isText(row.issue_id)||!isCount(row.quantity,1)||!requestStates.has(row.status)||!conditions.has(row.condition))return false
+    if(row.status!=='pending')return true
+    if(pending.has(row.issue_id))return false
+    pending.add(row.issue_id)
+    return true
+   }),
+  ]
  },signal)
 }
 

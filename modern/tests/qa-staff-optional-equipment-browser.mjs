@@ -109,6 +109,9 @@ try{
       if(settlementMode==='stalled')return
       if(settlementMode==='unavailable')return r.fulfill({status:403,json:{code:'PGRST000',message:'fixture unavailable'},headers})
       if(settlementMode==='malformed')return r.fulfill({status:200,json:null,headers})
+      if(settlementMode==='malformed-report')return r.fulfill({status:200,headers,json:[{
+       id:id(76),issue_id:issue,user_id:actorId,quantity:1,condition:'returned',status:'unknown',notes:null,decision_note:null,
+      }]})
      }
      let json=key==='upt_current_session_context'?[{id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
       loc.pathname==='/auth/v1/user'?actor:
@@ -232,7 +235,7 @@ try{
     await settlementNotice.filter({hasText:statusMessage}).waitFor({timeout:8000})
     assert.equal(await field.count(),0,'unconfirmed settlement state cannot enable a material report')
     const noTaskReload=reads.length
-    for(const mode of ['unavailable','malformed']){
+    for(const mode of ['unavailable','malformed','malformed-report']){
      const previous=settlementReads
      settlementMode=mode
      await activateStatusRetry()

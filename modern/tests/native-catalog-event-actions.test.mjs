@@ -90,7 +90,7 @@ function post(key,fields={},options={}){
 function fixture({
  signed=true,approved=true,admin=true,blocked=false,role="responsible_lead",
  effectiveRole=role,events=[{id:event},{id:other}],workplaceEvent=event,
- businessError=null,createdEvent=created,createdChecklist=created,createdCatalogEntry=created,catalogError=null,futureError=null,syncReceipt={workplaces:1,items:0},archiveReply
+ businessError=null,createdEvent=created,createdChecklist=created,createdCatalogEntry=created,catalogError=null,futureError=null,syncReceipt={workplaces:1,items:0},archiveReply,catalogUpdateReply
 }={}){
  const calls=[]
  const db={
@@ -103,6 +103,7 @@ function fixture({
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
    if(name==="upt_sync_workplace_catalog_to_event")return {data:catalogError?null:syncReceipt,error:catalogError}
    if(["upt_create_workplace_catalog","upt_create_workplace_catalog_item"].includes(name))return {data:businessError?null:createdCatalogEntry,error:businessError}
+   if(["upt_update_workplace_catalog","upt_update_workplace_catalog_item"].includes(name)&&catalogUpdateReply!==undefined)return catalogUpdateReply
    if(name==="upt_create_operational_checklist")return {data:businessError?null:createdChecklist,error:businessError}
    if(["upt_apply_event_template_v2","upt_capture_event_template","upt_duplicate_event"].includes(name))return {data:businessError?null:createdEvent,error:businessError}
    if(name==="upt_archive_event"&&archiveReply!==undefined)return archiveReply
@@ -361,6 +362,22 @@ test("both older archive aliases refuse an unexpected or unconfirmed database ac
    assert.match(body.error,/Check the event list/)
    assert.equal(body.refresh,undefined)
    assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
+  }
+ }
+})
+
+test('catalog updates start no event synchronization until the exact RPC receipt is verified',async()=>{
+ for(const [name,fields,rpc] of [cases[1],cases[3]]){
+  for(const [receipt,status] of [
+   [{data:null,error:null},200],[{data:[],error:null},409],[{data:false,error:null},409],
+   [{data:null},409],[{data:null,error:{code:'PGRST000'}},409],[{data:null,error:{code:'P0001'}},422]
+  ]){
+   const f=fixture({catalogUpdateReply:receipt}), key=id(name)
+   const response=await nativeCatalogActionResponse(post(key,fields),f.db,key)
+   assert.equal(response.status,status,name)
+   assert.equal(f.calls.filter(([action])=>action===rpc).length,1)
+   assert.equal(f.calls.some(([action])=>action==="from"),status===200)
+   assert.equal(f.calls.filter(([action])=>action==="upt_sync_workplace_catalog_to_event").length,status===200?2:0)
   }
  }
 })

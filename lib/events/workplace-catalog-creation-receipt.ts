@@ -9,16 +9,27 @@ export class WorkplaceCatalogCreationUnconfirmed extends Error{
  constructor(){super(messages.nl,{cause:'workplace_catalog_creation_unconfirmed'});this.name='WorkplaceCatalogCreationUnconfirmed'}
 }
 
-export async function confirmWorkplaceCatalogCreation(
- write:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>,
- {signal,budget=8000}:{signal?:AbortSignal;budget?:number}={}
-):Promise<string|null>{
+type CatalogWrite=(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>
+type ReceiptOptions={signal?:AbortSignal;budget?:number}
+async function confirmCatalogReceipt<T>(
+ write:CatalogWrite, matches:(data:unknown)=>data is T,{signal,budget=8000}:ReceiptOptions,
+){
  try{
   const {data,error}=await withRequestDeadline(budget,write,signal)
-  if(error===null&&typeof data==='string'&&uuid.test(data)&&data!=='00000000-0000-0000-0000-000000000000')return data
+  if(error===null&&matches(data))return {data}
   if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejected.has(error.code))return null
  }catch{/* A transport interruption never confirms the write or its rejection. */}
  throw new WorkplaceCatalogCreationUnconfirmed()
+}
+
+export async function confirmWorkplaceCatalogCreation(write:CatalogWrite,options:ReceiptOptions={}){
+ const result=await confirmCatalogReceipt(write,(data):data is string=>
+  typeof data==='string'&&uuid.test(data)&&data!=='00000000-0000-0000-0000-000000000000',options)
+ return result?.data??null
+}
+
+export async function confirmWorkplaceCatalogUpdate(write:CatalogWrite,options:ReceiptOptions={}){
+ return Boolean(await confirmCatalogReceipt(write,(data):data is null=>data===null,options))
 }
 
 export function workplaceCatalogCreationUnconfirmedResponse(request:Request){

@@ -62,7 +62,7 @@ test('follow-up stays bounded when a scoped event stalls; independent confirmed 
 })
 function fixture(t,state){
  const calls=[],paths=[],notices=[]
- const response=value=>({abortSignal:async(signal)=>{assert.ok(signal instanceof AbortSignal);return value}})
+ const response=value=>({retry(enabled){assert.equal(enabled,false);return this},abortSignal:async(signal)=>{assert.ok(signal instanceof AbortSignal);return value}})
  globalThis.__fakeWorkplaceSync={paths,notices,db:{
   auth:{getUser:async()=>({data:{user:{id:id(3)}}})},
   rpc:(name,args)=>{

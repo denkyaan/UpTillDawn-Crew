@@ -6,7 +6,7 @@ import {z} from "zod"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {nativeCatalogSyncResponse} from "./native-workplace-catalog-sync.ts"
 import {confirmEventConfiguration,confirmEventLifecycle,eventConfigurationUnconfirmedResponse,EventConfigurationUnconfirmed} from "../../../lib/events/event-configuration-receipt.ts"
-import {confirmWorkplaceCatalogCreation,WorkplaceCatalogCreationUnconfirmed,workplaceCatalogCreationUnconfirmedResponse} from "../../../lib/events/workplace-catalog-creation-receipt.ts"
+import {confirmWorkplaceCatalogCreation,confirmWorkplaceCatalogUpdate,WorkplaceCatalogCreationUnconfirmed,workplaceCatalogCreationUnconfirmedResponse} from "../../../lib/events/workplace-catalog-creation-receipt.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
@@ -191,13 +191,22 @@ export async function nativeCatalogActionResponse(
    command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string)
   const newConfiguration=command.rpc==="upt_duplicate_event"||command.rpc==="upt_capture_event_template"||command.rpc==="upt_apply_event_template_v2"
   const newCatalogEntry=command.rpc==="upt_create_workplace_catalog"||command.rpc==="upt_create_workplace_catalog_item"
+  const catalogUpdate=command.rpc==="upt_update_workplace_catalog"||command.rpc==="upt_update_workplace_catalog_item"
+  const writeCatalog=(signal:AbortSignal)=>{
+   const pending=db.rpc(command.rpc,command.args)
+   const mutation=pending as typeof pending&{
+    retry?:(enabled:boolean)=>typeof pending
+    abortSignal?:(signal:AbortSignal)=>typeof pending
+   }
+   const once=(mutation.retry?.(false)??mutation) as typeof mutation
+   return once.abortSignal?.(signal)??once
+  }
   const outcome=command.rpc==="upt_archive_event"
    ?{data:null,error:!(await confirmEventLifecycle(()=>db.rpc(command.rpc,command.args),{signal:request.signal})).confirmed}
    :newCatalogEntry
-   ?{data:await confirmWorkplaceCatalogCreation(signal=>{
-    const pending=db.rpc(command.rpc,command.args)
-    return (pending as typeof pending&{abortSignal?:(signal:AbortSignal)=>typeof pending}).abortSignal?.(signal)??pending
-   },{signal:request.signal}),error:null}
+   ?{data:await confirmWorkplaceCatalogCreation(writeCatalog,{signal:request.signal}),error:null}
+   :catalogUpdate
+   ?{data:null,error:!(await confirmWorkplaceCatalogUpdate(writeCatalog,{signal:request.signal}))}
    :newConfiguration
    ?{data:await confirmEventConfiguration(()=>db.rpc(command.rpc,command.args),{
     signal:request.signal,sourceId:command.rpc==="upt_duplicate_event"?String(command.args.p_event):undefined,

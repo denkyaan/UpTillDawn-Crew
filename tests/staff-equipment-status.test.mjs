@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {loadStaffEquipmentStatus} from '../lib/staff-equipment-status.ts'
 
-const user='staff-1',item={id:'issue-1',user_id:user},report={id:'report-1',user_id:user}
+const user='staff-1'
+const item={id:'issue-1',user_id:user,item_id:'stock-1',quantity:4,outstanding_quantity:1,issued_at:'2026-01-01T10:00:00Z',notes:null}
+const report={id:'report-1',user_id:user,issue_id:item.id,status:'pending',condition:'returned',quantity:1,notes:null,decision_note:null}
 const ok=data=>async()=>({data,error:null})
 
 test('verified material state keeps issue and report results distinct',async()=>{
@@ -61,4 +63,19 @@ test('optional equipment snapshots distinguish empty information from unconfirme
  for(const patch of [{item_id:''},{movement_type:5},{notes:{}},{created_at:'invalid'},{quantity:0.5}]){
   assert.equal(staffEquipmentMovements({error:null,data:[{...movement,...patch}]}),null)
  }
+})
+
+test('malformed write-relevant fields in material rows require readback',async()=>{
+ for(const patch of [{item_id:''},{quantity:0},{quantity:'4'},{outstanding_quantity:-1},
+  {outstanding_quantity:4.5},{outstanding_quantity:5},{notes:{}}]){
+  await assert.rejects(loadStaffEquipmentStatus(user,ok([{...item,...patch}]),ok([report])),/status unavailable/)
+ }
+ for(const patch of [{issue_id:null},{issue_id:''},{status:'unknown'},{condition:'unknown'},
+  {quantity:'1'},{quantity:0}]) {
+  await assert.rejects(loadStaffEquipmentStatus(user,ok([item]),ok([{...report,...patch}])),/status unavailable/)
+ }
+ await assert.rejects(loadStaffEquipmentStatus(user,ok([item]),ok([report,{...report,id:'second'}])),/status unavailable/)
+ // Independent bounded lists can legitimately contain a historical request for an issue outside the current issue window.
+ const historical={...report,id:'historical',issue_id:'another',status:'cancelled'}
+ assert.deepEqual(await loadStaffEquipmentStatus(user,ok([item]),ok([report,historical])),[[item],[report,historical]])
 })
