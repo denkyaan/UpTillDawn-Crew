@@ -1,3 +1,4 @@
+import {confirmInvoiceRegisterPage} from '../lib/administration/invoice-register-observation.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -41,6 +42,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-
   '@/lib/portal-access':{canOpenPortal:()=>canOpen},
   '@/lib/administration/modules':{administrationModules:['staff',...otherTools].map(slug=>({slug,title:titles}))},
   '@/lib/administration/workspace-copy':{administrationWorkspaceIntro:Object.fromEntries(['staff',...otherTools].map(slug=>[slug,titles]))},
+  '@/lib/administration/invoice-register-observation':{confirmInvoiceRegisterPage},
   '@/lib/administration/invoice-filter-validation':{invoiceDateRange:()=>{if(slug==='staff')throw Error('INVOICE_INITIALIZED_ON_STAFF_ROUTE');return {from:null,to:null}}},
   '@/lib/administration/inventory-discrepancy-summary':{readAdministrationInventorySummary:()=>null},
   '@/lib/list-query':{listPage},

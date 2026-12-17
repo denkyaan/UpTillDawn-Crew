@@ -1,3 +1,4 @@
+import {confirmInvoiceRegisterPage} from '../lib/administration/invoice-register-observation.ts'
 // Execute the actual server pages with a read-only in-memory Supabase client.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -60,6 +61,7 @@ function loadPage(path,db){
   '@/lib/administration/workflow-links':{administrationWorkflowHref:()=>null},
   '@/lib/portal-access':{canOpenPortal:()=>true},
   '@/lib/administration/page-access':{administrationPageAccess:async()=>({ok:true,db,user})},
+  '@/lib/administration/invoice-register-observation':{confirmInvoiceRegisterPage},
   '@/lib/administration/invoice-filter-validation':{invoiceDateRange:()=>({from:'',to:''})},
   '@/lib/administration/navigation':{administrationNotificationHref:value=>value},
   'next/navigation':{redirect:path=>{throw Error('Unexpected redirect '+path)},notFound:()=>{throw Error('Unexpected 404')}},
