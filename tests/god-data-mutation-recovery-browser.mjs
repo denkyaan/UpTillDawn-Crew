@@ -30,7 +30,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||u
 try{
  for(const [locale,warning] of Object.entries(unknown))for(const width of [390,1280]){
   const page=await browser.newPage({viewport:{width,height:860}})
-  let writes=0,reads=0,stored=initial
+  let writes=0,reads=0,stored=initial,failRead=false
   await page.route('**/*',async intercepted=>{
    const req=intercepted.request(),uri=new URL(req.url())
    if(uri.origin!==base)return intercepted.abort()
@@ -38,6 +38,7 @@ try{
    if(req.method()==='GET'){
     if(!uri.searchParams.has('table'))return intercepted.fulfill({json:{data:catalog}})
     reads+=1
+    if(failRead)return intercepted.fulfill({status:503,json:{}})
     return intercepted.fulfill({json:{data:[stored]}})
    }
    writes+=1
@@ -62,7 +63,18 @@ try{
   assert.equal(await draft.inputValue(),'{"label":"Expected fixture label"}')
   assert.equal(await page.getByText('Record opgeslagen en gelogd.').count(),0)
   assert.equal(writes,1)
-  await page.getByRole('button',{name:'Vernieuwen',exact:true}).click()
+  assert.equal(await edit.isDisabled(),true,'Reopening the same record must not clear the unconfirmed write lock')
+  assert.equal(await page.getByRole('button',{name:'Record toevoegen',exact:true}).isDisabled(),true)
+  assert.equal(await page.getByLabel('Databasetabel').isDisabled(),true)
+  const refresh=page.getByRole('button',{name:'Vernieuwen',exact:true})
+  failRead=true
+  await refresh.click()
+  await page.waitForFunction(()=>!document.querySelector('[data-god-data-reading]') && document.querySelectorAll('[role="alert"]').length===2)
+  assert.equal(await edit.isDisabled(),true,'A failed fresh read does not unlock editing')
+  assert.equal(await draft.inputValue(),'{"label":"Expected fixture label"}')
+  failRead=false
+  await refresh.click()
+  await page.waitForFunction(()=>!document.querySelector('[data-god-data-reading]') && document.querySelectorAll('[role="alert"]').length===1)
   await page.getByText(warning,{exact:false}).waitFor()
   assert.equal(await save.isDisabled(),true)
   assert.equal(await draft.inputValue(),'{"label":"Expected fixture label"}')
@@ -74,7 +86,7 @@ try{
   await page.getByText('Record opgeslagen en gelogd.').waitFor()
   await page.getByText('Checked and edited',{exact:true}).waitFor()
   assert.equal(writes,2)
-  assert.equal(reads,3)
+  assert.equal(reads,4)
   assert.equal(page.url(),base+'/?locale='+locale)
   console.log('PASS God Data '+locale+' '+width+' unknown receipt, preserved draft, refresh, confirmed retry')
   await page.close()
