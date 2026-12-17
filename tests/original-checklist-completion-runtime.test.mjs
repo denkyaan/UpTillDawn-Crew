@@ -16,7 +16,7 @@ const hook=registerHooks({resolve(id,s,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,s)
  return next(id,s)
 }})
-const {completeOperationalChecklistItem}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
+const {completeOperationalChecklistItem,removeOperationalChecklistItem,reopenOperationalChecklistItem,archiveEventDocument}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
 
 const key=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,item,other]=[1,2,3].map(key)
@@ -27,7 +27,7 @@ function data(photo=true){
  return form
 }
 const ok=data=>({data,error:null})
-function fixture(t,{reply=ok(null),matches=true}={}){
+function fixture(t,{reply=ok(null),matches=true,uploadReply={error:null}}={}){
  const changes=[],refresh=[]
  let path
  globalThis.checklistCompletionFixture={effects:refresh,db:{
@@ -54,7 +54,7 @@ function fixture(t,{reply=ok(null),matches=true}={}){
   storage:{from:bucket=>{
    assert.equal(bucket,'work-media')
    return {
-    upload:async where=>{path=where;changes.push(['upload',path]);return {error:null}},
+    upload:async where=>{path=where;changes.push(['upload',path]);if(uploadReply instanceof Error)throw uploadReply;return uploadReply},
     remove:async paths=>{changes.push(['remove',paths]);return {error:null}},
    }
   }},
@@ -89,4 +89,101 @@ test('original checklist without a photo needs a valid write receipt and cannot 
  assert.deepEqual(await completeOperationalChecklistItem(data(false)),{code:'checklist_completion_unknown'})
  assert.deepEqual(f.changes,[['write',{p_item:item,p_complete:true}]])
  assert.deepEqual(f.refresh,[])
+})
+
+const photoPath=actor+'/checklist/'+item+'/'+other+'.png'
+const documentPath=actor+'/document/'+other+'.pdf'
+function maintenanceFixture(t,{role='responsible_lead',observed=item,write=ok(null),cleanup,document=false}={}){
+ const changes=[],refresh=[]
+ globalThis.checklistCompletionFixture={effects:refresh,db:{
+  auth:{getUser:async()=>ok({user:{id:actor}})},
+  rpc:async(name,args)=>{
+   if(name==='upt_current_profile')return ok([{approved:true,role}])
+   if(name==='upt_current_effective_role')return ok(role)
+   assert.ok(['upt_remove_operational_checklist_item','upt_set_operational_checklist_item','upt_archive_event_document'].includes(name))
+   changes.push(['write',name,args])
+   return write
+  },
+  from(table){
+   assert.equal(document,false)
+   assert.equal(table,'checklist_items')
+   const query={
+    select(fields){assert.equal(fields,'id,photo_path');return query},
+    eq(key,value){assert.deepEqual([key,value],['id',item]);return query},
+    retry(enabled){assert.equal(enabled,false);return query},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
+    async maybeSingle(){changes.push(['read',item]);return ok({id:observed,photo_path:photoPath})},
+   }
+   return query
+  },
+  storage:{from(bucket){
+   assert.equal(bucket,'work-media')
+   return {async remove(paths){changes.push(['cleanup',paths]);return cleanup??ok(paths.map(name=>({name})))}}
+  }},
+ }}
+ t.after(()=>delete globalThis.checklistCompletionFixture)
+ return {changes,refresh}
+}
+
+const maintenanceCases=[
+ {action:removeOperationalChecklistItem,rpc:'upt_remove_operational_checklist_item',args:{p_item:item}},
+ {action:reopenOperationalChecklistItem,rpc:'upt_set_operational_checklist_item',args:{p_item:item,p_complete:false}},
+]
+for(const {action,rpc,args} of maintenanceCases){
+ test('original '+rpc+' renews the views only when the exact checklist update and photo cleanup were confirmed',async t=>{
+  const confirmed=maintenanceFixture(t)
+  await action(data(false))
+  assert.deepEqual(confirmed.changes,[['read',item],['write',rpc,args],['cleanup',[photoPath]]])
+  assert.deepEqual(confirmed.refresh,['/tasks','/workplaces','/inventory'])
+  const wrong=maintenanceFixture(t,{observed:other})
+  await assert.rejects(action(data(false)),{cause:'checklist_item_read_unconfirmed'})
+  assert.deepEqual(wrong.changes,[['read',item]])
+  assert.deepEqual(wrong.refresh,[])
+  const no=maintenanceFixture(t,{write:{data:null,error:{code:'P0001'}}})
+  await assert.rejects(action(data(false)),/checklistpunt kon niet worden gewijzigd/)
+  assert.deepEqual(no.changes,[['read',item],['write',rpc,args]])
+  assert.deepEqual(no.refresh,[])
+  const lost=maintenanceFixture(t,{cleanup:ok([{name:documentPath}])})
+  await assert.rejects(action(data(false)),{cause:'checklist_item_cleanup_unconfirmed'})
+  assert.deepEqual(lost.changes,[['read',item],['write',rpc,args],['cleanup',[photoPath]]])
+  assert.deepEqual(lost.refresh,[])
+ })
+}
+
+test('removing a checklist item enforces the manager boundary before touching media or checklist rows',async t=>{
+ const f=maintenanceFixture(t,{role:'employee'})
+ await assert.rejects(removeOperationalChecklistItem(data(false)),/Geen toegang/)
+ assert.deepEqual(f.changes,[])
+ assert.deepEqual(f.refresh,[])
+})
+
+test('archiving a document uses the exact signed private receipt and never cleans up an unconfirmed archive',async t=>{
+ const form=new FormData()
+ form.set('document_id',item)
+ for(const [result,confirm] of [[ok(documentPath),true],[ok(photoPath),false],[ok(null),false]]){
+  const f=maintenanceFixture(t,{document:true,write:result})
+  if(confirm){
+   await archiveEventDocument(form)
+   assert.deepEqual(f.refresh,['/events','/inventory','/portals/administration/modules/documents'])
+  }else{
+   await assert.rejects(archiveEventDocument(form),{name:'EventDocumentArchiveUnconfirmed',phase:'archive'})
+   assert.deepEqual(f.refresh,[])
+  }
+  assert.deepEqual(f.changes,[['write','upt_archive_event_document',{p_document:item}],...(confirm?[['cleanup',[documentPath]]]:[])])
+ }
+})
+
+test('a rejected or interrupted upload does not submit checklist completion',async t=>{
+ for(const uploadReply of [{error:{code:'upload_rejected'}},Error('upload unavailable')]){
+  const f=fixture(t,{uploadReply})
+  assert.deepEqual(await completeOperationalChecklistItem(data()),{code:'checklist_completion_rejected'})
+  assert.deepEqual(f.changes.map(([kind])=>kind),['upload'])
+  assert.deepEqual(f.refresh,[])
+ }
+ const invalid=fixture(t)
+ const form=data(false)
+ form.set('photo',new File(['fixture does not have a PNG header'],'fixture.png',{type:'image/png'}))
+ assert.deepEqual(await completeOperationalChecklistItem(form),{code:'checklist_completion_rejected'})
+ assert.deepEqual(invalid.changes,[])
+ assert.deepEqual(invalid.refresh,[])
 })
