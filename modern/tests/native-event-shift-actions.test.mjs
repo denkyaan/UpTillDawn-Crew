@@ -192,8 +192,8 @@ test('Main roster explains the exact database capacity conflict without exposing
 test("missing lifecycle acknowledgement returns localized uncertainty rather than refreshing",async()=>{
  const messages={nl:"De opslag kon niet worden bevestigd",fr:"L’enregistrement n’est pas confirmé",en:"Saving was not confirmed",de:"Das Speichern ist nicht bestätigt"}
  for(const [name,fields,rpc] of cases.slice(0,3)){
-  for(const locale of Object.keys(messages)){
-   const key=id(name),f=fixture({lifecycleReply:{data:null}})
+  for(const locale of Object.keys(messages))for(const lifecycleReply of [{data:null},{data:undefined,error:null}]){
+   const key=id(name),f=fixture({lifecycleReply})
    const response=await nativeWaveThreeActionResponse(post(key,fields,{locale}),f.db,key)
    assert.equal(response.status,409)
    assert.equal(response.headers.get('cache-control'),'private, no-store')

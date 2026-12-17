@@ -422,8 +422,8 @@ test("event detail keeps its current workspace and error instead of refreshing a
   ["events.ts#archiveEventWithState",{event_id:event},"upt_archive_event"],
   ["events.ts#archiveEventWithState",{event_id:event,force:"on",reason:"QA reason"},"upt_force_archive_event"],
   ["events.ts#restoreEventWithState",{event_id:event},"upt_restore_event"],
- ]){
-  const f=fixture({lifecycleReply:{data:null}})
+ ])for(const lifecycleReply of [{data:null},{data:undefined,error:null}]){
+  const f=fixture({lifecycleReply})
   const outcome=await megaCrewEventResponse(post(action,input,{cookie:"uptilldawn-language=de"}),f.db,id(action))
   assert.equal(outcome.status,200)
   const body=await outcome.json()

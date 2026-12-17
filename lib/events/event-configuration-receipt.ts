@@ -55,7 +55,8 @@ export async function confirmEventLifecycle(
    const once=request.retry?.(false)??request
    return once.abortSignal?.(deadline)??once
   },signal)
-  if(reply?.error===null&&'data' in reply&&(reply.data===null||reply.data===undefined))return {confirmed:true}
+  // Successful PostgREST void RPCs carry an explicit null; undefined is not a receipt.
+  if(reply?.error===null&&reply.data===null)return {confirmed:true}
   const error=reply?.error
   if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejected.has(error.code)){
    const message='message' in error&&typeof error.message==='string'?error.message:undefined

@@ -371,7 +371,7 @@ for(const [name,fields,rpc] of cases.filter(([, ,rpc])=>rpc.startsWith("upt_crea
 test("both older archive aliases refuse an unexpected or unconfirmed database acknowledgement",async()=>{
  for(const [name,fields,rpc] of cases.slice(7,9)){
   const key=id(name)
-  for(const reply of [{data:null},{error:null},{data:{id:event},error:null}]){
+  for(const reply of [{data:null},{error:null},{data:undefined,error:null},{data:{id:event},error:null}]){
    const f=fixture({archiveReply:reply})
    const response=await nativeCatalogActionResponse(post(key,fields,{locale:"en"}),f.db,key)
    assert.equal(response.status,409)

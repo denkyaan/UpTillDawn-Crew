@@ -218,7 +218,7 @@ test('event lifecycle never announces an unconfirmed close, archive or restore, 
  const subject=fixture(t)
  const input=form({event_id:event,force:'on',reason:'synthetic explicit reason'})
  const regular=form({event_id:event})
- const invalid=[{data:null},{data:{id:event},error:null},{error:null},new Error('connection lost'),{data:null,error:{code:'PGRST000'}}]
+ const invalid=[{data:undefined,error:null},{data:null},{data:{id:event},error:null},{error:null},new Error('connection lost'),{data:null,error:{code:'PGRST000'}}]
  for(const [method,rpc,fields] of [
   ['closeEvent','upt_close_event',input],['archiveEvent','upt_archive_event',regular],
   ['archiveEvent','upt_force_archive_event',input],['restoreEvent','upt_restore_event',regular]

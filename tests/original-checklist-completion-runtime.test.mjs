@@ -5,7 +5,7 @@ import {registerHooks} from 'node:module'
 const context='globalThis.checklistCompletionFixture'
 const stubs={
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+context+'.db',
- '@/lib/save-success':'export const revalidatePath=async path=>'+context+'.effects.push(path);export const markSaveSuccess=async()=>{}',
+ '@/lib/save-success':'export const revalidatePath=async path=>'+context+'.effects.push(path);export const markSaveSuccess=async event=>'+context+'.success?.push(event)',
  '@/lib/actions/auth':'export const getCurrentUser=async()=>{throw Error("unexpected lookup")}',
  '@/lib/geoapify':'export const geocodeGeoapify=async()=>{throw Error("no real provider")};export const drivingRouteGeoapify=geocodeGeoapify',
  'next/navigation':'export const redirect=()=>{throw Error("unexpected navigation")}',
@@ -16,7 +16,7 @@ const hook=registerHooks({resolve(id,s,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,s)
  return next(id,s)
 }})
-const {completeOperationalChecklistItem,removeOperationalChecklistItem,reopenOperationalChecklistItem,archiveEventDocument}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
+const {completeOperationalChecklistItem,removeOperationalChecklistItem,reopenOperationalChecklistItem,archiveEventDocument,archiveEvent,deleteEvent}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
 
 const key=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,item,other]=[1,2,3].map(key)
@@ -187,3 +187,43 @@ test('a rejected or interrupted upload does not submit checklist completion',asy
  assert.deepEqual(invalid.changes,[])
  assert.deepEqual(invalid.refresh,[])
 })
+
+
+for(const [action,expectedPaths] of [[archiveEvent,['/events']],[deleteEvent,['/events','/admin']]]){
+ test('original '+action.name+' refreshes only on the explicit void archive response',async t=>{
+  const effects=[],success=[],calls=[]
+  let reply=ok(undefined)
+  globalThis.checklistCompletionFixture={effects,success,db:{
+   auth:{getUser:async()=>ok({user:{id:actor}})},
+   rpc(name,args){
+    if(name==='upt_is_approved'||name==='upt_is_admin')return Promise.resolve(ok(true))
+    assert.equal(name,'upt_archive_event')
+    assert.deepEqual(args,{p_event:item})
+    calls.push(name)
+    let once=false
+    const pending={
+     retry(value){assert.equal(value,false);once=true;return pending},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);assert.equal(once,true);return Promise.resolve(reply)},
+    }
+    return pending
+   },
+  }}
+  t.after(()=>delete globalThis.checklistCompletionFixture)
+  const form=new FormData()
+  form.set('event_id',item)
+  await assert.rejects(action(form),{name:'EventConfigurationUnconfirmed'})
+  assert.deepEqual(effects,[])
+  assert.deepEqual(success,[])
+  assert.equal(calls.length,1)
+  reply={data:null,error:{code:'P0001'}}
+  await assert.rejects(action(form),/Evenement archiveren mislukt/)
+  assert.deepEqual(effects,[])
+  assert.deepEqual(success,[])
+  assert.equal(calls.length,2)
+  reply=ok(null)
+  await action(form)
+  assert.deepEqual(effects,expectedPaths)
+  assert.deepEqual(success,['event_archived'])
+  assert.equal(calls.length,3)
+ })
+}
