@@ -7,6 +7,7 @@ import {jsx,jsxs,Fragment} from 'react/jsx-runtime'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {listPage} from '../lib/list-query.ts'
 import {withRequestDeadline} from '../lib/request-deadline.ts'
+import {readAutomationRuns,readAutomationTasks} from '../lib/administration/automation-observations.ts'
 
 const file='app/(app)/portals/administration/modules/[slug]/page.tsx'
 const source=readFileSync(file,'utf8')
@@ -16,7 +17,7 @@ const titles={nl:'Loonexport',fr:'Export paie',en:'Payroll export',de:'Lohnexpor
 const headings={nl:'Payroll-export van goedgekeurde uren',fr:'Export des heures approuvées pour la paie',en:'Approved hours for payroll export',de:'Genehmigte Stunden für Lohnexport'}
 const otherTools=['reports','automations','marketing']
 
-function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-id',name:'QA event'}],adminTool=false,slug='staff',page}={}){
+function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-id',name:'QA event'}],adminTool=false,slug='staff',page,automation={}}={}){
  const calls=[]
  const redirect=path=>{throw Error('REDIRECT:'+path)}
  const query={select(fields){calls.push('select:'+fields);return query},order(col,options){calls.push('order:'+col+':'+options.ascending);return query},limit(n){calls.push('limit:'+n);return Promise.resolve({data:events})},range(from,to){calls.push('range:'+from+'-'+to);return Promise.resolve({data:events.slice(from,to+1)})}}
@@ -33,7 +34,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-
    return table==='events'?query:{
     select(fields){calls.push('select:'+fields);return this},
     order(col,options){calls.push('order:'+col+':'+options.ascending);return this},
-    limit(n){calls.push('limit:'+n);const response=Promise.resolve({data:[]});return Object.assign(response,{abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:'+table);return response}})},
+    limit(n){calls.push('limit:'+n);const response=Promise.resolve({data:Object.hasOwn(automation,table)?automation[table]:[]});return Object.assign(response,{abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push('abort-signal:'+table);return response}})},
    }
   }})},
   '@/lib/portal-access-server':{currentPortalAssignments:async()=>{calls.push('assignments');return {data:[],error:null}}},
@@ -44,6 +45,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-
   '@/lib/administration/inventory-discrepancy-summary':{readAdministrationInventorySummary:()=>null},
   '@/lib/list-query':{listPage},
   '@/lib/request-deadline':{withRequestDeadline},
+  '@/lib/administration/automation-observations':{readAutomationRuns,readAutomationTasks},
  }
  const exports={}
  runInNewContext(compiled,{exports,require:name=>modules[name]??{}})
@@ -126,5 +128,20 @@ test('older payroll fixture remains one paged read, with a same-portal previous 
   assert.ok(html.includes('href="'+base+'?page=1"'))
   assert.ok(!html.includes('?page=3'))
   assert.deepEqual(page.calls.filter(call=>call.startsWith('range:')),['range:100-200'])
+ }
+})
+
+test('Admin and Administration keep confirmed automation tasks visible when history is unavailable',async()=>{
+ const tasks=[{id:'77aa86bc-306a-4f69-be21-2fcff741642d',title:'Synthetic follow-up task',status:'open'}]
+ for(const adminTool of [false,true]){
+  const page=fixture({user:roles.head,adminTool,slug:'automations',automation:{tasks,admin_automation_runs:null}})
+  const html=await page.render()
+  assert.match(html,/Synthetic follow-up task/)
+  assert.match(html,/role="alert"/)
+  assert.match(html,/href="">Opnieuw proberen/)
+  assert.doesNotMatch(html,/Nog geen uitvoeringen geregistreerd/)
+  const empty=await fixture({user:roles.head,adminTool,slug:'automations'}).render()
+  assert.match(empty,/Nog geen uitvoeringen geregistreerd/)
+  assert.doesNotMatch(empty,/role="alert"/)
  }
 })
