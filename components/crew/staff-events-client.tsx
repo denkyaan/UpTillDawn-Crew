@@ -1,6 +1,7 @@
 "use client"
 
 import {operationalClock} from '@/lib/events/operational-clock'
+import {confirmedStaffCapacity} from '@/lib/events/staff-capacity'
 
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {useEffect,useMemo,useState,type FormEvent} from "react"
@@ -63,8 +64,8 @@ function EventDocuments({eventId,locale}:{eventId:string;locale:SupportedUiLocal
   void(async()=>{
    try{
     const result=await db.from("event_documents").select("id,title,kind,description,file_name,file_size_bytes,storage_path,offline_critical,audience,workplace_id").eq("event_id",eventId).eq("is_active",true).order("created_at",{ascending:false}).abortSignal(browserTimeoutSignal(12_000))
-    if(result.error)throw result.error
-    const data=(result.data??[]) as Document[]
+    if(result.error||!Array.isArray(result.data))throw Error('Document list unavailable')
+    const data=result.data as Document[]
     if(!alive)return
     setRows(data);setError(false);setMissingLinks(false);setSigning(true)
     const paths=[...new Set(data.map(x=>x.storage_path).filter(Boolean))]
@@ -120,7 +121,7 @@ function EventDocuments({eventId,locale}:{eventId:string;locale:SupportedUiLocal
  </section>
 }
 
-function AvailabilityForm({event,previous,member,locale,onSaved,nowMs}:{event:EventRow;previous:Availability|undefined;member:boolean;locale:SupportedUiLocale;onSaved:()=>void;nowMs:number}){
+function AvailabilityForm({event,previous,member,locale,onSaved,nowMs,ready}:{event:EventRow;previous:Availability|undefined;member:boolean;locale:SupportedUiLocale;onSaved:()=>void;nowMs:number;ready:boolean}){
  const t=textCopy[locale]
  const [saving,setSaving]=useState(false)
  const [failure,setFailure]=useState(false)
@@ -132,7 +133,7 @@ function AvailabilityForm({event,previous,member,locale,onSaved,nowMs}:{event:Ev
  const reasonField=<label className="grid gap-2 text-sm">{t.cancelReason}<textarea name="reason" minLength={3} maxLength={1000} required placeholder={t.reasonHint} className="rounded-lg border bg-background p-3"/></label>
  const submit=async(e:FormEvent<HTMLFormElement>)=>{
   e.preventDefault()
-  if(saving)return
+  if(saving||!ready)return
   const fd=new FormData(e.currentTarget)
   const reason=e.currentTarget.elements.namedItem("reason")
   if(reason instanceof HTMLTextAreaElement&&reason.value.trim().length<3){
@@ -155,7 +156,7 @@ function AvailabilityForm({event,previous,member,locale,onSaved,nowMs}:{event:Ev
     <label className="flex gap-2"><input required type="radio" name={name} value={noValue} defaultChecked={no}/>{t.no}</label>
    </fieldset>)}
    {requiresReason&&declining?reasonField:null}
-   <button disabled={saving} className="rounded-lg bg-violet-600 p-3 font-bold text-white md:col-span-3">{saving?t.saving:t.save}</button>
+   <button disabled={saving||!ready} className="rounded-lg bg-violet-600 p-3 font-bold text-white md:col-span-3">{saving?t.saving:t.save}</button>
   </form>:<p className="text-sm text-amber-500">{t.expired}</p>}
   {!registrationOpen&&canCancel?<form onSubmit={submit} className="space-y-2 rounded-xl border p-3">
     <input type="hidden" name="event_id" value={event.id}/>
@@ -164,7 +165,7 @@ function AvailabilityForm({event,previous,member,locale,onSaved,nowMs}:{event:Ev
     <input type="hidden" name="breakdown_available" value="no"/>
     <p className="text-sm">{t.cancelQuestion}</p>
     {reasonField}
-    <button disabled={saving} className="rounded-lg border border-red-500/60 px-4 py-3 font-bold">{t.cancel}</button>
+    <button disabled={saving||!ready} className="rounded-lg border border-red-500/60 px-4 py-3 font-bold">{t.cancel}</button>
   </form>:null}
   {failure?<p role="alert" className="text-red-500">{t.saveFailed}</p>:null}
  </section>
@@ -183,7 +184,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
  const [loading,setLoading]=useState(true)
  const [error,setError]=useState(false)
  const [revision,setRevision]=useState(0)
- const [expanded,setExpanded]=useState<Set<string>>(new Set())
+ const [expanded,setExpanded]=useState<Map<string,boolean>>(new Map())
  useEffect(()=>{const update=()=>setLocale(activeUiLocale());update();window.addEventListener(LANGUAGE_APPLIED_EVENT,update);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,update)},[])
  useEffect(()=>{const refreshClock=()=>setNowMs(Date.now());const first=window.setTimeout(refreshClock,0);const tick=window.setInterval(refreshClock,60_000);return()=>{window.clearTimeout(first);window.clearInterval(tick)}},[])
  useEffect(()=>{
@@ -200,7 +201,9 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
      db.from("event_availability").select("event_id,response,setup_available,breakdown_available").eq("user_id",userId).abortSignal(signal),
      db.from("event_emergency_information").select("event_id,emergency_number,first_aid_contact,security_contact,assembly_point,procedure,updated_at").abortSignal(signal),
     ],2)
-    if(ev.error||mem.error||sh.error||avail.error||info.error)throw Error("RLS events unavailable")
+    if(ev.error||mem.error||sh.error||avail.error||info.error||
+     !Array.isArray(ev.data)||!Array.isArray(mem.data)||!Array.isArray(sh.data)||
+     !Array.isArray(avail.data)||!Array.isArray(info.data))throw Error("RLS events unavailable")
     if(!alive)return
     const m=new Map([...(sh.data??[]).map(x=>[x.event_id,false] as const),...(mem.data??[]).map(x=>[x.event_id,true] as const)])
     const n=Date.now()
@@ -216,7 +219,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
     if(limited.length){
      try{
       const result=await db.rpc("upt_event_staff_capacity",{p_event_ids:limited}).abortSignal(browserTimeoutSignal(6000))
-      if(alive&&!result.error)setCounts(new Map((result.data??[]).map(row=>[row.event_id,row.confirmed])))
+      if(alive&&!result.error)setCounts(confirmedStaffCapacity(limited,result.data))
      }catch{/* Leave the limit visible without inventing a confirmed total. */}
     }
    }catch{if(alive){setError(true);setLoading(false)}}
@@ -235,12 +238,12 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
    const assignedToEvent=assigned.has(event.id)
    const started=nowMs>0&&nowMs>=Date.parse(event.start_at)
    const ended=nowMs>0&&nowMs>Date.parse(event.end_at)
-   const isExpanded=expanded.has(event.id)||event.id===focusEvent
+   const isExpanded=expanded.get(event.id)??(event.id===focusEvent)
    const info=emergency.find(x=>x.event_id===event.id)
    const confirmed=counts.get(event.id)
    return <details key={event.id} open={isExpanded} onToggle={e=>{
       const open=e.currentTarget.open
-      if(open!==isExpanded)setExpanded(prev=>{const next=new Set(prev);if(open)next.add(event.id);else next.delete(event.id);return next})
+      if(open!==isExpanded)setExpanded(prev=>new Map(prev).set(event.id,open))
      }} className="rounded-2xl border bg-card">
     <summary className="cursor-pointer p-4"><span className="text-lg font-semibold">{event.name}</span><span className="ml-2 text-xs text-muted-foreground">{started&&!ended?t.ongoing:!started?t.future:""}</span>
      <p className="text-sm text-muted-foreground">{event.venue||t.unknown} · {date(event.start_at)}</p>
@@ -261,9 +264,9 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
        procedure:info?.procedure||null,updatedAt:info?.updated_at||null,
      }}/>
      <EventDocuments eventId={event.id} locale={locale}/>
-     <AvailabilityForm key={event.id+revision} event={event} nowMs={nowMs} member={assigned.get(event.id)===true}
+     <AvailabilityForm key={event.id+revision} event={event} nowMs={nowMs} ready={!error&&!loading} member={assigned.get(event.id)===true}
        previous={availability.find(a=>a.event_id===event.id)} locale={locale}
-       onSaved={()=>{setRevision(n=>n+1);router.refresh()}}/>
+       onSaved={()=>{setLoading(true);setRevision(n=>n+1);router.refresh()}}/>
      {!ended&&event.max_joiners!==null&&confirmed!==undefined&&confirmed>=event.max_joiners?<p className="text-sm text-amber-500">{t.capacity}</p>:null}
      {started&&assignedToEvent?<p className="text-sm">{t.closedChat} {date(new Date(Date.parse(event.end_at)+3*86400_000).toISOString())}. <Link prefetch={false} href="/chat" className="underline">{t.chat}</Link></p>:null}
     </div>:null}
