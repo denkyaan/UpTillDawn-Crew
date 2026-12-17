@@ -21,6 +21,7 @@ import {ExternalServicesReadiness} from '@/components/admin/external-services-re
 import {PriceListSaveForm} from '@/components/sales/price-list-save-form'
 import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
 import {VerifiedXlsxDownload} from '@/components/administration/verified-xlsx-download'
+import {boundedSalesScopeRead} from '@/lib/sales/sales-scope-read'
 import {salesExportFilename} from '@/lib/sales/sales-export-scope'
 import {ReloadRegisterReport} from '@/components/sales/reload-register-report'
 import {parseOwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
@@ -35,6 +36,10 @@ import {checkedLegacySale,MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summa
 const salesEventId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 type EventRow={id:string;name:string;status:string;start_at:string}
+const validEventRows=(data:unknown):data is EventRow[]=>Array.isArray(data)&&data.every(row=>
+ row&&typeof row.id==='string'&&salesEventId.test(row.id)&&typeof row.name==='string'&&typeof row.status==='string')
+const validEventAssignments=(data:unknown):data is {event_id:string}[]=>Array.isArray(data)&&data.every(row=>
+ row&&typeof row.event_id==='string'&&salesEventId.test(row.event_id))
 type Transaction={
   id:string
   event_id:string
@@ -102,33 +107,33 @@ export async function SalesReport({
   const assignedEvents=new Set<string>()
 
   if(!templateRequested&&isAdmin){
-    const {data,error}=await s
+    const {data,error}=await boundedSalesScopeRead(()=>s
       .from('events')
       .select('id,name,status,start_at')
       .neq('status','archived')
-      .order('start_at',{ascending:false})
-    eventLoadError=Boolean(error)
-    events=(data||[]) as EventRow[]
+      .order('start_at',{ascending:false}))
+    eventLoadError=Boolean(error)||!validEventRows(data)
+    if(!eventLoadError)events=data as EventRow[]
   }else if(!templateRequested){
     const [membersResult,shiftsResult]=await Promise.all([
-      s.from('event_members').select('event_id').eq('user_id',current.id),
-      s.from('shifts').select('event_id').eq('user_id',current.id).neq('status','cancelled'),
+      boundedSalesScopeRead(()=>s.from('event_members').select('event_id').eq('user_id',current.id)),
+      boundedSalesScopeRead(()=>s.from('shifts').select('event_id').eq('user_id',current.id).neq('status','cancelled')),
     ])
-    eventLoadError=Boolean(membersResult.error||shiftsResult.error)
-    const ids=[...new Set([
+    eventLoadError=Boolean(membersResult.error||shiftsResult.error)||!validEventAssignments(membersResult.data)||!validEventAssignments(shiftsResult.data)
+    const ids=eventLoadError?[]:[...new Set([
       ...(membersResult.data||[]).map(row=>row.event_id),
       ...(shiftsResult.data||[]).map(row=>row.event_id),
     ])]
     for(const id of ids)assignedEvents.add(id)
     if(ids.length){
-      const {data,error}=await s
+      const {data,error}=await boundedSalesScopeRead(()=>s
         .from('events')
         .select('id,name,status,start_at')
         .in('id',ids)
         .neq('status','archived')
-        .order('start_at',{ascending:false})
-      eventLoadError ||= Boolean(error)
-      events=(data||[]) as EventRow[]
+        .order('start_at',{ascending:false}))
+      eventLoadError ||= Boolean(error)||!validEventRows(data)
+      if(!eventLoadError)events=data as EventRow[]
     }
   }
 
@@ -139,16 +144,16 @@ export async function SalesReport({
       let visible=isAdmin||assignedEvents.has(requestedEvent)
       if(!visible){
         const [membership,shift]=await Promise.all([
-          s.from('event_members').select('event_id').eq('user_id',current.id).eq('event_id',requestedEvent).limit(1),
-          s.from('shifts').select('event_id').eq('user_id',current.id).eq('event_id',requestedEvent).neq('status','cancelled').limit(1),
+          boundedSalesScopeRead(()=>s.from('event_members').select('event_id').eq('user_id',current.id).eq('event_id',requestedEvent).limit(1)),
+          boundedSalesScopeRead(()=>s.from('shifts').select('event_id').eq('user_id',current.id).eq('event_id',requestedEvent).neq('status','cancelled').limit(1)),
         ])
-        eventLoadError=Boolean(membership.error||shift.error)
+        eventLoadError=Boolean(membership.error||shift.error)||!validEventAssignments(membership.data)||!validEventAssignments(shift.data)
         visible=!eventLoadError&&[...(membership.data||[]),...(shift.data||[])].some(row=>row.event_id===requestedEvent)
       }
       if(visible){
-        const {data,error}=await s.from('events').select('id,name,status,start_at')
-          .eq('id',requestedEvent).neq('status','archived').maybeSingle()
-        eventLoadError=Boolean(error)
+        const {data,error}=await boundedSalesScopeRead(()=>s.from('events').select('id,name,status,start_at')
+          .eq('id',requestedEvent).neq('status','archived').maybeSingle())
+        eventLoadError=Boolean(error)||(data!==null&&(!validEventRows([data])||data?.id!==requestedEvent))
         if(!eventLoadError&&data?.id===requestedEvent&&data.status!=='archived')events=[...events,data as EventRow]
       }
     }catch{eventLoadError=true}
