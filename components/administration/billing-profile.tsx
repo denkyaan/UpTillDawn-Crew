@@ -1,3 +1,5 @@
+import {confirmBillingProfile} from "@/lib/administration/billing-profile-receipt"
+import {PlatformOperationFailure} from "@/lib/administration/platform-operation-receipts"
 import {adminBillingPath,billingWorkspacePath,canUseAdminFinance,financeWorkspaceField,officeBillingPath,wantsAdminFinance} from "@/lib/administration/finance-workspace"
 import {revalidatePath} from 'next/cache'
 import {redirect} from 'next/navigation'
@@ -25,8 +27,15 @@ async function save(form:FormData){
  values.iban=values.iban.replace(/\s/g,'').toUpperCase()
  const {data:existing,error}=await db.from('admin_billing_profile').select('updated_at').eq('singleton',true).maybeSingle()
  if(error||String(existing?.updated_at??'')!==String(form.get('version')??''))redirect(path+'?billing=error')
- const result=existing?await db.from('admin_billing_profile').update(values).eq('singleton',true).eq('updated_at',existing.updated_at).select('singleton'):await db.from('admin_billing_profile').insert({...values,singleton:true}).select('singleton')
- if(result.error||result.data?.length!==1)redirect(path+'?billing=error')
+ try{
+  await confirmBillingProfile(signal=>(existing?
+   db.from('admin_billing_profile').update(values).eq('singleton',true).eq('updated_at',existing.updated_at):
+   db.from('admin_billing_profile').insert({...values,singleton:true}))
+   .select('singleton').retry(false).abortSignal(signal))
+ }catch(error){
+  if(error instanceof PlatformOperationFailure&&error.kind==='unknown')throw error
+  redirect(path+'?billing=error')
+ }
  revalidatePath(officeBillingPath)
  revalidatePath(adminBillingPath)
 }
@@ -39,8 +48,13 @@ async function approve(form:FormData){
  const db=access.db as unknown as SupabaseClient
  const {data:profile,error}=await db.from('admin_billing_profile').select('*').eq('singleton',true).maybeSingle()
  if(error||!profile||profile.updated_at!==form.get('version')||peppolPartyIssues(billingParty(profile),'seller').length)redirect(path+'?billing=error')
- const {data,error:updateError}=await db.from('admin_billing_profile').update({approved_by:access.user.id,approved_at:new Date().toISOString()}).eq('singleton',true).eq('updated_at',profile.updated_at).select('singleton')
- if(updateError||data?.length!==1)redirect(path+'?billing=error')
+ try{
+  await confirmBillingProfile(signal=>db.from('admin_billing_profile').update({approved_by:access.user.id,approved_at:new Date().toISOString()})
+   .eq('singleton',true).eq('updated_at',profile.updated_at).select('singleton').retry(false).abortSignal(signal))
+ }catch(error){
+  if(error instanceof PlatformOperationFailure&&error.kind==='unknown')throw error
+  redirect(path+'?billing=error')
+ }
  revalidatePath(officeBillingPath)
  revalidatePath(adminBillingPath)
 }

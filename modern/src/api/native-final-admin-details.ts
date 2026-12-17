@@ -1,3 +1,4 @@
+import {confirmBillingProfile} from "../../../lib/administration/billing-profile-receipt.ts"
 import {confirmPlatformInsert,confirmPlatformRow,PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
 import {billingWorkspacePath,financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {counterpartyWorkspacePath,wantsAdminCounterparties} from "../../../lib/administration/counterparty-workspace.ts"
@@ -225,11 +226,15 @@ export async function finalAdminDetailsResponse(
      .select("updated_at").eq("singleton",true).maybeSingle()
     if(error||String(existing?.updated_at??"")!==str(fd,"version"))
      return redirect(settings+"?billing=error")
-    const result=existing?
-     await client.from("admin_billing_profile").update(values).eq("singleton",true)
-      .eq("updated_at",existing.updated_at).select("singleton"):
-     await client.from("admin_billing_profile").insert({...values,singleton:true}).select("singleton")
-    if(result.error||result.data?.length!==1)return redirect(settings+"?billing=error")
+    try{
+     await confirmBillingProfile(signal=>(existing?
+      client.from("admin_billing_profile").update(values).eq("singleton",true).eq("updated_at",existing.updated_at):
+      client.from("admin_billing_profile").insert({...values,singleton:true}))
+      .select("singleton").retry(false).abortSignal(signal))
+    }catch(error){
+     if(error instanceof PlatformOperationFailure&&error.kind==="unknown")throw error
+     return redirect(settings+"?billing=error")
+    }
     return done()
    }
    case "approve":{
@@ -238,10 +243,14 @@ export async function finalAdminDetailsResponse(
     if(error||!profile||profile.updated_at!==fd.get("version")||
      peppolPartyIssues(billingParty(profile) as any,"seller").length)
      return redirect(settings+"?billing=error")
-    const result=await client.from("admin_billing_profile")
-     .update({approved_by:actor.id,approved_at:new Date().toISOString()})
-     .eq("singleton",true).eq("updated_at",profile.updated_at).select("singleton")
-    if(result.error||result.data?.length!==1)return redirect(settings+"?billing=error")
+    try{
+     await confirmBillingProfile(signal=>client.from("admin_billing_profile")
+      .update({approved_by:actor.id,approved_at:new Date().toISOString()})
+      .eq("singleton",true).eq("updated_at",profile.updated_at).select("singleton").retry(false).abortSignal(signal))
+    }catch(error){
+     if(error instanceof PlatformOperationFailure&&error.kind==="unknown")throw error
+     return redirect(settings+"?billing=error")
+    }
     return done()
    }
    case "receive":{

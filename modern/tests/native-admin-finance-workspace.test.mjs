@@ -152,6 +152,9 @@ function profileFixture({profile=billingRecord,writeRows=[{singleton:true}],read
    const filters=[]
    const q={select(value){columns=value;return q},eq(k,v){filters.push([k,v]);return q},
     update(value){changeset=value;return q},
+    insert(value){changeset=value;return q},
+    retry(enabled){assert.equal(enabled,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
     async maybeSingle(){reads.push({columns,filters});return {data:profile,error:readError}},
     then(ok,bad){changes.push({columns,filters,changeset});return Promise.resolve({data:writeRows,error:writeError}).then(ok,bad)},
    }
@@ -180,13 +183,22 @@ test('invalid, expired and unwritable billing profiles do not appear approved in
   [{},'old-revision',false],
   [{profile:{...billingRecord,peppol_endpoint:''}},revision,false],
   [{writeRows:[]},revision,true],
+  [{writeRows:[{singleton:false}]},revision,true],
+  [{writeRows:[{singleton:'true'}]},revision,true],
   [{writeError:{code:'503'}},revision,true],
+  [{writeError:{code:'42501'}},revision,true],
  ]){
   for(const admin of [false,true]){
    const f=profileFixture(options)
    const fields={version,...(admin?{admin_finance_workspace:'admin'}:{})}
    const res=await finalAdminDetailsResponse(request(approveBilling,fields),f.db,approveBilling)
-   assert.deepEqual(await res.json(),{redirect:(admin?'/admin/management/finance/billing':'/portals/administration/modules/settings')+'?billing=error'})
+   const explicitRejection=options.writeError?.code==='42501'
+   if(expectsWrite&&!explicitRejection){
+    assert.equal(res.status,409)
+    assert.equal((await res.json()).code,'platform_operation_unknown')
+   }else{
+    assert.deepEqual(await res.json(),{redirect:(admin?'/admin/management/finance/billing':'/portals/administration/modules/settings')+'?billing=error'})
+   }
    assert.equal(f.changes.length,expectsWrite?1:0)
   }
  }

@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {registerHooks} from 'node:module'
+
+const url=new URL('../lib/migration/generated/components__administration__billing-profile.ts',import.meta.url).href
+const peppolServer=new URL('../lib/administration/peppol-server.ts',import.meta.url).href
+const mocks={
+ 'server-only':'',
+ 'next/cache':'export const revalidatePath=path=>globalThis.billingReceipt.refresh.push(path)',
+ 'next/navigation':"export const redirect=path=>{throw Error('REDIRECT:'+path)}",
+ '@/lib/administration/page-access':'export const administrationPageAccess=async()=>globalThis.billingReceipt.access',
+}
+const hook=registerHooks({resolve(id,context,next){
+ if((context.parentURL===url||context.parentURL===peppolServer)&&Object.hasOwn(mocks,id)){
+  return {url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true}
+ }
+ if(context.parentURL===peppolServer&&id==='./peppol')return next(id+'.ts',context)
+ if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
+ return next(id,context)
+}})
+const {save,approve}=await import(url).finally(()=>hook.deregister())
+const actor='635fed14-00f9-4add-ae55-000000000211'
+const revision='2030-06-01T12:34:56.123456+00:00'
+const enterprise='01234567'+String(97-1234567%97).padStart(2,'0')
+const fields={name:'Testvereniging',street_address:'Voorbeeld 42',postal_code:'1000',city:'Brussel',country_code:'BE',enterprise_number:enterprise,vat_number:'BE'+enterprise,peppol_endpoint:'0208:'+enterprise}
+const profile={...fields,updated_at:revision}
+function fixture(data,options={}){
+ const refresh=[],writes=[],transport=[]
+ const user={id:actor,role:options.staff?'staff':'admin',realIsAdmin:!options.staff,isAdmin:!options.staff,approved:true,account_blocked:false}
+ const db={from(table){
+  assert.equal(table,'admin_billing_profile')
+  const filters=[]
+  let write
+  const q={
+   select(selection){if(write)assert.equal(selection,'singleton');return q},
+   eq(k,v){filters.push([k,v]);return q},
+   async maybeSingle(){return {data:options.missing?null:profile,error:null}},
+   insert(values){write=values;return q},
+   update(values){write=values;return q},
+   retry(on){transport.push(on);return q},
+   abortSignal(signal){transport.push(signal);return q},
+   then(ok,fail){writes.push({write,filters});return Promise.resolve({data,error:options.error??null}).then(ok,fail)},
+  }
+  return q
+ }}
+ return {access:{ok:true,user,db},refresh,writes,transport,async run(action,extra={}){
+  const form=new FormData()
+  for(const [k,v] of Object.entries({...fields,version:options.missing?'':revision,...extra}))form.set(k,v)
+  globalThis.billingReceipt=this
+  try{return await action(form)}finally{delete globalThis.billingReceipt}
+ }}
+}
+test('billing create, edit and approval require one confirmed organisation row before refreshing',async()=>{
+ for(const [action,options] of [[save,{missing:true}],[save,{}],[approve,{}]])for(const [data,verified] of [
+  [[{singleton:true}],true],[[{singleton:false}],false],[[{singleton:'true'}],false],[[{}],false],[[],false],
+ ]){
+  const f=fixture(data,options)
+  if(verified)await f.run(action)
+  else await assert.rejects(f.run(action),{cause:'platform_operation_unknown'})
+  assert.equal(f.writes.length,1)
+  const [{write,filters}]=f.writes
+  if(options.missing){assert.equal(write.singleton,true);assert.deepEqual(filters,[])}
+  else assert.deepEqual(filters,[['singleton',true],['updated_at',revision]])
+  if(action===approve)assert.equal(write.approved_by,actor)
+  assert.deepEqual(f.transport,[false,f.transport[1]])
+  assert.ok(f.transport[1] instanceof AbortSignal)
+  assert.equal(f.refresh.length,verified?2:0)
+ }
+})
+test('billing approval remains Admin only, stale revisions and explicit SQL denials are not retried',async()=>{
+ for(const [options,form,writes] of [[{staff:true},{},0],[{},{version:'old'},0],[{error:{code:'42501'}},{},1]]){
+  const f=fixture(null,options)
+  await assert.rejects(f.run(approve,form),{message:'REDIRECT:/portals/administration/modules/settings?billing=error'})
+  assert.equal(f.writes.length,writes)
+  assert.deepEqual(f.refresh,[])
+ }
+})
