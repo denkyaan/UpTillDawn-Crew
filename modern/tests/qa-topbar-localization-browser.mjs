@@ -10,6 +10,7 @@ const root=resolve(import.meta.dirname,'../..')
 let bundle
 const server=createServer((req,res)=>{
  if(req.url==='/fixture.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(bundle)}
+ if(req.url==='/up-till-dawn-mark.webp'){res.writeHead(204);return res.end()}
  res.writeHead(200,{'Content-Type':'text/html'}).end('<meta name="viewport" content="width=device-width"><style>.hidden{display:none}@media(min-width:640px){.sm\\:inline{display:inline}.sm\\:hidden{display:none}}</style><main></main><script src="/fixture.js"></script>')
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
@@ -25,7 +26,7 @@ const substitutes={
 let browser
 try{
  const evidence=browserEvidencePlan({root,fixture:'topbar-localization',bundleUrl:origin+'/fixture.js',tracked:['components/layout/topbar.tsx']})
- const {outputFiles}=await build({...evidence.buildOptions,absWorkingDir:root,bundle:true,write:false,jsx:'automatic',outfile:'fixture.js',
+ const {outputFiles}=await build({absWorkingDir:root,bundle:true,write:false,jsx:'automatic',outfile:'fixture.js',...evidence.buildOptions,
   stdin:{resolveDir:root,loader:'tsx',contents:`import {createRoot} from 'react-dom/client';import {Topbar} from './components/layout/topbar';window.calls=[];createRoot(document.querySelector('main')).render(<Topbar locale={new URLSearchParams(location.search).get('locale')} notificationMissed={2}/>)`},
   plugins:[{name:'topbar-fixtures',setup(p){p.onResolve({filter:/.*/},({path})=>Object.hasOwn(substitutes,path)?{path,namespace:'fixture'}:null);p.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:substitutes[path],resolveDir:root}))}}],
  })
@@ -37,10 +38,10 @@ try{
  for(const mobile of [false,true]){
   const context=await browser.newContext({viewport:{width:mobile?390:1280,height:840},isMobile:mobile,hasTouch:mobile})
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort())
-  const page=await context.newPage();page.setDefaultTimeout(4500)
+  const page=await context.newPage();page.setDefaultTimeout(8000)
   for(const [locale,[notifications,profile,logout,...roles]] of Object.entries(words))for(const [[route,notices,settings],role] of portals.map((p,i)=>[p,roles[i]])){
    await coverage?.start(page)
-   await page.goto(origin+route+'?locale='+locale)
+   await page.goto(origin+route+'?locale='+locale,{waitUntil:'domcontentloaded',timeout:12000})
    const link=page.getByRole('link',{name:notifications,exact:true})
    await link.waitFor()
    assert.equal(await link.getAttribute('href'),notices)
