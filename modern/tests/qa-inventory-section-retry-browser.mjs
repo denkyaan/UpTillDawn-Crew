@@ -60,7 +60,7 @@ try{
      key==='events'?(readMode==='missing-event'?[]:[{id:event,name:'Fixture event',status:'published'},...(includeSecond&&readMode!=='partial-event'?[{id:secondEvent,name:'Fixture second event',status:'published'}]:[])]):
      key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture event workplace',is_active:true},...(includeSecond?[{id:secondWorkplace,event_id:secondEvent,name:'Fixture second workplace',is_active:true}]:[])]:
      key==='inventory_items'&&loc.searchParams.get('select')?.includes('asset_code')?
-       [{id:'693ee24d-b568-4733-adc1-abdc6488adac',workplace_id:workplace,name:'Fixture material',category:'Test',total_quantity:3,available_quantity:3,issued_quantity:0,damaged_quantity:0,missing_quantity:0,item_kind:'consumable'}]:
+       readMode==='malformed-materials'?[null]:[{id:'693ee24d-b568-4733-adc1-abdc6488adac',workplace_id:workplace,name:'Fixture material',category:'Test',total_quantity:3,available_quantity:3,issued_quantity:0,damaged_quantity:0,missing_quantity:0,item_kind:'consumable'}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(value))value=value[0]??null
     return r.fulfill({json:value,headers})
@@ -80,7 +80,8 @@ try{
    assert.equal(await retryWorkplace.count(),0)
    console.log('PASS workplace failure, localized retry and preserved event/filter',locale,mobile?'mobile':'desktop')
 
-   readMode='materials'
+   for(const failure of ['malformed-materials','materials']){
+   readMode=failure
    await page.goto(target,{waitUntil:'domcontentloaded'})
    await retryMaterial.getByRole('status').waitFor()
    assert.equal(await workplaceHeading.count(),1)
@@ -95,7 +96,8 @@ try{
    assert.equal(await retryMaterial.count(),0)
    await material.first().waitFor()
    assert.equal(unexpectedActions,0)
-   console.log('PASS material failure not reported as zero, same-route retry without write',locale,mobile?'mobile':'desktop')
+   console.log('PASS material failure not reported as zero, same-route retry without write',failure,locale,mobile?'mobile':'desktop')
+   }
    for(const partial of [false,true]){
     readMode=partial?'partial-event':'missing-event'
     includeSecond=partial

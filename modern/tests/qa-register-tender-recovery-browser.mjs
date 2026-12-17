@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
+import {resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
-const root=fileURLToPath(new URL('../../',import.meta.url))
+const root=resolve(fileURLToPath(new URL('../../',import.meta.url)))
 const fixture=`
 import {createRoot} from "react-dom/client"
 import {StaffRegisterStation} from "./components/crew/staff-register-shift"
@@ -37,9 +39,8 @@ const transport={
 }
 createRoot(document.getElementById("app")).render(<StaffRegisterStation actorId={id(4)} {...{scope,locale,loadCatalogue,transport}}/>)
 `
-const buildResult=await build({absWorkingDir:root,stdin:{contents:fixture,loader:'tsx',resolveDir:root},
- bundle:true,write:false,format:'esm',jsx:'automatic',outdir:'fixture',target:'esnext'})
-const output=suffix=>buildResult.outputFiles.find(file=>file.path.endsWith(suffix))?.text??''
+let outputFiles
+const output=suffix=>outputFiles.find(file=>file.path.endsWith(suffix))?.text??''
 const server=createServer((req,res)=>{
  if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(output('.js'))}
  if(req.url==='/fixture.css'){res.setHeader('content-type','text/css');return res.end(output('.css'))}
@@ -54,6 +55,13 @@ const labels={
 }
 let browser
 try{
+ const origin='http://127.0.0.1:'+server.address().port
+ const plan=browserEvidencePlan({root,fixture:'staff-register-tender-recovery',bundleUrl:origin+'/fixture.js',
+  tracked:['components/crew/use-staff-register.ts','components/crew/staff-register-shift.tsx','lib/venue/register-checkout-intent.ts']})
+ ;({outputFiles}=await build({absWorkingDir:root,stdin:{contents:fixture,loader:'tsx',resolveDir:root},
+  bundle:true,write:false,format:'esm',jsx:'automatic',target:'esnext',
+  ...(plan.buildOptions.outfile?plan.buildOptions:{outdir:'fixture'})}))
+ const evidence=plan.track(outputFiles)
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const matrix=Object.entries(labels).flatMap(([locale,words])=>['bar','tokens','merch'].flatMap(station=>
   [false,true].map(mobile=>({locale,words,station,mobile}))))
@@ -63,7 +71,8 @@ try{
   try{
    const page=await context.newPage()
    page.setDefaultTimeout(5000)
-   await page.goto('http://127.0.0.1:'+server.address().port+'/?station='+station+'&locale='+locale)
+   await evidence?.start(page)
+   await page.goto(origin+'/?station='+station+'&locale='+locale)
    const button=(name)=>page.getByRole('button',{name,exact:typeof name==='string'})
    const tile=station==='tokens'?button(/10[.,]00/):button(/^Fixture item/)
    const beforeTender=()=>button(station==='tokens'?pay:station==='bar'?verifyBar:cash)
@@ -112,10 +121,12 @@ try{
    await recovery.getByRole('button').click()
    await tile.waitFor()
    assert.equal(await attempts(),1,'interrupted tender recovery does not submit')
+   await evidence?.finish(page)
    console.log('PASS',station,locale,mobile?'mobile':'desktop')
   }catch(error){throw new Error([station,locale,mobile?'mobile':'desktop'].join(' '),{cause:error})}
   finally{await context.close()}
  }
+ evidence?.write()
 }finally{
  await browser?.close()
  await new Promise(resolve=>server.close(resolve))

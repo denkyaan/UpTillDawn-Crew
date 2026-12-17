@@ -18,3 +18,22 @@ export function joinInventoryWorkplaceEvents<W extends {event_id:string},E exten
  })
  return {rows,incomplete}
 }
+
+// A missing count is not zero stock. Suppress the material panel until its
+// scoped read is complete; independent workplace and document reads stay up.
+type MaterialRow={
+ id:string;workplace_id:string|null;name:string;item_kind:string
+ total_quantity:number;available_quantity:number;issued_quantity:number;damaged_quantity:number;missing_quantity:number
+}
+export function confirmInventoryMaterialRows(value:unknown,workplaceIds:readonly string[]):MaterialRow[]|null{
+ if(!Array.isArray(value))return null
+ const scope=new Set(workplaceIds),ids=new Set<string>()
+ for(const row of value){
+  if(!row||typeof row.id!=='string'||!row.id||ids.has(row.id)||typeof row.workplace_id!=='string'||!scope.has(row.workplace_id)||
+   typeof row.name!=='string'||(row.item_kind!=='asset'&&row.item_kind!=='consumable')||
+   ![row.total_quantity,row.available_quantity,row.issued_quantity,row.damaged_quantity,row.missing_quantity]
+    .every(quantity=>Number.isSafeInteger(quantity)&&quantity>=0))return null
+  ids.add(row.id)
+ }
+ return value
+}

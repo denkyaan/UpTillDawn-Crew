@@ -7,7 +7,7 @@ import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import { WorkplaceInventoryMaterials, type WorkplaceInventoryMaterial } from '@/components/crew/workplace-inventory-materials'
 import { requestUiLocale } from '@/lib/server-locale'
 import { withRequestDeadline } from '@/lib/request-deadline'
-import {joinInventoryWorkplaceEvents} from '@/lib/crew/inventory-event-join'
+import {confirmInventoryMaterialRows,joinInventoryWorkplaceEvents} from '@/lib/crew/inventory-event-join'
 import {
   CatalogReadRetry,
   WorkplaceCatalogInventory,
@@ -107,8 +107,9 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
     catalogReads,
   ])
   const catalogLoadError=catalog?.some(result=>result?.error||!Array.isArray(result?.data))
-  const materialLoadError=!!materialResult?.error||!Array.isArray(materialResult?.data)
-  const materials=(Array.isArray(materialResult?.data)?materialResult.data:[]) as WorkplaceInventoryMaterial[]
+  const materialRows=materialResult?.error?null:confirmInventoryMaterialRows(materialResult?.data,workplaceIds)
+  const materialLoadError=materialRows===null
+  const materials=(materialRows??[]) as WorkplaceInventoryMaterial[]
 
 
   return <main className="space-y-6 p-4 pb-28 md:p-8">
