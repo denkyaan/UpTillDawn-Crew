@@ -2,6 +2,8 @@
 
 import {operationalClock} from '@/lib/events/operational-clock'
 import {confirmedStaffCapacity} from '@/lib/events/staff-capacity'
+import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
+import {withRequestDeadline} from '@/lib/request-deadline'
 
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {useEffect,useMemo,useState,type FormEvent} from "react"
@@ -15,13 +17,20 @@ import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/li
 
 type EventRow={id:string;name:string;venue:string|null;address:string|null;start_at:string;end_at:string;registration_deadline:string|null;max_joiners:number|null;status:string}
 type Availability={event_id:string;response:string;setup_available:boolean|null;breakdown_available:boolean|null}
-type Emergency={event_id:string;emergency_number:string|null;first_aid_contact:string|null;security_contact:string|null;assembly_point:string|null;procedure:string|null;updated_at:string|null}
+type EmergencyState={key:string;rows:ReturnType<typeof observeEventEmergencyRead>}
 type Document={id:string;title:string;kind:string;description:string|null;file_name:string;file_size_bytes:number|null;storage_path:string;offline_critical:boolean;audience:string;workplace_id:string|null}
 const textCopy={
  nl:{linkUnavailable:"Documentlink niet beschikbaar. Probeer opnieuw.",linkLoading:"Documentlink laden…",title:"Evenementen",subtitle:"Bekijk evenementen, bevestig je beschikbaarheid en open briefings en documenten.",loading:"Evenementen laden…",retry:"Opnieuw proberen",error:"Evenementen konden niet worden geladen.",none:"Geen evenementen beschikbaar.",unknown:"Locatie nog niet ingesteld",future:"Toekomstig",ongoing:"LOPEND",assigned:"Toegewezen",deadline:"Aanmelddeadline",expired:"Aanmelddeadline verstreken. Je kunt dit evenement nog bekijken, maar niet meer joinen.",capacityLimit:"Maximaal {limit} bevestigde deelnemers",capacity:"Maximum aantal bevestigde deelnemers bereikt. Als er een plaats vrijkomt, krijgt de wachtlijst voorrang.",availability:"Beschikbaarheid bevestigen",event:"Evenement",setup:"Opbouw",breakdown:"Afbouw",yes:"Ja",no:"Nee",save:"BESCHIKBAARHEID OPSLAAN",cancel:"IK KAN TOCH NIET",cancelQuestion:"Kun je toch niet meer deelnemen? Afmelden blijft mogelijk na de aanmelddeadline.",cancelReason:"Reden van afmelding",reasonHint:"Geef kort aan waarom je niet meer kunt deelnemen.",briefing:"Briefing",chat:"Chats openen",timesheets:"Werkstaten",command:"COMMAND CENTER",emergency:"Noodinformatie",docs:"Documenten",noDocs:"Geen toegankelijke documenten voor dit evenement.",open:"OPENEN",offline:"OFFLINE BELANGRIJK",loadDocs:"Documenten laden…",docError:"Documenten konden niet worden geladen.",recheck:"Vernieuwen",closedChat:"Na afloop blijft de eventchat beschikbaar tot",saveFailed:"Beschikbaarheid kon niet worden opgeslagen.",saving:"Opslaan…"},
  fr:{linkUnavailable:"Lien du document indisponible. Réessayez.",linkLoading:"Chargement du lien du document…",title:"Événements",subtitle:"Consultez les événements, confirmez vos disponibilités et ouvrez briefings et documents.",loading:"Chargement des événements…",retry:"Réessayer",error:"Impossible de charger les événements.",none:"Aucun événement disponible.",unknown:"Lieu à définir",future:"À venir",ongoing:"EN COURS",assigned:"Affecté",deadline:"Date limite d'inscription",expired:"La date limite est passée. Vous pouvez consulter l'événement, mais plus vous inscrire.",capacityLimit:"Maximum de {limit} participants confirmés",capacity:"Nombre maximum de participants confirmé. La liste d'attente est prioritaire.",availability:"Confirmer les disponibilités",event:"Événement",setup:"Montage",breakdown:"Démontage",yes:"Oui",no:"Non",save:"ENREGISTRER LA DISPONIBILITÉ",cancel:"JE NE PEUX PLUS",cancelQuestion:"Vous ne pouvez plus participer ? Le désistement reste possible.",cancelReason:"Motif du désistement",reasonHint:"Expliquez brièvement votre désistement.",briefing:"Briefing",chat:"Ouvrir les chats",timesheets:"Feuilles de temps",command:"CENTRE DE COMMANDE",emergency:"Informations d'urgence",docs:"Documents",noDocs:"Aucun document accessible pour cet événement.",open:"OUVRIR",offline:"IMPORTANT HORS LIGNE",loadDocs:"Chargement des documents…",docError:"Impossible de charger les documents.",recheck:"Actualiser",closedChat:"Le chat reste disponible jusqu'au",saveFailed:"Impossible d'enregistrer la disponibilité.",saving:"Enregistrement…"},
  en:{linkUnavailable:"Document link unavailable. Try again.",linkLoading:"Loading document link…",title:"Events",subtitle:"See events, confirm availability and open briefings and documents.",loading:"Loading events…",retry:"Try again",error:"Could not load events.",none:"No events available.",unknown:"Venue not set",future:"Upcoming",ongoing:"LIVE",assigned:"Assigned",deadline:"Registration deadline",expired:"Registration deadline has passed. You can still view this event, but cannot join.",capacityLimit:"Up to {limit} confirmed participants",capacity:"Maximum confirmed participants reached. The waitlist takes priority.",availability:"Confirm availability",event:"Event",setup:"Setup",breakdown:"Breakdown",yes:"Yes",no:"No",save:"SAVE AVAILABILITY",cancel:"I CANNOT ATTEND",cancelQuestion:"No longer able to attend? You can still cancel after the deadline.",cancelReason:"Cancellation reason",reasonHint:"Briefly explain why you cannot attend.",briefing:"Briefing",chat:"Open chats",timesheets:"Timesheets",command:"COMMAND CENTER",emergency:"Emergency information",docs:"Documents",noDocs:"No accessible documents for this event.",open:"OPEN",offline:"OFFLINE IMPORTANT",loadDocs:"Loading documents…",docError:"Could not load documents.",recheck:"Refresh",closedChat:"Event chat stays available until",saveFailed:"Could not save availability.",saving:"Saving…"},
  de:{linkUnavailable:"Dokumentlink nicht verfügbar. Versuche es erneut.",linkLoading:"Dokumentlink wird geladen…",title:"Veranstaltungen",subtitle:"Veranstaltungen ansehen, Verfügbarkeit bestätigen und Briefings und Dokumente öffnen.",loading:"Veranstaltungen werden geladen…",retry:"Erneut versuchen",error:"Veranstaltungen konnten nicht geladen werden.",none:"Keine Veranstaltungen verfügbar.",unknown:"Ort noch nicht festgelegt",future:"Bevorstehend",ongoing:"LÄUFT",assigned:"Zugewiesen",deadline:"Anmeldefrist",expired:"Die Anmeldefrist ist abgelaufen. Du kannst das Event noch sehen, dich aber nicht mehr anmelden.",capacityLimit:"Höchstens {limit} bestätigte Teilnehmende",capacity:"Maximale Teilnehmerzahl erreicht. Die Warteliste hat Vorrang.",availability:"Verfügbarkeit bestätigen",event:"Veranstaltung",setup:"Aufbau",breakdown:"Abbau",yes:"Ja",no:"Nein",save:"VERFÜGBARKEIT SPEICHERN",cancel:"ICH KANN DOCH NICHT",cancelQuestion:"Du kannst nicht mehr teilnehmen? Eine Absage bleibt möglich.",cancelReason:"Absagegrund",reasonHint:"Erkläre kurz, warum du nicht teilnehmen kannst.",briefing:"Briefing",chat:"Chats öffnen",timesheets:"Stundenzettel",command:"KOMMANDOZENTRALE",emergency:"Notfallinformationen",docs:"Dokumente",noDocs:"Keine zugänglichen Dokumente für diese Veranstaltung.",open:"ÖFFNEN",offline:"OFFLINE WICHTIG",loadDocs:"Dokumente werden geladen…",docError:"Dokumente konnten nicht geladen werden.",recheck:"Aktualisieren",closedChat:"Eventchat verfügbar bis",saveFailed:"Verfügbarkeit konnte nicht gespeichert werden.",saving:"Speichern…"},
+} as const
+
+const emergencyReadCopy={
+ nl:['Noodinformatie laden…','Noodinformatie kon niet worden geladen.'],
+ fr:['Chargement des informations d’urgence…','Impossible de charger les informations d’urgence.'],
+ en:['Loading emergency information…','Emergency information could not be loaded.'],
+ de:['Notfallinformationen werden geladen…','Notfallinformationen konnten nicht geladen werden.'],
 } as const
 
 const documentLinkTtlSeconds=600
@@ -185,7 +194,8 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
  const [events,setEvents]=useState<EventRow[]>([])
  const [assigned,setAssigned]=useState<Map<string,boolean>>(new Map())
  const [availability,setAvailability]=useState<Availability[]>([])
- const [emergency,setEmergency]=useState<Emergency[]>([])
+ const [emergency,setEmergency]=useState<EmergencyState|null>(null)
+ const [emergencyRetry,setEmergencyRetry]=useState(0)
  const [counts,setCounts]=useState<Map<string,number>>(new Map())
  const [loading,setLoading]=useState(true)
  const [error,setError]=useState(false)
@@ -200,16 +210,15 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
     const signal=browserTimeoutSignal(14_000)
     // These remain per-user RLS-protected requests: no elevated API keys and
     // no route-specific Worker SSR, only the verified server layout.
-    const [ev,mem,sh,avail,info]=await boundedQueries([
+    const [ev,mem,sh,avail]=await boundedQueries([
      db.from("events").select("id,name,venue,address,start_at,end_at,registration_deadline,max_joiners,status").order("start_at").abortSignal(signal),
      db.from("event_members").select("event_id").eq("user_id",userId).abortSignal(signal),
      db.from("shifts").select("event_id").eq("user_id",userId).neq("status","cancelled").neq("response_status","declined").abortSignal(signal),
      db.from("event_availability").select("event_id,response,setup_available,breakdown_available").eq("user_id",userId).abortSignal(signal),
-     db.from("event_emergency_information").select("event_id,emergency_number,first_aid_contact,security_contact,assembly_point,procedure,updated_at").abortSignal(signal),
     ],2)
-    if(ev.error||mem.error||sh.error||avail.error||info.error||
+    if(ev.error||mem.error||sh.error||avail.error||
      !Array.isArray(ev.data)||!Array.isArray(mem.data)||!Array.isArray(sh.data)||
-     !Array.isArray(avail.data)||!Array.isArray(info.data))throw Error("RLS events unavailable")
+     !Array.isArray(avail.data))throw Error("RLS events unavailable")
     if(!alive)return
     const m=new Map([...(sh.data??[]).map(x=>[x.event_id,false] as const),...(mem.data??[]).map(x=>[x.event_id,true] as const)])
     const n=Date.now()
@@ -217,7 +226,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
     setEvents(visible)
     setAssigned(m)
     setCounts(new Map())
-    setAvailability(avail.data??[]);setEmergency(info.data??[])
+    setAvailability(avail.data??[])
     setLoading(false);setError(false)
     // An unavailable aggregate does not block the rest of Events, and is
     // deliberately not shown as zero. Load all limited cards in one request.
@@ -232,6 +241,23 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
   })()
   return()=>{alive=false}
  },[db,userId,revision])
+ const emergencyKey=JSON.stringify([userId,revision,emergencyRetry])
+ const essentialReady=!loading&&!error&&events.length>0
+ useEffect(()=>{
+  if(!essentialReady)return
+  const controller=new AbortController()
+  void withRequestDeadline(6000,async signal=>{
+   const result=await db.from("event_emergency_information")
+    .select("event_id,emergency_number,first_aid_contact,security_contact,assembly_point,procedure,updated_at").abortSignal(signal)
+   return observeEventEmergencyRead(result)
+  },controller.signal).then(rows=>{
+   if(!controller.signal.aborted)setEmergency({key:emergencyKey,rows})
+  }).catch(()=>{
+   if(!controller.signal.aborted)setEmergency({key:emergencyKey,rows:null})
+  })
+  return()=>controller.abort()
+ },[db,emergencyKey,essentialReady])
+ const emergencyResult=essentialReady&&emergency?.key===emergencyKey?emergency:undefined
  const t=textCopy[locale]
  const sorted=useMemo(()=>[...events].sort((a,b)=>Number(b.id===focusEvent)-Number(a.id===focusEvent)||Date.parse(a.start_at)-Date.parse(b.start_at)),[events,focusEvent])
  const date=(iso:string)=>operationalClock(iso,locale)
@@ -245,7 +271,7 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
    const started=nowMs>0&&nowMs>=Date.parse(event.start_at)
    const ended=nowMs>0&&nowMs>Date.parse(event.end_at)
    const isExpanded=expanded.get(event.id)??(event.id===focusEvent)
-   const info=emergency.find(x=>x.event_id===event.id)
+   const info=emergencyResult?.rows?.get(event.id.toLowerCase())
    const confirmed=counts.get(event.id)
    return <details key={event.id} open={isExpanded} onToggle={e=>{
       const open=e.currentTarget.open
@@ -263,12 +289,15 @@ export function StaffEventsClient({userId,focusEvent}:{userId:string;focusEvent?
       <Link prefetch={false} href={"/timesheets?event="+encodeURIComponent(event.id)} className="rounded-lg border px-3 py-2">{t.timesheets}</Link>
       {assignedToEvent?<Link prefetch={false} href={"/briefings?event="+encodeURIComponent(event.id)} className="rounded-lg border px-3 py-2">{t.briefing}</Link>:null}
      </nav>
-     <EmergencyInformationPanel compact canEdit={false} locale={locale} info={{
+     {emergencyResult?.rows?<EmergencyInformationPanel compact canEdit={false} locale={locale} info={{
        eventId:event.id,eventName:event.name,eventAddress:event.address||"",
        emergencyNumber:info?.emergency_number||"",firstAidContact:info?.first_aid_contact||null,
        securityContact:info?.security_contact||null,assemblyPoint:info?.assembly_point||null,
        procedure:info?.procedure||null,updatedAt:info?.updated_at||null,
-     }}/>
+     }}/>:<section className="space-y-2 rounded-xl border p-3" data-no-translate>
+      <p role="status">{emergencyReadCopy[locale][emergencyResult?1:0]}</p>
+      {emergencyResult&&<button type="button" className="underline" onClick={()=>setEmergencyRetry(n=>n+1)}>{t.retry}</button>}
+     </section>}
      <EventDocuments eventId={event.id} locale={locale}/>
      <AvailabilityForm key={event.id+revision} event={event} nowMs={nowMs} ready={!error&&!loading} member={assigned.get(event.id)===true}
        previous={availability.find(a=>a.event_id===event.id)} locale={locale}
