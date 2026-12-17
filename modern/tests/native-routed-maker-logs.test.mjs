@@ -20,7 +20,7 @@ const empty={errors:[],audit:[],recovery:[]}
 const saved={audit:[{id:key(4),action:'fixture',entity_type:'event',created_at:'2026-01-01T10:00:00Z'}],
  recovery:[{id:key(3),check_type:'fixture',status:'complete',checked_at:'2026-01-01T10:00:00Z'}],errors:[{id:key(2),error_name:'TypeError',route:'/events',
  error_message:'Synthetic report',status:'open',reported_count:1,created_at:'2026-01-01T10:00:00Z'}]}
-function fixture(t,{snapshot=empty,validSession=true,owner=true,readSnapshot,logout,readClaims}={}){
+function fixture(t,{snapshot=empty,validSession=true,owner=true,readSnapshot,logout,readClaims,sessionCheck}={}){
  const previous=globalThis.fetch
  const calls=[]
  globalThis.fetch=async (input,init)=>{
@@ -31,7 +31,7 @@ function fixture(t,{snapshot=empty,validSession=true,owner=true,readSnapshot,log
   const name=url.pathname.split('/').at(-1)
   calls.push(name)
   if(url.pathname==='/auth/v1/user')return readClaims?readClaims():Response.json({id:actor,app_metadata:{},user_metadata:{}})
-  if(name==='upt_current_session_context')return Response.json([{id:actor,role:'staff',
+  if(name==='upt_current_session_context')return sessionCheck?.()??Response.json([{id:actor,role:'staff',
    approved:true,account_blocked:false,is_owner:owner}])
   if(name==='upt_current_is_owner')return Response.json(owner)
   if(name==='upt_god_login_owner')return Response.json(makerToken)
@@ -149,4 +149,17 @@ test('a late identity reply after disconnect never opens a Maker session',{timeo
  }finally{release()}
  await new Promise(resolve=>setImmediate(resolve))
  assert.deepEqual(f.calls,['user'])
+})
+
+test('a Main session backend outage does not tell Maker to sign in or start any protected reads',async t=>{
+ const f=fixture(t,{sessionCheck:()=>Response.json({message:'private fixture outage'},{status:503})})
+ for(const path of [original,'/api/god/preview-role','/api/god/automation-rules']){
+  const response=await f.request(path)
+  assert.equal(response.status,503)
+  assert.match(response.headers.get('cache-control'),/no-store/)
+  const {error}=await response.json()
+  assert.match(error,/tijdelijk/)
+  assert.doesNotMatch(error,/aan bij|fixture/)
+ }
+ assert.deepEqual(f.calls,Array(3).fill('upt_current_session_context'))
 })

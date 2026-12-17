@@ -16,7 +16,7 @@ const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(
  access_token:token,refresh_token:'fixture-refresh',expires_at:exp,
  user:{id:actor,app_metadata:{},user_metadata:{}}})
 const path='/api/error-reports'
-function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false}={}){
+function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck}={}){
  const previous=globalThis.fetch
  const jobs=[], calls=[]
  let finish, saved=false
@@ -27,7 +27,7 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailur
   assert.equal(req.headers.get('authorization'),'Bearer '+token)
   const name=url.pathname.split('/').at(-1)
   calls.push(name)
-  if(name==='upt_current_session_context')return Response.json([{id:actor,role:'staff',
+  if(name==='upt_current_session_context')return sessionCheck?.(req)??Response.json([{id:actor,role:'staff',
    approved:true,account_blocked:false,is_owner:false}])
   if(name==='upt_is_approved')return Response.json(approved)
   if(name==='upt_report_client_error'){
@@ -55,8 +55,8 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailur
  }
  t.after(()=>{globalThis.fetch=previous})
  const ctx={waitUntil(job){jobs.push(job);if(scheduleFailure)throw Error("fixture scheduler offline")}}
- const call=(method,withCookie=true)=>app.fetch(new Request(MAIN_ORIGIN+path+(method==='GET'?'?id='+id:''),{
-  method,headers:{...(withCookie?{Cookie:cookie}:{}),Origin:MAIN_ORIGIN,'Content-Type':'application/json'},
+ const call=(method,withCookie=true,signal)=>app.fetch(new Request(MAIN_ORIGIN+path+(method==='GET'?'?id='+id:''),{
+  method,signal,headers:{...(withCookie?{Cookie:cookie}:{}),Origin:MAIN_ORIGIN,'Content-Type':'application/json'},
   ...(method==='POST'?{body:JSON.stringify({route:'/events',errorMessage:'Synthetic event form failure'})}:{})
  }),env,ctx)
  return {call,calls,jobs,finish:()=>finish}
@@ -118,4 +118,43 @@ test('signed Main acknowledgement survives an unavailable background scheduler',
  assert.deepEqual(f.calls.filter(name=>name==='upt_report_client_error'),['upt_report_client_error'])
  await Promise.all(f.jobs)
  assert.deepEqual(f.calls.filter(name=>name==='upt_claim_error_report_ai'),['upt_claim_error_report_ai'])
+})
+
+for(const [label,body,backendStatus,status] of [
+ ['gateway unavailable',{message:'private fixture detail'},502,503],
+ ['backend busy without replay',{message:'private fixture detail'},503,503],
+ ['missing response shape',null,200,503],
+ ['invalid session row',[{id:actor}],200,503],
+ ['multiple session rows',Array(2).fill({id:actor,role:'staff',approved:true,account_blocked:false,is_owner:false}),200,503],
+ ['no session rows',[],200,401],
+ ['explicit unauthenticated response',{message:'fixture session expired'},401,401],
+])test('Main Error AI does not proceed when the session check returns '+label,async t=>{
+ const f=fixture(t,{sessionCheck:()=>Response.json(body,{status:backendStatus})})
+ for(const method of ['GET','POST']){
+  const response=await f.call(method)
+  assert.equal(response.status,status)
+  const error=(await response.json()).error
+  if(status===503)assert.match(error,/tijdelijk/)
+  else assert.equal(error,'Aanmelden vereist.')
+  assert.doesNotMatch(error,/fixture/)
+ }
+ assert.deepEqual(f.calls,['upt_current_session_context','upt_current_session_context'])
+ assert.deepEqual(f.jobs,[])
+})
+
+test('interrupted Main session check does not read or write an Error AI report',async t=>{
+ const parent=new AbortController()
+ let ready,release
+ const started=new Promise(resolve=>{ready=resolve})
+ const pending=new Promise(resolve=>{release=resolve})
+ const f=fixture(t,{sessionCheck(req){ready(req.signal);return pending}})
+ const response=f.call('GET',true,parent.signal)
+ const signal=await started
+ parent.abort()
+ const late=setTimeout(()=>release(Response.json([])),30)
+ try{
+  assert.equal((await response).status,503)
+  assert.equal(signal.aborted,true)
+  assert.deepEqual(f.calls,['upt_current_session_context'])
+ }finally{clearTimeout(late);release(Response.json([]))}
 })

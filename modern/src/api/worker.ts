@@ -1,3 +1,4 @@
+import {GOD_SESSION_UNAVAILABLE,SIGNED_ACCESS_UNAVAILABLE} from '../../../lib/god-session-check.ts'
 import {withRequestDeadline} from '../../../lib/request-deadline.ts'
 import type {ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {briefingAccessUnavailable,readBriefingAccess} from '../../../lib/briefing-session.ts'
@@ -161,7 +162,7 @@ for(const path of [
 ] as const){
  app.get(path,async c=>{
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return c.json({error:actor.status===401?"Meld opnieuw aan bij God Mode.":GOD_SESSION_UNAVAILABLE},actor.status,{"Cache-Control":"no-store"})
   return attachSourceCookies(await makerReadResponse(
    actor.db as unknown as ReadDb,c.req.raw,actor.cookieHeader,path as GodReadPath),actor)
  })
@@ -172,7 +173,7 @@ for(const path of [
 for(const path of ["/api/god/logs","/api/god/platform-logs","/api/god/cloudflare-logs"] as const){
  app.get(path,async c=>{
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return c.json({error:actor.status===401?"Meld opnieuw aan bij God Mode.":GOD_SESSION_UNAVAILABLE},actor.status,{"Cache-Control":"no-store"})
   return attachSourceCookies(await makerObservabilityResponse(
    actor.db,c.req.raw,actor.cookieHeader,c.env,path
   ),actor)
@@ -279,7 +280,7 @@ app.post("/api/weeztix/scan",async c=>{
 
 app.get("/api/error-reports",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Aanmelden vereist."},actor.status)
+ if(!actor.ok)return c.json({error:actor.status===401?"Aanmelden vereist.":SIGNED_ACCESS_UNAVAILABLE},actor.status,{"Cache-Control":"no-store"})
  return attachSourceCookies(await userErrorReportReadResponse(
   actor.db as unknown as ReadDb,c.req.raw),actor)
 })
@@ -474,7 +475,7 @@ app.post("/api/error-reports",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Aanmelden vereist."},actor.status)
+ if(!actor.ok)return c.json({error:actor.status===401?"Aanmelden vereist.":SIGNED_ACCESS_UNAVAILABLE},actor.status,{"Cache-Control":"no-store"})
  let schedule:((job:Promise<unknown>)=>void)|undefined
  try{const runtime=c.executionCtx;schedule=job=>runtime.waitUntil(job)}catch{}
  return attachSourceCookies(await nativeUserErrorReportPost(

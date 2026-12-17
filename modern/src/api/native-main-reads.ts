@@ -3,6 +3,7 @@
 // upt_current_session_context check. A cookie alone is NOT authorization.
 import {createServerClient,parseCookieHeader,serializeCookieHeader} from "@supabase/ssr"
 import {isActive,parseIdentity,type VerifiedIdentity} from "../shared/identity.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmedPushUnreadCount} from "../../../lib/push-security.ts"
 
 import {runtimeForRequest,type RuntimeEnvironment} from "./runtime-scope.ts"
@@ -42,9 +43,14 @@ export async function sourceReadSession(request:Request,env:Environment):Promise
   })
   // Server-signed identity and user-scoped RLS, identical to getCurrentUser()
   // on the original Main. No service-role key or client-supplied identity.
-  const {data,error}=await db.rpc("upt_current_session_context")
-  const identity=parseIdentity(Array.isArray(data)?data[0]:null)
-  if(error||!identity||!isActive(identity))return {ok:false,status:401}
+  const {data,error,status}=await withRequestDeadline(4500,signal=>
+   db.rpc("upt_current_session_context").retry(false).abortSignal(signal),request.signal)
+  if(error)return {ok:false,status:status===401||status===403?401:503}
+  if(!Array.isArray(data)||data.length>1)return {ok:false,status:503}
+  if(!data.length)return {ok:false,status:401}
+  const identity=parseIdentity(data[0])
+  if(!identity)return {ok:false,status:503}
+  if(!isActive(identity))return {ok:false,status:401}
   return {ok:true,db,identity,cookieHeader,setCookies}
  }catch{return {ok:false,status:503}}
 }
