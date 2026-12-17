@@ -182,7 +182,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     }
     const [
       {data:events},
-      {data:memberships},
+      {data:memberships,error:membershipsError},
       {data:shifts,error:shiftsError},
       {data:responsibleAssignments,error:responsibleAssignmentsError},
       chatRead,
@@ -197,7 +197,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     applyBadgeReads(chatRead,notificationRead)
 
     const eventRows=events||[]
-    const assignedIds=new Set([...(memberships||[]),...(shifts||[]),...(responsibleAssignments||[])].map(row=>row.event_id))
+    // An unconfirmed membership list must not block an independently confirmed shift.
+    const memberRows=!membershipsError&&Array.isArray(memberships)&&
+      memberships.every(row=>typeof row?.event_id==="string"&&row.event_id.length>0)?memberships:[]
+    const assignedIds=new Set([...memberRows,...(shifts||[]),...(responsibleAssignments||[])].map(row=>row.event_id))
     const nowMs=now.getTime()
     const assignedEvent=eventRows.some(e=>assignedIds.has(e.id))||
       (shifts||[]).some(shift=>Date.parse(shift.scheduled_end)>=nowMs)
