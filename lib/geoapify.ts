@@ -1,5 +1,7 @@
 import "server-only"
 
+import {withRequestDeadline} from "./request-deadline.ts"
+import {readBoundedUpstreamJson} from "./bounded-upstream-json.ts"
 import type {AddressSuggestion} from './address-suggestions.ts'
 import {parseGeoapifySuggestions,unavailableGeoapifySuggestions} from './geoapify-suggestions.ts'
 import {parseDriverRouteEstimate} from './operations/driver-route-estimate.ts'
@@ -12,7 +14,7 @@ function apiKey(){
   return key
 }
 
-async function request(path:"autocomplete"|"search",text:string,lang:string,limit:number){
+async function request(path:"autocomplete"|"search",text:string,lang:string,limit:number,parent?:AbortSignal){
   const params=new URLSearchParams({
     text,
     format:"json",
@@ -20,23 +22,23 @@ async function request(path:"autocomplete"|"search",text:string,lang:string,limi
     lang:["nl","fr","en","de"].includes(lang)?lang:"nl",
     apiKey:apiKey(),
   })
-  const response=await fetch(`https://api.geoapify.com/v1/geocode/${path}?${params.toString()}`,{
-    headers:{Accept:"application/json"},
-    cache:"no-store",
-    signal:AbortSignal.timeout(8_000),
-  })
-  if(!response.ok)throw new Error(unavailableGeoapifySuggestions)
-  const payload:unknown=await response.json().catch(()=>null)
-  const results=parseGeoapifySuggestions(payload,limit)
-  if(results===null)throw new Error(unavailableGeoapifySuggestions)
-  return results
+  return withRequestDeadline(5_000,async signal=>{
+    const response=await fetch(`https://api.geoapify.com/v1/geocode/${path}?${params.toString()}`,{
+      headers:{Accept:"application/json"},cache:"no-store",redirect:"manual",signal,
+    })
+    if(!response.ok)throw new Error(unavailableGeoapifySuggestions)
+    const payload=await readBoundedUpstreamJson(response,256*1024,signal)
+    const results=parseGeoapifySuggestions(payload,limit)
+    if(results===null)throw new Error(unavailableGeoapifySuggestions)
+    return results
+  },parent).catch(()=>{throw new Error(unavailableGeoapifySuggestions)})
 }
 
-export async function autocompleteGeoapify(text:string,lang="nl",limit=6){
+export async function autocompleteGeoapify(text:string,lang="nl",limit=6,signal?:AbortSignal){
   const query=text.trim()
   if(query.length<2)return []
   if(query.length>200)throw new Error("Zoekopdracht is te lang.")
-  return request("autocomplete",query,lang,Math.min(Math.max(limit,1),10))
+  return request("autocomplete",query,lang,Math.min(Math.max(limit,1),10),signal)
 }
 
 export async function geocodeGeoapify(text:string,lang="nl"){

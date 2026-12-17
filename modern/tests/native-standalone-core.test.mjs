@@ -1,3 +1,4 @@
+import {addressRpc} from './fixtures/address-rpc.mjs'
 import test from "node:test"
 import assert from "node:assert/strict"
 import app from "../src/api/worker.ts"
@@ -70,17 +71,17 @@ test("Geoapify input normalization and database rate-limits preserve old contrac
   countryCode:"BE"
  })
  assert.equal(normalizeGeoapifyRow({lat:Infinity,lon:4},0),null)
- const allowed={rpc:async name=>({data:name==="upt_is_approved"?true:{allowed:true},error:null})}
+ const allowed={rpc:addressRpc(async name=>({data:name==="upt_is_approved"?true:{allowed:true},error:null}))}
  const noProvider=await nativeGeoapifyAutocompleteResponse(
   allowed,new Request(origin+"/api/geocode/autocomplete?q=X"),"dummy")
  assert.deepEqual(await noProvider.json(),{results:[]})
- const denied={rpc:async name=>({data:name==="upt_is_approved"?true:{allowed:false,retry_after:32},error:null})}
+ const denied={rpc:addressRpc(async name=>({data:name==="upt_is_approved"?true:{allowed:false,retry_after:32},error:null}))}
  const rate=await nativeGeoapifyAutocompleteResponse(
   denied,new Request(origin+"/api/geocode/autocomplete?q=Leuven"),"dummy")
  assert.equal(rate.status,429)
  assert.equal(rate.headers.get("retry-after"),"32")
- const fail={rpc:async name=>name==="upt_is_approved"
-  ?{data:true,error:null}:{data:null,error:{code:"NO"}}}
+ const fail={rpc:addressRpc(async name=>name==="upt_is_approved"
+  ?{data:true,error:null}:{data:null,error:{code:"NO"}})}
  assert.equal((await nativeGeoapifyAutocompleteResponse(
   fail,new Request(origin+"/api/geocode/autocomplete?q=Leuven"),"dummy")).status,503)
 })
@@ -162,7 +163,7 @@ test("unconfigured online address lookup reports its state without forwarding th
  let calls=0
  globalThis.fetch=async()=>{calls++;throw Error("provider must not be called")}
  try{
-  const actor={rpc:async name=>({data:name==="upt_is_approved"?true:{allowed:true},error:null})}
+  const actor={rpc:addressRpc(async name=>({data:name==="upt_is_approved"?true:{allowed:true},error:null}))}
   const response=await nativeGeoapifyAutocompleteResponse(actor,
    new Request(origin+"/api/geocode/autocomplete?q=Example"),"")
   assert.equal(response.status,503)

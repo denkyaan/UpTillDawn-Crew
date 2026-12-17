@@ -78,7 +78,7 @@ test('forward geocoding returns the first usable point or no result in the chose
 test('an unavailable address service reports failure instead of an empty successful result',async t=>{
  fixture(t,[new Response(null,{status:503}),new Error('fixture network down')])
  await assert.rejects(autocompleteGeoapify('Test'),/Locaties konden niet/)
- await assert.rejects(geocodeGeoapify('Test'),/fixture network down/)
+ await assert.rejects(geocodeGeoapify('Test'),/Locaties konden niet worden opgezocht/)
 })
 
 test('driving uses the exact ordered points and reports rounded duration and distance',async t=>{

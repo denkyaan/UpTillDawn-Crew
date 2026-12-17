@@ -1,3 +1,4 @@
+import {addressRpc} from '../modern/tests/fixtures/address-rpc.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
@@ -23,16 +24,17 @@ const open={data:true,error:null}
 const allowed={data:{allowed:true,retry_after:0},error:null}
 const authId='1943397b-a8c0-496c-9e44-2051a3303341'
 async function route(t,runtime,{lang='nl',query='Teststraat',results=[place],payload,profile=open,
- rate=allowed,token=key,response,actor={id:authId}}={}){
+ rate=allowed,token=key,response,actor={id:authId},controller=new AbortController(),onProvider}= {}){
  const calls=[],upstream=[]
  const url=new URL('http://127.0.0.1/api/geocode/autocomplete')
  url.searchParams.set('lang',lang)
  url.searchParams.set('q',query)
- const db={auth:{getUser:async()=>({data:{user:actor},error:null})},async rpc(name){
+ const db={auth:{getUser:async()=>({data:{user:actor},error:null})},rpc:addressRpc(async(name,signal)=>{
   calls.push(name)
   assert.ok(['upt_is_approved','upt_geoapify_rate_limit'].includes(name))
-  return name==='upt_is_approved'?profile:rate
- }}
+  const value=name==='upt_is_approved'?profile:rate
+  return typeof value==='function'?value(signal):value
+ })}
  const mock=t.mock.method(globalThis,'fetch',async(input,options)=>{
   const outbound=new URL(input)
   assert.equal(outbound.origin,'https://api.geoapify.com')
@@ -40,6 +42,7 @@ async function route(t,runtime,{lang='nl',query='Teststraat',results=[place],pay
   assert.equal(options.cache,'no-store')
   assert.equal(outbound.searchParams.get('apiKey'),key)
   upstream.push(outbound)
+  onProvider?.(options.signal)
   return response??Response.json(payload===undefined?{results}:payload)
  })
  globalThis.__lookupFixture=db
@@ -47,7 +50,7 @@ async function route(t,runtime,{lang='nl',query='Teststraat',results=[place],pay
  if(token)process.env.GEOAPIFY_API_KEY=token
  else delete process.env.GEOAPIFY_API_KEY
  try{
-  const res=runtime==='Main'?await main(db,new Request(url),token):await next({nextUrl:url})
+  const res=runtime==='Main'?await main(db,new Request(url,{signal:controller.signal}),token):await next({nextUrl:url,signal:controller.signal})
   assert.equal(res.headers.get('cache-control'),'no-store')
   return {res,calls,upstream}
  }finally{
@@ -128,3 +131,53 @@ test('Next address screen with expired sign-in never reaches address configurati
  assert.deepEqual(out.calls,[])
  assert.deepEqual(out.upstream,[])
 })
+
+for(const runtime of ['Main','Next']){
+ for(const stage of ['profile','rate']){
+  test(runtime+' aborts stalled '+stage+' without replay or provider access',async t=>{
+   t.mock.timers.enable({apis:['setTimeout']})
+   let start,finish,signal
+   const started=new Promise(resolve=>{start=resolve})
+   const response=route(t,runtime,{[stage]:s=>{signal=s;return new Promise(resolve=>{finish=resolve;start()})}})
+   await started
+   t.mock.timers.tick(2_000)
+   const result=await response
+   assert.equal(result.res.status,503)
+   assert.equal(signal.aborted,true)
+   finish(stage==='profile'?open:allowed)
+   await Promise.resolve()
+   assert.deepEqual(result.calls,stage==='profile'?['upt_is_approved']:['upt_is_approved','upt_geoapify_rate_limit'])
+   assert.deepEqual(result.upstream,[])
+  })
+ }
+ test(runtime+' cancels provider body and never reports empty success on deadline',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let start, cancelCount=0
+  const started=new Promise(resolve=>{start=resolve})
+  const stream=new ReadableStream({pull(){start();return new Promise(()=>{})},cancel(){cancelCount++}})
+  let sent
+  const providerStarted=new Promise(resolve=>{sent=resolve})
+  const pending=route(t,runtime,{response:new Response(stream),onProvider:sent})
+  await providerStarted
+  await started
+  // The provider is already running; timeout must cover a partial response.
+  t.mock.timers.tick(5_000)
+  const {res,upstream}=await pending
+  assert.equal(res.status,502)
+  assert.equal(upstream.length,1)
+  assert.equal(cancelCount,1)
+ })
+ test(runtime+' does not start provider after the client abandons a pending throttle',async t=>{
+  const controller=new AbortController()
+  let start,finish
+  const started=new Promise(resolve=>{start=resolve})
+  const pending=route(t,runtime,{controller,rate:()=>new Promise(resolve=>{finish=resolve;start()})})
+  await started
+  controller.abort()
+  finish(allowed)
+  const {res,calls,upstream}=await pending
+  assert.equal(res.status,503)
+  assert.deepEqual(calls,['upt_is_approved','upt_geoapify_rate_limit'])
+  assert.deepEqual(upstream,[])
+ })
+}

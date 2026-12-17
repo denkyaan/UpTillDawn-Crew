@@ -1,3 +1,4 @@
+import {addressRpc} from './fixtures/address-rpc.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {nativeGeoapifyAutocompleteResponse} from '../src/api/native-standalone-routes.ts'
@@ -10,7 +11,7 @@ const cities=[
  row('Gare de Liège-Guillemins, 4000 Liège','featureId','place-fixture',[5.56692452,50.62388514]),
  row('4700 Eupen','municipalityId','de-fixture',[6.02735,50.63012]),
 ]
-const signed=(approve=true,allow=true)=>({rpc:async name=>({data:name==='upt_is_approved'?approve:{allowed:allow},error:null})})
+const signed=(approve=true,allow=true)=>({rpc:addressRpc(async name=>({data:name==='upt_is_approved'?approve:{allowed:allow},error:null}))})
 const request=q=>new Request('https://uptilldawn-main.uptilldawn.workers.dev/api/geocode/autocomplete?'+new URLSearchParams({q,lang:'fr'}))
 const response=(rows=cities)=>Response.json(rows)
 
@@ -68,4 +69,34 @@ test('keeps preferred configured Geoapify and treats invalid Belgian payloads as
  assert.equal((await searchBelgianAddresses('Leuven',new AbortController().signal)).length,1)
  data=[]
  assert.deepEqual(await searchBelgianAddresses('Other',new AbortController().signal),[])
+})
+
+test('pending lookup configuration times out without sending a late address',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let start,finish
+ const started=new Promise(resolve=>{start=resolve})
+ const fetchMock=t.mock.method(globalThis,'fetch',async()=>{throw Error('unexpected provider')})
+ const pending=nativeGeoapifyAutocompleteResponse(signed(),request('Leuven'),()=>
+  new Promise(resolve=>{finish=resolve;start()}),true)
+ await started
+ t.mock.timers.tick(1500)
+ assert.equal((await pending).status,503)
+ finish('')
+ await Promise.resolve()
+ assert.equal(fetchMock.mock.callCount(),0)
+})
+
+test('keyless lookup also stops reading a stalled provider response',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let cancelCount=0,start
+ const started=new Promise(resolve=>{start=resolve})
+ t.mock.method(globalThis,'fetch',async()=>{
+  start()
+  return new Response(new ReadableStream({pull(){return new Promise(()=>{})},cancel(){cancelCount++}}))
+ })
+ const pending=nativeGeoapifyAutocompleteResponse(signed(),request('Leuven'),'',true)
+ await started
+ t.mock.timers.tick(5000)
+ assert.equal((await pending).status,502)
+ assert.equal(cancelCount,1)
 })

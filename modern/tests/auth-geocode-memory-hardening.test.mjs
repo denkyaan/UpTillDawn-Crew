@@ -1,3 +1,4 @@
+import {addressRpc} from './fixtures/address-rpc.mjs'
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readBoundedFormData} from "../../lib/bounded-form-data.ts"
@@ -11,7 +12,7 @@ const makeAdmin=(body,extra={})=>new Request(origin+"/api/auth/admin-login",{
  method:"POST",body,headers:{Origin:origin,"Sec-Fetch-Site":"same-origin",...extra}})
 const adminEnv={SUPABASE_URL:qa,SUPABASE_ANON_KEY:"sb_publishable_fixture",
  MAIN_AUTH_RUNTIME:{runtimeConfiguration:async()=>({protocol:"main-auth-native-v1",projectUrl:qa,values:{}})}}
-const signedDb={rpc:async name=>({data:name==="upt_is_approved"?true:{allowed:true},error:null})}
+const signedDb={rpc:addressRpc(async name=>({data:name==="upt_is_approved"?true:{allowed:true},error:null}))}
 const addressUrl=language=>origin+"/api/geocode/autocomplete?q=Kerkstraat&lang="+language
 test("Admin no-JS URL-encoded form remains bounded and is compiled from original source",async()=>{
  const body=new URLSearchParams({email:"",password:"a+b& z é"})

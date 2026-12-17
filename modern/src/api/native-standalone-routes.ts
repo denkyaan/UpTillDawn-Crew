@@ -5,6 +5,7 @@
 import {serializeCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {resolveVisiblePortals,userVisiblePortals,type Portal} from "../../../lib/portal-access.ts"
+import {addressLookupDeadlineMs,readAddressLookup} from "../../../lib/address-lookup-deadline.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
 import {parseGeoapifySuggestions,unavailableGeoapifySuggestions} from "../../../lib/geoapify-suggestions.ts"
@@ -67,21 +68,30 @@ export async function nativeFacebookEventResponse(
 
 const result=(body:unknown,status=200,headers?:HeadersInit)=>
  Response.json(body,{status,headers:{"Cache-Control":"no-store",...headers}})
-async function providerResponse(url:string){
+async function providerResponse(url:string,signal:AbortSignal){
  const response=await fetch(url,{headers:{Accept:"application/json"},
-  cache:"no-store",signal:AbortSignal.timeout(8000)})
+  cache:"no-store",redirect:"manual",signal})
  if(!response.ok)throw Error(unavailableGeoapifySuggestions)
- // Never buffer a huge/malformed provider response in Worker memory.
- const data=await readBoundedUpstreamJson(response,256*1024)
+ const data=await readBoundedUpstreamJson(response,256*1024,signal)
  const results=parseGeoapifySuggestions(data,6)
  if(results===null)throw Error(unavailableGeoapifySuggestions)
  return results
 }
+const lookupUnavailable=()=>result({error:"Locatiezoeker tijdelijk niet beschikbaar."},503)
 export async function nativeGeoapifyAutocompleteResponse(
  db:SupabaseClient,request:Request,keySource:string|(()=>Promise<string>),keylessBelgian=false
 ):Promise<Response>{
+ try{return await withRequestDeadline(addressLookupDeadlineMs,signal=>
+  lookupAddress(db,request,keySource,keylessBelgian,signal),request.signal)}
+ catch{return lookupUnavailable()}
+}
+
+async function lookupAddress(
+ db:SupabaseClient,request:Request,keySource:string|(()=>Promise<string>),keylessBelgian:boolean,signal:AbortSignal
+):Promise<Response>{
  // Validate approved identity and input before calling the per-user limiter or provider.
- const {data:approved,error:approvalError}=await db.rpc("upt_is_approved")
+ const {data:approved,error:approvalError}=await readAddressLookup(signal,attempt=>
+  db.rpc("upt_is_approved").retry(false).abortSignal(attempt))
  if(approvalError||(approved!==false&&approved!==true))return result({error:"Locatiezoeker tijdelijk niet beschikbaar."},503)
  if(approved===false)return result({error:"Geen toegang."},403)
  const u=new URL(request.url)
@@ -89,7 +99,8 @@ export async function nativeGeoapifyAutocompleteResponse(
  const lang=(u.searchParams.get("lang")||"nl").slice(0,2).toLowerCase()
  if(query.length<2)return result({results:[]})
  if(query.length>200)return result({error:"Zoekopdracht is te lang."},400)
- const {data:rate,error:rateError}=await db.rpc("upt_geoapify_rate_limit")
+ const {data:rate,error:rateError}=await readAddressLookup(signal,attempt=>
+  db.rpc("upt_geoapify_rate_limit").retry(false).abortSignal(attempt))
  const throttle=rate as {allowed?:unknown;retry_after?:unknown}|null
  if(rateError||(throttle?.allowed!==true&&throttle?.allowed!==false))return result({error:"Locatiezoeker tijdelijk niet beschikbaar."},503)
  if(throttle.allowed===false){
@@ -98,11 +109,11 @@ export async function nativeGeoapifyAutocompleteResponse(
   return result({error:"Te veel locatiezoekopdrachten. Probeer over enkele seconden opnieuw."},429,{"Retry-After":String(retryAfter)})
  }
  let key:string
- try{key=typeof keySource==="string"?keySource:await keySource()}
+ try{key=typeof keySource==="string"?keySource:await withRequestDeadline(1_500,keySource,signal)}
  catch{return result({error:"Locatiezoeker tijdelijk niet beschikbaar."},503)}
  if(!key.trim()){
   if(!keylessBelgian)return result({error:"Locatiezoeker is nog niet geconfigureerd.",code:"lookup_unconfigured"},503)
-  try{return result({results:await searchBelgianAddresses(query,request.signal),source:"ngi-be"})}
+  try{return result({results:await withRequestDeadline(5_000,attempt=>searchBelgianAddresses(query,attempt),signal),source:"ngi-be"})}
   catch{return result({error:"Locaties konden niet worden opgezocht."},502)}
  }
  const params=new URLSearchParams({
@@ -110,10 +121,9 @@ export async function nativeGeoapifyAutocompleteResponse(
   lang:["nl","fr","en","de"].includes(lang)?lang:"nl",
   apiKey:key
  })
- try{return result({results:await providerResponse(
-  "https://api.geoapify.com/v1/geocode/autocomplete?"+params
- )})}catch(error){
-  return result({error:error instanceof Error?error.message:
-   "Locaties konden niet worden opgezocht."},502)
+ try{return result({results:await withRequestDeadline(5_000,attempt=>providerResponse(
+  "https://api.geoapify.com/v1/geocode/autocomplete?"+params,attempt
+ ),signal)})}catch{
+  return result({error:unavailableGeoapifySuggestions},502)
  }
 }

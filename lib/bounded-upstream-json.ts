@@ -1,7 +1,7 @@
 /** Shared bounded strict UTF-8 JSON reader for untrusted providers.
  * Caps ACTUAL streamed bytes, not just Content-Length, on Workers Free.
  */
-export async function readBoundedUpstreamJson(response:Response,maxBytes:number):Promise<unknown|null>{
+export async function readBoundedUpstreamJson(response:Response,maxBytes:number,signal?:AbortSignal):Promise<unknown|null>{
  if(!response.ok||!Number.isSafeInteger(maxBytes)||maxBytes<1)return null
  const length=response.headers.get("content-length")
  if(length!==null&&(!/^\d+$/.test(length)||Number(length)>maxBytes)){
@@ -10,11 +10,15 @@ export async function readBoundedUpstreamJson(response:Response,maxBytes:number)
  }
  const reader=response.body?.getReader()
  if(!reader)return null
+ const cancel=()=>{void reader.cancel().catch(()=>{})}
+ signal?.addEventListener("abort",cancel,{once:true})
  const decoder=new TextDecoder("utf-8",{fatal:true})
  let bytes=0,text=""
  try{
+  if(signal?.aborted){cancel();return null}
   for(;;){
    const {done,value}=await reader.read()
+   if(signal?.aborted)return null
    if(done)break
    bytes+=value.byteLength
    if(bytes>maxBytes){
@@ -26,5 +30,5 @@ export async function readBoundedUpstreamJson(response:Response,maxBytes:number)
   }
   text+=decoder.decode()
   return JSON.parse(text) as unknown
- }catch{return null}finally{reader.releaseLock()}
+ }catch{return null}finally{signal?.removeEventListener("abort",cancel);reader.releaseLock()}
 }
