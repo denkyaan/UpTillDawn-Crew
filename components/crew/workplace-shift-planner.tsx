@@ -53,6 +53,7 @@ export function WorkplaceShiftPlanner({
  driverArtists=[],
  driverArtistsUnavailable=false,
  availabilityUnavailable=false,
+ staffIdentityUnavailable=false,
  assignedNames,
 }:{
  workplaceId:string
@@ -71,8 +72,10 @@ export function WorkplaceShiftPlanner({
  driverArtists?:Array<{id:string;name:string}>
  driverArtistsUnavailable?:boolean
  availabilityUnavailable?:boolean
+ staffIdentityUnavailable?:boolean
  assignedNames?:Map<string,string>
 }){
+ const canManageShifts=isAdmin&&!staffIdentityUnavailable
  const nameById=new Map(assignedNames)
  for(const person of people)nameById.set(person.id,person.fullName)
 
@@ -85,11 +88,11 @@ export function WorkplaceShiftPlanner({
    <span className="rounded-full border px-2 py-1 text-xs font-bold">{shifts.length} DIENST{shifts.length===1?'':'EN'}</span>
   </div>
 
-  {isAdmin&&availabilityUnavailable&&<div data-planning-availability-unavailable data-no-translate className="mt-3 rounded-lg border border-amber-500/40 p-3 text-sm">
+  {canManageShifts&&availabilityUnavailable&&<div data-planning-availability-unavailable data-no-translate className="mt-3 rounded-lg border border-amber-500/40 p-3 text-sm">
    <p role="status">{availabilityCopy[locale][0]}</p>
    <a href="" className="mt-2 inline-flex rounded-lg border px-3 py-2 font-semibold">{availabilityCopy[locale][1]}</a>
   </div>}
-  {isAdmin&&!availabilityUnavailable&&people.length>0&&<details className="mt-3 rounded-lg border border-violet-500/30 p-3">
+  {canManageShifts&&!availabilityUnavailable&&people.length>0&&<details className="mt-3 rounded-lg border border-violet-500/30 p-3">
    <summary className="cursor-pointer font-semibold">Personeel + uren toevoegen</summary>
    <form action={assignAvailableCrewShift} className="mt-3 grid gap-2 md:grid-cols-2">
     <input type="hidden" name="event_id" value={eventId}/>
@@ -125,7 +128,7 @@ export function WorkplaceShiftPlanner({
    </form>
   </details>}
 
-  {!availabilityUnavailable&&!people.length&&isAdmin&&<p className="mt-3 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Nog niemand heeft beschikbaarheid voor dit evenement aangeduid.</p>}
+  {!availabilityUnavailable&&!people.length&&canManageShifts&&<p className="mt-3 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Nog niemand heeft beschikbaarheid voor dit evenement aangeduid.</p>}
 
   <div className="mt-3 space-y-2">
    {shifts.map(shift=><article key={shift.id} className="rounded-lg border p-3">
@@ -181,9 +184,9 @@ export function WorkplaceShiftPlanner({
       hasOpenRequest={openRequestShiftIds.includes(shift.id)}
     />}
 
-    {isAdmin&&shift.status!=='cancelled'&&/driver/i.test(workplaceName)&&<DriverTransportForm shiftId={shift.id} artists={driverArtists} artistsUnavailable={driverArtistsUnavailable}/>}
+    {canManageShifts&&shift.status!=='cancelled'&&/driver/i.test(workplaceName)&&<DriverTransportForm shiftId={shift.id} artists={driverArtists} artistsUnavailable={driverArtistsUnavailable}/>}
 
-    {isAdmin&&shift.status!=='cancelled'&&<details className="mt-3 rounded-lg border p-3">
+    {canManageShifts&&shift.status!=='cancelled'&&<details className="mt-3 rounded-lg border p-3">
      <summary className="cursor-pointer text-sm font-semibold">Dienst bewerken</summary>
      <form action={updateShift} className="mt-3 grid gap-2 md:grid-cols-2">
       <input type="hidden" name="shift_id" value={shift.id}/>

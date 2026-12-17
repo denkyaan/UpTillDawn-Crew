@@ -1,3 +1,4 @@
+import {confirmedOperationalProfiles} from '@/lib/crew/operational-profile-read'
 import {confirmedInactiveWorkplaces} from '@/lib/crew/inactive-workplace-read'
 import {confirmedWorkplaceCatalog} from '@/lib/crew/workplace-catalog-read'
 import {confirmedPlanningAvailability} from '@/lib/crew/planning-availability'
@@ -149,7 +150,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       catalogResult,
       {data:workplaceRows,error:workplaceRowsError},
       {data:shiftRows,error:shiftRowsError},
-      {data:profileRows,error:profileRowsError},
+      profileResult,
       {data:responsibleRows,error:responsibleRowsError},
       availabilityResult,
       artistResult,
@@ -160,7 +161,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
         .order('sort_order').order('name').retry(false).abortSignal(signal)).catch(()=>null),
       s.from('workplaces').select(managementFields).eq('is_active',true).order('sort_order'),
       s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').neq('status','cancelled').neq('response_status','declined').order('scheduled_start'),
-      s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,role').eq('approved',true).order('full_name'),
+      withRequestDeadline(3500,signal=>s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,role')
+        .eq('approved',true).order('full_name').retry(false).abortSignal(signal)).catch(()=>null),
       s.from('responsible_assignments').select('workplace_id,user_id'),
       withRequestDeadline(3500,signal=>s.from('event_availability').select('event_id,user_id,response,setup_available,breakdown_available')
         .or('response.eq.can,setup_available.eq.true,breakdown_available.eq.true').retry(false).abortSignal(signal)).catch(()=>null),
@@ -182,7 +184,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     const verifiedShifts=!shiftRowsError&&Array.isArray(shiftRows)?shiftRows:null
     shiftsLoaded=verifiedShifts!==null
     const verifiedResponsible=!responsibleRowsError&&Array.isArray(responsibleRows)?responsibleRows:null
-    const verifiedMembers=!profileRowsError&&Array.isArray(profileRows)?profileRows:null
+    const verifiedMembers=confirmedOperationalProfiles(profileResult)
     responsibleLoaded=verifiedResponsible!==null
     allMembersLoaded=verifiedMembers!==null
     peopleById=new Map((verifiedMembers||[]).map(person=>[person.id,person]))
@@ -641,7 +643,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
           {isEntranceWorkplace(workplace.name)&&<WeeztixScannerPanel eventName={workplace.events?.name||''} eventId={workplace.event_id} workplaceId={workplace.id} canManage={isAdmin||isResponsible} initialLocale={locale}/>}
 
           <div className="mt-3 space-y-3">
-            {shiftsLoaded&&(!isAdmin||membersLoaded)&&<WorkplaceShiftPlanner
+            {shiftsLoaded&&<WorkplaceShiftPlanner
               locale={locale}
               workplaceId={workplace.id}
               eventId={workplace.event_id}
@@ -658,6 +660,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
               driverArtists={driverArtistsByEvent.get(workplace.event_id)||[]}
               driverArtistsUnavailable={driverArtistsUnavailable}
               availabilityUnavailable={planningAvailabilityUnavailable}
+              staffIdentityUnavailable={isAdmin&&!membersLoaded}
               assignedNames={isAdmin?new Map(crew.map(person=>[person.id,person.full_name||'Naam ontbreekt'])):undefined}
             />}
             {shiftsLoaded&&staffingConfigured&&<section data-workplace-capacity className="rounded-xl border p-3">
