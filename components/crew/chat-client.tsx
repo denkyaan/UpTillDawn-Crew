@@ -24,6 +24,9 @@ type ChatPerson=Database['public']['Functions']['upt_chat_channel_people']['Retu
 type ChatSummary=Database['public']['Functions']['upt_chat_channel_summaries']['Returns'][number]
 type ChatPin=Database['public']['Functions']['upt_chat_pins']['Returns'][number]
 type ChatSearchResult=Database['public']['Functions']['upt_search_chat_messages']['Returns'][number]
+type ChatMuteMode='all'|'mentions'|'muted'
+type ChatMuteCheck={wanted:ChatMuteMode;phase:'pending'|'unconfirmed'|'unchanged'|'confirmed'}
+const isChatMuteMode=(mode:unknown):mode is ChatMuteMode=>mode==='all'||mode==='mentions'||mode==='muted'
 type Attachment={url:string;mimeType:string|null}
 type ChannelCache={messages:Tables<'messages'>[];attachments:Record<string,Attachment[]>;replyTargets:Record<string,Tables<'messages'>>;hasMore:boolean}
 type MentionState={start:number;end:number;query:string}
@@ -130,6 +133,14 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const [mentionState,setMentionState]=useState<MentionState|null>(null)
   const [selectedMentionIds,setSelectedMentionIds]=useState<string[]>([])
   const [channelStates,setChannelStates]=useState<Record<string,ChatSummary>>(initialChannelStates)
+  const [muteChecks,setMuteChecks]=useState<Record<string,ChatMuteCheck>>({})
+  const [verifiedMuteModes,setVerifiedMuteModes]=useState<Record<string,ChatMuteMode>>({})
+  const muteRequests=useRef(new Map<string,AbortController>())
+  const muteRevision=useRef(0)
+  useEffect(()=>{
+    const requests=muteRequests.current
+    return()=>{for(const request of requests.values())request.abort();requests.clear()}
+  },[userId])
   const [pinsByChannel,setPinsByChannel]=useState<Record<string,ChatPin[]>>({})
   const [typingUsers,setTypingUsers]=useState<string[]>([])
   const [olderRead,setOlderRead]=useState<{scope:string;phase:"loading"|"failed"}|null>(null)
@@ -593,12 +604,20 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     if(now-stateLastAttemptRef.current<minDelay)return
     stateInFlightRef.current=true
     stateLastAttemptRef.current=now
+    const revision=muteRevision.current
     try{
       const {data,error}=await createClient().rpc('upt_chat_channel_summaries')
         .abortSignal(browserTimeoutSignal(8000))
       if(error||!data){stateFailureRef.current++;return}
       stateFailureRef.current=0
       setChannelStates(Object.fromEntries((data as ChatSummary[]).map(item=>[item.channel_id,item])))
+      if(revision===muteRevision.current&&!muteRequests.current.size){
+        setVerifiedMuteModes(previous=>{
+          const next={...previous}
+          for(const row of data)if(isChatMuteMode(row.mute_mode))delete next[JSON.stringify([userId,row.channel_id])]
+          return next
+        })
+      }
     }catch{stateFailureRef.current++}
     finally{stateInFlightRef.current=false}
   }
@@ -783,16 +802,31 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     setStatus(pinned?'Bericht vastgepind.':'Pin verwijderd.')
   }
 
-  async function setMuteMode(mode:string){
-    if(!effectiveSelected)return
-    const s=createClient()
-    const {error}=await s.rpc('upt_set_chat_mute',{p_channel:effectiveSelected,p_mode:mode})
-    if(error){setStatus(error.message);return}
-    setChannelStates(previous=>{
-      const state=previous[effectiveSelected]
-      return state?{...previous,[effectiveSelected]:{...state,mute_mode:mode}}:previous
-    })
-    setStatus('Meldingen bijgewerkt.')
+  async function checkMuteMode(wanted:string,submit:boolean){
+    const channelId=effectiveSelected,scope=translationScope
+    if(!channelId||!isChatMuteMode(wanted)||muteRequests.current.has(scope))return
+    const request=new AbortController()
+    muteRequests.current.set(scope,request)
+    muteRevision.current++
+    const setCheck=(phase:ChatMuteCheck['phase'])=>setMuteChecks(previous=>({...previous,[scope]:{wanted,phase}}))
+    setCheck('pending')
+    try{
+      const confirmed=await withRequestDeadline(8000,async signal=>{
+        const s=createClient()
+        if(submit)await Promise.resolve().then(()=>s.rpc('upt_set_chat_mute',{p_channel:channelId,p_mode:wanted}).retry(false).abortSignal(signal)).catch(()=>null)
+        signal.throwIfAborted()
+        const {data,error}=await s.rpc('upt_chat_channel_summaries').select('channel_id,mute_mode')
+          .eq('channel_id',channelId).retry(false).abortSignal(signal)
+        if(error||!Array.isArray(data)||data.length!==1||data[0]?.channel_id!==channelId||!isChatMuteMode(data[0].mute_mode))
+          throw Error('CHAT_NOTIFICATION_SETTING_UNCONFIRMED')
+        return data[0].mute_mode
+      },request.signal)
+      if(!request.signal.aborted){
+        setVerifiedMuteModes(previous=>({...previous,[scope]:confirmed}))
+        setCheck(confirmed===wanted?'confirmed':'unchanged')
+      }
+    }catch{if(!request.signal.aborted)setCheck('unconfirmed')}
+    finally{if(muteRequests.current.get(scope)===request){muteRevision.current++;muteRequests.current.delete(scope)}}
   }
 
   const scopedLocale=JSON.stringify([translationScope,uiLocale])
@@ -932,6 +966,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   }
 
   const currentState=channelStates[effectiveSelected]
+  const muteCheck=muteChecks[translationScope]
+  const verifiedMuteMode=verifiedMuteModes[translationScope]??currentState?.mute_mode??'mentions'
   const currentPins=pinsByChannel[effectiveSelected]||[]
   const pinnedIds=new Set(currentPins.map(pin=>pin.message_id))
   const privatePeerId=selectedChannel?.kind==='private'&&selectedChannel.name!=='Up Till Dawn · persoonlijk'?privatePeerIds[selectedChannel.id]:undefined
@@ -964,7 +1000,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         {!typingUsers.length&&<span className="mr-auto"/>}
         <label className="flex items-center gap-1 rounded-lg border bg-card px-2 py-1.5" title={translateRuntimeUi('Meldingen voor deze chat',uiLocale)}>
           <Bell className="h-3.5 w-3.5"/>
-          <select disabled={selectedChannel.name==='Up Till Dawn · persoonlijk'} value={selectedChannel.name==='Up Till Dawn · persoonlijk'?'all':currentState?.mute_mode||'mentions'} onChange={event=>void setMuteMode(event.target.value)} className="max-w-[11rem] bg-transparent text-[11px] outline-none">
+          <select aria-label={translateRuntimeUi('Meldingen voor deze chat',uiLocale)} disabled={selectedChannel.name==='Up Till Dawn · persoonlijk'||muteCheck?.phase==='pending'||muteCheck?.phase==='unconfirmed'} value={selectedChannel.name==='Up Till Dawn · persoonlijk'?'all':verifiedMuteMode} onChange={event=>void checkMuteMode(event.target.value,true)} className="max-w-[11rem] bg-transparent text-[11px] outline-none">
             <option value="all">{translateRuntimeUi('Alle berichten',uiLocale)}</option>
             <option value="mentions">{translateRuntimeUi('Alleen @mentions en antwoorden',uiLocale)}</option>
             <option value="muted">{translateRuntimeUi('Gedempt',uiLocale)}</option>
@@ -977,6 +1013,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       {profileOpen&&privatePeer&&<div className="mt-3 rounded-2xl border bg-card p-3 shadow-sm">
         <div className="flex items-center gap-3"><ChannelAvatar src={profilePhotoUrls[privatePeer.id]}/><div className="min-w-0"><p className="truncate font-black">{privatePeer.full_name}</p><p className="text-xs text-muted-foreground">{privatePeer.phone_number||translateRuntimeUi('Geen telefoonnummer beschikbaar.',uiLocale)}</p></div></div>
       </div>}
+      {muteCheck?.phase==='unconfirmed'&&<div className="mt-2 flex flex-wrap items-center gap-2 text-xs"><p role="alert">{translateRuntimeUi('Meldingsinstelling niet bevestigd.',uiLocale)}</p><button type="button" className="rounded-lg border px-2 py-1" onClick={()=>void checkMuteMode(muteCheck.wanted,false)}>{translateRuntimeUi('Opnieuw controleren',uiLocale)}</button></div>}
+      {muteCheck&&muteCheck.phase!=='unconfirmed'&&<p role="status" className="mt-2 text-xs text-muted-foreground">{translateRuntimeUi(muteCheck.phase==='confirmed'?'Meldingen bijgewerkt.':muteCheck.phase==='unchanged'?'Meldingsinstelling niet gewijzigd.':'Meldingsinstelling controleren…',uiLocale)}</p>}
       {pinsOpen&&<div className="mt-3 max-h-56 overflow-y-auto rounded-2xl border bg-card p-2 shadow-sm">
         <p className="px-2 py-1 text-xs font-black">{translateRuntimeUi('Vastgepind',uiLocale)} · {currentPins.length}/5</p>
         {currentPins.length?currentPins.map(pin=><button key={pin.message_id} type="button" onClick={()=>{void ensureMessageVisible(pin.message_id);setPinsOpen(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted">
