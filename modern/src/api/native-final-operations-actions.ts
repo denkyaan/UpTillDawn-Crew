@@ -1,6 +1,7 @@
+import {promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
 import {promotionPhotoFields,promotionPhotoReceipt,promotionReceipt} from "../../../lib/promotion-action-receipt.ts"
 import {confirmRosterAction,RosterActionUnconfirmed,rosterActionUnconfirmedResponse} from "../../../lib/administration/roster-action-receipt.ts"
-import {confirmAdditionalTaskAssignment,confirmEventTaskEdit,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
+import {confirmAdditionalTaskAssignment,confirmEventTaskEdit,confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {administrationDraftLocation} from "../../../lib/administration/event-draft-location.ts"
@@ -155,29 +156,34 @@ export async function finalOperationsActionResponse(
     if(fd.get("operation")==="classify"){
      const scope=str(fd,"portal_scope")
      if(!["promotion","event_operations"].includes(scope))throw Error("Invalid work scope")
-     chk(await client.rpc("upt_admin_classify_event_task_assignment",{p_assignment:uuid(fd.get("assignment_id")),p_scope:scope}))
+     const assignment=uuid(fd.get("assignment_id"))
+     const result=await promotionTaskWriteFeedback(()=>withRequestDeadline(8000,()=>client.rpc("upt_admin_classify_event_task_assignment",{p_assignment:assignment,p_scope:scope})),assignment)
+     if(result==="unconfirmed")throw new TaskSaveUnconfirmed()
+     if(result)throw Error("Task classification failed")
      break
     }
     const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))
     const {data:t,error:te}=await client.from("tasks").select("id,event_id").eq("id",task).maybeSingle()
-    if(te||!t?.event_id)throw Error("Only event promotion tasks")
+    if(te||t?.id!==task||!t.event_id)throw Error("Only event promotion tasks")
     const [member,profile]=await Promise.all([
      client.from("event_members").select("user_id").eq("event_id",t.event_id).eq("user_id",user).maybeSingle(),
      (client.rpc("upt_admin_profiles") as unknown as {select:(columns:string)=>{eq:(column:string,value:string)=>{eq:(column:string,value:boolean)=>{maybeSingle:()=>Promise<{data:{id:string}|null;error:unknown}>}}}}).select("id").eq("id",user).eq("approved",true).maybeSingle()
     ])
-    if(member.error||profile.error||!member.data||!profile.data)throw Error("Approved event member required")
-    chk(await client.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user}))
+    if(member.error||profile.error||member.data?.user_id!==user||profile.data?.id!==user)throw Error("Approved event member required")
+    const result=await promotionTaskWriteFeedback(()=>withRequestDeadline(8000,()=>client.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user})))
+    if(result==="unconfirmed")throw new TaskSaveUnconfirmed()
+    if(result)throw Error("Task assignment failed")
     break
    }
    case "removePromotionAssignment":{
     const assignment=uuid(fd.get("assignment_id"))
-    const {data,error}=await client.from("task_assignments").select("task_id,portal_scope").eq("id",assignment).maybeSingle()
-    if(error||!data||data.portal_scope==="event_operations")throw Error("Promotion assignment missing")
+    const {data,error}=await client.from("task_assignments").select("id,task_id,portal_scope").eq("id",assignment).maybeSingle()
+    if(error||data?.id!==assignment||data.portal_scope==="event_operations")throw Error("Promotion assignment missing")
     const task=await client.from("tasks").select("id,event_id,promotion_only").eq("id",data.task_id).maybeSingle()
-    if(task.error||!task.data)throw Error("Task missing")
+    if(task.error||task.data?.id!==data.task_id)throw Error("Task missing")
     // Source delegates general promotion tasks to the original general RPC.
     if(task.data.event_id===null&&!task.data.promotion_only)throw Error("General task not promotable")
-    chk(await client.rpc("upt_remove_task_assignment",{p_assignment:assignment}))
+    if(!await confirmTaskAssignmentRemoval(()=>client.rpc("upt_remove_task_assignment",{p_assignment:assignment})))throw Error("Task removal rejected")
     break
    }
    case "unblock":{
@@ -310,6 +316,7 @@ export async function finalOperationsActionResponse(
   if(error instanceof DraftSaveUnconfirmed)return draftSaveUnconfirmedResponse(req)
   if(error instanceof RosterActionUnconfirmed)return rosterActionUnconfirmedResponse(req)
   if(error instanceof PromotionPhotoUnconfirmed)return promotionPhotoResponse(req)
+  if(error instanceof TaskRemovalUnconfirmed)return taskRemovalUnconfirmed(req)
   if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req)
   return failure(422,"action_failed")
  }

@@ -1,5 +1,8 @@
 // Generated from app/(app)/portals/administration/promotion-tasks/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { confirmTaskAssignmentRemoval, TaskSaveUnconfirmed } from "@/lib/crew/task-assignment-confirmation";
+import { promotionTaskWriteFeedback } from "@/lib/administration/promotion-task-receipt";
+import { withRequestDeadline } from "@/lib/request-deadline";
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/actions/auth";
 import { createClient } from "@/lib/supabase/crew-server";
@@ -15,8 +18,10 @@ export async function assignPromotionTask(form: FormData) {
         if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(assignment) || !["promotion", "event_operations"].includes(scope))
             throw new Error("Invalid task classification");
         const db = await createClient();
-        const { error } = await db.rpc("upt_admin_classify_event_task_assignment", { p_assignment: assignment, p_scope: scope });
-        if (error)
+        const result = await promotionTaskWriteFeedback(() => withRequestDeadline(8000, () => db.rpc("upt_admin_classify_event_task_assignment", { p_assignment: assignment, p_scope: scope })), assignment);
+        if (result === "unconfirmed")
+            throw new TaskSaveUnconfirmed();
+        if (result)
             throw new Error("Task classification failed");
         revalidatePath("/portals/administration/promotion-tasks");
         revalidatePath("/admin/management/promotion-tasks");
@@ -32,16 +37,18 @@ export async function assignPromotionTask(form: FormData) {
         throw new Error("Invalid task or user");
     const db = await createClient();
     const { data: target, error: taskError } = await db.from("tasks").select("id,event_id").eq("id", task).maybeSingle();
-    if (taskError || !target?.event_id)
+    if (taskError || target?.id !== task || !target.event_id)
         throw new Error("Only event tasks can be assigned through this workflow");
     const { data: membership, error: membershipError } = await db.from("event_members").select("user_id").eq("event_id", target.event_id).eq("user_id", user).maybeSingle();
-    if (membershipError || !membership)
+    if (membershipError || membership?.user_id !== user)
         throw new Error("User is not a member of this event");
     const { data: profile, error: profileError } = await db.rpc("upt_visible_operational_profiles", undefined, { get: true }).select("id").eq("id", user).eq("approved", true).maybeSingle();
-    if (profileError || !profile)
+    if (profileError || profile?.id !== user)
         throw new Error("User is not an approved member");
-    const { error } = await db.rpc("upt_admin_assign_event_promotion_task", { p_task: task, p_user: user });
-    if (error)
+    const result = await promotionTaskWriteFeedback(() => withRequestDeadline(8000, () => db.rpc("upt_admin_assign_event_promotion_task", { p_task: task, p_user: user })));
+    if (result === "unconfirmed")
+        throw new TaskSaveUnconfirmed();
+    if (result)
         throw new Error("Task assignment failed");
     revalidatePath("/portals/administration/promotion-tasks");
     revalidatePath("/admin/management/promotion-tasks");
@@ -55,18 +62,17 @@ export async function removePromotionAssignment(form: FormData) {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
         throw new Error("Invalid assignment");
     const db = await createClient();
-    const { data: assignment, error: lookupError } = await db.from("task_assignments").select("task_id,portal_scope").eq("id", id).maybeSingle();
-    if (lookupError || !assignment || assignment.portal_scope === "event_operations")
+    const { data: assignment, error: lookupError } = await db.from("task_assignments").select("id,task_id,portal_scope").eq("id", id).maybeSingle();
+    if (lookupError || assignment?.id !== id || assignment.portal_scope === "event_operations")
         throw new Error("Promotion assignment not found");
     const { data: eventTask, error: taskLookupError } = await db.from("tasks").select("id,event_id").eq("id", assignment.task_id).maybeSingle();
-    if (!taskLookupError && eventTask && eventTask.event_id === null) {
+    if (!taskLookupError && eventTask?.id === assignment.task_id && eventTask.event_id === null) {
         await removeGeneralPromotionAssignment(form);
         return;
     }
-    if (taskLookupError || !eventTask?.event_id)
+    if (taskLookupError || eventTask?.id !== assignment.task_id || !eventTask.event_id)
         throw new Error("Only event task assignments can be removed through this workflow");
-    const { error } = await db.rpc("upt_remove_task_assignment", { p_assignment: id });
-    if (error)
+    if (!await confirmTaskAssignmentRemoval(() => db.rpc("upt_remove_task_assignment", { p_assignment: id })))
         throw new Error("Could not remove task assignment");
     revalidatePath("/portals/administration/promotion-tasks");
     revalidatePath("/admin/management/promotion-tasks");

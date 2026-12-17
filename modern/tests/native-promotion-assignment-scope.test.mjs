@@ -84,7 +84,7 @@ function administrationFixture({eventTask={id:task,event_id:event,promotion_only
    if(name==='upt_admin_profiles')return query(name,approved)
    writes.push([name,params])
    const result=Object.hasOwn(taskWrite,name)?taskWrite[name]:
-    {data:name==='upt_admin_update_event_task'?task:name==='upt_assign_task'?assignment:null,error:null}
+    {data:name==='upt_admin_update_event_task'?task:['upt_assign_task','upt_admin_assign_event_promotion_task','upt_admin_classify_event_task_assignment'].includes(name)?assignment:null,error:null}
    return result instanceof Error?Promise.reject(result):Promise.resolve(result)
   },
   from(table){
@@ -221,5 +221,19 @@ test('promotion discipline accepts only explicit valid reasons and evidence stat
   assert.equal(response.status,expected?200:422)
   assert.deepEqual(reads,[])
   assert.deepEqual(writes,expected?[expected]:[])
+ }
+})
+
+test('promotion actions do not claim success when the targeted task operation is unconfirmed',async()=>{
+ for(const [name,fields,rpc,result] of [
+  ['assignPromotionTask',{task_id:task,user_id:crew},'upt_admin_assign_event_promotion_task',{data:null,error:null}],
+  ['assignPromotionTask',{operation:'classify',assignment_id:assignment,portal_scope:'promotion'},'upt_admin_classify_event_task_assignment',{data:task,error:null}],
+  ['removePromotionAssignment',{assignment_id:assignment},'upt_remove_task_assignment',{data:true,error:null}],
+ ]){
+  const action=adminSource+name
+  const {db,writes}=administrationFixture({taskWrite:{[rpc]:result}})
+  const response=await finalOperationsActionResponse(request(action,fields),db,action)
+  assert.equal(response.status,409,rpc)
+  assert.deepEqual(writes.map(r=>r[0]),[rpc])
  }
 })

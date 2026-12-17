@@ -47,7 +47,7 @@ test('promotion task assignment totals are scoped to admin-visible rows',()=>{
 test('promotion task assignment uses admin-only audited RPC and requires event scope',()=>{
  assert.ok(page.includes('async function assignPromotionTask(form:FormData)'))
  assert.ok(page.includes('!actor.realIsAdmin&&!actor.isOwner'))
- assert.ok(page.includes('!target?.event_id'))
+ assert.ok(page.includes('target?.id!==task||!target.event_id'))
  assert.ok(page.includes('db.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user})'))
  assert.ok(page.includes('action={assignPromotionTask}'))
  for(const label of ['Medewerker toewijzen','Affecter un membre','Assign staff member','Mitarbeiter zuweisen'])assert.ok(page.includes(label))
@@ -97,10 +97,10 @@ test('promotion assignment controls fail closed on incomplete result sets',()=>{
 test('promotion assignment server action rejects forged non-member or unapproved user IDs',()=>{
  const action=page.slice(page.indexOf('async function assignPromotionTask('),page.indexOf('async function removePromotionAssignment('))
  assert.ok(action.includes('.from("event_members").select("user_id").eq("event_id",target.event_id).eq("user_id",user).maybeSingle()'))
- assert.ok(action.includes('if(membershipError||!membership)throw'))
+ assert.ok(action.includes('if(membershipError||membership?.user_id!==user)throw'))
  assert.ok(action.includes('.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("id").eq("id",user).eq("approved",true).maybeSingle()'))
- assert.ok(action.includes('if(profileError||!profile)throw'))
- assert.ok(action.indexOf('if(profileError||!profile)throw')<action.indexOf('db.rpc("upt_admin_assign_event_promotion_task"'))
+ assert.ok(action.includes('if(profileError||profile?.id!==user)throw'))
+ assert.ok(action.indexOf('if(profileError||profile?.id!==user)throw')<action.indexOf('db.rpc("upt_admin_assign_event_promotion_task"'))
 })
 
 test('promotion task server actions apply the same owner exception as admin page access',()=>{
@@ -123,10 +123,10 @@ test('event membership paging compares exact count before reporting overflow',()
 
 test('promotion assignment removal cannot be used to revoke unrelated non-event tasks',()=>{
  const action=page.slice(page.indexOf('async function removePromotionAssignment('),page.indexOf('export default async function AdministrationPromotionTasks('))
- assert.ok(action.includes('db.from("task_assignments").select("task_id,portal_scope").eq("id",id).maybeSingle()'))
+ assert.ok(action.includes('db.from("task_assignments").select("id,task_id,portal_scope").eq("id",id).maybeSingle()'))
  assert.ok(action.includes('db.from("tasks").select("id,event_id").eq("id",assignment.task_id).maybeSingle()'))
- assert.ok(action.includes('if(taskLookupError||!eventTask?.event_id)throw'))
- assert.ok(action.indexOf('if(taskLookupError||!eventTask?.event_id)throw')<action.indexOf('db.rpc("upt_remove_task_assignment"'))
+ assert.ok(action.includes('if(taskLookupError||eventTask?.id!==assignment.task_id||!eventTask.event_id)throw'))
+ assert.ok(action.indexOf('if(taskLookupError||eventTask?.id!==assignment.task_id||!eventTask.event_id)throw')<action.indexOf('db.rpc("upt_remove_task_assignment"'))
 })
 
 test('approved profile directory fails closed if database returns a partial batch',()=>{
