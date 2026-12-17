@@ -1,6 +1,6 @@
 
 import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
-import {confirmedTaskCleanup,saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
+import {confirmAssignedTaskCreation,confirmedTaskCleanup,saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
 import {confirmedDriverTripShift} from "../../../lib/operations/driver-trip-shift-observation.ts"
 import {parseDriverRouteEstimate} from "../../../lib/operations/driver-route-estimate.ts"
@@ -297,12 +297,12 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const notify=new Date(scheduled.getTime()-(minutes+15)*60000).toISOString()
  const taskTitle=(direction==="pickup"?"Ophalen · ":"Afzetten · ")+passenger
  const description=phone+" · "+address+" · "+scheduled.toLocaleString("nl-BE",{timeZone:"Europe/Brussels"})
- const {data:created,error:insertError}=await db.rpc("upt_create_assigned_task",{
+ const id=await confirmAssignedTaskCreation(()=>db.rpc("upt_create_assigned_task",{
   p_event:shift.event_id,p_workplace:shift.workplace_id,p_user:shift.user_id,
   p_title:taskTitle,p_description:description
- })
- if(insertError||!created)throw Error("Driver task creation failed")
- const id=uuid(created)
+ }))
+ if(id===null)throw new DriverTripUnconfirmed()
+ if(id===false)throw Error("Driver task creation rejected")
  const scheduledIso=scheduled.toISOString()
  const proof={task_id:id,direction,guestlist_entry_id:guestId,scheduled_at:scheduledIso,
   notify_at:notify,estimated_drive_minutes:minutes,expected_km:kilometers}

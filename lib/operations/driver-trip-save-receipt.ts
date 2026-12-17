@@ -35,7 +35,7 @@ export async function confirmDriverTripSave(
 ):Promise<'saved'|'rejected'|'unconfirmed'>{
  try{
   const result=await withRequestDeadline(writeMs,()=>write())
-  if(result?.error===null)return 'saved'
+  if(result?.error===null&&result.data===null)return 'saved'
   if(explicitlyRejected(result?.error))return 'rejected'
  }catch{/* The completed write may have lost its response. */}
  try{

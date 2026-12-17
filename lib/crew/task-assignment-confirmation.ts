@@ -37,6 +37,11 @@ async function receipt(write:()=>PromiseLike<Result>,timeout:number){
  return null
 }
 
+/** The signed creation returns one task ID; do not retry an uncertain create. */
+export function confirmAssignedTaskCreation(write:TaskSave['create'],timeout=8000){
+ return receipt(write,timeout)
+}
+
 export async function confirmAdditionalTaskAssignment(
  task:string,recipient:string,assign:TaskSave['assign'],read:TaskSave['read'],writeMs=8000,readMs=6000,
 ){
@@ -103,7 +108,7 @@ export async function confirmedTaskCleanup(task:string,remove:(signal:AbortSigna
 /** Do not compensate for an ambiguous write. The signed, exact read can
  * recover a lost assignment receipt; an empty or unreadable result cannot. */
 export async function saveTaskAssignments(others:readonly string[],io:TaskSave,writeMs=8000,readMs=6000){
- const task=await receipt(io.create,writeMs)
+ const task=await confirmAssignedTaskCreation(io.create,writeMs)
  if(task===null)throw new TaskSaveUnconfirmed()
  if(task===false)throw Error('Taak kon niet worden aangemaakt.')
  async function discard(task:string){

@@ -68,7 +68,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    if(name==="upt_assign_task"&&taskWrite)return taskWrite(args)
    if(name==="upt_create_assigned_task"&&taskCreate)return taskCreate()
    if(name==="upt_create_assigned_task"&&driverShift)return {data:subject,error:null}
-   if(name==="upt_set_driver_task_details"&&driverDetailsWrite)return driverDetailsWrite(args)
+   if(name==="upt_set_driver_task_details")return driverDetailsWrite?.(args)??{data:null,error:null}
    if(name==="upt_admin_roster_create")return {data:subject,error:null}
    if(/^upt_admin_roster_(target|apply|plan_new|submit|review)$/.test(name))return {data:null,error:null}
    return {data:true,error:null}
@@ -391,5 +391,28 @@ test("Driver trip does not plan or save against an unrelated or incomplete shift
    address:"Synthetic QA location",scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",manual_route_km:"12.5"})
   assert.equal((await finalCrewActionResponse(request,f.db,id)).status,422)
   assert.ok(!f.calls.some(row=>row[1]==="upt_create_assigned_task"||row[1]==="upt_set_driver_task_details"))
+ }
+})
+
+test("interrupted driver task creation is unconfirmed and never replayed",async t=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
+ const fields={shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",address:"Synthetic venue",
+  scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",manual_route_km:"12.5"}
+ const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ for(const [label,taskCreate,status] of [
+  ["transport lost",()=>{throw Error("Fixture transport exception")},409],
+  ["service unavailable",()=>({data:null,error:{code:"FETCH_ERROR"}}),409],
+  ["no ID",()=>({data:null,error:null}),409],
+  ["wrong ID shape",()=>({data:{id:subject},error:null}),409],
+  ["definite validation rejection",()=>({data:null,error:{code:"22023"}}),422],
+ ]){
+  await t.test(label,async()=>{
+   const f=fixture({driverShift,taskCreate})
+   const result=await finalCrewActionResponse(post(id,fields),f.db,id)
+   assert.equal(result.status,status)
+   if(status===409)assert.equal((await result.json()).code,"driver_trip_unconfirmed")
+   assert.equal(f.calls.filter(x=>x[1]==="upt_create_assigned_task").length,1)
+   assert.equal(f.calls.some(x=>x[1]==="upt_set_driver_task_details"||x[0]==="delete"),false)
+  })
  }
 })

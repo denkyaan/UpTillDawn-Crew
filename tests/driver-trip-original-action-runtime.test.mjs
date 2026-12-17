@@ -31,7 +31,7 @@ function input(values={}){
   data.set(key,value)
  return data
 }
-async function fixture(t,{detail={data:null,error:null},read={data:saved,error:null},created=task,cleanup={data:{id:task},error:null},shiftData=shiftRow,approved=true,
+async function fixture(t,{detail={data:null,error:null},read={data:saved,error:null},created=task,createError=null,cleanup={data:{id:task},error:null},shiftData=shiftRow,approved=true,
  geocode=()=>{throw Error('unexpected provider')},route=()=>{throw Error('unexpected provider')}}={}){
  const calls=[],effects=[]
  globalThis.driverTripOriginalFixture={effects,geocode,route,db:{
@@ -39,7 +39,10 @@ async function fixture(t,{detail={data:null,error:null},read={data:saved,error:n
   rpc:async(name,args)=>{
    if(name==='upt_is_approved'||name==='upt_is_admin')return {data:approved,error:null}
    calls.push([name,args])
-   if(name==='upt_create_assigned_task')return {data:created,error:null}
+   if(name==='upt_create_assigned_task'){
+    if(createError instanceof Error)throw createError
+    return {data:created,error:createError}
+   }
    assert.equal(name,'upt_set_driver_task_details')
    if(detail instanceof Error)throw detail
    return detail
@@ -143,6 +146,16 @@ test('original trip does not advise retrying after uncertain removal',async t=>{
   await assert.rejects(createDriverTransportTask(input()),/Opslag niet bevestigd/)
   assert.deepEqual(f.calls.filter(([kind])=>kind==='delete'),[['delete','id',task]])
   assert.equal(f.calls.filter(([kind])=>kind==='upt_create_assigned_task').length,1)
+  assert.deepEqual(f.effects,[])
+ }
+})
+
+test('original trip with an interrupted task creation does not retry, clean up or run the detail write',async t=>{
+ for(const createError of [Error('connection interrupted'),{code:'FETCH_ERROR'}]){
+  const f=await fixture(t,{created:null,createError})
+  await assert.rejects(createDriverTransportTask(input()),/Opslag niet bevestigd/)
+  assert.equal(f.calls.filter(([kind])=>kind==='upt_create_assigned_task').length,1)
+  assert.ok(!f.calls.some(([kind])=>kind==='upt_set_driver_task_details'||kind==='delete'))
   assert.deepEqual(f.effects,[])
  }
 })

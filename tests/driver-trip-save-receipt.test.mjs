@@ -48,3 +48,15 @@ test('cleanup waits only once and a stalled delete does not prove removal',async
  assert.equal(calls,1)
  assert.equal(signal.aborted,true)
 })
+
+test('a void driver detail write with an unexpected payload is not a confirmed save',async()=>{
+ for(const data of [undefined,false,[],{saved:false}]){
+  let reads=0
+  assert.equal(await confirmDriverTripSave(receipt,async()=>({data,error:null}),async()=>{
+   reads++;return {data:null,error:null}
+  }),'unconfirmed')
+  assert.equal(reads,1)
+  assert.equal(await confirmDriverTripSave(receipt,async()=>({data,error:null}),
+   async()=>({data:receipt,error:null})),'saved')
+ }
+})

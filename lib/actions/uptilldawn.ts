@@ -17,7 +17,7 @@ import {confirmChecklistLifecycle} from '@/lib/crew/checklist-lifecycle-receipt'
 import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
 import {confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
-import {confirmedTaskCleanup,confirmTaskAssignmentRemoval,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
+import {confirmAssignedTaskCreation,confirmedTaskCleanup,confirmTaskAssignmentRemoval,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
 import {confirmedDriverTripShift} from '@/lib/operations/driver-trip-shift-observation'
 import {getCurrentUser} from '@/lib/actions/auth'
@@ -1255,13 +1255,11 @@ export async function createDriverTransportTask(fd:FormData){
  const notifyAt=new Date(scheduledAt.getTime()-(driveMinutes+15)*60_000).toISOString()
  const title=direction==='pickup'?`Ophalen · ${passengerName}`:`Afzetten · ${passengerName}`
  const description=`${passengerPhone} · ${address} · ${scheduledAt.toLocaleString('nl-BE',{timeZone:'Europe/Brussels'})}`
- const {data:taskId,error:taskError}=await s.rpc('upt_create_assigned_task',{
+ const id=await confirmAssignedTaskCreation(()=>s.rpc('upt_create_assigned_task',{
   p_event:shift.event_id,p_workplace:shift.workplace_id,p_user:shift.user_id,p_title:title,p_description:description,
- })
- check(taskError)
- const parsedTaskId=uuid.safeParse(taskId)
- if(!parsedTaskId.success)throw new Error(driverTripSaveCopy.nl)
- const id=parsedTaskId.data
+ }))
+ if(id===null)throw new Error(driverTripSaveCopy.nl)
+ if(id===false)throw new Error('De rit is geweigerd. Controleer de invoer.')
  const scheduledIso=scheduledAt.toISOString()
  const proof={task_id:id,direction,guestlist_entry_id:guestlistEntryId??null,
   scheduled_at:scheduledIso,notify_at:notifyAt,estimated_drive_minutes:driveMinutes,expected_km:expectedKm}
