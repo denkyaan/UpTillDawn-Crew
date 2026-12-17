@@ -71,7 +71,7 @@ try{
    const goto=async target=>{await evidence?.start(page);await page.goto(target,{waitUntil:'domcontentloaded'})}
    const edit=page.locator('form').filter({has:page.locator('input[name="id"]')})
    for(const pathOf of paths){
-    const target=origin+pathOf+'?kind=supplier&edit='
+    const target=origin+pathOf+'?q=Supplier&kind=supplier&edit='
     await goto(target+contact)
     const address=edit.locator('input[name="street_address"]')
     await address.waitFor()
@@ -94,6 +94,18 @@ try{
     assert.equal(postal,'9000')
     assert.deepEqual(writes,[])
     console.log('PASS distinct counterparty identity resets the entire edit form',pathOf,locale,mobile?'mobile':'desktop')
+    const search=page.getByRole('search')
+    assert.equal(await search.locator('input[name="q"]').inputValue(),'Supplier')
+    assert.equal(await search.locator('select[name="kind"]').inputValue(),'supplier')
+    await search.locator('input[name="q"]').fill('Unsaved search draft')
+    await tap(search.getByRole('link'))
+    await page.waitForURL(url=>!url.search)
+    await search.getByRole('link').waitFor({state:'detached'})
+    await edit.waitFor({state:'detached'})
+    assert.equal(await search.locator('input[name="q"]').inputValue(),'')
+    assert.equal(await search.locator('select[name="kind"]').inputValue(),'')
+    assert.deepEqual(writes,[])
+    console.log('PASS filter reset clears the query and type visibly',pathOf,locale,mobile?'mobile':'desktop')
     await evidence?.finish(page)
    }
   }catch(error){console.error('Admin-only counterparty fixture failure',locale,mobile?'mobile':'desktop',new URL(page.url()).pathname);throw error}

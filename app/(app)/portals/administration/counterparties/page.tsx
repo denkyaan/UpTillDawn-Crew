@@ -167,7 +167,7 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
  return <main className="mx-auto max-w-5xl space-y-6 p-4 pb-28 md:p-8">
   <Link href={scope?eventArtistWorkspacePath(scope.event,{view:"booking",bookingId:scope.booking}):adminTool?"/admin":"/portals/administration"} className="text-violet-400">← {scope?({nl:'Terug naar boeking',fr:'Retour à la réservation',en:'Back to booking',de:'Zurück zur Buchung'} as const)[locale]:adminTool?"Admin":t.back}</Link>
   <h1 className="text-3xl font-bold">{t.title}</h1>
-  <form method="get" action={scope?`/events/${scope.event}/command`:root} role="search" className="flex flex-wrap items-end gap-3 rounded-2xl border bg-card p-4">
+  <form key={kindFilter+":"+query} method="get" action={scope?`/events/${scope.event}/command`:root} role="search" className="flex flex-wrap items-end gap-3 rounded-2xl border bg-card p-4">
    {scope&&<><input type="hidden" name="artists" value="contacts"/><input type="hidden" name="booking" value={scope.booking}/></>}
    <label className="min-w-0 flex-1 text-sm">{t.search}<input type="search" name="q" maxLength={100} defaultValue={query} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
    <label className="text-sm">{t.kind}<select name="kind" defaultValue={kindFilter} className="mt-1 block rounded-lg border bg-background p-3"><option value="">{t.allKinds}</option><option value="customer">{t.customer}</option><option value="supplier">{t.supplier}</option><option value="both">{t.both}</option></select></label>
