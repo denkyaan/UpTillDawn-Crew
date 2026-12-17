@@ -1,3 +1,4 @@
+import {confirmedWorkplaceCatalog} from '@/lib/crew/workplace-catalog-read'
 import {confirmedPlanningAvailability} from '@/lib/crew/planning-availability'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {workplaceMaintenanceCopy} from '@/lib/crew/workplace-maintenance'
@@ -34,6 +35,13 @@ const ordinaryRegister=process.env.NEXT_PUBLIC_ORDINARY_STAFF_REGISTER_UI==='1'
 const fixtureRegister=process.env.NEXT_PUBLIC_STAFF_REGISTER_UI==='1'
 const StaffRegisterLive=ordinaryRegister||fixtureRegister
  ?lazy(()=>import('./staff-register-live')):null
+
+const catalogReadCopy={
+  nl:['Standaardwerkposten konden niet worden geladen. Je andere werkplaatsen blijven beschikbaar.','Standaardwerkposten opnieuw laden','Geen standaardwerkposten gevonden.'],
+  fr:['Les postes standard n’ont pas pu être chargés. Vos autres postes restent disponibles.','Recharger les postes standard','Aucun poste standard trouvé.'],
+  en:['Standard stations could not be loaded. Your other workplaces are still available.','Reload standard stations','No standard stations found.'],
+  de:['Standardarbeitsplätze konnten nicht geladen werden. Ihre anderen Arbeitsplätze bleiben verfügbar.','Standardarbeitsplätze neu laden','Keine Standardarbeitsplätze gefunden.'],
+} as const
 
 const staffingReadFailureCopy={
   nl:'Niet alle bezettingsgegevens zijn geladen.',
@@ -105,7 +113,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
   if(!isAdmin&&!isResponsible&&!isStaff)redirect('/')
 
   let events:Array<{id:string;name:string}>=[]
-  let catalogWorkplaces:Array<{id:string;name:string;description:string|null;sort_order:number}>=[]
+  let catalogWorkplaces:ReturnType<typeof confirmedWorkplaceCatalog>=null
   let workplaces:WorkplaceRecord[]=[]
   let inactiveWorkplaces:WorkplaceRecord[]=[]
   let inactiveWorkplacesFailed=false
@@ -137,7 +145,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
   if(isAdmin){
     const [
       {data:eventRows,error:eventRowsError},
-      {data:catalogRows},
+      catalogResult,
       {data:workplaceRows,error:workplaceRowsError},
       {data:shiftRows,error:shiftRowsError},
       {data:profileRows,error:profileRowsError},
@@ -147,7 +155,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       inactiveRows,
     ]=await Promise.all([
       s.from('events').select('id,name,start_at,end_at').neq('status','archived').order('start_at'),
-      s.from('workplace_catalog').select('id,name,description,sort_order').eq('is_active',true).order('sort_order').order('name'),
+      withRequestDeadline(3500,signal=>s.from('workplace_catalog').select('id,name').eq('is_active',true)
+        .order('sort_order').order('name').retry(false).abortSignal(signal)).catch(()=>null),
       s.from('workplaces').select(managementFields).eq('is_active',true).order('sort_order'),
       s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').neq('status','cancelled').neq('response_status','declined').order('scheduled_start'),
       s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,role').eq('approved',true).order('full_name'),
@@ -163,7 +172,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     if(eventRowsError)throw new Error('Evenementen konden niet worden geladen: '+eventRowsError.message)
     if(workplaceRowsError)throw new Error('Werkplaatsen konden niet worden geladen: '+workplaceRowsError.message)
     events=(eventRows||[]).map(event=>({id:event.id,name:event.name}))
-    catalogWorkplaces=catalogRows||[]
+    catalogWorkplaces=confirmedWorkplaceCatalog(catalogResult)
     const adminEventById=new Map((eventRows||[]).map(event=>[event.id,{name:event.name,start_at:event.start_at,end_at:event.end_at}]))
     workplaces=(workplaceRows||[]).map(workplace=>({...workplace,events:adminEventById.get(workplace.event_id)||null}))
     inactiveWorkplacesFailed=!inactiveRows||Boolean(inactiveRows.error)||!Array.isArray(inactiveRows.data)
@@ -528,9 +537,13 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
           <h2 className="text-xl font-black">Standaardwerkposten</h2>
           <p className="text-sm text-muted-foreground">Deze werkposten worden automatisch vooraf aangemaakt voor elk evenement. Daarnaast kun je onbeperkt eigen werkplaatsen toevoegen buiten deze standaardlijst.</p>
         </div>
+        {catalogWorkplaces===null?<div data-workplace-catalog-unavailable data-no-translate className="space-y-2 rounded-lg border border-amber-500/40 p-3 text-sm">
+          <p role="status">{catalogReadCopy[locale][0]}</p>
+          <a href="" className="inline-flex rounded-lg border px-3 py-2 font-semibold">{catalogReadCopy[locale][1]}</a>
+        </div>:catalogWorkplaces.length===0?<p data-no-translate className="text-sm text-muted-foreground">{catalogReadCopy[locale][2]}</p>:
         <div className="flex flex-wrap gap-2">
           {catalogWorkplaces.map(workplace=><span key={workplace.id} className="rounded-full border px-3 py-2 text-sm font-semibold">{workplace.name}</span>)}
-        </div>
+        </div>}
       </section>
 
       <details className="rounded-2xl border p-4">

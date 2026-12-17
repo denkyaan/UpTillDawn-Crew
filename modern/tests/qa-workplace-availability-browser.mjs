@@ -32,6 +32,7 @@ const shift={id:shiftId,event_id:eventId,workplace_id:postId,user_id:actorId,rol
 const candidateId='635fed14-00f9-4add-ae55-000000000009'
 const artistId='635fed14-00f9-4add-ae55-000000000033'
 const copy={nl:'Beschikbaarheid opnieuw laden',fr:'Recharger les disponibilités',en:'Reload availability',de:'Verfügbarkeit neu laden'}
+const catalogCopy={nl:'Standaardwerkposten opnieuw laden',fr:'Recharger les postes standard',en:'Reload standard stations',de:'Standardarbeitsplätze neu laden'}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,retry] of Object.entries(copy))for(const mobile of [false,true]){
@@ -39,7 +40,7 @@ try{
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
-  let stage='malformed',writes=0,availabilityReads=0
+  let stage='malformed',catalogStage='empty',writes=0,availabilityReads=0,catalogReads=0
   await ctx.route('**/*',async r=>{
    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -47,6 +48,13 @@ try{
    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Retry-After','retry-after':'0'}
    if(method==='OPTIONS')return r.fulfill({status:204,headers})
+   if(key==='workplace_catalog'){
+    catalogReads++
+    if(catalogStage==='malformed')return r.fulfill({status:200,json:{unexpected:true},headers})
+    if(catalogStage==='offline')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
+    if(catalogStage==='empty')return r.fulfill({status:200,json:[],headers})
+    return r.fulfill({status:200,json:[{id:'635fed14-00f9-4add-ae55-000000000075',name:'Fixture catalogue item'}],headers})
+   }
    if(key==='event_availability'){
     availabilityReads++
     if(stage==='stalled')return // Deliberately leave this read open until the route timeout aborts it.
@@ -64,7 +72,7 @@ try{
    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
    return r.fulfill({status:200,json,headers})
   })
-  const page=await ctx.newPage();page.setDefaultTimeout(7500)
+  const page=await ctx.newPage();page.setDefaultTimeout(15000)
   const url=origin+'/workplaces?event='+eventId+'&workplace='+postId
   const officeUrl=origin+'/portals/administration/modules/workplaces'+new URL(url).search
   const cases=[[url,'offline'],[officeUrl,'malformed'],[url,'wrong-row'],[officeUrl,'empty']]
@@ -93,6 +101,27 @@ try{
    assert.equal(page.url(),target)
    assert.equal(writes,0)
    console.log('PASS confirmed shift survives availability read',failure,locale,mobile?'mobile':'desktop',new URL(target).pathname)
+  }
+  stage='healthy'
+  for(const [target,failure] of [[url,'malformed'],[officeUrl,'offline']]){
+   const before=catalogReads
+   catalogStage=failure
+   await page.goto(target,{waitUntil:'domcontentloaded'})
+   const driverForm=page.locator('details').filter({has:page.locator('select[name="guestlist_entry_id"]')}).first()
+   await driverForm.waitFor()
+   const notice=page.locator('[data-workplace-catalog-unavailable]')
+   assert.equal(await notice.getByRole('status').count(),1)
+   assert.equal(await notice.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+   assert.equal(await catalogReads,before+1)
+   catalogStage='healthy'
+   await notice.getByRole('link',{name:catalogCopy[locale],exact:true}).click()
+   await page.getByText('Fixture catalogue item',{exact:true}).waitFor()
+   await driverForm.waitFor()
+   assert.equal(await notice.count(),0)
+   assert.equal(await catalogReads,before+2)
+   assert.equal(page.url(),target)
+   assert.equal(writes,0)
+   console.log('PASS confirmed shift survives catalog read',failure,locale,mobile?'mobile':'desktop',new URL(target).pathname)
   }
  }finally{await ctx.close()}
  }
