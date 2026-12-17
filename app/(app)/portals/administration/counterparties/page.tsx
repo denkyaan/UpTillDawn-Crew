@@ -190,7 +190,7 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
   {selectedError?readState('record'):selectedId&&!selected?.data?readState('missing'):null}
   {selected?.data&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="mb-4 font-semibold">{t.edit}: {selected.data.name}</h2>
-   <form action={updateCounterparty} className="grid gap-3 sm:grid-cols-2">
+   <form key={selected.data.id} action={updateCounterparty} className="grid gap-3 sm:grid-cols-2">
     {context}
     <input type="hidden" name="id" value={selected.data.id}/>
     <input type="hidden" name="return_q" value={query}/><input type="hidden" name="return_kind" value={kindFilter}/><input type="hidden" name="return_page" value={page}/>
