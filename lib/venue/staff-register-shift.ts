@@ -15,6 +15,12 @@ export function readStaffRegisterShift(scope:CheckoutScope,input:unknown):StaffR
   (scope.station==='tokens'&&(redeemedHalfUnits!==0||issuedHalfUnits%2!==0))||
   (scope.station==='merch'&&(issuedHalfUnits!==0||redeemedHalfUnits!==0))||
   (receiptCount===0&&[originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits].some(Boolean)))return null
+ // Each paid receipt contributes positive cash with at most two cents of rounding.
+ // Each bar receipt redeems at least one half unit; each token receipt issues at least one whole voucher.
+ if(scope.station==='bar' ? redeemedHalfUnits<receiptCount :
+  originalCashSalesCents<receiptCount||bookedCashCents<receiptCount||
+  Math.ceil(Math.abs(bookedCashCents-originalCashSalesCents)/2)>receiptCount||
+  (scope.station==='tokens'&&issuedHalfUnits/2<receiptCount))return null
  return {...scope,totals:{receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits}}
 }
 

@@ -87,6 +87,8 @@ for(const runtime of ['main','production']){
   for(const options of [
    {interruption:'session'},{interruption:'database'},{scopeChanges:{workSessionId:id(9)}},
    {replacement:{receiptCount:1}},{replacement:{...totals('tokens'),receiptCount:0}},
+   {replacement:{...totals('tokens'),issuedHalfUnits:0}},
+   {replacement:{...totals('tokens'),bookedCashCents:2005}},
   ]){
    const {status,result}=await request(runtime,'tokens',options)
    assert.equal(status,503)
