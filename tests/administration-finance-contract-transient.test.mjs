@@ -32,7 +32,7 @@ function extract(path,grants=transient,role=staff,additionalExport='',overrides=
   '@/components/administration/administration-unavailable':{AdministrationUnavailable:unavailable},
   '@/lib/server-locale':{requestUiLocale:async()=> 'fr'},
   'next/navigation':{redirect:path=>{throw Error('REDIRECT:'+path)},notFound:()=>{throw Error('NOT_FOUND')}},
-  'react/jsx-runtime':{jsx:(type,props)=>({type,props})},
+  'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},
  }
  const exports={}
  runInNewContext(js,{exports,require:name=>overrides[name]??bindings[name]??{},Response,URL,FormData})
@@ -161,4 +161,42 @@ test('an actual missing booking still returns not found instead of a retry',asyn
   '@/lib/supabase/crew-server':{createClient:async()=>db},
  })
  await assert.rejects(exports.default({params:Promise.resolve({id:uuid})}),{message:'NOT_FOUND'})
+})
+
+test('unknown optional signing status does not take down the confirmed draft or report it unconfigured',async()=>{
+ const event='00000000-0000-4000-8000-000000000071'
+ const contact='00000000-0000-4000-8000-000000000072'
+ const row={id:uuid,event_id:event,agency_contact_id:contact,artist_name:'Fixture artist',status:'negotiating',
+  performance_at:'2035-01-01T12:00:00Z',fee_amount:25,currency:'EUR',rider_notes:'Fixture rider',
+  agreement_payment_terms:'Terms',agreement_cancellation_terms:'Terms',agreement_liability_terms:'Terms',agreement_governing_law:'Terms'}
+ const data={admin_artist_bookings:row,events:{name:'Fixture event',start_at:'2035-01-01T11:00:00Z'},
+  admin_counterparties:{name:'Fixture agency',email:'fixture@example.invalid'},admin_artist_agreement_versions:[]}
+ const db={from(table){
+  assert.ok(Object.hasOwn(data,table))
+  const result=noError(data[table])
+  const q={select:()=>q,eq:()=>q,order:()=>q,limit:()=>q,
+   maybeSingle:async()=>result,then:(resolve,reject)=>Promise.resolve(result).then(resolve,reject)}
+  return q
+ }}
+ function text(value){
+  if(typeof value==='string')return value
+  if(Array.isArray(value))return value.map(text).join(' ')
+  if(value&&typeof value==='object')return text(value.props?.children)
+  return ''
+ }
+ for(const [answer,expected] of [
+  [async()=>{throw Error('fixture status unavailable')},'Impossible de vérifier la connexion au serveur de signature.'],
+  [async()=>({}), 'Impossible de vérifier la connexion au serveur de signature.'],
+  [async()=>({configured:false,healthy:false,certificateReady:false}), 'Serveur de signature non configuré'],
+  [async()=>({configured:true,healthy:'yes',certificateReady:true}), 'Serveur de signature indisponible'],
+ ]){
+  const {exports}=extract(agreementRoute,transient,agreementAdmin,'',{
+   '@/lib/supabase/crew-server':{createClient:async()=>db},
+   '@/lib/administration/documenso':{checkSigningConnection:answer,signingDispatchEnabled:()=>false},
+  })
+  const page=text(await exports.default({params:Promise.resolve({id:uuid})}))
+  assert.ok(page.includes(expected),page)
+  assert.ok(page.includes('Projet d’accord de réservation'))
+  assert.ok(page.includes('Enregistrer une version du projet'))
+ }
 })
