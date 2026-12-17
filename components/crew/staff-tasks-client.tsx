@@ -16,7 +16,7 @@ import {TaskControls} from "@/components/crew/task-controls"
 import {taskStatusLabel} from "@/lib/crew-task-copy"
 import {staffEquipmentLabel} from "@/lib/staff-equipment-copy"
 import {signedWorkMediaWithExpiry} from "@/lib/crew/signed-work-media"
-import {loadStaffEquipmentStatus} from "@/lib/staff-equipment-status"
+import {loadStaffEquipmentStatus,staffEquipmentMovements,staffEquipmentNames,type StaffEquipmentMovement,type StaffEquipmentName} from "@/lib/staff-equipment-status"
 import {completeOperationalChecklistItem,reopenOperationalChecklistItem,requestInventorySettlement,cancelInventorySettlement} from "@/lib/actions/uptilldawn"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 
@@ -26,8 +26,8 @@ type Checklist={id:string;event_id:string;workplace_id:string|null;title:string;
 type Item={id:string;checklist_id:string;label:string;required:boolean;requires_photo:boolean;completed_at:string|null;completed_by:string|null;photo_path:string|null}
 type Issue={id:string;item_id:string;user_id:string;quantity:number;outstanding_quantity:number;issued_at:string;notes:string|null}
 type Request={id:string;issue_id:string;status:string;condition:string;quantity:number;notes:string|null;decision_note:string|null;user_id:string}
-type Movement={id:string;item_id:string;movement_type:string;notes:string|null;created_at:string;quantity:number}
-type Inventory={id:string;name:string}
+type Movement=StaffEquipmentMovement
+type Inventory=StaffEquipmentName
 type Attachment={id:string;task_id:string;storage_path:string;mime_type:string|null}
 const translations={
  nl:{title:"Taken",loading:"Taken en werkmateriaal laden…",failed:"Taken konden niet worden geladen.",retry:"Opnieuw proberen",wait:"Taken zijn beschikbaar vanaf de start van je toegewezen shift.",noTasks:"Geen toegewezen taken.",confirm:"Wacht op bevestiging",check:"Operationele checklists",noCheck:"Geen checklists beschikbaar.",done:"KLAAR",open:"OPEN",complete:"PUNT VOLTOOIEN",reopen:"PUNT HEROPENEN",required:"VERPLICHT",photo:"FOTO VERPLICHT",proof:"Bekijk bewijsfoto",material:"Mijn materiaal",noMaterial:"Er staat momenteel geen materiaal op jouw naam.",outstanding:"Uitstaand",pending:"Melding wacht op controle",cancel:"MELDING ANNULEREN",note:"Notitie (optioneel)",quantity:"Aantal verwerken",returned:"RETOUR MELDEN",damaged:"BESCHADIGD MELDEN",missing:"VERMIST MELDEN",history:"Recente materiaalmeldingen",movements:"Recente materiaalmutaties",submitError:"Wijziging kon niet worden opgeslagen.",stateError:"Huidige status is tijdelijk niet beschikbaar.",attachments:"Bijlagen",openFile:"OPENEN",waiting:"Wacht op bevestiging",confirmed:"Bevestigd",event:"Evenement",workplace:"Werkplek",reload:"Vernieuwen"},
@@ -189,9 +189,10 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
    withRequestDeadline(3500,signal=>db.from("inventory_movements").select("id,item_id,movement_type,notes,created_at,quantity").order("created_at",{ascending:false}).limit(10).retry(false).abortSignal(signal),controller.signal).catch(()=>null),
   ]).then(([materials,history])=>{
    if(controller.signal.aborted)return
-   if(materials&&!materials.error)setInventory((materials.data??[]) as Inventory[])
-   if(history&&!history.error)setMovements((history.data??[]) as Movement[])
-   setEquipmentFailed(!materials||Boolean(materials.error)||!history||Boolean(history.error))
+   const names=staffEquipmentNames(materials),movements=staffEquipmentMovements(history)
+   if(names)setInventory(names)
+   if(movements)setMovements(movements)
+   setEquipmentFailed(!names||!movements)
    setEquipmentBusy(false)
   })
   return()=>controller.abort()

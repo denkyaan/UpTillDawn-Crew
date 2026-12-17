@@ -55,6 +55,7 @@ origin='http://127.0.0.1:'+server.address().port
 const evidence=process.env.UPT_BROWSER_EVIDENCE_ALL==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'staff-optional-equipment',allSources:true,
 }):null
+const optionalShapeOnly=process.env.UPT_STAFF_EQUIPMENT_SHAPE_ONLY==='1'
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -100,6 +101,8 @@ try{
        return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers:{...headers,'retry-after':'0'}})
       }
       if(key==='inventory_movements'&&materialMode==='stalled')return
+      if(key==='inventory_items'&&materialMode==='malformed-items')return r.fulfill({status:200,json:null,headers})
+      if(key==='inventory_movements'&&materialMode==='malformed-movements')return r.fulfill({status:200,json:[null],headers})
      }
      if(key==='inventory_settlement_requests'){
       settlementReads++
@@ -132,11 +135,39 @@ try{
     await goto(path())
     const notice=page.getByRole('status').filter({hasText:warn})
     const field=page.getByRole('spinbutton',{name:quantity,exact:true})
+    const checkOptionalShape=async()=>{
+     const retry=notice.getByRole('button',{name:retryMaterial,exact:true})
+     const name=page.getByText('Fixture assigned walkie',{exact:true})
+     const history=page.locator('[data-staff-equipment-movements]')
+     for(const mode of ['malformed-items','malformed-movements']){
+      materialMode=mode
+      const previous=materialReads.length
+      await touch(retry)
+      await page.waitForFunction(()=>document.querySelector('[data-staff-equipment-retry] button')?.disabled===false)
+      assert.ok(materialReads.length>previous)
+      await notice.waitFor()
+      await name.waitFor()
+      assert.equal(await field.inputValue(),'2')
+      assert.equal(actions.length,0)
+      assert.equal(page.url(),origin+path())
+      if(mode==='malformed-movements')await history.waitFor()
+     }
+     materialMode='healthy'
+     await touch(retry)
+     await notice.waitFor({state:'hidden'})
+     await history.waitFor()
+     assert.equal(await field.inputValue(),'2')
+    }
     await notice.waitFor()
     await page.getByText('Fixture notified task',{exact:true}).waitFor()
     await page.getByText('Fixture current checklist',{exact:true}).waitFor()
     await page.getByText('Fixture assigned walkie',{exact:true}).waitFor()
     await field.fill('2')
+    if(optionalShapeOnly){
+     await checkOptionalShape()
+     console.log('PASS malformed optional equipment response preserves known rows and draft',locale,mobile?'mobile':'desktop')
+     return
+    }
     const originalReads=reads.length
     const [mediaWarning,retryMedia,proof]=mediaCopy[locale]
     const links=page.locator('[data-staff-media-retry]')
@@ -180,6 +211,11 @@ try{
     assert.equal(page.url(),origin+path())
     assert.equal(reads.length,originalReads)
     assert.deepEqual(actions,[])
+    materialMode='unavailable'
+    await page.reload({waitUntil:'domcontentloaded'})
+    await notice.waitFor()
+    await field.fill('2')
+    await checkOptionalShape()
     settlementMode='stalled'
     await page.reload({waitUntil:'domcontentloaded'})
     // A material outage must not remove the independently valid notification

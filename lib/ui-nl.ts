@@ -1,7 +1,4 @@
-export function nlStatus(value: string | null | undefined) {
-  if (!value) return ""
-  const key = value.trim().toLowerCase().replaceAll(" ", "_")
-  const labels: Record<string, string> = {
+const statuses:Record<string,string> = {
     draft: "Concept",
     published: "Gepubliceerd",
     scheduled: "Gepland",
@@ -33,17 +30,23 @@ export function nlStatus(value: string | null | undefined) {
     organization: "Organisatie",
     event: "Evenement",
     workplace: "Werkplek",
-  }
-  return labels[key] || value
 }
 
-export function nlRole(value: string | null | undefined) {
-  if (!value) return ""
-  return {
+const roles:Record<string,string> = {
     staff: "Personeel",
     employee: "Personeel",
     responsible: "Verantwoordelijke",
     responsible_lead: "Verantwoordelijke",
     admin: "Beheerder",
-  }[value] || value
+}
+
+export function nlStatus(value: string | null | undefined) {
+  if (!value) return ""
+  const key = value.trim().toLowerCase().replaceAll(" ", "_")
+  return Object.hasOwn(statuses,key)?statuses[key]:value
+}
+
+export function nlRole(value: string | null | undefined) {
+  if (!value) return ""
+  return Object.hasOwn(roles,value)?roles[value]:value
 }

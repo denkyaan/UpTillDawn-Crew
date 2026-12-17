@@ -22,3 +22,29 @@ export function loadStaffEquipmentStatus<I extends OwnedRow,R extends OwnedRow>(
   return [verifiedRows(issueRows,userId),verifiedRows(requestRows,userId)]
  },signal)
 }
+
+export type StaffEquipmentName={id:string;name:string}
+export type StaffEquipmentMovement={id:string;item_id:string;movement_type:string;notes:string|null;created_at:string;quantity:number}
+
+const equipmentRow=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
+
+function optionalRows<T>(result:unknown,valid:(row:Record<string,unknown>)=>boolean):T[]|null{
+ if(!equipmentRow(result)||result.error!==null||!Array.isArray(result.data))return null
+ const seen=new Set<string>()
+ for(const row of result.data){
+  if(!equipmentRow(row)||typeof row.id!=='string'||!row.id||seen.has(row.id)||!valid(row))return null
+  seen.add(row.id)
+ }
+ return result.data as T[]
+}
+
+export function staffEquipmentNames(result:unknown){
+ return optionalRows<StaffEquipmentName>(result,row=>typeof row.name==='string'&&!!row.name.trim())
+}
+
+export function staffEquipmentMovements(result:unknown){
+ return optionalRows<StaffEquipmentMovement>(result,row=>
+  typeof row.item_id==='string'&&!!row.item_id&&typeof row.movement_type==='string'&&!!row.movement_type&&
+  (row.notes===null||typeof row.notes==='string')&&typeof row.created_at==='string'&&Number.isFinite(Date.parse(row.created_at))&&
+  typeof row.quantity==='number'&&Number.isSafeInteger(row.quantity))
+}

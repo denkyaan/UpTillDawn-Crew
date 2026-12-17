@@ -46,3 +46,19 @@ test('a changed scope cancels both in-flight material reads',async()=>{
  assert.equal(signals.length,2)
  assert.ok(signals.every(signal=>signal.aborted))
 })
+
+test('optional equipment snapshots distinguish empty information from unconfirmed responses',async()=>{
+ const {staffEquipmentNames,staffEquipmentMovements}=await import('../lib/staff-equipment-status.ts')
+ const article={id:'fixture-stock',name:'Walkie'}
+ const movement={id:'fixture-move',item_id:article.id,movement_type:'issued',notes:null,created_at:'2026-01-01T10:00:00Z',quantity:1}
+ for(const [read,row] of [[staffEquipmentNames,article],[staffEquipmentMovements,movement]]){
+  assert.deepEqual(read({data:[],error:null}),[])
+  assert.deepEqual(read({data:[row],error:null}),[row])
+  for(const receipt of [null,{error:null,data:null},{error:null,data:[null]},{error:null,data:[row,row]},
+   {error:{code:'PGRST000'},data:[row]},{data:[row]},{error:null,data:[{...row,id:''}]}])assert.equal(read(receipt),null)
+ }
+ assert.equal(staffEquipmentNames({error:null,data:[{...article,name:' '}]}),null)
+ for(const patch of [{item_id:''},{movement_type:5},{notes:{}},{created_at:'invalid'},{quantity:0.5}]){
+  assert.equal(staffEquipmentMovements({error:null,data:[{...movement,...patch}]}),null)
+ }
+})
