@@ -284,7 +284,7 @@ test("error ingestion strips URL details and never sends database error text to 
   if(name==="upt_is_approved")return {data:true,error:null}
   assert.equal(name,"upt_report_client_error")
   input=args
-  return {data:null,error:{message:secret}}
+  return {data:null,error:{code:"P0001",message:secret}}
  }}
  const response=await nativeUserErrorReportPost(db,makeRequest(
   "/api/error-reports","POST",JSON.stringify({

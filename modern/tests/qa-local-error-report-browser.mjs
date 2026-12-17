@@ -17,6 +17,7 @@ let actor='staff',report=null,posts=0,aiCalls=0,modelInput,throwOnAnalysisRead=f
 let releaseAI
 const modelWait=new Promise(r=>{releaseAI=r})
 const jobs=[]
+let schedulingRejected=0
 const approved=name=>name==='staff'||name==='other'
 const db=who=>({
  rpc(name,input){
@@ -78,7 +79,10 @@ const server=createServer(async(req,res)=>{
   for await(const part of req)chunks.push(part)
   const request=new Request(path,{method:req.method,headers:req.headers,...(req.method==='POST'?{body:Buffer.concat(chunks)}:{})})
   if(req.method==='POST'&&++posts===1)return // Dropped client reply must allow a retry.
-  const response=req.method==='POST'?await nativeUserErrorReportPost(db(actor),request,ai,promise=>jobs.push(promise))
+  const response=req.method==='POST'?await nativeUserErrorReportPost(db(actor),request,ai,promise=>{
+    jobs.push(promise)
+    if(posts===2){schedulingRejected++;throw Error('fixture scheduler offline')}
+   })
    :await userErrorReportReadResponse(db(actor),request)
   res.writeHead(response.status,Object.fromEntries(response.headers))
   res.end(Buffer.from(await response.arrayBuffer()))
@@ -193,6 +197,7 @@ try{
     if(url.pathname!=='/api/error-reports')return route.continue()
     if(route.request().method()==='POST'){
      submissions++
+     if(submissions===1&&mobile)return route.fulfill({status:503,json:{error:'Opslag van het foutrapport is niet bevestigd.'}})
      return route.fulfill({status:202,json:{ok:submissions>1,id}})
     }
     assert.equal(url.searchParams.get('id'),id)
@@ -261,6 +266,7 @@ try{
  assert.equal(await page.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).isEnabled(),false)
  assert.equal(report.status,'reported')
  assert.equal(aiCalls,1)
+ assert.equal(schedulingRejected,1)
  assert.doesNotMatch(JSON.stringify(modelInput),new RegExp(secret))
  assert.equal(modelInput.messages[1].role,'user')
  assert.deepEqual(Object.keys(JSON.parse(modelInput.messages[1].content)).sort(),['repeated','signals','source'])

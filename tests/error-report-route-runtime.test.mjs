@@ -47,7 +47,7 @@ function fixture(t,opts={}){
  const ai={fixture:true}
  globalThis[slot]={db,context:()=>{
   if(opts.noContext)throw Error('Local runtime')
-  return {env:{AI:ai},ctx:{waitUntil:promise=>scheduled.push(promise)}}
+  return {env:{AI:ai},ctx:{waitUntil:promise=>{scheduled.push(promise);if(opts.scheduleFailure)throw Error('fixture scheduler offline')}}}
  },process:async (...args)=>{jobs.push(args)}}
  t.after(()=>delete globalThis[slot])
  return {calls,jobs,scheduled,db,ai}
@@ -107,7 +107,7 @@ test('normal local execution reports only the exact stored ID even without a Clo
 })
 
 for(const [title,saved,status] of [
- ['a rejected write',{data:null,error:{message:'fixture'}},400],
+ ['a rejected write',{data:null,error:{code:'P0001',message:'fixture'}},400],
  ['a missing write receipt',{data:null,error:null},500],
  ['an invalid write receipt',{data:{id:'unknown'},error:null},500],
 ]){
@@ -118,6 +118,25 @@ for(const [title,saved,status] of [
   assert.deepEqual(f.jobs,[])
  })
 }
+
+test('a report write with a lost transport reply is unconfirmed, not a confirmed rejection',async t=>{
+ const f=fixture(t,{saved:{data:null,error:{code:'',message:'fixture connection dropped'}}})
+ const response=await POST(request('POST',valid))
+ assert.equal(response.status,503)
+ assert.equal(response.headers.get('cache-control'),'no-store')
+ assert.equal(f.calls.filter(([name])=>name==='upt_report_client_error').length,1)
+ assert.deepEqual(f.jobs,[])
+ assert.doesNotMatch(JSON.stringify(await response.json()),/fixture connection/)
+})
+test('unavailable scheduling does not undo a confirmed report or start it a second time',async t=>{
+ const f=fixture(t,{scheduleFailure:true})
+ const response=await POST(request('POST',valid))
+ assert.equal(response.status,202)
+ assert.equal((await response.json()).id,report)
+ assert.equal(f.jobs.length,1)
+ assert.equal(f.scheduled.length,1)
+ await f.scheduled[0]
+})
 
 for(const [title,options,query,status] of [
  ['invalid ID',{},'?id=wrong',400],

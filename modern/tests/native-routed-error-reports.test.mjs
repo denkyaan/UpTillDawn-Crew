@@ -16,7 +16,7 @@ const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(
  access_token:token,refresh_token:'fixture-refresh',expires_at:exp,
  user:{id:actor,app_metadata:{},user_metadata:{}}})
 const path='/api/error-reports'
-function fixture(t,{receipt=id,approved=true,alreadyClaimed=false}={}){
+function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false}={}){
  const previous=globalThis.fetch
  const jobs=[], calls=[]
  let finish, saved=false
@@ -34,6 +34,7 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false}={}){
    assert.equal(req.method,'POST')
    assert.equal((await req.json()).p_route,'/events')
    saved=true
+   if(lostReceipt)throw new TypeError('fixture connection dropped')
    return Response.json({id:receipt,deduplicated:alreadyClaimed})
   }
   if(name==='upt_claim_error_report_ai'){
@@ -53,7 +54,7 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false}={}){
   return Response.json(saved?[{id,status:finish?.p_status??'pending',resolved_at:null}]:[])
  }
  t.after(()=>{globalThis.fetch=previous})
- const ctx={waitUntil(job){jobs.push(job)}}
+ const ctx={waitUntil(job){jobs.push(job);if(scheduleFailure)throw Error("fixture scheduler offline")}}
  const call=(method,withCookie=true)=>app.fetch(new Request(MAIN_ORIGIN+path+(method==='GET'?'?id='+id:''),{
   method,headers:{...(withCookie?{Cookie:cookie}:{}),Origin:MAIN_ORIGIN,'Content-Type':'application/json'},
   ...(method==='POST'?{body:JSON.stringify({route:'/events',errorMessage:'Synthetic event form failure'})}:{})
@@ -98,4 +99,23 @@ test('unapproved and unsigned reports never reach simulated report persistence',
  }
  assert.equal(f.calls.includes('upt_report_client_error'),false)
  assert.equal(f.jobs.length,0)
+})
+
+test('signed Main reception distinguishes a lost write reply from a known rejection',async t=>{
+ const f=fixture(t,{lostReceipt:true})
+ const response=await f.call('POST')
+ assert.equal(response.status,503)
+ assert.equal(response.headers.get('cache-control'),'private, no-store')
+ assert.equal(f.calls.filter(name=>name==='upt_report_client_error').length,1)
+ assert.equal(f.jobs.length,0)
+ assert.doesNotMatch(JSON.stringify(await response.json()),/fixture connection/)
+})
+test('signed Main acknowledgement survives an unavailable background scheduler',async t=>{
+ const f=fixture(t,{scheduleFailure:true})
+ const response=await f.call('POST')
+ assert.equal(response.status,202)
+ assert.equal((await response.json()).id,id)
+ assert.deepEqual(f.calls.filter(name=>name==='upt_report_client_error'),['upt_report_client_error'])
+ await Promise.all(f.jobs)
+ assert.deepEqual(f.calls.filter(name=>name==='upt_claim_error_report_ai'),['upt_claim_error_report_ai'])
 })

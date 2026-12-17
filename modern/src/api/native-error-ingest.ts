@@ -1,3 +1,4 @@
+import {confirmedErrorReportWrite,startErrorReportAnalysis} from '../../../lib/error-report-ingest-receipt.ts'
 import {errorReportPath} from '../../../lib/error-ai-diagnostic-context.ts'
 // Native source-equivalent client error ingestion with AI diagnosis.
 // Caller MUST check signed sourceReadSession and QA mutation gate BEFORE RPC.
@@ -34,29 +35,17 @@ export async function nativeUserErrorReportPost(
  const parsed=reportSchema.safeParse(raw)
  if(!parsed.success)return Response.json({error:"Ongeldig foutrapport."},{status:400})
  const input=parsed.data
- const {data,error}=await db.rpc("upt_report_client_error",{
+ const saved=await confirmedErrorReportWrite(()=>db.rpc("upt_report_client_error",{
   p_route:errorReportPath(input.route),p_error_name:input.errorName,
   p_error_message:input.errorMessage,
   p_stack_trace:input.stackTrace||undefined,
   p_source:input.source,p_client_context:input.clientContext
- })
- if(error)return Response.json({
-  error:"Foutrapport kon niet worden opgeslagen."
- },{status:400})
- const result=(data&&typeof data==="object"&&!Array.isArray(data)?data:{}) as {
-  id?:unknown;deduplicated?:unknown
- }
- const receipt=z.string().uuid().safeParse(result.id)
- if(!receipt.success)return Response.json({error:"Foutrapport kon niet worden opgeslagen."},{status:500})
- const id=receipt.data
- // Under Workers, waitUntil keeps the isolated diagnostic analysis alive.
- // In local tests, record persistence still returns immediately without
- // pretending that a diagnostic job was scheduled or completed.
- const job=processErrorReport(db,id,ai).catch(()=>console.error("[error-report] AI job failed"))
- if(waitUntil)waitUntil(job)
- else void job
+ }),request.signal)
+ if('failure' in saved)return saved.failure
+ const {id,deduplicated}=saved
+ startErrorReportAnalysis(()=>processErrorReport(db,id,ai),waitUntil)
  return Response.json({
-  ok:true,id,deduplicated:result.deduplicated===true,
+  ok:true,id,deduplicated,
   message:"Fout gemeld. Je kunt de opvolging hier bekijken."
  },{status:202,headers:{"Cache-Control":"no-store"}})
 }

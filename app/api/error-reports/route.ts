@@ -1,3 +1,4 @@
+import {confirmedErrorReportWrite,startErrorReportAnalysis} from '../../../lib/error-report-ingest-receipt.ts'
 import {errorReportPath} from '@/lib/error-ai-diagnostic-context'
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { z } from 'zod'
@@ -63,24 +64,16 @@ export async function POST(request:Request){
   if(!parsed.success)return Response.json({error:'Ongeldig foutrapport.'},{status:400})
 
   const input=parsed.data
-  const {data,error}=await s.rpc('upt_report_client_error',{
+  const saved=await confirmedErrorReportWrite(()=>s.rpc('upt_report_client_error',{
     p_route:errorReportPath(input.route),
     p_error_name:input.errorName,
     p_error_message:input.errorMessage,
     p_stack_trace:input.stackTrace||undefined,
     p_source:input.source,
     p_client_context:input.clientContext as Json,
-  })
-
-  if(error){
-    console.error('[error-report] opslaan mislukt')
-    return Response.json({error:'Foutrapport kon niet worden opgeslagen.'},{status:400})
-  }
-
-  const result=(data&&typeof data==='object'&&!Array.isArray(data)?data:{}) as {id?:unknown;deduplicated?:unknown}
-  const receipt=z.string().uuid().safeParse(result.id)
-  if(!receipt.success)return Response.json({error:'Foutrapport kon niet worden opgeslagen.'},{status:500})
-  const id=receipt.data
+  }),request.signal)
+  if('failure' in saved)return saved.failure
+  const {id,deduplicated}=saved
 
   let ai:ErrorAiBinding|undefined
   let waitUntil:((promise:Promise<unknown>)=>void)|undefined
@@ -95,14 +88,12 @@ export async function POST(request:Request){
     // Local/non-Workers execution still processes the report, only without a binding.
   }
 
-  const job=processErrorReport(s,id,ai).catch(()=>console.error('[error-report] background job failed'))
-  if(waitUntil)waitUntil(job)
-  else void job
+  startErrorReportAnalysis(()=>processErrorReport(s,id,ai),waitUntil)
 
   return Response.json({
     ok:true,
     id,
-    deduplicated:result.deduplicated===true,
+    deduplicated,
     message:'Fout gemeld. Je kunt de opvolging hier bekijken.',
   },{status:202,headers:{'Cache-Control':'no-store'}})
 }
