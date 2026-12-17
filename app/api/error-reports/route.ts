@@ -31,16 +31,10 @@ async function signedAccount(){
   return {s,user,error}
 }
 
-async function authenticatedClient(){
-  const {s,user,error}=await signedAccount()
-  if(error||!user)return {s,user:null,approved:false}
-  const {data:approved,error:approvalError}=await s.rpc('upt_is_approved')
-  return {s,user,approved:!approvalError&&approved===true}
-}
+const privateStatus=(error:string,status:number)=>Response.json({error},{status,headers:{'Cache-Control':'no-store'}})
 
 export async function GET(request:Request){
   if(crossSite(request))return Response.json({error:'Ongeldige oorsprong.'},{status:403})
-  const privateStatus=(error:string,status:number)=>Response.json({error},{status,headers:{'Cache-Control':'no-store'}})
   const session=await signedAccount().catch(()=>null)
   if(!session)return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
   const {s,user,error:sessionError}=session
@@ -65,8 +59,13 @@ export async function GET(request:Request){
 
 export async function POST(request:Request){
   if(crossSite(request))return Response.json({error:'Ongeldige oorsprong.'},{status:403})
-  const {s,user,approved}=await authenticatedClient()
-  if(!user||!approved)return Response.json({error:'Aanmelden vereist.'},{status:401})
+  const session=await signedAccount().catch(()=>null)
+  if(!session)return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
+  const {s,user,error}=session
+  if(error||!user)return privateStatus('Aanmelden vereist.',401)
+  const approval=await signedReadAccess(()=>s.rpc('upt_is_approved'),request.signal)
+  if(approval==='unavailable')return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
+  if(approval!=='active')return privateStatus('Aanmelden vereist.',401)
 
   const body=await boundedErrorReportBody(request)
   if('failure' in body)return body.failure

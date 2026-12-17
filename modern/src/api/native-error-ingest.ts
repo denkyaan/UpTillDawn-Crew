@@ -1,3 +1,4 @@
+import {SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from '../../../lib/god-session-check.ts'
 import {boundedErrorReportBody,confirmedErrorReportWrite,startErrorReportAnalysis} from '../../../lib/error-report-ingest-receipt.ts'
 import {errorReportPath} from '../../../lib/error-ai-diagnostic-context.ts'
 // Native source-equivalent client error ingestion with AI diagnosis.
@@ -23,9 +24,10 @@ export async function nativeUserErrorReportPost(
 ):Promise<Response>{
  if(rejectCrossSite(request))
   return Response.json({error:"Ongeldige oorsprong."},{status:403})
- const {data:approved,error:approvalError}=await db.rpc("upt_is_approved")
- if(approvalError||approved!==true)
-  return Response.json({error:"Aanmelden vereist."},{status:401})
+ const approval=await signedReadAccess(()=>db.rpc("upt_is_approved"),request.signal)
+ const accessFailure=(error:string,status:number)=>Response.json({error},{status,headers:{"Cache-Control":"no-store"}})
+ if(approval==="unavailable")return accessFailure(SIGNED_ACCESS_UNAVAILABLE,503)
+ if(approval!=="active")return accessFailure("Aanmelden vereist.",401)
  const body=await boundedErrorReportBody(request)
  if('failure' in body)return body.failure
  const parsed=reportSchema.safeParse(body.payload)

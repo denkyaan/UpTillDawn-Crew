@@ -58,12 +58,21 @@ function fixture(t,opts={}){
 for(const [title,options,status,calls] of [
  ['a missing signed account',{auth:{data:{user:null},error:null}},401,0],
  ['a failed session check',{auth:{data:{user:actor},error:{message:'unavailable'}}},401,0],
- ['a failed approval check',{approval:{data:true,error:{message:'unavailable'}}},401,1],
+ ['a failed approval check',{approval:{data:true,error:{message:'fixture outage'}}},503,1],
+ ['a missing approval receipt',{approval:{data:null,error:null}},503,1],
+ ['a thrown account read',{auth:new Error('fixture outage')},503,0],
  ['a denied approval',{approval:{data:false,error:null}},401,1],
 ]){
  test('error report intake handles '+title+' before loading or storing reports',async t=>{
   const f=fixture(t,options)
-  assert.equal((await POST(request('POST',valid))).status,status)
+  const response=await POST(request('POST',valid))
+  assert.equal(response.status,status)
+  if(status===503){
+   assert.match(response.headers.get('cache-control'),/no-store/)
+   const {error}=await response.json()
+   assert.match(error,/tijdelijk/)
+   assert.doesNotMatch(error,/fixture/)
+  }
   assert.equal(f.calls.length,calls)
   assert.deepEqual(f.jobs,[])
  })
@@ -205,4 +214,24 @@ test('Next error report status safely reports an interrupted signed account read
  assert.match(result.headers.get('cache-control'),/no-store/)
  assert.doesNotMatch(JSON.stringify(await result.json()),/fixture authentication transport/)
  assert.deepEqual(f.calls,[])
+})
+
+test('error report intake abandons an interrupted approval without retry or persistence',async t=>{
+ const parent=new AbortController()
+ let start, release
+ const started=new Promise(resolve=>{start=resolve})
+ const approval=new Promise(resolve=>{release=resolve})
+ const f=fixture(t,{approval})
+ const original=f.db.rpc
+ f.db.rpc=(name,args)=>{if(name==='upt_is_approved')start();return original(name,args)}
+ const pending=POST(new Request(origin+'/api/error-reports',{
+  method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(valid),signal:parent.signal,
+ }))
+ await started
+ try{
+  parent.abort()
+  assert.equal((await pending).status,503)
+  assert.deepEqual(f.calls,[['upt_is_approved',undefined]])
+  assert.deepEqual(f.jobs,[])
+ }finally{release({data:true,error:null})}
 })

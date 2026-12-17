@@ -16,7 +16,7 @@ const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(
  access_token:token,refresh_token:'fixture-refresh',expires_at:exp,
  user:{id:actor,app_metadata:{},user_metadata:{}}})
 const path='/api/error-reports'
-function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck}={}){
+function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck}={}){
  const previous=globalThis.fetch
  const jobs=[], calls=[]
  let finish, saved=false
@@ -29,7 +29,7 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailur
   calls.push(name)
   if(name==='upt_current_session_context')return sessionCheck?.(req)??Response.json([{id:actor,role:'staff',
    approved:true,account_blocked:false,is_owner:false}])
-  if(name==='upt_is_approved')return Response.json(approved)
+  if(name==='upt_is_approved')return approvalCheck?.(req)??Response.json(approved)
   if(name==='upt_report_client_error'){
    assert.equal(req.method,'POST')
    assert.equal((await req.json()).p_route,'/events')
@@ -157,4 +157,37 @@ test('interrupted Main session check does not read or write an Error AI report',
   assert.equal(signal.aborted,true)
   assert.deepEqual(f.calls,['upt_current_session_context'])
  }finally{clearTimeout(late);release(Response.json([]))}
+})
+
+for(const [label,body,backendStatus] of [
+ ['temporary refusal to respond',{message:'confidential fixture'},503],
+ ['unconfirmed approval',null,200],
+ ['invalid approval result',{approved:true},200],
+])test('Main Error AI does not write or schedule when approval is '+label,async t=>{
+ const f=fixture(t,{approvalCheck:()=>Response.json(body,{status:backendStatus})})
+ const response=await f.call('POST')
+ assert.equal(response.status,503)
+ assert.match(response.headers.get('cache-control'),/no-store/)
+ const {error}=await response.json()
+ assert.match(error,/tijdelijk/)
+ assert.doesNotMatch(error,/fixture/)
+ assert.deepEqual(f.calls,['upt_current_session_context','upt_is_approved'])
+ assert.deepEqual(f.jobs,[])
+})
+
+test('Main Error AI cancels a stalled approval without retry or persistence',async t=>{
+ const parent=new AbortController()
+ let start,release
+ const started=new Promise(resolve=>{start=resolve})
+ const approval=new Promise(resolve=>{release=resolve})
+ const f=fixture(t,{approvalCheck(req){start(req.signal);return approval}})
+ const pending=f.call('POST',true,parent.signal)
+ const sent=await started
+ try{
+  parent.abort()
+  assert.equal((await pending).status,503)
+  assert.equal(sent.aborted,true)
+  assert.deepEqual(f.calls,['upt_current_session_context','upt_is_approved'])
+  assert.deepEqual(f.jobs,[])
+ }finally{release(Response.json(true))}
 })
