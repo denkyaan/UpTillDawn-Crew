@@ -22,5 +22,6 @@ test('Timed-out overview queries display unavailable status, never invented zero
  assert.match(dashboard,/!pending&&hasDataError&&<>\s*<p role="alert"/)
  assert.match(dashboard,/item\.error\?w\.loadError:item\.detail/)
  assert.match(dashboard,/waiting\|\|item\.error\?"—":item\.count\?\?"—"/)
- assert.match(dashboard,/events\.error\?w\.loadError:w\.noEvents/)
+ assert.match(dashboard,/confirmedEvents===null\?w\.loadError:w\.noEvents/)
+ assert.match(dashboard,/confirmOverviewEvents\(events\.data,events\.error\)/)
 })

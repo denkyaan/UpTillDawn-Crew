@@ -1,4 +1,6 @@
 "use client"
+
+import {confirmOverviewEvents,confirmOverviewAutomations,confirmOverviewLabels} from "@/lib/administration/overview-list-observation"
 import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import Link from "next/link"
@@ -155,8 +157,10 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
   </main>
  }
  const {hours,inventory,contracts,financial,rosters,notifications,events,draftDocuments,automationRuns}=visibleSnapshot
- const staffNames=new Map(((pending?null:labels)?.data??[]).map(row=>[row.user_id,row.crew_name]))
- const eventNames=new Map(((pending?null:labels)?.data??[]).map(row=>[row.event_id,row.event_name]))
+ const currentLabels=pending?null:labels
+ const labelRows=currentLabels?confirmOverviewLabels(currentLabels.data,currentLabels.error):[]
+ const staffNames=new Map((labelRows??[]).map(row=>[row.user_id,row.crew_name]))
+ const eventNames=new Map((labelRows??[]).map(row=>[row.event_id,row.event_name]))
  const t=copy[locale]
  const dateLocale=({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale]
  const formatDate=(date:string)=>new Intl.DateTimeFormat(dateLocale,{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(date))
@@ -219,16 +223,18 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
    loadError:"Status nicht verfügbar",open:"Bereich öffnen",
   }
  }[locale]
- const automationRun=automationRuns.data?.[0]??null
+ const confirmedEvents=confirmOverviewEvents(events.data,events.error)
+ const confirmedAutomation=confirmOverviewAutomations(automationRuns.data,automationRuns.error)
+ const automationRun=confirmedAutomation?.[0]??null
  const automationError=Boolean(automationRuns.error||automationRun?.error_code)
  const financialUnverified=countUnavailable(financial)||countUnavailable(draftDocuments)
  const counts=[hours,rosters,contracts,inventory,notifications]
  const financialPending=financialUnverified||financial.count===null||draftDocuments.count===null
   ?null:financial.count+draftDocuments.count
  const pendingItems=[...counts.map(entry=>countUnavailable(entry)?null:entry.count),financialPending]
- const hasDataError=Boolean(hours.error||inventory.error||contracts.error||financial.error||draftDocuments.error||rosters.error||notifications.error||events.error||labels?.error||automationRuns.error||counts.some(countUnavailable)||financialUnverified)
+ const hasDataError=Boolean(hours.error||inventory.error||contracts.error||financial.error||draftDocuments.error||rosters.error||notifications.error||confirmedEvents===null||labelRows===null||confirmedAutomation===null||counts.some(countUnavailable)||financialUnverified)
  const needsAttention=pendingItems.some(value=>(value??0)>0)||Boolean(automationRun?.error_code)
- const upcomingEvents=events.error?[]:(events.data??[]).slice(0,3)
+ const upcomingEvents=confirmedEvents?.slice(0,3)??[]
  const priorityItems=[
   {id:"timesheets",group:"people",label:w.timesheets,href:"/portals/administration/timesheets",count:hours.count,error:countUnavailable(hours),
    detail:hours.data?.length?(hours.data.slice(0,2).map(row=>(staffNames.get(row.user_id)||t.staff)+" · "+(eventNames.get(row.event_id)||t.event)).join("; ")):w.hoursOkay},
@@ -242,7 +248,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
    detail:inventory.data?.length?inventory.data.slice(0,2).map(item=>item.name+" ("+t.missing+": "+(item.missing_quantity??0)+", "+t.damaged+": "+(item.damaged_quantity??0)+")").join("; "):w.stockOkay},
   {id:"notifications",group:"operations",label:w.notifications,href:"/portals/administration/modules/notifications",count:notifications.count,error:countUnavailable(notifications),detail:w.noticesOkay},
   {id:"automations",group:"operations",label:w.automation,href:"/portals/administration/modules/automations",
-   count:automationRun?.error_code?1:0,error:automationRuns.error,
+   count:automationRun?.error_code?1:0,error:confirmedAutomation===null,
    detail:!automationRun?w.noRun:(automationError?w.runFailed:w.runOkay)+" · "+formatDate(automationRun.completed_at)},
  ] as const
  const groups=[{key:"people",title:w.people},{key:"money",title:w.money},{key:"operations",title:w.operations}]
@@ -264,7 +270,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
      <span className="font-semibold">{event.name}</span>
      <span className="text-xs text-muted-foreground">{formatDate(event.start_at)} · {event.status}</span>
     </li>)}
-   </ul>:<p className="mt-3 text-sm text-muted-foreground">{pending?.has("events")?statusLoading:events.error?w.loadError:w.noEvents}</p>}
+   </ul>:<p className="mt-3 text-sm text-muted-foreground">{pending?.has("events")?statusLoading:confirmedEvents===null?w.loadError:w.noEvents}</p>}
   </section>
   <section aria-label={w.overview} className="space-y-3">
    <header className="space-y-1">
