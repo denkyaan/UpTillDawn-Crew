@@ -29,7 +29,7 @@ test('guestlist positional rows do not turn artist or guest types into headers',
   ['jade','gast'],
   ['dj','performer','1','tea'],
  ])assert.equal(hasGuestlistHeader(first),false)
- for(const first of [['naam','type','plaatsen'],['artist','spots','notes'],['guest','drinks'],['','','name']]){
+ for(const first of [['naam','type','plaatsen'],['artist','spots','notes'],['guest','drinks'],['name','guest'],['naam','artiest'],['','','name']]){
   assert.equal(hasGuestlistHeader(first),true)
  }
 })

@@ -83,6 +83,12 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
     {name:'DJ Mira',type:'artist',spots:'2',notes:'Stage',drinks:'Water',hospitality_notes:''},
     {name:'Crew Jade',type:'guest',spots:'1',notes:'Entrance',drinks:'Tea',hospitality_notes:''},
    ]},label)
+   receipt={inserted:1,duplicates:0,supplemented:0};validated=false
+   const labelled=await submit(request('Naam;Artiest\nDJ Mira;DJ Mira'))
+   assert.equal(labelled.status,200,label)
+   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[
+    {name:'DJ Mira',type:'artist',spots:'1',notes:'',drinks:'',hospitality_notes:''},
+   ]},label)
    for(const malformedReceipt of [null,{}, {inserted:1}, {inserted:'1',duplicates:0,supplemented:0},
     {inserted:0,duplicates:0,supplemented:0}, {inserted:1,duplicates:0,supplemented:1}]){
     receipt=malformedReceipt;validated=false

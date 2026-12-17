@@ -43,8 +43,10 @@ const defaultGuestlistKinds=new Set(['artist','artiest','performer','guest','gas
 
 /** A positional import can start with an ordinary artist/guest data row. Its
  * type looks like a column label, but a name, type and optional number of
- * spots are data. A real named header such as Artist, Spots, Notes still wins. */
+ * spots are data. If there are no spots and both values are known labels,
+ * retain the existing header interpretation (e.g. Name, Guest). */
 export function hasGuestlistHeader(first:readonly string[]):boolean{
- if(first[0]&&defaultGuestlistKinds.has(first[1])&&(!first[2]||/^\d+$/.test(first[2])))return false
+ const [name,kind,spots]=first
+ if(name&&defaultGuestlistKinds.has(kind)&&(/^\d+$/.test(spots??'')||(!spots&&!guestlistHeaderNames.has(name))))return false
  return first.some(value=>guestlistHeaderNames.has(value))
 }
