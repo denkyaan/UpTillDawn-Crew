@@ -99,6 +99,13 @@ try{
    await retry(labels[3]).waitFor()
    assert.equal(await page.getByText(labels[4],{exact:true}).count(),0)
    assert.deepEqual(documentReads,['eq.'+first])
+   docs=[null]
+   await touch(retry(labels[3]))
+   await retry(labels[3]).waitFor()
+   assert.deepEqual(documentReads,['eq.'+first,'eq.'+first])
+   assert.equal(await focus.locator('summary').getByText('Fixture Alpha',{exact:true}).isVisible(),true)
+   assert.equal(await page.getByText(labels[4],{exact:true}).count(),0)
+   assert.deepEqual(errors,[])
    // Closing a deep-linked card must stop rendering its document controls.
    await touch(focus.locator('summary'))
    await retry(labels[3]).waitFor({state:'detached'})
@@ -106,10 +113,10 @@ try{
    docs=[]
    await touch(focus.locator('summary'))
    await focus.getByText(labels[4],{exact:true}).waitFor()
-   assert.deepEqual(documentReads,['eq.'+first,'eq.'+first])
+   assert.deepEqual(documentReads,['eq.'+first,'eq.'+first,'eq.'+first])
    await touch(other.locator('summary'))
    await other.getByText(labels[4],{exact:true}).waitFor()
-   assert.deepEqual(documentReads,['eq.'+first,'eq.'+first,'eq.'+second])
+   assert.deepEqual(documentReads,['eq.'+first,'eq.'+first,'eq.'+first,'eq.'+second])
    assert.equal(page.url(),url)
    assert.deepEqual(writes,[])
    assert.deepEqual(errors,[])

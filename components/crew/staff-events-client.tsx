@@ -64,7 +64,13 @@ function EventDocuments({eventId,locale}:{eventId:string;locale:SupportedUiLocal
   void(async()=>{
    try{
     const result=await db.from("event_documents").select("id,title,kind,description,file_name,file_size_bytes,storage_path,offline_critical,audience,workplace_id").eq("event_id",eventId).eq("is_active",true).order("created_at",{ascending:false}).abortSignal(browserTimeoutSignal(12_000))
-    if(result.error||!Array.isArray(result.data))throw Error('Document list unavailable')
+    if(result.error||!Array.isArray(result.data)||result.data.some(row=>
+     !row||typeof row.id!=="string"||!row.id||typeof row.title!=="string"||typeof row.kind!=="string"||
+     typeof row.file_name!=="string"||typeof row.storage_path!=="string"||!row.storage_path||
+     (row.description!==null&&typeof row.description!=="string")||
+     (row.file_size_bytes!==null&&(!Number.isSafeInteger(row.file_size_bytes)||row.file_size_bytes<0))||
+     typeof row.offline_critical!=="boolean"
+    ))throw Error('Document list unavailable')
     const data=result.data as Document[]
     if(!alive)return
     setRows(data);setError(false);setMissingLinks(false);setSigning(true)
