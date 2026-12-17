@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8')
 test('ticket export is guarded by live administration permissions and uses stored database summary',()=>{
  const route=read('../app/api/administration/ticketing/export/route.ts')
- assert.match(route,/administrationAccess\(\)/)
+ assert.match(route,/administrationAccess\(request\.signal\)/)
  assert.match(route,/if\(!access\.ok\)/)
  assert.match(route,/upt_ticket_sales_summary/)
  assert.match(route,/financeCsv\(/)

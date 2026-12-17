@@ -120,7 +120,7 @@ app.get("/api/v1/health",c=>{
 app.get("/api/push/config",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
  if(!actor.ok)return c.json({error:actor.status===401?"Aanmelden vereist.":"Push is nog niet geconfigureerd."},actor.status)
- return attachSourceCookies(await pushConfigResponse(actor.db),actor)
+ return attachSourceCookies(await pushConfigResponse(actor.db,c.req.raw.signal),actor)
 })
 
 // The original source serializers, RLS and permission RPCs are reused.

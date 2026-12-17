@@ -4,7 +4,7 @@
 import {createServerClient,parseCookieHeader,serializeCookieHeader} from "@supabase/ssr"
 import {isActive,parseIdentity,type VerifiedIdentity} from "../shared/identity.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
-import {confirmedPushUnreadCount} from "../../../lib/push-security.ts"
+import {confirmedPushConfig} from "../../../lib/push-config-read.ts"
 
 import {runtimeForRequest,type RuntimeEnvironment} from "./runtime-scope.ts"
 type Environment=RuntimeEnvironment&{SUPABASE_ANON_KEY:string}
@@ -60,18 +60,8 @@ export function attachSourceCookies(response:Response,session:Authorized):Respon
  return response
 }
 
-export async function pushConfigResponse(db:Db):Promise<Response>{
- try{
-  // Preserve the exact source response fields and its existing partial-error
-  // behavior: unread badge failures do not break configured push.
-  const [{data:publicKey,error:keyError},{data:unreadCount,error:countError}]=await Promise.all([
-   db.rpc("upt_push_public_key"),
-   db.rpc("upt_notification_badge_count")
-  ])
-  if(keyError||!publicKey)
-   return Response.json({error:"Push is nog niet geconfigureerd."},{status:503})
-  return Response.json({publicKey,unreadCount:countError?null:confirmedPushUnreadCount(unreadCount)},{headers:{"Cache-Control":"no-store"}})
- }catch{return Response.json({error:"Push is nog niet geconfigureerd."},{status:503})}
+export function pushConfigResponse(db:Db,signal?:AbortSignal):Promise<Response>{
+ return confirmedPushConfig(()=>db.rpc("upt_push_public_key"),()=>db.rpc("upt_notification_badge_count"),signal)
 }
 
 export function portalPreferenceResponse(cookieHeader:string):Response{
