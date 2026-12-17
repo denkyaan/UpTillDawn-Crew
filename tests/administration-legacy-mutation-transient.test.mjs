@@ -1,3 +1,4 @@
+import {confirmPlatformInsert,confirmPlatformRow} from '../lib/administration/platform-operation-receipts.ts'
 import {confirmedDraftReturn} from '../lib/administration/event-draft-receipt.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
@@ -23,7 +24,11 @@ function extract(path,name,{status=503,admin=false}={}){
    }
    effects.push(['rpc',id,JSON.parse(JSON.stringify(input))]);return {data:['upt_administration_save_event_draft','upt_administration_save_located_event_draft'].includes(id)?uuid:null,error:null}
   },
-  from:table=>({insert:async row=>{effects.push(['insert',table,row.kind]);return {error:null}}}),
+  from:table=>({insert:row=>{
+   effects.push(['insert',table,row.kind])
+   const q={select:()=>q,retry:()=>q,abortSignal:()=>q,maybeSingle:async()=>({data:{id:row.id},error:null})}
+   return q
+  }}),
  }
  const exports={}
  const bindings={
@@ -34,6 +39,7 @@ function extract(path,name,{status=503,admin=false}={}){
   '@/lib/administration/event-draft-location':{administrationDraftLocation},
   '@/lib/administration/event-draft-return':{administrationDraftReturnPath},
   '@/lib/administration/event-draft-receipt':{confirmedDraftReturn},
+  '@/lib/administration/platform-operation-receipts':{confirmPlatformInsert,confirmPlatformRow},
   '@/lib/administration/deadline':{administrationDeadline:()=>null},
   '@/lib/actions/uptilldawn':{markAllNotificationsRead:async()=>effects.push(['bulk'])},
   'next/cache':{revalidatePath:path=>effects.push(['revalidate',path])},

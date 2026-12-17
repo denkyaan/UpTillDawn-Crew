@@ -111,19 +111,22 @@ test('Operational work queue creates a Brussels deadline and rejects a conflicti
    const where=[]
    const q={eq:(...pair)=>{where.push(pair);return q},update:patch=>{method='update';value=patch;return q},
     insert:payload=>{method='insert';value=payload;return q},select:()=>q,
-    then:(ok,bad)=>{writes.push({table,method,value,where});return Promise.resolve({data:method==='update'?[]:[{id}],error:null}).then(ok,bad)}}
+    retry:on=>{assert.equal(on,false);return q},abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
+    async maybeSingle(){writes.push({table,method,value,where});return {data:method==='update'?null:{id:value.id},error:null}}}
    return q
   }
  }
  const fields={kind:'permits',title:'Fixture permit',details:'Synthetic preparation',deadline:'2026-07-18'}
  const created=await finalAdminDetailsResponse(request(action,{...fields,event:id}),db,action)
  assert.equal((await created.json()).refresh,true)
+ assert.match(writes[0].value.id,/^[a-f0-9-]{36}$/)
  assert.deepEqual(writes[0],{table:'admin_operational_obligations',method:'insert',value:{
-  kind:'permits',title:'Fixture permit',details:'Synthetic preparation',event_id:id,due_at:'2026-07-18T21:59:59.000Z',created_by:id
+  id:writes[0].value.id,kind:'permits',title:'Fixture permit',details:'Synthetic preparation',event_id:id,due_at:'2026-07-18T21:59:59.000Z',created_by:id
  },where:[]})
  const editDate='2026-07-17T14:00:00.123456Z'
  const stale=await finalAdminDetailsResponse(request(action,{...fields,action:'edit',id,status:'open',updated_at:editDate}),db,action)
- assert.equal(stale.status,422)
+ assert.equal(stale.status,409)
+ assert.equal((await stale.json()).code,'platform_operation_unknown')
  assert.deepEqual(writes[1].where,[['id',id],['kind','permits'],['status','open'],['updated_at',editDate]])
  assert.equal(writes.length,2)
  const invalid=await finalAdminDetailsResponse(request(action,{...fields,deadline:'2026-02-30'}),db,action)

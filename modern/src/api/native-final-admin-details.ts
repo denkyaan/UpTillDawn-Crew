@@ -76,9 +76,6 @@ const billingFields=["name","street_address","postal_code","city","country_code"
 function billingParty(row:Record<string,unknown>){
  return Object.fromEntries(billingFields.map(key=>[key,String(row?.[key]??"")]))
 }
-function requireOne(r:{data?:unknown;error?:unknown}){
- if(r.error||!Array.isArray(r.data)||r.data.length!==1)throw Error("Concurrent modification")
-}
 export async function finalAdminDetailsResponse(
  req:Request,db:NativeAdminActionDb,selected:FinalAdminDetailsActionId
 ):Promise<Response>{
@@ -266,16 +263,16 @@ export async function finalAdminDetailsResponse(
      const due=administrationDeadline(str(fd,"deadline"))
      if(action==="create"){
       const event=str(fd,"event")
-      chk(await client.from(table).insert({
-       kind,title,details,event_id:event?uuid(event):null,due_at:due,created_by:actor.id
-      }))
+      const eventId=event?uuid(event):null
+      await confirmPlatformInsert((newId,signal)=>client.from(table).insert({
+       id:newId,kind,title,details,event_id:eventId,due_at:due,created_by:actor.id
+      }).select("id").retry(false).abortSignal(signal).maybeSingle())
      }else{
       const status=str(fd,"status")
       if(!["open","rejected"].includes(status))throw Error("Invalid case state")
-      const result=await client.from(table).update({title,details,due_at:due})
-       .eq("id",uuid(id)).eq("kind",kind).eq("status",status)
-       .eq("updated_at",str(fd,"updated_at")).select("id")
-      requireOne(result)
+      await confirmPlatformRow(uuid(id).toLowerCase(),(rowId,signal)=>client.from(table).update({title,details,due_at:due})
+       .eq("id",rowId).eq("kind",kind).eq("status",status)
+       .eq("updated_at",str(fd,"updated_at")).select("id").retry(false).abortSignal(signal).maybeSingle())
      }
     }else{
      if(!["submitted","approved","rejected","completed"].includes(action))
@@ -289,10 +286,9 @@ export async function finalAdminDetailsResponse(
      const status=str(fd,"status"),note=str(fd,"note")
      if(note.length>2000||action==="rejected"&&note.length<3)throw Error("Reason missing")
      const changes=action==="rejected"?{status:action,review_note:note}:{status:action}
-     const result=await client.from(table).update(changes).eq("id",uuid(id))
+     await confirmPlatformRow(uuid(id).toLowerCase(),(rowId,signal)=>client.from(table).update(changes).eq("id",rowId)
       .eq("kind",kind).eq("status",status).eq("updated_at",str(fd,"updated_at"))
-      .select("id")
-     requireOne(result)
+      .select("id").retry(false).abortSignal(signal).maybeSingle())
     }
     return done()
    }

@@ -1,3 +1,4 @@
+import {confirmPlatformInsert,confirmPlatformRow} from "@/lib/administration/platform-operation-receipts"
 import type {SupabaseClient} from '@supabase/supabase-js'
 import Link from 'next/link'
 import {redirect} from 'next/navigation'
@@ -34,14 +35,16 @@ async function saveCase(form:FormData){
   const title=String(form.get('title')??'').trim(),details=String(form.get('details')??'').trim(),event=String(form.get('event')??'')
   if(title.length<3||title.length>180||details.length>4000||event&&!/^[0-9a-f-]{36}$/i.test(event))throw Error('Invalid case')
   const due=administrationDeadline(String(form.get('deadline')??''))
-  const {error}=await db.from('admin_operational_obligations').insert({kind,title,details,event_id:event||null,due_at:due,created_by:access.user.id})
-  if(error)throw Error('Case could not be saved')
+  await confirmPlatformInsert((newId,signal)=>db.from('admin_operational_obligations')
+   .insert({id:newId,kind,title,details,event_id:event||null,due_at:due,created_by:access.user.id})
+   .select('id').retry(false).abortSignal(signal).maybeSingle())
  }else if(action==='edit'){
   const title=String(form.get('title')??'').trim(),details=String(form.get('details')??'').trim(),status=String(form.get('status')??'')
   if(!/^[0-9a-f-]{36}$/i.test(id)||!['open','rejected'].includes(status)||title.length<3||title.length>180||details.length>4000)throw Error('Invalid case edit')
   const due=administrationDeadline(String(form.get('deadline')??''))
-  const {data,error}=await db.from('admin_operational_obligations').update({title,details,due_at:due}).eq('id',id).eq('kind',kind).eq('status',status).eq('updated_at',String(form.get('updated_at')??'')).select('id')
-  if(error||data?.length!==1)throw Error('Case changed; reload before retrying')
+  await confirmPlatformRow(id.toLowerCase(),(rowId,signal)=>db.from('admin_operational_obligations')
+   .update({title,details,due_at:due}).eq('id',rowId).eq('kind',kind).eq('status',status)
+   .eq('updated_at',String(form.get('updated_at')??'')).select('id').retry(false).abortSignal(signal).maybeSingle())
  }else{
   if(!/^[0-9a-f-]{36}$/i.test(id)||!['submitted','approved','rejected','completed'].includes(action))throw Error('Invalid case transition')
   if(['approved','rejected'].includes(action)&&!access.user.realIsAdmin)throw Error('Admin required')
@@ -53,8 +56,10 @@ async function saveCase(form:FormData){
   }
   const status=String(form.get('status')??''),note=String(form.get('note')??'').trim()
   if(note.length>2000||(action==='rejected'&&note.length<3))throw Error('Rejection reason required')
-  const {data,error}=await db.from('admin_operational_obligations').update(action==='rejected'?{status:action,review_note:note}:{status:action}).eq('id',id).eq('kind',kind).eq('status',status).eq('updated_at',String(form.get('updated_at')??'')).select('id')
-  if(error||data?.length!==1)throw Error('Case changed; reload before retrying')
+  await confirmPlatformRow(id.toLowerCase(),(rowId,signal)=>db.from('admin_operational_obligations')
+   .update(action==='rejected'?{status:action,review_note:note}:{status:action}).eq('id',rowId)
+   .eq('kind',kind).eq('status',status).eq('updated_at',String(form.get('updated_at')??''))
+   .select('id').retry(false).abortSignal(signal).maybeSingle())
  }
  revalidatePath('/portals/administration/modules/'+kind)
  if(kind!=='tasks')revalidatePath('/admin/management/'+kind)
