@@ -12,6 +12,7 @@ import { ArchiveEventButton } from '@/components/events/archive-event-button'
 import { ArchiveCenter } from '@/components/events/archive-center'
 import { ContextLink } from '@/components/admin/context-link'
 import {eventCommandPath,eventCommandDestination,eventWorkplaceRecoveryPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
+import {observeEventMembership,observeEventAvailability} from '@/lib/events/event-staffing-observation'
 import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import { EmergencyInformationPanel } from '@/components/crew/emergency-information-panel'
 import { EventDocumentsPanel } from '@/components/crew/event-documents-panel'
@@ -109,11 +110,13 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
   const workplaces=workplaceListKnown?(workplacesResult.data||[]):[]
   const workplaceCopy=workplaceSetupCopy[locale]
   const adminShifts=adminShiftsResult.data||[]
-  const membershipsKnown=!membershipResult.error
-  const availabilityKnown=!availabilityResult.error
+  const membershipRead=observeEventMembership(membershipResult)
+  const availabilityRead=observeEventAvailability(availabilityResult,user.isAdmin?undefined:user.id)
+  const membershipsKnown=membershipRead!==null
+  const availabilityKnown=availabilityRead!==null
   const staffingKnown=membershipsKnown&&availabilityKnown
-  const memberships=membershipsKnown?membershipResult.data||[]:[]
-  const availability=availabilityKnown?availabilityResult.data||[]:[]
+  const memberships=membershipRead??[]
+  const availability=availabilityRead??[]
   // start_at is already present on every fetched event; no second event query.
   const startedEventIds=new Set(events.filter(event=>Date.parse(event.start_at)<=nowMs).map(event=>event.id))
   const assignedEventIds=new Set([

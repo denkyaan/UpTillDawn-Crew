@@ -37,9 +37,10 @@ let browser
 try {
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[memberError,retry,availabilityError]] of Object.entries(copy)){
-  await Promise.all([false,true].map(async mobile=>{
+  if(process.env.UPT_STAFFING_READ_RED&&locale!=='en')continue
+  await Promise.all((process.env.UPT_STAFFING_READ_RED?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
-   let failure='',writes=0,admin=true
+   let failure='',failurePayload,writes=0,admin=true
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
@@ -50,6 +51,7 @@ try {
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(key===failure&&failurePayload!==undefined)return r.fulfill({status:200,headers,body:JSON.stringify(failurePayload),contentType:'application/json'})
      if(key===failure)return r.fulfill({status:400,headers,json:{code:'PGRST000',message:'PRIVATE diagnostic'}})
      const context=admin?profile:{...profile,role:'responsible_lead',effective_role:'responsible_lead'}
      const json=key==='upt_current_session_context'?[context]:loc.pathname==='/auth/v1/user'?actor:
@@ -64,7 +66,7 @@ try {
      const result=(r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json)?json[0]??null:json
      return r.fulfill({status:200,json:result,headers})
     })
-    for(const mode of ['administration','admin','responsible']){
+    for(const mode of process.env.UPT_STAFFING_READ_RED?['admin']:['administration','admin','responsible']){
      admin=mode!=='responsible'
      const office=mode==='administration'
      const path=(office?'/portals/administration/modules/events?view=management&':'/events?')+'event='+eventId+(admin?'&workplace_setup=retry':'')
@@ -76,8 +78,8 @@ try {
       const row=scope.locator('details[open]').filter({has:page.getByRole('heading',{name:eventName,exact:true})})
       const response=row.locator('input[name="response"][value="can"]')
       const assignment=row.locator('[name="role_name"]').filter({visible:true})
-      const retryList=async(key,copy)=>{
-       failure=key
+      const retryList=async(key,copy,payload)=>{
+       failure=key;failurePayload=payload
        await page.reload()
        await row.waitFor()
        const alert=scope.getByRole('alert').filter({hasText:copy})
@@ -106,6 +108,10 @@ try {
       await row.getByText(/\b1\/1\b/).waitFor()
       if(admin)assert.equal(await assignment.count(),1)
       else assert.equal(await response.isChecked(),true)
+      await retryList('event_members',memberError,null)
+      await retryList('event_availability',availabilityError,[null])
+      await retryList('event_members',memberError,[{event_id:eventId,user_id:workerId},{event_id:eventId,user_id:workerId.toUpperCase()}])
+      await retryList('event_availability',availabilityError,[{event_id:eventId,user_id:admin?workerId:actorId,response:'pending-garbage'}])
       await retryList('event_members',memberError)
       await retryList('event_availability',availabilityError)
       if(admin)assert.equal(await assignment.count(),1)
