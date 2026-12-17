@@ -4,6 +4,7 @@ import { withRequestDeadline } from '@/lib/request-deadline'
 import { translateRuntimeUi } from '@/lib/ui-translation-runtime'
 import { archiveEventDocument, createEventDocument, createInventoryTextEntry } from '@/lib/actions/uptilldawn'
 import { shouldCacheDocumentOffline, type EventDocumentKind } from '@/lib/document-access'
+import { readDocumentSigningReceipt } from '@/lib/document-signing-receipt'
 import type { Tables } from '@/types/crew-database'
 
 export type EventDocumentWorkplaceOption={
@@ -66,7 +67,7 @@ export async function loadInventoryDocuments(workplaces:readonly {id:string;even
    for(let offset=0;!signal.aborted;offset+=250){
     const result=await s.from('event_documents').select('*').in('workplace_id',ids).eq('is_active',true)
      .order('offline_critical',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+249).abortSignal(signal)
-    if(signal.aborted||result.error||!result.data)break
+    if(signal.aborted||result.error||!Array.isArray(result.data))break
     batch.push(...result.data)
     if(result.data.length===250)continue
     for(const id of ids)incomplete.delete(id)
@@ -107,10 +108,12 @@ async function signEventDocuments(s:Awaited<ReturnType<typeof createClient>>,doc
    for(let offset=0;offset<documents.length&&!signal.aborted;offset+=8){
     await Promise.all(documents.slice(offset,offset+8).map(async document=>{
      try{
-      const {data}=await s.storage.from('work-media').createSignedUrl(document.storage_path,600)
-      if(!signal.aborted&&data?.signedUrl)signedUrls.set(document.id,data.signedUrl)
+      const reply=await s.storage.from('work-media').createSignedUrl(document.storage_path,600)
+      if(signal.aborted)return
+      const {url,retry}=readDocumentSigningReceipt(reply)
+      if(url)signedUrls.set(document.id,url)
+      if(!retry)signingTimedOut.delete(document.id)
      }catch{/* No signed value was confirmed. Retain the restricted file state. */}
-     if(!signal.aborted)signingTimedOut.delete(document.id)
     }))
    }
   })
@@ -137,9 +140,10 @@ export async function EventDocumentsPanel({
   const {data,error}=await withRequestDeadline(6000,signal=>query
    .order('offline_critical',{ascending:false}).order('created_at',{ascending:false}).abortSignal(signal))
    .catch(()=>({data:null,error:true}))
-  const documents=error?[]:(data??[]).filter(row=>row.event_id===eventId&&(!workplaceId||row.workplace_id===workplaceId))
+  const unavailable=!!error||!Array.isArray(data)
+  const documents=unavailable?[]:data.filter(row=>row.event_id===eventId&&(!workplaceId||row.workplace_id===workplaceId))
   const links=await signEventDocuments(s,documents)
-  return <EventDocumentsView eventId={eventId} canManage={canManage} allowEventWide={allowEventWide} workplaceOptions={workplaceOptions} showTextEntry={showTextEntry} loaded={{documents,...links,locale,error:!!error}}/>
+  return <EventDocumentsView eventId={eventId} canManage={canManage} allowEventWide={allowEventWide} workplaceOptions={workplaceOptions} showTextEntry={showTextEntry} loaded={{documents,...links,locale,error:unavailable}}/>
 }
 
 export function EventDocumentsView({eventId,canManage,allowEventWide,workplaceOptions,showTextEntry=false,loaded}:DocumentPanelProps&{loaded:LoadedDocuments}){
