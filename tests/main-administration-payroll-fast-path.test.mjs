@@ -26,6 +26,12 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:'sample-
   'react/jsx-runtime':{jsx,jsxs,Fragment},
   'next/link':{__esModule:true,default:({prefetch,...props})=>{assert.equal(prefetch,false);return jsx('a',props)}},
   'next/navigation':{redirect,notFound:()=>{throw Error('NOT_FOUND')}},
+  '@/components/administration/verified-xlsx-download':{VerifiedXlsxDownload:({href,filename,locale:downloadLocale,children})=>{
+   assert.equal(href,'/api/uptilldawn/export')
+   assert.equal(filename,'uptilldawn-uren.xlsx')
+   assert.equal(downloadLocale,locale)
+   return jsx('a',{href,children})
+  }},
   '@/components/administration/payroll-download':{PayrollDownload:({event,children})=>jsx('a',{href:'/api/administration/payroll/export?event='+encodeURIComponent(event),children})},
   '@/lib/actions/auth':{getCurrentUser:async()=>user},
   '@/lib/server-locale':{requestUiLocale:async()=>locale},

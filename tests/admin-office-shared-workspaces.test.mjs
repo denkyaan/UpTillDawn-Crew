@@ -44,7 +44,7 @@ test('reuse the same official time, profile and sales controls without broadenin
  const settings=read(modulePath+'settings/page.tsx')
  const modules=read(modulePath+'[slug]/page.tsx')
  assert.match(settings,/params\.audit==="1"\)return <OfficeAdminOperation back="settings" render=\{AuditPage\}/)
- assert.match(modules,/canUseAdminTools&&<a href="\/api\/uptilldawn\/export"/)
+ assert.match(modules,/canUseAdminTools&&<VerifiedXlsxDownload href="\/api\/uptilldawn\/export" filename="uptilldawn-uren\.xlsx" locale=\{locale\}/)
  assert.match(modules,/canUseAdminTools&&<Link prefetch=\{false\} href="\/portals\/administration\/modules\/settings\?audit=1"/)
 })
 
