@@ -97,7 +97,14 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const activeEventIds=new Set((events||[]).map(event=>event.id))
   const activeShifts=(shiftError?[]:shifts||[]).filter(shift=>activeEventIds.has(shift.event_id))
   const currentContext=currentContexts?.find(row=>!promotionHelp||activeEventIds.has(row.event_id))||null
-  const emergencyByEvent=new Map((emergencyRows||[]).map(row=>[row.event_id,row]))
+  const emergencyByEvent=new Map<string,NonNullable<typeof emergencyRows>[number]>()
+  const emergencyUnavailable=Boolean(emergencyError)||!Array.isArray(emergencyRows)||emergencyRows.some(row=>{
+    if(!row||typeof row.event_id!=='string'||!row.event_id.trim()||emergencyByEvent.has(row.event_id)||
+      [row.emergency_number,row.first_aid_contact,row.security_contact,row.assembly_point,row.procedure,row.updated_at]
+        .some(value=>value!=null&&typeof value!=='string'))return true
+    emergencyByEvent.set(row.event_id,row)
+    return false
+  })
   if(dossier&&!isAdmin&&(currentContextError||(shiftError&&currentContext?.event_id!==dossierEvent)))return dossierUnavailable(true)
   if(!dossier&&(eventError||currentContextError||(!isAdmin&&shiftError&&!currentContext)))return helpLoadFailed()
 
@@ -195,8 +202,8 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
 
   return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
     <div><h1 className="text-3xl font-black" data-no-translate={scopedHelp||undefined}>{scopedHelp?helpCopy.heading:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
-    {!dossier&&emergencyError&&retryRead('emergency')}
-    {emergencyEvent&&!emergencyError&&<EmergencyInformationPanel
+    {!dossier&&emergencyUnavailable&&retryRead('emergency')}
+    {emergencyEvent&&!emergencyUnavailable&&<EmergencyInformationPanel
       locale={locale}
       info={{
         eventId:emergencyEvent.id,
