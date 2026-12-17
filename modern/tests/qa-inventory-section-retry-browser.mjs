@@ -15,6 +15,7 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
 const retryReadCopy={nl:'Opnieuw proberen',en:'Try again',fr:'Réessayer',de:'Erneut versuchen'}
 const emptyWorkplace={nl:'Nog geen evenementwerkplekken.',en:'No event workplaces yet.',fr:'Aucun poste d’événement pour l’instant.',de:'Noch keine Veranstaltungsarbeitsplätze.'}
 const workplace='ae2331f8-a3ff-4072-9805-75289af461f6'
+const secondEvent='a78a7484-182f-4d34-a110-33206d10fad3',secondWorkplace='abe20950-8dde-4886-a146-fcd86efd6b1a'
 let site, unexpectedActions=0
 const server=createServer(async(req,res)=>{
  try{
@@ -37,7 +38,7 @@ try{
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
    unexpectedActions=0
-   let readMode='workplaces'
+   let readMode='workplaces',includeSecond=false
    const route='/inventory?event='+event+'&workplace='+workplace
    const target=site+route
    const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,real_is_admin:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
@@ -56,8 +57,8 @@ try{
     let value=key==='upt_current_session_context'||key==='upt_current_profile'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
      key==='upt_current_effective_role'?'admin':key==='upt_my_portal_assignments'?[{portal:'administration',role:'admin',approved:true,revoked_at:null}]:
-     key==='events'?[{id:event,name:'Fixture event',status:'published'}]:
-     key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture event workplace',is_active:true}]:
+     key==='events'?(readMode==='missing-event'?[]:[{id:event,name:'Fixture event',status:'published'},...(includeSecond&&readMode!=='partial-event'?[{id:secondEvent,name:'Fixture second event',status:'published'}]:[])]):
+     key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture event workplace',is_active:true},...(includeSecond?[{id:secondWorkplace,event_id:secondEvent,name:'Fixture second workplace',is_active:true}]:[])]:
      key==='inventory_items'&&loc.searchParams.get('select')?.includes('asset_code')?
        [{id:'693ee24d-b568-4733-adc1-abdc6488adac',workplace_id:workplace,name:'Fixture material',category:'Test',total_quantity:3,available_quantity:3,issued_quantity:0,damaged_quantity:0,missing_quantity:0,item_kind:'consumable'}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
@@ -95,6 +96,24 @@ try{
    await material.first().waitFor()
    assert.equal(unexpectedActions,0)
    console.log('PASS material failure not reported as zero, same-route retry without write',locale,mobile?'mobile':'desktop')
+   for(const partial of [false,true]){
+    readMode=partial?'partial-event':'missing-event'
+    includeSecond=partial
+    await page.goto(target,{waitUntil:'domcontentloaded'})
+    await retryWorkplace.getByRole('status').waitFor()
+    assert.equal(await page.getByText(emptyWorkplace[locale],{exact:false}).count(),0)
+    assert.equal(await workplaceHeading.count(),partial?1:0)
+    const second=page.getByRole('heading',{name:'Fixture second workplace',exact:true})
+    assert.equal(await second.count(),0)
+    readMode='ok'
+    await retryWorkplace.getByRole('link',{name:retryReadCopy[locale],exact:true}).click()
+    await workplaceHeading.waitFor()
+    if(partial)await second.waitFor()
+    assert.equal(page.url(),target)
+    assert.equal(await retryWorkplace.count(),0)
+    assert.equal(unexpectedActions,0)
+    console.log('PASS missing event join warns, keeps confirmed rows, and retries in place',partial?'partial':'all',locale,mobile?'mobile':'desktop')
+   }
   }finally{await ctx.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

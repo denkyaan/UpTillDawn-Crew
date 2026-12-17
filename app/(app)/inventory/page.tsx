@@ -7,6 +7,7 @@ import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import { WorkplaceInventoryMaterials, type WorkplaceInventoryMaterial } from '@/components/crew/workplace-inventory-materials'
 import { requestUiLocale } from '@/lib/server-locale'
 import { withRequestDeadline } from '@/lib/request-deadline'
+import {joinInventoryWorkplaceEvents} from '@/lib/crew/inventory-event-join'
 import {
   CatalogReadRetry,
   WorkplaceCatalogInventory,
@@ -78,8 +79,9 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
       if(events?.error||!Array.isArray(events?.data)){
         workplaceLoadError=true
       }else{
-        const eventsById=new Map(events.data.map(event=>[event.id,event]))
-        workplaces=result.data.map(row=>({...row,events:eventsById.get(row.event_id)||null})) as Workplace[]
+        const joined=joinInventoryWorkplaceEvents(result.data,events.data)
+        workplaces=joined.rows
+        workplaceLoadError=workplaceLoadError||joined.incomplete
       }
     }
   }
