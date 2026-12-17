@@ -172,7 +172,7 @@ export async function nativeRosterActionResponse(
    return single.abortSignal?.(signal)??single
   }
   if(cmd.rpc==="upt_upsert_event_emergency_information"){
-   if(!await confirmEmergencySave(once,{signal:request.signal}))return fail(422,"action_failed")
+   if(!await confirmEmergencySave(once,{signal:request.signal}))return fail(422,"emergency_save_rejected")
   }else if(cmd.rpc==="upt_save_shift_handover"||cmd.rpc==="upt_accept_shift_handover"){
    const result=await confirmHandoverWrite(cmd.rpc==="upt_save_shift_handover"?"save":"accept",once,{signal:request.signal})
    if(result==="unconfirmed")return handoverUnconfirmedResponse(request)

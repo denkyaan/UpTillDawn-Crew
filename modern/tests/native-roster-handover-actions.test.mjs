@@ -148,7 +148,7 @@ test("real RPC failures do not leak metadata or claim success",async()=>{
   const response=await nativeRosterActionResponse(post(key,fields),f.db,key)
   assert.equal(response.status,422)
   assert.deepEqual(await response.json(),{
-   error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:"action_failed"
+   error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:name==="updateEventEmergencyInformation"?"emergency_save_rejected":"action_failed"
   })
  }
 })
@@ -189,15 +189,29 @@ test('Main shift creation and editing expose capacity conflicts, not internal da
 test("Main emergency save reports an unknown result in all languages without replay",async()=>{
  const key=id("updateEventEmergencyInformation")
  for(const [locale,text] of [["nl",/noodinformatie/],["fr",/informations d’urgence/],["en",/emergency information/],["de",/Notfallinformationen/]]){
-  const f=fixture({emergencyReceipt:{error:null}})
-  const result=await nativeRosterActionResponse(post(key,{event_id:event,emergency_number:"112"},{locale}),f.db,key)
-  assert.equal(result.status,409)
-  assert.equal(result.headers.get("cache-control"),"private, no-store")
-  const body=await result.json()
-  assert.equal(body.code,"emergency_save_unconfirmed")
-  assert.match(body.error,text)
-  assert.equal(f.calls.filter(([rpc])=>rpc==="upt_upsert_event_emergency_information").length,1)
+  for(const emergencyReceipt of [{error:null},{data:undefined,error:null}]){
+   const f=fixture({emergencyReceipt})
+   const result=await nativeRosterActionResponse(post(key,{event_id:event,emergency_number:"112"},{locale}),f.db,key)
+   assert.equal(result.status,409)
+   assert.equal(result.headers.get("cache-control"),"private, no-store")
+   const body=await result.json()
+   assert.equal(body.code,"emergency_save_unconfirmed")
+   assert.match(body.error,text)
+   assert.equal(f.calls.filter(([rpc])=>rpc==="upt_upsert_event_emergency_information").length,1)
+  }
  }
+})
+
+test('Main reports a definite emergency-save rejection without refreshing or replaying',async()=>{
+ const key=id('updateEventEmergencyInformation')
+ const f=fixture({emergencyReceipt:{data:null,error:{code:'P0001',message:'fixture detail'}}})
+ const result=await nativeRosterActionResponse(post(key,{event_id:event,emergency_number:'112'}),f.db,key)
+ assert.equal(result.status,422)
+ const body=await result.json()
+ assert.equal(body.code,'emergency_save_rejected')
+ assert.equal(body.refresh,undefined)
+ assert.doesNotMatch(body.error,/fixture detail/)
+ assert.equal(f.calls.filter(([rpc])=>rpc==='upt_upsert_event_emergency_information').length,1)
 })
 
 test("handover save and accept never refresh after a partial or malformed acknowledgement",async()=>{

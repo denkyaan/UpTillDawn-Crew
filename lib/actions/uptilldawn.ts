@@ -1196,7 +1196,7 @@ export async function updateEventEmergencyInformation(fd:FormData){
   p_assembly_point:String(fd.get('assembly_point')||'').trim().slice(0,500)||undefined,
   p_procedure:String(fd.get('procedure')||'').trim().slice(0,5000)||undefined,
  }).retry(false).abortSignal(signal))
- if(!saved)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
+ if(!saved)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.',{cause:'emergency_save_rejected'})
  await revalidatePath('/events');await revalidatePath('/incidents');await revalidatePath('/')
 }
 export async function updateEvent(fd:FormData){

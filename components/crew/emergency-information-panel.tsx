@@ -98,7 +98,6 @@ export function EmergencyInformationPanel({
         <label className="grid gap-1 text-sm">Noodprocedure
           <textarea name="procedure" maxLength={5000} defaultValue={info.procedure||''} placeholder="Wat moet personeel doen bij evacuatie, brand, medisch incident…" className="min-h-28 rounded-lg border bg-background p-3"/>
         </label>
-        <button className="rounded-lg bg-violet-600 p-3 font-bold text-white">NOODINFORMATIE OPSLAAN</button>
       </EmergencyInformationSaveForm>
     </details>}
   </section>

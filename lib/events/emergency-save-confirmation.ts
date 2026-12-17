@@ -16,7 +16,7 @@ export async function confirmEmergencySave(
 ){
  try{
   const result=await withRequestDeadline(budget,write,signal)
-  if(result?.error===null&&'data' in result&&(result.data===null||result.data===undefined))return true
+  if(result?.error===null&&result.data===null)return true
   const error=result?.error
   if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejectionCodes.has(error.code))return false
  }catch{/* An interruption never confirms the write or its rejection. */}

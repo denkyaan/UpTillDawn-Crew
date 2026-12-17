@@ -214,7 +214,7 @@ test('original emergency save refreshes exactly the three views only on an expli
  assert.deepEqual(effects,['/events','/incidents','/'])
  assert.deepEqual(calls,[{p_event:event,p_emergency_number:'112',p_assembly_point:'Fixture gate',p_first_aid_contact:undefined,p_security_contact:undefined,p_procedure:undefined}])
  effects.length=0
- for(const pending of [{error:null},{data:null,error:{}},{data:false,error:null},null]){
+ for(const pending of [{error:null},{data:undefined,error:null},{data:null,error:{}},{data:false,error:null},null]){
   receipt=pending
   const before=calls.length
   await assert.rejects(updateEventEmergencyInformation(fields),{cause:'emergency_save_unconfirmed'})
@@ -222,7 +222,7 @@ test('original emergency save refreshes exactly the three views only on an expli
   assert.deepEqual(effects,[])
  }
  receipt={data:null,error:{code:'P0001',message:'fixture rejection'}}
- await assert.rejects(updateEventEmergencyInformation(fields),/Opslaan mislukt/)
+ await assert.rejects(updateEventEmergencyInformation(fields),{cause:'emergency_save_rejected'})
  const before=calls.length
  fields.set('emergency_number','112 / 101')
  await assert.rejects(updateEventEmergencyInformation(fields),/geldig noodnummer/)
