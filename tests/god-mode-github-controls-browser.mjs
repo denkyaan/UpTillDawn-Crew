@@ -116,6 +116,12 @@ const historyWords={
  fr:['Versions & CI','Actualiser le statut','L’historique des versions n’a pas pu être vérifié. Sélectionnez Actualiser le statut pour réessayer.'],
  de:['Versionen & CI','Status aktualisieren','Der Versionsverlauf konnte nicht geprüft werden. Wähle Status aktualisieren, um es erneut zu versuchen.'],
 }
+const historyLabels={
+ nl:['Versies, tests & publicatie','Geteste versie publiceren','Broncodegeschiedenis'],
+ en:['Versions, tests & releases','Publish tested version','Source code history'],
+ fr:['Versions, tests et publication','Publier la version testée','Historique du code source'],
+ de:['Versionen, Tests und Freigabe','Getestete Version veröffentlichen','Quellcodeverlauf'],
+}
 const statusWords={
  nl:['GitHub-status opnieuw controleren','De GitHub-instelling op de server is onvolledig','GitHub kon tijdelijk niet worden gelezen.','GitHub beperkt de aanvragen.','Op deze server is geen beheerde GitHub-leestoegang ingesteld.'],
  en:['Check GitHub status again','The server’s GitHub configuration is incomplete','GitHub reads are temporarily unavailable.','GitHub is limiting requests.','Managed GitHub reads are not configured on this server.'],
@@ -168,6 +174,13 @@ try{
     mode='ready'
     await tap(reload)
     await page.getByRole('link',{name:'#208 Fixture 208',exact:true}).waitFor()
+    const [heading,publish,historyHeading]=historyLabels[locale]
+    await page.getByRole('heading',{name:heading,exact:true}).waitFor()
+    await page.getByRole('heading',{name:historyHeading,exact:true}).waitFor()
+    const publishAction=page.getByRole('button',{name:publish,exact:true})
+    await publishAction.waitFor()
+    assert.equal(await publishAction.isDisabled(),true,'Managed read-only access does not enable publication')
+
     mode='invalid'
     await tap(reload)
     await page.getByText(failed,{exact:true}).waitFor()
