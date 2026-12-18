@@ -15,6 +15,13 @@ import {readCompleteRowPages} from '../lib/complete-row-pages.ts'
 import {eligiblePaymentReminder} from '../lib/administration/payment-reminder-draft.ts'
 
 const require=createRequire(import.meta.url)
+function DraftCreateFixture(){assert.fail('Server component proof must not execute the interactive client form')}
+function findDraftCreate(value){
+ if(!value||typeof value!=='object')return null
+ if(Array.isArray(value))return value.map(findDraftCreate).find(Boolean)??null
+ if(value.type===DraftCreateFixture)return value.props
+ return findDraftCreate(value.props?.children)
+}
 const source=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
 function financePage(db,deadline=withRequestDeadline){
  const constants=source.slice(source.indexOf('const copy ='),source.indexOf('async function financeAccess('))
@@ -26,7 +33,7 @@ function financePage(db,deadline=withRequestDeadline){
   ...actions,exports:exported,require,readFinanceLedgerSummary,boundedQueries,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
   creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
-  Link:()=>null,FinanceCsvDownload:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
+  Link:()=>null,FinanceDraftCreateForm:DraftCreateFixture,FinanceCsvDownload:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
  })
  return exported.default
 }
@@ -92,6 +99,11 @@ test('an empty ledger does not issue any document-related reads',async()=>{
  const result=await financePage(db)({searchParams:Promise.resolve({})})
  assert.ok(result)
  assert.match(JSON.stringify(result),/Export finance CSV report/)
+ const create=findDraftCreate(result)
+ assert.equal(typeof create?.createAction,'function','an empty ledger still exposes the draft action')
+ assert.equal(create.canSave,true)
+ assert.match(JSON.stringify(create.children),/net_amount/)
+ assert.match(JSON.stringify(create.children),/tax_amount/)
  assert.deepEqual(queried.sort(),['admin_counterparties','events','upt_administration_finance_summary'])
 })
 

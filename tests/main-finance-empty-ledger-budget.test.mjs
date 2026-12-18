@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 const finance=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
+const draftForm=readFileSync('components/administration/finance-draft-create-form.tsx','utf8')
 test('Empty finance ledger skips unnecessary document-related RLS queries without losing summary and new-document workflows',()=>{
  assert.match(finance,/const ledgerSummary=await withRequestDeadline\(7500,[\s\S]*?\.rpc\('upt_administration_finance_summary'\)\.abortSignal\(signal\)/)
  assert.match(finance,/readFinanceLedgerSummary\(ledgerSummary\.data\):null\s+if\(!ledger\)return <main/)
@@ -16,7 +17,10 @@ test('Empty finance ledger skips unnecessary document-related RLS queries withou
  assert.match(finance,/from\('admin_counterparties'\)\.select/)
  assert.match(finance,/from\('events'\)\.select/)
  assert.match(finance,/return <main className="mx-auto max-w-5xl/)
- for(const action of ['createDraft','createCounterparty','updateCounterparty','recordFinancialPayment','createPaymentReminder','uploadFinancialAttachment'])
+ assert.match(finance,/<FinanceDraftCreateForm createAction=\{createDraft\} locale=\{locale\} canSave=\{catalogueReady\}/)
+ assert.match(draftForm,/<form action=\{createAction as/)
+ assert.match(draftForm,/createAction\(data\)/)
+ for(const action of ['createCounterparty','updateCounterparty','recordFinancialPayment','createPaymentReminder','uploadFinancialAttachment'])
   assert.ok(finance.includes('action={'+action+'}'),action+' workflow lost')
  assert.match(finance,/currentPortalAssignments\(\)/)
  assert.match(finance,/!canOpenPortal\('administration'/)
