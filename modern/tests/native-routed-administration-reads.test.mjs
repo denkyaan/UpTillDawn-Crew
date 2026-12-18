@@ -37,7 +37,7 @@ const transaction=(id,status,amount_cents)=>({id,event_id:event,provider:'sumup'
 const ledger={id:settlement,bank_statement_id:settledBank,provider:'sumup',event_id:event,payout_cents:1875}
 const originalFetch=globalThis.fetch
 function readFixture(t,{grant=true,administrator=false,active=true,failure,missingCount,rows={},pageCap={},
- scan='clean',signed=true}={}){
+ scan='clean',signed=true,gate}={}){
  const calls=[]
  globalThis.fetch=async (input,init)=>{
   const req=new Request(input,init)
@@ -46,6 +46,8 @@ function readFixture(t,{grant=true,administrator=false,active=true,failure,missi
   assert.equal(req.headers.get('authorization'),'Bearer '+token)
   const object=url.pathname.split('/').at(-1)
   calls.push({object,url,prefer:req.headers.get('prefer')})
+  const delayed=await gate?.(object,req.signal)
+  if(delayed)return delayed
   if(failure===object)return Response.json({code:'fixture_unavailable',message:'Should not surface'},{status:400})
   if(url.pathname.startsWith('/rest/v1/rpc/')){
    assert.equal(req.method,'POST')
@@ -292,3 +294,39 @@ test('A database read error cannot be mistaken for an empty list of payments',as
  await assertFailure(await inspectPeppol(),503,'unavailable')
  await assertFailure(await downloadPeppol(),503,'unavailable')
 })
+
+for(const [label,path,stage,method] of [
+ ['bank register',register,'upt_can_manage_administration','GET'],
+ ['bank review',register,'upt_can_manage_administration','PATCH'],
+ ['attachment lookup',file+'?download=prepare','admin_financial_attachments','GET'],
+ ['attachment scan status',file+'?download=prepare','upload_security_scans','GET']
+]){
+ test('Main '+label+' stops on '+(label==='bank review'?'request cancellation':'a stalled read')+' without acting on a late result',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const controller=new AbortController()
+  let started,release
+  const blocked=new Promise(resolve=>{started=resolve})
+  let first=true
+  const calls=readFixture(t,{gate:async (object,signal)=>{
+   if(object!==stage||!first)return
+   first=false
+   return new Promise(resolve=>{release=resolve;started(signal)})
+  }})
+  const dispatch=()=>app.request(new Request(MAIN_ORIGIN+path,{
+   method,headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Content-Type':'application/json'},
+   signal:controller.signal,...(method==='PATCH'?{body:JSON.stringify({id:bank})}:{})
+  }),{},{...env,UPT_MIGRATION_ALLOW_WRITES:'true'})
+  const result=dispatch()
+  const upstream=await blocked
+  if(method==='PATCH')controller.abort()
+  else t.mock.timers.tick(stage==='upt_can_manage_administration'?5_000:7_000)
+  const isGrant=stage==='upt_can_manage_administration'
+  await assertFailure(await result,503,isGrant?'access_denied':'attachment_download_failed')
+  assert.equal(upstream.aborted,true)
+  const last=calls.length
+  release(Response.json(isGrant?true:stage==='upload_security_scans'?{status:'clean'}:{storage_path:storagePath,original_name:'fixture-invoice.pdf'}))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.length,last,'a discarded response must not start another read, write or signing request')
+  if(method==='GET')assert.equal((await dispatch()).status,200)
+ })
+}

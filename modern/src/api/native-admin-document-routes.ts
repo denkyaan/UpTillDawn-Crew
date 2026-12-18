@@ -30,17 +30,17 @@ export async function nativeAdministrationPermission(db:SupabaseClient,signal?:A
  }catch{return 503}
 }
 export async function nativeFinancialAttachment(
- db:SupabaseClient,id:string,projectUrl:string,prepare=false
+ db:SupabaseClient,id:string,projectUrl:string,prepare=false,parent?:AbortSignal
 ):Promise<Response>{
  if(!uuid.test(id))return error("invalid_attachment",422)
  try{return await withRequestDeadline(7000,async signal=>{
   const {data:attachment,error:lookupError}=await db.from("admin_financial_attachments")
-   .select("storage_path,original_name").eq("id",id).maybeSingle()
+   .select("storage_path,original_name").eq("id",id).retry(false).abortSignal(signal).maybeSingle()
   if(lookupError||signal.aborted)return error("attachment_lookup_failed",503)
   if(!attachment)return error("attachment_not_found",404)
   const {data:scan,error:scanError}=await db.from("upload_security_scans")
    .select("status").eq("bucket_id","admin-financial-attachments")
-   .eq("storage_path",attachment.storage_path).maybeSingle()
+   .eq("storage_path",attachment.storage_path).retry(false).abortSignal(signal).maybeSingle()
   if(scanError||signal.aborted)return error("scan_status_unavailable",503)
   if(scan?.status==="infected"||scan?.status==="suspicious")
    return error("attachment_blocked",410)
@@ -55,7 +55,7 @@ export async function nativeFinancialAttachment(
   if(!link)return error("attachment_download_failed",503)
   if(prepare)return Response.json({href:link.href},{headers:secureHeaders})
   return new Response(null,{status:303,headers:{...secureHeaders,Location:link.href}})
- })}catch{return error("attachment_download_failed",503)}
+ },parent)}catch{return error("attachment_download_failed",503)}
 }
 export async function nativePeppolPreparation(
  db:SupabaseClient,request:Request,download:boolean

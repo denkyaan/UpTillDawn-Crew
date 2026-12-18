@@ -441,9 +441,11 @@ const adminRoute=async(
   return Response.json({error:"migration_writes_disabled"},{status:503})
  const actor=await sourceReadSession(request,env)
  if(!actor.ok)return Response.json({error:"access_denied"},{status:actor.status})
- const permitted=await nativeAdministrationPermission(actor.db)
- if(permitted!==200)return attachSourceCookies(
-  Response.json({error:"access_denied"},{status:permitted}),actor)
+ // Bound authorization before dispatch so a late grant can never start the action.
+ const permitted=await withRequestDeadline(5_000,signal=>
+  nativeAdministrationPermission(actor.db,signal),request.signal).catch(()=>503)
+ if(permitted!==200||request.signal.aborted)return attachSourceCookies(
+  Response.json({error:"access_denied"},{status:request.signal.aborted?503:permitted}),actor)
  return attachSourceCookies(await execute(actor.db,actor.identity.id),actor)
 }
 // Source-preserved imports and three bounded AI assistants. All POSTs
@@ -579,7 +581,7 @@ app.get("/api/administration/provider-settlements",c=>
 app.post("/api/administration/provider-settlements",c=>
  adminRoute(c.req.raw,c.env,db=>nativeProviderSettlementApprove(db,c.req.raw),true))
 app.get("/api/administration/finance/attachments/:id",c=>
- adminRoute(c.req.raw,c.env,db=>nativeFinancialAttachment(db,c.req.param("id"),c.env.SUPABASE_URL,c.req.query("download")==="prepare")))
+ adminRoute(c.req.raw,c.env,db=>nativeFinancialAttachment(db,c.req.param("id"),c.env.SUPABASE_URL,c.req.query("download")==="prepare",c.req.raw.signal)))
 app.get("/api/administration/peppol/prepare",c=>
  adminRoute(c.req.raw,c.env,db=>nativePeppolPreparation(db,c.req.raw,false)))
 // Read-only XML generation by POST; signed + CSRF checked, no database writes.
