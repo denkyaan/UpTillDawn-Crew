@@ -159,6 +159,47 @@ test("stalled signed upload audit is cancelled and stays unknown, not an empty s
  assert.equal(result.headers.get("cache-control"),"private, no-store")
  assert.deepEqual(await result.json(),{error:"view_data_unavailable"})
 })
+for(const name of ["upt_god_session_valid","upt_god_upload_security_audit"]){
+ test("cancelled legacy Maker read settles without a replay: "+name,async t=>{
+  const f=fixture(),rpc=f.db.rpc,controller=new AbortController()
+  let observed,finish,signal,retries=0
+  const started=new Promise(resolve=>{observed=resolve})
+  const held=new Promise(resolve=>{finish=resolve})
+  f.db.rpc=(fn,args)=>{
+   if(fn!==name)return rpc(fn,args)
+   f.calls.push([fn,args])
+   const call=Object.assign(held,{
+    retry(enabled){assert.equal(enabled,false);retries++;return call},
+    abortSignal(value){signal=value;return call},
+   })
+   observed()
+   return call
+  }
+  const pending=godSourceReadResponse(f.db,cookie,[name],controller.signal)
+  let guard
+  try{
+   await started
+   controller.abort()
+   const response=await Promise.race([pending,new Promise(resolve=>{guard=setTimeout(()=>resolve(null),300)})])
+   assert.ok(response,"an interrupted Maker request should not wait for storage")
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get("cache-control"),"private, no-store")
+   assert.deepEqual(await response.json(),{error:"view_data_unavailable"})
+   assert.equal(signal?.aborted,true)
+   assert.equal(retries,1)
+   assert.deepEqual(f.calls.map(([fn])=>fn),["upt_current_is_owner",name])
+  }finally{clearTimeout(guard);finish({data:true,error:null});await pending}
+ })
+}
+test("a legacy Maker session outage does not look like a confirmed sign-out",async()=>{
+ for(const [data,expectedStatus] of [[true,200],[false,200],[null,503],[[],503]]){
+  const f=fixture({valid:data})
+  const response=await godSourceReadResponse(f.db,cookie,["upt_god_session_valid"])
+  assert.equal(response.status,expectedStatus)
+  assert.deepEqual(await response.json(),expectedStatus===200?{value:{data,error:null}}:{error:"view_data_unavailable"})
+  assert.deepEqual(f.calls.map(([fn])=>fn),["upt_current_is_owner","upt_god_session_valid"])
+ }
+})
 test("error report GET preserves original approval, UUID and private RLS result",async()=>{
  const no=fixture({approved:false})
  const rejected=await userErrorReportReadResponse(no.db,get("/api/error-reports?id="+validId))

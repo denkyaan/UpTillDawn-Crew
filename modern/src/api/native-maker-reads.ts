@@ -116,13 +116,15 @@ export async function godSourceReadResponse(db:ReadDb,cookieHeader:string,args:u
   if(fn!=="upt_god_session_valid"&&fn!=="upt_god_upload_security_audit")return unavailable(400)
   const token=tokenFrom(cookieHeader)
   if(!token)return Response.json({value:{data:fn==="upt_god_session_valid"?false:[],error:null}},{headers:{"Cache-Control":"private, no-store"}})
-  const result=fn==="upt_god_session_valid"
-   ?await db.rpc("upt_god_session_valid",{p_token:token})
-   :await withRequestDeadline(3400,signal=>{
-    const audit=db.rpc("upt_god_upload_security_audit",{p_token:token,p_limit:200})
-    return audit.abortSignal?.(signal)??audit
-   })
-  return Response.json({value:{data:result.data,error:result.error?{message:"God Mode-gegevens niet beschikbaar"}:null}},{headers:{"Cache-Control":"private, no-store"}})
+  const result=await withRequestDeadline(3400,readSignal=>{
+   const args=fn==="upt_god_session_valid"?{p_token:token}:{p_token:token,p_limit:200}
+   const call=db.rpc(fn,args)
+   const once=call.retry?.(false)??call
+   return once.abortSignal?.(readSignal)??once
+  },signal)
+  if(result?.error||(fn==="upt_god_session_valid"?typeof result?.data!=="boolean":!Array.isArray(result?.data)))
+   return unavailable(503)
+  return Response.json({value:{data:result.data,error:null}},{headers:{"Cache-Control":"private, no-store"}})
  }catch{return unavailable(503)}
 }
 /** Original user_error_reports RLS single-item lookup, with an independent

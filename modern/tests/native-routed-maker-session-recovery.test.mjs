@@ -63,3 +63,48 @@ test('a session provider interruption says retry, not sign in again, on the rout
  assert.equal((await resumed.json()).connected,false)
  assert.deepEqual(calls.slice(routes.length),['upt_current_session_context','upt_god_session_valid','upt_god_database_secret'])
 })
+
+test('the original Maker page retries its legacy read on request, without false sign-out or empty audit',async t=>{
+ const before=globalThis.fetch
+ const calls=[]
+ let sessionResult=null,auditResult=null
+ globalThis.fetch=async (input,init)=>{
+  const request=new Request(input,init)
+  const url=new URL(request.url)
+  assert.equal(url.origin,db.origin)
+  assert.equal(request.headers.get('authorization'),'Bearer '+jwt)
+  const name=url.pathname.split('/').at(-1)
+  calls.push(name)
+  if(name==='upt_current_session_context')return Response.json([{id:actor,role:'staff',
+   approved:true,account_blocked:false,is_owner:true}])
+  if(name==='upt_current_is_owner')return Response.json(true)
+  if(name==='upt_god_session_valid'){
+   assert.deepEqual(await request.json(),{p_token:'fixture-maker-session'})
+   return Response.json(sessionResult)
+  }
+  assert.equal(name,'upt_god_upload_security_audit')
+  assert.deepEqual(await request.json(),{p_token:'fixture-maker-session',p_limit:200})
+  return Response.json(auditResult)
+ }
+ t.after(()=>{globalThis.fetch=before})
+ const read=name=>app.request(MAIN_ORIGIN+'/api/migration/view-data',{
+  method:'POST',headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Content-Type':'application/json'},
+  body:JSON.stringify({id:'god-session-rpc',args:[name]}),
+ },env)
+ for(const [name,recover,receipt] of [
+  ['upt_god_session_valid',()=>{sessionResult=true},true],
+  ['upt_god_upload_security_audit',()=>{auditResult=[]},[]],
+ ]){
+  const first=calls.length
+  const unavailable=await read(name)
+  assert.equal(unavailable.status,503)
+  assert.equal(unavailable.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(await unavailable.json(),{error:'view_data_unavailable'})
+  assert.deepEqual(calls.slice(first),['upt_current_session_context','upt_current_is_owner',name])
+  recover()
+  const restored=await read(name)
+  assert.equal(restored.status,200)
+  assert.deepEqual(await restored.json(),{value:{data:receipt,error:null}})
+  assert.deepEqual(calls.slice(first+3),['upt_current_session_context','upt_current_is_owner',name])
+ }
+})
