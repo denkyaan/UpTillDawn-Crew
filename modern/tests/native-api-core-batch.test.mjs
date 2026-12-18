@@ -21,6 +21,8 @@ function q(data,error=null){
   in:()=>object,filter:()=>object,ilike:()=>object,limit:()=>object,
   order:()=>object,range:async()=>({data:Array.isArray(data)?data:[data],count:0,error}),
   update:()=>object,
+  retry(value){assert.equal(value,false);return object},
+  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return object},
   maybeSingle:async()=>({data,error})
  }
  return object

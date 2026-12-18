@@ -114,10 +114,13 @@ test('a late clean scan does not start signing after the request deadline',async
 test('Main does not sign a scan that completes after its download deadline',async t=>{
  const {nativeFinancialAttachment}=await import('../modern/src/api/native-admin-document-routes.ts')
  t.mock.timers.enable({apis:['setTimeout']})
- let resolve,scanReads=0,signs=0
+ let resolve,scanSignal,scanReads=0,signs=0
  const pendingScan=new Promise(r=>{resolve=r})
  const db={
-  from(table){return {select(){return this},eq(){return this},async maybeSingle(){
+  from(table){return {select(){return this},eq(){return this},
+   retry(value){assert.equal(value,false);return this},
+   abortSignal(signal){if(table==='upload_security_scans')scanSignal=signal;return this},
+   async maybeSingle(){
    if(table==='upload_security_scans'){scanReads++;return pendingScan}
    return {data:{storage_path:id+'/proof.png',original_name:'proof.png'},error:null}
   }}},
@@ -129,6 +132,7 @@ test('Main does not sign a scan that completes after its download deadline',asyn
  t.mock.timers.tick(7000)
  const response=await pending
  assert.equal(response.status,503)
+ assert.equal(scanSignal.aborted,true)
  assert.equal(response.headers.get('location'),null)
  resolve({data:{status:'clean'},error:null})
  await new Promise(r=>setImmediate(r))
