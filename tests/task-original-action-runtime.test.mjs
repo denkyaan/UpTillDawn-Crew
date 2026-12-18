@@ -219,3 +219,76 @@ test('original task form preserves the event chosen from a stale workplace selec
  assert.deepEqual(f.calls,[])
  assert.deepEqual(f.effects,[])
 })
+
+for(const mode of ['confirmed','recovered','rejected','uncertain','unconfirmed-cleanup']){
+ test('original task attachment batch preserves the right files on '+mode,async t=>{
+  const f=fixture(t),db=globalThis.taskOriginalFixture.db
+  const existingFrom=db.from
+  const attached=[],uploads=[],removed=[],metadataDeletes=[],taskDeletes=[]
+  t.mock.method(globalThis,'fetch',()=>{throw Error('Network forbidden in this fixture')})
+  db.storage={from(bucket){
+   assert.equal(bucket,'work-media')
+   return {
+    upload:async(path,body,options)=>{
+     assert.equal(options.upsert,false)
+     assert.equal(await body.text(),'synthetic instructions '+uploads.length)
+     uploads.push(path)
+     return ok(null)
+    },
+    remove:async paths=>{removed.push(...paths);return ok(null)},
+   }
+  }}
+  db.from=table=>{
+   if(table==='tasks'){
+    const query={delete:()=>query,eq:(column,value)=>{assert.equal(column,'id');taskDeletes.push(value);return query},
+     select:()=>query,retry:()=>query,abortSignal:()=>query,maybeSingle:async()=>ok({id:task})}
+    return query
+   }
+   if(table!=='work_attachments')return existingFrom(table)
+   let deletion=false
+   const filters=[]
+   const query={
+    select:()=>query,
+    eq:(column,value)=>{filters.push([column,value]);return query},
+    retry:enabled=>{assert.equal(enabled,false);return query},
+    abortSignal:signal=>{assert.equal(signal.aborted,false);return query},
+    insert:async row=>{
+     assert.equal(row.task_id,task)
+     assert.equal(row.uploaded_by,actor)
+     assert.equal(row.storage_path,uploads.at(-1))
+     attached.push(row.storage_path)
+     if(attached.length===1||mode==='confirmed')return ok(null)
+     return ['uncertain','recovered'].includes(mode)?offline:{error:{code:'23514'}}
+    },
+    maybeSingle:async()=>{
+     assert.ok(['uncertain','recovered'].includes(mode))
+     assert.deepEqual(filters,[['task_id',task],['storage_path',uploads[1]],['uploaded_by',actor]])
+     return ok(mode==='recovered'?{id:assignment,task_id:task,storage_path:uploads[1],uploaded_by:actor,mime_type:'text/plain'}:null)
+    },
+    delete:()=>{deletion=true;return query},
+    in:(column,paths)=>{assert.equal(column,'storage_path');metadataDeletes.push(...paths);return query},
+    then:(resolve,reject)=>{
+     const answer=deletion?(mode==='unconfirmed-cleanup'?offline:ok([{storage_path:uploads[0]}])):
+      {count:0,error:null}
+     return Promise.resolve(answer).then(resolve,reject)
+    },
+   }
+   return query
+  }
+  const form=input()
+  for(let i=0;i<2;i++)form.append('photos',new File(['synthetic instructions '+i],'details-'+i+'.txt',{type:'text/plain'}))
+  if(['confirmed','recovered'].includes(mode)){
+   assert.deepEqual(await createTask(form),{saved:true})
+   assert.deepEqual(f.effects,['/tasks'])
+  }else{
+   await assert.rejects(createTask(form),mode==='uncertain'?/Opslaan is niet bevestigd/:/Media koppelen mislukt/)
+   assert.deepEqual(f.effects,[])
+  }
+  assert.equal(uploads.length,2)
+  assert.deepEqual(attached,uploads)
+  assert.equal(f.calls.filter(([name])=>name==='upt_create_assigned_task').length,1)
+  assert.deepEqual(taskDeletes,['confirmed','recovered','uncertain'].includes(mode)?[]:[task])
+  assert.deepEqual(metadataDeletes,['confirmed','recovered','uncertain'].includes(mode)?[]:[uploads[0]])
+  assert.deepEqual(removed,mode==='rejected'?[uploads[1],uploads[0]]:mode==='unconfirmed-cleanup'?[uploads[1]]:[])
+ })
+}
