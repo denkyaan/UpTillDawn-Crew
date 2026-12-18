@@ -521,7 +521,7 @@ app.post("/api/briefing-analyze",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Niet ingelogd."},actor.status)
+ if(!actor.ok)return c.json({error:actor.status===401?"Niet ingelogd.":briefingAccessUnavailable},actor.status,{"Cache-Control":"no-store"})
  return attachSourceCookies(await nativeOriginalBriefingAnalyze(
   c.req.raw,actor.db,actor.identity.id,c.env
  ),actor)
@@ -537,7 +537,7 @@ app.post("/api/briefing-extract-media",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Niet ingelogd."},actor.status)
+ if(!actor.ok)return c.json({error:actor.status===401?"Niet ingelogd.":briefingAccessUnavailable},actor.status,{"Cache-Control":"no-store"})
  const access=await readBriefingAccess(actor.identity.id,()=>actor.db.rpc("upt_current_session_context"),c.req.raw.signal)
  if(access==="unavailable")return c.json({error:briefingAccessUnavailable},503)
  if(access!=="allowed")return c.json({error:"Geen toegang."},403)
