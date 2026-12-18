@@ -118,13 +118,13 @@ try{
      if(stage==='report-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture report interrupted'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      let count=0,json=[]
      if(stage==='truncated'&&key==='work_sessions'){
-      count=2;json=[{user_id:actorId,started_at:record.startAt,ended_at:record.endAt}]
+      count=2;json=[{id:'11804090-c83c-453f-a5e7-52b424a62ce0',event_id:eventId,user_id:actorId,started_at:record.startAt,ended_at:record.endAt}]
      }
      if(stage==='truncated'&&key==='incidents')count=4
      if(key==='work_sessions'&&(stage==='open-session'||stage==='gross-total')){
       count=2
-      json=[{user_id:actorId,started_at:'2025-01-01T10:00:00Z',ended_at:'2025-01-01T10:00:29Z'},
-       {user_id:actorId,started_at:'2025-01-01T11:00:00Z',ended_at:stage==='open-session'?null:'2025-01-01T11:00:29Z'}]
+      json=[{id:'11804090-c83c-453f-a5e7-52b424a62ce0',event_id:eventId,user_id:actorId,started_at:'2025-01-01T10:00:00Z',ended_at:'2025-01-01T10:00:29Z'},
+       {id:'99e5730e-bea7-42db-9798-78a2ed844074',event_id:eventId,user_id:actorId,started_at:'2025-01-01T11:00:00Z',ended_at:stage==='open-session'?null:'2025-01-01T11:00:29Z'}]
      }
      const responseHeaders={...headers,'access-control-expose-headers':'content-range','content-range':count?`0-${Math.max(0,method==='HEAD'?count-1:json.length-1)}/${count}`:'*/0'}
      if(method==='HEAD')return r.fulfill({status:200,headers:responseHeaders})

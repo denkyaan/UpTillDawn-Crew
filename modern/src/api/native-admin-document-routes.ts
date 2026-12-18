@@ -22,9 +22,10 @@ export function sameOriginMutation(request:Request){
  return site!=="cross-site"&&origin===new URL(request.url).origin&&
   (site===null||site==="same-origin"||site==="none")
 }
-export async function nativeAdministrationPermission(db:SupabaseClient){
+export async function nativeAdministrationPermission(db:SupabaseClient,signal?:AbortSignal){
  try{
-  const {data,error:rpcError}=await db.rpc("upt_can_manage_administration")
+  const query=db.rpc("upt_can_manage_administration")
+  const {data,error:rpcError}=await (signal?query.retry(false).abortSignal(signal):query)
   return rpcError?503:data===true?200:403
  }catch{return 503}
 }

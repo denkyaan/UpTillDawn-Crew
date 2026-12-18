@@ -33,9 +33,9 @@ async function contractSha256(document:ContractDocument):Promise<string>{
 }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const missing=()=>new Response("Not found",{status:404,headers:{"Cache-Control":"private, no-store"}})
-async function readArchiveBytes(db:SupabaseClient,path:string):Promise<Uint8Array>{
+async function readArchiveBytes(db:SupabaseClient,path:string,signal?:AbortSignal):Promise<Uint8Array>{
  if(!isContractArchivePath(path))throw Error("Invalid contract archive path")
- const bytes=await readContractArchiveObject(()=>db.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path))
+ const bytes=await readContractArchiveObject(()=>db.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path,{},signal?{signal}:undefined))
  if(bytes.byteLength===0||bytes.byteLength>15*1024*1024)
   throw Error("Contract archive file size invalid")
  const body=new TextDecoder("latin1").decode(bytes.slice(-1024))
@@ -50,12 +50,14 @@ async function readArchiveBytes(db:SupabaseClient,path:string):Promise<Uint8Arra
  return bytes
 }
 export async function nativeArtistContractArchive(
- db:SupabaseClient,request:Request,id:string,versionId:string
+ db:SupabaseClient,request:Request,id:string,versionId:string,signal?:AbortSignal
 ):Promise<Response>{
  if(!uuid.test(id)||!uuid.test(versionId))return missing()
- const {data:version,error}=await db.from("admin_artist_agreement_versions")
+ const query=db.from("admin_artist_agreement_versions")
   .select("id,version_number,approved_at")
-  .eq("id",versionId).eq("booking_id",id).maybeSingle()
+  .eq("id",versionId).eq("booking_id",id)
+ const {data:version,error}=await (signal?query.retry(false).abortSignal(signal):query).maybeSingle()
+ if(signal?.aborted)return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
  if(error&&error.code!=="42501")return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
  if(error||!version?.approved_at||version.id!==versionId.toLowerCase())return missing()
  const path=new URL(request.url).searchParams.get("path")
@@ -63,7 +65,7 @@ export async function nativeArtistContractArchive(
  const prefix="artist/"+versionId+"/v"+version.version_number+"/"
  if(!path.startsWith(prefix)||!path.endsWith(".pdf"))return missing()
  try{
-  const bytes=await readArchiveBytes(db,path)
+  const bytes=await readArchiveBytes(db,path,signal)
   return new Response(Uint8Array.from(bytes).buffer,{headers:{
    "Content-Type":"application/pdf",
    "Content-Disposition":'attachment; filename="agreement-'+version.version_number+'.pdf"',
@@ -72,12 +74,14 @@ export async function nativeArtistContractArchive(
  }catch(error){return contractArchiveDownloadError(error)}
 }
 export async function nativeArtistContractPrint(
- db:SupabaseClient,id:string,versionId:string,issuerEmail?:string
+ db:SupabaseClient,id:string,versionId:string,issuerEmail?:string,signal?:AbortSignal
 ):Promise<Response>{
  if(!uuid.test(id)||!uuid.test(versionId))return missing()
- const {data:version,error}=await db.from("admin_artist_agreement_versions")
+ const query=db.from("admin_artist_agreement_versions")
   .select("id,version_number,snapshot,approved_at")
-  .eq("id",versionId).eq("booking_id",id).maybeSingle()
+  .eq("id",versionId).eq("booking_id",id)
+ const {data:version,error}=await (signal?query.retry(false).abortSignal(signal):query).maybeSingle()
+ if(signal?.aborted)return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
  if(error&&error.code!=="42501")return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
  if(error||!version?.approved_at||version.id!==versionId.toLowerCase())return missing()
  const snapshot:unknown=version.snapshot

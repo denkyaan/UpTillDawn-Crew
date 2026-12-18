@@ -451,32 +451,37 @@ const adminRoute=async(
 // Original artist agreements are private NON-SPA routes. A browser that
 // is not logged in is redirected to the same original login UI, not served
 // a blank static shell. Every file is authorized with signed SQL & Storage RLS.
+const artistContractUnavailable=(error="contract_read_unavailable")=>Response.json({error},{status:503,headers:{"Cache-Control":"private, no-store"}})
 const artistAgreementRoute=async(
  req:Request,env:Bindings,
- handler:(db:import("@supabase/supabase-js").SupabaseClient)=>Promise<Response>
+ handler:(db:import("@supabase/supabase-js").SupabaseClient,signal:AbortSignal)=>Promise<Response>
 ):Promise<Response>=>{
- const actor=await sourceReadSession(req,env)
- if(!actor.ok){
-  if(actor.status===503)return Response.json({error:"access_unavailable"},{status:503})
-  return new Response(null,{status:307,headers:{
-   Location:"/login","Cache-Control":"private, no-store"
+ try{return await withRequestDeadline(7000,async signal=>{
+  const actor=await sourceReadSession(req,env)
+  if(signal.aborted)return artistContractUnavailable()
+  if(!actor.ok){
+   if(actor.status===503)return artistContractUnavailable("access_unavailable")
+   return new Response(null,{status:307,headers:{
+    Location:"/login","Cache-Control":"private, no-store"
+   }})
+  }
+  const permission=await nativeAdministrationPermission(actor.db,signal)
+  if(signal.aborted)return artistContractUnavailable()
+  if(permission===503)return artistContractUnavailable("access_unavailable")
+  if(permission!==200)return new Response(null,{status:307,headers:{
+   Location:"/portals","Cache-Control":"private, no-store"
   }})
- }
- const permission=await nativeAdministrationPermission(actor.db)
- if(permission===503)return Response.json({error:"access_unavailable"},{status:503})
- if(permission!==200)return new Response(null,{status:307,headers:{
-  Location:"/portals","Cache-Control":"private, no-store"
- }})
- return attachSourceCookies(await handler(actor.db),actor)
+  return attachSourceCookies(await handler(actor.db,signal),actor)
+ },req.signal)}catch{return artistContractUnavailable()}
 }
 app.get("/portals/administration/modules/artists/:id/agreement/archive/:versionId",c=>
- artistAgreementRoute(c.req.raw,c.env,db=>nativeArtistContractArchive(
-  db,c.req.raw,c.req.param("id"),c.req.param("versionId")
- )))
+ artistAgreementRoute(c.req.raw,c.env,(db,signal)=>nativeArtistContractArchive(
+  db,c.req.raw,c.req.param("id"),c.req.param("versionId"),signal
+  )))
 app.get("/portals/administration/modules/artists/:id/agreement/print/:versionId",c=>
- artistAgreementRoute(c.req.raw,c.env,db=>nativeArtistContractPrint(
-  db,c.req.param("id"),c.req.param("versionId"),c.env.CONTRACT_ISSUER_EMAIL
- )))
+ artistAgreementRoute(c.req.raw,c.env,(db,signal)=>nativeArtistContractPrint(
+  db,c.req.param("id"),c.req.param("versionId"),c.env.CONTRACT_ISSUER_EMAIL,signal
+  )))
 app.post("/api/error-reports",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
   return c.json({error:"migration_writes_disabled"},503)
