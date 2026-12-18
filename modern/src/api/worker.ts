@@ -119,7 +119,7 @@ app.get("/api/v1/health",c=>{
  * original user-scoped RPC access; do not invoke the legacy Next Worker. */
 app.get("/api/push/config",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:actor.status===401?"Aanmelden vereist.":"Push is nog niet geconfigureerd."},actor.status)
+ if(!actor.ok)return c.json({error:actor.status===401?"Aanmelden vereist.":SIGNED_ACCESS_UNAVAILABLE},actor.status,{"Cache-Control":"no-store"})
  return attachSourceCookies(await pushConfigResponse(actor.db,c.req.raw.signal),actor)
 })
 
