@@ -1,3 +1,5 @@
+import {withRequestDeadline} from "../request-deadline.ts"
+
 type CatalogResult={data:unknown;error:unknown}
 
 export function confirmedWorkplaceSetup(result:CatalogResult|null|undefined):boolean{
@@ -10,9 +12,17 @@ export function confirmedWorkplaceSetup(result:CatalogResult|null|undefined):boo
 }
 
 /** The event is already saved. A failed follow-up cannot undo that write. */
-export async function tryEventWorkplaceSetup(run:()=>PromiseLike<CatalogResult>):Promise<boolean>{
+type CatalogRequest=PromiseLike<CatalogResult>&{
+ retry?:(enabled:boolean)=>CatalogRequest
+ abortSignal?:(signal:AbortSignal)=>CatalogRequest
+}
+export async function tryEventWorkplaceSetup(run:()=>CatalogRequest,signal?:AbortSignal):Promise<boolean>{
  try{
-  return confirmedWorkplaceSetup(await run())
+  return confirmedWorkplaceSetup(signal?await withRequestDeadline(5_000,attempt=>{
+   const request=run()
+   const once=request.retry?.(false)??request
+   return once.abortSignal?.(attempt)??once
+  },signal):await run())
  }catch{
   return false
  }

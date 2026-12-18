@@ -198,7 +198,7 @@ export async function nativeCatalogActionResponse(
   if(command.post==="sync-created"){
    if(!data)return fail(422,"action_failed")
    const eventId=uuid.parse(data)
-   const setupComplete=await tryEventWorkplaceSetup(()=>db.rpc("upt_sync_workplace_catalog_to_event",{p_event:eventId}))
+   const setupComplete=await tryEventWorkplaceSetup(()=>db.rpc("upt_sync_workplace_catalog_to_event",{p_event:eventId}),request.signal)
    if(!setupComplete)return Response.json({
     redirect:eventWorkplaceRecoveryPath(args[0].get("event_workspace"),eventId,true)
    },{headers:noStore})

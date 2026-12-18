@@ -59,7 +59,7 @@ async function makeEvent(fd:FormData,db:any,actor:string,variant:"events"|"uptil
  const eventId=await confirmEventConfiguration(async deadline=>eventRowReceipt(await db.from("events").insert({...row,image_url})
   .select("id").retry(false).abortSignal(deadline).single()),{signal})
  if(!eventId)return done({code:"event_create_rejected"},false)
- const setupComplete=await tryEventWorkplaceSetup(()=>db.rpc("upt_sync_workplace_catalog_to_event",{p_event:eventId}))
+ const setupComplete=await tryEventWorkplaceSetup(()=>db.rpc("upt_sync_workplace_catalog_to_event",{p_event:eventId}),signal)
  if(!setupComplete)return redirect(eventWorkplaceRecoveryPath(fd.get("event_workspace"),eventId,true))
  return done({saved:true})
 }

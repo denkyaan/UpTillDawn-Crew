@@ -255,6 +255,41 @@ test("event creation preserves exactly one save and focuses recovery on transpor
  assert.equal(resultBody.refresh,true)
  assert.deepEqual(decode(resultBody.value,new FormData()),{saved:true})
 })
+test("a saved event moves to in-portal workplace recovery if automatic setup stalls",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const name="events.ts#createEvent"
+ const f=fixture()
+ const rpc=f.db.rpc
+ let signal,finish
+ f.db.rpc=(action,args)=>{
+  const prior=rpc(action,args)
+  if(action!=="upt_sync_workplace_catalog_to_event")return prior
+  return {
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(attempt){
+    signal=attempt
+    return new Promise(resolve=>{finish=resolve})
+   }
+  }
+ }
+ const sent=megaCrewEventResponse(post(name,{
+  name:"Saved fixture",start_at:start,end_at:end,event_workspace:"administration"
+ }),f.db,id(name))
+ await new Promise(setImmediate)
+ assert.ok(signal)
+ t.mock.timers.tick(5000)
+ const after=await sent
+ assert.equal(after.status,200)
+ assert.deepEqual(await after.json(),{
+  redirect:"/portals/administration/modules/events?view=management&event="+event+"&workplace_setup=retry"
+ })
+ assert.equal(signal.aborted,true)
+ finish({data:{workplaces:2,items:3},error:null})
+ await new Promise(setImmediate)
+ assert.equal(f.calls.filter(x=>x[0]==="insert"&&x[1]==="events").length,1)
+ assert.equal(f.calls.filter(x=>x[1]==="upt_sync_workplace_catalog_to_event").length,1)
+})
+
 test("responsible assignment and demotion use exactly one atomic signed RPC and fail closed",async()=>{
  for(const [name,assign] of [["uptilldawn.ts#assignResponsible",true],["uptilldawn.ts#demoteResponsibleToStaff",false]]){
   const fields={workplace_id:workplace,user_id:target},action=id(name)

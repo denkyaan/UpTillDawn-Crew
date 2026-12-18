@@ -190,6 +190,37 @@ test("template create applies original v2 procedure and synchronizes only the ne
  assert.equal((await nativeCatalogActionResponse(post(key,fields),failed.db,key)).status,409)
  assert.equal(failed.calls.some(x=>x[0]==="upt_sync_workplace_catalog_to_event"),false)
 })
+test("applying a template never repeats creation when workplace setup loses its response",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const [name,fields,rpc]=cases[5],key=id(name),f=fixture()
+ const was=f.db.rpc
+ let signal,release
+ f.db.rpc=(action,args)=>{
+  const prior=was(action,args)
+  if(action!=="upt_sync_workplace_catalog_to_event")return prior
+  return {
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(attempt){
+    signal=attempt
+    return new Promise(resolve=>{release=resolve})
+   }
+  }
+ }
+ const response=nativeCatalogActionResponse(post(key,{...fields,event_workspace:"administration"}),f.db,key)
+ await new Promise(setImmediate)
+ assert.ok(signal)
+ t.mock.timers.tick(5000)
+ assert.deepEqual(await (await response).json(),{
+  redirect:"/portals/administration/modules/events?view=management&event="+created+"&workplace_setup=retry"
+ })
+ assert.equal(signal.aborted,true)
+ release({data:{workplaces:2,items:3},error:null})
+ await new Promise(setImmediate)
+ assert.equal(f.calls.filter(x=>x[0]===rpc).length,1)
+ assert.deepEqual(f.calls.filter(x=>x[0]==="upt_sync_workplace_catalog_to_event"),
+  [["upt_sync_workplace_catalog_to_event",{p_event:created}]])
+})
+
 test("capture, apply and copy require new stored identifiers; unconfirmed results never trigger replay or follow-up",async()=>{
  const copy={nl:/evenementenoverzicht/,en:/event list/,fr:/liste des événements/,de:/Veranstaltungsliste/}
  for(const [name,fields,rpc] of cases.slice(4,7)){

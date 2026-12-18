@@ -115,6 +115,42 @@ test("recovery reruns only catalog setup on the original event, clears the notic
   else assert.equal(payload.redirect,undefined)
  }
 })
+test("manual same-event catalog recovery exits a stalled request without clearing the notice",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const id=action("workplace-catalog.ts#syncCatalogToEvent")
+ const fields={event_id:event,event_workspace:"administration",workplace_setup:"retry"}
+ const f=fixture({data:{workplaces:2,items:3}})
+ const rpc=f.db.rpc
+ let attempt,release
+ f.db.rpc=(name,args)=>{
+  const prior=rpc(name,args)
+  if(name!=="upt_sync_workplace_catalog_to_event"||release)return prior
+  return {
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(signal){attempt=signal;return new Promise(resolve=>{release=resolve})}
+  }
+ }
+ const sent=nativeWaveTwoActionResponse(post(id,fields),f.db,id)
+ await new Promise(setImmediate)
+ assert.ok(attempt)
+ t.mock.timers.tick(5000)
+ const incomplete=await sent
+ assert.equal(incomplete.status,422)
+ assert.equal((await incomplete.json()).redirect,undefined)
+ assert.equal(attempt.aborted,true)
+ release({data:{workplaces:2,items:3},error:null})
+ await new Promise(setImmediate)
+ assert.equal(f.calls.filter(x=>x[0]==="upt_sync_workplace_catalog_to_event").length,1)
+ const retry=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
+ assert.deepEqual(await retry.json(),{
+  redirect:"/portals/administration/modules/events?view=management&event="+event
+ })
+ assert.deepEqual(f.calls.filter(x=>x[0]==="upt_sync_workplace_catalog_to_event"),[
+  ["upt_sync_workplace_catalog_to_event",{p_event:event}],
+  ["upt_sync_workplace_catalog_to_event",{p_event:event}],
+ ])
+})
+
 test("all action DB errors are redacted and no success/refresh is fabricated",async()=>{
  for(const [name,fields]of cases){
   const id=action(name)
