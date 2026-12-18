@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {boundedQueries,boundedQueryObservations} from '../lib/administration/bounded-queries.ts'
+import {boundedQueries} from '../lib/administration/bounded-queries.ts'
+import {boundedQueryObservations} from '../lib/admin-dashboard-query-observations.ts'
 const source=readFileSync('app/(app)/admin/page.tsx','utf8')
 
 test('Admin thirteen concurrent reads have one deadline and a four-request cap',()=>{

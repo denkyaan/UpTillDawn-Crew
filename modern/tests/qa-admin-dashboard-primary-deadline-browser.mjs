@@ -10,10 +10,6 @@ const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 
-const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'admin-live-dashboard-primary-deadline',
- tracked:['app/(app)/admin/page.tsx','components/admin/live-operations-timers.tsx','components/admin/action-center.tsx'],
-}):null
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', caseId='77aa86bc-306a-4f69-be21-2fcff741642d'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
@@ -29,6 +25,10 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'admin-live-dashboard-primary-deadline',
+ tracked:['app/(app)/admin/page.tsx','components/admin/live-operations-timers.tsx','components/admin/action-center.tsx'],
+}):null
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})

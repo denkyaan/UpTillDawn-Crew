@@ -6,7 +6,7 @@ import {adminDashboardHref,usesOfficeDashboard,type DashboardSearch} from '@/lib
 import {eventCommandPath} from '@/lib/events/event-command-navigation'
 import { dashboardTimestamp } from '@/lib/admin-dashboard-timing'
 import {confirmDashboardRows,confirmDashboardCount,dashboardFields,dashboardDates} from '@/lib/admin-dashboard-observations'
-import { boundedQueryObservations } from '@/lib/administration/bounded-queries'
+import { boundedQueryObservations } from '@/lib/admin-dashboard-query-observations'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { getCurrentUser } from '@/lib/actions/auth'

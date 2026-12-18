@@ -89,7 +89,8 @@ try{
     if(key==='upt_review_timesheet'){
      assert.deepEqual(r.request().postDataJSON(),{p_timesheet:sheetId,p_approve:true})
      reviewWrites++;reviewed=true
-     return r.fulfill({status:200,json:true,headers})
+     // The deployed review RPC returns void; PostgREST confirms it with JSON null.
+     return r.fulfill({status:200,json:null,headers})
     }
     if(pagingFixture&&key==='admin_roster_proposals'){
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||100)
