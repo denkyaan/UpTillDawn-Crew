@@ -45,14 +45,14 @@ function fixture(t,{session=true,responses={},personal={data:null,error:null},de
  const requests=[],dbReads=[],initializations=[]
  t.mock.method(globalThis,'fetch',()=>{throw Error('Network use forbidden in this fixture')})
  globalThis.__godSourceReadFixture={session,proposalKey:key,initializations,degraded,
-  db:{async rpc(name,args){dbReads.push({name,args});return personal}},
+  db:{rpc(name,args){dbReads.push({name,args});return typeof personal==='function'?personal():personal}},
   async read(id){requests.push(id);assert.ok(Object.hasOwn(responses,id),id);return responses[id]},
  }
  t.after(()=>{delete globalThis.__godSourceReadFixture})
- return {requests,dbReads,initializations,get:props=>{
+ return {requests,dbReads,initializations,get:(props,signal)=>{
   const url=new URL('http://127.0.0.1/api/god/source')
   for(const [field,value] of Object.entries(props??{}))url.searchParams.set(field,value)
-  return GET(new Request(url))
+  return GET(new Request(url,{signal}))
  }}
 }
 
@@ -133,4 +133,29 @@ test('God source distinguishes exact CI results, verified empty history and wron
  responses['/pulls?state=open&per_page=100']=null
  assert.equal((await f.get({action:'history'})).status,503)
  assert.equal((await f.get({action:'invalid'})).status,400)
+})
+
+test('God source on the Next runtime does not treat an interrupted credential read as permission to use public GitHub',async t=>{
+ const cancel=new AbortController()
+ let ready,finish,readSignal,retry
+ const started=new Promise(resolve=>{ready=resolve})
+ const f=fixture(t,{responses:{[treeHead]:{object:{sha:head}},[treeRecord(head)]:{sha:head,tree:[]}},personal:()=>{
+  const read=new Promise(resolve=>{finish=resolve})
+  const query={then:read.then.bind(read),retry(value){retry=value;return query},
+   abortSignal(signal){readSignal=signal;return query}}
+  queueMicrotask(ready)
+  return query
+ }})
+ const response=f.get({action:'tree'},cancel.signal)
+ await started
+ cancel.abort()
+ try{
+  // Resolve the stale result even with the older handler, so the baseline fails without a real timeout.
+  finish({data:null,error:null})
+  assert.equal((await response).status,503)
+  assert.equal(retry,false)
+  assert.equal(readSignal.aborted,true)
+  assert.deepEqual(f.requests,[])
+  assert.deepEqual(f.initializations,[])
+ }finally{finish({data:null,error:null})}
 })

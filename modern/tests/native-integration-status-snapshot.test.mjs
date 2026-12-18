@@ -81,3 +81,34 @@ test('signed integration status refuses incomplete snapshots without showing fal
  await new Promise(resolve=>setImmediate(resolve))
  assert.equal(calls.filter(name=>name==='upt_integration_credentials').length,1)
 })
+
+test('leaving the integration screen aborts the signed identity read without retrying or loading settings',async t=>{
+ const prior=globalThis.fetch,calls=[]
+ const cancel=new AbortController()
+ let ready,finish
+ const started=new Promise(resolve=>{ready=resolve})
+ globalThis.fetch=async (input,init)=>{
+  const req=new Request(input,init)
+  const name=new URL(req.url).pathname.split('/').at(-1)
+  calls.push(name)
+  if(name==='user')return Response.json({id:actor,app_metadata:{},user_metadata:{}})
+  assert.equal(name,'upt_current_session_context')
+  return new Promise(resolve=>{finish=resolve;ready(req.signal)})
+ }
+ const env={SUPABASE_URL:database,SUPABASE_ANON_KEY:'publishable-synthetic',UPT_MIGRATION_ALLOW_WRITES:'false'}
+ const response=app.request(url,{headers:{Authorization:'Bearer '+token},signal:cancel.signal},env)
+ t.after(()=>{globalThis.fetch=prior})
+ const readSignal=await started
+ cancel.abort()
+ try{
+  const result=await response
+  assert.equal(result.status,503)
+  assert.deepEqual(await result.json(),{error:'identity_unavailable'})
+  assert.equal(result.headers.get('cache-control'),'private, no-store')
+  assert.equal(readSignal.aborted,true)
+ }finally{
+  finish(Response.json([{id:actor,role:'admin',approved:true,account_blocked:false,is_owner:false}]))
+  await new Promise(resolve=>setImmediate(resolve))
+ }
+ assert.deepEqual(calls,['user','upt_current_session_context'])
+})

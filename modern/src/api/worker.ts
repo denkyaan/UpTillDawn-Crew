@@ -707,7 +707,7 @@ function exactIntegrationMetadata(value:unknown){
 app.get("/api/v1/integrations/status",async c=>{
  c.header("Cache-Control","private, no-store")
  const signal=c.req.raw.signal
- const actor=await withRequestDeadline(6000,()=>scopedActor(c),signal).catch(()=>null)
+ const actor=await withRequestDeadline(6000,readSignal=>scopedActor(c,readSignal),signal).catch(()=>null)
  if(!actor)return c.json({error:"identity_unavailable"},503)
  if("error" in actor)return c.json({error:actor.error},actor.status)
  const access=await withRequestDeadline(5000,readSignal=>actor.db

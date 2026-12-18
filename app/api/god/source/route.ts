@@ -1,7 +1,7 @@
 import {confirmedGodProposalPull,confirmedGodProposalRef,godProposalUnconfirmed} from '@/lib/god-source-proposal-receipt'
 import {readGodProviderHistory} from '@/lib/god-studio-history'
 import {readGodSourceWorkflowChecks} from '@/lib/god-studio-workflow-checks'
-import {godEvidenceReadCredential,godPersonalWriteStatus,godProposalReadCredential,godGitHubConnectionStatus} from '@/lib/god-managed-github-read'
+import {godEvidenceReadCredential,godPersonalWriteStatus,godOverviewSavedGitHubRead,godProposalReadCredential,godGitHubConnectionStatus} from '@/lib/god-managed-github-read'
 import { z } from 'zod'
 import {readGodSourceFile} from '@/lib/god-source-file'
 import { authorizeStudio, github, repositoryCredential, StudioError, studioBody, studioFailure, studioManagedGitHubEnv, studioPublicRepositoryReader, studioResponse } from '@/lib/god-studio-server'
@@ -25,10 +25,7 @@ export async function GET(request: Request) {
     const proposalRead=params.get('purpose')==='proposal'&&(action==='tree'||action==='file')
     const database=process.env.NEXT_PUBLIC_SUPABASE_URL
     const readPersonal=()=>context.client.rpc('upt_god_repository_secret',{p_token:context.token})
-    const personalKey=async()=>{
-      const {data,error}=await readPersonal()
-      return !error&&typeof data==='string'&&data?data:undefined
-    }
+    const personalKey=()=>godOverviewSavedGitHubRead(readPersonal,request.signal)
     if (action === 'connection-status') {
       return studioResponse(await godGitHubConnectionStatus(readPersonal,env,database))
     }
