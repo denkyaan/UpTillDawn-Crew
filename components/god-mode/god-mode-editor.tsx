@@ -170,13 +170,16 @@ export function GodModeEditor(){
     if(!ready||!prompt||aiBusy||saving.current||unconfirmed)return
     setAiBusy(true);setAiError("");setAiReply(null)
     try{
-      const response=await fetch("/api/edit-assistant",{
-        method:"POST",
-        headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({message:prompt,role,path:"/god-mode",rules}),
+      const {ok,payload}=await withRequestDeadline(22_000,async signal=>{
+        const response=await fetch("/api/edit-assistant",{
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({message:prompt,role,path:"/god-mode",rules}),
+          signal,
+        })
+        return {ok:response.ok,payload:await response.json().catch(()=>null) as (AiReply&{error?:string})|null}
       })
-      const payload=await response.json().catch(()=>null) as (AiReply&{error?:string})|null
-      if(!response.ok||!payload){setAiError(humanizeAppError(payload?.error||"AI kon niet antwoorden."));return}
+      if(!ok||typeof payload?.answer!=="string"){setAiError(humanizeAppError(payload?.error||"AI kon niet antwoorden."));return}
       setAiReply({answer:payload.answer,patches:Array.isArray(payload.patches)?payload.patches:[]})
     }catch(error){setAiError(humanizeAppError(error))}
     finally{setAiBusy(false)}

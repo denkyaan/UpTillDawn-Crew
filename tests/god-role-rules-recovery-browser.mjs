@@ -20,8 +20,16 @@ function makeBundle(buildOptions){return build({
   builder.onResolve({filter:/^@\//},args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
  }}]
 })}
-let bundle
+let bundle, releaseAssistant, assistantBodyStarted
 const app=createServer((request,response)=>{
+ if(request.url==='/api/edit-assistant'&&process.env.UPT_ROLE_AI_WAIT_ONLY==='1'){
+  request.resume()
+  response.writeHead(200,{'content-type':'application/json'})
+  response.write('{"answer":')
+  releaseAssistant=()=>response.end('"Late answer must not apply","patches":[]}')
+  assistantBodyStarted?.()
+  return
+ }
  if(request.url==='/fixture.js'){
   response.setHeader('content-type','text/javascript; charset=utf-8');return response.end(bundle)
  }
@@ -39,11 +47,20 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||u
 try{
  for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
   const page=await browser.newPage({viewport})
+  const aiWaitOnly=process.env.UPT_ROLE_AI_WAIT_ONLY==='1'
+  let assistantRequests=0
   let staffMode='wrong-role',releaseStaff
   let writes=0, confirmedSave=null, seenDraft=null
   await page.route('**/*',async route=>{
    const url=new URL(route.request().url())
    if(url.origin!==base)return route.abort()
+   if(aiWaitOnly&&url.pathname==='/api/edit-assistant'){
+    assistantRequests++
+    if(assistantRequests===1){
+     return route.continue()
+    }
+    return route.fulfill({json:{answer:'Confirmed response to manual retry',patches:[]}})
+   }
    if(url.pathname!=='/api/god/rules')return route.continue()
    if(route.request().method()!=='GET'){writes++;seenDraft=route.request().postDataJSON();return route.fulfill({status:503})}
    const role=url.searchParams.get('role')
@@ -60,6 +77,32 @@ try{
   const save=page.getByRole('button',{name:'GOD MODE WIJZIGINGEN OPSLAAN'})
   await page.locator('input[value="Fixture admin"]').waitFor()
   assert.equal(await save.isEnabled(),true)
+  if(aiWaitOnly){
+   await page.clock.install()
+   const prompt=page.getByRole('textbox').filter({visible:true}).and(page.locator('textarea'))
+   await prompt.fill('Behoud mijn wijzigingen.')
+   const ask=page.getByRole('button',{name:'VRAAG AI'})
+   const bodyStarted=new Promise(resolve=>{assistantBodyStarted=resolve})
+   await ask.click()
+   await bodyStarted
+   await page.waitForFunction(()=>document.body.textContent.includes('AI DENKT'))
+   await page.clock.runFor(23_000)
+   await ask.waitFor({timeout:4000})
+   assert.equal(await save.isEnabled(),true)
+   assert.equal(await prompt.inputValue(),'Behoud mijn wijzigingen.')
+   assert.equal(assistantRequests,1)
+   releaseAssistant?.()
+   await ask.click()
+   await page.getByText('Confirmed response to manual retry',{exact:true}).waitFor()
+   assert.equal(await page.getByText('Late answer must not apply',{exact:true}).count(),0)
+   assert.equal(writes,0)
+   assert.equal(assistantRequests,2)
+   assert.equal(page.url(),base+'/')
+   await evidence?.finish(page)
+   await page.close()
+   console.log('PASS role editor recovers from held AI reply on '+viewport.width)
+   continue
+  }
   await page.getByRole('button',{name:'Personeel',exact:true}).click()
   await page.getByText('Rolregels konden niet worden geladen.').waitFor()
   assert.equal(await save.isEnabled(),false)
