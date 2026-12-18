@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {observeEventMembership,observeEventAvailability} from '../lib/events/event-staffing-observation.ts'
+import {observeEventMembership,observeEventAvailability,observeEventStaffingRoster,observeEventStaffingShifts} from '../lib/events/event-staffing-observation.ts'
 const pair={event_id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',user_id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'}
 const availability={...pair,response:'can',setup_available:true,breakdown_available:false,queue_joined_at:null}
 const read=data=>({data,error:null})
@@ -23,4 +23,26 @@ test('event availability only accepts known signed responses, queue order and th
   {...availability,queue_joined_at:'not a date'},{...availability,user_id:'cccccccc-cccc-4ccc-8ccc-cccccccccccc'},
  ])assert.equal(observeEventAvailability(read([row]),pair.user_id),null)
  assert.equal(observeEventAvailability(read([availability,availability])),null)
+})
+
+test('roster observation keeps a confirmed empty list distinct from a missing or contradictory identity',()=>{
+ const person={id:pair.user_id,full_name:'Fictieve medewerker',preferred_workplace_id:null}
+ assert.deepEqual(observeEventStaffingRoster(read([person])),[person])
+ assert.deepEqual(observeEventStaffingRoster(read([])),[])
+ for(const data of [null,[null],[{...person,full_name:42}],[{...person,preferred_workplace_id:'unknown'}],
+  [person,{...person,id:person.id.toUpperCase()}]])
+  assert.equal(observeEventStaffingRoster(read(data)),null)
+ assert.equal(observeEventStaffingRoster({data:[person],error:{code:'timeout'}}),null)
+})
+
+test('schedule observation cannot interpret invalid periods, duplicate shifts or missing rows as clear',()=>{
+ const shift={...pair,id:pair.event_id,workplace_id:pair.user_id,
+  scheduled_start:'2034-01-03T08:00:00Z',scheduled_end:'2034-01-03T11:00:00Z',role_name:'Fixture',status:'scheduled',shift_kind:'setup'}
+ assert.deepEqual(observeEventStaffingShifts(read([shift])),[shift])
+ assert.deepEqual(observeEventStaffingShifts(read([])),[])
+ for(const data of [null,[null],[shift,shift],[{...shift,scheduled_end:shift.scheduled_start}],
+  [{...shift,scheduled_end:'invalid'}],[{...shift,user_id:'unknown'}],[{...shift,role_name:undefined}],
+  [{...shift,status:false}],[{...shift,shift_kind:'unknown'}]])
+  assert.equal(observeEventStaffingShifts(read(data)),null)
+ assert.equal(observeEventStaffingShifts({data:[shift],error:{code:'timeout'}}),null)
 })

@@ -14,7 +14,7 @@ import { ArchiveCenter } from '@/components/events/archive-center'
 import { ContextLink } from '@/components/admin/context-link'
 import {eventCommandPath,eventCommandDestination,eventWorkplaceRecoveryPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 import {observeManagerEventList,observeManagerTemplateList} from '@/lib/events/event-manager-list-observation'
-import {observeEventMembership,observeEventAvailability} from '@/lib/events/event-staffing-observation'
+import {observeEventMembership,observeEventAvailability,observeEventStaffingRoster,observeEventStaffingShifts} from '@/lib/events/event-staffing-observation'
 import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import { EmergencyInformationPanel } from '@/components/crew/emergency-information-panel'
 import { EventDocumentsPanel } from '@/components/crew/event-documents-panel'
@@ -74,6 +74,12 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     de:{saved:"Veranstaltung gespeichert. Die Standardarbeitsplätze und ihr Bestand konnten nicht kopiert werden.",retry:"Standardarbeitsplätze erneut anwenden",help:"Dadurch wird keine weitere Veranstaltung erstellt. Die aktuellen Vorgaben werden auf verknüpfte Arbeitsplätze angewendet."},
   }[locale]
   const checklistLabel=user.isAdmin?({nl:"Dossier & checklist",en:"Dossier & checklist",fr:"Dossier et checklist",de:"Dossier und Checkliste"})[locale]:"COMMAND CENTER"
+  const staffingReadHelp={
+    nl:'Personeel of diensten konden niet worden geladen. Laad de planning opnieuw voordat je iemand inplant.',
+    fr:'Impossible de charger le personnel ou les services. Rechargez le planning avant une affectation.',
+    en:'Could not load staff or shifts. Reload the schedule before assigning anyone.',
+    de:'Personal oder Schichten konnten nicht geladen werden. Lade den Dienstplan neu, bevor du jemanden einteilst.',
+  }[locale]
   const recoveryCopy={
     nl:{events:'Evenementen konden niet worden geladen.',templates:'De evenementsjablonen konden niet worden geladen.',members:'Bevestigde deelnemers konden niet worden geladen.',availability:'De beschikbaarheid kon niet worden geladen.',emergency:'Noodinformatie kon niet worden geladen.',retry:'Opnieuw proberen'},
     fr:{events:'Impossible de charger les événements.',templates:'Impossible de charger les modèles d’événement.',members:'Impossible de charger les participants confirmés.',availability:'Impossible de charger les disponibilités.',emergency:'Impossible de charger les informations d’urgence.',retry:'Réessayer'},
@@ -93,32 +99,33 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
       : {data:[],error:null},
     boundedSetupRead(signal=>s.from('event_emergency_information').select('*').abortSignal(signal)),
   ])
-  const peopleResult=user.isAdmin
-    ? await s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,preferred_workplace_id').eq('approved',true).order('full_name')
-    : {data:[],error:null}
-  const [workplacesResult,adminShiftsResult]=user.isAdmin
+  const [peopleResult,workplacesResult,adminShiftsResult]=user.isAdmin
     ? await Promise.all([
-        boundedSetupRead(signal=>s.from('workplaces').select('id,event_id,name,is_active,catalog_workplace_id').order('sort_order').abortSignal(signal)),
-        s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,scheduled_start,scheduled_end,status,shift_kind').order('scheduled_start'),
+        boundedSetupRead(signal=>s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,preferred_workplace_id').eq('approved',true).order('full_name').retry(false).abortSignal(signal)),
+        boundedSetupRead(signal=>s.from('workplaces').select('id,event_id,name,is_active,catalog_workplace_id').order('sort_order').retry(false).abortSignal(signal)),
+        boundedSetupRead(signal=>s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,scheduled_start,scheduled_end,status,shift_kind').order('scheduled_start').retry(false).abortSignal(signal)),
       ])
-    : [{data:[],error:null},{data:[],error:null}]
+    : [{data:[],error:null},{data:[],error:null},{data:[],error:null}]
 
   const nowMs=new Date().getTime()
   const eventRead=observeManagerEventList(eventsResult)
   const templateRead=observeManagerTemplateList(templateResult)
   const events=eventRead??[]
-  const people=peopleResult.data||[]
+  const peopleRead=observeEventStaffingRoster(peopleResult)
+  const people=peopleRead??[]
   const activeEvents=events.filter(event=>event.status!=='archived')
   const archivedEvents=events.filter(event=>event.status==='archived').sort((a,b)=>Number(b.id===params.event)-Number(a.id===params.event)||Date.parse(b.archived_at||b.end_at)-Date.parse(a.archived_at||a.end_at))
   const workplaceListKnown=!workplacesResult.error
   const workplaces=workplaceListKnown?(workplacesResult.data||[]):[]
   const workplaceCopy=workplaceSetupCopy[locale]
-  const adminShifts=adminShiftsResult.data||[]
+  const adminShiftsRead=observeEventStaffingShifts(adminShiftsResult)
+  const adminShifts=adminShiftsRead??[]
+  const schedulingReadComplete=peopleRead!==null&&adminShiftsRead!==null
   const membershipRead=observeEventMembership(membershipResult)
   const availabilityRead=observeEventAvailability(availabilityResult,user.isAdmin?undefined:user.id)
   const membershipsKnown=membershipRead!==null
   const availabilityKnown=availabilityRead!==null
-  const staffingKnown=membershipsKnown&&availabilityKnown
+  const staffingKnown=membershipsKnown&&availabilityKnown&&peopleRead!==null
   const memberships=membershipRead??[]
   const availability=availabilityRead??[]
   // start_at is already present on every fetched event; no second event query.
@@ -181,6 +188,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     {eventRead!==null&&!membershipsKnown&&retryRead(recoveryCopy.members)}
     {eventRead!==null&&!availabilityKnown&&retryRead(recoveryCopy.availability)}
     {eventRead!==null&&user.isAdmin&&!workplaceListKnown&&retryRead(workplaceCopy.unavailable)}
+    {eventRead!==null&&user.isAdmin&&!schedulingReadComplete&&<div data-event-staffing-recovery data-no-translate>{retryRead(staffingReadHelp)}</div>}
     {focusedArchiveId&&archiveCenter}
     {user.isAdmin&&<AdminOnly><ConfirmedWriteForm id="event-aanmaken" createAction={createEvent} messages={eventCreateCopy(locale)} timeoutMs={25000} submitLabel="EVENEMENT AANMAKEN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold disabled:opacity-50" className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
       <input type="hidden" name="event_workspace" value={workspace}/>
@@ -442,7 +450,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                         })}
                       </div>}
 
-                      {eventWorkplaces.length>0&&<ConfirmedWriteForm createAction={assignAvailableCrewShift} messages={shiftPlanCopy(locale)} timeoutMs={15_000}
+                      {schedulingReadComplete&&person&&eventWorkplaces.length>0&&<ConfirmedWriteForm createAction={assignAvailableCrewShift} messages={shiftPlanCopy(locale)} timeoutMs={15_000}
                         submitLabel={alreadyAdded?'DIENST TOEVOEGEN':'TOEWIJZEN + DIENST AANMAKEN'}
                         submitClassName="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white md:col-span-2" className="mt-3 grid gap-2 md:grid-cols-2">
                         <input type="hidden" name="event_id" value={event.id}/>

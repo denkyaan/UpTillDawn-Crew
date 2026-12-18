@@ -26,3 +26,32 @@ export function observeEventAvailability<T extends Availability>(read:Read<T>,ex
   (row.breakdown_available===null||typeof row.breakdown_available==='boolean')&&
   (row.queue_joined_at===null||(typeof row.queue_joined_at==='string'&&Number.isFinite(Date.parse(row.queue_joined_at)))))
 }
+
+const validId=(value:unknown):value is string=>typeof value==='string'&&uuid.test(value)
+function exactIdentities<T extends {id:string}>({data,error}:Read<T>,valid:(row:T)=>boolean):T[]|null{
+ if(error!==null||!Array.isArray(data))return null
+ const ids=new Set<string>()
+ for(const row of data){
+  if(!row||!validId(row.id)||!valid(row))return null
+  const key=row.id.toLowerCase()
+  if(ids.has(key))return null
+  ids.add(key)
+ }
+ return data
+}
+
+export function observeEventStaffingRoster<T extends {id:string;full_name:string|null;preferred_workplace_id:string|null}>(read:Read<T>){
+ return exactIdentities(read,row=>
+  (row.full_name===null||typeof row.full_name==='string')&&
+  (row.preferred_workplace_id===null||validId(row.preferred_workplace_id)))
+}
+
+export function observeEventStaffingShifts<T extends Pair&{id:string;workplace_id:string;scheduled_start:string;scheduled_end:string;role_name:string;status:string;shift_kind:string|null}>(read:Read<T>){
+ return exactIdentities(read,row=>{
+  const start=typeof row.scheduled_start==='string'?Date.parse(row.scheduled_start):NaN
+  const end=typeof row.scheduled_end==='string'?Date.parse(row.scheduled_end):NaN
+  return validId(row.event_id)&&validId(row.user_id)&&validId(row.workplace_id)&&start<end&&
+   typeof row.role_name==='string'&&typeof row.status==='string'&&
+   (row.shift_kind===null||['event','setup','breakdown'].includes(row.shift_kind))
+ })
+}
