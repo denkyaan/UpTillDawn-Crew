@@ -8,7 +8,7 @@ const hook=registerHooks({resolve(id,ctx,next){
  if(ctx.parentURL===source){
   if(id==='server-only')return {url:'data:text/javascript,export%20%7B%7D',shortCircuit:true}
   if(id==='@/lib/supabase/crew-server')return {url:'data:text/javascript,export%20const%20createClient=()=>{}',shortCircuit:true}
-  if(id.startsWith('@/lib/administration/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
+  if(id==='@/lib/request-deadline'||id.startsWith('@/lib/administration/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
  }
  return next(id,ctx)
 }})
