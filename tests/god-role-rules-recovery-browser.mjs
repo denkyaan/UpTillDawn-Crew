@@ -3,8 +3,11 @@ import {createServer} from 'node:http'
 import {resolve} from 'node:path'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import {browserEvidencePlan} from '../modern/tooling/chromium-source-evidence.mjs'
 
-const {outputFiles}=await build({
+const root=resolve(import.meta.dirname,'..')
+function makeBundle(buildOptions){return build({
+ outfile:'fixture.js',...buildOptions,
  stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import {GodModeEditor} from './components/god-mode/god-mode-editor'
@@ -16,15 +19,21 @@ const {outputFiles}=await build({
     'export default () => null':'export const godModeLogout=()=>{}',loader:'js'}))
   builder.onResolve({filter:/^@\//},args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
  }}]
-})
+})}
+let bundle
 const app=createServer((request,response)=>{
  if(request.url==='/fixture.js'){
-  response.setHeader('content-type','text/javascript');return response.end(outputFiles[0].contents)
+  response.setHeader('content-type','text/javascript; charset=utf-8');return response.end(bundle)
  }
- response.setHeader('content-type','text/html');response.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
+ response.setHeader('content-type','text/html; charset=utf-8');response.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
 })
 await new Promise(done=>app.listen(0,'127.0.0.1',done))
 const base='http://127.0.0.1:'+app.address().port
+const plan=browserEvidencePlan({root,fixture:'maker-role-rules-recovery',
+ tracked:['components/god-mode/god-mode-editor.tsx'],bundleUrl:base+'/fixture.js'})
+const {outputFiles}=await makeBundle(plan.buildOptions)
+bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
+const evidence=plan.track(outputFiles)
 const row=(role,label)=>({role,feature_key:'chat',label,visible:true,enabled:true,condition_key:'always',sort_order:10,group_key:'work',settings:{}})
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
@@ -46,6 +55,7 @@ try{
    return route.fulfill({json:{rules:[role==='staff'&&staffMode==='wrong-role'
     ?row('admin','Wrong role response'):row(role,'Fixture '+role)]}})
   })
+  await evidence?.start(page)
   await page.goto(base)
   const save=page.getByRole('button',{name:'GOD MODE WIJZIGINGEN OPSLAAN'})
   await page.locator('input[value="Fixture admin"]').waitFor()
@@ -81,7 +91,9 @@ try{
   await page.getByText('God Mode wijzigingen opgeslagen.').waitFor()
   assert.equal(writes,1)
   assert.equal(page.url(),base+'/')
+  await evidence?.finish(page)
   await page.close()
   console.log('PASS role-scoped read, abort and same-page retry on '+viewport.width)
  }
+ evidence?.write()
 }finally{await browser.close();app.close()}

@@ -292,27 +292,26 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     }
   },[refresh,pathname,user?.id,workplaceContextPending])
 
-  const showOverview=feature("overview",true)
-  const showEvents=feature("events",true)
-  const showShifts=false
-  const showBriefings=feature("briefings",Boolean(isAdmin)||context.assignedEvent)
-  const showOperations=feature("operations",isAdmin?true:context.shiftActive)
-  const showWorkplaces=feature("workplaces",Boolean(isAdmin)||context.assignedWorkplaceRole)
-  const showInventory=feature("inventory",context.assignedWorkplaceRole)
-  const showGuestlist=feature("guestlist",Boolean(isAdmin)||context.assignedEvent)
-  const showSales=Boolean(isAdmin)&&feature("sales",true)
+  const taskRule=ruleMap.get("tasks")
   const showTasks=feature("tasks",Boolean(isAdmin)||context.shiftActive)||
     Boolean((roleKey==="staff"||roleKey==="responsible_lead")&&
-      ruleMap.get("tasks")?.visible===true&&ruleMap.get("tasks")?.enabled===true&&
-      ruleMap.get("tasks")?.condition_key==="shift_active")
+      taskRule?.visible===true&&taskRule.enabled===true&&taskRule.condition_key==="shift_active")
   const showIncidents=feature("incidents",isAdmin?true:context.shiftActive)
   const showChat=feature("chat",true)
-  const showCrew=feature("crew",true)
-  const showExports=feature("exports",Boolean(isAdmin))
-  const showPersonnel=feature("personnel",Boolean(isAdmin))
-  const showSettings=feature("settings",true)
-  const showPlatform=feature("platform",Boolean(isAdmin))
-  const featureVisibility={overview:showOverview,events:showEvents,operations:showOperations,workplaces:showWorkplaces,inventory:showInventory,guestlist:showGuestlist,sales:showSales,shifts:showShifts,briefings:showBriefings,tasks:showTasks,chat:showChat,crew:showCrew,incidents:showIncidents,exports:showExports,personnel:showPersonnel,platform:showPlatform,settings:showSettings}
+  const featureVisibility={
+    overview:feature("overview",true),events:feature("events",true),
+    operations:feature("operations",isAdmin?true:context.shiftActive),
+    workplaces:feature("workplaces",Boolean(isAdmin)||context.assignedWorkplaceRole),
+    inventory:feature("inventory",context.assignedWorkplaceRole),
+    guestlist:feature("guestlist",Boolean(isAdmin)||context.assignedEvent),
+    sales:Boolean(isAdmin)&&feature("sales",true),shifts:false,
+    briefings:feature("briefings",Boolean(isAdmin)||context.assignedEvent),
+    tasks:showTasks,chat:showChat,crew:feature("crew",true),incidents:showIncidents,
+    exports:feature("exports",Boolean(isAdmin)),personnel:feature("personnel",Boolean(isAdmin)),
+    platform:feature("platform",Boolean(isAdmin)),settings:feature("settings",true),
+  }
+  const navProps={chatMissed,incidentMissed,taskMissed,notificationFeatureCounts,
+    featureOrder:order,featureLabels:labels,featureVisibility}
   const officeIncidents="/portals/administration/modules/incidents"
   const promotionHelp="/portals/promotion/help"
   const showUrgent=!pathname.startsWith("/chat")&&pathname!==officeIncidents&&pathname!==promotionHelp&&!isAdmin&&showIncidents&&effectiveContext.shiftActive
@@ -334,11 +333,11 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     {/* Mobile shell lives at the AppLayout root so iOS fixed positioning is not
         clipped by the nested overflow scroll container. */}
     <div className="print:hidden">
-      {!inDedicatedPortal&&!pathname.startsWith("/portals/")&&<MobileBottomNav chatMissed={chatMissed} incidentMissed={incidentMissed} taskMissed={taskMissed} notificationFeatureCounts={notificationFeatureCounts} featureOrder={order} featureLabels={labels} featureVisibility={featureVisibility} assignedEvent={effectiveContext.assignedEvent} shiftActive={effectiveContext.shiftActive}/>}
+      {!inDedicatedPortal&&!pathname.startsWith("/portals/")&&<MobileBottomNav {...navProps} assignedEvent={effectiveContext.assignedEvent} shiftActive={effectiveContext.shiftActive}/>}
     </div>
     {showFloatingChat&&!pathname.startsWith("/chat")&&<FloatingChatButton count={chatMissed} stackedAboveAdminAi={Boolean(isAdmin)} href="/chat"/>}
 
-    {!inDedicatedPortal&&<div className="print:hidden"><AppSidebar chatMissed={chatMissed} incidentMissed={incidentMissed} taskMissed={taskMissed} notificationFeatureCounts={notificationFeatureCounts} featureOrder={order} featureLabels={labels} featureVisibility={featureVisibility}/></div>}
+    {!inDedicatedPortal&&<div className="print:hidden"><AppSidebar {...navProps}/></div>}
     <div className="flex flex-1 flex-col overflow-hidden print:block print:overflow-visible">
       <div className="print:hidden"><Topbar notificationMissed={notificationMissed} adminAiAction={adminAiAction} locale={uiLocale}/><QueueStatus/>{isAdmin&&!inDedicatedPortal&&<AdminContextBar/>}</div>
       <div id="app-scroll" className="flex-1 overflow-y-auto bg-background scroll-smooth print:overflow-visible">
@@ -353,8 +352,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       </div>
     </div>
 
-    {!pathname.startsWith("/chat")&&<>
-      {showUrgent&&<Link prefetch={false} href={administrationPortal?officeIncidents+"?help=1":inDedicatedPortal?promotionHelp:"/incidents"} className="fixed bottom-20 left-4 z-50 rounded-full bg-red-600 px-5 py-4 font-black text-white print:hidden lg:hidden">{({nl:"HELP",en:"HELP",fr:"AIDE",de:"HILFE"} as Record<SupportedUiLocale,string>)[uiLocale]}<CountBadge count={incidentMissed}/></Link>}
-    </>}
+    {showUrgent&&<Link prefetch={false} href={administrationPortal?officeIncidents+"?help=1":inDedicatedPortal?promotionHelp:"/incidents"} className="fixed bottom-20 left-4 z-50 rounded-full bg-red-600 px-5 py-4 font-black text-white print:hidden lg:hidden">{({nl:"HELP",en:"HELP",fr:"AIDE",de:"HILFE"} as Record<SupportedUiLocale,string>)[uiLocale]}<CountBadge count={incidentMissed}/></Link>}
   </div>
 }
