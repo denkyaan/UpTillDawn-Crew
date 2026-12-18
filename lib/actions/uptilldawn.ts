@@ -285,11 +285,12 @@ export async function addEventMember(fd:FormData){
  const {s}=await adminClient()
  const eventId=uuid.parse(fd.get('event_id'))
  const userId=uuid.parse(fd.get('user_id'))
- const [{data:p},{data:availability}]=await Promise.all([
+ const [{data:p,error:profileError},{data:availability,error:availabilityError}]=await Promise.all([
   s.rpc('upt_admin_profiles').select('approved,role').eq('id',userId).single(),
   s.from('event_availability').select('response').eq('event_id',eventId).eq('user_id',userId).maybeSingle(),
  ])
- if(!p?.approved)throw new Error('Account niet goedgekeurd.')
+ if(profileError||availabilityError)throw new Error('Beschikbaarheid of accountstatus kon niet worden gecontroleerd. Probeer opnieuw.')
+ if(p?.approved!==true)throw new Error('Account niet goedgekeurd.')
  if(availability?.response!=='can')throw new Error('Selecteer iemand die heeft aangeduid dat die kan.')
  const eventRole=p.role==='responsible_lead'?'responsible_lead':p.role==='admin'?'admin':'employee'
  const {error}=await s.from('event_members').upsert({event_id:eventId,user_id:userId,event_role:eventRole},{onConflict:'event_id,user_id'})

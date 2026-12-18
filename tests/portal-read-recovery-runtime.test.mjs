@@ -123,16 +123,17 @@ test('real original portal switch always returns the authorized same-origin loca
 })
 
 
-for(const [locale,unavailable,empty] of [
- ['nl','Portaalrechten konden niet worden opgehaald','Er is nog geen portaal goedgekeurd'],
- ['fr','Impossible de charger les autorisations','Aucun portail approuvé'],
- ['en','Portal permissions could not be loaded','No portal has been approved'],
- ['de','Portalberechtigungen konnten nicht geladen werden','Für dein Konto ist noch kein Portal freigegeben'],
+for(const [locale,unavailable,empty,retry] of [
+ ['nl','Portaalrechten konden niet worden opgehaald','Er is nog geen portaal goedgekeurd','Opnieuw proberen'],
+ ['fr','Impossible de charger les autorisations','Aucun portail approuvé','Réessayer'],
+ ['en','Portal permissions could not be loaded','No portal has been approved','Try again'],
+ ['de','Portalberechtigungen konnten nicht geladen werden','Für dein Konto ist noch kein Portal freigegeben','Erneut versuchen'],
 ]){
  test('portal chooser in '+locale+' keeps confirmed event access on a read interruption',async()=>{
   const calls=fixture({locale,response:{data:null,error:null}})
   const html=renderToStaticMarkup(await PortalSelector())
   assert.ok(html.includes(unavailable))
+  assert.match(html,new RegExp('href="/portals">'+retry+'</a>'))
   assert.ok(!html.includes(empty))
   assert.ok(html.includes('href="/portals/switch/events"'))
   assert.ok(!html.includes('href="/portals/switch/administration"'))
@@ -141,6 +142,7 @@ for(const [locale,unavailable,empty] of [
   const emptyHtml=renderToStaticMarkup(await PortalSelector())
   assert.ok(emptyHtml.includes(empty))
   assert.ok(!emptyHtml.includes(unavailable))
+  assert.ok(!emptyHtml.includes(retry))
  })
 }
 
