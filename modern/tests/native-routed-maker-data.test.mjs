@@ -19,9 +19,16 @@ const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(
 const route='/api/god/data'
 const validate='upt_god_session_valid',catalog='upt_god_data_catalog',rows='upt_god_data_rows'
 const identity='upt_current_session_context',message='Gegevens konden niet worden geladen.'
+const mutate='upt_god_data_mutate'
+const oldRow={id,title:'Fixture before'}
+const newRow={...oldRow,title:'Fixture changed'}
+const edit={table:'events',operation:'update',key:{id},before:oldRow,values:{title:newRow.title}}
+const write=(body=edit,signal)=>app.request(new Request(MAIN_ORIGIN+route,{
+ method:'POST',headers:{Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body),signal,
+}),{},{...env,UPT_MIGRATION_ALLOW_WRITES:'true'})
 const read=(query='',signal)=>app.request(new Request(MAIN_ORIGIN+route+query,{headers:{Cookie:cookie},signal}),{},env)
 
-function fixture(t,{held,value=[],session=true,outage=false}={}){
+function fixture(t,{held,value=[],session=true,outage=false,mutation,operation="update"}={}){
  const calls=[]
  const started=Promise.withResolvers(),release=Promise.withResolvers()
  t.mock.method(globalThis,'fetch',async(input,init)=>{
@@ -33,6 +40,13 @@ function fixture(t,{held,value=[],session=true,outage=false}={}){
   calls.push(name)
   if(name===identity)return Response.json([{id,role:'staff',approved:true,account_blocked:false,is_owner:true}])
   const args=await req.json()
+  if(name===mutate){
+   assert.deepEqual(args,{p_token:makerToken,p_table:edit.table,p_operation:operation,
+    p_key:edit.key,p_before:edit.before,p_values:edit.values})
+   if(held===name){started.resolve(req.signal);await release.promise}
+   if(!mutation)assert.fail('Unmodeled data-library mutation')
+   return mutation()
+  }
   assert.deepEqual(args,name===rows?{p_token:makerToken,p_table:'events',p_offset:14}:{p_token:makerToken})
   if(name===validate)return Response.json(session)
   assert.ok(name===catalog||name===rows)
@@ -100,4 +114,51 @@ test('expired Maker session cannot read the data library',async t=>{
  const r=await read('?table=events&offset=14')
  assert.equal(r.status,401)
  assert.deepEqual(f.calls,[identity,validate])
+})
+
+for(const operation of ['insert','update','delete'])test('Main Data returns the committed '+operation+' receipt once',async t=>{
+ const receipt={ok:true,row:operation==='delete'?null:newRow}
+ const f=fixture(t,{operation,mutation:()=>Response.json(receipt)})
+ const response=await write({...edit,operation})
+ assert.equal(response.status,200)
+ assert.equal(response.headers.get('cache-control'),'private, no-store')
+ assert.deepEqual(await response.json(),receipt)
+ assert.deepEqual(f.calls,[identity,validate,mutate])
+})
+for(const [label,payload,dbStatus,status,operation='update'] of [
+ ['incomplete result',null,200,503],
+ ['empty result row',{ok:true,row:{}},200,503],
+ ['unexpected response object',{saved:true},200,503],
+ ['unexpected delete row',{ok:true,row:newRow},200,503,'delete'],
+ ['lost response',{code:'PGRST000',message:'fixture unavailable'},503,503],
+ ['authoritative conflict',{code:'P0001',message:'Row changed; reload before saving'},400,409],
+ ['transient error mentioning a changed row',{code:'PGRST000',message:'Row changed'},503,503],
+ ['authoritative input error',{code:'23502',message:'fixture private text'},400,400],
+])test('Main Data distinguishes '+label+' without replaying the save',async t=>{
+ const f=fixture(t,{operation,mutation:()=>Response.json(payload,{status:dbStatus,headers:{'retry-after':'0'}})})
+ const response=await write({...edit,operation})
+ assert.equal(response.status,status)
+ const {error}=await response.json()
+ assert.equal(typeof error,'string')
+ assert.doesNotMatch(error,/fixture|Row changed/)
+ assert.deepEqual(f.calls,[identity,validate,mutate])
+})
+for(const disconnected of [false,true])test('Main Data bounds an unconfirmed save by '+(disconnected?'disconnect':'deadline')+' without replay',{timeout:1400},async t=>{
+ const f=fixture(t,{held:mutate,value:[newRow],mutation:()=>Response.json({ok:true,row:newRow})})
+ const client=new AbortController()
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const pending=write(edit,client.signal)
+  const transport=await f.started.promise
+  if(disconnected)client.abort()
+  else t.mock.timers.tick(8500)
+  const response=await pending
+  assert.equal(response.status,503)
+  assert.match((await response.json()).error,/niet bevestigd/)
+  assert.equal(transport.aborted,true)
+  f.release.resolve()
+  const reread=await read('?table=events&offset=14')
+  assert.deepEqual(await reread.json(),{data:[newRow]})
+  assert.deepEqual(f.calls,[identity,validate,mutate,identity,validate,rows])
+ }finally{f.release.resolve();t.mock.timers.reset()}
 })

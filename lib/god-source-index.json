@@ -7295,14 +7295,14 @@
   },
   {
     "file": "app/api/god/data/route.ts",
-    "line": 5,
+    "line": 7,
     "kind": "functie",
     "label": "GET",
     "handler": "GET"
   },
   {
     "file": "app/api/god/data/route.ts",
-    "line": 18,
+    "line": 25,
     "kind": "functie",
     "label": "POST",
     "handler": "POST"
@@ -17428,6 +17428,13 @@
     "kind": "functie",
     "label": "normalizeSearchText",
     "handler": "normalizeSearchText"
+  },
+  {
+    "file": "lib/god-data-mutation-receipt.ts",
+    "line": 10,
+    "kind": "functie",
+    "label": "confirmedGodDataMutation",
+    "handler": "confirmedGodDataMutation"
   },
   {
     "file": "lib/god-mode-change-policy.ts",

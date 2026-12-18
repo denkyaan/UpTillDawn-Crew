@@ -1,6 +1,7 @@
+import {confirmedGodDataMutation} from "../../../lib/god-data-mutation-receipt.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmGodGithubConnectionWrite,GOD_GITHUB_CONNECTION_UNCONFIRMED} from "../../../lib/god-github-connection-receipt.ts"
-import {GOD_SESSION_UNAVAILABLE,godSessionState,SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
+import {GOD_SESSION_UNAVAILABLE,SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
 import {automationReadUnavailable,automationSaveUnconfirmed,godAutomationRequest,godAutomationRuleArgs,godAutomationRuleFields,parseGodAutomationRuleUpdate,observedGodAutomationSave} from "../../../lib/god-automation-rule-update.ts"
 import {confirmMakerWorking,confirmMakerClosure,readMakerReport,validExactMakerReport} from "../../../lib/god-mode-error-triage.ts"
 import {GodGitHubError,githubRetryHeaders} from "../../../lib/god-github-read.ts"
@@ -36,7 +37,7 @@ async function authorized(db:SupabaseClient,request:Request,cookies:string,envir
  if(godRequestCrossSite(request))throw new SourceError("Ongeldige oorsprong.",403)
  const token=parseCookieHeader(cookies).find(c=>c.name==="uptilldawn-god-session")?.value
  if(!token)throw new SourceError("Meld opnieuw aan bij God Mode.",401)
- const state=await godSessionState(()=>db.rpc("upt_god_session_valid",{p_token:token}),request.signal)
+ const state=await signedReadAccess(()=>db.rpc("upt_god_session_valid",{p_token:token}),request.signal)
  if(state==="unavailable")throw new SourceError(GOD_SESSION_UNAVAILABLE,503)
  if(state==="expired")throw new SourceError("God Mode sessie verlopen.",401)
  return token
@@ -78,17 +79,11 @@ async function dataMutation(db:SupabaseClient,token:string,request:Request){
  let body:z.infer<typeof dataSchema>
  try{body=dataSchema.parse(await makerBody(request,2_000_000))}
  catch(error){if(error instanceof SourceError)throw error;throw new SourceError("Ongeldige gegevens.",400)}
- const {data,error}=await db.rpc("upt_god_data_mutate",{
+ const confirmation=await confirmedGodDataMutation(body.operation,signal=>db.rpc("upt_god_data_mutate",{
   p_token:token,p_table:body.table,p_operation:body.operation,
   p_key:body.key,p_before:body.before,p_values:body.values
- })
- if(error){
-  const conflict=typeof error.message==="string"&&error.message.includes("Row changed")
-  throw new SourceError(conflict?"Deze rij is intussen gewijzigd. Laad de gegevens opnieuw.":
-   "Wijziging geweigerd: controleer verplichte velden, gegevenstypes en gekoppelde records.",
-   conflict?409:400)
- }
- return reply(data)
+ }).retry(false).abortSignal(signal),request.signal)
+ return reply(confirmation.body,confirmation.status)
 }
 const uuid=z.string().uuid()
 const sha=z.string().regex(/^[a-f0-9]{40}$/i)

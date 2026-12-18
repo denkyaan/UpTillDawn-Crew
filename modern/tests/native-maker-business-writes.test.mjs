@@ -48,7 +48,8 @@ function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoE
     return connectionReceipt
    }
    if(name==="upt_god_error_report_mark_working")return {data:null,error:changeError}
-   if(name==="upt_save_automation_rule"||name==="upt_god_data_mutate")return {data:{saved:true},error:changeError}
+   if(name==="upt_save_automation_rule")return {data:{saved:true},error:changeError}
+   if(name==="upt_god_data_mutate")return {data:{ok:true,row:{id:args.p_key.id,...args.p_values}},error:changeError}
    throw Error("unexpected RPC "+name)
  }
  return {db,calls}
@@ -129,11 +130,11 @@ test("God Mode data mutation keeps optimistic concurrency and strict table/key s
  const f=fixture()
  const res=await run(f,"data",request("/api/god/data","POST",payload))
  assert.equal(res.status,200)
- assert.deepEqual(await res.json(),{saved:true})
+ assert.deepEqual(await res.json(),{ok:true,row:{id:uuid,name:"new"}})
  const write=f.calls.find(x=>x.name==="upt_god_data_mutate")
  assert.deepEqual(write.args,{p_token:"signed-maker-token",p_table:"events",
   p_operation:"update",p_key:{id:uuid},p_before:{name:"old"},p_values:{name:"new"}})
- const conflict=fixture({changeError:{message:"Row changed since loaded"}})
+ const conflict=fixture({changeError:{code:"P0001",message:"Row changed; reload before saving"}})
  const rejected=await run(conflict,"data",request("/api/god/data","POST",payload))
  assert.equal(rejected.status,409)
  assert.equal((await rejected.json()).error,"Deze rij is intussen gewijzigd. Laad de gegevens opnieuw.")
