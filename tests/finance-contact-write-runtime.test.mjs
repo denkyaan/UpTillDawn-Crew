@@ -544,3 +544,55 @@ test('Original ledger distinguishes exact prior receipts, unavailable balance an
   }finally{delete globalThis.__financeContactFixture}
  }
 })
+
+test('Original invoice approval and paid status require a current signed decision and exact settlement',async()=>{
+ for(const [mode,prior,status,suffix] of [
+  ['approved','review','approved',''],
+  ['sessionMissing','review','approved','?error=1'],
+  ['paid','issued','paid',''],
+  ['short','issued','paid','?error=1'],
+  ['overpaid','issued','paid','?error=1'],
+  ['missingCount','issued','paid','?error=1'],
+  ['unrelatedInvoice','issued','paid','?error=1'],
+ ]){
+  const writes=[],counts=[]
+  globalThis.__financeContactFixture={
+   auth:{getUser:async()=>({data:{user:mode==='sessionMissing'?null:{id:party}}})},
+   from(table){
+    let select,patch
+    const filters=[]
+    const q={select(value){select=value;return q},eq(k,v){filters.push([k,v]);return q},
+     limit:()=>q,in:()=>q,retry(active){assert.equal(active,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     update(value){patch=value;return q},
+     async maybeSingle(){return {data:{id:select.includes('gross_amount')&&mode==='unrelatedInvoice'?other:party,
+      status:prior,kind:'sales_invoice',gross_amount:'20.00'},error:null}},
+     then(resolve,reject){
+      if(patch){
+       writes.push([patch,filters])
+       return Promise.resolve({data:[{id:party,status}],error:null}).then(resolve,reject)
+      }
+      counts.push(table)
+      const data=table==='admin_financial_payments'?[{amount:mode==='short'?'14.99':mode==='overpaid'?'15.01':'15.00'}]:[{gross_amount:'5.00'}]
+      return Promise.resolve({data,count:mode==='missingCount'?null:1,error:null}).then(resolve,reject)
+     }
+    };return q
+   }
+  }
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:'office',document_id:party,status}))fd.set(key,value)
+  try{
+   await assert.rejects(handlers.updateFinancialStatus(fd),{location:office+suffix})
+   assert.equal(counts.length,status==='paid'?2:0)
+   assert.equal(writes.length,suffix?0:1)
+   if(writes.length){
+    const [[payload,filters]]=writes
+    assert.deepEqual(filters,[['id',party],['status',prior]])
+    if(status==='approved'){
+     assert.equal(payload.approved_by,party)
+     assert.equal(new Date(payload.approved_at).toISOString(),payload.approved_at)
+    }else assert.deepEqual(payload,{status:'paid'})
+   }
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
