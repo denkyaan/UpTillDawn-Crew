@@ -101,7 +101,7 @@ test('database refuses mixed-provider category records and never enables in-app 
  assert.match(api,/mapping\.provider as 'eventix'\|'sumup'\|'eventpay'/)
  assert.match(api,/upt_import_admin_provider_transactions/)
  assert.doesNotMatch(api,/wallet|topupCharge|paymentIntent/i)
- const settlement=read('app/api/administration/provider-settlements/route.ts')
+ const settlement=read('modern/src/api/native-bank-settlement-writes.ts')
  assert.match(settlement,/\.in\('provider',\['eventix','sumup'\]\)/)
 })
 

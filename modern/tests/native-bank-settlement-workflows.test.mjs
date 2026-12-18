@@ -25,7 +25,10 @@ function csvReq(text){
 function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:1},statementRow=statement,providerRows=entries,error=null}={}){
  const calls=[],reads=[]
  const db={
-  async rpc(name,args){
+  rpc(name,args){
+   const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(){return query},then(resolve,reject){return execute().then(resolve,reject)}}
+   return query
+   async function execute(){
    calls.push([name,args])
    if(name==='upt_is_admin')return {data:canApprove,error:roleError}
    const reviews={
@@ -36,6 +39,7 @@ function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:
    const settlement={id:key(7),provider:'sumup',eventId:event,providerNetCents:1800,feeCents:125,payoutCents:1675,transactions:2}
    return {data:name==='upt_admin_import_bank_statement_transactions'?importData:
     name==='upt_admin_settle_provider_bank_statement'?settlement:reviews[name],error}
+   }
   },
   from(table){
    let cols
@@ -44,6 +48,7 @@ function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:
     select(value){cols=value;return q},
     eq(k,v){filters.push([k,v]);return q},
     in(k,v){filters.push([k,v]);return q},
+    retry(enabled){assert.equal(enabled,false);return q},abortSignal(){return q},
     async maybeSingle(){reads.push([table,cols,filters]);assert.equal(table,'admin_bank_statement_transactions');return {data:statementRow,error:null}},
     then(y,n){reads.push([table,cols,filters]);assert.equal(table,'admin_provider_transactions');return Promise.resolve({data:providerRows,error:null}).then(y,n)}
    };return q

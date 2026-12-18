@@ -26,32 +26,52 @@ const confirmCall=['upt_admin_settle_provider_bank_statement',{
  p_statement:statementId,p_transactions:[paidId,refundId],p_fee_cents:125,p_note:requested.note,
 }]
 
-async function request(runtime,{bankRow=bank,transactions=[paid,refunded],receipt=recognized,canApprove=true,access=true}={}){
- const calls=[],reads=[]
+async function request(runtime,{bankRow=bank,transactions=[paid,refunded],receipt=recognized,canApprove=true,access=true,
+ stall,writeStatus=200,writeError=null,writeReject=false,cancel,headers={}}={}){
+ const calls=[],reads=[],signals=[]
+ const controller=new AbortController()
+ if(cancel==='before')controller.abort()
+ function result(stage,value){
+  if(cancel===stage)queueMicrotask(()=>controller.abort())
+  if(stall===stage)return new Promise(()=>{})
+  if(writeReject&&stage==='save')return Promise.reject(new Error('interrupted synthetic RPC'))
+  return Promise.resolve(value)
+ }
+ function cancellable(query,stage){
+  let used=false
+  return Object.assign(query,{
+   retry(value){assert.equal(value,false);used=true;return query},
+   abortSignal(signal){assert.equal(used,true);assert.equal(signal.aborted,false);signals.push([stage,signal]);return query},
+  })
+ }
  const db={
-  async rpc(name,args){
-   calls.push([name,args])
-   return {data:name==='upt_is_admin'?canApprove:receipt,error:null}
+  rpc(name,args){
+   const stage=name==='upt_is_admin'?'permission':'save'
+   const value=stage==='permission'?{data:canApprove,error:null}:{data:receipt,error:writeError,status:writeStatus}
+   return cancellable({then(resolve,reject){
+    calls.push([name,args])
+    return result(stage,value).then(resolve,reject)
+   }},stage)
   },
   from(table){
    const filters=[]
    const query={select(){return query},eq(k,v){filters.push([k,v]);return query},
-    in(k,v){filters.push([k,v]);return query},async maybeSingle(){
+    in(k,v){filters.push([k,v]);return query},maybeSingle(){
      assert.equal(table,'admin_bank_statement_transactions')
      reads.push([table,filters])
-     return {data:bankRow,error:null}
+     return result('bank',{data:bankRow,error:null})
     },then(resolve,reject){
      assert.equal(table,'admin_provider_transactions')
      reads.push([table,filters])
-     return Promise.resolve({data:transactions,error:null}).then(resolve,reject)
+     return result('provider',{data:transactions,error:null}).then(resolve,reject)
     }}
-   return query
+   return cancellable(query,table==='admin_bank_statement_transactions'?'bank':'provider')
   }
  }
  globalThis.__settlementFixture=access?{ok:true,db,user:{id:'fixture-actor'}}:{ok:false,status:403}
- const req=new Request(origin+'/api/administration/provider-settlements',{method:'POST',
-  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'application/json'},body:JSON.stringify(requested)})
- try{return {res:runtime==='Main'?await main(db,req):await next(req),calls,reads}}
+ const req=new Request(origin+'/api/administration/provider-settlements',{method:'POST',signal:controller.signal,
+  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'application/json',...headers},body:JSON.stringify(requested)})
+ try{return {res:runtime==='Main'?await main(db,req):await next(req),calls,reads,signals}}
  finally{delete globalThis.__settlementFixture}
 }
 async function rejected(res,status,error){
@@ -61,6 +81,44 @@ async function rejected(res,status,error){
 }
 
 for(const runtime of ['Main','Next']){
+ test(runtime+' cancels stalled permission and input reads, and never starts a late settlement',async()=>{
+  for(const [stage,statusCode] of [['permission','permission_unavailable'],['bank','settlement_source_unavailable'],['provider','settlement_source_unavailable']]){
+   const timer=globalThis.setTimeout
+   globalThis.setTimeout=(fn,ms,...args)=>timer(fn,[4_500,6_500].includes(ms)?25:ms,...args)
+   try{
+    const {res,calls,signals}=await request(runtime,{stall:stage})
+    await rejected(res,503,statusCode)
+    assert.deepEqual(calls,[['upt_is_admin',undefined]])
+    assert.ok(signals.find(([name])=>name===stage)?.[1].aborted)
+    if(stage!=='permission')assert.equal(signals.find(([name])=>name==='bank')[1],signals.find(([name])=>name==='provider')[1])
+   }finally{globalThis.setTimeout=timer}
+  }
+  const malformed=await request(runtime,{canApprove:null})
+  await rejected(malformed.res,503,'permission_unavailable')
+  assert.deepEqual(malformed.reads,[])
+  const interrupted=await request(runtime,{cancel:'before'})
+  await rejected(interrupted.res,503,'permission_unavailable')
+  assert.deepEqual(interrupted.calls,[])
+ })
+ test(runtime+' never replays a pending write or reports that a lost result was rejected',async()=>{
+  const timer=globalThis.setTimeout
+  globalThis.setTimeout=(fn,ms,...args)=>timer(fn,ms===8_000?25:ms,...args)
+  try{
+   for(const options of [{stall:'save'},{writeReject:true},{writeStatus:0,writeError:{code:''}},{writeStatus:504}]){
+    const {res,calls,signals}=await request(runtime,options)
+    await rejected(res,503,'unexpected_settlement_result')
+    assert.deepEqual(calls,[['upt_is_admin',undefined],confirmCall])
+    if(options.stall)assert.ok(signals.find(([name])=>name==='save')?.[1].aborted)
+   }
+  }finally{globalThis.setTimeout=timer}
+ })
+ test(runtime+' confirmed SQL conflicts and denials retain their exact outcome',async()=>{
+  for(const [code,status,error] of [['23505',409,'already_settled'],['42501',403,'admin_required'],['23514',422,'settlement_rejected']]){
+   const r=await request(runtime,{writeStatus:400,writeError:{code}})
+   await rejected(r.res,status,error)
+   assert.deepEqual(r.calls,[['upt_is_admin',undefined],confirmCall])
+  }
+ })
  test(runtime+' only matches the selected bank credit and the complete selected provider rows',async()=>{
   for(const options of [
    {bankRow:{...bank,id:otherId}},
