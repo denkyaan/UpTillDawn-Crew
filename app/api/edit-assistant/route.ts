@@ -4,6 +4,8 @@ import { z } from "zod"
 import { readStrictJson } from "@/lib/strict-json-body"
 import { cookies } from "next/headers"
 import { createClient } from "@/lib/supabase/crew-server"
+import {signedReadAccess,SIGNED_ACCESS_UNAVAILABLE} from "@/lib/god-session-check"
+import {withRequestDeadline} from "@/lib/request-deadline"
 
 export const runtime = "nodejs"
 
@@ -104,17 +106,22 @@ export async function POST(request:Request){
   if(crossSite(request))return Response.json({error:"Ongeldige oorsprong."},{status:403})
 
   const supabase=await createClient()
-  const {data:{user}}=await supabase.auth.getUser()
+  const unavailable=()=>Response.json({error:SIGNED_ACCESS_UNAVAILABLE},{status:503,headers:{"Cache-Control":"no-store"}})
+  let user:Awaited<ReturnType<typeof supabase.auth.getUser>>["data"]["user"]
+  try{({data:{user}}=await withRequestDeadline(4500,()=>supabase.auth.getUser(),request.signal))}
+  catch{return unavailable()}
   let authorized=false
   if(user){
-    const {data:isOwner}=await supabase.rpc("upt_current_is_owner")
-    authorized=isOwner===true
+    const owner=await signedReadAccess(()=>supabase.rpc("upt_current_is_owner"),request.signal)
+    if(owner==="unavailable")return unavailable()
+    authorized=owner==="active"
   }
   if(!authorized){
     const token=(await cookies()).get("uptilldawn-god-session")?.value
     if(token){
-      const {data:valid}=await supabase.rpc("upt_god_session_valid",{p_token:token})
-      authorized=valid===true
+      const session=await signedReadAccess(()=>supabase.rpc("upt_god_session_valid",{p_token:token}),request.signal)
+      if(session==="unavailable")return unavailable()
+      authorized=session==="active"
     }
   }
   if(!authorized)return Response.json({error:"God Mode sessie vereist."},{status:403})

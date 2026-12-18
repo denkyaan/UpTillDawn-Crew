@@ -7,7 +7,7 @@ const files=['../app/api/god/code-assistant/route.ts','../app/api/edit-assistant
  .map(path=>new URL(path,import.meta.url).href)
 const stubs={
  '@opennextjs/cloudflare':'export const getCloudflareContext=()=>({env:{AI:globalThis.proposalFixture.ai}})',
- 'next/headers':'export const cookies=async()=>({get:()=>undefined})',
+ 'next/headers':'export const cookies=async()=>({get:()=>globalThis.proposalFixture.session?{value:globalThis.proposalFixture.session}:undefined})',
  '@/lib/supabase/crew-server':'export const createClient=async()=>globalThis.proposalFixture.client',
  '@/lib/god-studio-server':`
   export const authorizeStudio=async()=>globalThis.proposalFixture.authorize()
@@ -89,3 +89,48 @@ test('disconnected requests never start a fresh provider operation or retry',asy
  const rejection=Error('fixture invalid provider result')
  await assert.rejects(awaitMakerProposal({signal:stillActive.signal},async()=>{throw rejection}),{message:rejection.message})
 })
+
+test('legacy editor handles an explicit ordinary God Mode fallback without changing app data',async t=>{
+ let runs=0
+ const calls=setup({run:async()=>{runs++;return {response:{answer:'Review',patches:[]}}}},false)
+ globalThis.proposalFixture.session='synthetic session'
+ globalThis.proposalFixture.client.rpc=async name=>{calls.push(name);return {data:true,error:null}}
+ t.after(()=>delete globalThis.proposalFixture)
+ const response=await routes[1].POST(request(1))
+ assert.equal(response.status,200)
+ assert.equal(runs,1)
+ assert.deepEqual(calls,['upt_god_session_valid'])
+})
+
+for(const prerequisite of ['signed identity','owner status','God Mode session']){
+ test('legacy editor never starts a model proposal after one interrupted access check: '+prerequisite,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let entered,release,signal,retryUsed
+  const started=new Promise(resolve=>{entered=resolve}), late=new Promise(resolve=>{release=resolve})
+  let aiCalls=0
+  setup({run:async()=>{aiCalls++;return {response:{answer:'Late answer',patches:[]}}}},prerequisite!=='God Mode session')
+  t.after(()=>delete globalThis.proposalFixture)
+  if(prerequisite==='signed identity'){
+   globalThis.proposalFixture.client.auth.getUser=()=>{entered();return late}
+  }else{
+   if(prerequisite==='God Mode session')globalThis.proposalFixture.session='synthetic session'
+   globalThis.proposalFixture.client.rpc=name=>{
+    assert.equal(name,prerequisite==='owner status'?'upt_current_is_owner':'upt_god_session_valid')
+    return {retry(flag){retryUsed=flag;return this},abortSignal(value){signal=value;return this},
+     then(resolve,reject){entered();return late.then(resolve,reject)}}
+   }
+  }
+  const pending=routes[1].POST(request(1))
+  await started
+  t.mock.timers.tick(4500)
+  release(prerequisite==='signed identity'?{data:{user:{id:'fixture'}},error:null}:{data:true,error:null})
+  const response=await pending
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.equal(aiCalls,0)
+  if(prerequisite!=='signed identity'){
+   assert.equal(retryUsed,false)
+   assert.equal(signal?.aborted,true)
+  }
+ })
+}
