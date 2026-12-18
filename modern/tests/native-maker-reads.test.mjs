@@ -116,7 +116,7 @@ test("Maker data catalog, bounded row offset and error summary are token-scoped"
  assert.ok(f.calls.some(([name,args])=>name==="upt_god_data_rows"&&args.p_offset===14&&args.p_table==="events"))
  const tooLarge=fixture()
  const invalid=await makerReadResponse(tooLarge.db,get("/api/god/data?table=events&offset=100001"),cookie,"/api/god/data")
- assert.equal(invalid.status,500)
+ assert.equal(invalid.status,400)
  assert.equal(tooLarge.calls.filter(x=>x[0]==="upt_god_data_rows").length,0)
  const report=fixture()
  const status=await makerReadResponse(report.db,get("/api/god/error-reports?limit=500"),cookie,"/api/god/error-reports")

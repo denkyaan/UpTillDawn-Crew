@@ -89,11 +89,17 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
   if(path==="/api/god/data"){
    const table=url.searchParams.get("table")
    const offset=Number(url.searchParams.get("offset")||0)
-   if(table&&(!Number.isInteger(offset)||offset<0||offset>100000))return failed()
-   const result=table
-    ?await db.rpc("upt_god_data_rows",{p_token:token,p_table:table,p_offset:offset})
-    :await db.rpc("upt_god_data_catalog",{p_token:token})
-   if(result.error)return studioMessage("Gegevens konden niet worden geladen.",400)
+   if(table&&(!Number.isInteger(offset)||offset<0||offset>100000))
+    return studioMessage("Ongeldige gegevens.",400)
+   const result=await withRequestDeadline(4500,signal=>{
+    const query=table
+     ?db.rpc("upt_god_data_rows",{p_token:token,p_table:table,p_offset:offset})
+     :db.rpc("upt_god_data_catalog",{p_token:token})
+    const once=query.retry?.(false)??query
+    return once.abortSignal?.(signal)??once
+   },request.signal).catch(()=>null)
+   if(!result||result.error||!Array.isArray(result.data))
+    return studioMessage("Gegevens konden niet worden geladen.",503)
    return studio({data:result.data})
   }
   return failed()
