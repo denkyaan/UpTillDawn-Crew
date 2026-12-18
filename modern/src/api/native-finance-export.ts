@@ -14,13 +14,19 @@ function safeFinancialCents(value:unknown):number|null{
 }
 export async function nativeFinanceExportResponse(
  db:SupabaseClient,
- identity:VerifiedIdentity
+ identity:VerifiedIdentity,
+ signal?:AbortSignal
 ):Promise<Response>{
+ const read=<T>(query:PromiseLike<T>&{retry(enabled:boolean):{abortSignal(signal:AbortSignal):PromiseLike<T>}})=>{
+  signal?.throwIfAborted()
+  return signal?query.retry(false).abortSignal(signal):query
+ }
  if((!identity.approved||identity.account_blocked)&&!identity.is_owner)
   return Response.json({error:"Forbidden"},{status:403})
  if(!identity.is_owner&&identity.role!=="admin"){
   // Portal delegation remains DB-signed/RLS scoped, not user-editable JWT metadata.
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
+  const {data,error}=await read(db.rpc("upt_my_portal_assignments"))
+  signal?.throwIfAborted()
   if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{
    approved:identity.approved,blocked:identity.account_blocked
   }))return Response.json({error:"Forbidden"},{status:403})
@@ -34,7 +40,8 @@ export async function nativeFinanceExportResponse(
  let documentTotal:number|null=null
  let paymentTotal:number|null=null
  for(let offset=0;offset<10000;offset+=500){
-  const {data,error,count}=await db.from('admin_financial_documents').select('id,kind,document_number,status,currency,gross_amount,due_date,issue_date,original_invoice_id',{count:'exact'}).order('id').range(offset,offset+499)
+  const {data,error,count}=await read(db.from('admin_financial_documents').select('id,kind,document_number,status,currency,gross_amount,due_date,issue_date,original_invoice_id',{count:'exact'}).order('id').range(offset,offset+499))
+  signal?.throwIfAborted()
   if(error)return Response.json({error:'Financial documents unavailable'},{status:503})
   if(count===null||!Number.isSafeInteger(count))return Response.json({error:'Document count unavailable'},{status:503})
   if(documentTotal!==null&&documentTotal!==count)return Response.json({error:'Document count changed during export'},{status:409})
@@ -49,9 +56,9 @@ export async function nativeFinanceExportResponse(
  }
  if(documentTotal!==null&&documentTotal>10000)return Response.json({error:'Export exceeds 10000 documents; narrow the dataset before exporting'},{status:413})
  if(documentTotal===null||documents.length!==documentTotal)return Response.json({error:'Incomplete document export'},{status:503})
- const typed=db as unknown as {from:(name:string)=>{select:(columns:string,options?:{count:'exact'})=>{order:(column:string,options?:{ascending:boolean})=>{order:(column:string,options?:{ascending:boolean})=>{range:(from:number,to:number)=>Promise<{data:{id:string;document_id:string;amount:number}[]|null;error:unknown;count:number|null}>}}}}}
  for(let offset=0;offset<50000;offset+=500){
-  const {data,error,count}=await typed.from('admin_financial_payments').select('id,document_id,amount',{count:'exact'}).order('document_id').order('id').range(offset,offset+499)
+  const {data,error,count}=await read(db.from('admin_financial_payments').select('id,document_id,amount',{count:'exact'}).order('document_id').order('id').range(offset,offset+499))
+  signal?.throwIfAborted()
   if(error)return Response.json({error:'Payments unavailable'},{status:503})
   if(count===null||!Number.isSafeInteger(count))return Response.json({error:'Payment count unavailable'},{status:503})
   if(paymentTotal!==null&&paymentTotal!==count)return Response.json({error:'Payment count changed during export'},{status:409})

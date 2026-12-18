@@ -400,9 +400,14 @@ app.get("/api/uptilldawn/sales-export",async c=>{
  return attachSourceCookies(await nativeSalesXlsx(actor.db,c.req.raw,actor.identity.id),actor)
 })
 app.get("/api/administration/finance/export",async c=>{
- const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:actor.status===401?"Unauthorized":"Service unavailable"},actor.status)
- return attachSourceCookies(await nativeFinanceExportResponse(actor.db,actor.identity),actor)
+ const request=c.req.raw
+ const headers={"Cache-Control":"private, no-store"}
+ try{return await withRequestDeadline(27_000,async signal=>{
+  const actor=await sourceReadSession(request,c.env)
+  signal.throwIfAborted()
+  if(!actor.ok)return c.json({error:actor.status===401?"Unauthorized":"Service unavailable"},actor.status,headers)
+  return attachSourceCookies(await nativeFinanceExportResponse(actor.db,actor.identity,signal),actor)
+ },request.signal)}catch{return c.json({error:"Service unavailable"},503,headers)}
 })
 app.get("/api/facebook-event",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)

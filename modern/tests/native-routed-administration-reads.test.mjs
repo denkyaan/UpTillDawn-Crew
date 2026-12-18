@@ -55,6 +55,7 @@ function readFixture(t,{grant=true,administrator=false,active=true,failure,missi
     approved:active,account_blocked:!active,is_owner:false}])
    if(object==='upt_can_manage_administration')return Response.json(grant)
    if(object==='upt_is_admin')return Response.json(administrator)
+   if(object==='upt_my_portal_assignments')return Response.json(rows[object]??[])
    throw Error('Unexpected non-read RPC: '+object)
   }
   if(url.pathname.startsWith('/storage/v1/object/sign/')){
@@ -364,3 +365,63 @@ for(const [path,table,error,cancel] of [
   assert.equal((await read(path)).status,200)
  })
 }
+
+const financeExport=prefix+'/finance/export'
+const financeExportRows={
+ admin_financial_documents:[{id:invoice,document_number:'FIX-01',status:'issued',kind:'sales_invoice',currency:'EUR',
+  gross_amount:40,due_date:'2028-03-01',issue_date:'2028-02-01',original_invoice_id:null}],
+ admin_financial_payments:[{id:payment,document_id:invoice,amount:10.50}],
+}
+test('Main finance CSV delivers one reconciled export with complete exact counts',async t=>{
+ const calls=readFixture(t,{administrator:true,rows:financeExportRows})
+ const r=await read(financeExport)
+ assert.equal(r.status,200)
+ privateResponse(r)
+ assert.equal(r.headers.get('content-disposition'),'attachment; filename="administration-finance.csv"')
+ assert.match(await r.text(),/"40\.00";"10\.50";"0\.00";"29\.50"/)
+ assert.deepEqual(calls.map(x=>x.object),['upt_current_session_context','admin_financial_documents','admin_financial_payments'])
+})
+for(const [table,stop] of [['admin_financial_documents','cancel'],['admin_financial_payments','deadline']]){
+ test('Main finance CSV stops on '+stop+' during '+table+' without exporting partial rows or restarting',async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const abort=new AbortController()
+  const calls=readFixture(t,{administrator:true,rows:financeExportRows,gate:async (object,signal)=>{
+   if(object===table){started.resolve(signal);await release.promise}
+  }})
+  if(stop==='deadline')t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const pending=app.request(new Request(MAIN_ORIGIN+financeExport,{headers:{Cookie:cookie},signal:abort.signal}),{},env)
+   const transport=await started.promise
+   if(stop==='cancel')abort.abort()
+   else t.mock.timers.tick(27_000)
+   const response=await pending
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+   assert.equal(response.headers.get('content-disposition'),null)
+   assert.equal(transport.aborted,true)
+   release.resolve()
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(calls.map(x=>x.object),['upt_current_session_context','admin_financial_documents',...(table.endsWith('payments')?[table]:[])])
+  }finally{release.resolve();if(stop==='deadline')t.mock.timers.reset()}
+ })
+}
+
+test('Main finance CSV preserves signed Administration delegation and denies unassigned users',async t=>{
+ const assignments='upt_my_portal_assignments'
+ const calls=readFixture(t,{rows:{...financeExportRows,[assignments]:[
+  {portal:'administration',role:'administrative_staff',approved:true,revoked_at:null},
+ ]}})
+ await assertFailure(await read(financeExport,{}),401,'Unauthorized')
+ assert.equal(calls.length,0)
+ const r=await read(financeExport)
+ assert.equal(r.status,200)
+ assert.match(await r.text(),/FIX-01/)
+ assert.deepEqual(calls.map(x=>x.object),['upt_current_session_context',assignments,'admin_financial_documents','admin_financial_payments'])
+})
+test('Main finance CSV does not query any financial rows without confirmed delegation',async t=>{
+ const calls=readFixture(t,{rows:financeExportRows})
+ const r=await read(financeExport)
+ await assertFailure(r,403,'Forbidden')
+ assert.equal(r.headers.get('content-disposition'),null)
+ assert.deepEqual(calls.map(x=>x.object),['upt_current_session_context','upt_my_portal_assignments'])
+})
