@@ -284,3 +284,79 @@ test("confirmed original OAuth replies save one encrypted connection in the orig
  }
  assert.equal(client.mock.callCount(),2)
 })
+
+test("temporary provider authorization and workspace failures stop without leaving Admin or consuming the OAuth callback",async t=>{
+ let upstream=0
+ t.mock.method(globalThis,"fetch",async()=>{upstream++;throw new Error("No live provider in this fixture")})
+ const timer=globalThis.setTimeout
+ t.mock.method(globalThis,"setTimeout",(fn,ms,...args)=>timer(fn,[4_500,5_000].includes(ms)?25:ms,...args))
+ const s="8".repeat(64)
+ const admin={id:user,role:"admin",effective_role:"admin",approved:true,account_blocked:false,is_owner:false}
+ for(const provider of ["weeztix","sumup","peppol"]){
+  const ticket=provider==="weeztix"
+  const scope="/api/administration/integrations/"+(ticket?"weeztix":"oauth/"+provider)
+  const configuration={...env,UPT_WEEZTIX_OAUTH_CLIENT_ID:"weeztix-app",UPT_WEEZTIX_OAUTH_CLIENT_SECRET:"weeztix-secret-long"}
+  const execute=(db,request,phase)=>ticket?nativeOriginalWeeztixOAuth(db,user,request,configuration,phase):
+   nativeOriginalProviderOAuth(db,user,request,configuration,provider,phase)
+  for(const [operation,phase,error] of [
+   ["upt_can_manage_integrations","start","forbidden"],
+   ["upt_current_session_context","start","workspace_unavailable"],
+   ["upt_current_session_context","callback","workspace_unavailable"],
+   ...(ticket?[["upt_integration_credentials","start","connection_unavailable"]]:[]),
+  ]){
+   let signal,calls=0
+   const f=fixture({session:admin})
+   const rpc=f.db.rpc
+   f.db.rpc=(name,args)=>{
+    if(name!==operation)return rpc(name,args)
+    calls++
+    const query={
+     retry(value){assert.equal(value,false);return query},
+     abortSignal(selected){signal=selected;return new Promise(()=>{})},
+    }
+    return query
+   }
+   const cookie="upt_"+(ticket?"weeztix_oauth_state":"provider_oauth_"+provider+"_state")+"="+s+":"+user+(ticket?":"+event:"")+":admin"
+   const request=phase==="callback"?req(scope+"/callback?state="+s+"&code=fixture-code",cookie):
+    req(scope+"/start?workspace=admin&eventId="+event)
+   const response=await execute(f.db,request,phase)
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get("location"),null)
+   assert.equal(response.headers.get("set-cookie"),null)
+   assert.equal(response.headers.get("cache-control"),"no-store")
+   assert.deepEqual(await response.json(),{error})
+   assert.equal(calls,1)
+   assert.ok(signal?.aborted)
+   assert.ok(!f.calls.some(row=>row.args?.p_action==="save"))
+  }
+ }
+ assert.equal(upstream,0)
+})
+
+test("leaving a provider callback aborts its pending exchange and does not save credentials",async t=>{
+ for(const provider of ["weeztix","sumup","peppol"]){
+  const ticket=provider==="weeztix"
+  const scope="/api/administration/integrations/"+(ticket?"weeztix":"oauth/"+provider)
+  const configuration={...env,UPT_WEEZTIX_OAUTH_CLIENT_ID:"weeztix-app",UPT_WEEZTIX_OAUTH_CLIENT_SECRET:"weeztix-secret-long"}
+  const s="9".repeat(64),controller=new AbortController()
+  const cookie="upt_"+(ticket?"weeztix_oauth_state":"provider_oauth_"+provider+"_state")+"="+s+":"+user+(ticket?":"+event:"")
+  const request=new Request(origin+scope+"/callback?state="+s+"&code=fixture-code",{headers:{Cookie:cookie},signal:controller.signal})
+  const f=fixture()
+  let calls=0,transportSignal
+  const mock=t.mock.method(globalThis,"fetch",async(_url,options)=>{
+   calls++
+   transportSignal=options.signal
+   controller.abort()
+   return new Promise(()=>{})
+  })
+  try{
+   const response=await (ticket?nativeOriginalWeeztixOAuth(f.db,user,request,configuration,"callback"):
+    nativeOriginalProviderOAuth(f.db,user,request,configuration,provider,"callback"))
+   assert.equal(response.status,303)
+   assert.match(response.headers.get("location"),new RegExp(provider+"_oauth=failed"))
+   assert.ok(transportSignal?.aborted)
+   assert.equal(calls,1)
+   assert.ok(!f.calls.some(row=>row.args?.p_action==="save"))
+  }finally{mock.mock.restore()}
+ }
+})
