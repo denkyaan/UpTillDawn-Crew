@@ -2,7 +2,7 @@ import {portalRoleWriteReceipt} from '../../../lib/portal-role-write-receipt.ts'
 // Wave seven A: eleven exact original crew-account/promotion/receipt actions.
 // No UI changes. The public Worker blocks all mutations before this module.
 import {z} from "zod"
-import {batchWriteOutcome,inspectInventoryBatch,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
+import {batchWriteOutcome,inspectInventoryBatch,singleInventoryProofRead,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
 import {encode} from "../../../lib/migration/wire.ts"
 import {promotionTaskRemovalFeedback,promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
 import {confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelId,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
@@ -134,8 +134,9 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     if(fd.get("intent")==="check"){
      if(!await approvedAdmin(client,actor))return receiptOutcome({ok:false,count:0,code:"denied"})
      const state=await inspectInventoryBatch(request,document,rows,actor.id,
-      (ids,doc)=>client.from("admin_financial_lines").select("id,document_id").eq("document_id",doc).in("id",ids),
-      (ids,uid)=>client.from("admin_inventory_receipts").select("request_id,line_id,item_id,quantity,received_by").eq("received_by",uid).in("request_id",ids))
+      (ids,doc,signal)=>singleInventoryProofRead(client.from("admin_financial_lines").select("id,document_id").eq("document_id",doc).in("id",ids),signal),
+      (ids,uid,signal)=>singleInventoryProofRead(client.from("admin_inventory_receipts").select("request_id,line_id,item_id,quantity,received_by").eq("received_by",uid).in("request_id",ids),signal),
+      req.signal)
      return receiptOutcome(state)
     }
     try{
