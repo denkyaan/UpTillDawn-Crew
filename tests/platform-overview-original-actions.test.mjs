@@ -19,7 +19,12 @@ const event='10000000-0000-4000-8000-000000000001'
 const proposal='10000000-0000-4000-8000-000000000002'
 const other='10000000-0000-4000-8000-000000000003'
 const ok=data=>({data,error:null})
-const overview={eventId:event,generatedAt:'2034-01-03T08:00:00Z',plannedCrew:0,attendedCrew:0,costEstimateOnly:true}
+const overview={
+ eventId:event,generatedAt:'2032-02-29T08:00:00.123456+01:00',plannedCrew:2,attendedCrew:1,noShows:1,
+ plannedMinutes:240,workedMinutes:120,breakMinutes:30,netWorkedMinutes:90,varianceMinutes:-150,
+ incidents:0,completedTasks:1,incompleteTasks:1,missingItems:0,damagedItems:1,missingValueCents:0,
+ damagedValueCents:1200,estimatedStaffCostCents:3000,costEstimateOnly:true,
+}
 const form=()=>{const f=new FormData();f.set('event_id',event);f.set('recommendation_id',proposal);return f}
 function fixture(t,receipt){
  const revalidated=[],writes=[]
@@ -50,7 +55,11 @@ test('original Platform actions accept only their expected signed receipts, incl
 })
 test('original report rejects unknown shape or a different event, and nothing refreshes as saved',async t=>{
  for(const [value,code] of [[ok({...overview,eventId:other}),'unknown'],[ok({...overview,plannedCrew:-1}),'unknown'],
-  [ok({...overview,generatedAt:'invalid'}),'unknown'],[ok({...overview,costEstimateOnly:false}),'unknown'],
+  [ok({...overview,generatedAt:'invalid'}),'unknown'],
+  [ok({...overview,generatedAt:'2034-02-29T08:00:00Z'}),'unknown'],
+  [ok({...overview,incidents:undefined}),'unknown'],[ok({...overview,estimatedStaffCostCents:2**53}),'unknown'],
+  [ok({...overview,netWorkedMinutes:89}),'unknown'],[ok({...overview,varianceMinutes:150}),'unknown'],
+  [ok({...overview,costEstimateOnly:false}),'unknown'],
   [Error('interrupted response'),'unknown'],[{error:{code:'P0001',message:'fixture private error'}},'rejected']]){
   const f=fixture(t,value)
   assert.deepEqual(await generateEventReport(form()),{code:'platform_operation_'+code})

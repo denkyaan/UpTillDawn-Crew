@@ -14,6 +14,12 @@ const workplace="aaaabbbb-cccc-4ddd-8eee-000000000004"
 const task="aaaabbbb-cccc-4ddd-8eee-000000000005"
 const item="aaaabbbb-cccc-4ddd-8eee-000000000006"
 const sale="aaaabbbb-cccc-4ddd-8eee-000000000007"
+const report={
+ eventId:event,generatedAt:"2034-01-03T08:00:00Z",plannedCrew:0,attendedCrew:0,noShows:0,
+ plannedMinutes:0,workedMinutes:0,breakMinutes:0,netWorkedMinutes:0,varianceMinutes:0,
+ incidents:0,completedTasks:0,incompleteTasks:0,missingItems:0,damagedItems:0,missingValueCents:0,
+ damagedValueCents:0,estimatedStaffCostCents:0,costEstimateOnly:true,
+}
 const sourceIds=nativeAdminActionIds
 const prefix=id=>"lib/actions/"+id
 const cases=[
@@ -52,8 +58,7 @@ function stub({approved=true,admin=true,authorized=true,rpcError=null,guestRecei
    if(name==="upt_is_admin")return {data:admin,error:null}
    const expected={
     upt_generate_planning_recommendations:0,upt_apply_planning_recommendation:task,
-    upt_dismiss_planning_recommendation:null,upt_generate_event_report:{eventId:event,
-     generatedAt:"2034-01-03T08:00:00Z",plannedCrew:0,attendedCrew:0,costEstimateOnly:true}
+    upt_dismiss_planning_recommendation:null,upt_generate_event_report:report
    }
    const data=name==="upt_guestlist_add_entry"?guestReceipt:Object.hasOwn(platformResult,name)?platformResult[name]:expected[name]??null
    return {data,error:rpcError}
@@ -100,7 +105,7 @@ test("platform planning and reports never report a missing, mismatched or malfor
  const values={
   upt_generate_planning_recommendations:-1,upt_apply_planning_recommendation:"invalid-shift",
   upt_dismiss_planning_recommendation:{unexpected:true},
-  upt_generate_event_report:{eventId:item,generatedAt:"2034-01-03T08:00:00Z",plannedCrew:0,attendedCrew:0,costEstimateOnly:true},
+  upt_generate_event_report:{...report,eventId:item},
  }
  for(const [id,fields,rpc] of cases.filter(([name])=>name.includes("platform.ts#"))){
   const f=stub({platformResult:{[rpc]:values[rpc]}})
@@ -109,6 +114,17 @@ test("platform planning and reports never report a missing, mismatched or malfor
   const body=await response.json()
   assert.equal(body.code,"platform_operation_unknown")
   assert.equal(body.refresh,undefined)
+  assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
+ }
+})
+test("event reports without a complete and consistent snapshot require a refresh without replay",async()=>{
+ const [id,fields,rpc]=cases.at(-1)
+ for(const receipt of [{...report,generatedAt:"2034-02-31T08:00:00Z"},
+  {...report,missingItems:undefined},{...report,plannedMinutes:30},{...report,costEstimateOnly:false}]){
+  const f=stub({platformResult:{[rpc]:receipt}})
+  const response=await nativeAdminActionResponse(request(id,fields),f.db,id)
+  assert.equal(response.status,409)
+  assert.equal((await response.json()).code,"platform_operation_unknown")
   assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
  }
 })

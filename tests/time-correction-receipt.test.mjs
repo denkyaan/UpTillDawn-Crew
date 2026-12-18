@@ -29,3 +29,12 @@ test('reconciliation unlocks only for the exact saved work session and real time
  for(const result of [null,receipt(row,503),receipt(row,200,{code:'PGRST116'})])
   assert.equal(readConfirmedCorrectionTimes(result,id),null)
 })
+
+test('a confirmed work session can end within the same millisecond but not before its start',()=>{
+ const started_at='2024-02-29T22:30:15.001325+01:00'
+ const ended_at='2024-02-29T21:30:15.001326Z'
+ assert.deepEqual(readConfirmedCorrectionTimes(receipt({id,started_at,ended_at}),id),{started_at,ended_at})
+ for(const end of ['2024-02-29T21:30:15.001325Z','2024-02-29T21:30:15.001324Z']){
+  assert.equal(readConfirmedCorrectionTimes(receipt({id,started_at,ended_at:end}),id),null)
+ }
+})

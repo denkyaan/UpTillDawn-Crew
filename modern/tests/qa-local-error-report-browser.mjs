@@ -96,7 +96,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 let browser
 try{
- const evidence=browserEvidencePlan({root,fixture:'error-report-browser',tracked:['app/(app)/error.tsx','components/error-report-bridge.tsx','components/error-report-button.tsx','lib/error-report-status-receipt.ts'],bundleUrl:origin+'/bundle.js'})
+ const evidence=browserEvidencePlan({root,fixture:'error-report-browser',tracked:['app/(app)/error.tsx','components/error-report-bridge.tsx','components/error-report-button.tsx','lib/error-report-status-receipt.ts','lib/postgres-json-timestamp.ts'],bundleUrl:origin+'/bundle.js'})
  const {outputFiles}=await build({
   ...evidence.buildOptions,
   absWorkingDir:root, bundle:true, write:false, jsx:'automatic',
@@ -207,7 +207,9 @@ try{
     assert.equal(url.searchParams.get('id'),id)
     reads++
     return route.fulfill({json:{report:{id,status:resolved?'resolved':language==='fr'?'needs_maker':'failed',auto_action:'none',
-      maker_action_required:!resolved&&language==='fr',resolved_at:resolved?'2026-12-13T08:01:00Z':null,updated_at:resolved?'2026-12-13T08:01:00Z':'2026-12-13T08:00:00Z'}}})
+      maker_action_required:!resolved&&language==='fr',
+     resolved_at:resolved?(reads===2?'2026-02-31T08:01:00Z':'2026-12-13T08:01:00Z'):null,
+     updated_at:resolved?'2026-12-13T08:01:00Z':'2026-12-13T08:00:00Z'}}})
    })
    await coverage?.start(fallback)
    await fallback.goto(origin+'/events')
@@ -238,7 +240,7 @@ try{
    await fallback.getByRole('button',{name:labels.recheck,exact:true}).click({timeout:1500})
    await fallback.getByRole('status').filter({hasText:labels.resolved}).waitFor()
    assert.equal(submissions,2,'Checking the existing report must not create another submission')
-   assert.equal(reads,2)
+   assert.equal(reads,3,'The invalid closure must be ignored and followed by a new status read')
    assert.equal(await fallback.getByRole('button',{name:labels.recheck,exact:true}).count(),0)
    assert.deepEqual(errors,[],'optional realtime failure never opens another error boundary')
    await coverage?.finish(fallback)

@@ -1,4 +1,5 @@
 import {parseAcceptLanguage,parseUiLocale,type SupportedUiLocale} from '../locale-preferences.ts'
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 
 const settingsOps=new Set(['upt_set_feature_rollout','upt_restore_platform_configuration','upt_save_automation_rule','upt_update_inventory_asset_form'])
@@ -49,6 +50,21 @@ export function platformOperationFailure(request:Request,error:PlatformOperation
 }
 const identifier=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const nonNegativeCount=(value:unknown)=>typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=2147483647
+const reportCounts=['plannedCrew','attendedCrew','noShows','incidents','completedTasks','incompleteTasks','missingItems','damagedItems'] as const
+const nonNegativeSafeInteger=(value:unknown):value is number=>
+ typeof value==='number'&&Number.isSafeInteger(value)&&value>=0
+
+function validReport(data:unknown,event:unknown){
+ if(typeof event!=='string'||!identifier.test(event)||!data||typeof data!=='object'||Array.isArray(data))return false
+ const snapshot=data as Record<string,unknown>
+ if(snapshot.eventId!==event||!postgresJsonTimestamp(snapshot.generatedAt)||snapshot.costEstimateOnly!==true||
+  !reportCounts.every(key=>nonNegativeCount(snapshot[key])))return false
+ const {plannedMinutes,workedMinutes,breakMinutes,netWorkedMinutes,varianceMinutes}=snapshot
+ if(!nonNegativeSafeInteger(plannedMinutes)||!nonNegativeSafeInteger(workedMinutes)||!nonNegativeSafeInteger(breakMinutes)||
+  !nonNegativeSafeInteger(netWorkedMinutes)||!nonNegativeSafeInteger(snapshot.missingValueCents)||
+  !nonNegativeSafeInteger(snapshot.damagedValueCents)||!nonNegativeSafeInteger(snapshot.estimatedStaffCostCents))return false
+ return netWorkedMinutes===Math.max(0,workedMinutes-breakMinutes)&&varianceMinutes===netWorkedMinutes-plannedMinutes
+}
 function valid(options:string,data:unknown,event:unknown){
  switch(options){
   case 'upt_generate_planning_recommendations':return nonNegativeCount(data)
@@ -61,12 +77,7 @@ function valid(options:string,data:unknown,event:unknown){
   case 'upt_restore_platform_configuration':
   case 'upt_save_automation_rule':
   case 'upt_update_inventory_asset_form':return data===null
-  case 'upt_generate_event_report':{
-   if(typeof event!=='string'||!identifier.test(event)||!data||typeof data!=='object'||Array.isArray(data))return false
-   const snapshot=data as Record<string,unknown>
-   return snapshot.eventId===event&&typeof snapshot.generatedAt==='string'&&Number.isFinite(Date.parse(snapshot.generatedAt))&&
-    nonNegativeCount(snapshot.plannedCrew)&&nonNegativeCount(snapshot.attendedCrew)&&snapshot.costEstimateOnly===true
-  }
+  case 'upt_generate_event_report':return validReport(data,event)
   default:return false
  }
 }

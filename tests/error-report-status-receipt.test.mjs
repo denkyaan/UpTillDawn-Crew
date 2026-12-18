@@ -31,3 +31,14 @@ test('error report status checks identity, chronology, and actual closure',()=>{
  assert.equal(errorReportStatusReceipt({...row,status:'failed',auto_action:'reload'},id).reload,true)
  assert.equal(errorReportStatusReceipt({...row,auto_action:'reload'},id).reload,false)
 })
+
+test('Error AI refuses calendar rollover or unorderable times before displaying resolved',()=>{
+ const updated_at='2032-03-01T12:00:00.000005Z'
+ const receipt={id,status:'resolved',resolved_at:'2032-02-29T23:59:59.999999Z',updated_at}
+ assert.equal(errorReportStatusReceipt(receipt,id).outcome,'resolved')
+ for(const timestamp of ['2031-02-29T12:00:00Z','2032-02-31T12:00:00Z','2032-04-31T12:00:00Z',
+  '2032-03-01T24:00:00Z','2032-03-01T12:00:00+01:60','0000-03-01T12:00:00Z','9999-03-01T12:00:00Z']){
+  assert.equal(errorReportStatusReceipt({...receipt,resolved_at:timestamp},id),null)
+  assert.equal(errorReportStatusReceipt({...receipt,updated_at:timestamp},id),null)
+ }
+})

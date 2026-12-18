@@ -1,16 +1,15 @@
+import {postgresJsonTimestamp} from './postgres-json-timestamp.ts'
+
 const statuses=['reported','processing','auto_resolved','needs_maker','maker_working','resolved','failed','dismissed'] as const
 type Status=typeof statuses[number]
 const reportUuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
-const iso=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d{1,6}))?(?:Z|[+-]\d{2}:\d{2})$/
 const row=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
 function timestamp(value:unknown):number|null{
- if(typeof value!=='string')return null
- const parts=iso.exec(value)
- if(!parts)return null
- const ms=Date.parse(value)
- if(!Number.isFinite(ms))return null
+ const parsed=postgresJsonTimestamp(value)
+ if(!parsed)return null
  // Preserve PostgreSQL microsecond order even within a single JS millisecond.
- return ms*1000+Number((parts[1]??'').padEnd(6,'0').slice(3))
+ const micros=parsed.instant*1000+parsed.subMillisecond
+ return Number.isSafeInteger(micros)?micros:null
 }
 export function acceptedErrorReportId(httpStatus:number,payload:unknown):string|null{
  return httpStatus===202&&row(payload)&&payload.ok===true&&
