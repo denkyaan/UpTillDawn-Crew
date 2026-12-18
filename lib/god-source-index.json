@@ -8197,41 +8197,6 @@
     "handler": "onClick={()=>{setHistory([]);setMessage(\"\");setError(\"\")}}"
   },
   {
-    "file": "components/administration/administration-mobile-tabs.tsx",
-    "line": 18,
-    "kind": "functie",
-    "label": "AdministrationMobileTabs",
-    "handler": "AdministrationMobileTabs"
-  },
-  {
-    "file": "components/administration/administration-mobile-tabs.tsx",
-    "line": 25,
-    "kind": "button",
-    "label": "✕",
-    "handler": "onClick={()=>setExpanded(null)}"
-  },
-  {
-    "file": "components/administration/administration-mobile-tabs.tsx",
-    "line": 30,
-    "kind": "Link",
-    "label": "{adminModule.title[locale]}",
-    "handler": "href={href(slug)} onClick={()=>setExpanded(null)}"
-  },
-  {
-    "file": "components/administration/administration-mobile-tabs.tsx",
-    "line": 39,
-    "kind": "Link",
-    "label": "{group.name[locale]}",
-    "handler": "href=\"/portals/administration\" onClick={()=>setExpanded(null)}"
-  },
-  {
-    "file": "components/administration/administration-mobile-tabs.tsx",
-    "line": 40,
-    "kind": "button",
-    "label": "{group.name[locale]}",
-    "handler": "onClick={()=>setExpanded(value=>value===group.id?null:group.id)}"
-  },
-  {
     "file": "components/administration/administration-navigation.tsx",
     "line": 20,
     "kind": "functie",

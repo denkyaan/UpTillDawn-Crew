@@ -32,6 +32,7 @@ const id='bbb16c71-1399-436e-a5ea-a2f3eacc965d'
 const invoice={id,kind:'sales_invoice',status:'draft',gross_amount:10,net_amount:10,tax_amount:0,currency:'EUR',
  document_number:'INVOICE-FIXTURE',issue_date:'2026-03-08',due_date:'2026-04-08',created_at:'2026-03-08T10:00:00Z'}
 const draftAttemptOnly=process.env.UPT_FINANCE_DRAFT_ATTEMPT_ONLY==='1'
+const administrationNavOnly=process.env.UPT_ADMINISTRATION_NAV_ACTIVE_ONLY==='1'
 const draftAction='app/(app)/portals/administration/finance/page.tsx#createDraft'
 const draftLabels={
  nl:['Opslaan is niet bevestigd.', 'Hetzelfde concept opnieuw bevestigen','Concept opgeslagen.'],
@@ -341,6 +342,31 @@ try{
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
    const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
+   if(administrationNavOnly){
+    await page.goto(origin+'/portals/administration/finance',{waitUntil:'domcontentloaded'})
+    const financeTab=page.locator('button[data-administration-category="finance"]')
+    await financeTab.waitFor()
+    if(!mobile){
+     await financeTab.focus()
+     await page.keyboard.press('Enter')
+     await page.locator('#administration-subtabs a:focus').waitFor()
+     await page.keyboard.press('Escape')
+     await page.locator('#administration-subtabs').waitFor({state:'hidden'})
+     assert.equal(await financeTab.evaluate(button=>button===button.ownerDocument.activeElement),true)
+    }
+    await tap(financeTab)
+    const activeFinance=page.locator('a[data-administration-subtab="finance"][aria-current="page"]')
+    await activeFinance.waitFor()
+    assert.equal(await activeFinance.getAttribute('href'),'/portals/administration/finance')
+    const home=page.locator('a[data-administration-category="overview"]')
+    await tap(home)
+    await page.waitForURL(u=>u.pathname==='/portals/administration')
+    await page.locator('a[data-administration-category="overview"][aria-current="page"]').waitFor()
+    await page.locator('#administration-subtabs').waitFor({state:'hidden'})
+    assert.equal(unexpectedWrites,0)
+    console.log('PASS active Administration navigation stays in its own portal',locale,mobile?'mobile':'desktop')
+    continue
+   }
    if(draftAttemptOnly){
     const [warn,retry,saved]=draftLabels[locale]
     for(const target of [finance,'/portals/administration/finance']){
