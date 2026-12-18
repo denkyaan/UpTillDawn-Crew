@@ -1,3 +1,4 @@
+import {confirmInventoryPurchase,type InventoryPurchaseQuery} from "../../../lib/administration/inventory-purchase-receipt.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmBillingProfile} from "../../../lib/administration/billing-profile-receipt.ts"
 import {confirmPlatformInsert,confirmPlatformRow,PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
@@ -257,10 +258,9 @@ export async function finalAdminDetailsResponse(
    case "receive":{
     const quantity=Number(fd.get("quantity"))
     if(!Number.isInteger(quantity)||quantity<1||quantity>100000)throw Error("Invalid receipt")
-    chk(await client.rpc("upt_receive_invoice_inventory",{
-     p_request:uuid(fd.get("request")),p_line:uuid(fd.get("line")),
-     p_item:uuid(fd.get("item")),p_quantity:quantity
-    }))
+    const args={p_request:uuid(fd.get("request")),p_line:uuid(fd.get("line")),
+     p_item:uuid(fd.get("item")),p_quantity:quantity}
+    await confirmInventoryPurchase(()=>client.rpc("upt_receive_invoice_inventory",args) as unknown as InventoryPurchaseQuery)
     return done()
    }
    case "saveCase":{

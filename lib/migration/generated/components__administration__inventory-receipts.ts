@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { administrationAccess } from "@/lib/administration/access";
+import { confirmInventoryPurchase } from "@/lib/administration/inventory-purchase-receipt";
 export async function receive(form: FormData) {
     'use server';
     const access = await administrationAccess();
@@ -14,9 +15,7 @@ export async function receive(form: FormData) {
     const line = String(form.get('line') ?? ''), item = String(form.get('item') ?? ''), request = String(form.get('request') ?? ''), quantity = Number(form.get('quantity'));
     if (![line, item, request].every(s => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s)) || !Number.isInteger(quantity) || quantity < 1 || quantity > 100000)
         throw Error('Invalid receipt');
-    const { error } = await (access.db as unknown as SupabaseClient).rpc('upt_receive_invoice_inventory', { p_request: request, p_line: line, p_item: item, p_quantity: quantity });
-    if (error)
-        throw Error('Receipt rejected: verify invoice approval, event and purchased quantity');
+    await confirmInventoryPurchase(() => (access.db as unknown as SupabaseClient).rpc('upt_receive_invoice_inventory', { p_request: request, p_line: line, p_item: item, p_quantity: quantity }));
     revalidatePath('/portals/administration/modules/inventory');
     revalidatePath('/admin/management/inventory');
 }
