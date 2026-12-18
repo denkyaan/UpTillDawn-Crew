@@ -18,7 +18,7 @@ function extract(path,grants=transient,role=staff,additionalExport='',overrides=
   target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,
  }}).outputText
  const db={
-  rpc:async name=>{assert.equal(name,'upt_my_portal_assignments');return grants},
+  rpc:name=>{assert.equal(name,'upt_my_portal_assignments');const q={retry:()=>q,abortSignal:()=>q,then:(resolve,reject)=>Promise.resolve(grants).then(resolve,reject)};return q},
   from:table=>{protectedPaths.add(table);assert.fail('protected table was queried')},
   storage:{from:()=>assert.fail('private contract archive was opened')},
  }
@@ -146,7 +146,7 @@ test('missing required artist data keeps the selected workspace on retry; missin
    const result=table===bad?transient:good[table]
    const q={select:()=>q,eq:()=>q,order:()=>q,limit:()=>q,in:()=>q,retry:enabled=>{assert.equal(enabled,false);return q},
     abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
-    maybeSingle:async()=>result,then:(resolve,reject)=>Promise.resolve(result).then(resolve,reject)}
+    maybeSingle:()=>q,then:(resolve,reject)=>Promise.resolve(result).then(resolve,reject)}
    return q
   }}
   const history=bad.endsWith('signature_requests')||bad==='administration_contract_signing_requests'
@@ -181,7 +181,7 @@ test('missing required artist data keeps the selected workspace on retry; missin
 test('an actual missing booking still returns not found instead of a retry',async()=>{
  const db={from(table){
   assert.equal(table,'admin_artist_bookings')
-  const q={select:()=>q,eq:()=>q,maybeSingle:async()=>noError(null)}
+  const q={select:()=>q,eq:()=>q,maybeSingle:()=>q,retry:()=>q,abortSignal:()=>q,then:resolve=>resolve(noError(null))}
   return q
  }}
  const {exports}=extract(agreementRoute,transient,agreementAdmin,'',{
@@ -201,8 +201,8 @@ test('unknown optional signing status does not take down the confirmed draft or 
  const db={from(table){
   assert.ok(Object.hasOwn(data,table))
   const result=noError(data[table])
-  const q={select:()=>q,eq:()=>q,order:()=>q,limit:()=>q,
-   maybeSingle:async()=>result,then:(resolve,reject)=>Promise.resolve(result).then(resolve,reject)}
+  const q={select:()=>q,eq:()=>q,order:()=>q,limit:()=>q,retry:()=>q,abortSignal:()=>q,
+   maybeSingle:()=>q,then:(resolve,reject)=>Promise.resolve(result).then(resolve,reject)}
   return q
  }}
  function text(value){
@@ -226,4 +226,40 @@ test('unknown optional signing status does not take down the confirmed draft or 
   assert.ok(page.includes('Projet d’accord de réservation'))
   assert.ok(page.includes('Enregistrer une version du projet'))
  }
+})
+
+test('a held signed role or booking read releases the exact artist workspace without redirect or writes',async()=>{
+ const event='00000000-0000-4000-8000-000000000071'
+ for(const phase of ['session','role','booking']){
+  let signal,attempts=0
+  const q={select:()=>q,eq:()=>q,maybeSingle:()=>q,retry:enabled=>{assert.equal(enabled,false);return q},
+   abortSignal:value=>{signal=value;return q},then:()=>{attempts++}}
+  const unavailableRead=()=>new Promise(()=>{attempts++})
+  const fit=phase==='booking'
+  const overrides={
+   '@/lib/request-deadline':{withRequestDeadline:(_ms,read,parent)=>withRequestDeadline(12,read,parent)},
+   '@/lib/actions/auth':{getCurrentUser:phase==='session'?unavailableRead:async()=>fit?agreementAdmin:staff},
+   '@/lib/supabase/crew-server':{createClient:async()=>({
+    rpc:name=>{assert.equal(phase,'role');assert.equal(name,'upt_my_portal_assignments');return q},
+    from:table=>{assert.equal(phase,'booking');assert.equal(table,'admin_artist_bookings');return q},
+   })},
+  }
+  const {exports,unavailable}=extract(agreementRoute,transient,staff,'',overrides)
+  const rendered=await exports.default({params:Promise.resolve({id:uuid,...(fit?{adminArtistEvent:event}:{})})})
+  assert.equal(rendered.type,unavailable)
+  assert.equal(rendered.props.inAdmin,fit)
+  assert.equal(attempts,1)
+  if(phase!=='session')assert.equal(signal.aborted,true)
+ }
+})
+
+test('unconfirmed artist workspace membership stays on the page rather than looking like a confirmed denial',async()=>{
+ for(const data of [null,[null],[{role:'administrative_staff'}]]){
+  const {exports,unavailable}=extract(agreementRoute,noError(data))
+  const rendered=await exports.default({params:Promise.resolve({id:uuid})})
+  assert.equal(rendered.type,unavailable)
+ }
+ const {exports}=extract(agreementRoute,noError([]))
+ await assert.rejects(exports.default({params:Promise.resolve({id:uuid})}),{message:'REDIRECT:/portals'})
+ assert.equal(protectedPaths.size,0)
 })

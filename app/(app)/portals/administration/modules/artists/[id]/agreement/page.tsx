@@ -194,36 +194,40 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
  const {id,adminArtistEvent}=await params
  const adminEvent=eventArtistId(adminArtistEvent)
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))notFound()
- const user=await getCurrentUser()
+ const unavailable=async()=> <AdministrationUnavailable locale={await requestUiLocale()} inAdmin={Boolean(adminEvent)}/>
+ const failedRead={data:null,error:true}
+ const observe=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>withRequestDeadline(4200,load).catch(()=>failedRead)
+ const session=await withRequestDeadline(4200,async()=>({user:await getCurrentUser()})).catch(()=>null)
+ if(!session)return unavailable()
+ const {user}=session
  if(!user)redirect("/login")
  if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
  if(adminEvent&&!user.realIsAdmin&&!user.isOwner)notFound()
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error)return <AdministrationUnavailable locale={await requestUiLocale()}/>
-  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  const {data,error}=await observe(signal=>db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal))
+  if(error||!Array.isArray(data)||data.some(row=>!row||typeof row.portal!=="string"))return unavailable()
+  if(!canOpenPortal("administration",data as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
  const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id",id)
- const {data:booking,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).maybeSingle()
- const unavailable=async()=> <AdministrationUnavailable locale={await requestUiLocale()} inAdmin={Boolean(adminEvent)}/>
+ if(adminEvent)bookingQuery.eq("event_id",adminEvent)
+ const {data:booking,error}=await observe(signal=>bookingQuery.retry(false).abortSignal(signal).maybeSingle())
  if(error)return unavailable()
  if(!booking||booking.id!==id||(adminEvent&&booking.event_id!==adminEvent))notFound()
  const [eventResult,agencyResult,revisionResult]=await Promise.all([
-  db.from("events").select("name,start_at").eq("id",booking.event_id).maybeSingle(),
-  booking.agency_contact_id?db.from("admin_counterparties").select("name,email").eq("id",booking.agency_contact_id).maybeSingle():Promise.resolve({data:null,error:null}),
-  db.from("admin_artist_agreement_versions").select("id,version_number,created_at,created_by,approved_at,snapshot").eq("booking_id",id).order("version_number",{ascending:false}).limit(20),
+  observe(signal=>db.from("events").select("name,start_at").eq("id",booking.event_id).retry(false).abortSignal(signal).maybeSingle()),
+  booking.agency_contact_id?observe(signal=>db.from("admin_counterparties").select("name,email").eq("id",booking.agency_contact_id!).retry(false).abortSignal(signal).maybeSingle()):{data:null,error:null},
+  observe(signal=>db.from("admin_artist_agreement_versions").select("id,version_number,created_at,created_by,approved_at,snapshot").eq("booking_id",id).order("version_number",{ascending:false}).limit(20).retry(false).abortSignal(signal)),
  ])
  if(eventResult.error||agencyResult.error||revisionResult.error||!Array.isArray(revisionResult.data))return unavailable()
  const versions=revisionResult.data
  if(versions.some(v=>!eventArtistId(v?.id)))return unavailable()
  const versionIds=versions.map(v=>v.id)
- const historyUnavailable={data:null,error:true}
  const [signatureResult,ledgerResult]=versionIds.length?await Promise.all([
-  withRequestDeadline(4200,signal=>db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,recipient_email,created_at,status")
-   .in("agreement_version_id",versionIds).order("created_at",{ascending:false}).limit(30).retry(false).abortSignal(signal)).catch(()=>historyUnavailable),
-  withRequestDeadline(4200,signal=>db.from("administration_contract_signing_requests" as never).select("document_id,document_version,status,envelope_id,signed_pdf_path")
-   .eq("document_type","artist").in("document_id",versionIds).retry(false).abortSignal(signal)).catch(()=>historyUnavailable),
+  observe(signal=>db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,recipient_email,created_at,status")
+   .in("agreement_version_id",versionIds).order("created_at",{ascending:false}).limit(30).retry(false).abortSignal(signal)),
+  observe(signal=>db.from("administration_contract_signing_requests" as never).select("document_id,document_version,status,envelope_id,signed_pdf_path")
+   .eq("document_type","artist").in("document_id",versionIds).retry(false).abortSignal(signal)),
  ]):[{data:[],error:null},{data:[],error:null}]
  const isDate=(value:unknown):value is string=>typeof value==="string"&&Number.isFinite(Date.parse(value))
  const hasText=(value:unknown):value is string=>typeof value==="string"&&Boolean(value.trim())

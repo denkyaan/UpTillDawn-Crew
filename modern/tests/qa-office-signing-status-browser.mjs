@@ -28,6 +28,8 @@ const server=createServer(async(req,res)=>{
  catch{res.statusCode=404;res.end()}
 })
 await new Promise(r=>server.listen(port,'127.0.0.1',r))
+const bookingDeadlineOnly=process.env.UPT_AGREEMENT_BOOKING_DEADLINE_ONLY==='1'
+const retryLabels={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
 const copies={
  nl:['Status vernieuwen','Status tijdelijk niet beschikbaar. Probeer opnieuw.','Status bij ondertekeningsdienst: Ondertekend.','Het dossier is niet gewijzigd.'],
  fr:['Actualiser le statut','Statut temporairement indisponible. Réessayez.','Statut chez le service de signature: Signé.','Le dossier n’a pas été modifié.'],
@@ -53,7 +55,7 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let reads=0,writes=0,broken=true
+   let reads=0,writes=0,broken=true,holdBooking=bookingDeadlineOnly,held=0
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -75,6 +77,7 @@ try{
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     if(method!=='GET'&&!loc.pathname.includes('/rpc/'))writes++
+    if(holdBooking&&key==='admin_artist_bookings'&&loc.searchParams.get('select')?.includes('agreement_payment_terms')){held++;return}
     if(!broken&&key==='admin_artist_agreement_signature_requests')return r.fulfill({status:503,headers,json:{message:'fixture unavailable'}})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?false:key==='upt_can_manage_administration'?true:
@@ -99,6 +102,26 @@ try{
    await evidence?.start(page)
    await page.goto(path,{waitUntil:'domcontentloaded'})
    const [heading,missing,history,newDraft,prepared,prepare]=draftCopies[locale]
+   if(bookingDeadlineOnly){
+    const retry=page.getByRole('alert').getByRole('link',{name:retryLabels[locale],exact:true})
+    await retry.waitFor()
+    assert.equal(page.url(),path)
+    assert.equal(held,1)
+    assert.equal(await page.getByRole('heading',{name:heading,exact:true}).count(),0)
+    await evidence?.finish(page)
+    holdBooking=false
+    broken=false
+    await evidence?.start(page)
+    await retry.click()
+    await page.getByRole('heading',{name:heading,exact:true}).waitFor()
+    await page.getByRole('button',{name:newDraft,exact:true}).waitFor()
+    assert.equal(page.url(),path)
+    assert.equal(writes,0)
+    assert.equal(reads,0)
+    await evidence?.finish(page)
+    console.log(JSON.stringify({locale,mobile,heldBookingReleased:true,samePortal:true,savedLedgerUnchanged:true}))
+    continue
+   }
    await page.getByRole('heading',{name:heading,exact:true}).waitFor()
    await page.getByText(missing,{exact:true}).first().waitFor()
    await page.getByRole('status').filter({hasText:history}).waitFor()
