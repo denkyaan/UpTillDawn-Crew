@@ -32,9 +32,9 @@ const row={id:tx,type:'transaction',relationships:{account:{data:{type:'account'
 
 async function invoke({method='POST',body=JSON.stringify({accountId:account}),headers={},status,
  managed=config,accounts=[{type:'account',id:account,attributes:{iban:'not returned'}}],
- moves=[row],next=null,receipt={inserted:1,skipped:0},rpcError,tokenResponse,accountsResponse}={}){
+ moves=[row],next=null,receipt={inserted:1,skipped:0},rpcError,tokenResponse,accountsResponse,write}={}){
  const calls=[],writes=[]
- const db={async rpc(name,args){writes.push([name,args]);return {data:receipt,error:rpcError}}}
+ const db={rpc(name,args){writes.push([name,args]);return write?write():Promise.resolve({data:receipt,error:rpcError})}}
  globalThis.pontoRouteFixture={access:status?{ok:false,status}:{ok:true,db},settings:async(client,provider)=>{
   assert.equal(client,db);assert.equal(provider,'banking');return managed
  }}
@@ -141,4 +141,19 @@ test('Original Ponto skips the import when the next page cursor did not advance'
   assert.deepEqual(result.writes,[])
   assert.equal(result.calls.length,3)
  }
+})
+
+test('Original Ponto times out one unconfirmed import without resending the SQL operation',async t=>{
+ let abort,allowRetry
+ const pending={retry(enabled){allowRetry=enabled;return pending},abortSignal(signal){abort=signal;return pending},then(){return new Promise(()=>{})}}
+ const original=setTimeout
+ globalThis.setTimeout=(fn,ms,...args)=>original(fn,ms===8000?10:ms,...args)
+ t.after(()=>{globalThis.setTimeout=original})
+ const r=await invoke({write:()=>pending})
+ assert.equal(r.status,503)
+ assert.deepEqual(r.body,{error:'unexpected_import_result'})
+ assert.equal(allowRetry,false)
+ assert.equal(abort.aborted,true)
+ assert.equal(r.writes.length,1)
+ assert.equal(r.calls.length,3)
 })

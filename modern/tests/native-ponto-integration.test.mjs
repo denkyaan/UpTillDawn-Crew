@@ -200,3 +200,25 @@ test("abandoning a prepared Ponto page never starts the import",async t=>{
  assert.deepEqual(f.calls.map(x=>x.name),["upt_can_manage_integrations","upt_integration_credentials"])
  assert.equal(net.seen.length,3)
 })
+
+test('Ponto import exits on a missing receipt without retrying the pending bank entry',async t=>{
+ const fixture=await makeFixture(),net=network()
+ const rpc=fixture.db.rpc
+ let attempts=0,abort,allowRetry
+ fixture.db.rpc=(name,args)=>{
+  if(name!=='upt_admin_import_bank_statement_transactions')return rpc(name,args)
+  attempts++
+  const pending={retry(enabled){allowRetry=enabled;return pending},abortSignal(signal){abort=signal;return pending},then(){return new Promise(()=>{})}}
+  return pending
+ }
+ const normal=setTimeout
+ globalThis.setTimeout=(fn,ms,...args)=>normal(fn,ms===8000?10:ms,...args)
+ t.after(()=>{net.restore();globalThis.setTimeout=normal})
+ const response=await nativePontoPost(fixture.db,request({accountId:account}),env)
+ assert.equal(response.status,503)
+ assert.deepEqual(await response.json(),{error:'unexpected_import_result'})
+ assert.equal(allowRetry,false)
+ assert.equal(abort.aborted,true)
+ assert.equal(attempts,1)
+ assert.equal(net.seen.length,3)
+})

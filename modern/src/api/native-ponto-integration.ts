@@ -16,6 +16,7 @@ const response=(body:unknown,status=200)=>Response.json(body,{status,headers:{
  "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"
 }})
 const preparationDeadlineMs=7000
+const importReceiptDeadlineMs=8000
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 function errorResponse(error:unknown){
  const reason=error instanceof Error?error.message:"ponto_unavailable"
@@ -81,7 +82,7 @@ export async function nativePontoPost(db:Db,request:Request,env:Env):Promise<Res
  if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
   return response({error:"invalid_request"},415)
  let body:unknown
- try{body=await readStrictJson(request,256)}
+ try{body=await readStrictJson(request,256,{signal:request.signal,timeoutMs:4000})}
  catch(error){return response({error:"invalid_request"},
   error instanceof Error&&error.message==="too_large"?413:400)}
  if(!body||typeof body!=="object"||Array.isArray(body))
@@ -102,7 +103,11 @@ export async function nativePontoPost(db:Db,request:Request,env:Env):Promise<Res
   const page=await pontoBookedPage(token,data.accountId,typeof data.after==="string"?data.after:null)
   request.signal.throwIfAborted()
   if(!page.rows.length)return response({inserted:0,skipped:0,nextCursor:page.nextCursor})
-  const {data:result,error}=await db.rpc("upt_admin_import_bank_statement_transactions",{p_rows:page.rows})
+  const imported=await withRequestDeadline(importReceiptDeadlineMs,signal=>singleIntegrationRead(
+   db.rpc("upt_admin_import_bank_statement_transactions",{p_rows:page.rows}),signal),request.signal)
+   .catch(()=>null)
+  if(!imported)return response({error:"unexpected_import_result"},503)
+  const {data:result,error}=imported
   if(error)return response({error:error.code==="23505"?"conflicting_transaction":
    error.code==="42501"?"access_denied":"import_rejected"},
    error.code==="23505"?409:error.code==="42501"?403:422)
