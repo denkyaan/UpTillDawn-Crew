@@ -61,7 +61,7 @@ try{
     let value=key==='upt_current_session_context'||key==='upt_current_profile'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
      key==='upt_current_effective_role'?'admin':key==='upt_my_portal_assignments'?[{portal:'administration',role:'admin',approved:true,revoked_at:null}]:
-     key==='events'?[{id:event,name:'Fixture event',status:'published'}]:
+     key==='events'?[{id:event,name:'Fixture event',status:'published',start_at:'2034-01-01T10:00:00Z',end_at:'2034-01-01T12:00:00Z'}]:
      key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture event workplace',is_active:true}]:
      key==='event_guestlist_entries'&&readMode!=='empty'?
        [{id:'693ee24d-b568-4733-adc1-abdc6488adac',event_id:readMode==='wrong-event'?workplace:event,name:'Fixture new guest',entry_type:'guest',spots_total:1,spots_checked_in:0,notes:null,source:'manual',source_document_name:null,last_checked_in_at:null,arrival_notified_at:null}]:

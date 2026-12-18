@@ -362,25 +362,37 @@ export function createRegisterCheckoutHandoff({actorId,scope,storage,locks,trans
   }catch{return false}
   finally{endTender()}
  }
- async function resolveInterruptedTender(returned:boolean):Promise<boolean>{
-  if(returned!==true||!locks||tenderStarting||tenderRelease)return false
-  try{
-   return await locks.request(tenderLock,{ifAvailable:true},held=>{
-    if(!held||pinned())return false
-    const marker=storage.getItem(tenderMarker)
-    if(marker===null)return true
-    if(marker!=='1')return false
-    storage.removeItem(tenderMarker)
-    return !tenderMarked()
-   })
-  }catch{return false}
+ // Limit only the wait for the browser to answer the lock request. An
+ // admitted operation keeps the lock until its own bounded I/O settles.
+ function withAvailableLock<T>(name:string,unavailable:T,operation:(held:Lock|null)=>T|Promise<T>):Promise<T>{
+  if(!locks)return Promise.resolve(unavailable)
+  const manager=locks
+  return new Promise<T>(resolve=>{
+   let expired=false
+   const deadline=setTimeout(()=>{expired=true;resolve(unavailable)},timeout)
+   void Promise.resolve().then(()=>manager.request(name,{ifAvailable:true},held=>{
+    if(expired)return unavailable
+    clearTimeout(deadline)
+    return operation(held)
+   })).then(resolve,()=>resolve(unavailable)).finally(()=>clearTimeout(deadline))
+  })
+ }
+ function resolveInterruptedTender(returned:boolean):Promise<boolean>{
+  if(returned!==true||!locks||tenderStarting||tenderRelease)return Promise.resolve(false)
+  return withAvailableLock(tenderLock,false,held=>{
+   if(!held||pinned())return false
+   const marker=storage.getItem(tenderMarker)
+   if(marker===null)return true
+   if(marker!=='1')return false
+   storage.removeItem(tenderMarker)
+   return !tenderMarked()
+  })
  }
  async function locked(operation:()=>Promise<RegisterCheckoutResult>):Promise<RegisterCheckoutResult>{
   if(!locks)return passive('unavailable')
   if(busy)return passive('busy')
   busy=true
-  try{return await locks.request(key,{ifAvailable:true},held=>held?operation():Promise.resolve(passive('busy')))}
-  catch{return passive('unavailable')}
+  try{return await withAvailableLock(key,passive('unavailable'),held=>held?operation():passive('busy'))}
   finally{busy=false}
  }
  async function bounded(operation:(signal:AbortSignal)=>Promise<Reply>):Promise<Reply|null>{

@@ -644,3 +644,46 @@ test('Next cannot clear a confirmed receipt or closure while storage ignores eit
   assert.equal(posts,1)
  }
 })
+
+test('a late register lock cannot leave the desk checking or write a stale sale', {timeout: 1000}, async () => {
+ const state=fake(),request=state.locks.request,c=scope()
+ let releaseLate, stall=true, checkout=0
+ state.locks.request=(name,options,visit)=>{
+  if(!stall)return request(name,options,visit)
+  return new Promise(resolve=>{releaseLate=async()=>resolve(await visit({name}))})
+ }
+ const desk=handoff(state,c,{checkout:async()=>{checkout++;return {status:'found',receipt:receipt('tokens')}},receipt:no},{timeout:25})
+ assert.equal((await desk.recover()).status,'unavailable')
+ const finishInitial=releaseLate
+ assert.equal((await desk.submit(order.tokens,true)).status,'unavailable')
+ const finishOldSale=releaseLate
+ assert.equal(checkout,0)
+ assert.equal(state.map.size,0)
+ stall=false
+ assert.equal((await desk.recover()).status,'empty')
+ await finishInitial()
+ await finishOldSale()
+ assert.equal(checkout,0)
+ assert.equal(state.map.size,0)
+ assert.equal((await desk.submit(order.tokens,true)).status,'confirmed')
+ assert.equal(checkout,1)
+})
+
+test('interrupted tender remains pinned when acquiring its local lock times out', {timeout: 1000}, async () => {
+ const state=fake(),request=state.locks.request,c=scope('bar')
+ const desk=handoff(state,c,{checkout:async()=>assert.fail('never replay tender'),receipt:no},{timeout:25})
+ const signal=new AbortController().signal
+ assert.equal(await desk.beginTender(signal),true)
+ assert.equal(desk.markTender(),true)
+ desk.endTender()
+ let finishLate
+ state.locks.request=(name,_options,visit)=>new Promise(resolve=>{finishLate=async()=>resolve(await visit({name}))})
+ assert.equal(await desk.resolveInterruptedTender(true),false)
+ assert.deepEqual([...state.map.values()],['1'])
+ await finishLate()
+ assert.deepEqual([...state.map.values()],['1'])
+ state.locks.request=request
+ assert.equal((await desk.recover()).status,'tender-recovery')
+ assert.equal(await desk.resolveInterruptedTender(true),true)
+ assert.equal((await desk.recover()).status,'empty')
+})

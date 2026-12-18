@@ -72,12 +72,31 @@ try{
    const page=await context.newPage()
    page.setDefaultTimeout(5000)
    await evidence?.start(page)
+   await page.clock.install()
+   await page.addInitScript(()=>{
+    if(sessionStorage.getItem('lock-delay-tested'))return
+    const request=navigator.locks.request
+    navigator.locks.request=function(name,options,visit){
+     navigator.locks.request=request
+     sessionStorage.setItem('lock-delay-tested','yes')
+     return new Promise(resolve=>{window.finishFixtureDeskLock=()=>resolve(visit({name}))})
+    }
+   })
    await page.goto(origin+'/?station='+station+'&locale='+locale)
    const button=(name)=>page.getByRole('button',{name,exact:typeof name==='string'})
    const tile=station==='tokens'?button(/10[.,]00/):button(/^Fixture item/)
    const beforeTender=()=>button(station==='tokens'?pay:station==='bar'?verifyBar:cash)
    const attempts=()=>page.evaluate(()=>Number(sessionStorage.getItem('attempts')))
    const receipt=page.locator('[data-staff-'+(station==='tokens'?'token':station)+'-receipt]')
+   await page.waitForFunction(()=>typeof window.finishFixtureDeskLock==='function')
+   await page.clock.fastForward(8_100)
+   await button(retry).waitFor()
+   assert.equal(await tile.count(),0,'catalogue is not ready before the lock can be checked')
+   assert.equal(await attempts(),0)
+   await button(retry).click()
+   await tile.waitFor()
+   await page.evaluate(()=>window.finishFixtureDeskLock())
+   assert.equal(await attempts(),0,'late lock reply must not send a sale')
    await tile.click()
    await page.evaluate(()=>sessionStorage.setItem('reprice','yes'))
    await beforeTender().click()
