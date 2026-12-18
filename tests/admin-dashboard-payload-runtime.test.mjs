@@ -30,7 +30,7 @@ const shift=()=>({id:'shift',user_id:'crew',event_id:'ev',workplace_id:'bar',sch
 const session=()=>({id:'session',user_id:'crew',event_id:'ev',shift_id:'shift',started_at:iso(-600000)})
 const staff={id:'crew',role:'staff',full_name:'Fixture crew'}
 
-async function render(overrides={},office=false){
+async function render(overrides={},office=false,signal=AbortSignal.timeout(15000)){
  const queries=[]
  const db={rpc:source=>builder(source),from:source=>builder(source)}
  function builder(source){
@@ -47,12 +47,12 @@ async function render(overrides={},office=false){
  const page=moduleAt('app/(app)/admin/page.tsx',{
   '@/lib/server-locale':{requestUiLocale:async()=>'nl'},
   '@/lib/events/operational-clock':{operationalClock:()=>''},
-  '@/lib/browser-timeout-signal':{browserTimeoutSignal:()=>AbortSignal.timeout(15000)},
+  '@/lib/browser-timeout-signal':{browserTimeoutSignal:()=>signal},
   '@/lib/request-deadline':{withRequestDeadline:(_,load)=>load(AbortSignal.timeout(3500))},
   '@/lib/admin-dashboard-workspace':workspace,
   '@/lib/events/event-command-navigation':{eventCommandPath:(portal,id)=>'/'+portal+'/events/'+id},
   '@/lib/admin-dashboard-timing':{dashboardTimestamp:()=>performance.now()},
-  '@/lib/administration/bounded-queries':moduleAt('lib/administration/bounded-queries.ts'),
+  '@/lib/admin-dashboard-query-observations':moduleAt('lib/admin-dashboard-query-observations.ts'),
   '@/lib/admin-dashboard-observations':observations,
   'next/navigation':{redirect:()=>{throw Error('unexpected redirect')}},
   'next/link':anchor,
@@ -132,4 +132,20 @@ test('a first-use checklist requires confirmation that no historical event exist
  }
  const {html}=await render({historicalEventCheck:known([])})
  assert.match(html,/<first-use/)
+})
+
+test('a non-cooperative primary read cannot suppress confirmed events and actions on the rendered page',{timeout:1500},async()=>{
+ const deadline=new AbortController()
+ const lookup={then(){setImmediate(()=>deadline.abort())}}
+ const incident={id:'help',event_id:'ev',workplace_id:'bar',message:'Fixture urgent incident',status:'open',urgency:'urgent',created_at:iso(-60000)}
+ const {html}=await render({
+  task_assignments:lookup,
+  events:known([activeEvent()]),
+  incidents:known([incident]),
+ },false,deadline.signal)
+ assert.match(html,/Fixture event/)
+ assert.match(html,/Fixture urgent incident/)
+ assert.match(html,/Open taaktoewijzingen: status niet beschikbaar/)
+ assert.match(html,/data-admin-overview-partial/)
+ assert.doesNotMatch(html,/Geen directe acties vereist/)
 })
