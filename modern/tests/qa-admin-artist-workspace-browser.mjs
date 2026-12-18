@@ -3,8 +3,16 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {decode} from '../../lib/migration/wire.ts'
 import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const draftOnly=process.env.UPT_AGREEMENT_DRAFT_RECOVERY_ONLY==='1'
+const draftCopy={
+ nl:['Nieuwe conceptversie vastleggen','Opslaan niet bevestigd. Controleer eerst of de conceptversie in de lijst staat.','Contractversies herladen'],
+ fr:['Enregistrer une version du projet','Enregistrement non confirmé. Vérifiez d’abord si le projet figure dans la liste.','Recharger les versions du contrat'],
+ en:['Save new draft version','Save not confirmed. First check whether the draft version appears in the list.','Reload agreement versions'],
+ de:['Neue Entwurfsversion speichern','Speichern nicht bestätigt. Prüfe zuerst, ob der Entwurf in der Liste steht.','Vertragsversionen neu laden'],
+}
 const signingOnly=process.env.UPT_SIGNING_RECOVERY_ONLY==='1'
 const signingCopy={
  nl:['De ondertekenstatus kon niet worden gecontroleerd. Er is niets verzonden.','Opnieuw proberen','Verzending is nog geblokkeerd.'],
@@ -61,8 +69,8 @@ const clockOnly=process.env.UPT_OFFICE_EVENT_CLOCK_ONLY==='1'
 const port=clockOnly?55433:55431, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
-const evidence=(signingOnly||registerOnly)&&!malformedRegisterBefore?observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,
- fixture:signingOnly?'event-signing-preflight-recovery':'artist-register-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
+const evidence=(draftOnly||signingOnly||registerOnly)&&!malformedRegisterBefore?observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,
+ fixture:draftOnly?'artist-agreement-draft-recovery':signingOnly?'event-signing-preflight-recovery':'artist-register-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
  outputDirectory:process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}):null
 
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
@@ -93,6 +101,7 @@ try {
  let bookingId=existingBookingId
  const foreign='e7253bbc-eedc-4c62-9cd9-a4ca2cee8a08', version='d23526bc-fd6a-4b6c-b703-210227d243eb'
  const create='app/(app)/portals/administration/modules/artists/new/page.tsx#createBooking'
+ const snapshotAction='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#snapshotAgreement'
  const terms='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#saveTerms'
  const path='/events/'+eventId+'/command'
  const view=(stage,id=bookingId)=>path+'?artists='+stage+(['booking','agreement','notes','contacts','signing'].includes(stage)?'&booking='+id:'')+(stage==='signing'?'&version='+version:'')
@@ -116,7 +125,9 @@ try {
    const historyReads=[]
    let catalogueHold='',catalogueReads=0,contactHold='',contactReads=0
    let noteMode='initial',noteReads=0,noteWrites=0,signingScopeOutage=signingOnly,signingMode='outage',signingReads=0
-   const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:contactOptionsOnly?version:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z'}
+   let draftRequests=0,draftScope='',draftRelease,draftEntered,draftRows=[]
+   const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:contactOptionsOnly?version:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z',
+    ...(draftOnly?{agency_contact_id:version,fee_amount:75,performance_at:record.startAt,status:'negotiating',rider_notes:'Fixture rider',agreement_payment_terms:'After show',agreement_cancellation_terms:'Two weeks',agreement_liability_terms:'Applies',agreement_governing_law:'BE'}:{})}
    const fakeDb={
     auth:{getUser:async()=>({data:{user:actor},error:null})},
     rpc:async key=>key==='upt_current_session_context'?{data:[profile],error:null}:key==='upt_is_admin'?{data:true,error:null}:{data:[],error:null},
@@ -160,6 +171,23 @@ try {
     }
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
+     if(draftOnly&&action===snapshotAction){
+      draftRequests++
+      const req=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
+      const body=await req.formData()
+      assert.equal(body.get('_id'),snapshotAction)
+      const [form]=decode(JSON.parse(body.get('_args')),body)
+      assert.equal(form.get('id'),bookingId)
+      assert.equal(form.get('admin_artist_event'),draftScope==='admin'?eventId:null)
+      if(draftRequests===1){
+       draftEntered.resolve()
+       await draftRelease.promise
+       return r.fulfill({status:503,json:{error:'fixture confirmation lost',code:'agreement_snapshot_unavailable'}})
+      }
+      draftRows=[{id:version,version_number:7,created_at:'2026-12-05T10:00:00Z',approved_at:null,created_by:actorId,snapshot:{}}]
+      const redirect=draftScope==='admin'?view('agreement'):'/portals/administration/modules/artists/'+bookingId+'/agreement'
+      return r.fulfill({json:{redirect}})
+     }
      assert.ok([create,terms].includes(action),action)
      const req=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
      const reply=await (action===create?finalAdminDetailsResponse(req,fakeDb,action):finalAgreementsResponse(req,fakeDb,action))
@@ -247,7 +275,8 @@ try {
      key==='upt_event_readiness_details'?{missingResponsibles:[],missingBriefings:[],missingOpeningChecklists:[]}:
      key==='events'?(officeEventMode==='no-events'?[]:(clockOnly?[record,summerRecord,archivedRecord].filter(row=>!(row.status==='archived'&&loc.searchParams.get('status')==='neq.archived')):[record]).map(eventRow)):
      key==='admin_artist_bookings'&&id!=='eq.'+foreign?[book]:
-     key==='admin_artist_agreement_versions'?[{id:version,version_number:1,created_at:'2026-12-05T10:00:00Z',approved_at:'2026-12-05T11:00:00Z',created_by:actorId,snapshot:{}}]:[]
+     key==='admin_counterparties'&&draftOnly?[{name:'Fixture agency',email:'agency@example.invalid'}]:
+     key==='admin_artist_agreement_versions'?(draftOnly?draftRows:[{id:version,version_number:1,created_at:'2026-12-05T10:00:00Z',approved_at:'2026-12-05T11:00:00Z',created_by:actorId,snapshot:{}}]):[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json)){
      if(!json.length)return r.fulfill({status:406,json:{code:'PGRST116',details:'The result contains 0 rows'},headers})
      json=json[0]
@@ -261,6 +290,41 @@ try {
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
+   if(draftOnly){
+    const [label,warning,reload]=draftCopy[locale]
+    for(const [scope,target] of [['admin',view('agreement')],['office','/portals/administration/modules/artists/'+bookingId+'/agreement']]){
+     draftScope=scope;draftRequests=0;draftRows=[];draftRelease=Promise.withResolvers();draftEntered=Promise.withResolvers()
+     await evidence?.start(page)
+     await page.goto(origin+target,{waitUntil:'domcontentloaded'})
+     await page.getByRole('heading',{name:words[2],exact:true}).waitFor()
+     const button=page.getByRole('button',{name:label,exact:true})
+     await click(button)
+     await draftEntered.promise
+     assert.equal(await button.isDisabled(),true)
+     assert.equal(await button.locator('xpath=ancestor::form').getAttribute('aria-busy'),'true')
+     // A second submit while pending must not issue another action.
+     await button.locator('xpath=ancestor::form').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+     draftRelease.resolve()
+     const alert=page.getByRole('alert').filter({hasText:warning})
+     await alert.waitFor()
+     assert.equal(await button.isDisabled(),true)
+     assert.equal(draftRequests,1)
+     assert.equal(page.url(),origin+target)
+     const link=page.getByRole('link',{name:reload,exact:true})
+     assert.equal(await link.getAttribute('href'),target)
+     await click(link)
+     await button.waitFor()
+     assert.equal(await button.isEnabled(),true)
+     assert.equal(draftRequests,1)
+     await click(button)
+     await page.locator('li strong').getByText('7',{exact:true}).waitFor()
+     assert.equal(page.url(),origin+target)
+     assert.equal(draftRequests,2)
+     await evidence?.finish(page)
+     console.log(JSON.stringify({locale,mobile,scope,duplicatePendingBlocked:true,unconfirmedReadBack:true,explicitRetryVerified:true}))
+    }
+    continue
+   }
    if(signingOnly){
     const [message,retry,blocked]=signingCopy[locale]
     const target=origin+view('signing')
