@@ -12,6 +12,7 @@ import { withRequestDeadline } from '@/lib/request-deadline'
 import { operationalWriteOutcome } from '@/lib/crew-operational-write-receipt'
 
 const qrDeadlineMs = 15_000
+const qrConfirmationUnconfirmed = 'confirmation_unconfirmed'
 
 export default function QrShiftRequest({ initialLocale = 'nl' }: { initialLocale?: SupportedUiLocale } = {}) {
   const s = useMemo(() => createClient(), [])
@@ -66,7 +67,7 @@ export default function QrShiftRequest({ initialLocale = 'nl' }: { initialLocale
           ? s.rpc('upt_confirm_shift', { p_shift: item.id })
           : s.rpc('upt_acknowledge_briefing', { p_briefing: item.id })).retry(false).abortSignal(signal)).catch(()=>null)
         const outcome=operationalWriteOutcome(confirmation,null)
-        if(outcome==='unconfirmed'){setError('confirmation_unconfirmed');return}
+        if(outcome==='unconfirmed'){setError(qrConfirmationUnconfirmed);return}
         if(outcome==='rejected')throw confirmation?.error
       }
       // Recovery may include the draft reason but never a contact decision or remote submission.
@@ -101,7 +102,7 @@ export default function QrShiftRequest({ initialLocale = 'nl' }: { initialLocale
     {busy && <p role="status">{t.loading}</p>}
 
     {!busy && (error || mustCheck) && <section role="alert" className="space-y-3 rounded-xl border border-red-500 p-4">
-      <p>{mustCheck ? (result ? t.unresolved : t.uncertain) : error === 'unavailable' ? t.unavailable : error === 'confirmation_unconfirmed' ? t.uncertain : error}</p>
+      <p>{mustCheck ? (result ? t.unresolved : t.uncertain) : error === 'unavailable' ? t.unavailable : error === qrConfirmationUnconfirmed ? t.uncertain : error}</p>
       <button type="button" className="rounded-lg border px-3 py-2" onClick={() => perform({ recovery: true })}>{t.retry}</button>
       <Link className="ml-3 underline" href="/operations">{t.openHours}</Link>
     </section>}
