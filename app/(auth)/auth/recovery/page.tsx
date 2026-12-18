@@ -1,4 +1,5 @@
 import Image from 'next/image'
+import Link from 'next/link'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 
@@ -24,6 +25,9 @@ export default async function RecoveryGatePage({ searchParams }: Props) {
           <p className="text-sm text-muted-foreground text-center">
             Deze herstel-link is onvolledig. Vraag een nieuwe wachtwoordherstelmail aan.
           </p>
+          <Button variant="outline" className="mt-4 h-11 w-full rounded-xl" asChild>
+            <Link href="/forgot-password">Wachtwoord herstellen</Link>
+          </Button>
         </CardContent>
       </Card>
     )

@@ -1,4 +1,5 @@
 import Image from 'next/image'
+import Link from 'next/link'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 
@@ -58,6 +59,14 @@ export default async function ConfirmGatePage({ searchParams }: Props) {
           <p className="text-center text-sm text-muted-foreground">
             Deze bevestigingslink is onvolledig of ongeldig. Vraag indien nodig een nieuwe e-mail aan.
           </p>
+          {(type === 'email' || type === 'signup') && (
+            <Button variant="outline" className="mt-4 h-11 w-full rounded-xl" asChild>
+              <Link href="/verify-email">Verificatiemail opnieuw versturen</Link>
+            </Button>
+          )}
+          <Button variant="outline" className="mt-4 h-11 w-full rounded-xl" asChild>
+            <Link href="/login">Terug naar inloggen</Link>
+          </Button>
         </CardContent>
       </Card>
     )

@@ -11,7 +11,8 @@ const loader=registerHooks({resolve(id,context,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
  return next(id,context)
 }})
-const {useEventLifecycleSubmit}=await import(source).finally(()=>loader.deregister())
+// This fixture runs only the submit adapter with the stub above, not a React render.
+const {useEventLifecycleSubmit: mountSubmitFixture}=await import(source).finally(()=>loader.deregister())
 
 function fixture(t,state={pending:false}){
  globalThis[slot]=state
@@ -24,7 +25,7 @@ test('archive and restore submit the current form once and keep authoritative su
   const form=new FormData()
   form.set('eventId','fixture-event')
   let count=0
-  const flow=useEventLifecycleSubmit('nl',operation,async (previous,next)=>{
+  const flow=mountSubmitFixture('nl',operation,async (previous,next)=>{
    assert.deepEqual(previous,{error:null})
    assert.equal(next,form)
    count++
@@ -39,7 +40,7 @@ test('archive and restore submit the current form once and keep authoritative su
 
 test('in-flight transitions expose the busy lock',t=>{
  fixture(t,{pending:true})
- const flow=useEventLifecycleSubmit('nl','archive',()=>assert.fail('never submitted'))
+ const flow=mountSubmitFixture('nl','archive',()=>assert.fail('never submitted'))
  assert.equal(flow.pending,true)
  assert.equal(flow.locked,true)
 })
@@ -51,14 +52,14 @@ for(const [locale,pattern] of Object.entries({nl:/niet worden bevestigd/i,en:/wa
   for(const respond of [async()=>undefined,async()=>({unconfirmed:true,error:'server detail'}),async()=>({error:12}),
    async()=>{throw new Error('fixture transport disconnected')} ]){
    let count=0
-   const flow=useEventLifecycleSubmit(locale,'archive',(...args)=>{count++;return respond(...args)})
+   const flow=mountSubmitFixture(locale,'archive',(...args)=>{count++;return respond(...args)})
    const receipt=await flow.action(flow.state,form)
    assert.equal(receipt.unconfirmed,true)
    assert.match(receipt.error,pattern)
    assert.equal(await flow.action(receipt,form),receipt)
    assert.equal(count,1)
    globalThis[slot].state=receipt
-   assert.equal(useEventLifecycleSubmit(locale,'archive',()=>assert.fail('never submitted')).locked,true)
+   assert.equal(mountSubmitFixture(locale,'archive',()=>assert.fail('never submitted')).locked,true)
    delete globalThis[slot].state
   }
  })
@@ -67,13 +68,13 @@ for(const [locale,pattern] of Object.entries({nl:/niet worden bevestigd/i,en:/wa
 test('a known rejection uses the requested UI language and remains editable',async t=>{
  fixture(t)
  for(const operation of ['archive','restore']){
-  const flow=useEventLifecycleSubmit('en',operation,async()=>({error:'fixture server decline'}))
+  const flow=mountSubmitFixture('en',operation,async()=>({error:'fixture server decline'}))
   const result=await flow.action(flow.state,new FormData())
   assert.equal(result.unconfirmed,undefined)
   assert.equal(typeof result.error,'string')
   assert.notEqual(result.error,'fixture server decline')
   globalThis[slot].state=result
-  assert.equal(useEventLifecycleSubmit('en',operation,()=>assert.fail('never submitted')).locked,false)
+  assert.equal(mountSubmitFixture('en',operation,()=>assert.fail('never submitted')).locked,false)
   delete globalThis[slot].state
  }
 })
