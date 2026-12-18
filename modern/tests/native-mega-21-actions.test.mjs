@@ -1,5 +1,6 @@
 import test from "node:test"
 import {assetMaintenanceFields} from '../../lib/administration/asset-maintenance-clock.ts'
+import {inventoryBatchRowRequest} from "../../lib/administration/inventory-batch-outcome.ts"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {decode,encode} from "../../lib/migration/wire.ts"
@@ -737,3 +738,48 @@ test('general promotion removal needs the exact void receipt and keeps the selec
   assert.deepEqual(calls,[["from","task_assignments"],["rpc",rpc,{p_assignment:task}]])
  }
 })
+
+for(const scenario of ["confirmed","confirmed-empty","interrupted"]){
+ test("Main inventory receipt proof stays read-only and distinguishes "+scenario,async t=>{
+  const [name,fields,rpc]=people[4]
+  const {db,calls}=fixture()
+  const signals=[],tables=[]
+  const cancel=new AbortController()
+  let release
+  t.mock.method(globalThis,"fetch",()=>{throw Error("Network forbidden in this fixture")})
+  db.from=table=>{
+   tables.push(table)
+   assert.ok(["admin_financial_lines","admin_inventory_receipts"].includes(table))
+   const areLines=table==="admin_financial_lines",rowRequest=inventoryBatchRowRequest(receiptRequest,workplace,task)
+   const result={data:areLines?[{id:workplace,document_id:event}]:scenario==="confirmed-empty"?[]:[
+    {request_id:rowRequest,line_id:workplace,item_id:task,quantity:2,received_by:user}
+   ],error:null}
+   const q={select:()=>q,
+    eq:(column,value)=>{assert.deepEqual([column,value],areLines?["document_id",event]:["received_by",user]);return q},
+    in:(column,value)=>{assert.deepEqual([column,value],areLines?["id",[workplace]]:["request_id",[rowRequest]]);return q},
+    retry:enabled=>{assert.equal(enabled,false);return q},
+    abortSignal:signal=>{signals.push(signal);return q},
+    then:(success,failure)=>{
+     if(areLines&&scenario==="interrupted")return new Promise(resolve=>{
+      release=()=>resolve(result);queueMicrotask(()=>cancel.abort())
+     }).then(success,failure)
+     return Promise.resolve(result).then(success,failure)
+    },
+   }
+   return q
+  }
+  const action=new Request(request(name,{...fields,intent:"check"}),{signal:cancel.signal})
+  const response=await megaPeopleResponse(action,db,id(name))
+  release?.()
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get("cache-control"),"private, no-store")
+  const body=await response.json()
+  assert.equal(body.refresh,false)
+  assert.deepEqual(decode(body.value,new FormData()),scenario==="confirmed"?{ok:true,count:1,code:null}:
+   {ok:false,count:0,code:scenario==="confirmed-empty"?"not_found":"unknown"})
+  assert.deepEqual(tables,["admin_financial_lines","admin_inventory_receipts"])
+  assert.equal(signals.length,2)
+  assert.ok(signals.every(s=>s===signals[0]&&s.aborted===(scenario==="interrupted")))
+  assert.equal(calls.filter(x=>x[1]===rpc).length,0)
+ })
+}
