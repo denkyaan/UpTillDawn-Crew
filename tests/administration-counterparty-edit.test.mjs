@@ -62,7 +62,7 @@ test('counterparty pagination preserves filters and uses deterministic database 
  const source=readFileSync('app/(app)/portals/administration/counterparties/page.tsx','utf8')
  assert.ok(source.includes(".order('name').order('id').range(offset,offset+pageSize)"))
  assert.ok(source.includes('const hasNext=(data?.length??0)>pageSize'))
- assert.ok(source.includes('const rows=data?.slice(0,pageSize)'))
+ assert.ok(source.includes('const rows=error?[]:data?.slice(0,pageSize)'))
  assert.ok(source.includes('...(query?{q:query}:{})'))
  assert.ok(source.includes('...(kindFilter?{kind:kindFilter}:{})'))
  assert.ok(source.includes('href={pageHref(page+1)}'))
@@ -78,7 +78,9 @@ test('editing a counterparty retains the active search, kind and page context',(
 })
 
 test('counterparty edit lookup failures are visible rather than silently hidden',()=>{
- assert.ok(counterparties.includes('const selectedError=Boolean(selectedId&&selected?.error)'))
+ assert.match(counterparties,/const selectedError=Boolean\(selectedId&&\(!selected\|\|selected.error/)
+ assert.match(counterparties,/!selectedError&&selected\?\.data&&<section/)
+ assert.match(counterparties,/\.retry\(false\)\.abortSignal\(signal\)\.maybeSingle\(\)/)
  assert.ok(counterparties.includes("selectedError?readState('record'):selectedId&&!selected?.data?readState('missing'):null"))
  assert.ok(counterparties.includes("selectedId&&!selected?.data"))
  assert.match(counterparties,/href=\{kind==='missing'\?pageHref\(page\):''\}/)

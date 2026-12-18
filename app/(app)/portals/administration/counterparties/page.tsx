@@ -3,6 +3,7 @@ import {eventArtistContactFormScope,eventArtistId,eventArtistWorkspacePath,event
 import {confirmPlatformInsert,confirmPlatformRow,PlatformOperationFailure,platformOperationCopy} from "@/lib/administration/platform-operation-receipts"
 import {administrationPageAccess} from "@/lib/administration/page-access"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {listPage,escapeLikeSearch} from "@/lib/list-query"
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
@@ -146,14 +147,19 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
  const requestedPage=listPage(params.page)
  const page=Math.min(requestedPage,100000)
  const offset=(page-1)*pageSize
- const {data,error}=await listQuery.order('name').order('id').range(offset,offset+pageSize)
+ const selectedId=typeof params.edit==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.edit)?params.edit.toLowerCase():null
+ const [listing,selected]=await Promise.all([
+  withRequestDeadline(6500,signal=>listQuery.order('name').order('id').range(offset,offset+pageSize).retry(false).abortSignal(signal)).catch(()=>null),
+  selectedId?withRequestDeadline(6500,signal=>db.from('admin_counterparties').select('id,name,kind,vat_number,enterprise_number,email,street_address,postal_code,city,country_code').eq('id',selectedId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null):null,
+ ])
+ const validContact=(row:unknown)=>Boolean(row&&typeof row==='object'&&'id' in row&&typeof row.id==='string'&&'name' in row&&typeof row.name==='string'&&'kind' in row&&['customer','supplier','both'].includes(String(row.kind)))
+ const data=listing?.data
+ const error=!listing||Boolean(listing.error)||!Array.isArray(data)||!data.every(validContact)
  const hasNext=(data?.length??0)>pageSize
- const rows=data?.slice(0,pageSize)
+ const rows=error?[]:data?.slice(0,pageSize)
  const pageHref=(target:number)=>root+(scope?'&':'?')+new URLSearchParams({...(query?{q:query}:{}),...(kindFilter?{kind:kindFilter}:{}),page:String(target)}).toString()
  const editHref=(id:string)=>root+(scope?'&':'?')+new URLSearchParams({...(query?{q:query}:{}),...(kindFilter?{kind:kindFilter}:{}),...(page>1?{page:String(page)}:{}),edit:id}).toString()
- const selectedId=typeof params.edit==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.edit)?params.edit:null
- const selected=selectedId?await db.from('admin_counterparties').select('id,name,kind,vat_number,enterprise_number,email,street_address,postal_code,city,country_code').eq('id',selectedId).maybeSingle():null
- const selectedError=Boolean(selectedId&&selected?.error)
+ const selectedError=Boolean(selectedId&&(!selected||selected.error||(selected.data!==null&&(!validContact(selected.data)||selected.data?.id!==selectedId))))
  const unavailableCopy={
   nl:{list:'Relaties konden niet worden geladen.',record:'De gekozen relatie kon niet worden geladen.',missing:'Deze relatie is niet meer beschikbaar.',back:'Terug naar de lijst'},
   fr:{list:'Impossible de charger les contacts.',record:'Impossible de charger le contact sélectionné.',missing:'Ce contact n’est plus disponible.',back:'Retour à la liste'},
@@ -188,7 +194,7 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
    {(params.error==='1'||params.error==='unconfirmed') && <p role="alert" className="mt-3 text-red-400">{params.error==='unconfirmed'?platformOperationCopy(locale).unknown:t.error}</p>}
   </section>
   {selectedError?readState('record'):selectedId&&!selected?.data?readState('missing'):null}
-  {selected?.data&&<section className="rounded-2xl border bg-card p-5">
+  {!selectedError&&selected?.data&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="mb-4 font-semibold">{t.edit}: {selected.data.name}</h2>
    <form key={selected.data.id} action={updateCounterparty} className="grid gap-3 sm:grid-cols-2">
     {context}

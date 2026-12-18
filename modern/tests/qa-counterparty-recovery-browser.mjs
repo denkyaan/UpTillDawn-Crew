@@ -31,6 +31,7 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
 }):null
 const paths=[adminAdministrationHref('admin-counterparties'),'/portals/administration/counterparties']
 const before=process.env.UPT_COUNTERPARTY_RECOVERY_BEFORE==='1'
+const stalled=process.env.UPT_COUNTERPARTY_STALLED_READS==='1'
 const labels={
  nl:['Relaties konden niet worden geladen.','De gekozen relatie kon niet worden geladen.','Opnieuw proberen','Deze relatie is niet meer beschikbaar.','Terug naar de lijst'],
  fr:['Impossible de charger les contacts.','Impossible de charger le contact sélectionné.','Réessayer','Ce contact n’est plus disponible.','Retour à la liste'],
@@ -47,7 +48,7 @@ try{
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   const writes=[]
-  let outage='', missing=false
+  let outage='', malformed='', missing=false
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -61,8 +62,14 @@ try{
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     const exact=key==='admin_counterparties'&&loc.searchParams.get('id')==='eq.'+contact
-    if(key==='admin_counterparties'&&outage===(exact?'record':'list'))
+    if(key==='admin_counterparties'&&outage===(exact?'record':'list')){
+     if(stalled)return
      return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+    }
+    if(key==='admin_counterparties'&&malformed===(exact?'record':'list')){
+     const json=exact?[{id:'96645fd1-9c0a-4355-9d26-e07fcbaa3962',kind:'supplier',name:'Wrong fixture'}]:{unexpected:[]}
+     return r.fulfill({status:200,json,headers})
+    }
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
@@ -96,7 +103,7 @@ try{
     const panel=kind=>page.locator('[data-counterparty-read-state="'+kind+'"]')
     const recover=async (target,kind,label)=>{
      const p=panel(kind),link=p.getByRole('link',{name:retry,exact:true})
-     await p.getByText(label,{exact:true}).waitFor()
+     await p.getByText(label,{exact:true}).waitFor({timeout:stalled?8500:12000})
      assert.equal(page.url(),target)
      assert.doesNotMatch(await p.textContent(),/PRIVATE/)
      outage=''
@@ -117,6 +124,15 @@ try{
     assert.equal(await edit.count(),0)
     await recover(editUrl,'record',recordError)
     assert.equal(await edit.locator('input[name="name"]').inputValue(),'Fixture Supplier')
+    malformed='record'
+    await goto(editUrl)
+    await panel('record').waitFor()
+    assert.equal(await edit.count(),0)
+    malformed='list'
+    await goto(target)
+    await panel('list').waitFor()
+    assert.equal(await list.count(),0)
+    malformed=''
     missing=true
     await goto(editUrl)
     const absent=panel('missing')

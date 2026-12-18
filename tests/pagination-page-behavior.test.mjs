@@ -177,3 +177,33 @@ test('an invalid inbox sample does not expose a bulk removal button or disable p
  assert.ok(!nodes.some(node=>typeof node.props?.action==='function'))
  assert.ok(nodes.some(node=>node.props?.href==='/portals/promotion/notifications?page=1&view=unread&scope=promotion'))
 })
+
+test('counterparty list survives a timed-out selected row without treating it as missing',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const {db,calls}=database('admin_counterparties'),from=db.from
+ let getSignal
+ const started=new Promise(resolve=>{getSignal=resolve})
+ db.from=name=>{
+  const query=from(name)
+  const next=()=>new Promise(()=>{})
+  return {
+   select(fields){return fields.includes('street_address')?this:query.select(fields)},
+   eq(key,value){assert.equal(key,'id');assert.equal(value,userId);return this},
+   retry(value){assert.equal(value,false);return this},
+   abortSignal(signal){getSignal(signal);return this},
+   maybeSingle:next,
+  }
+ }
+ const page=loadPage(directory+'administration/counterparties/page.tsx',db)
+ const rendering=page({searchParams:Promise.resolve({edit:userId,page:'2',kind:'supplier'})})
+ const signal=await started
+ await new Promise(resolve=>setImmediate(resolve)) // Let the independent list resolve first.
+ t.mock.timers.tick(6500)
+ assert.equal(signal.aborted,true)
+ const tree=await rendering
+ const nodes=elements(tree)
+ assert.ok(nodes.some(node=>node.props?.['data-counterparty-read-state']==='record'))
+ assert.ok(!nodes.some(node=>node.props?.['data-counterparty-read-state']==='missing'))
+ assert.match(renderedText(tree),/Item 50/)
+ assert.ok(calls.some(call=>call.method==='retry'&&call.args[0]===false))
+})
