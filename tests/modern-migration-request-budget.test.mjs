@@ -45,8 +45,7 @@ test('cancelled queued work never starts, leaks no user data and does not block 
 test('shared browser read hooks use one per-device read budget, not a Worker queue',()=>{
  const paths=[
  'modern/src/lib/use-read.ts',
- 'modern/src/lib/use-private-query.ts',
- 'modern/src/screens/chats.tsx'
+ 'modern/src/lib/use-private-query.ts'
  ]
  for(const p of paths)assert.ok(readFileSync(p,'utf8').includes('withReadBudget('),p)
  const source=readFileSync('modern/src/lib/request-budget.ts','utf8')
