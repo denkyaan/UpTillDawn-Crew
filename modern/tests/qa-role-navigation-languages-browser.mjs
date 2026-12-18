@@ -62,6 +62,8 @@ try{
     let response=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?signedUser:key==='upt_promotion_is_blocked'?false:key==='upt_my_portal_assignments'&&role==='promotion'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null}]:[]
     if(role==='promotion'){
      if(key==='upt_own_profile_details')response=[{...profile,home_address:'Fixture Street 42',email:signedUser.email}]
+     if(key==='upt_own_workplace_preference')response=promotionDesk
+     if(key==='upt_profile_workplace_options')response=[{id:promotionDesk,name:'Fictional floor'}]
      if(key==='upt_current_profile_completion')response=[{required:false,completed:true}]
      if(activePromotionShift&&key==='shifts')response=[{id:promotionDesk,event_id:promotionEvent,workplace_id:promotionDesk,
       scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2099-01-01T00:00:00Z',events:{name:'Fictional event'},workplaces:{name:'Fictional floor'}}]

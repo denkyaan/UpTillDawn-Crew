@@ -168,7 +168,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
   const emergencyByEvent=observeEventEmergencyRead(emergencyResult)
 
   const focusedArchiveId=archivedEvents.find(event=>event.id===params.event)?.id
-  const archiveCenter=user.isAdmin?<AdminOnly><ArchiveCenter workspace={workspace} locale={locale} focusedEventId={focusedArchiveId} events={archivedEvents.map(event=>({id:event.id,name:event.name,venue:event.venue,address:event.address,startAt:event.start_at,endAt:event.end_at,archivedAt:event.archived_at,archivedByName:event.archived_by?peopleById.get(event.archived_by)?.full_name||null:null,archiveReason:event.archive_reason,preArchiveStatus:event.pre_archive_status}))}/></AdminOnly>:null
+  const archiveCenter=user.isAdmin&&eventRead!==null?<AdminOnly><ArchiveCenter workspace={workspace} locale={locale} focusedEventId={focusedArchiveId} events={archivedEvents.map(event=>({id:event.id,name:event.name,venue:event.venue,address:event.address,startAt:event.start_at,endAt:event.end_at,archivedAt:event.archived_at,archivedByName:event.archived_by?peopleById.get(event.archived_by)?.full_name||null:null,archiveReason:event.archive_reason,preArchiveStatus:event.pre_archive_status}))}/></AdminOnly>:null
 
   return <main id="eventbeheer" className="scroll-mt-24 space-y-6 p-4 md:p-8">
     <div>
@@ -183,7 +183,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     {focusedArchiveId&&archiveCenter}
     {user.isAdmin&&<AdminOnly><ConfirmedWriteForm id="event-aanmaken" createAction={createEvent} messages={eventCreateCopy(locale)} timeoutMs={25000} submitLabel="EVENEMENT AANMAKEN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold disabled:opacity-50" className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
       <input type="hidden" name="event_workspace" value={workspace}/>
-      <FacebookEventField/>
+      <FacebookEventField locale={locale}/>
       <div className="rounded-xl border p-3">
         <p className="mb-3 text-sm font-semibold">Handmatige gegevens / fallback</p>
         <div className="grid gap-3">
