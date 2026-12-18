@@ -254,3 +254,60 @@ for(const runtime of ['original','Main']){
   }
  })
 }
+
+test('Original artist agreements keep approved Administration access, without treating unavailable assignments as revoked',async()=>{
+ const operations=['saveTerms','snapshotAgreement','prepareSignature','cancelSignaturePreparation','refreshSigning']
+ for(const name of operations){
+  for(const mode of ['unavailable','revoked']){
+   const f=fixture([])
+   f.user.isAdmin=false
+   f.user.realIsAdmin=false
+   let lookups=0
+   f.db.rpc=(rpc)=>{
+    assert.equal(rpc,'upt_my_portal_assignments')
+    lookups++
+    const query={
+     retry(active){assert.equal(active,false);return query},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
+     then(resolve,reject){
+      return Promise.resolve(mode==='unavailable'?response(null,{code:'FETCH_ERROR'}):response([
+       {portal:'administration',role:'administrative_staff',approved:true,revoked_at:date},
+      ])).then(resolve,reject)
+     }
+    }
+    return query
+   }
+   globalThis.artistAgreementFixture=f
+   try{
+    await assert.rejects(actions[name](form({booking_id:booking,version:'2'})),
+     {message:mode==='unavailable'?'Administration access temporarily unavailable':'REDIRECT:/portals'})
+    assert.equal(lookups,1)
+    assert.equal(f.queries(),0)
+    assert.deepEqual(f.seen,[])
+    assert.deepEqual(f.refresh,[])
+   }finally{delete globalThis.artistAgreementFixture}
+  }
+ }
+ const f=fixture([row(bookingTable,{id:booking},[['id',booking]])])
+ f.user.isAdmin=false
+ f.user.realIsAdmin=false
+ f.db.rpc=async name=>{
+  assert.equal(name,'upt_my_portal_assignments')
+  return response([{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}])
+ }
+ await execute('original','saveTerms',f,form(),redirect)
+ assert.equal(f.seen.length,1)
+})
+
+test('an Administration assignment alone cannot approve an artist agreement',async()=>{
+ const f=fixture([])
+ f.user.isAdmin=false
+ f.user.realIsAdmin=false
+ f.db.rpc=()=>assert.fail('Must not look up an agreement or elevated permission')
+ globalThis.artistAgreementFixture=f
+ try{
+  await assert.rejects(actions.approveAgreement(form()),{message:'REDIRECT:/portals'})
+  assert.equal(f.queries(),0)
+  assert.deepEqual(f.seen,[])
+ }finally{delete globalThis.artistAgreementFixture}
+})
