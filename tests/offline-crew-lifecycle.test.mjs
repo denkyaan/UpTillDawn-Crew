@@ -305,6 +305,44 @@ test('offline photo replay keeps an unconfirmed attachment and reuses its stored
  assert.deepEqual(await queue.queuedUploads(a),[])
 })
 
+test('offline photo acknowledgement recovers only when the upload status proves the exact object exists',async t=>{
+ const x=setup(t)
+ const file=new File(['synthetic image payload'],'local.png',{type:'image/png'})
+ const {id}=await queue.enqueueChatPhoto(a,'general','Foto',file)
+ let scanStatus
+ client.storage.from=bucket=>{
+  assert.equal(bucket,'chat-attachments')
+  return {
+   upload:async(path,_bytes,options)=>{
+    assert.equal(path,a+'/'+id+'.png')
+    assert.equal(options.upsert,false)
+    return {error:Error('Lost storage acknowledgement')}
+   },
+   list:async()=>({data:null,error:Error('Not yet visible')}),
+  }
+ }
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  if(name==='upt_upload_scan_status')return {...x.ok,data:scanStatus}
+  assert.equal(name,'upt_send_chat_photo_message_operation_v2')
+  assert.equal(args.p_operation,id)
+  return {...x.ok,data:receipt}
+ }
+ x.net.onLine=true
+ for(const result of ['unknown','infected']){
+  scanStatus=result
+  await assert.rejects(queue.synchronizeUploads(a),/UPLOAD_SYNC_FAILED/)
+  assert.equal((await queue.queuedUploads(a))[0].id,id)
+ }
+ assert.deepEqual(x.calls.map(([name])=>name),['upt_upload_scan_status','upt_upload_scan_status'])
+ scanStatus='pending'
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(await queue.queuedUploads(a),[])
+ const verify=['upt_upload_scan_status',{p_bucket:'chat-attachments',p_path:a+'/'+id+'.png'}]
+ assert.deepEqual(x.calls.slice(0,3),[verify,verify,verify])
+ assert.equal(x.calls[3][0],'upt_send_chat_photo_message_operation_v2')
+})
+
 test('a partial refresh keeps independent cached sections, and an authoritative empty refresh clears only its section',async t=>{
  const x=setup(t)
  await snapshots.saveOfflineBriefings(a,[{id:'briefing'}])
