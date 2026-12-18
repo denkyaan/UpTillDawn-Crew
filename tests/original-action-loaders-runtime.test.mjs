@@ -2,17 +2,29 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {existsSync,readFileSync,statSync} from 'node:fs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
-import {registerHooks} from 'node:module'
+import {createRequire,registerHooks} from 'node:module'
 import ts from 'typescript'
 
 const root=new URL('../',import.meta.url)
 const exts=['','.ts','.tsx','.js','/index.ts','/index.tsx']
 const emptyServerMarker='data:text/javascript,export%20%7B%7D'
+// When Node coverage suppresses CJS named export inference, bridge the
+// installed library's exact exports. Do not substitute any runtime behavior.
+const require=createRequire(import.meta.url)
+function commonJsBridge(id){
+ const names=Object.keys(require(id)).filter(name=>/^[A-Za-z_$][\w$]*$/.test(name)&&name!=='default')
+ return 'data:text/javascript,'+encodeURIComponent(
+  'import Actual from '+JSON.stringify(pathToFileURL(require.resolve(id)).href)+';export default Actual;'+
+  names.map((name,i)=>'const e'+i+'=Actual['+JSON.stringify(name)+'];export {e'+i+' as '+name+'};').join('')
+ )
+}
+const bridges=new Map(['react','@supabase/ssr','@supabase/supabase-js','next/cache','next/headers','next/navigation','next/server'].map(id=>[id,commonJsBridge(id)]))
 // Only module resolution is exercised. No server action is invoked.
 test('each real Next server-action loader resolves to the registered callable without network or execution', async t=>{
  const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('an action loader must not contact a service'))
  const hook=registerHooks({
   resolve(id,context,next){
+   if(bridges.has(id)&&context.parentURL?.startsWith(root.href)&&!context.parentURL.includes('/node_modules/'))return {url:bridges.get(id),shortCircuit:true}
    if(id==='server-only')return {url:emptyServerMarker,shortCircuit:true}
    if(id.startsWith('next/')){
     try{return next(id,context)}catch(error){
