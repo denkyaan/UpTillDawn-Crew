@@ -62,12 +62,13 @@ function fixture(steps,cancelData){
    const step=steps[index++]
    checked(()=>{assert.ok(step,'Unexpected query '+table);assert.equal(table,step.table)})
    const filters=[]
+   let readSignal
    const finish=()=>{
     checked(()=>{for(const f of step.filters)assert.ok(filters.some(a=>JSON.stringify(a)===JSON.stringify(f)),JSON.stringify({f,filters}))})
-    return response(step.data,step.error??null)
+    return step.resolve?step.resolve(readSignal):response(step.data,step.error??null)
    }
    const q={
-    select:()=>q,eq:(...args)=>{filters.push(args);return q},in:()=>q,is:()=>q,order:()=>q,limit:()=>q,
+    select:()=>q,retry(value){assert.equal(value,false);return q},abortSignal(value){readSignal=value;return q},eq:(...args)=>{filters.push(args);return q},in:()=>q,is:()=>q,order:()=>q,limit:()=>q,
     update(value){seen.push(['update',table,value]);return q},
     insert(value){seen.push(['insert',table,value]);return q},
     async maybeSingle(){return finish()},async single(){return finish()},
@@ -79,11 +80,12 @@ function fixture(steps,cancelData){
  return {user,db,seen,refresh,verifications,fixtureErrors,queries:()=>index,
   verify(client){assert.equal(client,db);return async value=>{verifications.push(value);return true}}}
 }
-async function execute(runtime,name,fixture,fd=form(),expected=null){
+async function execute(runtime,name,fixture,fd=form(),expected=null,unavailable=false){
  globalThis.artistAgreementFixture=fixture
  try{
   if(runtime==='original'){
    if(expected)await assert.rejects(actions[name](fd),{message:'REDIRECT:'+expected})
+   else if(unavailable)await assert.rejects(actions[name](fd),{name:'TimeoutError'})
    else await assert.rejects(actions[name](fd),error=>!error.message.startsWith('REDIRECT:')&&error.name!=='AssertionError')
    return
   }
@@ -95,9 +97,9 @@ async function execute(runtime,name,fixture,fd=form(),expected=null){
    method:'POST',headers:{origin:'https://fixture.invalid'},body:wire,
   }),fixture.db,action)
   assert.deepEqual(fixture.fixtureErrors,[])
-  assert.equal(r.status,expected?200:422)
+  assert.equal(r.status,unavailable?503:expected?200:422)
   if(expected)assert.deepEqual(await r.json(),{redirect:expected})
-  else assert.equal((await r.json()).code,'action_failed')
+  else assert.equal((await r.json()).code,unavailable?'agreement_snapshot_unavailable':'action_failed')
  }finally{delete globalThis.artistAgreementFixture}
 }
 
@@ -136,6 +138,55 @@ for(const runtime of ['original','Main']){
    await execute(runtime,'snapshotAgreement',f)
    assert.equal(f.queries(),1)
    assert.deepEqual(f.seen,[])
+  }
+ })
+ test(runtime+' contract creation deadline stops a stalled read but does not race a confirmed write',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const signalGate=Promise.withResolvers(),releaseRead=Promise.withResolvers()
+  const reads=[row(bookingTable,bookingRow,[['id',booking]]),
+   row(counterparty,{name:'Fixture agency',email:recipient},[['id',agency]]),
+   row('events',{name:'Fixture event',start_at:date},[['id',event]])]
+  const versionRead=row(versions,{version_number:2},[['booking_id',booking]])
+  const goodReceipt={id:version,booking_id:booking,version_number:3}
+  const delayed=fixture([...reads,{...versionRead,resolve(signal){signalGate.resolve(signal);return releaseRead.promise}}])
+  const result=execute(runtime,'snapshotAgreement',delayed,form(),null,true)
+  const signal=await signalGate.promise
+  assert.ok(signal instanceof AbortSignal)
+  assert.equal(delayed.queries(),4)
+  t.mock.timers.tick(7000)
+  await result
+  assert.equal(signal.aborted,true)
+  releaseRead.resolve(response(versionRead.data))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(delayed.seen,[])
+  assert.deepEqual(delayed.fixtureErrors,[])
+
+  const started=Promise.withResolvers(),commit=Promise.withResolvers()
+  const saving=fixture([...reads,versionRead,{...row(versions,null),resolve(signal){
+   started.resolve(signal)
+   return commit.promise
+  }}])
+  const outcome=execute(runtime,'snapshotAgreement',saving,form(),redirect)
+  assert.equal(await started.promise,undefined)
+  t.mock.timers.tick(7000)
+  commit.resolve(response(goodReceipt))
+  await outcome
+  assert.equal(saving.seen.length,1)
+  assert.equal(saving.seen[0][2].version_number,3)
+ })
+ test(runtime+' missing contract inputs never write a new snapshot',async()=>{
+  for(const [party,eventDetails,prior] of [
+   [null,{name:'Event',start_at:date},2],
+   [{name:'Agency',email:'invalid'},{name:'Event',start_at:date},2],
+   [{name:'Agency',email:recipient},{name:'Event',start_at:'invalid'},2],
+   [{name:'Agency',email:recipient},{name:'Event',start_at:date},Number.MAX_SAFE_INTEGER],
+  ]){
+   const f=fixture([row(bookingTable,bookingRow),row(counterparty,party),row('events',eventDetails),
+    row(versions,{version_number:prior})])
+   await execute(runtime,'snapshotAgreement',f)
+   assert.equal(f.queries(),4)
+   assert.deepEqual(f.seen,[])
+   assert.deepEqual(f.fixtureErrors,[])
   }
  })
  test(runtime+' separate reviewer and exact approval receipt are both required',async()=>{

@@ -57,41 +57,51 @@ export async function snapshotAgreement(form: FormData) {
     const id = String(form.get("id") ?? "");
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
         notFound();
-    const user = await getCurrentUser();
-    if (!user)
-        redirect("/login");
-    if ((!user.approved || user.account_blocked) && !user.isOwner)
-        redirect("/portals");
-    const db = await createClient();
-    if (!user.isAdmin && !user.isOwner) {
-        const { data, error } = await db.rpc("upt_my_portal_assignments");
-        if (error)
-            throw Error("Administration access temporarily unavailable");
-        if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
+    const { db, adminEvent, nextVersion, snapshot } = await withRequestDeadline(7000, async (signal) => {
+        const user = await getCurrentUser();
+        signal.throwIfAborted();
+        if (!user)
+            redirect("/login");
+        if ((!user.approved || user.account_blocked) && !user.isOwner)
             redirect("/portals");
-    }
-    const adminEvent = await verifiedAdminEvent(form, db, user, id);
-    const bookingQuery = db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id", id);
-    const { data: booking, error } = await (adminEvent ? bookingQuery.eq("event_id", adminEvent) : bookingQuery).single();
-    if (error || booking?.id !== id || (adminEvent && booking.event_id !== adminEvent) || booking.status === "cancelled")
-        throw new Error("Agreement unavailable");
-    if (!booking.artist_name?.trim() || !booking.agency_contact_id || !booking.performance_at || booking.fee_amount === null || !Number.isFinite(booking.fee_amount) || booking.fee_amount < 0 || !booking.currency || !booking.rider_notes?.trim() || !booking.agreement_payment_terms || !booking.agreement_cancellation_terms || !booking.agreement_liability_terms || !booking.agreement_governing_law)
-        throw new Error("Complete agreement terms first");
-    const { data: agency, error: agencyError } = await db.from("admin_counterparties").select("name,email").eq("id", booking.agency_contact_id).maybeSingle();
-    const { data: event, error: eventError } = await db.from("events").select("name,start_at").eq("id", booking.event_id).maybeSingle();
-    if (agencyError || eventError)
-        throw new Error("Unable to read contract parties or event");
-    if (!agency?.name?.trim() || !agency.email?.trim() || !event?.name?.trim() || !event.start_at)
-        throw new Error("Agency and event required");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email.trim()) || !Number.isFinite(Date.parse(event.start_at)) || !Number.isFinite(Date.parse(booking.performance_at)))
-        throw new Error("Invalid agreement contact or event date");
-    const snapshot = { ...booking, agency_name: agency.name, agency_email: agency.email, event_name: event.name, event_start_at: event.start_at };
-    const { data: latest, error: latestError } = await db.from("admin_artist_agreement_versions").select("version_number").eq("booking_id", id).order("version_number", { ascending: false }).limit(1).maybeSingle();
-    if (latestError)
-        throw new Error("Unable to determine latest agreement version");
-    const nextVersion = (latest?.version_number ?? 0) + 1;
-    if (!Number.isSafeInteger(nextVersion) || nextVersion < 1)
-        throw new Error("Invalid next agreement version");
+        const db = await createClient();
+        signal.throwIfAborted();
+        if (!user.isAdmin && !user.isOwner) {
+            const { data, error } = await db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal);
+            signal.throwIfAborted();
+            if (error)
+                throw Error("Administration access temporarily unavailable");
+            if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
+                redirect("/portals");
+        }
+        const adminEvent = await verifiedAdminEvent(form, db, user, id, signal);
+        const bookingQuery = db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id", id);
+        const { data: booking, error } = await (adminEvent ? bookingQuery.eq("event_id", adminEvent) : bookingQuery).retry(false).abortSignal(signal).single();
+        signal.throwIfAborted();
+        if (error || booking?.id !== id || (adminEvent && booking.event_id !== adminEvent) || booking.status === "cancelled")
+            throw new Error("Agreement unavailable");
+        if (!booking.artist_name?.trim() || !booking.agency_contact_id || !booking.performance_at || booking.fee_amount === null || !Number.isFinite(booking.fee_amount) || booking.fee_amount < 0 || !booking.currency || !booking.rider_notes?.trim() || !booking.agreement_payment_terms || !booking.agreement_cancellation_terms || !booking.agreement_liability_terms || !booking.agreement_governing_law)
+            throw new Error("Complete agreement terms first");
+        const [{ data: agency, error: agencyError }, { data: event, error: eventError }, { data: latest, error: latestError }] = await Promise.all([
+            db.from("admin_counterparties").select("name,email").eq("id", booking.agency_contact_id).retry(false).abortSignal(signal).maybeSingle(),
+            db.from("events").select("name,start_at").eq("id", booking.event_id).retry(false).abortSignal(signal).maybeSingle(),
+            db.from("admin_artist_agreement_versions").select("version_number").eq("booking_id", id).order("version_number", { ascending: false }).limit(1).retry(false).abortSignal(signal).maybeSingle(),
+        ]);
+        signal.throwIfAborted();
+        if (agencyError || eventError)
+            throw new Error("Unable to read contract parties or event");
+        if (!agency?.name?.trim() || !agency.email?.trim() || !event?.name?.trim() || !event.start_at)
+            throw new Error("Agency and event required");
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email.trim()) || !Number.isFinite(Date.parse(event.start_at)) || !Number.isFinite(Date.parse(booking.performance_at)))
+            throw new Error("Invalid agreement contact or event date");
+        const snapshot = { ...booking, agency_name: agency.name, agency_email: agency.email, event_name: event.name, event_start_at: event.start_at };
+        if (latestError)
+            throw new Error("Unable to determine latest agreement version");
+        const nextVersion = (latest?.version_number ?? 0) + 1;
+        if (!Number.isSafeInteger(nextVersion) || nextVersion < 1)
+            throw new Error("Invalid next agreement version");
+        return { db, adminEvent, nextVersion, snapshot };
+    });
     const { data: created, error: insertError } = await db.from("admin_artist_agreement_versions")
         .insert({ booking_id: id, version_number: nextVersion, snapshot }).select("id,booking_id,version_number").maybeSingle();
     if (insertError || !eventArtistId(created?.id) || created?.booking_id !== id || created.version_number !== nextVersion)

@@ -105,7 +105,8 @@ test('incomplete rider and missing event details do not produce a partial agreem
  assert.equal((await run(missingRider,'snapshotAgreement',{id:booking},422)).code,'action_failed')
  assert.deepEqual(missingRider.changes,[])
  const missingEvent=fixture({reads:[['admin_artist_bookings',bookingColumns,agreement],
-  ['admin_counterparties','name,email',agencyData],['events','name,start_at',null]]})
+  ['admin_counterparties','name,email',agencyData],['events','name,start_at',null],
+  ['admin_artist_agreement_versions','version_number',null]]})
  assert.equal((await run(missingEvent,'snapshotAgreement',{id:booking},422)).code,'action_failed')
  assert.deepEqual(missingEvent.changes,[])
 })

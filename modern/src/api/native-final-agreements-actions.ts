@@ -35,16 +35,21 @@ export async function finalAgreementsResponse(
  req:Request,db:NativeAdminActionDb,selected:FinalAgreementsActionId,
  config:{DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string}={}
 ):Promise<Response>{
- if(selected===source+"refreshSigning"){
-  return withRequestDeadline(7000,signal=>finalAgreementsAction(req,db,selected,config,signal),req.signal)
-   .catch(()=>failure(503,"signing_status_unavailable"))
- }
- return finalAgreementsAction(req,db,selected,config)
+ const snapshot=selected===source+"snapshotAgreement"
+ const status=selected===source+"refreshSigning"
+ const action=snapshot||status
+  ? await withRequestDeadline(7000,signal=>finalAgreementsAction(req,db,selected,config,signal),req.signal)
+   .catch(()=>failure(503,snapshot?"agreement_snapshot_unavailable":"signing_status_unavailable"))
+  : await finalAgreementsAction(req,db,selected,config)
+ if(typeof action!=="function")return action
+ if(req.signal.aborted)return failure(503,"agreement_snapshot_unavailable")
+ // The deadline applies only before the write; never race or replay the insert.
+ return action()
 }
 async function finalAgreementsAction(
  req:Request,db:NativeAdminActionDb,selected:FinalAgreementsActionId,
  config:{DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string},signal?:AbortSignal,
-):Promise<Response>{
+):Promise<Response|(()=>Promise<Response>)>{
  const parsed=await parseMegaRequest(req,db,selected,0,64*1024,signal)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
@@ -75,22 +80,27 @@ async function finalAgreementsAction(
    return updated(booking)
   }
   if(name==="snapshotAgreement"){
+   if(!signal)throw Error("Read deadline required")
    const booking=uuid(fd.get("id"))
    const bookingQuery=client.from("admin_artist_bookings")
     .select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law")
     .eq("id",booking)
-   const {data,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
+   const {data,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).single()
+   signal.throwIfAborted()
    if(error||data?.id!==booking||(adminEvent&&data.event_id!==adminEvent)||data.status==="cancelled"||!data.artist_name?.trim()||
       !data.agency_contact_id||!data.performance_at||data.fee_amount===null||
       !Number.isFinite(Number(data.fee_amount))||Number(data.fee_amount)<0||
       !data.currency||!data.rider_notes?.trim()||!data.agreement_payment_terms||
       !data.agreement_cancellation_terms||!data.agreement_liability_terms||
       !data.agreement_governing_law)throw Error("Incomplete agreement")
-   const [a,e]=await Promise.all([
+   const [a,e,previous]=await Promise.all([
     client.from("admin_counterparties").select("name,email")
-     .eq("id",data.agency_contact_id).maybeSingle(),
-    client.from("events").select("name,start_at").eq("id",data.event_id).maybeSingle()
+     .eq("id",data.agency_contact_id).retry(false).abortSignal(signal).maybeSingle(),
+    client.from("events").select("name,start_at").eq("id",data.event_id).retry(false).abortSignal(signal).maybeSingle(),
+     client.from("admin_artist_agreement_versions").select("version_number").eq("booking_id",booking)
+      .order("version_number",{ascending:false}).limit(1).retry(false).abortSignal(signal).maybeSingle()
    ])
+   signal.throwIfAborted()
    if(a.error||e.error||!a.data?.name?.trim()||!a.data?.email?.trim()||
       !e.data?.name?.trim()||!e.data?.start_at||
       !email.test(a.data.email.trim())||!Number.isFinite(Date.parse(e.data.start_at))||
@@ -98,18 +108,19 @@ async function finalAgreementsAction(
     throw Error("Invalid agreement parties")
    const snapshot={...data,agency_name:a.data.name,agency_email:a.data.email,
     event_name:e.data.name,event_start_at:e.data.start_at}
-   const {data:previous,error:readError}=await client.from("admin_artist_agreement_versions")
-    .select("version_number").eq("booking_id",booking)
-    .order("version_number",{ascending:false}).limit(1).maybeSingle()
-   if(readError)throw Error("Cannot determine agreement version")
-   const version=(previous?.version_number??0)+1
+   if(previous.error)throw Error("Cannot determine agreement version")
+   const version=(previous.data?.version_number??0)+1
    if(!Number.isSafeInteger(version)||version<1)throw Error("Agreement version overflow")
-   const {data:created,error:insertError}=await client.from("admin_artist_agreement_versions")
-    .insert({booking_id:booking,version_number:version,snapshot})
-    .select("id,booking_id,version_number").maybeSingle()
-   if(insertError||!eventArtistId(created?.id)||created?.booking_id!==booking||created.version_number!==version)
-    throw Error("Agreement version conflicted")
-   return updated(booking)
+   return async()=>{
+    try{
+     const {data:created,error:insertError}=await client.from("admin_artist_agreement_versions")
+      .insert({booking_id:booking,version_number:version,snapshot})
+      .select("id,booking_id,version_number").maybeSingle()
+     if(insertError||!eventArtistId(created?.id)||created?.booking_id!==booking||created.version_number!==version)
+      throw Error("Agreement version conflicted")
+     return updated(booking)
+    }catch{return failure(422,"action_failed")}
+   }
   }
   if(name==="approveAgreement"){
    await administration(client,actor,true,signal)
