@@ -324,7 +324,7 @@ for(const method of ["POST","DELETE"] as const){
 app.get("/api/administration/integrations/ponto",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
  if(!actor.ok)return c.json({error:"access_denied"},actor.status)
- return attachSourceCookies(await nativePontoGet(actor.db,c.env),actor)
+ return attachSourceCookies(await nativePontoGet(actor.db,c.env,c.req.raw.signal),actor)
 })
 app.post("/api/administration/integrations/ponto",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")

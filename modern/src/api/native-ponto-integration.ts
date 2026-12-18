@@ -4,6 +4,8 @@
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseIntegrationConfiguration} from "../../../lib/administration/integration-credentials.ts"
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {singleIntegrationRead} from "./native-integration-read.ts"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
 import {openOAuthToken,validMasterKey} from "./provider-oauth.ts"
 import {pontoAccessToken,pontoAuthorizedAccounts,pontoBookedPage} from "./native-ponto-readonly.ts"
@@ -24,18 +26,19 @@ function errorResponse(error:unknown){
   return response({error:"ponto_data_incompatible"},422)
  return response({error:"ponto_unavailable"},503)
 }
-async function authorize(db:Db):Promise<Response|null>{
+async function authorize(db:Db,signal?:AbortSignal):Promise<Response|null>{
  try{
-  const {data,error}=await db.rpc("upt_can_manage_integrations")
+  const {data,error}=await (signal?singleIntegrationRead(db.rpc("upt_can_manage_integrations"),signal):db.rpc("upt_can_manage_integrations"))
   if(error)return response({error:"access_denied"},503)
   if(data!==true)return response({error:"access_denied"},403)
   return null
  }catch{return response({error:"access_denied"},503)}
 }
-async function bankToken(db:Db,env:Env){
- const {data,error}=await db.rpc("upt_integration_credentials",{
+async function bankConfig(db:Db,env:Env,signal?:AbortSignal){
+ const query=db.rpc("upt_integration_credentials",{
   p_action:"read",p_provider:"banking",p_ciphertext:null
  })
+ const {data,error}=await (signal?singleIntegrationRead(query,signal):query)
  if(error||!data||typeof data!=="object"||Array.isArray(data))
   throw Error("ponto_unavailable")
  const item=data as Record<string,unknown>
@@ -46,17 +49,25 @@ async function bankToken(db:Db,env:Env){
  const decrypted=await openOAuthToken("banking",item.ciphertext,env.UPT_INTEGRATION_ENCRYPTION_KEY!)
  const config=parseIntegrationConfiguration("banking",decrypted)
  if(!config)throw Error("ponto_unavailable")
- return pontoAccessToken(config)
+ return config
 }
 /** GET returns only bank account UUID choices, exactly as original. */
-export async function nativePontoGet(db:Db,env:Env):Promise<Response>{
- const denied=await authorize(db)
- if(denied)return denied
+export async function nativePontoGet(db:Db,env:Env,requestSignal?:AbortSignal):Promise<Response>{
+ let checkingAccess=true
  try{
-  const token=await bankToken(db,env)
+  const verified=await withRequestDeadline(7000,async signal=>{
+   const denied=await authorize(db,signal)
+   if(denied)return {denied} as const
+   signal.throwIfAborted()
+   checkingAccess=false
+   return {config:await bankConfig(db,env,signal)} as const
+  },requestSignal)
+  if(verified.denied)return verified.denied
+  requestSignal?.throwIfAborted()
+  const token=await pontoAccessToken(verified.config)
   const accounts=await pontoAuthorizedAccounts(token)
   return response({accounts:accounts.map(id=>({id}))})
- }catch(error){return errorResponse(error)}
+ }catch(error){return checkingAccess?response({error:"access_denied"},503):errorResponse(error)}
 }
 /** One explicitly authorized account and one booked transaction page per
  * request. Import uses the original audited SQL reconciliation transaction. */
@@ -78,7 +89,7 @@ export async function nativePontoPost(db:Db,request:Request,env:Env):Promise<Res
   (data.after!==null&&data.after!==undefined&&(typeof data.after!=="string"||!uuid.test(data.after))))
   return response({error:"invalid_request"},422)
  try{
-  const token=await bankToken(db,env)
+  const token=await pontoAccessToken(await bankConfig(db,env))
   const allowed=await pontoAuthorizedAccounts(token)
   if(!allowed.includes(data.accountId))return response({error:"ponto_account_not_authorized"},403)
   const page=await pontoBookedPage(token,data.accountId,typeof data.after==="string"?data.after:null)
