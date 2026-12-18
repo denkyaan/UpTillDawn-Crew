@@ -1,3 +1,5 @@
+import {withRequestDeadline} from "@/lib/request-deadline"
+import {readStrictJson} from "@/lib/strict-json-body"
 import {NextResponse} from "next/server"
 import {integrationManagementAccess} from "@/lib/administration/integration-management-access"
 import {requestHasSameOrigin} from "@/lib/request-origin"
@@ -9,28 +11,13 @@ import {weeztixCallbackUrl} from "@/lib/administration/weeztix-oauth"
 export const dynamic="force-dynamic"
 const headers={"Cache-Control":"no-store"}
 const output=(body:Record<string,unknown>,status=200)=>NextResponse.json(body,{status,headers})
-async function smallJson(request:Request,limit:number):Promise<unknown>{
- const reader=request.body?.getReader()
- if(!reader)throw Error("invalid_body")
- const chunks:Uint8Array[]=[]
- let size=0
- while(true){
-  const next=await reader.read()
-  if(next.done)break
-  size+=next.value.byteLength
-  if(size>limit){await reader.cancel().catch(()=>{});throw Error("invalid_body")}
-  chunks.push(next.value)
- }
- const bytes=new Uint8Array(size);let index=0
- for(const chunk of chunks){bytes.set(chunk,index);index+=chunk.byteLength}
- return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)) as unknown
-}
-async function authorized(){
- const access=await integrationManagementAccess()
- return access
+const smallJson=(request:Request,limit:number)=>readStrictJson(request,limit,{signal:request.signal,timeoutMs:4000})
+async function authorized(request:Request){
+ try{return await withRequestDeadline(4500,()=>integrationManagementAccess(),request.signal)}
+ catch{return {ok:false as const,status:503}}
 }
 export async function GET(request:Request){
- const access=await authorized()
+ const access=await authorized(request)
  if(!access.ok)return output({error:"forbidden"},access.status)
  try{
   const [integrations,audit,weeztixOauthReady]=await Promise.all([
@@ -44,7 +31,7 @@ export async function GET(request:Request){
 }
 export async function POST(request:Request){
  if(!requestHasSameOrigin(request))return output({error:"forbidden"},403)
- const access=await authorized()
+ const access=await authorized(request)
  if(!access.ok)return output({error:"forbidden"},access.status)
  if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))return output({error:"invalid_body"},415)
  let body:unknown
@@ -65,7 +52,7 @@ export async function POST(request:Request){
    return output({error:"invalid_body"},422)
  }
  try{
-  await saveIntegrationCredentials(access.db,value.provider,value.credentials)
+  await saveIntegrationCredentials(access.db,value.provider,value.credentials,request.signal)
   return output({ok:true,configured:true})
  }catch(error){
   if(error instanceof Error&&error.message==="integration_invalid_configuration")return output({error:"invalid_credentials"},422)
@@ -75,7 +62,7 @@ export async function POST(request:Request){
 }
 export async function DELETE(request:Request){
  if(!requestHasSameOrigin(request))return output({error:"forbidden"},403)
- const access=await authorized()
+ const access=await authorized(request)
  if(!access.ok)return output({error:"forbidden"},access.status)
  if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))return output({error:"invalid_body"},415)
  let body:unknown
@@ -84,7 +71,7 @@ export async function DELETE(request:Request){
  const value=body as Record<string,unknown>
  if(!isIntegrationProvider(value.provider)||Object.keys(value).some(k=>k!=="provider"))return output({error:"invalid_provider"},422)
  try{
-  await disconnectIntegration(access.db,value.provider)
+  await disconnectIntegration(access.db,value.provider,request.signal)
   return output({ok:true,configured:false})
  }catch{return output({error:"integration_storage_unavailable"},503)}
 }

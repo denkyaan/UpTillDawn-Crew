@@ -129,3 +129,44 @@ test('Original settings reject lost or malformed form data before any durable up
   }
  }
 })
+
+test('original write route does not start a vault edit if the request is aborted during permission',async t=>{
+ t.after(()=>delete globalThis.integrationRouteFixture)
+ let allow
+ globalThis.integrationRouteFixture=new Promise(resolve=>{allow=resolve})
+ const calls=[]
+ const stop=new AbortController()
+ const result=methods.DELETE(new Request(origin+'/api/administration/integrations',{
+  method:'DELETE',headers:{Origin:origin,'Content-Type':'application/json'},
+  body:JSON.stringify({provider:'banking'}),signal:stop.signal,
+ }))
+ await Promise.resolve()
+ stop.abort()
+ allow({ok:true,db:{rpc(...args){calls.push(args);return ok({configured:false})}}})
+ assert.equal((await result).status,503)
+ assert.deepEqual(calls,[])
+})
+
+test('original write route stops a hung vault disconnect without automatic retry',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ t.after(()=>delete globalThis.integrationRouteFixture)
+ let started
+ const ready=new Promise(resolve=>{started=resolve})
+ const calls=[]
+ const q={retry(enabled){assert.equal(enabled,false);return q},abortSignal(signal){
+  started(signal)
+  return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+ }}
+ globalThis.integrationRouteFixture={ok:true,db:{rpc(...args){calls.push(args);return q}}}
+ const response=methods.DELETE(new Request(origin+'/api/administration/integrations',{
+  method:'DELETE',headers:{Origin:origin,'Content-Type':'application/json'},
+  body:JSON.stringify({provider:'banking'}),
+ }))
+ const signal=await Promise.race([ready,response.then(()=>assert.fail('Expected the vault write'))])
+ t.mock.timers.tick(8000)
+ const result=await response
+ assert.equal(signal.aborted,true)
+ assert.equal(result.status,503)
+ assert.deepEqual(await result.json(),{error:'integration_storage_unavailable'})
+ assert.deepEqual(calls,[['upt_integration_credentials',{p_action:'disconnect',p_provider:'banking',p_ciphertext:null}]])
+})
