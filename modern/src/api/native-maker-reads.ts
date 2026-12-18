@@ -117,8 +117,9 @@ export async function godSourceReadResponse(db:ReadDb,cookieHeader:string,args:u
   const token=tokenFrom(cookieHeader)
   if(!token)return Response.json({value:{data:fn==="upt_god_session_valid"?false:[],error:null}},{headers:{"Cache-Control":"private, no-store"}})
   const result=await withRequestDeadline(3400,readSignal=>{
-   const args=fn==="upt_god_session_valid"?{p_token:token}:{p_token:token,p_limit:200}
-   const call=db.rpc(fn,args)
+   const call=fn==="upt_god_session_valid"
+    ?db.rpc("upt_god_session_valid",{p_token:token})
+    :db.rpc("upt_god_upload_security_audit",{p_token:token,p_limit:200})
    const once=call.retry?.(false)??call
    return once.abortSignal?.(readSignal)??once
   },signal)
