@@ -132,7 +132,7 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
         </div>
         {staffLivePeople!==null&&<span data-dashboard-live-count className="text-sm text-muted-foreground">{staffLivePeople.length} actief</span>}
       </div>
-      {staffLivePeople===null?<DashboardLiveStatusRecovery locale={locale}/>:<StaffWorkplacePersonnel people={staffLivePeople}/>}
+      {staffLivePeople===null?<DashboardLiveStatusRecovery locale={locale} autoRefresh/>:<StaffWorkplacePersonnel people={staffLivePeople}/>}
     </section>}
     {current.role==='responsible_lead'&&activeResponsibleAssignments.length>0&&<details className="space-y-3 rounded-2xl border bg-card p-4"><summary className="cursor-pointer font-bold">Mijn operationele werkplek · Meer functies</summary>
       <div><h2 className="text-lg font-bold">Mijn operationele werkplek</h2><p className="text-sm text-muted-foreground">Directe toegang tot de functies die je als verantwoordelijke tijdens het evenement gebruikt.</p></div>

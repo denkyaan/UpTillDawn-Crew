@@ -131,6 +131,17 @@ try{
    assert.equal(breakReads,role==='staff'?0:2)
    assert.deepEqual(writes,[])
    assert.deepEqual(external,[])
+   if(role==='staff'&&mobile){
+    recover=false
+    await page.reload({waitUntil:'domcontentloaded'})
+    await list.getByRole('status').getByText(copy[locale][0],{exact:true}).waitFor()
+    assert.equal(liveReads,3)
+    recover=true
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await list.getByText(active.full_name,{exact:true}).waitFor({timeout:4000})
+    assert.equal(liveReads,4)
+    assert.equal(new URL(page.url()).pathname,'/')
+   }
    await evidence?.finish(page)
    console.log('PASS confirmed dashboard and local live recovery',role,mode,locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}

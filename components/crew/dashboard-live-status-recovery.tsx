@@ -1,5 +1,7 @@
 "use client"
 
+import {useEffect} from "react"
+import {installWorkplaceRefresh} from "@/lib/workplace-refresh"
 import {useRouter} from "next/navigation"
 
 const copy={
@@ -9,8 +11,9 @@ const copy={
  de:['Der Live-Personalstatus ist vorübergehend nicht verfügbar.','Personalstatus neu laden'],
 }
 
-export function DashboardLiveStatusRecovery({locale}:{locale:keyof typeof copy}){
+export function DashboardLiveStatusRecovery({locale,autoRefresh=false}:{locale:keyof typeof copy;autoRefresh?:boolean}){
  const router=useRouter()
+ useEffect(()=>autoRefresh?installWorkplaceRefresh(()=>router.refresh()):undefined,[autoRefresh,router])
  const [notice,retry]=copy[locale]
  return <div role="status" className="space-y-2 rounded-xl border border-amber-500/40 p-3">
   <p>{notice}</p>
