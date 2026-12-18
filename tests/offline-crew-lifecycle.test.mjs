@@ -368,3 +368,71 @@ test('incident photo waits for an incident ID before storing or attaching the fi
   incident,['upload',pending.storagePath],attach])
  assert.deepEqual(await queue.queuedUploads(a),[])
 })
+
+test('a chat stored during an active replay joins the same online drain without requiring focus or reconnect',async t=>{
+ const x=setup(t)
+ const first=await queue.enqueue(a,'message',{channel_id:'general',body:'First'})
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers(),secondStored=Promise.withResolvers()
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  if(args.p_operation===first){entered.resolve();await reply.promise}
+  return {...x.ok,data:receipt}
+ }
+ x.net.onLine=true
+ const drain=queue.synchronize(a)
+ await entered.promise
+ window.addEventListener('crew-queue-change',()=>secondStored.resolve(),{once:true})
+ const second=queue.enqueueChatText(a,{channel_id:'general',body:'Second'})
+ await secondStored.promise
+ reply.resolve()
+ assert.equal(await second,true,'the online message must receive its own receipt')
+ await drain
+ assert.deepEqual(x.calls.map(([,args])=>args.p_body),['First','Second'])
+ assert.deepEqual(await queue.queued(a),[])
+})
+
+test('a chat photo stored during an active upload is picked up once in order',async t=>{
+ const x=setup(t)
+ const file=new File(['synthetic image payload'],'local.png',{type:'image/png'})
+ const first=await queue.enqueueChatPhoto(a,'general','First',file)
+ assert.equal(first.confirmed,false)
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers(),secondStored=Promise.withResolvers()
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  if(args.p_operation===first.id){entered.resolve();await reply.promise}
+  return {...x.ok,data:receipt}
+ }
+ x.net.onLine=true
+ const drain=queue.synchronizeUploads(a)
+ await entered.promise
+ window.addEventListener('crew-queue-change',()=>secondStored.resolve(),{once:true})
+ const second=queue.enqueueChatPhoto(a,'general','Second',file)
+ await secondStored.promise
+ reply.resolve()
+ assert.equal((await second).confirmed,true)
+ await drain
+ assert.deepEqual(x.calls.map(([,args])=>args.p_body),['First','Second'])
+ assert.deepEqual(await queue.queuedUploads(a),[])
+})
+
+test('an uncertain chat stops the overlapping automatic drain without replaying either ID',async t=>{
+ const x=setup(t)
+ const first=await queue.enqueue(a,'message',{channel_id:'general',body:'First'})
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers(),secondStored=Promise.withResolvers()
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  if(args.p_operation===first){entered.resolve();await reply.promise;return {...x.ok,data:'pending'}}
+  return {...x.ok,data:receipt}
+ }
+ x.net.onLine=true
+ const drain=queue.synchronize(a)
+ await entered.promise
+ window.addEventListener('crew-queue-change',()=>secondStored.resolve(),{once:true})
+ const second=queue.enqueueChatText(a,{channel_id:'general',body:'Second'})
+ await secondStored.promise
+ reply.resolve()
+ assert.equal(await second,false)
+ await drain
+ assert.deepEqual(x.calls.map(([,args])=>args.p_operation),[first])
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.payload.body,row.attempts]),[['First',1],['Second',0]])
+})
