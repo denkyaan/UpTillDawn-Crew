@@ -77,7 +77,7 @@ test("Peppol XML export refuses missing or unsafe document ID and cross-site POS
 })
 test("bank/provider registers fail closed on incomplete pagination and only use fixed RLS tables",async()=>{
  const calls=[]
- const db={from:table=>{calls.push(table);const query=q([]);query.range=async()=>({data:[],count:null,error:null});return query},rpc:async()=>({data:true,error:null})}
+ const db={from:table=>{calls.push(table);const query=q([]);query.range=()=>{query.then=(resolve,reject)=>Promise.resolve({data:[],count:null,error:null}).then(resolve,reject);return query};return query},rpc:()=>({retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:true,error:null})}})}
  const bank=await nativeBankStatementRegister(db)
  assert.equal(bank.status,503)
  assert.deepEqual(await bank.json(),{error:"statement_or_invoice_data_unavailable"})

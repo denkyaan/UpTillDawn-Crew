@@ -3,6 +3,7 @@
 // from app/api/administration/{bank-statements,provider-settlements}/route.ts.
 // Worker must verify the original signed session AND upt_can_manage_administration.
 import {readCompleteRowPages} from "../../../lib/complete-row-pages.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {financialAmountCents} from "../../../lib/administration/finance-reconciliation.ts"
 import {parseCents} from "../../../lib/administration/provider-bank-settlement.ts"
@@ -14,21 +15,27 @@ const reply=(body:unknown,status=200)=>Response.json(body,{status,headers:{
  "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"
 }})
 type ReadPage<T>={data:T[]|null;error:unknown;count:number|null}
-function registerReaders(){
+type BoundQuery<T>={retry(enabled:boolean):{abortSignal(signal:AbortSignal):PromiseLike<T>}}
+function registerReaders(signal:AbortSignal){
  // Budget for the whole GET, not one budget per table. Leave headroom for
  // session/role checks on the existing Main Worker.
  let remaining=38
- function read<T>(run:()=>PromiseLike<T>){
+ function read<T>(run:()=>BoundQuery<T>){
+  signal.throwIfAborted()
   if(remaining--<=0)throw Error('Bank register read budget exceeded')
-  return run()
+  return run().retry(false).abortSignal(signal)
  }
- function pages<T>(fetch:(from:number,to:number)=>PromiseLike<ReadPage<T>>,identity:(row:T)=>unknown){
+ function pages<T>(fetch:(from:number,to:number)=>BoundQuery<ReadPage<T>>,identity:(row:T)=>unknown){
   return readCompleteRowPages((from,to)=>read(()=>fetch(from,to)),identity)
  }
  return {read,pages}
 }
-export async function nativeBankStatementRegister(db:SupabaseClient){
- const {read,pages}=registerReaders()
+export async function nativeBankStatementRegister(db:SupabaseClient,parent?:AbortSignal){
+ try{return await withRequestDeadline(8_000,signal=>readBankStatementRegister(db,signal),parent)}
+ catch{return response({error:'statement_or_invoice_data_unavailable'},503)}
+}
+async function readBankStatementRegister(db:SupabaseClient,signal:AbortSignal){
+ const {read,pages}=registerReaders(signal)
  const all=await Promise.all([
   pages((from,to)=>db.from('admin_bank_statement_transactions')
    .select('id,transaction_id,booked_on,direction,amount_cents,currency,payment_reference,description,linked_document_id,posted_payment_id,ignored_at,ignored_reason',{count:'exact'})
@@ -106,8 +113,12 @@ export async function nativeBankStatementRegister(db:SupabaseClient){
  }catch{return response({error:'invalid_bank_reconciliation_data'},503)}
 }
 /** Store claimed bank transactions; never mark an invoice paid without a separate Admin decision. */
-export async function nativeProviderSettlementRegister(db:SupabaseClient){
- const {read,pages}=registerReaders()
+export async function nativeProviderSettlementRegister(db:SupabaseClient,parent?:AbortSignal){
+ try{return await withRequestDeadline(8_000,signal=>readProviderSettlementRegister(db,signal),parent)}
+ catch{return reply({error:'settlement_register_incomplete'},503)}
+}
+async function readProviderSettlementRegister(db:SupabaseClient,signal:AbortSignal){
+ const {read,pages}=registerReaders(signal)
  const all=await Promise.all([
   pages((from,to)=>db.from('admin_bank_statement_transactions')
    .select('id,booked_on,transaction_id,amount_cents,payment_reference,direction,currency,posted_payment_id,ignored_at',{count:'exact'})

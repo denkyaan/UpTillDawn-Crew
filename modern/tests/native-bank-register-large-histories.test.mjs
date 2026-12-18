@@ -18,7 +18,7 @@ function fixture(totalProvider=2001,{partial=false,duplicate=false,changedCount=
  }
  return {from(name){
   let start=0,end=1000,keys=null,order=[]
-  const q={select:()=>q,order(field){order.push(field);return q},eq:()=>q,is:()=>q,
+  const q={retry(value){assert.equal(value,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},select:()=>q,order(field){order.push(field);return q},eq:()=>q,is:()=>q,
    in(field,values){if(field==='document_id')keys=values;return q},
    limit(n){end=n;return q},range(from,to){start=from;end=to+1;return q},
    then(resolve,reject){
@@ -32,7 +32,7 @@ function fixture(totalProvider=2001,{partial=false,duplicate=false,changedCount=
     return Promise.resolve({data:selected,count:rows.length+(changedCount&&name==='admin_provider_transactions'&&start===500?1:0),error:null}).then(resolve,reject)
    },
   };return q
- },rpc(name){assert.equal(name,'upt_is_admin');return Promise.resolve({data:true,error:null})}}
+ },rpc(name){assert.equal(name,'upt_is_admin');return {retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:true,error:null})}}}}
 }
 test('bank candidates include invoice 501 without losing matches to older paid invoices',async()=>{
  const called=[]

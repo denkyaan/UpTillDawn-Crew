@@ -46,7 +46,7 @@ function readFixture(t,{grant=true,administrator=false,active=true,failure,missi
   assert.equal(req.headers.get('authorization'),'Bearer '+token)
   const object=url.pathname.split('/').at(-1)
   calls.push({object,url,prefer:req.headers.get('prefer')})
-  const delayed=await gate?.(object,req.signal)
+  const delayed=await gate?.(object,req.signal,url)
   if(delayed)return delayed
   if(failure===object)return Response.json({code:'fixture_unavailable',message:'Should not surface'},{status:400})
   if(url.pathname.startsWith('/rest/v1/rpc/')){
@@ -328,5 +328,39 @@ for(const [label,path,stage,method] of [
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(calls.length,last,'a discarded response must not start another read, write or signing request')
   if(method==='GET')assert.equal((await dispatch()).status,200)
+ })
+}
+
+for(const [path,table,error,cancel] of [
+ [register,'admin_financial_documents','statement_or_invoice_data_unavailable',false],
+ [settlements,'admin_provider_transactions','settlement_register_incomplete',true]
+]){
+ test('Main does not continue a stopped financial page read: '+table,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const controller=new AbortController()
+  let started,release
+  const blocked=new Promise(resolve=>{started=resolve})
+  let first=true
+  const calls=readFixture(t,{gate:async (object,signal)=>{
+   if(object!==table||!first)return
+   first=false
+   return new Promise(resolve=>{release=resolve;started(signal)})
+  }})
+  const pending=app.request(new Request(MAIN_ORIGIN+path,{
+   headers:{Cookie:cookie},signal:controller.signal
+  }),{},env)
+  const upstream=await blocked
+  if(cancel)controller.abort()
+  else t.mock.timers.tick(8_000)
+  const response=await pending
+  privateResponse(response)
+  await assertFailure(response,503,error)
+  assert.equal(upstream.aborted,true)
+  const rows=Array.from({length:500},(_,i)=>({id:key(i+30)}))
+  release(Response.json(rows,{headers:{'content-range':'0-499/501'}}))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.filter(x=>x.object===table).length,1)
+  assert.equal(calls.filter(x=>x.object==='admin_financial_payment_balances').length,0)
+  assert.equal((await read(path)).status,200)
  })
 }

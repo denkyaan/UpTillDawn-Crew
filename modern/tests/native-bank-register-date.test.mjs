@@ -10,7 +10,7 @@ function signedDb(paidOn){
   admin_provider_bank_settlements:[],
   admin_financial_payment_balances:[{document_id:invoice,outstanding_amount:'20.00'}]
  }
- return {from(name){const data=tables[name];assert.ok(data);const q={select:()=>q,in:()=>q,order:()=>q,range:()=>q,limit:()=>q,then:(resolve,reject)=>Promise.resolve({data,count:data.length,error:null}).then(resolve,reject)};return q},rpc(name){assert.equal(name,'upt_is_admin');return Promise.resolve({data:true,error:null})}}
+ return {from(name){const data=tables[name];assert.ok(data);const q={retry(value){assert.equal(value,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},select:()=>q,in:()=>q,order:()=>q,range:()=>q,limit:()=>q,then:(resolve,reject)=>Promise.resolve({data,count:data.length,error:null}).then(resolve,reject)};return q},rpc(name){assert.equal(name,'upt_is_admin');return {retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:true,error:null})}}}}
 }
 test('valid Postgres date retains existing ledger candidates; malformed date fails closed',async()=>{
  const ok=await nativeBankStatementRegister(signedDb('2026-11-27'))
