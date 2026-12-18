@@ -11509,45 +11509,73 @@
   },
   {
     "file": "components/crew/time-correction-form.tsx",
-    "line": 8,
+    "line": 21,
     "kind": "functie",
     "label": "TimeCorrectionForm",
     "handler": "TimeCorrectionForm"
   },
   {
     "file": "components/crew/time-correction-form.tsx",
-    "line": 48,
+    "line": 86,
     "kind": "form",
-    "label": "Starttijd {endedAt && Eindtijd } CORRIGEER {message || `Huidig: ${new Date(startedAt).toLocaleString('nl-BE')}${endedAt ? ` → ${new Date(endedAt).toLocaleString('nl-BE')}` : ' → ac",
+    "label": "{t.fields} setField(e.target.value==='ended_at'?'ended_at':'started_at')} className=\"rounded-lg border bg-background p-2\"> {t.start} {current.ended_at&& {t.end} } {t.value} {setRaw",
     "handler": "action={submit}"
   },
   {
     "file": "components/crew/time-correction-form.tsx",
-    "line": 49,
+    "line": 87,
     "kind": "select",
-    "label": "Starttijd {endedAt && Eindtijd }",
+    "label": "{t.start} {current.ended_at&& {t.end} }",
     "handler": ""
   },
   {
     "file": "components/crew/time-correction-form.tsx",
-    "line": 53,
+    "line": 91,
     "kind": "input",
-    "label": "",
+    "label": "{setRaw(e.target.value);setOccurrence(undefined);setMessage('')}} required aria-describedby={id+'-time-help'} className=\"min-w-0 w-full rounded-lg border bg-background p-2\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/time-correction-form.tsx",
-    "line": 54,
+    "line": 93,
     "kind": "input",
-    "label": "",
+    "label": "setReason(e.target.value)} required maxLength={500} className=\"min-w-0 w-full rounded-lg border bg-background p-2\"/>",
     "handler": ""
   },
   {
     "file": "components/crew/time-correction-form.tsx",
-    "line": 55,
+    "line": 95,
     "kind": "button",
-    "label": "CORRIGEER",
+    "label": "{t.save}",
     "handler": ""
+  },
+  {
+    "file": "components/crew/time-correction-form.tsx",
+    "line": 97,
+    "kind": "select",
+    "label": "{t.choice} {t.earlier} {t.later}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/time-correction-form.tsx",
+    "line": 105,
+    "kind": "button",
+    "label": "{t.retry}",
+    "handler": "onClick={()=>void checkCurrent()}"
+  },
+  {
+    "file": "lib/crew/time-correction-receipt.ts",
+    "line": 11,
+    "kind": "functie",
+    "label": "confirmedTimeCorrection",
+    "handler": "confirmedTimeCorrection"
+  },
+  {
+    "file": "lib/crew/time-correction-receipt.ts",
+    "line": 28,
+    "kind": "functie",
+    "label": "readConfirmedCorrectionTimes",
+    "handler": "readConfirmedCorrectionTimes"
   },
   {
     "file": "components/crew/timesheet-controls.tsx",

@@ -1,6 +1,7 @@
 'use client'
 
-import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
+import {withRequestDeadline} from '@/lib/request-deadline'
+import {confirmedTimeCorrection,readConfirmedCorrectionTimes} from '@/lib/crew/time-correction-receipt'
 import {useId,useRef,useState} from 'react'
 import {useRouter} from 'next/navigation'
 import {createClient} from '@/lib/supabase/crew-client'
@@ -17,9 +18,6 @@ const copy={
 } as const
 
 const locales={nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'} as const
-const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
-const stamp=(time:unknown):time is string=>typeof time==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(time)&&Number.isFinite(Date.parse(time))
-
 export function TimeCorrectionForm({targetType,targetId,startedAt,endedAt,locale}: {
   targetType:'work_session'|'break_session'
   targetId:string
@@ -57,10 +55,10 @@ export function TimeCorrectionForm({targetType,targetId,startedAt,endedAt,locale
        field==='ended_at'&&next<=Date.parse(current.started_at)){setMessage(t.order);return}
     lock.current=true;setBusy(true);setMessage('')
     try{
-      const {data,error}=await createClient().rpc('upt_admin_correct_time',{
+      const result=await withRequestDeadline(requestTimeoutMs('interactive'),signal=>createClient().rpc('upt_admin_correct_time',{
         p_target_type:targetType,p_target_id:targetId,p_field_name:field,p_corrected_value:proposed,p_reason:reason.trim(),
-      }).abortSignal(browserTimeoutSignal(requestTimeoutMs('interactive')))
-      if(error||typeof data!=='string'||!uuid.test(data))throw new Error('Unconfirmed time correction')
+      }).retry(false).abortSignal(signal))
+      if(!confirmedTimeCorrection(result))throw new Error('Unconfirmed time correction')
       setReading({...current,[field]:proposed,initialStart:startedAt,initialEnd:endedAt})
       setMessage(t.saved);setRaw('');setReason('');setOccurrence(undefined)
       showSaveSuccess()
@@ -74,12 +72,12 @@ export function TimeCorrectionForm({targetType,targetId,startedAt,endedAt,locale
     lock.current=true;setBusy(true)
     try{
       const table=targetType==='work_session'?'work_sessions':'break_sessions'
-      const {data,error}=await createClient().from(table).select('id,started_at,ended_at')
-       .eq('id',targetId).abortSignal(browserTimeoutSignal(requestTimeoutMs('interactive'))).maybeSingle()
-      if(error||!data||data.id!==targetId||!stamp(data.started_at)||
-         data.ended_at!==null&&(!stamp(data.ended_at)||Date.parse(data.ended_at)<=Date.parse(data.started_at)))throw new Error('Unconfirmed time record')
-      setReading({started_at:data.started_at,ended_at:data.ended_at,initialStart:startedAt,initialEnd:endedAt})
-      if(!data.ended_at)setField('started_at')
+      const result=await withRequestDeadline(requestTimeoutMs('interactive'),signal=>createClient().from(table)
+       .select('id,started_at,ended_at').eq('id',targetId).retry(false).abortSignal(signal).maybeSingle())
+      const times=readConfirmedCorrectionTimes(result,targetId)
+      if(!times)throw new Error('Unconfirmed time record')
+      setReading({...times,initialStart:startedAt,initialEnd:endedAt})
+      if(!times.ended_at)setField('started_at')
       setUnconfirmed(false);setMessage(t.loaded)
     }catch{setMessage(t.uncertain)}
     finally{lock.current=false;setBusy(false)}
