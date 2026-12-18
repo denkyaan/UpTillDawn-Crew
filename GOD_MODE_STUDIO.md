@@ -54,3 +54,12 @@ Unsaved drafts stay in the current tab's memory. Export a draft before leaving; 
 `npm test`, `npm run typecheck`, `npm run lint`, `npm run build:cloudflare`, and `npx wrangler deploy --dry-run`.
 
 `tests/sql/god-mode-source-studio.sql` verifies rejected invalid sessions, safe table identifiers, insert/update/delete, stale-write rejection, primary-key-scoped deletion and audit entries. All fixtures are rolled back.
+
+### Bronindex actualiseren
+
+De Main- en Next-builds genereren de bronindex vanuit dezelfde checkout als de
+app. De tekstassistent op Main haalt de ingecheckte index op van de exacte
+GitHub-referentie die hij leest. Na gewijzigde knoppen, functies of regelnummers
+volstaat `node scripts/god-source-index.mjs` om ook dat bestand bij te werken.
+Neem `lib/god-source-index.json` mee in dezelfde PR; de uitvoer is stabiel en
+heeft één record per regel zodat verschillen zichtbaar blijven.

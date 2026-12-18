@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
+import {readFile} from 'node:fs/promises'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
@@ -7,6 +8,10 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39599',bundleUrl=origin+'/bundle.js'
 const file='components/fixture.tsx',importFile='components/import-fixture.tsx',base='a'.repeat(40)
+const indexedFile='lib/god-data-mutation-receipt.ts',indexedName='confirmedGodDataMutation'
+const indexedSource=await readFile(resolve(root,indexedFile),'utf8')
+const expectedLine=indexedSource.split('\n').findIndex(line=>line.startsWith('export async function '+indexedName+'('))+1
+assert.ok(expectedLine>1)
 const plan=browserEvidencePlan({root,fixture:'god-source-file-recovery',tracked:['components/god-mode/god-studio.tsx','components/god-mode/code-editor.tsx','lib/request-deadline.ts'],bundleUrl})
 const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:false,bundle:true,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
@@ -21,13 +26,14 @@ const words={
  fr:['Programmation','Chargement du fichier…','Le fichier n’a pas pu être chargé.','Recharger le fichier','Brouillon non importé : impossible de charger les fichiers source.','Réimporter le brouillon'],
  de:['Programmierung','Datei wird geladen…','Die Datei konnte nicht geladen werden.','Datei erneut laden','Entwurf nicht importiert: Die Quelldateien konnten nicht geladen werden.','Entwurf erneut importieren'],
 }
+const elementTabs={nl:'Knoppen en onderdelen',en:'Buttons and components',fr:'Boutons et composants',de:'Schaltflächen und Komponenten'}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox','--disable-background-networking']})
 try{
  for(const [locale,[programming,loading,failed,retry,importFailed,importRetry]] of Object.entries(words))for(const mobile of [false,true]){
   const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    page.setDefaultTimeout(7500)
-   let requested=0,importRequested=0,writes=0,unexpected=0
+   let requested=0,importRequested=0,indexRequested=0,writes=0,unexpected=0
    await page.addInitScript(()=>{
     const timer=window.setTimeout.bind(window)
     window.setTimeout=(fn,ms,...args)=>timer(fn,ms===12000?1800:ms,...args)
@@ -47,6 +53,10 @@ try{
     if(action==='connection-status')return r.fulfill({json:{credentialStored:true,managedReadStatus:'configured'}})
     if(action==='file'){
      assert.equal(url.searchParams.get('ref'),base)
+     if(url.searchParams.get('path')===indexedFile){
+      indexRequested++
+      return r.fulfill({json:{content:indexedSource}})
+     }
      if(url.searchParams.get('path')===importFile){
       importRequested++
       if(importRequested===1)return
@@ -59,7 +69,7 @@ try{
      if(requested===2)return r.fulfill({json:{content:null}})
      return r.fulfill({json:{content:'export const fixtureValue = 7;'}})
     }
-    return r.fulfill({json:{head:base,files:[{path:file},{path:importFile}],connected:true,managedReadConnected:true}})
+    return r.fulfill({json:{head:base,files:[{path:file},{path:importFile},{path:indexedFile}],connected:true,managedReadConnected:true}})
    })
    await evidence?.start(page)
    await page.goto(origin+'/god-mode',{waitUntil:'domcontentloaded'})
@@ -107,10 +117,17 @@ try{
    await page.getByRole('button',{name:'● '+importFile,exact:true}).click()
    await page.locator('.cm-content').getByText('importedValue',{exact:true}).waitFor()
    assert.equal(importRequested,3)
+   if(mobile)await page.getByRole('combobox',{name:'App Studio',exact:true}).selectOption('elements')
+   else await page.getByRole('button',{name:elementTabs[locale],exact:true}).click()
+   await page.getByLabel('Onderdeel zoeken').fill(indexedName)
+   const hit=page.getByRole('button').filter({hasText:indexedFile+':'+expectedLine+' '})
+   await hit.click()
+   await page.locator('.cm-content').getByText(indexedName,{exact:true}).waitFor()
+   assert.equal(indexRequested,1)
    assert.equal(writes,0)
    assert.equal(unexpected,0)
    await evidence?.finish(page)
-   console.log('PASS source file and draft import: stalled read, invalid response and manual recovery',locale,mobile?'mobile':'desktop')
+   console.log('PASS source file and draft import: stalled read, invalid response, manual recovery and exact source index navigation',locale,mobile?'mobile':'desktop')
   }finally{await page.close()}
  }
  evidence?.write()
