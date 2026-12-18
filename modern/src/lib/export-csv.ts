@@ -22,6 +22,7 @@ export function downloadCsv(filename:string,headers:readonly string[],rows:reado
  try{
   const a=document.createElement("a")
   a.href=url;a.download=filename;a.style.display="none"
-  document.body.append(a);a.click();a.remove()
+  document.body.append(a)
+  try{a.click()}finally{a.remove()}
  }finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}
 }

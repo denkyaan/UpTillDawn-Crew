@@ -11,7 +11,7 @@ const mocked={
  'next/navigation':"export const redirect=path=>{throw Error('REDIRECT:'+path)}",
  '@/lib/actions/auth':'export const getCurrentUser=async()=>globalThis.draftReceiptFixture.user',
  '@/lib/supabase/crew-server':'export const createClient=async()=>globalThis.draftReceiptFixture.db',
- '@/lib/actions/uptilldawn':"export const markAllNotificationsRead=()=>{throw Error('No notifications expected')}",
+ '@/lib/actions/uptilldawn':"export const markAllNotificationsRead=form=>globalThis.draftReceiptFixture.markAll(form)",
 }
 const hook=registerHooks({resolve(id,context,next){
  if(context.parentURL===generated&&Object.hasOwn(mocked,id))
@@ -19,7 +19,7 @@ const hook=registerHooks({resolve(id,context,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
  return next(id,context)
 }})
-const {saveAdministrationEventDraft}=await import(generated).finally(()=>hook.deregister())
+const {saveAdministrationEventDraft,markAdministrationNotificationRead,markAllAdministrationNotificationsRead}=await import(generated).finally(()=>hook.deregister())
 
 const draft='635fed14-00f9-4add-ae55-000000000201',other='635fed14-00f9-4add-ae55-000000000202',actor='635fed14-00f9-4add-ae55-000000000203'
 const register='/portals/administration/modules/events'
@@ -108,5 +108,53 @@ test('Main tells Administration what to verify before resubmitting in all four l
  for(const [locale,copy] of [['nl',/Controleer de evenementconcepten/],['fr',/Vérifiez les brouillons/],['en',/Check the event drafts/],['de',/Prüfe die Veranstaltungsentwürfe/]]){
   const result=await exercise('Main',fixture({data:null,error:null}),{},409,locale)
   assert.match(result.error,copy)
+ }
+})
+
+test('Original Administration rejects invalid draft details before saving or refreshing',async()=>{
+ const f=fixture({data:draft,error:null})
+ globalThis.draftReceiptFixture=f
+ try{
+  for(const fields of [{name:' x '},{name:'x'.repeat(201)},{venue:'x'.repeat(201)},{start_at:''},{start_at:'not a date'},{end_at:'not a date'},{end_at:base.start_at},{event_id:'not a UUID'}]){
+   const form=new FormData()
+   for(const [key,value] of Object.entries({...base,...fields}))form.set(key,value)
+   await assert.rejects(saveAdministrationEventDraft(form),/Controleer de evenementnaam/)
+  }
+  assert.deepEqual(f.calls,[])
+  assert.deepEqual(f.refresh,[])
+ }finally{delete globalThis.draftReceiptFixture}
+})
+
+test('Original Administration inbox keeps single and bulk reads scoped and refreshes only on confirmation',async()=>{
+ const form=new FormData()
+ form.set('notification_id',draft)
+ for(const kind of ['single','bulk']){
+  const run=kind==='single'?markAdministrationNotificationRead:markAllAdministrationNotificationsRead
+  for(const mode of ['signed-out','blocked','unavailable','other-portal','accepted','rejected']){
+   const f=fixture(null)
+   const received=[]
+   f.db.rpc=async(name,args)=>{
+    if(name==='upt_my_portal_assignments'){
+     if(mode==='unavailable')return {data:null,error:{message:'unconfirmed'}}
+     return {data:mode==='other-portal'?[]:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
+    }
+    received.push([name,args])
+    return {error:mode==='rejected'?{message:'unconfirmed'}:null}
+   }
+   f.markAll=async payload=>{
+    received.push(['shared',payload])
+    if(mode==='rejected')throw Error('Unable to update notifications')
+   }
+   if(mode==='signed-out')f.user=null
+   if(mode==='blocked')f.user.account_blocked=true
+   globalThis.draftReceiptFixture=f
+   try{
+    if(mode==='accepted')await run(form)
+    else await assert.rejects(run(form),
+     mode==='signed-out'?/REDIRECT:\/login/:mode==='blocked'||mode==='other-portal'?/REDIRECT:\/portals/:mode==='unavailable'?/Administration access temporarily unavailable/:/Unable to update notification/)
+    assert.deepEqual(received,['accepted','rejected'].includes(mode)?kind==='single'?[['upt_mark_notification_read',{p_notification:draft}]]:[['shared',form]]:[])
+    assert.deepEqual(f.refresh,mode==='accepted'?['/portals/administration/modules/notifications','/notifications']:[])
+   }finally{delete globalThis.draftReceiptFixture}
+  }
  }
 })
