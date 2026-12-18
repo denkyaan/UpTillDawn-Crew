@@ -180,3 +180,36 @@ test('signed file transport rejects incomplete content before the first archive 
  }
  assert.deepEqual(archive.uploads,[])
 })
+
+test('existing signed archive still needs remote completion and an intact stored PDF',async t=>{
+ let observation=()=>json({id:envelopeId,status:'PENDING'})
+ const providerReads=[]
+ mockProvider(t,{httpStatus:()=>observation(),onRead:path=>providerReads.push(path)})
+ const existing={...completed,signedPdfPath:pdfPath}
+ const archive=storage()
+ let localReads=0
+ const realFrom=archive.client.storage.from
+ archive.client.storage.from=bucket=>{
+  const storage=realFrom(bucket)
+  const download=storage.download
+  storage.download=path=>{localReads++;return download(path)}
+  return storage
+ }
+ async function reject(pattern){
+  const source=ledger([existing])
+  await assert.rejects(recoverSignedContractArchive({record:existing,ledger:source,client:archive.client,approvedVersionVerified:true}),pattern)
+  assert.deepEqual(source.files,[])
+  assert.deepEqual(archive.uploads,[])
+ }
+ await reject(/Remote signature completion not verified/)
+ observation=()=>json({id:'another-envelope',status:'COMPLETED'})
+ await reject(/Invalid Documenso status/)
+ assert.equal(localReads,0)
+ observation=()=>json({id:envelopeId,status:'COMPLETED'})
+ archive.objects.set(pdfPath,new Blob(['not a PDF']))
+ await reject(/Contract archive PDF invalid or incomplete/)
+ archive.objects.set(pdfPath,new Blob(['%PDF-1.7\nthis content does not match the stored reference\n%%EOF\n']))
+ await reject(/Contract archive integrity check failed/)
+ assert.equal(localReads,2)
+ assert.deepEqual(providerReads,Array(4).fill('/api/v2/envelope/'+envelopeId))
+})
