@@ -62,7 +62,7 @@ export default async function BillingProfile({failed=false,adminTool=false}:{fai
  const access=await administrationPageAccess()
  if(!access.ok||adminTool&&!canUseAdminFinance(access.user))return null
  const result=await readBillingProfile(signal=>(access.db as unknown as SupabaseClient)
-  .from('admin_billing_profile').select('*').eq('singleton',true).maybeSingle().retry(false).abortSignal(signal))
+  .from('admin_billing_profile').select('*').eq('singleton',true).abortSignal(signal).maybeSingle().retry(false))
  const locale=await requestUiLocale(),t=peppolCopy[locale],index=localeIndex[locale]
  if(!result.available){
   const retry={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}[locale]
