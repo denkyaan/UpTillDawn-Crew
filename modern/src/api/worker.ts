@@ -69,7 +69,7 @@ import {nativeFinanceExportResponse} from "./native-finance-export.ts"
 import {nativeGuestlistImport,type GuestlistAI} from "./native-original-guestlist.ts"
 import {nativeSalesXlsx,nativeWorkSessionsXlsx} from "./native-original-xlsx-exports.ts"
 import {nativeOriginalProviderOAuth,nativeOriginalWeeztixOAuth} from "./native-original-provider-oauth.ts"
-import {nativePortalSwitchResponse,nativeFacebookEventResponse,nativeGeoapifyAutocompleteResponse} from "./native-standalone-routes.ts"
+import {nativePortalSwitchResponse,portalSwitchUnavailable,nativeFacebookEventResponse,nativeGeoapifyAutocompleteResponse} from "./native-standalone-routes.ts"
 
 import {nativeStaffRegister,type NativeStaffRegisterEnvironment} from "./native-staff-register.ts"
 import {inactivePreviewDenial,type InactivePreviewEnvironment} from "./native-preview-read-only.ts"
@@ -421,9 +421,9 @@ app.get("/api/geocode/autocomplete",async c=>{
 })
 app.get("/portals/switch/:portal",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return new Response(null,{status:307,headers:{
-  Location:"/login","Cache-Control":"private, no-store"
- }})
+ if(!actor.ok)return actor.status===503
+  ?portalSwitchUnavailable(c.req.raw,c.req.param("portal"))
+  :new Response(null,{status:307,headers:{Location:"/login","Cache-Control":"private, no-store"}})
  return attachSourceCookies(await nativePortalSwitchResponse(
   actor.db,actor.identity,c.req.raw,c.req.param("portal")
  ),actor)

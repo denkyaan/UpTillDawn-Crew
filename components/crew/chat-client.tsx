@@ -152,6 +152,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const [typingUsers,setTypingUsers]=useState<string[]>([])
   const [olderRead,setOlderRead]=useState<{scope:string;phase:"loading"|"failed"}|null>(null)
   const olderRequest=useRef<AbortController|null>(null)
+  const searchToggle=useRef<HTMLButtonElement>(null)
+  const pinsToggle=useRef<HTMLButtonElement>(null)
   const [searchOpen,setSearchOpen]=useState(false)
   const [searchQuery,setSearchQuery]=useState('')
   const [searchSender,setSearchSender]=useState('')
@@ -196,7 +198,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     }
   }
   const [highlightedMessageId,setHighlightedMessageId]=useState<string|null>(null)
-  const [messageFocus,setMessageFocus]=useState<{scope:string;row:Tables<'messages'>;attachments:Attachment[]}|null>(null)
+  const [messageFocus,setMessageFocus]=useState<{scope:string;row:Tables<'messages'>;attachments:Attachment[];returnTo:HTMLButtonElement|null}|null>(null)
   const focusRequest=useRef<AbortController|null>(null)
   const unreadCutoffs=useRef<Record<string,string|null>>(Object.fromEntries(Object.entries(initialChannelStates).map(([id,state])=>[id,state.last_read_at||null])))
   const endRef=useRef<HTMLDivElement>(null)
@@ -755,10 +757,13 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     }
   }
 
-  async function ensureMessageVisible(messageId:string){
+  async function ensureMessageVisible(messageId:string,returnTo:HTMLButtonElement|null=null){
     focusRequest.current?.abort()
     const request=new AbortController()
     focusRequest.current=request
+    // Search results and pinned lists close after selection. Keep the
+    // initiating control reachable while the original message is fetched.
+    returnTo?.focus({preventScroll:true})
     setMessageFocus(null)
     setStatus('')
     if(displayedMessageIds.has(messageId)){
@@ -793,7 +798,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       if(request.signal.aborted)return
       if(!focus){setStatus(translateRuntimeUi('Dit bericht is niet meer beschikbaar.',uiLocale));return}
       const {row,attachments}=focus
-      setMessageFocus({scope:translationScope,row,attachments})
+      setMessageFocus({scope:translationScope,row,attachments,returnTo})
     }catch{if(!request.signal.aborted)setStatus(translateRuntimeUi('Bericht kon niet worden geopend. Probeer opnieuw.',uiLocale))}
   }
 
@@ -1035,8 +1040,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
             <option value="muted">{translateRuntimeUi('Gedempt',uiLocale)}</option>
           </select>
         </label>
-        <button type="button" onClick={()=>{toggleSearch(!searchOpen);setPinsOpen(false);setProfileOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Zoeken in chat',uiLocale)} title={translateRuntimeUi('Zoeken in chat',uiLocale)}><Search className="h-4 w-4"/></button>
-        <button type="button" onClick={()=>{setPinsOpen(open=>!open);toggleSearch(false);setProfileOpen(false);if(!pinsOpen&&activePins?.phase!=='error')void loadPins(effectiveSelected)}} className="relative rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Vastgepind',uiLocale)} title={translateRuntimeUi('Vastgepind',uiLocale)}><Pin className="h-4 w-4"/>{currentPins.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-violet-600 px-1 text-[9px] font-black text-white">{currentPins.length}</span>}</button>
+        <button ref={searchToggle} type="button" onClick={()=>{toggleSearch(!searchOpen);setPinsOpen(false);setProfileOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Zoeken in chat',uiLocale)} title={translateRuntimeUi('Zoeken in chat',uiLocale)}><Search className="h-4 w-4"/></button>
+        <button ref={pinsToggle} type="button" onClick={()=>{setPinsOpen(open=>!open);toggleSearch(false);setProfileOpen(false);if(!pinsOpen&&activePins?.phase!=='error')void loadPins(effectiveSelected)}} className="relative rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Vastgepind',uiLocale)} title={translateRuntimeUi('Vastgepind',uiLocale)}><Pin className="h-4 w-4"/>{currentPins.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-violet-600 px-1 text-[9px] font-black text-white">{currentPins.length}</span>}</button>
         {privatePeer&&<button type="button" onClick={()=>{setProfileOpen(open=>!open);toggleSearch(false);setPinsOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Contact',uiLocale)} title={translateRuntimeUi('Contact',uiLocale)}><Phone className="h-4 w-4"/></button>}
       </div>
       {profileOpen&&privatePeer&&<div className="mt-3 rounded-2xl border bg-card p-3 shadow-sm">
@@ -1048,7 +1053,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       {activePins?.notice&&<p role="status" className="mt-2 text-xs text-muted-foreground">{activePins.notice==='unchanged'?pinCopy.unchanged:translateRuntimeUi(activePins.pending?.pinned?'Bericht vastgepind.':'Pin verwijderd.',uiLocale)}</p>}
       {pinsOpen&&<div className="mt-3 max-h-56 overflow-y-auto rounded-2xl border bg-card p-2 shadow-sm">
         <p className="px-2 py-1 text-xs font-black">{translateRuntimeUi('Vastgepind',uiLocale)}{activePins?.phase==='ready'?` · ${currentPins.length}/5`:''}</p>
-        {currentPins.length?currentPins.map(pin=><button key={pin.message_id} type="button" onClick={()=>{void ensureMessageVisible(pin.message_id);setPinsOpen(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted">
+        {currentPins.length?currentPins.map(pin=><button key={pin.message_id} type="button" onClick={()=>{void ensureMessageVisible(pin.message_id,pinsToggle.current);setPinsOpen(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted">
           <span className="block truncate text-sm font-semibold">{pin.body||translateRuntimeUi('Bestand',uiLocale)}</span>
           <span className="text-[10px] text-muted-foreground">{new Date(pin.pinned_at).toLocaleString()}</span>
         </button>):activePins?.phase==='ready'?<p className="px-3 py-4 text-sm text-muted-foreground">{translateRuntimeUi('Geen vastgepinde berichten.',uiLocale)}</p>:activePins?.phase==='loading'?<p role="status" className="px-3 py-4 text-sm text-muted-foreground">…</p>:null}
@@ -1063,7 +1068,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         </div>
         <button type="button" disabled={searchBusy} onClick={()=>void runSearch()} className="mt-2 w-full rounded-xl bg-violet-600 px-3 py-2 text-sm font-black text-white disabled:opacity-50">{searchBusy?translateRuntimeUi('Zoeken…',uiLocale):translateRuntimeUi('Zoek',uiLocale)}</button>
         {activeSearch?.phase==='error'&&<p role="alert" className="px-3 py-3 text-sm text-destructive">{translateRuntimeUi('Zoeken mislukt.',uiLocale)}</p>}
-        <div className="mt-2 max-h-52 overflow-y-auto">{searchResults.length?searchResults.map(result=><button key={result.id} type="button" onClick={()=>{void ensureMessageVisible(result.id);toggleSearch(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted"><span className="block truncate text-sm font-semibold">{result.body||translateRuntimeUi('Bestand',uiLocale)}</span><span className="text-[10px] text-muted-foreground">{result.sender_id?directory.get(result.sender_id)?.full_name||translateRuntimeUi('Personeelslid',uiLocale):'Up Till Dawn'} · {new Date(result.created_at).toLocaleString()}</span></button>):activeSearch?.phase==='ready'?<p className="px-3 py-3 text-sm text-muted-foreground">{translateRuntimeUi('Geen zoekresultaten.',uiLocale)}</p>:null}</div>
+        <div className="mt-2 max-h-52 overflow-y-auto">{searchResults.length?searchResults.map(result=><button key={result.id} type="button" onClick={()=>{void ensureMessageVisible(result.id,searchToggle.current);toggleSearch(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted"><span className="block truncate text-sm font-semibold">{result.body||translateRuntimeUi('Bestand',uiLocale)}</span><span className="text-[10px] text-muted-foreground">{result.sender_id?directory.get(result.sender_id)?.full_name||translateRuntimeUi('Personeelslid',uiLocale):'Up Till Dawn'} · {new Date(result.created_at).toLocaleString()}</span></button>):activeSearch?.phase==='ready'?<p className="px-3 py-3 text-sm text-muted-foreground">{translateRuntimeUi('Geen zoekresultaten.',uiLocale)}</p>:null}</div>
       </div>}
       {pickerOpen&&<div className="absolute left-3 right-3 top-[4.5rem] z-40 max-h-[65vh] overflow-y-auto rounded-2xl border bg-card p-2 shadow-2xl">
         <div className="flex items-center justify-between px-2 py-1"><p className="text-sm font-black">{translateRuntimeUi('Gesprekken',uiLocale)}</p><button type="button" onClick={()=>setPickerOpen(false)} aria-label={translateRuntimeUi('Sluiten',uiLocale)} className="rounded-full p-2"><X className="h-4 w-4"/></button></div>
@@ -1089,7 +1094,10 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     {activeMessageFocus&&<ChatFocusedMessage id={activeMessageFocus.row.id} title={translateRuntimeUi('Gevonden bericht',uiLocale)} sender={senderName(activeMessageFocus.row)}
       body={activeMessageFocus.row.moderated_at?translateRuntimeUi('Bericht verwijderd door beheerder',uiLocale):
         activeMessageFocus.row.sender_id===null?translateSystemMessage(activeMessageFocus.row.body||'',activeMessageFocus.row.content,uiLocale):activeMessageFocus.row.body||translateRuntimeUi('Bestand',uiLocale)}
-      close={translateRuntimeUi('Sluiten',uiLocale)} onClose={()=>setMessageFocus(null)}>
+      close={translateRuntimeUi('Sluiten',uiLocale)} onClose={()=>{
+        (activeMessageFocus.returnTo??searchToggle.current)?.focus({preventScroll:true})
+        setMessageFocus(null)
+      }}>
       {activeMessageFocus.attachments.map((file,index)=><AttachmentView key={index} attachment={file} mine={false} uiLocale={uiLocale}/>)}
     </ChatFocusedMessage>}
     <div ref={messageListRef} data-chat-history-channel={effectiveSelected} onScroll={event=>{if(event.currentTarget.scrollTop<80&&current.hasMore&&!loadingOlder&&!olderFailed)void loadOlder()}} className="flex-1 space-y-3 overflow-y-auto px-3 py-4 md:px-5">

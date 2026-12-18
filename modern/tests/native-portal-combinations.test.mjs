@@ -45,16 +45,17 @@ test('all 18,432 role, preview, approval, blocked, owner, delegation and destina
 test('temporary assignment failures, unavailable data and malformed rows preserve only established portal access',async()=>{
  const active={id,role:'staff',effective_role:'admin',approved:true,account_blocked:false,is_owner:false}
  const valid={portal:'promotion',role:'promoter',approved:true,revoked_at:null}
- for(const rpc of [
-  async()=>{throw Error('network unavailable')},
-  async()=>({data:[valid],error:{code:'timeout'}}),
-  async()=>({data:{items:[valid]},error:null}),
-  async()=>({data:[null,{...valid,approved:'true'},{...valid,role:'event_staff'}],error:null})
+ for(const [rpc,status] of [
+  [async()=>{throw Error('network unavailable')},503],
+  [async()=>({data:[valid],error:{code:'timeout'}}),503],
+  [async()=>({data:{items:[valid]},error:null}),503],
+  [async()=>({data:[null,{...valid,approved:'true'},{...valid,role:'event_staff'}],error:null}),307]
  ]){
   assert.equal((await nativePortalSwitchResponse(assignmentDb(rpc),active,request,'events')).headers.get('location'),'/')
   for(const path of ['promotion','administration']){
    const response=await nativePortalSwitchResponse(assignmentDb(rpc),active,request,path)
-   assert.equal(response.headers.get('location'),'/portals')
+   assert.equal(response.status,status)
+   assert.equal(response.headers.get('location'),status===307?'/portals':null)
    assert.equal(response.headers.has('set-cookie'),false)
   }
  }
@@ -80,7 +81,9 @@ test('slow assignment read is bounded and abandoned portal switches cannot updat
  t.mock.timers.tick(1)
  const fallback=await timed
  assert.equal(signal.aborted,true)
- assert.equal(fallback.headers.get('location'),'/portals')
+ assert.equal(fallback.status,503)
+ assert.equal(fallback.headers.get('location'),null)
+ assert.match(await fallback.text(),/href="\/portals\/switch\/promotion"/)
  assert.equal(fallback.headers.has('set-cookie'),false)
  finish({data:[valid],error:null})
  const controller=new AbortController()

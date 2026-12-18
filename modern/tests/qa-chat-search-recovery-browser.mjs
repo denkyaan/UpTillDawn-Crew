@@ -20,8 +20,12 @@ const wording={
  en:['Search chat','Search','Searching…','Search in chat…','Search failed.','No search results.'],
  de:['Chat durchsuchen','Suchen','Suche…','Im Chat suchen…','Suche fehlgeschlagen.','Keine Suchergebnisse.'],
 }
+const pinCopy={nl:'Vastgepind',fr:'Épinglé',en:'Pinned',de:'Angeheftet'}
 const switchCopy={nl:'Tik om van chat te wisselen',fr:'Touchez pour changer de conversation',en:'Tap to switch chat',de:'Tippen, um den Chat zu wechseln'}
+const channelCopy={nl:"Algemene chat evenementen",fr:"Chat général événements",en:"General events chat",de:"Allgemeiner Event-Chat"}
 const channel={id:'f1800831-50e7-4af4-8e38-fe7e905b8ddb',kind:'organization',name:'Algemene chat evenementen',created_at:'2026-01-01T00:00:00Z'}
+const foundId='4ac8b6a2-467d-4c73-b18e-000000000001'
+const found={id:foundId,channel_id:channel.id,body:'Recovered search fixture',created_at:'2026-12-10T08:00:00Z',sender_id:actorId,content:{},moderated_at:null}
 const otherChannel={...channel,id:'452c0727-2e60-4860-87a2-9448a924c588',name:'Fixture second channel'}
 const profile={id:actorId,full_name:'Fixture Responsible',role:'responsible_lead',effective_role:'responsible_lead',approved:true,account_blocked:false,is_owner:false,verified_email:actor.email}
 let origin
@@ -64,8 +68,10 @@ try{
       if(response==='malformed')return respond(200,{items:[]})
       if(response==='incomplete')return respond(200,[{id:'incomplete',body:'Not a confirmed result'}])
       if(response==='empty')return respond(200,[])
-      return respond(200,[{id:'4ac8b6a2-467d-4c73-b18e-000000000001',body:'Recovered search fixture',created_at:'2026-12-10T08:00:00Z',sender_id:actorId}])
+      return respond(200,[found])
      }
+     if(key==='upt_chat_pins')return respond(200,[{message_id:foundId,body:found.body,pinned_at:found.created_at,
+      pinned_by:actorId,sender_id:actorId,message_created_at:found.created_at}])
      if((method==='POST'&&!loc.pathname.includes('/rpc/'))||['PATCH','DELETE','PUT'].includes(method))writes.push(key)
      let json=key==='upt_current_session_context'?[profile]:
       loc.pathname==='/auth/v1/user'?actor:
@@ -73,7 +79,8 @@ try{
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
       key==='upt_current_profile_completion'?[{required:true,completed:true}]:
       key==='upt_crew_directory'?[{id:actorId,full_name:profile.full_name}]:
-      key==='chat_channels'?[channel,otherChannel]:[]
+      key==='chat_channels'?[channel,otherChannel]:
+      key==='messages'&&loc.searchParams.get('id')==='eq.'+foundId&&loc.searchParams.get('channel_id')==='eq.'+channel.id?[found]:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return respond(200,json)
     })
@@ -141,7 +148,32 @@ try{
     await activate(button)
     await page.getByText(empty,{exact:true}).waitFor()
     await assertReads(9)
-    assert.deepEqual(query.map(row=>[row.p_channel,row.p_query]),Array.from({length:9},(_,i)=>[i===8?otherChannel.id:channel.id,i<5?'fixture kept':'nothing here']))
+    await activate(page.getByRole('button',{name:new RegExp(switchCopy[locale])}))
+    await activate(page.getByRole('button',{name:new RegExp(channelCopy[locale])}))
+    await activate(toggle)
+    await input.fill('open a result')
+    response='healthy'
+    await activate(button)
+    const result=page.getByRole('button',{name:/Recovered search fixture/})
+    await result.waitFor()
+    if(width===390)await result.tap()
+    else{await result.focus();await page.keyboard.press('Enter')}
+    const focused=page.locator('[data-chat-focused-message]')
+    await focused.waitFor()
+    await page.waitForFunction(()=>document.querySelector('[data-chat-focused-message]')===document.activeElement)
+    assert.match(await focused.textContent(),/Recovered search fixture/)
+    await activate(focused.getByRole('button'))
+    await focused.waitFor({state:'detached'})
+    assert.equal(await toggle.evaluate(el=>el===document.activeElement),true,'closing a result returns focus to the search control')
+    const pins=page.getByRole('button',{name:pinCopy[locale],exact:true})
+    await activate(pins)
+    await activate(result)
+    await focused.waitFor()
+    await activate(focused.getByRole('button'))
+    await focused.waitFor({state:'detached'})
+    assert.equal(await pins.evaluate(el=>el===document.activeElement),true,'closing a pinned message returns focus to the pins control')
+    await assertReads(10)
+    assert.deepEqual(query.map(row=>[row.p_channel,row.p_query]),Array.from({length:10},(_,i)=>[i===8?otherChannel.id:channel.id,i<5?'fixture kept':i===9?'open a result':'nothing here']))
     assert.equal(page.url(),target)
     assert.deepEqual(writes,[])
     await evidence?.finish(page)

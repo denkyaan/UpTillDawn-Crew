@@ -2,10 +2,11 @@
 // event metadata, and approved-account Geoapify address suggestions.
 // Always use the signed Supabase SSR session in native-main-reads.ts, no
 // browser-selected roles, service-role key, cross-origin redirects or Next.
-import {serializeCookieHeader} from "@supabase/ssr"
+import {parseCookieHeader,serializeCookieHeader} from "@supabase/ssr"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {resolveVisiblePortals,userVisiblePortals,type Portal} from "../../../lib/portal-access.ts"
 import {addressLookupDeadlineMs,readAddressLookup} from "../../../lib/address-lookup-deadline.ts"
+import {LANGUAGE_STORAGE_KEY,parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
 import {parseGeoapifySuggestions,unavailableGeoapifySuggestions} from "../../../lib/geoapify-suggestions.ts"
@@ -22,6 +23,26 @@ const redirect=(to:string)=>new Response(null,{status:307,headers:{
 }})
 const forbidden=()=>Response.json({error:"Geen toegang."},{status:403})
 
+const switchUnavailableCopy={
+ nl:["Portaal tijdelijk niet bereikbaar","Je aanmelding is niet beëindigd. Probeer hetzelfde portaal opnieuw te openen.","Opnieuw proberen"],
+ fr:["Portail temporairement indisponible","Votre session n’a pas été fermée. Réessayez d’ouvrir le même portail.","Réessayer"],
+ en:["Portal temporarily unavailable","You have not been signed out. Try opening the same portal again.","Try again"],
+ de:["Portal vorübergehend nicht verfügbar","Du wurdest nicht abgemeldet. Versuche, dasselbe Portal erneut zu öffnen.","Erneut versuchen"],
+} as const
+export function portalSwitchUnavailable(request:Request,portal:string):Response{
+ if(request.signal.aborted||!Object.hasOwn(destinations,portal))return redirect("/portals")
+ const stored=parseCookieHeader(request.headers.get("cookie")??"")
+  .find(item=>item.name===LANGUAGE_STORAGE_KEY)?.value
+ const locale=parseUiLocale(stored)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
+ const [title,message,retry]=switchUnavailableCopy[locale]
+ // Only fixed translations and known portal names enter this document.
+ return new Response(`<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title}</title><style>body{font:1rem/1.5 system-ui;margin:0}main{max-width:34rem;margin:10vh auto;padding:1.5rem}a{display:inline-block;padding:.65rem .9rem;border:1px solid;border-radius:.5rem}</style></head><body><main><h1>${title}</h1><p>${message}</p><a href="/portals/switch/${portal}">${retry}</a></main></body></html>`,{
+  status:503,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"private, no-store",
+   "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}
+ })
+}
+
+
 export async function nativePortalSwitchResponse(
  db:SupabaseClient,identity:VerifiedIdentity,request:Request,portal:string
 ):Promise<Response>{
@@ -35,11 +56,18 @@ export async function nativePortalSwitchResponse(
   realIsAdmin:identity.role==="admin",
   role:identity.role
  }
- const allowed=userVisiblePortals([],portalIdentity).includes(target)||
-  (await resolveVisiblePortals(()=>withRequestDeadline(4000,signal=>
-   db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal),request.signal
-  ),portalIdentity)).includes(target)
- if(!allowed||request.signal.aborted)return redirect("/portals")
+ const permanent=userVisiblePortals([],portalIdentity).includes(target)
+ if(!permanent){
+  if(!identity.approved||identity.account_blocked)return redirect("/portals")
+  try{
+   const result=await withRequestDeadline(4000,signal=>
+    db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal),request.signal)
+   if(result.error||!Array.isArray(result.data))return portalSwitchUnavailable(request,portal)
+   if(!(await resolveVisiblePortals(()=>Promise.resolve(result),portalIdentity)).includes(target))
+    return redirect("/portals")
+  }catch{return portalSwitchUnavailable(request,portal)}
+ }
+ if(request.signal.aborted)return redirect("/portals")
  const response=redirect(destinations[target])
  response.headers.append("Set-Cookie",serializeCookieHeader("uptilldawn-last-portal",portal,{
   path:"/",httpOnly:true,sameSite:"lax",

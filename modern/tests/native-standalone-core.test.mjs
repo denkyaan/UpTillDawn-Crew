@@ -39,7 +39,8 @@ test("portal switch fails closed on broken delegated role lookup, but permanent 
  const unavailable={rpc:()=>({retry(){return this},abortSignal:async()=>({data:null,error:{code:"UNAVAILABLE"}})})}
  const url=new Request(origin+"/portals/switch/promotion")
  const staff=await nativePortalSwitchResponse(unavailable,signed("staff"),url,"promotion")
- assert.equal(staff.headers.get("location"),"/portals")
+ assert.equal(staff.status,503)
+ assert.equal(staff.headers.get("location"),null)
  assert.equal(staff.headers.has("set-cookie"),false)
  for(const identity of [signed("admin"),signed("staff",true)]){
   const response=await nativePortalSwitchResponse(unavailable,identity,url,"promotion")
