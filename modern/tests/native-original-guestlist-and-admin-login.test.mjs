@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import ExcelJS from "exceljs"
 import {buildXlsx} from "../src/api/worker-xlsx.ts"
 import {nativeGuestlistImport,nativeGuestlistXlsx} from "../src/api/native-original-guestlist.ts"
 import {forwardMainAuth} from "../src/api/main-auth.ts"
@@ -186,5 +187,41 @@ test('malformed signed guestlist permission is unavailable, not an authoritative
   assert.equal(response.status,expected)
   assert.equal(req.bodyUsed,false)
   assert.deepEqual(f.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+ }
+})
+
+test("standard compressed Excel shared strings preserve multilingual guest names and cell columns",async ()=>{
+ const source=new ExcelJS.Workbook()
+ const guests=source.addWorksheet("Guests")
+ source.addWorksheet("Not selected").addRow(["Not a guest","artist","900"])
+ guests.addRow(["Naam","Type","Plaatsen","Drank","Notitie","Backstage"])
+ guests.addRow(["Élodie & Jürgen","guest",2,null,'Label "red" <door> > café',null])
+ guests.addRow([{richText:[{text:"DJ "},{text:"L’été",font:{bold:true}}]},"artist",1,"Eau",null,"Tür"])
+ const file=new File([await source.xlsx.writeBuffer()],"guests.xlsx",{
+  type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+ })
+ const f=db()
+ const result=await nativeGuestlistImport(f,event,request("/api/guestlist/import",form(file)))
+ assert.equal(result.status,200)
+ assert.deepEqual(await result.json(),{inserted:2,duplicates:0,supplemented:0})
+ const writes=f.calls.filter(x=>x.name==="upt_guestlist_import")
+ assert.equal(writes.length,1)
+ assert.deepEqual(writes[0].args.p_entries,[
+  {name:"Élodie & Jürgen",type:"guest",spots:"2",notes:'Label "red" <door> > café',drinks:"",hospitality_notes:""},
+  {name:"DJ L’été",type:"artist",spots:"1",notes:"",drinks:"Eau",hospitality_notes:"Tür"},
+ ])
+})
+
+test("guestlist file input rejects a mistaken file type or unreadable form without booking guests",async ()=>{
+ for(const [req,error] of [
+  [request("/api/guestlist/import",form(new File(["text fixture"],"guestlist.rtf",{type:"text/rtf"}))),/Gebruik PDF/],
+  [request("/api/guestlist/import",null),/Ongeldig importbestand/],
+ ]){
+  const f=db()
+  const result=await nativeGuestlistImport(f,event,req)
+  assert.equal(result.status,400)
+  assert.match((await result.json()).error,error)
+  assert.equal(result.headers.get("cache-control"),"private, no-store")
+  assert.deepEqual(f.calls.map(x=>x.name),["upt_is_approved","upt_is_admin"])
  }
 })
