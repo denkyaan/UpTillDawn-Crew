@@ -504,3 +504,29 @@ test("Main automation cancellation on signed rule read or save does not replay a
   assert.deepEqual([calls,aborts,retries,writes],[1,1,1,stage==="write"||stage==="confirm"?1:0],stage)
  }
 })
+
+test("Main Maker closure is cancelled during the optional legacy connection read, before any provider or closure operation",async t=>{
+ const f=fixture(),base=f.db.rpc,controller=new AbortController()
+ const network=t.mock.method(globalThis,"fetch",async()=>Response.json({workflow_runs:[]}))
+ let entered,release,signal,retry,count=0
+ const started=new Promise(resolve=>{entered=resolve}),late=new Promise(resolve=>{release=resolve})
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_god_repository_secret")return base(name,args)
+  count++
+  return {retry(flag){retry=flag;return this},abortSignal(value){signal=value;return this},
+   then(resolve,reject){entered();return late.then(resolve,reject)}}
+ }
+ const body={action:"resolve",reportId:uuid,sha,note:"Synthetic documented verification note, no data changed."}
+ const response=run(f,"report",new Request(request("/api/god/error-reports","POST",body),{signal:controller.signal}))
+ await started
+ controller.abort()
+ release({data:null,error:null})
+ const result=await response
+ assert.equal(result.status,503)
+ assert.equal(result.headers.get("cache-control"),"no-store")
+ assert.equal(signal?.aborted,true)
+ assert.equal(retry,false)
+ assert.equal(count,1)
+ assert.equal(network.mock.callCount(),0)
+ assert.ok(f.calls.every(({name})=>name!=="upt_god_error_report_resolve_verified"))
+})

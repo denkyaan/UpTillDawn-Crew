@@ -116,8 +116,8 @@ async function errorReport(db:SupabaseClient,token:string,request:Request,env:Bu
  if(data===null)throw new SourceError("Foutrapport niet meer gevonden. Vernieuw de lijst.",409)
  const report=data as ErrorReportEvidence
  const resolved=await godEvidenceReadCredential(async()=>{
-  const {data:secret,error:secretError}=await db.rpc("upt_god_repository_secret",{p_token:token})
-  if(secretError)throw new IncidentReleaseReadError()
+  const secret=await readMakerReport(()=>db.rpc("upt_god_repository_secret",{p_token:token}),request.signal)
+  if(secret!==null&&typeof secret!=="string")throw new IncidentReleaseReadError()
   return typeof secret==="string"&&secret?secret:undefined
  },env,env.SUPABASE_URL)
  const reader=makerPublicRepositoryReader(resolved.credential,!resolved.managed)

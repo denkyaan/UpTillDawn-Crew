@@ -13,12 +13,12 @@ const mocked={
  export const studioManagedGitHubEnv=()=>({})
  export const studioPublicRepositoryReader=()=>({read:()=>{throw Error('Unexpected provider request')}})
  `,
- '@/lib/god-managed-github-read':"export function godEvidenceReadCredential(){return {managed:true,credential:undefined}}",
+ '@/lib/god-managed-github-read':"export async function godEvidenceReadCredential(fallback){return globalThis.godWorkingReportFixture.legacy?{managed:false,credential:await fallback()}:{managed:true,credential:undefined}}",
  '@/lib/god-mode-environments':"export function currentGodEnvironment(){return 'main'}",
  '@/lib/god-mode-resolution-evidence':`
  export class IncidentReleaseReadError extends Error{}
  export const evaluateReleaseEvidence=({sha})=>({ok:true,runId:123,environment:'main',sha})
- export const readIncidentDeploymentEvidence=()=>({})
+ export const readIncidentDeploymentEvidence=()=>{globalThis.godWorkingReportFixture.onReleaseRead?.();return {}}
  export const verifiedIncidentNote=note=>note
  `,
 }
@@ -145,4 +145,34 @@ test('original Maker closure distinguishes a confirmed write, an explicit confli
  assert.equal((await result).status,503)
  assert.equal(writeSignal.aborted,true)
  assert.deepEqual(calls,['upt_god_open_error_report','upt_god_error_report_resolve_verified'])
+})
+
+test('Original Maker keeps the report open when the legacy connection read outlives its deadline',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const calls=[]
+ let entered,finish,usedSignal,retryUsed,releaseReads=0
+ const started=new Promise(resolve=>{entered=resolve}), late=new Promise(resolve=>{finish=resolve})
+ globalThis.godWorkingReportFixture={legacy:true,onReleaseRead:()=>releaseReads++,authorize:async()=>({token:'synthetic',client:{
+  rpc(name){
+   calls.push(name)
+   if(name==='upt_god_open_error_report')return Promise.resolve({data:confirmed,error:null})
+   if(name!=='upt_god_repository_secret')return Promise.resolve({data:true,error:null})
+   return {retry(flag){retryUsed=flag;return this},abortSignal(signal){usedSignal=signal;return this},
+    then(resolve,reject){entered();return late.then(resolve,reject)}}
+  },
+ }})}
+ t.after(()=>delete globalThis.godWorkingReportFixture)
+ const pending=POST(new Request('https://fixture.invalid/api/god/error-reports',{
+  method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({action:'resolve',reportId:id,note:'Synthetic documented verification note, no data changed.',sha:'a'.repeat(40)})
+ }))
+ await started
+ t.mock.timers.tick(4500)
+ finish({data:null,error:null})
+ const response=await pending
+ assert.equal(response.status,503)
+ assert.equal(usedSignal?.aborted,true)
+ assert.equal(retryUsed,false)
+ assert.equal(releaseReads,0)
+ assert.deepEqual(calls,['upt_god_open_error_report','upt_god_repository_secret'])
 })

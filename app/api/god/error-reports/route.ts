@@ -53,8 +53,8 @@ export async function POST(request:Request){
     if(data===null)throw new StudioError('Foutrapport niet meer gevonden. Vernieuw de lijst.',409)
     const report=data as ErrorReportEvidence
     const resolved=await godEvidenceReadCredential(async()=>{
-      const {data:secret,error:secretError}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
-      if(secretError)throw new IncidentReleaseReadError()
+      const secret=await readMakerReport(()=>context.client.rpc('upt_god_repository_secret',{p_token:context.token}),request.signal)
+      if(secret!==null&&typeof secret!=='string')throw new IncidentReleaseReadError()
       return typeof secret==='string'&&secret?secret:undefined
     },studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL)
     const reader=studioPublicRepositoryReader(resolved.credential,!resolved.managed)
