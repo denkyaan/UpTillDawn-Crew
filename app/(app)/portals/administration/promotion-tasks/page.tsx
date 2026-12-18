@@ -1,3 +1,4 @@
+import {confirmedRouteLists,hasText,maybeText} from "@/lib/administration/confirmed-route-list"
 import {confirmTaskAssignmentRemoval,TaskSaveUnconfirmed} from "@/lib/crew/task-assignment-confirmation"
 import {promotionTaskWriteFeedback} from "@/lib/administration/promotion-task-receipt"
 import {withRequestDeadline} from "@/lib/request-deadline"
@@ -87,24 +88,25 @@ export default async function AdministrationPromotionTasks({searchParams,adminVi
  const q=typeof params.q==="string"?params.q.trim().slice(0,100):""
  const scope=params.scope==="event"||params.scope==="general"?params.scope:"all"
  const page=listPage(params.page,99999)
+ const read=confirmedRouteLists(7000)
  const pageSize=50
  const offset=(page-1)*pageSize
  let tasksQuery=db.from("tasks").select("id,title,description,event_id,workplace_id,created_at,updated_at,promotion_only")
  if(scope==="event")tasksQuery=tasksQuery.not("event_id","is",null)
  if(scope==="general")tasksQuery=tasksQuery.is("event_id",null)
  if(q)tasksQuery=tasksQuery.ilike("title",`%${escapeLikeSearch(q)}%`)
- const {data,error}=await tasksQuery.order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+pageSize)
+ const {data,error}=await read(tasksQuery.order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+pageSize),task=>hasText(task.id)&&hasText(task.title)&&maybeText(task.description)&&maybeText(task.event_id)&&maybeText(task.workplace_id)&&hasText(task.created_at)&&hasText(task.updated_at)&&typeof task.promotion_only==="boolean")
  const hasNext=(data?.length??0)>pageSize
  const rows=data?.slice(0,pageSize)??[]
  const eventIds=[...new Set(rows.map(task=>task.event_id).filter((id):id is string=>Boolean(id)))]
  // Use the same signed scope, only existing page references. The optional
  // display name must not block other independent directory reads.
- const eventNamesResult=eventIds.length?Promise.resolve(db.from("events").select("id,name").in("id",eventIds)):null
+ const eventNamesResult=eventIds.length?read(db.from("events").select("id,name").in("id",eventIds),event=>eventIds.includes(event.id)&&hasText(event.name)):null
  const promotionMembers:PromotionMember[]=[]
  let promotionMembersIncomplete=false
  if(actor.realIsAdmin||actor.isOwner){
   for(let memberOffset=0;memberOffset<10000;memberOffset+=1000){
-   const {data:members,error:memberError,count}=await db.rpc("upt_admin_promotion_task_members",undefined,{count:"exact"}).order("full_name").order("user_id").range(memberOffset,memberOffset+999)
+   const {data:members,error:memberError,count}=await read(db.rpc("upt_admin_promotion_task_members",undefined,{count:"exact"}).order("full_name").order("user_id").range(memberOffset,memberOffset+999),member=>hasText(member.user_id)&&maybeText(member.full_name),{countOffset:memberOffset})
    if(memberError||count===null){promotionMembersIncomplete=true;break}
    promotionMembers.push(...(members??[]))
    if(promotionMembers.length>=count)break
@@ -112,7 +114,7 @@ export default async function AdministrationPromotionTasks({searchParams,adminVi
   }
  }
  const taskIds=rows.map(task=>task.id)
- const {data:assignments,error:assignmentError,count:assignmentTotal}=(actor.realIsAdmin||actor.isOwner)&&taskIds.length?await db.from("task_assignments").select("id,task_id,user_id,status,confirmed_at,portal_scope",{count:"exact"}).in("task_id",taskIds).limit(1000):{data:[],error:null,count:0}
+ const {data:assignments,error:assignmentError,count:assignmentTotal}=(actor.realIsAdmin||actor.isOwner)&&taskIds.length?await read(db.from("task_assignments").select("id,task_id,user_id,status,confirmed_at,portal_scope",{count:"exact"}).in("task_id",taskIds).limit(1000),a=>hasText(a.id)&&taskIds.includes(a.task_id)&&hasText(a.user_id)&&hasText(a.status)&&maybeText(a.confirmed_at)&&maybeText(a.portal_scope),{countOffset:0,complete:true}):{data:[],error:null,count:0}
  const assignmentOverflow=assignmentTotal===null||assignmentTotal>(assignments?.length??0)
  const scopes=({nl:{classification:"Type van oudere opdracht bevestigen",choose:"Kies het type",promotion:"Promotiewerk",crew:"Evenementwerk",save:"Type opslaan"},fr:{classification:"Confirmer le type de l’ancienne mission",choose:"Choisir le type",promotion:"Mission promotionnelle",crew:"Mission événementielle",save:"Enregistrer le type"},en:{classification:"Confirm the type of this older assignment",choose:"Choose the type",promotion:"Promotion work",crew:"Event work",save:"Save type"},de:{classification:"Typ dieses älteren Auftrags bestätigen",choose:"Typ auswählen",promotion:"Promotionarbeit",crew:"Veranstaltungsarbeit",save:"Typ speichern"}} as const)[locale]
  const existingMembers=new Map<string,Set<string>>()
@@ -129,7 +131,7 @@ export default async function AdministrationPromotionTasks({searchParams,adminVi
  let memberListTruncated=false
  if((actor.realIsAdmin||actor.isOwner)&&eventIds.length){
   for(let offset=0;offset<10000;offset+=1000){
-   const {data,error:pageError,count:memberTotal}=await db.from("event_members").select("event_id,user_id",{count:"exact"}).in("event_id",eventIds).order("event_id").order("user_id").range(offset,offset+999)
+   const {data,error:pageError,count:memberTotal}=await read(db.from("event_members").select("event_id,user_id",{count:"exact"}).in("event_id",eventIds).order("event_id").order("user_id").range(offset,offset+999),member=>eventIds.includes(member.event_id)&&hasText(member.user_id),{countOffset:offset})
    if(pageError||memberTotal===null){membersError=true;break}
    membershipPages.push(...(data??[]))
    if(membershipPages.length>=memberTotal)break
@@ -142,7 +144,7 @@ export default async function AdministrationPromotionTasks({searchParams,adminVi
  let workplaceEligibilityUnavailable=false
  if((actor.realIsAdmin||actor.isOwner)&&workplaceIds.length){
   for(let offset=0;offset<10000;offset+=1000){
-   const {data,error,count}=await db.from("shifts").select("id,workplace_id,user_id",{count:"exact"}).in("workplace_id",workplaceIds).neq("status","cancelled").order("workplace_id").order("id").range(offset,offset+999)
+   const {data,error,count}=await read(db.from("shifts").select("id,workplace_id,user_id",{count:"exact"}).in("workplace_id",workplaceIds).neq("status","cancelled").order("workplace_id").order("id").range(offset,offset+999),shift=>hasText(shift.id)&&workplaceIds.includes(shift.workplace_id)&&hasText(shift.user_id),{countOffset:offset})
    if(error||count===null){workplaceEligibilityUnavailable=true;break}
    for(const shift of data??[]){
     const set=membersByWorkplace.get(shift.workplace_id)??new Set<string>();set.add(shift.user_id);membersByWorkplace.set(shift.workplace_id,set)
@@ -156,7 +158,7 @@ export default async function AdministrationPromotionTasks({searchParams,adminVi
  const profiles:Array<{id:string;full_name:string|null}>=[]
  let profilesError=false
  for(let offset=0;offset<memberIds.length;offset+=200){
-  const {data,error:batchError,count:profileTotal}=await db.rpc("upt_visible_operational_profiles",undefined,{get:true,count:"exact"}).select("id,full_name").eq("approved",true).in("id",memberIds.slice(offset,offset+200))
+  const {data,error:batchError,count:profileTotal}=await read(db.rpc("upt_visible_operational_profiles",undefined,{get:true,count:"exact"}).select("id,full_name").eq("approved",true).in("id",memberIds.slice(offset,offset+200)),profile=>memberIds.includes(profile.id)&&maybeText(profile.full_name),{countOffset:0,complete:true})
   if(batchError||profileTotal===null||profileTotal>(data?.length??0)){profilesError=true;break}
   profiles.push(...(data??[]))
  }
@@ -171,6 +173,8 @@ export default async function AdministrationPromotionTasks({searchParams,adminVi
  if(eventContext&&!eventContext.error)for(const event of eventContext.data??[])if(event.name?.trim())eventNames.set(event.id,event.name)
  const basePath=adminView?"/admin/management/promotion-tasks":"/portals/administration/promotion-tasks"
  const pageHref=(target:number)=>basePath+"?"+new URLSearchParams({...(q?{q}:{}),...(scope!=="all"?{scope}:{}),page:String(target)}).toString()
+ const degraded=error||promotionMembersIncomplete||assignmentError||assignmentOverflow||membersError||profilesError||memberListTruncated||workplaceEligibilityUnavailable||eventContext?.error
+ const retry=({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]
  const returnState={adminView,q,scope,page}
  const assignmentStatusLabels={nl:{"NOT STARTED":"Nog te starten","IN PROGRESS":"Bezig","COMPLETED":"Voltooid"},fr:{"NOT STARTED":"À commencer","IN PROGRESS":"En cours","COMPLETED":"Terminée"},en:{"NOT STARTED":"Not started","IN PROGRESS":"In progress","COMPLETED":"Completed"},de:{"NOT STARTED":"Noch nicht begonnen","IN PROGRESS":"In Bearbeitung","COMPLETED":"Abgeschlossen"}} as const
  return <section aria-labelledby="promotion-tasks-title" className="mx-auto max-w-4xl space-y-5 p-4 pb-36 sm:p-6">
@@ -184,6 +188,7 @@ export default async function AdministrationPromotionTasks({searchParams,adminVi
   {error?<p role="alert" className="rounded-xl border p-4">{t.error}</p>:!rows.length?<p className="rounded-xl border p-4 text-muted-foreground">{t.empty}</p>:<ul className="space-y-2">{rows.map(task=><li key={task.id} className="rounded-xl border bg-card p-4"><p className="font-semibold">{task.title}</p>{task.description&&<p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{task.description}</p>}<p className="mt-2 text-xs text-muted-foreground">{task.event_id?`${t.event}: ${eventNames.get(task.event_id)??t.eventUnavailable}`:t.general}</p>{(actor.realIsAdmin||actor.isOwner)&&task.event_id&&!membersError&&!profilesError&&!memberListTruncated&&!assignmentError&&!assignmentOverflow&&!promotionMembersIncomplete&&(!task.workplace_id||!workplaceEligibilityUnavailable)&&<form action={assignPromotionTask} className="mt-3 flex flex-wrap items-end gap-2"><input type="hidden" name="task_id" value={task.id}/><label className="flex min-w-0 flex-1 flex-col gap-1 text-xs">{t.choose}<select name="user_id" required defaultValue="" className="rounded-lg border bg-background p-2"><option value="" disabled>{t.choose}</option>{(membersByEvent.get(task.event_id)??[]).filter(member=>promotionUserIds.has(member.id)&&!existingMembers.get(task.id)?.has(member.id)&&(!task.workplace_id||membersByWorkplace.get(task.workplace_id)?.has(member.id))).map(member=><option key={member.id} value={member.id}>{member.name}</option>)}</select></label><button className="rounded-lg border px-3 py-2 text-sm">{t.assign}</button></form>}{(actor.realIsAdmin||actor.isOwner)&&!assignmentError&&!assignmentOverflow&&<section aria-label={t.assignmentList} className="mt-3 space-y-2"><p className="text-xs text-muted-foreground">{t.assigned}: {assignmentCounts.get(task.id)??0} · {({nl:"Voortgang",fr:"Progression",en:"Progress",de:"Fortschritt"} as const)[locale]}: {(assignmentsByTask.get(task.id)??[]).filter(assignment=>assignment.status==="COMPLETED").length}/{assignmentCounts.get(task.id)??0}</p>{(assignmentsByTask.get(task.id)??[]).map(assignment=><div key={assignment.id} className="space-y-2"><form action={removePromotionAssignment} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2"><span className="break-all text-xs">{t.member}: {names.get(assignment.user_id)??assignment.user_id} · {assignment.status in assignmentStatusLabels[locale]?assignmentStatusLabels[locale][assignment.status as keyof typeof assignmentStatusLabels.nl]:assignment.status}{assignment.status==="IN PROGRESS"&&!assignment.confirmed_at&&" · "+({nl:"Bevestiging nodig",fr:"Confirmation requise",en:"Confirmation needed",de:"Bestätigung erforderlich"} as const)[locale]}</span><input type="hidden" name="assignment_id" value={assignment.id}/><input type="hidden" name="admin_view" value={adminView?"1":"0"}/><input type="hidden" name="return_q" value={q}/><input type="hidden" name="return_scope" value={scope}/><input type="hidden" name="return_page" value={page}/><button className="rounded-lg border px-3 py-2 text-xs">{t.remove}</button></form>
  {task.event_id&&!task.promotion_only&&assignment.portal_scope===null&&<form data-no-translate action={assignPromotionTask} className="flex flex-wrap items-end gap-2 rounded-lg border p-2"><input type="hidden" name="operation" value="classify"/><input type="hidden" name="assignment_id" value={assignment.id}/><label className="flex flex-col gap-1 text-xs">{scopes.classification}<select name="portal_scope" required defaultValue="" className="rounded border bg-background p-2"><option value="" disabled>{scopes.choose}</option><option value="promotion">{scopes.promotion}</option><option value="event_operations">{scopes.crew}</option></select></label><button className="rounded border px-3 py-2 text-xs">{scopes.save}</button></form>}</div>)}</section>}{(actor.realIsAdmin||actor.isOwner)&&task.promotion_only&&!task.event_id&&<GeneralPromotionTaskControls locale={locale} task={task} members={promotionMembers} incomplete={promotionMembersIncomplete||Boolean(assignmentError)||assignmentOverflow} assigned={(assignmentsByTask.get(task.id)??[]).map(assignment=>assignment.user_id)} state={returnState}/>}<p className="mt-1 text-xs text-muted-foreground">{t.created}: {new Date(task.created_at).toLocaleDateString(locale)}</p></li>)}</ul>}
   {(membersError||profilesError||memberListTruncated||workplaceEligibilityUnavailable)&&<p role="alert" className="rounded-xl border p-3">{t.membersError}</p>}
+  {degraded&&<a href={pageHref(page)} className="inline-flex rounded-lg border px-3 py-2">{retry}</a>}
   {!error&&(page>1||hasNext)&&<nav aria-label={t.page} className="flex items-center justify-between gap-3 rounded-xl border p-3"><span className="text-sm">{t.page} {page}</span><div className="flex gap-2">{page>1&&<Link href={pageHref(page-1)} className="rounded-lg border px-3 py-2 text-sm">{t.previous}</Link>}{hasNext&&<Link href={pageHref(page+1)} className="rounded-lg border px-3 py-2 text-sm">{t.next}</Link>}</div></nav>}
  </section>
 }

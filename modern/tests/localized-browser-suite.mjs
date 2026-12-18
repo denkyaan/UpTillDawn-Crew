@@ -83,6 +83,8 @@ const files=[
   'modern/tests/qa-office-work-queue-browser.mjs',
   'modern/tests/qa-office-event-list-recovery-browser.mjs',
   'modern/tests/qa-event-manager-read-recovery-browser.mjs',
+  'modern/tests/qa-role-and-promotion-read-recovery-browser.mjs',
+  'modern/tests/qa-qr-routed-recovery-browser.mjs',
   'modern/tests/qa-event-manager-staffing-recovery-browser.mjs',
   'modern/tests/qa-office-overview-retry-browser.mjs',
   'modern/tests/qa-personnel-role-revision-browser.mjs',

@@ -1,3 +1,4 @@
+import {confirmedRouteLists,hasText,maybeText} from "@/lib/administration/confirmed-route-list"
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
@@ -43,13 +44,14 @@ export default async function PortalRolesPage({searchParams}:{searchParams:Promi
  const directoryOffset=(directoryPage-1)*directorySize
  const staffQuery=typeof requestedQuery==="string"?requestedQuery.trim().slice(0,80):""
  const likeLiteral=(value:string)=>value.replace(/[\\%_*]/g,character=>"\\"+character)
+ const read=confirmedRouteLists(7000)
  const pageSize=50
  const from=(page-1)*pageSize
  let query=db.from('portal_role_assignments')
   .select('id,user_id,portal,role,approved,revoked_at',{count:'exact'})
  if (!canManage) query = query.eq('user_id', current.id)
- const {data,error,count}=await query.order('created_at',{ascending:false}).order('id',{ascending:false})
-  .range(from,from+pageSize-1)
+ const assignments=read(query.order('created_at',{ascending:false}).order('id',{ascending:false})
+  .range(from,from+pageSize-1),row=>hasText(row.id)&&hasText(row.user_id)&&hasText(row.portal)&&hasText(row.role)&&typeof row.approved==='boolean'&&maybeText(row.revoked_at),{countOffset:from,pageSize})
  let directoryQuery=db.rpc('upt_visible_operational_profiles',undefined,{get:true,count:'exact'})
   .select('id,full_name')
   .eq('approved',true).eq('account_blocked',false).neq('id',current.id)
@@ -58,15 +60,17 @@ export default async function PortalRolesPage({searchParams}:{searchParams:Promi
    ?directoryQuery.eq('id',staffQuery)
    :directoryQuery.ilike('full_name','%'+likeLiteral(staffQuery)+'%')
  }
- const userDirectory=canManage
-  ?await directoryQuery.order('full_name',{ascending:true}).order('id',{ascending:true})
-   .range(directoryOffset,directoryOffset+directorySize-1)
-  :{data:null,error:null,count:null}
+ const directory=canManage
+  ?read(directoryQuery.order('full_name',{ascending:true}).order('id',{ascending:true})
+   .range(directoryOffset,directoryOffset+directorySize-1),user=>hasText(user.id)&&maybeText(user.full_name),{countOffset:directoryOffset,pageSize:directorySize})
+  :{data:[],error:false,count:null}
+ const {data,error,count}=await assignments
+ const userDirectory=await directory
  const users=userDirectory.data??[]
  const usersError=userDirectory.error
  const displayedUserIds=[...new Set((data??[]).map(row=>row.user_id))]
  const displayedProfiles=displayedUserIds.length
-  ?await db.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').in('id',displayedUserIds)
+  ?await read(db.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').in('id',displayedUserIds),user=>displayedUserIds.includes(user.id)&&maybeText(user.full_name))
   :{data:[],error:null}
  const names=new Map([...users,...(displayedProfiles.data??[])].map(user=>[user.id,user.full_name||user.id]))
  const href=(params:{page?:number;userPage?:number;q?:string})=>{
@@ -76,6 +80,7 @@ export default async function PortalRolesPage({searchParams}:{searchParams:Promi
   if(params.q??staffQuery)out.set('q',params.q??staffQuery)
   return '/portals/roles?'+out.toString()
  }
+ const retry=({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]
  const pageHref=(target:number)=>href({page:target})
  return <main className="mx-auto max-w-5xl space-y-5 p-4 pb-28 md:p-8">
   <Link href="/portals" className="text-sm font-semibold text-violet-400">{t.back}</Link>
@@ -116,6 +121,7 @@ export default async function PortalRolesPage({searchParams}:{searchParams:Promi
        action={row.revoked_at ? "assign_approved" : row.approved ? "revoke" : "approve"} locale={locale}/></td>}
     </tr>)}</tbody>
    </table></div>}
+  {(error||usersError||displayedProfiles.error)&&<a href={href({})} className="inline-flex rounded-lg border px-3 py-2">{retry}</a>}
   {!error&&count!==null&&(page>1||count>page*pageSize)&&<nav aria-label={t.page} className="flex items-center justify-between gap-3 rounded-xl border p-3">
    <span className="text-sm">{t.page} {page}</span>
    <div className="flex gap-2">

@@ -234,8 +234,8 @@ for(const [locale,[unavailable,search,kind,find,clear,review,back]] of draftOnly
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
   const hidden='f2a92356-1930-4b2d-9433-93269e0b370d'
   const tasks=[
-   {id:'eaa71172-c3b9-4247-a42b-4be634097287',title:'Fixture launch',event_id:eventId,created_at:'2034-01-03T14:00:00Z',promotion_only:true},
-   {id:'46c19c2c-d978-4ed8-bd60-50aa848ca60b',title:'Fixture hidden event',event_id:hidden,created_at:'2034-01-03T13:00:00Z',promotion_only:true},
+   {id:'eaa71172-c3b9-4247-a42b-4be634097287',title:'Fixture launch',event_id:eventId,workplace_id:null,description:null,updated_at:'2034-01-03T14:00:00Z',created_at:'2034-01-03T14:00:00Z',promotion_only:true},
+   {id:'46c19c2c-d978-4ed8-bd60-50aa848ca60b',title:'Fixture hidden event',event_id:hidden,workplace_id:null,description:null,updated_at:'2034-01-03T13:00:00Z',created_at:'2034-01-03T13:00:00Z',promotion_only:true},
   ]
   let boundedReads=0,writes=0,filterQueries=0
   await ctx.route('**/*',async r=>{
