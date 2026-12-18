@@ -27,6 +27,7 @@ const noteCopy={
  fr:['Nouvelles notes internes','Confirmer et enregistrer','Notes enregistrées.','Recharger','mais la réservation n’a pas pu être rechargée','Enregistrement non confirmé'],
  de:['Neue interne Notizen','Bestätigen und speichern','Notizen gespeichert.','Neu laden','aber die Buchung konnte nicht erneut geladen werden','Speichern nicht bestätigt'],
 }
+const malformedRegisterBefore=process.env.UPT_ARTIST_MALFORMED_REGISTER_BEFORE==='1'
 const registerOnly=process.env.UPT_ARTIST_REGISTER_ONLY==='1'
 const registerBefore=process.env.UPT_ARTIST_REGISTER_BEFORE==='1'
 const registerWords={
@@ -60,8 +61,8 @@ const clockOnly=process.env.UPT_OFFICE_EVENT_CLOCK_ONLY==='1'
 const port=clockOnly?55433:55431, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
-const evidence=signingOnly?observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,
- fixture:'event-signing-preflight-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
+const evidence=(signingOnly||registerOnly)&&!malformedRegisterBefore?observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,
+ fixture:signingOnly?'event-signing-preflight-recovery':'artist-register-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
  outputDirectory:process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}):null
 
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
@@ -102,7 +103,8 @@ try {
   en:['Artists and contract cases','New DJ contract','Booking agreement draft','Edit internal booking notes','Pre-signing checks'],
   de:['Künstler und Vertragsakten','Neuer DJ-Vertrag','Entwurf der Buchungsvereinbarung','Interne Buchungsnotizen ändern','Prüfung vor Unterzeichnung'],
  }
- for(const [locale,words] of Object.entries(chapter))for(const mobile of registerBefore?[false]:[false,true]){
+ for(const [locale,words] of Object.entries(chapter))for(const mobile of registerBefore||malformedRegisterBefore?[false]:[false,true]){
+  if(malformedRegisterBefore&&locale!=='nl')continue
   bookingId=existingBookingId
   const ctx=await browser.newContext({locale,serviceWorkers:'block',timezoneId:clockOnly||historyOnly?'America/New_York':undefined,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
@@ -197,6 +199,7 @@ try {
     if(registerActive&&key==='admin_artist_bookings'&&!id){
      const isFollow=loc.searchParams.has('follow_up_at')
      const keyName=isFollow?'followups':'bookings'
+     if(registerOutage===keyName+'-malformed')return r.fulfill({status:200,json:{partial:true},headers})
      if(registerOutage===keyName)return r.fulfill({status:503,json:{message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      const count=isFollow?101:31
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||1000)
@@ -441,6 +444,16 @@ try {
     for(const target of ['/admin/management/artists','/portals/administration/modules/artists']){
      const booking=page.locator('[data-artist-booking-register]')
      const follow=page.locator('[data-artist-follow-up-register]')
+     await evidence?.start(page)
+     if(malformedRegisterBefore){
+      registerOutage='followups-malformed'
+      await page.goto(origin+target+'?bookingPage=2&followUpPage=2')
+      await booking.getByText('Fixture booking 031',{exact:true}).waitFor()
+      await follow.getByText('Geen openstaande opvolgingen.',{exact:true}).waitFor()
+      assert.equal(await follow.getByRole('link',{name:retry,exact:true}).count(),0)
+      console.log('REPRO: malformed follow-up response appears empty on',target)
+      continue
+     }
      if(registerBefore){
       await page.goto(origin+target+'?bookingPage=2&followUpPage=2')
       await page.getByText('Fixture booking 001',{exact:true}).waitFor()
@@ -463,16 +476,18 @@ try {
      await lastBooking.waitFor()
      assert.equal(new URL(page.url()).searchParams.get('followUpPage'),'2')
      assert.equal(new URL(page.url()).pathname,target)
-     registerOutage='followups'
-     await page.reload()
-     await lastBooking.waitFor()
-     const recovery=follow.getByRole('link',{name:retry,exact:true})
-     await recovery.waitFor()
-     assert.doesNotMatch(await follow.textContent(),/PRIVATE/)
-     registerOutage=''
-     await click(recovery)
-     await lastFollow.waitFor()
-     await lastBooking.waitFor()
+     for(const issue of ['followups','followups-malformed']){
+      registerOutage=issue
+      await page.reload()
+      await lastBooking.waitFor()
+      const recovery=follow.getByRole('link',{name:retry,exact:true})
+      await recovery.waitFor()
+      assert.doesNotMatch(await follow.textContent(),/PRIVATE/)
+      registerOutage=''
+      await click(recovery)
+      await lastFollow.waitFor()
+      await lastBooking.waitFor()
+     }
      await click(booking.getByRole('link',{name:previous,exact:true}))
      await booking.getByText('Fixture booking 001',{exact:true}).waitFor()
      await lastFollow.waitFor()
@@ -480,11 +495,12 @@ try {
      assert.ok(registerReads.some(([kind,offset,limit,order])=>kind==='bookings'&&offset===30&&limit===31&&order==='created_at.desc,id.desc'))
      assert.ok(registerReads.some(([kind,offset,limit,order])=>kind==='followups'&&offset===100&&limit===101&&order==='follow_up_at.asc,id.asc'))
      assert.equal(inserts+updates,0)
+     await evidence?.finish(page)
      console.log('PASS older DJ bookings and follow-ups recover independently on the same route',target,locale,mobile?'mobile':'desktop')
     }
     registerActive=false
     outsideNavigations=0
-    if(registerOnly||registerBefore)continue
+    if(registerOnly||registerBefore||malformedRegisterBefore)continue
    }
    if(historyOnly){
     const [warn,retry,older,newer]=historyCopy[locale]
