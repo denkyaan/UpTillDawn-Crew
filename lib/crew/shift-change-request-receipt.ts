@@ -1,4 +1,5 @@
 import {parseAcceptLanguage,parseUiLocale} from '../locale-preferences.ts'
+import {shiftPlanUnknown} from './shift-plan-copy.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 
 const copy={
@@ -27,13 +28,44 @@ export async function confirmShiftRequest(
  throw new ShiftRequestUnconfirmed()
 }
 
-export function shiftRequestUnconfirmedResponse(request:Request){
+export class ShiftPlanUnconfirmed extends Error{
+ constructor(){super(shiftPlanUnknown.nl,{cause:'shift_plan_unconfirmed'});this.name='ShiftPlanUnconfirmed'}
+}
+
+type PlanRequest=PromiseLike<Reply>&{
+ retry?:(enabled:boolean)=>PlanRequest
+ abortSignal?:(signal:AbortSignal)=>PlanRequest
+}
+
+export async function confirmShiftPlan(
+ write:()=>PlanRequest, receipt:'created'|'void', signal?:AbortSignal,
+):Promise<{confirmed:true}|{confirmed:false;error:{code:string;message?:string}}>{
+ try{
+  const result=await withRequestDeadline(8_000,active=>{
+   const request=write()
+   const once=request.retry?.(false)??request
+   return once.abortSignal?.(active)??once
+  },signal)
+  const data=result?.data
+  if(result?.error===null&&(receipt==='void'?data===null:
+    typeof data==='string'&&uuid.test(data)&&data!=='00000000-0000-0000-0000-000000000000'))
+   return {confirmed:true}
+  const error=result?.error
+  if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejectedCodes.has(error.code))
+   return {confirmed:false,error:{code:error.code,...('message' in error&&typeof error.message==='string'?{message:error.message}:{})}}
+ }catch{/* A lost response cannot distinguish a committed transaction from failure. */}
+ throw new ShiftPlanUnconfirmed()
+}
+
+function shiftUnconfirmedResponse(request:Request,kind:'shift_request_unconfirmed'|'shift_plan_unconfirmed'){
  const cookie=request.headers.get('cookie')?.split(';').map(part=>part.trim())
   .find(part=>part.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
  const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
- return Response.json({code:'shift_request_unconfirmed',error:copy[locale]},
+ return Response.json({code:kind,error:(kind==='shift_request_unconfirmed'?copy:shiftPlanUnknown)[locale]},
   {status:409,headers:{'Cache-Control':'private, no-store'}})
 }
+export const shiftRequestUnconfirmedResponse=(request:Request)=>shiftUnconfirmedResponse(request,'shift_request_unconfirmed')
+export const shiftPlanUnconfirmedResponse=(request:Request)=>shiftUnconfirmedResponse(request,'shift_plan_unconfirmed')
 
 export type ShiftRequestDecision=
  |{kind:'respond';response:'accepted'|'declined';actorId:string}

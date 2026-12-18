@@ -190,14 +190,14 @@ test('Main roster explains the exact database capacity conflict without exposing
    ['P0001','Maximumbezetting met interne diagnose','action_failed'],
    ['PGRST000','Maximumbezetting van deze werkplek wordt overschreden.','action_failed'],
   ]){
-   const uncertain=method==="#decideShiftChange"&&code==="PGRST000"
+   const uncertain=code==="PGRST000"
    const f=fixture({error:{code,message,details:'Private fixture details'},
     decisionReply:uncertain?{data:[],error:null}:undefined})
    const result=await nativeWaveThreeActionResponse(post(key,fields),f.db,key)
    assert.equal(result.status,uncertain?409:422)
    assert.equal(result.headers.get('cache-control'),'private, no-store')
    const body=await result.json()
-   if(uncertain)assert.equal(body.code,"shift_request_unconfirmed")
+   if(uncertain)assert.equal(body.code,method==="#decideShiftChange"?"shift_request_unconfirmed":"shift_plan_unconfirmed")
    else assert.deepEqual(body,expected==='workplace_capacity_exceeded'?
     {code:expected,error:'Maximumbezetting van deze werkplek wordt overschreden.'}:
     {code:expected,error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.'})
@@ -256,5 +256,29 @@ test("a void decision does not report success for a stale or unconfirmed shift r
    assert.equal(result.refresh,undefined)
    assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
   }
+ }
+})
+
+test("a delayed shift confirmation, cancellation or reassignment expires without retrying",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ for(const [name,fields,rpc,wanted] of cases.filter(row=>["upt_confirm_shift","upt_cancel_shift","upt_reassign_shift"].includes(row[2]))){
+  const key=id(name),f=fixture(),original=f.db.rpc, calls=[]
+  let active,finish
+  f.db.rpc=(name,args)=>name!==rpc?original(name,args):{
+   retry(flag){assert.equal(flag,false);return this},
+   abortSignal(signal){active=signal;calls.push(args);return new Promise(resolve=>{finish=resolve})},
+  }
+  const result=nativeWaveThreeActionResponse(post(key,fields,{locale:"en"}),f.db,key)
+  await new Promise(setImmediate)
+  assert.ok(active)
+  t.mock.timers.tick(8_000)
+  const response=await result
+  assert.equal(active.aborted,true)
+  assert.equal(response.status,409)
+  assert.equal(response.headers.get("cache-control"),"private, no-store")
+  assert.deepEqual(await response.json(),{code:"shift_plan_unconfirmed",error:"Change not confirmed. Check the schedule before trying again."})
+  finish({data:null,error:null})
+  await new Promise(setImmediate)
+  assert.deepEqual(calls,[wanted])
  }
 })

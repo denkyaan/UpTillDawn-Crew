@@ -1,6 +1,8 @@
 
 import {operationalClock} from '@/lib/events/operational-clock'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
+import {shiftPlanCopy} from '@/lib/crew/shift-plan-copy'
+import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
 import {DateInput} from '@/components/crew/date-input'
 import {assignAvailableCrewShift,cancelShift,confirmShift,declineShift,reassignShift,updateShift} from '@/lib/actions/uptilldawn'
 import { OwnShiftChangeControls, type ShiftReplacementCandidate, type ShiftSwapCandidate } from '@/components/crew/shift-change-controls'
@@ -94,7 +96,8 @@ export function WorkplaceShiftPlanner({
   </div>}
   {canManageShifts&&!availabilityUnavailable&&people.length>0&&<details className="mt-3 rounded-lg border border-violet-500/30 p-3">
    <summary className="cursor-pointer font-semibold">Personeel + uren toevoegen</summary>
-   <form action={assignAvailableCrewShift} className="mt-3 grid gap-2 md:grid-cols-2">
+   <ConfirmedWriteForm createAction={assignAvailableCrewShift} messages={shiftPlanCopy(locale)} timeoutMs={15_000}
+    submitLabel="PERSONEEL & UREN TOEVOEGEN" submitClassName="rounded-lg bg-violet-600 p-3 font-bold text-white md:col-span-2" className="mt-3 grid gap-2 md:grid-cols-2">
     <input type="hidden" name="event_id" value={eventId}/>
     <input type="hidden" name="workplace_id" value={workplaceId}/>
     <select name="user_id" required className="rounded-lg border bg-background p-3">
@@ -124,8 +127,7 @@ export function WorkplaceShiftPlanner({
     </label>
     <DateInput name="start" initial={defaultStart}/>
     <DateInput name="end" initial={defaultEnd}/>
-    <button className="rounded-lg bg-violet-600 p-3 font-bold text-white md:col-span-2">PERSONEEL & UREN TOEVOEGEN</button>
-   </form>
+   </ConfirmedWriteForm>
   </details>}
 
   {!availabilityUnavailable&&!people.length&&canManageShifts&&<p className="mt-3 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Nog niemand heeft beschikbaarheid voor dit evenement aangeduid.</p>}

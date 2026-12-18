@@ -39,8 +39,8 @@ test('Events retains admin-wide availability, scoped staff response and all orig
  assert.match(events,/scopedAvailability,/)
  assert.match(events,/new Set\(events\.filter\(event=>Date\.parse\(event\.start_at\)<=nowMs\)/)
  assert.doesNotMatch(events,/\.select\('id'\)\.lte\('start_at','now'\)/)
- for(const action of ['createEvent','duplicateEvent'])assert.ok(events.includes('createAction={'+action+'}'),action)
- for(const action of ['setEventAvailability','assignAvailableCrewShift']){
+ for(const action of ['createEvent','duplicateEvent','assignAvailableCrewShift'])assert.ok(events.includes('createAction={'+action+'}'),action)
+ for(const action of ['setEventAvailability']){
   assert.ok(events.includes('action={'+action+'}'),action)
  }
  assert.match(events,/<ConfirmedWriteForm createAction=\{updateEvent\} messages=\{eventUpdateCopy\(locale\)\} keepValues/)

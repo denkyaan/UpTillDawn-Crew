@@ -1,4 +1,4 @@
-import {confirmShiftDecision,confirmShiftRequest,ShiftRequestUnconfirmed,shiftRequestUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
+import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse,ShiftRequestUnconfirmed,shiftRequestUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
 import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedResponse} from '../../../lib/events/event-configuration-receipt.ts'
 // Third independent, disabled-by-default server-action wave: event lifecycle
 // and self-service shift changes. Exact original source IDs and Supabase RPCs.
@@ -195,10 +195,11 @@ export async function nativeWaveThreeActionResponse(
    if(result==="rejected")return failure(422,"action_failed")
    return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
   }
-  const {error}=await db.rpc(command.rpc,command.args)
-  if(error)return ((command.rpc==="upt_confirm_shift"||command.rpc==="upt_reassign_shift")?capacityActionFailure(error):null)??failure(422,"action_failed")
+  const result=await confirmShiftPlan(()=>db.rpc(command.rpc,command.args),"void",request.signal)
+  if(!result.confirmed)return ((command.rpc==="upt_confirm_shift"||command.rpc==="upt_reassign_shift")?capacityActionFailure(result.error):null)??failure(422,"action_failed")
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
  }catch(error){
+  if(error instanceof ShiftPlanUnconfirmed)return shiftPlanUnconfirmedResponse(request)
   if(error instanceof ShiftRequestUnconfirmed)return shiftRequestUnconfirmedResponse(request)
   return error instanceof EventConfigurationUnconfirmed?eventConfigurationUnconfirmedResponse(request):failure(422,"action_failed")
  }

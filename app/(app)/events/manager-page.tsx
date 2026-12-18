@@ -2,6 +2,7 @@
 import {operationalClock} from '@/lib/events/operational-clock'
 import Link from 'next/link'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
+import {shiftPlanCopy} from '@/lib/crew/shift-plan-copy'
 import {workplaceMaintenanceCopy} from '@/lib/crew/workplace-maintenance'
 import {eventCreateCopy,eventTemplateCopy,eventUpdateCopy} from '@/lib/events/event-update-copy'
 import { DateInput } from '@/components/crew/date-input'
@@ -441,7 +442,9 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                         })}
                       </div>}
 
-                      {eventWorkplaces.length>0&&<form action={assignAvailableCrewShift} className="mt-3 grid gap-2 md:grid-cols-2">
+                      {eventWorkplaces.length>0&&<ConfirmedWriteForm createAction={assignAvailableCrewShift} messages={shiftPlanCopy(locale)} timeoutMs={15_000}
+                        submitLabel={alreadyAdded?'DIENST TOEVOEGEN':'TOEWIJZEN + DIENST AANMAKEN'}
+                        submitClassName="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white md:col-span-2" className="mt-3 grid gap-2 md:grid-cols-2">
                         <input type="hidden" name="event_id" value={event.id}/>
                         <input type="hidden" name="user_id" value={row.user_id}/>
                         <label className="grid gap-1 text-sm">Werkplek
@@ -465,10 +468,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                         <label className="flex items-center gap-2 text-sm md:col-span-2">
                           <input type="checkbox" name="overlap_allowed"/> Overlappende dienst expliciet toestaan
                         </label>
-                        <button className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white md:col-span-2">
-                          {alreadyAdded?'DIENST TOEVOEGEN':'TOEWIJZEN + DIENST AANMAKEN'}
-                        </button>
-                      </form>}
+                      </ConfirmedWriteForm>}
                     </article>
                   })}</div>
                 : <p className="text-sm text-muted-foreground">Nog niemand heeft beschikbaarheid bevestigd.</p>)}

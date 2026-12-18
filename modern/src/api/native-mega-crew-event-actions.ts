@@ -9,6 +9,7 @@ import {z} from "zod"
 import {confirmResponsibleAssignment,ResponsibleAssignmentFailure,responsibleAssignmentFailure} from "../../../lib/crew/responsible-assignment-result.ts"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
+import {confirmShiftPlan,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
@@ -94,17 +95,16 @@ async function addMember(fd:FormData,db:any,bulk:boolean){
   })),{onConflict:"event_id,user_id"}))
  }
 }
-async function assignCrewShift(fd:FormData,db:any){
+async function assignCrewShift(fd:FormData,db:NativeAdminActionDb,signal:AbortSignal){
  const event=uuid(fd.get("event_id")),target=uuid(fd.get("user_id"))
  const workplace=uuid(fd.get("workplace_id"))
  const [start,end]=dates(fd,"start","end")
  const roleName=title.parse(fd.get("role_name")||"Personeel")
  const kind=z.enum(["event","setup","breakdown"]).parse(fd.get("shift_kind")||"event")
- const {error}=await db.rpc("upt_assign_available_crew_shift",{
+ return confirmShiftPlan(()=>db.rpc("upt_assign_available_crew_shift",{
   p_event:event,p_workplace:workplace,p_user:target,p_role_name:roleName,
   p_start:start,p_end:end,p_overlap_allowed:fd.get("overlap_allowed")==="on",p_shift_kind:kind
- })
- return error
+ }),"created",signal)
 }
 async function setResponsible(fd:FormData,db:NativeAdminActionDb,assign:boolean){
  const workplace=uuid(fd.get("workplace_id")),user=uuid(fd.get("user_id"))
@@ -165,9 +165,9 @@ export async function megaCrewEventResponse(
    case "addEventMember":await addMember(fd,client,false);break
    case "addAvailableEventMembers":await addMember(fd,client,true);break
    case "assignAvailableCrewShift":{
-    const error=await assignCrewShift(fd,client)
-    if(error)return capacityActionFailure(error)??fail()
-    break
+    const result=await assignCrewShift(fd,client,req.signal)
+    if(!result.confirmed)return capacityActionFailure(result.error)??fail()
+    return done({saved:true})
    }
    case "assignResponsible":await setResponsible(fd,client,true);return done({saved:true})
    case "demoteResponsibleToStaff":await setResponsible(fd,client,false);return done({saved:true})
@@ -179,6 +179,7 @@ export async function megaCrewEventResponse(
    return selected==="lib/actions/events.ts#createEvent"?done({code:error.code},false):fail()
   if(error instanceof EventConfigurationUnconfirmed)return eventConfigurationUnconfirmedResponse(req)
   if(error instanceof PlatformOperationFailure)return platformOperationFailure(req,error)
+  if(error instanceof ShiftPlanUnconfirmed)return shiftPlanUnconfirmedResponse(req)
   if(error instanceof ResponsibleAssignmentFailure)return responsibleAssignmentFailure(req,error)
   if(selected.endsWith("WithState"))
    return done({error:selected.includes("restore")?"Evenement herstellen mislukt.":"Evenement archiveren mislukt."})

@@ -34,7 +34,7 @@ import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 import {confirmResponsibleAssignment,ResponsibleAssignmentFailure} from '@/lib/crew/responsible-assignment-result'
 import { workplaceCapacityError } from '@/lib/workplace-capacity'
 import { declineRequiresReason } from '@/lib/crew-self-service'
-import {confirmShiftDecision,confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
+import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
 import {archiveEventDocumentAndCleanup,confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
@@ -330,12 +330,13 @@ export async function assignAvailableCrewShift(fd:FormData){
  const [start,end]=dates(fd,'start','end')
  const roleName=text.parse(fd.get('role_name')||'Personeel')
  const shiftKind=z.enum(['event','setup','breakdown']).parse(fd.get('shift_kind')||'event')
- const {error}=await s.rpc('upt_assign_available_crew_shift',{
+ const result=await confirmShiftPlan(()=>s.rpc('upt_assign_available_crew_shift',{
   p_event:eventId,p_workplace:workplaceId,p_user:userId,p_role_name:roleName,
   p_start:start,p_end:end,p_overlap_allowed:fd.get('overlap_allowed')==='on',p_shift_kind:shiftKind,
- })
- shiftMutationCheck(error)
+ }),'created')
+ if(!result.confirmed)return {code:workplaceCapacityError(result.error)?'workplace_capacity_exceeded':'action_failed'}
  await revalidatePath('/events');await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations');await revalidatePath('/tasks');await revalidatePath('/briefings')
+ return {saved:true}
 }
 async function setResponsibleAssignment(fd:FormData,assign:boolean){
  const {s}=await adminClient()

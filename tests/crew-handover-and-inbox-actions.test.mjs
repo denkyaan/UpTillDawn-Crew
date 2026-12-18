@@ -61,6 +61,13 @@ function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead
     const pending=Promise.resolve({error,data})
     return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
    }
+   if(name==='upt_assign_available_crew_shift'){
+    const data=confirmationData===undefined?(error?null:uuid(70)):confirmationData
+    return Object.assign(Promise.resolve({error,data}),{
+     retry(value){assert.equal(value,false);return this},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+    })
+   }
    if(stockReceipts.has(name)||name==='upt_save_shift_handover'||name==='upt_accept_shift_handover'||name==='upt_request_shift_change'){
     const pending=Promise.resolve({error,data:error||name==='upt_accept_shift_handover'||name==='upt_cancel_inventory_settlement'?null:uuid(70)})
     return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
@@ -310,6 +317,23 @@ test('Next shift planning uses the intended signed command and preserves overlap
   assert.deepEqual(calls,[[rpc,args]],method)
   assert.deepEqual(state.effects,routes,method)
  }
+})
+test('Next available crew assignment refreshes only after an authoritative new shift receipt',async()=>{
+ const fd=form({...rosterForm,shift_kind:'setup',overlap_allowed:'on'})
+ const saved=setup({role:'admin',confirmationData:shiftId})
+ assert.deepEqual(await actions.assignAvailableCrewShift(fd),{saved:true})
+ assert.deepEqual(state.effects,['/events','/shifts','/workplaces','/operations','/tasks','/briefings'])
+ assert.equal(saved.length,1)
+ for(const confirmationData of [null,'','00000000-0000-0000-0000-000000000000',{id:shiftId}]){
+  const unknown=setup({role:'admin',confirmationData})
+  await assert.rejects(actions.assignAvailableCrewShift(fd),{cause:'shift_plan_unconfirmed'})
+  assert.equal(unknown.length,1)
+  assert.deepEqual(state.effects,[])
+ }
+ const blocked=setup({role:'admin',error:{code:'P0001',message:'Maximumbezetting van deze werkplek wordt overschreden.'}})
+ assert.deepEqual(await actions.assignAvailableCrewShift(fd),{code:'workplace_capacity_exceeded'})
+ assert.equal(blocked.length,1)
+ assert.deepEqual(state.effects,[])
 })
 test('Next shift responses and change requests send distinct commands and never replay on error',async()=>{
  const why='Fixture scheduling reason'

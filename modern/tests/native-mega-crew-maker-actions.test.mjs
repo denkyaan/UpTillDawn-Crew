@@ -101,6 +101,7 @@ function fixture({owner=false,admin=true,approved=true,blocked=false,verified=tr
    if(name==="upt_set_admin_role_mode")return {data:args?.p_role,error:null}
    if(name==="upt_god_login_owner")return {data:"qa-synthetic-owner-token",error:null}
    if(name==="upt_god_logout")return {data:null,error:null}
+   if(name==="upt_assign_available_crew_shift")return {data:rpcError?null:workplace,error:rpcError}
    if(name==="upt_sync_workplace_catalog_to_event"){
     if(rpcError instanceof Error)throw rpcError
     return {data:setupReceipt,error:rpcError}
@@ -528,5 +529,26 @@ test("event detail keeps its current workspace and error instead of refreshing a
   assert.match(state.error,/Veranstaltungsliste/)
   assert.equal(state.unconfirmed,true)
   assert.equal(f.calls.filter(item=>item[1]===rpc).length,1)
+ }
+})
+
+test("assignment requires an actual new shift receipt rather than an empty success reply",async()=>{
+ const [name,fields]=cases.find(([n])=>n.endsWith('#assignAvailableCrewShift')),key=id(name)
+ for(const [reply,status] of [
+  [{data:null,error:null},409],[{data:"00000000-0000-0000-0000-000000000000",error:null},409],
+  [{data:workplace},409],[{data:null,error:{code:"FETCH_ERROR",message:"private body"}},409],
+  [{data:workplace,error:null},200],
+ ]){
+  const f=fixture(),rpc=f.db.rpc, calls=[]
+  f.db.rpc=(name,args)=>name!=="upt_assign_available_crew_shift"?rpc(name,args):{
+   retry(flag){assert.equal(flag,false);return this},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);calls.push(args);return Promise.resolve(reply)},
+  }
+  const r=await megaCrewEventResponse(post(name,fields,{cookie:"uptilldawn-language=fr"}),f.db,key)
+  assert.equal(r.status,status)
+  const body=await r.json()
+  if(status===409)assert.deepEqual(body,{code:"shift_plan_unconfirmed",error:"Modification non confirmée. Vérifiez le planning avant de réessayer."})
+  else assert.equal(body.refresh,true)
+  assert.deepEqual(calls,[{p_event:event,p_workplace:workplace,p_user:target,p_role_name:"Driver",p_start:start,p_end:end,p_overlap_allowed:false,p_shift_kind:"event"}])
  }
 })
