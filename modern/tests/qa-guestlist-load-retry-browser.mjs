@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const dbOrigin='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,dbOrigin,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -14,7 +15,7 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:ex,expires_in:3600,user:actor}
 const unavailable=(r,headers)=>r.fulfill({status:503,headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'},json:{message:'unavailable'}})
 const workplace='ae2331f8-a3ff-4072-9805-75289af461f6'
-let site, writes=0, checks=0
+let site, evidence, writes=0, checks=0
 const server=createServer(async(req,res)=>{
  try{
   const path=new URL(req.url,site).pathname
@@ -29,6 +30,7 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 site='http://127.0.0.1:'+server.address().port
+if(process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='all')evidence=builtBrowserChunkEvidence({root:resolve(import.meta.dirname,'../..'),dist,origin:site,fixture:'guestlist-recovery-routes',tracked:['app/(app)/guestlist/page.tsx']})
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -70,6 +72,7 @@ try{
     return r.fulfill({json:value,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(16000)
+   await evidence?.start(page)
    const warning=part=>page.locator('[data-guestlist-read-retry="'+part+'"]')
    const guest=page.locator('#artist-693ee24d-b568-4733-adc1-abdc6488adac')
    const zeros=page.getByText('0/0',{exact:true})
@@ -122,6 +125,8 @@ try{
     assert.equal(writes,0)
     console.log('PASS independent backstage settings and checklist recover without hiding the guestlist',locale,mobile?'mobile':'desktop')
    }
+   await evidence?.finish(page)
   }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

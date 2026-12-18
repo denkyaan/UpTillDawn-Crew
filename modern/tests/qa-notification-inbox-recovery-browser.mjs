@@ -227,6 +227,7 @@ try{
    for(const path of paths){
     const url=origin+path+'?view=unread'
     if(verifyPayload){
+     await evidence?.start(page)
      stage='badge-missing'
      await page.goto(url,{waitUntil:'domcontentloaded'})
      await inbox.getByRole('alert').filter({hasText:summaryErrorCopy[locale]}).waitFor().catch(async cause=>{
@@ -268,6 +269,7 @@ try{
      await (mobile?retry.tap():retry.click())
      await remove.waitFor()
      assert.equal(writes,0)
+     await evidence?.finish(page)
      console.log('PASS invalid inbox payload recovery',path,locale,mobile?'mobile':'desktop')
      continue
     }

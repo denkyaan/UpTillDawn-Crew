@@ -3,10 +3,12 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const port=55456, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='all'?builtBrowserChunkEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'administration-artist-local-clock',tracked:['app/(app)/portals/administration/modules/artists/new/page.tsx']}):null
 
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d', shiftId='22712aba-2273-4ad0-9c0f-d0e828eb86e2', workplaceId='20894b90-415e-4e06-9b9c-38405d9e2764'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
@@ -133,6 +135,7 @@ try {
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
+   await evidence?.start(page)
    await page.goto(origin+path+'?contract=1&event='+missing,{waitUntil:'domcontentloaded'})
    await page.getByText(words[0],{exact:false}).waitFor()
    assert.equal(await page.locator('[name=artist_name]').count(),0)
@@ -212,6 +215,8 @@ try {
    assert.equal(writes,3)
    assert.equal(bookingRow.status,'confirmed')
    console.log(JSON.stringify({locale,mobile,unavailableAndRetry:true,invalidClockBlocked:true,exactUtcSaved:true,incompleteDraftCompleted:true,overdueReminderPreserved:true,invalidExistingAgencyRejected:true,eligibleExistingAgencyConfirmed:true}))
+   await evidence?.finish(page)
   }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
