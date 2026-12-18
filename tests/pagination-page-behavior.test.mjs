@@ -1,3 +1,4 @@
+import {confirmedRouteLists,hasText,maybeText} from '../lib/administration/confirmed-route-list.ts'
 import {observePromotionTaskList,observePromotionEvidenceList} from '../lib/promotion-task-observations.ts'
 import {confirmInvoiceRegisterPage} from '../lib/administration/invoice-register-observation.ts'
 // Execute the actual server pages with a read-only in-memory Supabase client.
@@ -23,7 +24,7 @@ function database(target){
  const db={
   auth:{getUser:async()=>({data:{user:{id:userId}},error:null})},
   rpc:name=>{
-   if(name==='upt_admin_promotion_task_members')return {order(){return this},range:async()=>({data:[],error:null,count:0})}
+   if(name==='upt_admin_promotion_task_members')return {order(){return this},range(){return this},abortSignal:async()=>({data:[],error:null,count:0})}
    if(name==='upt_promotion_is_blocked')return {abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:false,error:null})}}
    return Promise.resolve({data:name==='upt_notification_badge_count'?0:[],error:null})
   },
@@ -35,7 +36,7 @@ function database(target){
      const start=range?.[1]??0
      const data=table===target&&range?Array.from({length:range[2]-start+1},(_,n)=>{
       const index=start+n
-      return {id:'00000000-0000-4000-8000-'+String(index).padStart(12,'0'),name:'Item '+index,title:'Item '+index,body:null,description:'Details',kind:'supplier',event_id:null,status:'NOT STARTED',created_at:'2026-11-07T10:00:00Z',user_id:userId,read_at:null,link:null,confirmed_at:null,portal_scope:'promotion',tasks:{id:'10000000-0000-4000-8000-'+String(index).padStart(12,'0'),title:'Item '+index,body:null,description:'Details',event_id:null,promotion_only:true}}
+      return {id:'00000000-0000-4000-8000-'+String(index).padStart(12,'0'),name:'Item '+index,title:'Item '+index,body:null,description:'Details',workplace_id:null,updated_at:'2026-11-07T10:00:00Z',promotion_only:true,kind:'supplier',event_id:null,status:'NOT STARTED',created_at:'2026-11-07T10:00:00Z',user_id:userId,read_at:null,link:null,confirmed_at:null,portal_scope:'promotion',tasks:{id:'10000000-0000-4000-8000-'+String(index).padStart(12,'0'),title:'Item '+index,body:null,description:'Details',event_id:null,promotion_only:true}}
      }):[]
      return Promise.resolve({data,error:null,count:table===target?1000:0}).then(resolve)
     }
@@ -51,6 +52,7 @@ function loadPage(path,db){
  const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText
  const moduleExports={exports:{}}
  const mocks={
+  '@/lib/administration/confirmed-route-list':{confirmedRouteLists,hasText,maybeText},
   '@/lib/request-deadline':{withRequestDeadline},
   '@/lib/push-security':{confirmedPushUnreadCount},
   '@/lib/notification-inbox-read':{confirmedNotificationInboxPage,confirmedNotificationInboxSample},
