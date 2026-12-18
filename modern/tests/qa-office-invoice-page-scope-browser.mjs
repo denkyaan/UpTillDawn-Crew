@@ -36,7 +36,7 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:peppolOnly?'peppol-prepare-retry-routed':importOnly?'office-invoice-csv-recovery-routed':'office-invoice-detail-routed',
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,resetOnNavigation:true,fixture:peppolOnly?'peppol-prepare-retry-routed':importOnly?'office-invoice-csv-recovery-routed':'office-invoice-detail-routed',
  tracked:[peppolOnly?'components/administration/peppol-preparation.tsx':importOnly?'components/administration/invoice-line-csv-import.tsx':'app/(app)/portals/administration/modules/invoices/[id]/page.tsx'],
 }):null
 let browser

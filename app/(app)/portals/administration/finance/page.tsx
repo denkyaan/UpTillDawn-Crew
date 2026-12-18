@@ -1,3 +1,5 @@
+import {FinanceDraftCreateForm} from '@/components/administration/finance-draft-create-form'
+import {confirmFinanceDraftAttempt,financeDraftAttemptField,validFinanceDraftAttempt} from '@/lib/administration/finance-draft-attempt'
 import {readFinanceLedgerSummary} from '@/lib/administration/finance-summary'
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields,financePaymentUnconfirmed} from '@/lib/administration/finance-payment-receipt'
 import {confirmFinanceWrite,readFinanceStatus,financeContactUnconfirmed,financeDraftUnconfirmed} from '@/lib/administration/finance-contact-write'
@@ -98,7 +100,7 @@ async function financeAccess(adminTool=false) {
      approved:current.approved,blocked:current.account_blocked===true,
    })) redirect('/portals')
  }
- return {supabase,isAdmin:current.realIsAdmin || current.isOwner}
+ return {supabase,actorId:current.id,isAdmin:current.realIsAdmin || current.isOwner}
 }
 
 async function requireAdministration(formData:FormData) {
@@ -171,15 +173,18 @@ async function updateCounterparty(formData:FormData) {
 
 async function createDraft(formData:FormData) {
  'use server'
- const {supabase,location}=await requireAdministration(formData)
+ const {supabase,location,actorId}=await requireAdministration(formData)
+ const attempt=formData.get(financeDraftAttemptField)
+ const invalid=()=>attempt===null?redirect(location+'?error=1'):'rejected' as const
+ if(attempt!==null&&!validFinanceDraftAttempt(attempt))return invalid()
  const kind = String(formData.get('kind') ?? '')
  const allowed = ['sales_invoice','purchase_invoice','credit_note','expense','quote']
- if (!allowed.includes(kind)) redirect(location+'?error=1')
+ if (!allowed.includes(kind)) return invalid()
  const netRaw=String(formData.get('net_amount')??'').trim()
  const taxRaw=String(formData.get('tax_amount')??'').trim()
  // Reject empty and over-precise amounts server-side, even when browser validation is bypassed.
  const validAmount=(value:string)=>/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(value)
- if(!validAmount(netRaw)||!validAmount(taxRaw))redirect(location+'?error=1')
+ if(!validAmount(netRaw)||!validAmount(taxRaw))return invalid()
  const net=Number(netRaw)
  const tax=Number(taxRaw)
  const documentNumber = String(formData.get('document_number') ?? '').trim().slice(0,100)
@@ -187,17 +192,17 @@ async function createDraft(formData:FormData) {
  let dueDate=String(formData.get('due_date')??'')
  const datePattern=/^\d{4}-\d{2}-\d{2}$/
  const validDate=(value:string)=>!value||(datePattern.test(value)&&!Number.isNaN(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value)
- if(!validDate(issueDate)||!validDate(dueDate)||(dueDate&&(!issueDate||dueDate<issueDate)))redirect(location+'?error=1')
+ if(!validDate(issueDate)||!validDate(dueDate)||(dueDate&&(!issueDate||dueDate<issueDate)))return invalid()
  const notes = String(formData.get('notes') ?? '').trim().slice(0,2000)
  const eventId=String(formData.get('event_id')??'')
  const counterpartyId=String(formData.get('counterparty_id')??'')
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(eventId&&!uuid.test(eventId))redirect(location+'?error=1')
- if(eventId){const {data:event,error:eventError}=await supabase.from('events').select('id').eq('id',eventId).maybeSingle();if(eventError||event?.id!==eventId)redirect(location+'?error=1')}
- if(counterpartyId&&!uuid.test(counterpartyId))redirect(location+'?error=1')
+ if(eventId&&!uuid.test(eventId))return invalid()
+ if(eventId){const {data:event,error:eventError}=await supabase.from('events').select('id').eq('id',eventId).maybeSingle();if(eventError||event?.id!==eventId)return invalid()}
+ if(counterpartyId&&!uuid.test(counterpartyId))return invalid()
  if(counterpartyId){
   const {data:party,error:partyError}=await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id',counterpartyId).single()
-  if(partyError||party?.id!==counterpartyId||(kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))redirect(location+'?error=1')
+  if(partyError||party?.id!==counterpartyId||(kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))return invalid()
   if(!dueDate&&issueDate&&['sales_invoice','purchase_invoice'].includes(kind)&&Number.isInteger(party.payment_terms_days)&&party.payment_terms_days>=0&&party.payment_terms_days<=365){
    const due=new Date(issueDate+'T12:00:00Z')
    due.setUTCDate(due.getUTCDate()+party.payment_terms_days)
@@ -206,17 +211,26 @@ async function createDraft(formData:FormData) {
  }
  const originalInvoiceId=String(formData.get('original_invoice_id')??'')
  if(kind==='credit_note'){
-  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(originalInvoiceId))redirect(location+'?error=1')
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(originalInvoiceId))return invalid()
   const {data:original,error:originalError}=await supabase.from('admin_financial_documents').select('id,kind,status,currency').eq('id',originalInvoiceId).single()
-  if(originalError||original?.id!==originalInvoiceId||!isCreditNoteSource(original))redirect(location+'?error=1')
+  if(originalError||original?.id!==originalInvoiceId||!isCreditNoteSource(original))return invalid()
  }
 
- const id=crypto.randomUUID()
- const result=await confirmFinanceWrite(id,()=>supabase.from('admin_financial_documents').insert({
+ const id=attempt??crypto.randomUUID()
+ const payload={
    id,kind, document_number:documentNumber || null, net_amount:net, tax_amount:tax, event_id:eventId||null,
    notes:notes || null, status:'draft', currency:creditNoteDraftCurrency, counterparty_id:counterpartyId||null, issue_date:issueDate||null,due_date:dueDate||null,
    original_invoice_id:kind==='credit_note'?originalInvoiceId:null,
- }).select('id'))
+ }
+ if(attempt!==null){
+  const result=await confirmFinanceDraftAttempt(payload,actorId,
+   signal=>supabase.from('admin_financial_documents').insert(payload).select('id').retry(false).abortSignal(signal),
+   signal=>supabase.from('admin_financial_documents').select('id,created_by,kind,document_number,net_amount,tax_amount,event_id,notes,status,currency,counterparty_id,issue_date,due_date,original_invoice_id')
+    .eq('id',id).eq('created_by',actorId).retry(false).abortSignal(signal).maybeSingle())
+  if(result==='saved'){revalidatePath(officeFinancePath);revalidatePath(adminFinancePath)}
+  return result
+ }
+ const result=await confirmFinanceWrite(id,()=>supabase.from('admin_financial_documents').insert(payload).select('id'))
  if(result==='rejected')redirect(location+'?error=1')
  if(result!=='saved')redirect(location+'?draftUnconfirmed=1')
  revalidatePath(officeFinancePath)
@@ -793,7 +807,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   </section>
   <section className="rounded-2xl border bg-card p-5">
    <h2 className="mb-4 text-lg font-bold">{t.new}</h2>
-   <form action={createDraft} className="grid gap-3 sm:grid-cols-2">{workspaceField}
+   <FinanceDraftCreateForm createAction={createDraft} locale={locale} canSave={catalogueReady} saveLabel={t.save} errorLabel={t.error}>{workspaceField}
     <label className="space-y-1 text-sm">{({nl:'Evenement',fr:'Événement',en:'Event',de:'Veranstaltung'} as const)[locale]}<select name="event_id" disabled={financeEvents===null} className="block w-full rounded-lg border bg-background p-3"><option value="">—</option>{(financeEvents??[]).map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
     <label className="space-y-1 text-sm">{t.kind}<select name="kind" required className="block w-full rounded-lg border bg-background p-3">{kindValues.map((kind,index)=><option key={kind} value={kind} disabled={kind==='credit_note'&&!originalInvoices?.length}>{documentKinds[locale][index]}</option>)}</select></label>
     <label className="space-y-1 text-sm sm:col-span-2">{({nl:'Klant of leverancier',fr:'Client ou fournisseur',en:'Customer or supplier',de:'Kunde oder Lieferant'} as const)[locale]}<select name="counterparty_id" disabled={counterparties===null} className="block w-full rounded-lg border bg-background p-3"><option value="">—</option>{(counterparties??[]).map(party=><option key={party.id} value={party.id}>{party.name} · {party.kind}</option>)}</select></label>
@@ -806,8 +820,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
     <label className="space-y-1 text-sm">{t.net}<input name="net_amount" type="number" min="0" max="999999999" step="0.01" required className="block w-full rounded-lg border bg-background p-3"/></label>
     <label className="space-y-1 text-sm">{t.tax}<input name="tax_amount" type="number" min="0" max="999999999" step="0.01" required className="block w-full rounded-lg border bg-background p-3"/></label>
     <label className="space-y-1 text-sm sm:col-span-2">{t.notes}<textarea name="notes" maxLength={2000} className="block w-full rounded-lg border bg-background p-3"/></label>
-    <button type="submit" disabled={!catalogueReady} className="rounded-lg bg-violet-600 px-4 py-3 font-semibold text-white disabled:opacity-50">{t.save}</button>
-   </form>
+   </FinanceDraftCreateForm>
    {params.error==='1' && <p role="alert" className="mt-3 text-sm text-red-400">{t.error}</p>}
    {params.contactUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{financeContactUnconfirmed[locale]}</p>}
    {params.reminderUnconfirmed==='1' && <p role="alert" className="mt-3 text-sm text-amber-500">{reminderUnconfirmed[locale]}</p>}

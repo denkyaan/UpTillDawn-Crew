@@ -11,7 +11,7 @@ const mocks={
  'server-only':'',
  'next/navigation':"export function redirect(location){throw Object.assign(Error('fixture redirect'),{location})}",
  'next/cache':"export const revalidatePath=()=>{}",
- '@/lib/actions/auth':"export const getCurrentUser=async()=>({approved:true,realIsAdmin:true,role:'admin',isAdmin:true})",
+ '@/lib/actions/auth':"export const getCurrentUser=async()=>({id:'71000000-0000-4000-8000-000000000022',approved:true,realIsAdmin:true,role:'admin',isAdmin:true})",
  '@/lib/portal-access-server':"export async function currentPortalAssignments(){throw Error('fixture: unexpected role lookup')}",
  '@/lib/supabase/crew-server':"export const createClient=async()=>globalThis.__financeContactFixture",
 }
@@ -323,6 +323,51 @@ test('original Finance attachment reads the exact editable document and keeps am
     assert.deepEqual(reads[2].filters,[['document_id',party],['sha256',metadata.sha256],
      ['storage_path',metadata.storage_path],['uploaded_by',other]])
    }
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+test('original signed finance form only reconfirms the identical saved draft',async()=>{
+ const attempt='34faaede-e4db-48ad-95df-5f6319657d72'
+ for(const workspace of ['admin','office']){
+  let row,commits=0,submissions=0,reads=0,hideRead=true
+  globalThis.__financeContactFixture={from(table){
+   assert.equal(table,'admin_financial_documents')
+   let values
+   const filters=[]
+   const q={insert(payload){values=payload;return q},select(){return q},
+    eq(key,value){filters.push([key,value]);return q},
+    retry(value){assert.equal(value,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    maybeSingle:async()=>{
+     reads++
+     assert.deepEqual(filters,[['id',attempt],['created_by',party]])
+     return {data:hideRead?null:row,error:null}
+    },
+    then(ok,bad){
+     submissions++
+     assert.equal(values.id,attempt)
+     if(!row){
+      row={...values,created_by:party}
+      commits++
+      return Promise.resolve({data:null,error:null}).then(ok,bad)
+     }
+     return Promise.resolve({data:null,error:{code:'23505'}}).then(ok,bad)
+    },
+   }
+   return q
+  }}
+  const form=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,finance_draft_attempt:attempt,notes:'Fixture text',kind:'quote',net_amount:'10',tax_amount:'2'}))form.set(key,value)
+  try{
+   assert.equal(await handlers.createDraft(form),'unconfirmed')
+   hideRead=false
+   assert.equal(await handlers.createDraft(form),'saved')
+   form.set('notes','Different fixture')
+   assert.equal(await handlers.createDraft(form),'unconfirmed')
+   form.set('finance_draft_attempt','invalid')
+   assert.equal(await handlers.createDraft(form),'rejected')
+   assert.deepEqual({commits,submissions,reads},{commits:1,submissions:3,reads:3})
   }finally{delete globalThis.__financeContactFixture}
  }
 })

@@ -163,13 +163,13 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZ
 // Instrument the existing routed Vite fixture only when requested. A generated
 // or unmapped source is deliberately not accepted as an original source match.
 export function builtBrowserChunkEvidence({
- root,dist,fixture,tracked,origin,allowMappedZero=false,
+ root,dist,fixture,tracked,origin,allowMappedZero=false,resetOnNavigation=false,
  allSources=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='all'||process.env.UPT_BROWSER_EVIDENCE_ALL==='1',
  outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR,
 }){
  if(!outputDirectory)return null
  if(allSources)
-  return observedBrowserBundleEvidence({root,dist,fixture,origin,outputDirectory})
+  return observedBrowserBundleEvidence({root,dist,fixture,origin,outputDirectory,resetOnNavigation})
  const assets=resolve(dist,'assets')
  const pathToChunk=new Map(),allowed=new Set(tracked)
  for(const file of readdirSync(assets).filter(name=>/^[A-Za-z0-9_.-]+\.js\.map$/.test(name))){
@@ -196,7 +196,7 @@ export function builtBrowserChunkEvidence({
   return plan.track([{path,text},{path:bundlePath,text:readFileSync(bundlePath,'utf8')}])
  })
  return {
-  async start(page){await page.coverage.startJSCoverage({resetOnNavigation:false})},
+  async start(page){await page.coverage.startJSCoverage({resetOnNavigation})},
   async finish(page){
    const entries=await page.coverage.stopJSCoverage()
    // Reject the whole sample before accumulating any hits if a chunk is missing or stale.
@@ -222,7 +222,7 @@ export function assertBrowserAssetParity(dist,referenceDist){
 // Report every app-owned source we can verify in the bundles *observed* in a
 // successful loopback fixture. Unvisited bundles never count as exercised.
 export function observedBrowserBundleEvidence({
- root,dist,fixture,origin,referenceDist=process.env.UPT_REFERENCE_BROWSER_ASSETS,
+ root,dist,fixture,origin,resetOnNavigation=false,referenceDist=process.env.UPT_REFERENCE_BROWSER_ASSETS,
  outputDirectory=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR,
 }){
  if(!outputDirectory)return null
@@ -249,7 +249,7 @@ export function observedBrowserBundleEvidence({
  if(!definitions.size)throw Error('BROWSER_SOURCE_EVIDENCE_MISSING_SOURCE')
  return {
   verifiedAssets,mappableSources:inventory.size,
-  async start(page){await page.coverage.startJSCoverage({resetOnNavigation:false})},
+  async start(page){await page.coverage.startJSCoverage({resetOnNavigation})},
   async finish(page){
    const entries=await page.coverage.stopJSCoverage(),records=[]
    for(const url of new Set(entries.map(entry=>entry.url))){

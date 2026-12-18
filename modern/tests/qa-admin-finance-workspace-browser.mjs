@@ -3,6 +3,8 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {decode} from '../../lib/migration/wire.ts'
+import {finalFinanceResponse} from '../src/api/native-final-finance-actions.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {adminAdministrationHref,adminAdministrationLabel} from '../../lib/admin-administration-navigation.ts'
 
@@ -29,6 +31,14 @@ const finance='/admin/management/finance',invoices='/admin/management/invoices',
 const id='bbb16c71-1399-436e-a5ea-a2f3eacc965d'
 const invoice={id,kind:'sales_invoice',status:'draft',gross_amount:10,net_amount:10,tax_amount:0,currency:'EUR',
  document_number:'INVOICE-FIXTURE',issue_date:'2026-03-08',due_date:'2026-04-08',created_at:'2026-03-08T10:00:00Z'}
+const draftAttemptOnly=process.env.UPT_FINANCE_DRAFT_ATTEMPT_ONLY==='1'
+const draftAction='app/(app)/portals/administration/finance/page.tsx#createDraft'
+const draftLabels={
+ nl:['Opslaan is niet bevestigd.', 'Hetzelfde concept opnieuw bevestigen','Concept opgeslagen.'],
+ en:['Saving was not confirmed.', 'Reconfirm the same draft','Draft saved.'],
+ fr:['L’enregistrement n’est pas confirmé.', 'Reconfirmer le même brouillon','Brouillon enregistré.'],
+ de:['Das Speichern wurde nicht bestätigt.', 'Denselben Entwurf erneut bestätigen','Entwurf gespeichert.'],
+}
 const attachmentConfirmationOnly=process.env.UPT_FINANCE_ATTACHMENT_CONFIRMATION_ONLY==='1'
 const attachmentConfirmation={
  nl:'Opslaan van de bijlage is niet bevestigd.',
@@ -110,8 +120,8 @@ const catalogueCopy={
  de:['Auswahllisten neu laden','Aktueller Geschäftspartner nicht verfügbar'],
 }
 const financeEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:shellAiOnly?'finance-lazy-ai-chrome-routed':'finance-lines-routed',
- tracked:shellAiOnly?['components/layout/admin-ai-panel.tsx']:['app/(app)/portals/administration/finance/page.tsx'],
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,resetOnNavigation:draftAttemptOnly,fixture:draftAttemptOnly?'finance-draft-attempt-routed':shellAiOnly?'finance-lazy-ai-chrome-routed':'finance-lines-routed',
+ tracked:draftAttemptOnly?['components/administration/finance-draft-create-form.tsx']:shellAiOnly?['components/layout/admin-ai-panel.tsx']:['app/(app)/portals/administration/finance/page.tsx'],
 }):null
 const fullLine={id:'ab82a3fe-203a-420f-9f67-9d26a0939814',document_id:id,description:'Fixture visible invoice line',quantity:1,unit_price:5,vat_rate:0,created_at:'2026-03-08T10:00:00Z'}
 const otherLine={...fullLine,id:'ab82a3fe-203a-420f-9f67-9d26a0939815',description:'Fixture second visible line'}
@@ -142,6 +152,46 @@ try{
   let holdLedger=false,ledgerStarted=0,releaseLedger=()=>{}
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
   let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false,originalFixture=''
+  const draftAttempts=[],draftRows=new Map()
+  let draftGatewayFailures=0,draftReceiptReads=0,draftAccepted=0
+  const draftDb={
+   auth:{getUser:async()=>({data:{user:actor},error:null})},
+   rpc:async key=>{
+    if(key==='upt_current_session_context')return {data:[profile],error:null}
+    assert.equal(key,'upt_is_admin')
+    return {data:true,error:null}
+   },
+   from(table){
+    assert.equal(table,'admin_financial_documents')
+    let values,selected
+    const filters=[]
+    const q={insert(payload){values=payload;return q},select(fields){selected=fields;return q},
+     eq(key,value){filters.push([key,value]);return q},
+     retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     maybeSingle:async()=>{
+      draftReceiptReads++
+      const row=draftRows.get(filters[0]?.[1])
+      assert.ok(row)
+      assert.deepEqual(filters,[['id',row.id],['created_by',actorId]])
+      assert.match(selected,/created_by/)
+      return {data:row,error:null}
+     },
+     then(ok,bad){
+      assert.equal(selected,'id')
+      assert.deepEqual(filters,[])
+      let result={data:null,error:{code:'23505'}}
+      if(!draftRows.has(values.id)){
+       draftRows.set(values.id,{...values,created_by:actorId})
+       draftAccepted++
+       result={data:[{id:values.id}],error:null}
+      }
+      return Promise.resolve(result).then(ok,bad)
+     },
+    }
+    return q
+   },
+  }
   const originalReads=[]
   const relatedReads=[],scanReads=[]
   let downloadState="failed",downloadChecks=0,downloadFiles=0,releaseDownload=()=>{}
@@ -176,6 +226,19 @@ try{
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
+     if(draftAttemptOnly&&action===draftAction){
+      const req=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
+      const wire=await req.clone().formData(),[fields]=decode(JSON.parse(wire.get('_args')),wire)
+      draftAttempts.push(Object.fromEntries(fields.entries()))
+      const response=await finalFinanceResponse(req,draftDb,draftAction)
+      assert.equal(response.status,200)
+      assert.equal(decode((await response.clone().json()).value,new FormData()),'saved')
+      if(draftGatewayFailures>0){
+       draftGatewayFailures--
+       return r.fulfill({status:503,json:{error:'fixture transport unavailable'}})
+      }
+      return r.fulfill({status:response.status,body:await response.text(),contentType:'application/json'})
+     }
      assert.match(action,/finance\/page\.tsx#createCounterparty$/)
      assert.ok(r.request().postData().includes('admin_finance_workspace'))
      draftSaves++
@@ -278,6 +341,41 @@ try{
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
    const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
+   if(draftAttemptOnly){
+    const [warn,retry,saved]=draftLabels[locale]
+    for(const target of [finance,'/portals/administration/finance']){
+     const prior=draftAttempts.length,accepted=draftAccepted,checks=draftReceiptReads
+     draftGatewayFailures=1
+     await financeEvidence?.start(page)
+     await page.goto(origin+target,{waitUntil:'domcontentloaded'})
+     const form=page.locator('[data-finance-draft-create]')
+     const field=name=>form.locator('[name="'+name+'"]')
+     const submit=form.locator('button[type="submit"]')
+     const fields={document_number:'DRAFT-FIXTURE-ONLY',notes:'Fixture notes must remain',net_amount:'5',tax_amount:'1'}
+     for(const [name,value] of Object.entries(fields))await field(name).fill(value)
+     await tap(submit)
+     await form.getByRole('alert').getByText(warn,{exact:false}).waitFor()
+     assert.equal(page.url(),origin+target)
+     for(const [name,value] of Object.entries(fields)){
+      assert.equal(await field(name).inputValue(),value)
+      assert.equal(await field(name).isDisabled(),true)
+     }
+     assert.equal(draftAttempts.length,prior+1)
+     assert.equal(draftAccepted,accepted+1)
+     await tap(form.getByRole('button',{name:retry,exact:true}))
+     await form.getByRole('status').getByText(saved,{exact:true}).waitFor()
+     assert.equal(draftAttempts.length,prior+2)
+     assert.deepEqual(draftAttempts[prior+1],draftAttempts[prior])
+     assert.equal(draftAccepted,accepted+1)
+     assert.equal(draftReceiptReads,checks+1)
+     assert.equal(await field('document_number').inputValue(),'')
+     assert.equal(page.url(),origin+target)
+     assert.equal(unexpectedWrites,0)
+     await financeEvidence?.finish(page)
+     console.log('PASS finance draft keeps input and reconfirms once after a lost response',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(reconciliationOnly){
     for(const target of [bank,'/portals/administration/modules/banking']){
      const url=origin+target+'?fixture=reconciliation'

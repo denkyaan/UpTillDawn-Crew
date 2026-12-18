@@ -14,7 +14,7 @@ const origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'office-documents-admin-inventory-routed',
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,resetOnNavigation:true,fixture:'office-documents-admin-inventory-routed',
  tracked:['app/(app)/portals/administration/modules/[slug]/page.tsx'],
 }):null
 

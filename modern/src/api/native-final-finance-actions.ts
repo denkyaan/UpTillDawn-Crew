@@ -1,3 +1,4 @@
+import {confirmFinanceDraftAttempt,financeDraftAttemptField,validFinanceDraftAttempt} from '../../../lib/administration/finance-draft-attempt.ts'
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from "../../../lib/administration/finance-payment-receipt.ts"
 import {confirmFinanceWrite,readFinanceStatus} from "../../../lib/administration/finance-contact-write.ts"
@@ -12,7 +13,7 @@ import {financialAmountCents,totalFinancialCents,reconcileFinanceInvoice} from "
 import {confirmPaymentReminder,eligiblePaymentReminder,nextPaymentReminderNumber,overdueCustomerInvoice,validReminderRecipient} from "../../../lib/administration/payment-reminder-draft.ts"
 import {safeUploadName,validateUploadSecurity} from "../../../lib/upload-security.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,approvedAdmin,uuid,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
+import {parseMegaRequest,approvedAdmin,uuid,redirect,failure,done,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 const source="app/(app)/portals/administration/finance/page.tsx#"
 export const finalFinanceActionIds=[
@@ -172,18 +173,21 @@ export async function finalFinanceResponse(
     return result==="saved"?save():result==="rejected"?error():redirect(location+"?contactUnconfirmed=1")
    }
    case "createDraft":{
+    const attempt=fd.get(financeDraftAttemptField)
+    const invalid=()=>attempt===null?error():done("rejected",false)
+    if(attempt!==null&&!validFinanceDraftAttempt(attempt))return invalid()
     const kind=str(fd,"kind")
     if(!["sales_invoice","purchase_invoice","credit_note","expense","quote"].includes(kind))
-     return error()
+     return invalid()
     const netRaw=str(fd,"net_amount"),taxRaw=str(fd,"tax_amount")
     const issue=str(fd,"issue_date"),dueRaw=str(fd,"due_date"),eventId=str(fd,"event_id")
     const partyId=str(fd,"counterparty_id"),original=str(fd,"original_invoice_id")
     if(!decimal.test(netRaw)||!decimal.test(taxRaw)||!isDate(issue)||!isDate(dueRaw)||
-      dueRaw&&(!issue||dueRaw<issue))return error()
+      dueRaw&&(!issue||dueRaw<issue))return invalid()
     let due=dueRaw
     if(eventId){
      const {data,error}=await client.from("events").select("id").eq("id",uuid(eventId)).maybeSingle()
-     if(error||data?.id!==eventId)return error()
+     if(error||data?.id!==eventId)return invalid()
     }
     if(partyId){
      const p=await party(client,uuid(partyId),kind)
@@ -194,16 +198,24 @@ export async function finalFinanceResponse(
     if(kind==="credit_note"){
      const {data,error}=await client.from("admin_financial_documents")
       .select("id,kind,status,currency").eq("id",uuid(original)).maybeSingle()
-     if(error||data?.id!==original||!isCreditNoteSource(data))return error()
+     if(error||data?.id!==original||!isCreditNoteSource(data))return invalid()
     }
-    const id=crypto.randomUUID()
-    const result=await confirmFinanceWrite(id,()=>client.from("admin_financial_documents").insert({
+    const id=attempt??crypto.randomUUID()
+    const payload={
      id,kind,document_number:str(fd,"document_number").slice(0,100)||null,
      net_amount:Number(netRaw),tax_amount:Number(taxRaw),event_id:eventId?uuid(eventId):null,
      notes:str(fd,"notes").slice(0,2000)||null,status:"draft",currency:creditNoteDraftCurrency,
      counterparty_id:partyId?uuid(partyId):null,issue_date:issue||null,due_date:due||null,
      original_invoice_id:kind==="credit_note"?uuid(original):null
-    }).select("id"))
+    }
+    if(attempt!==null){
+     const result=await confirmFinanceDraftAttempt(payload,actor.id,
+      signal=>client.from("admin_financial_documents").insert(payload).select("id").retry(false).abortSignal(signal),
+      signal=>client.from("admin_financial_documents").select("id,created_by,kind,document_number,net_amount,tax_amount,event_id,notes,status,currency,counterparty_id,issue_date,due_date,original_invoice_id")
+       .eq("id",id).eq("created_by",actor.id).retry(false).abortSignal(signal).maybeSingle())
+     return done(result,false)
+    }
+    const result=await confirmFinanceWrite(id,()=>client.from("admin_financial_documents").insert(payload).select("id"))
     return result==="saved"?save():result==="rejected"?error():redirect(location+"?draftUnconfirmed=1")
    }
    case "addInvoiceLine":case "updateInvoiceLine":case "removeInvoiceLine":{

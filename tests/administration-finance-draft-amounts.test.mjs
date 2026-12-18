@@ -9,7 +9,7 @@ const action=source.slice(start,source.indexOf('\nasync function ',start+1))
 test('draft creation validates amounts server-side before numeric conversion',()=>{
  assert.ok(action.includes("String(formData.get('net_amount')??'').trim()"))
  assert.ok(action.includes("String(formData.get('tax_amount')??'').trim()"))
- assert.ok(action.includes('if(!validAmount(netRaw)||!validAmount(taxRaw))redirect('))
+ assert.ok(action.includes('if(!validAmount(netRaw)||!validAmount(taxRaw))return invalid()'))
  assert.ok(action.indexOf('if(!validAmount(netRaw)')<action.indexOf('const net=Number(netRaw)'))
 })
 
