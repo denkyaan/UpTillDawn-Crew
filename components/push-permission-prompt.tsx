@@ -7,6 +7,15 @@ import { enablePushNotifications,getPushState,isInstalledPwa,type PushState } fr
 import { useAuth } from "@/lib/providers"
 
 const WEEK=7*24*60*60*1000
+const dismissKey="upt-push-prompt-dismissed"
+let dismissedOnThisPage=0
+
+function dismissedAt(){
+  try{
+    const stored=Number(window.localStorage.getItem(dismissKey))
+    return Number.isFinite(stored)?Math.max(stored,dismissedOnThisPage):dismissedOnThisPage
+  }catch{return dismissedOnThisPage}
+}
 
 export function PushPermissionPrompt(){
   const {user,profile,loading}=useAuth()
@@ -31,7 +40,7 @@ export function PushPermissionPrompt(){
       }
       if(cancelled)return
       setState(current)
-      const dismissed=Number(localStorage.getItem("upt-push-prompt-dismissed")||0)
+      const dismissed=dismissedAt()
       const permissionNeedsConsent=typeof Notification!=="undefined"&&Notification.permission==="default"
       setVisible(current==="default"&&permissionNeedsConsent&&(!dismissed||Date.now()-dismissed>WEEK))
     })()
@@ -45,11 +54,13 @@ export function PushPermissionPrompt(){
     const next=await enablePushNotifications({requestPermission:true})
     setState(next)
     setBusy(false)
-    if(next==="granted")setVisible(false)
+    if(next==="granted"||next==="denied")setVisible(false)
   }
 
   const later=()=>{
-    localStorage.setItem("upt-push-prompt-dismissed",String(Date.now()))
+    dismissedOnThisPage=Date.now()
+    // Keep Later usable in this view even if the device refuses storage.
+    try{window.localStorage.setItem(dismissKey,String(dismissedOnThisPage))}catch{}
     setVisible(false)
   }
 

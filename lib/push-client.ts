@@ -11,7 +11,7 @@ const pushRegistration=(signal:AbortSignal)=>pushStep(signal,()=>navigator.servi
 const pushPreferenceCache="uptilldawn-push-preference-v1"
 const pushPausedPath="/__local_push_paused"
 let pausedInMemory=false
-let pauseRevision=0
+let enrollmentRevision=0
 async function pushPaused(){
   return pausedInMemory||(typeof caches!=="undefined"&&Boolean(await caches.match(pushPausedPath,{cacheName:pushPreferenceCache})))
 }
@@ -138,22 +138,24 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
   if(!supportsWebPush())return "unsupported"
   if(isIosDevice()&&!isInstalledPwa())return "needs_install"
 
+  const revision=enrollmentRevision
   try{
     let permission=Notification.permission
     if(permission==="default"&&requestPermission)permission=await Notification.requestPermission()
     if(permission==="denied")return "denied"
     if(permission!=="granted")return "default"
+    if(revision!==enrollmentRevision)return "default"
 
-    const revision=pauseRevision
     return await pushRuntime<PushState>(async signal=>{
       const wasPaused=await pushStep(signal,pushPaused)
-      const interrupted=async()=>revision!==pauseRevision||(!requestPermission&&await pushPaused())
+      const interrupted=async()=>revision!==enrollmentRevision||(!requestPermission&&await pushPaused())
       if(wasPaused&&!requestPermission)return "default"
       const [registration,config]=await Promise.all([
         pushRegistration(signal),
         pushStep(signal,()=>fetchPushConfig(signal)),
       ])
       let subscription=await pushStep(signal,()=>registration.pushManager.getSubscription())
+      if(await pushStep(signal,interrupted))return "default"
       if(subscription&&!sameApplicationServerKey(subscription,config.publicKey)){
         await detach(subscription,signal)
         subscription=null
@@ -188,7 +190,7 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
 // Only the settings button persists a device opt-out. Logout just detaches.
 export async function pausePushNotifications():Promise<PushState>{
   if(!supportsWebPush())return "unsupported"
-  pauseRevision++
+  enrollmentRevision++
   pausedInMemory=true
   let stored=false
   try{
@@ -205,6 +207,8 @@ export async function clearLocalPushSubscription():Promise<void>{
 
 export async function disablePushNotifications(timeout=pushTimeout):Promise<PushState>{
   if(!supportsWebPush())return "unsupported"
+  // Sign-out and device detach invalidate work already awaiting browser consent or enrollment.
+  enrollmentRevision++
   try{
     return await pushRuntime<PushState>(async signal=>{
       const registration=await pushRegistration(signal)

@@ -14,7 +14,7 @@ const endpoint='https://push.example.invalid/fixture'
 const keys={p256dh:'fake-key',auth:'fake-auth'}
 const confirmed={ok:true,id:'1943397b-a8c0-496c-9e44-2051a3303341'}
 function fixture(t,{permission='granted',prompt='granted',device='desktop',standalone=false,installed=false,
- current=null,ready,config={publicKey:'-_8',unreadCount:8},badConfig=false,badSave=false,badBadge=false,receipt=confirmed}={}){
+ current=null,ready,holdSubscribe,config={publicKey:'-_8',unreadCount:8},badConfig=false,badSave=false,badBadge=false,receipt=confirmed}={}){
  const receipts=[]
  const makeSub=(key=[251,255],id=endpoint,body={endpoint:id,keys})=>({
   endpoint:id,options:{applicationServerKey:key===null?null:new Uint8Array(key).buffer},
@@ -26,6 +26,7 @@ function fixture(t,{permission='granted',prompt='granted',device='desktop',stand
   getSubscription:async()=>subscription,
   subscribe:async options=>{
    receipts.push(['subscribe',Array.from(options.applicationServerKey),options.userVisibleOnly])
+   if(holdSubscribe)await holdSubscribe()
    subscription=makeSub()
    return subscription
   },
@@ -36,7 +37,7 @@ function fixture(t,{permission='granted',prompt='granted',device='desktop',stand
   setAppBadge:async n=>{receipts.push(['set badge',n]);if(badBadge)throw Error('Badge unavailable')},
   clearAppBadge:async()=>{receipts.push(['clear badge'])},
  }
- const Notification={permission,requestPermission:async()=>{receipts.push(['prompt']);return prompt}}
+ const Notification={permission,requestPermission:async()=>{receipts.push(['prompt']);return await prompt}}
  const stored=new Map()
  const cache={put:async(key,value)=>{stored.set(key,value)},delete:async key=>stored.delete(key)}
  const caches={match:async key=>stored.get(key),open:async()=>cache}
@@ -131,6 +132,35 @@ test('a never-ready service worker times out without mutating subscriptions or b
  t.mock.method(console,'error',()=>{})
  assert.equal(await push.disablePushNotifications(8),'error')
  assert.deepEqual(f.receipts,[])
+})
+
+for(const detach of ['disablePushNotifications','clearLocalPushSubscription'])
+ test(`${detach} cancels an older enrollment before any late subscription can be persisted`,async t=>{
+  const started=Promise.withResolvers(), subscribed=Promise.withResolvers()
+  const f=fixture(t,{holdSubscribe:()=>{
+   started.resolve()
+   return subscribed.promise
+  }})
+  const enabling=push.enablePushNotifications({requestPermission:false})
+  await started.promise
+  await push[detach]()
+  subscribed.resolve()
+  assert.equal(await enabling,'default')
+  assert.deepEqual(f.receipts,[configCall,['subscribe',[251,255],true],['clear badge'],['unsubscribe',endpoint]])
+  assert.equal(await push.getPushState(),'default')
+  f.receipts.length=0
+  assert.equal(await push.enablePushNotifications({requestPermission:false}),'granted')
+  assert.deepEqual(f.receipts,[configCall,['subscribe',[251,255],true],saveCall,['set badge',8]])
+ })
+
+test('a permission dialog that resolves after detaching cannot start a server enrollment',async t=>{
+ const permission=Promise.withResolvers()
+ const f=fixture(t,{permission:'default',prompt:permission.promise})
+ const enabling=push.enablePushNotifications()
+ await push.disablePushNotifications()
+ permission.resolve('granted')
+ assert.equal(await enabling,'default')
+ assert.deepEqual(f.receipts,[['prompt'],['clear badge']])
 })
 
 for(const options of [{badConfig:true},{badSave:true},{current:[[251,255],endpoint,{endpoint,keys:{auth:'only-auth'}}]}])
