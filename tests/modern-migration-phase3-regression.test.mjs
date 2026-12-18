@@ -4,9 +4,11 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 const read=path=>readFileSync(path,'utf8')
 
-test('task status and confirmations only use audited owner-scoped RPCs and are OFF by default',()=>{
+test('retired task writes stay disabled by default; routed task writes use owner-scoped RPCs and exact receipts',()=>{
  const actions=read('modern/src/lib/operational-writes.ts')
- const tasks=read('modern/src/screens/tasks.tsx')
+ const tasks=read('components/crew/task-controls.tsx')
+ const staff=read('components/crew/staff-tasks-client.tsx')
+ const page=read('app/(app)/tasks/page.tsx')
  const queries=read('modern/src/lib/queries.ts')
  assert.ok(actions.includes('VITE_MIGRATION_ALLOW_WRITES==="true"'))
  assert.ok(actions.includes('rpc("upt_current_session_context")'))
@@ -14,7 +16,14 @@ test('task status and confirmations only use audited owner-scoped RPCs and are O
  assert.ok(actions.includes('rpc("upt_confirm_task_assignment",{p_assignment:assignmentId})'))
  assert.ok(actions.includes('rpc("upt_update_task_status",{p_assignment:assignmentId,p_status:status})'))
  assert.ok(!actions.includes('.from("task_assignments").update('))
- assert.ok(tasks.includes('MIGRATION_WRITES_ENABLED&&'))
+ assert.match(page,/<LazyStaffTasks userId=\{user.id\}/)
+ assert.match(staff,/\.eq\("user_id",userId\)\.or\("portal_scope.is.null,portal_scope.eq.event_operations"\)/)
+ assert.match(staff,/<TaskControls id=\{row.id\} userId=\{userId\}/)
+ assert.match(tasks,/rpc\('upt_confirm_task_assignment',\{p_assignment:id\}\)/)
+ assert.match(tasks,/rpc\('upt_update_task_status',\{p_assignment:id,p_status:status\}\)/)
+ assert.match(tasks,/operationalWriteOutcome\(response,id\)/)
+ assert.match(tasks,/\.retry\(false\)\.abortSignal\(signal\)/)
+ assert.doesNotMatch(tasks,/\.from\(['"]task_assignments/)
  assert.ok(queries.includes('select("id,status,confirmed_at,tasks(id,title,description,event_id)")'))
 })
 

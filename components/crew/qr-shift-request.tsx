@@ -9,6 +9,7 @@ import { operationalClock } from '@/lib/events/operational-clock'
 import { qrAttendanceCopy } from '@/lib/qr-attendance-copy'
 import { parseQrAttendance, type MissingItem, type QrAttendanceResult, type RequestKind } from '@/lib/qr-attendance-status'
 import { withRequestDeadline } from '@/lib/request-deadline'
+import { operationalWriteOutcome } from '@/lib/crew-operational-write-receipt'
 
 const qrDeadlineMs = 15_000
 
@@ -63,15 +64,17 @@ export default function QrShiftRequest({ initialLocale = 'nl' }: { initialLocale
         const item = options.item
         const confirmation = await withRequestDeadline(qrDeadlineMs, signal => (options.itemKind === 'shift'
           ? s.rpc('upt_confirm_shift', { p_shift: item.id })
-          : s.rpc('upt_acknowledge_briefing', { p_briefing: item.id })).abortSignal(signal))
-        if (confirmation.error) throw confirmation.error
+          : s.rpc('upt_acknowledge_briefing', { p_briefing: item.id })).retry(false).abortSignal(signal)).catch(()=>null)
+        const outcome=operationalWriteOutcome(confirmation,null)
+        if(outcome==='unconfirmed'){setError('confirmation_unconfirmed');return}
+        if(outcome==='rejected')throw confirmation?.error
       }
       // Recovery may include the draft reason but never a contact decision or remote submission.
       const { data, error: responseError } = await withRequestDeadline(qrDeadlineMs, signal => s.rpc('upt_qr_request', {
         p_contact_confirmed: options.recovery ? undefined : options.contact,
         p_remote: !options.recovery && options.remote === true,
         p_early_reason: reason.trim() || undefined,
-      }).abortSignal(signal))
+      }).retry(false).abortSignal(signal))
       if (responseError) throw responseError
       const checked = parseQrAttendance(data)
       if ((checked.action === 'requested' || checked.action === 'pending') && maySubmit && checked.kind !== maySubmit) {
@@ -98,7 +101,7 @@ export default function QrShiftRequest({ initialLocale = 'nl' }: { initialLocale
     {busy && <p role="status">{t.loading}</p>}
 
     {!busy && (error || mustCheck) && <section role="alert" className="space-y-3 rounded-xl border border-red-500 p-4">
-      <p>{mustCheck ? (result ? t.unresolved : t.uncertain) : error === 'unavailable' ? t.unavailable : error}</p>
+      <p>{mustCheck ? (result ? t.unresolved : t.uncertain) : error === 'unavailable' ? t.unavailable : error === 'confirmation_unconfirmed' ? t.uncertain : error}</p>
       <button type="button" className="rounded-lg border px-3 py-2" onClick={() => perform({ recovery: true })}>{t.retry}</button>
       <Link className="ml-3 underline" href="/operations">{t.openHours}</Link>
     </section>}

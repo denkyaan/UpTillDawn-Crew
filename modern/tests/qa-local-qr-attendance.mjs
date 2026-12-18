@@ -16,7 +16,7 @@ const mocks={
   const scenario=()=>new URLSearchParams(location.search).get("case")??"normal"
   const rpc=async(name,args)=>{
    window.calls.push({name,args})
-   if(name==="upt_confirm_shift"||name==="upt_acknowledge_briefing"){window.confirmed=true;return {data:true,error:null}}
+   if(name==="upt_confirm_shift"||name==="upt_acknowledge_briefing"){window.confirmed=true;return {status:204,data:null,error:null}}
    if(name!=="upt_qr_request")throw Error("unexpected rpc")
    if(scenario()==="missing-next"&&window.calls.length===1)return {data:{action:"outside_window"},error:null}
    if(scenario()==="malformed"&&window.calls.length===1)return {data:{action:"confirm_required",kind:"shift",items:[]},error:null}
@@ -53,7 +53,7 @@ const mocks={
    if(args?.p_contact_confirmed===false)return {data:{action:"remote_required",kind:"start",shift_id:shift,reviewer:"responsible"},error:null}
    return {data:{action:"contact",kind:"start",shift_id:shift},error:null}
   }
-  const client={rpc:(name,args)=>({abortSignal:()=>rpc(name,args)})}
+  const client={rpc:(name,args)=>{const request={retry:()=>request,abortSignal:()=>rpc(name,args)};return request}}
   export function createClient(){return client}
  `,
  "@/lib/server-locale":'export async function requestUiLocale(){return new URLSearchParams(location.search).get("locale")??"nl"}',

@@ -33,7 +33,8 @@ try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
     {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let profileDown=true, next='initial'
+   let profileDown=true, next='shift', receiptIsValid=false
+   const confirmations=[]
    const attendance=[], writes=[]
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -43,10 +44,18 @@ try{
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
     const respond=(status,json)=>r.fulfill({status,json,headers})
     if(key==='upt_current_profile'&&profileDown)return respond(503,{message:'Synthetic diagnostic'})
+    if(key==='upt_confirm_shift'||key==='upt_acknowledge_briefing'){
+     confirmations.push({key,args:r.request().postDataJSON()})
+     if(!receiptIsValid)return respond(200,{unexpected:true})
+     next=key==='upt_confirm_shift'?'briefings':'initial'
+     return r.fulfill({status:204,headers})
+    }
     if(key==='upt_qr_request'){
      const args=r.request().postDataJSON()??{}
      attendance.push(args)
      if(args.p_contact_confirmed===true){writes.push('start');return respond(502,{message:'Synthetic lost reply'})}
+     if(next==='shift')return respond(200,{action:'confirm_required',kind:'shift',shift_id:shift,items:[{id:shift,title:'Fixture shift'}]})
+     if(next==='briefings')return respond(200,{action:'confirm_required',kind:'briefings',event_id:shift,count:1,items:[{id:rid,title:'Fixture briefing'}]})
      if(next==='initial')return respond(200,{action:'early_reason_required',shift_id:shift})
      if(next==='contact')return respond(200,{action:'contact',kind:'start',shift_id:shift})
      if(next==='wrong')return respond(200,{action:'pending',kind:'stop',request_id:rid})
@@ -67,7 +76,30 @@ try{
    profileDown=false
    const activate=control=>width===390?control.tap():control.click()
    await activate(retryLink)
+   for(const [kind,key,args] of [
+    ['shift','upt_confirm_shift',{p_shift:shift}],
+    ['briefings','upt_acknowledge_briefing',{p_briefing:rid}],
+   ]){
+    const confirmItem=page.locator('[data-action="qr-confirm-'+kind+'"]')
+    await confirmItem.waitFor()
+    const prior=attendance.length, writesBefore=confirmations.length
+    receiptIsValid=false
+    await activate(confirmItem)
+    const verify=page.getByRole('button',{name:t.retry,exact:true})
+    await verify.waitFor()
+    await page.getByText(t.uncertain,{exact:true}).waitFor()
+    assert.equal(attendance.length,prior,'Unconfirmed acknowledgement must stop before requesting the next step')
+    assert.deepEqual(confirmations.slice(writesBefore),[{key,args}])
+    await activate(verify)
+    await confirmItem.waitFor()
+    assert.equal(attendance.length,prior+1)
+    assert.equal(confirmations.length,writesBefore+1,'Checking status must not replay the acknowledgement')
+    receiptIsValid=true
+    await activate(confirmItem)
+    await confirmItem.waitFor({state:'hidden'})
+   }
    await page.getByRole('heading',{name:t.earlyTitle,exact:true}).waitFor()
+   assert.deepEqual(confirmations.map(({key})=>key),['upt_confirm_shift','upt_confirm_shift','upt_acknowledge_briefing','upt_acknowledge_briefing'])
    const reason=page.locator('#qr-early-reason')
    const submit=page.getByRole('button',{name:t.next,exact:true})
    assert.equal(await submit.isDisabled(),true)
@@ -87,7 +119,7 @@ try{
    next='right';await activate(check)
    await page.getByRole('heading',{name:t.pending,exact:true}).waitFor()
    assert.equal(page.url(),origin+'/qr')
-   assert.equal(attendance.length,5)
+   assert.equal(attendance.length,9)
    for(const args of attendance.slice(-2)){
     assert.equal(args.p_contact_confirmed,undefined)
     assert.equal(args.p_remote,false)
@@ -95,7 +127,7 @@ try{
    }
    assert.deepEqual(writes,['start'])
    await evidence?.finish(page)
-   console.log('PASS routed QR retry has no second submission',locale,width)
+   console.log('PASS routed QR acknowledgements and retry do not replay writes',locale,width)
   }finally{await ctx.close()}
  }))
  evidence?.write()

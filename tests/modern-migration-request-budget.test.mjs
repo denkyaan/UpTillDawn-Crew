@@ -56,9 +56,12 @@ test('shared browser read hooks use one per-device read budget, not a Worker que
  assert.ok(!source.includes('fetch('))
 })
 
-test('briefing two-read bundle stays sequential inside one scheduler slot',()=>{
- const source=readFileSync('modern/src/screens/briefings.tsx','utf8')
- assert.ok(source.includes('const briefings=await allowedBriefings(signal)'))
- assert.ok(source.includes('const acknowledgements=await ownAcknowledgements(uid,signal)'))
- assert.ok(!source.includes('Promise.all(['))
+test('routed briefing media loads only for visible rows under a separate read deadline',()=>{
+ const source=readFileSync('app/(app)/briefings/page.tsx','utf8')
+ assert.match(source,/if\(!ids.length\)return \[\]/)
+ assert.match(source,/withRequestDeadline\(3200,signal=>s.from\('work_attachments'\)/)
+ assert.match(source,/\.in\(key,ids\)\.order\('created_at'\)\.abortSignal\(signal\)/)
+ assert.match(source,/data.filter\(row=>allowed.has\(row\[key\]/)
+ assert.match(source,/attachmentList\('briefing_id',visibleBriefs.map\(item=>item.id\)\)/)
+ assert.match(source,/attachmentList\('personal_instruction_id',visiblePersonal.map\(item=>item.id\)\)/)
 })

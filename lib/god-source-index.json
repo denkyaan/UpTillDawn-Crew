@@ -10921,135 +10921,135 @@
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 29,
+    "line": 16,
     "kind": "functie",
     "label": "QrShiftRequest",
     "handler": "QrShiftRequest"
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 84,
+    "line": 100,
     "kind": "h1",
-    "label": "Mijn werkuren",
+    "label": "{t.title}",
     "handler": ""
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 89,
-    "kind": "h2",
-    "label": "Geen aanvraag mogelijk",
-    "handler": ""
+    "line": 105,
+    "kind": "button",
+    "label": "{t.retry}",
+    "handler": "onClick={() => perform({ recovery: true })}"
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 92,
+    "line": 106,
     "kind": "Link",
-    "label": "Mijn werkuren openen",
+    "label": "{t.openHours}",
     "handler": "href=\"/operations\""
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 97,
+    "line": 110,
     "kind": "h2",
-    "label": "Bevestiging vereist",
+    "label": "{t.outside}",
     "handler": ""
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 107,
+    "line": 113,
     "kind": "Link",
-    "label": "OPENEN",
-    "handler": "href={item.link}"
+    "label": "{t.openHours}",
+    "handler": "href=\"/operations\""
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 108,
-    "kind": "button",
-    "label": "BEVESTIGEN",
-    "handler": "onClick={() => confirmItem(item, result.kind)}"
-  },
-  {
-    "file": "components/crew/qr-shift-request.tsx",
-    "line": 120,
+    "line": 118,
     "kind": "h2",
-    "label": "Reden vroegtijdige start",
+    "label": "{t.confirm}",
     "handler": ""
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 122,
-    "kind": "textarea",
-    "label": "setReason(event.target.value)} placeholder=\"Reden\" />",
-    "handler": ""
+    "line": 124,
+    "kind": "Link",
+    "label": "{t.open}",
+    "handler": "href={result.kind === 'shift' ? '/shifts' : '/briefings'}"
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 128,
+    "line": 125,
     "kind": "button",
-    "label": "VERDER",
+    "label": "{t.acknowledge}",
+    "handler": "onClick={() => perform({ item, itemKind: result.kind })}"
+  },
+  {
+    "file": "components/crew/qr-shift-request.tsx",
+    "line": 133,
+    "kind": "h2",
+    "label": "{t.earlyTitle}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/qr-shift-request.tsx",
+    "line": 136,
+    "kind": "textarea",
+    "label": "setReason(event.target.value)} />",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/qr-shift-request.tsx",
+    "line": 139,
+    "kind": "button",
+    "label": "{t.next}",
     "handler": "onClick={() => perform()}"
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 138,
+    "line": 144,
     "kind": "h2",
-    "label": "Wend je tot de verantwoordelijke",
+    "label": "{t.contact}",
     "handler": ""
-  },
-  {
-    "file": "components/crew/qr-shift-request.tsx",
-    "line": 142,
-    "kind": "button",
-    "label": "JA",
-    "handler": "onClick={() => perform(true)}"
-  },
-  {
-    "file": "components/crew/qr-shift-request.tsx",
-    "line": 143,
-    "kind": "button",
-    "label": "NEE",
-    "handler": "onClick={() => perform(false)}"
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
     "line": 148,
-    "kind": "h2",
-    "label": "Remote aanvraag",
-    "handler": ""
+    "kind": "button",
+    "label": "{t.yes}",
+    "handler": "onClick={() => perform({ contact: true })}"
+  },
+  {
+    "file": "components/crew/qr-shift-request.tsx",
+    "line": 149,
+    "kind": "button",
+    "label": "{t.no}",
+    "handler": "onClick={() => perform({ contact: false })}"
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
     "line": 154,
+    "kind": "h2",
+    "label": "{t.remote}",
+    "handler": ""
+  },
+  {
+    "file": "components/crew/qr-shift-request.tsx",
+    "line": 156,
     "kind": "button",
-    "label": "REMOTE AANVRAAG",
-    "handler": "onClick={() => perform(false, true)}"
+    "label": "{t.remote}",
+    "handler": "onClick={() => perform({ contact: false, remote: true })}"
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 164,
+    "line": 162,
     "kind": "h2",
-    "label": "Aanvraag in behandeling",
+    "label": "{result.action === 'pending' ? t.pending : t.sent}",
     "handler": ""
   },
   {
     "file": "components/crew/qr-shift-request.tsx",
-    "line": 169,
+    "line": 167,
     "kind": "Link",
-    "label": "Mijn werkuren",
-    "handler": "href=\"/operations\""
-  },
-  {
-    "file": "components/crew/qr-shift-request.tsx",
-    "line": 173,
-    "kind": "h2",
-    "label": "Aanvraag verzonden",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/qr-shift-request.tsx",
-    "line": 179,
-    "kind": "Link",
-    "label": "Mijn werkuren",
+    "label": "{t.openHours}",
     "handler": "href=\"/operations\""
   },
   {
