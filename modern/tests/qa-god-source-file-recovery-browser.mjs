@@ -7,7 +7,7 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39599',bundleUrl=origin+'/bundle.js'
 const file='components/fixture.tsx',importFile='components/import-fixture.tsx',base='a'.repeat(40)
-const plan=browserEvidencePlan({root,fixture:'god-source-file-recovery',tracked:['components/god-mode/god-studio.tsx','lib/request-deadline.ts'],bundleUrl})
+const plan=browserEvidencePlan({root,fixture:'god-source-file-recovery',tracked:['components/god-mode/god-studio.tsx','components/god-mode/code-editor.tsx','lib/request-deadline.ts'],bundleUrl})
 const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:false,bundle:true,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'

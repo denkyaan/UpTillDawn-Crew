@@ -57,6 +57,7 @@ export default async function PortalSelector() {
   </header>
   {error&&<div className="rounded-xl border border-amber-500/50 p-4 text-sm">
     <p role="alert">{t.unavailable}</p>
+    {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Retry must reload the same URL with a fresh server permission read. */}
     <a className="mt-2 inline-block font-semibold underline underline-offset-2" href="/portals">{t.retry}</a>
    </div>}
   {portals.length===0&&!error&&<p role="status" className="rounded-xl border p-4">{t.empty}</p>}
