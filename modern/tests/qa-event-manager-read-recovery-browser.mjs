@@ -75,7 +75,7 @@ try {
    const ctx=await browser.newContext({locale,timezoneId:'America/Los_Angeles',viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
    let down=false,templatesDown=false,writes=0,admin=true, stalled=null, emergency='absent'
    const pending=[],submissions=[]
-   let previewResponse=badPreview, archiveEmpty=false, previewReads=0
+   let previewResponse=badPreview, previewStatus=200, archiveEmpty=false, previewReads=0
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
@@ -85,7 +85,7 @@ try {
      if(verifyArchivePreview&&loc.origin===origin&&method==='GET'&&loc.pathname==='/api/facebook-event'){
       assert.equal(loc.searchParams.get('url'),fbUrl)
       previewReads++
-      return r.fulfill({status:200,json:previewResponse})
+      return r.fulfill({status:previewStatus,json:previewResponse})
      }
      if(verifySetup&&loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
       assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/uptilldawn.ts#addWorkplace')
@@ -208,13 +208,21 @@ try {
        await activate(importWidget.getByRole('button'))
        await confirmation.filter({hasText:importCopy[0]}).waitFor()
        assert.equal(await importWidget.getByText(preview.name,{exact:false}).count(),0)
+       previewStatus=503
+       previewResponse={error:'Facebook-import tijdelijk niet beschikbaar. Probeer opnieuw.'}
+       await activate(importWidget.getByRole('button'))
+       await confirmation.filter({hasText:importCopy[0]}).waitFor()
+       assert.equal(await field.inputValue(),fbUrl)
+       assert.equal(await manual.inputValue(),'Manual value preserved')
+       assert.equal(await importWidget.getByText(preview.name,{exact:false}).count(),0)
+       previewStatus=200
        previewResponse={event:preview}
        await activate(importWidget.getByRole('button'))
        await confirmation.filter({hasText:importCopy[1]}).waitFor()
        await importWidget.getByText(preview.name,{exact:false}).waitFor()
        await importWidget.getByText(/20:00:00/).waitFor()
        assert.equal(await manual.inputValue(),'Manual value preserved')
-       assert.equal(previewReads,3)
+       assert.equal(previewReads,4)
        assert.equal(page.url(),origin+path)
        assert.equal(writes,0,'preview and restore cancel do not change app data')
        await evidence?.finish(page)

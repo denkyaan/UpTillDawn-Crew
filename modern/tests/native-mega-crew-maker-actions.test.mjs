@@ -51,7 +51,7 @@ function post(name,values={},opts={}){
    Origin:opts.origin??origin,"Sec-Fetch-Site":opts.site??"same-origin",
    "X-UpTillDawn-Action-Hint":action,
    ...(opts.cookie?{Cookie:opts.cookie}:{})
-  },body
+  },body,signal:opts.signal
  })
 }
 function fixture({owner=false,admin=true,approved=true,blocked=false,verified=true,rpcError=null,setupReceipt={workplaces:0,items:0},workplaceReceipt={id:workplace},lifecycleReply}={}){
@@ -171,6 +171,67 @@ test("both event creation forms persist the registration deadline and participan
   }
  }
 })
+test("event creation times out before a write if its optional Facebook metadata is stuck",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const eventUrl="https://www.facebook.com/events/123/"
+ let pending
+ let upstream
+ const fixtureHtml=()=>new Response('<meta property="og:title" content="Imported fixture event">',{
+  headers:{"Content-Type":"text/html"}
+ })
+ const provider=t.mock.method(globalThis,"fetch",async (address,init)=>{
+  assert.equal(address,eventUrl)
+  upstream=init.signal
+  if(pending)return fixtureHtml()
+  return new Promise(resolve=>{pending=resolve})
+ })
+ const name="events.ts#createEvent"
+ const f=fixture()
+ const fields={name:"Manual draft",start_at:start,end_at:end,facebook_event_url:eventUrl}
+ const response=megaCrewEventResponse(post(name,fields),f.db,id(name))
+ await new Promise(setImmediate)
+ assert.ok(upstream)
+ t.mock.timers.tick(8000)
+ const body=await (await response).json()
+ assert.equal(body.refresh,false)
+ assert.deepEqual(decode(body.value,new FormData()),{code:"event_create_import_unavailable"})
+ assert.ok(upstream.aborted)
+ pending(fixtureHtml())
+ await new Promise(setImmediate)
+ assert.equal(f.calls.some(x=>x[0]==="insert"),false)
+ const repeat=await megaCrewEventResponse(post(name,fields),f.db,id(name))
+ assert.deepEqual(decode((await repeat.json()).value,new FormData()),{saved:true})
+ assert.equal(provider.mock.callCount(),2)
+ const inserts=f.calls.filter(x=>x[0]==="insert"&&x[1]==="events")
+ assert.equal(inserts.length,1)
+ assert.equal(inserts[0][2].name,"Imported fixture event")
+})
+
+test("leaving either event form cancels metadata and prevents a late event write",async t=>{
+ const eventUrl="https://www.facebook.com/events/123/"
+ let finish,upstream
+ t.mock.method(globalThis,"fetch",async (address,init)=>{
+  assert.equal(address,eventUrl)
+  upstream=init.signal
+  return new Promise(resolve=>{finish=resolve})
+ })
+ for(const [name,status] of [["events.ts#createEvent",200],["uptilldawn.ts#createEvent",422]]){
+  const f=fixture()
+  const controller=new AbortController()
+  const pending=megaCrewEventResponse(post(name,{name:"Manual draft",start_at:start,end_at:end,facebook_event_url:eventUrl},{
+   signal:controller.signal
+  }),f.db,id(name))
+  await new Promise(setImmediate)
+  assert.ok(upstream)
+  controller.abort()
+  assert.equal((await pending).status,status)
+  assert.ok(upstream.aborted)
+  finish(new Response('<meta property="og:title" content="Late fixture event">'))
+  await new Promise(setImmediate)
+  assert.equal(f.calls.some(x=>x[0]==="insert"),false,name)
+ }
+})
+
 test("event creation preserves exactly one save and focuses recovery on transport or catalog rejection",async()=>{
  const name="events.ts#createEvent",action=id(name),fields={name:"QA event",start_at:start,end_at:end}
  for(const [rpcError,workspace,path,setupReceipt] of [

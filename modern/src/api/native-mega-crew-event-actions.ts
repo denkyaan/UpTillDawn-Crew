@@ -9,6 +9,7 @@ import {z} from "zod"
 import {confirmResponsibleAssignment,ResponsibleAssignmentFailure,responsibleAssignmentFailure} from "../../../lib/crew/responsible-assignment-result.ts"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {fetchFacebookEventInfo} from "../../../lib/facebook-event.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 import {approvedAdmin,parseMegaRequest,uuid,done,failure,redirect,capacityActionFailure} from "./native-mega-helpers.ts"
@@ -44,7 +45,11 @@ function memberRole(role:string){
 async function makeEvent(fd:FormData,db:any,actor:string,variant:"events"|"uptilldawn",signal:AbortSignal){
  const fb=String(fd.get("facebook_event_url")||"").trim()
  let imported:Awaited<ReturnType<typeof fetchFacebookEventInfo>>|null
- try{imported=fb?await fetchFacebookEventInfo(fb):null}
+ try{
+  signal.throwIfAborted()
+  imported=fb?await withRequestDeadline(8_000,attempt=>fetchFacebookEventInfo(fb,attempt),signal):null
+  signal.throwIfAborted()
+ }
  catch{return variant==='events'?done({code:'event_create_import_unavailable'},false):fail()}
  const {image_url,...row}=parseEventCreate(fd,actor,imported,fb)
  if(variant==="uptilldawn"){
