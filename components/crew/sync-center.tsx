@@ -39,6 +39,7 @@ export function SyncCenter() {
 function AccountSyncCenter({userId}:{userId:string}) {
   const [snapshot, setSnapshot] = useState<{available:boolean;ops:QueuedOperation[];uploads:QueuedUpload[]} | null>(null)
   const readSequence = useRef(0)
+  const invalidatePendingReads = useCallback(() => { readSequence.current++ }, [])
   const [online, setOnline] = useState(true)
   const [busy, setBusy] = useState(false)
   const activeAction = useRef(false)
@@ -68,13 +69,13 @@ function AccountSyncCenter({userId}:{userId:string}) {
     window.addEventListener('online', network)
     window.addEventListener('offline', network)
     return () => {
-      readSequence.current++
+      invalidatePendingReads()
       window.clearTimeout(first)
       window.removeEventListener('crew-queue-change', update)
       window.removeEventListener('online', network)
       window.removeEventListener('offline', network)
     }
-  }, [refresh])
+  }, [refresh, invalidatePendingReads])
 
   const authenticatedUserId=userId
   const {ops=[],uploads=[]}=snapshot??{}
