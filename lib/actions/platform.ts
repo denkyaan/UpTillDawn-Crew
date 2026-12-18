@@ -34,12 +34,12 @@ async function saveOverviewOperation(fd:FormData,rpc:OverviewOperation){
  const event=rpc==='upt_generate_planning_recommendations'||rpc==='upt_generate_event_report'
  const id=uuid.parse(fd.get(event?'event_id':'recommendation_id'))
  try{
-  await platformOperationReceipt(rpc,event?id:null,()=>{
+  await platformOperationReceipt(rpc,event?id:null,signal=>{
    switch(rpc){
-    case 'upt_generate_planning_recommendations':return s.rpc('upt_generate_planning_recommendations',{p_event:id})
-    case 'upt_apply_planning_recommendation':return s.rpc('upt_apply_planning_recommendation',{p_recommendation:id})
-    case 'upt_dismiss_planning_recommendation':return s.rpc('upt_dismiss_planning_recommendation',{p_recommendation:id})
-    case 'upt_generate_event_report':return s.rpc('upt_generate_event_report',{p_event:id})
+    case 'upt_generate_planning_recommendations':return s.rpc('upt_generate_planning_recommendations',{p_event:id}).retry(false).abortSignal(signal)
+    case 'upt_apply_planning_recommendation':return s.rpc('upt_apply_planning_recommendation',{p_recommendation:id}).retry(false).abortSignal(signal)
+    case 'upt_dismiss_planning_recommendation':return s.rpc('upt_dismiss_planning_recommendation',{p_recommendation:id}).retry(false).abortSignal(signal)
+    case 'upt_generate_event_report':return s.rpc('upt_generate_event_report',{p_event:id}).retry(false).abortSignal(signal)
    }
   })
  }catch(error){
@@ -142,14 +142,14 @@ export async function setFeatureRollout(fd:FormData){
   await refresh()
 }
 
-function withoutFalsePlatformSave(rpc:string,write:()=>PromiseLike<{data:unknown;error:unknown}>){
+function withoutFalsePlatformSave(rpc:string,write:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>){
  return platformOperationReceipt(rpc,null,write)
 }
 
 export async function snapshotPlatformConfiguration(fd:FormData){
   const {s}=await adminClient()
-  await withoutFalsePlatformSave('upt_snapshot_platform_configuration',()=>
-   s.rpc('upt_snapshot_platform_configuration',{p_note:String(fd.get('note')||'').trim().slice(0,1000)||undefined}))
+  await withoutFalsePlatformSave('upt_snapshot_platform_configuration',signal=>
+   s.rpc('upt_snapshot_platform_configuration',{p_note:String(fd.get('note')||'').trim().slice(0,1000)||undefined}).retry(false).abortSignal(signal))
   await refresh()
 }
 
@@ -158,8 +158,8 @@ export async function captureEventTemplate(fd:FormData){
   const sections=fd.getAll('section').map(String)
   const event=uuid.parse(fd.get('event_id'))
   const name=z.string().trim().min(3).max(200).parse(fd.get('name'))
-  await withoutFalsePlatformSave('upt_capture_event_template',()=>
-   s.rpc('upt_capture_event_template',{p_event:event,p_name:name,p_sections:sections}))
+  await withoutFalsePlatformSave('upt_capture_event_template',signal=>
+   s.rpc('upt_capture_event_template',{p_event:event,p_name:name,p_sections:sections}).retry(false).abortSignal(signal))
   await refresh()
 }
 
@@ -170,11 +170,11 @@ export async function applyEventTemplate(fd:FormData){
   if(Date.parse(end)<=Date.parse(start))throw Error('Einde moet na begin liggen.')
   const template=uuid.parse(fd.get('template_id'))
   const name=z.string().trim().min(1).max(200).parse(fd.get('name'))
-  await withoutFalsePlatformSave('upt_apply_event_template',()=>s.rpc('upt_apply_event_template',{
+  await withoutFalsePlatformSave('upt_apply_event_template',signal=>s.rpc('upt_apply_event_template',{
     p_template:template,p_name:name,p_start:start,p_end:end,
     p_venue:String(fd.get('venue')||'').trim().slice(0,200)||undefined,
     p_address:String(fd.get('address')||'').trim().slice(0,500)||undefined,
-  }))
+  }).retry(false).abortSignal(signal))
   await refresh()
   redirect(platformEventTemplateDestination(fd.get('platform_origin')))
 }

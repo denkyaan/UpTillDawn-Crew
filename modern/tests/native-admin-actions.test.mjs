@@ -45,7 +45,7 @@ function request(id,fields={},other={}){
  return new Request(origin+"/api/migration/actions",{
   method:"POST",
   headers:{Origin:other.origin??origin,...(other.headers??{})},
-  body:attachments
+  body:attachments,signal:other.signal
  })
 }
 function stub({approved=true,admin=true,authorized=true,rpcError=null,guestReceipt=entry,platformResult={}}={}){
@@ -243,4 +243,30 @@ test('the native sales facade preserves explicit zero and decimal comma',()=>{
  const fields={event_id:event,workplace_id:workplace}
  assert.equal(originalAdminCommand(id,form({...fields,opening_cash:'0'})).args.p_opening_cash_cents,0)
  assert.equal(originalAdminCommand(id,form({...fields,opening_cash:'21,03'})).args.p_opening_cash_cents,2103)
+})
+
+test('interrupted planning write aborts the Worker DB request without refresh or replay',async()=>{
+ const id=prefix("platform.ts#generatePlanningRecommendations"),f=stub(),controller=new AbortController()
+ const rpc=f.db.rpc,transport={retry:null,signal:null}
+ let entered,release
+ const sent=new Promise(resolve=>{entered=resolve}), late=new Promise(resolve=>{release=resolve})
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_generate_planning_recommendations")return rpc(name,args)
+  f.calls.push([name,args])
+  return {
+   retry(enabled){transport.retry=enabled;return this},
+   abortSignal(signal){transport.signal=signal;return this},
+   then(resolve,reject){entered();return late.then(resolve,reject)},
+  }
+ }
+ const response=nativeAdminActionResponse(request(id,{event_id:event},{signal:controller.signal}),f.db,id)
+ await sent
+ controller.abort()
+ release({data:0,error:null})
+ const returned=await response
+ assert.equal(returned.status,409)
+ assert.equal((await returned.json()).code,"platform_operation_unknown")
+ assert.equal(transport.retry,false)
+ assert.equal(transport.signal?.aborted,true)
+ assert.equal(f.calls.filter(([name])=>name==="upt_generate_planning_recommendations").length,1)
 })

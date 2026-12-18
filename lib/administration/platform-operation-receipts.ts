@@ -86,11 +86,11 @@ type Result={data?:unknown;error?:unknown}
 /** Confirm one normal signed Platform operation without replay or claiming a
  * successful draft from a missing count, id, void receipt or event snapshot. */
 export async function platformOperationReceipt(
- rpc:string,event:unknown,write:(signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,
+ rpc:string,event:unknown,write:(signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,parent?:AbortSignal,
 ){
  if(!operations.has(rpc))throw new PlatformOperationFailure('rejected')
  let result:Result
- try{result=await withRequestDeadline(timeout,write)}
+ try{result=await withRequestDeadline(timeout,write,parent)}
  catch{throw new PlatformOperationFailure('unknown')}
  if(result?.error===null&&valid(rpc,result.data,event))return result.data
  if(['P0001','22023','23503','23514','42501'].includes(String((result?.error as {code?:unknown}|null)?.code)))

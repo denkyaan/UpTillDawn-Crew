@@ -36,7 +36,7 @@ function post(id,fields={},options={}){
  return new Request(origin+"/api/migration/actions",{method:"POST",headers:{
   Origin:options.origin??origin,"Sec-Fetch-Site":options.site??"same-origin",
   "X-UpTillDawn-Action-Hint":id,...(options.headers??{})
- },body:files})
+ },body:files,signal:options.signal})
 }
 function fixture({admin=true,approved=true,user=true,data=null,error=null}={}){
  const calls=[]
@@ -285,4 +285,32 @@ test("all four crew confirmation buttons reject ambiguous acknowledgements witho
    assert.deepEqual(f.calls,[["upt_is_approved",undefined],[rpc,args]])
   }
  }
+})
+
+test("interrupted event template does not retry, refresh, or navigate to another section",async()=>{
+ const [name,fields,rpc]=cases.find(x=>x[0]==="platform.ts#applyEventTemplate")
+ const id=action(name),f=fixture(),controller=new AbortController(),base=f.db.rpc
+ let entered,release,signal,retry
+ const sent=new Promise(resolve=>{entered=resolve}), late=new Promise(resolve=>{release=resolve})
+ f.db.rpc=(method,args)=>{
+  if(method!==rpc)return base(method,args)
+  f.calls.push([method,args])
+  return {
+   retry(value){retry=value;return this},
+   abortSignal(value){signal=value;return this},
+   then(resolve,reject){entered();return late.then(resolve,reject)},
+  }
+ }
+ const pending=nativeWaveTwoActionResponse(post(id,{...fields,platform_origin:"administration"},{signal:controller.signal}),f.db,id)
+ await sent
+ controller.abort()
+ release({data:event,error:null})
+ const response=await pending,body=await response.json()
+ assert.equal(response.status,409)
+ assert.equal(body.code,"platform_operation_unknown")
+ assert.equal(body.refresh,undefined)
+ assert.equal(body.redirect,undefined)
+ assert.equal(retry,false)
+ assert.equal(signal?.aborted,true)
+ assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
 })

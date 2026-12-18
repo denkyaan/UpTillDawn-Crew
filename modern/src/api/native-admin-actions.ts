@@ -13,6 +13,18 @@ export type NativeAdminActionDb={
  auth:{getUser:()=>Promise<{data:{user:{id:string}|null};error:unknown}>},
  rpc:(name:string,args?:Record<string,unknown>)=>Promise<{data:unknown;error:{message?:string}|null}>
 }
+// The routed Worker uses a PostgREST builder. Keep any Promise-only
+// adapters compatible while configuring the actual SDK request before awaiting it.
+export function platformRpcOnce(db:NativeAdminActionDb,name:string,args:Record<string,unknown>,signal:AbortSignal){
+ const pending=db.rpc(name,args)
+ type Operation=typeof pending&{
+  retry?:(enabled:boolean)=>Operation
+  abortSignal?:(signal:AbortSignal)=>Operation
+ }
+ const builder=pending as Operation
+ const once=builder.retry?.(false)??builder
+ return once.abortSignal?.(signal)??once
+}
 export const nativeAdminActionIds=[
  "lib/actions/guestlist.ts#addGuestlistEntry",
  "lib/actions/guestlist.ts#updateGuestlistEntry",
@@ -140,7 +152,7 @@ export async function nativeAdminActionResponse(
    return failure(422,"action_failed")
   const command=originalAdminCommand(selected,args[0])
   if(isPlatformOperation(command.rpc)){
-   await platformOperationReceipt(command.rpc,command.args.p_event,()=>db.rpc(command.rpc,command.args))
+   await platformOperationReceipt(command.rpc,command.args.p_event,signal=>platformRpcOnce(db,command.rpc,command.args,signal),undefined,request.signal)
    return Response.json({value:encode({saved:true},new FormData()),refresh:true},
     {headers:{"Cache-Control":"private, no-store"}})
   }

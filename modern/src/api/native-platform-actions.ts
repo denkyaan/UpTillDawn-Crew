@@ -10,7 +10,7 @@ import {nativeCatalogSyncResponse} from "./native-workplace-catalog-sync.ts"
 import {eventWorkplaceRecoveryPath,platformEventTemplateDestination} from "../../../lib/events/event-command-navigation.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 
 export const nativePlatformAdminActionIds=[
  "lib/actions/platform.ts#setFeatureRollout",
@@ -146,7 +146,7 @@ export async function nativeWaveTwoActionResponse(
    return nativeCatalogSyncResponse(db,true)
   const command=originalWaveTwoCommand(selected,args[0])
   if(isPlatformOperation(command.rpc)){
-   await platformOperationReceipt(command.rpc,null,()=>db.rpc(command.rpc,command.args))
+   await platformOperationReceipt(command.rpc,null,signal=>platformRpcOnce(db,command.rpc,command.args,signal),undefined,request.signal)
    if(command.redirectOnData)return Response.json({redirect:command.redirectOnData},{headers:noStore})
    return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
   }
