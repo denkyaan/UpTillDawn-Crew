@@ -424,3 +424,64 @@ test("signed SQL diagnostics are bound to project and allow-list; never read a m
  assert.deepEqual(actor.calls.at(-1),["upt_god_sql_diagnostics",{p_token:"test-god-session",p_check:"connection"}])
  assert.equal((await call(fixture({diagnostic:{...trusted,readOnly:false}}),sql+"diagnostic=connection&environment=main")).status,503)
 })
+
+test("an interrupted source credential read remains retryable without another provider request",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const original=globalThis.fetch
+ let providerCalls=0
+ globalThis.fetch=async ()=>{providerCalls++;throw Error("unexpected provider request")}
+ try{
+  for(const action of ["history","checks&sha="+sha,"tree&purpose=proposal","connection-status"]){
+   const f=fixture(),rpc=f.db.rpc
+   let requestCount=0,signal,retries
+   f.db.rpc=(name,args)=>{
+    if(name!=="upt_god_repository_secret")return rpc(name,args)
+    requestCount++
+    const query={
+     retry(value){retries=value;return query},
+     abortSignal(value){signal=value;return new Promise(()=>{})},
+     then(){/* An older adapter would wait here indefinitely. */},
+    }
+    return query
+   }
+   let received
+   const response=call(f,"/api/god/source?action="+action).then(value=>{received=value;return value})
+   for(let i=0;i<30&&requestCount===0;i++)await Promise.resolve()
+   assert.equal(requestCount,1)
+   t.mock.timers.tick(3950)
+   for(let i=0;i<24&&!received;i++)await Promise.resolve()
+   assert.ok(received,"no response after the credential read deadline")
+   assert.equal((await response).headers.get("cache-control"),"no-store")
+   assert.equal(retries,false)
+   assert.equal(signal.aborted,true)
+   if(action==="connection-status"){
+    assert.equal(received.status,200)
+    assert.deepEqual(await received.json(),{credentialStored:null,managedReadStatus:"not-configured"})
+   }else{
+    assert.equal(received.status,503)
+    assert.match((await received.json()).error,/tijdelijk/)
+   }
+  }
+  assert.equal(providerCalls,0)
+ }finally{globalThis.fetch=original}
+})
+
+test("closing the source view cancels credential transport without starting GitHub or requesting setup",async()=>{
+ const route="/api/god/source?action=tree&purpose=proposal"
+ const f=fixture(),rpc=f.db.rpc,controller=new AbortController()
+ let ready
+ const started=new Promise(resolve=>{ready=resolve})
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_god_repository_secret")return rpc(name,args)
+  return {abortSignal:signal=>{ready(signal);return new Promise(()=>{})}}
+ }
+ const response=nativeMakerStudioReadResponse(f.db,new Request(origin+route,{signal:controller.signal}),cookie,{SUPABASE_URL:qa},"/api/god/source")
+ const signal=await started
+ controller.abort()
+ const result=await response
+ assert.equal(signal.aborted,true)
+ assert.equal(result.status,503)
+ assert.match((await result.json()).error,/tijdelijk/)
+ const absent=await call(fixture(),route)
+ assert.equal(absent.status,428,"only authoritative absence prompts for setup")
+})

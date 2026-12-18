@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {readGodProviderHistory} from '../../../lib/god-studio-history.ts'
 import {readGodSourceFile} from '../../../lib/god-source-file.ts'
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
@@ -109,10 +110,18 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
  const params=new URL(request.url).searchParams
  const action=params.get("action")||"tree"
  const proposalRead=params.get("purpose")==="proposal"&&(action==="tree"||action==="file")
- const readPersonal=()=>db.rpc("upt_god_repository_secret",{p_token:token})
+ const readPersonal=()=>withRequestDeadline(3800,signal=>{
+  const query=db.rpc("upt_god_repository_secret",{p_token:token})
+  const once=query.retry?.(false)??query
+  return once.abortSignal?.(signal)??once
+ },request.signal)
  const personalKey=async()=>{
-  const {data,error}=await readPersonal()
-  return !error&&typeof data==="string"&&data?data:undefined
+  try{
+   const {data,error}=await readPersonal()
+   if(!error&&data===null)return undefined
+   if(!error&&typeof data==="string"&&/^[^\s\p{Cc}]+$/u.test(data))return data
+  }catch{/* An interrupted read cannot establish that the credential is absent. */}
+  throw new StudioError("De GitHub-koppeling is tijdelijk niet controleerbaar. Probeer opnieuw.",503)
  }
  if(action==="connection-status"){
   return reply(await godGitHubConnectionStatus(readPersonal,env,env.SUPABASE_URL))
