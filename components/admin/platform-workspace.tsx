@@ -7,6 +7,7 @@ import { EXPECTED_DB_MIGRATION_VERSION } from '@/lib/release-baseline'
 import {eventCommandPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
 import {administrationRoute} from '@/lib/administration/navigation'
 import {operationalClock} from '@/lib/events/operational-clock'
+import {platformLiveCenters,unavailablePlatformLiveCenters} from '@/lib/events/platform-live-centers'
 import {AssetMaintenanceField} from '@/components/admin/asset-maintenance-field'
 import {RetryPlatformAssetPage} from '@/components/admin/retry-platform-asset-page'
 import {withRequestDeadline} from '@/lib/request-deadline'
@@ -23,16 +24,6 @@ import {
   createQrResource, dismissPlanningRecommendation, generateEventReport, generatePlanningRecommendations,
   savePayRate, setFeatureRollout, snapshotPlatformConfiguration, updateAssetMetadata, restorePlatformConfiguration,
 } from '@/lib/actions/platform'
-
-type CommandCenter={
-  event?:{id:string;name:string;status:string;startAt:string;endAt:string}
-  workplaces?:Array<{
-    id:string;name:string;minimumStaff:number;targetStaff:number;maximumStaff:number|null;activeStaff:number;
-    openIncidents:number;openAlerts:number;lowInventory:number;
-    responsibles:Array<{id:string;name:string|null}>
-    activePeople:Array<{userId:string;name:string|null;status:string;startedAt:string}>
-  }>
-}
 
 const input='rounded-xl border bg-background p-3'
 
@@ -154,11 +145,9 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
   const mainOperationalGate=Boolean(release&&!releaseResult.error&&schemaMatches&&!offlineBlocked)
   const events=eventsResult.data||[]
   const activeEvents=events.filter(e=>e.start_at<=now&&e.end_at>=now)
-  const commandCenters:CommandCenter[]=[]
-  for(const event of activeEvents.slice(0,4)){
-    const {data}=await s.rpc('upt_command_center',{p_event:event.id})
-    if(data&&typeof data==='object'&&!Array.isArray(data))commandCenters.push(data as unknown as CommandCenter)
-  }
+  const {centers:commandCenters,unavailable:centersUnavailable}=await platformLiveCenters(activeEvents.map(e=>e.id),
+    (id,signal)=>s.rpc('upt_command_center',{p_event:id}).retry(false).abortSignal(signal))
+  const liveUnavailable=centersUnavailable||!!eventsResult.error
 
   const eventName=new Map(events.map(e=>[e.id,e.name]))
   const workplaceName=new Map((workplacesResult.data||[]).map(w=>[w.id,w.name]))
@@ -200,14 +189,15 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
 
     <section className="space-y-3">
       <h2 className="text-xl font-black">Live event-command-center</h2>
-      {!commandCenters.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen lopend evenement.</p>}
+      {liveUnavailable&&<div data-no-translate className="space-y-2"><p role="alert">{unavailablePlatformLiveCenters[locale]}</p><RetryPlatformAssetPage label={platformMessages.refresh}/></div>}
+      {!liveUnavailable&&!commandCenters.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen lopend evenement.</p>}
       <div className="grid gap-3 lg:grid-cols-2">{commandCenters.map(center=><article key={center.event?.id} className="rounded-2xl border p-4">
         <div className="mb-3 flex items-center justify-between gap-3"><div><h3 className="font-black">{center.event?.name}</h3><p className="text-xs text-muted-foreground">{center.event?.status}</p></div><Link prefetch={false} href={office&&center.event?.id?eventCommandPath(workspace,center.event.id):operationsHref} className="text-sm underline">Open live beheer</Link></div>
         <div className="grid gap-2 sm:grid-cols-2">{(center.workplaces||[]).map(w=>{
           const under=w.activeStaff<w.minimumStaff
           return <div key={w.id} className={'rounded-xl border p-3 '+(under?'border-red-500/50':'')}>
             <div className="flex items-center justify-between gap-2"><b>{w.name}</b><span className="text-xs font-black">{w.activeStaff}/{w.targetStaff}</span></div>
-            <p className="mt-1 text-xs text-muted-foreground">{w.responsibles.length+' verantwoordelijke(n)'} · {w.openIncidents} incident(en) · {w.lowInventory} lage voorraad</p>
+            <p className="mt-1 text-xs text-muted-foreground">{w.responsibleCount+' verantwoordelijke(n)'} · {w.openIncidents} incident(en) · {w.lowInventory} lage voorraad</p>
           </div>
         })}</div>
       </article>)}</div>

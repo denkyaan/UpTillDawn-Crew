@@ -22,6 +22,7 @@ const locales=['nl','en','fr','de']
 const badgeOnly=process.env.UPT_PLATFORM_AUTOMATION_BADGE_ONLY==='1'
 const formsOnly=process.env.UPT_PLATFORM_SAVE_FORMS_ONLY==='1'
 const reportOnly=process.env.UPT_PLATFORM_REPORT_RECEIPTS_ONLY==='1'
+const liveOnly=process.env.UPT_PLATFORM_COMMAND_CENTER_ONLY==='1'
 const badgeCopy={
  nl:'1/1 actief · 1 controle(s) nakijken',
  en:'1/1 active · 1 check(s) to review',
@@ -54,7 +55,8 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     const unexpectedWrites=[],reads=[]
-    let failPage=false,healthyRule=false,reportUnavailable=reportOnly
+    let failPage=false,healthyRule=false,reportUnavailable=reportOnly,failedCenter=liveOnly
+    const centerReads=[]
     const reportWrites=[],formWrites=[]
     let assetKnown=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -86,6 +88,18 @@ try{
      }
      if(reportUnavailable&&['planning_recommendations','event_report_snapshots'].includes(key))
       return r.fulfill({status:503,json:{code:'fixture',message:'PRIVATE diagnostic'},headers})
+     if(liveOnly&&key==='upt_command_center'){
+      const id=r.request().postDataJSON().p_event
+      centerReads.push(id)
+      if(id===one&&failedCenter){
+       // A request which never supplies a response during the page's read budget.
+       await new Promise(resolve=>setTimeout(resolve,8200))
+       return r.abort().catch(()=>{})
+      }
+      return r.fulfill({status:200,json:{event:{id,name:id===one?'Fixture live A':'Fixture live B',status:'published'},
+       workplaces:[{id:workplace,name:'Fixture post B',minimumStaff:1,targetStaff:2,activeStaff:1,
+        openIncidents:0,lowInventory:0,responsibles:[]} ]},headers})
+     }
      let json=key==='upt_current_session_context'?[{id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
       loc.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?true:
@@ -142,6 +156,30 @@ try{
       console.log('PASS platform form confirmation, same portal and no duplicate submit',locale,mobile?'mobile':'desktop',path)
      }
      assert.deepEqual(unexpectedWrites,[])
+     return
+    }
+    if(liveOnly){
+     const path='/admin/platform'
+     await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+     const section=page.locator('section').filter({has:page.getByRole('heading',{name:'Fixture live B'})})
+     await section.getByRole('heading',{name:'Fixture live B'}).waitFor({timeout:6500})
+     const partiallyAvailable={
+      nl:'Niet alle live evenementen zijn geladen.',
+      fr:'Certains événements en cours sont indisponibles.',
+      en:'Some live events could not be loaded.',
+      de:'Einige laufende Events fehlen.',
+     }[locale]
+     await section.getByRole('alert').filter({hasText:partiallyAvailable}).waitFor()
+     assert.equal(await section.getByRole('heading',{name:'Fixture live A'}).count(),0)
+     assert.equal(await page.getByText('Geen lopend evenement.',{exact:true}).count(),0)
+     assert.deepEqual(centerReads.sort(),[one,two].sort())
+     failedCenter=false
+     await section.getByRole('button').last().click()
+     await page.getByRole('heading',{name:'Fixture live A'}).waitFor()
+     assert.equal(await section.getByRole('alert').count(),0)
+     assert.equal(page.url(),origin+path)
+     assert.deepEqual(unexpectedWrites,[])
+     console.log('PASS active event center partial timeout and same-page retry',locale,mobile?'mobile':'desktop')
      return
     }
     if(reportOnly){
