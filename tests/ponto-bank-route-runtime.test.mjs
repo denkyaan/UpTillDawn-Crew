@@ -32,7 +32,7 @@ const row={id:tx,type:'transaction',relationships:{account:{data:{type:'account'
 
 async function invoke({method='POST',body=JSON.stringify({accountId:account}),headers={},status,
  managed=config,accounts=[{type:'account',id:account,attributes:{iban:'not returned'}}],
- moves=[row],next=null,receipt={inserted:1,skipped:0},rpcError,tokenResponse,accountsResponse,write}={}){
+ moves=[row],next=null,receipt={inserted:1,skipped:0},rpcError,tokenResponse,accountsResponse,write,signal}={}){
  const calls=[],writes=[]
  const db={rpc(name,args){writes.push([name,args]);return write?write():Promise.resolve({data:receipt,error:rpcError})}}
  globalThis.pontoRouteFixture={access:status?{ok:false,status}:{ok:true,db},settings:async(client,provider)=>{
@@ -44,13 +44,13 @@ async function invoke({method='POST',body=JSON.stringify({accountId:account}),he
   calls.push([path.pathname,options.method,path.search])
   assert.equal(path.origin,'https://api.myponto.com')
   assert.equal(options.redirect,'error')
-  if(path.pathname==='/oauth2/token')return tokenResponse??Response.json({access_token:'synthetic-access-token',scope:'ai'})
-  if(path.pathname==='/accounts')return accountsResponse??Response.json({data:accounts})
+  if(path.pathname==='/oauth2/token')return (typeof tokenResponse==='function'?tokenResponse(options):tokenResponse)??Response.json({access_token:'synthetic-access-token',scope:'ai'})
+  if(path.pathname==='/accounts')return (typeof accountsResponse==='function'?accountsResponse(options):accountsResponse)??Response.json({data:accounts})
   assert.equal(path.pathname,'/accounts/'+account+'/transactions')
   return Response.json({data:moves,links:{next}})
  }
  try{
-  const response=method==='GET'?await GET():await POST(new Request(origin+'/api/administration/integrations/ponto',{
+  const response=method==='GET'?await GET(new Request(origin+'/api/administration/integrations/ponto',{signal})):await POST(new Request(origin+'/api/administration/integrations/ponto',{
    method,headers:{Origin:origin,'Content-Type':'application/json',...headers},body
   }))
   assert.equal(response.headers.get('cache-control'),'private, no-store')
@@ -157,3 +157,26 @@ test('Original Ponto times out one unconfirmed import without resending the SQL 
  assert.equal(r.writes.length,1)
  assert.equal(r.calls.length,3)
 })
+
+for(const phase of ['token','accounts'])for(const closed of [true,false])
+ test('Original Ponto '+(closed?'cancels':'bounds')+' an unavailable account view during '+phase,{timeout:1500},async t=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers()
+  const controller=new AbortController()
+  const held=options=>{entered.resolve(options.signal);return release.promise}
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const pending=invoke({method:'GET',signal:controller.signal,
+    ...(phase==='token'?{tokenResponse:held}:{accountsResponse:held})})
+   const transport=await entered.promise
+   if(closed)controller.abort()
+   else t.mock.timers.tick(12000)
+   const result=await pending
+   assert.equal(result.status,503)
+   assert.equal(transport.aborted,true)
+   assert.deepEqual(result.body,{error:'ponto_unavailable'})
+   release.resolve(Response.json(phase==='token'?{access_token:'synthetic-access-token',scope:'ai'}:{data:[{type:'account',id:account}]}))
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(result.calls.map(([path])=>path),phase==='token'?['/oauth2/token']:['/oauth2/token','/accounts'])
+   assert.deepEqual(result.writes,[])
+  }finally{release.resolve();t.mock.timers.reset()}
+ })

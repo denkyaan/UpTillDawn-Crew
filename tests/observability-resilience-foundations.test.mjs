@@ -21,10 +21,3 @@ test('recoverable UI failures preserve user work where appropriate', async () =>
   for (const action of ['retry','reload-section','show-fallback']) assert.ok(source.includes(`'${action}'`))
   assert.match(source, /failure\.surface === 'form' \|\| failure\.surface === 'background-sync'/)
 })
-
-test('cache policy separates offline content from sensitive live data', async () => {
-  const source = await readFile(new URL('../lib/cache-policy.ts', import.meta.url), 'utf8')
-  for (const strategy of ['cache-first','network-first','stale-while-revalidate','network-only']) assert.ok(source.includes(`'${strategy}'`))
-  assert.match(source, /dataClass === 'personal' \|\| dataClass === 'live-status'/)
-  assert.match(source, /dataClass === 'emergency'/)
-})

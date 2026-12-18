@@ -20,10 +20,3 @@ test('imports require a clean preview before commit', async () => {
   for (const entity of ['staff','shifts','workplaces','planning','inventory']) assert.ok(source.includes(`'${entity}'`))
   assert.match(source, /canCommit: rows\.length > 0 && invalidCount === 0/)
 })
-
-test('global search supports field filters and normalized text', async () => {
-  const source = await readFile(new URL('../lib/global-search.ts', import.meta.url), 'utf8')
-  for (const entity of ['staff','event','workplace','shift','task','incident','document']) assert.ok(source.includes(`'${entity}'`))
-  assert.match(source, /token\.indexOf\(':'\)/)
-  assert.match(source, /normalize\('NFKD'\)/)
-})

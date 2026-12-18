@@ -222,3 +222,35 @@ test('Ponto import exits on a missing receipt without retrying the pending bank 
  assert.equal(attempts,1)
  assert.equal(net.seen.length,3)
 })
+
+for(const phase of ['token','accounts'])for(const closed of [true,false])
+ test('Main Ponto '+(closed?'cancels':'bounds')+' an unavailable account view during '+phase,{timeout:1500},async t=>{
+  const f=await makeFixture(),entered=Promise.withResolvers(),release=Promise.withResolvers()
+  const controller=new AbortController(),calls=[]
+  t.mock.method(globalThis,'fetch',(url,options)=>{
+   const path=new URL(url).pathname
+   calls.push(path)
+   if(path===(phase==='token'?'/oauth2/token':'/accounts')){
+    entered.resolve(options.signal)
+    return release.promise
+   }
+   if(path==='/oauth2/token')return Response.json({access_token:'access-token-1234567',scope:'ai'})
+   if(path==='/accounts')return Response.json({data:[{type:'account',id:account}]})
+   throw Error('Unexpected mocked route '+path)
+  })
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const pending=nativePontoGet(f.db,env,controller.signal)
+   const transport=await entered.promise
+   if(closed)controller.abort()
+   else t.mock.timers.tick(12000)
+   const result=await pending
+   assert.equal(result.status,503)
+   assert.equal(transport.aborted,true)
+   assert.deepEqual(await result.json(),{error:'ponto_unavailable'})
+   release.resolve(Response.json(phase==='token'?{access_token:'access-token-1234567',scope:'ai'}:{data:[{type:'account',id:account}]}))
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(calls,phase==='token'?['/oauth2/token']:['/oauth2/token','/accounts'])
+   assert.deepEqual(f.calls.map(x=>x.name),['upt_can_manage_integrations','upt_integration_credentials'])
+  }finally{release.resolve();t.mock.timers.reset()}
+ })

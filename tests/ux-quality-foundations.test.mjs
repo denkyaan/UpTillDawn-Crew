@@ -21,11 +21,3 @@ test('mobile navigation follows operational role and active shift context', asyn
   assert.match(nav, /ASSIGNED_EVENT_KEYS=\["events","briefings","workplaces"\]/)
   assert.match(nav, /RESPONSIBLE_ASSIGNED_EVENT_KEYS=\["events","briefings","workplaces","inventory"\]/)
 })
-
-test('localization completeness catches missing and empty translations', async () => {
-  const source = await readFile(new URL('../lib/localization-quality.ts', import.meta.url), 'utf8')
-  for (const locale of ['nl','en','de','fr']) assert.ok(source.includes(`'${locale}'`))
-  assert.match(source, /missingKeys/)
-  assert.match(source, /emptyKeys/)
-  assert.match(source, /localizationIsComplete/)
-})

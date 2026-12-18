@@ -16,6 +16,7 @@ const response=(body:unknown,status=200)=>Response.json(body,{status,headers:{
  "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"
 }})
 const preparationDeadlineMs=7000
+const accountListDeadlineMs=12000
 const importReceiptDeadlineMs=8000
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 function errorResponse(error:unknown){
@@ -65,9 +66,11 @@ export async function nativePontoGet(db:Db,env:Env,requestSignal?:AbortSignal):P
    return {config:await bankConfig(db,env,signal)} as const
   },requestSignal)
   if(verified.denied)return verified.denied
-  requestSignal?.throwIfAborted()
-  const token=await pontoAccessToken(verified.config)
-  const accounts=await pontoAuthorizedAccounts(token)
+  const accounts=await withRequestDeadline(accountListDeadlineMs,async signal=>{
+   const token=await pontoAccessToken(verified.config,signal)
+   signal.throwIfAborted()
+   return pontoAuthorizedAccounts(token,signal)
+  },requestSignal)
   return response({accounts:accounts.map(id=>({id}))})
  }catch(error){return checkingAccess?response({error:"access_denied"},503):errorResponse(error)}
 }
@@ -95,12 +98,12 @@ export async function nativePontoPost(db:Db,request:Request,env:Env):Promise<Res
  try{
   const config=await withRequestDeadline(preparationDeadlineMs,signal=>bankConfig(db,env,signal),request.signal)
   request.signal.throwIfAborted()
-  const token=await pontoAccessToken(config)
+  const token=await pontoAccessToken(config,request.signal)
   request.signal.throwIfAborted()
-  const allowed=await pontoAuthorizedAccounts(token)
+  const allowed=await pontoAuthorizedAccounts(token,request.signal)
   request.signal.throwIfAborted()
   if(!allowed.includes(data.accountId))return response({error:"ponto_account_not_authorized"},403)
-  const page=await pontoBookedPage(token,data.accountId,typeof data.after==="string"?data.after:null)
+  const page=await pontoBookedPage(token,data.accountId,typeof data.after==="string"?data.after:null,request.signal)
   request.signal.throwIfAborted()
   if(!page.rows.length)return response({inserted:0,skipped:0,nextCursor:page.nextCursor})
   const imported=await withRequestDeadline(importReceiptDeadlineMs,signal=>singleIntegrationRead(

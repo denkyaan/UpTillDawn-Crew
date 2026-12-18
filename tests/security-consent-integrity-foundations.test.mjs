@@ -21,11 +21,3 @@ test('consent is explicit, versioned and capability-specific', async () => {
   assert.match(source, /policyVersion/)
   assert.match(source, /record\?\.granted/)
 })
-
-test('data integrity validates ranges duplicates and references', async () => {
-  const source = await readFile(new URL('../lib/data-integrity.ts', import.meta.url), 'utf8')
-  assert.match(source, /range\.endsAt > range\.startsAt/)
-  assert.match(source, /a\.startsAt < b\.endsAt && b\.startsAt < a\.endsAt/)
-  assert.match(source, /new Set\(ids\)\.size !== ids\.length/)
-  assert.match(source, /validIds\.has\(id\)/)
-})

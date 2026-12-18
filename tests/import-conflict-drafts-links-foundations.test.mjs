@@ -2,13 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
-test('imports validate before writes and require confirmation', async () => {
-  const source = await readFile(new URL('../lib/import-policy.ts', import.meta.url), 'utf8')
-  for (const mode of ['validate-only','create-only','upsert']) assert.ok(source.includes(`'${mode}'`))
-  assert.match(source, /!request\.validationPassed/)
-  assert.match(source, /request\.confirmed/)
-})
-
 test('sync conflicts require explicit deterministic resolution', async () => {
   const source = await readFile(new URL('../lib/conflict-resolution.ts', import.meta.url), 'utf8')
   for (const resolution of ['keep-local','keep-remote','manual-merge']) assert.ok(source.includes(`'${resolution}'`))

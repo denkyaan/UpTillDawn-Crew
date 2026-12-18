@@ -8,17 +8,18 @@ import {pontoAccessToken,pontoAuthorizedAccounts,pontoBookedPage} from "@/lib/ad
 
 export const dynamic="force-dynamic"
 const preparationDeadlineMs=7000
+const accountListDeadlineMs=12000
 const importReceiptDeadlineMs=8000
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers})
 type Access=Extract<Awaited<ReturnType<typeof integrationManagementAccess>>,{ok:true}>
-async function connection(access:Access,parent?:AbortSignal){
+async function bankConfig(access:Access,parent:AbortSignal){
  // This authenticated, encrypted configuration is the only connector source.
  const managed=await getManagedIntegrationConfig(access.db,"banking",parent)
  if(!managed)throw Error("ponto_not_configured")
- parent?.throwIfAborted()
- return {token:await pontoAccessToken(managed),access}
+ parent.throwIfAborted()
+ return managed
 }
 function failed(error:unknown){
  const message=error instanceof Error?error.message:"ponto_unavailable"
@@ -31,12 +32,17 @@ function failed(error:unknown){
  return reply({error:"ponto_unavailable"},503)
 }
 /** List account choices, not balances or transactions. */
-export async function GET(){
- const access=await integrationManagementAccess()
+export async function GET(request:Request){
+ const access=await withRequestDeadline(preparationDeadlineMs,()=>integrationManagementAccess(),request.signal)
+  .catch(()=>({ok:false as const,status:503}))
  if(!access.ok)return reply({error:"access_denied"},access.status)
  try{
-  const {token}=await connection(access)
-  const accounts=await pontoAuthorizedAccounts(token)
+  const managed=await withRequestDeadline(preparationDeadlineMs,signal=>bankConfig(access,signal),request.signal)
+  const accounts=await withRequestDeadline(accountListDeadlineMs,async signal=>{
+   const token=await pontoAccessToken(managed,signal)
+   signal.throwIfAborted()
+   return pontoAuthorizedAccounts(token,signal)
+  },request.signal)
   return reply({accounts:accounts.map(id=>({id}))})
  }catch(error){return failed(error)}
 }
@@ -61,12 +67,13 @@ export async function POST(request:Request){
    (data.after!==null&&data.after!==undefined&&(typeof data.after!=="string"||!uuid.test(data.after))))
   return reply({error:"invalid_request"},422)
  try{
-  const {token}=await connection(access,request.signal)
+  const managed=await withRequestDeadline(preparationDeadlineMs,signal=>bankConfig(access,signal),request.signal)
+  const token=await pontoAccessToken(managed,request.signal)
   request.signal.throwIfAborted()
-  const allowed=await pontoAuthorizedAccounts(token)
+  const allowed=await pontoAuthorizedAccounts(token,request.signal)
   request.signal.throwIfAborted()
   if(!allowed.includes(data.accountId))return reply({error:"ponto_account_not_authorized"},403)
-  const page=await pontoBookedPage(token,data.accountId,typeof data.after==="string"?data.after:null)
+  const page=await pontoBookedPage(token,data.accountId,typeof data.after==="string"?data.after:null,request.signal)
   request.signal.throwIfAborted()
   if(!page.rows.length)return reply({inserted:0,skipped:0,nextCursor:page.nextCursor})
   // Existing SECDEF RPC enforces organization roles and atomically rejects

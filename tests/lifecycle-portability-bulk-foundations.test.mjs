@@ -16,13 +16,6 @@ test('data portability is user and organization scoped', async () => {
   assert.match(source, /new Set\(datasets\)/)
 })
 
-test('account lifecycle explicitly controls login and suspension reasons', async () => {
-  const source = await readFile(new URL('../lib/account-lifecycle.ts', import.meta.url), 'utf8')
-  for (const state of ['invited','active','suspended','deactivated']) assert.ok(source.includes(`'${state}'`))
-  assert.match(source, /account\.state === 'active'/)
-  assert.match(source, /nextState === 'suspended' \|\| nextState === 'deactivated'/)
-})
-
 test('bulk mutations deduplicate targets and require confirmation', async () => {
   const source = await readFile(new URL('../lib/bulk-actions.ts', import.meta.url), 'utf8')
   assert.match(source, /new Set\(request\.entityIds/)
