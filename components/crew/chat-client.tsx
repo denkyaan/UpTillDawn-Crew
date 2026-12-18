@@ -358,10 +358,10 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   },[effectiveSelected,userId])
 
   useEffect(()=>{
-    if(!focusMessageId||!effectiveSelected)return
+    if(!focusMessageId||!effectiveSelected||effectiveSelected!==defaultChannelId)return
     void ensureMessageVisible(focusMessageId)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[focusMessageId,effectiveSelected])
+  },[focusMessageId,effectiveSelected,defaultChannelId])
 
   useEffect(()=>{
     if(!effectiveSelected)return

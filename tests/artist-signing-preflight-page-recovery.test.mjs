@@ -21,7 +21,7 @@ const escaped=path=>path.replaceAll('&','&amp;')
 
 function fixture({locale='en',scoped=true,user={approved:true,realIsAdmin:true},booking=()=>({data:fixtureScope,error:null}),preflight=()=>({ready:false,status:'draft',reasons:['dispatch_disabled','archive_verification_required']})}={}){
  const calls=[]
- const module={exports:{}}
+ const exports={}
  const stubs={
   'next/link':({href,children})=>createElement('a',{href},children),
   'next/navigation':{notFound(){throw new Error('NOT_FOUND')}},
@@ -39,9 +39,9 @@ function fixture({locale='en',scoped=true,user={approved:true,realIsAdmin:true},
   }})},
   '@/lib/administration/contract-signing-operator-preflight':{getArtistSigningDispatchPreflight:async input=>{calls.push(input);return preflight(input)}}
  }
- new Function('exports','require',js)(module.exports,name=>Object.hasOwn(stubs,name)?stubs[name]:require(name))
+ new Function('exports','require',js)(exports,name=>Object.hasOwn(stubs,name)?stubs[name]:require(name))
  return {
-  calls,render:async()=>renderToStaticMarkup(await module.exports.default({
+  calls,render:async()=>renderToStaticMarkup(await exports.default({
    params:Promise.resolve({id,versionId,adminArtistEvent:scoped?adminEvent:undefined})
   }))
  }

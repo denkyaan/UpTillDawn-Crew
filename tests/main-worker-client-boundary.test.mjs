@@ -31,7 +31,7 @@ test("Main: chat still keeps authenticated SSR RLS reads and complete interactiv
  assert.match(page,/<LazyChatClient channels=\{ordered\} defaultChannelId=\{defaultChannelId\} userId=\{user\.id\}/)
  assert.match(page,/initialChannelStates=\{initialChannelStates\}/)
  assert.match(page,/privatePeerIds=\{privatePeerIds\}/)
- assert.match(page,/focusMessageId=\{params\.message\|\|null\}/)
+ assert.match(page,/focusMessageId=\{params\.channel===defaultChannelId\?params\.message\|\|null:null\}/)
 })
 
 test("Main: Administration continues server-checking role access before client-only UI",()=>{
