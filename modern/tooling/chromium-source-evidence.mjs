@@ -6,14 +6,14 @@ import {TraceMap,decodedMappings} from '@jridgewell/trace-mapping'
 import {isBrowserOwnedSource} from '../../scripts/main-coverage-source-inventory.mjs'
 
 const digest=text=>createHash('sha256').update(text).digest('hex')
-// esbuild URL-encodes the literal parentheses in Next route-group paths.
+// esbuild URL-encodes parentheses and brackets in Next route paths.
 // Only those encodings are normalized; filenames still have to match
 // the allowlist and sourcesContent exactly.
-const unescapeRouteGroup=path=>path.replace(/%28/gi,'(').replace(/%29/gi,')')
+const unescapeNextRouteSyntax=path=>path.replace(/%28/gi,'(').replace(/%29/gi,')').replace(/%5b/gi,'[').replace(/%5d/gi,']')
 const repoSourcePath=(root,dir,raw,allowed)=>{
  const local=path=>relative(root,resolve(dir,path)).split(sep).join('/')
  const exact=local(raw)
- return allowed.has(exact)?exact:local(unescapeRouteGroup(raw))
+ return allowed.has(exact)?exact:local(unescapeNextRouteSyntax(raw))
 }
 
 /** Most-specific half-open interval wins: an executed outer function does

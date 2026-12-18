@@ -2,25 +2,34 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import {resolve} from 'node:path'
+import {browserEvidencePlan} from '../modern/tooling/chromium-source-evidence.mjs'
 
-const {outputFiles:[fixture]}=await build({stdin:{sourcefile:'credential-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
+const root=resolve(import.meta.dirname,'..')
+const port=39608,origin='http://127.0.0.1:'+port
+const plan=browserEvidencePlan({root,fixture:'original-integration-credential-recovery',
+ tracked:['components/admin/integration-credential-manager.tsx'],bundleUrl:origin+'/fixture.js'})
+
+const {outputFiles}=await build({outfile:'fixture.js',...plan.buildOptions,stdin:{sourcefile:'credential-fixture.tsx',resolveDir:root,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {IntegrationCredentialManager} from './components/admin/integration-credential-manager'
  const locale=new URL(location.href).searchParams.get('lang')
  createRoot(document.querySelector('main')).render(<IntegrationCredentialManager initialLocale={locale} provider="banking"/>)
-`},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js'})
+`},jsx:'automatic',bundle:true,write:false})
+const fixture=outputFiles.find(file=>file.path.endsWith('.js'))
+const evidence=plan.track(outputFiles)
 const server=createServer((req,res)=>{
  if(req.url==='/fixture.js'){
-  res.setHeader('content-type','text/javascript')
+  res.setHeader('content-type','text/javascript; charset=utf-8')
   return res.end(fixture.contents)
  }
  if(req.url.startsWith('/banking?')){
-  res.setHeader('content-type','text/html')
+  res.setHeader('content-type','text/html; charset=utf-8')
   return res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
  }
  res.writeHead(404).end()
 })
-await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve))
 const labels={
  nl:['Opslaan of vervangen','Opnieuw laden','De wijziging kon niet worden bevestigd.','Instellingen veilig opgeslagen.','Client ID','Client Secret','Verbinding niet bevestigd.'],
  fr:['Enregistrer ou remplacer','Actualiser','Modification non confirmée.','Configuration enregistrée.','Identifiant client','Secret client','Connexion non confirmée.'],
@@ -35,6 +44,9 @@ try{
   for(const mobile of [true,false]){
    const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},
     isMobile:mobile,hasTouch:mobile,locale:locale==='en'?'en-US':locale})
+   await page.routeWebSocket('**/*',ws=>ws.close())
+   await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
+   await evidence?.start(page)
    const writes=[]
    let readCount=0,brokenRead=true,receipt=false
    await page.addInitScript(()=>{
@@ -49,7 +61,7 @@ try{
     writes.push(route.request().postDataJSON())
     return route.fulfill({json:receipt?{ok:true,configured:true}:{ok:true}})
    })
-   const url='http://127.0.0.1:'+server.address().port+'/banking?lang='+locale
+   const url=origin+'/banking?lang='+locale
    await page.goto(url)
    const save=page.getByRole('button',{name:saveText,exact:true})
    const reload=page.getByRole('button',{name:reloadText,exact:true})
@@ -80,8 +92,10 @@ try{
    assert.equal(writes.length,2)
    assert.equal(readCount,4)
    assert.equal(page.url(),url)
+   await evidence?.finish(page)
    await page.close()
    console.log(locale,mobile?'mobile':'desktop','passed')
   }
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
