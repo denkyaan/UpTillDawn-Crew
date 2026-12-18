@@ -29,6 +29,8 @@ const file='app/layout.tsx'
 const unrelated='docs/fixture-notes.md'
 const version='a'.repeat(40)
 const report='10000000-0000-4000-8000-000000000001'
+const reportRow={id:report,status:'maker_working',route:'/admin',error_message:'Fixture error',
+ created_at:'2026-01-01',last_reported_at:'2026-01-01',reported_count:1}
 const draft={path:file,content:'export const label = "Updated layout"'}
 const route='https://fixture.invalid/api/god/text-execution'
 const input=(body,signal)=>new Request(route,{method:'POST',headers:{'Content-Type':'application/json'},
@@ -36,12 +38,19 @@ const input=(body,signal)=>new Request(route,{method:'POST',headers:{'Content-Ty
 function fixture(t,{
  paths=[file],changes=[draft],sha=version,treeTruncated=false,source='export const label = "Layout"',
  encodedSize,sourceEncoding='base64',markError=null,ready=true,abortOnSecond,
+ statusData=reportRow,statusError=null,statusRead,
 }={}){
  const reads=[],prompts=[],writes=[]
  globalThis.godProposalRuntimeFixture={
   authorize:async()=>{
    if(!ready)throw Error('fixture denial')
-   return {token:'fixture actor',client:{rpc:async(...args)=>{writes.push(args);return {data:null,error:markError}}}}
+   return {token:'fixture actor',client:{rpc:(...args)=>{
+    writes.push(args)
+    if(args[0]==='upt_god_error_report_mark_working')return Promise.resolve({data:null,error:markError})
+    assert.equal(args[0],'upt_god_open_error_report')
+    if(statusRead)return statusRead()
+    return Promise.resolve({data:statusData,error:statusError})
+   }}}
   },
   github:async(path,credential,method,_body,signal)=>{
    assert.equal(credential,'synthetic read-only credential')
@@ -73,7 +82,8 @@ test('Next text proposal binds exact Main revision and only marks a validated sy
   selectedFiles:[file],sourceSelection:'Fixture selected layout'})
  assert.deepEqual(f.reads,['/git/ref/heads/main','/git/trees/'+version+'?recursive=1','/contents/app/layout.tsx?ref='+version])
  assert.equal(f.prompts.length,2)
- assert.deepEqual(f.writes,[['upt_god_error_report_mark_working',{p_token:'fixture actor',p_report:report}]])
+ const scope={p_token:'fixture actor',p_report:report}
+ assert.deepEqual(f.writes,[['upt_god_error_report_mark_working',scope],['upt_god_open_error_report',scope]])
 })
 test('Next rejects malformed revision or incomplete tree before source selection',async t=>{
  for(const [options,status,reads] of [[{sha:'unknown'},503,1],[{treeTruncated:true},409,2]]){
@@ -117,4 +127,42 @@ test('Next never returns apparent success on a failed status write',async t=>{
  assert.equal(result.status,503)
  assert.equal(f.writes.length,1)
  assert.doesNotMatch(JSON.stringify(await result.json()),/private diagnostic/)
+})
+
+test('Next linked text proposal distinguishes an open incident, unavailable confirmation and wrong incident',async t=>{
+ for(const [options,status] of [
+  [{statusData:null},409],
+  [{statusData:{...reportRow,status:'needs_maker'}},409],
+  [{statusData:{...reportRow,id:'another-incident'}},503],
+  [{statusError:{message:'fictional private diagnostic'}},503],
+ ]){
+  const f=fixture(t,options)
+  const result=await POST(input())
+  assert.equal(result.status,status)
+  const body=await result.json()
+  assert.equal(body.changes,undefined)
+  assert.equal(body.code,'incident_status_unconfirmed')
+  assert.doesNotMatch(JSON.stringify(body),/private diagnostic/)
+  assert.deepEqual(f.writes.map(([name])=>name),['upt_god_error_report_mark_working','upt_god_open_error_report'])
+ }
+})
+
+test('Next linked text proposal bounds a hung status lookup without re-marking the report',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let entered
+ const started=new Promise(resolve=>{entered=resolve})
+ const f=fixture(t,{statusRead:()=>({
+  retry(enabled){assert.equal(enabled,false);return this},
+  abortSignal(signal){
+   entered(signal)
+   return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+  },
+ })})
+ const result=POST(input())
+ const signal=await Promise.race([started,result.then(()=>assert.fail('Expected status lookup'))])
+ t.mock.timers.tick(4500)
+ const response=await result
+ assert.equal(response.status,503)
+ assert.equal(signal.aborted,true)
+ assert.deepEqual(f.writes.map(([name])=>name),['upt_god_error_report_mark_working','upt_god_open_error_report'])
 })

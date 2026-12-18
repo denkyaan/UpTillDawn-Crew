@@ -107,7 +107,7 @@ test('Maker opens a linked log diagnosis only in its own signed environment and 
  const ui=readFileSync('components/god-mode/god-studio.tsx','utf8')
  const api=readFileSync('app/api/god/text-execution/route.ts','utf8')
  assert.match(ui,/<MakerLogs key=\{environment\} environment=\{environment\} onDiagnose=\{\(reportId,prompt\)=>\{\s*if\(environment===localEnvironment\)\{\s*if\(reportId\)selectErrorReport\(reportId,prompt\)/)
- assert.match(api,/const \{error\}=await context\.client\.rpc\('upt_god_error_report_mark_working',[\s\S]*?if\(error\)throw new StudioError\('Foutrapport kon niet worden bijgewerkt\.',503\)/)
+ assert.match(api,/confirmMakerWorking\(body.errorReportId,request.signal,[\s\S]*?upt_god_error_report_mark_working[\s\S]*?upt_god_open_error_report[\s\S]*?if\(receipt!==200\)return studioResponse\(\{code:'incident_status_unconfirmed'/)
 })
 
 test('verified production release is bound to the exact successful workflow step, not dispatch SHA or tag only',async()=>{

@@ -1,3 +1,4 @@
+import {confirmMakerWorking} from "../../../lib/god-mode-error-triage.ts"
 import {godRepositoryCredential} from "../../../lib/god-repository-credential.ts"
 import {awaitMakerProposal,MakerProposalWaitError} from "../../../lib/maker-proposal-wait.ts"
 // Native original God Mode natural-language source proposals. This route
@@ -230,10 +231,11 @@ export async function nativeMakerTextExecution(
   // validations; the database separately checks Maker authorization.
   if(request.signal.aborted)throw new MakerProposalWaitError(408)
   if(body.data.errorReportId){
-   const {error}=await db.rpc("upt_god_error_report_mark_working",{
-    p_token:token,p_report:body.data.errorReportId
-   })
-   if(error)throw new MakerExecutionError("Foutrapport kon niet worden bijgewerkt.",503)
+   const scope={p_token:token,p_report:body.data.errorReportId}
+   const receipt=await confirmMakerWorking(body.data.errorReportId,request.signal,
+    ()=>db.rpc("upt_god_error_report_mark_working",scope),()=>db.rpc("upt_god_open_error_report",scope))
+   if(receipt!==200)return makerJson({code:"incident_status_unconfirmed",
+    error:"De status van het foutrapport is niet bevestigd. Vernieuw de lijst."},receipt)
   }
   return makerJson({base:head,title:result.data.title,answer:result.data.answer,
    changes:result.data.changes,selectedFiles:files.map(x=>x.path),

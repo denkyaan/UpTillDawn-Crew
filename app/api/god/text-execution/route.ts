@@ -1,3 +1,4 @@
+import {confirmMakerWorking} from '@/lib/god-mode-error-triage'
 import {awaitMakerProposal,MakerProposalWaitError} from '@/lib/maker-proposal-wait'
 import {godProposalReadCredential} from '@/lib/god-managed-github-read'
 import { Buffer } from 'node:buffer'
@@ -254,11 +255,12 @@ export async function POST(request:Request){
 
     if(request.signal.aborted)throw new MakerProposalWaitError(408)
     if(body.errorReportId){
-      const {error}=await context.client.rpc('upt_god_error_report_mark_working',{
-        p_token:context.token,
-        p_report:body.errorReportId,
-      })
-      if(error)throw new StudioError('Foutrapport kon niet worden bijgewerkt.',503)
+      const scope={p_token:context.token,p_report:body.errorReportId}
+      const receipt=await confirmMakerWorking(body.errorReportId,request.signal,
+        ()=>context.client.rpc('upt_god_error_report_mark_working',scope),
+        ()=>context.client.rpc('upt_god_open_error_report',scope))
+      if(receipt!==200)return studioResponse({code:'incident_status_unconfirmed',
+        error:'De status van het foutrapport is niet bevestigd. Vernieuw de lijst.'},receipt)
     }
 
     return studioResponse({

@@ -600,10 +600,20 @@ export function GodStudio(){
     if(!prompt)throw new Error('Beschrijf eerst wat de AI moet uitvoeren.')
     if(changes.length)throw new Error('Er staan al conceptwijzigingen klaar. Sla ze eerst op, exporteer ze of maak ze ongedaan voordat je een nieuwe AI-uitvoering start.')
 
-    const result=await api<TextAiResult>('/api/god/text-execution',{
-      message:prompt,
-      ...(selectedErrorReport?{errorReportId:selectedErrorReport}:{}),
-    })
+    let result:TextAiResult
+    try{
+      result=await api<TextAiResult>('/api/god/text-execution',{
+        message:prompt,
+        ...(selectedErrorReport?{errorReportId:selectedErrorReport}:{}),
+      })
+    }catch(error){
+      if(selectedErrorReport&&linkedReportId.current===selectedErrorReport&&
+        error instanceof MakerRequestError&&error.code==='incident_status_unconfirmed'){
+        setIncidentLinkStatus('error')
+        return
+      }
+      throw error
+    }
 
     if(!/^[a-f0-9]{40}$/.test(result.base))throw new Error('De bronversie van het concept is niet bevestigd.')
     const selected=new Set(result.selectedFiles)

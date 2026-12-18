@@ -25,7 +25,9 @@ const makeDb=({valid=true,credential="secure-github-test-token",credentialError=
     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:credential,error:credentialError})}}
    return q
   }
-  if(name==="upt_god_error_report_mark_working")return {data:true,error:markError}
+  if(name==="upt_god_error_report_mark_working")return {data:null,error:markError}
+  if(name==="upt_god_open_error_report")return {data:{id:args.p_report,status:"maker_working",route:"/admin",
+   error_message:"Fixture",created_at:"2026-01-01",last_reported_at:"2026-01-01",reported_count:1},error:null}
   throw Error("Unexpected RPC "+name)
  }}
  return {db,calls}
@@ -159,8 +161,11 @@ test("valid error report marking occurs only AFTER source and model have been sa
  try{
   const r=await call(f,{message:"Fix Admin crash",errorReportId:id},aiEngine())
   assert.equal(r.status,200)
-  assert.deepEqual(f.calls.at(-1),{name:"upt_god_error_report_mark_working",
-   args:{p_token:"short-lived-private-token",p_report:id}})
+  const scope={p_token:"short-lived-private-token",p_report:id}
+  assert.deepEqual(f.calls.slice(-2),[
+   {name:"upt_god_error_report_mark_working",args:scope},
+   {name:"upt_god_open_error_report",args:scope},
+  ])
  }finally{n.restore()}
 })
 test("AI source cannot use missing repository credentials and will never call GitHub anonymously",async()=>{
@@ -223,4 +228,87 @@ test('disconnecting during AI selection ignores the late reply and does not mark
   assert.deepEqual(f.calls.map(x=>x.name),['upt_god_session_valid','upt_god_repository_secret'])
   assert.equal(n.seen.filter(entry=>entry.url.includes('/contents/')).length,1)
  }finally{n.restore()}
+})
+
+test('signed Worker text draft verifies the exact incident after a void status write', async t=>{
+ const routeOrigin='https://uptilldawn-main.uptilldawn.workers.dev'
+ const id='11111111-1111-4111-8111-111111111111'
+ const report='33333333-3333-4333-8333-333333333333'
+ const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url')
+ const expires_at=Math.floor(Date.now()/1000)+3600
+ const access=encode({alg:'HS256',typ:'JWT'})+'.'+encode({sub:id,exp:expires_at})+'.fixture'
+ const ssr='sb-npbjrtiolqperdgljnhi-auth-token=base64-'+encode({
+  access_token:access,refresh_token:'fixture-refresh',expires_at,user:{id,app_metadata:{},user_metadata:{}},
+ })
+ const row={id:report,status:'maker_working',route:'/admin',error_message:'Fixture error',
+  created_at:'2026-01-01T00:00:00Z',last_reported_at:'2026-01-01T00:01:00Z',reported_count:1}
+ const n=network()
+ const fixtureGitHub=globalThis.fetch
+ t.after(n.restore)
+ const mark='upt_god_error_report_mark_working', detail='upt_god_open_error_report'
+ const phases=[
+  {name:'unchanged status',status:409,data:{...row,status:'needs_maker'}},
+  {name:'missing incident',status:409,data:null},
+  {name:'unexpected incident',status:503,data:{...row,id}},
+  {name:'failed lookup',status:503,outage:true},
+  {name:'confirmed status',status:200,data:row},
+  {name:'lost write receipt',status:503,lost:true},
+  {name:'cancelled status lookup',status:503,disconnect:true},
+ ]
+ for(const phase of phases){
+  const calls=[],modelCalls=[]
+  const controller=new AbortController()
+  let stopped
+  const started=new Promise(resolve=>{stopped=resolve})
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init)
+   const url=new URL(req.url)
+   if(url.origin!==qa){
+    assert.equal(url.origin,'https://api.github.com')
+    assert.equal(req.method,'GET')
+    return fixtureGitHub(req.url,init)
+   }
+   assert.equal(req.headers.get('authorization'),'Bearer '+access)
+   const op=url.pathname.split('/').at(-1)
+   calls.push(op)
+   if(op==='upt_current_session_context')return Response.json([{id,role:'staff',approved:true,account_blocked:false,is_owner:true}])
+   if(op==='upt_god_session_valid')return Response.json(true)
+   if(op==='upt_god_repository_secret')return Response.json('secure-github-test-token')
+   assert.ok(op===mark||op===detail,'Unexpected database call: '+op)
+   assert.deepEqual(await req.json(),{p_token:'short-lived-private-token',p_report:report})
+   assert.equal(modelCalls.length,2,'Incident is touched only after the proposal is validated')
+   if(op===mark)return phase.lost?Response.json({message:'Synthetic diagnostic'},{status:503}):Response.json(null)
+   if(phase.disconnect){
+    stopped(req.signal)
+    return new Promise((_,reject)=>req.signal.addEventListener('abort',()=>reject(req.signal.reason),{once:true}))
+   }
+   if(phase.outage)return Response.json({message:'Synthetic diagnostic'},{status:503})
+   return Response.json(phase.data)
+  }
+  const pending=app.request(routeOrigin+'/api/god/text-execution',{
+   method:'POST',headers:{Origin:routeOrigin,Cookie:ssr+'; '+token,'Content-Type':'application/json'},
+   body:JSON.stringify({message:'Wijzig Admin layout',errorReportId:report}),signal:controller.signal,
+  },{
+   SUPABASE_URL:qa,SUPABASE_ANON_KEY:'sb_publishable_route_fixture',AI:aiEngine({seen:modelCalls}),
+   UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',UPT_MIGRATION_RUNTIME_TARGET:'main-standalone',
+   UPT_MIGRATION_ALLOW_WRITES:'true',
+  })
+  if(phase.disconnect){
+   const signal=await Promise.race([started,pending.then(()=>assert.fail('Expected status lookup'))])
+   controller.abort()
+   assert.equal(signal.aborted,true)
+  }
+  const response=await pending
+  assert.equal(response.status,phase.status,phase.name)
+  const body=await response.json()
+  assert.match(response.headers.get('cache-control'),/no-store/)
+  if(phase.status===200)assert.equal(body.base,SHA)
+  else {
+   assert.equal(body.changes,undefined)
+   assert.equal(body.code,'incident_status_unconfirmed')
+   assert.doesNotMatch(JSON.stringify(body),/Synthetic diagnostic/)
+  }
+  assert.deepEqual(calls,['upt_current_session_context','upt_god_session_valid','upt_god_repository_secret',mark,
+   ...(phase.lost?[]:[detail])],phase.name+': '+JSON.stringify(body))
+ }
 })
