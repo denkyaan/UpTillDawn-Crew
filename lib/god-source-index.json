@@ -4121,7 +4121,7 @@
 {"file":"lib/venue/staff-register-host.ts","line":84,"kind":"functie","label":"signedProductionStaffRegisterHost","handler":"signedProductionStaffRegisterHost"},
 {"file":"lib/venue/staff-register-photo.ts","line":8,"kind":"functie","label":"staffRegisterPhotoUrl","handler":"staffRegisterPhotoUrl"},
 {"file":"lib/venue/staff-register-photo.ts","line":13,"kind":"functie","label":"readOperatorPhoto","handler":"readOperatorPhoto"},
-{"file":"lib/venue/staff-register-request.ts","line":79,"kind":"functie","label":"staffRegisterRequest","handler":"staffRegisterRequest"},
+{"file":"lib/venue/staff-register-request.ts","line":80,"kind":"functie","label":"staffRegisterRequest","handler":"staffRegisterRequest"},
 {"file":"lib/venue/staff-register-shift.ts","line":9,"kind":"functie","label":"readStaffRegisterShift","handler":"readStaffRegisterShift"},
 {"file":"lib/venue/staff-register-shift.ts","line":28,"kind":"functie","label":"formatRegisterEuroCents","handler":"formatRegisterEuroCents"},
 {"file":"lib/venue/token-cash-checkout.ts","line":10,"kind":"functie","label":"tokenCashQuote","handler":"tokenCashQuote"},

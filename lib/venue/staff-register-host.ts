@@ -55,19 +55,19 @@ export function signedStaffRegisterHost(
 ):Promise<Response>{
  const origin=staffRegisterHostOrigin(request,scope)
  if(!origin)return Promise.resolve(staffRegisterNotFound())
- return staffRegisterRequest({origin,prefix:STAFF_REGISTER_PREFIX,async authorize(){
+ return staffRegisterRequest({origin,prefix:STAFF_REGISTER_PREFIX,async authorize(_request,signal){
   const worker=await verify()
   if(!pilotWindowOpen(scope.expiresAt)||!worker||worker.id!==scope.testOperator||worker.role!=='staff'||worker.effectiveRole!=='staff'||worker.owner!==false||
      worker.approved!==true||worker.blocked!==false)return null
-  return signedStaffRegisterTransport(async(name,args)=>{
+  return signedStaffRegisterTransport(async(name,args,dispatchSignal)=>{
    if(!pilotWindowOpen(scope.expiresAt))return {data:null,error:'rehearsal_scope_unavailable'}
    if(args.p_command!=='discover'&&args.p_event!==scope.testEvent)return {data:null,error:'rehearsal_scope_unavailable'}
-   const result=await worker.rpc(name,args)
+   const result=await worker.rpc(name,args,dispatchSignal)
    if(args.p_command==='discover'&&result?.error===null&&result.data!==null&&
       (typeof result.data!=='object'||!('eventId' in result.data)||result.data.eventId!==scope.testEvent))
     return {data:null,error:null}
    return result
-  })
+  },signal)
  }})(request)
 }
 
@@ -93,10 +93,10 @@ function signedOrdinaryStaffRegister(
 ):Promise<Response>{
  if(!scope.writesAllowed||scope.supabaseUrl!==runtime.supabaseUrl||new URL(request.url).origin!==runtime.origin||
     typeof scope.publishableKey!=='string'||!scope.publishableKey.startsWith('sb_publishable_'))return Promise.resolve(staffRegisterNotFound())
- return staffRegisterRequest({origin:runtime.origin,prefix:STAFF_REGISTER_PREFIX,async authorize(){
+ return staffRegisterRequest({origin:runtime.origin,prefix:STAFF_REGISTER_PREFIX,async authorize(_request,signal){
   const worker=await verify()
   if(!worker||!uuid(worker.id)||worker.role!=='staff'||worker.effectiveRole!=='staff'||worker.owner!==false||
      worker.approved!==true||worker.blocked!==false)return null
-  return signedStaffRegisterTransport(worker.rpc)
+  return signedStaffRegisterTransport(worker.rpc,signal)
  }})(request)
 }

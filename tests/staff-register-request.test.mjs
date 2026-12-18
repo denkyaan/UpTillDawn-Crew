@@ -194,3 +194,60 @@ test('photos are private single-tile reads, not extra catalogue data or settleme
   assert.deepEqual(await invalid.json(),{status:'unavailable'})
  }
 })
+
+test('leaving during the identity check never starts a late checkout',async()=>{
+ const abort=new AbortController()
+ let identityStarted,allowIdentity,settlements=0
+ const started=new Promise(resolve=>{identityStarted=resolve})
+ const identity=new Promise(resolve=>{allowIdentity=resolve})
+ const handler=staffRegisterRequest({origin,prefix,async authorize(){
+  identityStarted()
+  await identity
+  return {async checkout(){settlements++;return {status:'found',receipt}}}
+ }})
+ const source=request('/checkout',{body:tender})
+ const response=handler(new Request(source,{signal:abort.signal}))
+ await started
+ abort.abort()
+ allowIdentity()
+ assert.equal((await response).status,503)
+ assert.equal(settlements,0)
+})
+
+test('incomplete checkout body is cancelled and never reaches the signed database',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const f=fixture()
+ let streamCancelled=false,pulling
+ const pulled=new Promise(resolve=>{pulling=resolve})
+ const input=new ReadableStream({pull(){pulling()},cancel(){streamCancelled=true}},{highWaterMark:0})
+ const pending=f.handler(new Request(origin+prefix+'/checkout',{
+  method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:input,duplex:'half',
+ }))
+ await pulled
+ t.mock.timers.tick(3000)
+ const response=await pending
+ assert.equal(response.status,503)
+ assert.equal(streamCancelled,true)
+ assert.deepEqual(f.calls,[])
+})
+
+test('unconfirmed checkout is never replayed; a separate exact receipt read can recover it',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let started,finish
+ const dispatched=new Promise(resolve=>{started=resolve})
+ const delayed=new Promise(resolve=>{finish=resolve})
+ let settlements=0
+ const f=fixture({override:{checkout(){settlements++;started();return delayed}}})
+ const pending=f.handler(request('/checkout',{body:tender}))
+ await dispatched
+ t.mock.timers.tick(7000)
+ const result=await pending
+ assert.equal(result.status,503)
+ assert.deepEqual(await result.json(),{status:'unavailable'})
+ finish({status:'found',receipt})
+ const read=await f.handler(request('/receipt'+query(ref)))
+ assert.equal(read.status,200)
+ assert.deepEqual(await read.json(),{status:'found',receipt})
+ assert.equal(settlements,1)
+ assert.deepEqual(f.calls,[['receipt',ref]])
+})

@@ -54,11 +54,12 @@ async function request(runtime,station,{interruption,replacement,workerIdentity=
    return workerIdentity
   },
   async createClient(){
-   return {async rpc(name,args){
+   return {rpc(name,args){return {retry(on){assert.equal(on,false);return this},async abortSignal(signal){
+    assert.equal(signal.aborted,false)
     calls.push({name,args})
     if(interruption==='database')return {data:null,error:{message:'Local read failed'}}
     return {data:{...scope,...scopeChanges,totals:replacement??totals(station)},error:null}
-   }}
+   }}}}
   },
  }
  try{

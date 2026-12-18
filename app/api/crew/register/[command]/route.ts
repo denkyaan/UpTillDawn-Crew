@@ -17,7 +17,7 @@ async function handle(request:Request){
    const db=await createClient()
    return {id:user.id,role:user.realRole,effectiveRole:user.role,owner:user.isOwner,
     approved:user.approved,blocked:user.account_blocked,
-    rpc:(_name,args)=>db.rpc('upt_own_register_staff_operational',args),
+    rpc:(_name,args,signal)=>db.rpc('upt_own_register_staff_operational',args).retry(false).abortSignal(signal),
    }
   })
  }
@@ -35,7 +35,7 @@ async function handle(request:Request){
   const db=await createClient()
   // The pending, default-revoked database function is not yet a runtime
   // guarantee. Cast only this one schema contract, not the signed client.
-  const rpc=db.rpc.bind(db) as unknown as StaffRegisterRpc
+  const rpc=(...args:Parameters<StaffRegisterRpc>)=>db.rpc(args[0] as never,args[1] as never).retry(false).abortSignal(args[2])
   return {id:user.id,role:user.realRole,effectiveRole:user.role,owner:user.isOwner,
    approved:user.approved,blocked:user.account_blocked,rpc}
  })

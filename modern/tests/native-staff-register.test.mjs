@@ -114,3 +114,29 @@ test('ordinary Main uses only the signed operational RPC, never a fixture bindin
   assert.deepEqual(seen,[{p_command:'discover'}])
  })
 })
+
+test('ordinary cashier cancellation reaches signed transport and leaves exact receipt recovery available',async()=>{
+ const client=new AbortController()
+ let started,finish
+ const dispatched=new Promise(resolve=>{started=resolve})
+ const delayed=new Promise(resolve=>{finish=resolve})
+ const commands=[]
+ let dbSignal
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],async replayRpc(args,signal){
+  commands.push(args.p_command)
+  if(args.p_command==='checkout'){dbSignal=signal;started();await delayed;return receipt}
+  if(args.p_command==='receipt')return {receipt,closure:null}
+  assert.fail('Unexpected register command')
+ }},async({call})=>{
+  const pending=call('checkout',{body:order,signal:client.signal})
+  await dispatched
+  client.abort()
+  const response=await pending
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{status:'unavailable'})
+  assert.equal(dbSignal.aborted,true)
+  finish()
+  assert.deepEqual(await (await call('receipt?'+new URLSearchParams(ref))).json(),{status:'found',receipt})
+  assert.deepEqual(commands,['checkout','receipt'])
+ })
+})
