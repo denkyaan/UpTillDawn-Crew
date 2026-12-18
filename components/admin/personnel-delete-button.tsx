@@ -1,23 +1,25 @@
 "use client"
 
-import {useRef,useState} from "react"
+import {useId,useRef,useState} from "react"
 import {deletePersonnel} from "@/lib/actions/personnel"
 import {PendingSubmitButton} from "@/components/ui/pending-submit-button"
 
 export function PersonnelDeleteButton({userId,name}:{userId:string;name:string}){
   const dialog=useRef<HTMLDialogElement>(null)
   const [confirmation,setConfirmation]=useState("")
-  const matches=confirmation.trim()===name.trim()
+  const headingId=useId()
+  const expected=name.trim()
+  const matches=!!expected&&confirmation.trim()===expected
 
   return <>
     <button type="button" onClick={()=>{setConfirmation("");dialog.current?.showModal()}} className="rounded-lg border border-red-500/60 px-4 py-2 font-semibold text-red-500">
       DEFINITIEF VERWIJDEREN
     </button>
-    <dialog ref={dialog} className="w-[min(92vw,34rem)] rounded-2xl border bg-background p-0 text-foreground shadow-2xl backdrop:bg-black/70">
+    <dialog ref={dialog} aria-labelledby={headingId} className="w-[min(92vw,34rem)] rounded-2xl border bg-background p-0 text-foreground shadow-2xl backdrop:bg-black/70">
       <form action={deletePersonnel} className="space-y-4 p-5">
         <input type="hidden" name="user_id" value={userId}/>
         <div>
-          <h2 className="text-xl font-black text-red-500">Account definitief verwijderen?</h2>
+          <h2 id={headingId} className="text-xl font-black text-red-500">Account definitief verwijderen?</h2>
           <p className="mt-2 text-sm text-muted-foreground">Dit verwijdert het account en persoonlijke toewijzingen. Operationele auditgegevens blijven behouden waar dat vereist is. Deze actie kan niet via de normale interface worden teruggedraaid.</p>
         </div>
         <div className="rounded-xl border p-3">

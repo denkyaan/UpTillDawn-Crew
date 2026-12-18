@@ -296,3 +296,85 @@ test("leaving a signed CSV download aborts the real Worker request without repla
    [sessionRpc,permissionRpc]:[sessionRpc,permissionRpc,which])
  }
 })
+
+test("signed Main serves original notifications, read-only download and empty-address paths with no provider traffic",async t=>{
+ let route,mode
+ const hits=[]
+ const doc={id:two,kind:"sales_invoice",document_number:"FIXTURE-01",status:"issued",currency:"EUR",gross_amount:12.50,
+  due_date:null,issue_date:"2026-11-22",original_invoice_id:null}
+ const payment={id:one,document_id:two,amount:2.50}
+ const scopes={...exportEnv,UPT_MIGRATION_NATIVE_AUTH_ENABLED:"true"}
+ const request=path=>app.request(new Request(exportOrigin+path,{headers:{Cookie:cookie}}),{},scopes)
+ t.mock.method(globalThis,"fetch",async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(url.origin,qa,"All requests are synthetic; no geocoder, provider or real connection")
+  assert.equal(req.headers.get("authorization"),"Bearer "+accessToken)
+  const name=url.pathname.split("/").at(-1)
+  hits.push([req.method,name])
+  const rpc=url.pathname.startsWith("/rest/v1/rpc/")
+  if(name===sessionRpc)return Response.json([{...identity,role:"admin"}])
+  if(rpc){
+   if(name==="upt_push_public_key")return Response.json("BFixturePublicKey")
+   if(name==="upt_notification_badge_count")return mode==="unavailable"?Response.json({message:"offline"},{status:503}):Response.json(4)
+   if(name==="upt_is_approved")return Response.json(true)
+   if(name==="upt_is_admin"){
+    assert.deepEqual(await req.json(),{uid:one})
+    return Response.json(route!=="/api/facebook-event")
+   }
+   if(name==="upt_visible_operational_profiles"&&req.method==="GET")return Response.json([],{headers:{"Content-Range":"*/0"}})
+   if(name==="upt_audit_export")return mode==="audit-unavailable"?Response.json({message:"offline"},{status:503}):Response.json(null)
+   assert.fail("unexpected synthetic RPC "+name)
+  }
+  assert.equal(req.method,"GET")
+  if(name==="admin_financial_documents")return Response.json([doc],{headers:{"Content-Range":"0-0/1"}})
+  if(name==="admin_financial_payments")return Response.json([payment],{headers:{"Content-Range":mode==="incomplete"?"0-0/2":"0-0/1"}})
+  assert.ok(route==="/api/uptilldawn/export"&&[
+   "work_sessions","break_sessions","workplace_transitions","events","shifts","workplaces",
+   "responsible_assignments","check_ins","briefings","briefing_acknowledgements","tasks","task_assignments",
+  ].includes(name),"unexpected table "+name)
+  return Response.json([],{headers:{"Content-Range":"*/0"}})
+ })
+ const checked=async(path,status)=>{
+  const res=await request(path)
+  assert.equal(res.status,status,path)
+  assert.equal(res.headers.get("cache-control"),"private, no-store")
+  assert.equal(res.headers.get("x-content-type-options"),"nosniff")
+  assert.equal(res.headers.get("location"),null)
+  return res
+ }
+ route="/api/push/config"
+ assert.deepEqual(await (await checked(route,200)).json(),{publicKey:"BFixturePublicKey",unreadCount:4})
+ mode="unavailable"
+ assert.deepEqual(await (await checked(route,200)).json(),{publicKey:"BFixturePublicKey",unreadCount:null})
+ route="/api/administration/finance/export";mode="complete"
+ const csv=await checked(route,200)
+ assert.match(csv.headers.get("content-disposition"),/administration-finance\.csv/)
+ assert.equal((await csv.text()).split("\r\n")[1],
+  financeCsv([[two,"FIXTURE-01","sales_invoice","issued","2026-11-22","","EUR","12.50","2.50","0.00","10.00","0.00","no_due_date",""]]).slice(1).trimEnd())
+ mode="incomplete"
+ const incomplete=await checked(route,503)
+ assert.equal(incomplete.headers.get("content-disposition"),null)
+ assert.deepEqual(await incomplete.json(),{error:"Incomplete payment export"})
+ route="/api/uptilldawn/export";mode="audit-unavailable"
+ const before=hits.length
+ const failed=await checked(route,503)
+ assert.equal(failed.headers.get("content-disposition"),null)
+ assert.match(await failed.text(),/kon niet worden geaudit/)
+ assert.equal(hits.slice(before).filter(([,name])=>name==="upt_audit_export").length,1)
+ mode="ok"
+ const xlsx=await checked(route,200)
+ assert.match(xlsx.headers.get("content-disposition"),/uptilldawn-uren\.xlsx/)
+ const bytes=Buffer.from(await xlsx.arrayBuffer())
+ assert.equal(bytes.subarray(0,4).toString("hex"),"504b0304")
+ assert.ok(bytes.includes(Buffer.from("Werkpleksegmenten")))
+ route="/api/uptilldawn/sales-export"
+ const sales=await checked(route,400)
+ assert.match(await sales.text(),/Ongeldig evenement of werkplek/)
+ route="/api/geocode/autocomplete"
+ const beforeLookup=hits.length
+ assert.deepEqual(await (await checked(route+"?q=L",200)).json(),{results:[]})
+ assert.deepEqual(hits.slice(beforeLookup).map(([,name])=>name),[sessionRpc,"upt_is_approved"])
+ route="/api/facebook-event"
+ const denied=await checked(route,403)
+ assert.equal(denied.headers.get("content-disposition"),null)
+})

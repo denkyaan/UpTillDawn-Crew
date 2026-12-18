@@ -35,7 +35,16 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
   const roleUnavailable=<div data-no-translate className="space-y-2 rounded-xl border p-3">
     <p role="alert">{copy.unavailable}</p><a href="" className="underline">{copy.reload}</a>
   </div>
-  const approved=(data||[]).filter(person=>person.approved)
+  if(error||!Array.isArray(data)||data.some(person=>!person||typeof person.id!=='string'||
+   typeof person.approved!=='boolean'||(person.full_name!=null&&typeof person.full_name!=='string'))){
+   return <main className="mx-auto max-w-6xl space-y-4 p-4 pb-28 md:p-8">
+    <h1 className="text-3xl font-black">Goedkeuringen</h1>
+    <div role="alert" className="space-y-2 rounded-xl border p-4">
+     <p>Accountaanvragen konden niet worden geladen.</p><a href="" className="underline">Opnieuw proberen</a>
+    </div>
+   </main>
+  }
+  const approved=data.filter(person=>person.approved)
   const rolePair=(person:(typeof approved)[number]):{one:AssignableRole;two:AssignableRole|null;revision:string}|null=>{
     if(!roleReads)return null
     const [activeAssignments,positions,savedRoles]=roleReads
@@ -52,7 +61,7 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
       :slot?null:matches.some(row=>row.portal==='administration'&&row.role==='administrative_staff')?'administration':null
     return {one,two,revision:'none'}
   }
-  const pending=(data||[]).filter(person=>!person.approved).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
+  const pending=data.filter(person=>!person.approved).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
 
   const photos=new Map<string,string>()
   await Promise.all(pending.filter(person=>person.profile_photo_url).map(async person=>{
@@ -72,8 +81,7 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
 
     {params.feedback==='roles_saved'&&<p role="status" className="rounded-xl border border-emerald-500/40 p-3 font-semibold text-emerald-600">Rol gewijzigd en bevoegdheden bijgewerkt.</p>}
     {params.feedback==='approved'&&<p role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 font-semibold text-emerald-600">Account goedgekeurd. De gebruiker heeft nu toegang en ontvangt hiervan een melding.</p>}
-    {error&&<p className="rounded-xl border border-red-500/40 p-4 text-red-500">Accountaanvragen konden niet worden geladen.</p>}
-    {!error&&!pending.length&&<p className="rounded-2xl border p-5 text-muted-foreground">Er zijn geen openstaande accountaanvragen.</p>}
+    {!pending.length&&<p className="rounded-2xl border p-5 text-muted-foreground">Er zijn geen openstaande accountaanvragen.</p>}
 
     <div className="grid gap-3">{pending.map(person=>{const focused=person.id===params.user;return <article id={focused?'approval-focus':undefined} key={person.id} className={'rounded-2xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}>
       <div className="flex flex-col gap-4 md:flex-row md:items-start">
