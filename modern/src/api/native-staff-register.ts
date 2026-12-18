@@ -25,7 +25,7 @@ export async function nativeStaffRegister(request:Request,env:NativeStaffRegiste
    return null
   }
   session=actor
-  const rpc:StaffRegisterRpc=(name,args,signal)=>actor.db.rpc(ordinary?'upt_own_register_staff_operational':name,args).retry(false).abortSignal(signal)
+  const rpc:StaffRegisterRpc=(name,args,signal)=>(ordinary?actor.db.rpc('upt_own_register_staff_operational',args):actor.db.rpc(name,args)).retry(false).abortSignal(signal)
   return {id:actor.identity.id,role:actor.identity.role,effectiveRole:actor.identity.effective_role,owner:actor.identity.is_owner,
    approved:actor.identity.approved,blocked:actor.identity.account_blocked,
    // Use only the fixed operational database RPC in ordinary Main. The

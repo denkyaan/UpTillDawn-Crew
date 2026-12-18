@@ -14,6 +14,11 @@ const loader=registerHooks({resolve(id,ctx,next){
 }})
 const {StaffRegisterTenderGuard,useStaffRegisterTenderGuard}=await import(source).finally(()=>loader.deregister())
 
+function TenderGuardProbe({active}){
+ useStaffRegisterTenderGuard(active)
+ return null
+}
+
 function mount(t){
  let provider,keys,cleanup
  globalThis[slot]={
@@ -22,7 +27,7 @@ function mount(t){
  }
  t.after(()=>{cleanup?.();delete globalThis[slot]})
  return {
-  paint(active,report){provider=report;useStaffRegisterTenderGuard(active)},
+  paint(active,report){provider=report;TenderGuardProbe({active})},
   close(){cleanup?.();cleanup=undefined},
  }
 }
