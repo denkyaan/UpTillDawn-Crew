@@ -127,6 +127,24 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   const malformedBody=await POST(empty)
   assert.equal(malformedBody.status,400)
   assert.deepEqual(await malformedBody.json(),{error:'Ongeldig importbestand.'})
+  const blankBook=new ExcelJS.Workbook()
+  blankBook.addWorksheet('Guestlist').addRow(['Naam','Plaatsen'])
+  const blankBytes=await blankBook.xlsx.writeBuffer()
+  for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+   const before=writes.length
+   for(const [name,type,data] of [
+    ['empty.csv','text/csv','Naam;Plaatsen\n'],
+    ['empty.txt','text/plain','Naam;Plaatsen\n'],
+    ['empty.xlsx',mime,blankBytes],
+   ]){
+    expectedFileName=name;expectedMime=type;validated=false
+    const response=await submit(request(data))
+    assert.equal(response.status,400,label+' '+name)
+    assert.deepEqual(await response.json(),{error:'Geen bruikbare guestlistregels gevonden.'},label+' '+name)
+    assert.equal(validated,true)
+    assert.equal(writes.length,before)
+   }
+  }
   expectedFileName='fixture.pdf';expectedMime='application/pdf'
   const source='Fictieve artiest, 4 plaatsen. Geen echte gastgegevens.'
   const parsed={entries:[{name:'Fictieve artiest',type:'artist',spots:4,notes:null,drinks:null,hospitality_notes:null}]}

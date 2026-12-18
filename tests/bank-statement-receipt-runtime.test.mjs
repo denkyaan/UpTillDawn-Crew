@@ -69,6 +69,26 @@ for(const runtime of ['Main','Next']){
    assert.equal(calls.length,1)
   }
  })
+ test(runtime+' distinguishes conflicts from revoked permissions and rejected decisions',async()=>{
+  for(const [code,status,importError,reviewError] of [
+   ['23505',409,'conflicting_transaction','already_resolved'],
+   ['42501',403,'access_denied','admin_required'],
+   ['P0001',422,'import_rejected','match_rejected'],
+  ]){
+   const error={code,message:'Internal fixture detail'}
+   const result=await request(runtime,{error})
+   assert.equal(result.res.status,status)
+   assert.deepEqual(await result.res.json(),{error:importError})
+   assert.deepEqual(result.calls.map(([name])=>name),['upt_admin_import_bank_statement_transactions'])
+   for(const action of Object.keys(selections)){
+    const body={action,statementId,...selections[action]}
+    const review=await request(runtime,{method:'PATCH',body,error})
+    assert.equal(review.res.status,status)
+    assert.deepEqual(await review.res.json(),{error:reviewError})
+    assert.deepEqual(review.calls,[['upt_is_admin',undefined],mutation[action]])
+   }
+  }
+ })
  test(runtime+' only confirms the exact bookkeeping decision requested',async()=>{
   for(const action of Object.keys(selections)){
    const body={action,statementId,...selections[action]}

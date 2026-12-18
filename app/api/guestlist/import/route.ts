@@ -165,13 +165,11 @@ async function parseUpload(file:File,signal:AbortSignal){
         return String(value??'')
       }))
     })
-    const rows=rowsFromMatrix(matrix)
-    if(rows.length)return rows
+    return rowsFromMatrix(matrix)
   }
 
   if(name.endsWith('.csv')||name.endsWith('.txt')){
-    const rows=rowsFromMatrix(parseGuestlistDelimited(await file.text()))
-    if(rows.length)return rows
+    return rowsFromMatrix(parseGuestlistDelimited(await file.text()))
   }
 
   const richExtensions=['.pdf','.docx','.xls','.xlsm','.xlsb','.ods','.odt','.numbers','.jpg','.jpeg','.png','.webp']

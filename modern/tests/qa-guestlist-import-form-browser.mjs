@@ -92,6 +92,17 @@ try{
    await page.getByText(feedback,{exact:true}).waitFor()
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits+1)
+   const emptyFeedback={
+    nl:"Geen bruikbare guestlistregels gevonden.",fr:"Aucune ligne de guestlist exploitable trouvée.",
+    en:"No usable guestlist rows found.",de:"Keine brauchbaren Gästelistenzeilen gefunden.",
+   }[locale]
+   await file.setInputFiles({name:"empty.csv",mimeType:"text/csv",buffer:Buffer.from("name,spots\n")})
+   await button.click()
+   await page.getByText(emptyFeedback,{exact:true}).waitFor()
+   assert.equal(await button.isEnabled(),true)
+   assert.equal(await file.evaluate(input=>input.files[0]?.name),"empty.csv")
+   assert.equal(writes.length,startWrites)
+   assert.equal(submits.length,startSubmits+2)
    const validFile={name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name;spots;notes\r\n"DJ; Duo";2;"Quiet\r\nRoom"')}
 
    const accessFeedback={
@@ -107,20 +118,20 @@ try{
    assert.equal(await file.evaluate(input=>input.files[0]?.name),validFile.name)
    assert.equal(await button.isEnabled(),true)
    assert.equal(writes.length,startWrites)
-   assert.equal(submits.length,startSubmits+2)
+   assert.equal(submits.length,startSubmits+3)
    receiptMode="valid"
    malformSuccess=true
    await button.click()
    await reloadFromUncertain()
    assert.equal(writes.length,startWrites)
-   assert.equal(submits.length,startSubmits+2)
+   assert.equal(submits.length,startSubmits+3)
    malformSuccess=false
    receiptMode="missing"
    await file.setInputFiles(validFile)
    await button.click()
    await reloadFromUncertain()
    assert.equal(writes.length,startWrites+1)
-   assert.equal(submits.length,startSubmits+3)
+   assert.equal(submits.length,startSubmits+4)
    receiptMode="valid"
    await evidence?.finish(page)
    await file.setInputFiles(validFile)
@@ -128,7 +139,7 @@ try{
    await button.click()
    await reload
    assert.equal(page.url(),view)
-   assert.equal(submits.length,startSubmits+4)
+   assert.equal(submits.length,startSubmits+5)
    const confirmed={p_event:event,p_source_document:"guestlist.csv",p_entries:[{
     name:"DJ; Duo",type:"guest",spots:"2",notes:"Quiet\r\nRoom",drinks:"",hospitality_notes:"",
    }]}

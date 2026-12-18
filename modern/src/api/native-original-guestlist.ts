@@ -209,10 +209,8 @@ async function richDocument(file:File,ai:GuestlistAI,signal:AbortSignal):Promise
 async function uploadRows(file:File,ai:GuestlistAI|undefined,signal:AbortSignal):Promise<Entry[]>{
  const ext=file.name.toLowerCase()
  if(file.size>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
- if(ext.endsWith(".xlsx")){const rows=await nativeGuestlistXlsx(file);if(rows.length)return rows}
- if(ext.endsWith(".csv")||ext.endsWith(".txt")){
-  const rows=matrixRows(parseGuestlistDelimited(await file.text()));if(rows.length)return rows
- }
+ if(ext.endsWith(".xlsx"))return nativeGuestlistXlsx(file)
+ if(ext.endsWith(".csv")||ext.endsWith(".txt"))return matrixRows(parseGuestlistDelimited(await file.text()))
  if(richExt.some(extension=>ext.endsWith(extension))){
   if(!ai)throw new GuestlistDocumentUnavailable()
   return withGuestlistDocumentDeadline(deadline=>richDocument(file,ai,deadline),signal)
