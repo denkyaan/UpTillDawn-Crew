@@ -112,7 +112,9 @@ test('the original draft action validates source identities, terms and the saved
  const forms=[
   [{kind:'credit_note',original_invoice_id:other},{}],
   [{kind:'sales_invoice',event_id:other,counterparty_id:other,issue_date:'2028-02-28'},{due_date:'2028-03-29'}],
-  [{kind:'purchase_invoice',counterparty_id:other},{counterparty_id:other}],
+  [{kind:'purchase_invoice',counterparty_id:other},{counterparty_id:other,due_date:null}],
+  [{kind:'sales_invoice',counterparty_id:other,issue_date:'2028-02-28',due_date:'2028-03-01'},{due_date:'2028-03-01'}],
+  [{kind:'quote',counterparty_id:other,issue_date:'2028-02-28'},{due_date:null}],
   [{kind:'quote'},{kind:'quote'}],
   [{kind:'expense'},{kind:'expense'}],
  ]
