@@ -120,7 +120,13 @@ test('the exact captured bundle can explicitly record a mapped file with zero hi
   assert.throws(()=>permitted.write(),/NO_EXECUTION/)
   entries=[{...script,functions:[]}]
   await assert.rejects(permitted.finish(page),/INVALID_CAPTURE/)
-  entries=[script]
+  const withoutSource={url:script.url,functions:[{ranges:[{startOffset:0,endOffset:3,count:7}]}]}
+  entries=[withoutSource]
+  await assert.rejects(permitted.finish(page),/WRONG_BUNDLE/)
+  entries=[withoutSource,script,{...script,source:'abd'}]
+  await assert.rejects(permitted.finish(page),/WRONG_BUNDLE/)
+  entries=[withoutSource,script]
+  // The byte-matched entry hits nothing; the unverified entry must not add hits.
   await strict.finish(page)
   assert.throws(()=>strict.write(),/NO_EXECUTION/)
   await permitted.finish(page)

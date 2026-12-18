@@ -123,7 +123,10 @@ export function browserEvidencePlan({root,fixture,tracked,bundleUrl,allowMappedZ
    async start(page){await page.coverage.startJSCoverage({resetOnNavigation:false})},
    async finish(page){this.prepare(await page.coverage.stopJSCoverage())()},
    prepare(entries){
-    const scripts=entries.filter(script=>script.url===bundleUrl)
+    // Chromium can report the same URL again after navigation without source.
+    // Never use that entry's ranges. At least one byte-matched entry is required,
+    // and any supplied but different source still invalidates the whole sample.
+    const scripts=entries.filter(script=>script.url===bundleUrl&&script.source!==undefined)
     if(!scripts.length||scripts.some(script=>script.source!==bundleText))throw Error('BROWSER_SOURCE_EVIDENCE_WRONG_BUNDLE')
     const coverage=scripts.map(script=>script.functions.flatMap(fn=>fn.ranges))
     if(allowMappedZero&&coverage.some(ranges=>!ranges.length||ranges.some(({startOffset,endOffset,count})=>
