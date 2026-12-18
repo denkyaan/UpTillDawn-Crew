@@ -42,7 +42,11 @@ const stubs={
  export async function createClient(){
   const fixture=await fetch('/fixture/state').then(r=>r.json())
   return {auth:{getUser:async()=>({data:{user:fixture.user?{id:fixture.user}:null}})},
-   rpc:async name=>name==='upt_current_is_owner'?{data:fixture.owner}:{data:fixture.badgeError?null:fixture.badge,error:fixture.badgeError?{code:'TEST_BADGE_UNAVAILABLE'}:null},
+   rpc:name=>{
+    if(name!=='upt_current_is_owner')return Promise.resolve({data:fixture.badgeError?null:fixture.badge,error:fixture.badgeError?{code:'TEST_BADGE_UNAVAILABLE'}:null})
+    const response=Promise.resolve({data:fixture.owner,error:null})
+    return Object.assign(response,{retry(enabled){if(enabled!==false)throw Error('Owner read must not retry automatically');return this},abortSignal(signal){if(signal.aborted)throw signal.reason;return response}})
+   },
    from:()=>{
     let unread=false,projection='full',limit=0
     const filtered=()=>unread?fixture.rows.filter(r=>!r.read_at):projection==='read_at'?[...fixture.rows].sort((a,b)=>Number(Boolean(a.read_at))-Number(Boolean(b.read_at))):fixture.rows
