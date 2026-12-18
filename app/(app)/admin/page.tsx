@@ -6,7 +6,7 @@ import {adminDashboardHref,usesOfficeDashboard,type DashboardSearch} from '@/lib
 import {eventCommandPath} from '@/lib/events/event-command-navigation'
 import { dashboardTimestamp } from '@/lib/admin-dashboard-timing'
 import {confirmDashboardRows,confirmDashboardCount,dashboardFields,dashboardDates} from '@/lib/admin-dashboard-observations'
-import { boundedQueries } from '@/lib/administration/bounded-queries'
+import { boundedQueryObservations } from '@/lib/administration/bounded-queries'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { getCurrentUser } from '@/lib/actions/auth'
@@ -43,9 +43,9 @@ export default async function Page({searchParams}:{searchParams?:Promise<Dashboa
  // Throttle the 13 independent reads to protect the Main Worker.
  // A shared deadline prevents a stalled backend from hanging Admin SSR.
  const adminOverviewSignal=browserTimeoutSignal(15_000)
- const observed=await boundedQueries([
+ const observed=await boundedQueryObservations([
   s.from('events').select('id,name,start_at,end_at,status').neq('status','archived').gte('end_at',now.toISOString()).order('start_at').abortSignal(adminOverviewSignal),s.from('work_sessions').select('id,user_id,event_id,shift_id,started_at').is('ended_at',null).order('started_at').abortSignal(adminOverviewSignal),s.from('check_ins').select('id,user_id,event_id,workplace_id,requested_at').eq('status','pending').order('requested_at').abortSignal(adminOverviewSignal),s.from('check_outs').select('id,user_id,event_id,workplace_id,requested_at').eq('status','pending').order('requested_at').abortSignal(adminOverviewSignal),s.from('incidents').select('id,event_id,workplace_id,message,status,urgency,escalated_at,created_at').neq('status','resolved').order('created_at',{ascending:false}).abortSignal(adminOverviewSignal),s.from('task_assignments').select('id,tasks!inner(event_id)',{count:'exact',head:true}).not('tasks.event_id','is',null).neq('status','COMPLETED').abortSignal(adminOverviewSignal),s.from('shifts').select('id,user_id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status').neq('status','cancelled').lte('scheduled_start',soon.toISOString()).gte('scheduled_end',now.toISOString()).abortSignal(adminOverviewSignal),s.rpc('upt_admin_operational_profiles').abortSignal(adminOverviewSignal),s.from('workplaces').select('id,event_id,name').abortSignal(adminOverviewSignal),s.from('offline_operation_records').select('id',{count:'exact',head:true}).neq('status','synced').abortSignal(adminOverviewSignal),s.from('responsible_assignments').select('workplace_id,user_id').abortSignal(adminOverviewSignal),s.rpc('upt_admin_pending_profiles').abortSignal(adminOverviewSignal),s.rpc('upt_operational_alerts').abortSignal(adminOverviewSignal),
- ],4)
+ ],4,adminOverviewSignal)
  const events=confirmDashboardRows(observed[0], row=>dashboardFields(row,'id','name')&&dashboardDates(row.start_at,row.end_at))
  const sessions=confirmDashboardRows(observed[1], row=>dashboardFields(row,'id','user_id','event_id')&&dashboardDates(row.started_at))
  const pendingIns=confirmDashboardRows(observed[2], row=>dashboardFields(row,'id','user_id','event_id')&&dashboardDates(row.requested_at))

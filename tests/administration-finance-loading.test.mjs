@@ -33,7 +33,7 @@ function financePage(db,deadline=withRequestDeadline){
   ...actions,exports:exported,require,readFinanceLedgerSummary,boundedQueries,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
   creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
-  Link:()=>null,FinanceDraftCreateForm:DraftCreateFixture,FinanceCsvDownload:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,CloudmersiveOcrPreview:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
+  Link:()=>null,FinanceDraftCreateForm:DraftCreateFixture,FinanceCsvDownload:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
  })
  return exported.default
 }
