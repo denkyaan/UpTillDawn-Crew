@@ -152,3 +152,51 @@ test("both native Ponto POST and provider diagnostic POST are closed on deployed
  }
  assert.equal(proxied,0)
 })
+
+for(const blocked of ["upt_can_manage_integrations","upt_integration_credentials"]){
+ test("Ponto POST stops at an interrupted "+blocked+" without starting bank import",async t=>{
+  const cancel=new AbortController()
+  const calls=[]
+  const accepted=await sealOAuthToken("banking",configured,key)
+  let resume
+  const db={rpc(name){
+   calls.push(name)
+   const result=name==="upt_can_manage_integrations"?{data:true,error:null}:
+    {data:{configured:true,ciphertext:accepted},error:null}
+   if(name!==blocked)return Promise.resolve(result)
+   return new Promise(resolve=>{resume=()=>resolve(result);queueMicrotask(()=>cancel.abort())})
+  }}
+  const net=network()
+  t.after(net.restore)
+  const pending=nativePontoPost(db,new Request(request({accountId:account}),{signal:cancel.signal}),env)
+  const raced=await Promise.race([pending,new Promise(resolve=>setTimeout(()=>resolve(null),60))])
+  // Release the synthetic read so even the pre-fix request cannot run past the test.
+  assert.ok(resume)
+  resume()
+  await pending
+  assert.ok(raced,"the request must finish without waiting for the interrupted read")
+  assert.equal(raced.status,503)
+  assert.deepEqual(await raced.json(),{error:blocked==="upt_can_manage_integrations"?"access_denied":"ponto_unavailable"})
+  assert.deepEqual(calls,blocked==="upt_can_manage_integrations"?[blocked]:
+   ["upt_can_manage_integrations",blocked])
+  assert.deepEqual(net.seen,[])
+ })
+}
+
+test("abandoning a prepared Ponto page never starts the import",async t=>{
+ const f=await makeFixture()
+ const abort=new AbortController()
+ const net=network()
+ const providerFetch=globalThis.fetch
+ t.after(net.restore)
+ globalThis.fetch=async (url,options)=>{
+  const reply=await providerFetch(url,options)
+  if(String(url).includes("/transactions?"))abort.abort()
+  return reply
+ }
+ const result=await nativePontoPost(f.db,new Request(request({accountId:account}),{signal:abort.signal}),env)
+ assert.equal(result.status,503)
+ assert.deepEqual(await result.json(),{error:"ponto_unavailable"})
+ assert.deepEqual(f.calls.map(x=>x.name),["upt_can_manage_integrations","upt_integration_credentials"])
+ assert.equal(net.seen.length,3)
+})

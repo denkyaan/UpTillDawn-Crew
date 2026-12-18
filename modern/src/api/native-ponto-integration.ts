@@ -15,6 +15,7 @@ type Env={UPT_INTEGRATION_ENCRYPTION_KEY?:string}
 const response=(body:unknown,status=200)=>Response.json(body,{status,headers:{
  "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"
 }})
+const preparationDeadlineMs=7000
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 function errorResponse(error:unknown){
  const reason=error instanceof Error?error.message:"ponto_unavailable"
@@ -26,19 +27,19 @@ function errorResponse(error:unknown){
   return response({error:"ponto_data_incompatible"},422)
  return response({error:"ponto_unavailable"},503)
 }
-async function authorize(db:Db,signal?:AbortSignal):Promise<Response|null>{
+async function authorize(db:Db,signal:AbortSignal):Promise<Response|null>{
  try{
-  const {data,error}=await (signal?singleIntegrationRead(db.rpc("upt_can_manage_integrations"),signal):db.rpc("upt_can_manage_integrations"))
+  const {data,error}=await singleIntegrationRead(db.rpc("upt_can_manage_integrations"),signal)
   if(error)return response({error:"access_denied"},503)
   if(data!==true)return response({error:"access_denied"},403)
   return null
  }catch{return response({error:"access_denied"},503)}
 }
-async function bankConfig(db:Db,env:Env,signal?:AbortSignal){
+async function bankConfig(db:Db,env:Env,signal:AbortSignal){
  const query=db.rpc("upt_integration_credentials",{
   p_action:"read",p_provider:"banking",p_ciphertext:null
  })
- const {data,error}=await (signal?singleIntegrationRead(query,signal):query)
+ const {data,error}=await singleIntegrationRead(query,signal)
  if(error||!data||typeof data!=="object"||Array.isArray(data))
   throw Error("ponto_unavailable")
  const item=data as Record<string,unknown>
@@ -55,7 +56,7 @@ async function bankConfig(db:Db,env:Env,signal?:AbortSignal){
 export async function nativePontoGet(db:Db,env:Env,requestSignal?:AbortSignal):Promise<Response>{
  let checkingAccess=true
  try{
-  const verified=await withRequestDeadline(7000,async signal=>{
+  const verified=await withRequestDeadline(preparationDeadlineMs,async signal=>{
    const denied=await authorize(db,signal)
    if(denied)return {denied} as const
    signal.throwIfAborted()
@@ -73,7 +74,9 @@ export async function nativePontoGet(db:Db,env:Env,requestSignal?:AbortSignal):P
  * request. Import uses the original audited SQL reconciliation transaction. */
 export async function nativePontoPost(db:Db,request:Request,env:Env):Promise<Response>{
  if(!requestHasSameOrigin(request))return response({error:"forbidden"},403)
- const denied=await authorize(db)
+ let denied:Response|null
+ try{denied=await withRequestDeadline(preparationDeadlineMs,signal=>authorize(db,signal),request.signal)}
+ catch{return response({error:"access_denied"},503)}
  if(denied)return denied
  if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
   return response({error:"invalid_request"},415)
@@ -89,10 +92,15 @@ export async function nativePontoPost(db:Db,request:Request,env:Env):Promise<Res
   (data.after!==null&&data.after!==undefined&&(typeof data.after!=="string"||!uuid.test(data.after))))
   return response({error:"invalid_request"},422)
  try{
-  const token=await pontoAccessToken(await bankConfig(db,env))
+  const config=await withRequestDeadline(preparationDeadlineMs,signal=>bankConfig(db,env,signal),request.signal)
+  request.signal.throwIfAborted()
+  const token=await pontoAccessToken(config)
+  request.signal.throwIfAborted()
   const allowed=await pontoAuthorizedAccounts(token)
+  request.signal.throwIfAborted()
   if(!allowed.includes(data.accountId))return response({error:"ponto_account_not_authorized"},403)
   const page=await pontoBookedPage(token,data.accountId,typeof data.after==="string"?data.after:null)
+  request.signal.throwIfAborted()
   if(!page.rows.length)return response({inserted:0,skipped:0,nextCursor:page.nextCursor})
   const {data:result,error}=await db.rpc("upt_admin_import_bank_statement_transactions",{p_rows:page.rows})
   if(error)return response({error:error.code==="23505"?"conflicting_transaction":
