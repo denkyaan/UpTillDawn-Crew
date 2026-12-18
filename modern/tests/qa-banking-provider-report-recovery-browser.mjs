@@ -291,6 +291,7 @@ try{
      assert.equal(await workspace.getByText(labelWarn,{exact:true}).count(),0)
      assert.equal(page.url(),target)
      assert.equal(changes,0)
+     await evidence?.finish(page)
      console.log('PASS older event names and independent retry with CSV retained',path,locale,mobile?'mobile':'desktop')
      continue
     }

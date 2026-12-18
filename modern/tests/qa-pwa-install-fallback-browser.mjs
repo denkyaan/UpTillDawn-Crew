@@ -7,7 +7,7 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 const root=resolve(import.meta.dirname,'../..')
 const url='http://127.0.0.1:39591'
 const evidencePlan=browserEvidencePlan({root,fixture:'pwa-install-fallback',
- tracked:['components/first-use-install-prompt.tsx','lib/pwa-install-prompt.ts'],bundleUrl:url+'/bundle.js'})
+ tracked:['components/first-use-install-prompt.tsx','components/first-use-install-dialog.tsx','lib/pwa-install-prompt.ts'],bundleUrl:url+'/bundle.js'})
 const stubs={
  '@/lib/supabase/crew-client':'export const createClient=()=>({auth:{updateUser:async x=>{window.proof.updates.push(x);return {error:null}}}})',
  '@/lib/providers':'export const useAuth=()=>({loading:false,user:{user_metadata:{}}})',

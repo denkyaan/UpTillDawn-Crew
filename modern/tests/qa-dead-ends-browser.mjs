@@ -2,9 +2,13 @@ import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
 import {build} from 'esbuild'
 import {resolve} from 'node:path'
+import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
-const {outputFiles:[bundle]}=await build({
+const origin='http://127.0.0.1:39552'
+const plan=browserEvidencePlan({root,fixture:'queue-and-chat-dead-ends',bundleUrl:origin+'/bundle.js',
+ tracked:['components/crew/chat-reply-preview.tsx','components/crew/queue-status.tsx']})
+const {outputFiles}=await build({...plan.buildOptions,
  absWorkingDir:root,bundle:true,write:false,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
@@ -35,9 +39,12 @@ const {outputFiles:[bundle]}=await build({
   plugin.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:mocks[args.path],loader:'tsx',resolveDir:root}))
  }}],
 })
+const bundle=outputFiles.find(file=>!file.path.endsWith('.map'))
+const evidence=plan.track(outputFiles)
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
 try{
  const page=await browser.newPage({viewport:{width:390,height:844},locale:'nl-BE'})
+ await evidence?.start(page)
  const errors=[]
  page.on('pageerror',error=>errors.push(error.name))
  await page.addInitScript(()=>{
@@ -46,12 +53,12 @@ try{
   window.fixtureOnline=false
   Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>window.fixtureOnline})
  })
- await page.route('http://127.0.0.1:39552/**',route=>route.fulfill(
+ await page.route(origin+'/**',route=>route.fulfill(
   route.request().url().endsWith('/bundle.js')
    ?{contentType:'text/javascript',body:Buffer.from(bundle.contents)}
    :{contentType:'text/html',body:'<!doctype html><main></main><script src="/bundle.js"></script>'},
  ))
- await page.goto('http://127.0.0.1:39552/portals/administration/modules/events')
+ await page.goto(origin+'/portals/administration/modules/events')
  const offline=page.locator('[data-sync-state="offline"]')
  await offline.waitFor({state:'visible',timeout:5000})
  assert.equal(await offline.getByRole('link').getAttribute('href'),'/portals/administration/sync')
@@ -69,5 +76,7 @@ try{
  await page.getByRole('button',{name:/Zichtbaar citaat/}).click()
  assert.equal(await page.evaluate(()=>window.fixtureQuoteJumps),1)
  assert.deepEqual(errors,[])
+ await evidence?.finish(page)
+ evidence?.write()
  console.log('PASS: offline on first render, same-portal details, visible failure and one successful retry; old quote opens and visible quote jumps')
 }finally{await browser.close()}
