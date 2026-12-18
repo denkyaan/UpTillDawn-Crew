@@ -51,11 +51,11 @@ test("portal switch fails closed on broken delegated role lookup, but permanent 
 })
 test("Facebook metadata rejects non-admin before fetching and invalid public URLs remain source 422",async()=>{
  const calls=[]
- const db={rpc:async(name)=>{
+ const db={rpc:addressRpc(async name=>{
   calls.push(name)
-  return {data:name==="upt_is_admin"?true:true,error:null}
- }}
- const denied={rpc:async name=>({data:name==="upt_is_admin"?false:true,error:null})}
+  return {data:true,error:null}
+ })}
+ const denied={rpc:addressRpc(async name=>({data:name!=="upt_is_admin",error:null}))}
  const url=new Request(origin+"/api/facebook-event?url=https://internal.invalid/")
  assert.equal((await nativeFacebookEventResponse(denied,signed(),url)).status,403)
  const response=await nativeFacebookEventResponse(db,signed("admin"),url)
@@ -63,6 +63,90 @@ test("Facebook metadata rejects non-admin before fetching and invalid public URL
  assert.match((await response.json()).error,/Facebook/)
  assert.deepEqual(calls.sort(),["upt_is_admin","upt_is_approved"])
 })
+test("Facebook import bounds incomplete signed reads and cannot fetch after late permission",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const url=new Request(origin+"/api/facebook-event?url=https://www.facebook.com/events/123/")
+ const approvals=[]
+ let resolveLate
+ const db={rpc:name=>({
+  retry(enabled){assert.equal(enabled,false);return this},
+  abortSignal(signal){
+   approvals.push(signal)
+   return name==="upt_is_approved"?Promise.resolve({data:true,error:null}):
+    new Promise(resolve=>{resolveLate=resolve})
+  }
+ })}
+ const upstream=t.mock.method(globalThis,"fetch",async()=>assert.fail("no external request allowed"))
+ const response=nativeFacebookEventResponse(db,signed("admin"),url)
+ await new Promise(setImmediate)
+ t.mock.timers.tick(4000)
+ const failed=await response
+ assert.equal(failed.status,503)
+ assert.equal(failed.headers.get("cache-control"),"no-store")
+ assert.ok(approvals.length===2&&approvals.every(signal=>signal.aborted))
+ resolveLate({data:true,error:null})
+ await new Promise(setImmediate)
+ assert.equal(upstream.mock.callCount(),0)
+ const uncertain={rpc:addressRpc(async()=>({data:null,error:{code:"UNAVAILABLE"}}))}
+ assert.equal((await nativeFacebookEventResponse(uncertain,signed("admin"),url)).status,503)
+})
+
+test("Facebook import cancels slow metadata and a fresh request returns ordinary event details",async t=>{
+ const eventUrl="https://www.facebook.com/events/123/"
+ const controller=new AbortController()
+ const req=signal=>new Request(origin+"/api/facebook-event?url="+encodeURIComponent(eventUrl),{signal})
+ const db={rpc:addressRpc(async()=>({data:true,error:null}))}
+ let release
+ let firstSignal
+ let calls=0
+ const provider=t.mock.method(globalThis,"fetch",async (address,init)=>{
+  assert.equal(address,eventUrl)
+  if(++calls===1){
+   firstSignal=init.signal
+   return new Promise(resolve=>{release=resolve})
+  }
+  return new Response('<script type="application/ld+json">{"@type":"Event","name":"Fixture event","location":{"name":"Fixture Hall","address":"Leuven"},"startDate":"2026-12-19T20:00:00Z"}</script>',{headers:{"Content-Type":"text/html"}})
+ })
+ const initial=nativeFacebookEventResponse(db,signed("admin"),req(controller.signal))
+ await new Promise(setImmediate)
+ assert.equal(provider.mock.callCount(),1)
+ controller.abort()
+ assert.equal((await initial).status,503)
+ assert.equal(firstSignal.aborted,true)
+ release(new Response(null,{status:302,headers:{Location:eventUrl}}))
+ await new Promise(setImmediate)
+ assert.equal(provider.mock.callCount(),1,"a late redirect must not issue another request")
+ const corrected=await nativeFacebookEventResponse(db,signed("admin"),req())
+ assert.equal(corrected.status,200)
+ assert.deepEqual((await corrected.json()).event,{
+  sourceUrl:eventUrl,name:"Fixture event",venue:"Fixture Hall",address:"Leuven",
+  startAt:"2026-12-19T20:00:00.000Z",endAt:null,imageUrl:null
+ })
+})
+
+test("Facebook import shares one elapsed budget across permissions and metadata",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const eventUrl="https://www.facebook.com/events/123/"
+ const pending=[]
+ const db={rpc:addressRpc(async()=>new Promise(resolve=>pending.push(resolve)))}
+ let providerSignal
+ t.mock.method(globalThis,"fetch",async (address,init)=>{
+  assert.equal(address,eventUrl)
+  providerSignal=init.signal
+  return new Promise(()=>{})
+ })
+ const req=new Request(origin+"/api/facebook-event?url="+encodeURIComponent(eventUrl))
+ const response=nativeFacebookEventResponse(db,signed("admin"),req)
+ await new Promise(setImmediate)
+ t.mock.timers.tick(3500)
+ for(const complete of pending)complete({data:true,error:null})
+ await new Promise(setImmediate)
+ assert.ok(providerSignal)
+ t.mock.timers.tick(5500)
+ assert.equal((await response).status,503)
+ assert.equal(providerSignal.aborted,true)
+})
+
 test("Geoapify input normalization and database rate-limits preserve old contract",async()=>{
  assert.deepEqual(normalizeGeoapifyRow({lat:50.8,lon:4.7,street:"Kerkstraat",
   housenumber:"7",country_code:"be",city:"Leuven",formatted:"Kerkstraat 7"},0),{

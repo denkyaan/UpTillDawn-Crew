@@ -81,17 +81,29 @@ export async function nativePortalSwitchResponse(
 export async function nativeFacebookEventResponse(
  db:SupabaseClient,identity:VerifiedIdentity,request:Request
 ):Promise<Response>{
- const [approval,permission]=await Promise.all([
-  db.rpc("upt_is_approved"),
-  db.rpc("upt_is_admin",{uid:identity.id})
- ])
- if(approval.error||permission.error||approval.data!==true||permission.data!==true)
-  return forbidden()
- const url=new URL(request.url).searchParams.get("url")?.trim()||""
- try{return Response.json({event:await fetchFacebookEventInfo(url)})}
- catch(error){return Response.json({
-  error:error instanceof Error?error.message:"Facebook-evenement kon niet worden geïmporteerd."
- },{status:422})}
+ const unavailable=()=>Response.json({
+  error:"Facebook-import tijdelijk niet beschikbaar. Probeer opnieuw."
+ },{status:503,headers:{"Cache-Control":"no-store"}})
+ try{
+  return await withRequestDeadline(9_000,async signal=>{
+   const [approval,permission]=await withRequestDeadline(4_000,attempt=>Promise.all([
+    db.rpc("upt_is_approved").retry(false).abortSignal(attempt),
+    db.rpc("upt_is_admin",{uid:identity.id}).retry(false).abortSignal(attempt)
+   ]),signal)
+   signal.throwIfAborted()
+   if(approval.error||permission.error||typeof approval.data!=="boolean"||
+      typeof permission.data!=="boolean")return unavailable()
+   if(!approval.data||!permission.data)return forbidden()
+   const url=new URL(request.url).searchParams.get("url")?.trim()||""
+   try{return Response.json({event:await fetchFacebookEventInfo(url,signal)})}
+   catch(error){
+    signal.throwIfAborted()
+    return Response.json({
+     error:error instanceof Error?error.message:"Facebook-evenement kon niet worden geïmporteerd."
+    },{status:422})
+   }
+  },request.signal)
+ }catch{return unavailable()}
 }
 
 const result=(body:unknown,status=200,headers?:HeadersInit)=>
