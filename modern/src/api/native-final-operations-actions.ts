@@ -7,7 +7,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {administrationDraftLocation} from "../../../lib/administration/event-draft-location.ts"
 import {confirmedDraftReturn,DraftSaveUnconfirmed,draftSaveUnconfirmedResponse} from "../../../lib/administration/event-draft-receipt.ts"
-import {confirmedNotificationInboxCount,notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
+import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInboxWriteUnconfirmed,notificationInboxUnconfirmedResponse,requestNotificationInboxUpdate} from "../../../lib/notification-inbox-intent.ts"
 // Original inline event-task, promotion, roster and administration mutations.
 // These are selected by immutable source IDs; the Worker enforces the public
 // write-disable gate and the original signed database subject before dispatch.
@@ -316,7 +316,7 @@ export async function finalOperationsActionResponse(
    }
    case "markAllAdministrationNotificationsRead":{
     const intent=notificationInboxIntent(fd)
-    const {data,error}=await client.rpc("upt_manage_own_notification_inbox",intent)
+    const {data,error}=await requestNotificationInboxUpdate(()=>client.rpc("upt_manage_own_notification_inbox",intent),req.signal)
     if(error||!confirmedNotificationInboxCount(data,intent))throw Error("Notification update rejected")
     break
    }
@@ -324,6 +324,7 @@ export async function finalOperationsActionResponse(
   }
   return done()
  }catch(error){
+  if(error instanceof NotificationInboxWriteUnconfirmed)return notificationInboxUnconfirmedResponse(req)
   if(error instanceof DraftSaveUnconfirmed)return draftSaveUnconfirmedResponse(req)
   if(error instanceof RosterActionUnconfirmed)return rosterActionUnconfirmedResponse(req)
   if(error instanceof PromotionPhotoUnconfirmed)return promotionPhotoResponse(req)

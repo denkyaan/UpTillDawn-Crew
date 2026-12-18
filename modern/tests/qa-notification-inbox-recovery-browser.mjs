@@ -8,6 +8,7 @@ import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs
 
 const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
 const verifyAdminPayload=verifyPayload&&process.env.UPT_INBOX_ADMINISTRATION==='1'
+const verifyBulkTimeout=process.env.UPT_INBOX_BULK_TIMEOUT==='1'
 const verifySessionRecovery=process.env.UPT_INBOX_SESSION_RECOVERY==='1'
 const verifyBadgeFreshness=process.env.UPT_INBOX_BADGE_FRESHNESS==='1'
 const verifyShellStorage=process.env.UPT_INBOX_SHELL_STORAGE==='1'
@@ -100,12 +101,17 @@ try{
        if(name==='upt_current_session_context')return {data:[profile],error:null}
        assert.equal(name,'upt_manage_own_notification_inbox')
        bulkRequests.push(intent)
+       if(verifyBulkTimeout&&bulkReceipt===null)return new Promise(()=>{})
        if(bulkReceipt===1)stage='bulk-empty'
        return {data:bulkReceipt,error:null}
       },
      }
-     const reply=await megaOperationsResponse(req,db,bulkAction)
-     assert.equal(reply.status,bulkReceipt===1?200:422)
+     const timer=globalThis.setTimeout
+     if(verifyBulkTimeout)globalThis.setTimeout=(fn,ms,...args)=>timer(fn,ms===8000?20:ms,...args)
+     let reply
+     try{reply=await megaOperationsResponse(req,db,bulkAction)}
+     finally{globalThis.setTimeout=timer}
+     assert.equal(reply.status,bulkReceipt===1?200:verifyBulkTimeout?503:422)
      return r.fulfill({status:reply.status,headers:Object.fromEntries(reply.headers),body:await reply.text()})
     }
     if(loc.origin===database&&method==='OPTIONS')return r.fulfill({status:204,headers:{'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}})
@@ -228,6 +234,41 @@ try{
    const paths=verifyAdminPayload?['/portals/administration/modules/notifications']:['/notifications','/portals/promotion/notifications']
    for(const path of paths){
     const url=origin+path+'?view=unread'
+    if(verifyBulkTimeout){
+     for(const action of ['read_all','dismiss_all']){
+      stage='bulk-row';bulkReceipt=null
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      const click=locator=>mobile?locator.tap():locator.click()
+      const title=inbox.getByRole('heading',{name:row.title,exact:true})
+      await title.waitFor()
+      const readsBefore=listReads, requestsBefore=bulkRequests.length
+      const result=page.waitForResponse(resp=>resp.url()===origin+'/api/migration/actions')
+      if(action==='read_all')await click(inbox.getByRole('button',{name:readAllCopy[locale],exact:true}))
+      else{
+       await click(remove)
+       await click(inbox.getByRole('button',{name:confirmCopy[locale],exact:true}))
+      }
+      const response=await result
+      assert.equal(response.status(),503)
+      assert.equal((await response.json()).code,'notification_inbox_write_unconfirmed')
+      const safeRetry=page.locator('[data-app-error]').getByRole('button',{name:retryLabel,exact:true})
+      await safeRetry.waitFor()
+      assert.equal(listReads,readsBefore)
+      assert.deepEqual(bulkRequests.slice(requestsBefore),[{p_action:action}])
+      const reread=page.waitForResponse(resp=>{
+       const target=new URL(resp.url())
+       return target.pathname==='/rest/v1/crew_notifications'&&target.searchParams.get('select')==='id,title,body,kind,link,read_at,created_at'
+      })
+      await click(safeRetry)
+      await reread
+      await title.waitFor()
+      assert.ok(listReads>readsBefore)
+      assert.deepEqual(bulkRequests.slice(requestsBefore),[{p_action:action}])
+      assert.equal(page.url(),url)
+     }
+     console.log('PASS stalled inbox actions recover without replay',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(verifySessionRecovery){
      const firstRead=listReads,firstWrite=writes
      stage='session-outage'
@@ -399,7 +440,8 @@ try{
      assert.equal(page.url(),url)
     }
    }
-   assert.ok(listReads>0&&samples>0)
+   if(verifyBulkTimeout){assert.ok(listReads>0);assert.equal(bulkRequests.length,paths.length*2)}
+   else assert.ok(listReads>0&&samples>0)
    assert.equal(writes,0)
    if(!before)console.log('PASS Actual notification inbox, scoped outages and removal visibility',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}

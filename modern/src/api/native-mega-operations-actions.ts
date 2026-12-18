@@ -7,7 +7,7 @@ import {confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirm
 import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure,type QrCreateQuery} from "../../../lib/qr-resource-registration.ts"
 import {archiveEventDocumentAndCleanup,EventDocumentArchiveUnconfirmed,eventDocumentArchiveUnconfirmedResponse} from "../../../lib/crew/event-document-write-confirmation.ts"
 import {assetMaintenanceTimestamp} from '../../../lib/administration/asset-maintenance-clock.ts'
-import {confirmedNotificationInboxCount,notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
+import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInboxWriteUnconfirmed,notificationInboxUnconfirmedResponse,requestNotificationInboxUpdate} from "../../../lib/notification-inbox-intent.ts"
 // Wave seven B: ten direct-table and post-RPC original admin/crew operations.
 // Source UI and server-side flag stay unchanged; real Main-QA writes disabled.
 import {z} from "zod"
@@ -152,7 +152,7 @@ export async function megaOperationsResponse(
    }
    case "markAllNotificationsRead":{
     const intent=notificationInboxIntent(fd)
-    const {data,error}=await client.rpc("upt_manage_own_notification_inbox",intent)
+    const {data,error}=await requestNotificationInboxUpdate(()=>client.rpc("upt_manage_own_notification_inbox",intent),req.signal)
     if(error||!confirmedNotificationInboxCount(data,intent))throw Error("Notification update rejected")
     return done()
    }
@@ -171,6 +171,7 @@ export async function megaOperationsResponse(
   }
   return failure(404,"unknown_action")
  }catch(error){
+  if(error instanceof NotificationInboxWriteUnconfirmed)return notificationInboxUnconfirmedResponse(req)
   if(error instanceof PlatformOperationFailure)return platformOperationFailure(req,error)
   if(error instanceof ChecklistItemMutationUnconfirmed)return checklistItemMutationUnconfirmed(req,error)
   if(error instanceof TaskRemovalUnconfirmed)return taskRemovalUnconfirmed(req)

@@ -149,6 +149,28 @@ test('Next inbox does not refresh or retry when the write count is unconfirmed',
  }
 })
 
+test('Next inbox stops waiting for a stalled receipt and does not refresh or replay',async()=>{
+ setup()
+ const calls=[]
+ let signal
+ const timer=globalThis.setTimeout
+ globalThis.setTimeout=(fn,ms,...args)=>timer(fn,ms===8000?10:ms,...args)
+ try{
+  state.db.rpc=(name,args)=>{
+   calls.push([name,args])
+   const hold=new Promise(()=>{})
+   return Object.assign(hold,{
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(value){signal=value;return this},
+   })
+  }
+  await assert.rejects(actions.markAllNotificationsRead(form({notification_action:'dismiss_all',confirm:'yes'})),/Controleer je inbox/)
+  assert.deepEqual(calls,[['upt_manage_own_notification_inbox',{p_action:'dismiss_all'}]])
+  assert.equal(signal?.aborted,true)
+  assert.deepEqual(state.effects,[])
+ }finally{globalThis.setTimeout=timer}
+})
+
 const start='2026-12-19T20:00:00+01:00',end='2026-12-20T05:30:00+01:00'
 const eventForm={...base,name:' Event with crew ',start_at:start,end_at:end,radius:'100',venue:' Stage ',address:' Fixture road ',latitude:'0',longitude:'4.52',max_joiners:'12'}
 const workplaceForm={...base,name:' Entrance ',default_shift_start:start,default_shift_end:end,minimum_staff:'1',target_staff:'2',maximum_staff:'4'}
