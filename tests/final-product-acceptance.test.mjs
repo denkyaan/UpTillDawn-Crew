@@ -31,12 +31,12 @@ test('final acceptance covers check-in work break checkout and governed timeshee
 test('final acceptance covers tasks inventory guestlist sales incidents and realtime collaboration',async()=>{
   const [tasks,inventory,guestlist,sales,chat,realtime]=await Promise.all([
     read('app/(app)/tasks/manager-page.tsx'),read('components/crew/inventory-panel.tsx'),read('components/crew/guestlist-entrance-client.tsx'),
-    read('components/crew/sales-register-client.tsx'),read('components/crew/chat-client.tsx'),read('components/realtime-refresh.tsx'),
+    read('components/crew/workplace-workspace.tsx'),read('components/crew/chat-client.tsx'),read('components/realtime-refresh.tsx'),
   ])
   assert.match(tasks,/task/i)
   assert.match(inventory,/RETOUR MELDEN/)
   assert.match(guestlist,/upt_guestlist_checkin/)
-  assert.match(sales,/VERKOCHT/)
+  assert.match(sales,/<StaffRegisterLive\b/)
   assert.match(chat,/postgres_changes/)
   assert.match(realtime,/postgres_changes/)
 })

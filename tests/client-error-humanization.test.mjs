@@ -8,7 +8,6 @@ test('client mutation surfaces humanize backend errors instead of rendering raw 
  const files=[
   'components/crew/qr-shift-request.tsx',
   'components/crew/guestlist-entrance-client.tsx',
-  'components/crew/sales-register-client.tsx',
  ]
  for(const file of files){
   const source=await read(file)

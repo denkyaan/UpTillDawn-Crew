@@ -7924,62 +7924,6 @@
     "handler": "onClick={()=>dialog.current?.close()}"
   },
   {
-    "file": "components/admin/personnel-portal-roles.tsx",
-    "line": 8,
-    "kind": "functie",
-    "label": "PersonnelPortalRoles",
-    "handler": "PersonnelPortalRoles"
-  },
-  {
-    "file": "components/admin/personnel-portal-roles.tsx",
-    "line": 24,
-    "kind": "h3",
-    "label": "Extra portaalrollen",
-    "handler": ""
-  },
-  {
-    "file": "components/admin/personnel-portal-roles.tsx",
-    "line": 26,
-    "kind": "button",
-    "label": "Goedkeuren",
-    "handler": "onClick={()=>update(\"approve\",a.portal as Portal,a.role)}"
-  },
-  {
-    "file": "components/admin/personnel-portal-roles.tsx",
-    "line": 26,
-    "kind": "button",
-    "label": "Intrekken",
-    "handler": "onClick={()=>update(\"revoke\",a.portal as Portal,a.role)}"
-  },
-  {
-    "file": "components/admin/personnel-portal-roles.tsx",
-    "line": 27,
-    "kind": "select",
-    "label": "Evenementen Promotie Administratie",
-    "handler": ""
-  },
-  {
-    "file": "components/admin/personnel-portal-roles.tsx",
-    "line": 27,
-    "kind": "select",
-    "label": "{roles[portal].map(([value,label])=> {label} )}",
-    "handler": ""
-  },
-  {
-    "file": "components/admin/personnel-portal-roles.tsx",
-    "line": 28,
-    "kind": "button",
-    "label": "Rol goedkeuren",
-    "handler": "onClick={()=>update(\"approve\")}"
-  },
-  {
-    "file": "components/admin/personnel-portal-roles.tsx",
-    "line": 28,
-    "kind": "button",
-    "label": "Extra rol toewijzen",
-    "handler": "onClick={()=>update(\"assign_approved\")}"
-  },
-  {
     "file": "components/admin/platform-ai-assistant.tsx",
     "line": 6,
     "kind": "functie",
@@ -11149,55 +11093,6 @@
     "kind": "button",
     "label": "{open?t(l,\"HANDLEIDING SLUITEN\",\"CLOSE GUIDE\",\"FERMER LE GUIDE\",\"HANDBUCH SCHLIESSEN\"):t(l,\"HANDLEIDING OPENEN\",\"OPEN GUIDE\",\"OUVRIR LE GUIDE\",\"HANDBUCH ÖFFNEN\")}",
     "handler": "onClick={()=>setOpen(v=>!v)}"
-  },
-  {
-    "file": "components/crew/sales-register-client.tsx",
-    "line": 21,
-    "kind": "functie",
-    "label": "SalesRegisterClient",
-    "handler": "SalesRegisterClient"
-  },
-  {
-    "file": "components/crew/sales-register-client.tsx",
-    "line": 61,
-    "kind": "button",
-    "label": "CASH",
-    "handler": "onClick={()=>setPayment('cash')}"
-  },
-  {
-    "file": "components/crew/sales-register-client.tsx",
-    "line": 62,
-    "kind": "button",
-    "label": "KAART",
-    "handler": "onClick={()=>setPayment('card')}"
-  },
-  {
-    "file": "components/crew/sales-register-client.tsx",
-    "line": 69,
-    "kind": "h2",
-    "label": "{kind==='merch'?'Merch':'Tokens / Kassa'}",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/sales-register-client.tsx",
-    "line": 77,
-    "kind": "h3",
-    "label": "{product.name}",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/sales-register-client.tsx",
-    "line": 84,
-    "kind": "input",
-    "label": "setQuantities(current=>({...current,[product.id]:Math.max(1,Number(event.target.value)||1)}))} className=\"rounded-xl border bg-background p-3 text-center font-black\" />",
-    "handler": ""
-  },
-  {
-    "file": "components/crew/sales-register-client.tsx",
-    "line": 94,
-    "kind": "button",
-    "label": "✓ VERKOCHT · {euro(product.sale_price_cents*quantity)}",
-    "handler": "onClick={()=>void sell(product)}"
   },
   {
     "file": "components/crew/shift-change-controls.tsx",
