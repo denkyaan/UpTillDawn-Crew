@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation'
 import {cookies} from 'next/headers'
 import { createClient } from '@/lib/supabase/crew-server'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
+import {dashboardOverviewRead,dashboardId,dashboardPeriod} from '@/lib/dashboard-overview-reads'
 import { ManagerOnly } from '@/components/auth/manager-only'
 import { AssignedEventOnly } from '@/components/auth/assigned-event-only'
 import { getCurrentUser } from '@/lib/actions/auth'
@@ -17,10 +18,10 @@ import {readDashboardResponsible,readDashboardStaff} from '@/lib/dashboard-live-
 
 export const dynamic = 'force-dynamic'
 
-function Card({ href, icon: Icon, title, value }: { href: string; icon: typeof CalendarDays; title: string; value: number }) {
+function Card({ href, icon: Icon, title, value }: { href: string; icon: typeof CalendarDays; title: string; value: number|null }) {
   return <Link href={href} className="block w-full rounded-2xl border border-border bg-card p-5" prefetch={false}>
     <div className="flex items-center justify-between"><Icon className="h-5 w-5 text-violet-400"/><ArrowRight className="h-4 w-4 text-muted-foreground"/></div>
-    <div className="mt-5 text-3xl font-black">{value}</div>
+    <div className="mt-5 text-3xl font-black">{value??'—'}</div>
     <div className="text-sm text-muted-foreground">{title}</div>
   </Link>
 }
@@ -35,11 +36,16 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
   const [eventsResult, shiftsResult, incidentsResult, membershipsResult, responsibleAssignmentsResult] = await boundedQueries([
     // Older rows cannot contribute to any of the dashboard's visible windows.
     // Filter them before PostgREST materializes and sends them to the Worker.
-    s.from('events').select('id,name,venue,start_at,end_at,status').neq('status','archived').gte('end_at',dashboardEarliestEventEnd(nowMs)).order('start_at', { ascending: true }),
-    s.from('shifts').select('id,workplace_id,event_id,scheduled_start,scheduled_end,response_status').eq('user_id', user.id).neq('status','cancelled').neq('response_status','declined').gte('scheduled_end',nowDate.toISOString()).order('scheduled_start', { ascending: true }),
-    s.from('incidents').select('id,event_id,workplace_id').neq('status', 'resolved'),
-    s.from('event_members').select('event_id,event_role').eq('user_id', user.id),
-    s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id', user.id),
+    dashboardOverviewRead(signal=>s.from('events').select('id,name,venue,start_at,end_at,status').neq('status','archived').gte('end_at',dashboardEarliestEventEnd(nowMs)).order('start_at', { ascending: true }).retry(false).abortSignal(signal),
+      event=>dashboardId(event.id)&&typeof event.name==='string'&&dashboardPeriod(event.start_at,event.end_at),event=>event.id),
+    dashboardOverviewRead(signal=>s.from('shifts').select('id,workplace_id,event_id,scheduled_start,scheduled_end,response_status').eq('user_id', user.id).neq('status','cancelled').neq('response_status','declined').gte('scheduled_end',nowDate.toISOString()).order('scheduled_start', { ascending: true }).retry(false).abortSignal(signal),
+      shift=>dashboardId(shift.id)&&dashboardId(shift.event_id)&&dashboardId(shift.workplace_id)&&dashboardPeriod(shift.scheduled_start,shift.scheduled_end),shift=>shift.id),
+    dashboardOverviewRead(signal=>s.from('incidents').select('id,event_id,workplace_id').neq('status', 'resolved').retry(false).abortSignal(signal),
+      incident=>dashboardId(incident.id)&&(incident.event_id===null||dashboardId(incident.event_id))&&(incident.workplace_id===null||dashboardId(incident.workplace_id)),incident=>incident.id),
+    dashboardOverviewRead(signal=>s.from('event_members').select('event_id,event_role').eq('user_id', user.id).retry(false).abortSignal(signal),
+      member=>dashboardId(member.event_id),member=>member.event_id),
+    dashboardOverviewRead(signal=>s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id', user.id).retry(false).abortSignal(signal),
+      assignment=>dashboardId(assignment.event_id)&&dashboardId(assignment.workplace_id),assignment=>assignment.event_id+':'+assignment.workplace_id),
   ],3)
 
 
@@ -71,7 +77,7 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
   const activeResponsibleAssignments=responsibleAssignments
     .filter(assignment=>activeEventIds.has(assignment.event_id))
   const activeResponsibleWorkplaces=new Set(activeResponsibleAssignments.map(assignment=>assignment.workplace_id))
-  const hasActiveIncidentContext = current.role === 'responsible_lead' && activeResponsibleAssignments.length>0
+  const hasActiveIncidentContext = !incidentsResult.error&&current.role === 'responsible_lead' && activeResponsibleAssignments.length>0
   const activeIncidentCount = (incidentsResult.data || []).filter(incident =>
     Boolean(
       incident.event_id
@@ -100,7 +106,15 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
   const actionText=action?dashboardActionCopy[locale][action.kind]:null
   const upcomingEvents=events.filter(event=>Date.parse(event.end_at)>=nowMs)
 
-  return <>{hasLoadError && <p className="rounded-xl border border-amber-500/40 p-4">Een deel van de realtime gegevens is tijdelijk niet beschikbaar. De beschikbare onderdelen blijven bruikbaar.</p>}
+  const recovery={
+    nl:['Niet alle gegevens konden worden geladen. De beschikbare onderdelen blijven bruikbaar.','Opnieuw proberen'],
+    fr:['Certaines données n’ont pas pu être chargées. Le reste reste disponible.','Réessayer'],
+    en:['Some information could not be loaded. The available sections still work.','Try again'],
+    de:['Einige Daten konnten nicht geladen werden. Die verfügbaren Bereiche bleiben nutzbar.','Erneut versuchen'],
+  }[locale]
+  return <>{hasLoadError && <div role="status" data-dashboard-overview-recovery data-no-translate className="flex flex-wrap gap-3 rounded-xl border border-amber-500/40 p-4">
+    <p>{recovery[0]}</p><Link href="/" replace prefetch={false} className="font-bold underline">{recovery[1]}</Link>
+  </div>}
     {action&&actionText&&<section data-next-action={action.kind} className="rounded-2xl border border-violet-500/40 bg-violet-500/5 p-5">
       <p className="text-xs font-bold uppercase tracking-widest text-violet-400">{dashboardActionCopy[locale].heading}</p>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-4">
@@ -111,8 +125,8 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
       </div>
     </section>}
     <section className="grid gap-4 md:grid-cols-3">
-      <Card href="/events" icon={CalendarDays} title="Evenementen" value={upcomingEvents.length}/>
-      <AssignedEventOnly available={hasEventAssignment}><Card href="/workplaces" icon={Clock3} title="Werkplaatsen & shifts" value={shifts.length}/></AssignedEventOnly>
+      <Card href="/events" icon={CalendarDays} title="Evenementen" value={eventsResult.error?null:upcomingEvents.length}/>
+      <AssignedEventOnly available={hasEventAssignment}><Card href="/workplaces" icon={Clock3} title="Werkplaatsen & shifts" value={shiftsResult.error?null:shifts.length}/></AssignedEventOnly>
       {hasActiveIncidentContext && <ManagerOnly><Card href="/incidents" icon={AlertTriangle} title="Open incidenten" value={activeIncidentCount}/></ManagerOnly>}
     </section>
     {current.role==='staff'&&hasEventAssignment&&<details className="space-y-3 rounded-2xl border bg-card p-4"><summary className="cursor-pointer font-bold">Mijn evenement · Meer functies</summary>
@@ -156,7 +170,7 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
     <section>
       <h2 className="mb-3 text-lg font-bold">Komende evenementen</h2>
       <div className="grid gap-3">
-        {upcomingEvents.length ? upcomingEvents.slice(0, 3).map(event => <Link href="/events" key={event.id} className="flex items-center justify-between rounded-2xl border border-border bg-card p-4" prefetch={false}><div><div className="font-bold">{event.name}</div><div className="flex gap-2 text-sm text-muted-foreground"><MapPin className="h-4 w-4"/>{event.venue || 'Locatie nog niet ingesteld'}</div></div><ArrowRight className="h-5 w-5"/></Link>) : <div className="rounded-2xl border border-dashed p-8 text-center text-muted-foreground">Geen evenementen beschikbaar.</div>}
+        {eventsResult.error?null:upcomingEvents.length ? upcomingEvents.slice(0, 3).map(event => <Link href="/events" key={event.id} className="flex items-center justify-between rounded-2xl border border-border bg-card p-4" prefetch={false}><div><div className="font-bold">{event.name}</div><div className="flex gap-2 text-sm text-muted-foreground"><MapPin className="h-4 w-4"/>{event.venue || 'Locatie nog niet ingesteld'}</div></div><ArrowRight className="h-5 w-5"/></Link>) : <div className="rounded-2xl border border-dashed p-8 text-center text-muted-foreground">Geen evenementen beschikbaar.</div>}
       </div>
     </section>
 </>
