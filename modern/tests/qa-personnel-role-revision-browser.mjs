@@ -34,7 +34,8 @@ const routes={admin:'/personnel?user='+personId,administration:'/portals/adminis
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,copy] of Object.entries(personnelRoleRecoveryCopy))for(const mobile of [false,true])for(const [workspace,path] of Object.entries(routes)){
+ const matrix=Object.entries(personnelRoleRecoveryCopy).flatMap(([locale,copy])=>[false,true].flatMap(mobile=>Object.entries(routes).map(([workspace,path])=>({locale,copy,mobile,workspace,path}))))
+ async function check({locale,copy,mobile,workspace,path}){
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
@@ -130,5 +131,12 @@ try{
    assert.deepEqual(pageErrors,[])
    console.log('PASS role revision: incomplete read, stale or uncertain save, same-portal reload, confirmed save',workspace,locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
+ }
+ // Each case owns its context and simulated database rows. Bound the lanes
+ // so slower runners are not saturated and drain both before teardown.
+ for(let i=0;i<matrix.length;i+=2){
+  const results=await Promise.allSettled(matrix.slice(i,i+2).map(check))
+  const failure=results.find(result=>result.status==='rejected')
+  if(failure)throw failure.reason
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

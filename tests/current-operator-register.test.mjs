@@ -29,6 +29,5 @@ test('incomplete workplace cards and partial receipts cannot advertise a cashier
  }
  const {workSessionId,...withoutSession}=scope
  assert.deepEqual(readCurrentOperatorRegister(expected,{...withoutSession,workSession:workSessionId}),{status:'unavailable'})
- const {workplaceId,...withoutWorkplace}=scope
- assert.deepEqual(readCurrentOperatorRegister(expected,{...withoutWorkplace,workplaceId:'not-yet-confirmed'}),{status:'unavailable'})
+ assert.deepEqual(readCurrentOperatorRegister(expected,{...scope,workplaceId:'not-yet-confirmed'}),{status:'unavailable'})
 })
