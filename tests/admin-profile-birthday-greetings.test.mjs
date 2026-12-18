@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
 test('admin profile policy and birthday automation stay wired together', async () => {
-  const [profile,settings,chat,chatPage,runtime,push,migration,personalizedMigration,variedMigration]=await Promise.all([
+  const [profile,settings,settingsRead,chat,chatPage,runtime,push,migration,personalizedMigration,variedMigration]=await Promise.all([
     readFile(new URL('../components/crew/profile-form.tsx',import.meta.url),'utf8'),
     readFile(new URL('../app/(app)/settings/page.tsx',import.meta.url),'utf8'),
+    readFile(new URL('../lib/own-profile-settings-read.ts',import.meta.url),'utf8'),
     readFile(new URL('../components/crew/chat-client.tsx',import.meta.url),'utf8'),
     readFile(new URL('../app/(app)/chat/page.tsx',import.meta.url),'utf8'),
     readFile(new URL('../lib/ui-translation-runtime.ts',import.meta.url),'utf8'),
@@ -17,7 +18,8 @@ test('admin profile policy and birthday automation stay wired together', async (
 
   assert.ok(settings.includes("const isAdminProfile=current?.realRole==='admin'"))
   assert.ok(settings.includes("isAdminProfile={isAdminProfile}"))
-  assert.ok(settings.includes("const workplaceReadFailed=!isAdminProfile&&"))
+  assert.match(settings,/await readOwnProfileSettings\(s,user\.id,isAdminProfile,isAdmin\)/)
+  assert.ok(settingsRead.includes("const workplaceReadFailed=!isAdminProfile&&"))
   assert.ok(profile.includes("!isAdminProfile&&<AddressAutocomplete"))
   assert.ok(profile.includes("name=\"preferred_workplace\" required"))
   assert.ok(profile.includes("Voor- en achternaam"))

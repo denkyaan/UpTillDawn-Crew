@@ -9,6 +9,9 @@ test('push settings belong to management instead of the notification feed',async
 })
 test('God Mode management navigation is visible only for owner RPC',async()=>{
  const settings=await readFile(new URL('../app/(app)/settings/page.tsx',import.meta.url),'utf8')
- assert.match(settings,/rpc\('upt_current_is_owner'\)/)
+ const reads=await readFile(new URL('../lib/own-profile-settings-read.ts',import.meta.url),'utf8')
+ assert.match(settings,/await readOwnProfileSettings\(s,user\.id,isAdminProfile,isAdmin\)/)
+ assert.match(reads,/showOwnerCard\?bounded\(signal=>db\.rpc\('upt_current_is_owner'\)/)
+ assert.match(reads,/isOwner:!owner\?\.error&&owner\?\.data===true/)
  assert.match(settings,/isOwner===true&&<AdminCard href="\/god-mode\/login"/)
 })

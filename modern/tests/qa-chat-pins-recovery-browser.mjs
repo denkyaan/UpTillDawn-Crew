@@ -117,6 +117,7 @@ try{
     assert.deepEqual(query,[{p_message:messageId,p_pinned:true}])
     assert.equal(page.url(),target)
     assert.deepEqual(writes,[])
+    await evidence?.finish(page)
     console.log('PASS pin outage and exact confirmation without replay',locale,width)
    }finally{await ctx.close()}
   }))

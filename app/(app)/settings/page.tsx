@@ -1,3 +1,4 @@
+import {readOwnProfileSettings} from '@/lib/own-profile-settings-read'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/crew-server'
 import { ProfileReadFeedback } from '@/components/crew/profile-read-feedback'
@@ -16,21 +17,9 @@ export default async function Page(){
   const [{data:{user}},current,locale]=await Promise.all([s.auth.getUser(),getCurrentUser(),requestUiLocale()])
   if(!user)return null
 
-  const [{data,error},{data:preference,error:preferenceError},{data:workplaceOptions,error:optionsError}]=await Promise.all([
-    s.rpc('upt_own_profile_details'),
-    s.rpc('upt_own_workplace_preference'),
-    s.rpc('upt_profile_workplace_options'),
-  ])
-  const profile=data?.[0]
   const isAdminProfile=current?.realRole==='admin'
-  const workplaceReadFailed=!isAdminProfile&&(Boolean(preferenceError)||Boolean(optionsError)||!Array.isArray(workplaceOptions))
-  let photoUrl:string|null=null
-  if(profile?.profile_photo_url){
-    const {data:signed}=await s.storage.from('profile-photos').createSignedUrl(profile.profile_photo_url,300)
-    photoUrl=signed?.signedUrl||null
-  }
   const isAdmin=current?.isAdmin===true
-  const {data:isOwner}=await s.rpc('upt_current_is_owner')
+  const {profile,workplaceReadFailed,photoUrl,preferredWorkplaceId,workplaceOptions,isOwner}=await readOwnProfileSettings(s,user.id,isAdminProfile,isAdmin)
 
   return <main className="mx-auto max-w-6xl space-y-6 p-5 pb-28">
     <header>
@@ -52,10 +41,10 @@ export default async function Page(){
 
     <section className="rounded-2xl border p-4">
       <div className="mb-4"><h2 className="text-xl font-black">Mijn profiel</h2><p className="text-sm text-muted-foreground">{profile?.email||user.email}</p></div>
-      {error||!profile
+      {!profile
         ? <ProfileReadFeedback locale={locale} reason="profile"/>
         : workplaceReadFailed ? <ProfileReadFeedback locale={locale} reason="workplace"/>
-        : <ProfileForm locale={locale} id={user.id} initial={profile} photoUrl={photoUrl} preferredWorkplaceId={preference||null} workplaceOptions={(workplaceOptions||[]).map(option=>({id:option.id,name:option.name}))} isAdminProfile={isAdminProfile}/>}
+        : <ProfileForm locale={locale} id={user.id} initial={profile} photoUrl={photoUrl} preferredWorkplaceId={preferredWorkplaceId} workplaceOptions={workplaceOptions} isAdminProfile={isAdminProfile}/>}
     </section>
 
     <PushNotificationSettings locale={locale}/>
