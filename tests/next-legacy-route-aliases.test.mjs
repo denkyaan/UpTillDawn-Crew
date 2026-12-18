@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {registerHooks} from 'node:module'
+import {registerHooks,stripTypeScriptTypes} from 'node:module'
 import {readFileSync} from 'node:fs'
 
 const aliases=[
@@ -13,10 +13,13 @@ const aliases=[
  ['app/(app)/shifts/page.tsx','/workplaces'],
 ]
 const urls=new Set(aliases.map(([path])=>new URL('../'+path,import.meta.url).href))
+const invoiceUrl=new URL('../app/(app)/admin/management/invoices/%5Bid%5D/page.tsx',import.meta.url).href
 const stub=source=>({url:'data:text/javascript,'+encodeURIComponent(source),shortCircuit:true})
 const scope=Symbol.for('upt-route-alias-fixture')
 const hooks=registerHooks({
  resolve(id,context,next){
+  if(context.parentURL===invoiceUrl&&id==='@/app/(app)/portals/administration/modules/invoices/[id]/page')
+   return stub('export default async ({params,adminTool})=>({id:(await params).id,adminTool})')
   if(urls.has(context.parentURL)){
    if(id==='next/navigation')return stub('export const redirect=destination=>{throw Object.assign(new Error("route redirect"),{destination})}')
    if(id==='@/lib/actions/auth')return stub('export const getCurrentUser=async()=>globalThis[Symbol.for("upt-route-alias-fixture")]')
@@ -26,11 +29,13 @@ const hooks=registerHooks({
  load(url,context,next){
   // These redirect-only TSX files contain plain JavaScript. Keep the exact
   // source and file URL so coverage reports the executed original lines.
+  if(url===invoiceUrl)return {format:'module',source:stripTypeScriptTypes(readFileSync(new URL(url),'utf8')),shortCircuit:true}
   if(urls.has(url))return {format:'module',source:readFileSync(new URL(url),'utf8'),shortCircuit:true}
   return next(url,context)
  },
 })
-const pages=await Promise.all(aliases.map(([path])=>import(new URL('../'+path,import.meta.url).href))).finally(()=>hooks.deregister())
+const [pages,invoice]=await Promise.all([Promise.all(aliases.map(([path])=>import(new URL('../'+path,import.meta.url).href))),
+ import(invoiceUrl)]).finally(()=>hooks.deregister())
 
 for(const [i,[path,destination]] of aliases.entries()){
  if(path.includes('/shifts/'))continue
@@ -46,4 +51,11 @@ test('the legacy shifts route opens workplaces only for a signed session',async 
  assert.equal(await shifts(),null)
  globalThis[scope]={id:'fixture-person'}
  await assert.rejects(shifts(),error=>error.destination==='/workplaces')
+})
+
+
+test('Admin invoice detail keeps the shared invoice view in Admin, with the original selected invoice',async()=>{
+ const id='aa7a7f34-3850-45e8-90d8-6bdd49c08ca0'
+ assert.deepEqual(await invoice.default({params:Promise.resolve({id})}),{id,adminTool:true})
+ assert.equal(invoice.dynamic,'force-dynamic')
 })

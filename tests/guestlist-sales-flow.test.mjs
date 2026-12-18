@@ -105,9 +105,12 @@ test('navigation exposes guestlist while Sales remains admin-only',async()=>{
   assert.match(roles,/navRule\("admin","sales","Sales"/)
   assert.equal(featureForShellPath('/guestlist'), 'guestlist')
   assert.equal(featureForShellPath('/sales'), 'sales')
-  assert.match(layout,/guestlist:showGuestlist/)
-  assert.match(layout,/const showSales=Boolean\(isAdmin\)&&feature\("sales",true\)/)
-  assert.match(layout,/sales:showSales/)
+  assert.match(layout,/guestlist:feature\("guestlist",Boolean\(isAdmin\)\|\|context\.assignedEvent\)/)
+  assert.match(layout,/sales:Boolean\(isAdmin\)&&feature\("sales",true\)/)
+  for(const component of ["MobileBottomNav","AppSidebar"]){
+    assert.ok(layout.includes("<"+component+" {...navProps}"))
+  }
+  assert.match(layout,/featureLabels:labels,featureVisibility/)
 })
 
 

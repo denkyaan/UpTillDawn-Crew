@@ -25,7 +25,8 @@ test('unassigned Staff can view Tasks landing without bypassing configured role 
  assert.ok(staffRoute.includes("if(user.role==='staff')return <LazyStaffTasks"))
  assert.ok(managerRoute.includes("await getCurrentUser()"))
  assert.ok(managerRoute.includes("ManagerOnly"))
- assert.ok(shell.includes('ruleMap.get("tasks")?.visible===true'))
+ assert.match(shell,/const taskRule=ruleMap\.get\("tasks"\)/)
+ assert.match(shell,/taskRule\?\.visible===true&&taskRule\.enabled===true&&taskRule\.condition_key==="shift_active"/)
 
 })
 test('full shell must hydrate and loading fallback provides safe authenticated links',()=>{
