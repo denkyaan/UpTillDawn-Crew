@@ -2,6 +2,7 @@
 import {useId,useState} from "react"
 import {AdministrationAiBookingNotes} from "@/components/administration/administration-ai-booking-notes"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
+import {withRequestDeadline} from "@/lib/request-deadline"
 const copy={
  nl:{title:"Administratieve AI-assistent",description:"Stel vragen over administratie en opvolging. De assistent voert geen wijzigingen of betalingen uit.",placeholder:"Wat vraagt vandaag mijn aandacht?",send:"Vraag stellen",busy:"Bezig…",error:"De AI-assistent is momenteel niet beschikbaar.",empty:"Geen antwoord ontvangen.",clear:"Gesprek wissen",invalid:"Controleer je vraag en probeer opnieuw."},
  fr:{title:"Assistant IA administratif",description:"Posez vos questions administratives. L'assistant ne modifie rien et n'effectue aucun paiement.",placeholder:"Que dois-je traiter aujourd'hui ?",send:"Envoyer",busy:"En cours…",error:"L'assistant IA est indisponible.",empty:"Aucune réponse reçue.",clear:"Effacer la conversation",invalid:"Vérifiez votre question et réessayez."},
@@ -26,8 +27,11 @@ export function AdministrationAiChat({locale,initialBookingId,compact=false}:{lo
   if(!value||busy)return
   setBusy(true);setError("")
   try{
-   const response=await fetch("/api/administration/assistant",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:value,locale,history:history.slice(-8)})})
-   const payload=await response.json().catch(()=>({})) as {answer?:string;error?:string}
+   const {response,payload}=await withRequestDeadline(25_000,async signal=>{
+    const response=await fetch("/api/administration/assistant",{method:"POST",cache:"no-store",signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({message:value,locale,history:history.slice(-8)})})
+    const payload=await response.json().catch(()=>({})) as {answer?:string;error?:string}
+    return {response,payload}
+   })
    if(response.ok&&typeof payload.answer==="string"&&payload.answer.trim()){setHistory(previous=>[...previous,{role:"user" as const,content:value},{role:"assistant" as const,content:payload.answer!}].slice(-20));setMessage("")}
    else setError(response.status===400?t.invalid:t.error)
   }catch{setError(t.error)}finally{setBusy(false)}
