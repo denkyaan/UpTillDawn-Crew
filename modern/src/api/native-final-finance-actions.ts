@@ -87,15 +87,15 @@ function line(fd:FormData){
  if(!values)throw Error("Invalid invoice line")
  return values
 }
-async function draft(db:MegaDb,doc:string,select="id,status"){
- const {data,error}=await db.from("admin_financial_documents").select(select.startsWith("id,")?select:"id,"+select)
-  .eq("id",doc).maybeSingle()
+async function draft(db:MegaDb,doc:string,parent:AbortSignal,select="id,status"){
+ const {data,error}=await withRequestDeadline(6000,signal=>db.from("admin_financial_documents")
+  .select(select.startsWith("id,")?select:"id,"+select).eq("id",doc).retry(false).abortSignal(signal).maybeSingle(),parent)
  if(error||data?.id!==doc||data.status!=="draft")throw Error("Draft only")
  return data
 }
-async function party(db:MegaDb,id:string,kind:string){
- const {data,error}=await db.from("admin_counterparties").select("id,kind,payment_terms_days")
-  .eq("id",id).maybeSingle()
+async function party(db:MegaDb,id:string,kind:string,parent:AbortSignal){
+ const {data,error}=await withRequestDeadline(6000,signal=>db.from("admin_counterparties")
+  .select("id,kind,payment_terms_days").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),parent)
  if(error||data?.id!==id||kind==="sales_invoice"&&!["customer","both"].includes(data.kind)||
   kind==="purchase_invoice"&&!["supplier","both"].includes(data.kind))
   throw Error("Counterparty not permitted")
@@ -214,7 +214,8 @@ export async function finalFinanceResponse(
    }
    case "addInvoiceLine":case "updateInvoiceLine":case "removeInvoiceLine":{
     const doc=uuid(fd.get("document_id"))
-    await draft(client,doc)
+    await draft(client,doc,req.signal)
+    req.signal.throwIfAborted()
     if(name==="addInvoiceLine"){
      const id=crypto.randomUUID(),fields=line(fd)
      return draftWriteResult(await confirmFinanceWrite(id,()=>client.from("admin_financial_lines").insert({id,document_id:doc,...fields}).select("id")))
@@ -236,14 +237,15 @@ export async function finalFinanceResponse(
    }
    case "updateDraftCounterparty":{
     const doc=uuid(fd.get("document_id")),partyId=str(fd,"counterparty_id")
-    const existing=await draft(client,doc,"kind,status,issue_date")
+    const existing=await draft(client,doc,req.signal,"kind,status,issue_date")
     const useTerms=fd.get("use_payment_terms")==="on"
     if(useTerms&&(!partyId||!existing.issue_date||
       !["sales_invoice","purchase_invoice"].includes(existing.kind)))return error()
     if(useTerms&&!isDate(existing.issue_date))return error()
-    const p=partyId?await party(client,uuid(partyId),existing.kind):null
+    const p=partyId?await party(client,uuid(partyId),existing.kind,req.signal):null
     if(useTerms&&!p)throw Error('Counterparty required for payment terms')
     const due=useTerms?datesWithTerms(existing.issue_date,p!.payment_terms_days):undefined
+    req.signal.throwIfAborted()
     return draftWriteResult(await confirmFinanceWrite(doc,()=>client.from("admin_financial_documents")
      .update({counterparty_id:partyId?uuid(partyId):null,...(useTerms?{due_date:due}:{} )})
      .eq("id",doc).eq("status","draft").select("id")))
@@ -254,12 +256,13 @@ export async function finalFinanceResponse(
     if(!isDate(issue)||!isDate(due)||due&&(!issue||due<issue))return error()
     if(fd.get("use_payment_terms")==="on"){
      if(!issue)return error()
-     const existing=await draft(client,doc,"kind,counterparty_id,status")
+     const existing=await draft(client,doc,req.signal,"kind,counterparty_id,status")
      if(!["sales_invoice","purchase_invoice"].includes(existing.kind)||
        !existing.counterparty_id)return error()
-     const p=await party(client,uuid(existing.counterparty_id),existing.kind)
+     const p=await party(client,uuid(existing.counterparty_id),existing.kind,req.signal)
      due=datesWithTerms(issue,p.payment_terms_days)
     }
+    req.signal.throwIfAborted()
     return draftWriteResult(await confirmFinanceWrite(doc,()=>client.from("admin_financial_documents")
      .update({issue_date:issue||null,due_date:due||null})
      .eq("id",doc).eq("status","draft").select("id")))

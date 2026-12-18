@@ -11,8 +11,8 @@ const mocks={
  'server-only':'',
  'next/navigation':"export function redirect(location){throw Object.assign(Error('fixture redirect'),{location})}",
  'next/cache':"export const revalidatePath=()=>{}",
- '@/lib/actions/auth':"export const getCurrentUser=async()=>({id:'71000000-0000-4000-8000-000000000022',approved:true,realIsAdmin:true,role:'admin',isAdmin:true})",
- '@/lib/portal-access-server':"export async function currentPortalAssignments(){throw Error('fixture: unexpected role lookup')}",
+ '@/lib/actions/auth':"export const getCurrentUser=async()=>globalThis.__financeAccessFixture ? globalThis.__financeAccessFixture.user : ({id:'71000000-0000-4000-8000-000000000022',approved:true,realIsAdmin:true,role:'admin',isAdmin:true})",
+ '@/lib/portal-access-server':"export async function currentPortalAssignments(){if(globalThis.__financeAccessFixture)return globalThis.__financeAccessFixture.assignments();throw Error('fixture: unexpected role lookup')}",
  '@/lib/supabase/crew-server':"export const createClient=async()=>globalThis.__financeContactFixture",
 }
 const hooks=registerHooks({resolve(id,context,next){
@@ -451,6 +451,96 @@ test('Original approval distinguishes an unavailable draft, a replaced draft and
     assert.equal(payload.approved_by,party)
     assert.equal(payload.status,'approved')
    }
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+test('Original Finance separates signed Administration review from Admin decisions and assignment outage',async()=>{
+ const accepted={portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}
+ for(const [mode,workspace,status,target] of [
+  ['signed-out','office','review','/login'],
+  ['blocked','office','review','/portals'],
+  ['assigned','admin','review','/unauthorized'],
+  ['unavailable','office','review',null],
+  ['revoked','office','review','/portals'],
+  ['assigned','office','approved',office+'?error=1'],
+  ['assigned','office','review',office],
+ ]){
+  const record=mode==='revoked'?{...accepted,revoked_at:'2026-03-03T00:00:00Z'}:accepted
+  const attempts=[],writes=[]
+  globalThis.__financeAccessFixture={
+   user:mode==='signed-out'?null:{id:party,approved:true,account_blocked:mode==='blocked',
+    role:'staff',isAdmin:false,realIsAdmin:false,isOwner:false},
+   async assignments(){attempts.push('assignments');return mode==='unavailable'?{data:null,error:{code:'FETCH_ERROR'}}:{data:[record],error:null}}
+  }
+  globalThis.__financeContactFixture={
+   auth:{getUser:async()=>({data:{user:{id:party}}})},
+   from(table){
+    assert.equal(mode==='assigned'&&workspace==='office'&&status==='review',true,'No document before authorization')
+    assert.equal(table,'admin_financial_documents')
+    const q={select:()=>q,eq:()=>q,abortSignal:()=>q,retry(value){assert.equal(value,false);return q},
+     async maybeSingle(){return {data:{id:party,status:'draft'},error:null}},
+     update(payload){writes.push(payload);return q},
+     then(resolve,reject){return Promise.resolve({data:[{id:party,status:'review'}],error:null}).then(resolve,reject)}
+    }
+    return q
+   },
+  }
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,status}))fd.set(key,value)
+  try{
+   await assert.rejects(handlers.updateFinancialStatus(fd),target===null?{message:'Administration access temporarily unavailable'}:{location:target})
+   assert.equal(attempts.length,['assigned','revoked','unavailable'].includes(mode)&&workspace==='office'?1:0)
+   assert.deepEqual(writes,target===office?[{status:'review'}]:[])
+  }finally{
+   delete globalThis.__financeContactFixture
+   delete globalThis.__financeAccessFixture
+  }
+ }
+})
+
+test('Original ledger distinguishes exact prior receipts, unavailable balance and contradictory retries',async()=>{
+ const paidOn='2026-12-01'
+ const stored={id:other,document_id:party,amount:'12.00',paid_on:paidOn,bank_reference:null}
+ for(const [mode,expected] of [
+  ['existing',''],['different','?error=1'],['firstUnavailable','?paymentUnconfirmed=1'],
+  ['unavailable','?paymentUnconfirmed=1'],['unavailableButSaved',''],['overBalance','?error=1'],
+  ['overBalanceButSaved',''],['malformedAmount','?error=1'],['invalidCalendarDate','?error=1'],
+ ]){
+  let receipts=0
+  const calls=[]
+  globalThis.__financeContactFixture={from(table){
+   let fields=''
+   const q={select(value){fields=value;return q},eq:()=>q,in:()=>q,limit:()=>q,
+    retry(on){assert.equal(on,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    async maybeSingle(){
+     if(table==='admin_financial_documents'){
+      calls.push('balance')
+      return {data:{id:party,kind:'sales_invoice',status:'issued',gross_amount:
+       mode.startsWith('unavailable')?'not-a-number':'10.00'},error:null}
+     }
+     receipts++
+     if(mode==='firstUnavailable')return {data:null,error:{code:'FETCH_ERROR'}}
+     if(mode==='existing'||receipts===2&&mode.endsWith('ButSaved'))return {data:stored,error:null}
+     if(mode==='different')return {data:{...stored,amount:'12.01'},error:null}
+     return {data:null,error:null}
+    },
+    insert:()=>assert.fail('A replay or unverified balance may never insert a payment'),
+    then(resolve,reject){
+     assert.ok(['amount','gross_amount'].includes(fields))
+     return Promise.resolve({data:[],count:0,error:null}).then(resolve,reject)
+    }
+   };return q
+  }}
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:'office',document_id:party,payment_id:other,
+   amount:mode==='malformedAmount'?'12.001':'12.00',paid_on:mode==='invalidCalendarDate'?'2026-02-30':paidOn}))fd.set(key,value)
+  try{
+   await assert.rejects(handlers.recordFinancialPayment(fd),{location:office+expected})
+   const noReads=['malformedAmount','invalidCalendarDate'].includes(mode)
+   const early=['existing','different','firstUnavailable'].includes(mode)
+   assert.equal(receipts,noReads?0:early?1:2)
+   assert.equal(calls.length,noReads||early?0:1)
   }finally{delete globalThis.__financeContactFixture}
  }
 })

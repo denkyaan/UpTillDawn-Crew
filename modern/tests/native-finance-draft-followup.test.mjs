@@ -388,3 +388,35 @@ test('interrupted reminder approval cannot read the invoice or save after the us
  assert.equal(f.reads.some(([table])=>table==='admin_financial_documents'),false)
  assert.deepEqual(f.changes,[])
 })
+
+test('leaving an invoice edit cancels the exact draft or counterparty lookup before any save',async()=>{
+ const paths=[
+  ['addInvoiceLine','admin_financial_documents',{description:'Fixture line',quantity:'1',unit_price:'3.50',vat_rate:'0'}],
+  ['updateInvoiceLine','admin_financial_documents',{line_id:line,description:'Fixture line',quantity:'1',unit_price:'3.50',vat_rate:'0'}],
+  ['removeInvoiceLine','admin_financial_documents',{line_id:line}],
+  ['updateDraftCounterparty','admin_counterparties',{counterparty_id:party}],
+  ['updateInvoiceDates','admin_counterparties',{issue_date:'2028-02-28',use_payment_terms:'on'}],
+ ]
+ for(const [action,blocked,fields] of paths){
+  const controller=new AbortController(),f=fixture()
+  const entered=Promise.withResolvers(),hold=Promise.withResolvers()
+  const original=f.db.from
+  let signal,attempts=0
+  f.db.from=table=>{
+   const query=original(table)
+   if(table!==blocked)return query
+   const complete=query.maybeSingle,abort=query.abortSignal
+   query.abortSignal=value=>{signal=value;return abort(value)}
+   query.maybeSingle=async()=>{attempts++;entered.resolve();await hold.promise;return complete()}
+   return query
+  }
+  const reply=run(f,action,{document_id:doc,...fields},200,controller.signal)
+  await entered.promise
+  controller.abort()
+  hold.resolve()
+  assert.deepEqual(await reply,{redirect:base+'?error=1'},action)
+  assert.ok(signal?.aborted,action)
+  assert.equal(attempts,1,action)
+  assert.deepEqual(f.changes,[],action)
+ }
+})
