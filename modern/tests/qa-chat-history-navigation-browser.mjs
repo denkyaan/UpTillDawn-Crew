@@ -27,13 +27,13 @@ const {outputFiles:[bundle]}=await build({bundle:true,minify:true,absWorkingDir:
    '@/lib/browser-live-translation':'export const liveTranslateText=async text=>text',
    '@/lib/supabase/crew-client':`
     const pinned="${old}",missing="${missing}",room="${channel}",tail="${tail}",uid="${uid}",time="${pageTime}"
-    const row=(id,body,created_at,reply_to_message_id=null)=>({id,body,created_at,reply_to_message_id,channel_id:room,sender_id:uid,mentioned_user_ids:[]})
+    const row=(id,body,created_at,reply_to_message_id=null)=>({id,body,content:null,moderated_at:null,created_at,reply_to_message_id,channel_id:room,sender_id:uid,mentioned_user_ids:[]})
     const historic=row(pinned,${JSON.stringify(body)},"2026-12-11T01:00:00.000001+00:00")
     const page=[...Array.from({length:99},(_,i)=>row("m-"+i,"Historie "+i,time,i===1?pinned:null)),row(tail,"Oudste zichtbare bericht",time)]
     const oldSibling=row("older-sibling","Even oud bericht net onder de paginagrens",time)
     function q(table){
      let id,within,inIds,older;
-     const b={select:()=>b,order:()=>b,limit:()=>b,abortSignal:()=>b,
+     const b={select:()=>b,retry:()=>b,order:()=>b,limit:()=>b,abortSignal:()=>b,
       eq:(key,v)=>{if(key==="id")id=v;if(key==="channel_id")within=v;return b},
       in:(key,v)=>{if(key==="id")inIds=v;return b},
       or:filter=>{older=filter;window.historyCursor=filter;return b},
@@ -41,7 +41,7 @@ const {outputFiles:[bundle]}=await build({bundle:true,minify:true,absWorkingDir:
       then:done=>Promise.resolve({data:table!=="messages"?[]:inIds?[historic]:older?[oldSibling]:page,error:null}).then(done)
      };return b
     }
-    const ok=data=>{const p=Promise.resolve({data,error:null});p.abortSignal=()=>p;return p}
+    const ok=data=>{const p=Promise.resolve({data,error:null});p.abortSignal=()=>p;p.retry=()=>p;return p}
     export const createClient=()=>({
      from:q,removeChannel:async()=>{},
      rpc:(name,args)=>name==="upt_chat_pins"?ok([{message_id:pinned,body:"Vastgezet oud bericht",pinned_at:time}]):name==="upt_search_chat_messages"?ok([{id:args.p_query==="weg"?missing:pinned,body:args.p_query==="weg"?"Verdwenen resultaat":"Ouder zoekresultaat",created_at:time,sender_id:uid}]):ok([]),

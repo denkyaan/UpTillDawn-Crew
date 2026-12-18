@@ -80,7 +80,7 @@ try{
       key==='upt_current_profile_completion'?[{required:true,completed:true}]:
       key==='upt_crew_directory'?[{id:actorId,full_name:profile.full_name}]:
       key==='chat_channels'?[channel,otherChannel]:
-      key==='messages'&&loc.searchParams.get('id')==='eq.'+foundId&&loc.searchParams.get('channel_id')==='eq.'+channel.id?[found]:[]
+      key==='messages'&&loc.searchParams.get('id')==='eq.'+foundId&&loc.searchParams.get('channel_id')==='eq.'+channel.id?[{...found,content:null,moderated_at:null}]:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return respond(200,json)
     })

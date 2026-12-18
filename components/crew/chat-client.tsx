@@ -17,7 +17,7 @@ import {ChatReplyPreview} from './chat-reply-preview'
 import {ChatFocusedMessage} from './chat-focused-message'
 import {usePrivateChatOpening} from './use-private-chat-opening'
 import {confirmedChatReaders,type ChatReader} from '@/lib/chat-reader-receipts'
-import {compareChatHistory,olderChatHistoryFilter} from '@/lib/chat-history-order'
+import {compareChatHistory,confirmedFocusedChatMessage,olderChatHistoryFilter} from '@/lib/chat-history-order'
 
 type CrewMember=Database['public']['Functions']['upt_crew_directory']['Returns'][number]
 type ChatPerson=Database['public']['Functions']['upt_chat_channel_people']['Returns'][number]
@@ -198,7 +198,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     }
   }
   const [highlightedMessageId,setHighlightedMessageId]=useState<string|null>(null)
-  const [messageFocus,setMessageFocus]=useState<{scope:string;row:Tables<'messages'>;attachments:Attachment[];returnTo:HTMLButtonElement|null}|null>(null)
+  const [messageFocus,setMessageFocus]=useState<{scope:string;row:NonNullable<ReturnType<typeof confirmedFocusedChatMessage>>;attachments:Attachment[];returnTo:HTMLButtonElement|null}|null>(null)
+  const [messageFocusRetry,setMessageFocusRetry]=useState<{scope:string;id:string;returnTo:HTMLButtonElement|null}|null>(null)
   const focusRequest=useRef<AbortController|null>(null)
   const unreadCutoffs=useRef<Record<string,string|null>>(Object.fromEntries(Object.entries(initialChannelStates).map(([id,state])=>[id,state.last_read_at||null])))
   const endRef=useRef<HTMLDivElement>(null)
@@ -236,6 +237,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     }
   },[translationScope])
   const activeMessageFocus=messageFocus?.scope===translationScope?messageFocus:null
+  const activeFocusRetry=messageFocusRetry?.scope===translationScope?messageFocusRetry:null
   useEffect(()=>()=>{focusRequest.current?.abort();focusRequest.current=null},[translationScope])
   const [translationQueue]=useState(()=>createChatTranslationQueue())
   const selectedChannel=channels.find(channel=>channel.id===effectiveSelected)
@@ -567,7 +569,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     setProfileOpen(false)
   }
 
-  function senderName(message:Tables<'messages'>){
+  function senderName(message:Pick<Tables<'messages'>,'sender_id'>){
     if(message.sender_id===null)return 'Up Till Dawn'
     if(message.sender_id===userId)return translateRuntimeUi('Jij',uiLocale)
     return directory.get(message.sender_id)?.full_name||translateRuntimeUi('Personeelslid',uiLocale)
@@ -765,6 +767,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     // initiating control reachable while the original message is fetched.
     returnTo?.focus({preventScroll:true})
     setMessageFocus(null)
+    setMessageFocusRetry(null)
     setStatus('')
     if(displayedMessageIds.has(messageId)){
       setHighlightedMessageId(messageId)
@@ -775,11 +778,11 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     try{
       const focus=await withRequestDeadline(9000,async signal=>{
         const s=createClient()
-        const {data,error}=await s.from('messages').select('*').eq('id',messageId).eq('channel_id',effectiveSelected).abortSignal(signal).maybeSingle()
+        const {data,error}=await s.from('messages').select('id,channel_id,body,content,sender_id,moderated_at').eq('id',messageId).eq('channel_id',effectiveSelected).retry(false).abortSignal(signal).maybeSingle()
         if(signal.aborted)return null
         if(error)throw error
-        if(!data)return null
-        const row=data as Tables<'messages'>
+        const row=confirmedFocusedChatMessage(data,messageId,effectiveSelected)
+        if(!row)return null
         const attachments:Attachment[]=[]
         if(!row.moderated_at){
           const {data:rows}=await s.from('message_attachments').select('storage_path,mime_type').eq('message_id',messageId).abortSignal(signal)
@@ -799,7 +802,11 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       if(!focus){setStatus(translateRuntimeUi('Dit bericht is niet meer beschikbaar.',uiLocale));return}
       const {row,attachments}=focus
       setMessageFocus({scope:translationScope,row,attachments,returnTo})
-    }catch{if(!request.signal.aborted)setStatus(translateRuntimeUi('Bericht kon niet worden geopend. Probeer opnieuw.',uiLocale))}
+    }catch{
+      if(!request.signal.aborted)setMessageFocusRetry({scope:translationScope,id:messageId,returnTo})
+    }finally{
+      if(focusRequest.current===request)focusRequest.current=null
+    }
   }
 
   async function runSearch(){
@@ -1091,6 +1098,10 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       </div>}
     </header>
 
+    {activeFocusRetry&&<div role="alert" data-chat-focused-retry className="shrink-0 rounded-xl border p-3">
+      <p>{translateRuntimeUi('Bericht kon niet worden geopend. Probeer opnieuw.',uiLocale)}</p>
+      <button type="button" className="rounded border px-2 py-1 text-sm" onClick={()=>void ensureMessageVisible(activeFocusRetry.id,activeFocusRetry.returnTo)}>{translateRuntimeUi('Opnieuw proberen',uiLocale)}</button>
+    </div>}
     {activeMessageFocus&&<ChatFocusedMessage id={activeMessageFocus.row.id} title={translateRuntimeUi('Gevonden bericht',uiLocale)} sender={senderName(activeMessageFocus.row)}
       body={activeMessageFocus.row.moderated_at?translateRuntimeUi('Bericht verwijderd door beheerder',uiLocale):
         activeMessageFocus.row.sender_id===null?translateSystemMessage(activeMessageFocus.row.body||'',activeMessageFocus.row.content,uiLocale):activeMessageFocus.row.body||translateRuntimeUi('Bestand',uiLocale)}

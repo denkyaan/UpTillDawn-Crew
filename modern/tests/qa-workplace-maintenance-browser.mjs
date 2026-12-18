@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {megaCrewEventResponse} from '../src/api/native-mega-crew-event-actions.ts'
 
 const database='http://127.0.0.1:54321'
@@ -23,6 +24,7 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
+const evidence=observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'workplace-maintenance'})
 
 
 const eventId='4c1b6201-4044-478e-b90f-c1f4195ebfc0'
@@ -118,6 +120,7 @@ try {
      const submit=form.locator('button[type=submit]')
      const open=()=>click(card.locator('details').filter({has:page.locator('input[name=is_active]')}).locator('summary'))
      const response=()=>page.waitForResponse(r=>new URL(r.url()).pathname==='/api/migration/actions')
+     await evidence?.start(page)
      await page.goto(origin+path)
      await open()
      const draft='Reviewed fixture workplace'
@@ -174,9 +177,11 @@ try {
      assert.equal(page.url(),origin+path)
      assert.equal(mutations.length,3)
      assert.ok(inactiveReads>=4)
+     await evidence?.finish(page)
      console.log('PASS workplace validation, inactive maintenance, reactivation and same-portal recovery',office?'administration':'admin',locale,mobile?'mobile':'desktop')
     }finally{await ctx.close()}
    }
   }))
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
