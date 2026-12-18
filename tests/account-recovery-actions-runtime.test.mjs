@@ -42,7 +42,7 @@ function fixture(t,opts={}){
  if(opts.unconfigured)delete process.env.NEXT_PUBLIC_APP_URL
  else process.env.NEXT_PUBLIC_APP_URL=origin+'/login'
  t.after(()=>{if(previous===undefined)delete process.env.NEXT_PUBLIC_APP_URL;else process.env.NEXT_PUBLIC_APP_URL=previous})
- t.mock.method(globalThis,'fetch',()=>assert.fail('account fixture must never use live network'))
+ t.mock.method(globalThis,'fetch',opts.fixtureFetch??(()=>assert.fail('account fixture must never use live network')))
  const log=[]
  function call(name,defaultValue){
   return async (...args)=>{
@@ -74,7 +74,7 @@ function fixture(t,opts={}){
   createLogoutClient:signal=>{assert.ok(signal instanceof AbortSignal);return call('createLogout',db)()},
   markSaveSuccess:call('success',undefined),
   cookies:call('cookies',{getAll:()=>opts.cookieJar??[],delete:name=>log.push(['delete',name]),set:(name,value)=>log.push(['set',name,value])}),
-  headers:()=>new Headers(),
+  headers:()=>new Headers(opts.requestHeaders),
   sendSecurityLoginEmail:opts.loginAudit?call('audit',true):()=>assert.fail('account fixture must never send email'),
  }
  t.after(()=>delete globalThis[slot])
@@ -394,4 +394,52 @@ test('ordinary logout stops waiting for an unresponsive transport and returns to
  assert.equal(log.filter(([action])=>action==='signOut').length,1)
  assert.ok(log.some(([action,name])=>action==='delete'&&name==='uptilldawn-last-portal'))
  finish({error:null})
+})
+
+function fixtureLocationKey(t){
+ const previous=process.env.GEOAPIFY_API_KEY
+ process.env.GEOAPIFY_API_KEY='fixture-only-key'
+ t.after(()=>{if(previous===undefined)delete process.env.GEOAPIFY_API_KEY;else process.env.GEOAPIFY_API_KEY=previous})
+}
+test('ordinary login remains available when optional location response never completes',async t=>{
+ fixtureLocationKey(t)
+ t.mock.timers.enable({apis:['setTimeout']})
+ let signal,finish,bodyStarted
+ const body=new Promise(resolve=>{bodyStarted=resolve})
+ const log=fixture(t,{loginAudit:true,requestHeaders:{'cf-connecting-ip':'192.0.2.3'},
+  fixtureFetch:async(url,request)=>{
+   assert.equal(new URL(url).pathname,'/v1/ipinfo')
+   signal=request.signal
+   return {ok:true,json:()=>{bodyStarted();return new Promise(resolve=>{finish=resolve})}}
+  }})
+ const signInResult=signIn(loginForm('staff'))
+ await body
+ assert.equal(log.some(([step])=>step==='signIn'),false)
+ t.mock.timers.tick(2000)
+ assert.deepEqual(await signInResult,{success:true,redirectTo:'/'})
+ assert.equal(signal.aborted,true)
+ assert.equal(log.filter(([step])=>step==='signIn').length,1)
+ assert.equal(log.find(([step])=>step==='audit')[1].approximateLocation,null)
+ finish({city:{name:'Late location'}})
+ assert.equal(log.filter(([step])=>step==='audit').length,1)
+})
+
+test('normal sign-in prefers confirmed edge location and only accepts useful fallback label strings',async t=>{
+ fixtureLocationKey(t)
+ const log=fixture(t,{loginAudit:true,requestHeaders:{'cf-connecting-ip':'192.0.2.3','cf-ipcity':'Fictieve stad'},
+  fixtureFetch:async()=>assert.fail('edge location should not fetch')})
+ assert.deepEqual(await signIn(loginForm('staff')),{success:true,redirectTo:'/'})
+ assert.equal(log.find(([step])=>step==='audit')[1].approximateLocation,'Fictieve stad')
+ assert.equal(fetch.mock.callCount(),0)
+ globalThis[slot].headers=()=>new Headers({'cf-connecting-ip':'192.0.2.3'})
+ fetch.mock.mockImplementation(async()=>({ok:true,json:async()=>({
+  city:{name:'  Fictieve stad  '},postcode:1234,state:{name:{}},country:{name:' Belgie '},
+ })}))
+ assert.deepEqual(await signIn(loginForm('staff')),{success:true,redirectTo:'/'})
+ assert.equal(log.filter(([step])=>step==='audit').at(-1)[1].approximateLocation,'Fictieve stad, Belgie')
+ for(const fallback of [{ok:false},{ok:true,json:async()=>null}]){
+  fetch.mock.mockImplementation(async()=>fallback)
+  assert.deepEqual(await signIn(loginForm('staff')),{success:true,redirectTo:'/'})
+  assert.equal(log.filter(([step])=>step==='audit').at(-1)[1].approximateLocation,null)
+ }
 })

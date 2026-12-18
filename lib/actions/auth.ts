@@ -32,34 +32,31 @@ async function lookupIpLocation(ip: string | null) {
     const apiKey = process.env.GEOAPIFY_API_KEY
     if (!apiKey || !ip) return null
 
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 2000)
     try {
-        const url = new URL('https://api.geoapify.com/v1/ipinfo')
-        url.searchParams.set('ip', ip)
-        url.searchParams.set('apiKey', apiKey)
-        url.searchParams.set('lang', 'nl')
+        return await withRequestDeadline(2000, async signal => {
+            const url = new URL('https://api.geoapify.com/v1/ipinfo')
+            url.searchParams.set('ip', ip)
+            url.searchParams.set('apiKey', apiKey)
+            url.searchParams.set('lang', 'nl')
 
-        const response = await fetch(url, { signal: controller.signal, cache: 'no-store' })
-        if (!response.ok) return null
-
-        const payload = await response.json() as {
-            city?: { name?: string }
-            state?: { name?: string }
-            country?: { name?: string }
-            postcode?: string
-        }
-        const parts = [
-            payload.city?.name,
-            payload.postcode,
-            payload.state?.name,
-            payload.country?.name,
-        ].filter((value): value is string => Boolean(value))
-        return parts.join(', ') || null
+            const response = await fetch(url, { signal, cache: 'no-store' })
+            if (!response.ok) return null
+            const payload = await response.json() as {
+                city?: { name?: unknown }
+                state?: { name?: unknown }
+                country?: { name?: unknown }
+                postcode?: unknown
+            } | null
+            const parts = [
+                payload?.city?.name,
+                payload?.postcode,
+                payload?.state?.name,
+                payload?.country?.name,
+            ].flatMap(value => typeof value === 'string' && value.trim() ? [value.trim().slice(0, 100)] : [])
+            return parts.join(', ') || null
+        })
     } catch {
         return null
-    } finally {
-        clearTimeout(timeout)
     }
 }
 

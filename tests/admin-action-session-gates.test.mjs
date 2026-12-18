@@ -65,13 +65,17 @@ for(const [label,opts,status] of [
  ['a failed session check',{auth:{data:{user:{id}},error:{message:'unavailable'}}},401],
  ['a failed membership check',{approved:{data:true,error:{message:'unavailable'}}},403],
  ['an unconfirmed admin result',{admin:{data:'true',error:null}},403],
+ ['a confirmed denial',{admin:{data:false,error:null}},403],
 ]){
  test('admin operations keep all downstream calls blocked after '+label,async t=>{
   const result=fixture(t,opts)
   for(const [command,invoke,api] of commands){
    if(api){
-    const expected=command==='guest list import'&&opts.approved?.error?503:status
-    assert.equal((await invoke()).status,expected,command)
+    const guestlistAccessUnavailable=command==='guest list import'&&
+     (Boolean(opts.approved?.error)||typeof (opts.admin??confirmed).data!=='boolean')
+    const response=await invoke()
+    assert.equal(response.status,guestlistAccessUnavailable?503:status,command)
+    if(guestlistAccessUnavailable)assert.equal((await response.json()).code,'guestlist_access_unavailable')
    }
    else await assert.rejects(invoke(),status===401?/Aanmelden vereist/:/Geen toegang/,command)
   }
