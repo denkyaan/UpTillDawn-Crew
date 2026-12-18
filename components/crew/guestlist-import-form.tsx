@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useRef, useState } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { showSaveSuccess } from '@/lib/client-save-success'
 import { humanizeAppError } from '@/lib/client-error-message'
 import { guestlistFieldCopy } from '@/lib/events/guestlist-scope-copy'
@@ -16,6 +16,13 @@ const checkImportCopy={
  de:{check:'Gästeliste neu laden',uncertain:'Der Import wurde nicht bestätigt. Prüfe die Gästeliste vor einem erneuten Import.'},
 } as const
 
+const accessUnavailable={
+ nl:'De toegang kon tijdelijk niet worden gecontroleerd. Je bestand blijft geselecteerd. Probeer opnieuw.',
+ fr:'L’accès n’a pas pu être vérifié. Votre fichier reste sélectionné. Réessayez.',
+ en:'Access could not be verified. Your file is still selected. Try again.',
+ de:'Der Zugriff konnte nicht geprüft werden. Deine Datei bleibt ausgewählt. Versuche es erneut.',
+} as const
+
 export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale?:SupportedUiLocale}){
   const fields=guestlistFieldCopy[locale],helpId=useId()
   const [busy,setBusy]=useState(false)
@@ -24,12 +31,14 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
   const copy=checkImportCopy[locale]
   const [message,setMessage]=useState('')
 
-  async function submit(formData:FormData){
+  async function submit(event:FormEvent<HTMLFormElement>){
+    event.preventDefault()
     if(locked.current||checkFirst)return
     if(typeof navigator!=='undefined'&&!navigator.onLine){
-      setMessage(humanizeAppError(new TypeError('Failed to fetch')))
+      setMessage(humanizeAppError(new TypeError('Failed to fetch'),locale))
       return
     }
+    const formData=new FormData(event.currentTarget)
     locked.current=true
     setBusy(true);setMessage('')
     const requireCheck=()=>{setCheckFirst(true);setMessage(copy.uncertain)}
@@ -40,11 +49,15 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
         const response=await fetch('/api/guestlist/import',{method:'POST',body:formData,signal})
         return {response,payload:await response.json().catch(()=>null)}
       })
+      if(response.status===503&&payload?.code==='guestlist_access_unavailable'){
+        setMessage(accessUnavailable[locale])
+        return
+      }
       const notStarted=response.status===503&&
         (payload?.error===GUESTLIST_DOCUMENT_UNAVAILABLE||payload?.error==='Geen toegang.')
       if(response.status>=500&&!notStarted){release=false;requireCheck();return}
       if(!response.ok){
-        setMessage(humanizeAppError(payload?.error||'Guestlist kon niet worden geïmporteerd.'))
+        setMessage(humanizeAppError(payload?.error||'Guestlist kon niet worden geïmporteerd.',locale))
         return
       }
       const confirmed=guestlistImportCounts(payload)
@@ -61,7 +74,7 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
     }
   }
 
-  return <form action={submit} className="grid gap-2">
+  return <form method="post" onSubmit={submit} className="grid gap-2">
     <label className="grid gap-1 text-sm font-semibold">{fields.file}
       <input
         type="file"
@@ -75,7 +88,7 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
     </label>
     <p id={helpId} className="text-xs text-muted-foreground">{fields.fileHelp}</p>
     <button disabled={busy||checkFirst} className="rounded-xl border px-4 py-3 font-bold">{busy?'IMPORTEREN…':'DOCUMENT IMPORTEREN'}</button>
-    {message&&<p role="status" className="rounded-lg border p-2 text-sm">{message}</p>}
+    {message&&<p data-no-translate role="status" className="rounded-lg border p-2 text-sm">{message}</p>}
     {checkFirst&&<button type="button" onClick={()=>window.location.reload()} className="rounded-xl border px-4 py-3 font-bold">{copy.check}</button>}
   </form>
 }

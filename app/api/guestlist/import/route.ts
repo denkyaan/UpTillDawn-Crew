@@ -6,6 +6,7 @@ import {hasGuestlistHeader,parseGuestlistDelimited} from '../../../../lib/events
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from '@/lib/events/guestlist-import-receipt'
 import {readBoundedFormData} from '@/lib/bounded-form-data'
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
+import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
 import { validateUploadSecurity } from '@/lib/upload-security'
 
 export const runtime='nodejs'
@@ -193,12 +194,9 @@ export async function POST(request:Request){
   const s=await createClient()
   const {data:{user},error:sessionError}=await s.auth.getUser()
   if(sessionError||!user)return reply({error:'Aanmelden vereist.'},401)
-  const [{data:approved,error:approvalError},{data:isAdmin,error:adminError}]=await Promise.all([
-    s.rpc('upt_is_approved'),
-    s.rpc('upt_is_admin',{uid:user.id}),
-  ])
-  if(approvalError||adminError)return reply({error:'Geen toegang.'},503)
-  if(approved!==true||isAdmin!==true)return reply({error:'Geen toegang.'},403)
+  const access=await guestlistImportAccess(()=>s.rpc('upt_is_approved'),()=>s.rpc('upt_is_admin',{uid:user.id}),request.signal)
+  if(access==='unavailable')return reply({error:GUESTLIST_ACCESS_UNAVAILABLE,code:'guestlist_access_unavailable'},503)
+  if(access==='denied')return reply({error:'Geen toegang.'},403)
 
   let form:FormData
   try{form=await readBoundedFormData(request,MAX_REQUEST)}

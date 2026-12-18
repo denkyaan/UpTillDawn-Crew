@@ -25,7 +25,9 @@ const server=createServer(async(req,res)=>{
    const request=new Request(origin+req.url,{method:"POST",headers,body:Buffer.concat(chunks)})
    submits.push(req.url)
    const response=await nativeGuestlistImport({rpc:async(name,args)=>{
-    if(name==="upt_is_approved"||name==="upt_is_admin")return {data:true,error:null}
+    if(name==="upt_is_approved")return {data:true,error:null}
+    if(name==="upt_is_admin")return receiptMode==="access-unavailable"
+      ?{data:null,error:{code:"FETCH_ERROR"}}:{data:true,error:null}
     assert.equal(name,"upt_guestlist_import");writes.push(args)
     return receiptMode==="missing"?{data:{inserted:1},error:null}:{data:{inserted:1,duplicates:0,supplemented:0},error:null}
    }},event,request)
@@ -91,19 +93,34 @@ try{
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits+1)
    const validFile={name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name;spots;notes\r\n"DJ; Duo";2;"Quiet\r\nRoom"')}
-   malformSuccess=true
+
+   const accessFeedback={
+    nl:"De toegang kon tijdelijk niet worden gecontroleerd. Je bestand blijft geselecteerd. Probeer opnieuw.",
+    fr:"L’accès n’a pas pu être vérifié. Votre fichier reste sélectionné. Réessayez.",
+    en:"Access could not be verified. Your file is still selected. Try again.",
+    de:"Der Zugriff konnte nicht geprüft werden. Deine Datei bleibt ausgewählt. Versuche es erneut.",
+   }[locale]
+   receiptMode="access-unavailable"
    await file.setInputFiles(validFile)
+   await button.click()
+   await page.getByText(accessFeedback,{exact:true}).waitFor()
+   assert.equal(await file.evaluate(input=>input.files[0]?.name),validFile.name)
+   assert.equal(await button.isEnabled(),true)
+   assert.equal(writes.length,startWrites)
+   assert.equal(submits.length,startSubmits+2)
+   receiptMode="valid"
+   malformSuccess=true
    await button.click()
    await reloadFromUncertain()
    assert.equal(writes.length,startWrites)
-   assert.equal(submits.length,startSubmits+1)
+   assert.equal(submits.length,startSubmits+2)
    malformSuccess=false
    receiptMode="missing"
    await file.setInputFiles(validFile)
    await button.click()
    await reloadFromUncertain()
    assert.equal(writes.length,startWrites+1)
-   assert.equal(submits.length,startSubmits+2)
+   assert.equal(submits.length,startSubmits+3)
    receiptMode="valid"
    await evidence?.finish(page)
    await file.setInputFiles(validFile)
@@ -111,7 +128,7 @@ try{
    await button.click()
    await reload
    assert.equal(page.url(),view)
-   assert.equal(submits.length,startSubmits+3)
+   assert.equal(submits.length,startSubmits+4)
    const confirmed={p_event:event,p_source_document:"guestlist.csv",p_entries:[{
     name:"DJ; Duo",type:"guest",spots:"2",notes:"Quiet\r\nRoom",drinks:"",hospitality_notes:"",
    }]}

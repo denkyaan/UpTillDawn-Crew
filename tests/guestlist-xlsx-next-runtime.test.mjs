@@ -31,13 +31,13 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
  const [{POST},{nativeGuestlistImport}]=await Promise.all([import(next.href),import(worker.href)]).finally(()=>hooks.deregister())
  const fileName='guestlist-test.xlsx',writes=[]
  let validated=false,approved=true,expectedFileName=fileName,expectedMime=mime
- let receipt={inserted:1,duplicates:0,supplemented:0},dbFailure=null
+ let receipt={inserted:1,duplicates:0,supplemented:0},dbFailure=null,accessFailure=false
  globalThis.__guestlistSpreadsheetScan=async file=>{assert.equal(file.name,expectedFileName);assert.equal(file.type,expectedMime);validated=true}
  globalThis.__guestlistSpreadsheetDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
   async rpc(name,input){
    if(name==='upt_is_approved')return {data:approved}
-   if(name==='upt_is_admin')return {data:true}
+   if(name==='upt_is_admin')return accessFailure?{data:null,error:{message:'private credential lookup error'}}:{data:true}
    assert.equal(name,'upt_guestlist_import')
    assert.equal(validated,true)
    writes.push(input)
@@ -58,6 +58,17 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   return new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body})
  }
  try{
+  accessFailure=true
+  const unavailableRequest=request()
+  const unavailable=await POST(unavailableRequest)
+  assert.equal(unavailable.status,503)
+  const failure=await unavailable.json()
+  assert.equal(failure.code,'guestlist_access_unavailable')
+  assert.doesNotMatch(failure.error,/private credential/)
+  assert.equal(unavailableRequest.bodyUsed,false)
+  assert.equal(validated,false)
+  assert.deepEqual(writes,[])
+  accessFailure=false
   const result=await POST(request())
   assert.equal(result.status,200)
   assert.deepEqual(await result.json(),{inserted:1,duplicates:0,supplemented:0})

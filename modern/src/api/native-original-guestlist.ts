@@ -9,6 +9,7 @@ import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,readGuestlist
 import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
 import {hasGuestlistHeader,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
+import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../lib/events/guestlist-import-access.ts'
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
 
 type Row=Record<string,string>
@@ -220,11 +221,9 @@ async function uploadRows(file:File,ai:GuestlistAI|undefined,signal:AbortSignal)
 }
 export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId:string,request:Request,ai?:GuestlistAI){
  if(!requestHasSameOrigin(request))return reply({error:"Ongeldige oorsprong."},403)
- const [{data:approved,error:aerr},{data:admin,error:ierr}]=await Promise.all([
-  db.rpc("upt_is_approved"),db.rpc("upt_is_admin",{uid:userId})
- ])
- if(aerr||ierr)return reply({error:"Geen toegang."},503)
- if(approved!==true||admin!==true)return reply({error:"Geen toegang."},403)
+ const access=await guestlistImportAccess(()=>db.rpc("upt_is_approved"),()=>db.rpc("upt_is_admin",{uid:userId}),request.signal)
+ if(access==="unavailable")return reply({error:GUESTLIST_ACCESS_UNAVAILABLE,code:"guestlist_access_unavailable"},503)
+ if(access==="denied")return reply({error:"Geen toegang."},403)
  let form:FormData
  try{form=await readBoundedFormData(request,MAX_REQUEST)}
  catch(error){return error instanceof Error&&error.message==="too_large"

@@ -143,3 +143,48 @@ test('headerless guest lists retain the first artist and later guests',async()=>
    [['DJ Mira','artist','2'],['Crew Jade','guest','1']],file.name)
  }
 })
+
+test('guestlist access timeout never reads or imports the file, even after late approval',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const csv=()=>new File(['name,spots\nSynthetic Guest,2\n'],'guests.csv',{type:'text/csv'})
+ const req=request('/api/guestlist/import',form(csv()))
+ let finish,active
+ const old=db()
+ const lookup=old.rpc
+ old.rpc=(name,args)=>{
+  if(name!=='upt_is_admin')return lookup(name,args)
+  old.calls.push({name,args})
+  return {
+   retry(flag){assert.equal(flag,false);return this},
+   abortSignal(signal){active=signal;return new Promise(resolve=>{finish=resolve})},
+  }
+ }
+ const response=nativeGuestlistImport(old,event,req)
+ for(let i=0;i<8;i++)await Promise.resolve()
+ assert.equal(active.aborted,false)
+ assert.equal(req.bodyUsed,false)
+ t.mock.timers.tick(3500)
+ const timedOut=await response
+ assert.equal(timedOut.status,503)
+ assert.equal((await timedOut.json()).code,'guestlist_access_unavailable')
+ assert.equal(active.aborted,true)
+ finish({data:true,error:null})
+ assert.equal(req.bodyUsed,false)
+ assert.deepEqual(old.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+ const fresh=db()
+ const retried=await nativeGuestlistImport(fresh,event,request('/api/guestlist/import',form(csv())))
+ assert.equal(retried.status,200)
+ assert.equal(fresh.calls.filter(x=>x.name==='upt_guestlist_import').length,1)
+})
+
+test('malformed signed guestlist permission is unavailable, not an authoritative denial',async()=>{
+ const synthetic=new File(['name,spots\nSynthetic Guest,2'],'guests.csv',{type:'text/csv'})
+ for(const [admin,expected] of [[null,503],[false,403]]){
+  const req=request('/api/guestlist/import',form(synthetic))
+  const f=db(true,admin)
+  const response=await nativeGuestlistImport(f,event,req)
+  assert.equal(response.status,expected)
+  assert.equal(req.bodyUsed,false)
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+ }
+})
