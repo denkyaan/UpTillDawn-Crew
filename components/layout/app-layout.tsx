@@ -10,7 +10,6 @@ import {HelpDestinationAvailability,helpDestinations} from "./help-destination-a
 import { AppSidebar } from "@/components/layout/sidebar"
 import { Topbar } from "@/components/layout/topbar"
 import { MobileBottomNav } from "@/components/layout/mobile-nav"
-import { FloatingChatButton } from "@/components/layout/floating-chat-button"
 import { createClient } from "@/lib/supabase/crew-client"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
 import { useAuth } from "@/lib/providers"
@@ -21,6 +20,7 @@ import { LANGUAGE_APPLIED_EVENT, activeUiLocale, type SupportedUiLocale } from "
 // Both AI panels are closed on ordinary page loads. Keep their client-only
 // feature bundles out of the first Worker SSR and browser hydration path.
 // The button and panels remain fully available when a user actually opens AI.
+const FloatingChatButton = dynamic(() => import("@/components/layout/floating-chat-button").then(m => m.FloatingChatButton), {ssr:false})
 const PlatformAiAssistant = dynamic(() => import("@/components/admin/platform-ai-assistant").then(m => m.PlatformAiAssistant), {ssr:false})
 const AdministrationAiChat = dynamic(() => import("@/components/administration/administration-ai-chat").then(m => m.AdministrationAiChat), {ssr:false})
 const AdminContextBar = dynamic(() => import("@/components/admin/admin-context-bar").then(m => m.AdminContextBar), {ssr:false})

@@ -179,6 +179,7 @@ try{
      assert.equal(await section.getByRole('alert').count(),0)
      assert.equal(page.url(),origin+path)
      assert.deepEqual(unexpectedWrites,[])
+     await evidence?.finish(page)
      console.log('PASS active event center partial timeout and same-page retry',locale,mobile?'mobile':'desktop')
      return
     }
