@@ -436,3 +436,14 @@ test('an uncertain chat stops the overlapping automatic drain without replaying 
  assert.deepEqual(x.calls.map(([,args])=>args.p_operation),[first])
  assert.deepEqual((await queue.queued(a)).map(row=>[row.payload.body,row.attempts]),[['First',1],['Second',0]])
 })
+
+test('empty drain batches do not call authentication or upload even while online',async t=>{
+ const x=setup(t)
+ x.net.onLine=true
+ let authCalls=0
+ client.auth.getUser=async()=>{authCalls++;throw new Error('an empty queue should not contact auth')}
+ await queue.synchronize(a)
+ await queue.synchronizeUploads(a)
+ assert.equal(authCalls,0)
+ assert.deepEqual(x.calls,[])
+})

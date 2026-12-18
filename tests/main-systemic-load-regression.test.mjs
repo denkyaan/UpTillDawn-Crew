@@ -31,8 +31,8 @@ test('Promotion uses the same bounded realtime chat implementation instead of a 
  assert.match(chat,/upt_chat_message_readers/)
 })
 test('empty offline queues make ZERO Auth network requests, but existing writes still validate user',()=>{
- assert.match(queue,/const pending=await queuedUploads\(userId\);if\(!pending\.length\)return;const s=createClient\(\)/)
- assert.match(queue,/const pending=await queued\(userId\);const uploads=await queuedUploads\(userId\);if\(!pending\.length&&!uploads\.length\)return;const s=createClient\(\)/)
+ assert.match(queue,/const pending=await queuedUploads\(userId\);if\(!pending\.length\)(?:return|continue);const s=createClient\(\)/)
+ assert.match(queue,/const pending=await queued\(userId\);const uploads=await queuedUploads\(userId\);if\(!pending\.length&&!uploads\.length\)(?:return|continue);const s=createClient\(\)/)
  assert.match(queue,/ensureOfflineReplayOwner\(userId,authError\?null:user\?\.id,'operations'\)/)
  assert.match(queue,/ensureOfflineReplayOwner\(userId,authError\?null:user\?\.id,'uploads'\)/)
  assert.match(source('components/crew/queue-status.tsx'),/<Link prefetch=\{false\} href=\{syncHref\}/)
