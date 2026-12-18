@@ -1,6 +1,6 @@
 import {NextResponse} from "next/server"
 import {readStrictJson} from "@/lib/strict-json-body"
-import {verifyMainDeployOIDC} from "@/lib/administration/github-oidc-deploy-test"
+import {verifyMainDeployOIDC} from "@/lib/administration/github-oidc-deploy-identity"
 
 /** Authenticated synthetic smoke test used only by the signed main GitHub
  * deployment identity. Never accepts user files or exposes the provider key.

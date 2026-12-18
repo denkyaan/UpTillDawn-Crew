@@ -1,4 +1,4 @@
-import {verifyMainDeployOIDC} from "../../../lib/administration/github-oidc-deploy-test.ts"
+import {verifyMainDeployOIDC} from "../../../lib/administration/github-oidc-deploy-identity.ts"
 
 /** Authenticated synthetic smoke test used only by the signed main GitHub
  * deployment identity. Never accepts user files or exposes the provider key.

@@ -1,4 +1,4 @@
-import {confirmedPlanningShifts,confirmedPlanningResponsibilities} from '@/lib/crew/planning-staffing-read'
+import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeShiftCandidates} from '@/lib/crew/planning-staffing-read'
 import {confirmedOperationalProfiles} from '@/lib/crew/operational-profile-read'
 import {confirmedInactiveWorkplaces} from '@/lib/crew/inactive-workplace-read'
 import {confirmedWorkplaceCatalog} from '@/lib/crew/workplace-catalog-read'
@@ -443,38 +443,27 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       shift.userId===user.id&&shift.status!=='cancelled'&&shift.responseStatus!=='declined'&&
       visibleWorkplaces.has(shift.workplaceId)&&Date.parse(shift.scheduledStart)>now
     )
-    const candidateResults=await Promise.all(ownCandidateShifts.map(async shift=>{
-      const [replacementResult,swapResult]=await Promise.all([
-        s.rpc('upt_shift_change_candidates',{p_shift:shift.id}),
-        s.rpc('upt_swap_candidates',{p_shift:shift.id}),
-      ])
-      return {shiftId:shift.id,replacementResult,swapResult}
-    }))
+    const candidateResults=await Promise.all(ownCandidateShifts.map(async shift=>({
+      shiftId:shift.id,
+      ...await observeShiftCandidates(shift.id,user.id,
+        signal=>s.rpc('upt_shift_change_candidates',{p_shift:shift.id}).retry(false).abortSignal(signal),
+        signal=>s.rpc('upt_swap_candidates',{p_shift:shift.id}).retry(false).abortSignal(signal)),
+    })))
     for(const result of candidateResults){
-      if(result.replacementResult.error||result.swapResult.error||
-         !Array.isArray(result.replacementResult.data)||!Array.isArray(result.swapResult.data)){
-        shiftChangeError=true
-        continue
-      }
-      replacementCandidatesByShift.set(
-        result.shiftId,
-        (result.replacementResult.data||[]).map(row=>({
-          userId:row.user_id,
-          fullName:row.full_name||'Personeelslid',
-        })),
-      )
-      swapCandidatesByShift.set(
-        result.shiftId,
-        (result.swapResult.data||[]).map(row=>({
-          targetShiftId:row.target_shift_id,
-          userId:row.user_id,
-          fullName:row.full_name||'Personeelslid',
-          workplaceName:row.workplace_name,
-          roleName:row.role_name,
-          scheduledStart:row.scheduled_start,
-          scheduledEnd:row.scheduled_end,
-        })),
-      )
+      if(result.replacementRows===null||result.swapRows===null)shiftChangeError=true
+      if(result.replacementRows)replacementCandidatesByShift.set(result.shiftId,result.replacementRows.map(row=>({
+        userId:row.user_id,
+        fullName:row.full_name||'Personeelslid',
+      })))
+      if(result.swapRows)swapCandidatesByShift.set(result.shiftId,result.swapRows.map(row=>({
+        targetShiftId:row.target_shift_id,
+        userId:row.user_id,
+        fullName:row.full_name||'Personeelslid',
+        workplaceName:row.workplace_name,
+        roleName:row.role_name,
+        scheduledStart:row.scheduled_start,
+        scheduledEnd:row.scheduled_end,
+      })))
     }
   }
 

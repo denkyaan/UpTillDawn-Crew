@@ -49,6 +49,11 @@ const copy={
  de:['Hinweis zum Dienstplan','Erneut versuchen','Einige Besetzungsdaten konnten nicht geladen werden.'],
 }
 const decisionOnly=process.env.UPT_SHIFT_DECISION_ONLY==='1'
+const candidatesOnly=process.env.UPT_SHIFT_CANDIDATES_ONLY==='1'
+const swapId='635fed14-00f9-4add-ae55-000000000010'
+const validSwap={target_shift_id:swapId,user_id:candidateId,full_name:'Future cover fixture',
+ workplace_name:work.name,role_name:'Fixture switch',scheduled_start:shift.scheduled_start,scheduled_end:shift.scheduled_end}
+
 const decisionLabels={
  nl:['GOEDKEUREN','AFWIJZEN','Aanvraag niet bevestigd.','Wijziging bevestigd.','Reden voor afwijzing','Status vernieuwen'],
  fr:['APPROUVER','REJETER','Demande non confirmée.','Modification confirmée.','Motif du rejet','Actualiser le statut'],
@@ -64,7 +69,8 @@ try{
   await ctx.routeWebSocket('**/*',ws=>ws.close())
   const candidateReads=[]
   let stage='',isAdmin=decisionOnly,isResponsible=false,healthyResponsible=false,writes=0
-  let observed=0,decisionScenario='stale',decisionMutation=null
+  let observed=0,decisionScenario='stale',decisionMutation=null,releaseSwap
+  const pauseSwap=new Promise(resolve=>{releaseSwap=resolve})
   const fixtureRequest=decisionOnly?{...knownRequest,replacement_response:'accepted'}:knownRequest
   await ctx.route('**/*',async r=>{
    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -100,6 +106,12 @@ try{
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Retry-After','retry-after':'0'}
    if(method==='OPTIONS')return r.fulfill({status:204,headers})
    if(key==='upt_shift_change_candidates'||key==='upt_swap_candidates')candidateReads.push([key,r.request().postDataJSON().p_shift])
+   if(stage==='stall-swap'&&key==='upt_swap_candidates'){
+    await pauseSwap
+    return r.fulfill({status:200,json:[validSwap],headers}).catch(()=>{})
+   }
+   if(stage==='invalid-replacement'&&key==='upt_shift_change_candidates')
+    return r.fulfill({status:200,headers,json:[null]})
    const detailShift=key==='shifts'&&loc.searchParams.get('select')?.includes('shift_kind')
    const coverageAssignment=key==='responsible_assignments'&&!loc.searchParams.has('user_id')
    if(stage===key||stage==='shift-error'&&detailShift||stage==='assignment-error'&&coverageAssignment)
@@ -115,6 +127,7 @@ try{
     key==='events'?[event]:key==='workplaces'?[work]:key==='shifts'?[shift,historicalShift]:
     key==='responsible_assignments'&&healthyResponsible?[responsible]:
     key==='upt_visible_operational_profiles'||key==='upt_responsible_event_members'?[{id:actorId,full_name:profile.full_name,role:mode}]:key==='upt_shift_change_requests'?[fixtureRequest]:
+    key==='upt_swap_candidates'&&candidatesOnly?[validSwap]:
     key==='upt_shift_change_candidates'&&r.request().postDataJSON().p_shift===shiftId?[{user_id:candidateId,full_name:'Future cover fixture'}]:[]
    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
    return r.fulfill({status:200,json,headers})
@@ -125,6 +138,43 @@ try{
   const shiftHours=async()=>{
    const rows=await page.locator('article').filter({hasText:'Fixture shift'}).allTextContents()
    return new Set(rows.flatMap(text=>[...text.matchAll(/\b(\d{2}):00:00\b/g)].map(([,hour])=>hour)))
+  }
+
+  if(candidatesOnly){
+   const warning=page.locator('[data-shift-change-load-failure]')
+   const reload=warning.getByRole('link',{name:retry,exact:true})
+   const available=page.locator('select[name="replacement_user_id"] option[value="'+candidateId+'"]')
+   const validSwapControl=page.locator('input[name="target_shift_id"][value="'+swapId+'"]')
+   const showWarning=async()=>{
+    await warning.getByText(title,{exact:true}).waitFor()
+    await verified.waitFor({state:'attached'})
+    assert.equal(page.url(),url)
+   }
+   try{
+    stage='stall-swap'
+    await evidence?.start(page)
+    await page.goto(url,{waitUntil:'domcontentloaded'})
+    await showWarning()
+    await available.waitFor({state:'attached'})
+    assert.equal(await validSwapControl.count(),0)
+    assert.equal(candidateReads.filter(([key])=>key==='upt_swap_candidates').length,1)
+    releaseSwap()
+    stage='invalid-replacement'
+    await (mobile?reload.tap():reload.click())
+    await showWarning()
+    await validSwapControl.waitFor({state:'attached'})
+    assert.equal(await available.count(),0)
+    stage=''
+    await (mobile?reload.tap():reload.click())
+    await available.waitFor({state:'attached'})
+    await validSwapControl.waitFor({state:'attached'})
+    assert.equal(await warning.count(),0)
+    assert.equal(page.url(),url)
+    assert.equal(writes,0)
+    await evidence?.finish(page)
+    console.log('PASS independent shift candidate recovery',locale,mobile?'mobile':'desktop')
+   }finally{releaseSwap()}
+   continue
   }
 
   if(decisionOnly){

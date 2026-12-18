@@ -8,7 +8,7 @@ const host='uptilldawn-main.uptilldawn.workers.dev'
 const provider='https://api.cloudmersive.com/ocr/image/toText'
 const syntheticKey='synthetic-key-not-for-network'
 const hook=registerHooks({resolve(specifier,context,next){
- if(context.parentURL===source&&specifier.endsWith('/github-oidc-deploy-test.ts')){
+ if(context.parentURL===source&&specifier.endsWith('/github-oidc-deploy-identity.ts')){
   return {url:'data:text/javascript,export const verifyMainDeployOIDC=async token=>token===' + JSON.stringify(trusted),shortCircuit:true}
  }
  return next(specifier,context)

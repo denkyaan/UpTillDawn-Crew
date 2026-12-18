@@ -11,7 +11,7 @@ export async function verifyMainDeployOIDC(value){
 `)
 const hook=registerHooks({resolve(id,context,next){
  if(context.parentURL===route&&id==='next/server')return next('next/server.js',context)
- if(context.parentURL===route&&id==='@/lib/administration/github-oidc-deploy-test')return {url:auth,shortCircuit:true}
+ if(context.parentURL===route&&id==='@/lib/administration/github-oidc-deploy-identity')return {url:auth,shortCircuit:true}
  if(context.parentURL===route&&id.startsWith('@/lib/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
  return next(id,context)
 }})

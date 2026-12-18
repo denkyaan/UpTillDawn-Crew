@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import {matchesMainDeployClaims,MAIN_OCR_TEST_AUDIENCE,verifyMainDeployOIDC} from "../lib/administration/github-oidc-deploy-test.ts"
+import {matchesMainDeployClaims,MAIN_OCR_TEST_AUDIENCE,verifyMainDeployOIDC} from "../lib/administration/github-oidc-deploy-identity.ts"
 const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8")
 
 const NOW=1794240000
