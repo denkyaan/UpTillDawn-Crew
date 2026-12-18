@@ -10,7 +10,30 @@ export type QueuedOperation = { id:string; userId:string; type:string; payload:R
 type SupportedUploadMime = 'image/jpeg'|'image/png'|'image/webp'|'video/mp4'|'video/webm'|'video/quicktime'|'application/pdf'|'text/plain'|'text/csv'|'application/vnd.openxmlformats-officedocument.wordprocessingml.document'|'application/vnd.openxmlformats-officedocument.presentationml.presentation'|'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 export type QueuedUpload = { id:string; userId:string; kind:'incident_photo'|'chat_photo'; payload:Record<string,Json>; storagePath:string; mimeType:SupportedUploadMime; blob:Blob; createdAt:number; attempts:number; error?:string }
 
-function database():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const request=indexedDB.open('uptilldawn-operations',2);request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('operations'))db.createObjectStore('operations',{keyPath:'id'});if(!db.objectStoreNames.contains('uploads'))db.createObjectStore('uploads',{keyPath:'id'})};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)})}
+function database():Promise<IDBDatabase>{
+ return new Promise((resolve,reject)=>{
+  const request=indexedDB.open('uptilldawn-operations',2)
+  let abandoned=false
+  const stop=(reason:Error)=>{
+   if(abandoned)return
+   abandoned=true
+   clearTimeout(deadline)
+   reject(reason)
+  }
+  // An earlier tab's queued open can also prevent delivery of onblocked.
+  const deadline=setTimeout(()=>stop(new Error('OFFLINE_QUEUE_DATABASE_TIMEOUT')),2_500)
+  request.onblocked=()=>stop(new Error('OFFLINE_QUEUE_DATABASE_BLOCKED'))
+  request.onupgradeneeded=()=>{
+   const db=request.result
+   if(!db.objectStoreNames.contains('operations'))db.createObjectStore('operations',{keyPath:'id'})
+   if(!db.objectStoreNames.contains('uploads'))db.createObjectStore('uploads',{keyPath:'id'})
+  }
+  // Another tab can unblock the same request after the UI has already
+  // kept the draft. Close its handle instead of continuing the old action.
+  request.onsuccess=()=>{clearTimeout(deadline);if(abandoned)request.result.close();else resolve(request.result)}
+  request.onerror=()=>stop(request.error??new Error('OFFLINE_QUEUE_DATABASE_UNAVAILABLE'))
+ })
+}
 async function writeOperation(operation:QueuedOperation,remove=false){const db=await database();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction('operations','readwrite'),store=tx.objectStore('operations');if(remove)store.delete(operation.id);else store.put(operation);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
 async function writeUpload(upload:QueuedUpload,remove=false){const db=await database();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction('uploads','readwrite'),store=tx.objectStore('uploads');if(remove)store.delete(upload.id);else store.put(upload);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
 export async function queued(userId:string):Promise<QueuedOperation[]>{const db=await database();try{return await new Promise((resolve,reject)=>{const q=db.transaction('operations').objectStore('operations').getAll();q.onsuccess=()=>resolve((q.result as QueuedOperation[]).filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt));q.onerror=()=>reject(q.error)})}finally{db.close()}}

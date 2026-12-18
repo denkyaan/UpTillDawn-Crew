@@ -950,7 +950,9 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
           ?`Bestand kon niet naar de server worden verzonden: ${message.slice('UPLOAD_SYNC_FAILED:'.length)}`
           :message==='UPLOAD_SESSION_MISMATCH'
             ?'Je sessie is gewijzigd. Meld opnieuw aan voordat je het bestand opnieuw verzendt.'
-            :message||'Bericht kon niet worden bewaard.')
+            :message.startsWith('OFFLINE_QUEUE_DATABASE_')
+              ?translateRuntimeUi('Bericht kon niet worden bewaard.',uiLocale)
+              :message||'Bericht kon niet worden bewaard.')
       console.error('[chat-upload]',error)
     }finally{sendInFlight.current=false;setBusy(false)}
   }

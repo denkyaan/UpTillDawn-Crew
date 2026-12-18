@@ -447,3 +447,38 @@ test('empty drain batches do not call authentication or upload even while online
  assert.equal(authCalls,0)
  assert.deepEqual(x.calls,[])
 })
+
+test('a blocked database upgrade rejects a chat submission and closes a late database handle',async t=>{
+ const x=setup(t)
+ const open=x.db.open
+ let blockedRequest
+ x.db.open=()=>blockedRequest={}
+ const pending=queue.enqueueChatText(a,{channel_id:'general',body:'Offline draft'})
+ let closed=0,transactions=0
+ blockedRequest.onblocked?.()
+ blockedRequest.result={close(){closed++},transaction(){transactions++;throw new Error('an abandoned request must not write')}}
+ blockedRequest.onsuccess?.()
+ await assert.rejects(pending,/OFFLINE_QUEUE_DATABASE_BLOCKED/)
+ assert.equal(closed,1)
+ assert.equal(transactions,0)
+ assert.deepEqual(x.notifications,[])
+ x.db.open=open
+ assert.deepEqual(await queue.queued(a),[])
+})
+
+test('a queued database open with no event expires and cannot continue a late write',async t=>{
+ const x=setup(t)
+ t.mock.timers.enable({apis:['setTimeout']})
+ let request
+ x.db.open=()=>request={}
+ let closed=0,transactions=0
+ const pending=queue.enqueueChatText(a,{channel_id:'general',body:'Offline draft'})
+ const rejected=assert.rejects(pending,/OFFLINE_QUEUE_DATABASE_TIMEOUT/)
+ t.mock.timers.tick(2_500)
+ await rejected
+ request.result={close(){closed++},transaction(){transactions++;throw new Error('an abandoned request must not write')}}
+ request.onsuccess()
+ assert.equal(closed,1)
+ assert.equal(transactions,0)
+ assert.deepEqual(x.notifications,[])
+})

@@ -16,8 +16,10 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
 const before=process.env.UPT_CHAT_SEND_BEFORE==='1'
 const onlineDelivery=process.env.UPT_CHAT_ONLINE_DELIVERY_ONLY==='1'
 const overlap=process.env.UPT_CHAT_REPLAY_OVERLAP_ONLY==='1'
+const blockedUpgrade=process.env.UPT_CHAT_BLOCKED_UPGRADE_ONLY==='1'
 const locales=['nl','fr','en','de']
 const sentStatus={nl:'Verzonden.',fr:'Envoyé.',en:'Sent.',de:'Gesendet.'}
+const unavailableStatus={nl:'Bericht kon niet worden bewaard.',fr:'Le message n’a pas pu être enregistré.',en:'The message could not be saved.',de:'Die Nachricht konnte nicht gespeichert werden.'}
 const queueStatus={nl:'Bericht staat in de wachtrij.',fr:'Le message est en file d’attente.',en:'Message is queued.',de:'Nachricht ist in der Warteschlange.'}
 const channel={id:'f1800831-50e7-4af4-8e38-fe7e905b8ddb',kind:'organization',name:'Algemene chat evenementen',created_at:'2026-01-01T00:00:00Z'}
 const promo={...channel,id:'f1800831-50e7-4af4-8e38-fe7e905b8ddd',name:'Algemene chat promotie'}
@@ -85,6 +87,15 @@ try{
       return response
      }
     })
+    if(blockedUpgrade)await page.addInitScript(()=>{
+     Object.defineProperty(navigator,'onLine',{configurable:true,value:false})
+     window.fixtureQueueOldVersion=new Promise((resolve,reject)=>{
+      const request=indexedDB.open('uptilldawn-operations',1)
+      request.onerror=()=>reject(request.error)
+      request.onupgradeneeded=()=>request.result.createObjectStore('operations',{keyPath:'id'})
+      request.onsuccess=()=>{window.fixtureOldQueueHandle=request.result;resolve(true)}
+     })
+    })
     await page.goto(target,{waitUntil:'domcontentloaded'})
     const compose=page.locator('section textarea[maxlength="4000"]')
     const message='Fixture queued harmless test message'
@@ -125,6 +136,26 @@ try{
       r.onsuccess=()=>{db.close();resolve(r.result)}
      }
     }))
+    if(blockedUpgrade){
+     assert.equal(await page.evaluate(()=>window.fixtureQueueOldVersion),true)
+     const send=page.locator('[data-action="chat-send"]')
+     await send.click()
+     // These selectors measure actual behavior, not an exception timing:
+     // the UI remains usable while the old IndexedDB handle is still open.
+     await page.getByText(unavailableStatus[locale],{exact:true}).waitFor({timeout:5000})
+     assert.equal(await compose.inputValue(),message)
+     assert.equal(await page.getByText(queueStatus[locale],{exact:true}).count(),0)
+     await page.evaluate(()=>window.fixtureOldQueueHandle.close())
+     assert.deepEqual(await read(),[],'previous unconfirmed submission cannot replay when IndexedDB unblocks')
+     await send.click()
+     await page.getByText(queueStatus[locale],{exact:true}).waitFor()
+     const [pending]=await read()
+     assert.equal(pending.payload.body,message)
+     assert.equal((await read()).length,1)
+     assert.deepEqual(writes,[])
+     console.log('PASS blocked offline storage keeps draft and only an explicit retry saves it',locale,width)
+     return
+    }
     if(overlap){
      const send=page.locator('[data-action="chat-send"]')
      await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,value:false}))
