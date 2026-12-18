@@ -30,6 +30,7 @@ function action(name,next,db,overrides={}){
   financialAmountCents:amount=>Math.round(amount*100),
   loadFinancialSettlement:async()=>({status:'approved',outstandingCents:10000}),
   reminderOutstanding:async()=>100,
+  withRequestDeadline,
   confirmPaymentReminder,financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields,
   belgianToday:()=> '2026-11-07',
   ...overrides,
@@ -111,6 +112,8 @@ function reminderDatabase(){
    let patch
    const query={
     update:value=>{patch=value;return query},
+    retry:active=>{assert.equal(active,false);return query},
+    abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return query},
     eq:(key,value)=>{filters.push([key,value]);return query},
     select:()=>patch?Promise.resolve().then(()=>{
      if(!filters.every(([key,value])=>row[key]===value))return {data:[],error:null}

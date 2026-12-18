@@ -375,3 +375,82 @@ test('original signed finance form only reconfirms the identical saved draft',as
   }finally{delete globalThis.__financeContactFixture}
  }
 })
+
+test('Original waits at most six seconds for each reminder approval lookup without writing or replaying',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const blocked of ['admin_payment_reminders','admin_financial_documents']){
+  let entered,detached
+  const started=new Promise(resolve=>{entered=resolve})
+  const reads=[]
+  globalThis.__financeContactFixture={
+   auth:{getUser:()=>assert.fail('Unconfirmed approval must not reach the writer')},
+   from(table){
+    const q={select:()=>q,eq:()=>q,
+     retry(active){assert.equal(active,false);return q},
+     abortSignal(signal){if(table===blocked)detached=signal;return q},
+     maybeSingle(){
+      reads.push(table)
+      if(table===blocked){entered();return new Promise(()=>{})}
+      return Promise.resolve({data:{document_id:party},error:null})
+     },
+     update:()=>assert.fail('Unconfirmed approval must not mutate')
+    }
+    return q
+   }
+  }
+  const form=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:'admin',reminder_id:other,expected_revision:'2',status:'approved'}))form.set(key,value)
+  try{
+   const promise=assert.rejects(handlers.updatePaymentReminder(form),{location:admin+'?error=1'})
+   await started
+   t.mock.timers.tick(6000)
+   await promise
+   assert.equal(detached.aborted,true)
+   assert.deepEqual(reads,blocked==='admin_payment_reminders'?[blocked]:['admin_payment_reminders',blocked])
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+test('Original approval distinguishes an unavailable draft, a replaced draft and an eligible overdue invoice',async()=>{
+ for(const [mode,target] of [['no-draft','?conflict=1'],['wrong-kind','?error=1'],['settled','?error=1'],['eligible','']]){
+  const writes=[]
+  globalThis.__financeContactFixture={
+   auth:{getUser:async()=>({data:{user:{id:party}}})},
+   from(table){
+    let select,payload
+    const filters=[]
+    const q={select(fields){select=fields;return q},eq(k,v){filters.push([k,v]);return q},
+     in:()=>q,limit:()=>q,retry(active){assert.equal(active,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     update(value){payload=value;return q},
+     async maybeSingle(){
+      if(table==='admin_payment_reminders')return {data:mode==='no-draft'?null:{document_id:party},error:null}
+      return {data:{id:party,kind:mode==='wrong-kind'?'purchase_invoice':'sales_invoice',status:'issued',due_date:'2020-03-29',gross_amount:'20.00'},error:null}
+     },
+     then(ok,bad){
+      if(payload){
+       assert.equal(select,'id')
+       writes.push([payload,filters])
+       return Promise.resolve({data:[{id:other}],error:null}).then(ok,bad)
+      }
+      const data=table==='admin_financial_payments'&&mode==='settled'?[{amount:'20.00'}]:[]
+      return Promise.resolve({data,count:data.length,error:null}).then(ok,bad)
+     }
+    }
+    return q
+   }
+  }
+  const form=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:'admin',reminder_id:other,expected_revision:'2',status:'approved'}))form.set(key,value)
+  try{
+   await assert.rejects(handlers.updatePaymentReminder(form),{location:admin+target})
+   assert.equal(writes.length,mode==='eligible'?1:0)
+   if(writes.length){
+    const [[payload,filters]]=writes
+    assert.deepEqual(filters,[['id',other],['status','draft'],['revision',2]])
+    assert.equal(payload.approved_by,party)
+    assert.equal(payload.status,'approved')
+   }
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})

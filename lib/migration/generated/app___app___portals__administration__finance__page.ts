@@ -437,13 +437,15 @@ export async function updatePaymentReminder(formData: FormData) {
     if (!isAdmin || !['approved', 'cancelled'].includes(status) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
         redirect(location + '?error=1');
     if (status === 'approved') {
-        const { data: reminder, error: reminderError } = await (supabase as unknown as SupabaseClient).from('admin_payment_reminders').select('document_id').eq('id', id).eq('status', 'draft').maybeSingle();
-        if (reminderError)
+        const lookup = await withRequestDeadline(6000, signal => (supabase as unknown as SupabaseClient).from('admin_payment_reminders').select('document_id').eq('id', id).eq('status', 'draft').retry(false).abortSignal(signal).maybeSingle()).catch(() => null);
+        if (!lookup || lookup.error)
             redirect(location + '?error=1');
+        const reminder = lookup.data;
         if (!reminder)
             redirect(location + '?conflict=1');
-        const { data: invoice, error: invoiceError } = await supabase.from('admin_financial_documents').select('kind,status,due_date,gross_amount').eq('id', reminder.document_id).maybeSingle();
-        if (invoiceError || !invoice || invoice.kind !== 'sales_invoice' || !['approved', 'issued'].includes(invoice.status) || !invoice.due_date || invoice.due_date >= belgianToday())
+        const invoiceRead = await withRequestDeadline(6000, signal => supabase.from('admin_financial_documents').select('kind,status,due_date,gross_amount').eq('id', reminder.document_id).retry(false).abortSignal(signal).maybeSingle()).catch(() => null);
+        const invoice = invoiceRead?.data;
+        if (!invoiceRead || invoiceRead.error || !invoice || invoice.kind !== 'sales_invoice' || !['approved', 'issued'].includes(invoice.status) || !invoice.due_date || invoice.due_date >= belgianToday())
             redirect(location + '?error=1');
         const outstanding = await reminderOutstanding(supabase as unknown as SupabaseClient, reminder.document_id);
         if (outstanding === null || outstanding <= 0.005)

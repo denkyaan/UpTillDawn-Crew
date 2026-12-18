@@ -132,8 +132,8 @@ function revision(fd:FormData){
  return Number(raw)
 }
 async function remindable(db:MegaDb,id:string,parent:AbortSignal){
- const {data,error}=await db.from("admin_financial_documents")
-  .select("kind,status,due_date,gross_amount").eq("id",id).maybeSingle()
+ const {data,error}=await withRequestDeadline(6000,signal=>db.from("admin_financial_documents")
+  .select("kind,status,due_date,gross_amount").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),parent)
  const today=todayBelgium()
  if(error||!data||!overdueCustomerInvoice(data,today))throw Error("Not overdue")
  const amount=await outstanding(db,id,parent)
@@ -295,9 +295,9 @@ export async function finalFinanceResponse(
     const id=uuid(fd.get("reminder_id")),version=revision(fd),status=str(fd,"status")
     if(!["approved","cancelled"].includes(status))return error()
     if(status==="approved"){
-     const {data:r,error}=await client.from("admin_payment_reminders")
-      .select("document_id").eq("id",id).eq("status","draft").maybeSingle()
-     if(error)return error()
+     const {data:r,error:lookupError}=await withRequestDeadline(6000,signal=>client.from("admin_payment_reminders")
+      .select("document_id").eq("id",id).eq("status","draft").retry(false).abortSignal(signal).maybeSingle(),req.signal)
+     if(lookupError)return error()
      if(!r)return conflict()
      await remindable(client,uuid(r.document_id),req.signal)
     }

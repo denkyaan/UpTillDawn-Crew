@@ -58,13 +58,13 @@ function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowI
  }
  return {db,changes,reads}
 }
-async function run(f,action,fields,status=200){
+async function run(f,action,fields,status=200,signal){
  const id='app/(app)/portals/administration/finance/page.tsx#'+action
  const form=new FormData()
  for(const [key,value] of Object.entries({admin_finance_workspace:'admin',...fields}))form.set(key,value)
  const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
  const result=await finalFinanceResponse(new Request(origin+'/api/migration/actions',{method:'POST',
-  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body}),f.db,id)
+  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body,signal}),f.db,id)
  assert.equal(result.status,status)
  return result.json()
 }
@@ -362,4 +362,29 @@ test('a linked-event outage keeps the signed draft attempt on its original page 
   assert.equal(recovered.changes.length,1)
   assert.equal(recovered.changes[0][2].id,finance_draft_attempt)
  }
+})
+
+test('interrupted reminder approval cannot read the invoice or save after the user leaves',async()=>{
+ const controller=new AbortController()
+ const f=fixture({status:'issued',dueDate:'2020-03-29'})
+ const from=f.db.from
+ let seenSignal,release,started
+ const entered=new Promise(resolve=>{started=resolve})
+ const held=new Promise(resolve=>{release=resolve})
+ f.db.from=table=>{
+  if(table!=='admin_payment_reminders')return from(table)
+  const q=from(table)
+  const read=q.maybeSingle
+  q.abortSignal=signal=>{seenSignal=signal;return q}
+  q.maybeSingle=async()=>{started();await held;return read()}
+  return q
+ }
+ const result=run(f,'updatePaymentReminder',{reminder_id:key(9),expected_revision:'2',status:'approved'},200,controller.signal)
+ await entered
+ controller.abort()
+ release()
+ assert.deepEqual(await result,{redirect:base+'?error=1'})
+ assert.ok(seenSignal?.aborted)
+ assert.equal(f.reads.some(([table])=>table==='admin_financial_documents'),false)
+ assert.deepEqual(f.changes,[])
 })
