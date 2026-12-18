@@ -4,10 +4,23 @@ import {createClient} from "@/lib/supabase/crew-server"
 import Link from "next/link"
 import {notFound} from "next/navigation"
 import {requestUiLocale} from "@/lib/server-locale"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {getArtistSigningDispatchPreflight} from "@/lib/administration/contract-signing-operator-preflight"
 
 export const dynamic="force-dynamic"
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const signingStates=new Set(["draft","sent","completed","rejected","cancelled"])
+const signingReasons=new Set(["approval_missing","signing_request_missing","envelope_missing",
+ "not_draft","dispatch_disabled","archive_verification_required"])
+function verifiedPreflight(value:unknown){
+ if(!value||typeof value!=="object"||Array.isArray(value))return null
+ const {ready,status,reasons}=value as Record<string,unknown>
+ if(ready!==false||(status!==null&&(typeof status!=="string"||!signingStates.has(status)))||
+  !Array.isArray(reasons)||reasons.length>signingReasons.size||!reasons.includes("archive_verification_required")||
+  new Set(reasons).size!==reasons.length||reasons.some(reason=>!signingReasons.has(reason)))return null
+ return {status,reasons:reasons as string[]}
+}
 
 /** Read-only operator screen. No server action can send a contract here. */
 export default async function SigningPreflightPage({params}:{
@@ -16,12 +29,18 @@ export default async function SigningPreflightPage({params}:{
  const {id,versionId,adminArtistEvent}=await params
  const adminEvent=eventArtistId(adminArtistEvent)
  if(!uuid.test(id)||!uuid.test(versionId))notFound()
+ let scopeUnavailable=false
  if(adminEvent){
   const user=await getCurrentUser()
   if(!user?.isOwner&&(!user?.realIsAdmin||!user.approved||user.account_blocked))notFound()
-  const db=await createClient()
-  const {data,error}=await db.from("admin_artist_bookings").select("id,event_id").eq("id",id).eq("event_id",adminEvent).maybeSingle()
-  if(error||data?.id!==id||data.event_id!==adminEvent)notFound()
+  const scope=await withRequestDeadline(6500,async signal=>{
+   const db=await createClient()
+   return db.from("admin_artist_bookings").select("id,event_id").eq("id",id).eq("event_id",adminEvent)
+    .retry(false).abortSignal(signal).maybeSingle()
+  }).catch(()=>null)
+  if(scope?.status===401||scope?.status===403||scope?.error?.code==="42501")notFound()
+  if(scope&&!scope.error&&(scope.data?.id!==id||scope.data.event_id!==adminEvent))notFound()
+  scopeUnavailable=!scope||Boolean(scope.error)
  }
  const locale=await requestUiLocale()
  const words: Record<string,string>=({
@@ -30,7 +49,8 @@ export default async function SigningPreflightPage({params}:{
   en:{unavailable:"Could not check the signing status. Nothing was sent.",retry:"Try again",heading:"Pre-signing checks",back:"Back to agreement",blocked:"Sending is still blocked.",state:"Signing status",missing:"No status yet",reasons:"Outstanding checks",approval_missing:"Internal approval missing",signing_request_missing:"Signing request missing",envelope_missing:"Documenso document missing",not_draft:"Contract is no longer a draft",dispatch_disabled:"Sending is not enabled yet",archive_verification_required:"Approved PDF and archive evidence still need verification"},
   de:{unavailable:"Der Signaturstatus konnte nicht geprüft werden. Es wurde nichts gesendet.",retry:"Erneut versuchen",heading:"Prüfung vor Unterzeichnung",back:"Zurück zum Vertrag",blocked:"Der Versand bleibt gesperrt.",state:"Signaturstatus",missing:"Noch kein Status",reasons:"Offene Prüfungen",approval_missing:"Interne Genehmigung fehlt",signing_request_missing:"Signaturanfrage fehlt",envelope_missing:"Documenso-Dokument fehlt",not_draft:"Vertrag ist kein Entwurf mehr",dispatch_disabled:"Versand ist noch nicht aktiviert",archive_verification_required:"Genehmigte PDF und Archivnachweis müssen noch geprüft werden"}
  } as const)[locale]
- const result=await getArtistSigningDispatchPreflight({bookingId:id,agreementVersionId:versionId}).catch(()=>null)
+ const result=scopeUnavailable?null:verifiedPreflight(await withRequestDeadline(12_000,()=>
+  getArtistSigningDispatchPreflight({bookingId:id,agreementVersionId:versionId})).catch(()=>null))
  const agreementPath="/portals/administration/modules/artists/"+id+"/agreement"
  const retryPath=adminEvent?eventArtistWorkspacePath(adminEvent,{view:"signing",bookingId:id,versionId}):
   agreementPath+"/signing-check/"+versionId

@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const signingOnly=process.env.UPT_SIGNING_RECOVERY_ONLY==='1'
 const signingCopy={
@@ -59,6 +60,9 @@ const clockOnly=process.env.UPT_OFFICE_EVENT_CLOCK_ONLY==='1'
 const port=clockOnly?55433:55431, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
+const evidence=signingOnly?observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,
+ fixture:'event-signing-preflight-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
+ outputDirectory:process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}):null
 
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
@@ -109,7 +113,7 @@ try {
    const registerReads=[]
    const historyReads=[]
    let catalogueHold='',catalogueReads=0,contactHold='',contactReads=0
-   let noteMode='initial',noteReads=0,noteWrites=0,signingOutage=signingOnly,signingReads=0
+   let noteMode='initial',noteReads=0,noteWrites=0,signingScopeOutage=signingOnly,signingMode='outage',signingReads=0
    const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:contactOptionsOnly?version:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z'}
    const fakeDb={
     auth:{getUser:async()=>({data:{user:actor},error:null})},
@@ -147,9 +151,10 @@ try {
      if(signingOnly&&key==='artist-signing-preflight'){
       ++signingReads
       assert.deepEqual(r.request().postDataJSON().args,[{bookingId,agreementVersionId:version}])
-      if(signingOutage)return r.fulfill({status:503,json:{error:'view_data_unavailable'}})
+      if(signingMode==='outage')return r.fulfill({status:503,json:{error:'view_data_unavailable'}})
+      if(signingMode==='malformed')return r.fulfill({json:{value:{ready:false,status:'draft'}}})
      }
-     return r.fulfill({status:200,json:{value:key==='external-services'?[{id:'documenso',state:'needs_setup'}]:key==='external-services-view'?{access:{ok:false},lookup:{available:false,rows:[]},events:null,oauthStorageReady:false,weeztixReady:false,oauthReady:{sumup:false,peppol:false}}:key==='artist-signing-preflight'?{status:null,reasons:['dispatch_disabled']}:key.includes('connection')?{configured:false,healthy:false}:false}})
+     return r.fulfill({status:200,json:{value:key==='external-services'?[{id:'documenso',state:'needs_setup'}]:key==='external-services-view'?{access:{ok:false},lookup:{available:false,rows:[]},events:null,oauthStorageReady:false,weeztixReady:false,oauthReady:{sumup:false,peppol:false}}:key==='artist-signing-preflight'?{ready:false,status:null,reasons:['dispatch_disabled','archive_verification_required']}:key.includes('connection')?{configured:false,healthy:false}:false}})
     }
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
@@ -227,6 +232,8 @@ try {
     }
     if(key==='events'&&officeEventMode==='retry')return r.fulfill({status:400,json:{code:'PGRST100',message:'fixture read error'},headers})
     if(key==='admin_artist_bookings'||key==='events')protectedReads++
+    if(signingScopeOutage&&key==='admin_artist_bookings'&&id==='eq.'+bookingId&&event==='eq.'+eventId)
+     return r.fulfill({status:503,headers,json:{message:'fixture scope unavailable'}})
     if(key==='admin_artist_bookings'&&id==='eq.'+foreign){assert.equal(event,'eq.'+eventId);leadReads++}
     let json=key==='upt_current_session_context'?[allowed?profile:{...profile,role:'staff',effective_role:'staff'}]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'?allowed:
@@ -254,20 +261,30 @@ try {
    if(signingOnly){
     const [message,retry,blocked]=signingCopy[locale]
     const target=origin+view('signing')
+    await evidence?.start(page)
     await page.goto(target,{waitUntil:'domcontentloaded'})
     await page.getByRole('heading',{name:words[4],exact:true}).waitFor()
     const failure=page.getByRole('alert').filter({hasText:message})
     await failure.waitFor()
-    assert.equal(signingReads,1)
+    assert.equal(signingReads,0)
     const button=failure.getByRole('link',{name:retry,exact:true})
     assert.equal(await button.getAttribute('href'),view('signing'))
-    signingOutage=false
+    signingScopeOutage=false
+    await click(button)
+    await failure.waitFor()
+    assert.equal(signingReads,1)
+    signingMode='malformed'
+    await click(button)
+    await failure.waitFor()
+    assert.equal(signingReads,2)
+    signingMode='valid'
     await click(button)
     await page.getByText(blocked,{exact:true}).waitFor()
     assert.equal(page.url(),target)
-    assert.equal(signingReads,2)
+    assert.equal(signingReads,3)
     assert.deepEqual([inserts,updates,outsideNavigations],[0,0,0])
-    console.log(JSON.stringify({locale,mobile,signingRetrySamePortal:true,signingReadOnly:true}))
+    await evidence?.finish(page)
+    console.log(JSON.stringify({locale,mobile,signingScopeOutage:true,malformedReceiptRecovered:true,signingRetrySamePortal:true,signingReadOnly:true}))
     continue
    }
    if(contactOptionsOnly){
@@ -660,4 +677,5 @@ try {
    console.log(JSON.stringify({locale,mobile,checked:stages.length,scopedCreateTerms:true,signingReadOnly:true,contactsAndNotes:true,foreignDenied:true,officeContractStates:true}))
   }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
