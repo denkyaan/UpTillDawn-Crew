@@ -8,6 +8,7 @@ import {readBoundedFormData} from '@/lib/bounded-form-data'
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
 import { validateUploadSecurity } from '@/lib/upload-security'
+import {withRequestDeadline} from '@/lib/request-deadline'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -189,11 +190,18 @@ export async function POST(request:Request){
     return reply({error:'Ongeldige oorsprong.'},403)
   }
 
-  const s=await createClient()
-  const {data:{user},error:sessionError}=await s.auth.getUser()
+  const unavailable=()=>reply({error:GUESTLIST_ACCESS_UNAVAILABLE,code:'guestlist_access_unavailable'},503)
+  const session=await withRequestDeadline(4_000,async signal=>{
+    const s=await createClient()
+    signal.throwIfAborted()
+    return {s,result:await s.auth.getUser()}
+  },request.signal).catch(()=>null)
+  if(!session)return unavailable()
+  const {s,result:{data:{user},error:sessionError}}=session
+  if(sessionError&&(sessionError.status===0||Number(sessionError.status)>=500))return unavailable()
   if(sessionError||!user)return reply({error:'Aanmelden vereist.'},401)
   const access=await guestlistImportAccess(()=>s.rpc('upt_is_approved'),()=>s.rpc('upt_is_admin',{uid:user.id}),request.signal)
-  if(access==='unavailable')return reply({error:GUESTLIST_ACCESS_UNAVAILABLE,code:'guestlist_access_unavailable'},503)
+  if(access==='unavailable')return unavailable()
   if(access==='denied')return reply({error:'Geen toegang.'},403)
 
   let form:FormData

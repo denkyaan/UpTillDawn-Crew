@@ -51,13 +51,51 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
  worksheet.addRow(['Naam','Type','Plaatsen','Notitie'])
  worksheet.addRow(['Fictieve gast','gast',2,'Geen echte gastgegevens'])
  const bytes=await workbook.xlsx.writeBuffer()
- const request=(content=bytes)=>{
+ const request=(content=bytes,signal)=>{
   const body=new FormData()
   body.set('event_id',event)
   body.set('file',new File([content],expectedFileName,{type:expectedMime}))
-  return new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body})
+  return new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body,signal})
  }
  try{
+  const actorRead=globalThis.__guestlistSpreadsheetDb.auth.getUser
+  const accessRpc=globalThis.__guestlistSpreadsheetDb.rpc
+  let releaseIdentity,markStarted,lateAccess=0
+  const identityStarted=new Promise(resolve=>{markStarted=resolve})
+  globalThis.__guestlistSpreadsheetDb.auth.getUser=()=>new Promise(resolve=>{releaseIdentity=resolve;markStarted()})
+  globalThis.__guestlistSpreadsheetDb.rpc=(...args)=>{lateAccess++;return accessRpc(...args)}
+  const abandoned=new AbortController()
+  const interruptedRequest=request(bytes,abandoned.signal)
+  const pending=POST(interruptedRequest)
+  await identityStarted
+  abandoned.abort()
+  let observer
+  try{
+   const interrupted=await Promise.race([pending,new Promise(resolve=>{observer=setTimeout(()=>resolve(null),75)})])
+   assert.ok(interrupted,'a closed upload must not keep waiting for identity')
+   assert.equal(interrupted.status,503)
+   assert.equal((await interrupted.json()).code,'guestlist_access_unavailable')
+   assert.equal(interruptedRequest.bodyUsed,false)
+  }finally{
+   clearTimeout(observer)
+   releaseIdentity({data:{user:{id:event}}})
+   await pending
+   globalThis.__guestlistSpreadsheetDb.auth.getUser=actorRead
+   globalThis.__guestlistSpreadsheetDb.rpc=accessRpc
+  }
+  assert.equal(lateAccess,0)
+  for(const [status,expected] of [[0,503],[503,503],[401,401]]){
+   const req=request()
+   globalThis.__guestlistSpreadsheetDb.auth.getUser=async()=>({data:{user:null},error:{status,message:'fixture internal auth error'}})
+   const result=await POST(req)
+   assert.equal(result.status,expected)
+   assert.equal(req.bodyUsed,false)
+   assert.equal(result.headers.get('cache-control'),'private, no-store')
+   assert.doesNotMatch(await result.text(),/fixture internal auth error/)
+  }
+  globalThis.__guestlistSpreadsheetDb.auth.getUser=actorRead
+  assert.equal(validated,false)
+  assert.deepEqual(writes,[])
   accessFailure=true
   const unavailableRequest=request()
   const unavailable=await POST(unavailableRequest)
