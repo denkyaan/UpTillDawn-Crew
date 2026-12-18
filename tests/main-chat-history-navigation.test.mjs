@@ -18,7 +18,7 @@ test('focused messages keep the page cursor intact and withdrawn messages give f
  assert.match(focus,/displayedMessageIds\.has/)
  assert.match(focus,/setStatus\(translateRuntimeUi\('Dit bericht is niet meer beschikbaar\.',uiLocale\)\)/)
  assert.match(focus,/\.eq\('channel_id',effectiveSelected\)/)
- assert.match(focus,/setMessageFocus\(\{scope:translationScope,row,attachments\}\)/)
+ assert.match(focus,/setMessageFocus\(\{scope:translationScope,row,attachments,returnTo\}\)/)
  assert.doesNotMatch(focus,/setCache|mergeMessages/)
  assert.match(source,/olderChatHistoryFilter\(oldest\)\)\.order\('created_at',\{ascending:false\}\)\.order\('id',\{ascending:false\}\)/)
  assert.match(source,/messageFocus\?\.scope===translationScope/)
