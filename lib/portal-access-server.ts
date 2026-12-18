@@ -25,7 +25,7 @@ export const currentPortalAssignments=cache(async()=>{
     if(controller.signal.aborted)return unavailable
     const {data,error}=await supabase.rpc('upt_my_portal_assignments').abortSignal(controller.signal)
     if(error||!Array.isArray(data))return unavailable
-    const assignments=data.filter(validAssignment)
+    const assignments=(data as unknown[]).filter(validAssignment)
     return data.length&&!assignments.length?unavailable:{data:assignments,error:null}
    })(),
   ])
