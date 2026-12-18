@@ -69,7 +69,7 @@ for(const [kind,response] of [
 ]){
  test('partial '+kind+' observation never saves or refreshes an event assignment',async t=>{
   const f=fixture(t,{[kind]:response})
-  await assert.rejects(addEventMember(f.fd),/Beschikbaarheid of accountstatus kon niet worden gecontroleerd/)
+  await assert.rejects(addEventMember(f.fd),/De aanvraag kon niet worden verwerkt/)
   assert.deepEqual(f.reads.sort(),['availability','profile'])
   assert.deepEqual(f.writes,[])
   assert.deepEqual(f.effects,[])

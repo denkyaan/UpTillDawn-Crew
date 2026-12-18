@@ -289,7 +289,7 @@ export async function addEventMember(fd:FormData){
   s.rpc('upt_admin_profiles').select('approved,role').eq('id',userId).single(),
   s.from('event_availability').select('response').eq('event_id',eventId).eq('user_id',userId).maybeSingle(),
  ])
- if(profileError||availabilityError)throw new Error('Beschikbaarheid of accountstatus kon niet worden gecontroleerd. Probeer opnieuw.')
+ if(profileError||availabilityError)throw new Error('De aanvraag kon niet worden verwerkt. Probeer opnieuw.')
  if(p?.approved!==true)throw new Error('Account niet goedgekeurd.')
  if(availability?.response!=='can')throw new Error('Selecteer iemand die heeft aangeduid dat die kan.')
  const eventRole=p.role==='responsible_lead'?'responsible_lead':p.role==='admin'?'admin':'employee'
