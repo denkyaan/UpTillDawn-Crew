@@ -46,7 +46,7 @@ export function parseGodAutomationRuleUpdate(value:unknown):AutomationUpdate|nul
  return {...value,automation_key:key,enabled:value.enabled}
 }
 
-export const godAutomationRuleFields='automation_key,delay_minutes,reminder_minutes,escalation_minutes,cooldown_minutes,max_retries,channels'
+export const godAutomationRuleFields='automation_key,enabled,delay_minutes,reminder_minutes,escalation_minutes,cooldown_minutes,max_retries,channels'
 
 export function godAutomationRuleArgs(update:AutomationUpdate,value:unknown){
  if(!record(value)||value.automation_key!==update.automation_key||timings.some(k=>!validTiming(k,value[k]))||!validChannels(value.channels,0))return null
@@ -60,4 +60,12 @@ export function godAutomationRuleArgs(update:AutomationUpdate,value:unknown){
   p_max_retries:update.max_retries??saved.max_retries,
   p_channels:update.channels??(saved.channels.length?saved.channels:['in_app']),
  }
+}
+
+export function observedGodAutomationSave(args:NonNullable<ReturnType<typeof godAutomationRuleArgs>>,row:unknown){
+ if(!record(row)||row.automation_key!==args.p_key||row.enabled!==args.p_enabled||!validChannels(row.channels,1))return false
+ if(timings.some(key=>row[key]!==args[`p_${key}`]))return false
+ // The audited SQL writer normalizes the channel set, including order.
+ const channels=[...new Set(args.p_channels)].sort()
+ return channels.length===row.channels.length&&[...row.channels].sort().every((channel,index)=>channel===channels[index])
 }

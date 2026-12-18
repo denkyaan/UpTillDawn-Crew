@@ -20223,6 +20223,34 @@
     "handler": "href={run.url}"
   },
   {
+    "file": "lib/god-automation-rule-update.ts",
+    "line": 12,
+    "kind": "functie",
+    "label": "godAutomationRequest",
+    "handler": "godAutomationRequest"
+  },
+  {
+    "file": "lib/god-automation-rule-update.ts",
+    "line": 41,
+    "kind": "functie",
+    "label": "parseGodAutomationRuleUpdate",
+    "handler": "parseGodAutomationRuleUpdate"
+  },
+  {
+    "file": "lib/god-automation-rule-update.ts",
+    "line": 51,
+    "kind": "functie",
+    "label": "godAutomationRuleArgs",
+    "handler": "godAutomationRuleArgs"
+  },
+  {
+    "file": "lib/god-automation-rule-update.ts",
+    "line": 65,
+    "kind": "functie",
+    "label": "observedGodAutomationSave",
+    "handler": "observedGodAutomationSave"
+  },
+  {
     "file": "components/god-mode/maker-overview.tsx",
     "line": 219,
     "kind": "button",

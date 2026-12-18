@@ -18,7 +18,7 @@ const route=await import(endpoint).finally(()=>hooks.deregister())
 const name='event_close_ready'
 const current={automation_key:name,channels:['in_app','push'],delay_minutes:0,
  reminder_minutes:null,escalation_minutes:null,cooldown_minutes:60,max_retries:3}
-async function run({body,stored=current,list=[current],owner=true,ownerError=null,rpcError=null, signal, stallSave=false}={}){
+async function run({body,stored=current,list=[current],owner=true,ownerError=null,rpcError=null, signal, stallSave=false, observed}={}){
  const read=[],writes=[]
  globalThis.makerAutomationRouteFixture={client:{
   rpc:async (rpc,args)=>{
@@ -31,7 +31,15 @@ async function run({body,stored=current,list=[current],owner=true,ownerError=nul
    assert.equal(table,'automation_rules')
    return {select:fields=>({
     order:async field=>{assert.equal(field,'automation_key');read.push({field});return {data:list,error:null}},
-    eq:(column,key)=>{read.push({fields,column,key});return {single:async()=>({data:stored,error:null})}},
+    eq:(column,key)=>{
+     read.push({fields,column,key})
+     const saved=writes.at(-1)
+     const data=!saved?stored:observed!==undefined?observed:Object.fromEntries([
+      ['automation_key',saved.p_key],
+      ...Object.entries(saved).filter(([field])=>field!=='p_key').map(([field,value])=>[field.slice(2),value]),
+     ])
+     return {single:async()=>({data,error:null})}
+    },
    })}
   },
  }}
@@ -48,10 +56,19 @@ test('original maker can enable a built-in automation even if its timings are no
  const r=await run({body:{automation_key:name,enabled:true}})
  assert.equal(r.status,200)
  assert.deepEqual(r.data,{ok:true})
- assert.equal(r.read[0].key,name)
+ assert.deepEqual(r.read.map(x=>x.key),[name,name])
  assert.match(r.read[0].fields,/^automation_key,/)
  assert.deepEqual(r.writes,[{p_key:name,p_enabled:true,p_delay_minutes:0,
   p_reminder_minutes:null,p_escalation_minutes:null,p_cooldown_minutes:60,p_max_retries:3,p_channels:['in_app','push']}])
+})
+
+test('original automation rejects an unconfirmed readback without repeating the save',async()=>{
+ for(const observed of [{...current,enabled:false},null,{...current,automation_key:'foreign',enabled:true}]){
+  const r=await run({body:{automation_key:name,enabled:true},observed})
+  assert.equal(r.status,503)
+  assert.deepEqual(r.read.map(x=>x.key),[name,name])
+  assert.equal(r.writes.length,1)
+ }
 })
 
 test('original maker input uses SQL limits and can explicitly clear a timer',async()=>{

@@ -26,7 +26,14 @@ function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoE
   },
   from:table=>{
    assert.equal(table,"automation_rules")
-   return {select:()=>({eq:()=>({single:async()=>({data:currentRule,error:null})})})}
+   return {select:()=>({eq:()=>({single:async()=>{
+    const saved=calls.find(entry=>entry.name==='upt_save_automation_rule')?.args
+    const data=!saved?currentRule:Object.fromEntries([
+     ['automation_key',saved.p_key],
+     ...Object.entries(saved).filter(([field])=>field!=='p_key').map(([field,value])=>[field.slice(2),value]),
+    ])
+    return {data,error:null}
+   }})})}
   }
  }
  async function rpc(name,args){
@@ -468,7 +475,7 @@ test('Main stops waiting on a cancelled report status change without repeating t
 
 test("Main automation cancellation on signed rule read or save does not replay a mutation",async()=>{
  const path="/api/god/automation-rules"
- for(const stage of ["owner","read","write"]){
+ for(const stage of ["owner","read","write","confirm"]){
   const controller=new AbortController()
   const f=fixture()
   let calls=0,aborts=0,retries=0,writes=0
@@ -488,11 +495,12 @@ test("Main automation cancellation on signed rule read or save does not replay a
    if(name==="upt_current_is_owner"&&stage==="owner")return stop()
    return rpc(name,args)
   }
-  f.db.from=stage==="read"?()=>({select:()=>({eq:()=>({single:stop})})}):table
+  f.db.from=()=>stage==="read"||stage==="confirm"&&writes
+   ?{select:()=>({eq:()=>({single:stop})})}:table("automation_rules")
   const req=new Request(request(path,"POST",{automation_key:"crew-reminder",enabled:true}),{signal:controller.signal})
   const response=await run(f,"automation",req)
   assert.equal(response.status,503,stage)
-  assert.match((await response.json()).error,stage==="write"?/Wijziging niet bevestigd/:/tijdelijk niet controleerbaar/)
-  assert.deepEqual([calls,aborts,retries,writes],[1,1,1,stage==="write"?1:0],stage)
+  assert.match((await response.json()).error,stage==="write"||stage==="confirm"?/Wijziging niet bevestigd/:/tijdelijk niet controleerbaar/)
+  assert.deepEqual([calls,aborts,retries,writes],[1,1,1,stage==="write"||stage==="confirm"?1:0],stage)
  }
 })
