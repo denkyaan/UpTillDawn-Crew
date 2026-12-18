@@ -18088,27 +18088,6 @@
     "handler": "shouldRetryMutation"
   },
   {
-    "file": "lib/onboarding.ts",
-    "line": 8,
-    "kind": "functie",
-    "label": "onboardingCompletion",
-    "handler": "onboardingCompletion"
-  },
-  {
-    "file": "lib/onboarding.ts",
-    "line": 13,
-    "kind": "functie",
-    "label": "missingOnboardingSteps",
-    "handler": "missingOnboardingSteps"
-  },
-  {
-    "file": "lib/onboarding.ts",
-    "line": 18,
-    "kind": "functie",
-    "label": "onboardingIsComplete",
-    "handler": "onboardingIsComplete"
-  },
-  {
     "file": "lib/operations-alerts.ts",
     "line": 14,
     "kind": "functie",
