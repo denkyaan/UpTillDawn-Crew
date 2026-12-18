@@ -25,7 +25,7 @@ const server=createServer((req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const plan=browserEvidencePlan({root,fixture:'offline-snapshot-read-recovery',bundleUrl:origin+'/fixture.js',
- tracked:['components/crew/global-offline-content-sync.tsx','lib/crew-offline-snapshot.ts','lib/events/emergency-observation.ts']})
+ tracked:['components/crew/global-offline-content-sync.tsx','lib/crew-offline-snapshot.ts','lib/events/emergency-observation.ts','lib/offline-critical-documents.ts']})
 let browser
 try{
  const {outputFiles}=await build({absWorkingDir:root,outfile:'fixture.js',bundle:true,write:false,...plan.buildOptions,jsx:'automatic',
@@ -38,10 +38,10 @@ try{
       const chain={select:()=>chain,order:()=>chain,eq:()=>chain,gt:()=>chain,limit:()=>chain,abortSignal:()=>chain,
        then(resolve){
         window.fixtureReads.push(key)
-        const data=key!=='event_emergency_information'?[]:
+        const data=key==='event_documents'?(window.fixtureMode==='confirmed'?[{id:'bad-document',storage_path:'',events:null}]:window.fixtureMode==='empty'?[]:null):key!=='event_emergency_information'?[]:
           window.fixtureMode==='missing'?null:window.fixtureMode==='malformed'?[null]:
           window.fixtureMode==='empty'?[]:[${JSON.stringify(fixture)}]
-        return Promise.resolve({data,error:null,count:0,status:200}).then(resolve)
+        return Promise.resolve({data,error:null,count:key==='event_documents'?(data?.length??null):0,status:200}).then(resolve)
        }}
       return chain
      }
@@ -51,7 +51,7 @@ try{
   stdin:{sourcefile:'offline-snapshot-read-fixture.tsx',resolveDir:root,loader:'tsx',contents:`
    import {createRoot} from 'react-dom/client'
    import {GlobalOfflineContentSync} from './components/crew/global-offline-content-sync'
-   import {saveOfflineEmergency} from './lib/crew-offline-snapshot'
+   import {saveOfflineEmergency,loadOfflineDocuments,replaceOfflineDocuments} from './lib/crew-offline-snapshot'
    window.fixtureReads=[]
    window.fixtureMode='missing'
    window.fixtureReadCache=()=>new Promise((resolve,reject)=>{
@@ -64,9 +64,14 @@ try{
     }
    })
    const contact=${JSON.stringify(fixture)}
-   void saveOfflineEmergency('${actor}',[{
+   window.fixtureDocuments=async()=>(await loadOfflineDocuments('${actor}')).map(item=>item.id)
+   const documentFixture={key:'${actor}:existing',userId:'${actor}',id:'existing',event_id:contact.event_id,
+    event_name:contact.events.name,kind:'safety',title:'Previously downloaded',description:null,
+    file_name:'notice.txt',mime_type:'text/plain',storage_path:'fixture/notice.txt',
+    updated_at:contact.updated_at,blob:new Blob(['existing'])}
+   void replaceOfflineDocuments('${actor}',[documentFixture]).then(()=>saveOfflineEmergency('${actor}',[{
     ...contact,event_name:contact.events.name,event_address:contact.events.address,first_aid_contact:'Original synthetic first aid',
-   }]).then(()=>{
+   }])).then(()=>{
     const root=createRoot(document.querySelector('main'))
     root.render(<GlobalOfflineContentSync userId='${actor}'/>)
     window.fixtureReady=true
@@ -93,6 +98,8 @@ try{
     window.fixtureReads.length>=n&&!localStorage.getItem('upt-offline:active-sync:'+actor),{n,actor})
    await page.clock.fastForward(59000)
    await readUntilComplete(16)
+   const documents=()=>page.evaluate(()=>window.fixtureDocuments())
+   assert.deepEqual(await documents(),['existing'])
    const cached=()=>page.evaluate(()=>window.fixtureReadCache())
    if(before){
     assert.deepEqual((await cached()).emergency,[])
@@ -109,8 +116,14 @@ try{
     await readUntilComplete(count)
     const result=await cached()
     if(mode==='malformed')assert.deepEqual(result,baseline)
-    if(mode==='confirmed')assert.equal(result.emergency[0].first_aid_contact,fixture.first_aid_contact)
-    if(mode==='empty')assert.deepEqual(result.emergency,[])
+    if(mode==='confirmed'){
+     assert.equal(result.emergency[0].first_aid_contact,fixture.first_aid_contact)
+     assert.deepEqual(await documents(),['existing'])
+    }
+    if(mode==='empty'){
+     assert.deepEqual(result.emergency,[])
+     assert.deepEqual(await documents(),[])
+    }
    }
    assert.deepEqual(external,[])
    await evidence?.finish(page)

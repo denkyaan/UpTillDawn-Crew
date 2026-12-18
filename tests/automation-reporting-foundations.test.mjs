@@ -18,11 +18,3 @@ test('event templates support selective cloning', async () => {
   const source = await readFile(new URL('../lib/event-template.ts', import.meta.url), 'utf8')
   for (const section of ['workplaces','roles','shifts','briefing','tasks','checklists','responsibles','automations']) assert.ok(source.includes(`'${section}'`))
 })
-
-test('post-event reporting includes attendance, net work and completion metrics', async () => {
-  const source = await readFile(new URL('../lib/post-event-report.ts', import.meta.url), 'utf8')
-  assert.match(source, /workedMinutes - input\.breakMinutes/)
-  assert.match(source, /netWorkedMinutes - input\.plannedMinutes/)
-  assert.match(source, /attendanceRate/)
-  assert.match(source, /taskCompletionRate/)
-})

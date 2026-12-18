@@ -16,12 +16,6 @@ test('realtime reconnect uses bounded exponential backoff', async () => {
   assert.match(source, /realtimeConnectionIsStale/)
 })
 
-test('stale data policy distinguishes live operational and reference data', async () => {
-  const source = await readFile(new URL('../lib/stale-data-policy.ts', import.meta.url), 'utf8')
-  for (const value of ['live','operational','reference']) assert.ok(source.includes(`'${value}'`))
-  assert.match(source, /freshness !== 'live'/)
-})
-
 test('loading policy avoids blanking cached content during refresh', async () => {
   const source = await readFile(new URL('../lib/loading-state-policy.ts', import.meta.url), 'utf8')
   for (const value of ['none','inline','skeleton','blocking']) assert.ok(source.includes(`'${value}'`))

@@ -17241,13 +17241,6 @@
     "handler": "eventIsReadOnly"
   },
   {
-    "file": "lib/event-comparison.ts",
-    "line": 17,
-    "kind": "functie",
-    "label": "compareEvents",
-    "handler": "compareEvents"
-  },
-  {
     "file": "lib/event-lifecycle.ts",
     "line": 15,
     "kind": "functie",
@@ -17969,34 +17962,6 @@
     "handler": "notificationDeepLink"
   },
   {
-    "file": "lib/notification-preferences.ts",
-    "line": 9,
-    "kind": "functie",
-    "label": "channelsForPreference",
-    "handler": "channelsForPreference"
-  },
-  {
-    "file": "lib/notification-preferences.ts",
-    "line": 17,
-    "kind": "functie",
-    "label": "defaultNotificationPreference",
-    "handler": "defaultNotificationPreference"
-  },
-  {
-    "file": "lib/notification-preferences.ts",
-    "line": 25,
-    "kind": "functie",
-    "label": "notificationCategoryIsOperationallyCritical",
-    "handler": "notificationCategoryIsOperationallyCritical"
-  },
-  {
-    "file": "lib/notification-preferences.ts",
-    "line": 29,
-    "kind": "functie",
-    "label": "effectiveChannelsForPreference",
-    "handler": "effectiveChannelsForPreference"
-  },
-  {
     "file": "lib/notification-read-state.ts",
     "line": 9,
     "kind": "functie",
@@ -18291,13 +18256,6 @@
     "handler": "safeNotificationPath"
   },
   {
-    "file": "lib/post-event-report.ts",
-    "line": 25,
-    "kind": "functie",
-    "label": "summarizeEventReport",
-    "handler": "summarizeEventReport"
-  },
-  {
     "file": "lib/postgres-json-timestamp.ts",
     "line": 4,
     "kind": "functie",
@@ -18464,27 +18422,6 @@
     "kind": "functie",
     "label": "qrTokenIsShortLived",
     "handler": "qrTokenIsShortLived"
-  },
-  {
-    "file": "lib/quiet-hours.ts",
-    "line": 7,
-    "kind": "functie",
-    "label": "minuteOfDay",
-    "handler": "minuteOfDay"
-  },
-  {
-    "file": "lib/quiet-hours.ts",
-    "line": 11,
-    "kind": "functie",
-    "label": "quietHoursAreActive",
-    "handler": "quietHoursAreActive"
-  },
-  {
-    "file": "lib/quiet-hours.ts",
-    "line": 20,
-    "kind": "functie",
-    "label": "notificationMayBypassQuietHours",
-    "handler": "notificationMayBypassQuietHours"
   },
   {
     "file": "lib/rate-limit-policy.ts",
@@ -18807,27 +18744,6 @@
     "kind": "functie",
     "label": "coverageWindows",
     "handler": "coverageWindows"
-  },
-  {
-    "file": "lib/stale-data-policy.ts",
-    "line": 9,
-    "kind": "functie",
-    "label": "dataIsStale",
-    "handler": "dataIsStale"
-  },
-  {
-    "file": "lib/stale-data-policy.ts",
-    "line": 13,
-    "kind": "functie",
-    "label": "staleDataRequiresRefresh",
-    "handler": "staleDataRequiresRefresh"
-  },
-  {
-    "file": "lib/stale-data-policy.ts",
-    "line": 17,
-    "kind": "functie",
-    "label": "staleDataMayDisplay",
-    "handler": "staleDataMayDisplay"
   },
   {
     "file": "lib/supabase/crew-client.ts",

@@ -10,13 +10,6 @@ test('permission matrix keeps employee responsible and admin boundaries explicit
   assert.match(source, /manage-automations/)
 })
 
-test('urgent notifications override opt-out while normal notifications respect preferences', async () => {
-  const source = await readFile(new URL('../lib/notification-preferences.ts', import.meta.url), 'utf8')
-  assert.match(source, /priority === 'urgent'/)
-  assert.match(source, /preference\.inApp/)
-  assert.match(source, /preference\.push/)
-})
-
 test('briefing versioning supports explicit reconfirmation after important updates', async () => {
   const source = await readFile(new URL('../lib/briefing-versioning.ts', import.meta.url), 'utf8')
   assert.match(source, /requiresReconfirmation/)

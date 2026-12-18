@@ -11,6 +11,26 @@ function httpStatus(value:unknown){
   typeof value==="string"&&/^\d{3}$/.test(value)?Number(value):0
 }
 
+// Only an authoritative manifest can replace a previously confirmed snapshot.
+export function isCompleteOfflineDocumentManifest(value:unknown,count:unknown):value is DocumentManifestRow[]{
+ if(!Array.isArray(value)||count!==value.length)return false
+ const ids=new Set<string>()
+ for(const item of value){
+  if(!item||typeof item!=="object"||Array.isArray(item))return false
+  const row=errorDetails(item)
+  const {id,description,events}=row
+  if(typeof id!=="string"||!id.trim()||ids.has(id))return false
+  if(!["event_id","kind","title","file_name","mime_type","storage_path","updated_at"].every(key=>{
+   const field=row[key]
+   return typeof field==="string"&&field.trim().length>0
+  }))return false
+  if(description!==null&&typeof description!=="string")return false
+  if(events!==null&&typeof errorDetails(events).name!=="string")return false
+  ids.add(id)
+ }
+ return true
+}
+
 export function offlineDocumentFailure(error:unknown, http=0):"denied"|"transient"|"unknown"{
  const fields=errorDetails(error)
  const statuses=[http,httpStatus(fields.status),httpStatus(fields.statusCode),httpStatus(fields.code)]

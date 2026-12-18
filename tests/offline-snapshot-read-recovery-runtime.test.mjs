@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
+import {isCompleteOfflineDocumentManifest} from '../lib/offline-critical-documents.ts'
 import {observeEventEmergencyRead} from '../lib/events/emergency-observation.ts'
 
 const source=await readFile(new URL('../components/crew/global-offline-content-sync.tsx',import.meta.url),'utf8')
@@ -14,11 +15,11 @@ const contact={event_id:event,events:{name:'Fixture event',address:'Fixture stre
 
 async function exercise({failedTable,payload,error=null}={}){
  const local=new Map(), listeners=new Map(), timerCallbacks=new Map()
- const committed=[], requests=[]
+ const committed=[], requests=[], documents=[]
  let cached=['previous confirmed emergency information'], cleanup, timeoutId=0
  const storage={getItem:key=>local.get(key)??null,setItem:(key,v)=>local.set(key,v),removeItem:key=>local.delete(key)}
  const request=key=>{
-  const result={data:key===failedTable?payload:key==='event_emergency_information'?[contact]:[],error:key===failedTable?error:null,count:0,status:200}
+  const result={data:key===failedTable?payload:key==='event_emergency_information'?[contact]:[],error:key===failedTable?error:null,count:key===failedTable&&key==='event_documents'?payload?.length:0,status:200}
   const chain={
    select:()=>chain,order:()=>chain,eq:()=>chain,gt:()=>chain,limit:()=>chain,abortSignal:()=>chain,
    then(resolve){requests.push(key);return Promise.resolve(result).then(resolve)},
@@ -28,7 +29,7 @@ async function exercise({failedTable,payload,error=null}={}){
  const snapshot=new Proxy({},{
   get(_t,key){
    if(key==='loadOfflineDocuments')return async()=>[]
-   if(key==='replaceOfflineDocuments')return async()=>{}
+   if(key==='replaceOfflineDocuments')return async(_uid,list)=>{documents.push(list)}
    return async(...args)=>{
     committed.push(key)
     assert.equal(args[0],actor)
@@ -44,7 +45,7 @@ async function exercise({failedTable,payload,error=null}={}){
   }})},
   '@/lib/administration/bounded-queries':{boundedQueries:(queries)=>Promise.all(queries)},
   '@/lib/events/emergency-observation':{observeEventEmergencyRead},
-  '@/lib/offline-critical-documents':{offlineDocumentFailure:()=>null,collectOfflineCriticalDocuments:async()=>({documents:[],stale:false})},
+  '@/lib/offline-critical-documents':{offlineDocumentFailure:()=>null,isCompleteOfflineDocumentManifest,collectOfflineCriticalDocuments:async()=>({documents:[],stale:false})},
   '@/lib/crew-offline-snapshot':snapshot,
  }
  const exports={}
@@ -61,15 +62,16 @@ async function exercise({failedTable,payload,error=null}={}){
  assert.equal(requests.length,16)
  assert.equal(local.has('upt-offline:active-sync:'+actor),false)
  assert.equal(typeof cleanup,'function')
+ const hadRetry=timerCallbacks.size>1
  cleanup()
- return {committed,cached:friendly(cached),fresh:local.has('upt-offline:last-success:'+actor)}
+ return {committed,cached:friendly(cached),fresh:local.has('upt-offline:last-success:'+actor),documents:friendly(documents),retry:hadRetry}
 }
 
 const friendly=value=>JSON.parse(JSON.stringify(value))
 
 test('missing successful emergency response never empties a confirmed offline cache',async()=>{
  const outcome=await exercise({failedTable:'event_emergency_information',payload:null})
- assert.deepEqual(outcome,{committed:[],cached:['previous confirmed emergency information'],fresh:false})
+ assert.deepEqual(outcome,{committed:[],cached:['previous confirmed emergency information'],fresh:false,documents:[[]],retry:false})
 })
 
 test('malformed result rows or unavailable supporting reads are not written as an offline snapshot',async()=>{
@@ -78,7 +80,7 @@ test('malformed result rows or unavailable supporting reads are not written as a
   ['incidents',[null]],['shifts',[],Error('Fixture interruption')],
  ]){
   assert.deepEqual(await exercise({failedTable,payload,error}),
-   {committed:[],cached:['previous confirmed emergency information'],fresh:false},failedTable)
+   {committed:[],cached:['previous confirmed emergency information'],fresh:false,documents:[[]],retry:false},failedTable)
  }
 })
 
@@ -91,4 +93,18 @@ test('confirmed rows refresh offline emergency information and a verified empty 
  const empty=await exercise({failedTable:'event_emergency_information',payload:[]})
  assert.deepEqual(empty.cached,[])
  assert.equal(empty.fresh,true)
+})
+
+test('a malformed document list keeps prior downloads and schedules retry without blocking verified emergency data',async()=>{
+ const bad={id:'fixture-document',storage_path:'',events:null}
+ for(const payload of [[bad],[null]]){
+  const failed=await exercise({failedTable:'event_documents',payload})
+  assert.deepEqual(failed.documents,[])
+  assert.equal(failed.retry,true)
+  assert.equal(failed.cached[0].event_name,'Fixture event')
+  assert.equal(failed.fresh,true)
+ }
+ const confirmed=await exercise({failedTable:'event_documents',payload:[]})
+ assert.deepEqual(confirmed.documents,[[]])
+ assert.equal(confirmed.retry,false)
 })

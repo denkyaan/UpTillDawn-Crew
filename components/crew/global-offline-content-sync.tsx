@@ -4,7 +4,7 @@ import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
 import {useEffect} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
-import {collectOfflineCriticalDocuments,offlineDocumentFailure} from '@/lib/offline-critical-documents'
+import {collectOfflineCriticalDocuments,isCompleteOfflineDocumentManifest,offlineDocumentFailure} from '@/lib/offline-critical-documents'
 import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import {loadOfflineDocuments,replaceOfflineDocuments,saveOfflineBriefings,saveOfflineBrowseData,saveOfflineEmergency,saveOfflineOperationalData,saveOfflineTasks,saveOfflineKnowledge,saveOfflineGuestlistAndSales,type OfflineBriefing,type OfflineChecklist,type OfflineEmergencyInfo,type OfflineEvent,type OfflineGuestlistEntry,type OfflineIncident,type OfflineInventoryIssue,type OfflineInventoryItem,type OfflineKnowledgeArticle,type OfflineSaleItem,type OfflineShift,type OfflineTask,type OfflineWorkplace} from '@/lib/crew-offline-snapshot'
 
@@ -86,8 +86,7 @@ export function GlobalOfflineContentSync({userId}:{userId:string}){
    // A failed or partial manifest is not a new authorization decision.
    // Preserve the prior snapshot unchanged on network/gateway failures;
    // do not extend its freshness or attempt storage fallbacks.
-   if(result.error||!result.data||result.count!==result.data.length||
-      new Set(result.data.map(row=>row.id)).size!==result.data.length)return true
+   if(result.error||!isCompleteOfflineDocumentManifest(result.data,result.count))return true
    const before=await s.auth.getSession()
    if(!active())return false
    if(before.error){

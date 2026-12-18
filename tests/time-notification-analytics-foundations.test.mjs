@@ -21,8 +21,3 @@ test('urgent and operational notifications never enter normal bundles', async ()
   assert.match(source, /candidate\.priority === 'normal'/)
   assert.match(source, /\['task','system'\]\.includes\(candidate\.category\)/)
 })
-
-test('event comparisons remain descriptive deltas', async () => {
-  const source = await readFile(new URL('../lib/event-comparison.ts', import.meta.url), 'utf8')
-  for (const metric of ['crewHoursDelta','noShowsDelta','incidentsDelta','taskCompletionRateDelta']) assert.ok(source.includes(metric))
-})
