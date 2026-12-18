@@ -12,6 +12,8 @@ import { Topbar } from "@/components/layout/topbar"
 import { MobileBottomNav } from "@/components/layout/mobile-nav"
 import { createClient } from "@/lib/supabase/crew-client"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
+import {withRequestDeadline} from "@/lib/request-deadline"
+import {readRoleUiRuleSnapshot} from "@/lib/role-ui-rule-snapshot"
 import { useAuth } from "@/lib/providers"
 import { getDefaultRoleUiRules, hasActiveResponsibleAssignment, ruleMatches, ruleUsable, type RoleUiContext, type RoleUiRule } from "@/lib/role-ui"
 import {featureForNotificationLink,featureForShellPath} from "@/lib/app-shell-route-features"
@@ -51,7 +53,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const notificationFeatureCounts=ownBadges?.features??{}
   const [context,setContext]=useState<RoleUiContext>(emptyContext)
   const [verifiedWorkplaceContext,setVerifiedWorkplaceContext]=useState<{key:string;assigned:boolean}|null>(null)
-  const [rules,setRules]=useState<RoleUiRule[]>([])
+  const [rules,setRules]=useState<{key:string;rows:RoleUiRule[]}|null>(null)
   const [adminAiOpen,setAdminAiOpen]=useState(false)
  const [navigationExpanded,setNavigationExpanded]=useState(false)
  useEffect(()=>{const on=(event:Event)=>{const open=Boolean((event as CustomEvent<{open:boolean}>).detail?.open);setNavigationExpanded(open);if(open)setAdminAiOpen(false)};window.addEventListener("uptilldawn-navigation-expanded",on);return()=>window.removeEventListener("uptilldawn-navigation-expanded",on)},[])
@@ -63,15 +65,32 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const roleKey=activeUiRole==="responsible_lead"?"responsible_lead":activeUiRole==="admin"?"admin":activeUiRole==="employee"?"staff":null
   const defaultRules=useMemo(()=>roleKey?getDefaultRoleUiRules(roleKey):[],[roleKey])
 
-  const loadRules=useCallback(async()=>{
-    if(!roleKey){setRules([]);return}
-    const {data}=await supabase.from("role_ui_rules").select("role,feature_key,label,group_key,visible,enabled,condition_key,sort_order,settings").eq("role",roleKey).order("sort_order")
-    setRules((data?.length?data:defaultRules) as RoleUiRule[])
-  },[defaultRules,roleKey,supabase])
+  const ruleScope=user?.id&&roleKey?user.id+":"+roleKey:null
+  useEffect(()=>{
+    if(!roleKey||!ruleScope)return
+    let current:AbortController|undefined
+    const refreshRules=()=>{
+      current?.abort()
+      const request=current=new AbortController()
+      void withRequestDeadline(4500,signal=>supabase.from("role_ui_rules")
+        .select("role,feature_key,label,group_key,visible,enabled,condition_key,sort_order,settings")
+        .eq("role",roleKey).order("sort_order").retry(false).abortSignal(signal),request.signal)
+        .then(({data,error})=>{
+          if(request.signal.aborted||error)return
+          const rows=readRoleUiRuleSnapshot(data,roleKey)
+          if(rows)setRules({key:ruleScope,rows})
+        }).catch(()=>{}) // A failed refresh must not replace the last confirmed settings with defaults.
+    }
+    const first=window.setTimeout(refreshRules,0)
+    window.addEventListener("uptilldawn-role-rules-updated",refreshRules)
+    return ()=>{
+      window.clearTimeout(first)
+      current?.abort()
+      window.removeEventListener("uptilldawn-role-rules-updated",refreshRules)
+    }
+  },[roleKey,ruleScope,supabase])
 
-  useEffect(()=>{const first=window.setTimeout(()=>void loadRules(),0);const fn=()=>void loadRules();window.addEventListener("uptilldawn-role-rules-updated",fn);return()=>{window.clearTimeout(first);window.removeEventListener("uptilldawn-role-rules-updated",fn)}},[loadRules])
-
-  const effectiveRules=rules.length?rules:defaultRules
+  const effectiveRules=rules?.key===ruleScope&&rules.rows.length?rules.rows:defaultRules
   const ruleMap=useMemo(()=>new Map(effectiveRules.map(rule=>[rule.feature_key,rule])),[effectiveRules])
   const previewAll=false
   const effectiveContext=context
