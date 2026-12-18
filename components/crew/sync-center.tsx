@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '@/lib/providers'
-import { activeUiLocale } from '@/lib/locale-preferences'
+import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
 import { withRequestDeadline } from '@/lib/request-deadline'
 import { translateCrewExtraUi } from '@/lib/ui-translation-catalog-crew-extra'
 import {
@@ -31,6 +31,14 @@ const labels: Record<string,string> = {
   chat_photo: 'CHATFOTO',
 }
 
+// Only these routes need this copy; keep it out of the shared app shell.
+const queueCopy = {
+  nl: ["Lokale wachtrij controleren…", "De lokale wachtrij kon niet worden gecontroleerd. De status van acties en bestanden is onbekend.", "Lokale wachtrij herladen"],
+  fr: ["Vérification de la file locale…", "Impossible de vérifier la file locale. L’état des actions et des fichiers est inconnu.", "Recharger la file locale"],
+  en: ["Checking the local queue…", "The local queue could not be checked. The status of actions and files is unknown.", "Reload local queue"],
+  de: ["Lokale Warteschlange wird geprüft…", "Die lokale Warteschlange konnte nicht geprüft werden. Der Status von Aktionen und Dateien ist unbekannt.", "Lokale Warteschlange neu laden"],
+} as const
+
 export function SyncCenter() {
   const { user } = useAuth()
   return user?.id?<AccountSyncCenter key={user.id} userId={user.id}/>:null
@@ -40,6 +48,14 @@ function AccountSyncCenter({userId}:{userId:string}) {
   const [snapshot, setSnapshot] = useState<{available:boolean;ops:QueuedOperation[];uploads:QueuedUpload[]} | null>(null)
   const readSequence = useRef(0)
   const invalidatePendingReads = useCallback(() => { readSequence.current++ }, [])
+  const [locale, setLocale] = useState<SupportedUiLocale>('nl')
+  useEffect(() => {
+    const apply = () => setLocale(activeUiLocale())
+    apply()
+    window.addEventListener(LANGUAGE_APPLIED_EVENT, apply)
+    return () => window.removeEventListener(LANGUAGE_APPLIED_EVENT, apply)
+  }, [])
+  const [checking, unavailable, reload] = queueCopy[locale]
   const [online, setOnline] = useState(true)
   const [busy, setBusy] = useState(false)
   const activeAction = useRef(false)
@@ -153,10 +169,10 @@ function AccountSyncCenter({userId}:{userId:string}) {
       <button disabled={busy || !online || !snapshot?.available || !total} onClick={retry} className="rounded-xl bg-violet-600 px-4 py-3 font-bold">OPNIEUW SYNCHRONISEREN</button>
     </div>
 
-    {!snapshot && <p className="rounded-xl border p-4" role="status">Lokale wachtrij controleren…</p>}
+    {!snapshot && <p className="rounded-xl border p-4" role="status">{checking}</p>}
     {snapshot?.available===false && <div className="rounded-xl border border-amber-500 p-4">
-      <p role="alert">De lokale wachtrij kon niet worden gecontroleerd. De status van acties en bestanden is onbekend.</p>
-      <button type="button" disabled={busy} onClick={() => void reloadLocalQueue()} className="mt-3 rounded-lg border px-3 py-2 font-semibold">Lokale wachtrij herladen</button>
+      <p role="alert">{unavailable}</p>
+      <button type="button" disabled={busy} onClick={() => void reloadLocalQueue()} className="mt-3 rounded-lg border px-3 py-2 font-semibold">{reload}</button>
     </div>}
     {snapshot?.available && !total && <p className="rounded-xl border p-4">Geen openstaande synchronisatieacties of bestanden.</p>}
 
