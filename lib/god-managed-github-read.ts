@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "./request-deadline.ts"
 /** Server-only optional credentials. Existing write gates never call this module. */
 import {GOD_ENVIRONMENTS,type GodEnvironment} from './god-mode-environments.ts'
 import {managedGodGitHubConfig,managedGodGitHubInstallation,ManagedGodGitHubError} from './god-github-installation.ts'
@@ -115,6 +116,23 @@ export async function godProposalReadCredential(
  const credential=await managedToken(env,database)
  if(!credential)throw new ManagedGodGitHubError()
  return {credential,managed:true}
+}
+
+/** A stuck optional GitHub lookup must not blank CI, database and Error AI widgets. */
+type OverviewCredentialQuery=PromiseLike<{data:unknown;error:unknown}> & {
+ retry?:(enabled:boolean)=>OverviewCredentialQuery
+ abortSignal?:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>
+}
+export async function godOverviewSavedGitHubRead(query:()=>OverviewCredentialQuery,parent?:AbortSignal){
+ try{
+  const {data,error}=await withRequestDeadline(3800,signal=>{
+   const request=query(),once=request.retry?.(false)??request
+   return once.abortSignal?.(signal)??once
+  },parent)
+  if(!error&&(data===null||data===''))return undefined
+  if(typeof data==='string'&&storedPersonalCredential(data,error)===true)return data
+ }catch{/* Leave the affected section unavailable rather than pretending the link was removed. */}
+ throw new ManagedGodGitHubError()
 }
 
 /** Keep other Maker overview sections visible when the provider is unavailable.

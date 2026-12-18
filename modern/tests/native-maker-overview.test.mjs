@@ -276,3 +276,31 @@ test("a stalled SQL connection or app-report read cannot hide verified GitHub st
   assert.ok(seen.every(call=>!call.path.includes("api.supabase.com")))
  }finally{clearTimeout(timer);globalThis.fetch=original}
 })
+
+test("the overview preserves Error AI counts when the saved GitHub connection stalls",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const f=fixture(),rpc=f.db.rpc
+ let reads=0,signal
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_god_repository_secret")return rpc(name,args)
+  reads++
+  const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(value){signal=value;return new Promise(()=>{})},then(){}}
+  return query
+ }
+ const fetch=t.mock.method(globalThis,"fetch",()=>{throw Error("unexpected provider call")})
+ let received
+ const response=get(f).then(value=>{received=value;return value})
+ for(let i=0;i<35&&reads===0;i++)await Promise.resolve()
+ assert.equal(reads,1)
+ t.mock.timers.tick(3950)
+ for(let i=0;i<40&&!received;i++)await Promise.resolve()
+ assert.ok(received,"overview blocked by one optional read")
+ assert.equal((await response).status,200)
+ const body=await received.json()
+ assert.deepEqual(body.reports,{checked:4,open:3,needsMaker:1,failed:1})
+ assert.equal(body.githubAvailable,false)
+ assert.equal(body.head,null)
+ assert.equal(body.checks.reports,true)
+ assert.equal(signal.aborted,true)
+ assert.equal(fetch.mock.callCount(),0)
+})

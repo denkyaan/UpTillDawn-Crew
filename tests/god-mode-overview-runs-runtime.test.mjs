@@ -13,7 +13,7 @@ const hook=registerHooks({resolve(id,context,next){
   if(id==='@/lib/god-studio-server')return {url:'data:text/javascript,'+encodeURIComponent(`
    export const authorizeStudio=async()=>globalThis.makerOverviewStub.context
    export const studioManagedGitHubEnv=()=>({})
-   export const studioPublicRepositoryReader=()=>globalThis.makerOverviewStub.reader
+   export const studioPublicRepositoryReader=(key,allowFallback,failure)=>failure?{read:async()=>{throw failure}}:globalThis.makerOverviewStub.reader
    export const studioResponse=body=>Response.json(body,{headers:{'cache-control':'no-store'}})
    export const studioFailure=()=>Response.json({error:'fixture unavailable'},{status:503})
    `),shortCircuit:true}
@@ -211,3 +211,31 @@ for(const runtime of ['original','worker']){
   assert.equal(packet.reports,null)
  })
 }
+
+test('Original Maker overview shows confirmed Error AI results despite a stalled GitHub database lookup',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let signal,attempts=0,providerReads=0
+ globalThis.makerOverviewStub={
+  context:{token:'fixture-maker',client:{rpc(name){
+   if(name==='upt_god_error_reports')return Promise.resolve({data:[{status:'failed',maker_action_required:true}],error:null})
+   if(name==='upt_god_database_secret')return Promise.resolve({data:null,error:null})
+   assert.equal(name,'upt_god_repository_secret')
+   attempts++
+   const q={retry(allow){assert.equal(allow,false);return q},abortSignal(value){signal=value;return new Promise(()=>{})},then(){}}
+   return q
+  }}},
+  reader:{async read(){providerReads++;throw Error('unexpected provider read')}}
+ }
+ t.after(()=>delete globalThis.makerOverviewStub)
+ const pending=GET(new Request('https://fixture.invalid/api/god/overview'))
+ for(let i=0;i<32&&attempts===0;i++)await Promise.resolve()
+ assert.equal(attempts,1)
+ t.mock.timers.tick(3950)
+ const r=await pending
+ assert.equal(r.status,200)
+ assert.equal(signal.aborted,true)
+ const body=await r.json()
+ assert.deepEqual(body.checks,{code:false,ci:false,deploy:false,reports:true})
+ assert.deepEqual(body.reports,{checked:1,open:1,needsMaker:1,failed:1})
+ assert.equal(providerReads,0)
+})

@@ -1,7 +1,7 @@
 import {readGodWorkflowRows,type GodWorkflowRun as Run} from '../../../lib/god-workflow-rows.ts'
 import {godOverviewProductionReportQuery,parseGodOverviewProductionReportRows,summarizeGodOverviewReports,GOD_OVERVIEW_REPORT_LIMIT} from '../../../lib/god-overview-report-evidence.ts'
 import {godOverviewOptionalRead,godOverviewDatabaseCredential} from '../../../lib/god-overview-optional-reads.ts'
-import {godOverviewReadCredential,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
+import {godOverviewSavedGitHubRead,godOverviewReadCredential,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {godSchemaBaselineQuery,parseGodSchemaBaseline} from '../../../lib/god-schema-baseline.ts'
 import {inspectMainPublications} from '../../../lib/main-publication-evidence.ts'
 // Native read-only original Maker overview. The current original Main app
@@ -60,12 +60,9 @@ export async function nativeMakerOverviewResponse(
   :database.then(credential=>credential?prodErrors(credential):null).catch(()=>null)
  const schemaRead=target==="production"
   ?database.then(credential=>credential?prodSchema(credential):null).catch(()=>null):null
- const resolved=await godOverviewReadCredential(async()=>{
-  try{
-   const {data,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
-   return !error&&typeof data==="string"&&data?data:undefined
-  }catch{return undefined}
- },env,env.SUPABASE_URL)
+ const resolved=await godOverviewReadCredential(()=>godOverviewSavedGitHubRead(
+  ()=>db.rpc("upt_god_repository_secret",{p_token:token}),request.signal
+ ),env,env.SUPABASE_URL)
  const config=workflows[target]
  const github=makerPublicRepositoryReader(resolved.credential,!resolved.managed,resolved.failure)
  const [headResult,ciResult,deployResult,reportResult,schemaResult,databaseResult]=await Promise.allSettled([

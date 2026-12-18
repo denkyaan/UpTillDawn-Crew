@@ -1,7 +1,7 @@
 import {readGodWorkflowRows,type GodWorkflowRun as Run} from '@/lib/god-workflow-rows'
 import {godOverviewProductionReportQuery,parseGodOverviewProductionReportRows,summarizeGodOverviewReports,GOD_OVERVIEW_REPORT_LIMIT} from '@/lib/god-overview-report-evidence'
 import {godOverviewOptionalRead,godOverviewDatabaseCredential} from '@/lib/god-overview-optional-reads'
-import {godOverviewReadCredential} from '@/lib/god-managed-github-read'
+import {godOverviewSavedGitHubRead,godOverviewReadCredential} from '@/lib/god-managed-github-read'
 import {godBoundedJson} from '@/lib/god-github-read'
 import {godSchemaBaselineQuery,parseGodSchemaBaseline} from '@/lib/god-schema-baseline'
 import {inspectMainPublications} from '@/lib/main-publication-evidence'
@@ -59,10 +59,9 @@ export async function GET(request:Request){
    :database.then(credential=>credential?productionErrorCounts(credential):null).catch(()=>null)
   const schemaRead=target==='production'
    ?database.then(credential=>credential?releaseSchemaReadiness(credential):null).catch(()=>null):null
-  const resolved=await godOverviewReadCredential(async()=>{
-   const {data,error}=await context.client.rpc('upt_god_repository_secret',{p_token:context.token})
-   return !error&&typeof data==='string'&&data?data:undefined
-  },studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL)
+  const resolved=await godOverviewReadCredential(()=>godOverviewSavedGitHubRead(
+   ()=>context.client.rpc('upt_god_repository_secret',{p_token:context.token}),request.signal
+  ),studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL)
   const config=workflows[target]
   const reader=studioPublicRepositoryReader(resolved.credential,!resolved.managed,resolved.failure)
   const outcomes=await Promise.allSettled([
