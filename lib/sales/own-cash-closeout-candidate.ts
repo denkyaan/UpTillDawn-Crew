@@ -1,4 +1,5 @@
 import type {CashShiftAttempt,CashShiftScope,CashShiftTransport} from './own-shift-closeout.ts'
+import {withRequestDeadline} from '../request-deadline.ts'
 
 export const CASH_CLOSEOUT_CANDIDATE_RPC='upt_own_register_admin_closeout_candidate' as const
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
@@ -24,16 +25,14 @@ export async function discoverCashCloseoutCandidate(rpc:CashCloseoutCandidateRpc
 }):Promise<CashShiftScope|null>{
  const {enabled,approvedAdmin,eventId,workplaceId}=input
  if(!enabled||!approvedAdmin||!uuid.test(eventId)||!uuid.test(workplaceId))return null
- const controller=new AbortController()
- const timer=setTimeout(()=>controller.abort(),3000)
  try{
-  const result=await call(rpc,{p_command:'scope',p_event:eventId,p_workplace:workplaceId},controller.signal)
-  if(controller.signal.aborted||!result||typeof result!=='object'||Array.isArray(result))return null
+  const result=await withRequestDeadline(3_000,signal=>call(rpc,{p_command:'scope',p_event:eventId,p_workplace:workplaceId},signal))
+  if(!result||typeof result!=='object'||Array.isArray(result))return null
   const r=result as Record<string,unknown>
   if(r.eventId!==eventId||r.workplaceId!==workplaceId||(r.station!=='tokens'&&r.station!=='merch')||
     typeof r.scheduledShiftId!=='string'||!uuid.test(r.scheduledShiftId))return null
   return {eventId,workplaceId,station:r.station,scheduledShiftId:r.scheduledShiftId}
- }catch{return null}finally{clearTimeout(timer);controller.abort()}
+ }catch{return null}
 }
 export function signedCashCloseoutCandidate(rpc:CashCloseoutCandidateRpc):CashShiftTransport{
  return {

@@ -12,8 +12,8 @@ const root=resolve(import.meta.dirname,'..')
 let javascript
 let recorded=null,booked=2235,fingerprint='a'.repeat(64),mode='stale',writes=[],requests=[],releaseRead=null
 const server=createServer(async(req,res)=>{
- if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(javascript)}
- if(req.method!=='POST'){res.setHeader('content-type','text/html');return res.end('<!doctype html><meta name="viewport" content="width=device-width"><main></main><script src="/fixture.js"></script>')}
+ if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript; charset=utf-8');return res.end(javascript)}
+ if(req.method!=='POST'){res.setHeader('content-type','text/html; charset=utf-8');return res.end('<!doctype html><meta name="viewport" content="width=device-width"><main></main><script src="/fixture.js"></script>')}
  let data='';for await(const chunk of req)data+=chunk
  const args=JSON.parse(data)
  const isOther=args.scope.station==='tokens'
@@ -60,27 +60,40 @@ try{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
  const url='http://127.0.0.1:'+server.address().port
  const plan=browserEvidencePlan({root,fixture:'physical-cash-closeout',bundleUrl:url+'/fixture.js',
-  tracked:['components/sales/own-shift-closeout.tsx','lib/sales/own-shift-closeout.ts','lib/sales/own-cash-count.ts']})
+  tracked:['components/sales/cash-closeout-candidate.tsx','components/sales/own-shift-closeout.tsx','lib/sales/own-shift-closeout.ts','lib/sales/own-cash-count.ts']})
  const bundle=await build({...plan.buildOptions,absWorkingDir:root,stdin:{sourcefile:'fixture.tsx',resolveDir:root,loader:'tsx',contents:`
   import React,{useState} from 'react'
   import {createRoot} from 'react-dom/client'
-  import {OwnShiftCloseout} from './components/sales/own-shift-closeout'
-  async function send(command,scope,signal,attempt){
-   const res=await fetch('/fixture/'+command,{method:'POST',signal,body:JSON.stringify({scope,attempt})})
-   if(!res.ok)throw Error('fixture not confirmed')
-   return res.json()
-  }
+  import {CashCloseoutCandidate} from './components/sales/cash-closeout-candidate'
   const page=new URL(location.href)
-  const transport={read:(scope,signal)=>send('read',scope,signal),preview:(scope,signal)=>send('preview',scope,signal),
-   confirm:(scope,attempt,signal)=>send('confirm',scope,signal,attempt)}
   function Workspace(){
    const [scope,setScope]=useState(${JSON.stringify(scope)})
    return <><button onClick={()=>setScope(${JSON.stringify(otherScope)})}>Fixture Tokens</button>
-    <OwnShiftCloseout label={scope.station==='merch'?'Merch · QA':'Tokens · QA'} scope={scope}
-     locale={page.searchParams.get('locale')} transport={transport}/></>
+    <CashCloseoutCandidate label={scope.station==='merch'?'Merch · QA':'Tokens · QA'} scope={scope}
+     locale={page.searchParams.get('locale')}/></>
   }
   createRoot(document.querySelector('main')).render(<Workspace/>)
- `},jsx:'automatic',bundle:true,write:false,platform:'browser',define:{'process.env.NODE_ENV':'"production"'}})
+ `},jsx:'automatic',bundle:true,write:false,platform:'browser',define:{'process.env.NODE_ENV':'"production"'},
+ plugins:[{name:'synthetic-signed-cash-boundary',setup(builder){
+  builder.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'cash-rpc',namespace:'fixture'}))
+  builder.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`
+   export function createClient(){
+    const client={rpc(name,args){
+     if(this!==client||name!=='upt_own_register_admin_closeout_candidate')throw Error('wrong receipt RPC')
+     const command=args.p_command
+     const scope={eventId:args.p_event,workplaceId:args.p_workplace,station:args.p_station,scheduledShiftId:args.p_shift}
+     const attempt=command==='confirm'?{requestId:args.p_request,fingerprint:args.p_fingerprint,
+      openingCents:args.p_opening,countedCents:args.p_counted,confirmed:args.p_confirmed}:undefined
+     return {async abortSignal(signal){
+      if(!(signal instanceof AbortSignal)||!['read','preview','confirm'].includes(command))throw Error('invalid fixture call')
+      const res=await fetch('/fixture/'+command,{method:'POST',signal,body:JSON.stringify({scope,attempt})})
+      return res.ok?{data:await res.json(),error:null}:{data:null,error:{code:'fixture-unconfirmed'}}
+     }}
+    }}
+    return client
+   }
+  `}))
+ }}]})
  javascript=bundle.outputFiles.find(file=>!file.path.endsWith('.map')).contents
  const evidence=plan.track(bundle.outputFiles)
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})

@@ -378,3 +378,56 @@ test("signed Main serves original notifications, read-only download and empty-ad
  const denied=await checked(route,403)
  assert.equal(denied.headers.get("content-disposition"),null)
 })
+
+test("signed administration integration status returns only confirmed, redacted metadata",async t=>{
+ const when="2026-12-10T12:00:00Z"
+ let action="available"
+ const calls=routedFixture(t,async(name,req)=>{
+  if(name==="upt_can_manage_integrations")return Response.json(action!=="denied")
+  const input=await req.json()
+  if(name==="upt_integration_audit_recent"){
+   assert.deepEqual(input,{p_limit:15})
+   return Response.json([{provider:"banking",action:"updated",actor_name:"Fixture",occurred_at:when,secret:"not-output"}])
+  }
+  assert.equal(name,"upt_integration_credentials")
+  if(input.p_action==="list"){
+   assert.deepEqual(input,{p_action:"list",p_provider:null,p_ciphertext:null})
+   return Response.json([{provider:action==="invalid"?"unknown-provider":"banking",updated_at:when,updated_by:null,ciphertext:"not-output"}])
+  }
+  assert.deepEqual(input,{p_action:"read",p_provider:"weeztix",p_ciphertext:null})
+  return Response.json({configured:false})
+ })
+ const path="/api/administration/integrations"
+ const available=await requestCsv(path)
+ assert.equal(available.status,200)
+ assert.match(available.headers.get("cache-control"),/no-store/)
+ assert.equal(available.headers.get("location"),null)
+ assert.deepEqual(await available.json(),{
+  integrations:[{provider:"banking",updated_at:when,updated_by:null}],
+  audit:[{provider:"banking",action:"updated",actor_name:"Fixture",occurred_at:when}],
+  weeztixOauthReady:false,weeztixOauthCallbackUrl:null,secureStoreAvailable:false,
+ })
+ assert.equal(calls.length,5)
+ action="invalid"
+ const unavailable=await requestCsv(path)
+ assert.equal(unavailable.status,503)
+ assert.deepEqual(await unavailable.json(),{error:"integration_storage_unavailable"})
+ action="denied"
+ const denied=await requestCsv(path)
+ assert.equal(denied.status,403)
+ assert.deepEqual(calls.slice(10).map(c=>c.name),[sessionRpc,"upt_can_manage_integrations"])
+})
+
+test("signed Ponto route never starts a provider request without verified stored configuration",async t=>{
+ const calls=routedFixture(t,async(name,req)=>{
+  if(name==="upt_can_manage_integrations")return Response.json(true)
+  assert.equal(name,"upt_integration_credentials")
+  assert.equal((await req.json()).p_provider,"banking")
+  return Response.json({configured:false})
+ })
+ const res=await requestCsv("/api/administration/integrations/ponto")
+ assert.equal(res.status,409)
+ assert.match(res.headers.get("cache-control"),/no-store/)
+ assert.deepEqual(await res.json(),{error:"ponto_not_configured"})
+ assert.deepEqual(calls.map(c=>c.name),[sessionRpc,"upt_can_manage_integrations","upt_integration_credentials"])
+})
