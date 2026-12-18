@@ -22,8 +22,9 @@ import { validateUploadSecurity, safeUploadName } from '@/lib/upload-security'
 import { financialAttachmentPayload } from '@/lib/administration/financial-attachment-integrity'
 import Link from 'next/link'
 import {parseDocumentBalanceEvidence} from '@/lib/administration/document-balance-evidence'
-import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,isCreditNoteSource} from '@/lib/administration/credit-note-source'
+import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId} from '@/lib/administration/credit-note-source'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {readFinanceDraftLinks} from '@/lib/administration/finance-draft-links'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import { revalidatePath } from 'next/cache'
@@ -196,24 +197,18 @@ async function createDraft(formData:FormData) {
  const notes = String(formData.get('notes') ?? '').trim().slice(0,2000)
  const eventId=String(formData.get('event_id')??'')
  const counterpartyId=String(formData.get('counterparty_id')??'')
- const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(eventId&&!uuid.test(eventId))return invalid()
- if(eventId){const {data:event,error:eventError}=await supabase.from('events').select('id').eq('id',eventId).maybeSingle();if(eventError||event?.id!==eventId)return invalid()}
- if(counterpartyId&&!uuid.test(counterpartyId))return invalid()
- if(counterpartyId){
-  const {data:party,error:partyError}=await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id',counterpartyId).single()
-  if(partyError||party?.id!==counterpartyId||(kind==='sales_invoice'&&!['customer','both'].includes(party.kind))||(kind==='purchase_invoice'&&!['supplier','both'].includes(party.kind)))return invalid()
-  if(!dueDate&&issueDate&&['sales_invoice','purchase_invoice'].includes(kind)&&Number.isInteger(party.payment_terms_days)&&party.payment_terms_days>=0&&party.payment_terms_days<=365){
-   const due=new Date(issueDate+'T12:00:00Z')
-   due.setUTCDate(due.getUTCDate()+party.payment_terms_days)
-   dueDate=due.toISOString().slice(0,10)
-  }
- }
  const originalInvoiceId=String(formData.get('original_invoice_id')??'')
- if(kind==='credit_note'){
-  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(originalInvoiceId))return invalid()
-  const {data:original,error:originalError}=await supabase.from('admin_financial_documents').select('id,kind,status,currency').eq('id',originalInvoiceId).single()
-  if(originalError||original?.id!==originalInvoiceId||!isCreditNoteSource(original))return invalid()
+ const links=await readFinanceDraftLinks({kind,eventId,partyId:counterpartyId,originalId:originalInvoiceId},{
+  event:(id,signal)=>supabase.from('events').select('id').eq('id',id).retry(false).abortSignal(signal).maybeSingle(),
+  party:(id,signal)=>(supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id',id).retry(false).abortSignal(signal).maybeSingle(),
+  original:(id,signal)=>supabase.from('admin_financial_documents').select('id,kind,status,currency').eq('id',id).retry(false).abortSignal(signal).maybeSingle(),
+ })
+ if(links.status==='invalid')return invalid()
+ if(links.status!=='ready')return attempt===null?redirect(location+'?draftUnconfirmed=1'):'unconfirmed' as const
+ if(links.terms!==null&&!dueDate&&issueDate&&['sales_invoice','purchase_invoice'].includes(kind)){
+  const due=new Date(issueDate+'T12:00:00Z')
+  due.setUTCDate(due.getUTCDate()+links.terms)
+  dueDate=due.toISOString().slice(0,10)
  }
 
  const id=attempt??crypto.randomUUID()

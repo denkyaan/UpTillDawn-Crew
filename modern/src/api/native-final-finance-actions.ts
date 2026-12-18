@@ -1,8 +1,9 @@
+import {readFinanceDraftLinks} from "../../../lib/administration/finance-draft-links.ts"
 import {confirmFinanceDraftAttempt,financeDraftAttemptField,validFinanceDraftAttempt} from '../../../lib/administration/finance-draft-attempt.ts'
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from "../../../lib/administration/finance-payment-receipt.ts"
 import {confirmFinanceWrite,readFinanceStatus} from "../../../lib/administration/finance-contact-write.ts"
-import {creditNoteDraftCurrency,isCreditNoteSource} from "../../../lib/administration/credit-note-source.ts"
+import {creditNoteDraftCurrency} from "../../../lib/administration/credit-note-source.ts"
 import {confirmFinancialAttachment,inspectFinancialAttachmentDuplicate} from "../../../lib/administration/financial-attachment-confirmation.ts"
 import {financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {parseInvoiceLineForm} from "../../../lib/administration/invoice-line-form.ts"
@@ -184,22 +185,15 @@ export async function finalFinanceResponse(
     const partyId=str(fd,"counterparty_id"),original=str(fd,"original_invoice_id")
     if(!decimal.test(netRaw)||!decimal.test(taxRaw)||!isDate(issue)||!isDate(dueRaw)||
       dueRaw&&(!issue||dueRaw<issue))return invalid()
-    let due=dueRaw
-    if(eventId){
-     const {data,error}=await client.from("events").select("id").eq("id",uuid(eventId)).maybeSingle()
-     if(error||data?.id!==eventId)return invalid()
-    }
-    if(partyId){
-     const p=await party(client,uuid(partyId),kind)
-     if(!due&&issue&&["sales_invoice","purchase_invoice"].includes(kind)&&
-       Number.isInteger(p.payment_terms_days)&&p.payment_terms_days>=0&&p.payment_terms_days<=365)
-      due=datesWithTerms(issue,p.payment_terms_days)
-    }
-    if(kind==="credit_note"){
-     const {data,error}=await client.from("admin_financial_documents")
-      .select("id,kind,status,currency").eq("id",uuid(original)).maybeSingle()
-     if(error||data?.id!==original||!isCreditNoteSource(data))return invalid()
-    }
+    const links=await readFinanceDraftLinks({kind,eventId,partyId,originalId:original},{
+     event:(id,signal)=>client.from("events").select("id").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),
+     party:(id,signal)=>client.from("admin_counterparties").select("id,kind,payment_terms_days").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),
+     original:(id,signal)=>client.from("admin_financial_documents").select("id,kind,status,currency").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),
+    },req.signal)
+    if(links.status==="invalid")return invalid()
+    if(links.status!=="ready")return attempt===null?redirect(location+"?draftUnconfirmed=1"):done("unconfirmed",false)
+    const due=links.terms!==null&&!dueRaw&&issue&&["sales_invoice","purchase_invoice"].includes(kind)?
+     datesWithTerms(issue,links.terms):dueRaw
     const id=attempt??crypto.randomUUID()
     const payload={
      id,kind,document_number:str(fd,"document_number").slice(0,100)||null,

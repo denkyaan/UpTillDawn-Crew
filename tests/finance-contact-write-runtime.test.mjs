@@ -117,16 +117,18 @@ test('the original draft action validates source identities, terms and the saved
   [{kind:'expense'},{kind:'expense'}],
  ]
  for(const [workspace,base] of [['admin',admin],['office',office]])for(const [fields,expectedFields] of forms)
- for(const outcome of ['saved','noReceipt','wrongReceipt','badSource','knownRejection']){
-  if(outcome==='badSource'&&!fields.original_invoice_id&&!fields.event_id&&!fields.counterparty_id)continue
+ for(const outcome of ['saved','noReceipt','wrongReceipt','badSource','preflightUnavailable','knownRejection']){
+  if(['badSource','preflightUnavailable'].includes(outcome)&&!fields.original_invoice_id&&!fields.event_id&&!fields.counterparty_id)continue
   const inserts=[]
   globalThis.__financeContactFixture={from(table){
    let id,data
    const response=()=>({data:table==='events'?{id}:
     table==='admin_counterparties'?{id,kind:'both',payment_terms_days:30}:
-    {id,kind:'sales_invoice',status:'issued',currency:'EUR'},error:null})
+    {id,kind:'sales_invoice',status:'issued',currency:'EUR'},error:outcome==='preflightUnavailable'?{code:'fixture_read_unavailable'}:null})
    const q={select:()=>q,eq:(_key,value)=>{id=outcome==='badSource'?party:value;return q},
-    single:async()=>response(),maybeSingle:async()=>response(),
+    retry(value){assert.equal(value,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    maybeSingle:async()=>response(),
     insert:(row)=>{assert.equal(table,'admin_financial_documents');inserts.push(row);data=row;return q},
     then:(ok,bad)=>Promise.resolve({
      error:outcome==='knownRejection'?{code:'23514'}:null,
@@ -138,9 +140,9 @@ test('the original draft action validates source identities, terms and the saved
   const fd=new FormData()
   for(const [key,value] of Object.entries({admin_finance_workspace:workspace,net_amount:'10.00',tax_amount:'0',...fields}))fd.set(key,value)
   try {
-   const expected=base+(outcome==='saved'?'':['noReceipt','wrongReceipt'].includes(outcome)?'?draftUnconfirmed=1':'?error=1')
+   const expected=base+(outcome==='saved'?'':['noReceipt','wrongReceipt','preflightUnavailable'].includes(outcome)?'?draftUnconfirmed=1':'?error=1')
    await assert.rejects(handlers.createDraft(fd),{location:expected})
-   assert.equal(inserts.length,outcome==='badSource'?0:1)
+   assert.equal(inserts.length,['badSource','preflightUnavailable'].includes(outcome)?0:1)
    if(inserts.length)for(const [k,v] of Object.entries(expectedFields))assert.equal(inserts[0][k],v)
   } finally {delete globalThis.__financeContactFixture}
  }

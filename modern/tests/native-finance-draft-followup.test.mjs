@@ -7,7 +7,7 @@ const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,doc,party,event,line,payment]=Array.from({length:6},(_,i)=>key(i+1))
 const base='/admin/management/finance'
 const origin='https://fixture.invalid'
-function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowId=doc,settlementRowId=invoiceRowId,eventRowId=event,terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,reminderHistory=[],admin=true}={}){
+function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowId=doc,settlementRowId=invoiceRowId,eventRowId=event,terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,reminderHistory=[],admin=true,failEventRead=false}={}){
  const changes=[],reads=[],pendingPayments=[...paymentReads]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -29,6 +29,7 @@ function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowI
     delete(){action='delete';return q},
     maybeSingle:async()=>{
      reads.push([table,filters])
+     if(table==='events'&&failEventRead)return {data:null,error:{code:'fixture_read_unavailable'}}
      if(table==='admin_financial_payments'){
       assert.deepEqual(filters,[['id',payment]])
       return {data:pendingPayments.shift()??null,error:null}
@@ -343,4 +344,22 @@ test('payment and paid transition refuse a balance returned for a different invo
  const paid=fixture({status:'issued',settlementRowId:line,credited:'70.00',writeResult:{data:[{id:doc,status:'paid'}],error:null}})
  assert.deepEqual(await run(paid,'updateFinancialStatus',{document_id:doc,status:'paid'}),{redirect:base+'?error=1'})
  assert.deepEqual(paid.changes,[])
+})
+
+
+test('a linked-event outage keeps the signed draft attempt on its original page without writing',async()=>{
+ const finance_draft_attempt='34faaede-e4db-48ad-95df-5f6319657d72'
+ for(const [admin_finance_workspace,path] of [['admin',base],['office','/portals/administration/finance']]){
+  const fields={admin_finance_workspace,kind:'sales_invoice',net_amount:'10',tax_amount:'2',event_id:event,counterparty_id:party}
+  const bad=fixture({failEventRead:true})
+  const response=await run(bad,'createDraft',{...fields,finance_draft_attempt})
+  assert.deepEqual(response,{value:['value','unconfirmed'],refresh:false})
+  assert.deepEqual(bad.changes,[])
+  assert.deepEqual(await run(bad,'createDraft',fields),{redirect:path+'?draftUnconfirmed=1'})
+  assert.deepEqual(bad.changes,[])
+  const recovered=fixture({writeResult:({payload})=>({data:[{id:payload.id}],error:null})})
+  assert.deepEqual(await run(recovered,'createDraft',{...fields,finance_draft_attempt}),{value:['value','saved'],refresh:false})
+  assert.equal(recovered.changes.length,1)
+  assert.equal(recovered.changes[0][2].id,finance_draft_attempt)
+ }
 })
