@@ -101,9 +101,28 @@ async function loadQueue(){
   uploads=(u||[]).filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt)
  }finally{db.close()}
 }
-async function putOperation(type,payload){
+async function putOperation(type,payload,pauseState){
  const op={id:crypto.randomUUID(),userId,type,payload,createdAt:Date.now(),attempts:0}
- const db=await queueDb();try{const tx=db.transaction('operations','readwrite');tx.objectStore('operations').put(op);await txDone(tx)}finally{db.close()}
+ const db=await queueDb();try{
+  const tx=db.transaction('operations','readwrite'), store=tx.objectStore('operations')
+  if(!pauseState)store.put(op)
+  else{
+   // Use the same write transaction for the check and insert, including
+   // when another offline tab still shows the previous pause button.
+   const request=store.getAll()
+   request.onsuccess=()=>{
+    const current=request.result.filter(row=>row.userId===userId).sort((a,b)=>a.createdAt-b.createdAt)
+    const actual=derive(current)
+    if(timeQueueBlocked(current)||actual.active?.serverId!==pauseState.active.serverId||
+       actual.pauseRevision!==pauseState.pauseRevision||
+       actual.brk?.serverId!==pauseState.brk?.serverId||
+       actual.brk?.operationId!==pauseState.brk?.operationId)return
+    op.createdAt=Math.max(op.createdAt,(current.at(-1)?.createdAt??0)+1)
+    store.put(op)
+   }
+  }
+  await txDone(tx)
+ }finally{db.close()}
  await refreshAfterLocalSave();return op
 }
 async function putIncidentUpload(payload,file){
@@ -132,17 +151,17 @@ async function gps(){
   {timeout:7000,maximumAge:0,enableHighAccuracy:true}
  ))
 }
-function derive(){
+function derive(operations=ops){
  const active=snapshot?.activeSession?.id?{serverId:snapshot.activeSession.id,eventId:snapshot.activeSession.event_id,shiftId:snapshot.activeSession.shift_id}:null
  let brk=active&&snapshot.activeBreak?.work_session_id===active.serverId?{serverId:snapshot.activeBreak.id,operationId:null}:null
- let workplace=active?shiftById(active.shiftId)?.workplace_id:null
- if(active)for(const op of ops.filter(x=>TIME_TYPES.has(x.type))){
-  if(op.type==='start_break'&&op.payload?.session_id===active.serverId)brk={serverId:null,operationId:op.id}
+ let workplace=active?shiftById(active.shiftId)?.workplace_id:null,pauseRevision=null
+ if(active)for(const op of operations.filter(x=>TIME_TYPES.has(x.type))){
+  if(op.type==='start_break'&&op.payload?.session_id===active.serverId){brk={serverId:null,operationId:op.id};pauseRevision=op.id}
   if(op.type==='stop_break'&&brk&&
-   ((brk.serverId&&op.payload?.break_id===brk.serverId)||(brk.operationId&&op.payload?.break_operation_id===brk.operationId)))brk=null
+   ((brk.serverId&&op.payload?.break_id===brk.serverId)||(brk.operationId&&op.payload?.break_operation_id===brk.operationId))){brk=null;pauseRevision=op.id}
   if(op.type==='transition'&&op.payload?.session_id===active.serverId)workplace=op.payload.workplace_id||workplace
  }
- return {active,brk,workplace}
+ return {active,brk,workplace,pauseRevision}
 }
 function shiftById(id){return snapshot?.shifts?.find(x=>x.id===id)}
 function eventName(id){return snapshot?.events?.find(x=>x.id===id)?.name||od.eventName}
@@ -151,12 +170,16 @@ function approved(shift){return snapshot?.checkins?.some(x=>x.event_id===shift.e
 function dateTime(v){try{return new Date(v).toLocaleString(localeTag)}catch{return v}}
 function button(label,cls,handler,disabled=false){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.disabled=disabled;b.onclick=handler;return b}
 
-async function queueStartBreak(state){
- await putOperation('start_break',{session_id:state.active.serverId})
-}
-async function queueStopBreak(state){
- const payload=state.brk.serverId?{break_id:state.brk.serverId}:{break_operation_id:state.brk.operationId}
- await putOperation('stop_break',payload)
+async function queuePause(state){
+ const b=state.brk
+ try{
+  if(!b)await putOperation('start_break',{session_id:state.active.serverId},state)
+  else await putOperation('stop_break',b.serverId?{break_id:b.serverId}:{break_operation_id:b.operationId},state)
+ }catch{
+  const status=document.getElementById('statusBody')
+  if(status.querySelector('[role="alert"]'))return
+  const notice=document.createElement('p');notice.className='bad';notice.setAttribute('role','alert');notice.textContent=od.failed;status.append(notice)
+ }
 }
 async function queueTransition(state,shift){
  await putOperation('transition',{session_id:state.active.serverId,workplace_id:shift.workplace_id})
@@ -169,7 +192,7 @@ function renderStatus(state,blocked){
  if(!state.active){const p=document.createElement('p');p.textContent=od.inactive;el.append(p);return}
  const p=document.createElement('p'),heading=document.createElement('strong');heading.textContent=od.active+(state.brk?' — '+od.breakTag:'');p.append(heading,document.createElement('br'),eventName(state.active.eventId)+' · '+workplaceName(state.workplace));el.append(p)
  const a=document.createElement('div');a.className='actions'
- a.append(state.brk?button(od.stopBreak,'secondary',()=>queueStopBreak(state),blocked):button(od.startBreak,'secondary',()=>queueStartBreak(state),blocked))
+ a.append(button(state.brk?od.stopBreak:od.startBreak,'secondary',()=>queuePause(state),blocked))
  const hint=document.createElement('p');hint.textContent=od.qrStop
  el.append(a,hint)
 }
@@ -201,9 +224,10 @@ function renderUrgentOptions(){
  for(const w of snapshot?.workplaces||[]){const o=document.createElement('option');o.value=w.id;o.dataset.event=w.event_id;o.textContent=eventName(w.event_id)+' — '+w.name;work.append(o)}
  event.onchange=()=>{for(const o of [...work.options])if(o.value)o.hidden=!!event.value&&o.dataset.event!==event.value;if(work.selectedOptions[0]?.hidden)work.value=''}
 }
+function timeQueueBlocked(operations){return operations.some(x=>retiredClock.has(x.type)||(TIME_TYPES.has(x.type)&&x.error))}
 async function refresh(){
  await loadQueue()
- const blocked=ops.some(x=>retiredClock.has(x.type)||(TIME_TYPES.has(x.type)&&x.error))
+ const blocked=timeQueueBlocked(ops)
  const state=derive();renderStatus(state,blocked);renderShifts(state,blocked);renderQueue()
 }
 const urgentForm=document.getElementById('urgentForm')

@@ -247,6 +247,31 @@ test('a refused time action blocks dependent time actions but not unrelated queu
  await assert.rejects(queue.enqueue(a,'start_work',{}),/QR/)
 })
 
+test('malformed or mismatched pause receipts retain the original actions and preserve dependency order',async t=>{
+ const x=setup(t)
+ const breakId='10000000-0000-4000-8000-000000000004'
+ const start=await queue.enqueue(a,'start_break',{session_id:receipt})
+ const stop=await queue.enqueue(a,'stop_break',{break_id:breakId})
+ const task=await queue.enqueue(a,'task',{id:'task'})
+ let startReceipt={id:'00000000-0000-0000-0000-000000000000'}
+ let stopReceipt={id:receipt}
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  return {...x.ok,data:args.p_id===start?startReceipt:args.p_id===stop?stopReceipt:null}
+ }
+ x.net.onLine=true
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),[start,task])
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[start,1],[stop,0]])
+ startReceipt={id:breakId}
+ await queue.synchronize(a)
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[stop,1]])
+ stopReceipt={id:breakId}
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),[start,task,start,stop,stop])
+ assert.deepEqual(await queue.queued(a),[])
+})
+
 test('offline photo replay keeps an unconfirmed attachment and reuses its stored file on retry',async t=>{
  const x=setup(t)
  const file=new File(['synthetic image payload'],'local.png',{type:'image/png'})

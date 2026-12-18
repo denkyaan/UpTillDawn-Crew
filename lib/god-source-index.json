@@ -16374,63 +16374,70 @@
   },
   {
     "file": "lib/crew-queue.ts",
-    "line": 14,
+    "line": 39,
     "kind": "functie",
     "label": "queued",
     "handler": "queued"
   },
   {
     "file": "lib/crew-queue.ts",
-    "line": 15,
+    "line": 40,
     "kind": "functie",
     "label": "queuedUploads",
     "handler": "queuedUploads"
   },
   {
     "file": "lib/crew-queue.ts",
-    "line": 16,
+    "line": 41,
     "kind": "functie",
     "label": "discardQueuedOperation",
     "handler": "discardQueuedOperation"
   },
   {
     "file": "lib/crew-queue.ts",
-    "line": 17,
+    "line": 42,
     "kind": "functie",
     "label": "discardQueuedUpload",
     "handler": "discardQueuedUpload"
   },
   {
     "file": "lib/crew-queue.ts",
-    "line": 20,
+    "line": 62,
     "kind": "functie",
     "label": "synchronizeUploads",
     "handler": "synchronizeUploads"
   },
   {
     "file": "lib/crew-queue.ts",
-    "line": 23,
+    "line": 86,
     "kind": "functie",
     "label": "synchronize",
     "handler": "synchronize"
   },
   {
     "file": "lib/crew-queue.ts",
-    "line": 24,
+    "line": 99,
     "kind": "functie",
     "label": "enqueue",
     "handler": "enqueue"
   },
   {
     "file": "lib/crew-queue.ts",
-    "line": 25,
+    "line": 108,
     "kind": "functie",
     "label": "enqueueIncidentPhoto",
     "handler": "enqueueIncidentPhoto"
   },
   {
     "file": "lib/crew-queue.ts",
-    "line": 26,
+    "line": 121,
+    "kind": "functie",
+    "label": "enqueueChatText",
+    "handler": "enqueueChatText"
+  },
+  {
+    "file": "lib/crew-queue.ts",
+    "line": 127,
     "kind": "functie",
     "label": "enqueueChatPhoto",
     "handler": "enqueueChatPhoto"
