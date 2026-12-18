@@ -349,6 +349,6 @@ export async function finalAdminDetailsResponse(
    default:return failure(404,"unknown_action")
   }
  }catch(error){
-  return error instanceof PlatformOperationFailure&&error.kind==="unknown"?platformOperationFailure(req,error):failure(422,"action_failed")
+  return error instanceof PlatformOperationFailure&&(error.kind==="unknown"||selected.endsWith("#receive"))?platformOperationFailure(req,error):failure(422,"action_failed")
  }
 }

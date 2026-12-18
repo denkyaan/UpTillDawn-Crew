@@ -60,8 +60,13 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
  }
  const db={
   auth:{getUser:async()=>({data:{user:{id:actorId}},error:null})},
-  rpc:async(name,args)=>{
+  rpc(name,args){
    calls.push(["rpc",name,args])
+   if(name==="upt_receive_invoice_inventory")return {retry(retry){
+    assert.equal(retry,false)
+    return {abortSignal:async signal=>{assert.equal(signal.aborted,false);return {data:true,error:null}}}
+   }}
+   return (async()=>{
    if(name==="upt_current_session_context")return {data:[user],error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_my_portal_assignments")return {data:assignments,error:null}
@@ -72,6 +77,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    if(name==="upt_admin_roster_create")return {data:subject,error:null}
    if(/^upt_admin_roster_(target|apply|plan_new|submit|review)$/.test(name))return {data:null,error:null}
    return {data:true,error:null}
+   })()
   },
   from:table=>{calls.push(["from",table]);return query(table)},
   storage:{from:bucket=>({

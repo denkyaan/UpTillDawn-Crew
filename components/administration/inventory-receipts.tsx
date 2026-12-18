@@ -3,6 +3,7 @@ import type {SupabaseClient} from '@supabase/supabase-js'
 import {redirect} from 'next/navigation'
 import {revalidatePath} from 'next/cache'
 import {administrationAccess} from '@/lib/administration/access'
+import {InventoryPurchaseReceiptForm} from '@/components/administration/inventory-purchase-receipt-form'
 import {InventoryReceiptFocus} from '@/components/administration/inventory-receipt-focus'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
@@ -73,7 +74,7 @@ export default async function InventoryReceipts({locale}:{locale:SupportedUiLoca
   {!inputs?<div><p role="alert">{t.error}</p><a className="underline" href="">{t.retry}</a></div>:!invoiceRows.length?<p className="text-sm">{t.empty}</p>:<><p className="text-xs text-muted-foreground">{t.recent}</p>{access.user.realIsAdmin&&confirmed===null&&<div><p role="alert">{t.historyError}</p><a className="underline" href="">{t.retry}</a></div>}{invoiceRows.map(invoice=><details key={invoice.id} className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">{invoice.document_number??invoice.id.slice(0,8)}</summary><div className="mt-3 space-y-3">{lineRows.filter(line=>line.document_id===invoice.id).map(line=>{
    const options=catalogue.get(invoice.event_id)??[]
    const availability=confirmed===null?null:inventoryReceiptRemaining(line.quantity,confirmed.get(line.id)??0)
-   return <div key={line.id} className="rounded-lg border p-3"><p className="text-sm font-medium">{line.description} · {line.quantity}</p>{access.user.realIsAdmin&&availability&&(availability.state!=='available'?<p className="mt-2 text-sm">{availability.state==='complete'?t.complete:availability.state==='fractional'?t.fractional:t.historyError}</p>:options.length?<form action={receive} className="mt-2 flex flex-wrap items-end gap-3"><input type="hidden" name="request" value={randomUUID()}/><input type="hidden" name="line" value={line.id}/><label className="grid gap-1 text-sm">{t.item}<select required name="item" className="rounded-lg border bg-background p-2">{options.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label className="grid gap-1 text-sm">{t.quantity}<input required type="number" min={1} max={availability.max} defaultValue={1} name="quantity" className="w-28 rounded-lg border bg-background p-2"/></label><button className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold text-white">{t.receive}</button></form>:<p className="mt-2 text-sm text-muted-foreground">{t.noItems}</p>)}</div>
+   return <div key={line.id} className="rounded-lg border p-3"><p className="text-sm font-medium">{line.description} · {line.quantity}</p>{access.user.realIsAdmin&&availability&&(availability.state!=='available'?<p className="mt-2 text-sm">{availability.state==='complete'?t.complete:availability.state==='fractional'?t.fractional:t.historyError}</p>:options.length?<InventoryPurchaseReceiptForm key={availability.max} receiveAction={receive} request={randomUUID()} line={line.id} options={options} max={availability.max} locale={locale} labels={t}/>:<p className="mt-2 text-sm text-muted-foreground">{t.noItems}</p>)}</div>
   })}</div></details>)}</>}
  </section>
 }
