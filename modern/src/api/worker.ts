@@ -554,9 +554,10 @@ app.post("/api/admin-assistant",async c=>{
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
  if(!actor.ok)return c.json({error:"Aanmelden vereist."},actor.status)
- const {data:admin,error}=await actor.db.rpc("upt_is_admin",{uid:actor.identity.id})
- if(error)return c.json({error:"Toegangscontrole tijdelijk niet beschikbaar."},503)
- if(admin!==true)return c.json({error:"Geen toegang."},403)
+ const access=await withRequestDeadline(5000,signal=>actor.db
+  .rpc("upt_is_admin",{uid:actor.identity.id}).retry(false).abortSignal(signal),c.req.raw.signal).catch(()=>null)
+ if(!access||access.error)return c.json({error:"Toegangscontrole tijdelijk niet beschikbaar."},503)
+ if(access.data!==true)return c.json({error:"Geen toegang."},403)
  return attachSourceCookies(await nativeOperationalAdminAssistant(
   actor.db,c.req.raw,c.env.AI
  ),actor)
