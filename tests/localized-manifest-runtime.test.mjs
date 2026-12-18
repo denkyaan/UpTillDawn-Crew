@@ -53,6 +53,7 @@ test('standalone PWA and original server emit the same install manifests in all 
   locale(language+'-BE;q=0.9, nl;q=0.5','en')
   const original=await manifest(),standalone=await read('manifest-'+language+'.webmanifest')
   assert.deepEqual(original,standalone)
+  assert.equal(standalone.lang,language)
   assert.equal(standalone.name,label)
   assert.ok(standalone.description.length>0)
   descriptions.add(standalone.description)

@@ -8,6 +8,7 @@ export default async function manifest():Promise<MetadataRoute.Manifest>{
   const copy=PRODUCT_COPY[locale]
   return {
     id:'/',
+    lang:locale,
     name:copy.manifestName,
     short_name:'UP TILL DAWN',
     description:copy.manifestDescription,

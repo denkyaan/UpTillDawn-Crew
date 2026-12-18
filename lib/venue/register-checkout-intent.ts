@@ -1,4 +1,5 @@
 import {expectedTenderTotal} from './paper-register.ts'
+import {withRequestDeadline} from '../request-deadline.ts'
 
 /**
  * Register transport contract. Not an active checkout or authorization
@@ -197,14 +198,14 @@ export async function resolveEarlierUnsubmittedTender(actorId:string,scope:Earli
   const suffix=deskSuffix(actorId,desk)
   const pinnedKey=intentFlag+suffix
   if(!earlierUnsubmittedTenders(actorId,scope,storage).some(candidate=>deskSuffix(actorId,candidate)===suffix))return false
-  return await locks.request(pinnedKey+':physical-tender',{ifAvailable:true},held=>{
-   if(!held)return false
+  return await withRequestDeadline(8_000,signal=>locks.request(pinnedKey+':physical-tender',{ifAvailable:true},held=>{
+   if(!held||signal.aborted)return false
    return locks.request(pinnedKey,{ifAvailable:true},checkoutLock=>{
-    if(!checkoutLock||storage.getItem(pinnedKey)!==null||storage.getItem(tenderFlag+suffix)!=='1')return false
+    if(!checkoutLock||signal.aborted||storage.getItem(pinnedKey)!==null||storage.getItem(tenderFlag+suffix)!=='1')return false
     storage.removeItem(tenderFlag+suffix)
     return storage.getItem(tenderFlag+suffix)===null
    })
-  })
+  }))
  }catch{return false}
 }
 

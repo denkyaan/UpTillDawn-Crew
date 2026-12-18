@@ -42,7 +42,7 @@ createRoot(document.getElementById("app")).render(<StaffRegisterStation actorId=
 let outputFiles
 const output=suffix=>outputFiles.find(file=>file.path.endsWith(suffix))?.text??''
 const server=createServer((req,res)=>{
- if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(output('.js'))}
+ if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript; charset=utf-8');return res.end(output('.js'))}
  if(req.url==='/fixture.css'){res.setHeader('content-type','text/css');return res.end(output('.css'))}
  res.setHeader('content-type','text/html');res.end('<link rel="stylesheet" href="/fixture.css"><div id="app"></div><script type="module" src="/fixture.js"></script>')
 })
@@ -57,7 +57,9 @@ let browser
 try{
  const origin='http://127.0.0.1:'+server.address().port
  const plan=browserEvidencePlan({root,fixture:'staff-register-tender-recovery',bundleUrl:origin+'/fixture.js',
-  tracked:['components/crew/use-staff-register.ts','components/crew/staff-register-shift.tsx','lib/venue/register-checkout-intent.ts']})
+  tracked:['components/crew/use-staff-register.ts','components/crew/staff-register-shift.tsx','lib/venue/register-checkout-intent.ts',
+   'components/crew/staff-bar-checkout.tsx','components/crew/staff-token-checkout.tsx','components/crew/staff-merch-checkout.tsx',
+   'components/crew/staff-interrupted-tender.tsx','components/crew/staff-unbooked-resolution.tsx']})
  ;({outputFiles}=await build({absWorkingDir:root,stdin:{contents:fixture,loader:'tsx',resolveDir:root},
   bundle:true,write:false,format:'esm',jsx:'automatic',target:'esnext',
   ...(plan.buildOptions.outfile?plan.buildOptions:{outdir:'fixture'})}))

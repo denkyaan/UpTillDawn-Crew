@@ -687,3 +687,30 @@ test('interrupted tender remains pinned when acquiring its local lock times out'
  assert.equal(await desk.resolveInterruptedTender(true),true)
  assert.equal((await desk.recover()).status,'empty')
 })
+
+test('earlier workplace release times out and late physical or checkout locks cannot clear the marker',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const prior=scope('bar'),signed={active:{...scope('merch'),workplaceId:id(75)},eventIds:[prior.eventId]}
+ const desk={station:prior.station,eventId:prior.eventId,workplaceId:prior.workplaceId}
+ const actor=id(9),marker='upt-register-tender-v1:'+actor+':bar:'+prior.eventId+':'+prior.workplaceId
+ for(const delayed of [1,2]){
+  const state=fake()
+  state.map.set(marker,'1')
+  const storage={...state.storage,get length(){return state.map.size},key:i=>[...state.map.keys()][i]}
+  let requests=0,finish
+  const locks={async request(name,_options,fn){
+   if(++requests===delayed)return new Promise(resolve=>{finish=()=>resolve(fn({name}))})
+   return fn({name})
+  }}
+  const action=resolveEarlierUnsubmittedTender(actor,signed,desk,storage,locks,true)
+  await Promise.resolve()
+  assert.equal(typeof finish,'function')
+  t.mock.timers.tick(8_000)
+  assert.equal(await action,false)
+  finish()
+  assert.equal(storage.getItem(marker),'1')
+  assert.equal(requests,delayed)
+  assert.equal(await resolveEarlierUnsubmittedTender(actor,signed,desk,storage,state.locks,true),true)
+  assert.equal(storage.getItem(marker),null)
+ }
+})
