@@ -1,4 +1,4 @@
-import {initialUiLocale} from "@/lib/locale-preferences"
+import {activeUiLocale} from "@/lib/locale-preferences"
 import type {AccountActionResult} from "./account-action-transport"
 
 const unavailable={nl:"De aanmeldservice is tijdelijk niet bereikbaar. Probeer opnieuw.",fr:"Le service de connexion est temporairement indisponible. Réessayez.",en:"The sign-in service is temporarily unavailable. Please try again.",de:"Der Anmeldedienst ist vorübergehend nicht erreichbar. Bitte erneut versuchen."}
@@ -6,7 +6,7 @@ async function invoke(action:string,form:FormData):Promise<AccountActionResult>{
  try{
   const {postAccountAction}=await import("./account-action-transport")
   return await postAccountAction(action,form)
- }catch{return {error:unavailable[initialUiLocale()],code:"auth_temporarily_unavailable"}}
+ }catch{return {error:unavailable[activeUiLocale()],code:"auth_temporarily_unavailable"}}
 }
 export const signUp=(form:FormData)=>invoke("signUp",form)
 export const forgotPassword=(form:FormData)=>invoke("forgotPassword",form)

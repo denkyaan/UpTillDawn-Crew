@@ -3,14 +3,15 @@ import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 
 const source=new URL('../src/compat/auth-actions.ts',import.meta.url).href
+const localeModule=new URL('../../lib/locale-preferences.ts',import.meta.url).href
 const slot=Symbol.for('upt.compat-account-actions.fixture')
 const delegates={
- '@/lib/locale-preferences':'initialUiLocale',
  './account-action-transport':'postAccountAction',
  './crew-client':'createClient',
  '../original/transport':'invokeOriginalAction',
 }
 const hook=registerHooks({resolve(id,context,next){
+ if(context.parentURL===source&&id==='@/lib/locale-preferences')return {shortCircuit:true,url:localeModule}
  const name=context.parentURL===source?delegates[id]:null
  if(!name)return next(id,context)
  return {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(
@@ -27,7 +28,6 @@ const signed={id,role:'staff',approved:true,account_blocked:false,is_owner:false
 function fixture(t,opts={}){
  const calls=[]
  globalThis[slot]={
-  initialUiLocale:()=>opts.locale??'nl',
   postAccountAction:async (action,form)=>{
    calls.push([action,form])
    if(opts.offline)throw new Error('fixture transport disconnected')
@@ -61,7 +61,14 @@ test('the four account actions forward the original form once and return the exa
 
 for(const [locale,pattern] of Object.entries({nl:/tijdelijk niet bereikbaar/,fr:/temporairement indisponible/,en:/temporarily unavailable/,de:/vorübergehend nicht erreichbar/})){
  test('account transport interruption is localised without replay: '+locale,async t=>{
-  const calls=fixture(t,{locale,offline:true})
+  const calls=fixture(t,{offline:true})
+  const prior=Object.fromEntries(['window','document','navigator'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]))
+  Object.defineProperties(globalThis,{
+   window:{configurable:true,value:{localStorage:{getItem:()=>null}}},
+   document:{configurable:true,value:{documentElement:{lang:locale}}},
+   navigator:{configurable:true,value:{language:locale==='en'?'fr-BE':'en-GB',languages:[]}},
+  })
+  t.after(()=>{for(const [key,value] of Object.entries(prior))if(value)Object.defineProperty(globalThis,key,value);else delete globalThis[key]})
   const form=new FormData()
   const response=await routes.forgotPassword(form)
   assert.equal(response.code,'auth_temporarily_unavailable')
