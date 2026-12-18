@@ -8,7 +8,7 @@ test('responsible overview keeps operational data scoped to active assigned work
  assert.match(source,/activeResponsibleAssignments=responsibleAssignments/)
  assert.match(source,/activeEventIds\.has\(assignment\.event_id\)/)
  assert.match(source,/upt_manager_live_sessions/)
- assert.match(source,/activeRows\.filter\(row=>activeResponsibleWorkplaces\.has\(row\.workplace_id\)\)/)
+ assert.match(source,/readDashboardResponsible\(activeResponsibleWorkplaces,/)
  assert.match(source,/activeResponsibleAssignments/)
  assert.match(source,/activeResponsibleWorkplaces\.has\(incident\.workplace_id\)/)
 })
@@ -16,7 +16,9 @@ test('responsible overview keeps operational data scoped to active assigned work
 
 test('responsible overview degrades per datasource and preserves the usable dashboard',async()=>{
  const source=await read('app/(app)/page.tsx')
- assert.match(source,/failedOverviewSources/)
+ assert.match(source,/overviewSources\.some\(result=>result\.error\)/)
+ assert.match(source,/responsibleLivePeople===null\?<DashboardLiveStatusRecovery/)
+ assert.match(source,/responsibleLivePeople!==null&&<span data-dashboard-live-count/)
  assert.match(source,/De beschikbare onderdelen blijven bruikbaar/)
  assert.doesNotMatch(source,/if\s*\(hasLoadError\)\s*return/)
 })

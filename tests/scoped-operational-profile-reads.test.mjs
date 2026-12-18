@@ -19,7 +19,8 @@ test('signed app code reads named operational data through scoped RPCs, never th
  const home=get('app/(app)/page.tsx')
  assert.match(home,/current\.role==='staff'[\s\S]*upt_staff_workplace_live_status/)
  assert.match(home,/current\.role==='responsible_lead'[\s\S]*upt_manager_live_sessions_with_names/)
- assert.match(home,/status:row\.status==='PAUZE'\?'PAUZE':'WERKT'/)
+ assert.match(home,/s\.rpc\('upt_staff_workplace_live_status_visible',[^\n]+\.abortSignal\(signal\)\.retry\(false\)/)
+ assert.match(home,/staffLivePeople===null\?<DashboardLiveStatusRecovery/)
 })
 test('new profile RPCs stay data-minimal, Maker-hidden and preserve the original admin row policy',()=>{
  const migration=get('supabase/migrations/20261204172000_scope_operational_profile_reads.sql')

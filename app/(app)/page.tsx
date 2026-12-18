@@ -10,8 +10,10 @@ import { AssignedEventOnly } from '@/components/auth/assigned-event-only'
 import { getCurrentUser } from '@/lib/actions/auth'
 import {requestUiLocale} from '@/lib/server-locale'
 import {dashboardNextAction,dashboardActionCopy,DASHBOARD_EVENT_RETENTION_MS,dashboardEarliestEventEnd} from '@/lib/dashboard-next-action'
-import { ResponsibleLivePersonnel, type ResponsibleLivePerson } from '@/components/responsible/responsible-live-personnel'
-import { StaffWorkplacePersonnel, type StaffWorkplacePerson } from '@/components/crew/staff-workplace-personnel'
+import {ResponsibleLivePersonnel} from '@/components/responsible/responsible-live-personnel'
+import {StaffWorkplacePersonnel} from '@/components/crew/staff-workplace-personnel'
+import {DashboardLiveStatusRecovery} from '@/components/crew/dashboard-live-status-recovery'
+import {readDashboardResponsible,readDashboardStaff} from '@/lib/dashboard-live-personnel'
 
 export const dynamic = 'force-dynamic'
 
@@ -79,47 +81,19 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
     )
   ).length
 
-  // Keep the landing operational: Staff sees active colleagues on the same workplace;
-  // Responsible sees active personnel plus work/pause timers for workplaces they supervise.
-  let responsibleLivePeople:ResponsibleLivePerson[]=[]
-  let responsibleLiveError=false
-  let staffLivePeople:StaffWorkplacePerson[]=[]
-  let staffLiveError=false
-  if(current.role==='staff'){
-    const result=await s.rpc('upt_staff_workplace_live_status_visible',undefined,{get:true})
-    staffLiveError=Boolean(result.error)
-    const ownActiveWorkplaces=new Set(shifts.filter(shift=>Date.parse(shift.scheduled_start)<=nowMs&&Date.parse(shift.scheduled_end)>=nowMs).map(shift=>shift.workplace_id))
-    staffLivePeople=(result.data??[]).filter(row=>ownActiveWorkplaces.has(row.workplace_id)).map(row=>({
-      sessionId:row.session_id,
-      name:row.full_name||'Personeelslid',
-      workplaceId:row.workplace_id,
-      workplaceName:row.workplace_name||'Werkplek',
-      status:row.status==='PAUZE'?'PAUZE':'WERKT',
-    }))
-  }
-  if(current.role==='responsible_lead'&&activeResponsibleWorkplaces.size){
-    const liveResult=await s.rpc('upt_manager_live_sessions_with_names',undefined,{get:true})
-    responsibleLiveError=Boolean(liveResult.error)
-    const activeRows=liveResult.data??[]
-    const visible=activeRows.filter(row=>activeResponsibleWorkplaces.has(row.workplace_id))
-    const sessionIds=visible.map(row=>row.session_id)
-    const breaksResult=sessionIds.length
-      ? await s.from('break_sessions').select('work_session_id,started_at,ended_at').in('work_session_id',sessionIds).order('started_at')
-      : {data:[],error:null}
-    responsibleLiveError=responsibleLiveError||Boolean(breaksResult.error)
-    if(!responsibleLiveError)responsibleLivePeople=visible.map(row=>({
-      sessionId:row.session_id,
-      name:row.full_name||'Personeelslid',
-      workplaceId:row.workplace_id,
-      workplaceName:row.workplace_name||'Werkplek',
-      startedAt:row.started_at,
-      breaks:(breaksResult.data??[]).filter(item=>item.work_session_id===row.session_id).map(item=>({startedAt:item.started_at,endedAt:item.ended_at})),
-    }))
-  }
+  // A delayed optional personnel feed must not take the event or next action offline.
+  const staffLivePeople=current.role==='staff'&&!shiftsResult.error
+    ?await readDashboardStaff(new Set(shifts.filter(shift=>Date.parse(shift.scheduled_start)<=nowMs&&Date.parse(shift.scheduled_end)>=nowMs).map(shift=>shift.workplace_id)),
+      signal=>s.rpc('upt_staff_workplace_live_status_visible',undefined,{get:true}).abortSignal(signal).retry(false))
+    :null
+  const responsibleLivePeople=current.role==='responsible_lead'&&!responsibleAssignmentsResult.error&&!eventsResult.error
+    ?await readDashboardResponsible(activeResponsibleWorkplaces,
+      signal=>s.rpc('upt_manager_live_sessions_with_names',undefined,{get:true}).abortSignal(signal).retry(false),
+      (sessionIds,signal)=>s.from('break_sessions').select('work_session_id,started_at,ended_at').in('work_session_id',sessionIds).order('started_at').abortSignal(signal).retry(false))
+    :null
 
   const overviewSources=[eventsResult,shiftsResult,incidentsResult,membershipsResult,responsibleAssignmentsResult]
-  const failedOverviewSources=overviewSources.filter(result=>result.error).length+Number(responsibleLiveError)+Number(staffLiveError)
-  const hasLoadError=failedOverviewSources>0
+  const hasLoadError=overviewSources.some(result=>result.error)
   // Do not suggest a fallback action when event/shift assignments failed to load.
   const action=!shiftsResult.error&&!eventsResult.error&&!membershipsResult.error&&!responsibleAssignmentsResult.error
     ?dashboardNextAction(shifts,nowMs,hasEventAssignment):null
@@ -150,15 +124,15 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
         <Link href="/inventory" className="rounded-xl border p-4" prefetch={false}><PackageCheck className="mb-3 h-5 w-5 text-violet-400"/><p className="font-bold">Inventaris</p><p className="text-xs text-muted-foreground">Bekijk materiaal van je toegewezen werkplek.</p></Link>
       </div>
     </details>}
-    {current.role==='staff'&&<section className="space-y-3 rounded-2xl border bg-card p-4">
+    {current.role==='staff'&&<section data-dashboard-live-personnel className="space-y-3 rounded-2xl border bg-card p-4">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold">Personeel van mijn werkplek</h2>
           <p className="text-sm text-muted-foreground">Live status van personeel op jouw werkplek.</p>
         </div>
-        <span className="text-sm text-muted-foreground">{staffLivePeople.length} actief</span>
+        {staffLivePeople!==null&&<span data-dashboard-live-count className="text-sm text-muted-foreground">{staffLivePeople.length} actief</span>}
       </div>
-      <StaffWorkplacePersonnel people={staffLivePeople}/>
+      {staffLivePeople===null?<DashboardLiveStatusRecovery locale={locale}/>:<StaffWorkplacePersonnel people={staffLivePeople}/>}
     </section>}
     {current.role==='responsible_lead'&&activeResponsibleAssignments.length>0&&<details className="space-y-3 rounded-2xl border bg-card p-4"><summary className="cursor-pointer font-bold">Mijn operationele werkplek · Meer functies</summary>
       <div><h2 className="text-lg font-bold">Mijn operationele werkplek</h2><p className="text-sm text-muted-foreground">Directe toegang tot de functies die je als verantwoordelijke tijdens het evenement gebruikt.</p></div>
@@ -169,15 +143,15 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
         <Link href="/tasks" className="rounded-xl border p-4" prefetch={false}><ListTodo className="mb-3 h-5 w-5 text-violet-400"/><p className="font-bold">Taken</p><p className="text-xs text-muted-foreground">Volg taken van je eigen werkplek op.</p></Link>
       </div>
     </details>}
-    {current.role==='responsible_lead'&&<section className="space-y-3 rounded-2xl border bg-card p-4">
+    {current.role==='responsible_lead'&&<section data-dashboard-live-personnel className="space-y-3 rounded-2xl border bg-card p-4">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold">Personeel van mijn werkplek</h2>
           <p className="text-sm text-muted-foreground">Live status en lopende werk- of pauzetimer.</p>
         </div>
-        <span className="text-sm text-muted-foreground">{responsibleLivePeople.length} actief</span>
+        {responsibleLivePeople!==null&&<span data-dashboard-live-count className="text-sm text-muted-foreground">{responsibleLivePeople.length} actief</span>}
       </div>
-      <ResponsibleLivePersonnel people={responsibleLivePeople}/>
+      {responsibleLivePeople===null?<DashboardLiveStatusRecovery locale={locale}/>:<ResponsibleLivePersonnel people={responsibleLivePeople}/>}
     </section>}
     <section>
       <h2 className="mb-3 text-lg font-bold">Komende evenementen</h2>

@@ -34,7 +34,7 @@ test('operations and scoped root overview consume canonical manager live session
   assert.match(operations, /upt_manager_live_sessions/)
   assert.doesNotMatch(operations, /liveShifts=/)
   assert.match(dashboard, /upt_manager_live_sessions/)
-  assert.match(dashboard, /activeRows\.filter\(row=>activeResponsibleWorkplaces\.has\(row\.workplace_id\)\)/)
+  assert.match(dashboard, /readDashboardResponsible\(activeResponsibleWorkplaces,/)
   assert.match(dashboard, /ResponsibleLivePersonnel/)
   assert.match(client, /ws\.workplace_name/)
   assert.match(client, /ws\.session_id/)
