@@ -35,8 +35,24 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
   const pageSize=50
   const offset=(page-1)*pageSize
   const [s,locale] = await Promise.all([createClient(),requestUiLocale()])
-  const { data: { user } } = await s.auth.getUser()
-  if (!user) return null
+  const labels={
+    nl:{retry:'Opnieuw proberen',summaryError:'De status van je volledige inbox kon niet worden gecontroleerd.',unread:'Ongelezen',all:'Alle meldingen',empty:'Geen ongelezen meldingen.',emptyPage:'Geen meldingen op deze pagina.',clearAll:'Alles als gelezen (alle pagina’s)',clearing:'Verwerken…'},
+    fr:{retry:'Réessayer',summaryError:'Impossible de vérifier l’état complet de votre boîte de réception.',unread:'Non lues',all:'Toutes les notifications',empty:'Aucune notification non lue.',emptyPage:'Aucune notification sur cette page.',clearAll:'Tout marquer comme lu (toutes les pages)',clearing:'Traitement…'},
+    en:{retry:'Try again',summaryError:'Could not check the status of your entire inbox.',unread:'Unread',all:'All notifications',empty:'No unread notifications.',emptyPage:'No notifications on this page.',clearAll:'Mark all as read (all pages)',clearing:'Processing…'},
+    de:{retry:'Erneut versuchen',summaryError:'Der Status deines gesamten Posteingangs konnte nicht geprüft werden.',unread:'Ungelesen',all:'Alle Mitteilungen',empty:'Keine ungelesenen Mitteilungen.',emptyPage:'Keine Mitteilungen auf dieser Seite.',clearAll:'Alle als gelesen markieren (alle Seiten)',clearing:'Wird verarbeitet…'},
+  }[locale]
+  const session=await withRequestDeadline(3400,()=>s.auth.getUser()).catch(()=>null)
+  if(!session||(session.error&&session.error.status!==401&&session.error.status!==403&&session.error.name!=='AuthSessionMissingError')){
+    return <main className="space-y-4 p-4 md:p-8">
+      <h1 className="text-3xl font-black">{translateRuntimeUi("Meldingen",locale)}</h1>
+      <div className="space-y-2 rounded-xl border p-4" data-no-translate>
+        <p role="alert">{translateRuntimeUi("Meldingen konden niet worden geladen.",locale)}</p>
+        <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{labels.retry}</a>
+      </div>
+    </main>
+  }
+  const user=session.data.user
+  if(session.error||!user)return null
 
   const notificationQuery=s.from('crew_notifications')
     .select('id,title,body,kind,link,read_at,created_at')
@@ -45,8 +61,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     .order('created_at',{ascending:false})
     .order('id',{ascending:false})
   const [{data,error:readError},{data:badgeCount,error:badgeError}] = await Promise.all([
-    boundedInboxRead(signal=>(selectedView==='unread'?notificationQuery.is('read_at',null):notificationQuery).range(offset,offset+pageSize).abortSignal(signal)),
-    boundedInboxRead(signal=>s.rpc('upt_notification_badge_count').abortSignal(signal)),
+    boundedInboxRead(signal=>(selectedView==='unread'?notificationQuery.is('read_at',null):notificationQuery).range(offset,offset+pageSize).retry(false).abortSignal(signal)),
+    boundedInboxRead(signal=>s.rpc('upt_notification_badge_count').retry(false).abortSignal(signal)),
   ])
 
   const inboxPage=readError?null:confirmedNotificationInboxPage(data,pageSize)
@@ -62,7 +78,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
   const visibleUnread=Boolean(visibleRows?.some(row=>!row.read_at))
   const inboxSampleResult=!error&&(!hasVisibleRows||(unreadCount===null&&!visibleUnread))
     ? await boundedInboxRead(signal=>s.from('crew_notifications').select('read_at').eq('user_id',user.id)
-      .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).abortSignal(signal).limit(1).maybeSingle())
+      .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).retry(false).abortSignal(signal).limit(1).maybeSingle())
     : null
   const inboxSample=inboxSampleResult&&!inboxSampleResult.error?confirmedNotificationInboxSample(inboxSampleResult.data):null
   const inboxStatusError=unreadCount===null||(inboxSampleResult!==null&&inboxSample===null)
@@ -73,12 +89,6 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
   const scopedSuffix=scope?'&scope='+scope:''
   const pageHref=(target:number)=>prefix+'?page='+target+'&view='+selectedView+scopedSuffix
   const viewHref=(view:'unread'|'all')=>prefix+'?view='+view+scopedSuffix
-  const labels={
-    nl:{retry:'Opnieuw proberen',summaryError:'De status van je volledige inbox kon niet worden gecontroleerd.',unread:'Ongelezen',all:'Alle meldingen',empty:'Geen ongelezen meldingen.',emptyPage:'Geen meldingen op deze pagina.',clearAll:'Alles als gelezen (alle pagina’s)',clearing:'Verwerken…'},
-    fr:{retry:'Réessayer',summaryError:'Impossible de vérifier l’état complet de votre boîte de réception.',unread:'Non lues',all:'Toutes les notifications',empty:'Aucune notification non lue.',emptyPage:'Aucune notification sur cette page.',clearAll:'Tout marquer comme lu (toutes les pages)',clearing:'Traitement…'},
-    en:{retry:'Try again',summaryError:'Could not check the status of your entire inbox.',unread:'Unread',all:'All notifications',empty:'No unread notifications.',emptyPage:'No notifications on this page.',clearAll:'Mark all as read (all pages)',clearing:'Processing…'},
-    de:{retry:'Erneut versuchen',summaryError:'Der Status deines gesamten Posteingangs konnte nicht geprüft werden.',unread:'Ungelesen',all:'Alle Mitteilungen',empty:'Keine ungelesenen Mitteilungen.',emptyPage:'Keine Mitteilungen auf dieser Seite.',clearAll:'Alle als gelesen markieren (alle Seiten)',clearing:'Wird verarbeitet…'},
-  }[locale]
   if(badgeError)console.error('[Notifications] badge count',badgeError.code)
 
   return <main className="space-y-4 p-4 md:p-8">

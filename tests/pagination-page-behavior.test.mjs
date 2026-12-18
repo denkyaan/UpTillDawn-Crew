@@ -125,7 +125,7 @@ async function renderInbox(rows,count,scope='promotion',pageNumber='1',sampleRow
  let samples=0
  const db={
   auth:{getUser:async()=>({data:{user:{id:userId}},error:null})},
-  rpc:name=>{assert.equal(name,'upt_notification_badge_count');return {abortSignal:async()=>({data:count,error:null})}},
+  rpc:name=>{assert.equal(name,'upt_notification_badge_count');return {retry(enabled){assert.equal(enabled,false);return this},abortSignal:async()=>({data:count,error:null})}},
   from:table=>{
    assert.equal(table,'crew_notifications')
    let sample=false

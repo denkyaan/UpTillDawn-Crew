@@ -8,6 +8,7 @@ import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs
 
 const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
 const verifyAdminPayload=verifyPayload&&process.env.UPT_INBOX_ADMINISTRATION==='1'
+const verifySessionRecovery=process.env.UPT_INBOX_SESSION_RECOVERY==='1'
 const verifyBadgeFreshness=process.env.UPT_INBOX_BADGE_FRESHNESS==='1'
 const verifyShellStorage=process.env.UPT_INBOX_SHELL_STORAGE==='1'
 const verifyPromotionLinks=process.env.UPT_INBOX_PROMOTION_LINKS==='1'
@@ -145,6 +146,7 @@ try{
      if(stage==='list-error')return r.fulfill({status:503,json:dbFailure,headers})
      return r.fulfill({status:200,json:['badge-stall','bulk-row','badge-missing'].includes(stage)?[row]:[],headers})
     }
+    if(loc.pathname==='/auth/v1/user'&&stage==='session-outage')return r.fulfill({status:503,json:dbFailure,headers})
     const json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?false:key==='upt_can_manage_administration'?verifyAdminPayload:key==='upt_my_portal_assignments'?assignments:
      key==='upt_notification_badge_count'&&stage==='badge-missing'?null:
@@ -226,6 +228,23 @@ try{
    const paths=verifyAdminPayload?['/portals/administration/modules/notifications']:['/notifications','/portals/promotion/notifications']
    for(const path of paths){
     const url=origin+path+'?view=unread'
+    if(verifySessionRecovery){
+     const firstRead=listReads,firstWrite=writes
+     stage='session-outage'
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     await retry.waitFor()
+     assert.equal(await inbox.getByRole('alert').count(),1)
+     assert.equal(await inbox.getByText(emptyLabel,{exact:true}).count(),0)
+     assert.equal(await remove.count(),0)
+     assert.equal(listReads,firstRead)
+     stage='ok'
+     await (mobile?retry.tap():retry.click())
+     await inbox.getByText(emptyLabel,{exact:true}).waitFor()
+     assert.equal(page.url(),url)
+     assert.equal(writes,firstWrite)
+     console.log('PASS inbox recovers locally after identity outage',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(verifyPayload){
      await evidence?.start(page)
      stage='badge-missing'
