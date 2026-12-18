@@ -1,3 +1,4 @@
+import {SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
 import {awaitMakerProposal,MakerProposalWaitError} from "../../../lib/maker-proposal-wait.ts"
 // Source-equivalent read-only AI proposals. Never applies a model response,
 // edits SQL, commits code or publishes Main. No Next/OpenNext runtime used.
@@ -99,11 +100,14 @@ async function editorProposal(db:SupabaseClient,request:Request,cookies:string,
  const site=request.headers.get("sec-fetch-site"),origin=request.headers.get("origin")
  if(site==="cross-site"||(origin!==null&&origin!==new URL(request.url).origin))
   throw new MakerExecutionError("Ongeldige oorsprong.",403)
- const {data:owner,error}=await db.rpc("upt_current_is_owner")
- if(error)throw new MakerExecutionError("God Mode sessie vereist.",403)
- if(owner!==true){
+ const owner=await signedReadAccess(()=>db.rpc("upt_current_is_owner"),request.signal)
+ if(owner==="unavailable")throw new MakerExecutionError(SIGNED_ACCESS_UNAVAILABLE,503)
+ if(owner!=="active"){
   try{await makerAuthorization(db,request,cookies,env)}
-  catch{throw new MakerExecutionError("God Mode sessie vereist.",403)}
+  catch(error){
+   if(error instanceof MakerExecutionError&&error.status===503)throw error
+   throw new MakerExecutionError("God Mode sessie vereist.",403)
+  }
  }
  const body=editRequest.safeParse(await makerRequestBody(request,128_000))
  if(!body.success)throw new MakerExecutionError("Ongeldige AI-aanvraag.",400)

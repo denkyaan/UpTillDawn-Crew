@@ -1,4 +1,4 @@
-import {GOD_SESSION_UNAVAILABLE,godSessionState} from "../../../lib/god-session-check.ts"
+import {GOD_SESSION_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
 // Shared isolated God Mode mutation boundary. Original Main and Production
 // are not modified. Each route also has the outer signed SSR guard in Hono.
 import {parseCookieHeader} from "@supabase/ssr"
@@ -27,7 +27,7 @@ export async function makerAuthorization(
   throw new MakerExecutionError("Ongeldige oorsprong.",403)
  const token=parseCookieHeader(cookieHeader).find(x=>x.name==="uptilldawn-god-session")?.value
  if(!token)throw new MakerExecutionError("Meld opnieuw aan bij God Mode.",401)
- const state=await godSessionState(()=>db.rpc("upt_god_session_valid",{p_token:token}),request.signal)
+ const state=await signedReadAccess(()=>db.rpc("upt_god_session_valid",{p_token:token}),request.signal)
  if(state==="unavailable")throw new MakerExecutionError(GOD_SESSION_UNAVAILABLE,503)
  if(state==="expired")throw new MakerExecutionError("God Mode sessie verlopen.",401)
  return token
