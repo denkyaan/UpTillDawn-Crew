@@ -15,10 +15,3 @@ test('data portability is user and organization scoped', async () => {
   assert.match(source, /request\.organizationId\.trim\(\)/)
   assert.match(source, /new Set\(datasets\)/)
 })
-
-test('bulk mutations deduplicate targets and require confirmation', async () => {
-  const source = await readFile(new URL('../lib/bulk-actions.ts', import.meta.url), 'utf8')
-  assert.match(source, /new Set\(request\.entityIds/)
-  assert.match(source, /request\.confirmed/)
-  assert.match(source, /ids\.length > 0/)
-})

@@ -50,10 +50,10 @@ async function jsonRequest(request:Request,maxBytes=4096):Promise<unknown>{
  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
 }
 /** Read-only authenticated statement register and outstanding invoice candidates. */
-export async function GET(){
- const access=await administrationAccess()
+export async function GET(request:Request){
+ const access=await administrationAccess(request.signal)
  if(!access.ok)return response({error:'access_denied'},access.status)
- return nativeBankStatementRegister(client(access.db))
+ return nativeBankStatementRegister(client(access.db),request.signal)
 }
 /** Store claimed bank transactions; never mark an invoice paid without a separate Admin decision. */
 export async function POST(request:Request){

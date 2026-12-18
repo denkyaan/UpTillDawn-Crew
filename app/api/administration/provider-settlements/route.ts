@@ -6,10 +6,10 @@ import {administrationAccess,sameOrigin} from '@/lib/administration/access'
 export const dynamic='force-dynamic'
 const reply=(payload:unknown,status=200)=>NextResponse.json(payload,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
 const asDb=(value:unknown)=>value as SupabaseClient
-export async function GET(){
- const access=await administrationAccess()
+export async function GET(request:Request){
+ const access=await administrationAccess(request.signal)
  if(!access.ok)return reply({error:'access_denied'},access.status)
- return nativeProviderSettlementRegister(asDb(access.db))
+ return nativeProviderSettlementRegister(asDb(access.db),request.signal)
 }
 export async function POST(request:Request){
  if(!sameOrigin(request))return reply({error:'forbidden'},403)

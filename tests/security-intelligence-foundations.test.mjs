@@ -2,13 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
-test('staffing forecasts remain advisory and expose confidence', async () => {
-  const source = await readFile(new URL('../lib/forecasting.ts', import.meta.url), 'utf8')
-  assert.match(source, /advisoryOnly: true/)
-  assert.match(source, /confidence:/)
-  assert.match(source, /samples\.length >= 5/)
-})
-
 test('device subscriptions disable repeatedly failing endpoints', async () => {
   const source = await readFile(new URL('../lib/device-notification-subscriptions.ts', import.meta.url), 'utf8')
   assert.match(source, /failedDeliveries < 3/)

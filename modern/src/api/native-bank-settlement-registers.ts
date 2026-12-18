@@ -51,7 +51,7 @@ async function readBankStatementRegister(db:SupabaseClient,signal:AbortSignal){
    .order('bank_statement_id').range(from,to),row=>row.bank_statement_id),
   read(()=>db.rpc('upt_is_admin'))
  ]).catch(()=>null)
- if(!all)return response({error:'statement_or_invoice_data_unavailable'},503)
+ if(!all||all[4].error||typeof all[4].data!=='boolean')return response({error:'statement_or_invoice_data_unavailable'},503)
  const [statements,documents,payments,providerSettlements,permission]=all
  const ids=documents.map(document=>document.id)
  if(ids.some(id=>!uuid.test(id)))return response({error:'invalid_bank_reconciliation_data'},503)
@@ -109,7 +109,7 @@ async function readBankStatementRegister(db:SupabaseClient,signal:AbortSignal){
     bankReference:payment.bank_reference,kind:document.kind}]
   })
   return response({statements:outputStatements,invoices:outputDocuments,existingPayments,
-   canApprove:!permission.error&&permission.data===true})
+   canApprove:permission.data===true})
  }catch{return response({error:'invalid_bank_reconciliation_data'},503)}
 }
 /** Store claimed bank transactions; never mark an invoice paid without a separate Admin decision. */
@@ -135,7 +135,7 @@ async function readProviderSettlementRegister(db:SupabaseClient,signal:AbortSign
    .select('provider_transaction_id',{count:'exact'}).order('provider_transaction_id').range(from,to),row=>row.provider_transaction_id),
   read(()=>db.rpc('upt_is_admin'))
  ]).catch(()=>null)
- if(!all||all[4].error)return reply({error:'settlement_register_incomplete'},503)
+ if(!all||all[4].error||typeof all[4].data!=='boolean')return reply({error:'settlement_register_incomplete'},503)
  const [banks,provider,settlements,links,permission]=all
  try{
   const settledBanks=new Set(settlements.map(row=>row.bank_statement_id))
