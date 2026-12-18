@@ -12,12 +12,14 @@ export async function refreshContractSigningStatus(input:{
  documentType:ContractArchiveDocumentType
  documentId:string
  version:number
-}):Promise<{state:ContractSigningState;remoteState:ContractSigningState;requiresReconciliation:boolean}>{
- const ledger=await authorizedSigningLedger()
+},signal?:AbortSignal):Promise<{state:ContractSigningState;remoteState:ContractSigningState;requiresReconciliation:boolean}>{
+ const ledger=await authorizedSigningLedger(signal)
+ signal?.throwIfAborted()
  const record=await ledger.load(input)
+ signal?.throwIfAborted()
  if(!record||record.documentType!==input.documentType||record.documentId!==input.documentId||record.version!==input.version)throw new Error("Signing request not accessible")
  if(!record.envelopeId)throw new Error("Signing envelope not yet created")
- const remote=await getContractSigningStatus(record.envelopeId)
+ const remote=await getContractSigningStatus(record.envelopeId,signal)
  if(remote.id!==record.envelopeId)throw new Error("Remote envelope identity mismatch")
  const next=reconcileSigningState(record.state,remote.status)
  return {state:record.state,remoteState:next,requiresReconciliation:next!==record.state}

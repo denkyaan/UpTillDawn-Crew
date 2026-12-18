@@ -40,6 +40,8 @@ function fixture({admin=false,reads=[],results=[]}={}){
     eq(k,v){filters.push(['eq',k,v]);return q},
     in(k,v){filters.push(['in',k,v]);return q},
     is(k,v){filters.push(['is',k,v]);return q},
+    retry(enabled){assert.equal(enabled,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
     not(k,op,v){filters.push(['not',k,op,v]);return q},
     order(k,v){filters.push(['order',k,v]);return q},
     limit(v){filters.push(['limit',v]);return q},
@@ -219,4 +221,63 @@ test('an unfinished approval or unconfigured signing connection skips the provid
  assert.equal((await run(unconfigured,'refreshSigning',args,422)).code,'action_failed')
  assert.equal(request.mock.callCount(),0)
  for(const f of [missingApproval,unconfigured])assert.deepEqual(f.changes,[])
+})
+
+test('read-only signing status ends on deadline when the response body stalls and can be retried explicitly',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const args={booking_id:booking,version_id:versionId,version:'3'}
+ const cfg={DOCUMENSO_API_KEY:'synthetic-fixture-key'}
+ const current=()=>fixture({reads:[
+  ['admin_artist_agreement_versions','id',{id:versionId}],
+  ['administration_contract_signing_requests','document_id,document_version,envelope_id,status',
+   {document_id:versionId,document_version:3,envelope_id:'fixture-envelope',status:'sent'}],
+ ]})
+ let entered,active,cancelled=0,calls=0
+ const began=new Promise(resolve=>{entered=resolve})
+ const fetchMock=t.mock.method(globalThis,'fetch',async(_url,init)=>{
+  active=init.signal
+  if(++calls===1)return new Response(new ReadableStream({
+   pull(){entered()},cancel(){cancelled++},
+  },{highWaterMark:0}),{headers:{'Content-Type':'application/json'}})
+  return Response.json({id:'fixture-envelope',status:'PENDING'})
+ })
+ const first=current(),result=run(first,'refreshSigning',args,503,cfg)
+ await began
+ t.mock.timers.tick(7000)
+ assert.equal((await result).code,'signing_status_unavailable')
+ assert.equal(cancelled,1)
+ assert.equal(active.aborted,true)
+ assert.equal(fetchMock.mock.callCount(),1)
+ assert.deepEqual(first.changes,[])
+ const retry=current()
+ const confirmed=await run(retry,'refreshSigning',args,200,cfg)
+ assert.equal(confirmed.redirect,undefined)
+ assert.equal(confirmed.refresh,false)
+ assert.equal(decode(confirmed.value,new FormData()).remoteState,'sent')
+ assert.equal(fetchMock.mock.callCount(),2)
+ assert.deepEqual(retry.changes,[])
+})
+
+test('expired Administration assignment cannot start a booking or provider read when it eventually returns',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const args={booking_id:booking,version_id:versionId,version:'3'}
+ const f=fixture(),rpc=f.db.rpc
+ let release,entered
+ const held=new Promise(resolve=>{release=resolve})
+ const began=new Promise(resolve=>{entered=resolve})
+ f.db.rpc=(name,params)=>{
+  if(name!=='upt_my_portal_assignments')return rpc(name,params)
+  entered()
+  return held.then(()=>rpc(name,params))
+ }
+ const provider=t.mock.method(globalThis,'fetch',async()=>assert.fail('provider must not be reached'))
+ const result=run(f,'refreshSigning',args,503)
+ await began
+ t.mock.timers.tick(7000)
+ assert.equal((await result).code,'signing_status_unavailable')
+ release()
+ await new Promise(resolve=>setImmediate(resolve))
+ f.verify()
+ assert.deepEqual(f.changes,[])
+ assert.equal(provider.mock.callCount(),0)
 })

@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {reconcileSigningState} from "../../../lib/administration/contract-signing-observation.ts"
 import {eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
 // Native artist-agreement actions. Server-side identity and RLS remain
@@ -17,13 +18,15 @@ export const finalAgreementsAllowed=(id:string|null):id is FinalAgreementsAction
 const str=(f:FormData,k:string)=>String(f.get(k)??"").trim()
 const path="/portals/administration/modules/artists/"
 const email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/
-async function administration(db:MegaDb,actor:AuthContext,adminOnly=false){
+async function administration(db:MegaDb,actor:AuthContext,adminOnly=false,signal?:AbortSignal){
  if((!actor.approved||actor.account_blocked)&&!actor.is_owner)throw Error("Account disabled")
  if(actor.is_owner)return
  const isAdmin=await approvedAdmin(db,actor)
+ signal?.throwIfAborted()
  if(adminOnly){if(!isAdmin)throw Error("Admin required");return}
  if(isAdmin)return
  const {data,error}=await db.rpc("upt_my_portal_assignments")
+ signal?.throwIfAborted()
  if(error||!Array.isArray(data)||!data.some((r:any)=>r.portal==="administration"&&
    ["administrative_staff","admin"].includes(r.role)&&r.approved===true&&r.revoked_at===null))
   throw Error("Missing Administration assignment")
@@ -32,18 +35,31 @@ export async function finalAgreementsResponse(
  req:Request,db:NativeAdminActionDb,selected:FinalAgreementsActionId,
  config:{DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string}={}
 ):Promise<Response>{
- const parsed=await parseMegaRequest(req,db,selected)
+ if(selected===source+"refreshSigning"){
+  return withRequestDeadline(7000,signal=>finalAgreementsAction(req,db,selected,config,signal),req.signal)
+   .catch(()=>failure(503,"signing_status_unavailable"))
+ }
+ return finalAgreementsAction(req,db,selected,config)
+}
+async function finalAgreementsAction(
+ req:Request,db:NativeAdminActionDb,selected:FinalAgreementsActionId,
+ config:{DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string},signal?:AbortSignal,
+):Promise<Response>{
+ const parsed=await parseMegaRequest(req,db,selected,0,64*1024,signal)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
  const name=selected.slice(source.length)
  try{
-  await administration(client,actor)
+  await administration(client,actor,false,signal)
+  signal?.throwIfAborted()
   const adminEvent=eventArtistFormEvent(fd)
   if(adminEvent){
-   await administration(client,actor,true)
+   await administration(client,actor,true,signal)
+   signal?.throwIfAborted()
    const scopedBooking=uuid(fd.get(name==="refreshSigning"?"booking_id":"id"))
-   const {data,error}=await client.from("admin_artist_bookings").select("id,event_id")
-    .eq("id",scopedBooking).eq("event_id",adminEvent).maybeSingle()
+   const scope=client.from("admin_artist_bookings").select("id,event_id").eq("id",scopedBooking).eq("event_id",adminEvent)
+   const {data,error}=await (signal?scope.retry(false).abortSignal(signal):scope).maybeSingle()
+   signal?.throwIfAborted()
    if(error||data?.id!==scopedBooking||data.event_id!==adminEvent)throw Error("Booking not found in this event")
   }
   const updated=(id:string)=>redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):path+id+"/agreement")
@@ -96,7 +112,8 @@ export async function finalAgreementsResponse(
    return updated(booking)
   }
   if(name==="approveAgreement"){
-   await administration(client,actor,true)
+   await administration(client,actor,true,signal)
+   signal?.throwIfAborted()
    const booking=uuid(fd.get("id")),version=uuid(fd.get("version_id"))
    const {data,error}=await client.from("admin_artist_agreement_versions")
     .select("id,created_by,approved_at").eq("id",version)
@@ -158,20 +175,22 @@ export async function finalAgreementsResponse(
    if(error||data!==true)throw Error("Cancellation failed")
    return updated(booking)
   }
-  if(name==="refreshSigning"){
+  if(name==="refreshSigning"&&signal){
    const booking=uuid(fd.get("booking_id")),version=uuid(fd.get("version_id"))
    const sequence=Number(str(fd,"version"))
    if(!Number.isSafeInteger(sequence)||sequence<1)throw Error("Invalid version")
    const {data:approved,error}=await client.from("admin_artist_agreement_versions")
     .select("id").eq("id",version).eq("booking_id",booking)
-    .eq("version_number",sequence).not("approved_at","is",null).maybeSingle()
+    .eq("version_number",sequence).not("approved_at","is",null).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
    if(error||approved?.id!==version)throw Error("Unapproved version")
    // The source refresh is intentionally read-only. Default-deny ledger RLS
    // must not be bypassed with a service-role secret.
    const {data:row,error:ledgerError}=await client.from("administration_contract_signing_requests")
     .select("document_id,document_version,envelope_id,status")
     .eq("document_type","artist").eq("document_id",version)
-    .eq("document_version",sequence).maybeSingle()
+    .eq("document_version",sequence).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
    if(ledgerError||!row?.envelope_id||row.document_id!==version||row.document_version!==sequence)throw Error("Signing envelope unavailable")
    const base=(config.DOCUMENSO_BASE_URL||"https://app.documenso.com").replace(/\/$/,"")
    const url=new URL(base)
@@ -182,26 +201,30 @@ export async function finalAgreementsResponse(
     throw Error("Signing provider not connected")
    const response=await fetch(base+"/api/v2/envelope/"+encodeURIComponent(row.envelope_id),{
     headers:{Authorization:config.DOCUMENSO_API_KEY,Accept:"application/json"},
-    cache:"no-store",signal:AbortSignal.timeout(20000),redirect:"error"
+    cache:"no-store",signal,redirect:"error"
    })
    if(!response.ok||!response.headers.get("content-type")?.toLowerCase().includes("application/json"))
     throw Error("Signing provider unavailable")
    const declared=response.headers.get("content-length")
    if(declared!==null&&(!Number.isSafeInteger(Number(declared))||Number(declared)<0||Number(declared)>65536))
     throw Error("Signing response oversized")
+   signal.throwIfAborted()
    const reader=response.body?.getReader()
    if(!reader)throw Error("Signing response unavailable")
+   const cancel=()=>{void reader.cancel(signal.reason).catch(()=>{})}
+   signal.addEventListener("abort",cancel,{once:true})
    const chunks:Uint8Array[]=[]
    let length=0
    try{
     while(true){
      const part=await reader.read()
+     signal.throwIfAborted()
      if(part.done)break
      length+=part.value.byteLength
      if(length>65536){await reader.cancel().catch(()=>{});throw Error("Signing response oversized")}
      chunks.push(part.value)
     }
-   }finally{reader.releaseLock()}
+   }finally{signal.removeEventListener("abort",cancel);reader.releaseLock()}
    const bytes=new Uint8Array(length)
    let offset=0
    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
@@ -215,5 +238,5 @@ export async function finalAgreementsResponse(
     remoteState:observed,requiresReconciliation:observed!==row.status},false)
   }
   return failure(404,"unknown_action")
- }catch{return failure(422,"action_failed")}
+ }catch{signal?.throwIfAborted();return failure(422,"action_failed")}
 }

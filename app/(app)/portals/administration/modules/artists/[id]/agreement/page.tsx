@@ -14,11 +14,13 @@ import { refreshContractSigningStatus } from "@/lib/administration/contract-sign
 import { createApprovedArtistVersionVerifier, type ApprovedArtistVersionReader } from "@/lib/administration/contract-approval-verifier"
 
 export const dynamic="force-dynamic"
-async function verifiedAdminEvent(form:FormData,db:Awaited<ReturnType<typeof createClient>>,user:NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>,bookingId:string){
+async function verifiedAdminEvent(form:FormData,db:Awaited<ReturnType<typeof createClient>>,user:NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>,bookingId:string,signal?:AbortSignal){
  const event=eventArtistFormEvent(form)
  if(!event)return null
  if(!user.realIsAdmin&&!user.isOwner)throw new Error("Admin event workspace required")
- const {data,error}=await db.from("admin_artist_bookings").select("id,event_id").eq("id",bookingId).eq("event_id",event).maybeSingle()
+ const query=db.from("admin_artist_bookings").select("id,event_id").eq("id",bookingId).eq("event_id",event)
+ const {data,error}=await (signal?query.retry(false).abortSignal(signal):query).maybeSingle()
+ signal?.throwIfAborted()
  if(error||data?.id!==bookingId||data.event_id!==event)throw new Error("Booking not found in this event")
  return event
 }
@@ -172,22 +174,28 @@ async function refreshSigning(form:FormData){
  const version=Number(form.get("version")??0)
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(bookingId)||!uuid.test(versionId)||!Number.isSafeInteger(version)||version<1)notFound()
- const user=await getCurrentUser()
- if(!user)redirect("/login")
- if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
- const db=await createClient()
- if(!user.isAdmin&&!user.isOwner){
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error)throw Error("Administration access temporarily unavailable")
-  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
- }
- await verifiedAdminEvent(form,db,user,bookingId)
- const {data:approved,error:approvalError}=await db.from("admin_artist_agreement_versions").select("id")
-  .eq("id",versionId).eq("booking_id",bookingId).eq("version_number",version)
-  .not("approved_at","is",null).maybeSingle()
- if(approvalError||approved?.id!==versionId)throw new Error("Approved agreement version required")
- const result=await refreshContractSigningStatus({documentType:"artist",documentId:versionId,version})
- return {bookingId,versionId,version,...result}
+ return withRequestDeadline(7000,async signal=>{
+  const user=await getCurrentUser()
+  signal.throwIfAborted()
+  if(!user)redirect("/login")
+  if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
+  const db=await createClient()
+  signal.throwIfAborted()
+  if(!user.isAdmin&&!user.isOwner){
+   const {data,error}=await db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal)
+   signal.throwIfAborted()
+   if(error)throw Error("Administration access temporarily unavailable")
+   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  }
+  await verifiedAdminEvent(form,db,user,bookingId,signal)
+  const {data:approved,error:approvalError}=await db.from("admin_artist_agreement_versions").select("id")
+   .eq("id",versionId).eq("booking_id",bookingId).eq("version_number",version)
+   .not("approved_at","is",null).retry(false).abortSignal(signal).maybeSingle()
+  signal.throwIfAborted()
+  if(approvalError||approved?.id!==versionId)throw new Error("Approved agreement version required")
+  const result=await refreshContractSigningStatus({documentType:"artist",documentId:versionId,version},signal)
+  return {bookingId,versionId,version,...result}
+ })
 }
 const base="/portals/administration/modules/artists"
 export default async function AgreementDraft({params}:{params:Promise<{id:string;adminArtistEvent?:string}>}){

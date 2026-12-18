@@ -58,16 +58,20 @@ function confirmedMutation(data:unknown,expected:Readonly<Record<string,unknown>
  * default-deny RLS; operations will fail closed until a reviewed database
  * authorization path is deployed. No privileged API key is embedded.
  */
-export async function authorizedSigningLedger(){
- await authorizedContractStorage()
+export async function authorizedSigningLedger(signal?:AbortSignal){
+ await authorizedContractStorage(signal)
+ signal?.throwIfAborted()
  const db=await createClient()
+ signal?.throwIfAborted()
  const table=()=> (db as unknown as SupabaseClient).from(TABLE) 
  const store:SigningLedgerStore={
   async find(documentType,documentId,version){
-   const {data,error}=await table().select(
+   const query=table().select(
     "document_type,document_id,document_version,document_sha256,envelope_id,status,signed_pdf_path"
    ).eq("document_type",documentType).eq("document_id",documentId)
-    .eq("document_version",version).maybeSingle()
+    .eq("document_version",version)
+   const {data,error}=await (signal?query.retry(false).abortSignal(signal):query).maybeSingle()
+   signal?.throwIfAborted()
    if(error)throw new Error("Signing ledger read denied")
    if(data===null)return null
    const record=map(data as unknown as SigningRow)

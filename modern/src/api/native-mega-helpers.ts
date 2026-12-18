@@ -37,7 +37,7 @@ export const option=(fd:FormData,key:string,max:number)=>
  String(fd.get(key)||"").trim().slice(0,max)||undefined
 export async function parseMegaRequest(
  req:Request,db:NativeAdminActionDb,id:string,
- formIndex:0|1|-1|-2=0,maxBytes=64*1024
+ formIndex:0|1|-1|-2=0,maxBytes=64*1024,signal?:AbortSignal
 ):Promise<{ok:true;fd:FormData;actor:AuthContext;db:MegaDb}|{ok:false;response:Response}>{
  const url=new URL(req.url),site=req.headers.get("sec-fetch-site")
  if(req.headers.get("origin")!==url.origin||(site&&site!=="same-origin"))
@@ -63,9 +63,12 @@ export async function parseMegaRequest(
   args.length===formIndex+1&&args[formIndex] instanceof FormData
  if(!valid)return {ok:false,response:failure(400,"invalid_arguments")}
  try{
+  signal?.throwIfAborted()
   const {data:{user},error}=await db.auth.getUser()
+  signal?.throwIfAborted()
   if(error||!user)return {ok:false,response:failure(401,"authentication_required")}
   const {data:records,error:contextError}=await db.rpc("upt_current_session_context")
+  signal?.throwIfAborted()
   const actor=Array.isArray(records)?records[0] as AuthContext|null:null
   if(contextError||!actor||actor.id!==user.id||
    (!actor.approved&&!actor.is_owner)||(actor.account_blocked&&!actor.is_owner))

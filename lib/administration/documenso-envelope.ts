@@ -9,10 +9,12 @@ function api(){
 }
 async function request(path:string,options:RequestInit={}):Promise<unknown>{
  const {base,token}=api()
+ const timeout=AbortSignal.timeout(20000)
+ const signal=options.signal?AbortSignal.any([options.signal,timeout]):timeout
  const response=await fetch(base+path,{
   ...options,
   headers:{Authorization:token,...options.headers},
-  cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)
+  cache:"no-store",redirect:"error",signal
  })
  if(!response.ok)throw new Error("Documenso request failed ("+response.status+")")
  const contentType=response.headers.get("content-type")??""
@@ -82,11 +84,11 @@ export async function distributeContractSigningDraft(input:{
   body:JSON.stringify({envelopeId:input.envelopeId})
  })
 }
-export async function getContractSigningStatus(id:string):Promise<{
+export async function getContractSigningStatus(id:string,signal?:AbortSignal):Promise<{
  id:string;status:"DRAFT"|"PENDING"|"COMPLETED"|"REJECTED"|"CANCELLED"
 }>{
  if(!/^[a-zA-Z0-9_-]{1,128}$/.test(id))throw new Error("Invalid envelope ID")
- const data=await request("/envelope/"+encodeURIComponent(id))
+ const data=await request("/envelope/"+encodeURIComponent(id),{signal})
  if(!data||typeof data!=="object"||!("id" in data)||data.id!==id||!("status" in data)||typeof data.status!=="string"||
   !["DRAFT","PENDING","COMPLETED","REJECTED","CANCELLED"].includes(data.status)){
   throw new Error("Invalid Documenso status")

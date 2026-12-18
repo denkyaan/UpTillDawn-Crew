@@ -92,6 +92,8 @@ test('original signed agreement action returns its observed state to the current
    const query={
     select:(...args)=>{filter.push(['select',...args]);return query},
     eq:(...args)=>{filter.push(['eq',...args]);return query},
+    retry:enabled=>{assert.equal(enabled,false);return query},
+    abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return query},
     not:(...args)=>{filter.push(['not',...args]);return query},
     maybeSingle:async()=>({data:{id:versionId},error:null}),
    }
@@ -262,4 +264,31 @@ test('unconfirmed artist workspace membership stays on the page rather than look
  const {exports}=extract(agreementRoute,noError([]))
  await assert.rejects(exports.default({params:Promise.resolve({id:uuid})}),{message:'REDIRECT:/portals'})
  assert.equal(protectedPaths.size,0)
+})
+
+test('Original signing status times out a stalled approved-version read without consulting a provider',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let entered,release,signal,lookups=0
+ const began=new Promise(resolve=>{entered=resolve}),held=new Promise(resolve=>{release=resolve})
+ const db={from(table){
+  assert.equal(table,'admin_artist_agreement_versions')
+  const query={select:()=>query,eq:()=>query,not:()=>query,retry:enabled=>{assert.equal(enabled,false);return query},
+   abortSignal:value=>{signal=value;return query},
+   maybeSingle:()=>{entered();return held}}
+  return query
+ }}
+ const {exports}=extract(agreementRoute,transient,agreementAdmin,'\nexport { refreshSigning }\n',{
+  '@/lib/supabase/crew-server':{createClient:async()=>db},
+  '@/lib/administration/contract-signing-refresh':{refreshContractSigningStatus:async()=>{lookups++}},
+ })
+ const form=new FormData()
+ form.set('booking_id',uuid);form.set('version_id',uuid);form.set('version','1')
+ const result=assert.rejects(exports.refreshSigning(form),{name:'TimeoutError'})
+ await began
+ t.mock.timers.tick(7000)
+ await result
+ assert.equal(signal.aborted,true)
+ release(noError({id:uuid}))
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(lookups,0)
 })
