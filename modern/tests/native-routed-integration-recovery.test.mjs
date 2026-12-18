@@ -18,7 +18,7 @@ const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(
 const prefix='/api/administration/integrations'
 const read=(path,signal)=>app.request(new Request(MAIN_ORIGIN+prefix+path,{headers:{Cookie:cookie},signal}),{},env)
 
-function fixture(t,{held,allowed=true}={}){
+function fixture(t,{held,allowed=true,failedStep}={}){
  const calls=[]
  const started=Promise.withResolvers(),release=Promise.withResolvers()
  t.mock.method(globalThis,'fetch',async(input,init)=>{
@@ -30,6 +30,7 @@ function fixture(t,{held,allowed=true}={}){
   const step=name==='upt_integration_credentials'?(args.p_provider??args.p_action):name
   calls.push(step)
   if(held===step){started.resolve(req.signal);await release.promise}
+  if(failedStep===step)return Response.json({code:"PGRST000",message:"Synthetic read failure"},{status:503})
   switch(step){
    case 'upt_current_session_context':return Response.json([{id,role:'staff',approved:true,account_blocked:false,is_owner:false}])
    case 'upt_can_manage_integrations':return Response.json(allowed)
@@ -104,5 +105,65 @@ for(const path of ['', '/ponto']){
    await new Promise(resolve=>setImmediate(resolve))
    assert.deepEqual(f.calls,['upt_current_session_context',held])
   }finally{f.release.resolve()}
+ })
+}
+
+const postProbe=(signal)=>app.request(new Request(MAIN_ORIGIN+'/api/admin/provider-connection-check',{
+ method:'POST',headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Content-Type':'application/json'},
+ body:JSON.stringify({provider:'banking'}),signal,
+}),{},{...env,UPT_MIGRATION_ALLOW_WRITES:'true'})
+
+test('managed connection probe verifies an unconfigured provider without any provider requests',async t=>{
+ const f=fixture(t)
+ const r=await postProbe()
+ assert.equal(r.status,200)
+ assert.match(r.headers.get('cache-control'),/no-store/)
+ assert.deepEqual(await r.json(),{status:'not_configured',scope:'bank_accounts_read_only'})
+ assert.deepEqual(f.calls,['upt_current_session_context','upt_can_manage_integrations','banking'])
+})
+
+
+test('managed connection probe separates denied access and unavailable policy',async t=>{
+ const denied=fixture(t,{allowed:false})
+ const first=await postProbe()
+ assert.equal(first.status,403)
+ assert.deepEqual(await first.json(),{status:'unavailable',error:'forbidden'})
+ assert.deepEqual(denied.calls,['upt_current_session_context','upt_can_manage_integrations'])
+})
+
+for(const [failedStep,error] of [
+ ['upt_can_manage_integrations','authorization_unavailable'],['banking','integration_storage_unavailable'],
+])test('managed connection probe returns exact transient code without automatic retry for '+failedStep,async t=>{
+ const f=fixture(t,{failedStep})
+ const result=await postProbe()
+ assert.equal(result.status,503)
+ assert.match(result.headers.get('cache-control'),/no-store/)
+ assert.deepEqual(await result.json(),{status:'unavailable',error})
+ const expected=['upt_current_session_context','upt_can_manage_integrations']
+ if(failedStep==='banking')expected.push('banking')
+ assert.deepEqual(f.calls,expected)
+})
+
+for(const [held,error,expected] of [
+ ['upt_can_manage_integrations','authorization_unavailable',['upt_current_session_context','upt_can_manage_integrations']],
+ ['banking','integration_storage_unavailable',['upt_current_session_context','upt_can_manage_integrations','banking']],
+])for(const interrupted of [false,true]){
+ test('managed connection probe '+(interrupted?'cancels ':'bounds ')+held,{timeout:1300},async t=>{
+  const f=fixture(t,{held}),controller=new AbortController()
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const pending=postProbe(controller.signal)
+   const transport=await f.started.promise
+   if(interrupted)controller.abort()
+   else t.mock.timers.tick(5000)
+   const result=await pending
+   assert.equal(result.status,503)
+   assert.match(result.headers.get('cache-control'),/no-store/)
+   assert.deepEqual(await result.json(),{status:'unavailable',error})
+   assert.equal(transport.aborted,true)
+   f.release.resolve()
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(f.calls,expected)
+  }finally{f.release.resolve();t.mock.timers.reset()}
  })
 }
