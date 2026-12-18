@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import ExcelJS from "exceljs"
+import {readFileSync} from "node:fs"
 import {buildXlsx} from "../src/api/worker-xlsx.ts"
 import {nativeGuestlistImport,nativeGuestlistXlsx} from "../src/api/native-original-guestlist.ts"
 import {forwardMainAuth} from "../src/api/main-auth.ts"
@@ -191,13 +191,11 @@ test('malformed signed guestlist permission is unavailable, not an authoritative
 })
 
 test("standard compressed Excel shared strings preserve multilingual guest names and cell columns",async ()=>{
- const source=new ExcelJS.Workbook()
- const guests=source.addWorksheet("Guests")
- source.addWorksheet("Not selected").addRow(["Not a guest","artist","900"])
- guests.addRow(["Naam","Type","Plaatsen","Drank","Notitie","Backstage"])
- guests.addRow(["Élodie & Jürgen","guest",2,null,'Label "red" <door> > café',null])
- guests.addRow([{richText:[{text:"DJ "},{text:"L’été",font:{bold:true}}]},"artist",1,"Eau",null,"Tür"])
- const file=new File([await source.xlsx.writeBuffer()],"guests.xlsx",{
+ // ExcelJS-generated standard ZIP/DEFLATE workbook with two sheets, shared
+ // and rich strings, and deliberately empty cells. Keep the actual bytes
+ // rather than requiring a production XLSX writer in the isolated Worker CI.
+ const encoded=readFileSync(new URL("./fixtures/guestlist-office-xlsx.base64",import.meta.url),"utf8")
+ const file=new File([Buffer.from(encoded,"base64")],"guests.xlsx",{
   type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
  })
  const f=db()
