@@ -29,6 +29,14 @@ for(const file of sourceFiles(source)){
   found.set(match[1],list)
  }
 }
+// Preserve the previously audited reader RPC through its actual routed
+// source. Other original-source RPCs are outside this native scanner's scope.
+const routedChat="components/crew/chat-client.tsx"
+const routedChatSource=readFileSync(resolve(root,"..",routedChat),"utf8")
+const readerRpc="upt_chat_message_readers"
+if(/\.rpc\s*\(\s*["']upt_chat_message_readers["']/.test(routedChatSource)){
+ found.set(readerRpc,[...(found.get(readerRpc)||[]),routedChat])
+}
 const expected=new Set(reference.requiredPublicRpcNames)
 const unreviewed=[...found.keys()].filter(name=>!expected.has(name)).sort()
 const missingInSource=[...expected].filter(name=>!found.has(name)).sort()

@@ -249,6 +249,7 @@ try{
      assert.deepEqual(actions,['requestInventorySettlement','cancelInventorySettlement','requestInventorySettlement'])
      assert.equal(baselineReads(),initial)
      assert.equal(page.url(),origin+path())
+     await evidence?.finish(page)
      console.log('PASS uncertain material report and cancellation recover without replay',locale,mobile?'mobile':'desktop')
      return
     }
@@ -286,6 +287,7 @@ try{
      assert.equal(reads.filter(([k])=>k!=='checklist_items').length,initial)
      assert.equal(page.url(),origin+path())
      assert.deepEqual(actions,[])
+     await evidence?.finish(page)
      console.log('PASS checklist pagination rejects missing pages while tasks remain usable',locale,mobile?'mobile':'desktop')
      return
     }
@@ -322,6 +324,7 @@ try{
      assert.equal(coreReads(),baseline,'retry must only reread signed attachment metadata')
      assert.equal(page.url(),origin+path())
      assert.deepEqual(actions,[])
+     await evidence?.finish(page)
      console.log('PASS attachment list recovery retains tasks, checklist and proof',locale,mobile?'mobile':'desktop')
      return
     }
@@ -357,6 +360,7 @@ try{
     await field.fill('2')
     if(optionalShapeOnly){
      await checkOptionalShape()
+     await evidence?.finish(page)
      console.log('PASS malformed optional equipment response preserves known rows and draft',locale,mobile?'mobile':'desktop')
      return
     }

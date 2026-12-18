@@ -19,7 +19,7 @@ const {outputFiles:[bundle]}=await build({bundle:true,minify:true,absWorkingDir:
  plugins:[{name:'read-only-chat-fixture',setup(plugin){
   const mocks={
    'next/navigation':'export const useRouter=()=>({push(){},refresh(){}})',
-   '@/lib/crew-queue':'export const enqueue=async(user,kind,body)=>{window.fixtureQueue.push({user,kind,body})}; export const enqueueChatPhoto=async()=>{throw Error("unexpected attachment submission")}',
+   '@/lib/crew-queue':'export const enqueueChatText=async(user,body)=>{window.fixtureQueue.push({user,kind:"message",body});return true}; export const enqueueChatPhoto=async()=>{throw Error("unexpected attachment submission")}',
    '@/lib/supabase/crew-client':`
     const labels={"${first}":"Fictief bericht A","${second}":"Fictief bericht B"}
     function q(table){
@@ -102,7 +102,7 @@ try{
   await page.waitForFunction(()=>window.fixtureQueue.length===1)
   await page.waitForFunction(()=>document.querySelector('section textarea').value==='')
   assert.deepEqual(await page.evaluate(()=>window.fixtureQueue),[
-   {user:uid,kind:'message',body:{channel_id:first,body:'Fictief concept van de chat',reply_to_message_id:null,mention_ids:[]}},
+   {user:uid,kind:"message",body:{channel_id:first,body:'Fictief concept van de chat',reply_to_message_id:null,mention_ids:[]}},
   ])
   assert.deepEqual(errors,[])
   await page.close()

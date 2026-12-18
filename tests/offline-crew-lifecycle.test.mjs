@@ -10,6 +10,7 @@ const clientUrl='data:text/javascript,export const createClient=()=>globalThis._
 const hooks=registerHooks({resolve(specifier,context,next) {
  if(context.parentURL?.endsWith('/lib/crew-queue.ts')){
   if(specifier==='@/lib/supabase/crew-client')return {url:clientUrl,shortCircuit:true}
+  if(specifier==='@/lib/crew-chat-delivery')return next(new URL('./crew-chat-delivery.ts',context.parentURL).href,context)
   if(specifier==='@/lib/offline-sync-policy')return next(new URL('./offline-sync-policy.ts',context.parentURL).href,context)
   if(specifier==='@/lib/upload-security')return {url:'data:text/javascript,export const validateUploadSecurity=async file=>({mime:file.type})',shortCircuit:true}
  }
@@ -115,6 +116,45 @@ test('an invalid offline chat receipt retains the message and retries with the s
  ])
 })
 
+test('online chat distinguishes a failed transmission from a confirmed message without generating another ID',async t=>{
+ const x=setup(t)
+ x.net.onLine=true
+ let result={error:{message:'unconfirmed'}}
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return result}
+ assert.equal(await queue.enqueueChatText(a,{channel_id:'general',body:'Original'}),false)
+ const [pending]=await queue.queued(a)
+ assert.ok(pending?.id)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_operation),[pending.id])
+ result={...x.ok,data:receipt}
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_operation),[pending.id,pending.id])
+ assert.deepEqual(await queue.queued(a),[])
+ assert.equal(await queue.enqueueChatText(a,{channel_id:'general',body:'Next'}),true)
+ await queue.synchronize(a)
+ assert.deepEqual(await queue.queued(a),[])
+ assert.notEqual(x.calls.at(-1)[1].p_operation,pending.id)
+})
+
+test('an online photo stays queued when its message receipt is missing, even after storage succeeds',async t=>{
+ const x=setup(t)
+ x.net.onLine=true
+ const file=new File(['synthetic image payload'],'local.png',{type:'image/png'})
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return {...x.ok,data:'pending'}}
+ const result=await queue.enqueueChatPhoto(a,'general','Foto',file)
+ assert.equal(result.confirmed,false)
+ assert.deepEqual((await queue.queuedUploads(a)).map(row=>row.id),[result.id])
+ assert.equal(x.calls.length,1)
+ assert.equal(x.calls[0][1].p_operation,result.id)
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return {...x.ok,data:receipt}}
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(await queue.queuedUploads(a),[])
+ assert.deepEqual(x.calls.map(([,args])=>args.p_operation),[result.id,result.id])
+ const next=await queue.enqueueChatPhoto(a,'general','Nog een foto',file)
+ assert.equal(next.confirmed,true)
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(await queue.queuedUploads(a),[])
+})
+
 test('offline incident stays queued until the same operation returns a valid receipt',async t=>{
  const x=setup(t)
  const payload={event_id:b,message:'Synthetic incident',urgency:'high'}
@@ -210,7 +250,8 @@ test('a refused time action blocks dependent time actions but not unrelated queu
 test('offline photo replay keeps an unconfirmed attachment and reuses its stored file on retry',async t=>{
  const x=setup(t)
  const file=new File(['synthetic image payload'],'local.png',{type:'image/png'})
- const id=await queue.enqueueChatPhoto(a,'general','Foto',file)
+ const {id,confirmed}=await queue.enqueueChatPhoto(a,'general','Foto',file)
+ assert.equal(confirmed,false)
  let uploads=0, confirms=0
  client.storage.from=bucket=>{
   assert.equal(bucket,'chat-attachments')

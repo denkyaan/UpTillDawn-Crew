@@ -8,7 +8,7 @@ import {useEffect,useMemo,useRef,useState} from 'react'
 import {useRouter} from 'next/navigation'
 import {Bell,ChevronDown,FileText,MessageCirclePlus,Paperclip,Phone,Pin,Search,Send,Trash2,Users,X} from 'lucide-react'
 import {createClient} from '@/lib/supabase/crew-client'
-import {enqueue,enqueueChatPhoto} from '@/lib/crew-queue'
+import {enqueueChatText,enqueueChatPhoto} from '@/lib/crew-queue'
 import type {Database,Tables} from '@/types/crew-database'
 import {liveTranslateText,type LiveTranslationLocale} from '@/lib/browser-live-translation'
 import {chatTranslationKey,createChatTranslationQueue,rememberChatTranslation} from '@/lib/chat-translation-queue'
@@ -904,13 +904,10 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       const replyId=replyTo?.id||null
       const presentMentionIds=new Set(mentionIdsForText(trimmed,currentPeople,userId))
       const mentionIds=selectedMentionIds.filter(id=>presentMentionIds.has(id))
-      if(file){
-        await enqueueChatPhoto(userId,effectiveSelected,trimmed,file,replyId,mentionIds)
-        setStatus(navigator.onLine?'Bestand verzonden.':'Bestand is lokaal bewaard en wordt verzonden zodra je online bent.')
-      }else{
-        await enqueue(userId,'message',{channel_id:effectiveSelected,body:trimmed,reply_to_message_id:replyId,mention_ids:mentionIds})
-        setStatus(translateRuntimeUi(navigator.onLine?'Verzonden.':'Bericht staat in de wachtrij.',uiLocale))
-      }
+      const confirmed=file
+        ?(await enqueueChatPhoto(userId,effectiveSelected,trimmed,file,replyId,mentionIds)).confirmed
+        :await enqueueChatText(userId,{channel_id:effectiveSelected,body:trimmed,reply_to_message_id:replyId,mention_ids:mentionIds})
+      setStatus(translateRuntimeUi(confirmed?(file?'Bestand verzonden.':'Verzonden.'):'Bericht staat in de wachtrij.',uiLocale))
       // Only clear the submitted values. Edits made while the queue was
       // saving belong to the next message, even if they repeat the same text.
       const current=draftRevision.current
