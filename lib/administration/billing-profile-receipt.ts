@@ -14,3 +14,16 @@ export async function confirmBillingProfile(write:(signal:AbortSignal)=>PromiseL
  if(knownRejection.has(String((result?.error as {code?:unknown}|null)?.code)))throw new PlatformOperationFailure('rejected',true)
  throw new PlatformOperationFailure('unknown')
 }
+
+/** Only an authoritative null is a new profile; an incomplete read must not open a blank form. */
+export async function readBillingProfile(load:(signal:AbortSignal)=>PromiseLike<Result>,timeoutMs=8000){
+ try{
+  const result=await withRequestDeadline(timeoutMs,load)
+  if(result?.error!==null)return {available:false} as const
+  const row=result.data
+  if(row===null)return {available:true,profile:null} as const
+  if(!row||typeof row!=='object'||Array.isArray(row)||(row as {singleton?:unknown}).singleton!==true)
+   return {available:false} as const
+  return {available:true,profile:row as Record<string,unknown>} as const
+ }catch{return {available:false} as const}
+}
