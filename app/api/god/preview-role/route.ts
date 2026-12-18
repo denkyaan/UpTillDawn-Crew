@@ -33,8 +33,9 @@ export async function POST(request: Request) {
       return studioResponse({error:failure.status===400?'Ongeldige voorbeeldrol.':failure.copy},failure.status)
     }
     const body = z.object({ role }).parse(input)
-    const { data: isOwner, error: ownerError } = await client.rpc('upt_current_is_owner')
-    if (ownerError || isOwner !== true) return studioResponse({ error: 'Alleen de maker kan rolvoorbeelden openen.' }, 403)
+    const owner=await signedReadAccess(()=>client.rpc('upt_current_is_owner'),request.signal)
+    if(owner==='unavailable')return studioResponse({error:SIGNED_ACCESS_UNAVAILABLE},503)
+    if (owner !== 'active') return studioResponse({ error: 'Alleen de maker kan rolvoorbeelden openen.' }, 403)
 
     const stored=await confirmedMakerPreviewRole(request.signal,signal=>client
       .rpc('upt_set_admin_role_mode',{p_role:body.role}).retry(false).abortSignal(signal))

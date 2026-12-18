@@ -22,10 +22,3 @@ test('support diagnostics stay privacy safe and detect stuck sync', async () => 
   assert.match(source, /pendingSyncCount/)
   assert.match(source, /5 \* 60_000/)
 })
-
-test('client compatibility enforces minimum versions and update detection', async () => {
-  const source = await readFile(new URL('../lib/version-compatibility.ts', import.meta.url), 'utf8')
-  assert.match(source, /minimumSupported/)
-  assert.match(source, /compareVersions\(version, policy\.minimumSupported\) >= 0/)
-  assert.match(source, /compareVersions\(version, policy\.latest\) < 0/)
-})

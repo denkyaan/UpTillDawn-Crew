@@ -126,12 +126,13 @@ test('original preview role preserves the distinct authorization service failure
  assert.deepEqual(f.roleCalls(),[])
 })
 
-for(const [runtime,read] of runtimes){
+for(const [runtime,read,write] of runtimes){
  test(runtime+' keeps role preview unavailable while ownership cannot be confirmed',async t=>{
   const f=fixture(t,{owner:true,ownerError:{message:'fixture outage'}})
   const result=await read(f.db,get())
   assert.equal(result.status,503)
   assert.match(result.headers.get('cache-control'),/no-store/)
+  assert.equal((await write(f.db,post({role:'staff'}))).status,503)
   assert.deepEqual(f.roleCalls(),[])
  })
 }

@@ -2,13 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
-test('web and mobile have explicit performance budgets', async () => {
-  const source = await readFile(new URL('../lib/performance-budgets.ts', import.meta.url), 'utf8')
-  assert.match(source, /WEB_PERFORMANCE_BUDGET/)
-  assert.match(source, /MOBILE_PERFORMANCE_BUDGET/)
-  assert.match(source, /maxLcpMs: 2500/)
-  assert.match(source, /maxInpMs: 200/)
-})
 
 test('interactive controls enforce naming keyboard and touch target basics', async () => {
   const source = await readFile(new URL('../lib/accessibility-policy.ts', import.meta.url), 'utf8')

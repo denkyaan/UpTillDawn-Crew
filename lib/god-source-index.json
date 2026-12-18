@@ -17990,27 +17990,6 @@
     "handler": "unreadNotificationCount"
   },
   {
-    "file": "lib/observability-alerts.ts",
-    "line": 11,
-    "kind": "functie",
-    "label": "healthSnapshotAgeMs",
-    "handler": "healthSnapshotAgeMs"
-  },
-  {
-    "file": "lib/observability-alerts.ts",
-    "line": 17,
-    "kind": "functie",
-    "label": "healthSnapshotAlert",
-    "handler": "healthSnapshotAlert"
-  },
-  {
-    "file": "lib/observability-alerts.ts",
-    "line": 25,
-    "kind": "functie",
-    "label": "serviceLevelAlert",
-    "handler": "serviceLevelAlert"
-  },
-  {
     "file": "lib/observability.ts",
     "line": 14,
     "kind": "functie",
@@ -18170,13 +18149,6 @@
     "kind": "functie",
     "label": "passwordPolicyMessage",
     "handler": "passwordPolicyMessage"
-  },
-  {
-    "file": "lib/performance-budgets.ts",
-    "line": 25,
-    "kind": "functie",
-    "label": "performanceBudgetFor",
-    "handler": "performanceBudgetFor"
   },
   {
     "file": "lib/permission-matrix.ts",
@@ -19045,27 +19017,6 @@
     "kind": "functie",
     "label": "prepareTokenCashOrder",
     "handler": "prepareTokenCashOrder"
-  },
-  {
-    "file": "lib/version-compatibility.ts",
-    "line": 10,
-    "kind": "functie",
-    "label": "compareVersions",
-    "handler": "compareVersions"
-  },
-  {
-    "file": "lib/version-compatibility.ts",
-    "line": 21,
-    "kind": "functie",
-    "label": "clientVersionSupported",
-    "handler": "clientVersionSupported"
-  },
-  {
-    "file": "lib/version-compatibility.ts",
-    "line": 25,
-    "kind": "functie",
-    "label": "clientUpdateAvailable",
-    "handler": "clientUpdateAvailable"
   },
   {
     "file": "lib/webhook-policy.ts",

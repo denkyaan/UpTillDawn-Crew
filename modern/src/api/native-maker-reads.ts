@@ -37,7 +37,11 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
  const token=tokenFrom(cookieHeader)
  if(!token)return studioMessage("Meld opnieuw aan bij God Mode.",401)
  try{
-  const state=await godSessionState(()=>db.rpc("upt_god_session_valid",{p_token:token}),request.signal)
+  const state=await godSessionState(signal=>{
+   const check=db.rpc("upt_god_session_valid",{p_token:token})
+   const once=check.retry?.(false)??check
+   return once.abortSignal?.(signal)??once
+  },request.signal)
   if(state==="unavailable")return studioMessage(GOD_SESSION_UNAVAILABLE,503)
   if(state==="expired")return studioMessage("God Mode sessie verlopen.",401)
   const url=new URL(request.url)
@@ -67,7 +71,8 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
    if(requested!=="staff"&&requested!=="responsible_lead"&&requested!=="admin")return studioMessage("Ongeldige rol.",400)
    const rules=await withRequestDeadline(4500,async signal=>{
     const call=db.rpc("upt_god_role_rules",{p_token:token,p_role:requested})
-    const {data,error}=await (call.abortSignal?.(signal)??call)
+    const once=call.retry?.(false)??call
+    const {data,error}=await (once.abortSignal?.(signal)??once)
     return error?null:readGodRoleRules(data,requested)
    },request.signal).catch(()=>null)
    if(!rules)return studioMessage("Rolregels konden niet worden geladen.",503)

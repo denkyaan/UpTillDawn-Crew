@@ -7,6 +7,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {godRequestJsonFailure,readGodRequestJson} from "../../../lib/god-request-json.ts"
 import {GOD_ROLE_SAVE_UNCONFIRMED,findConfirmedGodRoleRules,normalizeGodRoleRules} from "../../../lib/god-role-rule-receipt.ts"
 import {confirmedMakerPreviewRole,GOD_PREVIEW_UNCONFIRMED,makerPreviewRoles} from "../../../lib/god-preview-role-receipt.ts"
+import {GOD_SESSION_UNAVAILABLE,SIGNED_ACCESS_UNAVAILABLE,godSessionState,signedReadAccess} from "../../../lib/god-session-check.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {RoleUiRule} from "../../../lib/role-ui.ts"
 import {godRequestCrossSite} from "./native-maker-reads.ts"
@@ -27,16 +28,20 @@ async function makerToken(db:SupabaseClient,request:Request,cookies:string){
  if(godRequestCrossSite(request))return {error:studio({error:"Ongeldige oorsprong."},403)}
  const token=parseCookieHeader(cookies).find(c=>c.name==="uptilldawn-god-session")?.value||""
  if(!token)return {error:denied()}
- try{
-  const [session,owner]=await Promise.all([
-   db.rpc("upt_god_session_valid",{p_token:token}),
-   db.rpc("upt_current_is_owner")
-  ])
-  if(session.error||session.data!==true)return {error:denied()}
-  if(owner.error||owner.data!==true)
-   return {error:studio({error:"Alleen de maker kan rolvoorbeelden openen."},403)}
-  return {token}
- }catch{return {error:studio({error:"De actie kon niet worden voltooid."},500)}}
+ const [session,owner]=await Promise.all([
+  godSessionState(signal=>{
+   const check=db.rpc("upt_god_session_valid",{p_token:token})
+   const once=check.retry?.(false)??check
+   return once.abortSignal?.(signal)??once
+  },request.signal),
+  signedReadAccess(()=>db.rpc("upt_current_is_owner"),request.signal)
+ ])
+ if(session==="unavailable")return {error:studio({error:GOD_SESSION_UNAVAILABLE},503)}
+ if(session==="expired")return {error:denied()}
+ if(owner==="unavailable")return {error:studio({error:SIGNED_ACCESS_UNAVAILABLE},503)}
+ if(owner!=="active")
+  return {error:studio({error:"Alleen de maker kan rolvoorbeelden openen."},403)}
+ return {token}
 }
 export async function nativeGodPreviewRolePost(
  db:SupabaseClient,request:Request,cookies:string

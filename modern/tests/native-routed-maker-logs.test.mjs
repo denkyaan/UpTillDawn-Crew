@@ -163,3 +163,123 @@ test('a Main session backend outage does not tell Maker to sign in or start any 
  }
  assert.deepEqual(f.calls,Array(3).fill('upt_current_session_context'))
 })
+
+const previewPath='/api/god/preview-role'
+const roleRulesPath='/api/god/rules'
+const rule={role:'staff',feature_key:'briefing',label:'Fixture briefing',group_key:'events',
+ visible:true,enabled:true,condition_key:'always',sort_order:10,settings:{}}
+const roleRoutes=[
+ [previewPath,{role:'staff'},'upt_set_admin_role_mode',{ok:true,role:'staff'}],
+ [roleRulesPath,{role:'staff',rules:[rule]},'upt_god_save_role_rules',{ok:true,rules:[rule]}],
+]
+function editorFixture(t,{session=()=>Response.json(true),isOwner=()=>Response.json(true),
+ saveRule=()=>Response.json(null),ruleReceipt=()=>Response.json([rule]),storedRole='staff',
+ enabled=true,identity=()=>Response.json([{id:actor,role:'staff',approved:true,account_blocked:false,is_owner:true}])}={}){
+ const calls=[]
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init)
+  const url=new URL(req.url)
+  assert.equal(url.origin,database.origin)
+  assert.equal(req.headers.get('authorization'),'Bearer '+token)
+  const name=url.pathname.split('/').at(-1)
+  calls.push(name)
+  const signal=init?.signal??req.signal
+  switch(name){
+   case 'upt_current_session_context':return identity()
+   case 'upt_god_session_valid':
+    assert.deepEqual(await req.json(),{p_token:makerToken})
+    return session(signal)
+   case 'upt_current_is_owner':return isOwner(signal)
+   case 'upt_set_admin_role_mode':
+    assert.deepEqual(await req.json(),{p_role:'staff'})
+    return Response.json(storedRole)
+   case 'upt_god_save_role_rules':
+    assert.deepEqual(await req.json(),{p_token:makerToken,p_role:'staff',p_rules:[rule]})
+    return saveRule(signal)
+   case 'upt_god_role_rules':
+    assert.deepEqual(await req.json(),{p_token:makerToken,p_role:'staff'})
+    return ruleReceipt(signal)
+   default:assert.fail('Unmodeled Maker request: '+name)
+  }
+ })
+ const request=(path,body,{signal,signed=true,maker=true}={})=>app.request(new Request(MAIN_ORIGIN+path,{
+  method:body?'POST':'GET',signal,body:body?JSON.stringify(body):undefined,headers:{
+   'Content-Type':'application/json',Cookie:[signed&&cookie,maker&&'uptilldawn-god-session='+makerToken].filter(Boolean).join('; ')
+  }
+ }),{},{...env,UPT_MIGRATION_ALLOW_WRITES:String(enabled)})
+ return {request,calls}
+}
+const unavailable=()=>Response.json({message:'private fixture outage'},{status:503})
+const writes=['upt_set_admin_role_mode','upt_god_save_role_rules']
+for(const [path,body,write,expected] of roleRoutes){
+ test(path+' confirms a single routed save with both authorized sessions',async t=>{
+  const f=editorFixture(t)
+  const response=await f.request(path,body)
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(await response.json(),expected)
+  const suffix=path===roleRulesPath?[write,'upt_god_role_rules']:[write]
+  assert.deepEqual(f.calls.slice(3),suffix)
+  assert.deepEqual(new Set(f.calls.slice(1,3)),new Set(['upt_god_session_valid','upt_current_is_owner']))
+ })
+ for(const [name,fixtureOptions,requestOptions,code,copy] of [
+  ['writes-disabled mode',{enabled:false},{},503,/migration_writes_disabled/],
+  ['missing signed identity',{}, {signed:false},401,/Meld opnieuw/],
+  ['unavailable signed identity',{identity:unavailable},{},503,/tijdelijk/],
+  ['missing Maker session',{}, {maker:false},401,/Meld opnieuw/],
+  ['expired Maker session',{session:()=>Response.json(false)},{},401,/verlopen|Meld opnieuw/],
+  ['unconfirmed Maker session',{session:()=>Response.json(null)},{},503,/tijdelijk/],
+  ['unavailable Maker session',{session:unavailable},{},503,/tijdelijk/],
+  ['confirmed non-owner',{isOwner:()=>Response.json(false)},{},403,/Alleen de maker/],
+  ['malformed owner result',{isOwner:()=>Response.json([])},{},503,/tijdelijk/],
+  ['unavailable owner check',{isOwner:unavailable},{},503,/tijdelijk/],
+ ])test(path+' returns the correct recovery path for '+name,async t=>{
+  const f=editorFixture(t,fixtureOptions)
+  const response=await f.request(path,body,requestOptions)
+  assert.equal(response.status,code)
+  const {error}=await response.json()
+  assert.match(error,copy)
+  assert.doesNotMatch(error,/fixture/)
+  assert.equal(f.calls.some(x=>writes.includes(x)||x==='upt_god_role_rules'),false)
+  assert.equal(new Set(f.calls).size,f.calls.length)
+ })
+}
+for(const [setting,id] of [['session','upt_god_session_valid'],['isOwner','upt_current_is_owner']]){
+ test('Maker editor cancels a held '+setting+' check and ignores its late success',{timeout:5000},async t=>{
+  const client=new AbortController()
+  let started,release
+  const startedCheck=new Promise(resolve=>{started=resolve})
+  const f=editorFixture(t,{[setting]:signal=>new Promise(resolve=>{
+   release=()=>resolve(Response.json(true));started(signal)
+  })})
+  const pending=f.request(previewPath,{role:'staff'},{signal:client.signal})
+  const upstream=await startedCheck
+  try{
+   client.abort()
+   const response=await pending
+   assert.equal(response.status,503)
+   assert.equal(upstream.aborted,true)
+  }finally{release()}
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.calls.some(x=>writes.includes(x)),false)
+ })
+}
+test('Maker rules route confirms uncertain editor status through a read without replaying the save',async t=>{
+ let checks=0
+ const f=editorFixture(t,{ruleReceipt:()=>++checks===1?unavailable():Response.json([rule])})
+ const save=await f.request(roleRulesPath,{role:'staff',rules:[rule]})
+ assert.equal(save.status,503)
+ assert.match((await save.json()).error,/niet worden bevestigd/)
+ const read=await f.request(roleRulesPath+'?role=staff',null)
+ assert.equal(read.status,200)
+ assert.deepEqual(await read.json(),{rules:[rule]})
+ assert.equal(f.calls.filter(x=>x==='upt_god_save_role_rules').length,1)
+ assert.equal(f.calls.filter(x=>x==='upt_god_role_rules').length,2)
+})
+test('Maker preview route shows no success when the returned role differs',async t=>{
+ const f=editorFixture(t,{storedRole:'admin'})
+ const response=await f.request(previewPath,{role:'staff'})
+ assert.equal(response.status,503)
+ assert.equal((await response.json()).ok,undefined)
+ assert.equal(f.calls.filter(x=>x==='upt_set_admin_role_mode').length,1)
+})
