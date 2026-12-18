@@ -8,8 +8,8 @@ const status=new URL('../lib/administration/contract-signing-status.ts',import.m
 const hooks=registerHooks({resolve(id,context,next){
  if([path,status].includes(context.parentURL)){
   if(id==='server-only')return {url:'data:text/javascript,export {}',shortCircuit:true}
-  if(id==='./contract-signing-supabase')return {url:'data:text/javascript,export const authorizedSigningLedger=async()=>globalThis.signingTestLedger',shortCircuit:true}
-  if(id==='./documenso-envelope')return {url:'data:text/javascript,export const getContractSigningStatus=async id=>globalThis.signingTestProvider(id)',shortCircuit:true}
+  if(id==='./contract-signing-supabase')return {url:'data:text/javascript,export const authorizedSigningLedger=async signal=>{globalThis.signingTestAuthSignal?.(signal);return globalThis.signingTestLedger}',shortCircuit:true}
+  if(id==='./documenso-envelope')return {url:'data:text/javascript,export const getContractSigningStatus=async (id,signal)=>globalThis.signingTestProvider(id,signal)',shortCircuit:true}
   if(id.startsWith('./'))return next(id+'.ts',context)
  }
  return next(id,context)
@@ -57,4 +57,32 @@ test('signing UI never presents a wrong-version, contradictory or invalid provid
   {...next,state:'cancelled'},{...next,remoteState:'oversized'},{...next,state:'constructor'}]){
   assert.equal(matchesSigningObservation(value,receipt),false)
  }
+})
+
+test('Original signing refresh forwards the read signal and does not consult the provider after an expired ledger read',async()=>{
+ const active=new AbortController(),expired=new AbortController()
+ const seenAuth=[],provider=[]
+ let entered,release,hold=false
+ const began=new Promise(resolve=>{entered=resolve}),held=new Promise(resolve=>{release=resolve})
+ globalThis.signingTestAuthSignal=signal=>seenAuth.push(signal)
+ globalThis.signingTestLedger={load:async request=>{
+  assert.deepEqual(request,input)
+  if(hold){entered();return held}
+  return record
+ }}
+ globalThis.signingTestProvider=async(id,signal)=>{
+  provider.push({id,signal})
+  return {id,status:'PENDING'}
+ }
+ try{
+  assert.equal((await refreshContractSigningStatus(input,active.signal)).remoteState,'sent')
+  hold=true
+  const operation=assert.rejects(refreshContractSigningStatus(input,expired.signal),{name:'AbortError'})
+  await began
+  expired.abort()
+  release(record)
+  await operation
+  assert.deepEqual(seenAuth,[active.signal,expired.signal])
+  assert.deepEqual(provider,[{id:record.envelopeId,signal:active.signal}])
+ }finally{delete globalThis.signingTestAuthSignal;delete globalThis.signingTestLedger;delete globalThis.signingTestProvider}
 })
