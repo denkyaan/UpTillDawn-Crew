@@ -26,6 +26,7 @@ const bravo={...incident('482657fe-949f-4e31-bb5f-da5b0456de88',two,'Synthetic i
 const metadata={nl:'Technisch · Hoog',fr:'Technique · Élevée',en:'Technical · High',de:'Technisch · Hoch'}
 const emergencyDeadlineOnly=process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_ONLY==='1'
 const listDeadlineOnly=process.env.UPT_INCIDENT_LIST_DEADLINE_ONLY==='1'
+const contextDeadlineOnly=process.env.UPT_INCIDENT_CONTEXT_DEADLINE_ONLY==='1'
 const deadlineBefore=process.env.UPT_INCIDENT_LIST_DEADLINE_BEFORE==='1'||process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_BEFORE==='1'
 const replayReceipt=process.env.UPT_INCIDENT_REPLAY_RECEIPT==='1'
 const removeAttachmentOnly=replayReceipt||process.env.UPT_INCIDENT_REMOVE_ATTACHMENT==='1'
@@ -69,7 +70,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'incident-read-recovery-routed',
- tracked:['app/(app)/incidents/page.tsx',...(replayReceipt?['lib/crew-queue.ts']:[])],
+ tracked:['app/(app)/incidents/page.tsx',...(contextDeadlineOnly?['modern/src/original/incident-access-redirect.tsx']:[]),...(replayReceipt?['lib/crew-queue.ts']:[])],
 }):null
 let browser
 try{
@@ -84,6 +85,7 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let role='admin', outage='', noContext=false, targetCase='', mediaError='', mediaMissing='', mediaHeld=false
+    let contextMode='',guardReads=0,eventContextReads=0
     let holdIncidentList=false, holdEmergency=false, emergencyState='known', malformedHelp=''
     const targetReads=[],signedBatches=[]
     const writes=[], replays=[]
@@ -111,6 +113,15 @@ try{
      if(loc.pathname.startsWith('/storage/v1/object/sign/incident-photos/')&&method==='GET')
       return r.fulfill({status:200,body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRysAAAAASUVORK5CYII=','base64'),contentType:'image/png',headers})
      const exact=loc.searchParams.get('id')
+     if(contextDeadlineOnly&&key==='events'&&loc.searchParams.get('select')==='id'&&loc.searchParams.has('start_at')&&loc.searchParams.has('end_at')){
+      guardReads++
+      if(contextMode==='guard-holds')return
+      if(contextMode==='guard-null')return r.fulfill({status:200,body:'null',contentType:'application/json',headers})
+     }
+     if(contextDeadlineOnly&&key==='events'&&loc.searchParams.get('select')==='id,name,address'){
+      eventContextReads++
+      if(contextMode==='page-holds')return
+     }
      if(malformedHelp===key&&(key!=='events'||loc.searchParams.get('select')==='id,name,address')&&
        (key!=='responsible_assignments'||loc.searchParams.get('select')==='event_id,workplace_id')&&
        (key!=='shifts'||loc.searchParams.get('select')?.includes('events(name),workplaces(name)'))){
@@ -195,6 +206,7 @@ try{
      assert.equal(page.url(),target)
      assert.doesNotMatch(await panel.textContent(),/PRIVATE/)
      outage=''
+     contextMode=''
      await evidence?.finish(page)
      await evidence?.start(page)
      await touch(link)
@@ -204,6 +216,23 @@ try{
     }
     const target=origin+'/incidents'+query
     const office=origin+'/portals/administration/modules/incidents'+query+'&help=1'
+    if(contextDeadlineOnly){
+     role='staff'
+     const history=()=>page.evaluate(()=>location.pathname+location.search)
+     for(const mode of ['guard-holds','guard-null','page-holds']){
+      contextMode=mode
+      const previousReads=guardReads,previousContext=eventContextReads
+      await start(target)
+      if(mode==='page-holds')await recover(target,'context')
+      else{await online(target);await evidence?.finish(page)}
+      assert.equal(await history(),'/incidents'+query)
+      assert.ok(guardReads>previousReads,'the routed Original precheck ran')
+      assert.ok(eventContextReads>previousContext,'the authoritative page actually ran')
+     }
+     assert.deepEqual(writes,[])
+     console.log('PASS routed incidents recover unknown precheck and page scope without redirect',locale,mobile?'mobile':'desktop')
+     return
+    }
     if(removeAttachmentOnly){
      role='staff'
      const formUrl=origin+'/incidents'

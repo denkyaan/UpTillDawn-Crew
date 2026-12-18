@@ -61,13 +61,15 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const incidentColumns='id,user_id,reporter_id,message,status,created_at,acknowledged_at,resolved_at,escalated_at,escalation_reason,event_id,workplace_id,photo_path,category,urgency,people_involved,action_taken'
   const incidentQuery=s.from('incidents').select(incidentColumns,dossier?{count:'exact'}:undefined).order('created_at',{ascending:false}).limit(100)
   if(dossierEvent)incidentQuery.eq('event_id',dossierEvent)
-  const ownShifts=s.from('shifts').select('id,event_id,workplace_id,scheduled_start,scheduled_end,events(name),workplaces(name)')
-    .eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined').lte('scheduled_start',now).gte('scheduled_end',now).order('scheduled_start')
-  const currentWork=s.rpc('upt_current_work_context')
+  const contextRead=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
+    withRequestDeadline(4200,load).catch(error=>({data:null,error}))
+  const ownShifts=(signal:AbortSignal)=>s.from('shifts').select('id,event_id,workplace_id,scheduled_start,scheduled_end,events(name),workplaces(name)')
+    .eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined').lte('scheduled_start',now).gte('scheduled_end',now).order('scheduled_start').abortSignal(signal)
+  const currentWork=(signal:AbortSignal)=>s.rpc('upt_current_work_context').abortSignal(signal)
   const emergencyQuery=s.from('event_emergency_information').select('*')
   // The Promotion module is personal Help, even for users who also have
   // a manager role. Fetch only events/workplaces from the signed own scope.
-  const promotionContext=promotionHelp?await Promise.all([ownShifts,currentWork]):null
+  const promotionContext=promotionHelp?await Promise.all([contextRead(ownShifts),contextRead(currentWork)]):null
   const shiftRow=(row:{event_id:unknown;workplace_id:unknown})=>hasHelpId(row.event_id)&&hasHelpId(row.workplace_id)
   if(promotionContext){
     const own=observeIncidentRows(promotionContext[0],shiftRow)
@@ -87,10 +89,10 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     {data:currentContexts,error:currentContextError},
     {data:emergencyRows,error:emergencyError},
   ]=await Promise.all([
-    eventQuery,
+    contextRead(signal=>eventQuery.abortSignal(signal)),
     withRequestDeadline(5000,signal=>incidentQuery.abortSignal(signal)).catch(error=>({data:null,error,count:null})),
-    promotionContext?.[0]??ownShifts,
-    promotionContext?.[1]??currentWork,
+    promotionContext?.[0]??contextRead(ownShifts),
+    promotionContext?.[1]??contextRead(currentWork),
     dossier?{data:[],error:null}:withRequestDeadline(4200,signal=>emergencyQuery.abortSignal(signal)).catch(error=>({data:null,error})),
   ])
 
@@ -113,7 +115,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   if(!dossier&&(!knownEvents||!knownContexts||(!isAdmin&&!knownShifts&&!currentContext)))return helpLoadFailed()
 
   const responsibleRead=isResponsible
-    ? await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id)
+    ? await contextRead(signal=>s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id).abortSignal(signal))
     : {data:[],error:null}
   const responsibleAssignments=observeIncidentRows(responsibleRead,shiftRow)
   if(dossier&&!responsibleAssignments)return dossierUnavailable(true)

@@ -1,15 +1,18 @@
-// Pure equivalent of the original app/(app)/incidents/page.tsx
-// non-admin conditional redirect. Authorization evidence MUST come from
-// signed Supabase/RLS queries, never from browser storage or query parameters.
-export function incidentDestination(
- isAdmin:boolean,
- activeEventIds:readonly string[],
- shiftEventIds:readonly string[],
- hasCurrentWorkContext:boolean,
-):'/events'|null{
- if(isAdmin)return null
- if(activeEventIds.length===0)return '/events'
- const active=new Set(activeEventIds)
- const hasActiveShift=shiftEventIds.some(eventId=>active.has(eventId))
- return !hasActiveShift&&!hasCurrentWorkContext?'/events':null
+// An unknown read is not proof of no shift; let the authoritative Original
+// screen run its own signed checks and same-page recovery.
+type DecisionRead={data:unknown;error:unknown}
+export function shouldRedirectIncident(events:DecisionRead,shifts:DecisionRead,context:DecisionRead){
+ const ids=(read:DecisionRead,key:string,needsWorkplace=false):string[]|null=>{
+  if(read.error||!Array.isArray(read.data))return null
+  const valid=(id:unknown):id is string=>typeof id==='string'&&Boolean(id.trim())
+  const out=[]
+  for(const row of read.data){
+   const id=row?.[key]
+   if(!valid(id)||needsWorkplace&&!valid(row?.workplace_id))return null
+   out.push(id)
+  }
+  return out
+ }
+ const active=ids(events,'id'),assigned=ids(shifts,'event_id'),current=ids(context,'event_id',true)
+ return !!active&&!!assigned&&!!current&&(!active.length||!current.length&&!assigned.some(id=>active.includes(id)))
 }
