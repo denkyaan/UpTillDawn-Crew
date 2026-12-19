@@ -1,6 +1,9 @@
+import {confirmedPushUnreadCount} from "@/lib/push-security"
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
+import {NotificationWriteForm} from "@/components/notification-write-form"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {listPage} from "@/lib/list-query"
+import {confirmedNotificationInboxPage,confirmedNotificationInboxSample} from "@/lib/notification-inbox-read"
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/crew-server'
 import { markNotificationRead, markAllNotificationsRead } from '@/lib/actions/uptilldawn'
@@ -11,7 +14,7 @@ import { NotificationOpenLink } from '@/components/admin/notification-open-link'
 import { requestUiLocale } from '@/lib/server-locale'
 import { translateRuntimeUi } from '@/lib/ui-translation-runtime'
 import { administrationNotificationHref } from '@/lib/administration/navigation'
-import { safeNotificationPath } from '@/lib/portal-access'
+import { promotionNotificationHref, safeNotificationPath } from '@/lib/portal-access'
 
 export const dynamic = 'force-dynamic'
 const unconfirmedInboxRead={data:null,error:{code:'notification_inbox_read_unconfirmed'}}
@@ -32,8 +35,24 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
   const pageSize=50
   const offset=(page-1)*pageSize
   const [s,locale] = await Promise.all([createClient(),requestUiLocale()])
-  const { data: { user } } = await s.auth.getUser()
-  if (!user) return null
+  const labels={
+    nl:{retry:'Opnieuw proberen',summaryError:'De status van je volledige inbox kon niet worden gecontroleerd.',unread:'Ongelezen',all:'Alle meldingen',empty:'Geen ongelezen meldingen.',emptyPage:'Geen meldingen op deze pagina.',clearAll:'Alles als gelezen (alle pagina’s)',clearing:'Verwerken…'},
+    fr:{retry:'Réessayer',summaryError:'Impossible de vérifier l’état complet de votre boîte de réception.',unread:'Non lues',all:'Toutes les notifications',empty:'Aucune notification non lue.',emptyPage:'Aucune notification sur cette page.',clearAll:'Tout marquer comme lu (toutes les pages)',clearing:'Traitement…'},
+    en:{retry:'Try again',summaryError:'Could not check the status of your entire inbox.',unread:'Unread',all:'All notifications',empty:'No unread notifications.',emptyPage:'No notifications on this page.',clearAll:'Mark all as read (all pages)',clearing:'Processing…'},
+    de:{retry:'Erneut versuchen',summaryError:'Der Status deines gesamten Posteingangs konnte nicht geprüft werden.',unread:'Ungelesen',all:'Alle Mitteilungen',empty:'Keine ungelesenen Mitteilungen.',emptyPage:'Keine Mitteilungen auf dieser Seite.',clearAll:'Alle als gelesen markieren (alle Seiten)',clearing:'Wird verarbeitet…'},
+  }[locale]
+  const session=await withRequestDeadline(3400,()=>s.auth.getUser()).catch(()=>null)
+  if(!session||(session.error&&session.error.status!==401&&session.error.status!==403&&session.error.name!=='AuthSessionMissingError')){
+    return <main className="space-y-4 p-4 md:p-8">
+      <h1 className="text-3xl font-black">{translateRuntimeUi("Meldingen",locale)}</h1>
+      <div className="space-y-2 rounded-xl border p-4" data-no-translate>
+        <p role="alert">{translateRuntimeUi("Meldingen konden niet worden geladen.",locale)}</p>
+        <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{labels.retry}</a>
+      </div>
+    </main>
+  }
+  const user=session.data.user
+  if(session.error||!user)return null
 
   const notificationQuery=s.from('crew_notifications')
     .select('id,title,body,kind,link,read_at,created_at')
@@ -41,40 +60,35 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
     .neq('kind', 'error_report')
     .order('created_at',{ascending:false})
     .order('id',{ascending:false})
-  const [{data,error},{data:badgeCount,error:badgeError}] = await Promise.all([
-    boundedInboxRead(signal=>(selectedView==='unread'?notificationQuery.is('read_at',null):notificationQuery).range(offset,offset+pageSize).abortSignal(signal)),
-    boundedInboxRead(signal=>s.rpc('upt_notification_badge_count').abortSignal(signal)),
+  const [{data,error:readError},{data:badgeCount,error:badgeError}] = await Promise.all([
+    boundedInboxRead(signal=>(selectedView==='unread'?notificationQuery.is('read_at',null):notificationQuery).range(offset,offset+pageSize).retry(false).abortSignal(signal)),
+    boundedInboxRead(signal=>s.rpc('upt_notification_badge_count').retry(false).abortSignal(signal)),
   ])
 
-  const hasNext=(data?.length??0)>pageSize
-  const visibleRows=data?.slice(0,pageSize)
+  const inboxPage=readError?null:confirmedNotificationInboxPage(data,pageSize)
+  const error=inboxPage===null
+  const hasNext=inboxPage?.hasNext===true
+  const visibleRows=inboxPage?.rows??null
+  // Preserve the device badge until a successful signed count is confirmed.
+  const unreadCount=badgeError?null:confirmedPushUnreadCount(badgeCount)
   // An empty Unread page does not mean the inbox is empty. Keep the
   // remove-all action reachable immediately after the user marks everything
   // read, and when they open an out-of-range page. RLS hides dismissed rows.
   const hasVisibleRows=Boolean(visibleRows?.length)
   const visibleUnread=Boolean(visibleRows?.some(row=>!row.read_at))
-  const inboxSampleResult=!error&&(!hasVisibleRows||(badgeError&&!visibleUnread))
+  const inboxSampleResult=!error&&(!hasVisibleRows||(unreadCount===null&&!visibleUnread))
     ? await boundedInboxRead(signal=>s.from('crew_notifications').select('read_at').eq('user_id',user.id)
-      .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).abortSignal(signal).limit(1).maybeSingle())
+      .neq('kind','error_report').order('read_at',{ascending:true,nullsFirst:true}).retry(false).abortSignal(signal).limit(1).maybeSingle())
     : null
-  const inboxSample=inboxSampleResult?.error?null:inboxSampleResult?.data
-  const inboxStatusError=Boolean(badgeError||inboxSampleResult?.error)
-  const inboxHasRows=hasVisibleRows||Boolean(inboxSample)
-  // A transient count failure is not an empty inbox. Preserve the existing
-  // device badge until a successful signed count is available again.
-  const unreadCount=badgeError?null:badgeCount??0
-  const canMarkAllRead=(unreadCount??0)>0||visibleUnread||inboxSample?.read_at===null
+  const inboxSample=inboxSampleResult&&!inboxSampleResult.error?confirmedNotificationInboxSample(inboxSampleResult.data):null
+  const inboxStatusError=unreadCount===null||(inboxSampleResult!==null&&inboxSample===null)
+  const inboxHasRows=hasVisibleRows||inboxSample?.hasRow===true
+  const canMarkAllRead=(unreadCount??0)>0||visibleUnread||(inboxSample?.hasRow===true&&inboxSample.readAt===null)
   const scope=params.scope==='administration'?'administration':params.scope==='promotion'?'promotion':null
   const prefix=scope==='administration'?'/portals/administration/modules/notifications':scope==='promotion'?'/portals/promotion/notifications':'/notifications'
   const scopedSuffix=scope?'&scope='+scope:''
   const pageHref=(target:number)=>prefix+'?page='+target+'&view='+selectedView+scopedSuffix
   const viewHref=(view:'unread'|'all')=>prefix+'?view='+view+scopedSuffix
-  const labels={
-    nl:{retry:'Opnieuw proberen',summaryError:'De status van je volledige inbox kon niet worden gecontroleerd.',unread:'Ongelezen',all:'Alle meldingen',empty:'Geen ongelezen meldingen.',emptyPage:'Geen meldingen op deze pagina.',clearAll:'Alles als gelezen (alle pagina’s)',clearing:'Verwerken…'},
-    fr:{retry:'Réessayer',summaryError:'Impossible de vérifier l’état complet de votre boîte de réception.',unread:'Non lues',all:'Toutes les notifications',empty:'Aucune notification non lue.',emptyPage:'Aucune notification sur cette page.',clearAll:'Tout marquer comme lu (toutes les pages)',clearing:'Traitement…'},
-    en:{retry:'Try again',summaryError:'Could not check the status of your entire inbox.',unread:'Unread',all:'All notifications',empty:'No unread notifications.',emptyPage:'No notifications on this page.',clearAll:'Mark all as read (all pages)',clearing:'Processing…'},
-    de:{retry:'Erneut versuchen',summaryError:'Der Status deines gesamten Posteingangs konnte nicht geprüft werden.',unread:'Ungelesen',all:'Alle Mitteilungen',empty:'Keine ungelesenen Mitteilungen.',emptyPage:'Keine Mitteilungen auf dieser Seite.',clearAll:'Alle als gelesen markieren (alle Seiten)',clearing:'Wird verarbeitet…'},
-  }[locale]
   if(badgeError)console.error('[Notifications] badge count',badgeError.code)
 
   return <main className="space-y-4 p-4 md:p-8">
@@ -89,13 +103,14 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
       <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{labels.retry}</a>
     </div>}
     {!error&&<div className="flex flex-wrap justify-end gap-2">
-    {canMarkAllRead&&<form action={markAllNotificationsRead}>
+    {canMarkAllRead&&<NotificationWriteForm action={markAllNotificationsRead} locale={locale}>
       <PendingSubmitButton pendingLabel={labels.clearing} className="rounded-lg border px-4 py-2 text-sm font-semibold">{labels.clearAll}</PendingSubmitButton>
-    </form>}
+    </NotificationWriteForm>}
     {inboxHasRows&&<NotificationDismissButton action={markAllNotificationsRead} locale={locale}/>}
     </div>}
     {error ? null : !visibleRows?.length ? <p>{page>1?labels.emptyPage:selectedView==='unread'?labels.empty:translateRuntimeUi("Geen meldingen.",locale)}</p> : visibleRows.map(n => {
-      const safeLink=params.scope==='administration'?administrationNotificationHref(n.link):safeNotificationLink(n.link)
+      const safeLink=scope==='administration'?administrationNotificationHref(n.link):
+        scope==='promotion'?promotionNotificationHref(n.link):safeNotificationLink(n.link)
       return <article key={n.id} className={`rounded-xl border p-4 ${n.read_at ? '' : 'border-violet-500'}`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -108,13 +123,13 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
         <div className="mt-3 flex flex-wrap gap-2">
           {safeLink && <NotificationOpenLink href={safeLink} title={translateRuntimeUi("Opent direct in de juiste context",locale)} className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-bold">{translateRuntimeUi("OPENEN",locale)}</NotificationOpenLink>}
           <NotificationDismissButton action={markAllNotificationsRead} locale={locale} id={n.id}/>
-          {!n.read_at && <form action={markNotificationRead}>
+          {!n.read_at && <NotificationWriteForm action={markNotificationRead} locale={locale}>
             <input type="hidden" name="notification_id" value={n.id}/>
-            <button className="rounded-lg border px-3 py-2 text-sm">{translateRuntimeUi("Markeer gelezen",locale)}</button>
-          </form>}
+            <PendingSubmitButton pendingLabel={labels.clearing} className="rounded-lg border px-3 py-2 text-sm">{translateRuntimeUi("Markeer gelezen",locale)}</PendingSubmitButton>
+          </NotificationWriteForm>}
         </div>
       </article>
     })}
-    {!error&&(page>1||hasNext)&&<nav aria-label={translateRuntimeUi("Meldingspagina’s",locale)} className="flex items-center justify-between gap-3"><span>{translateRuntimeUi('Pagina',locale)} {page}</span><div className="flex gap-2">{page>1&&<Link prefetch={false} href={pageHref(page-1)} className="rounded-lg border px-3 py-2">{translateRuntimeUi('Vorige',locale)}</Link>}{hasNext&&<Link prefetch={false} href={pageHref(page+1)} className="rounded-lg border px-3 py-2">{translateRuntimeUi('Volgende',locale)}</Link>}</div></nav>}
+    {(page>1||hasNext)&&<nav aria-label={translateRuntimeUi("Meldingspagina’s",locale)} className="flex items-center justify-between gap-3"><span>{translateRuntimeUi('Pagina',locale)} {page}</span><div className="flex gap-2">{page>1&&<Link prefetch={false} href={pageHref(page-1)} className="rounded-lg border px-3 py-2">{translateRuntimeUi('Vorige',locale)}</Link>}{hasNext&&<Link prefetch={false} href={pageHref(page+1)} className="rounded-lg border px-3 py-2">{translateRuntimeUi('Volgende',locale)}</Link>}</div></nav>}
   </main>
 }

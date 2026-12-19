@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
 import {nativeOriginalAuth,type MainAuthRuntimeBinding} from './native-auth.ts'
 import {MAIN_AUTH_PRIVATE_ENV_KEYS} from "../../../lib/migration/main-auth-runtime-config.ts"
@@ -55,8 +56,18 @@ export async function forwardMainAuth(request:Request,env:MainAuthBindings):Prom
   if(!contentType.startsWith("multipart/form-data;")&&
      !(adminLogin&&/^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/.test(contentType.trim())))
    return rejected(415,"invalid_content_type")
-  try{form=await readBoundedFormData(request,16_384,adminLogin)}
-  catch(error){return rejected(error instanceof Error&&error.message==="too_large"?413:400,"invalid_form")}
+  try{form=await withRequestDeadline(8_000,signal=>readBoundedFormData(request,16_384,adminLogin,signal),request.signal)}
+  catch(error){
+   if(request.signal.aborted||error instanceof DOMException&&error.name==="TimeoutError"){
+    if(adminLogin){
+     const retryUrl=new URL("/login/admin",url.origin)
+     retryUrl.searchParams.set("error","Aanmelden is tijdelijk niet beschikbaar. Probeer opnieuw.")
+     return new Response(null,{status:303,headers:{Location:retryUrl.href,"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}})
+    }
+    return rejected(503,url.pathname.endsWith("/portal-login")?"login_temporarily_unavailable":"auth_temporarily_unavailable")
+   }
+   return rejected(error instanceof Error&&error.message==="too_large"?413:400,"invalid_form")
+  }
   for(const [,value] of form)if(typeof value!=="string"||value.length>2048)return rejected(413,"form_too_large")
   if(url.pathname.endsWith("portal-login")&&!portals.has(String(form.get("portal")||"")))return rejected(403,"invalid_portal")
   if(url.pathname.endsWith("account-action")&&!actions.has(String(form.get("_action")||"")))return rejected(400,"invalid_action")

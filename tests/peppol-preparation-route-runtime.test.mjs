@@ -1,0 +1,111 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {peppolInput} from './fixtures/peppol-input.mjs'
+import {nativePeppolPreparation} from '../modern/src/api/native-admin-document-routes.ts'
+
+const source=new URL('../app/api/administration/peppol/prepare/route.ts',import.meta.url).href
+const loader=new URL('../lib/administration/peppol-server.ts',import.meta.url).href
+const hook=registerHooks({resolve(id,context,next){
+ if(context.parentURL===source){
+  if(id==='@/lib/administration/access')return {url:'data:text/javascript,'+
+   encodeURIComponent('export const administrationAccess=async()=>globalThis.peppolRouteFixture;export const sameOrigin=request=>request.headers.get("origin")===new URL(request.url).origin'),shortCircuit:true}
+  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
+ }
+ if(context.parentURL===loader){
+  if(id==='server-only')return {url:'data:text/javascript,export%20%7B%7D',shortCircuit:true}
+  if(id==='./peppol')return next(new URL('../lib/administration/peppol.ts',import.meta.url).href,context)
+ }
+ return next(id,context)
+}})
+const {GET,POST}=await import(source).finally(()=>hook.deregister())
+
+const id='11111111-1111-4111-8111-111111111111'
+const other='22222222-2222-4222-8222-222222222222'
+const origin='https://fixture.invalid'
+const invoice=peppolInput()
+const seed={
+ admin_financial_documents:[{...invoice.document,id,counterparty_id:other}],
+ admin_billing_profile:[{...invoice.seller,approved_by:other,approved_at:'2026-03-16'}],
+ admin_counterparties:[invoice.buyer],
+ admin_financial_lines:invoice.lines,
+ admin_financial_payments:[],
+}
+async function invoke(runtime,{download=false,records={},denied,requested=id,body,headers={},broken=false,controller,hold,loadStarted,signals=[]}={}){
+ const calls=[]
+ const db={from(table){
+  calls.push(table)
+  const data={...seed,...records}[table]
+  let signal
+  const pause=()=>{if(hold?.table===table){loadStarted?.resolve();return hold.late.promise}}
+  const query={select:()=>query,eq:()=>query,order:()=>query,limit:()=>query,
+   retry(enabled){assert.equal(enabled,false);return query},
+   abortSignal(value){signal=value;signals.push(value);return query},
+   async maybeSingle(){assert.ok(signal instanceof AbortSignal);if(broken)throw Error('private fixture error');await pause();return {data:data?.[0]??null,error:null}},
+   then(resolve,reject){assert.ok(signal instanceof AbortSignal);return Promise.resolve(pause()).then(()=>({data,count:data.length,error:null})).then(resolve,reject)}}
+  return query
+ }}
+ globalThis.peppolRouteFixture=denied?{ok:false,status:denied}:{ok:true,db}
+ const request=new Request(origin+'/api/administration/peppol/prepare?documentId='+requested,download?
+  {method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...headers},body:body??JSON.stringify({documentId:requested}),signal:controller?.signal}:{signal:controller?.signal})
+ try{
+  return {r:runtime==='Main'?await nativePeppolPreparation(db,request,download):await (download?POST(request):GET(request)),calls}
+ }finally{delete globalThis.peppolRouteFixture}
+}
+test('Original Peppol preparation returns the exact confirmed preview and local XML without sending an invoice',async()=>{
+ const preview=await invoke('Next')
+ assert.equal(preview.r.status,200)
+ assert.equal(preview.r.headers.get('cache-control'),'private, no-store')
+ assert.deepEqual(await preview.r.json(),{document:{id,kind:invoice.document.kind,status:invoice.document.status,
+  number:invoice.document.document_number},ready:true,issues:[]})
+ const file=await invoke('Next',{download:true})
+ assert.equal(file.r.status,200)
+ assert.match(file.r.headers.get('content-disposition'),/^attachment; filename="peppol-/)
+ assert.match(await file.r.text(),/<cbc:PayableAmount currencyID="EUR">24\.20<\/cbc:PayableAmount>/)
+})
+test('Original Peppol request errors do not read dossiers or generate a file',async()=>{
+ for(const [options,status,error] of [
+  [{denied:403},403,'access_denied'],
+  [{download:true,headers:{Origin:''}},403,'forbidden'],
+  [{download:true,headers:{'Content-Type':'text/plain'}},400,'invalid_document'],
+  [{download:true,body:' '.repeat(8193)},400,'invalid_document'],
+  [{requested:'incomplete'},400,'invalid_document']
+ ]){
+  const {r,calls}=await invoke('Next',options)
+  assert.equal(r.status,status)
+  assert.deepEqual(await r.json(),{error})
+  assert.deepEqual(calls,[])
+ }
+})
+for(const runtime of ['Next','Main']){
+ test(runtime+' refuses Peppol previews and XML for a different dossier or an unavailable read',async()=>{
+  for(const download of [false,true])for(const options of [
+   {records:{admin_financial_documents:[{...seed.admin_financial_documents[0],id:other}]}},
+   {broken:true},
+  ]){
+   const {r,calls}=await invoke(runtime,{...options,download})
+   assert.equal(r.status,503)
+   assert.deepEqual(await r.json(),{error:'unavailable'})
+   assert.equal(r.headers.get('content-disposition'),null)
+   assert.deepEqual(calls,['admin_financial_documents'])
+  }
+ })
+}
+
+for(const runtime of ['Next','Main'])for(const stage of ['admin_financial_documents','admin_financial_lines']){
+ test(runtime+' cancels the exact Peppol reads without emitting XML or starting late queries: '+stage,async()=>{
+  const controller=new AbortController(),loadStarted=Promise.withResolvers(),late=Promise.withResolvers(),signals=[]
+  const result=invoke(runtime,{download:true,hold:{table:stage,late},loadStarted,controller,signals})
+  await loadStarted.promise
+  controller.abort()
+  const {r,calls}=await result
+  assert.equal(r.status,503)
+  assert.deepEqual(await r.json(),{error:'unavailable'})
+  assert.equal(r.headers.get('content-disposition'),null)
+  late.resolve()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.length,stage==='admin_financial_documents'?1:5)
+  assert.ok(signals.every(signal=>signal.aborted))
+  assert.equal(new Set(signals).size,1)
+ })
+}

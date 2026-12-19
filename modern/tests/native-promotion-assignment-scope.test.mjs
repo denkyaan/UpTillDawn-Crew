@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {encode} from '../../lib/migration/wire.ts'
+import {decode,encode} from '../../lib/migration/wire.ts'
 import {finalOperationsActionResponse} from '../src/api/native-final-operations-actions.ts'
 import {MAIN_ORIGIN} from '../src/api/runtime-scope.ts'
 
@@ -63,12 +63,14 @@ for(const operation of ['changePromotionTaskStatus','submitPromotionEvidence'])t
 const task='22a29b08-f5b3-4f40-8ae4-c0d8c652a063', event='32a29b08-f5b3-4f40-8ae4-c0d8c652a063'
 const crew='42a29b08-f5b3-4f40-8ae4-c0d8c652a063'
 function administrationFixture({eventTask={id:task,event_id:event,promotion_only:false},
- assignmentRow={task_id:task,portal_scope:'promotion'},member={user_id:crew},approved={id:crew}}={}){
+ assignmentRow={id:assignment,task_id:task,portal_scope:'promotion',tasks:{event_id:event}},member={user_id:crew},approved={id:crew},taskWrite={}}={}){
  const reads=[],writes=[]
  function query(table,record){
   const read={table,columns:'',filters:[]}
   const chain={
    select(columns){read.columns=columns;return chain},
+   retry(value){assert.equal(value,false);return chain},
+   abortSignal(signal){assert.equal(signal.aborted,false);return chain},
    eq(key,value){read.filters.push([key,value]);return chain},
    async maybeSingle(){reads.push(read);return record instanceof Error?{data:null,error:record}:{data:record,error:null}},
   }
@@ -81,7 +83,9 @@ function administrationFixture({eventTask={id:task,event_id:event,promotion_only
    if(name==='upt_is_admin')return Promise.resolve({data:true,error:null})
    if(name==='upt_admin_profiles')return query(name,approved)
    writes.push([name,params])
-   return Promise.resolve({data:null,error:null})
+   const result=Object.hasOwn(taskWrite,name)?taskWrite[name]:
+    {data:name==='upt_admin_update_event_task'?task:['upt_assign_task','upt_admin_assign_event_promotion_task','upt_admin_classify_event_task_assignment'].includes(name)?assignment:null,error:null}
+   return result instanceof Error?Promise.reject(result):Promise.resolve(result)
   },
   from(table){
    if(table==='event_members')return query(table,member)
@@ -144,6 +148,7 @@ test('event task form updates and removes only the requested event record',async
  const source='app/(app)/admin/management/event-tasks/page.tsx#'
  for(const [name,fields,changes,expected] of [
   ['updateAssignment',{operation:'remove',assignment_id:assignment},{},['upt_remove_task_assignment',{p_assignment:assignment}]],
+  ['updateAssignment',{operation:'remove',assignment_id:assignment},{assignmentRow:{id:assignment,tasks:{event_id:null}}},null],
   ['updateAssignment',{task_id:task,user_id:crew},{},['upt_assign_task',{p_task:task,p_user:crew}]],
   ['updateAssignment',{task_id:task,user_id:crew},{eventTask:{id:task,event_id:null}},null],
   ['editEventTask',{task_id:task,title:'  Crew arrival  ',description:' Preserved detail '},{},
@@ -155,7 +160,49 @@ test('event task form updates and removes only the requested event record',async
   const response=await finalOperationsActionResponse(request(action,fields),db,action)
   assert.equal(response.status,expected?200:422)
   assert.deepEqual(writes,expected?[expected]:[])
-  assert.deepEqual(reads,fields.user_id?[{table:'tasks',columns:'event_id',filters:[['id',task]]}]:[])
+  assert.deepEqual(reads,fields.user_id?[{table:'tasks',columns:'id,event_id',filters:[['id',task]]}]:fields.assignment_id?[{table:'task_assignments',columns:'id,tasks(event_id)',filters:[['id',assignment]]}]:[])
+ }
+})
+test('event task edits verify the exact saved fields or report uncertainty in the same portal',async()=>{
+ const source='app/(app)/admin/management/event-tasks/page.tsx#editEventTask'
+ const fields={task_id:task,title:' Crew arrival ',description:' Preserved detail '}
+ const correct={id:task,event_id:event,title:'Crew arrival',description:fields.description}
+ for(const [record,reply,expected,state] of [
+  [null,{data:task,error:null},200,'exact write receipt'],
+  [correct,Error('connection lost'),200,'exact signed recovery'],
+  [{...correct,event_id:null},{data:assignment,error:null},409,'wrong event scope'],
+  [{...correct,title:'Different title'},{data:null,error:null},409,'wrong fields'],
+  [Error('temporary read failure'),{data:assignment,error:null},409,'unavailable check'],
+  [correct,{error:{code:'P0001'}},422,'known rejection'],
+ ]){
+  const f=administrationFixture({eventTask:record,taskWrite:{upt_admin_update_event_task:reply}})
+  const req=request(source,fields)
+  req.headers.set('accept-language','fr')
+  const result=await finalOperationsActionResponse(req,f.db,source)
+  assert.equal(result.status,expected,state)
+  assert.deepEqual(f.writes,[['upt_admin_update_event_task',{p_task:task,p_title:correct.title,p_description:correct.description}]],state)
+  assert.deepEqual(f.reads,expected===422||record===null?[]:[{table:'tasks',columns:'id,event_id,title,description',filters:[['id',task]]}],state)
+  if(expected===409){
+   const body=await result.json()
+   assert.equal(body.code,'task_save_unconfirmed')
+   assert.match(body.error,/Vérifiez les tâches/)
+  }
+ }
+})
+test('a later event assignment is never retried and an unconfirmed removal never becomes success',async()=>{
+ const source='app/(app)/admin/management/event-tasks/page.tsx#updateAssignment'
+ for(const [operation,fields,row,status] of [
+  ['upt_assign_task',{task_id:task,user_id:crew},{id:assignment,task_id:task,user_id:crew},200],
+  ['upt_assign_task',{task_id:task,user_id:crew},{id:assignment,task_id:task,user_id:person},409],
+  ['upt_remove_task_assignment',{operation:'remove',assignment_id:assignment},{id:assignment,tasks:{event_id:event}},409],
+ ]){
+  const f=administrationFixture({assignmentRow:row,taskWrite:{[operation]:{data:undefined,error:null}}})
+  const response=await finalOperationsActionResponse(request(source,fields),f.db,source)
+  assert.equal(response.status,status)
+  assert.equal(f.writes.length,1)
+  assert.equal(f.writes[0][0],operation)
+  if(operation==='upt_assign_task')assert.deepEqual(f.reads.at(-1),{table:'task_assignments',columns:'id,task_id,user_id',filters:[['task_id',task],['user_id',crew]]})
+  else assert.deepEqual(f.reads,[{table:'task_assignments',columns:'id,tasks(event_id)',filters:[['id',assignment]]}])
  }
 })
 test('promotion discipline accepts only explicit valid reasons and evidence statuses',async()=>{
@@ -174,5 +221,65 @@ test('promotion discipline accepts only explicit valid reasons and evidence stat
   assert.equal(response.status,expected?200:422)
   assert.deepEqual(reads,[])
   assert.deepEqual(writes,expected?[expected]:[])
+ }
+})
+
+test('promotion actions do not claim success when the targeted task operation is unconfirmed',async()=>{
+ for(const [name,fields,rpc,result] of [
+  ['assignPromotionTask',{task_id:task,user_id:crew},'upt_admin_assign_event_promotion_task',{data:null,error:null}],
+  ['assignPromotionTask',{operation:'classify',assignment_id:assignment,portal_scope:'promotion'},'upt_admin_classify_event_task_assignment',{data:task,error:null}],
+  ['removePromotionAssignment',{assignment_id:assignment},'upt_remove_task_assignment',{data:true,error:null}],
+ ]){
+  const action=adminSource+name
+  const {db,writes}=administrationFixture({taskWrite:{[rpc]:result}})
+  const response=await finalOperationsActionResponse(request(action,fields),db,action)
+  assert.equal(response.status,409,rpc)
+  assert.deepEqual(writes.map(r=>r[0]),[rpc])
+ }
+})
+
+test('event assignment removal distinguishes delayed proof from definitive rejection in all four languages',async()=>{
+ const source='app/(app)/admin/management/event-tasks/page.tsx#updateAssignment'
+ for(const [locale,copy] of Object.entries({
+  nl:'Verwijdering niet bevestigd.',fr:'Suppression non confirmée.',
+  en:'Removal unconfirmed.',de:'Entfernung nicht bestätigt.',
+ })){
+  for(const [reply,status] of [[Error('response lost'),409],[{data:undefined,error:null},409],
+   [{data:null,error:{code:'P0001'}},422],[{data:null,error:null},200]]){
+   const f=administrationFixture({taskWrite:{upt_remove_task_assignment:reply}})
+   const req=request(source,{operation:'remove',assignment_id:assignment})
+   req.headers.set('accept-language',locale)
+   const result=await finalOperationsActionResponse(req,f.db,source)
+   assert.equal(result.status,status,locale)
+   assert.deepEqual(f.writes,[['upt_remove_task_assignment',{p_assignment:assignment}]])
+   if(status===409){
+    assert.equal(result.headers.get('cache-control'),'private, no-store')
+    const body=await result.json()
+    assert.equal(body.code,'task_removal_unconfirmed')
+    assert.ok(body.error.startsWith(copy))
+    assert.equal(body.refresh,undefined)
+   }
+  }
+ }
+})
+
+test('promotion moderation confirms only a void update and does not replay a lost response',async()=>{
+ const prefix='app/(app)/portals/administration/promotion-discipline/page.tsx#'
+ for(const [name,rpc,fields] of [
+  ['unblock','upt_admin_unblock_promotion',{user:crew,reason:'Confirmed in review notes'}],
+  ['reviewEvidence','upt_admin_review_promotion_evidence',{evidence_id:assignment,status:'verified',reason:'Confirmed in review notes'}],
+ ])for(const [response,status] of [[{data:null,error:null},200],[{},409],[{data:true,error:null},409],
+  [Error('lost response'),409],[{data:null,error:{code:'22023'}},422]]){
+  const f=administrationFixture({taskWrite:{[rpc]:response}})
+  const action=prefix+name
+  const result=await finalOperationsActionResponse(request(action,fields),f.db,action)
+  assert.equal(result.status,status,name)
+  assert.equal(f.writes.length,1)
+  const body=await result.json()
+  if(status===200){assert.deepEqual(decode(body.value,new FormData()),{saved:true});assert.equal(body.refresh,true)}
+  else {
+   assert.equal(body.refresh,undefined)
+   if(status===409)assert.equal(body.code,'promotion_moderation_unconfirmed')
+  }
  }
 })

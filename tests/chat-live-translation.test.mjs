@@ -11,8 +11,8 @@ test('chat translation falls back to authenticated Workers AI',async()=>{
 
   assert.match(client,/fetch\('\/api\/translate-chat'/)
   assert.match(client,/Fall back to the authenticated Workers AI endpoint/)
-  assert.match(route,/await getCurrentUser\(\)/)
-  assert.match(route,/readStrictJson\(request,8192\)/)
+  assert.match(route,/await withRequestDeadline\(4500,\(\)=>getCurrentUser\(\),request.signal\)/)
+  assert.match(route,/readChatTranslationJson\(request\)/)
   assert.doesNotMatch(route,/client\.auth\.getUser\(\)/)
   assert.match(route,/getCloudflareContext\(\)\.env/)
   assert.match(route,/@cf\/meta\/llama-3\.1-8b-instruct-fast/)
@@ -71,7 +71,10 @@ for(const [kind,detector] of [
   const fetch=t.mock.method(globalThis,'fetch',(path,options)=>{
    assert.equal(path,'/api/translate-chat')
    assert.equal(options.method,'POST')
-   assert.equal(options.signal,signal)
+   assert.ok(options.signal instanceof AbortSignal)
+   assert.equal(options.signal.aborted,false)
+   assert.equal(options.credentials,'same-origin')
+   assert.equal(options.redirect,'error')
    assert.deepEqual(JSON.parse(options.body),{text:'fictieve tekst',targetLanguage:'fr'})
    return new Response(JSON.stringify({translated:'texte fictif'}))
   })
@@ -106,4 +109,103 @@ test('fallback refuses absent or malformed translated text and reports service e
   try{await assert.rejects(liveTranslateText('fictieve tekst','en'),{message:'LIVE_TRANSLATION_UNAVAILABLE'})}
   finally{stub.mock.restore()}
  }
+})
+
+test('a stalled local language detector falls back once and its late reply cannot start a second translation',async t=>{
+ const {liveTranslateText}=await import('../lib/browser-live-translation.ts')
+ t.mock.timers.enable({apis:['setTimeout']})
+ let release
+ const slow=new Promise(resolve=>{release=resolve})
+ let localCalls=0
+ browserApis(t,{create:async()=>({detect:()=>slow})},{create:async()=>{
+  localCalls++
+  return {translate:async()=>'late local result'}
+ }})
+ const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json({translated:'texte de test'}))
+ const result=liveTranslateText('fictieve tekst','fr')
+ await new Promise(setImmediate)
+ t.mock.timers.tick(3000)
+ await new Promise(setImmediate)
+ assert.equal(fetch.mock.callCount(),1)
+ assert.equal(await result,'texte de test')
+ release([{detectedLanguage:'nl'}])
+ await new Promise(setImmediate)
+ assert.equal(localCalls,0)
+ assert.equal(fetch.mock.callCount(),1)
+})
+
+test('leaving the chat while the local detector is stalled never sends its text to the fallback',async t=>{
+ const {liveTranslateText}=await import('../lib/browser-live-translation.ts')
+ t.mock.timers.enable({apis:['setTimeout']})
+ browserApis(t,{create:async()=>({detect:()=>new Promise(()=>{})})},{create:async()=>null})
+ const fetch=t.mock.method(globalThis,'fetch',()=>assert.fail('cancelled text must stay local'))
+ const controller=new AbortController()
+ const result=liveTranslateText('fictieve tekst','fr',controller.signal)
+ let outcome
+ void result.then(()=>{outcome='translated'},error=>{outcome=error.message})
+ await new Promise(setImmediate)
+ controller.abort()
+ await new Promise(setImmediate)
+ assert.equal(outcome,'LIVE_TRANSLATION_UNAVAILABLE')
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+test('fallback drops a failed body and refuses contradictory success after switching conversations',async t=>{
+ const {liveTranslateText}=await import('../lib/browser-live-translation.ts')
+ browserApis(t,undefined,undefined)
+ let discarded=0,calls=0
+ t.mock.method(globalThis,'fetch',async()=>{
+  if(++calls===1)return new Response(new ReadableStream({cancel(){discarded++}}),{status:503})
+  if(calls===2)return Response.json({translated:'is not confirmed',error:'fixture unavailable'})
+  return Response.json({translated:'verified after explicit retry'})
+ })
+ await assert.rejects(liveTranslateText('fictieve tekst','en'),{message:'LIVE_TRANSLATION_UNAVAILABLE'})
+ assert.equal(discarded,1)
+ await assert.rejects(liveTranslateText('fictieve tekst','en'),{message:'LIVE_TRANSLATION_UNAVAILABLE'})
+ assert.equal(await liveTranslateText('fictieve tekst','en'),'verified after explicit retry')
+ assert.equal(calls,3)
+})
+
+for(const cancelled of [false,true])test('fallback '+(cancelled?'cancels the body on chat exit':'releases an incomplete body at the deadline')+' without replay',async t=>{
+ const {liveTranslateText}=await import('../lib/browser-live-translation.ts')
+ browserApis(t,undefined,undefined)
+ const controller=new AbortController(),reading=Promise.withResolvers()
+ let cancelledBody=0,attempts=0
+ const stream=new ReadableStream({
+  start(streamController){streamController.enqueue(new TextEncoder().encode('{"translated":"unconfirmed"}'))},
+  pull(){reading.resolve()},
+  cancel(){cancelledBody++},
+ },{highWaterMark:0})
+ t.mock.method(globalThis,'fetch',async()=>{attempts++;return new Response(stream)})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  let result
+  const p=liveTranslateText('fictieve tekst','en',controller.signal).then(()=>{result='unexpected success'},error=>{result=error.message})
+  await reading.promise
+  if(cancelled)controller.abort()
+  else t.mock.timers.tick(12_000)
+  await new Promise(setImmediate)
+  assert.equal(result,'LIVE_TRANSLATION_UNAVAILABLE')
+  assert.equal(attempts,1)
+  assert.equal(cancelledBody,1)
+  await p
+ }finally{t.mock.timers.reset()}
+})
+
+test('fallback refuses declared or streamed oversized translation results without parsing or keeping the stream',async t=>{
+ const {liveTranslateText}=await import('../lib/browser-live-translation.ts')
+ browserApis(t,undefined,undefined)
+ let released=0,attempt=0
+ t.mock.method(globalThis,'fetch',async()=>{
+  const declared=++attempt===1
+  const body=new ReadableStream({
+   start(stream){if(!declared)stream.enqueue(new Uint8Array(64*1024+1))},
+   cancel(){released++},
+  })
+  return new Response(body,declared?{headers:{'content-length':String(64*1024+1)}}:{})
+ })
+ await assert.rejects(liveTranslateText('fictieve tekst','fr'),{message:'LIVE_TRANSLATION_UNAVAILABLE'})
+ await assert.rejects(liveTranslateText('fictieve tekst','fr'),{message:'LIVE_TRANSLATION_UNAVAILABLE'})
+ assert.equal(released,2)
+ assert.equal(attempt,2)
 })

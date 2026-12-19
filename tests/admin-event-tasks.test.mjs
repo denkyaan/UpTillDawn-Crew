@@ -23,7 +23,10 @@ test('event task overview stays within admin and has all locales',()=>{
 })
 
 test('admin creates tasks through existing authorized server action with eligible event members',()=>{
- assert.ok(page.includes('form action={createTask}'))
+ assert.ok(page.includes('<TaskCreateForm createAction={createTask}'))
+ const form=readFileSync('components/crew/task-create-form.tsx','utf8')
+ assert.match(form,/const result=await .*createAction\(data\)/)
+ assert.ok(form.includes('blocked.current'))
  assert.ok(page.includes('name="event_id" value={selectedEvent}'))
  assert.ok(page.includes('name="user_id" required'))
  assert.ok(page.includes('.eq("response","can")'))
@@ -44,7 +47,7 @@ test('admin task assignment changes require authorization and audited RPCs',()=>
  assert.ok(page.includes('upt_remove_task_assignment'))
  assert.ok(page.includes('revalidatePath("/admin/management/event-tasks")'))
  assert.ok(page.includes('assignmentOverflow'))
- assert.ok(page.includes('action={updateAssignment}'))
+ assert.ok(page.includes('createAction={updateAssignment}'))
 })
 
 test('admin assignment lists show staff names and fail closed on incomplete directory',()=>{
@@ -54,7 +57,7 @@ test('admin assignment lists show staff names and fail closed on incomplete dire
 })
 
 test('task editing uses authenticated audited RPC and bounded fields',()=>{
- assert.ok(page.includes('action={editEventTask}'))
+ assert.ok(page.includes('createAction={editEventTask}'))
  assert.ok(page.includes('upt_admin_update_event_task'))
  assert.ok(page.includes('title.length>200||description.length>4000'))
  assert.ok(page.includes('revalidatePath("/tasks")'))

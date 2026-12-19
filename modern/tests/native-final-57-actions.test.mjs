@@ -33,37 +33,56 @@ function post(id,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":id},body
  })
 }
-function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead}={}){
+function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,driverCleanup,taskWrite,taskRead,taskCreate,taskRecipients=[],billingRead}={}){
  const calls=[]
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
  const query=table=>{
+  let changedBriefing,financeLineId,briefingId,attachmentCount,billingSignal,billingRetries
   const q={
-   select:()=>q,eq:()=>q,in:()=>q,is:()=>q,not:()=>q,
+   select:(fields,options)=>{attachmentCount=table==="work_attachments"&&fields==="id"&&options?.head===true&&options?.count==="exact";return q},eq:(key,value)=>{if(table==="task_assignments")calls.push(["eq",key,value]);if(table==="admin_financial_lines"&&key==="id")financeLineId=value;return q},in:()=>q,is:()=>q,not:()=>q,
    lte:()=>q,neq:()=>q,order:()=>q,limit:()=>q,
-   update:value=>{calls.push(["update",table,value]);return q},
-   insert:value=>{calls.push(["insert",table,value]);return q},
+   update:value=>{calls.push(["update",table,value]);if(["briefings","personal_instructions"].includes(table))changedBriefing=value;return q},
+   insert:value=>{calls.push(["insert",table,value]);if(table==="admin_financial_lines")financeLineId=value.id;if(["briefings","personal_instructions"].includes(table))briefingId=value.id;return q},
    delete:()=>{calls.push(["delete",table]);return q},
-   single:async()=>({data:table==="shifts"&&driverShift?driverShift:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
-   retry:()=>q,abortSignal:()=>q,
+   single:async()=>({data:table==="shifts"&&driverShift?driverShift:{id:briefingId??subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
+   retry:value=>{billingRetries=value;return q},abortSignal:signal=>{billingSignal=signal;return q},
    maybeSingle:async()=>{
+    if(changedBriefing)return {data:{id:subject,...changedBriefing},error:null}
+    if(table==="task_assignments"&&taskRead)return taskRead()
+    if(table==="tasks"&&driverCleanup)return driverCleanup()
+    if(table==="admin_billing_profile"&&billingRead){
+     assert.equal(billingRetries,false)
+     assert.ok(billingSignal instanceof AbortSignal)
+     calls.push(["read",table]);return billingRead(billingSignal)
+    }
     if(table==="driver_task_details"){calls.push(["read",table]);return driverDetailsRead?.()??{data:null,error:null}}
     return {data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}
    },
-   then:(resolve,reject)=>Promise.resolve({data:[{id:subject}],error:null}).then(resolve,reject)
+   then:(resolve,reject)=>Promise.resolve(attachmentCount?{count:0,error:null}:{data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):table==="admin_billing_profile"&&billingRead?[{singleton:true}]:[{id:financeLineId??subject}],error:null}).then(resolve,reject)
   }
   return q
  }
  const db={
   auth:{getUser:async()=>({data:{user:{id:actorId}},error:null})},
-  rpc:async(name,args)=>{
+  rpc(name,args){
    calls.push(["rpc",name,args])
+   if(name==="upt_receive_invoice_inventory")return {retry(retry){
+    assert.equal(retry,false)
+    return {abortSignal:async signal=>{assert.equal(signal.aborted,false);return {data:true,error:null}}}
+   }}
+   return (async()=>{
    if(name==="upt_current_session_context")return {data:[user],error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_my_portal_assignments")return {data:assignments,error:null}
+   if(name==="upt_assign_task"&&taskWrite)return taskWrite(args)
+   if(name==="upt_create_assigned_task"&&taskCreate)return taskCreate()
    if(name==="upt_create_assigned_task"&&driverShift)return {data:subject,error:null}
-   if(name==="upt_set_driver_task_details"&&driverDetailsWrite)return driverDetailsWrite(args)
+   if(name==="upt_set_driver_task_details")return driverDetailsWrite?.(args)??{data:null,error:null}
+   if(name==="upt_admin_roster_create")return {data:subject,error:null}
+   if(/^upt_admin_roster_(target|apply|plan_new|submit|review)$/.test(name))return {data:null,error:null}
    return {data:true,error:null}
+   })()
   },
   from:table=>{calls.push(["from",table]);return query(table)},
   storage:{from:bucket=>({
@@ -155,7 +174,12 @@ test("native invoice draft saves exact line precision and rejects excess precisi
   assert.equal(res.status,200)
   assert.equal((await res.json()).redirect,"/portals/administration/finance")
   const expected={description:values.description,quantity:1.234,unit_price:0.0123,vat_rate:21.12}
-  if(verb==="insert")expected.document_id=subject
+  if(verb==="insert"){
+   const written=f.calls.find(x=>x[0]===verb&&x[1]==="admin_financial_lines")?.[2]
+   assert.match(written?.id,/^[a-f0-9-]{36}$/i)
+   expected.id=written.id
+   expected.document_id=subject
+  }
   assert.deepEqual(f.calls.filter(x=>x[0]===verb&&x[1]==="admin_financial_lines"),[[verb,"admin_financial_lines",expected]])
   const bad=fixture()
   const denied=await finalFinanceResponse(post(id,{...values,unit_price:"0.01234"}),bad.db,id)
@@ -174,7 +198,7 @@ test('signed native roster actions refresh their current source view rather than
   ['changeStatus',{id:subject,action:'approve'},'upt_admin_roster_review'],
  ]){
   const id='app/(app)/portals/administration/rosters/page.tsx#'+name
-  const f=fixture({roster:{status:'submitted',created_by:subject}})
+  const f=fixture({roster:{id:subject,status:'submitted',created_by:subject}})
   const result=await finalOperationsActionResponse(post(id,fields),f.db,id)
   assert.equal(result.status,200,name+' '+rpc)
   const response=await result.json()
@@ -243,7 +267,12 @@ test("Online Driver trip saves verified distance and rejects incomplete or impos
    })
    const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:source}})
    const response=await finalCrewActionResponse(post(id,fields),f.db,id,async()=>"fixture-only")
-   assert.equal(response.status,status)
+   assert.equal(response.status,200)
+   const body=await response.json()
+   if(status!==200){
+    assert.deepEqual(body.value,encode({code:"driver_route_unavailable"},new FormData()))
+    assert.equal(body.refresh,false)
+   }
    assert.equal(queries.length,source.address?3:2)
    assert.equal(f.calls.filter(x=>x[1]==="upt_create_assigned_task").length,status===200?1:0)
    assert.equal(f.calls.some(x=>x[0]==="delete"),false)
@@ -265,17 +294,22 @@ test("Driver detail confirmation never removes a potentially saved trip",async t
  for(const [label,status,shouldDelete] of [
   ["gateway lost confirmation",200,false],["transport rejected",200,false],["different details",409,false],
   ["lookup unavailable",409,false],["definitive validation rejection",422,true],
+  ["empty removal receipt",409,true],["mismatched removal receipt",409,true],["transport lost during removal",409,true],
  ]){
   await t.test(label,async()=>{
    let detail
    const f=fixture({driverShift,
     driverDetailsWrite:args=>{
-     if(label==="definitive validation rejection")return {data:null,error:{code:"P0001"}}
+     if(shouldDelete)return {data:null,error:{code:"P0001"}}
      detail={task_id:args.p_task,direction:args.p_direction,guestlist_entry_id:args.p_guestlist_entry,
       scheduled_at:args.p_scheduled_at.replace(".000Z","+00:00"),notify_at:args.p_notify_at.replace(".000Z","+00:00"),
       estimated_drive_minutes:args.p_estimated_drive_minutes,expected_km:String(args.p_expected_km)}
      if(label==="transport rejected")throw Error("Fixture transport exception")
      return {data:null,error:{code:"",message:"Gateway unavailable"}}
+    },
+    driverCleanup:()=>{
+     if(label==="transport lost during removal")throw Error("Removal interrupted")
+     return {data:label==="empty removal receipt"?null:{id:label==="mismatched removal receipt"?event:subject},error:null}
     },
     driverDetailsRead:()=>{
      if(label==="lookup unavailable")throw Error("Fixture reading failed")
@@ -325,3 +359,114 @@ test('briefing shares six slots between document and any photos; overage writes 
  assert.equal((await finalCrewActionResponse(post(id,{...fields,photos}),rejected.db,id)).status,422)
  assert.equal(rejected.calls.some(x=>['insert','update','delete','upload'].includes(x[0])),false)
 })
+
+test("Main task creation verifies additional recipient receipts and localizes an unconfirmed save",async()=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith("#createTask"))
+ const first=actorId,second=event
+ const fields={event_id:event,title:"Fixture task",user_id:[first,second,second]}
+ const row={id:event,task_id:subject,user_id:second}
+ for(const [locale,expected] of [
+  ["nl","Controleer Taken"],["fr","Vérifiez les tâches"],["en","Check Tasks"],["de","Prüfe die Aufgaben"],
+ ]){
+  for(const matched of [true,false]){
+   const f=fixture({
+    taskRecipients:[first,second],
+    taskCreate:()=>({data:subject,error:null}),
+    taskWrite:()=>({error:{code:"FETCH_ERROR"}}),
+    taskRead:()=>({data:matched?row:{...row,user_id:first},error:null}),
+   })
+   const request=post(id,fields)
+   request.headers.set("accept-language",locale)
+   const result=await finalCrewActionResponse(request,f.db,id)
+   const writes=f.calls.filter(([,name])=>name==="upt_assign_task")
+   assert.deepEqual(writes,[["rpc","upt_assign_task",{p_task:subject,p_user:second}]])
+   assert.deepEqual(f.calls.filter(([kind])=>kind==="eq"),[["eq","task_id",subject],["eq","user_id",second]])
+   assert.ok(!f.calls.some(([kind])=>kind==="delete"))
+   assert.equal(result.status,matched?200:409)
+   if(!matched){
+    const body=await result.json()
+    assert.equal(body.code,"task_save_unconfirmed")
+    assert.ok(body.error.includes(expected),locale)
+    assert.equal(result.headers.get("cache-control"),"private, no-store")
+   }
+  }
+ }
+})
+
+test("Driver trip does not plan or save against an unrelated or incomplete shift response",async()=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
+ const known={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ for(const driverShift of [{...known,id:event},{...known,event_id:"pending"},{...known,workplace_id:null},{...known,user_id:""}]){
+  const f=fixture({driverShift})
+  const request=post(id,{shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",
+   address:"Synthetic QA location",scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",manual_route_km:"12.5"})
+  assert.equal((await finalCrewActionResponse(request,f.db,id)).status,422)
+  assert.ok(!f.calls.some(row=>row[1]==="upt_create_assigned_task"||row[1]==="upt_set_driver_task_details"))
+ }
+})
+
+test("interrupted driver task creation is unconfirmed and never replayed",async t=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
+ const fields={shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",address:"Synthetic venue",
+  scheduled_at:"2026-07-18T20:30",manual_travel_minutes:"25",manual_route_km:"12.5"}
+ const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:{}}
+ for(const [label,taskCreate,status] of [
+  ["transport lost",()=>{throw Error("Fixture transport exception")},409],
+  ["service unavailable",()=>({data:null,error:{code:"FETCH_ERROR"}}),409],
+  ["no ID",()=>({data:null,error:null}),409],
+  ["wrong ID shape",()=>({data:{id:subject},error:null}),409],
+  ["definite validation rejection",()=>({data:null,error:{code:"22023"}}),422],
+ ]){
+  await t.test(label,async()=>{
+   const f=fixture({driverShift,taskCreate})
+   const result=await finalCrewActionResponse(post(id,fields),f.db,id)
+   assert.equal(result.status,status)
+   if(status===409)assert.equal((await result.json()).code,"driver_trip_unconfirmed")
+   assert.equal(f.calls.filter(x=>x[1]==="upt_create_assigned_task").length,1)
+   assert.equal(f.calls.some(x=>x[1]==="upt_set_driver_task_details"||x[0]==="delete"),false)
+  })
+ }
+})
+
+const billingRevision="2030-06-01T12:34:56.123456+00:00"
+const billingEnterprise="01234567"+String(97-1234567%97).padStart(2,"0")
+const billingProfile={singleton:true,updated_at:billingRevision,name:"Testvereniging",
+ street_address:"Voorbeeld 42",postal_code:"1000",city:"Brussel",country_code:"BE",
+ enterprise_number:billingEnterprise,vat_number:"BE"+billingEnterprise,peppol_endpoint:"0208:"+billingEnterprise}
+for(const [action,result,operation] of [
+ ["save",null,"insert"],["save",billingProfile,"update"],["approve",billingProfile,"update"],
+]){
+ test("native billing "+action+" writes only after a confirmed organisation revision",async()=>{
+  const selected="components/administration/billing-profile.tsx#"+action
+  const f=fixture({billingRead:()=>({data:result,error:null})})
+  const response=await finalAdminDetailsResponse(post(selected,{name:"Testvereniging",version:result?billingRevision:""}),f.db,selected)
+  assert.equal(response.status,200)
+  const writes=f.calls.filter(x=>x[0]==="insert"||x[0]==="update")
+  assert.equal(writes.length,1)
+  assert.deepEqual(writes[0].slice(0,2),[operation,"admin_billing_profile"])
+  if(action==="approve")assert.equal(writes[0][2].approved_by,actorId)
+  if(operation==="insert")assert.equal(writes[0][2].singleton,true)
+ })
+}
+for(const action of ["save","approve"]){
+ test("native billing "+action+" aborts a stalled revision read without a late write",async t=>{
+  const selected="components/administration/billing-profile.tsx#"+action
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const f=fixture({billingRead:signal=>{started.resolve(signal);return release.promise}})
+  t.mock.timers.enable({apis:["setTimeout"]})
+  try{
+   const pending=finalAdminDetailsResponse(post(selected,{name:"Testvereniging",version:billingRevision}),f.db,selected)
+   const transport=await started.promise
+   t.mock.timers.tick(6000)
+   const response=await pending
+   assert.equal(response.status,409)
+   assert.equal(response.headers.get("location"),null)
+   assert.equal((await response.json()).code,"platform_operation_unknown")
+   assert.equal(transport.aborted,true)
+   release.resolve({data:billingProfile,error:null})
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(f.calls.filter(x=>x[0]==="read"&&x[1]==="admin_billing_profile").length,1)
+   assert.equal(f.calls.some(x=>x[0]==="insert"||x[0]==="update"),false)
+  }finally{release.resolve();t.mock.timers.reset()}
+ })
+}

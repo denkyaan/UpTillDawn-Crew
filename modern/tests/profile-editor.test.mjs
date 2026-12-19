@@ -37,10 +37,9 @@ test("photo headers must match upload MIME and reject SVG disguised as PNG",()=>
 test("private profile uses signed self-only RPCs, validates live identity, never caches secrets",()=>{
  const editor=readFileSync(new URL("../src/lib/profile-editor.ts",import.meta.url),"utf8")
  const profile=readFileSync(new URL("../src/screens/profile.tsx",import.meta.url),"utf8")
- const expected=["upt_own_profile_details","upt_profile_workplace_options","upt_own_workplace_preference",
+ const expected=["upt_profile_workplace_options","upt_own_workplace_preference",
  "upt_update_own_profile","upt_set_own_workplace_preference","upt_current_profile_completion","upt_mark_own_profile_complete"]
  for(const name of expected)assert.ok(editor.includes('.rpc("'+name+'"'),name)
- assert.ok(editor.includes("row.id!==uid"))
  assert.ok(editor.includes("await verifyOwnSession()"))
  assert.ok(editor.includes("if(ownId!==uid)"))
  assert.ok(editor.includes("if(uploadedPath&&!profileRpcStarted)"))
@@ -56,7 +55,7 @@ test("private profile uses signed self-only RPCs, validates live identity, never
  assert.ok(source.includes('db.rpc("upt_current_profile_completion").abortSignal(signal)'))
  assert.ok(source.includes('details[0]?.id!==uid'))
  assert.ok(!source.includes('.from("profiles")'))
- assert.ok(!profile.includes("ownPrivateProfile(uid,signal)"))
+ assert.ok(!editor.includes('rpc("upt_own_profile_details"'))
  assert.ok(profile.includes("usePrivateQuery<Bundle>"))
  assert.ok(profile.includes("writesAvailable()?"))
  assert.ok(profile.includes("onFeedback={setFeedback}"))

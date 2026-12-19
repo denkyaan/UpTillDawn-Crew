@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {registerHooks} from 'node:module'
+import {createHash} from 'node:crypto'
+import {encode} from '../lib/migration/wire.ts'
+import {finalOperationsActionResponse} from '../modern/src/api/native-final-operations-actions.ts'
+
+const sources={
+ evidence:'app/(app)/portals/promotion/tasks/page.tsx',
+ reference:'app/(app)/portals/administration/promotion-discipline/page.tsx',
+}
+const paths=['app___app___portals__promotion__tasks__page','app___app___portals__administration__promotion-discipline__page']
+ .map(p=>new URL('../lib/migration/generated/'+p+'.ts',import.meta.url).href)
+const mocks={
+ 'server-only':'',
+ 'next/cache':'export const revalidatePath=value=>globalThis.promoMediaFixture.refresh.push(value)',
+ 'next/navigation':"export const redirect=path=>{throw Error('REDIRECT:'+path)}",
+ '@/lib/actions/auth':'export const getCurrentUser=async()=>globalThis.promoMediaFixture.user',
+ '@/lib/supabase/crew-server':'export const createClient=async()=>globalThis.promoMediaFixture.db',
+}
+const hook=registerHooks({resolve(id,context,next){
+ if(paths.includes(context.parentURL)&&Object.hasOwn(mocks,id))
+  return {url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true}
+ if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
+ return next(id,context)
+}})
+const [evidence,reference]=await Promise.all(paths.map(p=>import(p))).finally(()=>hook.deregister())
+
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [actor,subject,record,other]=[1,2,3,4].map(id)
+const bytes=new Uint8Array([255,216,255,217])
+const hash=createHash('sha256').update(bytes).digest('hex')
+const ok=data=>({data,error:null})
+function fixture({
+ status='IN PROGRESS',blocked=false,readId=subject,scope='promotion',
+ write='confirm',lookup='exact',admin=true,moderationResult=ok(null),uploadResult,
+}={}){
+ const sent=[],queries=[],refresh=[],uploads=[],removed=[]
+ const user={id:actor,approved:true,account_blocked:false,isOwner:false,realIsAdmin:admin}
+ const db={
+  auth:{getUser:async()=>ok({user:{id:actor}})},
+  rpc:async(name,args)=>{
+   if(name==='upt_current_session_context')return ok([{...user,role:admin?'admin':'staff',is_owner:false}])
+   if(name==='upt_is_admin')return ok(admin)
+   if(name==='upt_my_portal_assignments')return ok([{portal:'promotion',role:'promoter',approved:true,revoked_at:null}])
+   if(name==='upt_promotion_is_blocked')return ok(blocked)
+   sent.push([name,args])
+   if(name==='upt_admin_unblock_promotion'||name==='upt_admin_review_promotion_evidence'){
+    if(moderationResult instanceof Error)throw moderationResult
+    return moderationResult
+   }
+   if(write==='denied')return {data:null,error:{code:'42501'}}
+   if(write==='lost')return {data:null,error:{code:'FETCH_ERROR'}}
+   if(write==='bad')return ok('false')
+   return ok(name==='upt_start_promotion_task'?subject:record)
+  },
+  from(table){
+   const filters=[]
+   const q={select(){return q},eq(...args){filters.push(args);return q},
+    retry(enabled){assert.equal(enabled,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    async maybeSingle(){
+    queries.push([table,Object.fromEntries(filters)])
+    if(table==='task_assignments')return ok({id:readId,status,confirmed_at:null,portal_scope:scope})
+    if(lookup==='lost')return {data:null,error:{code:'FETCH_ERROR'}}
+    if(lookup==='none')return ok(null)
+    return ok({id:record,...Object.fromEntries(filters),...(lookup==='wrong'?{storage_path:'different'}:{})})
+   }}
+   return q
+  },
+  storage:{from(bucket){
+   assert.equal(bucket,'work-media')
+   return {async upload(path,input,options){uploads.push([path,options,input instanceof File?input.size:input.byteLength]);return uploadResult?uploadResult():ok({path})},
+    async remove(paths){removed.push(...paths);return ok([])}}
+  }},
+ }
+ return {db,user,sent,queries,refresh,uploads,removed}
+}
+async function execute(runtime,kind,f,outcome='confirmed',invalid=false,signal){
+ const actions=kind==='registerReference'?reference:evidence
+ const form=new FormData()
+ for(const [name,value] of Object.entries({assignment_id:subject,task_id:subject,status:'IN PROGRESS'}))
+  form.set(name,value)
+ if(kind!=='changePromotionTaskStatus')
+  form.set(kind==='registerReference'?'reference':'evidence',
+   new File([invalid?new Uint8Array([1,2,3,4]):bytes],'fixture.jpg',{type:'image/jpeg'}))
+ const install=()=>{
+  const key=sources[kind==='registerReference'?'reference':'evidence']+'#'+kind
+  const wire=new FormData()
+  wire.set('_id',key);wire.set('_args',JSON.stringify(encode([form],wire)))
+  return finalOperationsActionResponse(new Request('https://fixture.invalid/api/migration/actions',{
+   method:'POST',headers:{origin:'https://fixture.invalid','accept-language':'en'},body:wire,signal
+  }),f.db,key)
+ }
+ globalThis.promoMediaFixture=f
+ try{
+  if(runtime==='Next'){
+   if(outcome==='confirmed')await actions[kind](form)
+   else await assert.rejects(actions[kind](form),error=>error.name!=='AssertionError'&&
+     (outcome!=='unknown'||/niet bevestigd/.test(error.message)))
+   return
+  }
+  const r=await install()
+  assert.equal(r.status,outcome==='confirmed'?200:outcome==='unknown'&&kind!=='changePromotionTaskStatus'?409:422)
+  const json=await r.json()
+  if(outcome==='confirmed')assert.equal(json.refresh,true)
+  else assert.equal(json.refresh,undefined)
+ }finally{delete globalThis.promoMediaFixture}
+}
+
+for(const runtime of ['Next','Main']){
+ for(const kind of ['submitPromotionEvidence','registerReference']){
+  const referenceKind=kind==='registerReference'
+  test(runtime+' '+kind+' keeps potentially registered files and only accepts an exact recovered receipt',async()=>{
+   for(const [write,lookup,outcome] of [
+    ['confirm','none','confirmed'],['lost','exact','confirmed'],['bad','wrong','unknown'],
+    ['lost','lost','unknown'],['lost','none','unknown'],['denied','none','denied'],
+   ]){
+    const f=fixture({write,lookup})
+    await execute(runtime,kind,f,outcome)
+    assert.equal(f.uploads.length,1)
+    const [path,options,size]=f.uploads[0]
+    assert.equal(path.startsWith(actor+'/'+(referenceKind?'promotion-reference':'promotion')+'/'),true)
+    assert.equal(size,bytes.length)
+    assert.deepEqual(options,{contentType:'image/jpeg',upsert:false})
+    assert.deepEqual(f.sent,[[referenceKind?'upt_admin_register_promotion_reference':'upt_submit_promotion_evidence',
+     {[referenceKind?'p_task':'p_assignment']:subject,[referenceKind?'p_path':'p_storage_path']:path,p_sha256:hash}]])
+    if(write==='lost'||write==='bad')assert.deepEqual(f.queries.at(-1),[
+     referenceKind?'promotion_reference_media':'promotion_evidence',
+     {[referenceKind?'task_id':'assignment_id']:subject,[referenceKind?'created_by':'submitted_by']:actor,
+      storage_path:path,[referenceKind?'sha256':'evidence_sha256']:hash},
+    ])
+    assert.deepEqual(f.removed,runtime==='Next'&&outcome==='denied'?[path]:[])
+    assert.equal(f.refresh.length,runtime==='Next'&&outcome==='confirmed'?(referenceKind?2:1):0)
+   }
+  })
+ }
+ test(runtime+' promotion refuses to start a different, blocked, invalid or unconfirmed assignment',async()=>{
+  for(const [options,outcome,writes] of [
+   [{status:'NOT STARTED'},'confirmed',1],[{status:'NOT STARTED',write:'bad'},'unknown',1],
+   [{readId:other},'denied',0],[{blocked:null},'denied',0],[{blocked:true},'denied',0],
+   [{scope:'event_operations'},'denied',0],[{status:'DONE'},'denied',0],
+  ]){
+   const f=fixture(options)
+   await execute(runtime,'changePromotionTaskStatus',f,outcome)
+   assert.equal(f.sent.length,writes)
+   assert.deepEqual(f.uploads,[])
+  }
+ })
+ test(runtime+' invalid picture or blocked assignment never commits media',async()=>{
+  for(const [kind,options,invalid] of [
+   ['submitPromotionEvidence',{},true],['submitPromotionEvidence',{blocked:null},false],
+   ['submitPromotionEvidence',{readId:other},false],['registerReference',{},true],
+   ['registerReference',{admin:false},false],
+  ]){
+   const f=fixture(options)
+   await execute(runtime,kind,f,'denied',invalid)
+   assert.deepEqual(f.sent,[]);assert.deepEqual(f.uploads,[]);assert.deepEqual(f.removed,[])
+  }
+ })
+}
+
+test('media receipt stops waiting for a stalled write and reads once without replaying',async t=>{
+ const {promotionPhotoFields,promotionPhotoReceipt}=await import('../lib/promotion-action-receipt.ts')
+ t.mock.timers.enable({apis:['setTimeout']})
+ const expected=promotionPhotoFields(actor,subject,false,'scoped fixture',hash)
+ let ready,waiting,reads=0,writes=0
+ const started=new Promise(resolve=>{ready=resolve})
+ const result=promotionPhotoReceipt(()=>({
+  retry(enabled){assert.equal(enabled,false);return this},
+  abortSignal(signal){writes++;waiting=signal;ready();return new Promise(()=>{})},
+ }),()=>{reads++;return Promise.resolve(ok({id:record,...expected}))},expected)
+ await started
+ t.mock.timers.tick(8000)
+ assert.equal(await result,'confirmed')
+ assert.ok(waiting.aborted)
+ assert.deepEqual([writes,reads],[1,1])
+})
+
+for(const [action,rpc,fields,args] of [
+ ['unblock','upt_admin_unblock_promotion',{user:subject,reason:'Verified by administrator'},
+  {p_user:subject,p_reason:'Verified by administrator'}],
+ ['reviewEvidence','upt_admin_review_promotion_evidence',{evidence_id:subject,status:'verified',reason:'Verified by administrator'},
+  {p_evidence:subject,p_status:'verified',p_details:'Verified by administrator'}],
+]){
+ test('Next '+action+' refreshes only the two portal views after an exact confirmed update',async()=>{
+  for(const [moderationResult,confirmed] of [[ok(null),true],[ok(true),false],[{},false],
+   [new Error('lost response'),false],[{data:null,error:{code:'22023'}},false]]){
+   const f=fixture({moderationResult})
+   const form=new FormData()
+   for(const [key,value] of Object.entries(fields))form.set(key,value)
+   globalThis.promoMediaFixture=f
+   try{
+    if(confirmed)assert.deepEqual(await reference[action](form),{saved:true})
+    else await assert.rejects(reference[action](form),{cause:'promotion_moderation_unconfirmed'})
+    assert.deepEqual(f.sent,[[rpc,args]])
+    assert.deepEqual(f.refresh,confirmed?[
+     '/portals/administration/promotion-discipline','/admin/management/promotion-discipline',
+    ]:[])
+   }finally{delete globalThis.promoMediaFixture}
+  }
+ })
+}
+
+test('a late promotion photo never registers or removes media after deadline or closing',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const runtime of ['Next','Main'])for(const kind of ['submitPromotionEvidence','registerReference']){
+  let begin,release
+  const started=new Promise(resolve=>{begin=resolve})
+  const f=fixture({uploadResult:()=>new Promise(resolve=>{release=resolve;begin()})})
+  const controller=new AbortController()
+  const operation=execute(runtime,kind,f,'unknown',false,controller.signal)
+  await started
+  if(runtime==='Main')controller.abort()
+  else t.mock.timers.tick(22000)
+  await operation
+  release(ok({path:'late synthetic receipt'}))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.uploads.length,1)
+  assert.deepEqual(f.sent,[])
+  assert.deepEqual(f.removed,[])
+  assert.deepEqual(f.refresh,[])
+ }
+})
+
+test('an explicit storage refusal is not an unconfirmed promotion submission',async()=>{
+ for(const runtime of ['Next','Main'])for(const kind of ['submitPromotionEvidence','registerReference']){
+  const f=fixture({uploadResult:()=>({data:null,error:{code:'fixture_storage_refused'}})})
+  await execute(runtime,kind,f,'denied')
+  assert.equal(f.uploads.length,1)
+  assert.deepEqual(f.sent,[])
+  assert.deepEqual(f.removed,[])
+ }
+})

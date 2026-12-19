@@ -19,7 +19,7 @@ const {outputFiles:[bundle]}=await build({bundle:true,minify:true,absWorkingDir:
  plugins:[{name:'read-only-chat-fixture',setup(plugin){
   const mocks={
    'next/navigation':'export const useRouter=()=>({push(){},refresh(){}})',
-   '@/lib/crew-queue':'export const enqueue=()=>{throw Error("unexpected write")}; export const enqueueChatPhoto=enqueue',
+   '@/lib/crew-queue':'export const enqueueChatText=()=>{throw Error("unexpected write")}; export const enqueueChatPhoto=enqueueChatText',
    '@/lib/supabase/crew-client':`
     const labels={"${first}":"Fictief bericht A","${second}":"Fictief bericht B"}
     function q(table){

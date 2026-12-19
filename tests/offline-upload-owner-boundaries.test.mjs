@@ -8,8 +8,9 @@ test("the shared original offline upload queue rechecks ownership at every await
  assert.ok(source.includes("await verifyUploadOwner(s,userId);const {error}=await s.storage"))
  assert.ok(source.includes("await verifyUploadOwner(s,userId);const slash="))
  assert.ok(source.includes("await verifyUploadOwner(s,userId);\nconst {data:scanStatus"))
- for(const rpc of ["upt_attach_incident_photo","upt_send_chat_photo_message_operation_v2"])
-  assert.ok(source.includes("await ensureUploaded(upload,s,userId);await verifyUploadOwner(s,userId);const {error}=await s.rpc('"+rpc+"'"))
+ const uploadThenOwner="await ensureUploaded(upload,s,userId);await verifyUploadOwner(s,userId);"
+ assert.ok(source.includes(uploadThenOwner+"const {data:attached,error}=await s.rpc('upt_attach_incident_photo'"))
+ assert.ok(source.includes(uploadThenOwner+"const {data,error}=await s.rpc('upt_send_chat_photo_message_operation_v2'"))
  assert.ok(source.includes("error.message==='UPLOAD_SESSION_MISMATCH')throw error"))
 })
 

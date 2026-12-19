@@ -2,12 +2,18 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import {resolve} from 'node:path'
+import {browserEvidencePlan} from '../modern/tooling/chromium-source-evidence.mjs'
+const root=resolve(import.meta.dirname,'..')
+const port=39609,url='http://127.0.0.1:'+port
+const plan=browserEvidencePlan({root,fixture:'original-ordinary-drawer-closeout',bundleUrl:url+'/fixture.js',
+ tracked:['components/sales/ordinary-drawer-closeout.tsx','components/sales/ordinary-drawer-planner.tsx']})
 const id=n=>'f0000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const scope={eventId:id(1),workplaceId:null}
 const makeWindow=(n,station)=>({id:id(n),workplaceId:id(n+10),station,
  startsAt:'2026-10-25T02:05:00+02:00',endsAt:'2026-10-25T02:05:00+01:00'})
 const windows=[makeWindow(2,'merch'),makeWindow(3,'tokens')]
-const bundle=await build({stdin:{sourcefile:'fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
+const {outputFiles}=await build({outfile:'fixture.js',...plan.buildOptions,stdin:{sourcefile:'fixture.tsx',resolveDir:root,loader:'tsx',contents:`
  import React from 'react'
  import {createRoot} from 'react-dom/client'
  import {OrdinaryDrawerCloseout} from './components/sales/ordinary-drawer-closeout'
@@ -19,12 +25,14 @@ const bundle=await build({stdin:{sourcefile:'fixture.tsx',resolveDir:process.cwd
  createRoot(document.querySelector('main')).render(<OrdinaryDrawerCloseout scope={${JSON.stringify(scope)}}
    names={${JSON.stringify(Object.fromEntries(windows.map(w=>[w.workplaceId,'Desk '+w.station])))}} locale={page.searchParams.get('locale')} rpc={rpc}/>)
 `},jsx:'automatic',bundle:true,write:false,platform:'browser',define:{'process.env.NODE_ENV':'"production"'}})
+const evidence=plan.track(outputFiles)
+const bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
 const desks=windows.map(({workplaceId,station})=>({workplaceId,station}))
 let mode='missing',saved=null,writes=[],planCalls=[],changeCalls=[],active=[]
 let temporarilyFailList=false
 const server=createServer(async(req,res)=>{
- if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle.outputFiles[0].contents)}
- if(req.method!=='POST'){res.setHeader('content-type','text/html');return res.end('<!doctype html><meta name="viewport" content="width=device-width"><main></main><script src="/fixture.js"></script>')}
+ if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript; charset=utf-8');return res.end(bundle)}
+ if(req.method!=='POST'){res.setHeader('content-type','text/html; charset=utf-8');return res.end('<!doctype html><meta name="viewport" content="width=device-width"><main></main><script src="/fixture.js"></script>')}
  let body='';for await(const chunk of req)body+=chunk
  const {name,args}=JSON.parse(body)
  const output=(data,error=null)=>res.end(JSON.stringify({data,error}))
@@ -89,14 +97,14 @@ const labels={
 }
 let browser
 try{
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
- const url='http://127.0.0.1:'+server.address().port
+ await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve))
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[load,review,,missing,open,stored,confirm]] of Object.entries(labels))for(const mobile of [false,true]){
   const context=await browser.newContext({viewport:{width:mobile?390:1280,height:800},hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'})
   try{
    await context.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort())
    const page=await context.newPage()
+   await evidence?.start(page)
    await page.addInitScript(()=>{
     const schedule=window.setTimeout.bind(window)
     window.setTimeout=(fn,milliseconds,...args)=>schedule(fn,milliseconds===7000?100:milliseconds,...args)
@@ -172,8 +180,10 @@ try{
    assert.equal(changeCalls.length,3,'A timed-out read never resends an acknowledged change')
    assert.equal(await select.locator('option[value="'+changeCalls[1].p_change+'"]').count(),0)
    assert.equal(page.url(),route)
+   await evidence?.finish(page)
    console.log('PASS ordinary drawer',locale,mobile?'mobile':'desktop')
   }finally{await context.close()}
  }
+ evidence?.write()
  console.log('Ordinary drawer closeout browser: 8/8')
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

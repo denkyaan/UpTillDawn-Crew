@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
 import * as workspace from '../lib/events/event-artist-workspace.ts'
+import * as receipts from '../lib/administration/platform-operation-receipts.ts'
 import * as performance from '../lib/administration/booking-performance-time.ts'
 
 const source=readFileSync(new URL('../app/(app)/portals/administration/modules/artists/new/page.tsx',import.meta.url),'utf8')
@@ -21,16 +22,17 @@ function fixture({user={},event,agency,booking}={}){
  const results={
   events:event??{data:{id:EVENT}},
   admin_counterparties:agency??{data:{id:AGENCY,kind:'supplier'}},
-  admin_artist_bookings:booking??{data:{id:BOOKING}},
+  admin_artist_bookings:booking??null,
  }
  const db={from(table){
   assert.ok(Object.hasOwn(results,table),table)
   const q={
    select(fields){q.fields=fields;return q},
    eq(field,id){assert.equal(field,'id');reads.push([table,q.fields,id]);return q},
-   async maybeSingle(){return results[table]},
+   async maybeSingle(){return table==='admin_artist_bookings'?booking??{data:{id:writes.at(-1)?.id},error:null}:results[table]},
+   retry(enabled){assert.equal(enabled,false);return q},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
    insert(row){assert.equal(table,'admin_artist_bookings');writes.push(JSON.parse(JSON.stringify(row)));return q},
-   async single(){return results[table]},
   }
   return q
  }}
@@ -38,6 +40,7 @@ function fixture({user={},event,agency,booking}={}){
  runInNewContext(js,{exports,require(name){
   if(name==='@/lib/events/event-artist-workspace')return workspace
   if(name==='@/lib/administration/booking-performance-time')return performance
+  if(name==='@/lib/administration/platform-operation-receipts')return receipts
   if(name==='@/lib/administration/page-access')return {administrationPageAccess:async role=>{
    assert.equal(role,'effective')
    return {ok:true,user:{role:'administration',realIsAdmin:false,approved:true,...user},db}
@@ -55,15 +58,16 @@ function fixture({user={},event,agency,booking}={}){
 const failure={error:{message:'unavailable'}}
 test('contract draft saves once with optional fields absent and opens the agreement in Administration',async()=>{
  const x=fixture()
- await assert.rejects(x.run(),{message:BASE+'/'+BOOKING+'/agreement'})
+ await assert.rejects(x.run(),error=>error instanceof Navigation&&error.path===BASE+'/'+x.writes[0].id+'/agreement')
  assert.deepEqual(x.reads,[['events','id',EVENT]])
- assert.deepEqual(x.writes,[{artist_name:'Fixture DJ',event_id:EVENT,agency_contact_id:null,fee_amount:null,
+ assert.match(x.writes[0].id,/^[a-f0-9-]{36}$/)
+ assert.deepEqual(x.writes,[{id:x.writes[0].id,artist_name:'Fixture DJ',event_id:EVENT,agency_contact_id:null,fee_amount:null,
   performance_at:null,rider_notes:null,internal_notes:null,status:'enquiry',currency:'EUR'}])
  assert.ok(x.invalidations.includes('/portals/administration/modules/contracts'))
 })
 for(const kind of ['supplier','both'])test('accepts '+kind+' agency and stores canonical IDs and the UTC performance time',async()=>{
  const x=fixture({agency:{data:{id:AGENCY,kind}}})
- await assert.rejects(x.run({agency_contact_id:AGENCY.toUpperCase(),fee_amount:'125.50',performance_at:'2026-12-11T22:30:00+01:00'}),{message:BASE+'/'+BOOKING+'/agreement'})
+ await assert.rejects(x.run({agency_contact_id:AGENCY.toUpperCase(),fee_amount:'125.50',performance_at:'2026-12-11T22:30:00+01:00'}),error=>error instanceof Navigation&&error.path===BASE+'/'+x.writes[0].id+'/agreement')
  assert.deepEqual(x.reads.slice(-1),[['admin_counterparties','id,kind',AGENCY]])
  assert.equal(x.writes.length,1)
  assert.equal(x.writes[0].agency_contact_id,AGENCY)
@@ -98,7 +102,7 @@ test('unavailable event prevents contract creation without loading the agency',a
  assert.equal(x.writes.length,0)
 })
 test('failed save does not invalidate caches or navigate to a nonexistent agreement',async()=>{
- const x=fixture({booking:failure})
+ const x=fixture({booking:{error:{code:'42501'}}})
  await assert.rejects(x.run(),{message:'Booking could not be saved'})
  assert.equal(x.writes.length,1)
  assert.equal(x.invalidations.length,0)
@@ -109,3 +113,12 @@ test('Admin event submission rejects a different event before any queries',async
  assert.equal(x.reads.length,0)
  assert.equal(x.writes.length,0)
 })
+
+for(const receipt of [{data:{id:BOOKING},error:null},{data:null,error:null},failure]){
+ test('original booking keeps an unknown receipt distinct and does not reload',async()=>{
+  const x=fixture({booking:receipt})
+  await assert.rejects(x.run(),error=>error instanceof receipts.PlatformOperationFailure&&error.kind==='unknown')
+  assert.equal(x.writes.length,1)
+  assert.equal(x.invalidations.length,0)
+ })
+}

@@ -24,6 +24,27 @@ const alpha=incident('6ebe57fe-949f-4e31-bb5f-da5b0456de88',one,'Synthetic incid
 const bravo={...incident('482657fe-949f-4e31-bb5f-da5b0456de88',two,'Synthetic incident Bravo'),
  category:'technical',urgency:'high',created_at:'2034-01-02T18:35:00Z',acknowledged_at:'2034-01-02T18:41:00Z'}
 const metadata={nl:'Technisch · Hoog',fr:'Technique · Élevée',en:'Technical · High',de:'Technisch · Hoch'}
+const emergencyDeadlineOnly=process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_ONLY==='1'
+const listDeadlineOnly=process.env.UPT_INCIDENT_LIST_DEADLINE_ONLY==='1'
+const contextDeadlineOnly=process.env.UPT_INCIDENT_CONTEXT_DEADLINE_ONLY==='1'
+const deadlineBefore=process.env.UPT_INCIDENT_LIST_DEADLINE_BEFORE==='1'||process.env.UPT_INCIDENT_EMERGENCY_DEADLINE_BEFORE==='1'
+const replayReceipt=process.env.UPT_INCIDENT_REPLAY_RECEIPT==='1'
+const removeAttachmentOnly=replayReceipt||process.env.UPT_INCIDENT_REMOVE_ATTACHMENT==='1'
+const queueRetry={nl:'Opnieuw proberen',fr:'Réessayer',en:'Retry',de:'Erneut versuchen'}
+const attachmentCopy={
+ nl:['Bijlage verwijderen','De melding kon niet worden bewaard','Melding op dit toestel bewaard'],
+ fr:['Retirer la pièce jointe','Le signalement n’a pas pu être enregistré','Signalement enregistré sur cet appareil'],
+ en:['Remove attachment','The report could not be saved','Report saved on this device'],
+ de:['Anhang entfernen','Die Meldung konnte nicht gespeichert werden','Meldung auf diesem Gerät gespeichert'],
+}
+const malformedHelpOnly=process.env.UPT_INCIDENT_MALFORMED_HELP==='1'
+const malformedHelpBefore=malformedHelpOnly&&process.env.UPT_INCIDENT_MALFORMED_HELP_BEFORE==='1'
+const malformedEmergencyOnly=process.env.UPT_INCIDENT_MALFORMED_EMERGENCY==='1'
+const malformedEmergencyBefore=process.env.UPT_INCIDENT_MALFORMED_EMERGENCY_BEFORE==='1'
+const emergencyContact='Synthetic first-aid desk'
+const emergencyRow=event_id=>({event_id,emergency_number:'112',first_aid_contact:emergencyContact,
+ security_contact:null,assembly_point:null,procedure:null,updated_at:'2026-01-01T00:00:00Z'})
+const mediaPartialOnly=process.env.UPT_INCIDENT_MEDIA_PARTIAL_ONLY==='1'
 const mediaDeadlineOnly=process.env.UPT_INCIDENT_MEDIA_DEADLINE_ONLY==='1'
 const mediaBefore=process.env.UPT_INCIDENT_MEDIA_BEFORE==='1'
 const priorTargetOnly=process.env.UPT_INCIDENT_TARGET_BEFORE==='1', targetOnly=process.env.UPT_INCIDENT_TARGET_ONLY==='1'||priorTargetOnly
@@ -49,22 +70,26 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'incident-read-recovery-routed',
- tracked:['app/(app)/incidents/page.tsx'],
+ tracked:['app/(app)/incidents/page.tsx',...(contextDeadlineOnly?['modern/src/original/incident-access-redirect.tsx']:[]),...(replayReceipt?['lib/crew-queue.ts']:[])],
 }):null
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const before=process.env.UPT_INCIDENT_RECOVERY_BEFORE==='1'
  for(const [locale,retry] of Object.entries(labels)){
-  await Promise.all((before?[false]:[false,true]).map(async mobile=>{
+  if((deadlineBefore||malformedEmergencyBefore||malformedHelpBefore)&&locale!=='nl')continue
+  await Promise.all((before||deadlineBefore||malformedEmergencyBefore||malformedHelpBefore?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,timezoneId:'America/New_York',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage='', noContext=false, targetCase='', mediaError='', mediaHeld=false
+    let role='admin', outage='', noContext=false, targetCase='', mediaError='', mediaMissing='', mediaHeld=false
+    let contextMode='',guardReads=0,eventContextReads=0
+    let holdIncidentList=false, holdEmergency=false, emergencyState='known', malformedHelp=''
     const targetReads=[],signedBatches=[]
-    const writes=[]
+    const writes=[], replays=[]
+    let incidentReceipt=null
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     const shift={id:'fixture-shift',event_id:two,workplace_id:workplace,scheduled_start:'2025-01-01T00:00:00Z',
      scheduled_end:'2034-01-02T00:00:00Z',events:{name:'Synthetic Beta'},workplaces:{name:'Fixture post B'}}
@@ -73,24 +98,51 @@ try{
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(replayReceipt&&key==='upt_sync_operation'&&method==='POST'){
+      replays.push(r.request().postDataJSON())
+      return r.fulfill({status:200,body:JSON.stringify(incidentReceipt),contentType:'application/json',headers})
+     }
      if(loc.pathname==='/storage/v1/object/sign/incident-photos'&&method==='POST'){
       const {paths,expiresIn}=r.request().postDataJSON()
       assert.equal(expiresIn,300)
       assert.ok(paths.length<=50&&paths.length===new Set(paths).size)
       signedBatches.push(paths)
       if(mediaHeld)return
-      return r.fulfill({status:200,json:paths.map(path=>({path,signedURL:'/object/sign/incident-photos/'+path,...(path===mediaError?{error:'PRIVATE media'}:{})})),headers})
+      return r.fulfill({status:200,json:paths.filter(path=>path!==mediaMissing).map(path=>({path,signedURL:'/object/sign/incident-photos/'+path,...(path===mediaError?{error:'PRIVATE media'}:{})})),headers})
      }
      if(loc.pathname.startsWith('/storage/v1/object/sign/incident-photos/')&&method==='GET')
       return r.fulfill({status:200,body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRysAAAAASUVORK5CYII=','base64'),contentType:'image/png',headers})
      const exact=loc.searchParams.get('id')
+     if(contextDeadlineOnly&&key==='events'&&loc.searchParams.get('select')==='id'&&loc.searchParams.has('start_at')&&loc.searchParams.has('end_at')){
+      guardReads++
+      if(contextMode==='guard-holds')return
+      if(contextMode==='guard-null')return r.fulfill({status:200,body:'null',contentType:'application/json',headers})
+     }
+     if(contextDeadlineOnly&&key==='events'&&loc.searchParams.get('select')==='id,name,address'){
+      eventContextReads++
+      if(contextMode==='page-holds')return
+     }
+     if(malformedHelp===key&&(key!=='events'||loc.searchParams.get('select')==='id,name,address')&&
+       (key!=='responsible_assignments'||loc.searchParams.get('select')==='event_id,workplace_id')&&
+       (key!=='shifts'||loc.searchParams.get('select')?.includes('events(name),workplaces(name)'))){
+      const payload=key==='upt_current_work_context'||key==='events'?'null':'[null]'
+      return r.fulfill({status:200,body:payload,contentType:'application/json',headers})
+     }
      if(outage==='shifts'&&key==='shifts'&&loc.searchParams.get('select')?.includes('events(name),workplaces(name)'))
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(outage==='events'&&key==='events'&&loc.searchParams.get('select')==='id,name,address')
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(['responsible_assignments','event_emergency_information'].includes(outage)&&key===outage)
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     if(holdEmergency&&key==='event_emergency_information')return
+     if(malformedEmergencyOnly&&key==='event_emergency_information'){
+      if(emergencyState==='missing')return r.fulfill({status:200,body:'null',contentType:'application/json',headers})
+      const rows=emergencyState==='broken'?[null]:emergencyState==='empty'?[]:[
+       emergencyRow(one),emergencyRow(two)]
+      return r.fulfill({status:200,json:rows,headers})
+     }
      if(key==='incidents'){
+      if(holdIncidentList&&loc.searchParams.get('order')==='created_at.desc')return
       const incoming=loc.searchParams.get('event_id')
       if(outage==='incidents')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
       if(targetCase&&loc.searchParams.get('order')==='id.asc'){
@@ -125,7 +177,8 @@ try{
       key==='upt_current_work_context'&&role!=='admin'&&!noContext?[{...shift,shift_id:shift.id,event_name:'Synthetic Beta',workplace_name:'Fixture post B'}]:
       key==='shifts'&&role!=='admin'?[shift]:
       key==='responsible_assignments'?[{event_id:two,workplace_id:workplace}]:
-      key==='events'?matching:[]
+      key==='events'?matching:
+      key==='event_emergency_information'&&emergencyDeadlineOnly?[emergencyRow(one),emergencyRow(two)]:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
     })
@@ -153,6 +206,7 @@ try{
      assert.equal(page.url(),target)
      assert.doesNotMatch(await panel.textContent(),/PRIVATE/)
      outage=''
+     contextMode=''
      await evidence?.finish(page)
      await evidence?.start(page)
      await touch(link)
@@ -162,6 +216,220 @@ try{
     }
     const target=origin+'/incidents'+query
     const office=origin+'/portals/administration/modules/incidents'+query+'&help=1'
+    if(contextDeadlineOnly){
+     role='staff'
+     const history=()=>page.evaluate(()=>location.pathname+location.search)
+     for(const mode of ['guard-holds','guard-null','page-holds']){
+      contextMode=mode
+      const previousReads=guardReads,previousContext=eventContextReads
+      await start(target)
+      if(mode==='page-holds')await recover(target,'context')
+      else{await online(target);await evidence?.finish(page)}
+      assert.equal(await history(),'/incidents'+query)
+      assert.ok(guardReads>previousReads,'the routed Original precheck ran')
+      assert.ok(eventContextReads>previousContext,'the authoritative page actually ran')
+     }
+     assert.deepEqual(writes,[])
+     console.log('PASS routed incidents recover unknown precheck and page scope without redirect',locale,mobile?'mobile':'desktop')
+     return
+    }
+    if(removeAttachmentOnly){
+     role='staff'
+     const formUrl=origin+'/incidents'
+     await start(formUrl)
+     const form=page.locator('form').filter({has:page.locator('[data-action="incident-submit"]')})
+     const input=form.locator('input[type="file"]'), message=form.locator('textarea[name="message"]')
+     const submit=form.locator('[data-action="incident-submit"]')
+     const [remove,failed,saved]=attachmentCopy[locale]
+     const removeButton=form.getByRole('button',{name:remove,exact:true})
+     const fixtureText='Synthetic report: remove unusable attachment'
+     await message.fill(fixtureText)
+     await form.locator('select[name="urgency"]').selectOption('high')
+     await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false}))
+     assert.equal(await removeButton.count(),0)
+     await input.setInputFiles({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)})
+     await touch(submit)
+     await form.getByRole('status').filter({hasText:failed}).waitFor()
+     assert.equal(await message.inputValue(),fixtureText)
+     await touch(removeButton)
+     assert.equal(await input.evaluate(el=>el.files.length),0)
+     assert.equal(await input.evaluate(el=>el===document.activeElement),true)
+     assert.equal(await message.inputValue(),fixtureText)
+     assert.equal(await form.locator('select[name="urgency"]').inputValue(),'high')
+     assert.equal(await removeButton.count(),0)
+     await touch(submit)
+     await form.getByRole('status').filter({hasText:saved}).waitFor()
+     const readQueue=()=>page.evaluate(()=>new Promise((resolve,reject)=>{
+      const req=indexedDB.open('uptilldawn-operations',2)
+      req.onerror=()=>reject(req.error)
+      req.onsuccess=()=>{
+       const db=req.result, tx=db.transaction(['operations','uploads'])
+       const a=tx.objectStore('operations').getAll(), b=tx.objectStore('uploads').getAll()
+       tx.onerror=()=>reject(tx.error)
+       tx.oncomplete=()=>{db.close();resolve([a.result,b.result])}
+      }
+     }))
+     const [operations,uploads]=await readQueue()
+     assert.deepEqual(uploads,[])
+     assert.equal(operations.length,1)
+     assert.equal(operations[0].userId,actorId)
+     assert.equal(operations[0].type,'incident')
+     assert.deepEqual(operations[0].payload,{event_id:two,workplace_id:workplace,message:fixtureText,
+      category:'general',urgency:'high',people_involved:''})
+     assert.equal(await message.inputValue(),'')
+     assert.equal(page.url(),formUrl)
+     assert.deepEqual(writes,[])
+     if(replayReceipt){
+      const [original]=operations
+      const expected={p_id:original.id,p_type:'incident',p_payload:original.payload}
+      const attention=page.locator('[data-sync-state="error"]')
+      const retryButton=attention.getByRole('button',{name:queueRetry[locale],exact:true})
+      assert.deepEqual(replays,[])
+      await page.evaluate(()=>{
+       Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true})
+       window.dispatchEvent(new Event('online'))
+      })
+      await retryButton.waitFor()
+      assert.deepEqual(replays,[expected])
+      const [retained]=await readQueue()
+      assert.deepEqual(retained.map(({id,payload,attempts})=>({id,payload,attempts})),[
+       {id:original.id,payload:original.payload,attempts:1},
+      ])
+      incidentReceipt={id:bravo.id}
+      await touch(retryButton)
+      await attention.waitFor({state:'hidden'})
+      await page.locator('[data-sync-state]').waitFor({state:'hidden'})
+      assert.deepEqual(replays,[expected,expected])
+      assert.deepEqual(await readQueue(),[[],[]])
+      assert.equal(page.url(),formUrl)
+     }
+     await evidence?.finish(page)
+     console.log(replayReceipt?'PASS routed incident retains unknown receipt and retries the same operation':'PASS routed incident attachment removal preserves draft and queues exactly one text report',locale,mobile?'mobile':'desktop')
+     return
+    }
+    if(malformedHelpOnly){
+     const promotion=origin+'/portals/promotion/help'
+     const scenarios=malformedHelpBefore?[['staff',target,'incidents','list'],['staff',promotion,'upt_current_work_context','context']]:
+      [['staff',target,'incidents','list'],['admin',office,'incidents','list'],['staff',promotion,'incidents','list'],
+       ['staff',promotion,'upt_current_work_context','context'],['staff',promotion,'shifts','context'],['admin',office,'events','context']]
+     for(const [activeRole,base,relation,kind] of scenarios){
+      role=activeRole
+      malformedHelp=relation
+      await start(base)
+      const warning=page.locator('[data-incident-read-retry="'+kind+'"]')
+      if(malformedHelpBefore){
+       await assert.rejects(warning.waitFor({timeout:3000}),{name:'TimeoutError'})
+       console.log('REPRO: malformed successful Help read has no retry',relation)
+       continue
+      }
+      try{await warning.waitFor()}catch(error){throw new Error('Missing retry for '+relation+' on '+base+' ('+await page.locator('main').first().textContent().catch(()=>null)+')',{cause:error})}
+      if(kind==='list'&&activeRole==='staff')await page.getByLabel(intakeLabels[locale][3],{exact:true}).waitFor()
+      assert.equal(page.url(),base)
+      malformedHelp=''
+      await touch(warning.getByRole('link',{name:retry,exact:true}))
+      await online(base)
+      assert.equal(await warning.count(),0)
+      await evidence?.finish(page)
+     }
+     assert.deepEqual(writes,[])
+     if(!malformedHelpBefore)console.log('PASS malformed Help reads recover without changing portals',locale,mobile?'mobile':'desktop')
+     return
+    }
+    if(malformedEmergencyOnly){
+     const promotion=origin+'/portals/promotion/help'
+     const scenarios=malformedEmergencyBefore?[['staff',target]]:[['staff',target],['staff',promotion],['admin',office]]
+     for(const [activeRole,base] of scenarios){
+      role=activeRole
+      for(const value of ['missing','broken']){
+       emergencyState=value
+       await start(base)
+       const warning=page.locator('[data-incident-read-retry="emergency"]')
+       if(malformedEmergencyBefore){
+        await assert.rejects(warning.waitFor({timeout:4000}),{name:'TimeoutError'})
+        assert.equal(page.url(),base)
+        console.log('REPRO: missing emergency payload gives no same-route retry')
+        return
+       }
+       await warning.waitFor()
+       await list.waitFor()
+       if(activeRole==='staff')await page.getByLabel(intakeLabels[locale][3],{exact:true}).waitFor()
+       assert.equal(page.url(),base)
+       emergencyState=value==='missing'?'empty':'known'
+       await touch(warning.getByRole('link',{name:retry,exact:true}))
+       await warning.waitFor({state:'detached'})
+       if(emergencyState==='known')await page.getByText(emergencyContact,{exact:true}).waitFor()
+       assert.equal(page.url(),base)
+       await evidence?.finish(page)
+      }
+     }
+     assert.deepEqual(writes,[])
+     console.log('PASS malformed emergency response preserves forms and same-route recovery',locale,mobile?'mobile':'desktop')
+     return
+    }
+    if(listDeadlineOnly||emergencyDeadlineOnly){
+     await page.clock.install()
+     const scenarios=[['staff',target],['admin',office]]
+     for(const [activeRole,base] of (deadlineBefore?scenarios.slice(0,1):scenarios)){
+      role=activeRole
+      holdIncidentList=!emergencyDeadlineOnly
+      holdEmergency=emergencyDeadlineOnly
+      const started=page.waitForRequest(r=>{
+       const u=new URL(r.url())
+       if(emergencyDeadlineOnly)return u.pathname==='/rest/v1/event_emergency_information'
+       return u.pathname==='/rest/v1/incidents'&&u.searchParams.get('order')==='created_at.desc'
+      })
+      await start(base)
+      await started
+      await page.clock.fastForward(deadlineBefore?22000:6500)
+      const pending=page.locator('[data-incident-read-retry="'+(emergencyDeadlineOnly?'emergency':'list')+'"]')
+      if(deadlineBefore){
+       await assert.rejects(pending.waitFor({timeout:2200}),{name:'TimeoutError'})
+       assert.equal(await list.count(),0)
+       console.log('REPRO held '+(emergencyDeadlineOnly?'emergency information':'incident list')+' has no same-route retry')
+       return
+      }
+      await pending.waitFor()
+      if(activeRole==='staff')await page.getByLabel(intakeLabels[locale][3],{exact:true}).waitFor()
+      if(emergencyDeadlineOnly){
+       await online(base)
+       assert.equal(await page.getByText(emergencyContact,{exact:true}).count(),0)
+      }else assert.equal(await list.count(),0)
+      assert.equal(page.url(),base)
+      holdIncidentList=false
+      holdEmergency=false
+      await touch(pending.getByRole('link',{name:retry,exact:true}))
+      await online(base)
+      if(emergencyDeadlineOnly)await page.getByText(emergencyContact,{exact:true}).waitFor()
+      assert.equal(await pending.count(),0)
+      assert.deepEqual(writes,[])
+      await evidence?.finish(page)
+      console.log('PASS stalled '+(emergencyDeadlineOnly?'emergency information':'incident list')+' keeps appropriate controls available',activeRole,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
+    if(mediaPartialOnly){
+     for(const [activeRole,base] of [['staff',target],['admin',office]]){
+      role=activeRole;targetCase='older'
+      for(const problem of ['error','missing']){
+       mediaError=problem==='error'?olderPhoto:''
+       mediaMissing=problem==='missing'?olderPhoto:''
+       await goto(base)
+       await list.waitFor()
+       await page.locator('img[src*="'+recentPhoto+'"]').first().waitFor()
+       assert.equal(await list.locator('img').count(),0)
+       const recover=page.locator('[data-incident-media-retry]').getByRole('link',{name:retry,exact:true})
+       await recover.waitFor({timeout:4000})
+       mediaError='';mediaMissing=''
+       await touch(recover)
+       await list.locator('img').waitFor()
+       assert.equal(await recover.count(),0)
+       assert.equal(page.url(),base)
+       assert.deepEqual(writes,[])
+       console.log('PASS partial incident photos retain available images and offer same-page recovery',problem,activeRole,locale,mobile)
+      }
+     }
+     return
+    }
     if(!before&&!priorTargetOnly){
      await page.clock.install()
      for(const [activeRole,base] of [['staff',target],['admin',office]]){

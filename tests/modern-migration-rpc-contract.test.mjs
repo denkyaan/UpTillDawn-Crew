@@ -5,10 +5,17 @@ import {readFileSync} from "node:fs"
 const file=p=>readFileSync(p,"utf8")
 const metadata=JSON.parse(file("modern/scripts/rpc-reference.json"))
 test("all candidate RPCs are review-allowlisted without live credentials",()=>{
- assert.equal(metadata.requiredPublicRpcNames.length,194)
- assert.equal(new Set(metadata.requiredPublicRpcNames).size,194)
+ assert.equal(metadata.requiredPublicRpcNames.length,196)
+ assert.equal(new Set(metadata.requiredPublicRpcNames).size,196)
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_god_sql_diagnostics'))
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_own_register_staff_operational'))
+ assert.ok(metadata.requiredPublicRpcNames.includes('upt_create_qr_resource'))
+ const qrMigration=file('supabase/migrations/20260928072444_platform_operations_intelligence.sql')
+ const qrCreation=qrMigration.slice(qrMigration.indexOf('create or replace function public.upt_create_qr_resource('),
+   qrMigration.indexOf('create or replace function public.upt_resolve_qr_resource('))
+ assert.match(qrCreation,/not public\.upt_is_approved\(\).*not public\.upt_is_admin\(v_actor\)/)
+ assert.match(qrCreation,/w\.event_id=p_event/)
+ assert.match(qrCreation,/revoke all on function public\.upt_create_qr_resource\([^)]*\) from public,anon/)
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_update_inventory_asset_form'))
  for(const rpc of ['upt_admin_pending_profiles','upt_admin_profiles'])
   assert.ok(metadata.requiredPublicRpcNames.includes(rpc),'Existing Admin-only personnel read must be explicitly reviewed: '+rpc)
@@ -50,11 +57,12 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
   assert.ok(metadata.requiredPublicRpcNames.includes(name),'Megabundle SQL RPC needs explicit audit: '+name)
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_set_admin_role_mode'),'Maker portal switching requires signed DB role-mode RPC')
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_is_admin'), 'Every native admin write must recheck original admin RPC')
+ assert.ok(metadata.requiredPublicRpcNames.includes('upt_shift_change_requests'),'Exact shift decision confirmation uses the signed request view')
  assert.ok(metadata.requiredPublicRpcNames.includes('upt_guestlist_import'), 'Original guestlist SQL RPC must be reviewed before native import')
  for(const rpc of ['upt_push_public_key','upt_notification_badge_count'])
   assert.ok(metadata.requiredPublicRpcNames.includes(rpc),'Original push read RPC needs an explicit native migration review: '+rpc)
  const out=JSON.parse(execFileSync(process.execPath,["modern/scripts/rpc-contract.mjs"],{encoding:"utf8"}))
- assert.equal(out.sourceRpcCount,194)
+ assert.equal(out.sourceRpcCount,196)
  assert.deepEqual(out.unreviewedRpc,[])
  assert.deepEqual(out.noLongerReferenced,[])
  assert.equal(out.liveDatabaseVerifiedInCi,false)
@@ -63,7 +71,7 @@ test("all candidate RPCs are review-allowlisted without live credentials",()=>{
 test("Production-missing session contract is recorded and cannot be silently released",()=>{
  assert.deepEqual(metadata.lastObserved.production.missing,["upt_current_session_context"])
  assert.deepEqual(metadata.lastObserved.mainQa.missing,[])
- for(const rpc of ['upt_god_open_error_report','upt_god_error_report_resolve_verified','upt_administration_save_located_event_draft','upt_update_inventory_asset_form','upt_admin_pending_profiles','upt_admin_profiles','upt_admin_set_responsible_assignment','upt_visible_operational_profiles','upt_own_register_admin_report','upt_own_register_admin_review_page']){
+ for(const rpc of ['upt_create_qr_resource','upt_god_open_error_report','upt_god_error_report_resolve_verified','upt_administration_save_located_event_draft','upt_update_inventory_asset_form','upt_admin_pending_profiles','upt_admin_profiles','upt_admin_set_responsible_assignment','upt_visible_operational_profiles','upt_own_register_admin_report','upt_own_register_admin_review_page']){
   const pending=metadata.pendingLiveCatalogReverification.find(x=>x.rpc===rpc)
   assert.ok(pending,rpc)
   assert.equal(pending.mainQaVerified,false)

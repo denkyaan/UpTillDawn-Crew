@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
+import {resolve} from 'node:path'
+import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {chromium} from 'playwright'
 
 const port=55469, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
@@ -29,6 +31,7 @@ const words={
  en:['This Belgian time does not exist when the clocks move forward.','Which occurrence?','Check current times','This time is already saved.'],
  de:['Diese belgische Uhrzeit gibt es wegen der Sommerzeitumstellung nicht.','Welches Vorkommen?','Aktuelle Zeiten prüfen','Diese Zeit ist bereits gespeichert.'],
 }
+const evidence=observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'time-correction-recovery'})
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -44,9 +47,9 @@ try{
     sessionRow(autumn,'2026-10-24T20:00:00Z','2026-10-25T05:30:00Z')]
    const breaks=[{...sessionRow(pause,'2026-07-12T19:00:00Z','2026-07-12T19:30:00Z'),work_session_id:summer}]
    const writes=[],reads=[]
-   let lost=false,wrongRow=false
+   let lost=false,wrongRow=false,invalidCalendar=false
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,OPTIONS',
-    'access-control-expose-headers':'Retry-After','retry-after':'0'}
+    'access-control-expose-headers':'Retry-After, Content-Range','retry-after':'0'}
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -59,13 +62,13 @@ try{
      assert.ok(row)
      writes.push(input)
      row[input.p_field_name]=input.p_corrected_value
-     return lost?r.fulfill({status:503,json:{message:'PRIVATE diagnostic'},headers}):r.fulfill({status:200,json:correction,headers})
+     return lost&&!mobile?r.fulfill({status:503,json:{message:'PRIVATE diagnostic'},headers}):r.fulfill({status:200,json:lost?'00000000-0000-0000-0000-000000000000':correction,headers})
     }
     const matchId=loc.searchParams.get('id')
     if(matchId&&['work_sessions','break_sessions'].includes(key)){
      reads.push([key,matchId])
      const row=[...sessions,...breaks].find(row=>'eq.'+row.id===matchId)
-     return r.fulfill({status:200,json:[wrongRow?{...row,id:id(99)}:row],headers})
+     return r.fulfill({status:200,json:[wrongRow?{...row,id:id(99)}:invalidCalendar?{...row,started_at:'2026-02-31T12:00:00Z'}:row],headers})
     }
     const json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
@@ -73,13 +76,16 @@ try{
      key==='work_sessions'?sessions:key==='break_sessions'?breaks:
      key==='upt_visible_operational_profiles'?[profile]:key==='events'?[{id:eventId,name:'Fictieve eventuren'}]:[]
     const single=(r.request().headers().accept||'').includes('application/vnd.pgrst.object')
-    return r.fulfill({status:200,json:single&&Array.isArray(json)?json[0]??null:json,headers})
+    const count=Array.isArray(json)?json.length:null
+    const responseHeaders=count===null?headers:{...headers,'content-range':count?'0-'+(count-1)+'/'+count:'*/0'}
+    return r.fulfill({status:200,json:single&&Array.isArray(json)?json[0]??null:json,headers:responseHeaders})
    })
    const page=await ctx.newPage()
    page.setDefaultTimeout(13_000)
    const before=process.env.UPT_TIME_CORRECTION_BEFORE==='1'
    const crew=origin+'/admin/time-records',office=origin+'/portals/administration/timesheets?mode=corrections'
    const path=!before&&mobile?office:crew
+   await evidence?.start(page)
    await page.goto(path,{waitUntil:'domcontentloaded'})
    const forms=page.locator(before?'form:has(input[name="reason"])':'form[data-time-correction]')
    const work=forms.nth(0),pauseForm=forms.nth(1),winter=forms.nth(2)
@@ -119,12 +125,17 @@ try{
    await page.waitForFunction(()=>[...document.querySelectorAll('form[data-time-correction]')][1]?.querySelector('button[type="button"]')?.disabled===false)
    assert.equal(await retry.count(),1)
    assert.equal(writes.length,3)
-   wrongRow=false
+   wrongRow=false;invalidCalendar=true
+   await tap(retry)
+   await page.waitForFunction(()=>[...document.querySelectorAll('form[data-time-correction]')][1]?.querySelector('button[type="button"]')?.disabled===false)
+   assert.equal(await retry.count(),1,'impossible date must not unlock an unconfirmed correction')
+   assert.equal(writes.length,3)
+   invalidCalendar=false
    await tap(retry)
    await retry.waitFor({state:'hidden'})
    assert.equal(await field(pauseForm,'reason').inputValue(),'Fictieve correctie')
    assert.equal(await field(pauseForm,'value').inputValue(),'2026-07-12T21:45')
-   assert.deepEqual(reads,[['break_sessions','eq.'+pause],['break_sessions','eq.'+pause]])
+   assert.deepEqual(reads,[['break_sessions','eq.'+pause],['break_sessions','eq.'+pause],['break_sessions','eq.'+pause]])
    assert.equal(writes.at(-1).p_corrected_value,'2026-07-12T19:45:00.000Z')
    await tap(pauseForm.getByRole('button').first())
    await pauseForm.getByText(same,{exact:true}).waitFor()
@@ -135,7 +146,9 @@ try{
    await forms.first().waitFor()
    assert.equal(page.url(),other)
    assert.equal(writes.length,3,'opening same tool in other existing portal only reads')
+   await evidence?.finish(page)
    console.log('PASS Brussels correction, exact retry without replay',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -24,12 +24,31 @@ test('artist navigation stays at the exact Admin event and denies invalid explic
  assert.throws(()=>eventArtistFormEvent(form))
 })
 
+test('all artist subviews round-trip to the same event, booking and signing version',()=>{
+ const choices=[
+  {view:'list'},{view:'new'},
+  ...['booking','agreement','notes','contacts'].map(view=>({view,bookingId:booking})),
+  {view:'signing',bookingId:booking,versionId:other},
+ ]
+ for(const choice of choices){
+  const upper={...choice}
+  if(upper.bookingId)upper.bookingId=upper.bookingId.toUpperCase()
+  if(upper.versionId)upper.versionId=upper.versionId.toUpperCase()
+  const url=new URL(eventArtistWorkspacePath(event.toUpperCase(),upper),MAIN_ORIGIN)
+  assert.equal(url.pathname,'/events/'+event+'/command')
+  assert.deepEqual(eventArtistWorkspaceSelection(Object.fromEntries(url.searchParams)),choice)
+ }
+ assert.throws(()=>eventArtistWorkspacePath(event,{view:'contacts',bookingId:'unavailable'}),/Invalid artist workspace booking/)
+ assert.throws(()=>eventArtistWorkspacePath(event,{view:'signing',bookingId:booking,versionId:'unavailable'}),/Invalid artist workspace version/)
+})
+
 for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-event','hidden-event','wrong-event-response','duplicate','legacy-office','admin-register','admin-contract-register','office-claims-register','staff-mode-register']){
  test('signed creation in Admin artist workspace: '+variant,async()=>{
   const scope=variant==='wrong-event'?other:event
   const role=['ordinary-office','legacy-office','owner','office-claims-register'].includes(variant)?'staff':'admin'
   const is_owner=variant==='owner'
   const checks=[]
+  let savedId
   const db={
    auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
    rpc:async(name)=>{
@@ -46,10 +65,16 @@ for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-
      assert.equal(name,'id');assert.equal(id,event)
      return {data:variant==='hidden-event'?null:{id:variant==='wrong-event-response'?other:event},error:null}
     }})})}
-    if(table==='admin_artist_bookings')return {insert:row=>({select:()=>({single:async()=>{
-     assert.equal(row.event_id,event);assert.equal(row.status,'enquiry')
-     return {data:{id:booking},error:null}
-    }})})}
+    if(table==='admin_artist_bookings'){
+     const q={
+      insert(row){savedId=row.id;assert.match(savedId,/^[a-f0-9-]{36}$/);assert.equal(row.event_id,event);assert.equal(row.status,'enquiry');return q},
+      select(field){assert.equal(field,'id');return q},
+      retry(enabled){assert.equal(enabled,false);return q},
+      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+      async maybeSingle(){return {data:{id:savedId},error:null}},
+     }
+     return q
+    }
     throw Error('unexpected relation '+table)
    }
   }
@@ -65,7 +90,7 @@ for(const variant of ['admin','owner','ordinary-office','unsigned-admin','wrong-
   const valid=['admin','owner','legacy-office','admin-register','admin-contract-register'].includes(variant)
   assert.equal(reply.status,valid?200:422)
   assert.deepEqual(checks,valid?['events','admin_artist_bookings']:['hidden-event','wrong-event-response'].includes(variant)?['events']:[])
-  if(valid)assert.deepEqual(await reply.json(),{redirect:variant==='admin-register'?'/admin/management/artists':variant==='legacy-office'?'/portals/administration/modules/artists/'+booking+'/agreement':'/events/'+event+'/command?artists=agreement&booking='+booking})
+  if(valid)assert.deepEqual(await reply.json(),{redirect:variant==='admin-register'?'/admin/management/artists':variant==='legacy-office'?'/portals/administration/modules/artists/'+savedId+'/agreement':'/events/'+event+'/command?artists=agreement&booking='+savedId})
  })
 }
 
@@ -107,18 +132,27 @@ for(const [action,formValues,fromExpected,success] of [
    from(table){
     tables.push(table)
     const conditions={}
+    let insertedId
     const checked=async()=>{
      if(table==='admin_artist_bookings'){
       assert.equal(conditions.id,booking);assert.equal(conditions.event_id,uid)
       if(!valid)return {data:null,error:null}
       return {data:{id:booking,event_id:event,status:'enquiry',internal_notes:null,follow_up_at:null},error:null}
      }
+     if(table==='admin_artist_booking_communications'){
+      assert.match(insertedId,/^[a-f0-9-]{36}$/)
+      return {data:{id:insertedId},error:null}
+     }
      assert.equal(table,'admin_counterparties')
-     assert.equal(conditions.id,other)
-     return {data:{id:other},error:null}
+     if(action==='addCounterparty')assert.match(insertedId,/^[a-f0-9-]{36}$/)
+     else assert.equal(conditions.id,other)
+     return {data:{id:insertedId??other},error:null}
     }
     const query={select:()=>query,eq:(key,value)=>{conditions[key]=value;return query},
-     is:()=>query,maybeSingle:checked,single:checked,update:()=>query,insert:async()=>({data:null,error:null})}
+     is:()=>query,maybeSingle:checked,single:checked,update:()=>query,
+     insert:fields=>{insertedId=fields.id;return query},
+     retry:enabled=>{assert.equal(enabled,false);return query},
+     abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return query}}
     return query
    }
   }
@@ -148,8 +182,12 @@ for(const action of ['addCounterparty','updateCounterparty'])for(const variant o
     [{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}),
    from(table){
     tables.push(table)
+    let insertedId
     const q={update:()=>q,select:()=>q,eq:(key,id)=>{assert.equal(key,'id');assert.equal(id,other);return q},
-     maybeSingle:async()=>({data:{id:other},error:null}),insert:async()=>({error:null})}
+     maybeSingle:async()=>({data:{id:insertedId??other},error:null}),
+     insert:fields=>{assert.match(fields.id,/^[a-f0-9-]{36}$/);insertedId=fields.id;return q},
+     retry:enabled=>{assert.equal(enabled,false);return q},
+     abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q}}
     return q
    }
   }
@@ -165,5 +203,98 @@ for(const action of ['addCounterparty','updateCounterparty'])for(const variant o
   assert.deepEqual(tables,allowed?['admin_counterparties']:[])
   if(allowed)assert.deepEqual(await result.json(),{redirect:(variant==='admin'?'/admin/management/counterparties':'/portals/administration/counterparties')+
    (action==='updateCounterparty'?'?q=QA+contact&kind=supplier&page=2':'')})
+ })
+}
+
+test('native artist follow-up acknowledges exactly one note and protects a reminder another user rescheduled',async t=>{
+ const scheduled='2027-01-02T13:00:00Z'
+ const endpoint='app/(app)/portals/administration/modules/artists/[id]/page.tsx#recordCommunication'
+ for(const mode of ['follow-up','wrong-event','wrong-note','missing-note','rescheduled','clear-error'])await t.test(mode,async()=>{
+  const calls=[]
+  let note
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+   rpc:async name=>name==='upt_current_session_context'?{data:[{id:actor,approved:true,account_blocked:false,is_owner:false,role:'admin',effective_role:'admin'}],error:null}:{data:true,error:null},
+   from(table){
+    let action='read'
+    const filters=[]
+    const reply=async()=>{
+     calls.push([action,table,filters])
+     if(action==='read')return {data:{id:booking,event_id:mode==='wrong-event'?other:event,status:'negotiating',follow_up_at:scheduled},error:null}
+     if(action==='insert')return {data:mode==='missing-note'?null:{id:mode==='wrong-note'?other:note.id},error:null}
+     return {data:null,error:mode==='clear-error'?{code:'unavailable'}:null}
+    }
+    const query={
+     select:()=>query,eq:(key,value)=>{filters.push([key,value]);return query},
+     in:(key,value)=>{filters.push([key,value]);return query},
+     insert:value=>{action='insert';note=value;return query},
+     update:value=>{action='clear';assert.equal(value.follow_up_at,null);return query},
+     retry:enabled=>{assert.equal(enabled,false);return query},
+     abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return query},
+     maybeSingle:reply,then:(resolve,reject)=>reply().then(resolve,reject),
+    }
+    return query
+   }
+  }
+  const fd=new FormData()
+  for(const [k,v] of Object.entries({id:booking,admin_artist_event:event,kind:'follow_up',details:'Fixture note only'}))fd.set(k,v)
+  const body=new FormData();body.set('_id',endpoint);body.set('_args',JSON.stringify(encode([fd],body)))
+  const result=await finalAdminDetailsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,endpoint)
+  const success=['follow-up','rescheduled'].includes(mode)
+  assert.equal(result.status,success?200:mode==='wrong-event'?422:409)
+  if(success)assert.deepEqual(await result.json(),{redirect:'/events/'+event+'/command?artists=booking&booking='+booking})
+  else if(mode!=='wrong-event')assert.equal((await result.json()).code,'platform_operation_unknown')
+  if(mode!=='wrong-event'){
+   assert.match(note.id,/^[a-f0-9-]{36}$/)
+   assert.equal(note.booking_id,booking)
+  }
+  assert.deepEqual(calls,[
+   ['read','admin_artist_bookings',[['id',booking],['event_id',event]]],
+   ...(mode==='wrong-event'?[]:[['insert','admin_artist_booking_communications',[]]]),
+   ...(['follow-up','rescheduled','clear-error'].includes(mode)?[['clear','admin_artist_bookings',[['id',booking],['follow_up_at',scheduled],['status',['enquiry','negotiating']],['event_id',event]]]]:[])
+  ])
+ })
+})
+
+for(const action of ['addCounterparty','updateCounterparty'])for(const cancel of [false,true]){
+ test('Worker '+action+' does not write after a '+(cancel?'cancelled':'timed-out')+' booking read',async t=>{
+  const started=Promise.withResolvers(),late=Promise.withResolvers(),parent=new AbortController()
+  const endpoint='app/(app)/portals/administration/counterparties/page.tsx#'+action
+  const tables=[]
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+   rpc:async name=>({data:name==='upt_current_session_context'?[{id:actor,approved:true,account_blocked:false,is_owner:false,role:'admin',effective_role:'admin'}]:true,error:null}),
+   from(table){
+    tables.push(table)
+    assert.equal(table,'admin_artist_bookings')
+    const filters={}
+    let signal
+    const q={select:()=>q,eq:(key,value)=>{filters[key]=value;return q},
+     retry:enabled=>{assert.equal(enabled,false);return q},
+     abortSignal:value=>{signal=value;return q},
+     maybeSingle:()=>{
+      assert.deepEqual(filters,{id:booking,event_id:event})
+      started.resolve(signal)
+      return late.promise
+     }}
+    return q
+   },
+  }
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({id:other,name:'QA contact',kind:'supplier',admin_artist_event:event,admin_artist_booking:booking}))fd.set(key,value)
+  const body=new FormData();body.set('_id',endpoint);body.set('_args',JSON.stringify(encode([fd],body)))
+  const req=new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body,signal:parent.signal})
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const result=finalAdminDetailsResponse(req,db,endpoint)
+   const transport=await started.promise
+   if(cancel)parent.abort();else t.mock.timers.tick(3500)
+   assert.equal((await result).status,422)
+   assert.equal(transport.aborted,true)
+   late.resolve({data:{id:booking,event_id:event},error:null})
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(tables,['admin_artist_bookings'])
+  }finally{late.resolve();t.mock.timers.reset()}
  })
 }

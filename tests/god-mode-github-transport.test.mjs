@@ -60,6 +60,31 @@ test('secondary limit 403 with only a message does not fall back, and uses the d
   error.status===429 && !canReadPublicRepository(error) && githubRetrySeconds(error,now)===60
  )
 })
+
+test('a stalled GitHub permission body is unavailable, not a confirmed permission denial',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let stream,discarded=false,requests=0
+ const reader=publicGodRepositoryReader('fake-key',async(_path,key)=>{
+  requests++
+  if(!key)return 'PUBLIC_FALLBACK_MUST_NOT_START'
+  return githubFailed(new Response(new ReadableStream({
+   start(controller){stream=controller},cancel(){discarded=true},
+  }),{status:403}))
+ },canReadPublicRepository)
+ const pending=reader.read('/public').then(value=>({value}),error=>({error}))
+ try{
+  await new Promise(setImmediate)
+  t.mock.timers.tick(10001)
+  const outcome=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  assert.equal(outcome?.error?.status,503)
+  assert.equal(discarded,true)
+  assert.equal(requests,1)
+  assert.equal(reader.degraded,false)
+ }finally{
+  if(!discarded)stream.close()
+  await pending
+ }
+})
 test('cooldown honors both provider timers without affecting a different credential bucket', async()=>{
  const now=Date.now()
  const reset=Math.ceil(now/1000)+135
@@ -77,4 +102,37 @@ test('cooldown honors both provider timers without affecting a different credent
  }
  assert.equal(requests.length,1)
  assert.equal((await godGitHubRequest('fixture-independent-key',async()=>Response.json({ok:true}))).status,200)
+})
+
+for(const [description,limit,advertised,abort,status] of [
+ ['oversized declared body',32,'33',false,413],
+ ['already cancelled read with a valid size',32,'32',true,503],
+])test('Maker stops reading an '+description+' even if stream disposal never settles',async()=>{
+ const stopped=new AbortController()
+ if(abort)stopped.abort()
+ let pulled=0,discarded=0
+ const stream=new ReadableStream({
+  pull(){pulled++},
+  cancel(){discarded++;return new Promise(()=>{})},
+ },{highWaterMark:0})
+ const response=new Response(stream,{status:200,headers:{'content-length':advertised}})
+ let timer
+ try{
+  await assert.rejects(Promise.race([
+   godBoundedJson(response,limit,stopped.signal),
+   new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Body disposal blocked the UI')),100)}),
+  ]),{status,providerStatus:200})
+  assert.equal(pulled,0)
+  assert.equal(discarded,1)
+ }finally{clearTimeout(timer)}
+})
+
+test('Maker validates streamed GitHub JSON even when no length is available',async()=>{
+ const body='{"ok":true}',encoded=new TextEncoder().encode(body)
+ const read=items=>new Response(new ReadableStream({
+  start(stream){for(const value of items)stream.enqueue(value);stream.close()},
+ }))
+ assert.deepEqual(await godBoundedJson(read([encoded.subarray(0,5),encoded.subarray(5)]),encoded.length),{ok:true})
+ await assert.rejects(godBoundedJson(read([encoded.subarray(0,5),encoded.subarray(5)]),encoded.length-1),{status:413})
+ await assert.rejects(godBoundedJson(read([Uint8Array.of(0xff)]),64),{status:502})
 })

@@ -27,6 +27,7 @@ const proposalCalls=[]
 let sourceRevision='a'.repeat(40)
 const sourceFile='app/layout.tsx'
 const pullBase='https://github.com/example/fixture'
+const runBase="https://github.com/denkyaan/UpTillDawn-Crew"
 const pull=(number,sha)=>({number,title:'Fixture '+number,html_url:pullBase+'/pull/'+number,head:{sha:sha.repeat(40),ref:'fixture-'+number}})
 let currentPulls=[], checksMode='ok'
 const checkReads=[]
@@ -42,7 +43,7 @@ const server=createServer(async(req,res)=>{
     assert.equal(req.method,'GET')
     const sha=url.searchParams.get('sha');checkReads.push(sha)
     if(checksMode==='outage')return json({error:'Transient fixture failure'},503)
-    return json({runs:checksMode==='empty'?[]:[{id:sha[0].charCodeAt(0),name:'Fixture CI '+sha[0],head_sha:checksMode==='mismatch'?'d'.repeat(40):sha,status:'completed',conclusion:'success',html_url:pullBase+'/actions/runs/'+sha[0].charCodeAt(0)}]})
+    return json({runs:checksMode==='empty'?[]:[{id:sha[0].charCodeAt(0),name:checksMode==='incomplete'?null:'Fixture CI '+sha[0],head_sha:checksMode==='mismatch'?'d'.repeat(40):sha,status:'completed',conclusion:'success',html_url:runBase+'/actions/runs/'+sha[0].charCodeAt(0)}]})
    }
    if(url.searchParams.get('purpose')==='proposal'){
     proposalCalls.push('read:'+String(url.searchParams.get('action')||'tree'))
@@ -115,6 +116,12 @@ const historyWords={
  fr:['Versions & CI','Actualiser le statut','L’historique des versions n’a pas pu être vérifié. Sélectionnez Actualiser le statut pour réessayer.'],
  de:['Versionen & CI','Status aktualisieren','Der Versionsverlauf konnte nicht geprüft werden. Wähle Status aktualisieren, um es erneut zu versuchen.'],
 }
+const historyLabels={
+ nl:['Versies, tests & publicatie','Geteste versie publiceren','Broncodegeschiedenis'],
+ en:['Versions, tests & releases','Publish tested version','Source code history'],
+ fr:['Versions, tests et publication','Publier la version testée','Historique du code source'],
+ de:['Versionen, Tests und Freigabe','Getestete Version veröffentlichen','Quellcodeverlauf'],
+}
 const statusWords={
  nl:['GitHub-status opnieuw controleren','De GitHub-instelling op de server is onvolledig','GitHub kon tijdelijk niet worden gelezen.','GitHub beperkt de aanvragen.','Op deze server is geen beheerde GitHub-leestoegang ingesteld.'],
  en:['Check GitHub status again','The server’s GitHub configuration is incomplete','GitHub reads are temporarily unavailable.','GitHub is limiting requests.','Managed GitHub reads are not configured on this server.'],
@@ -167,6 +174,13 @@ try{
     mode='ready'
     await tap(reload)
     await page.getByRole('link',{name:'#208 Fixture 208',exact:true}).waitFor()
+    const [heading,publish,historyHeading]=historyLabels[locale]
+    await page.getByRole('heading',{name:heading,exact:true}).waitFor()
+    await page.getByRole('heading',{name:historyHeading,exact:true}).waitFor()
+    const publishAction=page.getByRole('button',{name:publish,exact:true})
+    await publishAction.waitFor()
+    assert.equal(await publishAction.isDisabled(),true,'Managed read-only access does not enable publication')
+
     mode='invalid'
     await tap(reload)
     await page.getByText(failed,{exact:true}).waitFor()
@@ -180,6 +194,148 @@ try{
     console.log('PASS stalled or invalid God Mode history can be refreshed without publishing',locale,mobile?'mobile':'desktop')
    }finally{releaseRequest();await page.close()}
    continue
+  }
+  {
+   const sqlWords={
+    nl:['Geavanceerde SQL-toegang','SQL koppelen','SQL-sleutel verwijderen','SQL-sleutelstatus opnieuw controleren','De wijziging is niet bevestigd. Controleer eerst opnieuw de SQL-sleutelstatus.','SQL-sleutel opgeslagen.','Geen beheersleutel opgeslagen'],
+    en:['Advanced SQL access','Connect SQL','Remove SQL token','Check SQL token status again','The change was not confirmed. Check the SQL token status again first.','SQL token saved.','No management token saved'],
+    fr:['Accès SQL avancé','Connecter SQL','Supprimer le jeton SQL','Revérifier le statut du jeton SQL','La modification n’est pas confirmée. Vérifiez d’abord le statut du jeton SQL.','Jeton SQL enregistré.','Aucun jeton de gestion enregistré'],
+    de:['Erweiterter SQL-Zugriff','SQL verbinden','SQL-Token entfernen','SQL-Tokenstatus erneut prüfen','Die Änderung ist nicht bestätigt. Prüfe zuerst erneut den SQL-Tokenstatus.','SQL-Token gespeichert.','Kein Verwaltungstoken gespeichert'],
+   }
+   const [section,connectName,disconnectName,refreshName,uncertain,success,unlinked]=sqlWords[locale]
+   const origin='http://127.0.0.1:'+server.address().port
+   const key='fixture-sql-token-not-real',writes=[]
+   let mode='other',unexpected=0
+   managedMode='on';stored=false;sqlStatusMode='absent'
+   await page.route('**/*',async route=>{
+    const req=route.request(),url=new URL(req.url())
+    if(url.origin!==origin){unexpected++;return route.abort()}
+    if(url.pathname!=='/api/god/sql'||req.method()==='GET')return route.continue()
+    assert.equal(req.method(),'POST')
+    const value=req.postDataJSON();writes.push(value.action)
+    assert.deepEqual(value,value.action==='connect'?{action:'connect',credential:key}:{action:'disconnect'})
+    if(mode==='other')return route.fulfill({json:{ok:true,environment:'production'}})
+    if(mode==='lost')return route.abort()
+    sqlStatusMode=value.action==='connect'?'saved':'absent'
+    return route.fulfill({json:{ok:true,environment:'main'}})
+   })
+   try{
+    await page.goto(origin+'/?locale='+locale)
+    await tap(page.getByRole('button',{name:advanced,exact:true}))
+    if(mobile)await page.getByRole('combobox',{name:advanced,exact:true}).selectOption('connections')
+    else await tap(page.getByRole('button',{name:connections,exact:true}))
+    await tap(page.locator('summary').filter({hasText:section}))
+    const token=page.locator('details[open] input[type=password]')
+    const connect=page.getByRole('button',{name:connectName,exact:true})
+    const disconnect=page.getByRole('button',{name:disconnectName,exact:true})
+    const refresh=page.getByRole('button',{name:refreshName,exact:true})
+    await token.fill(key)
+    await tap(connect)
+    await page.getByText(uncertain,{exact:true}).waitFor()
+    assert.equal(await token.inputValue(),key)
+    assert.equal(await connect.isDisabled(),true)
+    assert.equal(await page.getByText(success,{exact:true}).count(),0)
+    sqlStatusMode='other'
+    await tap(refresh)
+    await refresh.and(page.locator('button:not([disabled])')).waitFor()
+    assert.equal(await connect.isDisabled(),true)
+    assert.deepEqual(writes,['connect'])
+    sqlStatusMode='absent';mode='exact'
+    await tap(refresh)
+    await tap(connect)
+    await page.getByText(success,{exact:true}).waitFor()
+    assert.equal(await token.inputValue(),'')
+    mode='lost'
+    await tap(disconnect)
+    await page.getByText(uncertain,{exact:true}).waitFor()
+    assert.equal(await disconnect.isDisabled(),true)
+    assert.deepEqual(writes,['connect','connect','disconnect'])
+    mode='exact'
+    await tap(refresh)
+    await disconnect.and(page.locator('button:not([disabled])')).waitFor()
+    assert.deepEqual(writes,['connect','connect','disconnect'])
+    await tap(disconnect)
+    await page.locator('[data-god-sql-token-status]').and(page.getByText(unlinked,{exact:true})).waitFor()
+    assert.deepEqual(writes,['connect','connect','disconnect','disconnect'])
+    assert.equal(page.url(),origin+'/?locale='+locale)
+    assert.equal(unexpected,0)
+    console.log('PASS SQL token confirmation and status for the local environment',locale,mobile?'mobile':'desktop')
+   }finally{await page.unroute('**/*')}
+   if(process.env.UPT_GOD_SQL_WRITE_ONLY==='1'){await page.close();continue}
+  }
+  {
+   const connectionWords={
+    nl:['GitHub koppelen','Ontkoppelen','De wijziging is niet bevestigd. Vernieuw eerst de GitHub-status.','Persoonlijke GitHub-sleutel opgeslagen.'],
+    en:['Connect GitHub','Disconnect','The change was not confirmed. Refresh the GitHub status first.','Personal GitHub token saved.'],
+    fr:['Connecter GitHub','Déconnecter','La modification n’est pas confirmée. Actualisez d’abord le statut GitHub.','Jeton GitHub personnel enregistré.'],
+    de:['GitHub verbinden','Trennen','Die Änderung ist nicht bestätigt. Aktualisiere zuerst den GitHub-Status.','Persönlicher GitHub-Token gespeichert.'],
+   }
+   const [linkName,unlinkName,uncertain,saved]=connectionWords[locale]
+   const origin='http://127.0.0.1:'+server.address().port
+   const writes=[]
+   let mode='malformed',unexpected=0
+   const credential='fixture-only-github-key-not-real'
+   stored=false;managedMode='on'
+   await page.route('**/*',async route=>{
+    const req=route.request()
+    if(new URL(req.url()).origin!==origin){unexpected++;return route.abort()}
+    if(new URL(req.url()).pathname!=='/api/god/connection')return route.continue()
+    const method=req.method()
+    writes.push(method)
+    assert.ok(method==='POST'||method==='DELETE')
+    if(method==='POST')assert.deepEqual(req.postDataJSON(),{credential})
+    if(mode==='malformed')return route.fulfill({json:{}})
+    if(mode==='detached')return route.abort()
+    stored=method==='POST'
+    managedMode=stored?'write:verified':'on'
+    return route.fulfill({json:{ok:true}})
+   })
+   try{
+    await page.goto(origin+'/?locale='+locale)
+    await tap(page.getByRole('button',{name:advanced,exact:true}))
+    if(mobile)await page.getByRole('combobox',{name:advanced,exact:true}).selectOption('connections')
+    else await tap(page.getByRole('button',{name:connections,exact:true}))
+    const password=page.locator('input[type=password]').first()
+    const connect=page.getByRole('button',{name:linkName,exact:true})
+    const disconnect=page.getByRole('button',{name:unlinkName,exact:true})
+    const refresh=page.getByRole('button',{name:statusWords[locale][0],exact:true})
+    await password.fill(credential)
+    await tap(connect)
+    await page.getByText(uncertain,{exact:true}).waitFor()
+    assert.equal(await password.inputValue(),credential)
+    assert.equal(await connect.isDisabled(),true)
+    assert.equal(await disconnect.isDisabled(),true)
+    assert.equal(await page.getByText(saved,{exact:true}).count(),0)
+    assert.deepEqual(writes,['POST'])
+    managedMode='storage:on'
+    await tap(refresh)
+    await refresh.and(page.locator('button:not([disabled])')).waitFor()
+    assert.equal(await connect.isDisabled(),true)
+    assert.deepEqual(writes,['POST'],'failed refresh never replays write')
+    managedMode='on';mode='confirmed'
+    await tap(refresh)
+    await connect.and(page.locator('button:not([disabled])')).waitFor()
+    assert.deepEqual(writes,['POST'],'successful refresh never replays write')
+    await tap(connect)
+    await page.getByText(saved,{exact:true}).waitFor()
+    assert.equal(await password.inputValue(),'')
+    mode='detached'
+    await tap(disconnect)
+    await page.getByText(uncertain,{exact:true}).waitFor()
+    assert.equal(await disconnect.isDisabled(),true)
+    assert.deepEqual(writes,['POST','POST','DELETE'])
+    mode='confirmed'
+    await tap(refresh)
+    await disconnect.and(page.locator('button:not([disabled])')).waitFor()
+    assert.deepEqual(writes,['POST','POST','DELETE'])
+    await tap(disconnect)
+    await disconnect.and(page.locator('button[disabled]')).waitFor()
+    assert.deepEqual(writes,['POST','POST','DELETE','DELETE'])
+    assert.equal(page.url(),origin+'/?locale='+locale)
+    assert.equal(unexpected,0)
+    console.log('PASS GitHub credential confirmation and read-only refresh',locale,mobile?'mobile':'desktop')
+   }finally{await page.unroute('**/*')}
+   if(process.env.UPT_GOD_CONNECTION_WRITE_ONLY==='1'){await page.close();continue}
   }
   for(const [initial,mode] of [[true,"off"],[false,"off"],[false,"on"],[false,"unavailable"],[false,"storage:on"],[false,"storage:down"],[false,"invalid"]]){
    stored=initial;managedMode=mode
@@ -368,6 +524,10 @@ try{
   await tap(button(102))
   await card(102).getByText(unavailable,{exact:true}).waitFor()
   assert.equal(await page.getByRole('link',{name:/Fixture CI b/}).count(),0,'a run for a different commit cannot be shown')
+  checksMode='incomplete'
+  await tap(button(102))
+  await card(102).getByText(unavailable,{exact:true}).waitFor()
+  assert.equal(await card(102).getByRole('link',{name:/Fixture CI b/}).count(),0)
   checksMode='empty'
   await tap(button(102))
   await card(102).getByText(empty,{exact:true}).waitFor()
@@ -381,7 +541,7 @@ try{
   assert.equal(await runB.count(),0,'a refreshed PR head invalidates test evidence from its previous commit')
   await tap(button(102))
   await card(102).getByRole('link',{name:/Fixture CI c/}).waitFor()
-  assert.deepEqual(checkReads,['a','b','b','b','b','c'].map(sha=>sha.repeat(40)))
+  assert.deepEqual(checkReads,['a','b','b','b','b','b','c'].map(sha=>sha.repeat(40)))
   await page.close()
   console.log('PASS God Mode GitHub connection and stable source draft ref',locale,mobile?'mobile':'desktop')
  }

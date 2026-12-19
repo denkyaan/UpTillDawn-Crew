@@ -1,0 +1,445 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+
+const source=new URL('../lib/actions/auth.ts',import.meta.url).href
+const slot=Symbol.for('upt.account.recovery.fixture')
+const state='globalThis[Symbol.for("upt.account.recovery.fixture")]'
+const aliases={
+ '@/lib/supabase/crew-server':'createClient,createLogoutClient',
+ '@/lib/security-login-email':'sendSecurityLoginEmail',
+ '@/lib/save-success':'markSaveSuccess',
+ 'next/headers':'cookies,headers',
+}
+const hook=registerHooks({resolve(id,ctx,next){
+ if(ctx.parentURL===source){
+  if(id==='next/navigation')return next('next/navigation.js',ctx)
+  if(aliases[id])return {shortCircuit:true,url:'data:text/javascript,'+
+   encodeURIComponent(aliases[id].split(',').map(name=>
+    'export const '+name+'=(...args)=>'+state+'.'+name+'(...args)').join(';'))}
+  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
+ }
+ return next(id,ctx)
+}})
+const {forgotPassword,resendVerificationEmail,updatePassword,signUp,signIn,signInAdmin,signOut,enterNormalAppFromMakerSession,getCurrentUser}=await import(source).finally(()=>hook.deregister())
+
+const origin='https://crew.fixture.invalid'
+const account='regular.member@example.test'
+const password='Only-A-Fixture-Password-96!'
+const user={id:'a3000000-0000-4000-8000-000000000001'}
+const genericRecovery='De herstelmail kon niet worden verstuurd. Probeer het later opnieuw.'
+const genericVerification='De verificatiemail kon niet worden verstuurd. Probeer opnieuw.'
+const form=(entries={})=>{
+ const f=new FormData()
+ for(const [key,value] of Object.entries(entries)) f.set(key,value)
+ return f
+}
+const emailForm=(extra={})=>form({email:' REGULAR.Member@Example.TEST ',...extra})
+const passwordForm=(extra={})=>form({password,confirm_password:password,...extra})
+
+function fixture(t,opts={}){
+ const previous=process.env.NEXT_PUBLIC_APP_URL
+ if(opts.unconfigured)delete process.env.NEXT_PUBLIC_APP_URL
+ else process.env.NEXT_PUBLIC_APP_URL=origin+'/login'
+ t.after(()=>{if(previous===undefined)delete process.env.NEXT_PUBLIC_APP_URL;else process.env.NEXT_PUBLIC_APP_URL=previous})
+ t.mock.method(globalThis,'fetch',opts.fixtureFetch??(()=>assert.fail('account fixture must never use live network')))
+ const log=[]
+ function call(name,defaultValue){
+  return async (...args)=>{
+   log.push([name,...args])
+   const v=Object.hasOwn(opts,name)?opts[name]:defaultValue
+   if(v instanceof Error)throw v
+   if(typeof v==='function')return v(...args)
+   return v
+  }
+ }
+ const db={auth:{
+  signInWithPassword:call('signIn',{data:{user},error:null}),
+  resetPasswordForEmail:call('reset',{error:null}),
+  resend:call('resend',{error:null}),
+  getUser:call('getUser',{data:{user},error:null}),
+  updateUser:call('update',{error:null}),
+  signOut:call('signOut',{error:null}),
+  signUp:call('signUp',{data:{session:null,user},error:null}),
+ },rpc:async(name,args)=>call(name,{
+  upt_current_session_context:{data:[],error:null},
+  upt_current_profile:{data:[{approved:true,account_blocked:false,role:'staff'}],error:null},
+  upt_current_is_owner:{data:false,error:null},
+  upt_my_portal_assignments:{data:[],error:null},
+  upt_set_admin_role_mode:{data:args?.p_role,error:null},
+  upt_admin_login_success:{data:null,error:null},
+ }[name])(args)}
+ globalThis[slot]={
+  createClient:call('create',db),
+  createLogoutClient:signal=>{assert.ok(signal instanceof AbortSignal);return call('createLogout',db)()},
+  markSaveSuccess:call('success',undefined),
+  cookies:call('cookies',{getAll:()=>opts.cookieJar??[],delete:name=>log.push(['delete',name]),set:(name,value)=>log.push(['set',name,value])}),
+  headers:()=>new Headers(opts.requestHeaders),
+  sendSecurityLoginEmail:opts.loginAudit?call('audit',true):()=>assert.fail('account fixture must never send email'),
+ }
+ t.after(()=>delete globalThis[slot])
+ return log
+}
+
+test('recovery validates the input first and uses the configured callback for one delivery',async t=>{
+ const log=fixture(t)
+ assert.deepEqual(await forgotPassword(form()),{error:'Vul je e-mailadres in.'})
+ const result=await forgotPassword(emailForm({_callback_origin:'https://frontend.fixture.invalid'}))
+ assert.deepEqual(result,{success:true,message:'Als dit account bestaat, is een herstel-link naar het e-mailadres verstuurd.'})
+ assert.deepEqual(log,[['create'],['reset',account,{redirectTo:origin+'/auth/callback?next=/auth/reset-password'}]])
+})
+test('verification preserves ordinary confirmation and uses one scoped signup email request',async t=>{
+ const log=fixture(t)
+ assert.deepEqual(await resendVerificationEmail(form()),{error:'Vul je e-mailadres in.'})
+ assert.deepEqual(await resendVerificationEmail(emailForm()),{success:true,message:'Verificatiemail opnieuw verstuurd.'})
+ assert.deepEqual(log,[['create'],['resend',{type:'signup',email:account,options:{emailRedirectTo:origin+'/auth/callback'}}]])
+})
+test('recovery and verification do not call the auth service without a configured callback',async t=>{
+ const log=fixture(t,{unconfigured:true})
+ const expected={error:'De applicatieconfiguratie is onvolledig. Neem contact op met de beheerder.'}
+ assert.deepEqual(await forgotPassword(emailForm()),expected)
+ assert.deepEqual(await resendVerificationEmail(emailForm()),expected)
+ assert.deepEqual(log,[])
+})
+for(const [name,fn,operation,message] of [
+ ['recovery',forgotPassword,'reset',genericRecovery],
+ ['verification',resendVerificationEmail,'resend',genericVerification],
+]){
+ test(name+' returns a recoverable failure after a transport interruption without replay',async t=>{
+  const log=fixture(t,{[operation]:new Error('synthetic unreadable connection')})
+  assert.deepEqual(await fn(emailForm()),{error:message})
+  assert.equal(log.filter(([action])=>action===operation).length,1)
+  assert.equal(fetch.mock.callCount(),0)
+ })
+ test(name+' returns an actionable failure when its client cannot initialize',async t=>{
+  const log=fixture(t,{create:new Error('synthetic service unavailable')})
+  assert.deepEqual(await fn(emailForm()),{error:message})
+  assert.deepEqual(log,[['create']])
+ })
+ test(name+' neither claims delivery success nor repeats a returned service error',async t=>{
+  const log=fixture(t,{[operation]:{error:{status:503,message:'service unavailable'}}})
+  assert.deepEqual(await fn(emailForm()),{error:message})
+  assert.equal(log.filter(([action])=>action===operation).length,1)
+ })
+}
+test('recovery retains its specific rate-limit feedback without a second send',async t=>{
+ const log=fixture(t,{reset:{error:{status:429,message:'rate limit'}}})
+ assert.deepEqual(await forgotPassword(emailForm()),{error:'Er is zojuist al een herstelmail verstuurd. Wacht even en gebruik de meest recente herstelmail in je inbox.'})
+ assert.equal(log.filter(([action])=>action==='reset').length,1)
+})
+test('password update validates matching passwords before calling auth',async t=>{
+ const log=fixture(t)
+ assert.deepEqual(await updatePassword(passwordForm({confirm_password:'different'})),{error:'Wachtwoorden komen niet overeen.'})
+ assert.match((await updatePassword(passwordForm({password:'short',confirm_password:'short'}))).error,/Wachtwoord moet/)
+ assert.deepEqual(log,[])
+})
+test('password update leaves an expired recovery link unchanged',async t=>{
+ const log=fixture(t,{getUser:{data:{user:null},error:null}})
+ assert.match((await updatePassword(passwordForm())).error,/herstel-link is ongeldig of verlopen/)
+ assert.deepEqual(log,[['create'],['getUser']])
+})
+for(const [code,expected] of [
+ ['same_password','Je nieuwe wachtwoord moet verschillen van je huidige wachtwoord.'],
+ ['weak_password','Dit wachtwoord wordt door de beveiligingsregels geweigerd. Kies een sterker en uniek wachtwoord.'],
+ ['temporary','Het wachtwoord kon niet worden gewijzigd. Probeer opnieuw.'],
+])test('password update preserves the existing session and draft on '+code,async t=>{
+ const log=fixture(t,{update:{error:{code,message:'synthetic provider rejection'}}})
+ assert.deepEqual(await updatePassword(passwordForm()),{error:expected})
+ assert.deepEqual(log,[['create'],['getUser'],['update',{password}]])
+})
+test('confirmed password update keeps the existing global then local sign-out fallback',async t=>{
+ const log=fixture(t,{signOut:({scope})=>({error:scope==='global'?{code:'unavailable'}:null})})
+ assert.deepEqual(await updatePassword(passwordForm()),{success:true,sessionWarning:'other_devices'})
+ assert.deepEqual(log,[['create'],['getUser'],['update',{password}],['signOut',{scope:'global'}],
+  ['signOut',{scope:'local'}],['cookies'],['delete','uptilldawn-admin-edit-mode'],['delete','uptilldawn-admin-edit-role']])
+})
+test('signup uses trusted callback and keeps ordinary email verification flow intact',async t=>{
+ const log=fixture(t)
+ assert.deepEqual(await signUp(emailForm({password,confirm_password:password})),{success:true,redirectTo:'/verify-email',userId:user.id})
+ assert.deepEqual(log,[['create'],['signUp',{email:account,password,options:{
+  emailRedirectTo:origin+'/auth/callback',data:{full_name:'Regular Member',pwa_install_prompt_pending:true},
+ }}]])
+})
+for(const [code,message,expected] of [
+ ['user_already_exists','fixture','account_exists'],
+ ['over_email_send_rate_limit','fixture','email_rate_limit'],
+ ['unexpected_failure','SMTP is unavailable','signup_auth_error'],
+ ['unexpected_failure','Error sending confirmation email through gomail','signup_auth_error'],
+ ['unexpected_failure','You can only send testing emails to your own email address. Verify a domain.','email_delivery_test_mode'],
+ ['email_address_invalid','fixture','invalid_email'],
+ ['weak_password','fixture','weak_password'],
+ ['signup_disabled','fixture','signup_disabled'],
+ ['captcha_failed','fixture','captcha_failed'],
+ ['service_unavailable','fixture','service_unavailable'],
+])test('signup reports '+expected+' without repeating registration',async t=>{
+ const log=fixture(t,{signUp:{data:null,error:{code,message}}})
+ assert.equal((await signUp(emailForm({password,confirm_password:password}))).code,expected)
+ assert.equal(log.filter(([operation])=>operation==='signUp').length,1)
+})
+
+
+test('a sign-out transport failure after a confirmed password change still attempts local sign-out',async t=>{
+ const log=fixture(t,{signOut:({scope})=>{
+  if(scope==='global')throw Error('fixture dropped reply')
+  return {error:null}
+ }})
+ assert.deepEqual(await updatePassword(passwordForm()),{success:true,sessionWarning:'other_devices'})
+ assert.equal(log.filter(([op])=>op==='update').length,1)
+ assert.deepEqual(log.filter(([op])=>op==='signOut').map(([,args])=>args.scope),['global','local'])
+})
+test('unconfirmed local sign-out remains explicit even when preferences cannot be cleaned up',async t=>{
+ const log=fixture(t,{signOut:new Error('fixture failed'),cookies:new Error('fixture failed')})
+ assert.deepEqual(await updatePassword(passwordForm()),{success:true,sessionWarning:'this_device'})
+ assert.equal(log.filter(([op])=>op==='update').length,1)
+ assert.equal(log.some(([op])=>op==='success'),false)
+})
+test('confirmed global sign-out skips local cleanup and preserves the login outcome',async t=>{
+ const log=fixture(t)
+ assert.deepEqual(await updatePassword(passwordForm()),{success:true,message:'Wachtwoord is bijgewerkt. Log opnieuw in.'})
+ assert.deepEqual(log.filter(([op])=>op==='signOut').map(([,args])=>args.scope),['global'])
+})
+
+const loginForm=portal=>emailForm({password,portal})
+for(const [error,expected] of [
+ [{status:429,message:'Fixture rate limit'},'auth_rate_limited'],
+ [{status:503,message:'Fixture origin unavailable'},'auth_temporarily_unavailable'],
+ [{message:'fetch failed'},'auth_temporarily_unavailable'],
+ [{message:'Email not confirmed'},'email_not_confirmed'],
+ [{message:'Invalid login credentials'},'invalid_credentials'],
+ [{message:'Fixture generic rejection'},undefined],
+])test('normal sign-in does not proceed past an unavailable or rejected session: '+error.message,async t=>{
+ const log=fixture(t,{loginAudit:true,signIn:{data:{user:null},error}})
+ const result=await signIn(loginForm('staff'))
+ assert.equal(result.code,expected)
+ assert.equal(result.success,undefined)
+ assert.equal(log.filter(([op])=>op==='signIn').length,1)
+ assert.ok(!log.some(([op])=>op==='upt_current_profile'||op==='set'))
+ assert.equal(log.filter(([op])=>op==='audit').length,['auth_rate_limited','auth_temporarily_unavailable'].includes(expected)?0:1)
+})
+for(const portal of ['staff','responsible','admin','promotion','administration'])test('unapproved profile remains pending when entering '+portal,async t=>{
+ const log=fixture(t,{loginAudit:true,upt_current_profile:{data:[{approved:false,role:'staff'}],error:null}})
+ const result=await signIn(loginForm(portal))
+ assert.equal(result.code,'account_not_approved')
+ assert.equal(result.redirectTo,portal==='staff'?'/pending-approval':undefined)
+ assert.equal(log.filter(([op])=>op==='signOut').length,portal==='staff'?0:1)
+ assert.equal(log.filter(([op])=>op==='set').length,0)
+ assert.equal(log.filter(([op])=>op==='audit').length,1)
+})
+test('original staff and responsible sign-in remember an authorized events workspace',async t=>{
+ const log=fixture(t,{loginAudit:true,upt_current_profile:{data:[{approved:true,account_blocked:false,role:'responsible_lead'}],error:null}})
+ for(const portal of ['staff','responsible'])assert.deepEqual(await signIn(loginForm(portal)),{success:true,redirectTo:'/'})
+ assert.deepEqual(log.filter(x=>x[0]==='set'),Array.from({length:2},()=>['set','uptilldawn-last-workspace',user.id+':events']))
+ assert.equal(fetch.mock.callCount(),0)
+})
+test('original owner chooses God Mode or a normal portal after verified sign-in',async t=>{
+ const log=fixture(t,{loginAudit:true,upt_current_is_owner:{data:true,error:null}})
+ for(const portal of ['staff','responsible','admin','promotion','administration']){
+  assert.deepEqual(await signIn(loginForm(portal)),{success:true,redirectTo:'/maker-mode?portal='+portal})
+ }
+ assert.deepEqual(log.filter(x=>x[0]==='upt_set_admin_role_mode').map(x=>x[1].p_role),['staff','responsible_lead','admin','staff','admin'])
+ await assert.rejects(enterNormalAppFromMakerSession(loginForm('administration')),error=>error.digest?.includes(';/portals/administration;'))
+ assert.equal(fetch.mock.callCount(),0)
+})
+test('login handles another portal service returning an unusable reply without a dead-end',async t=>{
+ const log=fixture(t,{loginAudit:true,upt_my_portal_assignments:{data:[null],error:null}})
+ assert.equal((await signIn(loginForm('administration'))).code,'portal_access_unavailable')
+ assert.equal(log.filter(x=>x[0]==='signOut').length,1)
+ assert.equal(log.filter(x=>x[0]==='set').length,0)
+})
+
+for(const [label,reply,code,allowed] of [
+ ['ordinary empty list',{data:[],error:null},'wrong_portal',false],
+ ['missing response',{data:null,error:null},'portal_access_unavailable',false],
+ ['unavailable service',new Error('synthetic interruption'), 'portal_access_unavailable',false],
+ ['valid recent permission',{data:[{portal:'promotion',role:'promoter',approved:true,revoked_at:null}],error:null},null,true],
+ ['previously revoked permission',{data:[{portal:'promotion',role:'promoter',approved:true,revoked_at:'2026-01-01'}],error:null},'wrong_portal',false],
+])test('original Promotion login distinguishes '+label,async t=>{
+ const log=fixture(t,{loginAudit:true,upt_my_portal_assignments:reply})
+ const result=await signIn(loginForm('promotion'))
+ if(allowed)assert.deepEqual(result,{success:true,redirectTo:'/portals/promotion'})
+ else assert.equal(result.code,code)
+ assert.equal(log.filter(x=>x[0]==='signOut').length,allowed?0:1)
+ assert.equal(log.filter(x=>x[0]==='set').length,allowed?1:0)
+ assert.equal(log.filter(x=>x[0]==='upt_my_portal_assignments').length,1)
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+test('a permanent Admin signs into Administration without requiring a second assignment',async t=>{
+ const log=fixture(t,{loginAudit:true,
+  upt_current_profile:{data:[{approved:true,account_blocked:false,role:'admin'}],error:null},
+  upt_my_portal_assignments:new Error('fixture: should not be called'),
+ })
+ assert.deepEqual(await signIn(loginForm('administration')),{success:true,redirectTo:'/portals/administration'})
+ assert.equal(log.some(x=>x[0]==='upt_my_portal_assignments'),false)
+ assert.deepEqual(log.filter(x=>x[0]==='set'),[['set','uptilldawn-last-workspace',user.id+':administration']])
+})
+
+const ctxProfile={
+ id:user.id,full_name:'Private fixture',phone_number:null,profile_photo_url:null,approved:true,role:'staff',
+ account_blocked:false,verified_email:'signed@example.test',is_owner:false,effective_role:'staff',
+}
+const currentCookie=[{name:'sb-fixture-auth-token.0',value:'synthetic signed-session marker'}]
+for(const [kind,name,value] of [
+ ['absent','arbitrary','value'],['PKCE only','sb-fixture-auth-token-code-verifier','pending-verification'],
+ ['empty session marker','sb-fixture-auth-token',''],
+])test('original current-user lookup avoids any session request for '+kind,async t=>{
+ const log=fixture(t,{cookieJar:[{name,value}]})
+ assert.equal(await getCurrentUser(),null)
+ assert.deepEqual(log,[['cookies']])
+})
+for(const [label,profile,error] of [
+ ['no profile',null,null],['unavailable profile',ctxProfile,{code:'503'}],
+ ['unknown role',{...ctxProfile,role:'unknown'},null],['pending approval',{...ctxProfile,approved:false},null],
+ ['blocked account',{...ctxProfile,account_blocked:true},null],
+])test('original verified context does not project a user for '+label,async t=>{
+ const log=fixture(t,{cookieJar:currentCookie,upt_current_session_context:{data:profile?[profile]:[],error}})
+ assert.equal(await getCurrentUser(),null)
+ assert.deepEqual(log.map(([op])=>op),['cookies','create','upt_current_session_context'])
+})
+for(const [label,profile,expected] of [
+ ['crew remains staff',{...ctxProfile,effective_role:'admin'},['staff','staff','employee',false,false,false]],
+ ['admin preview stays in staff mode',{...ctxProfile,role:'admin'},['staff','admin','employee',false,true,false]],
+ ['admin active role',{...ctxProfile,role:'admin',effective_role:'admin'},['admin','admin','admin',true,true,false]],
+ ['admin unknown preview remains in regular role',{...ctxProfile,role:'admin',effective_role:null},['admin','admin','admin',true,true,false]],
+ ['responsible remains responsible',{...ctxProfile,role:'responsible_lead',effective_role:null},['responsible_lead','responsible_lead','responsible_lead',false,false,false]],
+ ['maker preview retains separate identity',{...ctxProfile,is_owner:true,approved:false,effective_role:'responsible_lead'},['responsible_lead','staff','responsible_lead',false,true,true]],
+])test('original verified context preserves '+label,async t=>{
+ const log=fixture(t,{cookieJar:currentCookie,upt_current_session_context:{data:[profile],error:null}})
+ const result=await getCurrentUser()
+ assert.deepEqual([result.role,result.realRole,result.roles[0],result.isAdmin,result.realIsAdmin,result.isOwner],expected)
+ assert.equal(result.id,user.id)
+ assert.equal(result.email,'signed@example.test')
+ assert.equal(result.approved,true)
+ assert.equal(result.roleMode,result.role)
+ for(const privateKey of ['is_owner','verified_email','effective_role'])assert.equal(Object.hasOwn(result,privateKey),false)
+ assert.deepEqual(log.map(([op])=>op),['cookies','create','upt_current_session_context'])
+})
+test('original Maker portal transition requires a confirmed current session before role mode',async t=>{
+ const log=fixture(t,{
+  getUser:{data:{user},error:{code:'503'}},upt_current_is_owner:{data:true,error:null},
+ })
+ await assert.rejects(enterNormalAppFromMakerSession(loginForm('administration')),error=>error.digest?.includes(';/login/administration;'))
+ assert.deepEqual(log.map(([op])=>op),['create','getUser'])
+})
+
+test('the Admin entry uses its own login route and never forwards an unverified workspace choice',async t=>{
+ const log=fixture(t,{loginAudit:true,signIn:{data:{user:null},error:{message:'Invalid login credentials'}}})
+ await assert.rejects(signInAdmin(loginForm('administration')),error=>{
+  const [kind,,url]=error.digest?.split(';')??[]
+  if(kind!=='NEXT_REDIRECT')return false
+  const next=new URL(url,origin)
+  return next.pathname==='/login/admin'&&!!next.searchParams.get('error')
+ })
+ assert.equal(log.some(([op])=>op==='set'),false)
+ assert.equal(log.filter(([op])=>op==='signIn').length,1)
+})
+
+test('verified owner entering via Admin lands in the Maker decision before a normal portal',async t=>{
+ const log=fixture(t,{loginAudit:true,upt_current_is_owner:{data:true,error:null}})
+ await assert.rejects(signInAdmin(loginForm('promotion')),error=>error.digest?.includes(';/maker-mode?portal=admin;'))
+ assert.deepEqual(log.filter(([action])=>action==='upt_set_admin_role_mode').map(([,args])=>args.p_role),['admin'])
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+for(const [label,overrides,path,expectedRPCs] of [
+ ['unconfirmed owner status',{upt_current_is_owner:{data:true,error:{code:'503'}}},'/unauthorized',['upt_current_is_owner']],
+ ['ordinary account',{upt_current_is_owner:{data:false,error:null}},'/unauthorized',['upt_current_is_owner']],
+ ['wrong activated role',{upt_current_is_owner:{data:true,error:null},upt_set_admin_role_mode:{data:'staff',error:null}},
+  '/maker-mode?portal=administration&error=role-mode',['upt_current_is_owner','upt_set_admin_role_mode']],
+])test('Maker portal switch keeps local navigation blocked for '+label,async t=>{
+ const log=fixture(t,overrides)
+ await assert.rejects(enterNormalAppFromMakerSession(loginForm('administration')),error=>error.digest?.includes(';'+path+';'))
+ assert.deepEqual(log.map(([action])=>action),['create','getUser',...expectedRPCs])
+})
+
+test('ordinary sign-out clears four workspace preferences and returns to login',async t=>{
+ const log=fixture(t)
+ await assert.rejects(signOut(),error=>error.digest?.includes(';/login;'))
+ assert.deepEqual(log,[['cookies'],['createLogout'],['signOut'],['delete','uptilldawn-admin-edit-mode'],
+  ['delete','uptilldawn-admin-edit-role'],['delete','uptilldawn-last-workspace'],['delete','uptilldawn-last-portal']])
+})
+
+for(const [label,reply] of [
+ ['confirmed provider sign-out',{error:null}],
+ ['returned provider error',{error:{status:503}}],
+ ['thrown transport failure',new Error('fixture unavailable')],
+])test('ordinary logout clears only the configured project cookies after '+label,async t=>{
+ const previous=process.env.NEXT_PUBLIC_SUPABASE_URL
+ process.env.NEXT_PUBLIC_SUPABASE_URL='https://crew-auth.fixture.invalid'
+ t.after(()=>{if(previous===undefined)delete process.env.NEXT_PUBLIC_SUPABASE_URL;else process.env.NEXT_PUBLIC_SUPABASE_URL=previous})
+ const project='sb-crew-auth-auth-token'
+ const cleared=[project,project+'.0',project+'.12',project+'-code-verifier',project+'-code-verifier.1']
+ const preserved=['sb-neighbour-auth-token',project+'.fake',project+'-other','uptilldawn-language']
+ const log=fixture(t,{signOut:reply,cookieJar:[...cleared,...preserved].map(name=>({name,value:'synthetic marker'}))})
+ await assert.rejects(signOut(),error=>error.digest?.includes(';/login;'))
+ assert.equal(log.filter(([action])=>action==='signOut').length,1)
+ const removed=log.filter(([action])=>action==='delete').map(([,name])=>name)
+ assert.deepEqual(removed.slice(0,cleared.length),cleared)
+ assert.ok(preserved.every(name=>!removed.includes(name)))
+})
+
+test('ordinary logout stops waiting for an unresponsive transport and returns to login',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let start
+ const submitted=new Promise(resolve=>{start=resolve})
+ let finish
+ const log=fixture(t,{signOut:()=>{
+  start()
+  return new Promise(resolve=>{finish=resolve})
+ }})
+ const redirect=assert.rejects(signOut(),error=>error.digest?.includes(';/login;'))
+ await submitted
+ t.mock.timers.tick(3500)
+ await redirect
+ assert.equal(log.filter(([action])=>action==='signOut').length,1)
+ assert.ok(log.some(([action,name])=>action==='delete'&&name==='uptilldawn-last-portal'))
+ finish({error:null})
+})
+
+function fixtureLocationKey(t){
+ const previous=process.env.GEOAPIFY_API_KEY
+ process.env.GEOAPIFY_API_KEY='fixture-only-key'
+ t.after(()=>{if(previous===undefined)delete process.env.GEOAPIFY_API_KEY;else process.env.GEOAPIFY_API_KEY=previous})
+}
+test('ordinary login remains available when optional location response never completes',async t=>{
+ fixtureLocationKey(t)
+ t.mock.timers.enable({apis:['setTimeout']})
+ let signal,finish,bodyStarted
+ const body=new Promise(resolve=>{bodyStarted=resolve})
+ const log=fixture(t,{loginAudit:true,requestHeaders:{'cf-connecting-ip':'192.0.2.3'},
+  fixtureFetch:async(url,request)=>{
+   assert.equal(new URL(url).pathname,'/v1/ipinfo')
+   signal=request.signal
+   return {ok:true,json:()=>{bodyStarted();return new Promise(resolve=>{finish=resolve})}}
+  }})
+ const signInResult=signIn(loginForm('staff'))
+ await body
+ assert.equal(log.some(([step])=>step==='signIn'),false)
+ t.mock.timers.tick(2000)
+ assert.deepEqual(await signInResult,{success:true,redirectTo:'/'})
+ assert.equal(signal.aborted,true)
+ assert.equal(log.filter(([step])=>step==='signIn').length,1)
+ assert.equal(log.find(([step])=>step==='audit')[1].approximateLocation,null)
+ finish({city:{name:'Late location'}})
+ assert.equal(log.filter(([step])=>step==='audit').length,1)
+})
+
+test('normal sign-in prefers confirmed edge location and only accepts useful fallback label strings',async t=>{
+ fixtureLocationKey(t)
+ const log=fixture(t,{loginAudit:true,requestHeaders:{'cf-connecting-ip':'192.0.2.3','cf-ipcity':'Fictieve stad'},
+  fixtureFetch:async()=>assert.fail('edge location should not fetch')})
+ assert.deepEqual(await signIn(loginForm('staff')),{success:true,redirectTo:'/'})
+ assert.equal(log.find(([step])=>step==='audit')[1].approximateLocation,'Fictieve stad')
+ assert.equal(fetch.mock.callCount(),0)
+ globalThis[slot].headers=()=>new Headers({'cf-connecting-ip':'192.0.2.3'})
+ fetch.mock.mockImplementation(async()=>({ok:true,json:async()=>({
+  city:{name:'  Fictieve stad  '},postcode:1234,state:{name:{}},country:{name:' Belgie '},
+ })}))
+ assert.deepEqual(await signIn(loginForm('staff')),{success:true,redirectTo:'/'})
+ assert.equal(log.filter(([step])=>step==='audit').at(-1)[1].approximateLocation,'Fictieve stad, Belgie')
+ for(const fallback of [{ok:false},{ok:true,json:async()=>null}]){
+  fetch.mock.mockImplementation(async()=>fallback)
+  assert.deepEqual(await signIn(loginForm('staff')),{success:true,redirectTo:'/'})
+  assert.equal(log.filter(([step])=>step==='audit').at(-1)[1].approximateLocation,null)
+ }
+})

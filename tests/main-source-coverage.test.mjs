@@ -5,11 +5,20 @@ import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {isMainOwnedSource} from '../scripts/main-coverage-source-inventory.mjs'
-import {coverageSuiteWorkers,coverageReportPaths,coverageStatusArgs,hasCompleteSourceLines,summarizeSourceLines,summarizeSuiteBranches,supportsCoverageRuntime} from '../scripts/main-source-coverage.mjs'
+import {coverageCliOptions,coverageSuiteWorkers,coverageReportPaths,coverageStatusArgs,hasCompleteSourceLines,summarizeSourceLines,summarizeSuiteBranches,supportsCoverageRuntime} from '../scripts/main-source-coverage.mjs'
 
 const rootPath='/fixture/main'
 const read=(files,inputs)=>summarizeSourceLines({rootPath,files,inputs})
 const lcov=(path,lines)=>'SF:'+path+'\n'+lines.map(([line,hits])=>'DA:'+line+','+hits).join('\n')+'\nend_of_record\n'
+
+test('coverage suite budget is explicit, bounded and does not change the default',()=>{
+ assert.deepEqual(coverageCliOptions([]),{suiteTimeoutMs:300000})
+ assert.deepEqual(coverageCliOptions(['--parallel-suites','--out=somewhere','--suite-timeout-ms=900000']),{suiteTimeoutMs:900000})
+ for(const value of ['','299999','900001','600000.0','6e5',' 600000','+600000','0600000','Infinity'])
+  assert.throws(()=>coverageCliOptions(['--suite-timeout-ms='+value]),/integer/)
+ assert.throws(()=>coverageCliOptions(['--suite-timeout-ms=600000','--suite-timeout-ms=700000']),/Usage/)
+ assert.throws(()=>coverageCliOptions(['--wrong']),/Usage/)
+})
 
 test('merges real source lines without double counting across repository and Worker roots',()=>{
  const r=read(['lib/shared.ts','modern/src/a.ts','app/uninstrumented.tsx','types/raw.d.ts','ignore.ts'],[

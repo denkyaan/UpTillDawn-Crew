@@ -1,14 +1,21 @@
+import {isPortalAssignment} from "../../../lib/portal-access.ts"
+import {promotionModerationCopy} from "../../../lib/promotion-moderation-feedback.ts"
+import {promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
+import {promotionPhotoFields,promotionPhotoReceipt,promotionPhotoUpload,promotionReceipt} from "../../../lib/promotion-action-receipt.ts"
+import {confirmRosterAction,readRosterReview,RosterActionUnconfirmed,rosterActionUnconfirmedResponse,RosterReviewUnavailable,rosterReviewUnavailableResponse} from "../../../lib/administration/roster-action-receipt.ts"
+import {confirmAdditionalTaskAssignment,confirmEventTaskEdit,confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {administrationDraftLocation} from "../../../lib/administration/event-draft-location.ts"
-import {administrationDraftReturnPath} from "../../../lib/administration/event-draft-return.ts"
-import {notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
+import {confirmedDraftReturn,DraftSaveUnconfirmed,draftSaveUnconfirmedResponse} from "../../../lib/administration/event-draft-receipt.ts"
+import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInboxWriteUnconfirmed,notificationInboxUnconfirmedResponse,requestNotificationInboxUpdate} from "../../../lib/notification-inbox-intent.ts"
 // Original inline event-task, promotion, roster and administration mutations.
 // These are selected by immutable source IDs; the Worker enforces the public
 // write-disable gate and the original signed database subject before dispatch.
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,approvedAdmin,uuid,done,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
+import {parseMegaRequest,hasAdminRole,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 export const finalOperationsActionIds=[
  "app/(app)/admin/management/event-tasks/page.tsx#updateAssignment",
@@ -34,21 +41,22 @@ export const finalOperationsActionAllowed=(id:string|null):id is FinalOperations
  typeof id==="string"&&registered.has(id)
 function chk(r:{error?:unknown}){if(r.error)throw Error("Mutation rejected by RLS/RPC")}
 const str=(fd:FormData,key:string)=>String(fd.get(key)??"").trim()
-function ownAccount(a:AuthContext){if((!a.approved||a.account_blocked)&&!a.is_owner)throw Error("Account denied")}
-async function admin(db:MegaDb,a:AuthContext){
- ownAccount(a)
- if(!a.is_owner&&!await approvedAdmin(db,a))throw Error("Admin permission required")
-}
-async function portal(db:MegaDb,a:AuthContext,which:"promotion"|"administration"){
- ownAccount(a)
- if(a.is_owner||await approvedAdmin(db,a))return
- const {data,error}=await db.rpc("upt_my_portal_assignments")
+async function operationAccess(db:MegaDb,a:AuthContext,which:"promotion"|"administration"|"admin",signal:AbortSignal){
+ if(a.is_owner)return true
+ if(hasAdminRole(a)){
+  const {data,error}=await platformRpcOnce(db,"upt_is_admin",{uid:a.id},signal)
+  signal.throwIfAborted()
+  if(error||typeof data!=="boolean")throw Error("Admin permission unavailable")
+  if(data)return true
+ }
+ if(which==="admin")return false
+ const {data,error}=await platformRpcOnce(db,"upt_my_portal_assignments",{},signal)
+ signal.throwIfAborted()
+ if(error||!Array.isArray(data)||(which==="promotion"&&!data.every(isPortalAssignment)))throw Error("Portal access unavailable")
  const role=which==="promotion"?"promoter":"administrative_staff"
- if(error||!Array.isArray(data)||!data.some((r:any)=>r.portal===which&&
-  (r.role===role||r.role==="admin")&&r.approved===true&&r.revoked_at===null))
-  throw Error("Portal access denied")
+ return data.some(r=>r?.portal===which&&(r.role===role||r.role==="admin")&&r.approved===true&&r.revoked_at===null)
 }
-async function photo(db:MegaDb,actor:string,file:File,type:"promotion"|"promotion-reference"){
+async function photo(db:MegaDb,actor:string,file:File,type:"promotion"|"promotion-reference",signal:AbortSignal){
  const security=await validateUploadSecurity(file,{allowDocuments:false})
  if(security.kind!=="image")throw Error("Image required")
  // Original upload flow checks PNG IHDR rather than only the eight-byte magic.
@@ -61,7 +69,9 @@ async function photo(db:MegaDb,actor:string,file:File,type:"promotion"|"promotio
  const digest=await crypto.subtle.digest("SHA-256",bytes)
  const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("")
  const path=actor+"/"+type+"/"+crypto.randomUUID()+"."+security.extension
- chk(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
+ const result=await promotionPhotoUpload(()=>db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}),signal)
+ if(result==="rejected")throw Error("Promotion photo upload rejected")
+ if(result!=="confirmed")throw new PromotionPhotoUnconfirmed()
  return {path,hash}
 }
 
@@ -79,32 +89,30 @@ function promotionPhotoResponse(request:Request){
  return Response.json({code:"promotion_photo_unconfirmed",error:promotionPhotoCopy[locale]},
   {status:409,headers:{"Cache-Control":"private, no-store"}})
 }
-async function confirmPromotionPhoto(db:MegaDb,actor:string,subject:string,reference:boolean,proof:{path:string;hash:string}){
+async function promotionModeration(req:Request,write:Parameters<typeof promotionReceipt>[0]){
+ const outcome=await promotionReceipt(write,null,req.signal)
+ if(outcome==="confirmed")return done({saved:true})
+ if(outcome==="rejected")return failure(422,"action_failed")
+ const cookie=req.headers.get("cookie")?.split(";").map(x=>x.trim())
+  .find(x=>x.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
+ const locale=parseUiLocale(cookie)??parseAcceptLanguage(req.headers.get("accept-language"))??"nl"
+ return Response.json({code:"promotion_moderation_unconfirmed",error:promotionModerationCopy[locale].unknown},
+  {status:409,headers:{"Cache-Control":"private, no-store"}})
+}
+async function confirmPromotionPhoto(db:MegaDb,actor:string,subject:string,reference:boolean,proof:{path:string;hash:string},signal:AbortSignal){
  const table=reference?"promotion_reference_media":"promotion_evidence"
- const expected={
-  [reference?"task_id":"assignment_id"]:subject,
-  [reference?"created_by":"submitted_by"]:actor,
-  storage_path:proof.path,
-  [reference?"sha256":"evidence_sha256"]:proof.hash,
- }
- let timer:ReturnType<typeof setTimeout>|undefined
- try{
-  const result=await Promise.race([
-   reference?db.rpc("upt_admin_register_promotion_reference",{p_task:subject,p_path:proof.path,p_sha256:proof.hash}):
-    db.rpc("upt_submit_promotion_evidence",{p_assignment:subject,p_storage_path:proof.path,p_sha256:proof.hash}),
-   new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),8000)}),
-  ])
-  if(result&&!result.error&&typeof result.data==="string"&&uuid(result.data))return
- }catch{/* The upload may already be linked to committed metadata. */}
- finally{clearTimeout(timer)}
- try{
-  let query=db.from(table).select("id,"+Object.keys(expected).join(","))
-  for(const [key,value] of Object.entries(expected))query=query.eq(key,value)
-  const {data,error}=await query.retry(false).abortSignal(AbortSignal.timeout(6000)).maybeSingle()
-  if(!error&&data&&typeof data.id==="string"&&uuid(data.id)&&
-     Object.entries(expected).every(([key,value])=>data[key]===value))return
- }catch{/* No deletion or replay after an uncertain result. */}
- throw new PromotionPhotoUnconfirmed()
+ const expected=promotionPhotoFields(actor,subject,reference,proof.path,proof.hash)
+ const receipt=await promotionPhotoReceipt(
+  ()=>reference?db.rpc("upt_admin_register_promotion_reference",{p_task:subject,p_path:proof.path,p_sha256:proof.hash}):
+   db.rpc("upt_submit_promotion_evidence",{p_assignment:subject,p_storage_path:proof.path,p_sha256:proof.hash}),
+  readSignal=>{
+   let query=db.from(table).select("id,"+Object.keys(expected).join(","))
+   for(const [key,value] of Object.entries(expected))query=query.eq(key,value)
+   const once=query.retry?.(false)??query
+   return (once.abortSignal?.(readSignal)??once).maybeSingle()
+  },expected,signal)
+ if(receipt==="rejected")throw Error("Promotion photo rejected")
+ if(receipt!=="confirmed")throw new PromotionPhotoUnconfirmed()
 }
 
 export async function finalOperationsActionResponse(
@@ -113,108 +121,132 @@ export async function finalOperationsActionResponse(
  const name=selected.split("#")[1],prefix=selected.split("#")[0]
  const hasPhoto=name==="registerReference"||name==="submitPromotionEvidence"
  const noForm=name==="markAllAdministrationNotificationsRead"
- const parsed=await parseMegaRequest(req,db,selected,noForm?-2:0,hasPhoto?12*1024*1024:64*1024)
+ // Form parsing is separate from the shared signed access deadline.
+ // Access retries are user-driven and cannot start a late database mutation.
+ const scope=prefix.includes("portals/promotion/tasks")?"promotion":
+  prefix.includes("admin/management/event-tasks")||prefix.includes("promotion-discipline")||
+   prefix.includes("administration/promotion-tasks")?"admin":"administration"
+ const parsed=await parseMegaRequest(req,db,selected,noForm?-2:0,hasPhoto?12*1024*1024:64*1024,
+  req.signal,(client,actor,signal,fd)=>{
+   const intent=str(fd,"action")
+   const requiresRosterAdmin=(name==="shiftAction"&&intent==="apply")||
+    (name==="changeStatus"&&(intent==="approve"||intent==="reject"))
+   return operationAccess(client,actor,requiresRosterAdmin?"admin":scope,signal)
+  })
  if(!parsed.ok)return parsed.response
+ if(req.signal.aborted)return failure(503,"action_unavailable")
  const {fd,actor,db:client}=parsed
  try{
-  // Every original administrative inline action checks signed real Admin or
-  // active, approved Administration assignment; source SQL/RLS also checks.
-  if(prefix.includes("portals/promotion/tasks"))await portal(client,actor,"promotion")
-  else if(prefix.includes("admin/management/event-tasks")||
-          prefix.includes("promotion-discipline")||
-          prefix.includes("administration/promotion-tasks"))
-   await admin(client,actor)
-  else await portal(client,actor,"administration")
   switch(name){
    case "updateAssignment":{
     const remove=fd.get("operation")==="remove"
-    if(remove)chk(await client.rpc("upt_remove_task_assignment",{
-     p_assignment:uuid(fd.get("assignment_id"))
-    }))
-    else{
+    if(remove){
+     const assignment=uuid(fd.get("assignment_id"))
+     const target=await withRequestDeadline(6000,signal=>client.from("task_assignments")
+      .select("id,tasks(event_id)").eq("id",assignment).retry(false).abortSignal(signal).maybeSingle()) as
+      {data:{id?:unknown;tasks?:{event_id?:unknown}}|null;error:unknown}
+     if(target.error!==null||target.data?.id!==assignment||!target.data.tasks?.event_id)throw Error("Event task required")
+     if(!await confirmTaskAssignmentRemoval(()=>client.rpc("upt_remove_task_assignment",{p_assignment:assignment})))
+      throw Error("Task assignment update failed")
+    }else{
      const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))
-     const {data,error}=await client.from("tasks").select("event_id").eq("id",task).maybeSingle()
-     if(error||!data?.event_id)throw Error("Event task required")
-     chk(await client.rpc("upt_assign_task",{p_task:task,p_user:user}))
+     const target=await withRequestDeadline(6000,signal=>client.from("tasks").select("id,event_id")
+      .eq("id",task).retry(false).abortSignal(signal).maybeSingle()) as {data:{id?:unknown;event_id?:unknown}|null;error:unknown}
+     if(target.error!==null||target.data?.id!==task||!target.data.event_id)throw Error("Event task required")
+     if(!await confirmAdditionalTaskAssignment(task,user,
+      (id,recipient)=>client.rpc("upt_assign_task",{p_task:id,p_user:recipient}),
+      (id,recipient,signal)=>client.from("task_assignments").select("id,task_id,user_id")
+       .eq("task_id",id).eq("user_id",recipient).retry(false).abortSignal(signal).maybeSingle(),
+     ))throw Error("Task assignment update failed")
     }
-    break
+    return done({saved:true})
    }
    case "editEventTask":{
     const task=uuid(fd.get("task_id")),title=str(fd,"title"),description=String(fd.get("description")||"")
     if(!title||title.length>200||description.length>4000)throw Error("Invalid task")
-    chk(await client.rpc("upt_admin_update_event_task",{p_task:task,p_title:title,p_description:description}))
-    break
+    if(!await confirmEventTaskEdit({id:task,title,description},
+     ()=>client.rpc("upt_admin_update_event_task",{p_task:task,p_title:title,p_description:description}),
+     signal=>client.from("tasks").select("id,event_id,title,description").eq("id",task)
+      .retry(false).abortSignal(signal).maybeSingle(),
+    ))throw Error("Task update failed")
+    return done({saved:true})
    }
    case "assignPromotionTask":{
     if(fd.get("operation")==="classify"){
      const scope=str(fd,"portal_scope")
      if(!["promotion","event_operations"].includes(scope))throw Error("Invalid work scope")
-     chk(await client.rpc("upt_admin_classify_event_task_assignment",{p_assignment:uuid(fd.get("assignment_id")),p_scope:scope}))
+     const assignment=uuid(fd.get("assignment_id"))
+     const result=await promotionTaskWriteFeedback(()=>withRequestDeadline(8000,()=>client.rpc("upt_admin_classify_event_task_assignment",{p_assignment:assignment,p_scope:scope})),assignment)
+     if(result==="unconfirmed")throw new TaskSaveUnconfirmed()
+     if(result)throw Error("Task classification failed")
      break
     }
     const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))
     const {data:t,error:te}=await client.from("tasks").select("id,event_id").eq("id",task).maybeSingle()
-    if(te||!t?.event_id)throw Error("Only event promotion tasks")
+    if(te||t?.id!==task||!t.event_id)throw Error("Only event promotion tasks")
     const [member,profile]=await Promise.all([
      client.from("event_members").select("user_id").eq("event_id",t.event_id).eq("user_id",user).maybeSingle(),
      (client.rpc("upt_admin_profiles") as unknown as {select:(columns:string)=>{eq:(column:string,value:string)=>{eq:(column:string,value:boolean)=>{maybeSingle:()=>Promise<{data:{id:string}|null;error:unknown}>}}}}).select("id").eq("id",user).eq("approved",true).maybeSingle()
     ])
-    if(member.error||profile.error||!member.data||!profile.data)throw Error("Approved event member required")
-    chk(await client.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user}))
+    if(member.error||profile.error||member.data?.user_id!==user||profile.data?.id!==user)throw Error("Approved event member required")
+    const result=await promotionTaskWriteFeedback(()=>withRequestDeadline(8000,()=>client.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user})))
+    if(result==="unconfirmed")throw new TaskSaveUnconfirmed()
+    if(result)throw Error("Task assignment failed")
     break
    }
    case "removePromotionAssignment":{
     const assignment=uuid(fd.get("assignment_id"))
-    const {data,error}=await client.from("task_assignments").select("task_id,portal_scope").eq("id",assignment).maybeSingle()
-    if(error||!data||data.portal_scope==="event_operations")throw Error("Promotion assignment missing")
+    const {data,error}=await client.from("task_assignments").select("id,task_id,portal_scope").eq("id",assignment).maybeSingle()
+    if(error||data?.id!==assignment||data.portal_scope==="event_operations")throw Error("Promotion assignment missing")
     const task=await client.from("tasks").select("id,event_id,promotion_only").eq("id",data.task_id).maybeSingle()
-    if(task.error||!task.data)throw Error("Task missing")
+    if(task.error||task.data?.id!==data.task_id)throw Error("Task missing")
     // Source delegates general promotion tasks to the original general RPC.
     if(task.data.event_id===null&&!task.data.promotion_only)throw Error("General task not promotable")
-    chk(await client.rpc("upt_remove_task_assignment",{p_assignment:assignment}))
+    if(!await confirmTaskAssignmentRemoval(()=>client.rpc("upt_remove_task_assignment",{p_assignment:assignment})))throw Error("Task removal rejected")
     break
    }
    case "unblock":{
     const reason=str(fd,"reason")
     if(reason.length<10)throw Error("A reason is required")
-    chk(await client.rpc("upt_admin_unblock_promotion",{p_user:uuid(fd.get("user")),p_reason:reason}))
-    break
+    const user=uuid(fd.get("user"))
+    return promotionModeration(req,()=>client.rpc("upt_admin_unblock_promotion",{p_user:user,p_reason:reason}))
    }
    case "reviewEvidence":{
     const status=str(fd,"status"),reason=str(fd,"reason")
     if(!["verified","rejected","inconclusive"].includes(status)||reason.length<10)
      throw Error("Invalid evidence review")
-    chk(await client.rpc("upt_admin_review_promotion_evidence",{
-     p_evidence:uuid(fd.get("evidence_id")),p_status:status,p_details:reason
+    const evidence=uuid(fd.get("evidence_id"))
+    return promotionModeration(req,()=>client.rpc("upt_admin_review_promotion_evidence",{
+     p_evidence:evidence,p_status:status,p_details:reason
     }))
-    break
    }
    case "registerReference":{
     const task=uuid(fd.get("task_id")),file=fd.get("reference")
     if(!(file instanceof File))throw Error("Reference image required")
-    const proof=await photo(client,actor.id,file,"promotion-reference")
-    await confirmPromotionPhoto(client,actor.id,task,true,proof)
+    const proof=await photo(client,actor.id,file,"promotion-reference",req.signal)
+    await confirmPromotionPhoto(client,actor.id,task,true,proof,req.signal)
     break
    }
    case "changePromotionTaskStatus":
    case "submitPromotionEvidence":{
     const id=uuid(fd.get("assignment_id"))
     const {data:blocked,error:blockError}=await client.rpc("upt_promotion_is_blocked")
-    if(blockError||blocked)throw Error("Promotion blocked")
+    if(blockError||blocked!==false)throw Error("Promotion blocked")
     const {data:assignment,error}=await client.from("task_assignments")
      .select("id,status,confirmed_at,portal_scope").eq("id",id).eq("user_id",actor.id).maybeSingle()
-    if(error||!assignment||assignment.portal_scope==="event_operations")throw Error("Promotion assignment not owned")
+    if(error||assignment?.id!==id||assignment.portal_scope==="event_operations")throw Error("Promotion assignment not owned")
     if(name==="changePromotionTaskStatus"){
      if(fd.get("status")!=="IN PROGRESS"||
        !(assignment.status==="NOT STARTED"||assignment.status==="IN PROGRESS"&&assignment.confirmed_at===null))
       throw Error("Invalid status transition")
-     chk(await client.rpc("upt_start_promotion_task",{p_assignment:id}))
+     const receipt=await promotionReceipt(()=>client.rpc("upt_start_promotion_task",{p_assignment:id}),id,req.signal)
+     if(receipt!=="confirmed")throw Error("Promotion task start not confirmed")
     }else{
      if(assignment.status!=="IN PROGRESS")throw Error("Only started tasks accept evidence")
      const file=fd.get("evidence")
      if(!(file instanceof File))throw Error("Evidence photo required")
-     const proof=await photo(client,actor.id,file,"promotion")
-     await confirmPromotionPhoto(client,actor.id,id,false,proof)
+     const proof=await photo(client,actor.id,file,"promotion",req.signal)
+     await confirmPromotionPhoto(client,actor.id,id,false,proof,req.signal)
     }
     break
    }
@@ -223,20 +255,19 @@ export async function finalOperationsActionResponse(
     if(!title||title.length>180||detail.length>2000)throw Error("Invalid proposal")
     const start=parseBrusselsRosterTime(str(fd,"start")),end=parseBrusselsRosterTime(str(fd,"end"))
     if(end<=start)throw Error("Invalid shift time interval")
-    chk(await client.rpc("upt_admin_roster_create",{
+    await confirmRosterAction(()=>client.rpc("upt_admin_roster_create",{
      p_event:event,p_title:title,p_details:detail,p_start:start.toISOString(),p_end:end.toISOString()
-    }))
+    }),"create","Roster proposal rejected",req.signal)
     break
    }
    case "shiftAction":{
     const id=uuid(fd.get("id")),action=str(fd,"action")
     if(!["target","apply"].includes(action))throw Error("Invalid shift change")
-    if(action==="apply"&&!actor.is_owner&&!await approvedAdmin(client,actor))
-     throw Error("Admin approval required")
     if(action==="target"){
-     chk(await client.rpc("upt_admin_roster_target",{p_id:id,p_shift:uuid(fd.get("shift"))}))
+     const shift=uuid(fd.get("shift"))
+     await confirmRosterAction(()=>client.rpc("upt_admin_roster_target",{p_id:id,p_shift:shift}),"transition","Roster transition rejected",req.signal)
     }else{
-     chk(await client.rpc("upt_admin_roster_apply",{p_id:id}))
+     await confirmRosterAction(()=>client.rpc("upt_admin_roster_apply",{p_id:id}),"transition","Roster transition rejected",req.signal)
     }
     break
    }
@@ -245,10 +276,10 @@ export async function finalOperationsActionResponse(
     const role=str(fd,"role"),kind=str(fd,"kind")||"event"
     if(!role||role.length>200||!["event","setup","breakdown"].includes(kind))
      throw Error("Invalid shift")
-    chk(await client.rpc("upt_admin_roster_plan_new",{
+    await confirmRosterAction(()=>client.rpc("upt_admin_roster_plan_new",{
      p_id:id,p_workplace:workplace,p_user:user,p_role_name:role,
      p_shift_kind:kind,p_overlap_allowed:fd.get("overlap")==="on"
-    }))
+    }),"transition","Roster preparation rejected",req.signal)
     break
    }
    case "changeStatus":{
@@ -256,16 +287,15 @@ export async function finalOperationsActionResponse(
     if(!["submit","approve","reject"].includes(action)||note.length>2000||
       action==="reject"&&!note)throw Error("Invalid roster status")
     if(action!=="submit"){
-     if(!actor.is_owner&&!await approvedAdmin(client,actor))throw Error("Admin review only")
-     const {data,error}=await client.from("admin_roster_proposals").select("created_by,status")
-      .eq("id",id).maybeSingle()
-     if(error||!data||data.status!=="submitted"||data.created_by===actor.id)
+     const {data}=await readRosterReview(signal=>client.from("admin_roster_proposals").select("id,created_by,status")
+      .eq("id",id).retry(false).abortSignal(signal).maybeSingle(),req.signal)
+     if(data?.id!==id||typeof data.created_by!=="string"||!data.created_by||data.status!=="submitted"||data.created_by===actor.id)
       throw Error("Self-approval or invalid status")
     }
-    if(action==="submit")chk(await client.rpc("upt_admin_roster_submit",{p_id:id}))
-    else chk(await client.rpc("upt_admin_roster_review",{
+    if(action==="submit")await confirmRosterAction(()=>client.rpc("upt_admin_roster_submit",{p_id:id}),"transition","Roster transition rejected",req.signal)
+    else await confirmRosterAction(()=>client.rpc("upt_admin_roster_review",{
      p_id:id,p_approve:action==="approve",p_note:note
-    }))
+    }),"transition","Roster review rejected",req.signal)
     break
    }
    case "saveAdministrationEventDraft":{
@@ -280,23 +310,32 @@ export async function finalOperationsActionResponse(
      p_event_id:event?uuid(event):null,p_name:name,p_start_at:start.toISOString(),
      p_end_at:end.toISOString(),p_venue:venue||null
     }
-    const draftResult=location?await client.rpc("upt_administration_save_located_event_draft",{...args,...location}):
-     await client.rpc("upt_administration_save_event_draft",args)
-    chk(draftResult)
-    return Response.json({redirect:administrationDraftReturnPath(draftResult.data)},{headers:{"Cache-Control":"private, no-store"}})
+    const returnTo=await confirmedDraftReturn(()=>location?client.rpc("upt_administration_save_located_event_draft",{...args,...location}):
+     client.rpc("upt_administration_save_event_draft",args),event,req.signal)
+    return redirect(returnTo)
    }
    case "markAdministrationNotificationRead":{
     const raw=str(fd,"notification_id")
     if(raw)chk(await client.rpc("upt_mark_notification_read",{p_notification:uuid(raw)}))
     break
    }
-   case "markAllAdministrationNotificationsRead":
-    chk(await client.rpc("upt_manage_own_notification_inbox",notificationInboxIntent(fd)));break
+   case "markAllAdministrationNotificationsRead":{
+    const intent=notificationInboxIntent(fd)
+    const {data,error}=await requestNotificationInboxUpdate(()=>client.rpc("upt_manage_own_notification_inbox",intent),req.signal)
+    if(error||!confirmedNotificationInboxCount(data,intent))throw Error("Notification update rejected")
+    break
+   }
    default:return failure(404,"unknown_action")
   }
   return done()
  }catch(error){
+  if(error instanceof NotificationInboxWriteUnconfirmed)return notificationInboxUnconfirmedResponse(req)
+  if(error instanceof DraftSaveUnconfirmed)return draftSaveUnconfirmedResponse(req)
+  if(error instanceof RosterActionUnconfirmed)return rosterActionUnconfirmedResponse(req)
+  if(error instanceof RosterReviewUnavailable)return rosterReviewUnavailableResponse(req)
   if(error instanceof PromotionPhotoUnconfirmed)return promotionPhotoResponse(req)
+  if(error instanceof TaskRemovalUnconfirmed)return taskRemovalUnconfirmed(req)
+  if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req)
   return failure(422,"action_failed")
  }
 }

@@ -29,22 +29,27 @@ test('resource-heavy AI APIs must parse bounded JSON before database fan-out or 
   [administration,'256_000'],
   [editor,'128_000'],
  ]){
-  assert.ok(source.includes(`readStrictJson(request,${limit})`))
+  const parser=source.indexOf(`readStrictJson(request,${limit},{signal:request.signal,timeoutMs:`)
+  assert.ok(parser>=0)
   assert.doesNotMatch(source,/await request\.json\(\)/)
   assert.match(source,/status:error instanceof Error&&error\.message==='too_large'\?413:400/)
-  assert.ok(source.indexOf(`readStrictJson(request,${limit})`)<source.indexOf('ai.run('))
+  const modelCall=source.search(/\b(?:ai|model)\.run\(/)
+  assert.ok(modelCall>=0)
+  assert.ok(parser<modelCall)
  }
- assert.ok(admin.indexOf('readStrictJson(request,32_768)')<admin.indexOf("s.from('events')"))
- assert.ok(administration.indexOf('readStrictJson(request,256_000)')<administration.indexOf('Promise.all(['))
+ assert.ok(admin.indexOf('readStrictJson(request,32_768,')<admin.indexOf("s.from('events')"))
+ const firstAdministrationRead=administration.indexOf('db.from("admin_roster_proposals")')
+ assert.ok(firstAdministrationRead>=0)
+ assert.ok(administration.indexOf('readStrictJson(request,256_000,')<firstAdministrationRead)
 })
 
 test('Admin and Administration AI maintain independent verified privilege requirements',()=>{
- assert.match(admin,/await getCurrentUser\(\)/)
+ assert.match(admin,/await withRequestDeadline\(3500,\(\)=>getCurrentUser\(\),request\.signal\)/)
  assert.match(admin,/upt_is_admin/)
- assert.match(admin,/if\(adminError\)return Response\.json/)
- assert.match(admin,/if\(!isAdmin\)return Response\.json/)
+ assert.match(admin,/if\(adminError\)return sessionUnavailable\(\)/)
+ assert.match(admin,/if\(isAdmin!==true\)return Response\.json/)
  assert.doesNotMatch(admin,/auth\.getUser\(\)/)
- assert.match(administration,/await getCurrentUser\(\)/)
+ assert.match(administration,/await withRequestDeadline\(3500,\(\)=>getCurrentUser\(\),request\.signal\)/)
  assert.match(administration,/canOpenPortal\("administration"/)
  assert.match(editor,/upt_god_session_valid/)
  assert.match(editor,/upt_current_is_owner/)

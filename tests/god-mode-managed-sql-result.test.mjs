@@ -26,3 +26,23 @@ test('normalizes only metadata results and rejects incomplete, contradictory and
  assert.equal(godSqlDiagnosticResult({...row,versions:['SELECT * FROM']},'migrations'),null)
  assert.equal(godSqlDiagnosticResult({...row,readOnly:false,ok:true},'connection'),null)
 })
+
+
+test('SQL metadata deadline and abort do not turn an unconfirmed store read into missing credentials',async()=>{
+ const {godSqlMetadataRead,godSqlConnectionState}=await import('../lib/god-managed-sql.ts')
+ assert.deepEqual(await godSqlMetadataRead(()=>Promise.resolve({data:null,error:null})),{confirmed:true,data:null})
+ assert.deepEqual(await godSqlMetadataRead(()=>Promise.resolve({error:null})),{confirmed:false})
+ assert.equal(godSqlConnectionState(null),'not-connected')
+ assert.equal(godSqlConnectionState('test-fixture-management-token'),'connected')
+ assert.equal(godSqlConnectionState(['not a credential']),'unknown')
+ let reads=0
+ assert.deepEqual(await godSqlMetadataRead(signal=>{
+  reads++
+  return new Promise(resolve=>signal.addEventListener('abort',()=>resolve({data:null,error:null})))
+ },undefined,10),{confirmed:false})
+ assert.equal(reads,1)
+ const c=new AbortController()
+ c.abort()
+ assert.deepEqual(await godSqlMetadataRead(()=>{reads++;return Promise.resolve({data:null,error:null})},c.signal),{confirmed:false})
+ assert.equal(reads,1)
+})

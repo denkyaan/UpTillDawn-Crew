@@ -1,3 +1,7 @@
+import {registerHooks} from 'node:module'
+import {confirmInventoryPurchase} from '../lib/administration/inventory-purchase-receipt.ts'
+import {confirmPlatformInsert,confirmPlatformRow} from '../lib/administration/platform-operation-receipts.ts'
+import {confirmedDraftReturn} from '../lib/administration/event-draft-receipt.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -12,26 +16,38 @@ const grant={portal:'administration',role:'administrative_staff',approved:true,r
 const modulePath='app/(app)/portals/administration/modules/[slug]/page.tsx'
 const receiptPath='components/administration/inventory-receipts.tsx'
 const queuePath='components/administration/operational-work-queue.tsx'
-function extract(path,name,{status=503,admin=false}={}){
+function extract(path,name,{status=503,admin=false,inventoryReceipt={data:true,error:null}}={}){
  const effects=[]
  const user={...profile,realIsAdmin:admin}
  const db={
-  rpc:async (id,input)=>{
+  rpc:(id,input)=>{
    if(id==='upt_my_portal_assignments'){
     return status===503?{error:{code:'PGRST000'}}:{data:status===403?[]:[grant],error:null}
    }
-   effects.push(['rpc',id,JSON.parse(JSON.stringify(input))]);return {data:['upt_administration_save_event_draft','upt_administration_save_located_event_draft'].includes(id)?uuid:null,error:null}
+   effects.push(['rpc',id,JSON.parse(JSON.stringify(input))]);
+   if(id==='upt_receive_invoice_inventory')return {retry(value){
+    assert.equal(value,false)
+    return {abortSignal:async signal=>{assert.equal(signal.aborted,false);return inventoryReceipt}}
+   }}
+   return {data:['upt_administration_save_event_draft','upt_administration_save_located_event_draft'].includes(id)?uuid:null,error:null}
   },
-  from:table=>({insert:async row=>{effects.push(['insert',table,row.kind]);return {error:null}}}),
+  from:table=>({insert:row=>{
+   effects.push(['insert',table,row.kind])
+   const q={select:()=>q,retry:()=>q,abortSignal:()=>q,maybeSingle:async()=>({data:{id:row.id},error:null})}
+   return q
+  }}),
  }
  const exports={}
  const bindings={
   '@/lib/actions/auth':{getCurrentUser:async()=>user},
   '@/lib/supabase/crew-server':{createClient:async()=>db},
   '@/lib/portal-access':{canOpenPortal:(_portal,rows)=>rows.some(row=>row===grant)},
+  '@/lib/administration/inventory-purchase-receipt':{confirmInventoryPurchase},
   '@/lib/administration/access':{administrationAccess:async()=>status===200?{ok:true,db,user}:{ok:false,status}},
   '@/lib/administration/event-draft-location':{administrationDraftLocation},
   '@/lib/administration/event-draft-return':{administrationDraftReturnPath},
+  '@/lib/administration/event-draft-receipt':{confirmedDraftReturn},
+  '@/lib/administration/platform-operation-receipts':{confirmPlatformInsert,confirmPlatformRow},
   '@/lib/administration/deadline':{administrationDeadline:()=>null},
   '@/lib/actions/uptilldawn':{markAllNotificationsRead:async()=>effects.push(['bulk'])},
   'next/cache':{revalidatePath:path=>effects.push(['revalidate',path])},
@@ -111,4 +127,59 @@ test('Next Administration sends the exact verified location while keeping the dr
   p_event_id:uuid,p_name:'Private draft',p_start_at:'2026-12-05T10:00:00.000Z',p_end_at:'2026-12-05T11:00:00.000Z',
   p_venue:'Hall',p_address:'Test Street 10',p_latitude:0,p_longitude:4.5,
  }])
+})
+
+test('inventory receipt does not refresh on an unconfirmed database response',async()=>{
+ for(const data of [null,'true',[true],{}]){
+  const {run,effects}=extract(receiptPath,'receive',{status:200,admin:true,inventoryReceipt:{data,error:null}})
+  await assert.rejects(run(form(cases[3][2])),{cause:"platform_operation_unknown"})
+  assert.deepEqual(effects,[['rpc','upt_receive_invoice_inventory',{p_request:uuid,p_line:uuid,p_item:uuid,p_quantity:2}]])
+ }
+})
+
+const generatedInventory=new URL('../lib/migration/generated/components__administration__inventory-receipts.ts',import.meta.url).href
+const inventoryModules={
+ 'server-only':'',
+ 'next/cache':'export function revalidatePath(path){globalThis.inventoryGeneratedEffects.push(path)}',
+ 'next/navigation':"export function redirect(path){throw Error('REDIRECT:'+path)}",
+ '@/lib/administration/access':'export async function administrationAccess(){return globalThis.inventoryGeneratedAccess}',
+}
+const inventoryHook=registerHooks({resolve(id,context,next){
+ if(context.parentURL===generatedInventory&&Object.hasOwn(inventoryModules,id))
+  return {url:'data:text/javascript,'+encodeURIComponent(inventoryModules[id]),shortCircuit:true}
+ if(context.parentURL===generatedInventory&&id==='@/lib/administration/inventory-purchase-receipt')
+  return next(new URL('../lib/administration/inventory-purchase-receipt.ts',import.meta.url).href,context)
+ return next(id,context)
+}})
+const generatedReceive=(await import(generatedInventory).finally(()=>inventoryHook.deregister())).receive
+test('generated Administration route only refreshes a confirmed, signed purchase intake',async()=>{
+ const effects=[]
+ globalThis.inventoryGeneratedEffects=effects
+ try{
+  for(const [access,message] of [[{ok:false,status:503},'Administration access temporarily unavailable'],
+    [{ok:false,status:403},'REDIRECT:/portals'],[{ok:true,user:profile},'REDIRECT:/portals']]){
+   globalThis.inventoryGeneratedAccess=access
+   await assert.rejects(generatedReceive(form(cases[3][2])),{message})
+  }
+  let outcome={data:null,error:null}
+  const db={rpc(name,input){
+   effects.push(name)
+   assert.deepEqual(input,{p_request:uuid,p_line:uuid,p_item:uuid,p_quantity:2})
+   return {retry(retry){assert.equal(retry,false);return {abortSignal:async()=>outcome}}}
+  }}
+  globalThis.inventoryGeneratedAccess={ok:true,db,user:{...profile,realIsAdmin:true}}
+  await assert.rejects(generatedReceive(form({...cases[3][2],quantity:'2.5'})),{message:'Invalid receipt'})
+  assert.deepEqual(effects,[])
+  await assert.rejects(generatedReceive(form(cases[3][2])),{cause:'platform_operation_unknown'})
+  assert.deepEqual(effects,['upt_receive_invoice_inventory'])
+  for(const data of [true,false]){
+   effects.length=0
+   outcome={data,error:null}
+   await generatedReceive(form(cases[3][2]))
+   assert.deepEqual(effects,['upt_receive_invoice_inventory','/portals/administration/modules/inventory','/admin/management/inventory'])
+  }
+ }finally{
+  delete globalThis.inventoryGeneratedAccess
+  delete globalThis.inventoryGeneratedEffects
+ }
 })

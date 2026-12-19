@@ -11,7 +11,8 @@ test('promotion evidence upload checks magic bytes, ownership and blocking',asyn
  assert.match(page,/Image format does not match file contents/)
  assert.match(page,/upt_promotion_is_blocked/)
  assert.match(page,/\.eq\("user_id",user\.id\)/)
- assert.match(page,/if\(saveError\)\{/)
+ assert.match(page,/if\(receipt==="rejected"\)\{/)
+ assert.match(page,/if\(receipt!=="confirmed"\)throw new Error/)
  assert.match(page,/if\(cleanupError\)throw new Error\("Evidence registration failed; uploaded file cleanup also failed"\)/)
 })
 test('database checks image MIME and size and preserves audit trail',async()=>{
@@ -34,7 +35,7 @@ test('promotion task actions recheck block state server-side',async()=>{
  const page=await read('app/(app)/portals/promotion/tasks/page.tsx')
  const start=page.slice(page.indexOf('async function changePromotionTaskStatus'),page.indexOf('async function submitPromotionEvidence'))
  assert.match(start,/upt_promotion_is_blocked/)
- assert.match(start,/if\(blockError\|\|blocked\)/)
+ assert.match(start,/if\(blockError\|\|blocked!==false\)/)
 })
 
 test('cancelled promotion assignments cannot submit evidence server-side',async()=>{

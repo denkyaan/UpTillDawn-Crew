@@ -547,7 +547,7 @@ export const UI_TRANSLATIONS: Record<string, Translation> = {
 
 export function translateUiText(value: string, locale: UiLocale) {
   if (locale === "nl") return value
-  const exact = UI_TRANSLATIONS[value]
+  const exact = Object.hasOwn(UI_TRANSLATIONS, value) ? UI_TRANSLATIONS[value] : undefined
   if (exact) return exact[locale]
 
   const separators = /(\s+(?:·|→|—)\s+|:\s+)/
@@ -557,8 +557,8 @@ export function translateUiText(value: string, locale: UiLocale) {
     const translated = parts.map(part => {
       if (separators.test(part)) return part
       const trimmed = part.trim()
+      if (!Object.hasOwn(UI_TRANSLATIONS, trimmed)) return part
       const hit = UI_TRANSLATIONS[trimmed]
-      if (!hit) return part
       changed = true
       const leading = part.match(/^\s*/)?.[0] || ""
       const trailing = part.match(/\s*$/)?.[0] || ""

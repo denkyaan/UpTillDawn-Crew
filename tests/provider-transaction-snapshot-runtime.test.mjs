@@ -41,3 +41,34 @@ test('refuses oversized or incomplete snapshots, duplicates and a drifting count
   ()=>{throw new Error('unavailable')}
  ])assert.equal(await readProviderTransactionSnapshot(fixture(501,{500:modify}).db),null)
 })
+
+test('disconnected provider transaction reader does not initiate a snapshot query',async()=>{
+ const request=new AbortController()
+ request.abort()
+ let calls=0
+ const {db}=fixture(1)
+ const from=db.from
+ db.from=(...args)=>{calls++;return from(...args)}
+ assert.equal(await readProviderTransactionSnapshot(db,{signal:request.signal}),null)
+ assert.equal(calls,0)
+})
+
+test('snapshot deadline aborts its pending signed page, never starting another page on a late response',async()=>{
+ const offsets=[]
+ let active,finish
+ const db={from(){
+  const q={select:()=>q,order:()=>q,range(offset){
+   offsets.push(offset)
+   return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){
+    active=signal
+    return new Promise(resolve=>{finish=resolve})
+   }}
+  }}
+  return q
+ }}
+ assert.equal(await readProviderTransactionSnapshot(db,{timeoutMs:25}),null)
+ assert.equal(active.aborted,true)
+ finish({data:Array.from({length:500},(_,id)=>({id:String(id)})),count:501,error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(offsets,[0])
+})

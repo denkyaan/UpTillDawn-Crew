@@ -9,6 +9,33 @@ const binding={runtimeConfiguration:async()=>mainAuthRuntimeConfiguration({})}
 const uid='00000000-0000-4000-8000-000000000001'
 const jwt=[{alg:'HS256',typ:'JWT'},{sub:uid,role:'authenticated',exp:Math.floor(Date.now()/1000)+3600}].map(x=>Buffer.from(JSON.stringify(x)).toString('base64url')).join('.')+'.c3ludGhldGlj'
 function request(path='/api/auth/portal-login',fields={portal:'staff',email:'fixture@example.invalid',password:'synthetic-password'}){const body=new FormData();for(const [name,value]of Object.entries(fields))body.set(name,value);return new Request(origin+path,{method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body})}
+test('native signup separates a mail transport outage from an explicit test-mode rejection',async t=>{
+ for(const [msg,expected] of [
+  ['SMTP service temporarily unavailable','signup_auth_error'],
+  ['You can only send testing emails to your own address. Verify a domain.','email_delivery_test_mode'],
+ ]){
+  await t.test(expected,async t=>{
+   const calls=[]
+   t.mock.method(globalThis,'fetch',async(input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,MAIN_QA_PROJECT)
+    assert.equal(url.pathname,'/auth/v1/signup')
+    assert.equal(req.method,'POST')
+    calls.push(url.pathname)
+    return Response.json({code:'unexpected_failure',msg},{status:500,headers:{'x-supabase-api-version':'2024-01-01'}})
+   })
+   const result=await nativeOriginalAuth(request('/api/auth/account-action',{
+    _action:'signUp',email:'new-fixture@example.invalid',password:'Only-Fixture-Password!59',
+   }),binding,key)
+   assert.equal(result.status,200)
+   const payload=await result.json()
+   assert.equal(payload.code,expected)
+   assert.equal(payload.success,undefined)
+   assert.ok(!payload.error.includes(msg))
+   assert.deepEqual(calls,['/auth/v1/signup'])
+  })
+ }
+})
 test('native authentication compiles the original bounded routes without a Next or React runtime',async()=>{
  const code=readFileSync(new URL('../src/api/native-auth.generated.mjs',import.meta.url),'utf8')
  assert.doesNotMatch(code,/(?:from|import\s*\()\s*['"](?:next(?:\/|['"])|react|server-only)|process\.env/)
@@ -22,6 +49,25 @@ test('native authentication compiles the original bounded routes without a Next 
  const callback=await nativeOriginalAuth(new Request(origin+'/auth/callback?error=denied'),binding,key)
  assert.equal(callback.status,307);assert.match(callback.headers.get('location'),/\/verify-email\?/)
 })
+test('native invalid email links remain on the matching recovery flow without a network or cookie write',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('an incomplete link needs no authentication request'))
+ for(const [suffix,pathname] of [
+  ['', '/verify-email'],
+  ['?token_hash=fixture&type=unknown', '/verify-email'],
+  ['?error=denied&type=recovery', '/forgot-password'],
+  ['?error=&code=fictional-recovery-code&next=%2Fauth%2Freset-password', '/forgot-password'],
+ ]){
+  const result=await nativeOriginalAuth(new Request(origin+'/auth/callback'+suffix),binding,key)
+  assert.equal(result.status,307)
+  const target=new URL(result.headers.get('location'))
+  assert.equal(target.origin,origin)
+  assert.equal(target.pathname,pathname)
+  assert.ok(target.searchParams.get('error'))
+  assert.equal(result.headers.get('set-cookie'),null)
+ }
+ assert.equal(network.mock.callCount(),0)
+})
+
 test('private auth configuration excludes DB/production/provider/deployment authority and rejects the wrong project',()=>{
  const config=mainAuthRuntimeConfiguration({RESEND_API_KEY:'synthetic-private-mail-value',SUPABASE_SERVICE_ROLE_KEY:'not-allowed',CLOUDFLARE_API_TOKEN:'not-allowed',UPT_INTEGRATION_ENCRYPTION_KEY:'not-allowed'})
  assert.deepEqual(Object.keys(config.values),['RESEND_API_KEY'])
@@ -142,9 +188,12 @@ test('the verified email callback reads only the signed profile RPC before routi
  try{
   for(const [profile,target] of [
    [{id:uid,approved:false,account_blocked:false},'/pending-approval'],
-   [{id:uid,approved:true,account_blocked:false},'/portals/staff'],
-   [{id:uid,approved:true,account_blocked:true},'/disabled'],
-   [null,'/pending-approval']
+   [[{id:uid,approved:true,account_blocked:false}],'/portals/staff'],
+   [[{id:uid,approved:true,account_blocked:true}],'/disabled'],
+   [[],'/pending-approval'],
+   [[null],'/pending-approval'],
+   [[{}],'/pending-approval'],
+   [{length:1},'/pending-approval']
   ]){
    const paths=[]
    const user={id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}}
@@ -159,15 +208,238 @@ test('the verified email callback reads only the signed profile RPC before routi
     if(url.pathname==='/auth/v1/user')return Response.json(user)
     if(url.pathname==='/rest/v1/rpc/upt_current_profile'){
      assert.equal(req.headers.get('authorization'),'Bearer '+jwt)
-     return Response.json(profile?[profile]:[])
+     return Response.json(profile)
     }
     if(url.pathname==='/rest/v1/profiles')return Response.json({code:'42501'},{status:403})
     throw Error('Unexpected non-fixture auth path')
    }
    const result=await nativeOriginalAuth(new Request(origin+'/auth/callback?token_hash=local-fixture-confirmation&type=signup&next=%2Fportals%2Fstaff'),binding,key)
    assert.equal(new URL(result.headers.get('location')).pathname,target)
+   assert.ok(result.headers.get('set-cookie'),'the confirmed callback forwards the session cookies')
+   assert.equal(result.headers.get('cache-control'),'private, no-store')
+   assert.equal(result.headers.get('referrer-policy'),'no-referrer')
    assert.ok(paths.includes('/rest/v1/rpc/upt_current_profile'))
    assert.ok(!paths.includes('/rest/v1/profiles'))
   }
  }finally{globalThis.fetch=previous}
+})
+
+test('native recovery stops one held verification and never attaches an unconfirmed session cookie',async t=>{
+ const requestAbort=new AbortController()
+ const user={id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}}
+ let entered,release,signal,calls=0
+ const started=new Promise(resolve=>{entered=resolve})
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(url.origin,MAIN_QA_PROJECT)
+  assert.equal(url.pathname,'/auth/v1/verify')
+  calls++
+  signal=req.signal
+  await new Promise(resolve=>{release=resolve;entered()})
+  return Response.json({access_token:jwt,token_type:'bearer',refresh_token:'synthetic-refresh',expires_in:3600,user})
+ })
+ const pending=nativeOriginalAuth(new Request(origin+'/auth/callback?token_hash=local-fixture-recovery&type=recovery',{signal:requestAbort.signal}),binding,key)
+ await started
+ requestAbort.abort()
+ const result=await pending
+ assert.equal(signal.aborted,true)
+ assert.equal(result.headers.has('set-cookie'),false)
+ const location=new URL(result.headers.get('location'))
+ assert.equal(location.pathname,'/forgot-password')
+ assert.equal(location.searchParams.get('error'),'temporarily_unavailable')
+ release()
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(calls,1)
+})
+
+test('native Administration and Promotion login cleanly recover from an unusable permission lookup',async()=>{
+ const previous=globalThis.fetch,originalError=console.error
+ console.error=(...args)=>{if(args[0]!=='[security-email] RESEND_API_KEY ontbreekt')originalError(...args)}
+ try{
+  for(const portal of ['administration','promotion'])for(const locale of ['nl','fr','en','de'])
+  for(const payload of [null,[null]]){
+   const calls=[]
+   globalThis.fetch=async(input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,MAIN_QA_PROJECT)
+    calls.push(url.pathname)
+    if(url.pathname==='/auth/v1/token')return Response.json({access_token:jwt,token_type:'bearer',refresh_token:'synthetic-refresh',expires_in:3600,user:{id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}}})
+    if(url.pathname==='/auth/v1/logout')return new Response(null,{status:204})
+    if(url.pathname.endsWith('/upt_current_profile'))return Response.json([{id:uid,full_name:'Fixture',approved:true,account_blocked:false,role:'staff'}])
+    if(url.pathname.endsWith('/upt_current_is_owner'))return Response.json(false)
+    if(url.pathname.endsWith('/upt_my_portal_assignments'))return Response.json(payload)
+    throw Error('Unexpected fixture request '+url.pathname)
+   }
+   const req=request(undefined,{portal,email:'fixture@example.invalid',password:'synthetic-password'})
+   req.headers.set('Accept-Language',locale)
+   const result=await nativeOriginalAuth(req,binding,key)
+   assert.equal((await result.json()).code,'portal_access_unavailable')
+   assert.equal(calls.filter(x=>x==='/auth/v1/logout').length,1)
+   assert.equal(calls.filter(x=>x.endsWith('/upt_my_portal_assignments')).length,1)
+   assert.ok(result.headers.getSetCookie().some(c=>c.startsWith('sb-npbjrtiolqperdgljnhi-auth-token=;')&&c.includes('Max-Age=0')))
+   assert.ok(result.headers.getSetCookie().every(c=>!c.startsWith('uptilldawn-last-workspace=')))
+  }
+ }finally{globalThis.fetch=previous;console.error=originalError}
+})
+
+test('the native login alert omits blank map coordinates and does not read a rejected mail payload',async t=>{
+ const key='synthetic-resend-local-fixture'
+ const alertBinding={runtimeConfiguration:async()=>mainAuthRuntimeConfiguration({
+  RESEND_API_KEY:key,SECURITY_ALERT_EMAIL:'alert@example.invalid',SECURITY_FROM_EMAIL:'Test <sender@example.invalid>',
+ })}
+ const cases=[
+  {ua:'iPhone Safari/42',device:'iPhone',browser:'Safari',latitude:'50.85',longitude:'4.35',map:true},
+  {ua:'iPad Firefox/42',device:'iPad',browser:'Mozilla Firefox',latitude:'',longitude:'4.35',map:false},
+  {ua:'Android Mobile Chrome/42',device:'Android telefoon',browser:'Google Chrome',latitude:'91',longitude:'4.35',map:false},
+  {ua:'Android OPR/42 Chrome/42',device:'Android toestel',browser:'Opera',latitude:'unknown',longitude:'4.35',map:false},
+  {ua:'Windows NT Edg/42 Chrome/42',device:'Windows-pc',browser:'Microsoft Edge',latitude:'0',longitude:'0',map:true},
+  {ua:'Macintosh',device:'Mac',browser:'Onbekende browser',latitude:'50.85',longitude:'-181',map:false},
+  {ua:'Linux',device:'Linux-computer',browser:'Onbekende browser',latitude:'50.85',longitude:'4.35',map:true},
+ ]
+ const alerts=[],logs=[]
+ let responseBodyReads=0,mode='ok'
+ t.mock.method(console,'error',(...values)=>logs.push(values))
+ t.mock.method(console,'info',()=>{})
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(req.method,'POST')
+  if(url.origin===MAIN_QA_PROJECT){
+   assert.equal(url.pathname,'/auth/v1/token')
+   return Response.json({code:'invalid_credentials',msg:'Fixture invalid credentials'},{status:400})
+  }
+  assert.equal(url.href,'https://api.resend.com/emails')
+  assert.equal(req.headers.get('authorization'),'Bearer '+key)
+  alerts.push(await req.json())
+  if(mode==='reject')return {ok:false,status:429,text:async()=>{responseBodyReads++;return 'protected fixture response'}}
+  if(mode==='throw')throw Error('private fixture transport details')
+  return new Response(null,{status:202})
+ })
+ async function login(input){
+  const req=request('/api/auth/admin-login',{email:'fixture@example.invalid',password:'synthetic-password'})
+  for(const [name,value] of Object.entries({
+   'user-agent':input.ua,'cf-iplatitude':input.latitude,'cf-iplongitude':input.longitude,
+   'cf-ipcity':'Fixture <stad>',
+  }))req.headers.set(name,value)
+  const response=await nativeOriginalAuth(req,alertBinding,'sb_publishable_native-auth-fixture')
+  assert.ok([303,307].includes(response.status))
+  assert.match(response.headers.get('location'),/\/login\/admin|\/admin\/login|\/login\?/)
+  assert.equal(response.headers.getSetCookie().filter(cookie=>cookie.includes('synthetic-refresh')).length,0)
+ }
+ for(const entry of cases){
+  await login(entry)
+  const alert=alerts.at(-1)
+  assert.ok(alert)
+  assert.deepEqual(alert.to,['alert@example.invalid'])
+  assert.match(alert.subject,/MISLUKT/)
+  assert.ok(alert.text.includes('Toestel: '+entry.device))
+  assert.ok(alert.text.includes('Browser: '+entry.browser))
+  assert.equal(alert.html.includes('maps?q='),entry.map)
+  assert.ok(alert.html.includes('Fixture &lt;stad&gt;'))
+  assert.ok(!JSON.stringify(alert).includes('synthetic-password'))
+ }
+ mode='reject'
+ await login(cases[0])
+ assert.equal(responseBodyReads,0)
+ assert.ok(logs.some(([,context])=>context?.status===429))
+ mode='throw'
+ await login(cases[0])
+ assert.equal(alerts.length,cases.length+2)
+ assert.doesNotMatch(JSON.stringify(logs),/protected fixture response|private fixture transport details/)
+})
+
+test('native Admin login distinguishes a verified role, missing access and an unconfirmed role switch',async t=>{
+ const alertBinding={runtimeConfiguration:async()=>mainAuthRuntimeConfiguration({
+  RESEND_API_KEY:'synthetic-fixture',SECURITY_ALERT_EMAIL:'alert@example.invalid',
+ })}
+ const seen=[]
+ let outcome,alerts=[]
+ t.mock.method(console,'error',()=>{})
+ t.mock.method(console,'info',()=>{})
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(req.method,'POST')
+  if(url.origin==='https://api.resend.com'){
+   assert.equal(url.pathname,'/emails')
+   alerts.push(await req.json())
+   return new Response(null,{status:202})
+  }
+  assert.equal(url.origin,MAIN_QA_PROJECT)
+  seen.push(url.pathname)
+  if(url.pathname==='/auth/v1/token')return Response.json({
+   access_token:jwt,token_type:'bearer',refresh_token:'native-fixture-refresh',expires_in:3600,
+   user:{id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}},
+  })
+  assert.equal(req.headers.get('authorization'),'Bearer '+jwt)
+  if(url.pathname==='/auth/v1/logout')return new Response(null,{status:204})
+  if(url.pathname.endsWith('/upt_current_profile'))return Response.json([{
+   id:uid,approved:true,role:outcome==='denied'||outcome==='maker'?'staff':'admin',
+  }])
+  if(url.pathname.endsWith('/upt_current_is_owner'))return Response.json(outcome==='maker')
+  if(url.pathname.endsWith('/upt_set_admin_role_mode'))return Response.json(outcome==='unconfirmed'?'staff':'admin')
+  if(url.pathname.endsWith('/upt_admin_login_success'))return Response.json(true)
+  throw new Error('Unexpected mocked request '+url.pathname)
+ })
+ for(const [name,path,label,reason] of [
+  ['admin','/admin','GESLAAGD','login_success'],
+  ['maker','/maker-mode','GESLAAGD','login_success'],
+  ['denied','/login/admin','GEWEIGERD','wrong_portal'],
+  ['unconfirmed','/login/admin','GEWEIGERD','role_mode_error'],
+ ]){
+  outcome=name
+  seen.length=0
+  alerts=[]
+  const req=request('/api/auth/admin-login',{email:'fixture@example.invalid',password:'synthetic-password'})
+  const result=await nativeOriginalAuth(req,alertBinding,'sb_publishable_native-auth-fixture')
+  const destination=new URL(result.headers.get('location'))
+  assert.equal(destination.pathname,path,name)
+  if(name==='maker')assert.equal(destination.searchParams.get('portal'),'admin')
+  assert.equal(alerts.length,1)
+  assert.match(alerts[0].subject,new RegExp(label))
+  assert.ok(alerts[0].text.includes('Reden: '+reason))
+  assert.equal(seen.some(route=>route.endsWith('/upt_admin_login_success')),path!=='/login/admin')
+  assert.equal(seen.includes('/auth/v1/logout'),path==='/login/admin')
+  const cookies=result.headers.getSetCookie().filter(cookie=>cookie.startsWith('sb-'))
+  assert.ok(cookies.length>0)
+  assert.ok(cookies.every(cookie=>cookie.includes('Path=/')))
+  if(path==='/login/admin')assert.ok(cookies.every(cookie=>/^sb-[^=]+=;/.test(cookie)&&cookie.includes('Max-Age=0')))
+  else assert.ok(cookies.some(cookie=>cookie.includes('Max-Age=')&&!cookie.includes('Max-Age=0')))
+
+ }
+})
+
+test('native Admin login releases a stalled optional audit and keeps the approved session',async t=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers(),calls=[]
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(url.origin,MAIN_QA_PROJECT,'only the mocked authentication transport is allowed')
+  calls.push(url.pathname)
+  if(url.pathname==='/auth/v1/token')return Response.json({access_token:jwt,token_type:'bearer',refresh_token:'fixture-refresh',expires_in:3600,user:{id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}}})
+  assert.equal(req.headers.get('authorization'),'Bearer '+jwt)
+  if(url.pathname.endsWith('/upt_current_profile'))return Response.json([{id:uid,approved:true,role:'admin'}])
+  if(url.pathname.endsWith('/upt_current_is_owner'))return Response.json(false)
+  if(url.pathname.endsWith('/upt_set_admin_role_mode'))return Response.json('admin')
+  if(url.pathname.endsWith('/upt_admin_login_success')){
+   started.resolve(req.signal)
+   await release.promise
+   return Response.json(null)
+  }
+  throw Error('Unexpected mocked route '+url.pathname)
+ })
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=nativeOriginalAuth(request('/api/auth/admin-login',{
+   email:'fixture@example.invalid',password:'synthetic-password',
+  }),binding,key)
+  const transport=await started.promise
+  t.mock.timers.tick(2000)
+  const response=await result
+  assert.equal(response.status,303)
+  assert.equal(new URL(response.headers.get('location')).pathname,'/admin')
+  assert.ok(response.headers.getSetCookie().some(cookie=>cookie.startsWith('sb-npbjrtiolqperdgljnhi-auth-token=')))
+  assert.equal(transport.aborted,true)
+  release.resolve()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.filter(path=>path.endsWith('/upt_admin_login_success')).length,1)
+  assert.ok(!calls.includes('/auth/v1/logout'))
+ }finally{release.resolve();t.mock.timers.reset()}
 })

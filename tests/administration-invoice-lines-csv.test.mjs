@@ -84,3 +84,12 @@ test('import UI has four languages, explicit confirmation, and no automatic inve
  assert.match(page,/<InvoiceLineCsvImport/)
  assert.match(page,/d\.status==='draft'&&d\.currency==='EUR'/)
 })
+
+test('large invoice batches cannot return partially rounded lines after exceeding the documented limits',()=>{
+ const rows=Array.from({length:11},(_,i)=>line('Fixture item '+i,'1000','9999999','0'))
+ const result=validateInvoiceLinesCsv(csv(...rows))
+ assert.deepEqual(result,{
+  rows:[],netCents:0,taxCents:0,
+  errors:[{line:12,message:'Invoice total exceeds safe bounds'}],
+ })
+})

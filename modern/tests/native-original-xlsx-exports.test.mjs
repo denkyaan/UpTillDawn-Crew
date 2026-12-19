@@ -27,6 +27,12 @@ function parts(bytes){
  assert.equal(data.getUint32(offset,true),0x02014b50,"ZIP central directory exists")
  return entries
 }
+function exportQuery(pending){
+ return Object.assign(pending,{
+  retry(value){assert.equal(value,false,'export reads must not retry automatically');return this},
+  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+ })
+}
 function fakeDb(overrides={}){
  const calls=[]
  const tables=overrides.tables??{}
@@ -34,22 +40,29 @@ function fakeDb(overrides={}){
  return {
   calls,
   rpc:(name,args)=>{calls.push(name);
-   if(name==="upt_visible_operational_profiles")return {select:()=>({order:()=>({range:async()=>({data:[],count:0,error:null})})})}
+   if(name==="upt_visible_operational_profiles"){
+    const query={select:()=>query,order:()=>query,retry(value){assert.equal(value,false);return query},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
+     range:()=>exportQuery(Promise.resolve({data:[],count:0,error:null}))}
+    return query
+   }
    if(name==="upt_admin_personnel_details_v2")return {select(columns){
     assert.equal(columns,"id,full_name");return {in(column,ids){
-     assert.equal(column,"id");assert.deepEqual(ids,[eventId]);return Promise.resolve({data:[{id:eventId,full_name:"Team"}],error:null})
+     assert.equal(column,"id");assert.deepEqual(ids,[eventId]);return exportQuery(Promise.resolve({data:[{id:eventId,full_name:"Team"}],error:null}))
     }}
    }}
-   return (async()=>{if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
+   return exportQuery((async()=>{if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
    if(name==="upt_own_register_admin_report"){
     assert.deepEqual(args,{p_event:eventId})
     return overrides.registerRpc??{data:{status:"not_active"},error:null}
    }
-   if(name==="upt_is_approved"||name==="upt_is_admin")return {data:!overrides.denied,error:null}
-   return {data:null,error:null}})()},
+   if(name==="upt_is_approved"||name==="upt_is_admin"){
+    if(overrides.check?.[name] instanceof Error)throw overrides.check[name]
+    return overrides.check?.[name]??{data:!overrides.denied,error:null}
+   }
+   return {data:null,error:null}})())},
   from:(table)=>{calls.push("from:"+table)
    const ordered=[]
-   const query={eq:()=>query,order:(column)=>{ordered.push(column);return query},range:async(from,to)=>table==="sales_registers"&&ordered.join()!=="workplace_id"?{data:null,error:{code:"42703"},count:null}:overrides.page?.(table,from,to,result(table))??({data:result(table).slice(from,to+1),count:result(table).length,error:null}),
+   const query={eq:()=>query,retry(value){assert.equal(value,false);return query},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},order:(column)=>{ordered.push(column);return query},range:(from,to)=>exportQuery(Promise.resolve(table==="sales_registers"&&ordered.join()!=="workplace_id"?{data:null,error:{code:"42703"},count:null}:overrides.page?.(table,from,to,result(table))??({data:result(table).slice(from,to+1),count:result(table).length,error:null}))),
     single:async()=>({data:result(table)[0]??null,error:null})}
    return {select:()=>query}
   }
@@ -245,4 +258,34 @@ test('hours export keeps the shift linked to an early arrival and does not label
  assert.match(sheet,/<c r="E2"[^>]*><is><t[^>]*>Assigned bar role<\/t>/)
  assert.match(sheet,/<c r="E3"[^>]*><is><t[^>]*>Verified merch role<\/t>/)
  assert.doesNotMatch(sheet,/Other overlapping roster|Cancelled roster/)
+})
+
+test('empty sale details stay blank without moving amounts or converting zero to missing',()=>{
+ const workbook=parts(buildXlsx([{name:'Kassarapport',rows:[
+  ['Naam','Niet beschikbaar','Opmerking','Bedrag','Werkplek'],
+  ['Fictieve verkoop',{value:null,style:1},{value:undefined,style:3},{value:0,style:1},'Bar & merch'],
+ ]}]))
+ const sheet=workbook.get('xl/worksheets/sheet1.xml').content
+ assert.doesNotMatch(sheet,/<c r="[BC]2"/)
+ assert.match(sheet,/<c r="D2" s="1"><v>0<\/v><\/c>/)
+ assert.match(sheet,/<c r="E2" t="inlineStr"><is><t xml:space="preserve">Bar &amp; merch<\/t>/)
+ assert.doesNotMatch(sheet,/undefined|null/)
+})
+
+test("workhours and sales exports distinguish confirmed denial from interrupted access checks",async()=>{
+ const sales=db=>nativeSalesXlsx(db,new Request(origin+"/api/uptilldawn/sales-export?event="+eventId),eventId)
+ const hours=db=>nativeWorkSessionsXlsx(db,eventId)
+ for(const run of [sales,hours])for(const [check,status] of [
+  [{upt_is_approved:{data:false,error:null}},403],
+  [{upt_is_admin:{data:false,error:null}},403],
+  [{upt_is_admin:{data:null,error:{message:"Fixture interrupted"}}},503],
+  [{upt_is_admin:{data:"true",error:null}},503],
+  [{upt_is_approved:new TypeError("Fixture interrupted")},503]
+ ]){
+  const db=fakeDb({check})
+  const response=await run(db)
+  assert.equal(response.status,status)
+  assert.equal(response.headers.get("content-disposition"),null)
+  assert.deepEqual(db.calls,["upt_is_approved","upt_is_admin"])
+ }
 })

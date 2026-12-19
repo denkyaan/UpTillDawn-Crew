@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/promotion-discipline/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { promotionPhotoFields, promotionPhotoReceipt, promotionPhotoUpload, promotionReceipt } from "@/lib/promotion-action-receipt";
 import { createHash, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/actions/auth";
@@ -14,11 +15,12 @@ export async function unblock(form: FormData) {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(user) || reason.length < 10)
         throw new Error("Invalid unblock request");
     const db = await createClient();
-    const { error } = await db.rpc("upt_admin_unblock_promotion" as never, { p_user: user, p_reason: reason } as never);
-    if (error)
-        throw new Error("Could not lift restriction");
+    const outcome = await promotionReceipt(() => db.rpc("upt_admin_unblock_promotion" as never, { p_user: user, p_reason: reason } as never), null);
+    if (outcome !== "confirmed")
+        throw Error("Could not lift restriction", { cause: "promotion_moderation_unconfirmed" });
     revalidatePath("/portals/administration/promotion-discipline");
     revalidatePath("/admin/management/promotion-discipline");
+    return { saved: true } as const;
 }
 export async function registerReference(form: FormData) {
     "use server";
@@ -41,14 +43,20 @@ export async function registerReference(form: FormData) {
     const sha = createHash("sha256").update(bytes).digest("hex");
     const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
     const path = `${actor.id}/promotion-reference/${randomUUID()}.${ext}`;
-    const { error: uploadError } = await db.storage.from("work-media").upload(path, bytes, { contentType: file.type, upsert: false });
-    if (uploadError)
+    const upload = await promotionPhotoUpload(() => db.storage.from("work-media").upload(path, bytes, { contentType: file.type, upsert: false }));
+    if (upload === "rejected")
         throw new Error("Reference upload failed");
-    const { error } = await db.rpc("upt_admin_register_promotion_reference" as never, { p_task: task, p_path: path, p_sha256: sha } as never);
-    if (error) {
+    if (upload !== "confirmed")
+        throw new Error("Foto-opslag niet bevestigd. Controleer de referenties voordat je opnieuw uploadt.");
+    const expected = promotionPhotoFields(actor.id, task, true, path, sha);
+    const receipt = await promotionPhotoReceipt(() => db.rpc("upt_admin_register_promotion_reference" as never, { p_task: task, p_path: path, p_sha256: sha } as never), signal => db.from("promotion_reference_media" as never).select("id,task_id,created_by,storage_path,sha256")
+        .eq("task_id", task).eq("created_by", actor.id).eq("storage_path", path).eq("sha256", sha).retry(false).abortSignal(signal).maybeSingle(), expected);
+    if (receipt === "rejected") {
         await db.storage.from("work-media").remove([path]);
         throw new Error("Reference registration failed");
     }
+    if (receipt !== "confirmed")
+        throw new Error("Foto-opslag niet bevestigd. Controleer de referenties voordat je opnieuw uploadt.");
     revalidatePath("/portals/administration/promotion-discipline");
     revalidatePath("/admin/management/promotion-discipline");
 }
@@ -63,9 +71,10 @@ export async function reviewEvidence(form: FormData) {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(evidence) || !["verified", "rejected", "inconclusive"].includes(status) || reason.length < 10)
         throw new Error("Invalid evidence review");
     const db = await createClient();
-    const { error } = await db.rpc("upt_admin_review_promotion_evidence" as never, { p_evidence: evidence, p_status: status, p_details: reason } as never);
-    if (error)
-        throw new Error("Could not save evidence review");
+    const outcome = await promotionReceipt(() => db.rpc("upt_admin_review_promotion_evidence" as never, { p_evidence: evidence, p_status: status, p_details: reason } as never), null);
+    if (outcome !== "confirmed")
+        throw Error("Could not save evidence review", { cause: "promotion_moderation_unconfirmed" });
     revalidatePath("/portals/administration/promotion-discipline");
     revalidatePath("/admin/management/promotion-discipline");
+    return { saved: true } as const;
 }

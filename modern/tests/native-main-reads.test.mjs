@@ -56,7 +56,7 @@ test("push config preserves original result and fail-closed key response with no
  assert.deepEqual(await result.json(),{publicKey:"BFixturePublicKey",unreadCount:4})
  assert.deepEqual(calls.sort(),["upt_notification_badge_count","upt_push_public_key"])
  const partial=await pushConfigResponse({rpc:async name=>name==="upt_push_public_key"?{data:"BFixturePublicKey",error:null}:{data:null,error:{code:"FAKE"}}})
- assert.deepEqual(await partial.json(),{publicKey:"BFixturePublicKey",unreadCount:0})
+ assert.deepEqual(await partial.json(),{publicKey:"BFixturePublicKey",unreadCount:null})
  const unavailable=await pushConfigResponse({rpc:async()=>({data:null,error:{code:"not_configured"}})})
  assert.equal(unavailable.status,503)
  assert.deepEqual(await unavailable.json(),{error:"Push is nog niet geconfigureerd."})
@@ -94,4 +94,69 @@ test("all original view-data IDs fail closed without signed identity or Next pro
   new FormData(),{"Origin":origin}),{},x.env)
  assert.equal(unauthorizedWrite.status,503)
  assert.equal(x.forwarded(),0)
+})
+
+test("native push configuration preserves a normally refreshed session cookie",async t=>{
+ const id="901a9c39-cfaf-443f-8b5a-40229908454e"
+ const now=Math.floor(Date.now()/1000)
+ const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url")
+ const jwt=expires=>encode({alg:"HS256",typ:"JWT"})+"."+encode({sub:id,exp:expires})+".fixture"
+ const user={id,app_metadata:{},user_metadata:{},aud:"authenticated"}
+ const stale={access_token:jwt(now-60),refresh_token:"fixture-expired-session",expires_at:now-60,user}
+ const renewed={access_token:jwt(now+3600),refresh_token:"fixture-renewed-session",expires_in:3600,expires_at:now+3600,user,token_type:"bearer"}
+ const cookie="sb-npbjrtiolqperdgljnhi-auth-token=base64-"+encode(stale)
+ const seen=[]
+ t.mock.method(globalThis,"fetch",async(input,init)=>{
+  const req=new Request(input,init),endpoint=new URL(req.url)
+  assert.equal(endpoint.origin,config.SUPABASE_URL)
+  seen.push(endpoint.pathname)
+  if(endpoint.pathname==="/auth/v1/token"){
+   assert.equal(endpoint.searchParams.get("grant_type"),"refresh_token")
+   assert.equal((await req.json()).refresh_token,stale.refresh_token)
+   return Response.json(renewed)
+  }
+  assert.equal(req.headers.get("authorization"),"Bearer "+renewed.access_token)
+  if(endpoint.pathname.endsWith("/upt_current_session_context"))return Response.json([{id,role:"staff",effective_role:"staff",approved:true,account_blocked:false,is_owner:false}])
+  if(endpoint.pathname.endsWith("/upt_push_public_key"))return Response.json("BFixturePublicKey")
+  if(endpoint.pathname.endsWith("/upt_notification_badge_count"))return Response.json(4)
+  throw Error("Unexpected synthetic request: "+endpoint.pathname)
+ })
+ const domain="https://uptilldawn-main.uptilldawn.workers.dev"
+ const res=await app.request(new Request(domain+"/api/push/config",{headers:{Cookie:cookie}}),{},
+  {...config,UPT_MIGRATION_NATIVE_AUTH_ENABLED:"true",UPT_MIGRATION_RUNTIME_TARGET:"main-standalone"})
+ assert.equal(res.status,200,JSON.stringify({seen,body:await res.clone().text()}))
+ assert.deepEqual(await res.json(),{publicKey:"BFixturePublicKey",unreadCount:4})
+ assert.match(res.headers.get("cache-control"),/no-store/)
+ assert.equal(seen.filter(path=>path==="/auth/v1/token").length,1)
+ assert.equal(seen[1],"/rest/v1/rpc/upt_current_session_context")
+ assert.equal(seen.length,4)
+ const set=res.headers.getSetCookie().find(value=>value.startsWith(cookie.split("=")[0]+"=base64-"))
+ assert.ok(set,"signed refresh must reach the browser with the original cookie name")
+ const encoded=set.split(";")[0].split("=base64-")[1]
+ assert.equal(JSON.parse(Buffer.from(encoded,"base64url").toString("utf8")).refresh_token,renewed.refresh_token)
+})
+
+test("temporary access outage is not presented as missing push configuration",async t=>{
+ const id="901a9c39-cfaf-443f-8b5a-40229908454e",exp=Math.floor(Date.now()/1000)+3600
+ const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url")
+ const jwt=encode({alg:"HS256"})+"."+encode({sub:id,exp})+".fixture"
+ const cookie="sb-npbjrtiolqperdgljnhi-auth-token=base64-"+encode({
+  access_token:jwt,refresh_token:"fixture-session",expires_at:exp,user:{id,app_metadata:{},user_metadata:{}},
+ })
+ const seen=[]
+ t.mock.method(globalThis,"fetch",async(input,init)=>{
+  const req=new Request(input,init),endpoint=new URL(req.url)
+  assert.equal(endpoint.origin,config.SUPABASE_URL)
+  seen.push(endpoint.pathname)
+  assert.equal(endpoint.pathname,"/rest/v1/rpc/upt_current_session_context")
+  return Response.json({code:"PGRST000",message:"Synthetic offline fixture"},{status:503})
+ })
+ const domain="https://uptilldawn-main.uptilldawn.workers.dev"
+ const res=await app.request(new Request(domain+"/api/push/config",{headers:{Cookie:cookie}}),{},
+  {...config,UPT_MIGRATION_NATIVE_AUTH_ENABLED:"true",UPT_MIGRATION_RUNTIME_TARGET:"main-standalone"})
+ assert.equal(res.status,503)
+ assert.deepEqual(await res.json(),{error:"De toegang is tijdelijk niet controleerbaar. Probeer opnieuw."})
+ assert.match(res.headers.get("cache-control"),/no-store/)
+ assert.equal(res.headers.get("location"),null)
+ assert.deepEqual(seen,["/rest/v1/rpc/upt_current_session_context"])
 })

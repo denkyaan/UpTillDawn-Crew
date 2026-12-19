@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useEffect,useState } from "react"
+import { useEffect,useRef,useState } from "react"
 import { godModeLogout } from "@/lib/actions/god-mode"
 import { showSaveSuccess } from "@/lib/client-save-success"
 import {
@@ -12,6 +12,8 @@ import {
 } from "@/lib/role-ui"
 import { featureHelp } from "@/lib/ui-navigation-help"
 import { humanizeAppError } from "@/lib/client-error-message"
+import {GOD_ROLE_SAVE_UNCONFIRMED,findConfirmedGodRoleRules,normalizeGodRoleRules,readGodRoleRules} from "@/lib/god-role-rule-receipt"
+import {withRequestDeadline} from "@/lib/request-deadline"
 
 const roles:Array<{value:RoleRuleRole;label:string}>=[
   {value:"admin",label:"Admin"},
@@ -37,38 +39,72 @@ type AiPatch={
   sort_order:number|null
 }
 type AiReply={answer:string;patches:AiPatch[]}
+const staleAiProposal="De rolregels zijn gewijzigd. Vraag opnieuw aan AI."
 
 export function GodModeEditor(){
   const [role,setRole]=useState<RoleRuleRole>("admin")
   const [rules,setRules]=useState<RoleUiRule[]>([])
   const [busy,setBusy]=useState(false)
+  const [unconfirmed,setUnconfirmed]=useState<RoleUiRule[]|null>(null)
+  const [loadedRole,setLoadedRole]=useState<RoleRuleRole|null>(null)
   const [loading,setLoading]=useState(true)
+  const [loadAttempt,setLoadAttempt]=useState(0)
+  const saving=useRef(false)
+  const draftRevision=useRef(0)
+  const ready=loadedRole===role&&!loading
   const [message,setMessage]=useState("")
   const [dragKey,setDragKey]=useState<string|null>(null)
   const [aiPrompt,setAiPrompt]=useState("")
   const [aiBusy,setAiBusy]=useState(false)
-  const [aiReply,setAiReply]=useState<AiReply|null>(null)
+  const [aiReply,setAiReply]=useState<(AiReply&{revision:number})|null>(null)
   const [aiError,setAiError]=useState("")
 
-  async function load(nextRole:RoleRuleRole){
-    setLoading(true);setMessage("");setAiReply(null);setAiError("")
-    try{
-      const response=await fetch("/api/god/rules?role="+nextRole,{cache:"no-store"})
-      const payload=await response.json().catch(()=>null) as {rules?:RoleUiRule[];error?:string}|null
-      if(!response.ok||!payload){setMessage(humanizeAppError(payload?.error||"Rolregels konden niet worden geladen."));return}
-      setRules(payload.rules?.length?payload.rules:getDefaultRoleUiRules(nextRole))
-    }catch(error){setMessage(humanizeAppError(error))}
-    finally{setLoading(false)}
+  useEffect(()=>{
+    const attempt=new AbortController()
+    const timer=window.setTimeout(async()=>{
+      setLoading(true);setMessage("");setAiReply(null);setAiError("")
+      try{
+        const confirmed=await withRequestDeadline(6500,async signal=>{
+          const response=await fetch("/api/god/rules?role="+role,{cache:"no-store",signal})
+          if(!response.ok)return null
+          const payload=await response.json().catch(()=>null)
+          return readGodRoleRules(payload?.rules,role)
+        },attempt.signal)
+        if(attempt.signal.aborted)return
+        if(!confirmed){setMessage("Rolregels konden niet worden geladen.");return}
+        setRules(confirmed.length?confirmed:getDefaultRoleUiRules(role))
+        setLoadedRole(role)
+      }catch{
+        if(!attempt.signal.aborted)setMessage("Rolregels konden niet worden geladen.")
+      }finally{
+        if(!attempt.signal.aborted)setLoading(false)
+      }
+    },0)
+    return ()=>{window.clearTimeout(timer);attempt.abort()}
+  },[role,loadAttempt])
+
+  function chooseRole(nextRole:RoleRuleRole){
+    if(nextRole===role||saving.current||aiBusy||unconfirmed)return
+    setLoadedRole(null)
+    setLoading(true)
+    setDragKey(null)
+    setAiReply(null)
+    setRole(nextRole)
   }
 
-  useEffect(()=>{const timer=window.setTimeout(()=>void load(role),0);return()=>window.clearTimeout(timer)},[role])
+  function invalidateAiProposal(){
+    draftRevision.current++
+    if(aiReply?.patches.length){setAiReply(null);setAiError(staleAiProposal)}
+  }
 
   function patch(key:string,changes:Partial<RoleUiRule>){
+    invalidateAiProposal()
     setRules(current=>current.map(item=>item.feature_key===key?{...item,...changes}:item))
   }
 
   function dropOn(target:string){
     if(!dragKey||dragKey===target)return
+    invalidateAiProposal()
     setRules(current=>{
       const next=[...current]
       const from=next.findIndex(item=>item.feature_key===dragKey)
@@ -81,43 +117,90 @@ export function GodModeEditor(){
     setDragKey(null)
   }
 
+  function saveConfirmed(confirmed:RoleUiRule[]){
+    invalidateAiProposal()
+    setUnconfirmed(null)
+    setRules(confirmed)
+    setMessage("God Mode wijzigingen opgeslagen.")
+    showSaveSuccess()
+  }
+
+  async function verifySave(){
+    if(!unconfirmed||saving.current)return
+    saving.current=true
+    setBusy(true)
+    try{
+      const current=await withRequestDeadline(6500,async signal=>{
+        const response=await fetch("/api/god/rules?role="+role,{cache:"no-store",signal})
+        if(!response.ok)return null
+        return readGodRoleRules((await response.json().catch(()=>null))?.rules,role)
+      })
+      if(!current){setMessage(GOD_ROLE_SAVE_UNCONFIRMED);return}
+      const confirmed=findConfirmedGodRoleRules(current,role,unconfirmed)
+      if(confirmed){saveConfirmed(confirmed);return}
+      setUnconfirmed(null)
+      setMessage("De opgeslagen rolregels wijken af. Je wijzigingen staan nog in de editor.")
+    }catch{setMessage(GOD_ROLE_SAVE_UNCONFIRMED)}
+    finally{saving.current=false;setBusy(false)}
+  }
+
   async function save(){
-    if(busy)return
+    if(!ready||saving.current||unconfirmed)return
+    const expected=normalizeGodRoleRules(rules,role)
+    if(!expected?.length){setMessage("Ongeldige editorgegevens.");return}
+    saving.current=true
     setBusy(true);setMessage("")
     try{
-      const response=await fetch("/api/god/rules",{
-        method:"POST",
-        headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({role,rules}),
+      const result=await withRequestDeadline(11_000,async signal=>{
+        const response=await fetch("/api/god/rules",{
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({role,rules}),
+          signal,
+        })
+        return {status:response.status,ok:response.ok,payload:await response.json().catch(()=>null)}
       })
-      const payload=await response.json().catch(()=>null) as {ok?:boolean;rules?:RoleUiRule[];error?:string}|null
-      if(!response.ok||!payload?.ok){setMessage(humanizeAppError(payload?.error||"Opslaan mislukt."));return}
-      setRules(payload.rules||rules)
-      setMessage("God Mode wijzigingen opgeslagen.")
-      showSaveSuccess()
-    }catch(error){setMessage(humanizeAppError(error))}
-    finally{setBusy(false)}
+      if(result.status>=400&&result.status<500){
+        setMessage(humanizeAppError(result.payload?.error||"Opslaan mislukt."))
+        return
+      }
+      const confirmed=result.ok&&result.payload?.ok===true
+        ?findConfirmedGodRoleRules(result.payload.rules,role,expected):null
+      if(confirmed){saveConfirmed(confirmed);return}
+      setUnconfirmed(expected)
+      setMessage(GOD_ROLE_SAVE_UNCONFIRMED)
+    }catch{
+      setUnconfirmed(expected)
+      setMessage(GOD_ROLE_SAVE_UNCONFIRMED)
+    }finally{saving.current=false;setBusy(false)}
   }
 
   async function askAi(){
     const prompt=aiPrompt.trim()
-    if(!prompt||aiBusy)return
+    if(!ready||!prompt||aiBusy||saving.current||unconfirmed)return
+    const revision=draftRevision.current
     setAiBusy(true);setAiError("");setAiReply(null)
     try{
-      const response=await fetch("/api/edit-assistant",{
-        method:"POST",
-        headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({message:prompt,role,path:"/god-mode",rules}),
+      const {ok,payload}=await withRequestDeadline(22_000,async signal=>{
+        const response=await fetch("/api/edit-assistant",{
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({message:prompt,role,path:"/god-mode",rules}),
+          signal,
+        })
+        return {ok:response.ok,payload:await response.json().catch(()=>null) as (AiReply&{error?:string})|null}
       })
-      const payload=await response.json().catch(()=>null) as (AiReply&{error?:string})|null
-      if(!response.ok||!payload){setAiError(humanizeAppError(payload?.error||"AI kon niet antwoorden."));return}
-      setAiReply({answer:payload.answer,patches:Array.isArray(payload.patches)?payload.patches:[]})
+      if(revision!==draftRevision.current){setAiError(staleAiProposal);return}
+      if(!ok||typeof payload?.answer!=="string"){setAiError(humanizeAppError(payload?.error||"AI kon niet antwoorden."));return}
+      setAiReply({answer:payload.answer,revision,patches:Array.isArray(payload.patches)?payload.patches:[]})
     }catch(error){setAiError(humanizeAppError(error))}
     finally{setAiBusy(false)}
   }
 
   function applyAi(){
     if(!aiReply?.patches.length)return
+    if(aiReply.revision!==draftRevision.current){setAiReply(null);setAiError(staleAiProposal);return}
+    draftRevision.current++
     const byKey=new Map(aiReply.patches.map(item=>[item.feature_key,item]))
     setRules(current=>current.map(item=>{
       const change=byKey.get(item.feature_key)
@@ -135,6 +218,8 @@ export function GodModeEditor(){
     setMessage("AI-wijzigingen toegepast. Controleer ze en sla daarna op.")
   }
 
+  const editingDisabled=busy||Boolean(unconfirmed)
+
   return <div className="space-y-5">
     <section className="flex flex-col gap-3 rounded-2xl border p-4 md:flex-row md:items-center md:justify-between">
       <div className="grid grid-cols-3 gap-1 rounded-xl border p-1">
@@ -142,7 +227,8 @@ export function GodModeEditor(){
           key={item.value}
           type="button"
           aria-pressed={role===item.value}
-          onClick={()=>setRole(item.value)}
+          disabled={editingDisabled||aiBusy}
+          onClick={()=>chooseRole(item.value)}
           className={"rounded-lg px-3 py-2 text-sm font-bold "+(role===item.value?"bg-violet-600 text-white":"hover:bg-muted")}
         >{item.label}</button>)}
       </div>
@@ -165,13 +251,13 @@ export function GodModeEditor(){
         placeholder="Bijv. zet Werkplekken vóór Taken en toon Werkuren alleen tijdens een actieve shift."
         className="w-full rounded-xl border bg-background p-3"
       />
-      <button type="button" disabled={aiBusy||!aiPrompt.trim()} onClick={()=>void askAi()} className="w-full rounded-xl bg-violet-600 p-3 font-black text-white disabled:opacity-50">
+      <button type="button" disabled={!ready||editingDisabled||aiBusy||!aiPrompt.trim()} onClick={()=>void askAi()} className="w-full rounded-xl bg-violet-600 p-3 font-black text-white disabled:opacity-50">
         {aiBusy?"AI DENKT…":"VRAAG AI"}
       </button>
       {aiError&&<p role="alert" className="rounded-xl border border-red-500/40 p-3 text-red-500">{aiError}</p>}
       {aiReply&&<div className="space-y-3 rounded-xl border bg-background p-3">
         <p className="whitespace-pre-wrap text-sm">{aiReply.answer}</p>
-        {aiReply.patches.length>0&&<button type="button" onClick={applyAi} className="w-full rounded-xl border border-violet-500/50 p-3 font-black">
+        {aiReply.patches.length>0&&<button type="button" disabled={!ready||editingDisabled} onClick={applyAi} className="w-full rounded-xl border border-violet-500/50 p-3 font-black">
           {aiReply.patches.length} AI-WIJZIGING{aiReply.patches.length===1?"":"EN"} TOEPASSEN
         </button>}
       </div>}
@@ -180,15 +266,16 @@ export function GodModeEditor(){
     <section className="space-y-3 rounded-2xl border p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h2 className="text-lg font-black">Layout & rolrechten</h2><p className="text-sm text-muted-foreground">Sleep om de volgorde te wijzigen. Dit is de enige editor die rolregels kan opslaan.</p></div>
-        <button type="button" disabled={busy||loading} onClick={()=>setRules(getDefaultRoleUiRules(role))} className="rounded-xl border px-4 py-2 font-bold">Standaard laden</button>
+        <button type="button" disabled={editingDisabled||!ready} onClick={()=>{invalidateAiProposal();setRules(getDefaultRoleUiRules(role))}} className="rounded-xl border px-4 py-2 font-bold">Standaard laden</button>
       </div>
       {loading&&<p className="text-muted-foreground">Rolregels laden…</p>}
-      {!loading&&rules.map(rule=><article
+      {!loading&&!ready&&<button type="button" onClick={()=>{setLoading(true);setLoadAttempt(current=>current+1)}} className="rounded-xl border px-4 py-2 font-bold">Status vernieuwen</button>}
+      {ready&&rules.map(rule=><article
         key={rule.feature_key}
-        draggable
+        draggable={!editingDisabled}
         onDragStart={()=>setDragKey(rule.feature_key)}
         onDragOver={e=>e.preventDefault()}
-        onDrop={()=>dropOn(rule.feature_key)}
+        onDrop={()=>{if(!editingDisabled&&!saving.current)dropOn(rule.feature_key)}}
         className="rounded-xl border p-3"
       >
         <div className="mb-3 flex items-start justify-between gap-3">
@@ -200,19 +287,20 @@ export function GodModeEditor(){
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1 text-sm sm:col-span-2">Label
-            <input value={rule.label} maxLength={80} onChange={e=>patch(rule.feature_key,{label:e.target.value})} className="rounded-lg border bg-background p-2"/>
+            <input disabled={editingDisabled} value={rule.label} maxLength={80} onChange={e=>patch(rule.feature_key,{label:e.target.value})} className="rounded-lg border bg-background p-2"/>
           </label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={rule.visible} onChange={e=>patch(rule.feature_key,{visible:e.target.checked})}/> Zichtbaar</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={rule.enabled} onChange={e=>patch(rule.feature_key,{enabled:e.target.checked})}/> Bruikbaar</label>
+          <label className="flex items-center gap-2"><input disabled={editingDisabled} type="checkbox" checked={rule.visible} onChange={e=>patch(rule.feature_key,{visible:e.target.checked})}/> Zichtbaar</label>
+          <label className="flex items-center gap-2"><input disabled={editingDisabled} type="checkbox" checked={rule.enabled} onChange={e=>patch(rule.feature_key,{enabled:e.target.checked})}/> Bruikbaar</label>
           <label className="grid gap-1 text-sm sm:col-span-2">Wanneer
-            <select value={rule.condition_key} onChange={e=>patch(rule.feature_key,{condition_key:e.target.value as RoleCondition})} className="rounded-lg border bg-background p-2">
+            <select disabled={editingDisabled} value={rule.condition_key} onChange={e=>patch(rule.feature_key,{condition_key:e.target.value as RoleCondition})} className="rounded-lg border bg-background p-2">
               {conditions.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}
             </select>
           </label>
         </div>
       </article>)}
       {message&&<p role="status" className="rounded-xl border p-3">{message}</p>}
-      <button type="button" disabled={busy||loading} onClick={()=>void save()} className="w-full rounded-xl bg-violet-600 p-3 font-black text-white disabled:opacity-50">
+      {unconfirmed&&<button type="button" disabled={busy} onClick={()=>void verifySave()} className="rounded-xl border px-4 py-2 font-bold">Status vernieuwen</button>}
+      <button type="button" disabled={editingDisabled||aiBusy||!ready} onClick={()=>void save()} className="w-full rounded-xl bg-violet-600 p-3 font-black text-white disabled:opacity-50">
         {busy?"OPSLAAN…":"GOD MODE WIJZIGINGEN OPSLAAN"}
       </button>
     </section>

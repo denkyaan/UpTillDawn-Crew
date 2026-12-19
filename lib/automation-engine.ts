@@ -49,26 +49,10 @@ export interface AutomationRule {
   workplaceId?:string|null
 }
 
-export interface AutomationContext {
-  trigger:AutomationTrigger|string
-  eventId?:string|null
-  workplaceId?:string|null
-  userId?:string|null
-}
-
-export function matchingAutomationRules(rules:readonly AutomationRule[],context:AutomationContext):AutomationRule[]{
-  return rules.filter(rule=>
-    rule.enabled
-    && rule.trigger===context.trigger
-    && (!rule.eventId || rule.eventId === context.eventId)
-    && (!rule.workplaceId || rule.workplaceId === context.workplaceId)
-  )
-}
-
-export function automationDueAt(triggeredAt:number,rule:AutomationRule):number{
-  return triggeredAt+Math.max(0,rule.delayMinutes||0)*60_000
-}
-
-export function automationIsNotificationOnly(rule:AutomationRule){
-  return rule.action.startsWith('notify-')||rule.action==='create-alert'
+// Keep the God Mode proposal within the stored delay_minutes constraint.
+export const maxAutomationDelayMinutes=43_200
+export function parseAutomationDelayMinutes(value:string):number|null{
+  if(!/^[0-9]{1,5}$/.test(value))return null
+  const minutes=Number(value)
+  return minutes<=maxAutomationDelayMinutes?minutes:null
 }

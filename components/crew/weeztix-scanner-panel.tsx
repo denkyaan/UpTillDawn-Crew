@@ -5,6 +5,7 @@ import {Camera,CameraOff,ExternalLink,ScanLine} from "lucide-react"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {requestTimeoutMs} from "@/lib/request-timeout-policy"
+import {readWeeztixScanReceipt} from "@/lib/weeztix-scan-receipt"
 import {WEEZTIX_CODE_CHANGED,WEEZTIX_SCANNER_LINKS,validWeeztixBarcode} from "@/lib/weeztix-scanner"
 
 type QRReader=(data:Uint8ClampedArray,width:number,height:number,options?:{inversionAttempts?:string})=>{data:string}|null
@@ -114,26 +115,25 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   lastAttempt.current={barcode:code,at:Date.now()}
   const revision=inputRevision.current
   busy.current=true;setSending(true);setResult(null)
-  const controller=new AbortController()
-  const deadline=setTimeout(()=>controller.abort(),12000)
   try{
-   const res=await fetch("/api/weeztix/scan",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({eventId,workplaceId,barcode:code}),cache:"no-store",signal:controller.signal})
-   const payload:unknown=await res.json().catch(()=>null)
-   const data=payload&&typeof payload==="object"&&"code" in payload?payload as {code?:string;ok?:boolean}:null
+   const data=await withRequestDeadline(12000,async signal=>{
+    const res=await fetch("/api/weeztix/scan",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({eventId,workplaceId,barcode:code}),cache:"no-store",signal})
+    return await readWeeztixScanReceipt(res,signal)
+   })
    if(!mounted.current)return
    if(revision!==inputRevision.current){setResult({ok:false,code:"input_changed"});return}
-   const admitted=res.ok&&data?.code==="admitted"&&data?.ok===true
+   const admitted=data.ok
    const camera=cameraRevision!==undefined
    // The server may finish after the operator has moved the ticket or
    // stopped the camera. Never transfer that acceptance to what is now in view.
    if(admitted&&camera&&(document.hidden||observation.current.revision!==cameraRevision||
     observation.current.code!==code||performance.now()-observation.current.seenAt>visibleForMs)){
     setResult({ok:false,code:"camera_result_unbound",camera})
-   }else setResult({ok:admitted,code:data?.code||"provider_unavailable",camera})
+   }else setResult({ok:admitted,code:data.code,camera})
    // A camera result belongs to the scanned code, not to the manual draft.
    if(!camera)setBarcode("")
   }catch{if(mounted.current)setResult({ok:false,code:revision===inputRevision.current?"provider_unavailable":"input_changed"})}
-  finally{clearTimeout(deadline);busy.current=false;if(mounted.current)setSending(false)}
+  finally{busy.current=false;if(mounted.current)setSending(false)}
  },[eventId,workplaceId])
  const tick=useCallback(()=>{
   livePicture.current={position:-1,lastAt:performance.now()}

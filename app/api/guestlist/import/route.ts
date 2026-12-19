@@ -2,13 +2,19 @@ import {getCloudflareContext} from '@opennextjs/cloudflare'
 import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
-import {parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
+import {hasGuestlistHeader,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
+import {confirmGuestlistImport,missingGuestlistImportReceipt} from '@/lib/events/guestlist-import-receipt'
+import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
+import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
 import { validateUploadSecurity } from '@/lib/upload-security'
+import {withRequestDeadline} from '@/lib/request-deadline'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 
 const uuid=z.string().uuid()
+const MAX_FILE=10_000_000,MAX_REQUEST=MAX_FILE+262_144
+const reply=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}})
 const importedEntry=z.object({
   name:z.string().trim().min(1).max(240),
   type:z.enum(['artist','guest']),
@@ -59,9 +65,8 @@ function mapRow(row:Record<string,string>){
 
 function rowsFromMatrix(matrix:string[][]){
   if(!matrix.length)return []
-  const known=new Set(['name','naam','artist','artiest','guest','gast','type','soort','spots','plaatsen','aantal','drank','drinks','hospitality','notes','notitie'])
   const first=matrix[0].map(normalize)
-  const hasHeader=first.some(value=>known.has(value))
+  const hasHeader=hasGuestlistHeader(first)
   const headers=hasHeader
     ? first.map((value,index)=>value||'column_'+index)
     : ['name','type','spots','drinks','notes','hospitality_notes']
@@ -74,7 +79,7 @@ function rowsFromMatrix(matrix:string[][]){
 }
 
 function parseAiJson(raw:unknown){
-  const response=(raw as {response?:unknown})?.response
+  const response=(raw as {response?:unknown})?.response??raw
   if(typeof response!=='string')return response
   try{return JSON.parse(response)}catch{return null}
 }
@@ -87,11 +92,13 @@ function aiBinding(){
   }
 }
 
-async function parseRichDocument(file:File,ai:AiBinding){
-  const converted=await ai.toMarkdown(
+async function parseRichDocument(file:File,ai:AiBinding,signal:AbortSignal){
+  const bytes=await file.arrayBuffer()
+  signal.throwIfAborted()
+  const converted=await requestGuestlistDocumentProvider(()=>ai.toMarkdown(
     {
       name:file.name,
-      blob:new Blob([await file.arrayBuffer()],{type:file.type||'application/octet-stream'}),
+      blob:new Blob([bytes],{type:file.type||'application/octet-stream'}),
     },
     {
       conversionOptions:{
@@ -99,14 +106,11 @@ async function parseRichDocument(file:File,ai:AiBinding){
         pdf:{metadata:false},
       },
     },
-  )
-  const result=Array.isArray(converted)?converted[0]:converted
-  if(!result||result.format==='error'||!result.data?.trim()){
-    throw new Error(result?.error||'Document kon niet naar tekst worden omgezet.')
-  }
-
-  const extracted=result.data.slice(0,120_000)
-  const raw=await ai.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast',{
+  ))
+  signal.throwIfAborted()
+  const extracted=readGuestlistDocumentText(converted)
+  if(!extracted)throw new Error(GUESTLIST_DOCUMENT_UNREADABLE)
+  const raw=await requestGuestlistDocumentProvider(()=>ai.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast',{
     messages:[
       {
         role:'system',
@@ -127,7 +131,8 @@ async function parseRichDocument(file:File,ai:AiBinding){
     response_format:{type:'json_object'},
     max_tokens:7000,
     temperature:0,
-  })
+  }))
+  signal.throwIfAborted()
 
   const parsed=aiImport.safeParse(parseAiJson(raw))
   if(!parsed.success)throw new Error('AI kon geen geldige guestlist uit dit document halen.')
@@ -141,14 +146,15 @@ async function parseRichDocument(file:File,ai:AiBinding){
   }))
 }
 
-async function parseUpload(file:File){
+async function parseUpload(file:File,signal:AbortSignal){
   const name=file.name.toLowerCase()
-  if(file.size>10_000_000)throw new Error('Bestand is groter dan 10 MB.')
+  if(file.size>MAX_FILE)throw new Error('Bestand is groter dan 10 MB.')
 
   if(name.endsWith('.xlsx')){
     const wb=new ExcelJS.Workbook()
-    const bytes=await file.arrayBuffer()
+    const bytes=await readGuestlistLocal(()=>file.arrayBuffer(),signal)
     await wb.xlsx.load(bytes)
+    signal.throwIfAborted()
     const ws=wb.worksheets[0]
     if(!ws)throw new Error('Excelbestand bevat geen werkblad.')
     const matrix:string[][]=[]
@@ -160,20 +166,18 @@ async function parseUpload(file:File){
         return String(value??'')
       }))
     })
-    const rows=rowsFromMatrix(matrix)
-    if(rows.length)return rows
+    return rowsFromMatrix(matrix)
   }
 
   if(name.endsWith('.csv')||name.endsWith('.txt')){
-    const rows=rowsFromMatrix(parseGuestlistDelimited(await file.text()))
-    if(rows.length)return rows
+    return rowsFromMatrix(parseGuestlistDelimited(await readGuestlistLocal(()=>file.text(),signal)))
   }
 
   const richExtensions=['.pdf','.docx','.xls','.xlsm','.xlsb','.ods','.odt','.numbers','.jpg','.jpeg','.png','.webp']
   if(richExtensions.some(extension=>name.endsWith(extension))){
     const ai=aiBinding()
-    if(!ai)throw new Error('AI-documentimport is tijdelijk niet beschikbaar.')
-    return parseRichDocument(file,ai)
+    if(!ai)throw new GuestlistDocumentUnavailable()
+    return withGuestlistDocumentDeadline(deadline=>parseRichDocument(file,ai,deadline),signal)
   }
 
   throw new Error('Gebruik PDF, DOCX, XLS/XLSX, ODS/ODT, Numbers, CSV, TXT, JPG, PNG of WEBP.')
@@ -183,44 +187,52 @@ export async function POST(request:Request){
   const site=request.headers.get('sec-fetch-site')
   const origin=request.headers.get('origin')
   if(site==='cross-site'||Boolean(origin&&origin!==new URL(request.url).origin)){
-    return Response.json({error:'Ongeldige oorsprong.'},{status:403})
+    return reply({error:'Ongeldige oorsprong.'},403)
   }
 
-  const s=await createClient()
-  const {data:{user}}=await s.auth.getUser()
-  if(!user)return Response.json({error:'Aanmelden vereist.'},{status:401})
-  const [{data:approved},{data:isAdmin}]=await Promise.all([
-    s.rpc('upt_is_approved'),
-    s.rpc('upt_is_admin',{uid:user.id}),
-  ])
-  if(!approved||!isAdmin)return Response.json({error:'Geen toegang.'},{status:403})
+  const unavailable=()=>reply({error:GUESTLIST_ACCESS_UNAVAILABLE,code:'guestlist_access_unavailable'},503)
+  const session=await withRequestDeadline(4_000,async signal=>{
+    const s=await createClient()
+    signal.throwIfAborted()
+    return {s,result:await s.auth.getUser()}
+  },request.signal).catch(()=>null)
+  if(!session)return unavailable()
+  const {s,result:{data:{user},error:sessionError}}=session
+  if(sessionError&&(sessionError.status===0||Number(sessionError.status)>=500))return unavailable()
+  if(sessionError||!user)return reply({error:'Aanmelden vereist.'},401)
+  const access=await guestlistImportAccess(()=>s.rpc('upt_is_approved'),()=>s.rpc('upt_is_admin',{uid:user.id}),request.signal)
+  if(access==='unavailable')return unavailable()
+  if(access==='denied')return reply({error:'Geen toegang.'},403)
 
-  const form=await request.formData()
+  let form:FormData
+  try{form=await readGuestlistUpload(request,MAX_REQUEST)}
+  catch(error){
+   if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:'guestlist_file_unreadable'},503)
+   return error instanceof Error&&error.message==='too_large'
+    ?reply({error:'Bestand is groter dan 10 MB.'},413)
+    :reply({error:'Ongeldig importbestand.'},400)
+  }
   const eventId=uuid.safeParse(form.get('event_id'))
   const file=form.get('file')
   if(!eventId.success||!(file instanceof File)){
-    return Response.json({error:'Evenement en bestand zijn verplicht.'},{status:400})
+    return reply({error:'Evenement en bestand zijn verplicht.'},400)
   }
 
   try{
     if(['image/jpeg','image/png','image/webp','application/pdf','text/plain','text/csv','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'].includes(file.type))await validateUploadSecurity(file)
-    const entries=await parseUpload(file)
-    if(!entries.length)return Response.json({error:'Geen bruikbare guestlistregels gevonden.'},{status:400})
-    if(entries.length>1000)return Response.json({error:'Maximaal 1000 regels per import.'},{status:400})
+    const entries=await parseUpload(file,request.signal)
+    if(!entries.length)return reply({error:'Geen bruikbare guestlistregels gevonden.'},400)
+    if(entries.length>1000)return reply({error:'Maximaal 1000 regels per import.'},400)
 
-    const {data,error}=await s.rpc('upt_guestlist_import',{
+    const result=await confirmGuestlistImport(()=>s.rpc('upt_guestlist_import',{
       p_event:eventId.data,
       p_entries:entries,
       p_source_document:file.name.slice(0,255),
-    })
-    if(error)throw new Error(error.message)
-    const result=(data&&typeof data==='object'&&!Array.isArray(data)?data:{}) as Record<string,unknown>
-    return Response.json({
-      inserted:Number(result.inserted||0),
-      duplicates:Number(result.duplicates||0),
-      supplemented:Number(result.supplemented||0),
-    })
+    }),entries.length,request.signal)
+    if(result.kind==='rejected')return reply({error:'Guestlist kon niet worden geïmporteerd.'},400)
+    return result.kind==='confirmed'?reply(result.receipt):reply({error:missingGuestlistImportReceipt},502)
   }catch(error){
-    return Response.json({error:error instanceof Error?error.message:'Guestlist kon niet worden geïmporteerd.'},{status:400})
+    if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:'guestlist_file_unreadable'},503)
+    return reply({error:error instanceof Error?error.message:'Guestlist kon niet worden geïmporteerd.'},error instanceof GuestlistDocumentUnavailable?503:400)
   }
 }

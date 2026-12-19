@@ -6,11 +6,19 @@ import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { AlertCircle,CheckCircle2,Eye,EyeOff,Loader2 } from "lucide-react"
 import { updatePassword } from "@/lib/actions/auth"
+import { initialUiLocale } from "@/lib/locale-preferences"
 import { PASSWORD_MIN_LENGTH, passwordPolicyMessage } from "@/lib/password-policy"
 import { Card,CardContent,CardHeader } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+
+const sessionNotice={
+  nl:["Je wachtwoord is gewijzigd. Afmelden op andere apparaten kon niet worden bevestigd.","Je wachtwoord is gewijzigd. Afmelden op dit apparaat kon niet worden bevestigd. Meld je handmatig af."],
+  fr:["Votre mot de passe a été modifié. La déconnexion sur les autres appareils n’a pas pu être confirmée.","Votre mot de passe a été modifié. La déconnexion sur cet appareil n’a pas pu être confirmée. Déconnectez-vous manuellement."],
+  en:["Your password was changed. Sign-out on other devices could not be confirmed.","Your password was changed. Sign-out on this device could not be confirmed. Sign out manually."],
+  de:["Dein Passwort wurde geändert. Die Abmeldung auf anderen Geräten konnte nicht bestätigt werden.","Dein Passwort wurde geändert. Die Abmeldung auf diesem Gerät konnte nicht bestätigt werden. Melde dich manuell ab."],
+} as const
 
 export default function ResetPasswordPage(){
   const router=useRouter()
@@ -21,6 +29,7 @@ export default function ResetPasswordPage(){
 
   function submit(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault()
+    if(pending||success)return
     setError(null);setSuccess(null)
     const formData=new FormData(event.currentTarget)
     const password=String(formData.get("password")||"")
@@ -32,6 +41,10 @@ export default function ResetPasswordPage(){
       const result=await updatePassword(formData)
       if(result?.error){setError(result.error);return}
       if(result?.success){
+        if(result.sessionWarning){
+          setSuccess(sessionNotice[initialUiLocale()][result.sessionWarning==="this_device"?1:0])
+          return
+        }
         setSuccess(result.message||"Wachtwoord is bijgewerkt.")
         window.setTimeout(()=>router.push("/login"),900)
       }
@@ -45,7 +58,7 @@ export default function ResetPasswordPage(){
     </CardHeader>
     <CardContent className="space-y-4">
       {error&&<div role="alert" className="flex gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><AlertCircle className="h-5 w-5 shrink-0"/>{error}</div>}
-      {success&&<div className="flex gap-2 rounded-xl border border-green-500/30 bg-green-500/5 p-3 text-sm text-green-600"><CheckCircle2 className="h-5 w-5 shrink-0"/>{success}</div>}
+      {success&&<div role="status" className="flex gap-2 rounded-xl border border-green-500/30 bg-green-500/5 p-3 text-sm text-green-600"><CheckCircle2 className="h-5 w-5 shrink-0"/>{success}</div>}
       <form onSubmit={submit} className="space-y-4">
         <div className="space-y-1.5">
           <Label htmlFor="password">Nieuw wachtwoord</Label>

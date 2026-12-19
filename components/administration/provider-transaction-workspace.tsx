@@ -1,6 +1,7 @@
 "use client"
 import {useCallback,useEffect,useRef,useState,type ChangeEvent} from "react"
 import {validateProviderTransactionCsv} from "@/lib/administration/provider-transaction-import"
+import {readProviderMappingRows,type ProviderMappingRow as Mapping} from "@/lib/administration/provider-event-mapping"
 import type {readProviderTransactionOverview} from "@/lib/administration/provider-transaction-overview"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import {translateAppExtraUi} from "@/lib/ui-translation-catalog-app-extra"
@@ -17,7 +18,6 @@ const unconfirmedImportCopy={
  de:"Die Speicherung konnte nicht bestätigt werden. Prüfe den Bericht, bevor du dieselbe Datei erneut versuchst.",
 } as const
 
-type Mapping={id:string;provider:"eventix"|"sumup"|"eventpay";external_event_id:string;event_id:string;enabled:boolean}
 type Overview=ReturnType<typeof readProviderTransactionOverview>
 const copy={
  nl:{title:"Providerbetalingen en terugbetalingen",walletLiability:"EventPay-kaartopladingen · prepaid verplichting, geen omzet",bar:"Bar",eventpayName:"EventPay",intro:"Importeer genormaliseerde Eventix/SumUp/EventPay-transacties via een actieve evenementkoppeling. Dit is een gecontroleerd providerregister, geen bankafschrift of boekhoudkundige betaling. Facturen, kassa en voorraad worden niet automatisch gewijzigd.",refresh:"Koppelingen vernieuwen",mapping:"Actieve koppeling",file:"Transactie-CSV (max. 1 MB, 500 regels)",template:"CSV-sjabloon downloaden",emptyMapping:"Er zijn geen actieve evenementkoppelingen. Activeer eerst een koppeling onder Ticketing.",loading:"Transacties laden…",failed:"Koppelingen konden niet worden geladen. Probeer opnieuw.",invalid:"Ongeldig bestand. Controleer de regels en het externe evenement-ID.",valid:"Import gecontroleerd",rows:"Regels",paid:"Betaald volgens provider",refund:"Terugbetaald volgens provider",pending:"In behandeling",import:"Transacties registreren",busy:"Transacties opslaan…",saved:"Nieuwe transacties",skipped:"Bestaande regels overgeslagen",conflict:"Import geweigerd: koppeling gewijzigd of bestaande transactie heeft afwijkende gegevens. Geen gedeeltelijke import.",error:"Import mislukt; geen bevestigde opslag.",report:"Afstemming providertransacties",total:"Netto omzet volgens provider (zonder opladingen)",tx:"Transactiestatussen",events:"Per evenement",tickets:"Tickets",merch:"Merch",tokens:"Tokens",exceptions:"Uitzonderingen ter controle",unmatched:"Niet gematcht",conflicts:"Conflicten",duplicates:"Duplicaten",download:"Afstemming CSV",downloadExceptions:"Uitzonderingen CSV",noRecords:"Er zijn nog geen providertransacties opgeslagen.",limited:"Dit rapport verifieert geïmporteerde transacties onderling. Het bevestigt geen ontvangen bankuitbetalingen of automatisch geboekte omzet.",normalizedFormat:"EventPay: gebruik het genormaliseerde CSV-sjabloon na controle tegen het officiële transactieoverzicht. Geen ruwe kaartcodes of wallet-ID’s importeren. Bar en Merch zijn omzet; topups zijn tegoedverplichtingen. Dit start geen betalingen."},
@@ -31,8 +31,6 @@ const eventPayCopy={
  en:{mode:"EventPay via CSV · no live terminal connection",latest:"Most recent transaction in the import",recorded:"Last newly recorded row",unknown:"Time unknown",none:"No EventPay transactions have been imported for this event."},
  de:{mode:"EventPay per CSV · keine Live-Terminalverbindung",latest:"Neueste Transaktion im Import",recorded:"Letzter neu erfasster Eintrag",unknown:"Zeit unbekannt",none:"Für dieses Event wurden noch keine EventPay-Transaktionen importiert."},
 } as const
-const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-const external=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/
 const reportCopy={
  nl:['Overzicht opnieuw laden','Het transactieoverzicht is niet bevestigd. CSV-import blijft beschikbaar als de koppeling is bevestigd.','De laatste geregistreerde transacties zijn niet bevestigd.'],
  en:['Reload report','The transaction report could not be confirmed. CSV import remains available if the mapping is confirmed.','The latest recorded transactions could not be confirmed.'],
@@ -48,18 +46,11 @@ const labelCopy={
 async function readMappings(signal:AbortSignal):Promise<Mapping[]>{
  const response=await fetch("/api/administration/provider-mappings",{cache:"no-store",signal})
  if(!response.ok)throw Error("Provider mappings unavailable")
- const mappingsValue:unknown=await response.json()
- if(!mappingsValue||typeof mappingsValue!=="object"||!Array.isArray((mappingsValue as {mappings?:unknown}).mappings))
-  throw Error("Invalid mappings")
- return (mappingsValue as {mappings:unknown[]}).mappings.filter((item):item is Mapping=>{
-  if(!item||typeof item!=="object")return false
-  const row=item as Record<string,unknown>
-  return typeof row.id==="string"&&uuid.test(row.id)
-   &&(row.provider==="eventix"||row.provider==="sumup"||row.provider==="eventpay")
-   &&typeof row.event_id==="string"&&uuid.test(row.event_id)
-   &&typeof row.external_event_id==="string"&&external.test(row.external_event_id)
-   &&row.enabled===true
- })
+ const value:unknown=await response.json()
+ const rows=value&&typeof value==="object"&&!Array.isArray(value)&&"mappings" in value?
+  readProviderMappingRows(value.mappings):null
+ if(!rows)throw Error("Invalid mappings")
+ return rows.filter(row=>row.enabled)
 }
 async function readOverview(signal:AbortSignal):Promise<Overview>{
  const response=await fetch("/api/administration/provider-transactions",{cache:"no-store",signal})

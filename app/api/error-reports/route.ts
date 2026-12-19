@@ -1,8 +1,13 @@
+import {SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from '@/lib/god-session-check'
+import {boundedErrorReportBody,confirmedErrorReportWrite,startErrorReportAnalysis} from '../../../lib/error-report-ingest-receipt.ts'
+import {errorReportStatusReceipt} from '../../../lib/error-report-status-receipt.ts'
+import {confirmedErrorReportRead,ERROR_REPORT_READ_UNAVAILABLE} from '../../../lib/error-report-storage-read.ts'
 import {errorReportPath} from '@/lib/error-ai-diagnostic-context'
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { z } from 'zod'
-import { readStrictJson } from '@/lib/strict-json-body'
-import { createClient } from '@/lib/supabase/crew-server'
+import { createConfirmedRequestClient } from '@/lib/supabase/crew-server'
+import { qrSignedSession } from '@/lib/qr-entry-read'
+import { withRequestDeadline } from '@/lib/request-deadline'
 import { processErrorReport, type ErrorAiBinding } from '@/lib/error-report-ai'
 import type { Json } from '@/types/crew-database'
 
@@ -24,61 +29,70 @@ function crossSite(request:Request){
   return site==='cross-site'||Boolean(origin&&origin!==new URL(request.url).origin)
 }
 
-async function authenticatedClient(){
-  const s=await createClient()
-  const {data:{user}}=await s.auth.getUser()
-  if(!user)return {s,user:null,approved:false}
-  const {data:approved}=await s.rpc('upt_is_approved')
-  return {s,user,approved:approved===true}
+function signedAccount(parent:AbortSignal){
+  return withRequestDeadline(4500,async signal=>{
+    const {supabase:s,confirm}=await createConfirmedRequestClient(signal)
+    const account=qrSignedSession(await s.auth.getUser())
+    signal.throwIfAborted()
+    if(account.status==='ready')confirm()
+    return {s,status:account.status}
+  },parent).catch(()=>null)
 }
+
+const privateStatus=(error:string,status:number)=>Response.json({error},{status,headers:{'Cache-Control':'no-store'}})
 
 export async function GET(request:Request){
   if(crossSite(request))return Response.json({error:'Ongeldige oorsprong.'},{status:403})
-  const {s,user,approved}=await authenticatedClient()
-  if(!user||!approved)return Response.json({error:'Aanmelden vereist.'},{status:401})
+  const session=await signedAccount(request.signal)
+  if(!session||session.status==='unavailable')return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
+  if(session.status!=='ready')return privateStatus('Aanmelden vereist.',401)
+  const {s}=session
+  const approved=await signedReadAccess(()=>s.rpc('upt_is_approved'),request.signal)
+  if(approved==='unavailable')return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
+  if(approved!=='active')return privateStatus('Aanmelden vereist.',401)
   const id=new URL(request.url).searchParams.get('id')
   if(!id||!z.string().uuid().safeParse(id).success)return Response.json({error:'Ongeldig foutrapport.'},{status:400})
 
-  const {data,error}=await s
-    .from('user_error_reports')
-    .select('id,status,ai_category,ai_severity,ai_summary,ai_user_message,auto_action,maker_action_required,updated_at,resolved_at')
-    .eq('id',id)
-    .maybeSingle()
-
-  if(error)return Response.json({error:'Foutrapport kon niet worden geladen.'},{status:500})
-  if(!data)return Response.json({error:'Foutrapport niet gevonden.'},{status:404})
+  const lookup=await confirmedErrorReportRead(signal=>{
+    const query=s.from('user_error_reports')
+      .select('id,status,ai_category,ai_severity,ai_summary,ai_user_message,auto_action,maker_action_required,updated_at,resolved_at')
+      .eq('id',id)
+    const once=query.retry?.(false)??query
+    return (once.abortSignal?.(signal)??once).maybeSingle()
+  },request.signal)
+  if(!lookup)return privateStatus(ERROR_REPORT_READ_UNAVAILABLE,503)
+  const {data}=lookup
+  if(data===null)return privateStatus('Foutrapport niet gevonden.',404)
+  if(!errorReportStatusReceipt(data,id.toLowerCase()))return privateStatus(ERROR_REPORT_READ_UNAVAILABLE,503)
   return Response.json({report:data},{headers:{'Cache-Control':'no-store'}})
 }
 
 export async function POST(request:Request){
   if(crossSite(request))return Response.json({error:'Ongeldige oorsprong.'},{status:403})
-  const {s,user,approved}=await authenticatedClient()
-  if(!user||!approved)return Response.json({error:'Aanmelden vereist.'},{status:401})
+  const session=await signedAccount(request.signal)
+  if(!session||session.status==='unavailable')return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
+  if(session.status!=='ready')return privateStatus('Aanmelden vereist.',401)
+  const {s}=session
+  const approval=await signedReadAccess(()=>s.rpc('upt_is_approved'),request.signal)
+  if(approval==='unavailable')return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
+  if(approval!=='active')return privateStatus('Aanmelden vereist.',401)
 
-  let raw:unknown
-  try{raw=await readStrictJson(request)}
-  catch(error){return Response.json({error:'Ongeldig of te groot foutrapport.'},{status:error instanceof Error&&error.message==='too_large'?413:400})}
-  const parsed=reportSchema.safeParse(raw)
+  const body=await boundedErrorReportBody(request)
+  if('failure' in body)return body.failure
+  const parsed=reportSchema.safeParse(body.payload)
   if(!parsed.success)return Response.json({error:'Ongeldig foutrapport.'},{status:400})
 
   const input=parsed.data
-  const {data,error}=await s.rpc('upt_report_client_error',{
+  const saved=await confirmedErrorReportWrite(()=>s.rpc('upt_report_client_error',{
     p_route:errorReportPath(input.route),
     p_error_name:input.errorName,
     p_error_message:input.errorMessage,
     p_stack_trace:input.stackTrace||undefined,
     p_source:input.source,
     p_client_context:input.clientContext as Json,
-  })
-
-  if(error){
-    console.error('[error-report] opslaan mislukt')
-    return Response.json({error:'Foutrapport kon niet worden opgeslagen.'},{status:400})
-  }
-
-  const result=(data&&typeof data==='object'&&!Array.isArray(data)?data:{}) as {id?:unknown;deduplicated?:unknown}
-  const id=typeof result.id==='string'?result.id:null
-  if(!id)return Response.json({error:'Foutrapport kon niet worden opgeslagen.'},{status:500})
+  }),request.signal)
+  if('failure' in saved)return saved.failure
+  const {id,deduplicated}=saved
 
   let ai:ErrorAiBinding|undefined
   let waitUntil:((promise:Promise<unknown>)=>void)|undefined
@@ -93,14 +107,12 @@ export async function POST(request:Request){
     // Local/non-Workers execution still processes the report, only without a binding.
   }
 
-  const job=processErrorReport(s,id,ai).catch(()=>console.error('[error-report] background job failed'))
-  if(waitUntil)waitUntil(job)
-  else void job
+  startErrorReportAnalysis(()=>processErrorReport(s,id,ai),waitUntil)
 
   return Response.json({
     ok:true,
     id,
-    deduplicated:result.deduplicated===true,
+    deduplicated,
     message:'Fout gemeld. Je kunt de opvolging hier bekijken.',
   },{status:202,headers:{'Cache-Control':'no-store'}})
 }

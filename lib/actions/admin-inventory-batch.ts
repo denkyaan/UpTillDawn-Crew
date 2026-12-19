@@ -3,7 +3,7 @@
 import {revalidatePath} from 'next/cache'
 import {administrationAccess} from '@/lib/administration/access'
 
-import {batchWriteOutcome,inspectInventoryBatch,type BulkReceiptState} from '@/lib/administration/inventory-batch-outcome'
+import {confirmInventoryBatchPost,inspectInventoryBatch,singleInventoryProofRead,type BulkReceiptState} from '@/lib/administration/inventory-batch-outcome'
 
 export type {BulkReceiptState} from '@/lib/administration/inventory-batch-outcome'
 const invalid:BulkReceiptState={ok:false,count:0,code:'invalid'}
@@ -37,14 +37,15 @@ export async function receiveAdminInventoryBatch(
   seen.add(row.line)
  }
  if(check)return inspectInventoryBatch(request,document,rows,access.user.id,
-  (ids,doc)=>access.db.from('admin_financial_lines').select('id,document_id').eq('document_id',doc).in('id',ids),
-  (ids,actor)=>access.db.from('admin_inventory_receipts').select('request_id,line_id,item_id,quantity,received_by').eq('received_by',actor).in('request_id',ids))
- try{
-  const {data,error}=await access.db.rpc('upt_admin_receive_inventory_batch' as never,{
-   p_request:request,p_document:document,p_rows:rows,
-  } as never)
-  const result=batchWriteOutcome(data,error,rows.length)
-  if(result.ok)revalidatePath('/portals/administration/modules/inventory')
-  return result
- }catch{return batchWriteOutcome(null,null,rows.length)}
+  (ids,doc,signal)=>singleInventoryProofRead(access.db.from('admin_financial_lines').select('id,document_id').eq('document_id',doc).in('id',ids),signal),
+  (ids,actor,signal)=>singleInventoryProofRead(access.db.from('admin_inventory_receipts').select('request_id,line_id,item_id,quantity,received_by').eq('received_by',actor).in('request_id',ids),signal))
+ const result=await confirmInventoryBatchPost(rows.length,()=>access.db.rpc('upt_admin_receive_inventory_batch' as never,{
+  p_request:request,p_document:document,p_rows:rows,
+ } as never))
+ // Refreshing cached screens is separate from the already confirmed booking.
+ if(result.ok){
+  try{revalidatePath('/portals/administration/modules/inventory')}
+  catch{/* A cache error must not turn a confirmed receipt into a retry. */}
+ }
+ return result
 }

@@ -5,8 +5,10 @@
 import {inflateRawSync} from "node:zlib"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
-import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
-import {parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
+import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
+import {hasGuestlistHeader,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
+import {confirmGuestlistImport,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
+import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../lib/events/guestlist-import-access.ts'
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
 
 type Row=Record<string,string>
@@ -36,8 +38,7 @@ function mapRow(row:Row):Entry{
 function matrixRows(matrix:string[][]):Entry[]{
  if(!matrix.length)return []
  const first=matrix[0].map(normalize)
- const names=new Set(["name","naam","artist","artiest","guest","gast","type","soort","spots","plaatsen","aantal","drank","drinks","hospitality","notes","notitie"])
- const hasHeader=first.some(x=>names.has(x)),headers=hasHeader?
+ const hasHeader=hasGuestlistHeader(first),headers=hasHeader?
   first.map((v,i)=>v||"column_"+i):
   ["name","type","spots","drinks","notes","hospitality_notes"]
  const values=hasHeader?matrix.slice(1):matrix
@@ -121,31 +122,37 @@ function firstWorksheet(bytes:Buffer,parts:Map<string,Part>){
  }
  return extract(bytes,parts.get(name))??null
 }
-export async function nativeGuestlistXlsx(file:File):Promise<Entry[]>{
+export async function nativeGuestlistXlsx(file:File,signal?:AbortSignal):Promise<Entry[]>{
  if(file.size>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
- const bytes=Buffer.from(await file.arrayBuffer()),parts=zipFiles(bytes)
+ const bytes=Buffer.from(await readGuestlistLocal(()=>file.arrayBuffer(),signal))
+ signal?.throwIfAborted()
+ const parts=zipFiles(bytes)
  const sheet=firstWorksheet(bytes,parts)
  if(!sheet)throw Error("Excelbestand bevat geen werkblad.")
  const sharedXml=extract(bytes,parts.get("xl/sharedStrings.xml"))||""
  const shared=[...sharedXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(x=>textNodes(x[1]))
  if(shared.length>40000)throw Error("Excelbestand bevat te veel waarden.")
  const matrix:string[][]=[]
- for(const found of sheet.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)){
+ // Empty Excel rows and cells use self-closing tags. Consume them
+ // individually, otherwise the next populated cell can be read under
+ // the empty cell's preceding column and silently drop a guest note.
+ for(const found of sheet.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)){
   if(matrix.length>1001)throw Error("Maximaal 1000 regels per import.")
   const cols:string[]=[]
-  for(const cell of found[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)){
+  for(const cell of (found[1]??"").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){
    const ref=attr(cell[1],"r"),kind=attr(cell[1],"t")
    const column=/^([A-Z]{1,3})\d+$/.exec(ref)
    let col=column?0:cols.length
    if(column)for(const ch of column[1])col=col*26+ch.charCodeAt(0)-64
    if(column)col--
    if(col<0||col>=80)throw Error("Excelbestand bevat te veel kolommen.")
-   const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(cell[2])
-   const displayed=kind==="inlineStr"?textNodes(cell[2]):kind==="s"?
+   const content=cell[2]??""
+   const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(content)
+   const displayed=kind==="inlineStr"?textNodes(content):kind==="s"?
     shared[Number(value?.[1]??"-1")]??"":xmlText(value?.[1]??"")
    cols[col]=displayed.slice(0,5000)
   }
-  matrix.push(cols.map(x=>x||""))
+  if(cols.some(value=>value.trim()!==""))matrix.push(cols.map(x=>x||""))
  }
  return matrixRows(matrix)
 }
@@ -166,14 +173,18 @@ function checkedAIEntry(value:unknown):Entry|null{
   drinks:typeof x.drinks==="string"?x.drinks.trim():"",
   hospitality_notes:typeof x.hospitality_notes==="string"?x.hospitality_notes.trim():""}
 }
-async function richDocument(file:File,ai:GuestlistAI):Promise<Entry[]>{
- if(!ai.toMarkdown)throw Error("AI-documentimport is tijdelijk niet beschikbaar.")
- const converted=await ai.toMarkdown({name:file.name,
-  blob:new Blob([await file.arrayBuffer()],{type:file.type||"application/octet-stream"})},
-  {conversionOptions:{output:{format:"text"},pdf:{metadata:false}}})
- const first=Array.isArray(converted)?converted[0]:converted
- if(!first||first.format==="error"||!first.data?.trim())throw Error(first?.error||"Document kon niet naar tekst worden omgezet.")
- const output=await ai.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
+async function richDocument(file:File,ai:GuestlistAI,signal:AbortSignal):Promise<Entry[]>{
+ const toMarkdown=ai.toMarkdown?.bind(ai)
+ if(!toMarkdown)throw new GuestlistDocumentUnavailable()
+ const bytes=await file.arrayBuffer()
+ signal.throwIfAborted()
+ const converted=await requestGuestlistDocumentProvider(()=>toMarkdown({name:file.name,
+  blob:new Blob([bytes],{type:file.type||"application/octet-stream"})},
+  {conversionOptions:{output:{format:"text"},pdf:{metadata:false}}}))
+ signal.throwIfAborted()
+ const extracted=readGuestlistDocumentText(converted)
+ if(!extracted)throw Error(GUESTLIST_DOCUMENT_UNREADABLE)
+ const output=await requestGuestlistDocumentProvider(()=>ai.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast",{
   messages:[
    {role:"system",content:[
     "Je extraheert uitsluitend een guestlist uit documenttekst.",
@@ -186,9 +197,10 @@ async function richDocument(file:File,ai:GuestlistAI):Promise<Entry[]>{
     "Laat notes, drinks en hospitality_notes null als ze niet in de bron staan.",
     "Maximaal 1000 regels."
    ].join("\n")},
-   {role:"user",content:first.data.slice(0,120_000)}
+   {role:"user",content:extracted}
   ],response_format:{type:"json_object"},max_tokens:7000,temperature:0
- })
+ }))
+ signal.throwIfAborted()
  let decoded:unknown=(output as {response?:unknown})?.response??output
  if(typeof decoded==="string"){try{decoded=JSON.parse(decoded)}catch{decoded=null}}
  if(!decoded||typeof decoded!=="object"||Array.isArray(decoded))throw Error("AI kon geen geldige guestlist uit dit document halen.")
@@ -199,30 +211,30 @@ async function richDocument(file:File,ai:GuestlistAI):Promise<Entry[]>{
  if(result.some(x=>x===null))throw Error("AI kon geen geldige guestlist uit dit document halen.")
  return result as Entry[]
 }
-async function uploadRows(file:File,ai:GuestlistAI|undefined):Promise<Entry[]>{
+async function uploadRows(file:File,ai:GuestlistAI|undefined,signal:AbortSignal):Promise<Entry[]>{
  const ext=file.name.toLowerCase()
  if(file.size>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
- if(ext.endsWith(".xlsx")){const rows=await nativeGuestlistXlsx(file);if(rows.length)return rows}
- if(ext.endsWith(".csv")||ext.endsWith(".txt")){
-  const rows=matrixRows(parseGuestlistDelimited(await file.text()));if(rows.length)return rows
- }
+ if(ext.endsWith(".xlsx"))return nativeGuestlistXlsx(file,signal)
+ if(ext.endsWith(".csv")||ext.endsWith(".txt"))return matrixRows(parseGuestlistDelimited(await readGuestlistLocal(()=>file.text(),signal)))
  if(richExt.some(extension=>ext.endsWith(extension))){
-  if(!ai)throw Error("AI-documentimport is tijdelijk niet beschikbaar.")
-  return richDocument(file,ai)
+  if(!ai)throw new GuestlistDocumentUnavailable()
+  return withGuestlistDocumentDeadline(deadline=>richDocument(file,ai,deadline),signal)
  }
  throw Error("Gebruik PDF, DOCX, XLS/XLSX, ODS/ODT, Numbers, CSV, TXT, JPG, PNG of WEBP.")
 }
 export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId:string,request:Request,ai?:GuestlistAI){
  if(!requestHasSameOrigin(request))return reply({error:"Ongeldige oorsprong."},403)
- const [{data:approved,error:aerr},{data:admin,error:ierr}]=await Promise.all([
-  db.rpc("upt_is_approved"),db.rpc("upt_is_admin",{uid:userId})
- ])
- if(aerr||ierr)return reply({error:"Geen toegang."},503)
- if(!approved||!admin)return reply({error:"Geen toegang."},403)
+ const access=await guestlistImportAccess(()=>db.rpc("upt_is_approved"),()=>db.rpc("upt_is_admin",{uid:userId}),request.signal)
+ if(access==="unavailable")return reply({error:GUESTLIST_ACCESS_UNAVAILABLE,code:"guestlist_access_unavailable"},503)
+ if(access==="denied")return reply({error:"Geen toegang."},403)
  let form:FormData
- try{form=await readBoundedFormData(request,MAX_REQUEST)}
- catch(error){return reply({error:error instanceof Error&&error.message==="too_large"?
-  "Bestand is groter dan 10 MB.":"Ongeldig importbestand."},400)}
+ try{form=await readGuestlistUpload(request,MAX_REQUEST)}
+ catch(error){
+  if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:'guestlist_file_unreadable'},503)
+  return error instanceof Error&&error.message==="too_large"
+   ?reply({error:"Bestand is groter dan 10 MB."},413)
+   :reply({error:"Ongeldig importbestand."},400)
+ }
  const eventId=form.get("event_id"),file=form.get("file")
  if(typeof eventId!=="string"||!uuid.test(eventId)||!(file instanceof File))
   return reply({error:"Evenement en bestand zijn verplicht."},400)
@@ -231,18 +243,16 @@ export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"].includes(file.type))
    await validateUploadSecurity(file)
-  const rows=await uploadRows(file,ai)
+  const rows=await uploadRows(file,ai,request.signal)
   if(rows.length===0)return reply({error:"Geen bruikbare guestlistregels gevonden."},400)
   if(rows.length>1000)return reply({error:"Maximaal 1000 regels per import."},400)
-  const {data,error}=await db.rpc("upt_guestlist_import",{
+  const result=await confirmGuestlistImport(()=>db.rpc("upt_guestlist_import",{
    p_event:eventId,p_entries:rows,p_source_document:file.name.slice(0,255)
-  })
-  if(error)return reply({error:"Guestlist kon niet worden geïmporteerd."},400)
-  const record=data&&typeof data==="object"&&!Array.isArray(data)?
-   data as Record<string,unknown>:{}
-  return reply({inserted:Number(record.inserted||0),duplicates:Number(record.duplicates||0),
-   supplemented:Number(record.supplemented||0)})
+  }),rows.length,request.signal)
+  if(result.kind==="rejected")return reply({error:"Guestlist kon niet worden geïmporteerd."},400)
+  return result.kind==="confirmed"?reply(result.receipt):reply({error:missingGuestlistImportReceipt},502)
  }catch(error){
-  return reply({error:error instanceof Error?error.message:"Guestlist kon niet worden geïmporteerd."},400)
+  if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:"guestlist_file_unreadable"},503)
+  return reply({error:error instanceof Error?error.message:"Guestlist kon niet worden geïmporteerd."},error instanceof GuestlistDocumentUnavailable?503:400)
  }
 }

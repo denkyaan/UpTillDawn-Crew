@@ -1,8 +1,10 @@
+import {observeTicketMapping,ticketMappingFields} from "@/lib/administration/ticket-mapping-observation"
 import {NextResponse} from "next/server"
 import {createHash} from "node:crypto"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {administrationAccess,sameOrigin} from "@/lib/administration/access"
 import {validateTicketSalesCsv} from "@/lib/administration/ticket-import"
+import {verifiedImportReceipt} from "@/lib/administration/import-receipt"
 
 export const dynamic="force-dynamic"
 const fail=(error:string,status:number)=>NextResponse.json({error},{status,headers:{"Cache-Control":"no-store"}})
@@ -32,12 +34,12 @@ export async function POST(request:Request){
  if(mappedAttempt){
   if(!["eventix","sumup"].includes(source)||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(mappingId)||!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(externalEventId))
    return fail("invalid_mapping",422)
-  const {data:mapping,error:mappingError}=await access.db.from("admin_provider_event_mappings")
-   .select("id").eq("id",mappingId).eq("provider",source)
-   .eq("external_event_id",externalEventId).eq("event_id",eventId)
-   .eq("enabled",true).maybeSingle()
-  if(mappingError)return fail("mapping_unavailable",503)
-  if(!mapping)return fail("mapping_inactive_or_mismatch",409)
+  const mapping=await observeTicketMapping({mappingId,provider:source,externalEventId,eventId},
+   signal=>access.db.from("admin_provider_event_mappings")
+    .select(ticketMappingFields).eq("id",mappingId).eq("provider",source)
+    .eq("external_event_id",externalEventId).eq("event_id",eventId).eq("enabled",true)
+    .retry(false).abortSignal(signal).maybeSingle(),request.signal)
+  if(mapping!=="confirmed")return fail(mapping,mapping==="mapping_unavailable"?503:409)
  }
  const csv=await file.text()
  const validation=validateTicketSalesCsv(csv,eventId,10000,mappedAttempt?externalEventId:undefined)
@@ -50,5 +52,6 @@ export async function POST(request:Request){
   const code=error.code==="42501"?403:error.code==="23505"?409:422
   return fail(code===409?"conflicting_sale":"import_rejected",code)
  }
+ if(!verifiedImportReceipt(data,validation.rows.length,{kind:"ticket-sales"}))return fail("invalid_import_result",503)
  return NextResponse.json({result:data},{headers:{"Cache-Control":"private, no-store"}})
 }

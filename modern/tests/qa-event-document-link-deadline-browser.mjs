@@ -61,6 +61,7 @@ try{
      assert.ok(docs.some(x=>x.storage_path==='fixture-event/'+key),'only a confirmed, scoped document can be signed')
      opened.push(key)
      if(key==='held.pdf'&&phase==='held-link')return
+     if(key==='held.pdf'&&phase==='unavailable')return r.fulfill({status:503,json:{message:'unavailable'},headers})
      if(key==='held.pdf'&&phase==='denied')return r.fulfill({status:403,json:{message:'restricted'},headers})
      return r.fulfill({json:{signedURL:'/object/sign/work-media/fixture-event/'+key+'?token=loopback-fixture'},headers})
     }
@@ -68,6 +69,7 @@ try{
     if(key==='event_documents'){
      if(loc.searchParams.get('event_id')!=='eq.'+event)return r.fulfill({json:[],headers})
      if(phase==='held-list')return
+     if(phase==='invalid-list')return r.fulfill({json:{},headers})
     }
     const selected={id:event,name:'Controlled event'}
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -95,6 +97,10 @@ try{
    await page.clock.fastForward(6500)
    await listRetry.waitFor()
    assert.deepEqual(opened,[])
+   phase='invalid-list'
+   await click(listRetry)
+   await listRetry.waitFor()
+   assert.deepEqual(opened,[])
    phase='held-link'
    const sign=step('/held.pdf')
    const healthy=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/ready.pdf'))
@@ -112,6 +118,16 @@ try{
    await held.locator('a[target="_blank"]').waitFor()
    assert.match(await held.locator('a[target="_blank"]').getAttribute('href'),/^http:\/\/127\.0\.0\.1:54321\/storage\/v1\/object\/sign\/work-media\/fixture-event\/held\.pdf\?token=loopback-fixture$/)
    assert.equal(await linkRetry.count(),0)
+   assert.equal(page.url(),target)
+   phase='unavailable'
+   await page.reload({waitUntil:'domcontentloaded'})
+   await ready.locator('a[target="_blank"]').waitFor()
+   assert.equal(await held.locator('a[target="_blank"]').count(),0)
+   await linkRetry.waitFor()
+   await held.getByText(heldCopy,{exact:true}).waitFor()
+   phase='available'
+   await click(linkRetry)
+   await held.locator('a[target="_blank"]').waitFor()
    assert.equal(page.url(),target)
    phase='denied'
    await page.reload({waitUntil:'domcontentloaded'})

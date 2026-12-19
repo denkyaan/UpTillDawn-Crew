@@ -12,6 +12,9 @@ import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {incidentMetadataLabel,incidentTimeFormatter} from '@/lib/events/incident-presentation'
 import {incidentDossierCopy} from '@/lib/events/incident-dossier-copy'
+import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
+import {hasHelpId,observeIncidentRows} from '@/lib/events/incident-observations'
+import {readIncidentMedia} from '@/lib/crew/incident-media'
 
 export const dynamic='force-dynamic'
 
@@ -58,17 +61,21 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
   const incidentColumns='id,user_id,reporter_id,message,status,created_at,acknowledged_at,resolved_at,escalated_at,escalation_reason,event_id,workplace_id,photo_path,category,urgency,people_involved,action_taken'
   const incidentQuery=s.from('incidents').select(incidentColumns,dossier?{count:'exact'}:undefined).order('created_at',{ascending:false}).limit(100)
   if(dossierEvent)incidentQuery.eq('event_id',dossierEvent)
-  const ownShifts=s.from('shifts').select('id,event_id,workplace_id,scheduled_start,scheduled_end,events(name),workplaces(name)')
-    .eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined').lte('scheduled_start',now).gte('scheduled_end',now).order('scheduled_start')
-  const currentWork=s.rpc('upt_current_work_context')
+  const contextRead=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
+    withRequestDeadline(4200,load).catch(error=>({data:null,error}))
+  const ownShifts=(signal:AbortSignal)=>s.from('shifts').select('id,event_id,workplace_id,scheduled_start,scheduled_end,events(name),workplaces(name)')
+    .eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined').lte('scheduled_start',now).gte('scheduled_end',now).order('scheduled_start').abortSignal(signal)
+  const currentWork=(signal:AbortSignal)=>s.rpc('upt_current_work_context').abortSignal(signal)
   const emergencyQuery=s.from('event_emergency_information').select('*')
   // The Promotion module is personal Help, even for users who also have
   // a manager role. Fetch only events/workplaces from the signed own scope.
-  const promotionContext=promotionHelp?await Promise.all([ownShifts,currentWork]):null
-  if(promotionContext?.some(result=>result.error))return helpLoadFailed()
+  const promotionContext=promotionHelp?await Promise.all([contextRead(ownShifts),contextRead(currentWork)]):null
+  const shiftRow=(row:{event_id:unknown;workplace_id:unknown})=>hasHelpId(row.event_id)&&hasHelpId(row.workplace_id)
   if(promotionContext){
-    const [own,ongoing]=promotionContext
-    const eventIds=[...new Set([...(own.data??[]).map(row=>row.event_id),...(ongoing.data??[]).map(row=>row.event_id)])]
+    const own=observeIncidentRows(promotionContext[0],shiftRow)
+    const ongoing=observeIncidentRows(promotionContext[1],shiftRow)
+    if(!own||!ongoing)return helpLoadFailed()
+    const eventIds=[...new Set([...own.map(row=>row.event_id),...ongoing.map(row=>row.event_id)])]
     if(!eventIds.length)return noShift()
     eventQuery.in('id',eventIds)
     incidentQuery.in('event_id',eventIds).or(`reporter_id.eq.${user.id},user_id.eq.${user.id}`)
@@ -82,40 +89,47 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     {data:currentContexts,error:currentContextError},
     {data:emergencyRows,error:emergencyError},
   ]=await Promise.all([
-    eventQuery,
-    incidentQuery,
-    promotionContext?.[0]??ownShifts,
-    promotionContext?.[1]??currentWork,
-    dossier?{data:[],error:null}:emergencyQuery,
+    contextRead(signal=>eventQuery.abortSignal(signal)),
+    withRequestDeadline(5000,signal=>incidentQuery.abortSignal(signal)).catch(error=>({data:null,error,count:null})),
+    promotionContext?.[0]??contextRead(ownShifts),
+    promotionContext?.[1]??contextRead(currentWork),
+    dossier?{data:[],error:null}:withRequestDeadline(4200,signal=>emergencyQuery.abortSignal(signal)).catch(error=>({data:null,error})),
   ])
 
-  const scopedEvent=dossierEvent?(events||[]).find(event=>event.id===dossierEvent):null
-  if(dossier&&eventError)return dossierUnavailable(true)
+  const knownEvents=observeIncidentRows({data:events,error:eventError},event=>hasHelpId(event.id)&&typeof event.name==='string')
+  const knownShifts=observeIncidentRows({data:shifts,error:shiftError},shiftRow)
+  const knownContexts=observeIncidentRows({data:currentContexts,error:currentContextError},shiftRow)
+  const knownIncidents=observeIncidentRows({data:incidents,error},incident=>
+    hasHelpId(incident.id)&&(incident.event_id===null||hasHelpId(incident.event_id))&&
+    typeof incident.message==='string'&&typeof incident.status==='string'&&typeof incident.created_at==='string')
+  const scopedEvent=dossierEvent?knownEvents?.find(event=>event.id===dossierEvent):null
+  if(dossier&&!knownEvents)return dossierUnavailable(true)
   if(dossier&&!scopedEvent)return dossierUnavailable(false)
-  if(dossier&&(error||!Array.isArray(incidents)||incidentCount===null||incidentCount<incidents.length))return dossierUnavailable(true)
-  const activeEventIds=new Set((events||[]).map(event=>event.id))
-  const activeShifts=(shiftError?[]:shifts||[]).filter(shift=>activeEventIds.has(shift.event_id))
-  const currentContext=currentContexts?.find(row=>!promotionHelp||activeEventIds.has(row.event_id))||null
-  const emergencyByEvent=new Map((emergencyRows||[]).map(row=>[row.event_id,row]))
-  if(dossier&&!isAdmin&&(currentContextError||(shiftError&&currentContext?.event_id!==dossierEvent)))return dossierUnavailable(true)
-  if(!dossier&&(eventError||currentContextError||(!isAdmin&&shiftError&&!currentContext)))return helpLoadFailed()
+  if(dossier&&(!knownIncidents||incidentCount===null||!Number.isSafeInteger(incidentCount)||incidentCount<knownIncidents.length))return dossierUnavailable(true)
+  const activeEventIds=new Set(knownEvents?.map(event=>event.id))
+  const activeShifts=(knownShifts??[]).filter(shift=>activeEventIds.has(shift.event_id))
+  const currentContext=knownContexts?.find(row=>!promotionHelp||activeEventIds.has(row.event_id))||null
+  const emergencyByEvent=observeEventEmergencyRead({data:emergencyRows,error:emergencyError})
+  const emergencyUnavailable=emergencyByEvent===null
+  if(dossier&&!isAdmin&&(!knownContexts||(!knownShifts&&currentContext?.event_id!==dossierEvent)))return dossierUnavailable(true)
+  if(!dossier&&(!knownEvents||!knownContexts||(!isAdmin&&!knownShifts&&!currentContext)))return helpLoadFailed()
 
   const responsibleRead=isResponsible
-    ? await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id)
+    ? await contextRead(signal=>s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id).abortSignal(signal))
     : {data:[],error:null}
-  const responsibleAssignments=responsibleRead.data||[]
-  if(dossier&&responsibleRead.error)return dossierUnavailable(true)
+  const responsibleAssignments=observeIncidentRows(responsibleRead,shiftRow)
+  if(dossier&&!responsibleAssignments)return dossierUnavailable(true)
   if(dossier&&!isAdmin&&currentContext?.event_id!==dossierEvent&&!activeShifts.some(shift=>shift.event_id===dossierEvent))return dossierUnavailable(false)
-  const responsiblePairs=new Set(responsibleAssignments.map(row=>`${row.event_id}:${row.workplace_id}`))
+  const responsiblePairs=new Set(responsibleAssignments?.map(row=>`${row.event_id}:${row.workplace_id}`))
 
-  if(scopedHelp&&!isAdmin&&(!(events||[]).length||!activeShifts.length&&!currentContext))return noShift()
+  if(scopedHelp&&!isAdmin&&(!knownEvents?.length||!activeShifts.length&&!currentContext))return noShift()
   if(!isAdmin&&!activeShifts.length&&!currentContext)redirect('/events')
-  if(!(events||[]).length){
+  if(!knownEvents?.length){
     if(!isAdmin)redirect('/events')
     return <main className="mx-auto max-w-4xl p-4 md:p-8"><p className="rounded-xl border p-4 text-muted-foreground">Incidenten zijn beschikbaar vanaf de start van een lopend evenement.</p></main>
   }
 
-  const listFailed=Boolean(error||responsibleRead.error||!Array.isArray(incidents))
+  const listFailed=!knownIncidents||!responsibleAssignments
   const canShowIncident=(incident:NonNullable<typeof incidents>[number])=>{
     if(!incident.event_id||!activeEventIds.has(incident.event_id)||(dossierEvent&&incident.event_id!==dossierEvent))return false
     if(isAdmin)return true
@@ -125,7 +139,7 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
        !(currentContext?.event_id===incident.event_id&&currentContext?.workplace_id===incident.workplace_id))return false
     return incident.reporter_id===user.id||incident.user_id===user.id
   }
-  let visibleIncidents=(listFailed?[]:incidents??[]).filter(canShowIncident)
+  let visibleIncidents=(listFailed?[]:knownIncidents).filter(canShowIncident)
   const scopedFocus=(i:typeof visibleIncidents[number])=>Boolean(
     (params.event&&i.event_id===params.event)||(params.workplace&&i.workplace_id===params.workplace)
     ||(params.user&&(i.reporter_id===params.user||i.user_id===params.user)))
@@ -185,30 +199,17 @@ export default async function Page({searchParams,officeHelp=false,promotionHelp=
     },
   )
   const contexts=[...contextMap.values()]
-  const emergencyEvent=dossier?null:(events||[]).find(event=>event.id===(params.event||currentContext?.event_id||activeShift?.event_id))||null
-  const emergencyInfo=emergencyEvent?emergencyByEvent.get(emergencyEvent.id)||null:null
+  const emergencyEvent=dossier?null:knownEvents.find(event=>event.id===(params.event||currentContext?.event_id||activeShift?.event_id))||null
+  const emergencyInfo=emergencyEvent?emergencyByEvent?.get(emergencyEvent.id)||null:null
 
-  const signedMedia=new Map<string,string>()
   const paths=[...new Set(visibleIncidents.flatMap(row=>row.photo_path?[row.photo_path]:[]))]
-  let mediaReadFailed=false
-  // Optional media never makes an authorized incident or the Help form
-  // unavailable. Keep confirmed signed batches and ignore late responses.
-  if(paths.length)await withRequestDeadline(4200,async signal=>{
-    for(let offset=0;offset<paths.length&&!signal.aborted;offset+=50){
-      const batch=paths.slice(offset,offset+50)
-      const allowedPaths=new Set(batch)
-      const {data:signed,error:signError}=await s.storage.from('incident-photos').createSignedUrls(batch,300)
-      if(signal.aborted||signError||!signed)continue
-      for(const item of signed){
-        if(!item.error&&item.path&&item.signedUrl&&allowedPaths.has(item.path))signedMedia.set(item.path,item.signedUrl)
-      }
-    }
-  }).catch(()=>{mediaReadFailed=true})
+  const {urls:signedMedia,incomplete:mediaReadFailed}=await readIncidentMedia(paths,
+    (batch,seconds)=>s.storage.from('incident-photos').createSignedUrls(batch,seconds))
 
   return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
     <div><h1 className="text-3xl font-black" data-no-translate={scopedHelp||undefined}>{scopedHelp?helpCopy.heading:manager?'Help':'Urgent melden'}</h1>{manager&&<p className="text-sm text-muted-foreground">Behandel hulpvragen en incidenten op urgentie. Niet erkende meldingen worden automatisch geëscaleerd en blijven volledig auditbaar.</p>}</div>
-    {!dossier&&emergencyError&&retryRead('emergency')}
-    {emergencyEvent&&!emergencyError&&<EmergencyInformationPanel
+    {!dossier&&emergencyUnavailable&&retryRead('emergency')}
+    {emergencyEvent&&!emergencyUnavailable&&<EmergencyInformationPanel
       locale={locale}
       info={{
         eventId:emergencyEvent.id,

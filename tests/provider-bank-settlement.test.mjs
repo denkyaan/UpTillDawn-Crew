@@ -36,10 +36,12 @@ test('settlements require Admin confirmation, row locks and immutable audit reco
 })
 test('API rejects cross-site writes, validates bounded input and calls auditable SQL without posting invoices',()=>{
  const route=read('app/api/administration/provider-settlements/route.ts')
- for(const value of ['administrationAccess','sameOrigin(request)','upt_is_admin',
+ const writes=read('modern/src/api/native-bank-settlement-writes.ts')
+ for(const value of ['administrationAccess','sameOrigin(request)','approveProviderSettlement'])assert.ok(route.includes(value),value)
+ for(const value of ['upt_is_admin',
   'upt_admin_settle_provider_bank_statement','previewProviderSettlement','transactionCount',
-  'maxBytes','Content-Length'])assert.ok(route.includes(value),value)
- assert.doesNotMatch(route,/\.from\('admin_financial_payments'\)\.insert/)
+  'readStrictJson(request,32_000','abortSignal(signal)'])assert.ok(writes.includes(value),value)
+ assert.doesNotMatch(route+writes,/\.from\('admin_financial_payments'\)\.insert/)
 })
 test('Banking shows Admin-only provider settlement with translated preview and count',()=>{
  const page=read('app/(app)/portals/administration/modules/[slug]/page.tsx')

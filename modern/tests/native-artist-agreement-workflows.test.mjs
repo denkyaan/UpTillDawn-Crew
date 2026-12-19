@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {encode} from '../../lib/migration/wire.ts'
+import {encode,decode} from '../../lib/migration/wire.ts'
 import {finalAgreementsResponse} from '../src/api/native-final-agreements-actions.ts'
 
 const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
@@ -40,6 +40,8 @@ function fixture({admin=false,reads=[],results=[]}={}){
     eq(k,v){filters.push(['eq',k,v]);return q},
     in(k,v){filters.push(['in',k,v]);return q},
     is(k,v){filters.push(['is',k,v]);return q},
+    retry(enabled){assert.equal(enabled,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
     not(k,op,v){filters.push(['not',k,op,v]);return q},
     order(k,v){filters.push(['order',k,v]);return q},
     limit(v){filters.push(['limit',v]);return q},
@@ -88,7 +90,7 @@ test('complete agreement snapshots preserve agency, event and negotiated terms a
   ['admin_artist_agreement_versions','version_number',{version_number:4},[['eq','booking_id',booking],['order','version_number',{ascending:false}],['limit',1]]],
  ]
  for(const conflict of [false,true]){
-  const f=fixture({admin:true,reads,results:[{data:null,error:conflict?new Error('parallel fixture edit'):null}]})
+  const f=fixture({admin:true,reads,results:[{data:conflict?null:{id:versionId,booking_id:booking,version_number:5},error:conflict?new Error('parallel fixture edit'):null}]})
   const result=await run(f,'snapshotAgreement',{id:booking,admin_artist_event:event},conflict?422:200)
   assert.deepEqual(conflict?result.code:result,conflict?'action_failed':{redirect:adminRedirect})
   assert.deepEqual(f.changes,[{action:'insert',table:'admin_artist_agreement_versions',filters:[],patch:{
@@ -103,9 +105,25 @@ test('incomplete rider and missing event details do not produce a partial agreem
  assert.equal((await run(missingRider,'snapshotAgreement',{id:booking},422)).code,'action_failed')
  assert.deepEqual(missingRider.changes,[])
  const missingEvent=fixture({reads:[['admin_artist_bookings',bookingColumns,agreement],
-  ['admin_counterparties','name,email',agencyData],['events','name,start_at',null]]})
+  ['admin_counterparties','name,email',agencyData],['events','name,start_at',null],
+  ['admin_artist_agreement_versions','version_number',null]]})
  assert.equal((await run(missingEvent,'snapshotAgreement',{id:booking},422)).code,'action_failed')
  assert.deepEqual(missingEvent.changes,[])
+})
+
+test('agreement creation does not treat an impossible time or incomplete prior revision as confirmed',async()=>{
+ for(const [bookingRow,eventRow,previous] of [
+  [{...agreement,performance_at:'2028-07-14T24:00:00Z'},eventData,null],
+  [agreement,{...eventData,start_at:'2028-02-31T18:00:00Z'},null],
+  [agreement,eventData,{version_number:null}],
+ ]){
+  const f=fixture({reads:[
+   ['admin_artist_bookings',bookingColumns,bookingRow],['admin_counterparties','name,email',agencyData],
+   ['events','name,start_at',eventRow],['admin_artist_agreement_versions','version_number',previous],
+  ]})
+  assert.equal((await run(f,'snapshotAgreement',{id:booking},422)).code,'action_failed')
+  assert.deepEqual(f.changes,[])
+ }
 })
 
 test('another admin can approve a pending revision; ordinary stale approvals do not overwrite it',async()=>{
@@ -131,16 +149,26 @@ test('signature preparation stores a draft for the approved version and current 
  const reads=[
   ['admin_artist_agreement_versions','id,version_number,approved_at',verified,[['eq','id',versionId],['eq','booking_id',booking]]],
   ['admin_artist_agreement_versions','id,version_number,approved_at',verified,[['eq','id',versionId],['eq','version_number',3]]],
-  ['admin_artist_bookings','agency_contact_id,status',{agency_contact_id:agency,status:'negotiating'}],
-  ['admin_counterparties','email',agencyData],
+  ['admin_artist_bookings','id,event_id,agency_contact_id,status',{id:booking,event_id:event,agency_contact_id:agency,status:'negotiating'}],
+  ['admin_counterparties','id,email',{id:agency,...agencyData}],
  ]
- const f=fixture({reads})
+ const f=fixture({reads,results:[{data:{id:requestId,agreement_version_id:versionId,recipient_email:email,status:'prepared'},error:null}]})
  assert.deepEqual(await run(f,'prepareSignature',{id:booking,version_id:versionId,recipient_email:' AGENT@EXAMPLE.INVALID '}),{redirect})
  assert.deepEqual(f.changes,[{action:'insert',table:'admin_artist_agreement_signature_requests',
   patch:{agreement_version_id:versionId,recipient_email:email},filters:[]}])
  const changed=fixture({reads:[reads[0],[reads[1][0],reads[1][1],{...verified,approved_at:'2020-06-12T12:00:00Z'},reads[1][3]]]})
  assert.equal((await run(changed,'prepareSignature',{id:booking,version_id:versionId,recipient_email:email},422)).code,'action_failed')
  assert.deepEqual(changed.changes,[])
+})
+
+test('an invalid confirmed-time field is rejected before drafting a signature or reading the agency',async()=>{
+ for(const approved_at of ['2020-06-11','2020-02-31T12:00:00Z','2020-06-11T24:00:00Z']){
+  const f=fixture({reads:[['admin_artist_agreement_versions','id,version_number,approved_at',{
+   id:versionId,version_number:3,approved_at,
+  }]]})
+  assert.equal((await run(f,'prepareSignature',{id:booking,version_id:versionId,recipient_email:email},422)).code,'action_failed')
+  assert.deepEqual(f.changes,[])
+ }
 })
 
 test('cancellation calls the prepared-request operation for the matching booking only',async()=>{
@@ -185,7 +213,10 @@ test('signing refresh reads a matching remote envelope without changing the loca
    [['eq','document_type','artist'],['eq','document_id',versionId],['eq','document_version',3]]],
  ]})
  const completed=end()
- assert.deepEqual(await run(completed,'refreshSigning',args,200,cfg),{redirect})
+ const result=await run(completed,'refreshSigning',args,200,cfg)
+ assert.equal(result.redirect,undefined)
+ assert.equal(result.refresh,false)
+ assert.deepEqual(decode(result.value,new FormData()),{bookingId:booking,versionId,version:3,state:'sent',remoteState:'completed',requiresReconciliation:true})
  assert.deepEqual(completed.changes,[])
  assert.equal(request.mock.callCount(),1)
  status='PENDING'
@@ -216,4 +247,63 @@ test('an unfinished approval or unconfigured signing connection skips the provid
  assert.equal((await run(unconfigured,'refreshSigning',args,422)).code,'action_failed')
  assert.equal(request.mock.callCount(),0)
  for(const f of [missingApproval,unconfigured])assert.deepEqual(f.changes,[])
+})
+
+test('read-only signing status ends on deadline when the response body stalls and can be retried explicitly',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const args={booking_id:booking,version_id:versionId,version:'3'}
+ const cfg={DOCUMENSO_API_KEY:'synthetic-fixture-key'}
+ const current=()=>fixture({reads:[
+  ['admin_artist_agreement_versions','id',{id:versionId}],
+  ['administration_contract_signing_requests','document_id,document_version,envelope_id,status',
+   {document_id:versionId,document_version:3,envelope_id:'fixture-envelope',status:'sent'}],
+ ]})
+ let entered,active,cancelled=0,calls=0
+ const began=new Promise(resolve=>{entered=resolve})
+ const fetchMock=t.mock.method(globalThis,'fetch',async(_url,init)=>{
+  active=init.signal
+  if(++calls===1)return new Response(new ReadableStream({
+   pull(){entered()},cancel(){cancelled++},
+  },{highWaterMark:0}),{headers:{'Content-Type':'application/json'}})
+  return Response.json({id:'fixture-envelope',status:'PENDING'})
+ })
+ const first=current(),result=run(first,'refreshSigning',args,503,cfg)
+ await began
+ t.mock.timers.tick(7000)
+ assert.equal((await result).code,'signing_status_unavailable')
+ assert.equal(cancelled,1)
+ assert.equal(active.aborted,true)
+ assert.equal(fetchMock.mock.callCount(),1)
+ assert.deepEqual(first.changes,[])
+ const retry=current()
+ const confirmed=await run(retry,'refreshSigning',args,200,cfg)
+ assert.equal(confirmed.redirect,undefined)
+ assert.equal(confirmed.refresh,false)
+ assert.equal(decode(confirmed.value,new FormData()).remoteState,'sent')
+ assert.equal(fetchMock.mock.callCount(),2)
+ assert.deepEqual(retry.changes,[])
+})
+
+test('expired Administration assignment cannot start a booking or provider read when it eventually returns',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const args={booking_id:booking,version_id:versionId,version:'3'}
+ const f=fixture(),rpc=f.db.rpc
+ let release,entered
+ const held=new Promise(resolve=>{release=resolve})
+ const began=new Promise(resolve=>{entered=resolve})
+ f.db.rpc=(name,params)=>{
+  if(name!=='upt_my_portal_assignments')return rpc(name,params)
+  entered()
+  return held.then(()=>rpc(name,params))
+ }
+ const provider=t.mock.method(globalThis,'fetch',async()=>assert.fail('provider must not be reached'))
+ const result=run(f,'refreshSigning',args,503)
+ await began
+ t.mock.timers.tick(7000)
+ assert.equal((await result).code,'signing_status_unavailable')
+ release()
+ await new Promise(resolve=>setImmediate(resolve))
+ f.verify()
+ assert.deepEqual(f.changes,[])
+ assert.equal(provider.mock.callCount(),0)
 })

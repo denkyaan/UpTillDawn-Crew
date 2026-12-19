@@ -17,29 +17,40 @@ function request(path,method="POST",body=null,headers={}){
  return new Request(origin+path,{method,headers:h,
   ...(body===null?{}:{body:JSON.stringify(body)})})
 }
-function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoError=null,stillCurrent=true,reports=[{id:uuid,status:"failed",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:date,reported_count:1}]}={}){
+function fixture({session=true,owner=true,changeError=null,repoSecret=null,repoError=null,connectionReceipt={data:null,error:changeError},stillCurrent=true,currentRule={automation_key:"crew-reminder",delay_minutes:4,reminder_minutes:5,escalation_minutes:6,cooldown_minutes:7,max_retries:2,channels:["in_app"]},reports=[{id:uuid,status:"failed",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:date,reported_count:1}]}={}){
  const calls=[]
  const db={
-  rpc:async(name,args)=>{
+  rpc:(name,args)=>{
+   const result=rpc(name,args)
+   return Object.assign(result,{retry:enabled=>{assert.equal(enabled,false);return result},abortSignal:signal=>{assert.equal(signal.aborted,false);return result}})
+  },
+  from:table=>{
+   assert.equal(table,"automation_rules")
+   return {select:()=>({eq:()=>({single:async()=>{
+    const saved=calls.find(entry=>entry.name==='upt_save_automation_rule')?.args
+    const data=!saved?currentRule:Object.fromEntries([
+     ['automation_key',saved.p_key],
+     ...Object.entries(saved).filter(([field])=>field!=='p_key').map(([field,value])=>[field.slice(2),value]),
+    ])
+    return {data,error:null}
+   }})})}
+  }
+ }
+ async function rpc(name,args){
    calls.push({name,args})
    if(name==="upt_god_session_valid")return {data:session,error:null}
    if(name==="upt_current_is_owner")return {data:owner,error:null}
    if(name==="upt_god_repository_secret")return {data:repoSecret,error:repoError}
    if(name==="upt_god_open_error_report")return {data:reports.find(report=>report.id===args.p_report)??null,error:null}
    if(name==="upt_god_error_report_resolve_verified")return {data:stillCurrent,error:changeError}
-   if(name==="upt_god_repository_connect"||name==="upt_god_repository_disconnect"||
-      name==="upt_save_automation_rule"||name==="upt_god_data_mutate"||
-      name==="upt_god_error_report_mark_working")
-    return {data:{saved:true},error:changeError}
+   if(name==="upt_god_repository_connect"||name==="upt_god_repository_disconnect"){
+    if(connectionReceipt instanceof Error)throw connectionReceipt
+    return connectionReceipt
+   }
+   if(name==="upt_god_error_report_mark_working")return {data:null,error:changeError}
+   if(name==="upt_save_automation_rule")return {data:{saved:true},error:changeError}
+   if(name==="upt_god_data_mutate")return {data:{ok:true,row:{id:args.p_key.id,...args.p_values}},error:changeError}
    throw Error("unexpected RPC "+name)
-  },
-  from:table=>{
-   assert.equal(table,"automation_rules")
-   return {select:()=>({eq:()=>({single:async()=>({data:{
-    delay_minutes:4,reminder_minutes:5,escalation_minutes:6,cooldown_minutes:7,
-    max_retries:2,channels:["in_app"]
-   },error:null})})})}
-  }
  }
  return {db,calls}
 }
@@ -119,11 +130,11 @@ test("God Mode data mutation keeps optimistic concurrency and strict table/key s
  const f=fixture()
  const res=await run(f,"data",request("/api/god/data","POST",payload))
  assert.equal(res.status,200)
- assert.deepEqual(await res.json(),{saved:true})
+ assert.deepEqual(await res.json(),{ok:true,row:{id:uuid,name:"new"}})
  const write=f.calls.find(x=>x.name==="upt_god_data_mutate")
  assert.deepEqual(write.args,{p_token:"signed-maker-token",p_table:"events",
   p_operation:"update",p_key:{id:uuid},p_before:{name:"old"},p_values:{name:"new"}})
- const conflict=fixture({changeError:{message:"Row changed since loaded"}})
+ const conflict=fixture({changeError:{code:"P0001",message:"Row changed; reload before saving"}})
  const rejected=await run(conflict,"data",request("/api/god/data","POST",payload))
  assert.equal(rejected.status,409)
  assert.equal((await rejected.json()).error,"Deze rij is intussen gewijzigd. Laad de gegevens opnieuw.")
@@ -132,8 +143,8 @@ test("God Mode data mutation keeps optimistic concurrency and strict table/key s
  assert.equal(wrong.status,400)
  assert.ok(!invalid.calls.some(x=>x.name==="upt_god_data_mutate"))
 })
-test("Maker report mark-working mutation uses the exact signed RPC",async()=>{
- const f=fixture()
+test("Maker report mark-working mutation uses the exact signed RPC then confirms the persisted status",async()=>{
+ const f=fixture({reports:[{id:uuid,status:"maker_working",route:"/fixture",error_message:"synthetic only",created_at:date,last_reported_at:date,reported_count:1}]})
  const r=await run(f,"report",request("/api/god/error-reports","POST",{
   action:"mark_working",reportId:uuid
  }))
@@ -142,6 +153,17 @@ test("Maker report mark-working mutation uses the exact signed RPC",async()=>{
  assert.deepEqual(f.calls.find(x=>x.name==="upt_god_error_report_mark_working").args,{
   p_token:"signed-maker-token",p_report:uuid
  })
+})
+test("Maker mark-working must not acknowledge an unchanged incident or a missing report",async()=>{
+ const payload={action:"mark_working",reportId:uuid}
+ for(const f of [fixture(),fixture({reports:[]})]){
+  const r=await run(f,"report",request("/api/god/error-reports","POST",payload))
+  assert.equal(r.status,409)
+  assert.notEqual((await r.json()).ok,true)
+  const reportCalls=f.calls.filter(x=>x.name==="upt_god_error_report_mark_working"||x.name==="upt_god_open_error_report")
+  assert.equal(reportCalls.filter(x=>x.name==="upt_god_error_report_mark_working").length,1)
+  assert.deepEqual(reportCalls.at(-1),{name:"upt_god_open_error_report",args:{p_token:"signed-maker-token",p_report:uuid}})
+ }
 })
 test("Maker report closure requires latest successful Main deploy strictly newer than incident",async()=>{
  const original=globalThis.fetch
@@ -181,6 +203,13 @@ test("Maker report closure requires latest successful Main deploy strictly newer
   const conflict=await run(changed,"report",request("/api/god/error-reports","POST",payload))
   assert.equal(conflict.status,409,'a recurrence after the earlier read cannot be acknowledged as a repair')
   assert.equal(changed.calls.filter(x=>x.name==="upt_god_error_report_resolve_verified").length,1)
+  for(const outcome of [{stillCurrent:null},{stillCurrent:"true"},{changeError:{message:"synthetic connection failure"}}]){
+   const unknown=fixture(outcome)
+   const result=await run(unknown,"report",request("/api/god/error-reports","POST",payload))
+   assert.equal(result.status,503,"uncertain transport is not an authoritative changed-report decision")
+   assert.equal((await result.json()).code,"maker_report_unconfirmed")
+   assert.equal(unknown.calls.filter(x=>x.name==="upt_god_error_report_resolve_verified").length,1)
+  }
   auditOnly=true
   const skipped=fixture()
   assert.equal((await run(skipped,"report",request("/api/god/error-reports","POST",payload))).status,409)
@@ -253,6 +282,26 @@ test("GitHub connect validates exact repo push permission and never exposes repo
   assert.equal(result.status,200)
   assert.deepEqual(disconnected.calls.find(x=>x.name==="upt_god_repository_disconnect").args,
    {p_token:"signed-maker-token"})
+ }finally{globalThis.fetch=original}
+})
+test("native Maker writes once and requires a complete void receipt for GitHub changes",async()=>{
+ const original=globalThis.fetch
+ const credential="fixture-only-credential-1234"
+ globalThis.fetch=async()=>Response.json({full_name:"denkyaan/UpTillDawn-Crew",permissions:{push:true}})
+ try{
+  for(const [kind,method] of [["connect","POST"],["disconnect","DELETE"]]){
+   for(const receipt of [{},{data:null},{error:null},{data:false,error:null},
+    {data:null,error:{message:credential}},new Error(credential)]){
+    const f=fixture({connectionReceipt:receipt})
+    const r=await run(f,kind,request("/api/god/connection",method,method==="POST"?{credential}:null))
+    assert.equal(r.status,503)
+    const payload=await r.json()
+    assert.equal(payload.code,"github_connection_unconfirmed")
+    assert.equal(payload.ok,undefined)
+    assert.ok(!JSON.stringify(payload).includes(credential))
+    assert.equal(f.calls.filter(x=>x.name==="upt_god_repository_"+kind).length,1)
+   }
+  }
  }finally{globalThis.fetch=original}
 })
 test("wrong GitHub repo or no push permission refuses to store any credential",async()=>{
@@ -376,4 +425,109 @@ test("an older exact open incident can be read without trusting the recent list 
  assert.equal((await read("?limit=60")).status,503)
  f.db.rpc=(name,args)=>name==="upt_god_open_error_report"?raw(name,{...args,p_report:uuid}):raw(name,args)
  assert.equal((await read("?id=00000000-0000-4000-8000-00000000a321")).status,503)
+})
+
+test('Main automation toggles preserve null timing and reject uncertain prior settings',async()=>{
+ const path="/api/god/automation-rules",key="event_close_ready"
+ const row={automation_key:key,delay_minutes:0,reminder_minutes:null,escalation_minutes:null,cooldown_minutes:60,max_retries:3,channels:["push","in_app"]}
+ const body={automation_key:key,enabled:false}
+ const f=fixture({currentRule:row})
+ assert.equal((await run(f,"automation",request(path,"POST",body))).status,200)
+ assert.deepEqual(f.calls.at(-1),{name:"upt_save_automation_rule",args:{
+  p_key:key,p_enabled:false,p_delay_minutes:0,p_reminder_minutes:null,p_escalation_minutes:null,
+  p_cooldown_minutes:60,p_max_retries:3,p_channels:["push","in_app"],
+ }})
+ for(const currentRule of [null,{...row,automation_key:"other"},{...row,escalation_minutes:undefined}]){
+  const bad=fixture({currentRule})
+  assert.equal((await run(bad,"automation",request(path,"POST",body))).status,503)
+  assert.ok(!bad.calls.some(x=>x.name==="upt_save_automation_rule"))
+ }
+ for(const fields of [{max_retries:21},{escalation_minutes:0}]){
+  const bad=fixture({currentRule:row})
+  assert.equal((await run(bad,"automation",request(path,"POST",{...body,...fields}))).status,400)
+  assert.ok(!bad.calls.some(x=>x.name==="upt_save_automation_rule"))
+ }
+})
+
+test('Main stops waiting on a cancelled report status change without repeating the write',async()=>{
+ const action='upt_god_error_report_mark_working'
+ const f=fixture(),regular=f.db.rpc
+ const controller=new AbortController()
+ let called=0,signal,entered
+ const started=new Promise(resolve=>{entered=resolve})
+ f.db.rpc=(name,args)=>{
+  if(name!==action)return regular(name,args)
+  called++
+  assert.deepEqual(args,{p_token:"signed-maker-token",p_report:uuid})
+  const pending=new Promise(()=>{})
+  return Object.assign(pending,{
+   retry(on){assert.equal(on,false);return pending},
+   abortSignal(inner){signal=inner;entered();return pending},
+  })
+ }
+ const response=run(f,'report',new Request(request('/api/god/error-reports','POST',{action:'mark_working',reportId:uuid}),{signal:controller.signal}))
+ await Promise.race([started,response.then(()=>assert.fail('No report write started'))])
+ controller.abort()
+ assert.equal((await response).status,503)
+ assert.equal(signal.aborted,true)
+ assert.equal(called,1)
+ assert.equal(f.calls.some(x=>x.name==='upt_god_open_error_report'),false)
+})
+
+test("Main automation cancellation on signed rule read or save does not replay a mutation",async()=>{
+ const path="/api/god/automation-rules"
+ for(const stage of ["owner","read","write","confirm"]){
+  const controller=new AbortController()
+  const f=fixture()
+  let calls=0,aborts=0,retries=0,writes=0
+  const rpc=f.db.rpc,table=f.db.from
+  const stop=()=>({
+   retry(value){assert.equal(value,false);retries++;return this},
+   abortSignal(signal){
+    calls++
+    const blocked=new Promise(()=>{})
+    setImmediate(()=>controller.abort())
+    signal.addEventListener("abort",()=>aborts++,{once:true})
+    return blocked
+   }
+  })
+  f.db.rpc=(name,args)=>{
+   if(name==="upt_save_automation_rule"){writes++;if(stage==="write")return stop()}
+   if(name==="upt_current_is_owner"&&stage==="owner")return stop()
+   return rpc(name,args)
+  }
+  f.db.from=()=>stage==="read"||stage==="confirm"&&writes
+   ?{select:()=>({eq:()=>({single:stop})})}:table("automation_rules")
+  const req=new Request(request(path,"POST",{automation_key:"crew-reminder",enabled:true}),{signal:controller.signal})
+  const response=await run(f,"automation",req)
+  assert.equal(response.status,503,stage)
+  assert.match((await response.json()).error,stage==="write"||stage==="confirm"?/Wijziging niet bevestigd/:/tijdelijk niet controleerbaar/)
+  assert.deepEqual([calls,aborts,retries,writes],[1,1,1,stage==="write"||stage==="confirm"?1:0],stage)
+ }
+})
+
+test("Main Maker closure is cancelled during the optional legacy connection read, before any provider or closure operation",async t=>{
+ const f=fixture(),base=f.db.rpc,controller=new AbortController()
+ const network=t.mock.method(globalThis,"fetch",async()=>Response.json({workflow_runs:[]}))
+ let entered,release,signal,retry,count=0
+ const started=new Promise(resolve=>{entered=resolve}),late=new Promise(resolve=>{release=resolve})
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_god_repository_secret")return base(name,args)
+  count++
+  return {retry(flag){retry=flag;return this},abortSignal(value){signal=value;return this},
+   then(resolve,reject){entered();return late.then(resolve,reject)}}
+ }
+ const body={action:"resolve",reportId:uuid,sha,note:"Synthetic documented verification note, no data changed."}
+ const response=run(f,"report",new Request(request("/api/god/error-reports","POST",body),{signal:controller.signal}))
+ await started
+ controller.abort()
+ release({data:null,error:null})
+ const result=await response
+ assert.equal(result.status,503)
+ assert.equal(result.headers.get("cache-control"),"no-store")
+ assert.equal(signal?.aborted,true)
+ assert.equal(retry,false)
+ assert.equal(count,1)
+ assert.equal(network.mock.callCount(),0)
+ assert.ok(f.calls.every(({name})=>name!=="upt_god_error_report_resolve_verified"))
 })

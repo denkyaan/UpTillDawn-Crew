@@ -1,7 +1,8 @@
+import {withRequestDeadline} from "@/lib/request-deadline"
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { z } from 'zod'
 import { getCurrentUser } from '@/lib/actions/auth'
-import { readStrictJson } from '@/lib/strict-json-body'
+import { readChatTranslationJson } from '@/lib/chat-translation-request'
 
 const schema=z.object({
   text:z.string().trim().min(1).max(4000),
@@ -17,11 +18,14 @@ export async function POST(request:Request){
   }
 
   // Verified, approved, non-blocked session: a Supabase login alone is not access.
-  const user=await getCurrentUser()
+  let user:Awaited<ReturnType<typeof getCurrentUser>>
+  try{user=await withRequestDeadline(4500,()=>getCurrentUser(),request.signal)}catch{
+    return Response.json({error:"Aanmelden is tijdelijk niet beschikbaar."},{status:503,headers:{"Cache-Control":"no-store"}})
+  }
   if(!user)return Response.json({error:'Aanmelden vereist.'},{status:401})
 
   let body:unknown
-  try{body=await readStrictJson(request,8192)}
+  try{body=await readChatTranslationJson(request)}
   catch(error){return Response.json({error:'Ongeldige vertaalaanvraag.'},{status:error instanceof Error&&error.message==='too_large'?413:400})}
   const parsed=schema.safeParse(body)
   if(!parsed.success)return Response.json({error:'Ongeldige vertaalaanvraag.'},{status:400})
@@ -31,7 +35,7 @@ export async function POST(request:Request){
   if(!ai)return Response.json({error:'Vertaling is tijdelijk niet beschikbaar.'},{status:503})
 
   try{
-    const raw=await ai.run('@cf/meta/llama-3.1-8b-instruct-fast',{
+    const raw=await withRequestDeadline(8000,()=>ai.run('@cf/meta/llama-3.1-8b-instruct-fast',{
       messages:[
         {
           role:'system',
@@ -41,7 +45,7 @@ export async function POST(request:Request){
       ],
       max_tokens:1800,
       temperature:0,
-    })
+    }),request.signal)
     const translated=(raw as {response?:unknown})?.response
     if(typeof translated!=='string'||!translated.trim()){
       return Response.json({error:'Vertaling gaf geen resultaat.'},{status:502})

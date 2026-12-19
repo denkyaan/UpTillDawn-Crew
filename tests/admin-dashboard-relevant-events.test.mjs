@@ -10,7 +10,7 @@ test('admin live dashboard only loads non-archived events that have not ended',(
 
 test('first-use wizard is only shown when no event has ever existed',()=>{
  assert.match(source,/events\.error\|\|eventRows\.length\?Promise\.resolve\(null\):readOverviewDetail\(signal=>s\.from\('events'\)\.select\('id'\)\.limit\(1\)\.abortSignal\(signal\)\)/)
- assert.match(source,/!historicalEventCheck\?\.error&&historicalEventCheck\?\.data\?\.length===0/)
+ assert.match(source,/!historicalEventCheck\?\.error&&historicalEventCheck\?\.data\.length===0/)
  assert.match(source,/\{showFirstUse&&<FirstUseReadiness/)
  assert.doesNotMatch(source,/\{!eventRows\.length&&<FirstUseReadiness/)
 })

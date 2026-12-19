@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {administrationModules} from '../lib/administration/modules.ts'
 import {administrationNavigationGroups,administrationRoute} from '../lib/administration/navigation.ts'
-import {adminAdministrationHref} from '../lib/admin-administration-navigation.ts'
+import {adminAdministrationHref,adminAdministrationLabel,adminAdministrationSubtabs} from '../lib/admin-administration-navigation.ts'
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 test('Administration, crew and promotion use the same mobile bottom-tab styling',()=>{
  const [administration,crew,promotion]=['components/administration/administration-navigation.tsx','components/layout/mobile-nav.tsx','components/promotion/promotion-bottom-nav.tsx'].map(read)
@@ -79,10 +79,32 @@ test('Admin promotion shortcuts open their existing Admin pages and preserve in-
  assert.match(tasks,/Link href=\{adminView\?"\/tasks":/)
  assert.match(discipline,/redirect\(entry==="admin"\?"\/unauthorized":"\/portals\/administration"\)/)
  assert.match(discipline,/entry==="admin"\?"\/admin\/management":"\/portals\/administration\/modules\/marketing"/)
- for(const action of ['unblock','reviewEvidence','registerReference'])assert.ok(discipline.includes('action={'+action+'}'))
+ for(const action of ['unblock','reviewEvidence'])assert.ok(discipline.includes('createAction={'+action+'}'))
+ assert.ok(discipline.includes('action={registerReference}'))
 })
 test('chat is lower and respects iOS safe area above bottom navigation',()=>{
  const chat=read('components/layout/floating-chat-button.tsx')
  assert.match(chat,/bottom: stackedAboveAdminAi \? "calc\(5\.5rem \+ env\(safe-area-inset-bottom\)\)" : "calc\(5rem \+ env\(safe-area-inset-bottom\)\)"/)
  assert.match(chat,/touch-none select-none/)
+})
+
+test('every Admin shortcut resolves to a real page in Admin with a label in all four languages',()=>{
+ const locales=['nl','fr','en','de']
+ const urls=new Set()
+ for(const {key,slug} of adminAdministrationSubtabs){
+  const href=adminAdministrationHref(key)
+  assert.equal(href,'/admin/management/'+(slug==='staff'?'payroll':slug))
+  assert.ok(read('app/(app)'+href+'/page.tsx').trim(),key)
+  assert.equal(urls.has(href),false,key)
+  urls.add(href)
+  for(const locale of locales){
+   assert.ok(adminAdministrationLabel(key,locale)?.trim(),key+' '+locale)
+  }
+ }
+ assert.equal(adminAdministrationHref('unknown'),null)
+ assert.equal(adminAdministrationLabel('unknown','nl'),null)
+ assert.deepEqual(locales.map(locale=>adminAdministrationLabel('admin-timesheets',locale)),
+  ['Ingediende werkuren','Heures soumises','Submitted timesheets','Eingereichte Stunden'])
+ assert.deepEqual(locales.map(locale=>adminAdministrationLabel('admin-payroll',locale)),
+  ['Loonexport','Export paie','Payroll export','Lohnexport'])
 })

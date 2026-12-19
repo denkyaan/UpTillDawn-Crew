@@ -4,6 +4,7 @@ import {administrationAccess} from '@/lib/administration/access'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import {inventoryReceiptRowsComplete,proposeExactInventoryReceipts} from '@/lib/administration/inventory-receipt-matching'
 import {InventoryBulkReceiptForm} from '@/components/administration/inventory-bulk-receipt-form'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
 const copy={
@@ -18,42 +19,47 @@ export default async function InventoryBulkReceipts({locale}:{locale:SupportedUi
  if(!access.ok||(!access.user.realIsAdmin&&!access.user.isOwner))return null
  const t=copy[locale]
  const db=access.db as unknown as SupabaseClient
- const invoices=await db.from('admin_financial_documents')
-  .select('id,document_number,event_id')
-  .eq('kind','purchase_invoice').in('status',['approved','issued','paid'])
-  .not('event_id','is',null).order('created_at',{ascending:false}).limit(100)
- const ids=(invoices.data??[]).map(row=>row.id)
- if(invoices.error||!ids.length)return null
- const eventIds=[...new Set((invoices.data??[]).map(row=>row.event_id))]
- const [lines,items]=await Promise.all([
-  db.from('admin_financial_lines')
-   .select('id,document_id,description,quantity',{count:'exact'}).in('document_id',ids).order('id').limit(500),
-  readCompleteRowPages((from,to)=>db.from('inventory_items').select('id,event_id,name',{count:'exact'})
-   .in('event_id',eventIds).eq('is_active',true).order('id').range(from,to), row=>row?.id).catch(()=>null),
- ])
- const lineIds=(lines.data??[]).map(row=>row.id)
- const receipts=lineIds.length?await db.from('admin_inventory_receipts')
-  .select('line_id,quantity',{count:'exact'}).in('line_id',lineIds).limit(1000):
-  {data:[],error:null,count:0}
- // PostgREST may cap rows below our requested limit. Never propose a
- // receipt unless the filtered inventory and its full history agree.
- const complete=[lines,receipts].every(inventoryReceiptRowsComplete)&&items!==null&&
-  items.every(row=>eventIds.includes(row.event_id)&&typeof row.name==='string')
- const completeReceipts=(receipts.data??[]).map(row=>({...row,quantity:Number(row.quantity)}))
- const suggested=complete?(invoices.data??[]).flatMap(invoice=>{
-  const proposals=proposeExactInventoryReceipts(
-   {id:invoice.id,event_id:invoice.event_id},
-   (lines.data??[]).filter(row=>row.document_id===invoice.id)
-    .map(row=>({...row,quantity:Number(row.quantity)})),
-   (items??[]).filter(row=>row.event_id===invoice.event_id),
-   completeReceipts,
-  )
-  return proposals.length?[{invoice,proposals}]:[]
- }):[]
+ const suggested=await withRequestDeadline(8000,async signal=>{
+  const invoices=await db.from('admin_financial_documents')
+   .select('id,document_number,event_id')
+   .eq('kind','purchase_invoice').in('status',['approved','issued','paid'])
+   .not('event_id','is',null).order('created_at',{ascending:false}).limit(100).retry(false).abortSignal(signal)
+  if(signal.aborted||invoices.error||!Array.isArray(invoices.data))return null
+  const ids=invoices.data.map(row=>row.id)
+  if(!ids.length)return undefined
+  const eventIds=[...new Set((invoices.data??[]).map(row=>row.event_id))]
+  const [lines,items]=await Promise.all([
+   db.from('admin_financial_lines')
+    .select('id,document_id,description,quantity',{count:'exact'}).in('document_id',ids).order('id').limit(500).retry(false).abortSignal(signal),
+   readCompleteRowPages((from,to)=>db.from('inventory_items').select('id,event_id,name',{count:'exact'})
+    .in('event_id',eventIds).eq('is_active',true).order('id').range(from,to).retry(false).abortSignal(signal), row=>row?.id,'inventory_catalogue_unavailable',signal),
+  ])
+  if(signal.aborted||!inventoryReceiptRowsComplete(lines)||!lines.data?.every(row=>row&&ids.includes(row.document_id))||
+   !items.every(row=>eventIds.includes(row.event_id)&&typeof row.name==='string'))return null
+  const lineIds=lines.data.map(row=>row.id)
+  const receipts=lineIds.length?await db.from('admin_inventory_receipts')
+   .select('line_id,quantity',{count:'exact'}).in('line_id',lineIds).limit(1000).retry(false).abortSignal(signal):
+   {data:[],error:null,count:0}
+  // PostgREST may cap rows below our requested limit. Never propose a
+  // receipt unless the filtered inventory and its full history agree.
+  if(signal.aborted||!inventoryReceiptRowsComplete(receipts))return null
+  const completeReceipts=(receipts.data??[]).map(row=>({...row,quantity:Number(row.quantity)}))
+  return invoices.data.flatMap(invoice=>{
+   const proposals=proposeExactInventoryReceipts(
+    {id:invoice.id,event_id:invoice.event_id},
+    (lines.data??[]).filter(row=>row.document_id===invoice.id)
+     .map(row=>({...row,quantity:Number(row.quantity)})),
+    (items??[]).filter(row=>row.event_id===invoice.event_id),
+    completeReceipts,
+   )
+   return proposals.length?[{invoice,proposals}]:[]
+  })
+ }).catch(()=>null)
+ if(suggested===undefined)return null
  return <section id="inventory-bulk-receipts" className="space-y-4 rounded-2xl border border-violet-500/40 p-5">
   <div><h2 className="text-lg font-semibold">{t.heading}</h2>
    <p className="mt-1 text-sm text-muted-foreground">{t.intro}</p></div>
-  {!complete?<div><p role="alert" className="text-sm">{t.unavailable}</p><a href="" className="text-sm underline">{t.retry}</a></div>:
+  {!suggested?<div><p role="alert" className="text-sm">{t.unavailable}</p><a href="" className="text-sm underline">{t.retry}</a></div>:
    suggested.map(({invoice,proposals})=>{
     return <details key={invoice.id} className="rounded-xl border p-4">
      <summary className="cursor-pointer font-semibold">
@@ -67,6 +73,6 @@ export default async function InventoryBulkReceipts({locale}:{locale:SupportedUi
      </div>
     </details>
    })}
-  {complete&&suggested.length===0&&<p className="text-sm text-muted-foreground">{t.none}</p>}
+  {suggested?.length===0&&<p className="text-sm text-muted-foreground">{t.none}</p>}
  </section>
 }

@@ -36,8 +36,8 @@ const unknownLabels={
  fr:'L’enregistrement n’a pas pu être confirmé.',
  de:'Die Speicherung konnte nicht bestätigt werden.',
 }
-const scenarios=process.env.UPT_PROVIDER_MAPPING_RETENTION_ONLY==='1'?['retention']:process.env.UPT_PROVIDER_WRITE_ONLY==='1'?['write']
- :process.env.UPT_PROVIDER_DEADLINE_ONLY==='1'?['read']:['first','read','write','retention']
+const scenarios=process.env.UPT_PROVIDER_MAPPING_SHAPE_ONLY==='1'?['mapping-shape']:process.env.UPT_PROVIDER_MAPPING_RETENTION_ONLY==='1'?['retention']:process.env.UPT_PROVIDER_WRITE_ONLY==='1'?['write']
+ :process.env.UPT_PROVIDER_DEADLINE_ONLY==='1'?['read']:['first','read','write','retention','mapping-shape']
 const source='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at\nBAR-1,RAVE-OLD,bar,ORDER-1,paid,8.00,EUR,2026-12-05T12:00:00Z\n'
 let browser
 try{
@@ -46,8 +46,9 @@ try{
   for(const variant of scenarios)for(const mobile of [false,true]){
    const deadlineOnly=variant==='read',writeOnly=variant==='write',retentionOnly=variant==='retention'
    const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},hasTouch:mobile})
-   let imports=0,reportReads=0,mappingReads=0,reportUp=deadlineOnly||writeOnly||retentionOnly,mappingUp=true
+   let imports=0,reportReads=0,mappingReads=0,reportUp=deadlineOnly||writeOnly||retentionOnly||variant==='mapping-shape',mappingUp=true
    let mappingStalled=deadlineOnly,reportStalled=false,importResponse='normal',externalId=row.external_event_id
+   let returnedMappings=variant==='mapping-shape'?[row,null]:null
    try{
     if(deadlineOnly||writeOnly)await page.addInitScript(()=>{
      const fetchResponse=window.fetch.bind(window)
@@ -69,7 +70,7 @@ try{
      assert.equal(route.request().method(),'GET')
      mappingReads++
      if(mappingStalled)return route.fulfill({json:{mappings:[row]},headers:{'x-fixture-stall':'body'}})
-     return route.fulfill(mappingUp?{json:{mappings:[{...row,external_event_id:externalId}],canActivate:true}}:{status:503})
+     return route.fulfill(mappingUp?{json:{mappings:returnedMappings??[{...row,external_event_id:externalId}],canActivate:true}}:{status:503})
     })
     await page.route('**/api/administration/provider-transactions',async route=>{
      if(route.request().method()==='POST'){
@@ -87,12 +88,36 @@ try{
      reportReads++
      if(reportStalled)return route.fulfill({json:{},headers:{'x-fixture-stall':'fetch'}})
      if(!reportUp)return route.fulfill({status:503,json:{error:'reconciliation_unavailable_or_too_large'}})
+     const totals={bar:800,merch:0,tokens:0,tickets:0,topups:0}
      return route.fulfill({json:{transactionCount:1,
-      report:{events:[],totals:{bar:800,merch:0,tokens:0,tickets:0,topups:0},exceptions:{conflicts:[],unmatched:[],duplicates:[],pending:[]}},
+      report:{events:[{eventId:event,netCents:totals,paidCents:totals,refundedCents:{...totals,bar:0},acceptedTransactions:1}],totals,acceptedCount:1,exceptions:{conflicts:[],unmatched:[],duplicates:[],pending:[]}},
       eventPayRecordedCoverage:[{eventId:event,count:1,lastTransactionAt:'2026-12-05T12:00:00Z',lastRecordedAt:null}]}})
     })
     await page.goto(origin+'/?locale='+locale)
     const panel=page.getByRole('region',{name:title})
+    if(variant==='mapping-shape'){
+     page.setDefaultTimeout(2500)
+     const file=panel.getByLabel(fileLabel,{exact:true})
+     const report=panel.getByRole('link',{name:download,exact:true})
+     const refresh=panel.getByRole('button',{name:refreshLabels[locale],exact:true})
+     const alert=panel.getByRole('alert').filter({hasText:mappingErrors[locale]})
+     const click=async locator=>mobile?locator.tap():locator.click()
+     for(const invalid of [[row,{...row,id:row.id.toUpperCase()}],[row,{...row,id:'invalid'}]]){
+      await alert.waitFor()
+      await report.waitFor()
+      assert.equal(await file.count(),0,'partial or ambiguous metadata must not enable an import')
+      returnedMappings=invalid
+      await Promise.all([page.waitForResponse('**/api/administration/provider-mappings'),click(refresh)])
+     }
+     await alert.waitFor()
+     returnedMappings=[row,{...row,id:'aaaabbbb-cccc-dddd-eeee-000000000003',enabled:false}]
+     await click(refresh)
+     await file.waitFor()
+     assert.equal(await panel.locator('select option').count(),1,'only confirmed active mappings are selectable')
+     assert.deepEqual({mappingReads,reportReads,imports},{mappingReads:4,reportReads:1,imports:0})
+     console.log('PASS provider mapping snapshots reject malformed or ambiguous rows',locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(deadlineOnly){
      const file=panel.getByLabel(fileLabel,{exact:true})
      const link=panel.getByRole('link',{name:download,exact:true})
@@ -170,6 +195,15 @@ try{
      assert.equal(await record.count(),0,'unverified mapping cannot expose the import action')
      assert.match(await input.inputValue(),/fixture\.csv$/,'temporarily unavailable mapping must not lose the local file')
      mappingUp=true
+     await click(refresh)
+     await record.and(panel.locator('button:not([disabled])')).waitFor()
+     assert.match(await file.inputValue(),/fixture\.csv$/)
+     returnedMappings=[row,{...row,enabled:null}]
+     await click(refresh)
+     await panel.getByRole('alert').filter({hasText:mappingErrors[locale]}).waitFor()
+     assert.equal(await record.count(),0)
+     assert.match(await input.inputValue(),/fixture\.csv$/,'malformed refresh must also retain the local file without permitting a write')
+     returnedMappings=null
      await click(refresh)
      await record.and(panel.locator('button:not([disabled])')).waitFor()
      assert.match(await file.inputValue(),/fixture\.csv$/)

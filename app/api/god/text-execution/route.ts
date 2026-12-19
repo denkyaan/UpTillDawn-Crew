@@ -1,3 +1,5 @@
+import {confirmMakerWorking} from '@/lib/god-mode-error-triage'
+import {awaitMakerProposal,MakerProposalWaitError} from '@/lib/maker-proposal-wait'
 import {godProposalReadCredential} from '@/lib/god-managed-github-read'
 import { Buffer } from 'node:buffer'
 import { getCloudflareContext } from '@opennextjs/cloudflare'
@@ -118,17 +120,24 @@ function candidateFiles(message:string,tree:GitTree){
     .map(([path,value])=>({path,score:value.score,hints:[...value.hints].slice(0,4)}))
 }
 
-async function currentHead(key:string){
-  return (await github<{object:{sha:string}}>('/git/ref/heads/main',key)).object.sha
+async function currentHead(key:string,signal:AbortSignal){
+  const revision=await github<{object?:{sha?:unknown}}>('/git/ref/heads/main',key,'GET',undefined,signal)
+  const head=revision?.object?.sha
+  if(typeof head!=='string'||!/^[a-f0-9]{40}$/.test(head))throw new StudioError('GitHub Main kon niet worden geverifieerd.',503)
+  return head
 }
 
-async function readSource(key:string,head:string,path:string){
+async function readSource(key:string,head:string,path:string,signal:AbortSignal){
   const data=await github<{content:string;encoding:string;size:number}>(
     `/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${head}`,
-    key,
+    key,'GET',undefined,signal,
   )
-  if(data.encoding!=='base64'||data.size>MAX_SOURCE_BYTES)throw new StudioError(`Bestand ${path} is te groot voor AI-context.`,413)
-  return Buffer.from(data.content,'base64').toString('utf8')
+  if(data?.encoding!=='base64'||typeof data.content!=='string'||!Number.isSafeInteger(data.size)||data.size<0||data.size>MAX_SOURCE_BYTES)
+    throw new StudioError(`Bestand ${path} is te groot voor AI-context.`,413)
+  const decoded=Buffer.from(data.content,'base64')
+  if(decoded.byteLength!==data.size)throw new StudioError('De broncontext kon niet worden gecontroleerd.',502)
+  try{return new TextDecoder('utf-8',{fatal:true}).decode(decoded)}
+  catch{throw new StudioError('De broncontext kon niet worden gecontroleerd.',502)}
 }
 
 function migrationPrefix(){
@@ -143,9 +152,9 @@ export async function POST(request:Request){
     const body=requestSchema.parse(await studioBody(request))
     const {credential:key}=await godProposalReadCredential(()=>repositoryCredential(context),
       studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL)
-    const head=await currentHead(key)
-    const tree=await github<GitTree>(`/git/trees/${head}?recursive=1`,key)
-    if(tree.truncated)throw new StudioError('De repositorylijst is onvolledig. Vernieuw de GitHub-koppeling.',409)
+    const head=await awaitMakerProposal(request,signal=>currentHead(key,signal))
+    const tree=await awaitMakerProposal(request,signal=>github<GitTree>(`/git/trees/${head}?recursive=1`,key,'GET',undefined,signal))
+    if(!Array.isArray(tree?.tree)||tree.truncated)throw new StudioError('De repositorylijst is onvolledig. Vernieuw de GitHub-koppeling.',409)
 
     let ai:WorkersAi|undefined
     try{ai=(getCloudflareContext().env as {AI?:WorkersAi}).AI}catch{}
@@ -154,7 +163,7 @@ export async function POST(request:Request){
     const candidates=candidateFiles(body.message,tree)
     if(!candidates.length)throw new StudioError('Er kon geen relevante broncontext worden gevonden.',422)
 
-    const selectionRaw=await ai.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast',{
+    const selectionRaw=await awaitMakerProposal(request,()=>ai.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast',{
       messages:[
         {
           role:'system',
@@ -172,18 +181,19 @@ export async function POST(request:Request){
       response_format:{type:'json_object'},
       max_tokens:1200,
       temperature:0.05,
-    })
+    }))
     const selectedResult=selectSchema.safeParse(parseJsonResponse(selectionRaw))
     if(!selectedResult.success)throw new StudioError('De AI kon geen geldige bronselectie maken. Formuleer de opdracht concreter.',502)
 
     const existingPaths=new Set(tree.tree.filter(item=>item.type==='blob').map(item=>item.path))
-    const selected=[...new Set(selectedResult.data.paths)].filter(path=>existingPaths.has(path))
-    if(!selected.length)throw new StudioError('De geselecteerde bronbestanden bestaan niet meer op main.',409)
+    const selected=[...new Set(selectedResult.data.paths)]
+    const offered=new Set(candidates.map(candidate=>candidate.path))
+    if(selected.some(path=>!offered.has(path)))throw new StudioError('De AI koos een bestand buiten de aangeboden broncontext.',409)
 
     const files:Array<{path:string;content:string}>=[]
     let totalBytes=0
     for(const path of selected){
-      const content=await readSource(key,head,path)
+      const content=await awaitMakerProposal(request,signal=>readSource(key,head,path,signal))
       const bytes=new TextEncoder().encode(content).length
       if(totalBytes+bytes>140000)continue
       totalBytes+=bytes
@@ -192,7 +202,7 @@ export async function POST(request:Request){
     if(!files.length)throw new StudioError('De geselecteerde broncontext is te groot. Maak de opdracht kleiner.',413)
 
     const prefix=migrationPrefix()
-    const resultRaw=await ai.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast',{
+    const resultRaw=await awaitMakerProposal(request,()=>ai.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast',{
       messages:[
         {
           role:'system',
@@ -217,14 +227,18 @@ export async function POST(request:Request){
       response_format:{type:'json_object'},
       max_tokens:8000,
       temperature:0.1,
-    })
+    }))
 
     const result=resultSchema.safeParse(parseJsonResponse(resultRaw))
     if(!result.success)throw new StudioError('De AI gaf geen geldige uitvoer. Maak de opdracht kleiner of concreter.',502)
 
     const contextPaths=new Set(files.map(file=>file.path))
+    const changed=new Set<string>()
     for(const change of result.data.changes){
+      if(changed.has(change.path))throw new StudioError('Een bestandsvoorstel mag elk pad slechts eenmaal wijzigen.',409)
+      changed.add(change.path)
       const exists=existingPaths.has(change.path)
+      if(!exists&&change.content===null)throw new StudioError('De AI wilde een onbekend bestand verwijderen.',409)
       if(exists&&!contextPaths.has(change.path)){
         throw new StudioError(`De AI wilde ${change.path} wijzigen zonder dat bestand als context te lezen. Voer de opdracht opnieuw uit.`,409)
       }
@@ -239,12 +253,14 @@ export async function POST(request:Request){
       }
     }
 
+    if(request.signal.aborted)throw new MakerProposalWaitError(408)
     if(body.errorReportId){
-      const {error}=await context.client.rpc('upt_god_error_report_mark_working',{
-        p_token:context.token,
-        p_report:body.errorReportId,
-      })
-      if(error)throw new StudioError('Foutrapport kon niet worden bijgewerkt.',503)
+      const scope={p_token:context.token,p_report:body.errorReportId}
+      const receipt=await confirmMakerWorking(body.errorReportId,request.signal,
+        ()=>context.client.rpc('upt_god_error_report_mark_working',scope),
+        ()=>context.client.rpc('upt_god_open_error_report',scope))
+      if(receipt!==200)return studioResponse({code:'incident_status_unconfirmed',
+        error:'De status van het foutrapport is niet bevestigd. Vernieuw de lijst.'},receipt)
     }
 
     return studioResponse({
@@ -256,6 +272,7 @@ export async function POST(request:Request){
       sourceSelection:selectedResult.data.answer,
     })
   }catch(error){
+    if(error instanceof MakerProposalWaitError)return studioResponse({error:error.message},error.status)
     if(error instanceof z.ZodError)return studioResponse({error:error.issues[0]?.message||'Ongeldige AI-opdracht.'},400)
     return studioFailure(error)
   }

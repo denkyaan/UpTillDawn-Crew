@@ -1,3 +1,4 @@
+import type {StaffRegisterRpc} from '../../../lib/venue/signed-staff-register-transport.ts'
 import {signedStaffRegisterHost,signedOperationalStaffRegisterHost,staffRegisterNotFound} from '../../../lib/venue/staff-register-host.ts'
 import {sourceReadSession,attachSourceCookies,type SourceReadSession} from './native-main-reads.ts'
 import {runtimeForRequest,type RuntimeEnvironment} from './runtime-scope.ts'
@@ -24,12 +25,12 @@ export async function nativeStaffRegister(request:Request,env:NativeStaffRegiste
    return null
   }
   session=actor
+  const rpc:StaffRegisterRpc=(name,args,signal)=>(ordinary?actor.db.rpc('upt_own_register_staff_operational',args):actor.db.rpc(name,args)).retry(false).abortSignal(signal)
   return {id:actor.identity.id,role:actor.identity.role,effectiveRole:actor.identity.effective_role,owner:actor.identity.is_owner,
    approved:actor.identity.approved,blocked:actor.identity.account_blocked,
    // Use only the fixed operational database RPC in ordinary Main. The
    // generated table types remain unchanged for the existing trial transport.
-   rpc:ordinary?((_name,args)=>actor.db.rpc('upt_own_register_staff_operational',args)) as import('../../../lib/venue/signed-staff-register-transport.ts').StaffRegisterRpc
-    :actor.db.rpc.bind(actor.db)}
+   rpc}
  }
  const origin={supabaseUrl:env.SUPABASE_URL,publishableKey:env.SUPABASE_ANON_KEY}
  const response=ordinary

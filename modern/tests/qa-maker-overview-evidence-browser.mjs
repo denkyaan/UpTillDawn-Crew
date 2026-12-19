@@ -101,10 +101,23 @@ try{
      data.ci=run(104,main,'completed',conclusion)
     }else if(phase==='deploy-timed-out'){
      data.deploy=run(105,main,'completed','timed_out')
+    }else if(phase==='ci-conflict'){
+     data.ci=run(104,main,'waiting','success')
+    }else if(phase==='ci-waiting'){
+     data.ci=run(104,main,'waiting',null)
+    }else if(phase==='ci-no-result'){
+     data.ci=run(104,main,'completed',null)
     }else if(phase==='ci-failed'){
      data.ci=run(104,main,'completed','failure')
     }else if(phase==='needs-maker'||phase==='report-failed'||phase==='report-open'){
      data.reports={...reports,open:2,needsMaker:Number(phase==='needs-maker'),failed:Number(phase==='report-failed')}
+    }else if(phase==='reports-unavailable'){
+     data.reports=null
+     data.checks.reports=false
+    }else if(phase==='github-unavailable'){
+     data.ci=null;data.deploy=null;data.head=null;data.deployedSha=null;data.managedReadConnected=false
+     data.checks={code:false,ci:false,deploy:false,reports:true}
+     data.reports={checked:7,open:2,needsMaker:1,failed:1}
     }else if(phase==='partial'){
      data.ci={...data.ci,url:'https://example.invalid/fixture'}
      data.reports={...reports,needsMaker:2}
@@ -112,6 +125,12 @@ try{
      data.environment='production'
     }else if(phase==='unverified'){
      data.productionReleaseShaVerified=false
+    }else if(phase==='unverified-failed-ci'){
+     data.productionReleaseShaVerified=false
+     data.ci=run(104,live,'completed','failure')
+    }else if(phase==='unverified-open-reports'){
+     data.productionReleaseShaVerified=false
+     data.reports={...reports,open:2,needsMaker:1}
     }else if(phase==='schema-blocked'){
      data.productionSchema={checked:6,ready:false,missing:['fixture_view']}
     }
@@ -174,6 +193,17 @@ try{
     else await nothing(words.failed)
     await nothing(currentGreen[locale])
    }
+   for(const stage of ['ci-conflict','ci-no-result']){
+    await change(stage)
+    await text(words.unknown)
+    assert.equal(await ciBadge.count(),0,'contradictory status must not be verified')
+    assert.equal(await overview.getByRole('link').filter({hasText:'Fixture run 105'}).count(),1)
+    await nothing(currentGreen[locale])
+   }
+   await change('ci-waiting')
+   const waiting={nl:'Wacht',fr:'En attente',en:'Queued',de:'Wartet'}[locale]
+   assert.ok((await ciBadge.textContent()).includes('· '+waiting+' ·'))
+   await nothing(currentGreen[locale])
    await change('deploy-timed-out')
    assert.ok((await overview.getByRole('link').filter({hasText:'Fixture run 105'}).textContent()).includes('· '+timeout+' ·'))
    await text(words.pending);await nothing(currentGreen[locale])
@@ -181,6 +211,17 @@ try{
    for(const [index,stage] of ['needs-maker','report-failed','report-open'].entries()){
     await change(stage);await text(reportPriorities[locale][index])
    }
+   await change('github-unavailable')
+   await text(words.unknown)
+   await text(reportPriorities[locale][0])
+   assert.equal(await overview.locator('a').count(),0)
+   assert.equal(await overview.getByRole('alert').count(),0)
+   await change('reports-unavailable')
+   await text(words.unknown)
+   await text(main.slice(0,8))
+   await nothing(currentGreen[locale])
+   assert.equal(await overview.locator('a').count(),2,'verified CI and deploy links survive an optional report outage')
+   assert.equal(await overview.getByRole('alert').count(),0)
    await change('partial')
    await text(words.unknown)
    assert.equal(await overview.locator('a').count(),1)
@@ -196,11 +237,15 @@ try{
    await tap(page.getByRole('button',{name:'Fixture Production view',exact:true}))
    await text(words.prod);await text(words.unknown)
    await nothing(main.slice(0,8));await nothing(live.slice(0,8))
+   await change('unverified-failed-ci')
+   await text(words.failed);await text(words.prod);await nothing(live.slice(0,8))
+   await change('unverified-open-reports')
+   await text(reportPriorities[locale][0]);await text(words.prod);await nothing(live.slice(0,8))
    await change('schema-blocked')
    await text(words.schema);await text('fixture_view')
    await change('healthy')
    await text(live.slice(0,8));await nothing(words.prod)
-   assert.deepEqual(calls,Array(17).fill('main').concat(Array(3).fill('production')))
+   assert.deepEqual(calls,Array(22).fill('main').concat(Array(5).fill('production')))
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,readStates:calls.length,navigation:destinations.length,writes:0}))

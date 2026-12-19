@@ -48,7 +48,7 @@ export function StaffEarlierRegisterReceipts({actorId,scope,locale,receipt,names
   {current.attempts.length>0&&<details className="rounded-xl border p-4" data-staff-earlier-register data-no-translate>
    <summary className="cursor-pointer font-semibold">{title}</summary>
    <p className="my-2 text-sm text-muted-foreground">{help}</p>
-   <ul className="space-y-2">{current.attempts.map(attempt=><li key={[attempt.reference.eventId,attempt.reference.station,attempt.reference.workplaceId,attempt.reference.requestId].join(':')}>
+   <ul className="space-y-2">{current.attempts.map(attempt=><li key={JSON.stringify(attempt)}>
     <EarlierReceipt {...{actorId,scope,locale,receipt,attempt}} name={names[attempt.reference.station]}/>
    </li>)}</ul>
   </details>}
@@ -70,12 +70,18 @@ function EarlierReceipt({actorId,scope,locale,receipt,attempt,name}:{
   const current=()=>active.current===controller
   try{
    // Another tab may already have cleared or replaced this pointer.
-   const pinned=earlierRegisterAttempts(actorId,scope,localStorage).find(({reference})=>
+   const readCurrent=()=>earlierRegisterAttempts(actorId,scope,localStorage).find(({reference})=>
     Object.keys(attempt.reference).every(k=>reference[k as keyof typeof reference]===attempt.reference[k as keyof typeof reference]))
+   const pinned=readCurrent()
    const reply=pinned?await Promise.race([receipt(pinned.reference,controller.signal),new Promise<null>(resolve=>{
     timer=setTimeout(()=>{resolve(null);controller.abort()},8000)
    })]):null
-   if(current())setState(reply&&pinned?inspectEarlierRegisterReply(pinned,reply):{status:'unverified'})
+   // Storage changes before the event reaches this tab; bind the result to
+   // the latest stored receipt rather than the snapshot sent with the read.
+   if(current()){
+    const latest=reply&&readCurrent()
+    setState(reply&&latest?inspectEarlierRegisterReply(latest,reply):{status:'unverified'})
+   }
   }catch{if(current())setState({status:'unverified'})}
   finally{clearTimeout(timer);controller.abort();if(current())active.current=null}
  }

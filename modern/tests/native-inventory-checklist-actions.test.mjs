@@ -43,18 +43,19 @@ function requestPost(key,fields,options={}){
  return new Request(origin+"/api/migration/actions",{
   method:"POST",headers:{
    Origin:options.origin??origin,"Sec-Fetch-Site":options.site??"same-origin",
-   "X-UpTillDawn-Action-Hint":key
+   "X-UpTillDawn-Action-Hint":key,"Accept-Language":options.locale??"nl"
   },body
  })
 }
-function fixture({approved=true,blocked=false,role="admin",effectiveRole=role,user=true,error=null}={}){
+function fixture({approved=true,blocked=false,role="admin",effectiveRole=role,user=true,error=null,created=checklist,cancelled=null}={}){
  const calls=[]
  const db={auth:{getUser:async()=>({data:{user:user?{id:actor}:null},error:null})},
   rpc:async(name,args)=>{
    calls.push([name,args])
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked,role}],error:null}
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
-   return {data:null,error}
+   return {data:["upt_apply_operational_checklist_template","upt_add_operational_checklist_item",
+    "upt_create_inventory_item","upt_issue_inventory","upt_request_inventory_settlement"].includes(name)?created:name==="upt_cancel_inventory_settlement"?cancelled:null,error}
   }}
  return {db,calls}
 }
@@ -144,7 +145,7 @@ test("invalid fields, forged actions, origins and JSON fail closed without execu
 })
 test("source RPC errors redact DB metadata and do not counterfeit success",async()=>{
  for(const [name,fields]of cases){
-  const key=id(name),f=fixture({error:{message:"PRIVATE token do not show"}})
+  const key=id(name),f=fixture({error:{message:"PRIVATE token do not show",code:"P0001"}})
   const response=await nativeInventoryActionResponse(requestPost(key,fields),f.db,key)
   assert.equal(response.status,422,name)
   assert.deepEqual(await response.json(),{error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:"action_failed"})
@@ -158,5 +159,69 @@ test("deployed Main-QA Worker blocks all 14 before cookie or backend access",asy
   const response=await app.request(requestPost(id(name),fields),{},env)
   assert.equal(response.status,503,name)
   assert.deepEqual(await response.json(),{error:"migration_writes_disabled"})
+ }
+})
+
+test("creating checklist content does not confirm a missing or malformed receipt",async()=>{
+ for(const [name,fields,rpc] of cases.filter(([key])=>["applyOperationalChecklistTemplate","addOperationalChecklistItem"].includes(key))){
+  for(const created of [null,{},false,"00000000-0000-0000-0000-000000000000"]){
+   const f=fixture({created})
+   const response=await nativeInventoryActionResponse(requestPost(id(name),fields),f.db,id(name))
+   assert.equal(response.status,409)
+   assert.equal((await response.json()).code,"checklist_creation_unconfirmed")
+   assert.equal(f.calls.filter(([label])=>label===rpc).length,1)
+  }
+ }
+})
+
+test("an ambiguous stock movement or return request is not repeated or reported as saved",async()=>{
+ const copy={nl:/inventaris/,fr:/inventaire/,en:/inventory/,de:/Bestand/}
+ for(const [name,fields,rpc] of [cases[0],cases[4],cases[12]]){
+  const key=id(name)
+  for(const [locale,pattern] of Object.entries(copy)){
+   const f=fixture({created:locale==='de'?'00000000-0000-0000-0000-000000000000':locale==='en'?{id:item}:null})
+   const response=await nativeInventoryActionResponse(requestPost(key,fields,{locale}),f.db,key)
+   assert.equal(response.status,409)
+   assert.equal(response.headers.get('Cache-Control'),'private, no-store')
+   const body=await response.json()
+   assert.equal(body.code,'inventory_write_unconfirmed')
+   assert.match(body.error,pattern)
+   assert.equal('refresh' in body,false)
+   assert.equal(f.calls.filter(([label])=>label===rpc).length,1)
+  }
+ }
+})
+
+test('native checklist lifecycle localizes uncertain responses without refreshing or replaying',async()=>{
+ const copy={nl:'De checkliststatus',fr:'Le statut',en:'Checklist status',de:'Der Status'}
+ for(const [name,rpc] of [['closeOperationalChecklist','upt_close_operational_checklist'],
+  ['reopenOperationalChecklist','upt_reopen_operational_checklist']])for(const [locale,phrase] of Object.entries(copy)){
+  const f=fixture()
+  const db={...f.db,rpc:async(method,args)=>{
+   if(method!==rpc)return f.db.rpc(method,args)
+   f.calls.push([method,args])
+   return {data:{success:true},error:null}
+  }}
+  const res=await nativeInventoryActionResponse(requestPost(id(name),{checklist_id:checklist},{locale}),db,id(name))
+  assert.equal(res.status,409)
+  assert.match(res.headers.get('cache-control'),/no-store/)
+  const body=await res.json()
+  assert.equal(body.code,'checklist_lifecycle_unconfirmed')
+  assert.ok(body.error.startsWith(phrase),locale)
+  assert.equal(body.refresh,undefined)
+  assert.deepEqual(f.calls.filter(([method])=>method===rpc),[[rpc,{p_checklist:checklist}]])
+ }
+})
+
+test('inventory cancellation never refreshes on malformed or uncertain response',async()=>{
+ const key=id('cancelInventorySettlement')
+ for(const [cancelled,error,status] of [[[],null,409],[false,null,409],[item,null,409],[null,{code:'NETWORK_ERROR'},409],[null,{code:'P0001'},422],[null,null,200]]){
+  const f=fixture({role:'staff',cancelled,error})
+  const response=await nativeInventoryActionResponse(requestPost(key,{request_id:request},{locale:'en'}),f.db,key)
+  assert.equal(response.status,status)
+  const payload=await response.json()
+  assert.equal(payload.refresh,status===200?true:undefined)
+  if(status===409)assert.equal(payload.code,'inventory_write_unconfirmed')
+  assert.deepEqual(f.calls.filter(([name])=>name==='upt_cancel_inventory_settlement'),[['upt_cancel_inventory_settlement',{p_request:request}]])
  }
 })

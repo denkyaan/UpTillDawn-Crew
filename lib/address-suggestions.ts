@@ -1,4 +1,5 @@
 import type {SupportedUiLocale} from './locale-preferences'
+import {withRequestDeadline} from './request-deadline.ts'
 
 export const addressLookupProviderNotice={
  nl:'(zoektekst naar NGI/IGN of Geoapify)',
@@ -36,22 +37,18 @@ function validate(payload:unknown):AddressSuggestion[]|null{
  return output
 }
 
-/** One bounded same-origin read per explicit opt-in search. Abort while
- * reading the body too; a bad response isn't evidence of an empty result. */
+/** One bounded same-origin read per explicit opt-in search, including
+ * decoding the body. An invalid reply isn't evidence of an empty result. */
 export async function fetchAddressSuggestions(query:string,lang:SupportedUiLocale,signal:AbortSignal):Promise<Result>{
- const controller=new AbortController()
- const cancel=()=>controller.abort()
- if(signal.aborted)return {kind:'unavailable'}
- signal.addEventListener('abort',cancel,{once:true})
- const timeout=setTimeout(cancel,10_000)
  try{
-  const path='/api/geocode/autocomplete?'+new URLSearchParams({q:query,lang})
-  const response=await fetch(path,{signal:controller.signal,cache:'no-store',headers:{Accept:'application/json'}})
-  const payload:unknown=await response.json()
-  if(controller.signal.aborted)return {kind:'unavailable'}
-  if(response.status===503&&object(payload)&&payload.code==='lookup_unconfigured')return {kind:'unconfigured'}
-  const suggestions=response.ok?validate(payload):null
-  return suggestions?{kind:'found',suggestions}:{kind:'unavailable'}
+  return await withRequestDeadline(10_000,async requestSignal=>{
+   const path='/api/geocode/autocomplete?'+new URLSearchParams({q:query,lang})
+   const response=await fetch(path,{signal:requestSignal,cache:'no-store',headers:{Accept:'application/json'}})
+   if(requestSignal.aborted)return {kind:'unavailable'}
+   const payload:unknown=await response.json()
+   if(response.status===503&&object(payload)&&payload.code==='lookup_unconfigured')return {kind:'unconfigured'}
+   const suggestions=response.ok?validate(payload):null
+   return suggestions?{kind:'found',suggestions}:{kind:'unavailable'}
+  },signal)
  }catch{return {kind:'unavailable'}}
- finally{clearTimeout(timeout);signal.removeEventListener('abort',cancel)}
 }

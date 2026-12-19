@@ -19,12 +19,21 @@ const server=createServer((req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const plan=browserEvidencePlan({root,fixture:'private-chat-retry',bundleUrl:origin+'/fixture.js',
- tracked:['components/administration/administration-private-chat-button.tsx','components/promotion/promotion-private-chat-starter.tsx','components/promotion/promotion-staff-list.tsx','components/crew/use-private-chat-opening.ts','lib/private-chat-request.ts']})
+ tracked:['components/administration/administration-private-chat-button.tsx','components/promotion/promotion-private-chat-starter.tsx','components/promotion/promotion-staff-list.tsx','components/crew/use-private-chat-opening.ts','lib/private-chat-request.ts','lib/promotion-presence.ts']})
 const peer='7312a80f-4359-47aa-9e90-d5fe174ac75b',actor='29cb844b-19f2-4c88-bffd-36030aca7a63',channel='09f9dab3-e767-4bab-9d83-ff54650143e2'
 const switches={
  'next/navigation':`export function useRouter(){return {push:url=>window.fixtureNavigation.push(url),refresh(){}}}`,
  '@/lib/supabase/crew-client':`export function createClient(){return {rpc(name,args){
-  if(name==='upt_promotion_presence')return {abortSignal:async()=>({data:[],error:null})}
+  if(name==='upt_promotion_presence')return {retry(enabled){
+   if(enabled!==false)throw Error('Presence should use one transport attempt')
+   return {abortSignal:signal=>{
+    const n=++window.fixturePresenceReads
+    signal.addEventListener('abort',()=>{window.fixturePresenceAborts++},{once:true})
+    const row={user_id:'${peer}',last_seen_at:new Date().toISOString()}
+    if(n===2)return new Promise(resolve=>window.fixtureLatePresence=()=>resolve({data:[],error:null}))
+    return Promise.resolve({data:n===3?[row,null]:[row],error:null})
+   }}
+  }}
   if(name!=='upt_create_private_chat')throw Error('Unexpected request')
   window.fixtureRequests.push(args.p_user)
   const promise=window.fixtureMode==='throw'?Promise.reject(Error('Fixture connection failure')):
@@ -55,8 +64,11 @@ const {outputFiles}=await build({
  window.fixtureRequests=[]
  window.fixtureNavigation=[]
  window.fixtureAborts=0
+ window.fixturePresenceReads=0
+ window.fixturePresenceAborts=0
  const root=createRoot(document.querySelector('main'))
  window.fixtureUnmount=()=>root.unmount()
+ window.fixtureSelect=id=>root.render(<AdministrationPrivateChatButton locale={locale} personId={id}/>)
  root.render(form==='admin'?<AdministrationPrivateChatButton locale={locale} personId={person.id}/>:
   form==='promo'?<PromotionPrivateChatStarter locale={locale} members={[person]} userId='${actor}'/>:
   <PromotionStaffDirectory locale={locale} groups={[{label:'Fixture',items:[person]}]} photos={{}} empty="Empty" userId='${actor}'/>)
@@ -78,6 +90,23 @@ try{
    await page.clock.install()
    await evidence?.start(page)
    await page.goto(origin+'/?locale='+locale+'&form='+form)
+   if(!before&&form==='directory'){
+    const [online,away]=({nl:['Online','Afwezig'],fr:['En ligne','Absent'],en:['Online','Away'],de:['Online','Abwesend']})[locale]
+    await page.getByText(new RegExp('^'+online+' ·')).waitFor()
+    await page.clock.fastForward(60_000)
+    await page.waitForFunction(()=>window.fixturePresenceReads===2)
+    await page.clock.fastForward(8_000)
+    await page.waitForFunction(()=>window.fixturePresenceAborts===1)
+    await page.evaluate(()=>window.fixtureLatePresence())
+    await page.clock.fastForward(52_000)
+    await page.waitForFunction(()=>window.fixturePresenceReads===3)
+    await page.getByText(new RegExp('^'+online+' ·')).waitFor()
+    assert.equal(await page.getByText(new RegExp('^'+away+' ·')).count(),0)
+    await page.clock.fastForward(60_000)
+    await page.waitForFunction(()=>window.fixturePresenceReads===4)
+    await page.getByText(new RegExp('^'+online+' ·')).waitFor()
+    console.log('PASS Promotion presence recovers without erasing confirmed statuses',locale,mobile?'mobile':'desktop')
+   }
    const hit=target=>mobile?target.tap():target.click()
    const button=page.locator('main button').first(),warning=page.getByRole('alert')
    await hit(button)
@@ -110,6 +139,16 @@ try{
    await page.evaluate(()=>{window.fixtureMode='stall'})
    await hit(button)
    await page.waitForFunction(()=>window.fixtureRequests.length===5)
+   if(form==='admin'){
+    const other='f0000000-0000-4000-8000-000000000176'
+    await page.evaluate(other=>window.fixtureSelect(other),other)
+    await button.and(page.locator('button:not([disabled])')).waitFor()
+    await page.evaluate(peer=>window.fixtureSelect(peer),peer)
+    await button.and(page.locator('button:not([disabled])')).waitFor()
+    await hit(button)
+    await page.waitForFunction(()=>window.fixtureRequests.length===6)
+    assert.equal(await page.evaluate(()=>window.fixtureRequests.at(-1)),peer)
+   }
    await page.evaluate(()=>{window.fixtureUnmount();window.fixtureLate()})
    await page.locator('main button').first().waitFor({state:'detached'})
    assert.equal(await page.evaluate(()=>window.fixtureNavigation.length),1)

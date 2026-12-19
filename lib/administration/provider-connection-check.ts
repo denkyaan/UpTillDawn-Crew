@@ -1,6 +1,8 @@
 import "server-only"
 import {validAccountAccess} from "./provider-account-access"
 
+import {discardProviderProbeBody,fetchProviderProbe as safeFetch,readProviderProbeMetadata as safeMetadata,withProviderProbe} from "./provider-probe-response.ts"
+
 /**
  * Read-only provider diagnostics: Billit sandbox metadata and Ponto bank-account
  * authorization (without returning banking data). No money movement, invoice
@@ -11,38 +13,9 @@ export type ConnectionState="not_configured"|"connected"|"unauthorized"|"unavail
 
 function configured(v:string|undefined){return typeof v==="string"&&v.trim().length>0}
 
-async function safeFetch(url:string,init:RequestInit):Promise<Response|null>{
- try{return await fetch(url,{...init,redirect:"error",cache:"no-store",signal:AbortSignal.timeout(6500)})}
- catch{return null}
-}
-
-/** Bounded provider metadata parsing: never return account identities or secrets. */
-async function safeMetadata(response:Response|null,maxBytes=16384):Promise<unknown>{
- if(!response?.ok||!response.body)return null
- const claimed=Number(response.headers.get("content-length")??"0")
- if(!Number.isSafeInteger(claimed)||claimed<0||claimed>maxBytes)return null
- const reader=response.body.getReader(),chunks:Uint8Array[]=[]
- let size=0
- try{
-  while(true){
-   const {done,value}=await reader.read()
-   if(done)break
-   size+=value.byteLength
-   if(size>maxBytes){await reader.cancel().catch(()=>{});return null}
-   chunks.push(value)
-  }
- }catch{return null}
- finally{reader.releaseLock()}
- const all=new Uint8Array(size)
- let i=0
- for(const chunk of chunks){all.set(chunk,i);i+=chunk.byteLength}
- try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(all)) as unknown}
- catch{return null}
-}
-/** Ponto uses JSON:API. No account number, IBAN, balance or owner is returned. */
-
 function result(response:Response|null):ConnectionState{
  if(!response)return "unavailable"
+ discardProviderProbeBody(response)
  if(response.status===401||response.status===403)return "unauthorized"
  if(response.ok)return "connected"
  return "unavailable"
@@ -64,7 +37,8 @@ function safeDocumensoOrigin(raw:string):string|null{
 }
 
 /** Ponto AIS token never leaves the server. A key alone is not bank consent. */
-export async function pontoAccessToken(env:NodeJS.ProcessEnv):Promise<{state:ConnectionState;token:string|null}>{
+export async function pontoAccessToken(env:NodeJS.ProcessEnv,parent?:AbortSignal):Promise<{state:ConnectionState;token:string|null}>{
+ return withProviderProbe<{state:ConnectionState;token:string|null}>(async signal=>{
   const id=env.PONTO_CLIENT_ID,secret=env.PONTO_CLIENT_SECRET
   if(!configured(id)||!configured(secret))return {state:"not_configured",token:null}
   // Ponto client-credentials grant is an authentication probe, not bank
@@ -73,12 +47,12 @@ export async function pontoAccessToken(env:NodeJS.ProcessEnv):Promise<{state:Con
    method:"POST",
    headers:{"Content-Type":"application/x-www-form-urlencoded","Accept":"application/json","Authorization":"Basic "+Buffer.from(id+":"+secret).toString("base64")},
    body:"grant_type=client_credentials"
-  })
+  },signal)
   if(!response)return {state:"unavailable",token:null}
-  if(response.status===401||response.status===403)return {state:"unauthorized",token:null}
-  if(!response.ok)return {state:"unavailable",token:null}
+  if(response.status===401||response.status===403){discardProviderProbeBody(response);return {state:"unauthorized",token:null}}
+  if(!response.ok){discardProviderProbeBody(response);return {state:"unavailable",token:null}}
   // A 2xx without an access token would not prove successful authentication.
-  const json=await safeMetadata(response)
+  const json=await safeMetadata(response,16384,signal)
   if(!json||typeof json!=="object"||!("access_token" in json)||
      typeof json.access_token!=="string"||json.access_token.length<11||
      json.access_token.length>4096||/[\u0000-\u001f\u007f]/.test(json.access_token)||
@@ -86,10 +60,11 @@ export async function pontoAccessToken(env:NodeJS.ProcessEnv):Promise<{state:Con
      !json.scope.split(" ").includes("ai"))return {state:"unavailable",token:null}
 
   return {state:"connected",token:json.access_token}
+ },parent).catch(()=>({state:"unavailable",token:null}))
 }
 
 /** Whitelisted, bounded read-only Ponto API access. Never follows provider URLs. */
-export async function pontoReadOnlyJson(path:string,token:string,maxBytes=262144):Promise<unknown>{
+export async function pontoReadOnlyJson(path:string,token:string,maxBytes=262144,parent?:AbortSignal):Promise<unknown>{
  if(!token||token.length>4096||!Number.isSafeInteger(maxBytes)||maxBytes<1024||maxBytes>262144)
   throw Error("ponto_read_denied")
  const url=new URL(path,"https://api.myponto.com")
@@ -100,52 +75,55 @@ export async function pontoReadOnlyJson(path:string,token:string,maxBytes=262144
     !/^(?:[1-9]|[1-9][0-9]|100)$/.test(url.searchParams.get("page[limit]")??"")||
     (url.searchParams.has("page[after]")&&!/^[0-9a-f-]{36}$/i.test(url.searchParams.get("page[after]")??"")))
   throw Error("ponto_read_denied")
- const result=await safeFetch(url.toString(),{
-  method:"GET",headers:{"Authorization":"Bearer "+token,"Accept":"application/json"}
- })
- if(!result?.ok)throw Error("ponto_read_unavailable")
- const payload=await safeMetadata(result,maxBytes)
- if(!payload)throw Error("ponto_read_unavailable")
- return payload
+ return withProviderProbe<unknown>(async signal=>{
+  const result=await safeFetch(url.toString(),{
+   method:"GET",headers:{"Authorization":"Bearer "+token,"Accept":"application/json"}
+  },signal)
+  const payload=await safeMetadata(result,maxBytes,signal)
+  if(!payload)throw Error("ponto_read_unavailable")
+  return payload
+ },parent).catch(()=>{throw Error("ponto_read_unavailable")})
 }
 
 /** Called only on explicit administrator button click and no more often than the client UI allows. */
-export async function checkProviderConnection(id:ConnectionProvider,env:NodeJS.ProcessEnv=process.env):Promise<ConnectionState>{
- if(id==="sumup"){
-  const key=env.SUMUP_OAUTH_ACCESS_TOKEN||env.SUMUP_API_KEY
-  if(!configured(key)||(!env.SUMUP_OAUTH_ACCESS_TOKEN&&!configured(env.SUMUP_MERCHANT_CODE)))return "not_configured"
-  return result(await safeFetch("https://api.sumup.com/v0.1/me",{method:"GET",headers:{"Authorization":"Bearer "+key,"Accept":"application/json"}}))
- }
- if(id==="documenso"){
-  const key=env.DOCUMENSO_API_KEY,origin=safeDocumensoOrigin(env.DOCUMENSO_BASE_URL||"")
-  if(!configured(key)||!origin)return "not_configured"
-  // Documenso v2 envelope list. No document contents are requested or returned.
-  // API key auth is the raw token (not Bearer), per official Documenso reference.
-  return result(await safeFetch(origin+"/api/v2/envelope?perPage=1",{method:"GET",headers:{"Authorization":key!,"Accept":"application/json"}}))
- }
- if(id==="banking"){
-  const grant=await pontoAccessToken(env)
-  if(!grant.token)return grant.state
-  try{return validAccountAccess(await pontoReadOnlyJson("/accounts?page%5Blimit%5D=1",grant.token,16384))}
-  catch{return "unavailable"}
- }
- if(id==="peppol"){
-  if(configured(env.BILLIT_OAUTH_ACCESS_TOKEN)){
-   // OAuth belongs to the user's consented company, not a supplied Party ID.
-   // Account Information is GET-only; no invoice data is returned to the browser.
-   const origin=env.BILLIT_OAUTH_ENV==="production"?"https://api.billit.be":"https://api.sandbox.billit.be"
-   return result(await safeFetch(origin+"/v1/account/accountInformation",{
-    method:"GET",headers:{"Authorization":"Bearer "+env.BILLIT_OAUTH_ACCESS_TOKEN,"Accept":"application/json"}
-   }))
+export async function checkProviderConnection(id:ConnectionProvider,env:NodeJS.ProcessEnv=process.env,parent?:AbortSignal):Promise<ConnectionState>{
+ return withProviderProbe<ConnectionState>(async signal=>{
+  if(id==="sumup"){
+   const key=env.SUMUP_OAUTH_ACCESS_TOKEN||env.SUMUP_API_KEY
+   if(!configured(key)||(!env.SUMUP_OAUTH_ACCESS_TOKEN&&!configured(env.SUMUP_MERCHANT_CODE)))return "not_configured"
+   return result(await safeFetch("https://api.sumup.com/v0.1/me",{method:"GET",headers:{"Authorization":"Bearer "+key,"Accept":"application/json"}},signal))
   }
-  const party=env.BILLIT_SANDBOX_PARTY_ID,key=env.BILLIT_SANDBOX_API_KEY
-  if(!configured(party)||!configured(key)||!/^[1-9][0-9]{2,14}$/.test(party??"")||
-     /[\u0000-\u001f\u007f]/.test(key??""))return "not_configured"
-  // Official Billit sandbox only: GET list, never create/send a document.
-  // Verifies the PartyID + ApiKey pair without revealing invoice contents.
-  return result(await safeFetch("https://api.sandbox.billit.be/v1/orders",{
-   method:"GET",headers:{"ApiKey":key!,"PartyID":party!,"Accept":"application/json"}
-  }))
- }
- return "not_configured"
+  if(id==="documenso"){
+   const key=env.DOCUMENSO_API_KEY,origin=safeDocumensoOrigin(env.DOCUMENSO_BASE_URL||"")
+   if(!configured(key)||!origin)return "not_configured"
+   // Documenso v2 envelope list. No document contents are requested or returned.
+   // API key auth is the raw token (not Bearer), per official Documenso reference.
+   return result(await safeFetch(origin+"/api/v2/envelope?perPage=1",{method:"GET",headers:{"Authorization":key!,"Accept":"application/json"}},signal))
+  }
+  if(id==="banking"){
+   const grant=await pontoAccessToken(env,signal)
+   if(!grant.token)return grant.state
+   try{return validAccountAccess(await pontoReadOnlyJson("/accounts?page%5Blimit%5D=1",grant.token,16384,signal))}
+   catch{return "unavailable"}
+  }
+  if(id==="peppol"){
+   if(configured(env.BILLIT_OAUTH_ACCESS_TOKEN)){
+    // OAuth belongs to the user's consented company, not a supplied Party ID.
+    // Account Information is GET-only; no invoice data is returned to the browser.
+    const origin=env.BILLIT_OAUTH_ENV==="production"?"https://api.billit.be":"https://api.sandbox.billit.be"
+    return result(await safeFetch(origin+"/v1/account/accountInformation",{
+     method:"GET",headers:{"Authorization":"Bearer "+env.BILLIT_OAUTH_ACCESS_TOKEN,"Accept":"application/json"}
+    },signal))
+   }
+   const party=env.BILLIT_SANDBOX_PARTY_ID,key=env.BILLIT_SANDBOX_API_KEY
+   if(!configured(party)||!configured(key)||!/^[1-9][0-9]{2,14}$/.test(party??"")||
+      /[\u0000-\u001f\u007f]/.test(key??""))return "not_configured"
+   // Official Billit sandbox only: GET list, never create/send a document.
+   // Verifies the PartyID + ApiKey pair without revealing invoice contents.
+   return result(await safeFetch("https://api.sandbox.billit.be/v1/orders",{
+    method:"GET",headers:{"ApiKey":key!,"PartyID":party!,"Accept":"application/json"}
+   },signal))
+  }
+  return "not_configured"
+ },parent).catch(()=>"unavailable")
 }

@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {
- parseWeeztixOAuthTokenResponse,WEEZTIX_TOKEN_ENDPOINT,weeztixCallbackUrl
+ parseWeeztixOAuthTokenResponse,WEEZTIX_TOKEN_ENDPOINT,weeztixCallbackUrl,requestWeeztixOAuthTokens
 } from "../lib/administration/weeztix-oauth.ts"
 import {parseIntegrationConfiguration} from "../lib/administration/integration-credentials.ts"
 const src=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8")
@@ -103,4 +103,28 @@ test("Weeztix single-use refresh is transactionally leased and compare-and-swap 
  assert.match(store,/p_new_ciphertext/)
  assert.match(store,/WEEZTIX_TOKEN_EXPIRES_AT/)
  assert.doesNotMatch(sql,/grant (?:select|update|insert) on upt_private\.weeztix_refresh_leases to authenticated/)
+})
+
+test("Weeztix accepts complete streamed JSON and rejects replies beyond the actual byte limit",async t=>{
+ const expected={token_type:"Bearer",access_token:"fixture-access-value",refresh_token:"fixture-refresh-value",expires_in:3600}
+ const encoder=new TextEncoder()
+ const reply=encoder.encode(JSON.stringify({...expected,confirmationNote:"français"}))
+ const split=reply.indexOf(195)+1
+ assert.ok(split>0)
+ const good=new Response(new ReadableStream({start(controller){
+  controller.enqueue(reply.slice(0,split));controller.enqueue(reply.slice(split));controller.close()
+ }}))
+ const large=JSON.stringify({...expected,confirmationNote:"é".repeat(9000)})
+ assert.ok(large.length<16000&&encoder.encode(large).length>16000)
+ const results=[good,new Response(large),new Response(null,{status:503}),new Response('{"incomplete":')]
+ const control=t.mock.method(globalThis,"fetch",async()=>results.shift())
+ const send=()=>requestWeeztixOAuthTokens({grant_type:"authorization_code",code:"fixture-code"})
+ assert.equal((await send())?.WEEZTIX_ACCESS_TOKEN,expected.access_token)
+ for(let remaining=3;remaining>0;remaining--)assert.equal(await send(),null)
+ assert.equal(control.mock.callCount(),4)
+ for(const {arguments:[url,options]} of control.mock.calls){
+  assert.equal(url,WEEZTIX_TOKEN_ENDPOINT)
+  assert.equal(options.redirect,"manual")
+  assert.equal(options.signal instanceof AbortSignal,true)
+ }
 })

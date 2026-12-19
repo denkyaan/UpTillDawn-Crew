@@ -70,9 +70,11 @@ test('a Sales process that exits zero needs all four fixed-locale case markers',
   const marker=(device,portal)=>"console.log('LOCAL_SALES_CASE fr "+device+" "+portal+" pass');"
   const first=marker('desktop','admin')+marker('desktop','office')+marker('mobile','office')
   await writeFile(file,first)
-  assert.equal(await executeSuite(suite,1000),'fail')
+  // This case checks marker validation, not subprocess startup speed.
+  const fixtureDeadlineMs=10_000
+  assert.equal(await executeSuite(suite,fixtureDeadlineMs),'fail')
   await writeFile(file,first+marker('mobile','admin'))
-  assert.equal(await executeSuite(suite,1000),'pass')
+  assert.equal(await executeSuite(suite,fixtureDeadlineMs),'pass')
  }finally{await rm(folder,{recursive:true,force:true})}
 })
 
@@ -84,5 +86,31 @@ test('an actually hung child cannot block the browser test queue',async()=>{
   const result=await collectChecks([{id:'wait',file,portGroup:null},{id:'next',portGroup:null}],1,
    suite=>suite.id==='wait'?executeSuite(suite,85):'pass')
   assert.deepEqual(result.map(({id,status})=>[id,status]),[['next','pass'],['wait','timeout']])
+ }finally{await rm(folder,{recursive:true,force:true})}
+})
+
+test('notification, Maker and signing recovery are checked with their exact fixture scope',async()=>{
+ const byId=new Map(localizedBrowserSuites.map(suite=>[suite.id,suite]))
+ const everyday=byId.get('qa-notification-inbox-recovery-browser.mjs')
+ const staff=byId.get('notification-single-read-staff-and-promotion')
+ const office=byId.get('notification-single-read-administration')
+ const maker=byId.get('god-proposal-source-recovery')
+ const signing=byId.get('office-signing-readiness-recovery')
+ assert.equal(staff.file,everyday.file)
+ assert.equal(office.file,everyday.file)
+ assert.equal(staff.portGroup,everyday.portGroup)
+ assert.notEqual(staff.portGroup,office.portGroup)
+ assert.deepEqual(staff.fixtureEnv,{UPT_INBOX_SINGLE_READ:'1',UPT_INBOX_ADMINISTRATION:'0'})
+ assert.deepEqual(office.fixtureEnv,{UPT_INBOX_SINGLE_READ:'1',UPT_INBOX_ADMINISTRATION:'1'})
+ assert.equal(maker.file,'modern/tests/qa-god-linked-proposal-recovery-browser.mjs')
+ assert.equal(maker.fixtureEnv.UPT_GOD_PROPOSAL_SOURCE_RECOVERY,'1')
+ assert.equal(signing.file,'modern/tests/qa-office-signing-status-browser.mjs')
+ assert.equal(signing.portGroup,'55429')
+ assert.deepEqual(signing.fixtureEnv,{UPT_AGREEMENT_PROVIDER_CHECK_ONLY:'1'})
+ const folder=await mkdtemp(join(tmpdir(),'upt-targeted-browser-proof-'))
+ try{
+  const file=join(folder,'fixture.mjs')
+  await writeFile(file,"if(process.env.UPT_INBOX_SINGLE_READ!=='1'||process.env.UPT_INBOX_ADMINISTRATION!=='1')process.exit(1);")
+  assert.equal(await executeSuite({...office,file},10_000),'pass')
  }finally{await rm(folder,{recursive:true,force:true})}
 })

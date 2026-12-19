@@ -42,20 +42,35 @@ function post(key,fields={},opt={}){
  return new Request(origin+"/api/migration/actions",{
   method:"POST",headers:{
    Origin:opt.origin??origin,"Sec-Fetch-Site":opt.site??"same-origin",
-   "X-UpTillDawn-Action-Hint":key
+   "X-UpTillDawn-Action-Hint":key,"Accept-Language":opt.locale??"nl"
   },body:fd
  })
 }
-function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null}={}){
+function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null,lifecycleReply,decisionReply,shiftReply={data:request,error}}={}){
  const calls=[]
+ let decision=null
  const db={
   auth:{getUser:async()=>({data:{user:hasUser?{id:user}:null},error:null})},
-  rpc:async(name,args)=>{
+  rpc(name,args){
    calls.push([name,args])
+   if(name==="upt_shift_change_requests")return {
+    select(fields){assert.equal(fields,"id,status,replacement_response,replacement_user_id,requester_id,decision_reason");return this},
+    eq(column,value){assert.deepEqual([column,value],["id",request]);return this},
+    retry(flag){assert.equal(flag,false);return this},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve(decisionReply??{data:decision?[decision]:[],error:null})},
+   }
+   if(["upt_respond_shift_change","upt_decide_shift_change","upt_cancel_shift_change"].includes(name))
+    decision={id:args.p_request,requester_id:user,replacement_user_id:user,
+     status:args.p_decision??(args.p_response==="accepted"?"pending":args.p_response==="declined"?"rejected":"cancelled"),
+     replacement_response:args.p_response??"accepted",decision_reason:args.p_reason??null}
+   return (async()=>{
    if(name==="upt_is_approved")return {data:approved,error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked}],error:null}
+   if(name.endsWith("_event")&&lifecycleReply!==undefined)return lifecycleReply
+   if(name==="upt_request_shift_change")return shiftReply
    return {data:null,error}
+   })()
   }
  }
  return {db,calls}
@@ -100,11 +115,12 @@ test("6 admin paths and 6 shift self-service paths validate different ORIGINAL s
   assert.equal(response.status,200,name)
   assert.equal(response.headers.get("cache-control"),"private, no-store")
   assert.deepEqual(await response.json(),{value:["undefined"],refresh:true},name)
-  assert.deepEqual(f.calls,isAdmin?[
+  const expected=isAdmin?[
    ["upt_is_approved",undefined],["upt_is_admin",{uid:user}],[rpc,args]
-  ]:[
-   ["upt_current_profile",undefined],[rpc,args]
-  ],name)
+  ]:[["upt_current_profile",undefined],[rpc,args]]
+  if(["upt_respond_shift_change","upt_decide_shift_change","upt_cancel_shift_change"].includes(rpc))
+   expected.push(["upt_shift_change_requests",undefined])
+  assert.deepEqual(f.calls,expected,name)
   for(const options of [
    {hasUser:false},{approved:false},...(isAdmin?[{admin:false}]:[{blocked:true}])
   ]){
@@ -146,7 +162,7 @@ test("malformed, unapproved, forged-origin and spoofed signed action IDs fail cl
 })
 test("all database errors are redacted; no success response or system secrets leak",async()=>{
  for(const [name,fields] of cases){
-  const key=id(name),f=fixture({error:{message:"PRIVATE TOKEN: forbidden"}})
+  const key=id(name),f=fixture({error:{code:"P0001",message:"PRIVATE TOKEN: forbidden"}})
   const response=await nativeWaveThreeActionResponse(post(key,fields),f.db,key)
   assert.equal(response.status,422,name)
   assert.deepEqual(await response.json(),{
@@ -161,5 +177,108 @@ test("public QA Worker rejects all 12 original actions BEFORE any source forward
   const response=await app.request(post(id(name),fields),{},env)
   assert.equal(response.status,503,name)
   assert.deepEqual(await response.json(),{error:"migration_writes_disabled"})
+ }
+})
+
+test('Main roster explains the exact database capacity conflict without exposing diagnostic text',async()=>{
+ for(const method of ['#reassignShift','#confirmShift','#decideShiftChange']){
+  const [name,fields,rpc]=cases.find(([n])=>n.endsWith(method))
+  const key=id(name)
+  for(const [code,message,expected] of [
+   ['P0001','Maximumbezetting wordt door de ruil overschreden.','workplace_capacity_exceeded'],
+   ['P0001','Maximumbezetting van deze werkplek wordt overschreden.','workplace_capacity_exceeded'],
+   ['P0001','Maximumbezetting met interne diagnose','action_failed'],
+   ['PGRST000','Maximumbezetting van deze werkplek wordt overschreden.','action_failed'],
+  ]){
+   const uncertain=code==="PGRST000"
+   const f=fixture({error:{code,message,details:'Private fixture details'},
+    decisionReply:uncertain?{data:[],error:null}:undefined})
+   const result=await nativeWaveThreeActionResponse(post(key,fields),f.db,key)
+   assert.equal(result.status,uncertain?409:422)
+   assert.equal(result.headers.get('cache-control'),'private, no-store')
+   const body=await result.json()
+   if(uncertain)assert.equal(body.code,method==="#decideShiftChange"?"shift_request_unconfirmed":"shift_plan_unconfirmed")
+   else assert.deepEqual(body,expected==='workplace_capacity_exceeded'?
+    {code:expected,error:'Maximumbezetting van deze werkplek wordt overschreden.'}:
+    {code:expected,error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.'})
+   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+  }
+ }
+})
+
+test("missing lifecycle acknowledgement returns localized uncertainty rather than refreshing",async()=>{
+ const messages={nl:"De opslag kon niet worden bevestigd",fr:"L’enregistrement n’est pas confirmé",en:"Saving was not confirmed",de:"Das Speichern ist nicht bestätigt"}
+ for(const [name,fields,rpc] of cases.slice(0,3)){
+  for(const locale of Object.keys(messages))for(const lifecycleReply of [{data:null},{data:undefined,error:null}]){
+   const key=id(name),f=fixture({lifecycleReply})
+   const response=await nativeWaveThreeActionResponse(post(key,fields,{locale}),f.db,key)
+   assert.equal(response.status,409)
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+   const outcome=await response.json()
+   assert.equal(outcome.code,"event_configuration_unconfirmed")
+   assert.ok(outcome.error.startsWith(messages[locale]))
+   assert.equal(outcome.refresh,undefined)
+   assert.equal(f.calls.filter(([key])=>key===rpc).length,1)
+  }
+ }
+})
+
+for(const [locale,copy] of [
+ ["nl","Aanvraag niet bevestigd."],["fr","Demande non confirmée."],
+ ["en","Request not confirmed."],["de","Anfrage nicht bestätigt."],
+])test("new shift requests disclose unknown outcomes in "+locale+" without replay",async()=>{
+ for(const choice of cases.filter(([, ,rpc])=>rpc==="upt_request_shift_change")){
+  const [name,fields,rpc]=choice,key=id(name)
+  for(const shiftReply of [{data:null,error:null},{data:"unconfirmed",error:null},{data:request}]){
+   const f=fixture({shiftReply})
+   const response=await nativeWaveThreeActionResponse(post(key,fields,{locale}),f.db,key)
+   assert.equal(response.status,409)
+   assert.match((await response.json()).error,new RegExp(copy.replace(/\.$/,"")))
+   assert.equal(f.calls.filter(([n])=>n===rpc).length,1)
+  }
+  const denied=fixture({shiftReply:{data:null,error:{code:"P0001"}}})
+  const response=await nativeWaveThreeActionResponse(post(key,fields,{locale}),denied.db,key)
+  assert.equal(response.status,422)
+  assert.equal(denied.calls.filter(([n])=>n===rpc).length,1)
+ }
+})
+
+test("a void decision does not report success for a stale or unconfirmed shift request",async()=>{
+ for(const [name,fields,rpc] of cases.filter(row=>["upt_respond_shift_change","upt_decide_shift_change","upt_cancel_shift_change"].includes(row[2]))){
+  for(const rows of [[],[{id:other,status:"pending",replacement_response:"accepted",replacement_user_id:user}],[{
+   id:request,status:"rejected",replacement_response:"pending",decision_reason:"Planning gewijzigd; aanvraag vervallen.",requester_id:user,
+  }]]){
+   const key=id(name),f=fixture({decisionReply:{data:rows,error:null}})
+   const response=await nativeWaveThreeActionResponse(post(key,fields,{locale:"en"}),f.db,key)
+   assert.equal(response.status,409,name)
+   const result=await response.json()
+   assert.equal(result.code,"shift_request_unconfirmed")
+   assert.equal(result.refresh,undefined)
+   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+  }
+ }
+})
+
+test("a delayed shift confirmation, cancellation or reassignment expires without retrying",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ for(const [name,fields,rpc,wanted] of cases.filter(row=>["upt_confirm_shift","upt_cancel_shift","upt_reassign_shift"].includes(row[2]))){
+  const key=id(name),f=fixture(),original=f.db.rpc, calls=[]
+  let active,finish
+  f.db.rpc=(name,args)=>name!==rpc?original(name,args):{
+   retry(flag){assert.equal(flag,false);return this},
+   abortSignal(signal){active=signal;calls.push(args);return new Promise(resolve=>{finish=resolve})},
+  }
+  const result=nativeWaveThreeActionResponse(post(key,fields,{locale:"en"}),f.db,key)
+  await new Promise(setImmediate)
+  assert.ok(active)
+  t.mock.timers.tick(8_000)
+  const response=await result
+  assert.equal(active.aborted,true)
+  assert.equal(response.status,409)
+  assert.equal(response.headers.get("cache-control"),"private, no-store")
+  assert.deepEqual(await response.json(),{code:"shift_plan_unconfirmed",error:"Change not confirmed. Check the schedule before trying again."})
+  finish({data:null,error:null})
+  await new Promise(setImmediate)
+  assert.deepEqual(calls,[wanted])
  }
 })

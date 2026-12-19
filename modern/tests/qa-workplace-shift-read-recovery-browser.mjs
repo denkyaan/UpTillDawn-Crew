@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {nativeWaveThreeActionResponse} from '../src/api/native-event-shift-actions.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 let origin
@@ -30,7 +31,8 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
 }):null
 const eventId='635fed14-00f9-4add-ae55-000000000001',postId='635fed14-00f9-4add-ae55-000000000002',shiftId='635fed14-00f9-4add-ae55-000000000003'
 const event={id:eventId,name:'Fictief evenement',start_at:'2026-12-01T10:00:00Z',end_at:'2034-01-02T18:00:00Z'}
-const work={id:postId,name:'Fictieve werkplek',event_id:eventId,sort_order:1,is_active:true,minimum_staff:0,target_staff:1,maximum_staff:3,
+const responsible={event_id:eventId,workplace_id:postId,user_id:actorId}
+const work={id:postId,name:'Fictieve werkplek',event_id:eventId,sort_order:1,is_active:true,minimum_staff:1,target_staff:1,maximum_staff:3,
  default_shift_start:null,default_shift_end:null}
 const shift={id:shiftId,event_id:eventId,workplace_id:postId,user_id:actorId,role_name:'Fixture shift',shift_kind:'event',status:'scheduled',
  response_status:'accepted',scheduled_start:'2034-01-02T10:00:00Z',scheduled_end:event.end_at}
@@ -41,35 +43,91 @@ const knownRequest={id:'635fed14-00f9-4add-ae55-000000000004',type:'replacement'
  status:'pending',replacement_response:'pending',reason:'Fixture only',source_scheduled_start:historicalShift.scheduled_start,source_scheduled_end:historicalShift.scheduled_end,
  source_role_name:'Fixture shift',source_workplace_name:work.name,is_stale:false}
 const copy={
- nl:['Planningwaarschuwing','Opnieuw proberen'],
- fr:['Avertissement de planning','Réessayer'],
- en:['Scheduling warning','Try again'],
- de:['Hinweis zum Dienstplan','Erneut versuchen'],
+ nl:['Planningwaarschuwing','Opnieuw proberen','Niet alle bezettingsgegevens zijn geladen.'],
+ fr:['Avertissement de planning','Réessayer','Certaines données d’effectif n’ont pas pu être chargées.'],
+ en:['Scheduling warning','Try again','Some staffing information could not be loaded.'],
+ de:['Hinweis zum Dienstplan','Erneut versuchen','Einige Besetzungsdaten konnten nicht geladen werden.'],
+}
+const decisionOnly=process.env.UPT_SHIFT_DECISION_ONLY==='1'
+const candidatesOnly=process.env.UPT_SHIFT_CANDIDATES_ONLY==='1'
+const swapId='635fed14-00f9-4add-ae55-000000000010'
+const validSwap={target_shift_id:swapId,user_id:candidateId,full_name:'Future cover fixture',
+ workplace_name:work.name,role_name:'Fixture switch',scheduled_start:shift.scheduled_start,scheduled_end:shift.scheduled_end}
+
+const decisionLabels={
+ nl:['GOEDKEUREN','AFWIJZEN','Aanvraag niet bevestigd.','Wijziging bevestigd.','Reden voor afwijzing','Status vernieuwen'],
+ fr:['APPROUVER','REJETER','Demande non confirmée.','Modification confirmée.','Motif du rejet','Actualiser le statut'],
+ en:['APPROVE','REJECT','Request unconfirmed.','Change confirmed.','Reason for rejection','Refresh status'],
+ de:['GENEHMIGEN','ZURÜCKWEISEN','Anfrage nicht bestätigt.','Änderung bestätigt.','Grund für die Zurückweisung','Status aktualisieren'],
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- for(const [locale,[title,retry]] of Object.entries(copy))for(const mobile of [false,true]){
+ for(const [locale,[title,retry,staffingWarning]] of Object.entries(copy))for(const mobile of [false,true]){
  const ctx=await browser.newContext({locale,timezoneId:mobile?'America/New_York':'Pacific/Honolulu',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
   const candidateReads=[]
-  let stage='',isAdmin=false,writes=0
+  let stage='',isAdmin=decisionOnly,isResponsible=false,healthyResponsible=false,writes=0
+  let observed=0,decisionScenario='stale',decisionMutation=null,releaseSwap
+  const pauseSwap=new Promise(resolve=>{releaseSwap=resolve})
+  const fixtureRequest=decisionOnly?{...knownRequest,replacement_response:'accepted'}:knownRequest
   await ctx.route('**/*',async r=>{
    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
    if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')))writes++
+   if(decisionOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
+    const selected='lib/actions/uptilldawn.ts#decideShiftChange'
+    const request=new Request(loc.href,{method,headers:{...r.request().headers(),origin},body:r.request().postDataBuffer()})
+    const response=await nativeWaveThreeActionResponse(request,{
+     auth:{getUser:async()=>({data:{user:actor},error:null})},
+     rpc(name,args){
+      if(name==='upt_is_approved'||name==='upt_is_admin')return Promise.resolve({data:true,error:null})
+      if(name==='upt_decide_shift_change'){
+       decisionMutation=args
+       return {retry(flag){assert.equal(flag,false);return this},abortSignal(){return Promise.resolve({data:null,error:null})}}
+      }
+      assert.equal(name,'upt_shift_change_requests')
+      return {
+       select(fields){assert.match(fields,/^id,status,/);return this},
+       eq(key,id){assert.deepEqual([key,id],['id',knownRequest.id]);return this},
+       retry(flag){assert.equal(flag,false);return this},
+       abortSignal(){
+        observed++
+        const reason=decisionScenario==='stale'?'Planning gewijzigd; aanvraag vervallen.':decisionMutation.p_reason
+        return Promise.resolve({data:[{...fixtureRequest,status:'rejected',decision_reason:reason}],error:null})
+       },
+      }
+     },
+    },selected)
+    return r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})
+   }
    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Retry-After','retry-after':'0'}
    if(method==='OPTIONS')return r.fulfill({status:204,headers})
    if(key==='upt_shift_change_candidates'||key==='upt_swap_candidates')candidateReads.push([key,r.request().postDataJSON().p_shift])
-   if(stage===key)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
-   const mode=isAdmin?'admin':'staff'
+   if(stage==='stall-swap'&&key==='upt_swap_candidates'){
+    await pauseSwap
+    return r.fulfill({status:200,json:[validSwap],headers}).catch(()=>{})
+   }
+   if(stage==='invalid-replacement'&&key==='upt_shift_change_candidates')
+    return r.fulfill({status:200,headers,json:[null]})
+   const detailShift=key==='shifts'&&loc.searchParams.get('select')?.includes('shift_kind')
+   const coverageAssignment=key==='responsible_assignments'&&!loc.searchParams.has('user_id')
+   if(stage===key||stage==='shift-error'&&detailShift||stage==='assignment-error'&&coverageAssignment)
+    return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
+   if(stage==='null-shift-row'&&detailShift)return r.fulfill({status:200,json:[null],headers})
+   if(stage==='null-assignment-row'&&coverageAssignment)return r.fulfill({status:200,json:[null],headers})
+   if(stage==='malformed-shifts'&&detailShift)return r.fulfill({status:200,json:{unexpected:true},headers})
+   if(stage==='empty-shifts'&&detailShift)return r.fulfill({status:200,json:[],headers})
+   const mode=isAdmin?'admin':isResponsible?'responsible_lead':'staff'
    let json=key==='upt_current_session_context'?[{...profile,role:mode,effective_role:mode}]:loc.pathname==='/auth/v1/user'?actor:
-    key==='upt_is_admin'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
+    key==='upt_is_admin'||key==='upt_can_manage_administration'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
     key==='events'?[event]:key==='workplaces'?[work]:key==='shifts'?[shift,historicalShift]:
-    key==='upt_visible_operational_profiles'?[{id:actorId,full_name:profile.full_name,role:mode}]:key==='upt_shift_change_requests'?[knownRequest]:
+    key==='responsible_assignments'&&healthyResponsible?[responsible]:
+    key==='upt_visible_operational_profiles'||key==='upt_responsible_event_members'?[{id:actorId,full_name:profile.full_name,role:mode}]:key==='upt_shift_change_requests'?[fixtureRequest]:
+    key==='upt_swap_candidates'&&candidatesOnly?[validSwap]:
     key==='upt_shift_change_candidates'&&r.request().postDataJSON().p_shift===shiftId?[{user_id:candidateId,full_name:'Future cover fixture'}]:[]
    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
    return r.fulfill({status:200,json,headers})
@@ -80,6 +138,77 @@ try{
   const shiftHours=async()=>{
    const rows=await page.locator('article').filter({hasText:'Fixture shift'}).allTextContents()
    return new Set(rows.flatMap(text=>[...text.matchAll(/\b(\d{2}):00:00\b/g)].map(([,hour])=>hour)))
+  }
+
+  if(candidatesOnly){
+   const warning=page.locator('[data-shift-change-load-failure]')
+   const reload=warning.getByRole('link',{name:retry,exact:true})
+   const available=page.locator('select[name="replacement_user_id"] option[value="'+candidateId+'"]')
+   const validSwapControl=page.locator('input[name="target_shift_id"][value="'+swapId+'"]')
+   const showWarning=async()=>{
+    await warning.getByText(title,{exact:true}).waitFor()
+    await verified.waitFor({state:'attached'})
+    assert.equal(page.url(),url)
+   }
+   try{
+    stage='stall-swap'
+    await evidence?.start(page)
+    await page.goto(url,{waitUntil:'domcontentloaded'})
+    await showWarning()
+    await available.waitFor({state:'attached'})
+    assert.equal(await validSwapControl.count(),0)
+    assert.equal(candidateReads.filter(([key])=>key==='upt_swap_candidates').length,1)
+    releaseSwap()
+    stage='invalid-replacement'
+    await (mobile?reload.tap():reload.click())
+    await showWarning()
+    await validSwapControl.waitFor({state:'attached'})
+    assert.equal(await available.count(),0)
+    stage=''
+    await (mobile?reload.tap():reload.click())
+    await available.waitFor({state:'attached'})
+    await validSwapControl.waitFor({state:'attached'})
+    assert.equal(await warning.count(),0)
+    assert.equal(page.url(),url)
+    assert.equal(writes,0)
+    await evidence?.finish(page)
+    console.log('PASS independent shift candidate recovery',locale,mobile?'mobile':'desktop')
+   }finally{releaseSwap()}
+   continue
+  }
+
+  if(decisionOnly){
+   const [approve,reject,uncertain,confirmed,reason,refresh]=decisionLabels[locale]
+   const activate=control=>mobile?control.tap():control.click()
+   await evidence?.start(page)
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   const card=page.locator('article').filter({hasText:'Verified shift request fixture'})
+   const approveButton=card.getByRole('button',{name:approve,exact:true})
+   const rejectButton=card.getByRole('button',{name:reject,exact:true})
+   const field=card.getByRole('textbox',{name:reason,exact:true})
+   await field.fill('Fixture rejection')
+   await activate(rejectButton)
+   await card.getByRole('alert').getByText(uncertain,{exact:false}).waitFor()
+   assert.equal(await field.inputValue(),'Fixture rejection')
+   assert.equal(await rejectButton.isDisabled(),true)
+   assert.equal(await approveButton.isDisabled(),true)
+   assert.equal(page.url(),url)
+   assert.equal(writes,1)
+   assert.equal(observed,1)
+   assert.deepEqual(decisionMutation,{p_request:knownRequest.id,p_decision:'rejected',p_reason:'Fixture rejection'})
+   decisionScenario='confirmed'
+   await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),activate(card.getByRole('button',{name:refresh,exact:true}))])
+   await field.fill('Fixture confirmed reason')
+   await activate(rejectButton)
+   await card.getByRole('status').getByText(confirmed,{exact:false}).waitFor()
+   assert.equal(await rejectButton.isDisabled(),true,'Stale view cannot submit an already confirmed decision')
+   assert.equal(await approveButton.isDisabled(),true)
+   assert.equal(page.url(),url)
+   assert.equal(writes,2)
+   assert.equal(observed,2)
+   await evidence?.finish(page)
+   console.log('PASS routed shift decision uncertain vs exact receipt',locale,mobile?'mobile':'desktop')
+   continue
   }
 
   for(const [failure,admin] of [['upt_shift_change_requests',true],['upt_claimable_shifts',false],['upt_shift_change_candidates',false]]){
@@ -129,6 +258,84 @@ try{
    'keep the past shift visible but never send customer-visible candidate reads for it')
   assert.equal(writes,0)
   console.log('PASS workplace shift read failures recover on the same event/workplace',locale,mobile?'mobile':'desktop')
+
+  const card=page.locator('#workplace-'+postId)
+  const staffing=page.locator('[data-workplace-staffing-load-failure]')
+  const capacity=card.locator('[data-workplace-capacity]')
+  const noCrew=card.locator('[data-workplace-no-crew]')
+  const noResponsible=card.locator('[data-workplace-no-responsible]')
+  const responsibleCoverage=card.locator('[data-workplace-responsible-coverage]')
+  const roleShift=card.getByText('Historical fixture shift',{exact:false}).first()
+  for(const [role,initial] of [['admin','shift-error'],['responsible_lead','malformed-shifts'],['staff','shift-error'],['admin','null-shift-row'],['responsible_lead','null-shift-row'],['staff','null-shift-row']]){
+   isAdmin=role==='admin'
+   isResponsible=role==='responsible_lead'
+   healthyResponsible=role!=='staff'
+   stage=initial
+   await evidence?.start(page)
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   await staffing.getByRole('status').getByText(staffingWarning,{exact:true}).waitFor()
+   await card.getByText(work.name,{exact:true}).waitFor()
+   await verified.waitFor({state:'attached'})
+   assert.equal(await capacity.count(),0,'unknown staffing cannot render a status')
+   assert.equal(await noCrew.count(),0,'unknown shifts are not an empty crew')
+   assert.equal(await roleShift.count(),0)
+   assert.equal(await page.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+   if(healthyResponsible){
+    assert.equal(await noResponsible.count(),0)
+    await card.getByText(profile.full_name,{exact:false}).first().waitFor()
+   }
+   await evidence?.finish(page)
+   stage='empty-shifts'
+   await evidence?.start(page)
+   await staffing.getByRole('link',{name:retry,exact:true}).click()
+   await noCrew.waitFor()
+   assert.equal(await staffing.count(),0,'a confirmed empty response is distinguishable')
+   await capacity.waitFor()
+   assert.equal(page.url(),url)
+   await evidence?.finish(page)
+   stage=''
+   await page.reload({waitUntil:'domcontentloaded'})
+   await roleShift.waitFor()
+   assert.equal(await noCrew.count(),0)
+   assert.equal(await staffing.count(),0)
+   console.log('PASS primary shift recovery, confirmed empty and loaded',role,locale,mobile?'mobile':'desktop')
+  }
+  for(const [role,failure] of [['admin','assignment-error'],['responsible_lead','upt_responsible_event_members'],['admin','null-assignment-row'],['responsible_lead','null-assignment-row']]){
+   isAdmin=role==='admin'
+   isResponsible=!isAdmin
+   healthyResponsible=true
+   stage=failure
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   await staffing.getByRole('status').getByText(staffingWarning,{exact:true}).waitFor()
+   await capacity.waitFor()
+   await roleShift.waitFor()
+   assert.equal(await noResponsible.count(),0)
+   if(isAdmin)assert.equal(await responsibleCoverage.count(),0)
+   stage=''
+   await staffing.getByRole('link',{name:retry,exact:true}).click()
+   await responsibleCoverage.waitFor()
+   assert.equal(await staffing.count(),0)
+   assert.equal(page.url(),url)
+   console.log('PASS partial staffing data keeps confirmed planning',role,locale,mobile?'mobile':'desktop')
+  }
+  isAdmin=true
+  isResponsible=false
+  stage='shift-error'
+  const officeUrl=origin+'/portals/administration/modules/workplaces'+new URL(url).search
+  await page.goto(officeUrl,{waitUntil:'domcontentloaded'})
+  await staffing.getByRole('status').getByText(staffingWarning,{exact:true}).waitFor()
+  assert.equal(await capacity.count(),0)
+  assert.equal(await noCrew.count(),0)
+  const inventory=card.locator('a[href^="/portals/administration/modules/inventory"]')
+  await inventory.waitFor()
+  assert.equal(new URL(await inventory.getAttribute('href'),origin).searchParams.get('workplace'),postId)
+  stage=''
+  await staffing.getByRole('link',{name:retry,exact:true}).click()
+  await roleShift.waitFor()
+  assert.equal(await staffing.count(),0)
+  assert.equal(page.url(),officeUrl)
+  assert.equal(writes,0)
+  console.log('PASS Administration workplace recovery remains in its portal',locale,mobile?'mobile':'desktop')
  }finally{await ctx.close()}
  }
  evidence?.write()

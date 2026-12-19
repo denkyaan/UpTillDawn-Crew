@@ -110,7 +110,8 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[unavailable,priceLabel,saveLabel,loadLabel,keepLabel,useLabel,savedLabel,loadFailed]] of Object.entries(wording)){
-  for(const mobile of [false,true]){
+  // Each viewport owns the browser context, intercepted RPCs and fixture state.
+  const results=await Promise.allSettled([false,true].map(async mobile=>{
    const ctx=await browser.newContext({locale:locale==='en'?'en-IE':locale+'-BE',serviceWorkers:'block',
     viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
@@ -243,8 +244,12 @@ try{
     stallTariff=true
     const initialTariffReadCount=readRequests.length
     await tariffEvidence?.start(page)
+    await page.clock.install()
+    const stalledTariff=page.waitForRequest(r=>r.url().endsWith('/upt_admin_paper_token_tariff_get')&&r.method()==='POST')
     await go(openTariff)
     await page.getByText(loadingTariff,{exact:true}).waitFor()
+    await stalledTariff
+    await page.clock.fastForward(8100)
     await page.getByText(unavailableTariff).waitFor()
     assert.equal(await tariffField.count(),0)
     assert.equal(readRequests.length,initialTariffReadCount+1,'no automatic replay of the stalled read')
@@ -328,7 +333,6 @@ try{
     const chooseWork=catalog.getByLabel(workLabel,{exact:true})
     const [catalogFailed,retryCatalog]=loadCatalogMessages[locale]
     hangSnapshot=true
-    await page.clock.install()
     const stalledCatalogue=page.waitForRequest(r=>r.url().endsWith('/upt_own_register_admin_snapshot')&&r.method()==='POST')
     await chooseWork.selectOption(failedDesk)
     await stalledCatalogue
@@ -616,7 +620,9 @@ try{
     console.log('PASS isolated signed cash settings stale event, token tile edits, tariff revision, layout, photo and activation recovery',locale,mobile?'mobile':'desktop')
 
    }finally{await ctx.close()}
-  }
+  }))
+  const failure=results.find(result=>result.status==='rejected')
+  if(failure)throw failure.reason
  }
  tariffEvidence?.write()
  registerEvidence?.write()

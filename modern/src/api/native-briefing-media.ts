@@ -3,7 +3,7 @@
 // Caller verifies the original approved Admin/Responsible role and QA write gate.
 import {inflateRawSync} from "node:zlib"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
-import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
+import {briefingUploadInterrupted,readBriefingUpload} from '../../../lib/briefing-upload-form.ts'
 import {rejectCrossSite} from "./native-push-translation.ts"
 const MAX_FILE_SIZE = 20 * 1024 * 1024
 const MAX_IMAGES = 5
@@ -55,8 +55,11 @@ function safeName(name:string,index:number){const raw=name.split('/').pop()||`af
 export async function nativeBriefingMediaExtract(request:Request){
  if(rejectCrossSite(request))return Response.json({error:"Ongeldige oorsprong."},{status:403})
  let form:FormData
- try{form=await readBoundedFormData(request,MAX_FILE_SIZE+131072)}
- catch(e){return Response.json({error:"Ongeldig of te groot briefingbestand."},{
+ try{form=await readBriefingUpload(request,MAX_FILE_SIZE+131072)}
+ catch(e){
+  const interrupted=briefingUploadInterrupted(request,e)
+  if(interrupted)return Response.json(interrupted,{status:408,headers:{'Cache-Control':'private, no-store'}})
+  return Response.json({error:"Ongeldig of te groot briefingbestand."},{
   status:e instanceof Error&&e.message==="too_large"?413:400
  })}
  const file=form.get("file");if(!(file instanceof File))return Response.json({error:'Geen bestand ontvangen.'},{status:400})

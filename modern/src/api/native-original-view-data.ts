@@ -3,12 +3,14 @@
 // Original source: app/api/migration/view-data/route.ts (six read-only IDs).
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseCookieHeader} from "@supabase/ssr"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {readCompleteRowPages} from "../../../lib/complete-row-pages.ts"
 import {boundedMigrationJson} from "../../../lib/migration/bounded-json.ts"
-import {canOpenPortal,type PortalAssignment} from "../../../lib/portal-access.ts"
+import {canOpenPortal,PORTALS,type PortalAssignment} from "../../../lib/portal-access.ts"
 import {integrationServicesForWorkspace} from "../../../lib/administration/integration-placement.ts"
 import {externalServicesReadiness} from "../../../lib/administration/external-services-readiness.ts"
 import {isIntegrationProvider} from "../../../lib/administration/integration-credentials.ts"
+import {inspectDocumensoStatus,notConfiguredSigningConnection} from "../../../lib/administration/documenso-probe-status.ts"
 import {validMasterKey} from "./provider-oauth.ts"
 import {godSourceReadResponse} from "./native-maker-reads.ts"
 import type {VerifiedIdentity} from "../shared/identity.ts"
@@ -20,22 +22,39 @@ const unavailable=(status:number)=>Response.json({error:"view_data_unavailable"}
 const reply=(value:unknown)=>Response.json({value},{headers})
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
+type ObservedRpc=PromiseLike<{data:unknown;error:unknown}>&{
+ retry?:(enabled:boolean)=>ObservedRpc
+ abortSignal?:(active:AbortSignal)=>ObservedRpc
+}
+function observeRpc(db:Db,name:string,signal:AbortSignal,args?:Record<string,unknown>){
+ signal.throwIfAborted()
+ const invoke=db.rpc.bind(db) as unknown as (name:string,args?:Record<string,unknown>)=>ObservedRpc
+ const query=invoke(name,args)
+ const once=query.retry?.(false)??query
+ return once.abortSignal?.(signal)??once
+}
+
 /** Matches administrationPageAccess: owner and permanent Admin bypass portal
  * assignment; all other approved users need a signed, non-revoked portal row. */
-async function administrationAccess(db:Db,identity:VerifiedIdentity):Promise<number>{
+async function administrationAccess(db:Db,identity:VerifiedIdentity,parent:AbortSignal):Promise<number>{
  if(!identity.is_owner&&(!identity.approved||identity.account_blocked))return 403
  if(identity.is_owner||identity.role==="admin")return 200
- const {data,error}=await db.rpc("upt_my_portal_assignments")
- if(error)return 503
- if(!canOpenPortal("administration",(Array.isArray(data)?data:[]) as PortalAssignment[],{
+ const result=await withRequestDeadline(4500,signal=>observeRpc(db,"upt_my_portal_assignments",signal),parent).catch(()=>null)
+ if(!result||result.error)return 503
+ const {data}=result
+ if(!Array.isArray(data)||data.some(row=>!row||typeof row!=="object"||
+  !PORTALS.some(portal=>portal===row.portal)||typeof row.role!=="string"||typeof row.approved!=="boolean"||
+  (row.revoked_at!==null&&typeof row.revoked_at!=="string")))return 503
+ if(!canOpenPortal("administration",data as PortalAssignment[],{
   approved:identity.approved,blocked:identity.account_blocked
  }))return 403
  return 200
 }
-async function integrationAccess(db:Db,administration:number):Promise<boolean>{
+async function integrationAccess(db:Db,administration:number,parent:AbortSignal):Promise<boolean>{
  if(administration!==200)return false
- const {data,error}=await db.rpc("upt_can_manage_integrations")
- return !error&&data===true
+ const result=await withRequestDeadline(4500,signal=>observeRpc(db,"upt_can_manage_integrations",signal),parent).catch(()=>null)
+ if(!result||result.error||typeof result.data!=="boolean")throw Error("integration_access_unavailable")
+ return result.data
 }
 function providerReady(env:Environment,key:string):boolean{
  return typeof env[key]==="string"&&Boolean(env[key]?.trim())
@@ -51,30 +70,30 @@ function userOAuthReady(env:Environment,provider:"sumup"|"peppol"):boolean{
  * enter the externally visible result. All reads use the signed caller. */
 async function externalServicesView(
  db:Db,identity:VerifiedIdentity,env:Environment,services:readonly {id:string}[],
- administration:number
+ administration:number,parent:AbortSignal
 ):Promise<unknown>{
- const access=await integrationAccess(db,administration)
- let lookup:{available:boolean;rows:{provider:string}[]}={available:false,rows:[]}
- if(access){
-  try{
-   const {data,error}=await db.rpc("upt_integration_credentials",{
-    p_action:"list",p_provider:null,p_ciphertext:null
-   })
-   if(error||!Array.isArray(data)||data.length>100)throw Error("unavailable")
-   const rows=data.map(entry=>{
-    if(!entry||typeof entry!=="object"||!isIntegrationProvider(entry.provider)||
-       typeof entry.updated_at!=="string")throw Error("invalid")
-    return {provider:entry.provider}
-   })
-   lookup={available:true,rows}
-  }catch{}
- }
- let events:{data:unknown;error:boolean|null}|null=null
- if(access&&services.some(service=>service.id==="weeztix")){
-  events=await readCompleteRowPages((from,to)=>db.from("events").select("id,name",{count:"exact"})
-   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to), row=>row?.id)
-   .then(data=>({data,error:null})).catch(()=>({data:null,error:true}))
- }
+ const access=await integrationAccess(db,administration,parent)
+ const denied={available:false,rows:[]}
+ const lookupRead=access?withRequestDeadline(4500,async signal=>{
+  const {data,error}=await observeRpc(db,"upt_integration_credentials",signal,{
+   p_action:"list",p_provider:null,p_ciphertext:null
+  })
+  if(error||!Array.isArray(data)||data.length>100)throw Error("unavailable")
+  const rows=data.map(entry=>{
+   if(!entry||typeof entry!=="object"||!isIntegrationProvider(entry.provider)||
+      typeof entry.updated_at!=="string")throw Error("invalid")
+   return {provider:entry.provider}
+  })
+  return {available:true,rows}
+ },parent).catch(()=>denied):denied
+ const eventsRead=access&&services.some(service=>service.id==="weeztix")
+  ?withRequestDeadline(4500,signal=>readCompleteRowPages((from,to)=>{
+   signal.throwIfAborted()
+   return db.from("events").select("id,name",{count:"exact"})
+    .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal)
+  },row=>row?.id),parent).then(data=>({data,error:null})).catch(()=>({data:null,error:true})):null
+ const [lookup,events]=await Promise.all([lookupRead,eventsRead])
+ parent.throwIfAborted()
  return {
   access:{ok:access},lookup,events,
   oauthStorageReady:access&&validMasterKey(env.UPT_INTEGRATION_ENCRYPTION_KEY),
@@ -106,69 +125,31 @@ function documensoOrigin(env:Environment):string|null{
   return u.origin
  }catch{return null}
 }
-async function boundedStatus(response:Response){
- if(!response.ok)return ""
- const length=response.headers.get("content-length")
- if(length!==null&&(!/^\d+$/.test(length)||Number(length)>8192))return ""
- if(!response.body)return ""
- const reader=response.body.getReader()
- let total=0;const chunks:Uint8Array[]=[]
- try{
-  for(;;){
-   const {done,value}=await reader.read()
-   if(done)break
-   total+=value.byteLength
-   if(total>8192){await reader.cancel().catch(()=>{});return ""}
-   chunks.push(value)
-  }
- }finally{reader.releaseLock()}
- const bytes=new Uint8Array(total);let offset=0
- for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
- try{
-  const parsed:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes))
-  return parsed&&typeof parsed==="object"&&"status" in parsed?
-   String((parsed as {status?:unknown}).status):""
- }catch{return ""}
-}
-export async function signingConnectionView(env:Environment):Promise<unknown>{
+export async function signingConnectionView(env:Environment,parent?:AbortSignal){
  const origin=documensoOrigin(env)
- if(!origin)return {configured:false,healthy:false,certificateReady:false,reason:"not_configured"}
- try{
-  const [health,certificate]=await Promise.all([
-   fetch(origin+"/api/health",{
-    cache:"no-store",redirect:"error",signal:AbortSignal.timeout(5000)
-   }),
-   fetch(origin+"/api/certificate-status",{
-    cache:"no-store",redirect:"error",signal:AbortSignal.timeout(5000)
-   })
-  ])
-  if(!health.ok||!certificate.ok)return {
-   configured:true,healthy:false,certificateReady:false,reason:"unreachable"
-  }
-  const [healthStatus,certificateStatus]=await Promise.all([
-   boundedStatus(health),boundedStatus(certificate)
-  ])
-  const healthy=healthStatus==="ok",certificateReady=certificateStatus==="ok"
-  return {configured:true,healthy,certificateReady,
-   reason:healthy&&certificateReady?"ready":"certificate_missing"}
- }catch{return {configured:true,healthy:false,certificateReady:false,reason:"unreachable"}}
+ return origin?inspectDocumensoStatus(origin,parent):notConfiguredSigningConnection
 }
 /** Same original read-only signing preflight. RLS on the request ledger is
  * default-deny; never reinterpret a denied read as a missing signing request. */
-async function artistSigningPreflight(db:Db,input:unknown):Promise<unknown>{
+async function artistSigningPreflight(db:Db,input:unknown,signal:AbortSignal):Promise<unknown>{
  if(!input||typeof input!=="object"||Array.isArray(input))throw Error("input")
  const object=input as Record<string,unknown>
- const bookingId=object.bookingId,versionId=object.agreementVersionId
- if(typeof bookingId!=="string"||typeof versionId!=="string"||
-    !uuid.test(bookingId)||!uuid.test(versionId))throw Error("input")
+ const booking=object.bookingId,selectedVersion=object.agreementVersionId
+ if(typeof booking!=="string"||typeof selectedVersion!=="string"||
+    !uuid.test(booking)||!uuid.test(selectedVersion))throw Error("input")
+ const bookingId=booking.toLowerCase(),versionId=selectedVersion.toLowerCase()
+ signal.throwIfAborted()
  const version=await db.from("admin_artist_agreement_versions")
-  .select("id,version_number,approved_at").eq("id",versionId)
-  .eq("booking_id",bookingId).maybeSingle()
- if(version.error||!version.data)throw Error("version")
+  .select("id,booking_id,version_number,approved_at").eq("id",versionId)
+  .eq("booking_id",bookingId).retry(false).abortSignal(signal).maybeSingle()
+ signal.throwIfAborted()
+ if(version.error||version.data?.id!==versionId||version.data.booking_id!==bookingId||
+  !Number.isSafeInteger(version.data.version_number)||version.data.version_number<1)throw Error("version")
  const record=await db.from("administration_contract_signing_requests")
   .select("document_type,document_id,document_version,document_sha256,envelope_id,status,signed_pdf_path")
   .eq("document_type","artist").eq("document_id",version.data.id)
-  .eq("document_version",version.data.version_number).maybeSingle()
+  .eq("document_version",version.data.version_number).retry(false).abortSignal(signal).maybeSingle()
+ signal.throwIfAborted()
  if(record.error)throw Error("ledger")
  const row=record.data as Record<string,unknown>|null
  if(row&&(
@@ -210,9 +191,10 @@ export async function nativeOriginalViewData(
  }
  if(body.id==="god-session-rpc"){
   if(!identity.is_owner)return unavailable(403)
-  return godSourceReadResponse(db,cookieHeader,body.args)
+  return godSourceReadResponse(db,cookieHeader,body.args,request.signal)
  }
- const page=await administrationAccess(db,identity)
+ const page=await administrationAccess(db,identity,request.signal)
+ if(page===503||request.signal.aborted)return unavailable(503)
  if(page!==200&&body.id!=="external-services"&&body.id!=="external-services-view")
   return unavailable(page)
  try{
@@ -228,15 +210,18 @@ export async function nativeOriginalViewData(
    if(page!==200&&Array.from(ids).some(id=>id!=="sumup"&&id!=="eventpay"))
     return unavailable(403)
    const services=externalServicesReadiness(env).filter(service=>ids.has(service.id))
-   return reply(await externalServicesView(db,identity,env,services,page))
+   return reply(await externalServicesView(db,identity,env,services,page,request.signal))
   }
-  if(body.id==="signing-connection")return reply(await signingConnectionView(env))
+  if(body.id==="signing-connection"){
+   const value=await signingConnectionView(env,request.signal)
+   return request.signal.aborted?unavailable(503):reply(value)
+  }
   if(body.id==="artist-signing-preflight"){
    const input=body.args[0]
    if(!input||typeof input!=="object"||Array.isArray(input)||
       ![input.bookingId,input.agreementVersionId].every(
        value=>typeof value==="string"&&uuid.test(value)))return unavailable(400)
-   return reply(await artistSigningPreflight(db,input))
+   return reply(await withRequestDeadline(6500,signal=>artistSigningPreflight(db,input,signal),request.signal))
   }
   return unavailable(404)
  }catch{return unavailable(503)}

@@ -12,7 +12,7 @@ const zeroEvidence={...complete,receiptCount:0}
 const totalsByStation={
  bar:{...complete,redeemedHalfUnits:5},
  tokens:{...complete,originalCashSalesCents:1000,bookedCashCents:1000,issuedHalfUnits:10},
- merch:{...complete,originalCashSalesCents:995,bookedCashCents:1000},
+ merch:{...complete,originalCashSalesCents:996,bookedCashCents:1000},
 }
 test('station totals distinguish a confirmed empty shift from an unavailable or different shift',()=>{
  for(const [station,totals] of Object.entries(totalsByStation)){
@@ -111,4 +111,24 @@ test('a failed signed receipt fetch cannot be treated as an absent transaction',
  const ref={...scope('merch'),requestId:id(4)}
  for(const failure of [null,{error:null},{data:null,error:new Error('Temporary service failure')}])
   await assert.rejects(()=>signedStaffRegisterTransport(async()=>failure).receipt(ref),/Staff register unavailable/)
+})
+
+test('shift totals only confirm feasible receipt counts, voucher counts and cash rounding',()=>{
+ const bad=[
+  ['bar',{redeemedHalfUnits:1}],
+  ['tokens',{issuedHalfUnits:2}],
+  ['tokens',{bookedCashCents:0}],
+  ['merch',{originalCashSalesCents:1,bookedCashCents:2}],
+  ['merch',{bookedCashCents:1001}],
+  ['merch',{bookedCashCents:991}],
+ ]
+ for(const [station,changes] of bad){
+  const current=scope(station)
+  assert.equal(readStaffRegisterShift(current,{...current,totals:{...totalsByStation[station],...changes}}),null,JSON.stringify(changes))
+ }
+ const merch=scope('merch')
+ for(const [originalCashSalesCents,bookedCashCents] of [[4,4],[1004,1000],[1000,1004],[9007199254740987,9007199254740991]]){
+  const totals={...complete,originalCashSalesCents,bookedCashCents}
+  assert.deepEqual(readStaffRegisterShift(merch,{...merch,totals}),{...merch,totals})
+ }
 })

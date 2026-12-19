@@ -82,15 +82,44 @@ for(const [latitude,longitude] of [['91','1'],['1','-181'],['Infinity','2'],['2'
  })
 
 test('mail service rejection and unreadable response are not reported as success',async t=>{
- const f=stub(t,()=>({ok:false,status:429,text:async()=>{throw Error('response body unavailable')}}))
+ let consumed=false,cancelled=false
+ const f=stub(t,()=>({ok:false,status:429,text:async()=>{consumed=true;throw Error('response body unavailable')},
+  body:{cancel:async()=>{cancelled=true}}}))
  assert.equal(await sendSecurityLoginEmail(event),false)
- assert.equal(f.errors[0][1].status,429)
- assert.equal(f.errors[0][1].detail,'')
+ assert.deepEqual(f.errors[0][1],{status:429})
+ assert.equal(consumed,false)
+ assert.equal(cancelled,true)
 })
 
 test('mail request failure returns false and does not retry',async t=>{
  const f=stub(t,()=>{throw new Error('test network outage')})
  assert.equal(await sendSecurityLoginEmail(event),false)
  assert.equal(f.events.length,1)
- assert.equal(f.errors[0][1],'test network outage')
+ assert.deepEqual(f.errors[0][1],{timedOut:false})
+})
+
+test('a late mail receipt cannot hold the login or be retried, and its body is released',async t=>{
+ let begin,release,cancelled=false
+ const started=new Promise(resolve=>{begin=resolve})
+ const f=stub(t,signal=>new Promise(resolve=>{release=resolve;begin(signal)}))
+ t.mock.timers.enable({apis:['setTimeout']})
+ const result=sendSecurityLoginEmail(event)
+ const signal=await started
+ t.mock.timers.tick(3500)
+ assert.equal(await result,false)
+ assert.equal(signal.aborted,true)
+ assert.deepEqual(f.errors[0][1],{timedOut:true})
+ release({ok:true,status:202,body:{cancel:async()=>{cancelled=true}}})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(cancelled,true)
+ assert.equal(f.events.length,1)
+})
+
+test('an accepted mail receipt releases the unused body without waiting for it',async t=>{
+ let cancelled=false
+ const f=stub(t,()=>({ok:true,status:202,body:{cancel:()=>{cancelled=true;return new Promise(()=>{})}}}))
+ assert.equal(await sendSecurityLoginEmail(event),true)
+ assert.equal(cancelled,true)
+ assert.equal(f.events.length,1)
+ assert.deepEqual(f.errors,[])
 })

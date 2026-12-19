@@ -1,3 +1,4 @@
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 import {buildSalesReconciliationReport} from './sales-reconciliation-report.ts'
 import type {ExternalPayment} from './sales-channel-reconciliation.ts'
 
@@ -18,23 +19,25 @@ function cents(value:unknown):number{
 /** Database outputs are untrusted until the entire result set passes validation. */
 export function decodeProviderTransactions(value:unknown):ExternalPayment[]{
  if(!Array.isArray(value)||value.length>5000)throw Error('Invalid provider report size')
- const seen=new Set<string>()
+ const seen=new Set<string>(),ids=new Set<string>()
  return value.map((item:unknown)=>{
   if(!item||typeof item!=='object'||Array.isArray(item))throw Error('Invalid provider report row')
   const row=item as Record<string,unknown>
   if(typeof row.id!=='string'||!uuid.test(row.id)||typeof row.event_id!=='string'||!uuid.test(row.event_id)
    ||(row.provider!=='eventix'&&row.provider!=='sumup'&&row.provider!=='eventpay')
    ||typeof row.transaction_id!=='string'||!external.test(row.transaction_id)
-   ||!(row.provider==='eventpay'
-     ? ['bar','merch','topups'].includes(String(row.category))
-     : ['tickets','merch','tokens'].includes(String(row.category)))
+   ||typeof row.category!=='string'||!(row.provider==='eventpay'
+     ? ['bar','merch','topups'].includes(row.category)
+     : ['tickets','merch','tokens'].includes(row.category))
    ||(row.sale_reference!==null&&(typeof row.sale_reference!=='string'||!external.test(row.sale_reference)))
-   ||!['paid','pending','refunded'].includes(String(row.status))||row.currency!=='EUR'
-   ||typeof row.occurred_at!=='string'||!Number.isFinite(Date.parse(row.occurred_at)))
+   ||typeof row.status!=='string'||!['paid','pending','refunded'].includes(row.status)||row.currency!=='EUR'
+   ||!postgresJsonTimestamp(row.occurred_at))
    throw Error('Invalid provider transaction shape')
   const key=JSON.stringify([row.provider,row.transaction_id,row.status])
-  if(seen.has(key))throw Error('Duplicate provider transaction snapshot')
+  const id=row.id.toLowerCase()
+  if(seen.has(key)||ids.has(id))throw Error('Duplicate provider transaction snapshot')
   seen.add(key)
+  ids.add(id)
   return {
    provider:row.provider as ExternalPayment['provider'],
    transactionId:row.transaction_id,
@@ -58,10 +61,8 @@ export type RecordedEventPayCoverage={
  eventId:string;count:number;lastTransactionAt:string;lastRecordedAt:string|null
 }
 function recordedTimestamp(value:unknown){
- if(typeof value!=='string'||value.length>40||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value))return null
- const ms=Date.parse(value)
- return Number.isFinite(ms)?new Date(ms).toISOString():null
+ const timestamp=postgresJsonTimestamp(value)
+ return timestamp?new Date(timestamp.instant).toISOString():null
 }
 export function eventPayRecordedCoverage(rows:readonly StoredProviderTransaction[]):RecordedEventPayCoverage[]{
  const byEvent=new Map<string,RecordedEventPayCoverage>()

@@ -5,6 +5,8 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const receiptBaseline=process.env.UPT_BACKSTAGE_RECEIPT_BASELINE==='1'
+const malformed=receiptBaseline||process.env.UPT_BACKSTAGE_UNEXPECTED_RECEIPT==='1'
 const writeBefore=process.env.UPT_BACKSTAGE_WRITE_BEFORE==='1'
 const stallWrite=writeBefore||process.env.UPT_BACKSTAGE_STALL_WRITE==='1'
 const port=stallWrite?55468:55467, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
@@ -12,12 +14,13 @@ assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUI
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:stallWrite?'backstage-stalled-write':'backstage-independent-flags',
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:malformed?'backstage-unexpected-receipt':stallWrite?'backstage-stalled-write':'backstage-independent-flags',
  tracked:['components/crew/backstage-artist-checklist.tsx'],
 }):null
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
-const profile={id:actorId,role:'responsible_lead',effective_role:'responsible_lead',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
+const role=malformed?'admin':'responsible_lead'
+const profile={id:actorId,role,effective_role:role,approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
 const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
 const expires_at=Math.floor(Date.now()/1000)+3600
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
@@ -33,6 +36,7 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 
+ const fieldNames={nl:['Drank voor artiest','Backstage- en hospitalitynotities'],fr:['Boissons pour l’artiste','Notes d’accueil en coulisses'],en:['Drinks for the artist','Backstage hospitality notes'],de:['Getränke für den Künstler','Notizen zur Backstage-Betreuung']}
  const words={nl:"Artiestenstatus opnieuw ophalen",en:"Refresh artist status",fr:"Actualiser le statut des artistes",de:"Künstlerstatus aktualisieren"}
  const event="7daecb13-45cc-4689-a306-3fcf7152c9e6",rowId="c4ca44da-88b6-44d5-aa60-57ab23577d99"
  const eventRow={id:event,name:"QA Backstage Event",status:"active",start_at:"2026-01-01T00:00:00Z",end_at:"2027-01-01T00:00:00Z"}
@@ -79,6 +83,7 @@ try{
       checklist.artist_received=true
       checklist.drinks_ready=true
       if(stallWrite)return
+      if(malformed)return r.fulfill({status:200,json:{unexpected:true},headers})
       return r.fulfill({status:503,json:{message:"PRIVATE transport detail"},headers})
      }
      assert.deepEqual(args,{p_entry:rowId,p_drinks_ready:null,p_artist_received:false})
@@ -86,6 +91,7 @@ try{
      return r.fulfill({status:204,headers})
     }
     let json=key==="upt_current_session_context"||key==="upt_current_profile"?[profile]:loc.pathname==="/auth/v1/user"?actor:key==="upt_chat_unread_total"||key==="upt_notification_badge_count"?0:[]
+    if(key==="upt_is_admin")json=malformed
     if(key==="events")json=[eventRow]
     if(key==="responsible_assignments")json=[{event_id:event,user_id:actorId}]
     if(key==="event_guestlist_entries"){
@@ -137,6 +143,19 @@ try{
    const drinks=page.locator('[data-backstage-flag="drinks"]'),received=page.locator('[data-backstage-flag="received"]')
    const tap=control=>mobile?control.tap():control.click()
    assert.equal(await drinks.isChecked(),false);assert.equal(await received.isChecked(),false)
+   if(malformed&&!receiptBaseline){
+    const summary=page.locator('article').filter({has:arrival}).locator('details > summary')
+    await tap(summary)
+    for(const [index,name] of fieldNames[locale].entries()){
+     const field=page.getByRole('textbox',{name,exact:true})
+     await field.waitFor()
+     await field.fill('Fictieve invoer')
+     assert.equal(await field.inputValue(),'Fictieve invoer')
+     const helpId=await field.getAttribute('aria-describedby')
+     assert.match(helpId||'',new RegExp(index===0?'-drinks-help$':'-notes-help$'))
+     assert.ok((await page.locator('[id="'+helpId+'"]').textContent()).trim().length>20)
+    }
+   }
    const readsBefore=checklistReads
    await tap(drinks)
    if(stallWrite){
@@ -153,6 +172,14 @@ try{
     }
    }
    const uncertain=page.locator('[data-checklist-save-unconfirmed]')
+   if(receiptBaseline){
+    await page.waitForFunction(()=>document.querySelector('[data-backstage-flag="drinks"]')?.checked===true)
+    assert.equal(await received.isChecked(),false,'unconfirmed optimistic change hides the other desk update')
+    assert.equal(await uncertain.count(),0)
+    assert.equal(checklistReads,readsBefore)
+    console.log("Reproduced false confirmation without event reread",locale,mobile?"mobile":"desktop")
+    continue
+   }
    await uncertain.waitFor()
    assert.doesNotMatch(await uncertain.textContent(),/PRIVATE/)
    await page.waitForFunction(()=>['drinks','received'].every(flag=>{

@@ -46,7 +46,7 @@ for(const actor of actors)for(const [surface,id,handler] of routes)for(const [la
     if(name==="upt_my_portal_assignments")return {data:actor.assignment?[actor.assignment]:[],error:null}
     if(name==="upt_manage_own_notification_inbox"){
      writes.push(args)
-     return {data:97,error:null}
+     return {data:args.p_action==="dismiss_one"?1:97,error:null}
     }
     throw Error("Unexpected RPC: "+name)
    },
@@ -63,5 +63,94 @@ for(const actor of actors)for(const [surface,id,handler] of routes)for(const [la
   assert.equal(response.status,allowed?200:actor.expired?401:422)
   assert.deepEqual(writes,allowed?[params]:[])
   if(allowed)assert.equal((await response.json()).refresh,true)
+ })
+}
+
+for(const [surface,id,handler] of routes){
+ test('inbox '+surface+' does not refresh on unconfirmed count but accepts exact zero',async()=>{
+  for(const [data,expected] of [[null,422],['0',422],[-1,422],[2,422],[0,200],[1,200]]){
+   const writes=[]
+   const db={
+    auth:{getUser:async()=>({data:{user:{id:current}},error:null})},
+    rpc:async(name,args)=>{
+     if(name==='upt_current_session_context')return {data:[{id:current,role:'admin',approved:true,account_blocked:false,is_owner:false,effective_role:'admin'}],error:null}
+     if(name==='upt_is_admin')return {data:true,error:null}
+     if(name==='upt_my_portal_assignments')return {data:[],error:null}
+     if(name==='upt_manage_own_notification_inbox'){writes.push(args);return {data,error:null}}
+     throw Error('Unexpected fixture RPC: '+name)
+    },
+    from(){throw Error('No per-row operations are allowed in this fixture')},
+   }
+   const fd=new FormData()
+   fd.set('notification_action','dismiss_one');fd.set('notification_id',notice);fd.set('confirm','yes')
+   const wire=new FormData()
+   wire.set('_id',id);wire.set('_args',JSON.stringify(encode([fd],wire)))
+   const req=new Request(origin+'/api/migration/actions',{method:'POST',
+    headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body:wire})
+   const response=await handler(req,db,id)
+   assert.equal(response.status,expected)
+   assert.deepEqual(writes,[{p_action:'dismiss_one',p_notification:notice}])
+   assert.equal((await response.json()).refresh===true,expected===200)
+  }
+ })
+}
+
+for(const [surface,id,handler] of routes){
+ test('inbox '+surface+' never confirms an abandoned bulk request',async()=>{
+  for(const stop of ['client','timeout']){
+   const controller=new AbortController()
+   let release,begin
+   const permit=new Promise(resolve=>{release=resolve})
+   const started=new Promise(resolve=>{begin=resolve})
+   const writes=[]
+   let writeSignal
+   const db={
+    auth:{getUser:async()=>({data:{user:{id:current}},error:null})},
+    rpc(name,args){
+     if(name==='upt_current_session_context')return Promise.resolve({data:[{id:current,role:'admin',approved:true,account_blocked:false,is_owner:false,effective_role:'admin'}],error:null})
+     if(name==='upt_is_admin')return Promise.resolve({data:true,error:null})
+     if(name==='upt_my_portal_assignments')return Promise.resolve({data:[],error:null})
+     assert.equal(name,'upt_manage_own_notification_inbox')
+     writes.push(args)
+     const builder={
+      retry(value){assert.equal(value,false);return builder},
+      abortSignal(signal){writeSignal=signal;return builder},
+      then(resolve,reject){
+       begin()
+       return permit.then(()=>({data:1,error:null})).then(resolve,reject)
+      },
+     }
+     return builder
+    },
+   }
+   const fd=new FormData()
+   fd.set('notification_action','dismiss_all');fd.set('confirm','yes')
+   const wire=new FormData()
+   wire.set('_id',id);wire.set('_args',JSON.stringify(encode([fd],wire)))
+   const req=new Request(origin+'/api/migration/actions',{method:'POST',signal:controller.signal,
+    headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Accept-Language':'en'},body:wire})
+   const timer=globalThis.setTimeout
+   let expire
+   if(stop==='timeout')globalThis.setTimeout=(fn,ms,...args)=>{
+    if(ms!==8000)return timer(fn,ms,...args)
+    expire=()=>fn(...args)
+    return timer(()=>{},60_000)
+   }
+   try{
+    const pending=handler(req,db,id)
+    await started
+    if(stop==='client'){controller.abort();release()}
+    else{assert.equal(typeof expire,'function');expire()}
+    const response=await pending
+    assert.equal(response.status,503)
+    assert.match(response.headers.get('cache-control'),/no-store/)
+    const result=await response.json()
+    assert.equal(result.code,'notification_inbox_write_unconfirmed')
+    assert.match(result.error,/Check your inbox/)
+    assert.equal(result.refresh,undefined)
+    assert.deepEqual(writes,[{p_action:'dismiss_all'}])
+    assert.equal(writeSignal?.aborted,true)
+   }finally{release();globalThis.setTimeout=timer}
+  }
  })
 }

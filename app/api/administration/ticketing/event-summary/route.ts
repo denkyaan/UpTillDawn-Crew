@@ -2,14 +2,15 @@ import {NextResponse} from 'next/server'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess} from '@/lib/administration/access'
 import {financeCsv} from '@/lib/administration/finance-report'
+import {readSignedReport} from '@/lib/administration/signed-report-read'
 import {validateTicketSalesSummary,ticketSalesByEvent} from '@/lib/administration/ticket-sales-summary'
 
 export const dynamic='force-dynamic'
 /** Aggregate persisted sales by event; this does not contact payment providers. */
-export async function GET(){
- const access=await administrationAccess()
+export async function GET(request:Request){
+ const access=await administrationAccess(request.signal)
  if(!access.ok)return NextResponse.json({error:'forbidden'},{status:access.status,headers:{'Cache-Control':'no-store'}})
- const {data,error}=await (access.db as unknown as SupabaseClient).rpc('upt_ticket_sales_summary')
+ const {data,error}=await readSignedReport(()=>(access.db as unknown as SupabaseClient).rpc('upt_ticket_sales_summary'),8_000,request.signal)
  if(error||!Array.isArray(data))return NextResponse.json({error:'report_unavailable'},{status:503,headers:{'Cache-Control':'no-store'}})
  if(!validateTicketSalesSummary(data))return NextResponse.json({error:'invalid_report_data'},{status:503,headers:{'Cache-Control':'no-store'}})
  const events=ticketSalesByEvent(data)

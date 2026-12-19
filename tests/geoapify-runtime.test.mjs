@@ -61,7 +61,7 @@ test('autocomplete normalizes response fields, rejects missing coordinates, and 
 })
 
 test('an unknown language uses Dutch; an invalid low limit still asks for one result',async t=>{
- const f=fixture(t,[Response.json({})])
+ const f=fixture(t,[Response.json({results:[]})])
  assert.deepEqual(await autocompleteGeoapify('Test','xx',0),[])
  assert.equal(f[0].searchParams.get('lang'),'nl')
  assert.equal(f[0].searchParams.get('limit'),'1')
@@ -78,11 +78,11 @@ test('forward geocoding returns the first usable point or no result in the chose
 test('an unavailable address service reports failure instead of an empty successful result',async t=>{
  fixture(t,[new Response(null,{status:503}),new Error('fixture network down')])
  await assert.rejects(autocompleteGeoapify('Test'),/Locaties konden niet/)
- await assert.rejects(geocodeGeoapify('Test'),/fixture network down/)
+ await assert.rejects(geocodeGeoapify('Test'),/Locaties konden niet worden opgezocht/)
 })
 
 test('driving uses the exact ordered points and reports rounded duration and distance',async t=>{
- const calls=fixture(t,[route(181,789),route(0,undefined)])
+ const calls=fixture(t,[route(181,789),route(0,0)])
  assert.deepEqual(await drivingRouteGeoapify(from,to),{minutes:4,kilometers:0.79})
  assert.equal(await drivingMinutesGeoapify(from,to),1)
  assert.ok(calls.every(url=>url.pathname==='/v1/routing'&&url.searchParams.get('mode')==='drive'))
@@ -94,4 +94,10 @@ test('a refused or invalid route never invents a drive time',async t=>{
  await assert.rejects(drivingRouteGeoapify(from,to),/Autoroute kon niet/)
  await assert.rejects(drivingRouteGeoapify(from,to),/Autorijtijd kon niet/)
  await assert.rejects(drivingRouteGeoapify(from,to),/Autorijtijd kon niet/)
+})
+
+test('a provider response without a real bounded distance cannot book as zero kilometers',async t=>{
+ fixture(t,[route(180),route(180,-1),route(180,2000001),route(86401,5000),route(0,0)])
+ for(let i=0;i<4;i++)await assert.rejects(drivingRouteGeoapify(from,to),/Autorijtijd kon niet/)
+ assert.deepEqual(await drivingRouteGeoapify(from,to),{minutes:1,kilometers:0})
 })

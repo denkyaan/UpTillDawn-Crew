@@ -4,18 +4,16 @@ import {readFileSync} from 'node:fs'
 const file=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8')
 
 test('candidate retries only the original integration READ DTO once, with cooling and no extra writes',()=>{
- const source=file('modern/src/original/transport.ts')
- assert.match(source,/invokeOriginalRead\(id:string,args:unknown\[\]\)/)
- assert.match(source,/for\(let attempt=0;attempt<2;attempt\+\+\)/)
- assert.match(source,/id==='external-services-view'/)
- assert.match(source,/id!=='external-services-view'/)
- assert.match(source,/new Set\(\[502,503,504\]\)/)
- assert.match(source,/setTimeout\(resolve,1800\)/)
- assert.match(source,/credentials:'same-origin'/)
- assert.match(source,/return \(result as \{value:unknown\}\)\.value/)
- assert.match(source,/if\(!response\.ok\)throw Error/)
+ const source=file('modern/src/original/transport-runtime.ts')
+ const reads=source.slice(source.indexOf('export async function invokeOriginalRead'))
+ assert.match(reads,/invokeOriginalRead\(id:string,args:unknown\[\]\)/)
+ assert.match(reads,/fetch\('\/api\/migration\/view-data',\{method:'POST',credentials:'same-origin'/)
+ assert.match(reads,/redirect:'error'/)
+ assert.match(reads,/withRequestDeadline\(id==='portal-preference'\?1800:12_000/)
+ assert.match(reads,/signal\.aborted/)
+ assert.match(reads,/clearTimeout\(timer\);signal\.removeEventListener\('abort',done\)/)
  const actions=source.slice(source.indexOf('export async function invokeOriginalAction'),source.indexOf('export async function invokeOriginalRead'))
- assert.doesNotMatch(actions,/setTimeout\(resolve|for\(let attempt=/)
+ assert.doesNotMatch(actions,/setTimeout|attempt\+\+|retry/)
 })
 
 test('deep original Main QA keeps strict 44-route acceptance and bounded source read recovery',()=>{

@@ -2,21 +2,34 @@ import {NextResponse} from 'next/server'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
 import {canOpenPortal,type PortalAssignment} from '@/lib/portal-access'
-import {financeCsv,financialAging} from '@/lib/administration/finance-report'
-import {reconcileFinanceInvoice,financialAmountCents} from '@/lib/administration/finance-reconciliation'
+import {financeCsv,financialAging,financialCsvAmount} from '@/lib/administration/finance-report'
+import {reconcileFinanceInvoice,financialAmountCents,invalidFinanceSettlementIssue} from '@/lib/administration/finance-reconciliation'
+import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from '@/lib/request-deadline'
 
 /** Reject invalid database money instead of silently rounding fractional cents. */
 function safeFinancialCents(value:unknown):number|null{
  try{return financialAmountCents(value)}catch{return null}
 }
 export const dynamic='force-dynamic'
-export async function GET(){
+export async function GET(request:Request){
+ try{return await withRequestDeadline(27_000,exportFinance,request.signal)}
+ catch{return NextResponse.json({error:'Financial export temporarily unavailable'},{status:503,headers:{'Cache-Control':'private, no-store'}})}
+}
+async function exportFinance(signal:AbortSignal){
+ const read=async<T>(start:()=>CancellableQuery<T>):Promise<T>=>{
+  signal.throwIfAborted()
+  const result=await requestQueryOnce(start(),signal)
+  signal.throwIfAborted()
+  return result
+ }
  const current=await getCurrentUser()
+ signal.throwIfAborted()
  if(!current)return NextResponse.json({error:'Unauthorized'},{status:401})
- const db=await createClient()
  if((!current.approved||current.account_blocked===true)&&!current.isOwner)return NextResponse.json({error:'Forbidden'},{status:403})
+ const db=await createClient()
+ signal.throwIfAborted()
  if(!current.isOwner&&!current.realIsAdmin){
-  const {data,error}=await db.rpc('upt_my_portal_assignments')
+  const {data,error}=await read(()=>db.rpc('upt_my_portal_assignments'))
   if(error||!canOpenPortal('administration',(data??[]) as PortalAssignment[],{approved:current.approved,blocked:current.account_blocked===true}))
    return NextResponse.json({error:'Forbidden'},{status:403})
  }
@@ -29,36 +42,36 @@ export async function GET(){
  let documentTotal:number|null=null
  let paymentTotal:number|null=null
  for(let offset=0;offset<10000;offset+=500){
-  const {data,error,count}=await db.from('admin_financial_documents').select('id,kind,document_number,status,currency,gross_amount,due_date,issue_date,original_invoice_id',{count:'exact'}).order('id').range(offset,offset+499)
-  if(error)return NextResponse.json({error:'Financial documents unavailable'},{status:503})
+  const {data,error,count}=await read(()=>db.from('admin_financial_documents').select('id,kind,document_number,status,currency,gross_amount,due_date,issue_date,original_invoice_id',{count:'exact'}).order('id').range(offset,offset+499))
+  if(error||!Array.isArray(data))return NextResponse.json({error:'Financial documents unavailable'},{status:503})
   if(count===null||!Number.isSafeInteger(count))return NextResponse.json({error:'Document count unavailable'},{status:503})
   if(documentTotal!==null&&documentTotal!==count)return NextResponse.json({error:'Document count changed during export'},{status:409})
   documentTotal=count
-  for(const doc of data??[]){
+  for(const doc of data){
    if(!doc.id||seenDocumentIds.has(doc.id)||doc.id<=previousDocumentId)return NextResponse.json({error:'Document pagination changed during export'},{status:409})
    seenDocumentIds.add(doc.id)
    previousDocumentId=doc.id
    documents.push(doc)
   }
-  if((data??[]).length<500)break
+  if(data.length<500)break
  }
  if(documentTotal!==null&&documentTotal>10000)return NextResponse.json({error:'Export exceeds 10000 documents; narrow the dataset before exporting'},{status:413})
  if(documentTotal===null||documents.length!==documentTotal)return NextResponse.json({error:'Incomplete document export'},{status:503})
- const typed=db as unknown as {from:(name:string)=>{select:(columns:string,options?:{count:'exact'})=>{order:(column:string,options?:{ascending:boolean})=>{order:(column:string,options?:{ascending:boolean})=>{range:(from:number,to:number)=>Promise<{data:{id:string;document_id:string;amount:number}[]|null;error:unknown;count:number|null}>}}}}}
+ const typed=db as unknown as {from:(name:string)=>{select:(columns:string,options?:{count:'exact'})=>{order:(column:string,options?:{ascending:boolean})=>{order:(column:string,options?:{ascending:boolean})=>{range:(from:number,to:number)=>CancellableQuery<{data:{id:string;document_id:string;amount:number}[]|null;error:unknown;count:number|null}>}}}}}
  for(let offset=0;offset<50000;offset+=500){
-  const {data,error,count}=await typed.from('admin_financial_payments').select('id,document_id,amount',{count:'exact'}).order('document_id').order('id').range(offset,offset+499)
-  if(error)return NextResponse.json({error:'Payments unavailable'},{status:503})
+  const {data,error,count}=await read(()=>typed.from('admin_financial_payments').select('id,document_id,amount',{count:'exact'}).order('document_id').order('id').range(offset,offset+499))
+  if(error||!Array.isArray(data))return NextResponse.json({error:'Payments unavailable'},{status:503})
   if(count===null||!Number.isSafeInteger(count))return NextResponse.json({error:'Payment count unavailable'},{status:503})
   if(paymentTotal!==null&&paymentTotal!==count)return NextResponse.json({error:'Payment count changed during export'},{status:409})
   paymentTotal=count
-  for(const payment of data??[]){
+  for(const payment of data){
    const key=payment.document_id+'|'+payment.id
    if(!payment.id||!payment.document_id||seenPaymentIds.has(payment.id)||key<=previousPaymentId)return NextResponse.json({error:'Payment pagination changed during export'},{status:409})
    seenPaymentIds.add(payment.id)
    previousPaymentId=key
    payments.push(payment)
   }
-  if((data??[]).length<500)break
+  if(data.length<500)break
  }
  if(paymentTotal!==null&&paymentTotal>50000)return NextResponse.json({error:'Export exceeds 50000 payments; narrow the dataset before exporting'},{status:413})
  if(paymentTotal===null||payments.length!==paymentTotal)return NextResponse.json({error:'Incomplete payment export'},{status:503})
@@ -94,13 +107,12 @@ export async function GET(){
   // Each subtotal can fit in a safe integer while their combination does not.
   // Never start a CSV download when any invoice cannot be reconciled exactly.
   if(invoice&&!Number.isSafeInteger(paidCents+creditCents))return NextResponse.json({error:'Financial settlement total overflow'},{status:422})
-  const gross=grossCents/100
-  const paid=paidCents/100
-  const credits=creditCents/100
   const reconciliation=invoice?reconcileFinanceInvoice(grossCents,paidCents,creditCents,doc.status):null
-  const outstanding=reconciliation?reconciliation.outstandingCents/100:0
-  const overpayment=reconciliation?reconciliation.overpaymentCents/100:0
-  rows.push([doc.id,doc.document_number,doc.kind,doc.status,doc.issue_date,doc.due_date,doc.currency,gross.toFixed(2),paid.toFixed(2),credits.toFixed(2),outstanding.toFixed(2),overpayment.toFixed(2),doc.kind==='sales_invoice'||doc.kind==='purchase_invoice'?(outstanding>0?financialAging(doc.due_date,today):'settled'):'not_applicable',reconciliation?.issues.join('; ')??''])
+  const outstanding=reconciliation?reconciliation.outstandingCents:0
+  const overpayment=reconciliation?reconciliation.overpaymentCents:0
+  const statusIssue=invalidFinanceSettlementIssue(doc.status)
+  const needsReview=statusIssue!==null&&reconciliation?.issues.includes(statusIssue)
+  rows.push([doc.id,doc.document_number,doc.kind,doc.status,doc.issue_date,doc.due_date,doc.currency,financialCsvAmount(grossCents),financialCsvAmount(paidCents),financialCsvAmount(creditCents),financialCsvAmount(outstanding),financialCsvAmount(overpayment),doc.kind==='sales_invoice'||doc.kind==='purchase_invoice'?(needsReview?'needs_review':outstanding>0?financialAging(doc.due_date,today):'settled'):'not_applicable',reconciliation?.issues.join('; ')??''])
  }
  return new NextResponse(financeCsv(rows),{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="administration-finance.csv"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
 }

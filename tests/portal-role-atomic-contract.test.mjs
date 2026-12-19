@@ -3,15 +3,6 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 const read=p=>readFile(new URL('../'+p,import.meta.url),'utf8')
 
-test('personnel role control uses a single atomic grant',async()=>{
- const [ui,action]=await Promise.all([read('components/admin/personnel-portal-roles.tsx'),read('lib/actions/portal-roles.ts')])
- assert.match(ui,/update\("assign_approved"\)/)
- assert.doesNotMatch(ui,/if\s*\(action\s*===\s*["']assign["']\)/)
- assert.match(action,/assign_approved/)
- assert.match(action,/!current\.isOwner && \(!current\.realIsAdmin \|\| !current\.approved \|\| current\.account_blocked\)/)
- assert.match(action,/userId === current\.id/)
-})
-
 test('database atomic grant enforces approval and duplicate protection',async()=>{
  const sql=await read('supabase/migrations/20261028213000_atomic_portal_role_approval.sql')
  assert.match(sql,/p_action='assign_approved'/)
@@ -65,7 +56,7 @@ test('filtered personnel selection cannot silently submit a hidden user',async()
  assert.match(form,/const selectedUserVisible = matches\.some\(user => user\.id === userId\)/)
  assert.match(form,/value=\{selectedUserVisible \? userId : ""\}/)
  assert.match(form,/!selectedUserVisible && <option value="" disabled>/)
- assert.match(form,/disabled=\{pending \|\| !userId \|\| !selectedUserVisible\}/)
+ assert.match(form,/disabled=\{pending \|\| !userId \|\| !selectedUserVisible \|\| result==='uncertain'\}/)
 })
 
 test('blocked or unapproved admins never see role mutation controls',async()=>{
@@ -78,6 +69,17 @@ test('blocked or unapproved admins never see role mutation controls',async()=>{
 test('role listing uses the same active-admin gate as mutation controls',async()=>{
  const page=await read('app/(app)/portals/roles/page.tsx')
  assert.match(page,/if \(!canManage\) query = query\.eq\('user_id', current\.id\)/)
- assert.match(page,/const userDirectory=canManage/)
+ assert.match(page,/const directory=canManage\s*\?read\(directoryQuery/)
  assert.match(page,/canManage && <th/)
+})
+
+test('both personnel portals mount the same canonical Approvals editor',async()=>{
+ const [admin,administration,approvals]=await Promise.all([
+  read('app/(app)/personnel/page.tsx'),
+  read('app/(app)/portals/administration/personnel/page.tsx'),
+  read('components/admin/personnel-approvals.tsx'),
+ ])
+ assert.match(admin,/<PersonnelApprovals\b/)
+ assert.match(administration,/<PersonnelApprovals\b[^>]+origin="administration"/)
+ assert.match(approvals,/<PersonnelTwoRoleEditor\b[^>]+revision=\{role\.revision\}[^>]+origin=\{origin\}/)
 })

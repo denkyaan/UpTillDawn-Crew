@@ -14,7 +14,12 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const before=process.env.UPT_CHAT_SEND_BEFORE==='1'
+const onlineDelivery=process.env.UPT_CHAT_ONLINE_DELIVERY_ONLY==='1'
+const overlap=process.env.UPT_CHAT_REPLAY_OVERLAP_ONLY==='1'
+const blockedUpgrade=process.env.UPT_CHAT_BLOCKED_UPGRADE_ONLY==='1'
 const locales=['nl','fr','en','de']
+const sentStatus={nl:'Verzonden.',fr:'Envoyé.',en:'Sent.',de:'Gesendet.'}
+const unavailableStatus={nl:'Bericht kon niet worden bewaard.',fr:'Le message n’a pas pu être enregistré.',en:'The message could not be saved.',de:'Die Nachricht konnte nicht gespeichert werden.'}
 const queueStatus={nl:'Bericht staat in de wachtrij.',fr:'Le message est en file d’attente.',en:'Message is queued.',de:'Nachricht ist in der Warteschlange.'}
 const channel={id:'f1800831-50e7-4af4-8e38-fe7e905b8ddb',kind:'organization',name:'Algemene chat evenementen',created_at:'2026-01-01T00:00:00Z'}
 const promo={...channel,id:'f1800831-50e7-4af4-8e38-fe7e905b8ddd',name:'Algemene chat promotie'}
@@ -38,7 +43,9 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    const writes=[]
+    const writes=[],deliveries=[]
+    let acceptDelivery=false
+    const entered=Promise.withResolvers(),release=Promise.withResolvers()
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -46,6 +53,14 @@ try{
      if(loc.origin!==db)return r.fulfill({status:404,json:{}})
      const respond=(status,json)=>r.fulfill({status,json,headers})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if((onlineDelivery||overlap)&&key==='upt_send_chat_message_operation_v2'){
+      const input=r.request().postDataJSON()
+      assert.equal(input.p_channel,channel.id)
+      assert.match(input.p_operation,/^[a-f0-9-]{36}$/)
+      deliveries.push([input.p_operation,input.p_body])
+      if(overlap&&deliveries.length===1){entered.resolve();await release.promise}
+      return acceptDelivery?respond(200,'98135eb5-4864-409f-90aa-1bb50c6c0451'):respond(503,{message:'fixture unavailable'})
+     }
      if((method==='POST'&&!loc.pathname.includes('/rpc/'))||['PATCH','DELETE','PUT'].includes(method))writes.push(key)
      let json=key==='upt_current_session_context'?[profile]:
       loc.pathname==='/auth/v1/user'?actor:
@@ -71,6 +86,15 @@ try{
       }
       return response
      }
+    })
+    if(blockedUpgrade)await page.addInitScript(()=>{
+     Object.defineProperty(navigator,'onLine',{configurable:true,value:false})
+     window.fixtureQueueOldVersion=new Promise((resolve,reject)=>{
+      const request=indexedDB.open('uptilldawn-operations',1)
+      request.onerror=()=>reject(request.error)
+      request.onupgradeneeded=()=>request.result.createObjectStore('operations',{keyPath:'id'})
+      request.onsuccess=()=>{window.fixtureOldQueueHandle=request.result;resolve(true)}
+     })
     })
     await page.goto(target,{waitUntil:'domcontentloaded'})
     const compose=page.locator('section textarea[maxlength="4000"]')
@@ -101,7 +125,6 @@ try{
      await switchChannel(0)
      assert.equal(await compose.inputValue(),message,'first channel keeps its own draft in this tab')
     }
-    await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,value:false}))
     const read=()=>page.evaluate(async()=>await new Promise((resolve,reject)=>{
      const request=indexedDB.open('uptilldawn-operations',2)
      request.onerror=()=>reject(request.error)
@@ -113,6 +136,78 @@ try{
       r.onsuccess=()=>{db.close();resolve(r.result)}
      }
     }))
+    if(blockedUpgrade){
+     assert.equal(await page.evaluate(()=>window.fixtureQueueOldVersion),true)
+     const send=page.locator('[data-action="chat-send"]')
+     await send.click()
+     // These selectors measure actual behavior, not an exception timing:
+     // the UI remains usable while the old IndexedDB handle is still open.
+     await page.getByText(unavailableStatus[locale],{exact:true}).waitFor({timeout:5000})
+     assert.equal(await compose.inputValue(),message)
+     assert.equal(await page.getByText(queueStatus[locale],{exact:true}).count(),0)
+     await page.evaluate(()=>window.fixtureOldQueueHandle.close())
+     assert.deepEqual(await read(),[],'previous unconfirmed submission cannot replay when IndexedDB unblocks')
+     await send.click()
+     await page.getByText(queueStatus[locale],{exact:true}).waitFor()
+     const [pending]=await read()
+     assert.equal(pending.payload.body,message)
+     assert.equal((await read()).length,1)
+     assert.deepEqual(writes,[])
+     console.log('PASS blocked offline storage keeps draft and only an explicit retry saves it',locale,width)
+     return
+    }
+    if(overlap){
+     const send=page.locator('[data-action="chat-send"]')
+     await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,value:false}))
+     await send.click()
+     await page.getByText(queueStatus[locale],{exact:true}).waitFor()
+     const [pending]=await read()
+     assert.equal(pending.payload.body,message)
+     acceptDelivery=true
+     await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,value:true});window.dispatchEvent(new Event('online'))})
+     let clear
+     try{await Promise.race([entered.promise,new Promise((_,reject)=>{clear=setTimeout(()=>reject(Error('RECONNECT_DID_NOT_DRAIN')),10000)})])}
+     finally{clearTimeout(clear)}
+     await compose.fill('Fixture stored during reconnect')
+     try{
+      await send.click()
+      const queuedSecond=async()=>(await read()).some(op=>op.payload.body==='Fixture stored during reconnect')
+      for(let i=0;i<80&&!(await queuedSecond());i++)await page.waitForTimeout(25)
+      assert.equal(await queuedSecond(),true)
+     }finally{release.resolve()}
+     await page.getByText(sentStatus[locale],{exact:true}).waitFor()
+     for(let i=0;i<40&&(await read()).length;i++)await page.waitForTimeout(25)
+     assert.deepEqual(await read(),[])
+     assert.equal(deliveries.length,2)
+     assert.deepEqual(deliveries[0],[pending.id,message])
+     assert.equal(deliveries[1][1],'Fixture stored during reconnect')
+     assert.notEqual(deliveries[1][0],pending.id)
+     assert.deepEqual(writes,[])
+     console.log('PASS reconnect drains a second chat without refocus, replay or duplicate',locale,width)
+     return
+    }
+    if(onlineDelivery){
+     assert.equal(await page.evaluate(()=>navigator.onLine),true)
+     const send=page.locator('[data-action="chat-send"]')
+     await send.click()
+     await page.getByText(queueStatus[locale],{exact:true}).waitFor()
+     assert.equal(await page.getByText(sentStatus[locale],{exact:true}).count(),0)
+     const [pending]=await read()
+     assert.equal(pending.payload.body,message)
+     assert.equal(await compose.inputValue(),'')
+     assert.ok(deliveries.length>=1)
+     assert.ok(deliveries.every(([id,body])=>id===pending.id&&body===message))
+     acceptDelivery=true
+     await compose.fill('Fixture subsequent message')
+     await send.click()
+     await page.getByText(sentStatus[locale],{exact:true}).waitFor()
+     assert.ok(deliveries.filter(([,body])=>body===message).every(([id])=>id===pending.id))
+     assert.ok(deliveries.some(([id,body])=>id!==pending.id&&body==='Fixture subsequent message'))
+     assert.deepEqual(writes,[])
+     console.log('PASS online chat shows queued until confirmed, with stable operation ID',locale,width)
+     return
+    }
+    await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,value:false}))
     if(!before){
      await page.evaluate(()=>{window.fixtureAbortChat=true})
      const send=page.locator('[data-action="chat-send"]')

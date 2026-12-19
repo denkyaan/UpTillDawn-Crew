@@ -1,3 +1,4 @@
+import {addressRpc} from './fixtures/address-rpc.mjs'
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
@@ -12,7 +13,7 @@ import {report} from "../scripts/legacy-route-audit.mjs"
 const origin="https://uptilldawn-modern-main.uptilldawn.workers.dev"
 const qa=MAIN_QA_PROJECT
 const env={SUPABASE_URL:qa,SUPABASE_ANON_KEY:"sb_publishable_fixture"}
-const signed={rpc:async name=>({data:name==="upt_is_approved"?true:{allowed:true},error:null})}
+const signed={rpc:addressRpc(async name=>({data:name==="upt_is_approved"?true:{allowed:true},error:null}))}
 const req=q=>new Request(origin+"/api/geocode/autocomplete?q="+encodeURIComponent(q))
 function action(id){
  const body=new FormData();body.set("_id","synthetic-not-a-registered-action");body.set("_args","[]")
@@ -50,8 +51,8 @@ test("provider credential RPC is scoped, exact QA only, never falls back to HTTP
 test("approval, throttle and query length are checked before accessing the private Geoapify key",async()=>{
  let calls=0
  const key=async()=>{calls++;throw Error("configuration unavailable")}
- const blocked={rpc:async()=>({data:false,error:null})}
- const limited={rpc:async name=>({data:name==="upt_is_approved"?true:{allowed:false,retry_after:5},error:null})}
+ const blocked={rpc:addressRpc(async()=>({data:false,error:null}))}
+ const limited={rpc:addressRpc(async name=>({data:name==="upt_is_approved"?true:{allowed:false,retry_after:5},error:null}))}
  assert.equal((await nativeGeoapifyAutocompleteResponse(blocked,req("Leuven"),key)).status,403)
  assert.equal((await nativeGeoapifyAutocompleteResponse(limited,req("Leuven"),key)).status,429)
  assert.equal((await nativeGeoapifyAutocompleteResponse(signed,req("L"),key)).status,200)

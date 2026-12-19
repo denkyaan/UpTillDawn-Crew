@@ -41,12 +41,11 @@ test('multipart parser rejects invalid bodies and unsupported encoding before si
 })
 
 test('both native and hydrated login APIs enforce streaming bounds before authentication',()=>{
- for(const route of [portalLogin]){
-  assert.match(route,/readBoundedFormData\(request,16_384\)/)
+ for(const [route,allowEncoded,signIn] of [[portalLogin,false,'await signIn(form)'],[adminLogin,true,'signInWithPassword']]){
+  const gate='withRequestDeadline(8_000,signal=>readBoundedFormData(request,16_384,'+allowEncoded+',signal),request.signal)'
+  assert.ok(route.includes(gate))
+  assert.ok(route.indexOf(gate)<route.indexOf(signIn))
   assert.doesNotMatch(route,/await request\.formData\(\)/)
  }
- assert.ok(portalLogin.indexOf('readBoundedFormData(request,16_384)')<portalLogin.indexOf('await signIn(form)'))
- assert.ok(adminLogin.includes('readBoundedFormData(request,16_384,true)'))
- assert.ok(adminLogin.indexOf('readBoundedFormData(request,16_384,true)')<adminLogin.indexOf('signInWithPassword'))
  assert.match(adminLogin,/authRequestOrigin\(request,process\.env\.NEXT_PUBLIC_APP_URL\)/)
 })

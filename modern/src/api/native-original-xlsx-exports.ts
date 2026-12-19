@@ -1,3 +1,5 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {administrativeExportAccess} from "../../../lib/administration/export-access.ts"
 import {workHoursExportShifts} from "../../../lib/work-hours-export-shifts.ts"
 // Native extraction of the ORIGINAL /api/uptilldawn/{export,sales-export}
 // browser endpoints. The source's signed admin RPCs, workbook columns, sheets,
@@ -25,11 +27,9 @@ const date=(value:unknown)=>new Date(str(value))
 const get=(row:Row,key:string)=>row[key]
 const MAX_SOURCE_ROWS=36000
 
-async function authorizedAdmin(db:SupabaseClient,userId:string):Promise<boolean>{
- const [approved,admin]=await Promise.all([
-  db.rpc("upt_is_approved"),db.rpc("upt_is_admin",{uid:userId})
- ])
- return !approved.error&&!admin.error&&approved.data===true&&admin.data===true
+async function exportAccessFailure(db:SupabaseClient,userId:string,signal?:AbortSignal):Promise<Response|null>{
+ const access=await administrativeExportAccess(()=>db.rpc("upt_is_approved"),()=>db.rpc("upt_is_admin",{uid:userId}),signal)
+ return access==="allowed"?null:access==="denied"?fail("Geen toegang.",403):fail("Toegangscontrole tijdelijk niet beschikbaar.",503)
 }
 
 function download(sheets:Sheet[],name:string){
@@ -45,32 +45,39 @@ function download(sheets:Sheet[],name:string){
 }
 
 export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:string):Promise<Response>{
- if(!await authorizedAdmin(db,userId))return fail("Geen toegang.",403)
+ try{return await withRequestDeadline(27_000,signal=>salesXlsx(db,request,userId,signal),request.signal)}
+ catch{return fail("Salesexport kon niet volledig worden geladen.",503)}
+}
+async function salesXlsx(db:SupabaseClient,request:Request,userId:string,signal:AbortSignal){
+ const accessFailure=await exportAccessFailure(db,userId,signal)
+ if(accessFailure)return accessFailure
  const scope=salesExportScope(new URL(request.url).searchParams)
  if(!scope)return fail("Ongeldig evenement of werkplek.",400)
  const {eventId,workplaceId}=scope
  const desk=workplaceId?await confirmedSalesExportDesk(eventId,workplaceId,()=>
-  db.from("workplaces").select("id,event_id,name").eq("event_id",eventId).eq("id",workplaceId).maybeSingle()
+  db.from("workplaces").select("id,event_id,name").eq("event_id",eventId).eq("id",workplaceId).retry(false).abortSignal(signal).maybeSingle()
  ).catch(()=>undefined):null
  if(workplaceId&&!desk)return desk===undefined?fail("Werkplek kon niet worden gecontroleerd.",503):fail("Werkplek niet beschikbaar.",404)
+ signal.throwIfAborted()
  const deskArgs=workplaceId?{p_workplace:workplaceId}:{}
  const salePages=(table:string,selection:string,order:"id"|"created_at"|"workplace_id")=>readSalesExportPages<Row>((from,to)=>{
   const scoped=db.from(table).select(selection,{count:"exact"}).eq("event_id",eventId)
   const query=(workplaceId?scoped.eq("workplace_id",workplaceId):scoped).order(order)
-  return (order==="created_at"?query.order("id"):query).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
+  return (order==="created_at"?query.order("id"):query).retry(false).abortSignal(signal).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
  },row=>row?.[order==="workplace_id"?"workplace_id":"id"])
  let event:Row,tx:Row[],workplaces:Row[],staff:Map<string,string>,own:Cell[][],corrections:Cell[][],byWorkplace:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
  try{
   const results=await Promise.all([
-   db.from("events").select("id,name,start_at,end_at").eq("id",eventId).single(),
+   db.from("events").select("id,name,start_at,end_at").eq("id",eventId).retry(false).abortSignal(signal).single(),
    salePages("sales_transactions","*","created_at"),
    salePages("sales_registers","*","workplace_id"),
    desk?Promise.resolve([desk]):salePages("workplaces","id,name","id"),
-   db.rpc("upt_own_register_admin_report",{p_event:eventId,...deskArgs})
+   db.rpc("upt_own_register_admin_report",{p_event:eventId,...deskArgs}).retry(false).abortSignal(signal)
   ])
+  signal.throwIfAborted()
   const [evt,transactions,cash,posts,ownResult]=results
-  const ownReport=ownResult.error===null?await ownRegisterExport(ownResult.data,eventId,(after,signal)=>
-   db.rpc("upt_own_register_admin_review_page",{p_event:eventId,...deskArgs,p_after_case:after}).abortSignal(signal),request.signal,workplaceId):null
+  const ownReport=ownResult.error===null?await ownRegisterExport(ownResult.data,eventId,(after,attempt)=>
+   db.rpc("upt_own_register_admin_review_page",{p_event:eventId,...deskArgs,p_after_case:after}).retry(false).abortSignal(attempt),signal,workplaceId):null
   if(!ownReport||evt.error||!evt.data)throw Error("data_unavailable")
   if(transactions.length+cash.length+posts.length>MAX_SOURCE_ROWS)throw Error("source_too_large")
   corrections=ownReport.corrections
@@ -81,7 +88,8 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
    index>=4&&index<=7&&typeof cell==="number"&&ownRegisterMoneyColumns.some(i=>i===column+1)?{value:cell,style:1}:cell))
   const calculated=legacySalesCloseout(transactions,cash,eventId,workplaceId)
   if(evt.data.id!==eventId||!calculated)throw Error("data_unavailable")
-  staff=await exportSellerNames(transactions,ids=>db.rpc("upt_admin_personnel_details_v2").select("id,full_name").in("id",ids))
+  signal.throwIfAborted()
+  staff=await exportSellerNames(transactions,ids=>db.rpc("upt_admin_personnel_details_v2").select("id,full_name").in("id",ids).retry(false).abortSignal(signal))
   closeout=calculated;event=evt.data as Row;tx=transactions;workplaces=posts
  }catch{return fail("Salesexport kon niet volledig worden geladen.",503)}
  const names=new Map(workplaces.map(row=>[str(row.id),str(row.name)]))
@@ -123,6 +131,7 @@ export async function nativeSalesXlsx(db:SupabaseClient,request:Request,userId:s
  summary.push([])
  for(const [label,cents] of legacyRefundSummary(net))summary.push([label,{value:money(cents),style:1}])
  if(desk)summary.push(["Bereik: alleen deze werkplek",desk.name,desk.id])
+ signal.throwIfAborted()
  return download([
   {name:"Transacties",rows,widths:[25,28,24,28,14,14,10,14,14,16,24,36,29],
    boldRows:[1],freezeHeader:true,autoFilter:"A1:M1"},
@@ -149,8 +158,14 @@ const exportTables=[
  ["task_assignments","*","id"]
 ] as const
 
-export async function nativeWorkSessionsXlsx(db:SupabaseClient,userId:string):Promise<Response>{
- if(!await authorizedAdmin(db,userId))return fail("Geen toegang.",403)
+export async function nativeWorkSessionsXlsx(db:SupabaseClient,userId:string,parent?:AbortSignal):Promise<Response>{
+ try{return await withRequestDeadline(27_000,signal=>workSessionsXlsx(db,userId,signal),parent)}
+ catch{return fail("Exportgegevens konden niet volledig worden geladen.",503)}
+}
+
+async function workSessionsXlsx(db:SupabaseClient,userId:string,signal:AbortSignal){
+ const accessFailure=await exportAccessFailure(db,userId,signal)
+ if(accessFailure)return accessFailure
  const read=hoursExportReader(),tables=new Map<string,Row[]>()
  try{
   // Three source reads concurrently: avoid launching 13 full-table
@@ -158,12 +173,14 @@ export async function nativeWorkSessionsXlsx(db:SupabaseClient,userId:string):Pr
   for(let i=0;i<exportTables.length;i+=3){
    const batch=exportTables.slice(i,i+3)
    const loaded=await Promise.all(batch.map(([table,columns,order])=>read<Row>((from,to)=>{
+    signal.throwIfAborted()
     const source=table==="profiles"
      ?db.rpc("upt_visible_operational_profiles",undefined,{get:true,count:"exact"}).select(columns)
      :db.from(table).select(columns,{count:"exact"})
     const query=source.order(order)
-    return (order==="started_at"?query.order("id"):query).range(from,to) as unknown as PromiseLike<{data:Row[]|null;error:unknown;count:number|null}>
+    return (order==="started_at"?query.order("id"):query).range(from,to).retry(false).abortSignal(signal) as unknown as PromiseLike<{data:Row[]|null;error:unknown;count:number|null}>
    })))
+   signal.throwIfAborted()
    batch.forEach((row,j)=>tables.set(row[0],loaded[j]))
   }
  }catch{return fail("Exportgegevens konden niet volledig worden geladen.",503)}
@@ -227,7 +244,9 @@ export async function nativeWorkSessionsXlsx(db:SupabaseClient,userId:string):Pr
  // Source audit is mandatory: never expose downloaded timesheets when the
  // original audit RPC could not attest that an admin exported the records.
  try{
-  const {error}=await db.rpc("upt_audit_export")
+  signal.throwIfAborted()
+  const {error}=await db.rpc("upt_audit_export").retry(false).abortSignal(signal)
+  signal.throwIfAborted()
   if(error)return fail("Export kon niet worden geaudit.",503)
  }catch{return fail("Export kon niet worden geaudit.",503)}
  return new Response(bytes.buffer as ArrayBuffer,{headers:{

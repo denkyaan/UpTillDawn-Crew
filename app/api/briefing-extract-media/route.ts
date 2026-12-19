@@ -1,8 +1,9 @@
-import {canImportBriefing} from '@/lib/briefing-session'
+import {briefingAccessUnavailable,readBriefingAccess} from '@/lib/briefing-session'
 import { inflateRawSync } from 'node:zlib'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/crew-server'
 import { validateUploadSecurity } from '@/lib/upload-security'
+import {briefingUploadInterrupted,readBriefingUpload} from '@/lib/briefing-upload-form'
 
 export const runtime = 'nodejs'
 const MAX_FILE_SIZE = 20 * 1024 * 1024
@@ -52,10 +53,24 @@ function extract(buffer:Buffer,entry:ZipEntry){
 function safeName(name:string,index:number){const raw=name.split('/').pop()||`afbeelding-${index+1}`;return raw.replace(/[^a-zA-Z0-9._-]/g,'_').slice(-120)}
 
 export async function POST(request:Request){
- const supabase=await createClient();const {data:{user}}=await supabase.auth.getUser();if(!user)return NextResponse.json({error:'Niet ingelogd.'},{status:401})
- const session=await supabase.rpc('upt_current_session_context')
- if(session.error||!canImportBriefing(user.id,session.data))return NextResponse.json({error:'Geen toegang.'},{status:403})
- const form=await request.formData(),file=form.get('file');if(!(file instanceof File))return NextResponse.json({error:'Geen bestand ontvangen.'},{status:400})
+ try{
+  const supabase=await createClient()
+  const {data:{user},error}=await supabase.auth.getUser()
+  if(error&&(error.status??0)>=500)throw error
+  if(!user)return NextResponse.json({error:'Niet ingelogd.'},{status:401})
+  const access=await readBriefingAccess(user.id,()=>supabase.rpc('upt_current_session_context'),request.signal)
+  if(access==='unavailable')return NextResponse.json({error:briefingAccessUnavailable},{status:503})
+  if(access!=='allowed')return NextResponse.json({error:'Geen toegang.'},{status:403})
+ }catch{return NextResponse.json({error:briefingAccessUnavailable},{status:503})}
+ let form:FormData
+ try{form=await readBriefingUpload(request,MAX_FILE_SIZE+131072)}
+ catch(error){
+  const interrupted=briefingUploadInterrupted(request,error)
+  if(interrupted)return NextResponse.json(interrupted,{status:408,headers:{'Cache-Control':'private, no-store'}})
+  return NextResponse.json({error:'Ongeldig of te groot briefingbestand.'},{
+  status:error instanceof Error&&error.message==='too_large'?413:400
+ })}
+ const file=form.get('file');if(!(file instanceof File))return NextResponse.json({error:'Geen bestand ontvangen.'},{status:400})
  const prefix=OFFICE_TYPES.get(file.type);if(!prefix)return NextResponse.json({images:[]})
  if(file.size<=0||file.size>MAX_FILE_SIZE)return NextResponse.json({error:'Bestand is leeg of groter dan 20 MB.'},{status:400})
  try{await validateUploadSecurity(file)}catch{return NextResponse.json({error:'Ongeldig of onveilig briefingbestand.'},{status:400})}

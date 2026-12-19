@@ -6,7 +6,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {buildContractDocument,type ContractDocument} from "../../../lib/administration/contract-document.ts"
 import {renderContractPrintHtml} from "../../../lib/administration/contract-print.ts"
 
-import {isContractArchivePath,CONTRACT_ARCHIVE_BUCKET} from "../../../lib/administration/contract-archive.ts"
+import {isContractArchivePath,CONTRACT_ARCHIVE_BUCKET,readContractArchiveObject,contractArchiveDownloadError} from "../../../lib/administration/contract-archive.ts"
 
 function canonicalContractBytes(document:ContractDocument):Uint8Array{
  const ordered={
@@ -33,14 +33,9 @@ async function contractSha256(document:ContractDocument):Promise<string>{
 }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const missing=()=>new Response("Not found",{status:404,headers:{"Cache-Control":"private, no-store"}})
-const archiveUnavailable=()=>new Response("Contract archive unavailable",{status:404,headers:{"Cache-Control":"no-store"}})
-async function readArchiveBytes(db:SupabaseClient,path:string):Promise<Uint8Array>{
+async function readArchiveBytes(db:SupabaseClient,path:string,signal?:AbortSignal):Promise<Uint8Array>{
  if(!isContractArchivePath(path))throw Error("Invalid contract archive path")
- const {data,error}=await db.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path)
- if(error||!data)throw Error("Contract archive download failed")
- const bytes=new Uint8Array(await data.arrayBuffer())
- if(bytes.byteLength===0||bytes.byteLength>15*1024*1024)
-  throw Error("Contract archive file size invalid")
+ const bytes=await readContractArchiveObject(deadline=>db.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path,{},{signal:deadline}),signal)
  const body=new TextDecoder("latin1").decode(bytes.slice(-1024))
  if(new TextDecoder().decode(bytes.slice(0,5))!=="%PDF-"||
   bytes.byteLength<10||!/%%EOF\s*$/.test(body))
@@ -53,34 +48,40 @@ async function readArchiveBytes(db:SupabaseClient,path:string):Promise<Uint8Arra
  return bytes
 }
 export async function nativeArtistContractArchive(
- db:SupabaseClient,request:Request,id:string,versionId:string
+ db:SupabaseClient,request:Request,id:string,versionId:string,signal?:AbortSignal
 ):Promise<Response>{
  if(!uuid.test(id)||!uuid.test(versionId))return missing()
- const {data:version,error}=await db.from("admin_artist_agreement_versions")
+ const query=db.from("admin_artist_agreement_versions")
   .select("id,version_number,approved_at")
-  .eq("id",versionId).eq("booking_id",id).maybeSingle()
- if(error||!version?.approved_at)return missing()
+  .eq("id",versionId).eq("booking_id",id)
+ const {data:version,error}=await (signal?query.retry(false).abortSignal(signal):query).maybeSingle()
+ if(signal?.aborted)return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
+ if(error&&error.code!=="42501")return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
+ if(error||!version?.approved_at||version.id!==versionId.toLowerCase())return missing()
  const path=new URL(request.url).searchParams.get("path")
  if(!path||!isContractArchivePath(path))return missing()
  const prefix="artist/"+versionId+"/v"+version.version_number+"/"
  if(!path.startsWith(prefix)||!path.endsWith(".pdf"))return missing()
  try{
-  const bytes=await readArchiveBytes(db,path)
+  const bytes=await readArchiveBytes(db,path,signal)
   return new Response(Uint8Array.from(bytes).buffer,{headers:{
    "Content-Type":"application/pdf",
    "Content-Disposition":'attachment; filename="agreement-'+version.version_number+'.pdf"',
    "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"
   }})
- }catch{return archiveUnavailable()}
+ }catch(error){return contractArchiveDownloadError(error)}
 }
 export async function nativeArtistContractPrint(
- db:SupabaseClient,id:string,versionId:string,issuerEmail?:string
+ db:SupabaseClient,id:string,versionId:string,issuerEmail?:string,signal?:AbortSignal
 ):Promise<Response>{
  if(!uuid.test(id)||!uuid.test(versionId))return missing()
- const {data:version,error}=await db.from("admin_artist_agreement_versions")
+ const query=db.from("admin_artist_agreement_versions")
   .select("id,version_number,snapshot,approved_at")
-  .eq("id",versionId).eq("booking_id",id).maybeSingle()
- if(error||!version?.approved_at)return missing()
+  .eq("id",versionId).eq("booking_id",id)
+ const {data:version,error}=await (signal?query.retry(false).abortSignal(signal):query).maybeSingle()
+ if(signal?.aborted)return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
+ if(error&&error.code!=="42501")return Response.json({error:"contract_read_unavailable"},{status:503,headers:{"Cache-Control":"private, no-store"}})
+ if(error||!version?.approved_at||version.id!==versionId.toLowerCase())return missing()
  const snapshot:unknown=version.snapshot
  if(!snapshot||typeof snapshot!=="object"||Array.isArray(snapshot))return missing()
  const values=snapshot as Record<string,unknown>

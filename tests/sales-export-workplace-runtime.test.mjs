@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {createRequire} from 'node:module'
-import {resolve} from 'node:path'
-import {build} from 'esbuild'
+import {registerHooks} from 'node:module'
+import {existsSync} from 'node:fs'
 import ExcelJS from 'exceljs'
 import {nativeSalesXlsx} from '../modern/src/api/native-original-xlsx-exports.ts'
 
@@ -31,8 +30,14 @@ const transactions=[tx('one',post,'sale',1400),tx('two',post,'refund',200),tx('t
 const registers=[{event_id:event,workplace_id:post,opening_cash_cents:500},{event_id:event,workplace_id:sibling,opening_cash_cents:800}]
 const state=(mode='normal')=>{
  const observations=[]
- const db={auth:{getUser:async()=>({data:{user:mode==='anonymous'?null:{id:actor}}})},
-  async rpc(name,input){
+ let release,started
+ const stalled=new Promise(resolve=>{started=resolve})
+ const hold=signal=>new Promise(resolve=>{release=resolve;started(signal)})
+ const db={auth:{getUser:async()=>({data:{user:mode==='anonymous'?null:{id:actor}},error:mode==='session_failed'?{message:'fixture session unavailable'}:null})},
+  rpc(name,input){
+   const read=(async()=>{
+   if(name==='upt_is_admin'&&mode==='access_error')throw new Error('Fixture interrupted')
+   if(name==='upt_is_admin'&&mode==='access_malformed')return {data:{},error:null}
    if(name==='upt_is_approved'||name==='upt_is_admin')return {data:mode!=='denied',error:null}
    observations.push([name,input])
    assert.equal(name,'upt_own_register_admin_report')
@@ -52,16 +57,23 @@ const state=(mode='normal')=>{
    }
    if(mode==='not_active')data={status:'not_active'}
    return {data,error:null}
+   })()
+   return Object.assign(read,{
+    retry(value){assert.equal(value,false);return this},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+   })
   },
   from(table){
    let rows=table==='events'?[{id:event,name:'Scoped event',start_at:instant,end_at:instant}]:
     table==='workplaces'?places:table==='sales_transactions'?transactions:registers
    const clauses=[]
+   let readSignal
    const request={select:()=>request,eq(column,value){clauses.push([column,value]);rows=rows.filter(row=>row[column]===value);return request},
-    order:()=>request,async single(){return {data:rows[0]??null,error:null}},
-    async maybeSingle(){observations.push(['confirm',...clauses]);return mode==='place_down'?{data:null,error:{code:'timeout'}}:{data:rows[0]??null,error:null}},
+    order:()=>request,retry(value){assert.equal(value,false);return request},abortSignal(next){readSignal=next;return request},async single(){return {data:rows[0]??null,error:null}},
+    async maybeSingle(){observations.push(['confirm',...clauses]);if(mode==='stall-place')await hold(readSignal);return mode==='place_down'?{data:null,error:{code:'timeout'}}:{data:rows[0]??null,error:null}},
     async range(from,to){
      observations.push([table,...clauses])
+     if(mode==='stall-sales'&&table==='sales_transactions')await hold(readSignal)
      let result=rows
      if(mode==='bad_sales_scope'&&table==='sales_transactions')result=[transactions[2]]
      if(mode==='bad_cash_scope'&&table==='sales_registers')result=[registers[1]]
@@ -70,21 +82,29 @@ const state=(mode='normal')=>{
     }}
    return request
   }}
- return {db,observations}
+ return {db,observations,stalled,release:()=>release?.()}
 }
 
-const {outputFiles}=await build({
- entryPoints:['app/api/uptilldawn/sales-export/route.ts'],platform:'node',bundle:true,format:'cjs',write:false,
- external:['exceljs','next/server','zod'],plugins:[{name:'workplace-fixture',setup(b){
-  b.onResolve({filter:/^@\/lib\/supabase\/crew-server$/},()=>({namespace:'workplace-fixture',path:'mock'}))
-  b.onLoad({filter:/.*/,namespace:'workplace-fixture'},()=>({contents:'export const createClient=async()=>globalThis.__scopedExportFixture'}))
-  b.onResolve({filter:/^@\//},arg=>b.resolve(resolve(arg.path.slice(2)),{kind:arg.kind,resolveDir:process.cwd()}))
- }}],
-})
-const mod={exports:{}}
-new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
+const source=new URL('../app/api/uptilldawn/sales-export/route.ts',import.meta.url)
+const libRoot=new URL('../lib/',import.meta.url).href
+const hooks=registerHooks({resolve(id,context,next){
+ const parent=context.parentURL??''
+ if(parent===source.href||parent.startsWith(libRoot)){
+  if(id==='@/lib/supabase/crew-server')return {
+   url:'data:text/javascript,export const createClient=async()=>globalThis.__scopedExportFixture',shortCircuit:true,
+  }
+  if(id==='next/server')return next('next/server.js',context)
+  if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',libRoot).href,context)
+  if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)){
+   const candidate=new URL(id+'.ts',parent)
+   if(existsSync(candidate))return next(candidate.href,context)
+  }
+ }
+ return next(id,context)
+}})
+const {GET}=await import(source.href).finally(()=>hooks.deregister())
 const readers={
- Next:async(db,request)=>{globalThis.__scopedExportFixture=db;try{return await mod.exports.GET(request)}finally{delete globalThis.__scopedExportFixture}},
+ Next:async(db,request)=>{globalThis.__scopedExportFixture=db;try{return await GET(request)}finally{delete globalThis.__scopedExportFixture}},
  Main:(db,request)=>nativeSalesXlsx(db,request,actor),
 }
 
@@ -137,5 +157,46 @@ for(const [runtime,read] of Object.entries(readers)){
   const result=await read(db,mkRequest())
   assert.equal(result.status,503)
   assert.equal(result.headers.get('content-disposition'),null)
+ })
+}
+
+test('Next XLSX does not open a sales export when the session was not confirmed',async()=>{
+ const {db,observations}=state('session_failed')
+ const response=await readers.Next(db,mkRequest())
+ assert.equal(response.status,401)
+ assert.equal(response.headers.get('content-disposition'),null)
+ assert.deepEqual(observations,[])
+})
+
+for(const [runtime,read] of Object.entries(readers))test(runtime+' sales export never downloads after an uncertain access check',async()=>{
+ for(const mode of ['access_error','access_malformed']){
+  const {db,observations}=state(mode)
+  const response=await read(db,mkRequest())
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.deepEqual(observations,[])
+ }
+})
+
+for(const [runtime,read] of Object.entries(readers))for(const mode of ['stall-place','stall-sales']){
+ test(runtime+' sales workbook stops on '+mode+' without downloading or starting further work',async t=>{
+  const {db,observations,stalled,release}=state(mode)
+  const controller=new AbortController()
+  if(mode==='stall-sales')t.mock.timers.enable({apis:['setTimeout']})
+  let settled=false
+  const pending=read(db,new Request(mkRequest(),{signal:controller.signal})).then(x=>{settled=true;return x})
+  const signal=await stalled
+  if(mode==='stall-place')controller.abort()
+  else t.mock.timers.tick(27_000)
+  await new Promise(setImmediate)
+  const early=settled
+  release()
+  const response=await pending
+  assert.equal(early,true,'Do not wait for the pending literal')
+  assert.equal(signal?.aborted,true)
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('content-disposition'),null)
+  if(mode==='stall-place')assert.deepEqual(observations.map(row=>row[0]),['confirm'])
+  else assert.equal(observations.filter(row=>row[0]==='sales_transactions').length,1)
  })
 }

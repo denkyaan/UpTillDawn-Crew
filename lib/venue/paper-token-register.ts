@@ -8,6 +8,12 @@ const integerAmount=(number:unknown):number is number=>
  typeof number==='number'&&Number.isSafeInteger(number)&&number>0&&number<=maxOrderCents
 
 export type TokenSettings={voucherCents:number;vouchersPerStrip:number;allowHalf:boolean;minimumCents:number;amounts:readonly number[]}
+export type TokenSettingsWithCup=TokenSettings & {ecoCupCents?:number}
+export function sameTokenTariff(saved:TokenSettingsWithCup,expected:TokenSettingsWithCup):boolean{
+ return saved.voucherCents===expected.voucherCents&&saved.vouchersPerStrip===expected.vouchersPerStrip&&
+  saved.allowHalf===expected.allowHalf&&saved.minimumCents===expected.minimumCents&&saved.ecoCupCents===expected.ecoCupCents&&
+  saved.amounts.length===expected.amounts.length&&saved.amounts.every((amount,index)=>amount===expected.amounts[index])
+}
 export type TokenBasket=readonly number[]
 export const tokenBasketFor=(amounts:readonly number[]):TokenBasket=>amounts.map(()=>0)
 export const emptyTokenBasket:TokenBasket=tokenBasketFor(standardTokenAmounts)
@@ -80,7 +86,8 @@ export function tokenQuote(settings:TokenSettings,basket:TokenBasket){
  if(typeof allowHalf!=='boolean'||!validStripSize(vouchersPerStrip)||!integerAmount(voucherCents)||!integerAmount(minimumCents)||!validTokenAmounts(amounts)||
    basket.length!==amounts.length||[...basket].some(n=>!Number.isSafeInteger(n)||n<0))return {status:'invalid' as const,totalCents:0,vouchers:null}
  const totalCents=basket.reduce((sum,n,i)=>sum+n*amounts[i],0)
- if(!Number.isSafeInteger(totalCents)||totalCents>maxOrderCents)return {status:'limit' as const,totalCents:0,vouchers:null}
+ if(!Number.isSafeInteger(totalCents)||totalCents>Math.min(maxOrderCents,voucherCents*maxTokenOrderVouchers)||
+   basket.some(n=>n>maxTokenTileQuantity))return {status:'limit' as const,totalCents:0,vouchers:null}
  // Tokens sells whole vouchers only. allowHalf controls how the bar accepts paper.
  const vouchers=totalCents%voucherCents===0?totalCents/voucherCents:null
  if(totalCents<minimumCents)return {status:'below-minimum' as const,totalCents,vouchers}

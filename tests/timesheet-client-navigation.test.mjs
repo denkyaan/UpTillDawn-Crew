@@ -9,7 +9,7 @@ test('timesheet mutations refresh route data without resetting the entire portal
 })
 test('timesheet mutations block repeated or ambiguous writes until an exact refresh',()=>{
  assert.match(ui,/if\(latest.current!==attempt\|\|pending\|\|request.current\)return/)
- assert.match(ui,/observed.status===attempt.before/)
+ assert.match(ui,/confirmsTimesheetAction\(observed,attempt.sheetId,eventId,attempt.actorId,attempt.expected\)/)
  assert.match(ui,/update\('uncertain'\)/)
  assert.match(ui,/role="status" aria-live="polite"/)
  assert.match(ui,/phase==='uncertain'\?'alert':'status'/)

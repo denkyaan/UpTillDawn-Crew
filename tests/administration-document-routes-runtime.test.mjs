@@ -1,0 +1,223 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {readFile} from 'node:fs/promises'
+import {nativeBriefingMediaExtract} from '../modern/src/api/native-briefing-media.ts'
+import {nativeOriginalBriefingAnalyze} from '../modern/src/api/native-original-briefing-analysis.ts'
+
+const ocrRoute=new URL('../app/api/administration/ocr/route.ts',import.meta.url).href
+const mediaRoute=new URL('../app/api/briefing-extract-media/route.ts',import.meta.url).href
+const analysisRoute=new URL('../app/api/briefing-analyze/route.ts',import.meta.url).href
+const slot=Symbol.for('upt.administration.document.routes.fixture')
+const doubles={
+ '@/lib/administration/access':'administrationAccess,sameOrigin',
+ '@/lib/supabase/crew-server':'createClient',
+}
+const hook=registerHooks({resolve(id,ctx,next){
+ if([ocrRoute,mediaRoute,analysisRoute].includes(ctx.parentURL)){
+  if(id==='next/server')return next('next/server.js',ctx)
+  if(doubles[id])return {shortCircuit:true,url:'data:text/javascript,'+
+   encodeURIComponent(doubles[id].split(',').map(name=>
+    'export const '+name+'=(...args)=>globalThis[Symbol.for("upt.administration.document.routes.fixture")].'+name+'(...args)').join(';'))}
+  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
+ }
+ return next(id,ctx)
+}})
+const [{POST:ocr},{POST:media},{POST:analysis}]=await Promise.all([import(ocrRoute),import(mediaRoute),import(analysisRoute)]).finally(()=>hook.deregister())
+const origin='https://office.fixture.invalid'
+const ocrPath='/api/administration/ocr'
+const mediaPath='/api/briefing-extract-media'
+const user='84000000-0000-4000-8000-000000000001'
+const key='local-fixture-never-a-real-key'
+const sheetType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9lzzkAAAAASUVORK5CYII=','base64')
+const pdf='%PDF-1.4\n%%EOF'
+const workbook=await readFile(new URL('../modern/tests/fixtures/briefing-with-pixel.xlsx',import.meta.url))
+const request=(path,body,extra={})=>new Request(origin+path,{
+ method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin',...extra},body,
+})
+function file(name,body,type,language){
+ const form=new FormData()
+ form.set('file',new File([body],name,{type}))
+ if(language!==undefined)form.set('language',language)
+ return form
+}
+const pic=language=>request(ocrPath,file('local.png',png,'image/png',language))
+const sheet=()=>request(mediaPath,file('local.xlsx',workbook,sheetType))
+const ok=(payload,status=200)=>Response.json(payload,{status})
+async function expectJson(response,status,body){
+ assert.equal(response.status,status)
+ assert.deepEqual(await response.json(),body)
+}
+function fixture(t,opts={}){
+ const calls=[]
+ const actor={id:user,approved:true,account_blocked:false,effective_role:'responsible_lead'}
+ globalThis[slot]={
+  administrationAccess:async()=>opts.access??{ok:true,user:{id:user}},
+  sameOrigin:req=>req.headers.get('origin')===origin,
+  createClient:async()=>({
+   auth:{getUser:async()=>({data:{user:opts.anonymous?null:{id:user}}})},
+   rpc:async(name)=>{
+    assert.equal(name,'upt_current_session_context')
+    if(opts.sessionFailure==='throw')throw Error('Local session transport interruption')
+    if(opts.sessionFailure==='error')return {data:null,error:{message:'Local session unavailable'}}
+    return {data:Object.hasOwn(opts,'session')?opts.session:[actor],error:null}
+   },
+  }),
+ }
+ t.after(()=>delete globalThis[slot])
+ const old=process.env.CLOUDMERSIVE_OCR_API_KEY
+ if(opts.unconfigured)delete process.env.CLOUDMERSIVE_OCR_API_KEY
+ else process.env.CLOUDMERSIVE_OCR_API_KEY=key
+ t.after(()=>{if(old===undefined)delete process.env.CLOUDMERSIVE_OCR_API_KEY;else process.env.CLOUDMERSIVE_OCR_API_KEY=old})
+ t.mock.method(globalThis,'fetch',async (input,settings)=>{
+  const url=new URL(input)
+  assert.equal(url.origin,'https://api.cloudmersive.com')
+  assert.equal(settings.headers.Apikey,key)
+  assert.equal(settings.cache,'no-store')
+  assert.ok(settings.signal instanceof AbortSignal)
+  const index=calls.push({url,settings})-1
+  assert.ok(index<(opts.responses?.length??0),'no real or extra provider requests')
+  const result=opts.responses[index]
+  if(result instanceof Error)throw result
+  return result
+ })
+ return calls
+}
+test('Next briefing confirms an actual valid workbook extraction matches Main Worker without provider traffic',async t=>{
+ const calls=fixture(t)
+ const expected={images:[{name:'image1.png',mimeType:'image/png',base64:png.toString('base64')}]}
+ await expectJson(await media(sheet()),200,expected)
+ await expectJson(await nativeBriefingMediaExtract(sheet()),200,expected)
+ await expectJson(await media(request(mediaPath,file('local.txt','Simple instructions','text/plain'))),200,{images:[]})
+ await expectJson(await media(request(mediaPath,file('local.xlsx','',sheetType))),400,{error:'Bestand is leeg of groter dan 20 MB.'})
+ await expectJson(await media(request(mediaPath,file('local.xlsx','Not a workbook',sheetType))),400,{error:'Ongeldig of onveilig briefingbestand.'})
+ await expectJson(await media(request(mediaPath,file('local.xlsx',workbook.subarray(0,100),sheetType))),422,{error:'Ingesloten afbeeldingen konden niet betrouwbaar worden uitgelezen.'})
+ assert.deepEqual(calls,[])
+})
+test('Next briefing reports unreadable uploads without an unhandled server error and remains usable',async t=>{
+ const calls=fixture(t)
+ const error={error:'Ongeldig of te groot briefingbestand.'}
+ await expectJson(await media(request(mediaPath,'unreadable',{ 'Content-Type':'text/plain' })),400,error)
+ await expectJson(await media(request(mediaPath,'truncated',{ 'Content-Type':'multipart/form-data; boundary=not-present' })),400,error)
+ const valid=await media(sheet())
+ assert.equal(valid.status,200)
+ assert.equal((await valid.json()).images.length,1)
+ assert.deepEqual(calls,[])
+})
+test('Next briefing media does not extract on absent or unconfirmed role assignments',async t=>{
+ fixture(t,{anonymous:true})
+ await expectJson(await media(sheet()),401,{error:'Niet ingelogd.'})
+})
+test('Next briefing media treats a missing or incomplete session result as denied',async t=>{
+ fixture(t,{session:null})
+ await expectJson(await media(sheet()),403,{error:'Geen toegang.'})
+})
+for(const lang of ['NLD','ENG','FRA','DEU'])test('Next OCR returns a reviewable suggestion with locale '+lang,async t=>{
+ const calls=fixture(t,{responses:[ok({TextResult:' Check\r\n16:00 ',MeanConfidenceLevel:90})]})
+ const out=await ocr(pic(lang))
+ assert.equal(out.headers.get('cache-control'),'private, no-store')
+ await expectJson(out,200,{text:'Check\n16:00',pages:1,confidence:90,provider:'cloudmersive',reviewRequired:true})
+ assert.equal(calls.length,1)
+ assert.equal(calls[0].url.pathname,'/ocr/photo/toText')
+ assert.equal(calls[0].settings.headers.language,lang)
+ assert.deepEqual(Buffer.from(await calls[0].settings.body.get('imageFile').arrayBuffer()),png)
+})
+test('Next OCR exits before provider calls when unconfigured, or uses valid input only',async t=>{
+ const calls=fixture(t,{unconfigured:true})
+ await expectJson(await ocr(pic('NLD')),503,{error:'ocr_not_configured'})
+ assert.deepEqual(calls,[])
+})
+test('Next OCR keeps a normal PDF job identity when resuming until the result is available',async t=>{
+ const pending={AsyncJobID:'local-document-01',AsyncJobStatus:'STARTED'}
+ const calls=fixture(t,{responses:[ok(pending),ok(pending),ok({Successful:true,OcrPages:[
+  {TextResult:'page one',MeanConfidenceLevel:83},{TextResult:'page two',MeanConfidenceLevel:91},
+ ]})]})
+ const start=await ocr(request(ocrPath,file('local.pdf',pdf,'application/pdf','NLD')))
+ assert.equal(start.status,202)
+ const {token}=await start.json()
+ assert.ok(token)
+ const poll=()=>request(ocrPath,undefined,{'x-ocr-job-token':token})
+ await expectJson(await ocr(poll()),202,{pending:true,token})
+ await expectJson(await ocr(poll()),200,{text:'page one\n\npage two',pages:2,confidence:87,provider:'cloudmersive',reviewRequired:true})
+ assert.deepEqual(calls.map(x=>[x.settings.method,x.url.pathname,x.url.searchParams.get('AsyncJobID')]),[
+  ['POST','/ocr/pdf/toText',null],['GET','/ocr/pdf/get-job-status','local-document-01'],['GET','/ocr/pdf/get-job-status','local-document-01'],
+ ])
+})
+for(const [title,response,status,error] of [
+ ['provider credentials rejected',ok({},401),503,'ocr_invalid_credentials'],
+ ['provider quota',ok({},429),503,'ocr_rate_limited'],
+ ['unavailable provider',ok({},503),503,'ocr_provider_unavailable'],
+ ['unreadable upstream result',new Response('incomplete'),502,'ocr_invalid_or_oversized_response'],
+ ['no recognized text',ok({TextResult:' '}),422,'ocr_empty_or_invalid'],
+ ['interruption',new Error('fixture connection interrupted'),503,'ocr_provider_timeout_or_unavailable'],
+])test('Next OCR reports '+title+' without repeating the request',async t=>{
+ const calls=fixture(t,{responses:[response]})
+ await expectJson(await ocr(pic('NLD')),status,{error})
+ assert.equal(calls.length,1)
+})
+test('Next OCR declines a missing document or unsupported language before upstream traffic',async t=>{
+ const calls=fixture(t)
+ await expectJson(await ocr(request(ocrPath,'plain',{'Content-Type':'text/plain'})),415,{error:'invalid_upload'})
+ await expectJson(await ocr(pic('unsupported')),422,{error:'invalid_language'})
+ await expectJson(await ocr(request(ocrPath,file('x.png','not a PNG payload','image/png','NLD'))),422,{error:'unsupported_file_format'})
+ assert.deepEqual(calls,[])
+})
+
+for(const failure of ['throw','error'])test('briefing media and analysis return retryable unavailability before reading a file: '+failure,async t=>{
+ const calls=fixture(t,{sessionFailure:failure})
+ const body={error:'Toegang kon niet worden gecontroleerd.'}
+ const mediaRequest=sheet()
+ await expectJson(await media(mediaRequest),503,body)
+ assert.equal(mediaRequest.bodyUsed,false)
+ const analyzeRequest=request('/api/briefing-analyze',file('local.txt','Fictieve briefing','text/plain'))
+ const client=await globalThis[slot].createClient()
+ await expectJson(await nativeOriginalBriefingAnalyze(analyzeRequest,client,user,{}),503,body)
+ assert.equal(analyzeRequest.bodyUsed,false)
+ assert.deepEqual(calls,[])
+})
+
+for(const [name,path,run,locale,retryCopy] of [
+ ['Next media',mediaPath,media,'nl',/opnieuw/],
+ ['Worker media',mediaPath,nativeBriefingMediaExtract,'fr',/Réessayez/],
+ ['Next analysis','/api/briefing-analyze',analysis,'en',/Try uploading/],
+ ['Worker analysis','/api/briefing-analyze',async req=>nativeOriginalBriefingAnalyze(req,
+  await globalThis[slot].createClient(),user,{UPT_ENABLE_EXTERNAL_BRIEFING_AI:'true',OPENAI_API_KEY:key}),'de',/erneut/],
+]){
+ test(name+' releases a partial briefing upload with no document or provider action',async t=>{
+  const calls=fixture(t)
+  const realTimer=globalThis.setTimeout
+  for(const mode of ['abandoned','deadline']){
+   const parent=new AbortController()
+   let start,close,guard,cancelled=0
+   const editing=new Promise(resolve=>{start=resolve})
+   const body=new ReadableStream({
+    start(controller){close=()=>controller.close()},
+    pull(){start()},
+    cancel(){cancelled++},
+   },{highWaterMark:0})
+   const clock=mode==='deadline'?t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>realTimer(fn,ms===45_000?20:ms,...args)):null
+   try{
+    const pending=run(new Request(origin+path,{
+     method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'multipart/form-data; boundary=local-briefing','Accept-Language':locale,...(locale==='fr'?{Cookie:'uptilldawn-language=fr','Accept-Language':'nl'}:{})},
+     body,signal:parent.signal,duplex:'half',
+    }))
+    await editing
+    if(mode==='abandoned')parent.abort()
+    const reply=await Promise.race([pending,new Promise(resolve=>{guard=realTimer(()=>resolve(null),300)})])
+    clearTimeout(guard)
+    if(!reply){close();await pending}
+    assert.ok(reply,'partial document intake must not wait indefinitely')
+    assert.equal(reply.status,408)
+    assert.equal(reply.headers.get('cache-control'),'private, no-store')
+    const result=await reply.json()
+    assert.equal(result.code,'briefing_upload_interrupted')
+    assert.match(result.error,retryCopy)
+    assert.equal(result.images,undefined)
+    assert.equal(result.title,undefined)
+    assert.equal(cancelled,1)
+    assert.deepEqual(calls,[])
+   }finally{clock?.mock.restore()}
+  }
+ })
+}

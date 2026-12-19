@@ -18,8 +18,11 @@ import {integrationManagementAccess} from '@/lib/administration/integration-mana
 import {externalServicesReadiness} from '@/lib/administration/external-services-readiness'
 import {integrationServicesForWorkspace} from '@/lib/administration/integration-placement'
 import {ExternalServicesReadiness} from '@/components/admin/external-services-readiness'
-import {createPriceListDocument,createPriceListTextEntry} from '@/lib/actions/uptilldawn'
+import {PriceListSaveForm} from '@/components/sales/price-list-save-form'
 import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
+import {VerifiedXlsxDownload} from '@/components/administration/verified-xlsx-download'
+import {boundedSalesScopeRead} from '@/lib/sales/sales-scope-read'
+import {salesExportFilename} from '@/lib/sales/sales-export-scope'
 import {ReloadRegisterReport} from '@/components/sales/reload-register-report'
 import {parseOwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
 import {SalesPriceListFiles} from '@/components/sales/price-list-files'
@@ -33,6 +36,14 @@ import {checkedLegacySale,MAX_REVENUE_TRANSACTIONS,revenueCoverageComplete,summa
 const salesEventId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 type EventRow={id:string;name:string;status:string;start_at:string}
+const validEventRow=(data:unknown):data is EventRow=>{
+ if(!data||typeof data!=='object')return false
+ const row=data as Record<string,unknown>
+ return typeof row.id==='string'&&salesEventId.test(row.id)&&typeof row.name==='string'&&typeof row.status==='string'&&typeof row.start_at==='string'
+}
+const validEventRows=(data:unknown):data is EventRow[]=>Array.isArray(data)&&data.every(validEventRow)
+const validEventAssignments=(data:unknown):data is {event_id:string}[]=>Array.isArray(data)&&data.every(row=>
+ row&&typeof row.event_id==='string'&&salesEventId.test(row.event_id))
 type Transaction={
   id:string
   event_id:string
@@ -100,33 +111,33 @@ export async function SalesReport({
   const assignedEvents=new Set<string>()
 
   if(!templateRequested&&isAdmin){
-    const {data,error}=await s
+    const {data,error}=await boundedSalesScopeRead(()=>s
       .from('events')
       .select('id,name,status,start_at')
       .neq('status','archived')
-      .order('start_at',{ascending:false})
-    eventLoadError=Boolean(error)
-    events=(data||[]) as EventRow[]
+      .order('start_at',{ascending:false}))
+    eventLoadError=Boolean(error)||!validEventRows(data)
+    if(!eventLoadError)events=data as EventRow[]
   }else if(!templateRequested){
     const [membersResult,shiftsResult]=await Promise.all([
-      s.from('event_members').select('event_id').eq('user_id',current.id),
-      s.from('shifts').select('event_id').eq('user_id',current.id).neq('status','cancelled'),
+      boundedSalesScopeRead(()=>s.from('event_members').select('event_id').eq('user_id',current.id)),
+      boundedSalesScopeRead(()=>s.from('shifts').select('event_id').eq('user_id',current.id).neq('status','cancelled')),
     ])
-    eventLoadError=Boolean(membersResult.error||shiftsResult.error)
-    const ids=[...new Set([
+    eventLoadError=Boolean(membersResult.error||shiftsResult.error)||!validEventAssignments(membersResult.data)||!validEventAssignments(shiftsResult.data)
+    const ids=eventLoadError?[]:[...new Set([
       ...(membersResult.data||[]).map(row=>row.event_id),
       ...(shiftsResult.data||[]).map(row=>row.event_id),
     ])]
     for(const id of ids)assignedEvents.add(id)
     if(ids.length){
-      const {data,error}=await s
+      const {data,error}=await boundedSalesScopeRead(()=>s
         .from('events')
         .select('id,name,status,start_at')
         .in('id',ids)
         .neq('status','archived')
-        .order('start_at',{ascending:false})
-      eventLoadError ||= Boolean(error)
-      events=(data||[]) as EventRow[]
+        .order('start_at',{ascending:false}))
+      eventLoadError ||= Boolean(error)||!validEventRows(data)
+      if(!eventLoadError)events=data as EventRow[]
     }
   }
 
@@ -137,17 +148,20 @@ export async function SalesReport({
       let visible=isAdmin||assignedEvents.has(requestedEvent)
       if(!visible){
         const [membership,shift]=await Promise.all([
-          s.from('event_members').select('event_id').eq('user_id',current.id).eq('event_id',requestedEvent).limit(1),
-          s.from('shifts').select('event_id').eq('user_id',current.id).eq('event_id',requestedEvent).neq('status','cancelled').limit(1),
+          boundedSalesScopeRead(()=>s.from('event_members').select('event_id').eq('user_id',current.id).eq('event_id',requestedEvent).limit(1)),
+          boundedSalesScopeRead(()=>s.from('shifts').select('event_id').eq('user_id',current.id).eq('event_id',requestedEvent).neq('status','cancelled').limit(1)),
         ])
-        eventLoadError=Boolean(membership.error||shift.error)
+        eventLoadError=Boolean(membership.error||shift.error)||!validEventAssignments(membership.data)||!validEventAssignments(shift.data)
         visible=!eventLoadError&&[...(membership.data||[]),...(shift.data||[])].some(row=>row.event_id===requestedEvent)
       }
       if(visible){
-        const {data,error}=await s.from('events').select('id,name,status,start_at')
-          .eq('id',requestedEvent).neq('status','archived').maybeSingle()
-        eventLoadError=Boolean(error)
-        if(!eventLoadError&&data?.id===requestedEvent&&data.status!=='archived')events=[...events,data as EventRow]
+        const {data,error}=await boundedSalesScopeRead(()=>s.from('events').select('id,name,status,start_at')
+          .eq('id',requestedEvent).neq('status','archived').maybeSingle())
+        const row:unknown=data
+        if(error)eventLoadError=true
+        else if(validEventRow(row)&&row.id===requestedEvent){
+          if(row.status!=='archived')events=[...events,row]
+        }else if(row!==null)eventLoadError=true
       }
     }catch{eventLoadError=true}
   }
@@ -437,9 +451,9 @@ export async function SalesReport({
       <p id="sales-open-event-help" className="text-sm text-muted-foreground">{salesCopy.eventHelp}</p>
       {isAdmin&&selected&&canShowSales&&<div className="space-y-1">
         <div data-no-translate>
-          <a className="underline" aria-describedby="sales-export-help" download data-sales-export
-            href={'/api/uptilldawn/sales-export?'+new URLSearchParams({event:selected.id,...(selectedWorkplaceId?{workplace:selectedWorkplaceId}:{})})}>
-            {selectedWorkplaceId?deskExportCopy[0]:sourceCopy.export}</a>
+          <VerifiedXlsxDownload locale={locale} className="underline" describedBy="sales-export-help" salesExport
+            filename={salesExportFilename(selected.id,selectedWorkplaceId||null)} href={'/api/uptilldawn/sales-export?'+new URLSearchParams({event:selected.id,...(selectedWorkplaceId?{workplace:selectedWorkplaceId}:{})})}>
+            {selectedWorkplaceId?deskExportCopy[0]:sourceCopy.export}</VerifiedXlsxDownload>
           <p id="sales-export-help" className="text-sm text-muted-foreground">{selectedWorkplaceId?deskExportCopy[1]:sourceCopy.exportScope}</p>
         </div>
         {selectedWorkplaceId&&<>
@@ -472,7 +486,7 @@ export async function SalesReport({
         return <article key={workplace.id} className="space-y-3 rounded-xl border p-3">
           <h3 className="font-black">{workplace.name}</h3>
           <div className="grid gap-3">
-            <form action={createPriceListTextEntry} className="grid gap-2">
+            <PriceListSaveForm key={selected.id+workplace.id} locale={locale}>
               <input type="hidden" name="event_id" value={selected.id}/>
               <input type="hidden" name="workplace_id" value={workplace.id}/>
               <input type="hidden" name="workplace_name" value={workplace.name}/>
@@ -480,9 +494,9 @@ export async function SalesReport({
               <p id={'sales-price-text-help-'+workplace.id} className="text-sm text-muted-foreground">{priceListCopy.textHelp}</p>
               <textarea id={'sales-price-text-'+workplace.id} aria-describedby={'sales-price-text-help-'+workplace.id} name="price_list_text" required maxLength={12000} rows={6} className="rounded-lg border bg-background p-3"/>
               <button className="rounded-lg border border-violet-500 px-3 py-2 font-bold">{priceListCopy.save}</button>
-            </form>
+            </PriceListSaveForm>
             <div className="text-center text-xs font-black uppercase text-muted-foreground">{priceListCopy.or}</div>
-            <form action={createPriceListDocument} className="grid gap-2">
+            <PriceListSaveForm key={selected.id+workplace.id} file locale={locale}>
               <input type="hidden" name="event_id" value={selected.id}/>
               <input type="hidden" name="workplace_id" value={workplace.id}/>
               <input type="hidden" name="workplace_name" value={workplace.name}/>
@@ -490,7 +504,7 @@ export async function SalesReport({
               <p id={'sales-price-file-help-'+workplace.id} className="text-sm text-muted-foreground">{priceListCopy.fileHelp}</p>
               <input id={'sales-price-file-'+workplace.id} aria-describedby={'sales-price-file-help-'+workplace.id} name="document" type="file" required accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp,application/pdf,text/plain,text/csv,image/jpeg,image/png,image/webp" className="rounded-lg border bg-background p-2"/>
               <button className="rounded-lg bg-violet-600 px-3 py-2 font-bold text-white">{priceListCopy.upload}</button>
-            </form>
+            </PriceListSaveForm>
           </div>
           <SalesPriceListFiles key={selected.id+workplace.id} event={selected.id} workplace={workplace.id}
             initial={{complete:priceLists.complete,files}} locale={locale} openLabel={priceListCopy.open} removeLabel={priceListCopy.remove}/>

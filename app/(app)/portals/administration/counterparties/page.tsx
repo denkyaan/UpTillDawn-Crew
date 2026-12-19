@@ -1,7 +1,9 @@
 import {companionCounterpartyPath,counterpartyWorkspaceField,counterpartyWorkspacePath,wantsAdminCounterparties} from "@/lib/administration/counterparty-workspace"
 import {eventArtistContactFormScope,eventArtistId,eventArtistWorkspacePath,eventArtistContextField} from "@/lib/events/event-artist-workspace"
+import {confirmPlatformInsert,confirmPlatformRow,PlatformOperationFailure,platformOperationCopy} from "@/lib/administration/platform-operation-receipts"
 import {administrationPageAccess} from "@/lib/administration/page-access"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {listPage,escapeLikeSearch} from "@/lib/list-query"
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
@@ -44,12 +46,14 @@ async function authorizedClient(scope:ReturnType<typeof eventArtistContactFormSc
   redirect(adminTool?(access.status===401?"/login":"/unauthorized"):(access.status===401?"/login/administration":"/portals"))
  }
  if(adminTool&&(access.user.role!=="admin"||access.user.account_blocked||(!access.user.isOwner&&(!access.user.realIsAdmin||!access.user.approved))))redirect("/unauthorized")
- if(scope){
-  if(!access.user.realIsAdmin&&!access.user.isOwner)throw new Error("Admin event workspace required")
-  const {data,error}=await access.db.from('admin_artist_bookings').select('id,event_id').eq('id',scope.bookingId).eq('event_id',scope.eventId).maybeSingle()
-  if(error||data?.id!==scope.bookingId||data.event_id!==scope.eventId)throw new Error("Booking not found in this event")
- }
+ if(scope&&!access.user.realIsAdmin&&!access.user.isOwner)throw new Error("Admin event workspace required")
  return access.db
+}
+async function confirmBookingScope(db:Awaited<ReturnType<typeof authorizedClient>>,scope:ReturnType<typeof eventArtistContactFormScope>){
+ if(!scope)return
+ const {data,error}=await withRequestDeadline(3500,signal=>db.from('admin_artist_bookings').select('id,event_id')
+  .eq('id',scope.bookingId).eq('event_id',scope.eventId).retry(false).abortSignal(signal).maybeSingle())
+ if(error||data?.id!==scope.bookingId||data.event_id!==scope.eventId)throw Error('Booking not found in this event')
 }
 
 function checkedBillingAddress(fd:FormData){
@@ -74,8 +78,11 @@ async function addCounterparty(formData:FormData) {
  const billing=checkedBillingAddress(formData)
  if (!billing)redirect(onError)
  if (!name || name.length>200 || vat_number.length>40 || enterprise_number.length>40 || email.length>254 || !['customer','supplier','both'].includes(kind) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) redirect(onError)
- const {error} = await db.from('admin_counterparties').insert({name,kind,vat_number:vat_number||null,enterprise_number:enterprise_number||null,email:email||null,...billing})
- if (error) redirect(onError)
+ try{
+  await confirmBookingScope(db,scope)
+  await confirmPlatformInsert((id,signal)=>db.from('admin_counterparties').insert({id,name,kind,vat_number:vat_number||null,enterprise_number:enterprise_number||null,email:email||null,...billing})
+   .select('id').retry(false).abortSignal(signal).maybeSingle())
+ }catch(error){redirect(error instanceof PlatformOperationFailure&&error.kind==='unknown'?onError.replace(/=1$/,'=unconfirmed'):onError)}
  revalidatePath('/portals/administration/counterparties')
  revalidatePath(companionCounterpartyPath)
  redirect(target)
@@ -106,8 +113,11 @@ async function updateCounterparty(formData:FormData) {
  const billing=checkedBillingAddress(formData)
  if (!billing)redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error=1')
  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !name || name.length>200 || !['customer','supplier','both'].includes(kind) || vat_number.length>40 || enterprise_number.length>40 || email.length>254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error=1')
- const {data,error} = await db.from('admin_counterparties').update({name,kind,vat_number:vat_number||null,enterprise_number:enterprise_number||null,email:email||null,...billing}).eq('id',id).select('id').maybeSingle()
- if (error || !data) redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error=1')
+ try{
+  await confirmBookingScope(db,scope)
+  await confirmPlatformRow(id.toLowerCase(),(rowId,signal)=>db.from('admin_counterparties').update({name,kind,vat_number:vat_number||null,enterprise_number:enterprise_number||null,email:email||null,...billing}).eq('id',rowId)
+   .select('id').retry(false).abortSignal(signal).maybeSingle())
+ }catch(error){redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error='+(error instanceof PlatformOperationFailure&&error.kind==='unknown'?'unconfirmed':'1'))}
  revalidatePath('/portals/administration/counterparties')
  revalidatePath(companionCounterpartyPath)
  redirect(returnPath)
@@ -141,14 +151,25 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
  const requestedPage=listPage(params.page)
  const page=Math.min(requestedPage,100000)
  const offset=(page-1)*pageSize
- const {data,error}=await listQuery.order('name').order('id').range(offset,offset+pageSize)
+ const selectedId=typeof params.edit==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.edit)?params.edit.toLowerCase():null
+ const [listing,selected]=await Promise.all([
+  withRequestDeadline(6500,signal=>listQuery.order('name').order('id').range(offset,offset+pageSize).retry(false).abortSignal(signal)).catch(()=>null),
+  selectedId?withRequestDeadline(6500,signal=>db.from('admin_counterparties').select('id,name,kind,vat_number,enterprise_number,email,street_address,postal_code,city,country_code').eq('id',selectedId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null):null,
+ ])
+ const validContact=(row:unknown)=>Boolean(row&&typeof row==='object'&&'id' in row&&typeof row.id==='string'&&'name' in row&&typeof row.name==='string'&&'kind' in row&&['customer','supplier','both'].includes(String(row.kind)))
+ const data=listing?.data
+ const error=!listing||Boolean(listing.error)||!Array.isArray(data)||!data.every(validContact)
  const hasNext=(data?.length??0)>pageSize
- const rows=data?.slice(0,pageSize)
+ const rows=error?[]:data?.slice(0,pageSize)
  const pageHref=(target:number)=>root+(scope?'&':'?')+new URLSearchParams({...(query?{q:query}:{}),...(kindFilter?{kind:kindFilter}:{}),page:String(target)}).toString()
  const editHref=(id:string)=>root+(scope?'&':'?')+new URLSearchParams({...(query?{q:query}:{}),...(kindFilter?{kind:kindFilter}:{}),...(page>1?{page:String(page)}:{}),edit:id}).toString()
- const selectedId=typeof params.edit==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.edit)?params.edit:null
- const selected=selectedId?await db.from('admin_counterparties').select('id,name,kind,vat_number,enterprise_number,email,street_address,postal_code,city,country_code').eq('id',selectedId).maybeSingle():null
- const selectedError=Boolean(selectedId&&selected?.error)
+ const selectedData=selected?.data
+ const invalidEditFields=selectedData!=null&&[
+  selectedData.vat_number,selectedData.enterprise_number,selectedData.email,
+  selectedData.street_address,selectedData.postal_code,selectedData.city,selectedData.country_code,
+ ].some(value=>value!=null&&typeof value!=='string')
+ const selectedError=Boolean(selectedId&&(!selected||selected.error||invalidEditFields||
+  (selectedData!==null&&(!validContact(selectedData)||selectedData?.id!==selectedId))))
  const unavailableCopy={
   nl:{list:'Relaties konden niet worden geladen.',record:'De gekozen relatie kon niet worden geladen.',missing:'Deze relatie is niet meer beschikbaar.',back:'Terug naar de lijst'},
   fr:{list:'Impossible de charger les contacts.',record:'Impossible de charger le contact sélectionné.',missing:'Ce contact n’est plus disponible.',back:'Retour à la liste'},
@@ -162,7 +183,7 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
  return <main className="mx-auto max-w-5xl space-y-6 p-4 pb-28 md:p-8">
   <Link href={scope?eventArtistWorkspacePath(scope.event,{view:"booking",bookingId:scope.booking}):adminTool?"/admin":"/portals/administration"} className="text-violet-400">← {scope?({nl:'Terug naar boeking',fr:'Retour à la réservation',en:'Back to booking',de:'Zurück zur Buchung'} as const)[locale]:adminTool?"Admin":t.back}</Link>
   <h1 className="text-3xl font-bold">{t.title}</h1>
-  <form method="get" action={scope?`/events/${scope.event}/command`:root} role="search" className="flex flex-wrap items-end gap-3 rounded-2xl border bg-card p-4">
+  <form key={kindFilter+":"+query} method="get" action={scope?`/events/${scope.event}/command`:root} role="search" className="flex flex-wrap items-end gap-3 rounded-2xl border bg-card p-4">
    {scope&&<><input type="hidden" name="artists" value="contacts"/><input type="hidden" name="booking" value={scope.booking}/></>}
    <label className="min-w-0 flex-1 text-sm">{t.search}<input type="search" name="q" maxLength={100} defaultValue={query} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
    <label className="text-sm">{t.kind}<select name="kind" defaultValue={kindFilter} className="mt-1 block rounded-lg border bg-background p-3"><option value="">{t.allKinds}</option><option value="customer">{t.customer}</option><option value="supplier">{t.supplier}</option><option value="both">{t.both}</option></select></label>
@@ -180,12 +201,12 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
     <BillingAddressFields locale={locale}/>
     <button className="rounded-lg bg-violet-600 p-3 font-semibold text-white">{t.save}</button>
    </form>
-   {params.error==='1' && <p role="alert" className="mt-3 text-red-400">{t.error}</p>}
+   {(params.error==='1'||params.error==='unconfirmed') && <p role="alert" className="mt-3 text-red-400">{params.error==='unconfirmed'?platformOperationCopy(locale).unknown:t.error}</p>}
   </section>
   {selectedError?readState('record'):selectedId&&!selected?.data?readState('missing'):null}
-  {selected?.data&&<section className="rounded-2xl border bg-card p-5">
+  {!selectedError&&selected?.data&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="mb-4 font-semibold">{t.edit}: {selected.data.name}</h2>
-   <form action={updateCounterparty} className="grid gap-3 sm:grid-cols-2">
+   <form key={selected.data.id} action={updateCounterparty} className="grid gap-3 sm:grid-cols-2">
     {context}
     <input type="hidden" name="id" value={selected.data.id}/>
     <input type="hidden" name="return_q" value={query}/><input type="hidden" name="return_kind" value={kindFilter}/><input type="hidden" name="return_page" value={page}/>

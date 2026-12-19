@@ -3,8 +3,10 @@
 // from app/api/administration/{bank-statements,provider-settlements}/route.ts.
 // Worker must verify the original signed session AND upt_can_manage_administration.
 import {readCompleteRowPages} from "../../../lib/complete-row-pages.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {financialAmountCents} from "../../../lib/administration/finance-reconciliation.ts"
+import {isBankLedgerDate} from "../../../lib/administration/bank-statement-import.ts"
 import {parseCents} from "../../../lib/administration/provider-bank-settlement.ts"
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const response=(body:unknown,status=200)=>Response.json(body,{status,headers:{
@@ -14,21 +16,36 @@ const reply=(body:unknown,status=200)=>Response.json(body,{status,headers:{
  "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"
 }})
 type ReadPage<T>={data:T[]|null;error:unknown;count:number|null}
-function registerReaders(){
+type BoundQuery<T>={retry(enabled:boolean):{abortSignal(signal:AbortSignal):PromiseLike<T>}}
+function registerReaders(parent:AbortSignal){
+ // Once one required read fails, no sibling can produce a usable register.
+ const incomplete=new AbortController()
+ const signal=AbortSignal.any([parent,incomplete.signal])
+ const stop=()=>{incomplete.abort();return null}
  // Budget for the whole GET, not one budget per table. Leave headroom for
  // session/role checks on the existing Main Worker.
  let remaining=38
- function read<T>(run:()=>PromiseLike<T>){
+ function read<T>(run:()=>BoundQuery<T>){
+  signal.throwIfAborted()
   if(remaining--<=0)throw Error('Bank register read budget exceeded')
-  return run()
+  return run().retry(false).abortSignal(signal)
  }
- function pages<T>(fetch:(from:number,to:number)=>PromiseLike<ReadPage<T>>,identity:(row:T)=>unknown){
-  return readCompleteRowPages((from,to)=>read(()=>fetch(from,to)),identity)
+ function pages<T>(fetch:(from:number,to:number)=>BoundQuery<ReadPage<T>>,identity:(row:T)=>unknown){
+  return readCompleteRowPages((from,to)=>read(()=>fetch(from,to)),identity,undefined,signal)
  }
- return {read,pages}
+ return {read,pages,stop}
 }
-export async function nativeBankStatementRegister(db:SupabaseClient){
- const {read,pages}=registerReaders()
+export async function nativeBankStatementRegister(db:SupabaseClient,parent?:AbortSignal){
+ try{return await withRequestDeadline(8_000,signal=>readBankStatementRegister(db,signal),parent)}
+ catch{return response({error:'statement_or_invoice_data_unavailable'},503)}
+}
+async function approvalAvailable(pending:PromiseLike<{data:unknown;error:unknown}>):Promise<boolean>{
+ const result=await pending
+ if(result?.error||typeof result?.data!=='boolean')throw Error('Approval permission unavailable')
+ return result.data
+}
+async function readBankStatementRegister(db:SupabaseClient,signal:AbortSignal){
+ const {read,pages,stop}=registerReaders(signal)
  const all=await Promise.all([
   pages((from,to)=>db.from('admin_bank_statement_transactions')
    .select('id,transaction_id,booked_on,direction,amount_cents,currency,payment_reference,description,linked_document_id,posted_payment_id,ignored_at,ignored_reason',{count:'exact'})
@@ -42,8 +59,8 @@ export async function nativeBankStatementRegister(db:SupabaseClient){
    .order('created_at',{ascending:false}).order('id',{ascending:false}).range(from,to),row=>row.id),
   pages((from,to)=>db.from('admin_provider_bank_settlements').select('bank_statement_id',{count:'exact'})
    .order('bank_statement_id').range(from,to),row=>row.bank_statement_id),
-  read(()=>db.rpc('upt_is_admin'))
- ]).catch(()=>null)
+  approvalAvailable(read(()=>db.rpc('upt_is_admin')))
+ ]).catch(stop)
  if(!all)return response({error:'statement_or_invoice_data_unavailable'},503)
  const [statements,documents,payments,providerSettlements,permission]=all
  const ids=documents.map(document=>document.id)
@@ -84,7 +101,7 @@ export async function nativeBankStatementRegister(db:SupabaseClient){
     ||!Number.isSafeInteger(Number(raw))||Number(raw)>99_999_999_999
     ||typeof statement.id!=='string'||!uuid.test(statement.id)
     ||!['credit','debit'].includes(statement.direction)||statement.currency!=='EUR'
-    ||typeof statement.transaction_id!=='string'||typeof statement.booked_on!=='string')
+    ||typeof statement.transaction_id!=='string'||!isBankLedgerDate(statement.booked_on))
     throw Error('Invalid bank record')
    return {...statement,amount_cents:Number(raw),provider_settled:settledBankIds.has(statement.id)}
   })
@@ -94,7 +111,7 @@ export async function nativeBankStatementRegister(db:SupabaseClient){
    if(!document||typeof payment.bank_reference!=='string'||!payment.bank_reference||
       payment.bank_reference.startsWith('BANKSTMT:'))return []
    if(typeof payment.id!=='string'||!uuid.test(payment.id)||
-      typeof payment.paid_on!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(payment.paid_on))
+      !isBankLedgerDate(payment.paid_on))
     throw Error('Invalid existing payment')
    return [{id:payment.id,documentId:payment.document_id,
     documentNumber:document.document_number??document.id,
@@ -102,12 +119,16 @@ export async function nativeBankStatementRegister(db:SupabaseClient){
     bankReference:payment.bank_reference,kind:document.kind}]
   })
   return response({statements:outputStatements,invoices:outputDocuments,existingPayments,
-   canApprove:!permission.error&&permission.data===true})
+   canApprove:permission})
  }catch{return response({error:'invalid_bank_reconciliation_data'},503)}
 }
 /** Store claimed bank transactions; never mark an invoice paid without a separate Admin decision. */
-export async function nativeProviderSettlementRegister(db:SupabaseClient){
- const {read,pages}=registerReaders()
+export async function nativeProviderSettlementRegister(db:SupabaseClient,parent?:AbortSignal){
+ try{return await withRequestDeadline(8_000,signal=>readProviderSettlementRegister(db,signal),parent)}
+ catch{return reply({error:'settlement_register_incomplete'},503)}
+}
+async function readProviderSettlementRegister(db:SupabaseClient,signal:AbortSignal){
+ const {read,pages,stop}=registerReaders(signal)
  const all=await Promise.all([
   pages((from,to)=>db.from('admin_bank_statement_transactions')
    .select('id,booked_on,transaction_id,amount_cents,payment_reference,direction,currency,posted_payment_id,ignored_at',{count:'exact'})
@@ -122,16 +143,16 @@ export async function nativeProviderSettlementRegister(db:SupabaseClient){
    .order('approved_at',{ascending:false}).order('id',{ascending:false}).range(from,to),row=>row.id),
   pages((from,to)=>db.from('admin_provider_bank_settlement_items')
    .select('provider_transaction_id',{count:'exact'}).order('provider_transaction_id').range(from,to),row=>row.provider_transaction_id),
-  read(()=>db.rpc('upt_is_admin'))
- ]).catch(()=>null)
- if(!all||all[4].error)return reply({error:'settlement_register_incomplete'},503)
+  approvalAvailable(read(()=>db.rpc('upt_is_admin')))
+ ]).catch(stop)
+ if(!all)return reply({error:'settlement_register_incomplete'},503)
  const [banks,provider,settlements,links,permission]=all
  try{
   const settledBanks=new Set(settlements.map(row=>row.bank_statement_id))
   const settledTransactions=new Set(links.map(row=>row.provider_transaction_id))
   const bankStatements=banks.filter(row=>!settledBanks.has(row.id)).map(row=>{
    const amount=parseCents(row.amount_cents)
-   if(amount===null||amount===0||!uuid.test(row.id)||row.currency!=='EUR')throw Error('Invalid bank row')
+   if(amount===null||amount===0||!uuid.test(row.id)||row.currency!=='EUR'||!isBankLedgerDate(row.booked_on))throw Error('Invalid bank row')
    return {id:row.id,booked_on:row.booked_on,transaction_id:row.transaction_id,
     amount_cents:amount,payment_reference:row.payment_reference}
   })
@@ -142,6 +163,6 @@ export async function nativeProviderSettlementRegister(db:SupabaseClient){
    return {id:row.id,event_id:row.event_id,provider:row.provider,
     transaction_id:row.transaction_id,status:row.status,amount_cents:amount}
   })
-  return reply({bankStatements,transactions,settlements,canApprove:permission.data===true})
+  return reply({bankStatements,transactions,settlements,canApprove:permission})
  }catch{return reply({error:'invalid_settlement_register'},503)}
 }

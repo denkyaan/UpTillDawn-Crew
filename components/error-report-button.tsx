@@ -4,24 +4,11 @@ import { useEffect,useRef,useState } from 'react'
 import { createClient } from '@/lib/supabase/crew-client'
 import { activeUiLocale,LANGUAGE_APPLIED_EVENT } from '@/lib/locale-preferences'
 import { errorReportMessage,errorReportStatusCopy } from '@/lib/error-report-status-copy'
+import {acceptedErrorReportId,errorReportStatusReceipt} from '@/lib/error-report-status-receipt'
+import {withRequestDeadline} from '@/lib/request-deadline'
 
 type ErrorSource='boundary'|'runtime'|'promise'|'manual'|'api'
-const TERMINAL_STATUSES=new Set(['auto_resolved','needs_maker','resolved','failed','dismissed'])
-const isTerminal=(status:string)=>TERMINAL_STATUSES.has(status)
-const reportUuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
-const submissionTimeoutMs=10000
-
-type ReportState={
-  id:string
-  status:string
-  ai_category:string|null
-  ai_severity:string|null
-  ai_summary:string|null
-  auto_action:string
-  maker_action_required:boolean
-  updated_at:string
-  resolved_at:string|null
-}
+type ReportState=NonNullable<ReturnType<typeof errorReportStatusReceipt>>
 
 export function ErrorReportButton({
   errorMessage,
@@ -39,7 +26,7 @@ export function ErrorReportButton({
   const [busy,setBusy]=useState(false)
   const [reportId,setReportId]=useState<string|null>(null)
   const [followUpRevision,setFollowUpRevision]=useState(0)
-  const watermark=useRef<{id:string;updatedAt:string}|null>(null)
+  const watermark=useRef<ReportState|null>(null)
   const [report,setReport]=useState<ReportState|null>(null)
   const [locale,setLocale]=useState<keyof typeof errorReportStatusCopy>('nl')
   const [message,setMessage]=useState<keyof (typeof errorReportStatusCopy)['nl']|null>(null)
@@ -52,21 +39,21 @@ export function ErrorReportButton({
   },[])
   const submitting=useRef<AbortController|null>(null)
   useEffect(()=>()=>{submitting.current?.abort();submitting.current=null},[])
-  const terminal=report!==null&&isTerminal(report.status)
+  const terminal=!!report?.outcome
   useEffect(()=>{
     if(!reportId||terminal)return
     const stop=new AbortController()
     let timer:number|undefined
-    const accept=(next:ReportState|null|undefined)=>{
+    const accept=(value:unknown)=>{
+      if(stop.signal.aborted)return
+      const next=errorReportStatusReceipt(value,reportId)
       const previous=watermark.current
-      if(stop.signal.aborted||next?.id!==reportId||typeof next.updated_at!=='string'||!next.updated_at||
-        previous?.id===reportId&&next.updated_at<previous.updatedAt)return
-      watermark.current={id:reportId,updatedAt:next.updated_at}
+      if(!next||previous&&(next.updatedAt<previous.updatedAt||
+        next.updatedAt===previous.updatedAt&&next.status!==previous.status))return
+      watermark.current=next
       setReport(next)
-      if(next.status==='resolved'||next.status==='auto_resolved')setMessage(errorReportMessage.resolved)
-      else if(next.status==='dismissed')setMessage(errorReportMessage.dismissed)
-      else if(isTerminal(next.status))setMessage(errorReportMessage.unresolved)
-      if(isTerminal(next.status)){
+      if(next.outcome){
+        setMessage(errorReportMessage[next.outcome])
         setBusy(false)
         stop.abort()
       }
@@ -90,84 +77,77 @@ export function ErrorReportButton({
         schema:'public',
         table:'user_error_reports',
         filter:'id=eq.'+reportId,
-      },payload=>accept(payload.new as ReportState)).subscribe()
+      },payload=>accept(payload.new)).subscribe()
     }catch{remove()}
 
     const poll=async()=>{
       if(stop.signal.aborted)return
       try{
-        const response=await fetch('/api/error-reports?id='+encodeURIComponent(reportId),{
-          cache:'no-store',signal:stop.signal,
-        })
-        if(response.ok){
-          const payload=await response.json() as {report?:ReportState}
-          if(payload.report)accept(payload.report)
-        }
+        await withRequestDeadline(5000,async signal=>{
+          const response=await fetch('/api/error-reports?id='+reportId,{cache:'no-store',signal})
+          const data=response.ok?await response.json():null
+          if(!signal.aborted)accept(data?.report)
+        },stop.signal)
       }catch{/* An unavailable status check must not report a new error. */}
-      if(!stop.signal.aborted)timer=window.setTimeout(()=>void poll(),4000)
+      if(!stop.signal.aborted)timer=window.setTimeout(poll,4000)
     }
-    timer=window.setTimeout(()=>void poll(),0)
+    const finish=()=>{
+      stop.abort()
+      window.clearTimeout(timer)
+      remove()
+    }
+    timer=window.setTimeout(poll,0)
     const timeout=window.setTimeout(()=>{
       if(stop.signal.aborted)return
-      stop.abort()
-      if(timer!==undefined)window.clearTimeout(timer)
-      remove()
+      finish()
       setBusy(false)
       setMessage(errorReportMessage.unavailable)
     },45000)
-    return()=>{
-      stop.abort()
-      window.clearTimeout(timeout)
-      if(timer!==undefined)window.clearTimeout(timer)
-      remove()
-    }
+    return()=>{window.clearTimeout(timeout);finish()}
   },[reportId,terminal,followUpRevision])
 
   async function submit(){
     if(busy||submitting.current)return
     const request=new AbortController()
     submitting.current=request
-    const timeout=window.setTimeout(()=>request.abort(),submissionTimeoutMs)
     watermark.current=null
     setBusy(true);setMessage(errorReportMessage.submitting);setReport(null);setReportId(null)
     try{
-      const route=window.location.pathname
-      const response=await fetch('/api/error-reports',{
-        method:'POST',
-        signal:request.signal,
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
-          route,
-          errorName,
-          errorMessage,
-          stackTrace,
-          source,
-          clientContext:{
-            online:navigator.onLine,
-            language:navigator.language,
-            viewport:{width:window.innerWidth,height:window.innerHeight},
-            standalone:window.matchMedia('(display-mode: standalone)').matches,
-          },
-        }),
-      })
-      const payload=await response.json().catch(()=>null) as {id?:string}|null
+      const {status,id}=await withRequestDeadline(10000,async signal=>{
+        const response=await fetch('/api/error-reports',{
+          method:'POST',
+          signal,
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({
+            route:window.location.pathname,
+            errorName,
+            errorMessage,
+            stackTrace,
+            source,
+            clientContext:{
+              online:navigator.onLine,
+              language:navigator.language,
+              viewport:{width:window.innerWidth,height:window.innerHeight},
+              standalone:window.matchMedia('(display-mode: standalone)').matches,
+            },
+          }),
+        })
+        const status=response.status
+        return {status,id:status===202?acceptedErrorReportId(status,await response.json()):null}
+      },request.signal)
       if(submitting.current!==request)return
-      if(request.signal.aborted)throw new Error('ERROR_REPORT_SUBMIT_TIMEOUT')
-      if(!response.ok||typeof payload?.id!=='string'||!reportUuid.test(payload.id)){
-        setMessage(errorReportMessage.failed)
+      if(!id){
+        setMessage(status>=400&&status<500?errorReportMessage.failed:errorReportMessage.noConfirmation)
         setBusy(false)
         return
       }
-      setReportId(payload.id)
+      setReportId(id)
       setMessage(errorReportMessage.confirmed)
     }catch{
       if(submitting.current!==request)return
-      setMessage(request.signal.aborted
-        ?errorReportMessage.noConfirmation
-        :errorReportMessage.failed)
+      setMessage(errorReportMessage.noConfirmation)
       setBusy(false)
     }finally{
-      window.clearTimeout(timeout)
       if(submitting.current===request)submitting.current=null
     }
   }
@@ -180,9 +160,6 @@ export function ErrorReportButton({
     setReport(null)
     setFollowUpRevision(revision=>revision+1)
   }
-
-  const canApply=report?.status==='failed'&&report.auto_action==='reload'
-
 
   return <div data-no-translate className={compact?'space-y-2':'space-y-3'}>
     <button
@@ -198,8 +175,8 @@ export function ErrorReportButton({
 
     {message&&<div role="status" className="rounded-xl border p-3 text-sm">
       <p className="whitespace-pre-wrap">{copy[message]}</p>
-      {report?.maker_action_required&&<p className="mt-2 font-semibold text-amber-500">{copy.manual}</p>}
-      {canApply&&<button
+      {report?.manual&&<p className="mt-2 font-semibold text-amber-500">{copy.manual}</p>}
+      {report?.reload&&<button
         type="button"
         onClick={()=>window.location.reload()}
         className="mt-3 rounded-lg bg-violet-600 px-3 py-2 font-bold text-white"

@@ -12,18 +12,22 @@ const files=[
   'modern/tests/qa-sales-price-workplace-browser.mjs',
   'modern/tests/qa-sales-exact-event-browser.mjs',
   'modern/tests/qa-role-navigation-languages-browser.mjs',
+  'modern/tests/qa-topbar-localization-browser.mjs',
   'modern/tests/qa-platform-automation-badge-browser.mjs',
+  'modern/tests/qa-platform-overview-recovery-browser.mjs',
   'modern/tests/qa-protected-route-timeout-browser.mjs',
   'modern/tests/qa-main-route-recovery-browser.mjs',
   'modern/tests/qa-startup-recovery-browser.mjs',
   'modern/tests/qa-locale-preference-storage-browser.mjs',
   'modern/tests/qa-account-recovery-browser.mjs',
+  'modern/tests/qa-auth-profile-switch-browser.mjs',
   'modern/tests/qa-pending-approval-recovery-browser.mjs',
   'modern/tests/qa-notification-dismiss-keyboard-browser.mjs',
   'modern/tests/qa-notification-inbox-recovery-browser.mjs',
   'modern/tests/qa-office-document-scope-browser.mjs',
   'modern/tests/qa-event-document-link-deadline-browser.mjs',
   'modern/tests/qa-inventory-document-deadline-browser.mjs',
+  'modern/tests/qa-catalog-sync-retry-browser.mjs',
   'tests/provider-mapping-recovery-browser.mjs',
   'tests/mapped-ticket-import-recovery-browser.mjs',
   'tests/bank-statement-refresh-recovery-browser.mjs',
@@ -31,6 +35,7 @@ const files=[
   'tests/provider-transaction-independence-browser.mjs',
   'tests/address-lookup-browser.mjs',
   'modern/tests/qa-driver-transport-form-browser.mjs',
+  'modern/tests/qa-driver-active-shift-browser.mjs',
   'modern/tests/qa-shift-change-localized-browser.mjs',
   'modern/tests/qa-workplace-shift-read-recovery-browser.mjs',
   'modern/tests/qa-operations-read-recovery-browser.mjs',
@@ -41,11 +46,13 @@ const files=[
   'modern/tests/qa-address-keyboard-submit-browser.mjs',
   'modern/tests/qa-pwa-install-fallback-browser.mjs',
   'modern/tests/qa-push-worker-recovery-browser.mjs',
+  'modern/tests/qa-push-prompt-recovery-browser.mjs',
   'modern/tests/qa-staff-event-capacity-browser.mjs',
   'modern/tests/qa-staff-document-retry-browser.mjs',
   'modern/tests/qa-backstage-independent-flags-browser.mjs',
   'modern/tests/qa-office-transient-access-browser.mjs',
   'modern/tests/qa-office-help-browser.mjs',
+  'modern/tests/qa-general-help-navigation-browser.mjs',
   'modern/tests/qa-timesheet-event-scope-browser.mjs',
   'modern/tests/qa-time-records-pagination-browser.mjs',
   'modern/tests/qa-admin-rosters-timesheets-browser.mjs',
@@ -57,6 +64,7 @@ const files=[
   'modern/tests/qa-staff-task-target-browser.mjs',
   'modern/tests/qa-crew-action-recovery-browser.mjs',
   'modern/tests/qa-crew-directory-recovery-browser.mjs',
+  'modern/tests/qa-personnel-approvals-read-browser.mjs',
   'modern/tests/qa-office-personnel-deadline-browser.mjs',
   'modern/tests/qa-own-profile-save-browser.mjs',
   'modern/tests/qa-onboarding-effective-state-browser.mjs',
@@ -67,8 +75,11 @@ const files=[
   'modern/tests/qa-incident-dossier-browser.mjs',
   'modern/tests/qa-incident-read-recovery-browser.mjs',
   'modern/tests/qa-incident-location-recovery-browser.mjs',
+  'modern/tests/qa-incident-queue-write-recovery-browser.mjs',
   'modern/tests/qa-emergency-number-browser.mjs',
   'modern/tests/qa-register-event-scope-browser.mjs',
+  'modern/tests/qa-register-catalogue-cancel-browser.mjs',
+  'modern/tests/qa-promotion-evidence-review-browser.mjs',
   'modern/tests/qa-staff-token-limit-browser.mjs',
   'modern/tests/qa-staff-earlier-receipt-retry-browser.mjs',
   'tests/global-register-template-browser.mjs',
@@ -76,6 +87,8 @@ const files=[
   'modern/tests/qa-office-work-queue-browser.mjs',
   'modern/tests/qa-office-event-list-recovery-browser.mjs',
   'modern/tests/qa-event-manager-read-recovery-browser.mjs',
+  'modern/tests/qa-role-and-promotion-read-recovery-browser.mjs',
+  'modern/tests/qa-qr-routed-recovery-browser.mjs',
   'modern/tests/qa-event-manager-staffing-recovery-browser.mjs',
   'modern/tests/qa-office-overview-retry-browser.mjs',
   'modern/tests/qa-personnel-role-revision-browser.mjs',
@@ -120,11 +133,34 @@ const portGroups={
   'qa-register-event-scope-browser.mjs':'55320',
   'qa-office-overview-retry-browser.mjs':'55415',
   'qa-office-document-scope-browser.mjs':'55415',
+  'qa-notification-inbox-recovery-browser.mjs':'55441',
   'qa-admin-artist-workspace-browser.mjs':'55431',
   'qa-administration-older-draft-browser.mjs':'55431',
 }
 const key=file=>file.split('/').at(-1)
-export const localizedBrowserSuites=Object.freeze(files.map(file=>Object.freeze({id:key(file),file,portGroup:portGroups[key(file)]??null})))
+const notificationFixture='modern/tests/qa-notification-inbox-recovery-browser.mjs'
+const targeted=[
+ {id:'notification-single-read-staff-and-promotion',file:notificationFixture,portGroup:'55441',
+  fixtureEnv:{UPT_INBOX_SINGLE_READ:'1',UPT_INBOX_ADMINISTRATION:'0'}},
+ {id:'notification-single-read-administration',file:notificationFixture,portGroup:'55443',
+  fixtureEnv:{UPT_INBOX_SINGLE_READ:'1',UPT_INBOX_ADMINISTRATION:'1'}},
+ {id:'god-proposal-source-recovery',file:'modern/tests/qa-god-linked-proposal-recovery-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_GOD_PROPOSAL_SOURCE_RECOVERY:'1'}},
+ {id:'platform-qr-form-recovery',file:'modern/tests/qa-platform-assets-pagination-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_PLATFORM_QR_FORM_ONLY:'1'}},
+ {id:'office-invoice-invalid-settlement',file:'modern/tests/qa-admin-finance-workspace-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_FINANCE_INVALID_SETTLEMENT_ONLY:'1'}},
+ {id:'office-invoice-detail-deadline',file:'modern/tests/qa-office-invoice-page-scope-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_INVOICE_DETAIL_DEADLINE_ONLY:'1'}},
+ {id:'office-invoice-peppol-read-deadline',file:'modern/tests/qa-office-invoice-page-scope-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_PEPPOL_PAGE_READ_ONLY:'1'}},
+ {id:'office-signing-readiness-recovery',file:'modern/tests/qa-office-signing-status-browser.mjs',portGroup:'55429',
+  fixtureEnv:{UPT_AGREEMENT_PROVIDER_CHECK_ONLY:'1'}},
+]
+export const localizedBrowserSuites=Object.freeze([
+ ...files.map(file=>({id:key(file),file,portGroup:portGroups[key(file)]??null})),
+ ...targeted.map(suite=>({...suite,fixtureEnv:Object.freeze(suite.fixtureEnv)})),
+].map(suite=>Object.freeze(suite)))
 const salesId='qa-sales-filter-retry-browser.mjs'
 const documentId='qa-office-document-scope-browser.mjs'
 export const localizedSalesLocales=Object.freeze(['nl','en','fr','de'])
@@ -197,7 +233,7 @@ const suiteTimeout=suite=>suite.id==='qa-office-event-dossier-browser.mjs'?660_0
 export function executeSuite(suite,timeoutMs=suiteTimeout(suite)){
  return new Promise(resolve=>{
   let stderr='',stdout='',timedOut=false,forceStop
-  const env={...process.env}
+  const env={...process.env,...suite.fixtureEnv}
   if(suite.parentId===salesId){
    delete env.UPT_SALES_EXPORT_BROWSER_ONLY
    env.UPT_SALES_SCOPE_BROWSER_LOCALE=suite.locale

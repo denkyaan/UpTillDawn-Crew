@@ -1,3 +1,34 @@
+import {withRequestDeadline} from '../request-deadline.ts'
+
+export const reminderUnconfirmed={
+  nl:'De herinneringswijziging is niet bevestigd. Controleer het factuurdossier voordat je opnieuw probeert.',
+  fr:'La modification du rappel n’est pas confirmée. Vérifiez le dossier de la facture avant de réessayer.',
+  en:'The reminder change could not be confirmed. Check the invoice before trying again.',
+  de:'Die Änderung der Erinnerung ist nicht bestätigt. Prüfe die Rechnung, bevor du es erneut versuchst.',
+} as const
+
+export function nextPaymentReminderNumber(rows: unknown): number | undefined {
+  if(!Array.isArray(rows)||rows.length>1)return undefined
+  if(rows.length===0)return 1
+  const n=rows[0]?.reminder_number
+  if(typeof n==='number'&&Number.isInteger(n)&&n>=1&&n<9)return n+1
+}
+
+export async function confirmPaymentReminder(
+  id:string, revisionChecked:boolean, write:()=>PromiseLike<{data?:unknown;error?:unknown}>
+) {
+  try {
+    const reply=await withRequestDeadline(8000,write)
+    if(reply?.error===null&&Array.isArray(reply.data)){
+      if(reply.data.length===1&&reply.data[0]?.id===id)return 'saved'
+      if(revisionChecked&&reply.data.length===0)return 'conflict'
+    }
+    const code=(reply?.error as {code?:unknown}|null)?.code
+    if(code==='23505'||code==='23502'||code==='23514'||code==='42501'||code==='P0001')return 'rejected'
+  } catch { /* No acknowledgement does not mean the transaction failed. */ }
+  return 'unconfirmed'
+}
+
 type ReminderLocale = "nl" | "fr" | "en" | "de"
 
 const recipientPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/

@@ -5,20 +5,23 @@ import { redirect } from 'next/navigation'
 import {cookies} from 'next/headers'
 import { createClient } from '@/lib/supabase/crew-server'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
+import {dashboardOverviewRead,dashboardId,dashboardPeriod} from '@/lib/dashboard-overview-reads'
 import { ManagerOnly } from '@/components/auth/manager-only'
 import { AssignedEventOnly } from '@/components/auth/assigned-event-only'
 import { getCurrentUser } from '@/lib/actions/auth'
 import {requestUiLocale} from '@/lib/server-locale'
 import {dashboardNextAction,dashboardActionCopy,DASHBOARD_EVENT_RETENTION_MS,dashboardEarliestEventEnd} from '@/lib/dashboard-next-action'
-import { ResponsibleLivePersonnel, type ResponsibleLivePerson } from '@/components/responsible/responsible-live-personnel'
-import { StaffWorkplacePersonnel, type StaffWorkplacePerson } from '@/components/crew/staff-workplace-personnel'
+import {ResponsibleLivePersonnel} from '@/components/responsible/responsible-live-personnel'
+import {StaffWorkplacePersonnel} from '@/components/crew/staff-workplace-personnel'
+import {DashboardLiveStatusRecovery} from '@/components/crew/dashboard-live-status-recovery'
+import {readDashboardResponsible,readDashboardStaff} from '@/lib/dashboard-live-personnel'
 
 export const dynamic = 'force-dynamic'
 
-function Card({ href, icon: Icon, title, value }: { href: string; icon: typeof CalendarDays; title: string; value: number }) {
+function Card({ href, icon: Icon, title, value }: { href: string; icon: typeof CalendarDays; title: string; value: number|null }) {
   return <Link href={href} className="block w-full rounded-2xl border border-border bg-card p-5" prefetch={false}>
     <div className="flex items-center justify-between"><Icon className="h-5 w-5 text-violet-400"/><ArrowRight className="h-4 w-4 text-muted-foreground"/></div>
-    <div className="mt-5 text-3xl font-black">{value}</div>
+    <div className="mt-5 text-3xl font-black">{value??'—'}</div>
     <div className="text-sm text-muted-foreground">{title}</div>
   </Link>
 }
@@ -33,11 +36,16 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
   const [eventsResult, shiftsResult, incidentsResult, membershipsResult, responsibleAssignmentsResult] = await boundedQueries([
     // Older rows cannot contribute to any of the dashboard's visible windows.
     // Filter them before PostgREST materializes and sends them to the Worker.
-    s.from('events').select('id,name,venue,start_at,end_at,status').neq('status','archived').gte('end_at',dashboardEarliestEventEnd(nowMs)).order('start_at', { ascending: true }),
-    s.from('shifts').select('id,workplace_id,event_id,scheduled_start,scheduled_end,response_status').eq('user_id', user.id).neq('status','cancelled').neq('response_status','declined').gte('scheduled_end',nowDate.toISOString()).order('scheduled_start', { ascending: true }),
-    s.from('incidents').select('id,event_id,workplace_id').neq('status', 'resolved'),
-    s.from('event_members').select('event_id,event_role').eq('user_id', user.id),
-    s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id', user.id),
+    dashboardOverviewRead(signal=>s.from('events').select('id,name,venue,start_at,end_at,status').neq('status','archived').gte('end_at',dashboardEarliestEventEnd(nowMs)).order('start_at', { ascending: true }).retry(false).abortSignal(signal),
+      event=>dashboardId(event.id)&&typeof event.name==='string'&&dashboardPeriod(event.start_at,event.end_at),event=>event.id),
+    dashboardOverviewRead(signal=>s.from('shifts').select('id,workplace_id,event_id,scheduled_start,scheduled_end,response_status').eq('user_id', user.id).neq('status','cancelled').neq('response_status','declined').gte('scheduled_end',nowDate.toISOString()).order('scheduled_start', { ascending: true }).retry(false).abortSignal(signal),
+      shift=>dashboardId(shift.id)&&dashboardId(shift.event_id)&&dashboardId(shift.workplace_id)&&dashboardPeriod(shift.scheduled_start,shift.scheduled_end),shift=>shift.id),
+    dashboardOverviewRead(signal=>s.from('incidents').select('id,event_id,workplace_id').neq('status', 'resolved').retry(false).abortSignal(signal),
+      incident=>dashboardId(incident.id)&&(incident.event_id===null||dashboardId(incident.event_id))&&(incident.workplace_id===null||dashboardId(incident.workplace_id)),incident=>incident.id),
+    dashboardOverviewRead(signal=>s.from('event_members').select('event_id,event_role').eq('user_id', user.id).retry(false).abortSignal(signal),
+      member=>dashboardId(member.event_id),member=>member.event_id),
+    dashboardOverviewRead(signal=>s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id', user.id).retry(false).abortSignal(signal),
+      assignment=>dashboardId(assignment.event_id)&&dashboardId(assignment.workplace_id),assignment=>assignment.event_id+':'+assignment.workplace_id),
   ],3)
 
 
@@ -69,7 +77,7 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
   const activeResponsibleAssignments=responsibleAssignments
     .filter(assignment=>activeEventIds.has(assignment.event_id))
   const activeResponsibleWorkplaces=new Set(activeResponsibleAssignments.map(assignment=>assignment.workplace_id))
-  const hasActiveIncidentContext = current.role === 'responsible_lead' && activeResponsibleAssignments.length>0
+  const hasActiveIncidentContext = !incidentsResult.error&&current.role === 'responsible_lead' && activeResponsibleAssignments.length>0
   const activeIncidentCount = (incidentsResult.data || []).filter(incident =>
     Boolean(
       incident.event_id
@@ -79,54 +87,34 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
     )
   ).length
 
-  // Keep the landing operational: Staff sees active colleagues on the same workplace;
-  // Responsible sees active personnel plus work/pause timers for workplaces they supervise.
-  let responsibleLivePeople:ResponsibleLivePerson[]=[]
-  let responsibleLiveError=false
-  let staffLivePeople:StaffWorkplacePerson[]=[]
-  let staffLiveError=false
-  if(current.role==='staff'){
-    const result=await s.rpc('upt_staff_workplace_live_status_visible',undefined,{get:true})
-    staffLiveError=Boolean(result.error)
-    const ownActiveWorkplaces=new Set(shifts.filter(shift=>Date.parse(shift.scheduled_start)<=nowMs&&Date.parse(shift.scheduled_end)>=nowMs).map(shift=>shift.workplace_id))
-    staffLivePeople=(result.data??[]).filter(row=>ownActiveWorkplaces.has(row.workplace_id)).map(row=>({
-      sessionId:row.session_id,
-      name:row.full_name||'Personeelslid',
-      workplaceId:row.workplace_id,
-      workplaceName:row.workplace_name||'Werkplek',
-      status:row.status==='PAUZE'?'PAUZE':'WERKT',
-    }))
-  }
-  if(current.role==='responsible_lead'&&activeResponsibleWorkplaces.size){
-    const liveResult=await s.rpc('upt_manager_live_sessions_with_names',undefined,{get:true})
-    responsibleLiveError=Boolean(liveResult.error)
-    const activeRows=liveResult.data??[]
-    const visible=activeRows.filter(row=>activeResponsibleWorkplaces.has(row.workplace_id))
-    const sessionIds=visible.map(row=>row.session_id)
-    const breaksResult=sessionIds.length
-      ? await s.from('break_sessions').select('work_session_id,started_at,ended_at').in('work_session_id',sessionIds).order('started_at')
-      : {data:[],error:null}
-    responsibleLiveError=responsibleLiveError||Boolean(breaksResult.error)
-    if(!responsibleLiveError)responsibleLivePeople=visible.map(row=>({
-      sessionId:row.session_id,
-      name:row.full_name||'Personeelslid',
-      workplaceId:row.workplace_id,
-      workplaceName:row.workplace_name||'Werkplek',
-      startedAt:row.started_at,
-      breaks:(breaksResult.data??[]).filter(item=>item.work_session_id===row.session_id).map(item=>({startedAt:item.started_at,endedAt:item.ended_at})),
-    }))
-  }
+  // A delayed optional personnel feed must not take the event or next action offline.
+  const staffLivePeople=current.role==='staff'&&!shiftsResult.error
+    ?await readDashboardStaff(new Set(shifts.filter(shift=>Date.parse(shift.scheduled_start)<=nowMs&&Date.parse(shift.scheduled_end)>=nowMs).map(shift=>shift.workplace_id)),
+      signal=>s.rpc('upt_staff_workplace_live_status_visible',undefined,{get:true}).abortSignal(signal).retry(false))
+    :null
+  const responsibleLivePeople=current.role==='responsible_lead'&&!responsibleAssignmentsResult.error&&!eventsResult.error
+    ?await readDashboardResponsible(activeResponsibleWorkplaces,
+      signal=>s.rpc('upt_manager_live_sessions_with_names',undefined,{get:true}).abortSignal(signal).retry(false),
+      (sessionIds,signal)=>s.from('break_sessions').select('work_session_id,started_at,ended_at').in('work_session_id',sessionIds).order('started_at').abortSignal(signal).retry(false))
+    :null
 
   const overviewSources=[eventsResult,shiftsResult,incidentsResult,membershipsResult,responsibleAssignmentsResult]
-  const failedOverviewSources=overviewSources.filter(result=>result.error).length+Number(responsibleLiveError)+Number(staffLiveError)
-  const hasLoadError=failedOverviewSources>0
+  const hasLoadError=overviewSources.some(result=>result.error)
   // Do not suggest a fallback action when event/shift assignments failed to load.
   const action=!shiftsResult.error&&!eventsResult.error&&!membershipsResult.error&&!responsibleAssignmentsResult.error
     ?dashboardNextAction(shifts,nowMs,hasEventAssignment):null
   const actionText=action?dashboardActionCopy[locale][action.kind]:null
   const upcomingEvents=events.filter(event=>Date.parse(event.end_at)>=nowMs)
 
-  return <>{hasLoadError && <p className="rounded-xl border border-amber-500/40 p-4">Een deel van de realtime gegevens is tijdelijk niet beschikbaar. De beschikbare onderdelen blijven bruikbaar.</p>}
+  const recovery={
+    nl:['Niet alle gegevens konden worden geladen. De beschikbare onderdelen blijven bruikbaar.','Opnieuw proberen'],
+    fr:['Certaines données n’ont pas pu être chargées. Le reste reste disponible.','Réessayer'],
+    en:['Some information could not be loaded. The available sections still work.','Try again'],
+    de:['Einige Daten konnten nicht geladen werden. Die verfügbaren Bereiche bleiben nutzbar.','Erneut versuchen'],
+  }[locale]
+  return <>{hasLoadError && <div role="status" data-dashboard-overview-recovery data-no-translate className="flex flex-wrap gap-3 rounded-xl border border-amber-500/40 p-4">
+    <p>{recovery[0]}</p><Link href="/" replace prefetch={false} className="font-bold underline">{recovery[1]}</Link>
+  </div>}
     {action&&actionText&&<section data-next-action={action.kind} className="rounded-2xl border border-violet-500/40 bg-violet-500/5 p-5">
       <p className="text-xs font-bold uppercase tracking-widest text-violet-400">{dashboardActionCopy[locale].heading}</p>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-4">
@@ -137,8 +125,8 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
       </div>
     </section>}
     <section className="grid gap-4 md:grid-cols-3">
-      <Card href="/events" icon={CalendarDays} title="Evenementen" value={upcomingEvents.length}/>
-      <AssignedEventOnly available={hasEventAssignment}><Card href="/workplaces" icon={Clock3} title="Werkplaatsen & shifts" value={shifts.length}/></AssignedEventOnly>
+      <Card href="/events" icon={CalendarDays} title="Evenementen" value={eventsResult.error?null:upcomingEvents.length}/>
+      <AssignedEventOnly available={hasEventAssignment}><Card href="/workplaces" icon={Clock3} title="Werkplaatsen & shifts" value={shiftsResult.error?null:shifts.length}/></AssignedEventOnly>
       {hasActiveIncidentContext && <ManagerOnly><Card href="/incidents" icon={AlertTriangle} title="Open incidenten" value={activeIncidentCount}/></ManagerOnly>}
     </section>
     {current.role==='staff'&&hasEventAssignment&&<details className="space-y-3 rounded-2xl border bg-card p-4"><summary className="cursor-pointer font-bold">Mijn evenement · Meer functies</summary>
@@ -150,15 +138,15 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
         <Link href="/inventory" className="rounded-xl border p-4" prefetch={false}><PackageCheck className="mb-3 h-5 w-5 text-violet-400"/><p className="font-bold">Inventaris</p><p className="text-xs text-muted-foreground">Bekijk materiaal van je toegewezen werkplek.</p></Link>
       </div>
     </details>}
-    {current.role==='staff'&&<section className="space-y-3 rounded-2xl border bg-card p-4">
+    {current.role==='staff'&&<section data-dashboard-live-personnel className="space-y-3 rounded-2xl border bg-card p-4">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold">Personeel van mijn werkplek</h2>
           <p className="text-sm text-muted-foreground">Live status van personeel op jouw werkplek.</p>
         </div>
-        <span className="text-sm text-muted-foreground">{staffLivePeople.length} actief</span>
+        {staffLivePeople!==null&&<span data-dashboard-live-count className="text-sm text-muted-foreground">{staffLivePeople.length} actief</span>}
       </div>
-      <StaffWorkplacePersonnel people={staffLivePeople}/>
+      {staffLivePeople===null?<DashboardLiveStatusRecovery locale={locale} autoRefresh/>:<StaffWorkplacePersonnel people={staffLivePeople}/>}
     </section>}
     {current.role==='responsible_lead'&&activeResponsibleAssignments.length>0&&<details className="space-y-3 rounded-2xl border bg-card p-4"><summary className="cursor-pointer font-bold">Mijn operationele werkplek · Meer functies</summary>
       <div><h2 className="text-lg font-bold">Mijn operationele werkplek</h2><p className="text-sm text-muted-foreground">Directe toegang tot de functies die je als verantwoordelijke tijdens het evenement gebruikt.</p></div>
@@ -169,20 +157,20 @@ async function DashboardOverview({current}:{current:NonNullable<Awaited<ReturnTy
         <Link href="/tasks" className="rounded-xl border p-4" prefetch={false}><ListTodo className="mb-3 h-5 w-5 text-violet-400"/><p className="font-bold">Taken</p><p className="text-xs text-muted-foreground">Volg taken van je eigen werkplek op.</p></Link>
       </div>
     </details>}
-    {current.role==='responsible_lead'&&<section className="space-y-3 rounded-2xl border bg-card p-4">
+    {current.role==='responsible_lead'&&<section data-dashboard-live-personnel className="space-y-3 rounded-2xl border bg-card p-4">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold">Personeel van mijn werkplek</h2>
           <p className="text-sm text-muted-foreground">Live status en lopende werk- of pauzetimer.</p>
         </div>
-        <span className="text-sm text-muted-foreground">{responsibleLivePeople.length} actief</span>
+        {responsibleLivePeople!==null&&<span data-dashboard-live-count className="text-sm text-muted-foreground">{responsibleLivePeople.length} actief</span>}
       </div>
-      <ResponsibleLivePersonnel people={responsibleLivePeople}/>
+      {responsibleLivePeople===null?<DashboardLiveStatusRecovery locale={locale}/>:<ResponsibleLivePersonnel people={responsibleLivePeople}/>}
     </section>}
     <section>
       <h2 className="mb-3 text-lg font-bold">Komende evenementen</h2>
       <div className="grid gap-3">
-        {upcomingEvents.length ? upcomingEvents.slice(0, 3).map(event => <Link href="/events" key={event.id} className="flex items-center justify-between rounded-2xl border border-border bg-card p-4" prefetch={false}><div><div className="font-bold">{event.name}</div><div className="flex gap-2 text-sm text-muted-foreground"><MapPin className="h-4 w-4"/>{event.venue || 'Locatie nog niet ingesteld'}</div></div><ArrowRight className="h-5 w-5"/></Link>) : <div className="rounded-2xl border border-dashed p-8 text-center text-muted-foreground">Geen evenementen beschikbaar.</div>}
+        {eventsResult.error?null:upcomingEvents.length ? upcomingEvents.slice(0, 3).map(event => <Link href="/events" key={event.id} className="flex items-center justify-between rounded-2xl border border-border bg-card p-4" prefetch={false}><div><div className="font-bold">{event.name}</div><div className="flex gap-2 text-sm text-muted-foreground"><MapPin className="h-4 w-4"/>{event.venue || 'Locatie nog niet ingesteld'}</div></div><ArrowRight className="h-5 w-5"/></Link>) : <div className="rounded-2xl border border-dashed p-8 text-center text-muted-foreground">Geen evenementen beschikbaar.</div>}
       </div>
     </section>
 </>

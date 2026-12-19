@@ -17,6 +17,8 @@ const fixture=({first={},latest={},firstError=null,latestError=null}={})=>{
  const db={from(table){
   assert.equal(table,'admin_artist_bookings')
   const q={select:()=>q,eq:(key,v)=>{assert.deepEqual([key,v],['id',bookingId]);return q},
+   retry:(value)=>{assert.equal(value,false);return q},
+   abortSignal:(signal)=>{assert.ok(signal instanceof AbortSignal);return q},
    maybeSingle:async()=>{
     if(++reads===1)return {data:first===null?null:{id:bookingId,status:'confirmed',internal_notes:expectedNotes,...first},error:firstError}
     return {data:latest===null?null:{id:bookingId,status:'confirmed',internal_notes:expectedNotes,...latest},error:latestError}
@@ -52,6 +54,41 @@ test('booking proposal detects changes during generation without writing, and di
   assert.equal(f.reads(),reads)
  }
 })
+test('booking proposal never calls the model when booking status is unconfirmed',async()=>{
+ for(const status of [undefined,null,'awaiting_sync',true,'cancelled']){
+  const f=fixture({first:{status}})
+  const res=await nativeBookingNotesProposal(f.db,request(),{run:()=>assert.fail('Unconfirmed booking reached the model')})
+  assert.equal(res.status,status==='cancelled'?409:500)
+  assert.equal(f.reads(),1)
+ }
+})
+test('booking proposal discards the model result if the final status is unconfirmed',async()=>{
+ for(const status of [undefined,null,'awaiting_sync',true,'cancelled']){
+  const f=fixture({latest:{status}})
+  let modelCalls=0
+  const res=await nativeBookingNotesProposal(f.db,request(),{run:async()=>{
+   modelCalls++
+   return {response:JSON.stringify({notes:'Fixture updated draft'})}
+  }})
+  assert.equal(res.status,status==='cancelled'?409:500)
+  assert.equal(Object.hasOwn(await res.json(),'notes'),false)
+  assert.equal(modelCalls,1)
+  assert.equal(f.reads(),2)
+ }
+})
+test('booking proposal accepts every editable booking status and a confirmed empty note',async()=>{
+ for(const status of ['enquiry','negotiating','confirmed']){
+  const row={status,internal_notes:null}
+  const f=fixture({first:row,latest:row})
+  const res=await nativeBookingNotesProposal(f.db,request(null),{run:async(_model,input)=>{
+   assert.equal(JSON.parse(input.messages.at(-1).content).currentNotes,'')
+   return {response:JSON.stringify({notes:'Fixture draft'})}
+  }})
+  assert.equal(res.status,200)
+  assert.deepEqual(await res.json(),{notes:'Fixture draft',bookingId,expectedNotes:null,unchanged:false})
+ }
+})
+
 test('booking proposal rejects invalid or unconfirmed model output before re-reading the booking',async()=>{
  for(const [provider,wanted] of [
   [undefined,503],
@@ -67,6 +104,23 @@ test('booking proposal rejects invalid or unconfirmed model output before re-rea
  }
 })
 
+test('leaving the booking stops the proposal before a late model result can re-read the booking',async()=>{
+ const f=fixture(),controller=new AbortController()
+ let startModel,resolveModel
+ const modelStarted=new Promise(resolve=>{startModel=resolve})
+ const modelResponse=new Promise(resolve=>{resolveModel=resolve})
+ const response=nativeBookingNotesProposal(f.db,new Request(request(),{signal:controller.signal}),{
+  run(){startModel();return modelResponse},
+ })
+ await modelStarted
+ controller.abort()
+ const result=await Promise.race([response,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+ resolveModel({response:JSON.stringify({notes:current})})
+ await response
+ assert.equal(f.reads(),1)
+ assert.equal(result?.status,503)
+})
+
 test('operational AI scopes reads before sample caps and distinguishes unavailable data from an empty list',async()=>{
  const eventId='babe0000-3333-4333-8333-333333333333'
  const second='babe0000-4444-4444-8444-444444444444'
@@ -76,14 +130,18 @@ test('operational AI scopes reads before sample caps and distinguishes unavailab
   body:JSON.stringify({eventId,contextKey:'artists',message:'Which artists have arrived?',locale:'en'}),
  })
  const db={
-  rpc:async(name)=>{
+  rpc(name){
    assert.ok(['upt_operational_alerts','upt_recovery_readiness'].includes(name))
-   return name==='upt_operational_alerts'?{data:[{event_id:second,summary:'Other event'},{event_id:eventId,summary:'Here'}]}:{data:null,error:{message:'unavailable'}}
+   return {retry(value){assert.equal(value,false);return this},async abortSignal(signal){
+    assert.ok(signal)
+    return name==='upt_operational_alerts'?{data:[{event_id:second,summary:'Other event'},{event_id:eventId,summary:'Here'}]}:{data:null,error:{message:'unavailable'}}
+   }}
   },
   from(table){
    const filters=[]
    const q={select:()=>q,neq:(...args)=>{filters.push(args);return q},is:(...args)=>{filters.push(args);return q},
-    eq:(...args)=>{filters.push(args);return q},order:()=>q,limit:async cap=>{
+    eq:(...args)=>{filters.push(args);return q},order:()=>q,limit:cap=>({retry(value){assert.equal(value,false);return this},async abortSignal(signal){
+     assert.ok(signal)
      reads.push([table,filters,cap])
      if(table==='inventory_items')return {data:null,error:{message:'unavailable'}}
      if(table==='events')return {data:[{id:eventId,name:'Fixture event'}],error:null}
@@ -93,7 +151,7 @@ test('operational AI scopes reads before sample caps and distinguishes unavailab
      ],error:null}
      if(table==='artist_backstage_checklists')return {data:[{event_id:eventId,guestlist_entry_id:bookingId,artist_received:true}],error:null}
      return {data:[],error:null}
-    }}
+    }})}
    return q
   }
  }
@@ -137,7 +195,7 @@ test('Administration AI uses exact counts only when the query returned a count, 
    eq:(...args)=>{filters.push(args);return q},or:(...args)=>{filters.push(args);return q},
    in:(...args)=>{filters.push(args);return q},order:()=>q,lt:(...args)=>{filters.push(args);return q},
    gte:(...args)=>{filters.push(args);return q},lte:(...args)=>{filters.push(args);return q},
-   limit:cap=>{scoped.cap=cap;return q},
+   limit:cap=>{scoped.cap=cap;return q},retry:()=>q,abortSignal:()=>q,
    then:(resolve,reject)=>{
     reads.push({table,scoped,filters})
     if(table==='inventory_items')return Promise.resolve({data:null,error:{message:'unavailable'}}).then(resolve,reject)

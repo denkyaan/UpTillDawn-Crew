@@ -3,15 +3,68 @@
 import { createClient } from '@/lib/supabase/crew-client'
 import type { Json } from '@/types/crew-database'
 import { validateUploadSecurity } from '@/lib/upload-security'
+import { createChatDeliveryObserver } from '@/lib/crew-chat-delivery'
 import { ensureOfflineReplayOwner, ensureOfflineUploadPath } from '@/lib/offline-sync-policy'
 
 export type QueuedOperation = { id:string; userId:string; type:string; payload:Record<string,Json>; createdAt:number; attempts:number; error?:string }
 type SupportedUploadMime = 'image/jpeg'|'image/png'|'image/webp'|'video/mp4'|'video/webm'|'video/quicktime'|'application/pdf'|'text/plain'|'text/csv'|'application/vnd.openxmlformats-officedocument.wordprocessingml.document'|'application/vnd.openxmlformats-officedocument.presentationml.presentation'|'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 export type QueuedUpload = { id:string; userId:string; kind:'incident_photo'|'chat_photo'; payload:Record<string,Json>; storagePath:string; mimeType:SupportedUploadMime; blob:Blob; createdAt:number; attempts:number; error?:string }
 
-function database():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const request=indexedDB.open('uptilldawn-operations',2);request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('operations'))db.createObjectStore('operations',{keyPath:'id'});if(!db.objectStoreNames.contains('uploads'))db.createObjectStore('uploads',{keyPath:'id'})};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)})}
-async function writeOperation(operation:QueuedOperation,remove=false){const db=await database();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction('operations','readwrite'),store=tx.objectStore('operations');if(remove)store.delete(operation.id);else store.put(operation);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
-async function writeUpload(upload:QueuedUpload,remove=false){const db=await database();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction('uploads','readwrite'),store=tx.objectStore('uploads');if(remove)store.delete(upload.id);else store.put(upload);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
+function database():Promise<IDBDatabase>{
+ return new Promise((resolve,reject)=>{
+  const request=indexedDB.open('uptilldawn-operations',2)
+  let abandoned=false
+  const stop=(reason:Error)=>{
+   if(abandoned)return
+   abandoned=true
+   clearTimeout(deadline)
+   reject(reason)
+  }
+  // An earlier tab's queued open can also prevent delivery of onblocked.
+  const deadline=setTimeout(()=>stop(new Error('OFFLINE_QUEUE_DATABASE_TIMEOUT')),2_500)
+  request.onblocked=()=>stop(new Error('OFFLINE_QUEUE_DATABASE_BLOCKED'))
+  request.onupgradeneeded=()=>{
+   if(abandoned){request.transaction?.abort();return}
+   const db=request.result
+   if(!db.objectStoreNames.contains('operations'))db.createObjectStore('operations',{keyPath:'id'})
+   if(!db.objectStoreNames.contains('uploads'))db.createObjectStore('uploads',{keyPath:'id'})
+  }
+  // Another tab can unblock the same request after the UI has already
+  // kept the draft. Close its handle instead of continuing the old action.
+  request.onsuccess=()=>{clearTimeout(deadline);if(abandoned)request.result.close();else resolve(request.result)}
+  request.onerror=()=>stop(request.error??new Error('OFFLINE_QUEUE_DATABASE_UNAVAILABLE'))
+ })
+}
+async function writeQueueRow(storeName:'operations'|'uploads',row:QueuedOperation|QueuedUpload,remove:boolean){
+ const db=await database()
+ try{
+  await new Promise<void>((resolve,reject)=>{
+   const tx=db.transaction(storeName,'readwrite')
+   let expired=false
+   const timeout=setTimeout(()=>{
+    // This transaction may be waiting for another tab. Cancel the actual
+    // write, not just its promise; a retry must not leave the old write behind.
+    expired=true
+    try{tx.abort()}catch{
+     // If already committing, wait for the real outcome instead of inviting
+     // a duplicate submission. oncomplete/onabort still own the result.
+    }
+   },3500)
+   tx.oncomplete=()=>{clearTimeout(timeout);resolve()}
+   tx.onabort=()=>{clearTimeout(timeout);reject(tx.error??new Error(expired?'OFFLINE_QUEUE_WRITE_TIMEOUT':'OFFLINE_QUEUE_WRITE_ABORTED'))}
+   try{
+    const store=tx.objectStore(storeName)
+    if(remove)store.delete(row.id);else store.put(row)
+   }catch(error){
+    clearTimeout(timeout)
+    try{tx.abort()}catch{/* A synchronous enqueue failure did not submit a write. */}
+    reject(error)
+   }
+  })
+ }finally{db.close()}
+}
+const writeOperation=(operation:QueuedOperation,remove=false)=>writeQueueRow('operations',operation,remove)
+const writeUpload=(upload:QueuedUpload,remove=false)=>writeQueueRow('uploads',upload,remove)
 export async function queued(userId:string):Promise<QueuedOperation[]>{const db=await database();try{return await new Promise((resolve,reject)=>{const q=db.transaction('operations').objectStore('operations').getAll();q.onsuccess=()=>resolve((q.result as QueuedOperation[]).filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt));q.onerror=()=>reject(q.error)})}finally{db.close()}}
 export async function queuedUploads(userId:string):Promise<QueuedUpload[]>{const db=await database();try{return await new Promise((resolve,reject)=>{const q=db.transaction('uploads').objectStore('uploads').getAll();q.onsuccess=()=>resolve((q.result as QueuedUpload[]).filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt));q.onerror=()=>reject(q.error)})}finally{db.close()}}
 export async function discardQueuedOperation(userId:string,id:string){const operation=(await queued(userId)).find(x=>x.id===id);if(!operation)return false;await writeOperation(operation,true);window.dispatchEvent(new Event('crew-queue-change'));return true}
@@ -29,25 +82,86 @@ if(!scanError&&typeof scanStatus==='string'){
  if(['pending','scanning','clean','scan_failed'].includes(scanStatus))return;
 }
 throw error}
+const chatDelivery=createChatDeliveryObserver()
 let uploadRunning:Promise<void>|null=null
 let uploadRunningUserId:string|null=null
+// New persisted chat work can arrive after the current queue snapshot.
+// Do another pass only after a clean pass, never in response to a failure.
+let uploadAppended=false
 export async function synchronizeUploads(userId:string){
  if(uploadRunning){
   ensureOfflineReplayOwner(userId,uploadRunningUserId,'uploads')
   return uploadRunning
  }
  uploadRunningUserId=userId
- uploadRunning=(async()=>{const pending=await queuedUploads(userId);if(!pending.length)return;const s=createClient();const {data:{user},error:authError}=await s.auth.getUser();ensureOfflineReplayOwner(userId,authError?null:user?.id,'uploads');let failed=0;let lastError='';for(const upload of pending){if(!navigator.onLine)break;const {data:{user:activeUser},error:activeError}=await s.auth.getUser();ensureOfflineReplayOwner(userId,activeError?null:activeUser?.id,'uploads');try{ensureOfflineUploadPath(userId,upload.id,upload.storagePath,extension(upload.mimeType));if(upload.kind==='incident_photo'){const operationId=upload.payload.incident_operation_id,incidentPayload=upload.payload.incident_payload;if(typeof operationId!=='string'||typeof incidentPayload!=='object'||incidentPayload===null||Array.isArray(incidentPayload))throw new Error('Ongeldige incident-upload.');const incident=await s.rpc('upt_sync_operation',{p_id:operationId,p_type:'incident',p_payload:incidentPayload});if(incident.error)throw incident.error;const result=incident.data,incidentId=typeof result==='object'&&result!==null&&!Array.isArray(result)&&typeof result.id==='string'?result.id:null;if(!incidentId)throw new Error('Incident werd niet bevestigd.');await ensureUploaded(upload,s,userId);await verifyUploadOwner(s,userId);const {error}=await s.rpc('upt_attach_incident_photo',{p_operation:upload.id,p_incident:incidentId,p_photo_path:upload.storagePath});if(error)throw error}else{const channelId=upload.payload.channel_id,body=upload.payload.body,replyTo=upload.payload.reply_to_message_id,mentionIds=upload.payload.mention_ids;if(typeof channelId!=='string'||(body!==undefined&&typeof body!=='string')||(replyTo!==undefined&&replyTo!==null&&typeof replyTo!=='string')||(mentionIds!==undefined&&(!Array.isArray(mentionIds)||mentionIds.some(id=>typeof id!=='string'))))throw new Error('Ongeldige chat-upload.');await ensureUploaded(upload,s,userId);await verifyUploadOwner(s,userId);const {error}=await s.rpc('upt_send_chat_photo_message_operation_v2',{p_operation:upload.id,p_channel:channelId,p_body:typeof body==='string'?body:'',p_attachment_path:upload.storagePath,p_reply_to:typeof replyTo==='string'?replyTo:undefined,p_mention_ids:Array.isArray(mentionIds)?mentionIds as string[]:[]});if(error)throw error}await writeUpload(upload,true)}catch(error){if(error instanceof Error&&error.message==='UPLOAD_SESSION_MISMATCH')throw error;failed+=1;const details=error&&typeof error==='object'&&'message' in error?String((error as {message?:unknown}).message||'UPLOAD_FAILED'):String(error||'UPLOAD_FAILED');lastError=details;await writeUpload({...upload,attempts:upload.attempts+1,error:`Bestand niet verwerkt: ${details}`})}}if(failed)throw new Error(`UPLOAD_SYNC_FAILED:${lastError}`)})().finally(()=>{uploadRunning=null;uploadRunningUserId=null;window.dispatchEvent(new Event('crew-queue-change'))});return uploadRunning}
+ uploadRunning=(async()=>{do{uploadAppended=false;const pending=await queuedUploads(userId);if(!pending.length)continue;const s=createClient();const {data:{user},error:authError}=await s.auth.getUser();ensureOfflineReplayOwner(userId,authError?null:user?.id,'uploads');let failed=0;let lastError='';for(const upload of pending){if(!navigator.onLine)break;const {data:{user:activeUser},error:activeError}=await s.auth.getUser();ensureOfflineReplayOwner(userId,activeError?null:activeUser?.id,'uploads');try{ensureOfflineUploadPath(userId,upload.id,upload.storagePath,extension(upload.mimeType));if(upload.kind==='incident_photo'){const operationId=upload.payload.incident_operation_id,incidentPayload=upload.payload.incident_payload;if(typeof operationId!=='string'||typeof incidentPayload!=='object'||incidentPayload===null||Array.isArray(incidentPayload))throw new Error('Ongeldige incident-upload.');const incident=await s.rpc('upt_sync_operation',{p_id:operationId,p_type:'incident',p_payload:incidentPayload});if(incident.error)throw incident.error;const incidentId=operationReceiptId(incident.data);if(!incidentId)throw new Error(INCIDENT_UNCONFIRMED);await ensureUploaded(upload,s,userId);await verifyUploadOwner(s,userId);const {data:attached,error}=await s.rpc('upt_attach_incident_photo',{p_operation:upload.id,p_incident:incidentId,p_photo_path:upload.storagePath});if(error)throw error;if(attached!==incidentId)throw new Error(INCIDENT_UNCONFIRMED)}else{const channelId=upload.payload.channel_id,body=upload.payload.body,replyTo=upload.payload.reply_to_message_id,mentionIds=upload.payload.mention_ids;if(typeof channelId!=='string'||(body!==undefined&&typeof body!=='string')||(replyTo!==undefined&&replyTo!==null&&typeof replyTo!=='string')||(mentionIds!==undefined&&(!Array.isArray(mentionIds)||mentionIds.some(id=>typeof id!=='string'))))throw new Error('Ongeldige chat-upload.');await ensureUploaded(upload,s,userId);await verifyUploadOwner(s,userId);const {data,error}=await s.rpc('upt_send_chat_photo_message_operation_v2',{p_operation:upload.id,p_channel:channelId,p_body:typeof body==='string'?body:'',p_attachment_path:upload.storagePath,p_reply_to:typeof replyTo==='string'?replyTo:undefined,p_mention_ids:Array.isArray(mentionIds)?mentionIds as string[]:[]});if(error)throw error;requireChatReceipt(data);chatDelivery.confirm(upload.id)}await writeUpload(upload,true)}catch(error){if(error instanceof Error&&error.message==='UPLOAD_SESSION_MISMATCH')throw error;failed+=1;const details=error&&typeof error==='object'&&'message' in error?String((error as {message?:unknown}).message||'UPLOAD_FAILED'):String(error||'UPLOAD_FAILED');lastError=details;await writeUpload({...upload,attempts:upload.attempts+1,error:`Bestand niet verwerkt: ${details}`})}}if(failed)throw new Error(`UPLOAD_SYNC_FAILED:${lastError}`)}while(uploadAppended&&navigator.onLine)})().finally(()=>{uploadRunning=null;uploadRunningUserId=null;window.dispatchEvent(new Event('crew-queue-change'))});return uploadRunning}
+const RECEIPT_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const INCIDENT_UNCONFIRMED='Incident werd niet bevestigd.'
+function operationReceiptId(result:Json){
+ const id=typeof result==='object'&&result!==null&&!Array.isArray(result)?result.id:null
+ return typeof id==='string'&&RECEIPT_UUID.test(id)?id:null
+}
+function confirmedPauseReceipt(operation:QueuedOperation,result:Json){
+ const id=operationReceiptId(result)
+ if(!id||!/[1-9a-f]/i.test(id))return false
+ const expected=operation.payload.break_id
+ return operation.type!=='stop_break'||typeof expected!=='string'||id.toLowerCase()===expected.toLowerCase()
+}
+function requireChatReceipt(value:unknown){if(typeof value!=='string'||!RECEIPT_UUID.test(value))throw new Error('Chatbericht werd niet bevestigd.')}
 const RETIRED_CLOCK_ERROR='Deze oude offline start/stopactie kan niet meer automatisch worden verwerkt. Start- en stopuren verlopen via de QR-workflow. Dien de uren opnieuw via QR in en verwijder daarna deze oude wachtrijactie.'
 let running:Promise<void>|null=null
 let runningUserId:string|null=null
+let operationAppended=false
 export async function synchronize(userId:string){
  if(running){
   ensureOfflineReplayOwner(userId,runningUserId,'operations')
   return running
  }
  runningUserId=userId
- running=(async()=>{const pending=await queued(userId);const uploads=await queuedUploads(userId);if(!pending.length&&!uploads.length)return;const s=createClient();const {data:{user},error:authError}=await s.auth.getUser();ensureOfflineReplayOwner(userId,authError?null:user?.id,'operations');const ordered=new Set(['start_break','stop_break','transition']);let timeConflict=false;for(const op of pending){if(!navigator.onLine)break;const {data:{user:activeUser},error:activeError}=await s.auth.getUser();ensureOfflineReplayOwner(userId,activeError?null:activeUser?.id,'operations');if(op.type === 'start_work' || op.type === 'stop_work'){if(op.error!==RETIRED_CLOCK_ERROR)await writeOperation({...op,error:RETIRED_CLOCK_ERROR});continue}if(timeConflict&&ordered.has(op.type))continue;try{let error;if(op.type==='message'){const channelId=op.payload.channel_id,body=op.payload.body,replyTo=op.payload.reply_to_message_id,mentionIds=op.payload.mention_ids;if(typeof channelId!=='string'||typeof body!=='string'||(replyTo!==undefined&&replyTo!==null&&typeof replyTo!=='string')||(mentionIds!==undefined&&(!Array.isArray(mentionIds)||mentionIds.some(id=>typeof id!=='string'))))throw new Error('Ongeldig chatbericht.');const response=await s.rpc('upt_send_chat_message_operation_v2',{p_operation:op.id,p_channel:channelId,p_body:body,p_reply_to:typeof replyTo==='string'?replyTo:undefined,p_mention_ids:Array.isArray(mentionIds)?mentionIds as string[]:[]});error=response.error}else{const response=await s.rpc('upt_sync_operation',{p_id:op.id,p_type:op.type,p_payload:op.payload});error=response.error}if(error){await writeOperation({...op,attempts:op.attempts+1,error:'Niet verwerkt. Controleer de actuele werkstatus; deze actie blijft bewaard.'});if(ordered.has(op.type))timeConflict=true;continue}await writeOperation(op,true)}catch{await writeOperation({...op,attempts:op.attempts+1,error:'Verbinding onderbroken; opnieuw proberen.'});break}}await synchronizeUploads(userId)})().finally(()=>{running=null;runningUserId=null;window.dispatchEvent(new Event('crew-queue-change'))});return running}
-export async function enqueue(userId:string,type:string,payload:Record<string,Json>){if(type==='start_work'||type==='stop_work')throw new Error('Start- en stopuren kunnen niet offline worden gestart. Gebruik de QR-workflow.');const op:QueuedOperation={id:crypto.randomUUID(),userId,type,payload,createdAt:Date.now(),attempts:0};await writeOperation(op);window.dispatchEvent(new Event('crew-queue-change'));if(navigator.onLine)await synchronize(userId);return op.id}
-export async function enqueueIncidentPhoto(userId:string,payload:Record<string,Json>,file:File){const validated=await validateUploadSecurity(file,{allowDocuments:false}),mimeType=validated.mime as SupportedUploadMime,id=crypto.randomUUID(),upload:QueuedUpload={id,userId,kind:'incident_photo',payload:{incident_operation_id:crypto.randomUUID(),incident_payload:payload},storagePath:`${userId}/${id}.${extension(mimeType)}`,mimeType,blob:file,createdAt:Date.now(),attempts:0};if(navigator.onLine){await writeUpload(upload);try{await synchronizeUploads(userId)}finally{window.dispatchEvent(new Event('crew-queue-change'))}}else{await writeUpload(upload);window.dispatchEvent(new Event('crew-queue-change'))}return id}
-export async function enqueueChatPhoto(userId:string,channelId:string,body:string,file:File,replyToMessageId:string|null=null,mentionIds:string[]=[]){const validated=await validateUploadSecurity(file),mimeType=validated.mime as SupportedUploadMime,id=crypto.randomUUID(),upload:QueuedUpload={id,userId,kind:'chat_photo',payload:{channel_id:channelId,body,reply_to_message_id:replyToMessageId,mention_ids:mentionIds},storagePath:`${userId}/${id}.${extension(mimeType)}`,mimeType,blob:file,createdAt:Date.now(),attempts:0};if(navigator.onLine){await writeUpload(upload);try{await synchronizeUploads(userId)}finally{window.dispatchEvent(new Event('crew-queue-change'))}}else{await writeUpload(upload);window.dispatchEvent(new Event('crew-queue-change'))}return id}
+ running=(async()=>{let interrupted:boolean;do{operationAppended=false;interrupted=false;const pending=await queued(userId);const uploads=await queuedUploads(userId);if(!pending.length&&!uploads.length)continue;const s=createClient();const {data:{user},error:authError}=await s.auth.getUser();ensureOfflineReplayOwner(userId,authError?null:user?.id,'operations');const ordered=new Set(['start_break','stop_break','transition']);let timeConflict=false;for(const op of pending){if(!navigator.onLine)break;const {data:{user:activeUser},error:activeError}=await s.auth.getUser();ensureOfflineReplayOwner(userId,activeError?null:activeUser?.id,'operations');if(op.type === 'start_work' || op.type === 'stop_work'){if(op.error!==RETIRED_CLOCK_ERROR)await writeOperation({...op,error:RETIRED_CLOCK_ERROR});continue}if(timeConflict&&ordered.has(op.type))continue;try{let error;if(op.type==='message'){const channelId=op.payload.channel_id,body=op.payload.body,replyTo=op.payload.reply_to_message_id,mentionIds=op.payload.mention_ids;if(typeof channelId!=='string'||typeof body!=='string'||(replyTo!==undefined&&replyTo!==null&&typeof replyTo!=='string')||(mentionIds!==undefined&&(!Array.isArray(mentionIds)||mentionIds.some(id=>typeof id!=='string'))))throw new Error('Ongeldig chatbericht.');const response=await s.rpc('upt_send_chat_message_operation_v2',{p_operation:op.id,p_channel:channelId,p_body:body,p_reply_to:typeof replyTo==='string'?replyTo:undefined,p_mention_ids:Array.isArray(mentionIds)?mentionIds as string[]:[]});error=response.error;if(!error){requireChatReceipt(response.data);chatDelivery.confirm(op.id)}}else{const response=await s.rpc('upt_sync_operation',{p_id:op.id,p_type:op.type,p_payload:op.payload});error=response.error;if(!error&&op.type==='incident'&&!operationReceiptId(response.data)){interrupted=true;await writeOperation({...op,attempts:op.attempts+1,error:INCIDENT_UNCONFIRMED});continue}if(!error&&(op.type==='start_break'||op.type==='stop_break')&&!confirmedPauseReceipt(op,response.data))error=new Error('OFFLINE_PAUSE_UNCONFIRMED')}if(error){interrupted=true;await writeOperation({...op,attempts:op.attempts+1,error:'Niet verwerkt. Controleer de actuele werkstatus; deze actie blijft bewaard.'});if(ordered.has(op.type))timeConflict=true;continue}await writeOperation(op,true)}catch{interrupted=true;await writeOperation({...op,attempts:op.attempts+1,error:'Verbinding onderbroken; opnieuw proberen.'});break}}await synchronizeUploads(userId)}while(!interrupted&&operationAppended&&navigator.onLine)})().finally(()=>{running=null;runningUserId=null;window.dispatchEvent(new Event('crew-queue-change'))});return running}
+// These incident actions are confirmed when IndexedDB commits, not when the
+// server replies. A transport failure must leave the saved operation for Sync
+// Center, rather than make the form invite a second submission with a new ID.
+function startIncidentSync(userId:string,withMedia=false){
+ if(navigator.onLine)void (withMedia?synchronizeUploads(userId):synchronize(userId)).catch(()=>{})
+}
+export async function enqueue(userId:string,type:string,payload:Record<string,Json>){
+ if(type==='start_work'||type==='stop_work')throw new Error('Start- en stopuren kunnen niet offline worden gestart. Gebruik de QR-workflow.')
+ const op:QueuedOperation={id:crypto.randomUUID(),userId,type,payload,createdAt:Date.now(),attempts:0}
+ await writeOperation(op)
+ // A running pass may already have read its snapshot. Pick this up only
+ // after that pass succeeds and only for the same signed-in account.
+ if(runningUserId===userId)operationAppended=true
+ window.dispatchEvent(new Event('crew-queue-change'))
+ if(type==='incident')startIncidentSync(userId)
+ else if(navigator.onLine)await synchronize(userId)
+ return op.id
+}
+export async function enqueueIncidentPhoto(userId:string,payload:Record<string,Json>,file:File){
+ const validated=await validateUploadSecurity(file,{allowDocuments:false}),mimeType=validated.mime as SupportedUploadMime,id=crypto.randomUUID()
+ const upload:QueuedUpload={id,userId,kind:'incident_photo',payload:{incident_operation_id:crypto.randomUUID(),incident_payload:payload},storagePath:`${userId}/${id}.${extension(mimeType)}`,mimeType,blob:file,createdAt:Date.now(),attempts:0}
+ await writeUpload(upload)
+ if(uploadRunningUserId===userId)uploadAppended=true
+ window.dispatchEvent(new Event('crew-queue-change'))
+ startIncidentSync(userId,true)
+ return id
+}
+function confirmStoredChat(id:string,sync:()=>Promise<void>){
+ const result=navigator.onLine?chatDelivery.wait(id,sync):Promise.resolve(false)
+ window.dispatchEvent(new Event('crew-queue-change'))
+ return result
+}
+export async function enqueueChatText(userId:string,payload:Record<string,Json>){
+ const operation={id:crypto.randomUUID(),userId,type:'message',payload,createdAt:Date.now(),attempts:0}
+ await writeOperation(operation)
+ if(runningUserId===userId)operationAppended=true
+ return confirmStoredChat(operation.id,()=>synchronize(userId))
+}
+export async function enqueueChatPhoto(userId:string,channelId:string,body:string,file:File,replyToMessageId:string|null=null,mentionIds:string[]=[]){
+ const validated=await validateUploadSecurity(file),mimeType=validated.mime as SupportedUploadMime,id=crypto.randomUUID()
+ const upload:QueuedUpload={id,userId,kind:'chat_photo',payload:{channel_id:channelId,body,reply_to_message_id:replyToMessageId,mention_ids:mentionIds},
+  storagePath:`${userId}/${id}.${extension(mimeType)}`,mimeType,blob:file,createdAt:Date.now(),attempts:0}
+ await writeUpload(upload)
+ if(uploadRunningUserId===userId)uploadAppended=true
+ return {id,confirmed:await confirmStoredChat(id,()=>synchronizeUploads(userId))}
+}

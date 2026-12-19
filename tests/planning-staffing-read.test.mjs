@@ -1,0 +1,66 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeShiftCandidates} from '../lib/crew/planning-staffing-read.ts'
+
+const shift={id:'shift',event_id:'event',workplace_id:'post',user_id:'person',role_name:'Bar',
+ status:'scheduled',response_status:'accepted',scheduled_start:'2026-12-17T17:00:00Z',scheduled_end:'2026-12-18T02:00:00Z'}
+const assignment={workplace_id:'post',user_id:'person'}
+
+test('detailed planning keeps complete and empty reads, not malformed shifts or someone else’s own shift',()=>{
+ assert.deepEqual(confirmedPlanningShifts([],null),[])
+ assert.deepEqual(confirmedPlanningShifts([shift],null,'person'),[shift])
+ assert.equal(confirmedPlanningShifts([shift],null,'different'),null)
+ assert.equal(confirmedPlanningShifts([shift],{code:'PGRST000'}),null)
+ for(const data of [null,{},[null],[[]],[shift,shift],[{...shift,scheduled_end:shift.scheduled_start}],
+  [{...shift,scheduled_start:'invalid'}],[{...shift,workplace_id:null}],[{...shift,status:null}],
+  [{...shift,response_status:{toString:null}}],[{...shift,overlap_allowed:'false'}],
+  [{...shift,response_reason:5}],[{...shift,confirmed_at:'invalid'}]])assert.equal(confirmedPlanningShifts(data,null),null)
+})
+
+test('responsibility coverage distinguishes empty from incomplete assignments',()=>{
+ assert.deepEqual(confirmedPlanningResponsibilities([],null),[])
+ assert.deepEqual(confirmedPlanningResponsibilities([assignment,{...assignment,user_id:'other'}],null),
+  [assignment,{...assignment,user_id:'other'}])
+ assert.equal(confirmedPlanningResponsibilities([assignment],{code:'PGRST000'}),null)
+ for(const data of [null,{},[null],[assignment,assignment],[{...assignment,user_id:''}],[{...assignment,workplace_id:5}]])
+  assert.equal(confirmedPlanningResponsibilities(data,null),null)
+})
+
+const shiftCandidateId='bfe90000-0000-4000-8000-000000000001'
+const shiftCandidateActor='bfe90000-0000-4000-8000-000000000002'
+const candidate={user_id:'bfe90000-0000-4000-8000-000000000003',full_name:'Fictieve medewerker'}
+const swap={...candidate,target_shift_id:'bfe90000-0000-4000-8000-000000000004',workplace_name:'Bar',
+ role_name:'Toog',scheduled_start:'2026-12-19T10:00:00Z',scheduled_end:'2026-12-19T12:00:00Z'}
+const reply=data=>({data,error:null})
+
+test("shift candidate lists preserve authoritative empty and valid replies independently",async()=>{
+ const out=await observeShiftCandidates(shiftCandidateId,shiftCandidateActor,async()=>reply([]),async()=>reply([swap]))
+ assert.deepEqual(out,{replacementRows:[],swapRows:[swap]})
+ for(const bad of [{...candidate,user_id:shiftCandidateActor},{...candidate,user_id:'bad id'},null,{...candidate,full_name:3},candidate]){
+  const broken=await observeShiftCandidates(shiftCandidateId,shiftCandidateActor,async()=>reply([candidate,bad]),async()=>reply([swap]))
+  assert.deepEqual(broken,{replacementRows:null,swapRows:[swap]})
+ }
+ for(const bad of [{...swap,target_shift_id:shiftCandidateId},{...swap,workplace_name:''},{...swap,role_name:7},
+  {...swap,scheduled_end:swap.scheduled_start},{...swap,scheduled_start:'tomorrow'},swap]){
+  const broken=await observeShiftCandidates(shiftCandidateId,shiftCandidateActor,async()=>reply([candidate]),async()=>reply([swap,bad]))
+  assert.deepEqual(broken,{replacementRows:[candidate],swapRows:null})
+ }
+})
+
+test("one stalled or unavailable candidate list does not discard the other or replay",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ let active,finish,calls=0
+ const pending=observeShiftCandidates(shiftCandidateId,shiftCandidateActor,
+  async()=>reply([candidate]),signal=>{active=signal;calls++;return new Promise(resolve=>{finish=resolve})})
+ await new Promise(setImmediate)
+ assert.ok(active)
+ t.mock.timers.tick(3500)
+ assert.deepEqual(await pending,{replacementRows:[candidate],swapRows:null})
+ assert.equal(active.aborted,true)
+ finish(reply([swap]))
+ await new Promise(setImmediate)
+ assert.equal(calls,1)
+ const failed=await observeShiftCandidates(shiftCandidateId,shiftCandidateActor,
+  async()=>{throw new Error('Temporary service outage')},async()=>reply([swap]))
+ assert.deepEqual(failed,{replacementRows:null,swapRows:[swap]})
+})

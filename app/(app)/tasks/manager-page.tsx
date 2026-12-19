@@ -1,3 +1,4 @@
+import {TaskCreateForm} from '@/components/crew/task-create-form'
 import { ResponsibleNotificationFocus } from '@/components/responsible/responsible-notification-focus'
 import { findResponsibleNotificationTarget, notificationTargetId, responsibleNotificationUnavailable } from '@/lib/responsible-notification-target'
 import { requestUiLocale } from '@/lib/server-locale'
@@ -261,7 +262,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       </StaffUnavailableMessage>
     </div>
 
-    {manager && (isAdmin || selectableEvents.length > 0) && <ManagerOnly><form action={createTask} className="grid gap-3 rounded-xl border p-4 md:grid-cols-2">
+    {manager && (isAdmin || selectableEvents.length > 0) && <ManagerOnly><TaskCreateForm createAction={createTask} locale={locale} className="grid gap-3 rounded-xl border p-4 md:grid-cols-2" submitLabel="TAAK AANMAKEN & TOEWIJZEN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold md:col-span-2">
       <AssignmentScopeFields
         events={selectableEvents}
         workplaces={workplaces.map(workplace => ({ id: workplace.id, name: workplace.name, event_id: workplace.event_id }))}
@@ -293,8 +294,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
         <input name="photos" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" multiple className="rounded-lg border bg-background p-2"/>
         <span className="text-xs text-muted-foreground">Maximaal 5 bestanden per taak. Foto maximaal 10 MB, video maximaal 50 MB.</span>
       </label>
-      <button className="rounded-xl bg-violet-600 p-3 font-bold md:col-span-2">TAAK AANMAKEN & TOEWIJZEN</button>
-    </form></ManagerOnly>}
+      </TaskCreateForm></ManagerOnly>}
 
     {!manager&&<OperationalChecklistPanel
       userId={user.id}

@@ -76,6 +76,47 @@ for(const role of Object.keys(order)){
  })
 }
 
+test('an incomplete receipt cannot pin a different ID and block staff recovery',async()=>{
+ const state=fake(),c=scope('merch'),key=registerPendingKey(id(9),c),calls=[]
+ const complete={...receipt('merch'),originalCents:4500,cashCents:4500,issuedVouchers:0,redeemedHalfUnits:0,lines:[
+  {tileId:id(6),label:'Shirt',quantity:1,unitCents:1500},{tileId:id(7),label:'Hoodie',quantity:2,unitCents:1500},
+ ]}
+ let response={status:'found',receipt:receipt('merch',id(3),id(99))}
+ const desk=handoff(state,c,{
+  checkout:async intent=>{calls.push(intent.requestId);return response},receipt:async()=>response,
+ },{acceptReceipt:r=>Boolean(r.merchSummary)})
+ assert.equal((await desk.submit(order.merch,true)).status,'unverified')
+ assert.deepEqual(JSON.parse(state.map.get(key)),{v:1,reference:ref('merch'),receiptId:null})
+ assert.equal((await desk.recover()).status,'unverified')
+ response={status:'found',receipt:complete}
+ const result=await desk.recover()
+ assert.equal(result.status,'confirmed')
+ assert.equal(result.receipt.receiptId,id(5))
+ assert.equal(result.receipt.merchSummary.cashCents,4500)
+ assert.equal(JSON.parse(state.map.get(key)).receiptId,id(5))
+ assert.equal(await desk.dismiss(id(5)),true)
+ assert.deepEqual(calls,[id(4)])
+})
+
+test('Next cannot pin a different receipt if the previously verified ID could not be stored',async()=>{
+ const state=fake(),c=scope(),key=registerPendingKey(id(9),c)
+ let rejectPersistence=true
+ const storage={...state.storage,setItem(k,v){
+  if(rejectPersistence&&JSON.parse(v).receiptId)throw Error('Storage write interrupted')
+  state.storage.setItem(k,v)
+ }}
+ let response={status:'found',receipt:receipt('tokens')}
+ const desk=handoff(state,c,{checkout:async()=>response,receipt:async()=>response},{storage})
+ assert.equal((await desk.submit(order.tokens,true)).receipt.receiptId,id(5))
+ rejectPersistence=false
+ response={status:'found',receipt:receipt('tokens',id(3),id(99))}
+ assert.equal(await desk.dismiss(id(5)),false)
+ assert.equal(JSON.parse(state.map.get(key)).receiptId,null)
+ response={status:'found',receipt:receipt('tokens')}
+ assert.equal(await desk.dismiss(id(5)),true)
+ assert.equal(state.map.size,0)
+})
+
 test('absent, wrong shift/cashier scope, or replaced receipt never releases unknown payment',async()=>{
  const state=fake(),c=scope(),key=registerPendingKey(id(9),c),calls=[]
  let answer={status:'absent'}
@@ -157,6 +198,44 @@ test('storage or browser lock failure is rejected before physical tender',async(
  assert.equal(await handoff(state,scope(),transport,{storage:{...state.storage,getItem(){throw Error('disabled')}}}).beginTender(signal),false)
  assert.equal(await handoff(state,scope(),transport,{locks:{request(){throw Error('not supported')}}}).beginTender(signal),false)
  assert.equal(state.map.size,0)
+})
+
+test('a late browser lock cannot leave checkout waiting or open a stale physical tender',async()=>{
+ const state=fake(),calls=[]
+ let writes=0
+ const register=handoff(state,scope(),{checkout:async()=>{writes++;return {status:'unavailable'}},receipt:no},{
+  timeout:30,
+  locks:{request:(_key,_options,fn)=>new Promise(resolve=>calls.push(async()=>{
+   await fn({name:'fixture-tender'})
+   resolve()
+  }))},
+ })
+ async function observed(result){
+  let timer
+  try{return await Promise.race([result,new Promise(resolve=>{timer=setTimeout(()=>resolve('stuck'),500)})])}
+  finally{clearTimeout(timer)}
+ }
+ const expired=register.beginTender(new AbortController().signal)
+ await Promise.resolve()
+ assert.equal(await observed(expired),false)
+ assert.equal(register.hasTender(),false)
+ const cancelled=new AbortController()
+ const waiting=register.beginTender(cancelled.signal)
+ await Promise.resolve()
+ cancelled.abort()
+ assert.equal(await observed(waiting),false)
+ await calls.shift()()
+ await calls.shift()()
+ assert.equal(register.hasTender(),false)
+ assert.equal(state.map.size,0)
+ const current=register.beginTender(new AbortController().signal)
+ await Promise.resolve()
+ const release=calls.shift()()
+ assert.equal(await current,true)
+ assert.equal(register.hasTender(),true)
+ register.endTender()
+ await release
+ assert.equal(writes,0)
 })
 
 test('Bar recovery shows only the exact persisted, fully reconcilable order details',async()=>{
@@ -470,4 +549,168 @@ test('an unsubmitted tender is still visible and blocks tender after transfer to
  assert.equal(await fresh.beginTender(freshSignal.signal),true)
  freshSignal.abort()
  assert.deepEqual(calls,[])
+})
+
+test('cancelling live, unsubmitted tender releases only the local physical marker',async()=>{
+ for(const station of Object.keys(order)){
+  const state=fake(),calls=[]
+  const transport={checkout:async()=>{calls.push('checkout');return {status:'absent'}},
+   receipt:async()=>{calls.push('receipt');return {status:'absent'}}}
+  const a=handoff(state,scope(station),transport),b=handoff(state,scope(station),transport)
+  assert.equal(a.releaseLiveTender(),true)
+  assert.equal(await a.beginTender(new AbortController().signal),true)
+  assert.equal(a.markTender(),true)
+  assert.equal(await b.beginTender(new AbortController().signal),false)
+  assert.equal(a.releaseLiveTender(),true)
+  assert.equal(a.hasTender(),false)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(state.map.size,0)
+  assert.equal(await b.beginTender(new AbortController().signal),true)
+  b.endTender()
+  assert.deepEqual(calls,[])
+ }
+})
+
+test('cancelling live tender never discards a pending checkout or a marker storage could not remove',async()=>{
+ for(const situation of ['submitted','storage-offline']){
+  const state=fake(),calls=[]
+  const transport={checkout:async()=>{calls.push('checkout');return {status:'unavailable'}},
+   receipt:async()=>{calls.push('receipt');return {status:'absent'}}}
+  const storage=situation==='storage-offline'?{...state.storage,removeItem(){throw Error('Storage unavailable')}}:state.storage
+  const operation=handoff(state,scope(),transport,{storage})
+  assert.equal(await operation.beginTender(new AbortController().signal),true)
+  assert.equal(operation.markTender(),true)
+  if(situation==='submitted')assert.equal((await operation.submit(order.tokens,true)).status,'unverified')
+  const persisted=[...state.map]
+  assert.equal(operation.releaseLiveTender(),false)
+  assert.equal(operation.hasTender(),false)
+  assert.deepEqual([...state.map],persisted)
+  assert.deepEqual(calls,situation==='submitted'?['checkout']:[])
+  const reopened=handoff(state,scope(),transport)
+  assert.equal(await reopened.beginTender(new AbortController().signal),false)
+ }
+})
+
+test('all stations keep tender recovery local if the browser silently drops the first order reference',async()=>{
+ for(const station of Object.keys(order)){
+  const state=fake(),c=scope(station),key=registerPendingKey(id(9),c)
+  let drop=true
+  let posts=0
+  const desk=handoff(state,c,{checkout:async()=>{posts++;return {status:'found',receipt:receipt(station)}},receipt:no},
+   {storage:{...state.storage,setItem(k,v){if(!drop||k!==key)state.storage.setItem(k,v)}}})
+  assert.equal(await desk.beginTender(new AbortController().signal),true)
+  assert.equal(desk.markTender(),true)
+  assert.equal((await desk.submit(order[station],true)).status,'unavailable')
+  desk.endTender()
+  assert.equal(posts,0)
+  assert.equal((await desk.recover()).status,'tender-recovery')
+  assert.equal(await desk.resolveInterruptedTender(true),true)
+  assert.equal((await desk.recover()).status,'empty')
+  drop=false
+  assert.equal(await desk.beginTender(new AbortController().signal),true)
+  assert.equal(desk.markTender(),true)
+  assert.equal((await desk.submit(order[station],true)).status,'confirmed')
+  desk.endTender()
+  assert.equal(posts,1)
+ }
+})
+
+test('Next cannot clear a confirmed receipt or closure while storage ignores either removal',async()=>{
+ for(const kind of ['confirmed','closed-unbooked']){
+  const state=fake(),c=scope(),key=registerPendingKey(id(9),c)
+  const marker=key.replace('upt-register-intent-v1:','upt-register-tender-v1:')
+  const result=kind==='confirmed'?{status:'found',receipt:receipt('tokens')}:
+   {status:'closed-unbooked',closure:{status:'closed-unbooked',...ref('tokens')}}
+  let ignored=marker
+  let posts=0
+  const desk=handoff(state,c,{checkout:async()=>{posts++;return result},receipt:async()=>result},
+   {storage:{...state.storage,removeItem(k){if(k!==ignored)state.storage.removeItem(k)}}})
+  assert.equal(await desk.beginTender(new AbortController().signal),true)
+  assert.equal(desk.markTender(),true)
+  assert.equal((await desk.submit(order.tokens,true)).status,kind)
+  desk.endTender()
+  const finish=()=>kind==='confirmed'?desk.dismiss(id(5)):desk.dismissClosedUnbooked()
+  assert.equal(await finish(),false)
+  assert.equal(state.map.get(marker),'1')
+  assert.ok(state.map.has(key))
+  ignored=key
+  assert.equal(await finish(),false)
+  assert.ok(state.map.has(key))
+  assert.equal(state.map.has(marker),false)
+  assert.equal((await desk.recover()).status,kind)
+  ignored=null
+  assert.equal(await finish(),true)
+  assert.equal(state.map.size,0)
+  assert.equal(posts,1)
+ }
+})
+
+test('a late register lock cannot leave the desk checking or write a stale sale', {timeout: 1000}, async () => {
+ const state=fake(),request=state.locks.request,c=scope()
+ let releaseLate, stall=true, checkout=0
+ state.locks.request=(name,options,visit)=>{
+  if(!stall)return request(name,options,visit)
+  return new Promise(resolve=>{releaseLate=async()=>resolve(await visit({name}))})
+ }
+ const desk=handoff(state,c,{checkout:async()=>{checkout++;return {status:'found',receipt:receipt('tokens')}},receipt:no},{timeout:25})
+ assert.equal((await desk.recover()).status,'unavailable')
+ const finishInitial=releaseLate
+ assert.equal((await desk.submit(order.tokens,true)).status,'unavailable')
+ const finishOldSale=releaseLate
+ assert.equal(checkout,0)
+ assert.equal(state.map.size,0)
+ stall=false
+ assert.equal((await desk.recover()).status,'empty')
+ await finishInitial()
+ await finishOldSale()
+ assert.equal(checkout,0)
+ assert.equal(state.map.size,0)
+ assert.equal((await desk.submit(order.tokens,true)).status,'confirmed')
+ assert.equal(checkout,1)
+})
+
+test('interrupted tender remains pinned when acquiring its local lock times out', {timeout: 1000}, async () => {
+ const state=fake(),request=state.locks.request,c=scope('bar')
+ const desk=handoff(state,c,{checkout:async()=>assert.fail('never replay tender'),receipt:no},{timeout:25})
+ const signal=new AbortController().signal
+ assert.equal(await desk.beginTender(signal),true)
+ assert.equal(desk.markTender(),true)
+ desk.endTender()
+ let finishLate
+ state.locks.request=(name,_options,visit)=>new Promise(resolve=>{finishLate=async()=>resolve(await visit({name}))})
+ assert.equal(await desk.resolveInterruptedTender(true),false)
+ assert.deepEqual([...state.map.values()],['1'])
+ await finishLate()
+ assert.deepEqual([...state.map.values()],['1'])
+ state.locks.request=request
+ assert.equal((await desk.recover()).status,'tender-recovery')
+ assert.equal(await desk.resolveInterruptedTender(true),true)
+ assert.equal((await desk.recover()).status,'empty')
+})
+
+test('earlier workplace release times out and late physical or checkout locks cannot clear the marker',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const prior=scope('bar'),signed={active:{...scope('merch'),workplaceId:id(75)},eventIds:[prior.eventId]}
+ const desk={station:prior.station,eventId:prior.eventId,workplaceId:prior.workplaceId}
+ const actor=id(9),marker='upt-register-tender-v1:'+actor+':bar:'+prior.eventId+':'+prior.workplaceId
+ for(const delayed of [1,2]){
+  const state=fake()
+  state.map.set(marker,'1')
+  const storage={...state.storage,get length(){return state.map.size},key:i=>[...state.map.keys()][i]}
+  let requests=0,finish
+  const locks={async request(name,_options,fn){
+   if(++requests===delayed)return new Promise(resolve=>{finish=()=>resolve(fn({name}))})
+   return fn({name})
+  }}
+  const action=resolveEarlierUnsubmittedTender(actor,signed,desk,storage,locks,true)
+  await Promise.resolve()
+  assert.equal(typeof finish,'function')
+  t.mock.timers.tick(8_000)
+  assert.equal(await action,false)
+  finish()
+  assert.equal(storage.getItem(marker),'1')
+  assert.equal(requests,delayed)
+  assert.equal(await resolveEarlierUnsubmittedTender(actor,signed,desk,storage,state.locks,true),true)
+  assert.equal(storage.getItem(marker),null)
+ }
 })

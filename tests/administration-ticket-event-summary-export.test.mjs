@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8')
 test('event summary CSV is authorized and rejects invalid RPC data',()=>{
  const source=read('../app/api/administration/ticketing/event-summary/route.ts')
- assert.match(source,/administrationAccess\(\)/)
+ assert.match(source,/administrationAccess\(request\.signal\)/)
  assert.match(source,/if\(!access\.ok\)/)
  assert.match(source,/validateTicketSalesSummary\(data\)/)
  assert.match(source,/ticketSalesByEvent\(data\)/)

@@ -44,6 +44,14 @@ try{
   de:['Der Ticketimport ist nicht bestätigt','Mit denselben Angaben erneut versuchen','Gespeichert'],
  }
  const catalogueOnly=process.env.UPT_TICKETING_EVENT_CATALOGUE_ONLY==='1'
+ const exportOnly=process.env.UPT_TICKET_EXPORT_RECOVERY_ONLY==='1'
+ const exportCopy={
+  nl:'CSV kon niet worden opgehaald. Probeer opnieuw.',
+  fr:'Impossible de récupérer le CSV. Réessayez.',
+  en:'Could not download the CSV. Try again.',
+  de:'Die CSV konnte nicht geladen werden. Versuche es erneut.',
+ }
+
  const oldest='77aa86bc-306a-4f69-be21-2fcff741642e'
  const catalogue=Array.from({length:501},(_,n)=>({id:n===500?oldest:'ticket-fixture-'+n,name:'Fixture ticket event '+n,status:'draft',start_at:'2034-01-02T10:00:00Z'}))
  const recovery={
@@ -54,7 +62,8 @@ try{
  }
  const listedId='2398592a-cb8d-4c43-b2b7-bb070754d5cf', forbiddenId='39b5abdd-744e-44cf-afb5-027a14cabf7e'
  const path=origin+'/admin/management/documents'
- for(const [locale,[title,unavailable]] of Object.entries(copies))for(const mobile of [false,true]){
+ const profiles=Object.entries(copies).flatMap(([locale,[title,unavailable]])=>[false,true].map(mobile=>({locale,title,unavailable,mobile})))
+ const runProfile=async({locale,title,unavailable,mobile})=>{
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -64,12 +73,22 @@ try{
    const seenPortals=[]
    let writes=0,ticketCatalogue=false,brokenTail=false,salesMode='stall'
    const sales=[]
+   let exportFailure=true
+   const exports=[]
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      assert.equal(r.request().postDataJSON().id,'external-services')
      return r.fulfill({status:200,json:{value:[]}})
+    }
+    if(exportOnly&&loc.origin===origin&&/\/ticketing\/(?:export|event-summary)$/.test(loc.pathname)){
+     assert.equal(method,'GET')
+     exports.push([key,loc.searchParams.get('event')])
+     if(exportFailure==='malformed')return r.fulfill({status:200,json:{unexpected:true}})
+     if(exportFailure)return r.fulfill({status:503,json:{error:'report_unavailable'}})
+     return r.fulfill({status:200,body:'"event_id";"quantity"\r\n"'+listedId+'";"2"\r\n',
+      contentType:'text/csv; charset=utf-8',headers:{'content-disposition':'attachment; filename="'+(key==='event-summary'?'ticket-event-summary.csv':'ticket-sales.csv')+'"'}})
     }
     if(salesOnly&&loc.origin===origin&&loc.pathname.endsWith('/ticketing/import')){
      assert.equal(method,'POST')
@@ -101,6 +120,7 @@ try{
      key==='upt_is_admin'?true:key==='upt_can_manage_administration'?true:
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
+     exportOnly&&key==='upt_ticket_sales_summary'?[{event_id:listedId,source:'Weeztix',sale_rows:'1',quantity:'2',gross_cents:'2405'}]:
      key==='events'?(exact===null?[{id:listedId,name:'Fictief recent'}]:exact==='eq.'+eventId?[{id:eventId,name:'Fictief ouder'}]:[]):[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     if(key==='events'&&exact===null&&Array.isArray(json))
@@ -148,6 +168,38 @@ try{
     ticketCatalogue=false
    }
    await checkCatalogue()
+   if(exportOnly){
+    let downloaded=0
+    page.on('download',()=>downloaded++)
+    for(const [target,key,failure] of [
+     ['/admin/management/ticketing','event-summary',true],
+     ['/portals/administration/modules/ticketing','export','malformed']
+    ]){
+     const path=origin+target+'?source=fixture'
+     await page.goto(path,{waitUntil:'domcontentloaded'})
+     const targetHref='/api/administration/ticketing/'+key+(key==='export'?'?event='+listedId:'')
+     const link=page.locator('a[href="'+targetHref+'"]').first()
+     const block=link.locator('..')
+     const click=()=>mobile?link.tap():link.click()
+     const count=exports.length
+     exportFailure=failure
+     await click()
+     await block.getByRole('alert').getByText(exportCopy[locale],{exact:true}).waitFor()
+     assert.equal(downloaded,count/2)
+     assert.equal(page.url(),path)
+     assert.deepEqual(exports.slice(count),[[key,key==='export'?listedId:null]])
+     exportFailure=false
+     const accepted=page.waitForEvent('download')
+     await click()
+     const file=await accepted
+     assert.equal(file.suggestedFilename(),key==='export'?'ticket-sales.csv':'ticket-event-summary.csv')
+     await block.getByRole('alert').waitFor({state:'detached'})
+     assert.equal(page.url(),path)
+     assert.equal(writes,0)
+     console.log('PASS ticket CSV same-portal retry',target,locale,mobile?'mobile':'desktop')
+    }
+    return
+   }
    if(salesOnly){
     const [unknown,retry,saved]=salesCopy[locale]
     const section=page.locator('section').filter({has:page.locator('a[download="ticket-sales-example.csv"]')})
@@ -173,7 +225,7 @@ try{
       assert.equal(await file.isDisabled(),true)
       assert.equal(await section.getByRole('alert').count(),0)
       console.log('Reproduced ticket import frozen after response loss',target,locale,mobile?'mobile':'desktop')
-      continue
+      return
      }
      const warning=section.getByRole('alert').filter({hasText:unknown})
      await warning.waitFor()
@@ -197,9 +249,9 @@ try{
      console.log('PASS ticket import deadline and exact manual retry',target,locale,mobile?'mobile':'desktop')
     }
     await salesEvidence?.finish(page)
-    continue
+    return
    }
-   if(catalogueOnly)continue
+   if(catalogueOnly)return
    const opened=path+'?event='+eventId.toUpperCase()
    await page.goto(opened,{waitUntil:'domcontentloaded'})
    await panel.waitFor()
@@ -251,5 +303,12 @@ try{
    console.log('PASS Admin exact and denied document events, event selector and ticket CSV preview:',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
+ // Each profile owns its browser context, cookies, routes and request log.
+ // Keep shared diagnostic evidence in one lane for deterministic receipts.
+ const workerCount=salesEvidence||process.env.UPT_TICKET_FIXTURE_SERIAL==='1'?1:2
+ let next=0
+ await Promise.all(Array.from({length:workerCount},async()=>{
+  while(next<profiles.length)await runProfile(profiles[next++])
+ }))
  salesEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

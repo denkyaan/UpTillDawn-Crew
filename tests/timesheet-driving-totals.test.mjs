@@ -32,3 +32,21 @@ test('complete driving reads page past the server limit and reject a trimmed or 
  assert.deepEqual(requests,[[0,499],[500,999],[1000,1499]])
  await assert.rejects(readCompleteRowPages(async(from,to)=>({data:source.slice(from,to+1),count:source.length+(from>0?1:0),error:null}),row=>row.id),/rows_unavailable/)
 })
+
+test('the counted reader ignores even a valid late page and never schedules another query after cancellation',async()=>{
+ for(const size of [1,501]){
+  const controller=new AbortController(),pending=Promise.withResolvers(),entered=Promise.withResolvers(),calls=[]
+  const run=readCompleteRowPages((from,to)=>{
+   calls.push([from,to]);entered.resolve();return pending.promise
+  },row=>row.id,'observation_unavailable',controller.signal)
+  const rejected=assert.rejects(run,/observation_unavailable/)
+  await entered.promise
+  controller.abort()
+  pending.resolve({error:null,count:size,data:Array.from({length:Math.min(size,500)},(_,i)=>({id:String(i)}))})
+  await rejected
+  assert.deepEqual(calls,[[0,499]])
+ }
+ const controller=new AbortController()
+ controller.abort()
+ await assert.rejects(readCompleteRowPages(()=>{assert.fail('an already-aborted read must not start')},row=>row.id,'observation_unavailable',controller.signal),/observation_unavailable/)
+})

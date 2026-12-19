@@ -21,6 +21,8 @@ function q(data,error=null){
   in:()=>object,filter:()=>object,ilike:()=>object,limit:()=>object,
   order:()=>object,range:async()=>({data:Array.isArray(data)?data:[data],count:0,error}),
   update:()=>object,
+  retry(value){assert.equal(value,false);return object},
+  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return object},
   maybeSingle:async()=>({data,error})
  }
  return object
@@ -32,6 +34,7 @@ test("signed administrative guard checks Supabase RPC and rejects unknown grants
  assert.equal(await nativeAdministrationPermission({rpc:async()=>{throw Error("NO")}}),503)
 })
 test("attachment download verifies UUID, metadata RLS, clean scanner AND private signed URL",async()=>{
+ const privateLink="https://private.invalid/storage/v1/object/sign/admin-financial-attachments/"+uid+"/invoice.pdf?token=fixture-only"
  let signCalls=0
  const fixture=status=>({
   from:table=>q(table==="admin_financial_attachments"
@@ -42,20 +45,20 @@ test("attachment download verifies UUID, metadata RLS, clean scanner AND private
    return {createSignedUrl:async(path,ttl,opts)=>{
     signCalls++;assert.equal(path,uid+"/invoice.pdf");assert.equal(ttl,60)
     assert.equal(opts.download,"invoice.pdf")
-    return {data:{signedUrl:"https://private.invalid/short-lived"},error:null}
+    return {data:{signedUrl:privateLink},error:null}
    }}
   }}
  })
- const invalid=await nativeFinancialAttachment(fixture("clean"),"bad")
+ const invalid=await nativeFinancialAttachment(fixture("clean"),"bad","https://private.invalid")
  assert.equal(invalid.status,422);assert.equal(signCalls,0)
  for(const [status,expected] of [["pending",423],["infected",410],["suspicious",410],[null,423]]){
-  const response=await nativeFinancialAttachment(fixture(status),uid)
+  const response=await nativeFinancialAttachment(fixture(status),uid,"https://private.invalid")
   assert.equal(response.status,expected,status)
   assert.equal(signCalls,0)
  }
- const good=await nativeFinancialAttachment(fixture("clean"),uid)
+ const good=await nativeFinancialAttachment(fixture("clean"),uid,"https://private.invalid")
  assert.equal(good.status,303)
- assert.equal(good.headers.get("location"),"https://private.invalid/short-lived")
+ assert.equal(good.headers.get("location"),privateLink)
  assert.equal(signCalls,1)
 })
 test("Peppol XML export refuses missing or unsafe document ID and cross-site POST without querying",async()=>{
@@ -74,7 +77,7 @@ test("Peppol XML export refuses missing or unsafe document ID and cross-site POS
 })
 test("bank/provider registers fail closed on incomplete pagination and only use fixed RLS tables",async()=>{
  const calls=[]
- const db={from:table=>{calls.push(table);const query=q([]);query.range=async()=>({data:[],count:null,error:null});return query},rpc:async()=>({data:true,error:null})}
+ const db={from:table=>{calls.push(table);const query=q([]);query.range=()=>{query.then=(resolve,reject)=>Promise.resolve({data:[],count:null,error:null}).then(resolve,reject);return query};return query},rpc:()=>({retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:true,error:null})}})}
  const bank=await nativeBankStatementRegister(db)
  assert.equal(bank.status,503)
  assert.deepEqual(await bank.json(),{error:"statement_or_invoice_data_unavailable"})
@@ -107,7 +110,7 @@ test("booking notes preserve source search shape and reject cross-origin or inva
  const db={from:table=>{
   assert.equal(table,"admin_artist_bookings")
   const row=q([{id:uid,artist_name:"Studio",status:"confirmed"}])
-  row.range=async()=>({data:[{id:uid,artist_name:"Studio",status:"confirmed"}],error:null})
+  row.range=()=>{row.then=(ok,bad)=>Promise.resolve({data:[{id:uid,artist_name:"Studio",status:"confirmed"}],error:null}).then(ok,bad);return row}
   return row
  }}
  const browse=await nativeBookingNotesGet(db,req("/api/administration/assistant/booking-notes?page=0"))
@@ -125,7 +128,10 @@ test("booking notes preserve source search shape and reject cross-origin or inva
 })
 test("push endpoint validation, revoke RPC, and translation preserve original DTOs",async()=>{
  const calls=[]
- const db={rpc:async(name,args)=>{calls.push([name,args]);return {data:uid,error:null}}}
+ const db={rpc(name,args){calls.push([name,args]);return {
+  retry(value){assert.equal(value,false);return this},
+  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:uid,error:null})}
+ }}}
  const endpoint="https://push.example.net/endpoint"
  const schema={endpoint,keys:{p256dh:"A".repeat(40),auth:"B".repeat(22)},locale:"fr"}
  const save=await nativePushSubscription(db,req(

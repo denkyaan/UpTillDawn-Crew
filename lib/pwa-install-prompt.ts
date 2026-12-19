@@ -1,14 +1,39 @@
 export const PWA_INSTALL_PROMPT_PENDING_KEY='upt-pwa-install-prompt-pending'
 export const PWA_INSTALL_PROMPT_EVENT='uptilldawn-pwa-install-prompt-requested'
 
+const dismissedKey='upt-pwa-install-dismissed'
+const fallback:Record<string,string|null>={}
+
+function storage(key:string,value?:string|null){
+  if(typeof window==='undefined')return null
+  try{
+    if(value===undefined)return key in fallback?fallback[key]:window.localStorage.getItem(key)
+    if(value===null)window.localStorage.removeItem(key)
+    else window.localStorage.setItem(key,value)
+    delete fallback[key]
+  }catch{
+    if(value!==undefined)fallback[key]=value
+  }
+  return null
+}
+
+export function readPwaInstallPrompt(){
+  return {pending:storage(PWA_INSTALL_PROMPT_PENDING_KEY)==='1',dismissedAt:Number(storage(dismissedKey))||0}
+}
+
 export function queuePwaInstallPrompt(){
   if(typeof window==='undefined')return
-  window.localStorage.setItem(PWA_INSTALL_PROMPT_PENDING_KEY,'1')
-  window.localStorage.removeItem('upt-pwa-install-dismissed')
+  storage(PWA_INSTALL_PROMPT_PENDING_KEY,'1')
+  storage(dismissedKey,null)
   window.dispatchEvent(new Event(PWA_INSTALL_PROMPT_EVENT))
 }
 
-export function clearQueuedPwaInstallPrompt(){
-  if(typeof window==='undefined')return
-  window.localStorage.removeItem(PWA_INSTALL_PROMPT_PENDING_KEY)
+export function clearQueuedPwaInstallPrompt(installed=false){
+  storage(PWA_INSTALL_PROMPT_PENDING_KEY,null)
+  if(installed)storage(dismissedKey,null)
+}
+
+export function dismissPwaInstallPrompt(now=Date.now()){
+  storage(dismissedKey,String(now))
+  clearQueuedPwaInstallPrompt()
 }

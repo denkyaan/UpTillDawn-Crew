@@ -5,6 +5,11 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
+const verifyPublication=process.env.UPT_PROMOTION_PUBLICATION_ONLY==='1'
+const fixtureInstagram='https://www.instagram.com/p/fixture-publication/'
+const fixtureFacebook='https://www.facebook.com/fixture-publication/posts/1'
+const verifyPayload=process.env.UPT_PROMOTION_PAYLOAD_READS==='1'
+const reproducePayload=verifyPayload&&process.env.UPT_PROMOTION_PAYLOAD_BEFORE==='1'
 const verifyStalledReads=process.env.UPT_PROMOTION_STALLED_READS_ONLY==='1'
 const verifyRestrictionReads=process.env.UPT_PROMOTION_RESTRICTION_READS_ONLY==='1'
 const reproduceRestrictionReads=verifyRestrictionReads&&process.env.UPT_PROMOTION_RESTRICTION_READS_BEFORE==='1'
@@ -15,9 +20,9 @@ const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.m
 
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'promotion-assignment-routed',
- tracked:['app/(app)/portals/promotion/tasks/page.tsx'],
+ tracked:['app/(app)/portals/promotion/tasks/page.tsx',...(verifyPublication?['components/promotion/promotion-publication-links.tsx']:[])],
 }):null
-const homeEvidence=!verifyStalledReads&&process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+const homeEvidence=!verifyPublication&&!verifyStalledReads&&process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'promotion-home-read-recovery-routed',
  tracked:['app/(app)/portals/promotion/page.tsx'],
 }):null
@@ -59,11 +64,12 @@ const fixtures=[
  {id:'82bc7c55-3b08-49dc-bcf2-bcceaa4c80d8',portal_scope:'event_operations',status:'NOT STARTED',title:'QA crew task',event:eventId},
  {id:'92bc7c55-3b08-49dc-bcf2-bcceaa4c80d8',portal_scope:null,status:'IN PROGRESS',title:'QA older event work',event:eventId},
  {id:'a2bc7c55-3b08-49dc-bcf2-bcceaa4c80d8',portal_scope:null,status:'IN PROGRESS',title:'QA known general promo',event:null},
-].map(x=>({...x,confirmed_at:x.title==='QA known general promo'?'2026-01-02T10:00:00Z':null,created_at:'2026-01-01T10:00:00Z',tasks:{id:x.id,title:x.title,description:'',event_id:x.event,updated_at:'2026-01-01T10:00:00Z',promotion_only:x.event===null}}))
+].map(x=>({...x,confirmed_at:x.title==='QA known general promo'?'2026-01-02T10:00:00Z':null,created_at:'2026-01-01T10:00:00Z',tasks:{id:x.id,title:x.title,description:verifyPublication&&x.title==='QA known general promo'?`Bekijk ${fixtureInstagram} en ${fixtureFacebook}. Controle: https://fixture.example.invalid/ignored`:'',event_id:x.event,updated_at:'2026-01-01T10:00:00Z',promotion_only:x.event===null}}))
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,words] of Object.entries(copies))for(const mobile of [false,true]){
+  if(reproducePayload&&(locale!=='nl'||mobile))continue
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -73,6 +79,10 @@ try{
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(verifyPublication&&[fixtureInstagram,fixtureFacebook].includes(loc.href)){
+     assert.equal(method,'GET')
+     return r.fulfill({contentType:'text/html',body:'<!doctype html><h1>Isolated publication fixture</h1>'})
+    }
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -84,6 +94,9 @@ try{
     }
     if(key==='upt_my_promotion_assignment_summary')summary++
     if(key==='upt_start_promotion_task'||key==='upt_submit_promotion_evidence')writes++
+    if((key==='task_assignments'&&failure.startsWith('task-body-'))||(key==='promotion_evidence'&&failure.startsWith('evidence-body-'))){
+     return r.fulfill({status:200,body:failure.endsWith('-missing')?'null':'[null]',contentType:'application/json',headers})
+    }
     if(key==='upt_promotion_is_blocked'&&restriction==='unknown')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
      headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     if((failure==='assignments-stall'&&key==='task_assignments')||(failure==='evidence-stall'&&key==='promotion_evidence')||(failure==='restriction-stall'&&key==='upt_promotion_is_blocked')||(failure==='summary-stall'&&key==='upt_my_promotion_assignment_summary')){
@@ -105,6 +118,65 @@ try{
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
+   if(verifyPublication){
+    await evidence?.start(page)
+    await page.goto(path,{waitUntil:'domcontentloaded'})
+    const assignment=page.locator('li').filter({has:page.getByRole('heading',{name:'QA known general promo',exact:true})})
+    assert.equal(await assignment.locator('a[href^="https://fixture.example.invalid/"]').count(),0)
+    for(const [label,dest] of [['Instagram',fixtureInstagram],['Facebook',fixtureFacebook]]){
+     const link=assignment.getByRole('link',{name:label,exact:true})
+     await link.waitFor()
+     assert.equal(await link.getAttribute('href'),dest)
+     assert.equal(await link.getAttribute('target'),'_blank')
+     assert.equal(await link.getAttribute('rel'),'noopener noreferrer')
+     const [popup]=await Promise.all([ctx.waitForEvent('page'),mobile?link.tap():link.click()])
+     try{
+      await popup.getByRole('heading',{name:'Isolated publication fixture',exact:true}).waitFor()
+      assert.equal(popup.url(),dest)
+      assert.equal(await popup.evaluate(()=>window.opener===null),true)
+     }finally{await popup.close()}
+     assert.equal(page.url(),path)
+    }
+    assert.equal(writes,0)
+    await evidence?.finish(page)
+    console.log('PASS promotion publication links remain scoped to supported public destinations',locale,mobile?'mobile':'desktop')
+    continue
+   }
+   if(verifyPayload){
+    const url=path+'?page=2'
+    const task=page.getByRole('heading',{name:'QA known general promo',exact:true})
+    for(const stage of reproducePayload?['task-body-missing','evidence-body-broken']:['task-body-missing','task-body-broken','evidence-body-missing','evidence-body-broken']){
+     failure=stage
+     await evidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const assignment=stage.startsWith('task-')
+     const warning=page.getByRole('alert').getByText(readErrors[locale][assignment?0:1],{exact:true})
+     const retry=page.getByRole('link',{name:recoveryCopy[locale][2],exact:true})
+     if(reproducePayload){
+      await assert.rejects(warning.waitFor({timeout:2600}),{name:'TimeoutError'})
+      assert.equal(await retry.count(),0)
+      console.log('REPRO: malformed promotion task/evidence read has no same-page retry',stage)
+      continue
+     }
+     await warning.waitFor()
+     if(assignment){
+      assert.equal(await task.count(),0)
+      assert.equal(await page.locator('form input[name=assignment_id]').count(),0)
+     }else{
+      await task.waitFor()
+      assert.equal(await page.locator('form input[name=assignment_id]').count(),3)
+     }
+     failure=''
+     await (mobile?retry.tap():retry.click())
+     await task.waitFor()
+     await warning.waitFor({state:'detached'})
+     assert.equal(page.url(),url)
+     await evidence?.finish(page)
+    }
+    assert.equal(writes,0)
+    if(!reproducePayload)console.log('PASS invalid Promotion data can be refreshed without losing page',locale,mobile?'mobile':'desktop')
+    continue
+   }
    if(verifyRestrictionReads){
     const summaryErrors={
      nl:'Het takenoverzicht kon niet worden geladen.',

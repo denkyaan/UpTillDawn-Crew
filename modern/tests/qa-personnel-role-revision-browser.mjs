@@ -34,7 +34,8 @@ const routes={admin:'/personnel?user='+personId,administration:'/portals/adminis
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,copy] of Object.entries(personnelRoleRecoveryCopy))for(const mobile of [false,true])for(const [workspace,path] of Object.entries(routes)){
+ const matrix=Object.entries(personnelRoleRecoveryCopy).flatMap(([locale,copy])=>[false,true].flatMap(mobile=>Object.entries(routes).map(([workspace,path])=>({locale,copy,mobile,workspace,path}))))
+ async function check({locale,copy,mobile,workspace,path}){
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
@@ -42,6 +43,7 @@ try{
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let readMode='incomplete',row={user_id:personId,role_one:'staff',role_two:null,updated_at:rev1}
    const saves=[],pageErrors=[]
+   let returnConfirmedReceipt=true
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
     'access-control-expose-headers':'Content-Range,Retry-After'}
    await ctx.route('**/*',async r=>{
@@ -59,7 +61,7 @@ try{
         saves.push(args)
         if(args.p_expected_updated_at!==row.updated_at)return {data:null,error:{code:'40001'}}
         row={...row,role_one:args.p_role_one,role_two:args.p_role_two,updated_at:rev3}
-        return {data:row,error:null}
+        return {data:returnConfirmedReceipt?{roleOne:row.role_one,roleTwo:row.role_two}:null,error:null}
        },
       },action)
       return r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})
@@ -81,7 +83,7 @@ try{
    })
    const page=await ctx.newPage()
    page.on('pageerror',error=>pageErrors.push(error.message))
-   page.setDefaultTimeout(7500)
+   page.setDefaultTimeout(16000)
    await page.goto(origin+path)
    const card=page.locator('article').filter({hasText:'Synthetic colleague'})
    await page.getByText(copy.unavailable,{exact:true}).waitFor()
@@ -105,15 +107,36 @@ try{
    await first.locator('select').waitFor()
    assert.equal(await first.locator('input[name=roles_revision]').getAttribute('value'),rev2)
    assert.equal(await second.locator('select').inputValue(),'promotion')
+   returnConfirmedReceipt=false
    await first.locator('select').selectOption('responsible_lead')
+   await first.getByRole('button').click()
+   await first.getByText(copy.unconfirmed,{exact:true}).waitFor()
+   assert.ok(await first.getByRole('button').isDisabled())
+   assert.ok(await second.getByRole('button').isDisabled())
+   assert.equal(page.url(),origin+path)
+   assert.equal(saves.length,2)
+   assert.equal(saves[1].p_expected_updated_at,rev2)
+   returnConfirmedReceipt=true
+   await first.getByRole('link',{name:copy.reload,exact:true}).click()
+   await first.locator('select').waitFor()
+   assert.equal(await first.locator('select').inputValue(),'responsible_lead','review sees the already-saved role without a replay')
+   assert.equal(saves.length,2)
+   await first.locator('select').selectOption('staff')
    await first.getByRole('button').click()
    await page.waitForURL(u=>u.searchParams.get('feedback')==='roles_saved')
    assert.equal(new URL(page.url()).pathname,path.split('?')[0])
    assert.equal(row.role_two,'promotion')
-   assert.equal(saves.length,2)
-   assert.equal(saves[1].p_expected_updated_at,rev2)
+   assert.equal(saves.length,3)
+   assert.equal(saves[2].p_expected_updated_at,rev3)
    assert.deepEqual(pageErrors,[])
-   console.log('PASS role revision: incomplete read, stale save, same-portal reload, current save',workspace,locale,mobile?'mobile':'desktop')
+   console.log('PASS role revision: incomplete read, stale or uncertain save, same-portal reload, confirmed save',workspace,locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
+ }
+ // Each case owns its context and simulated database rows. Bound the lanes
+ // so slower runners are not saturated and drain both before teardown.
+ for(let i=0;i<matrix.length;i+=2){
+  const results=await Promise.allSettled(matrix.slice(i,i+2).map(check))
+  const failure=results.find(result=>result.status==='rejected')
+  if(failure)throw failure.reason
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

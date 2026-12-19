@@ -1,3 +1,4 @@
+import {decode} from '../../lib/migration/wire.ts'
 // Phase 2+3: independent positive workflows in the same disposable DB run.
 // No service role for actions, no live providers, no synthetic success results.
 import assert from 'node:assert/strict'
@@ -399,7 +400,10 @@ export async function runRemainingDomains(c){
     await denied(handler,office,id,{...fields,version:'2'})
     assert.equal(calls,0,'PROVIDER_CALL_BEFORE_AUTHORIZATION')
     const result=await invoke(handler,office,id,fields)
-    assert.equal(result.data.redirect,'/portals/administration/modules/artists/'+b.id+'/agreement','DOCUMENSO_REFRESH_REDIRECT')
+    assert.equal(result.data.redirect,undefined,'DOCUMENSO_REFRESH_STAYS_IN_CURRENT_PORTAL')
+    assert.equal(result.data.refresh,false,'DOCUMENSO_REFRESH_DOES_NOT_RELOAD')
+    assert.deepEqual(decode(result.data.value,new FormData()),{bookingId:b.id,versionId:v.id,version:1,
+     state:'draft',remoteState:'completed',requiresReconciliation:true})
     assert.equal(calls,1)
     for(const invalid of ['mismatch','oversized','non-json']){
      mode=invalid

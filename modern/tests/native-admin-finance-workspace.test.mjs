@@ -29,7 +29,9 @@ for(const mode of ['admin','office','office-forged','staff-mode','blocked'])for(
    from(table){
     touched.push(table)
     const q={eq:()=>q,update:()=>q,insert:()=>q,select:()=>q,
-     maybeSingle:async()=>({data:table==='admin_billing_profile'?{updated_at:'latest'}:{id,status:'void'},error:null}),
+     retry:enabled=>{assert.equal(enabled,false);return q},
+     abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
+     maybeSingle:async()=>({data:table==='admin_billing_profile'?{singleton:true,updated_at:'latest'}:{id,status:'void'},error:null}),
      then:(ok,bad)=>Promise.resolve({data:[{id}],error:null}).then(ok,bad)}
     return q
    }
@@ -66,8 +68,12 @@ function peppolDb({writes,errorOnWrite=null,status='draft',writeRows=[{id}]}){
    let value=null
    const where=[]
    const q={eq:(...pair)=>{where.push(pair);return q},update:patch=>{value=patch;return q},select:()=>q,
-    maybeSingle:async()=>({data:{status},error:null}),
-    then:(ok,bad)=>{if(value)writes.push([table,value,where]);return Promise.resolve({data:writeRows,error:errorOnWrite}).then(ok,bad)}}
+    retry:on=>{assert.equal(on,false);return q},abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
+    async maybeSingle(){
+     if(!value)return {data:{status},error:null}
+     writes.push([table,value,where])
+     return {data:writeRows.length===1?writeRows[0]:null,error:errorOnWrite}
+    }}
    return q
   }
  }
@@ -82,13 +88,14 @@ test('Peppol references reject invalid dates or country and do not pretend a con
  }
  const writes=[]
  const stale=await finalAdminDetailsResponse(request(metadata,fields),peppolDb({writes,writeRows:[]}),metadata)
- assert.deepEqual(await stale.json(),{redirect:'/portals/administration/finance?error=1'})
+ assert.equal(stale.status,409)
+ assert.equal((await stale.json()).code,'platform_operation_unknown')
  assert.equal(writes.length,1)
 })
 test('Peppol line saves only the requested invoice line on a draft and respects missing or invalid values',async()=>{
  const fields={document_id:id,line_id:'bbb16c71-1399-436e-a5ea-a2f3eacc965e',unit_code:'',vat_category:'E',vat_exemption_reason:'Exempt fixture'}
  const writes=[]
- const res=await finalAdminDetailsResponse(request(lineAction,fields),peppolDb({writes}),lineAction)
+ const res=await finalAdminDetailsResponse(request(lineAction,fields),peppolDb({writes,writeRows:[{id:fields.line_id}]}),lineAction)
  assert.equal((await res.json()).refresh,true)
  assert.deepEqual(writes,[[ 'admin_financial_lines',{unit_code:'C62',vat_category:'E',vat_exemption_reason:'Exempt fixture'},[['id',fields.line_id],['document_id',id]] ]])
  for(const [dbOptions,form] of [[{status:'finalized'},fields],[{}, {...fields,unit_code:'Long'}],[{}, {...fields,vat_category:'invalid'}]]){
@@ -111,19 +118,22 @@ test('Operational work queue creates a Brussels deadline and rejects a conflicti
    const where=[]
    const q={eq:(...pair)=>{where.push(pair);return q},update:patch=>{method='update';value=patch;return q},
     insert:payload=>{method='insert';value=payload;return q},select:()=>q,
-    then:(ok,bad)=>{writes.push({table,method,value,where});return Promise.resolve({data:method==='update'?[]:[{id}],error:null}).then(ok,bad)}}
+    retry:on=>{assert.equal(on,false);return q},abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
+    async maybeSingle(){writes.push({table,method,value,where});return {data:method==='update'?null:{id:value.id},error:null}}}
    return q
   }
  }
  const fields={kind:'permits',title:'Fixture permit',details:'Synthetic preparation',deadline:'2026-07-18'}
  const created=await finalAdminDetailsResponse(request(action,{...fields,event:id}),db,action)
  assert.equal((await created.json()).refresh,true)
+ assert.match(writes[0].value.id,/^[a-f0-9-]{36}$/)
  assert.deepEqual(writes[0],{table:'admin_operational_obligations',method:'insert',value:{
-  kind:'permits',title:'Fixture permit',details:'Synthetic preparation',event_id:id,due_at:'2026-07-18T21:59:59.000Z',created_by:id
+  id:writes[0].value.id,kind:'permits',title:'Fixture permit',details:'Synthetic preparation',event_id:id,due_at:'2026-07-18T21:59:59.000Z',created_by:id
  },where:[]})
  const editDate='2026-07-17T14:00:00.123456Z'
  const stale=await finalAdminDetailsResponse(request(action,{...fields,action:'edit',id,status:'open',updated_at:editDate}),db,action)
- assert.equal(stale.status,422)
+ assert.equal(stale.status,409)
+ assert.equal((await stale.json()).code,'platform_operation_unknown')
  assert.deepEqual(writes[1].where,[['id',id],['kind','permits'],['status','open'],['updated_at',editDate]])
  assert.equal(writes.length,2)
  const invalid=await finalAdminDetailsResponse(request(action,{...fields,deadline:'2026-02-30'}),db,action)
@@ -149,6 +159,9 @@ function profileFixture({profile=billingRecord,writeRows=[{singleton:true}],read
    const filters=[]
    const q={select(value){columns=value;return q},eq(k,v){filters.push([k,v]);return q},
     update(value){changeset=value;return q},
+    insert(value){changeset=value;return q},
+    retry(enabled){assert.equal(enabled,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
     async maybeSingle(){reads.push({columns,filters});return {data:profile,error:readError}},
     then(ok,bad){changes.push({columns,filters,changeset});return Promise.resolve({data:writeRows,error:writeError}).then(ok,bad)},
    }
@@ -177,13 +190,22 @@ test('invalid, expired and unwritable billing profiles do not appear approved in
   [{},'old-revision',false],
   [{profile:{...billingRecord,peppol_endpoint:''}},revision,false],
   [{writeRows:[]},revision,true],
+  [{writeRows:[{singleton:false}]},revision,true],
+  [{writeRows:[{singleton:'true'}]},revision,true],
   [{writeError:{code:'503'}},revision,true],
+  [{writeError:{code:'42501'}},revision,true],
  ]){
   for(const admin of [false,true]){
    const f=profileFixture(options)
    const fields={version,...(admin?{admin_finance_workspace:'admin'}:{})}
    const res=await finalAdminDetailsResponse(request(approveBilling,fields),f.db,approveBilling)
-   assert.deepEqual(await res.json(),{redirect:(admin?'/admin/management/finance/billing':'/portals/administration/modules/settings')+'?billing=error'})
+   const explicitRejection=options.writeError?.code==='42501'
+   if(options.readError||expectsWrite&&!explicitRejection){
+    assert.equal(res.status,409)
+    assert.equal((await res.json()).code,'platform_operation_unknown')
+   }else{
+    assert.deepEqual(await res.json(),{redirect:(admin?'/admin/management/finance/billing':'/portals/administration/modules/settings')+'?billing=error'})
+   }
    assert.equal(f.changes.length,expectsWrite?1:0)
   }
  }
@@ -215,7 +237,7 @@ test('finance contact updates stay in the selected workspace and never pretend a
   const fields={counterparty_id:id,name:' Synthetic partner ',kind:'supplier',country_code:' be ',email:'test@example.invalid',
    payment_terms_days:'30',...(admin?{admin_finance_workspace:'admin'}:{})}
   const response=await finalFinanceResponse(request(action,fields),db,action)
-  assert.deepEqual(await response.json(),{redirect:(admin?'/admin/management/finance':'/portals/administration/finance')+(writeRows.length?'':'?error=1')})
+  assert.deepEqual(await response.json(),{redirect:(admin?'/admin/management/finance':'/portals/administration/finance')+(writeRows.length?'':'?contactUnconfirmed=1')})
   assert.deepEqual(writes,[{value:{name:'Synthetic partner',kind:'supplier',email:'test@example.invalid',street_address:null,
    postal_code:null,city:null,country_code:'BE',iban:null,bic:null,payment_terms_days:30,vat_number:null,
    enterprise_number:null,peppol_endpoint:null},columns:'id',filters:[['id',id]]}])
@@ -223,5 +245,17 @@ test('finance contact updates stay in the selected workspace and never pretend a
   assert.deepEqual(await (await finalFinanceResponse(request(action,{...fields,payment_terms_days:'366'}),db,action)).json(),
    {redirect:(admin?'/admin/management/finance':'/portals/administration/finance')+'?error=1'})
   assert.deepEqual(writes,[])
+ }
+})
+
+test('Peppol save rejects a receipt for another record without replaying a write',async()=>{
+ const wrong='bbb16c71-1399-436e-a5ea-a2f3eacc965f'
+ for(const action of [metadata,lineAction])for(const writeRows of [[{id:wrong}],[{}],[],[{id},{id:wrong}]]){
+  const writes=[]
+  const fields={document_id:id,line_id:'bbb16c71-1399-436e-a5ea-a2f3eacc965e',buyer_reference:'TEST',unit_code:'H87'}
+  const res=await finalAdminDetailsResponse(request(action,fields),peppolDb({writes,writeRows}),action)
+  assert.equal(res.status,409)
+  assert.equal((await res.json()).code,'platform_operation_unknown')
+  assert.equal(writes.length,1)
  }
 })

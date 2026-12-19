@@ -30,8 +30,8 @@ test('recognizes both standard and chunked Supabase SSR cookies, never PKCE veri
 })
 test('fast path does not accept, validate, or authorize a cookie by presence alone',()=>{
  assert.match(middleware,/const authenticated = !claimsError && typeof verified\?\.claims\?\.sub === 'string'/)
- assert.match(middleware,/await supabase\.rpc\('upt_current_effective_role'\)/)
- assert.match(middleware,/await supabase\.rpc\('upt_current_is_owner'\)/)
+ assert.match(middleware,/await readPermission\('upt_current_effective_role'\)/)
+ assert.match(middleware,/await readPermission\('upt_current_is_owner'\)/)
  assert.match(middleware,/if \(isPublicPath\(pathname\)/)
  assert.match(middleware,/pathname === '\/signup'/)
  assert.match(middleware,/pathname === '\/forgot-password'/)

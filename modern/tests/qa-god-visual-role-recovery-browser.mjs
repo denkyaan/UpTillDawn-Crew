@@ -25,7 +25,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||u
 try{
  for(const [index,locale] of languages.entries())await Promise.all([false,true].map(async mobile=>{
   const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
-  let release
+  let release,releaseSwitch
   try{
    page.setDefaultTimeout(7500)
    await page.clock.install()
@@ -33,7 +33,8 @@ try{
     Object.defineProperty(AbortSignal,'any',{configurable:true,value:undefined})
     Object.defineProperty(AbortSignal,'timeout',{configurable:true,value:undefined})
    })
-   let reads=0,unexpected=0,phase='hold'
+   let reads=0,unexpected=0,phase='hold',activeRole='admin'
+   const writes=[]
    const frames=[]
    await page.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method()
@@ -46,7 +47,16 @@ try{
       return r.fulfill({json:{role:'staff'}}).catch(()=>{})
      }
      if(phase==='unavailable')return r.fulfill({status:503,json:{error:'Fixture diagnostic, not display text'}})
-     return r.fulfill({json:{role:'admin'}})
+     return r.fulfill({json:{role:activeRole}})
+    }
+    if(loc.href===origin+'/api/god/preview-role'&&method==='POST'){
+     const {role}=r.request().postDataJSON()
+     writes.push(role)
+     if(role==='staff'){
+      activeRole=role // The server changed its role, but the reply is lost.
+      await new Promise(resolve=>{releaseSwitch=resolve})
+     }else activeRole=role
+     return r.fulfill({json:{ok:true,role}}).catch(()=>{})
     }
     if(loc.origin===origin&&['/admin','/events','/'].includes(loc.pathname)&&method==='GET'){
      frames.push(loc.pathname)
@@ -70,6 +80,10 @@ try{
    await page.getByRole('alert').getByText(words[locale][2],{exact:true}).waitFor()
    release()
    assert.equal(await page.locator('iframe').count(),0)
+   const addPreview=page.getByRole('button',{name:'Voorbeeldknop toevoegen',exact:true})
+   const applyTheme=page.getByRole('button',{name:'Thema op preview toepassen',exact:true})
+   assert.equal(await addPreview.isDisabled(),true)
+   assert.equal(await applyTheme.isDisabled(),true)
    await setLocale(translated)
    await page.getByRole('alert').getByText(words[translated][2],{exact:true}).waitFor()
    assert.equal(reads,1,'error translation may not cause an unsolicited request')
@@ -87,6 +101,8 @@ try{
    const field=page.frameLocator('iframe').locator('#fixture')
    await tap(field)
    await field.locator('xpath=self::*[@data-god-selected="true"]').waitFor()
+   assert.equal(await addPreview.isEnabled(),true)
+   assert.equal(await applyTheme.isEnabled(),true)
    const editor=page.locator('aside textarea').first()
    await editor.fill('Local draft survives language change')
    assert.equal(reads,3)
@@ -102,10 +118,28 @@ try{
    assert.equal(await editor.inputValue(),'Local draft survives language change')
    await tap(page.getByRole('button',{name:'Preview toepassen',exact:true}))
    assert.equal(await field.inputValue(),'Local draft survives language change')
+   const staff=page.getByRole('button',{name:'Personeel',exact:true})
+   await tap(staff)
+   for(let poll=0;!releaseSwitch&&poll<100;poll++)await new Promise(resolve=>setTimeout(resolve,10))
+   assert.deepEqual(writes,['staff'])
+   await page.clock.fastForward(12_100)
+   await page.getByRole('alert').getByText(words[locale][2],{exact:true}).waitFor()
+   assert.equal(await page.locator('iframe').count(),0,'an unconfirmed role may not be presented as active')
+   assert.equal(await staff.isDisabled(),true,'verify the current role before allowing another write')
+   assert.equal(reads,3,'no unsolicited role read or automatic resubmission')
+   releaseSwitch()
+   await tap(page.getByRole('button',{name:words[locale][3],exact:true}))
+   await page.locator('iframe[src="/"]').waitFor()
+   assert.equal(await staff.getAttribute('aria-pressed'),'true')
+   assert.equal(reads,4)
+   assert.deepEqual(writes,['staff'])
+   await tap(page.getByRole('button',{name:'Admin',exact:true}))
+   await page.locator('iframe[src="/admin"]').waitFor()
+   assert.deepEqual(writes,['staff','admin'],'explicit restore is a separate verified action')
    assert.equal(unexpected,0)
    await evidence?.finish(page)
    console.log('PASS role timeout, retry, and preview continuity',locale,mobile?'mobile':'desktop')
-  }finally{release?.();await page.close()}
+  }finally{release?.();releaseSwitch?.();await page.close()}
  }))
  evidence?.write()
 }finally{await browser.close()}

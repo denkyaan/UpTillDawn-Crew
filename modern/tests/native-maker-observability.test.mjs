@@ -156,7 +156,7 @@ test('Main platform logs use only the signed read-only source and bounded visibl
  assert.equal(url.pathname,'/v1/projects/npbjrtiolqperdgljnhi/analytics/endpoints/logs')
  assert.equal(url.searchParams.get('sql'),'select timestamp,source,event_message from logs order by timestamp desc limit 5')
  assert.equal(Date.parse(url.searchParams.get('iso_timestamp_end'))-Date.parse(url.searchParams.get('iso_timestamp_start')),3600000)
- assert.equal(options.method,undefined)
+ assert.equal(options.method??'GET','GET')
  assert.deepEqual(f.calls.map(x=>x[0]),['upt_god_session_valid','upt_god_database_secret'])
 })
 test('unavailable Main platform logs report unknown, not fake empty results or credential text',async t=>{
@@ -183,4 +183,168 @@ test('unavailable Main platform logs report unknown, not fake empty results or c
   assert.equal(JSON.parse(text).logs,undefined)
  }
  assert.equal(mock.mock.callCount(),statuses.length)
+})
+
+test('cross-environment Maker logs validate all three row shapes and never re-use the session credential',async()=>{
+ const originalFetch=globalThis.fetch
+ const fixtureKey='fixture-only-management-key'
+ for(const [rows,expected] of [[[],200],[[{id:'malformed fixture row'}],502]]){
+  const f=fixture({secret:fixtureKey}),calls=[]
+  globalThis.fetch=async(url,config)=>{
+   const body=JSON.parse(config.body)
+   assert.equal(config.headers.Authorization,'Bearer '+fixtureKey)
+   assert.equal(body.read_only,true)
+   assert.equal(config.signal.aborted,false)
+   calls.push(String(url))
+   return Response.json(rows)
+  }
+  try{
+   const result=await makerObservabilityResponse(f.db,request('/api/god/logs?environment=production&limit=5'),cookie,env,'/api/god/logs')
+   assert.equal(result.status,expected)
+   assert.equal(calls.length,3)
+   assert.ok(calls.every(path=>path==='https://api.supabase.com/v1/projects/eakoavcieossazqzplke/database/query'))
+  }finally{globalThis.fetch=originalFetch}
+ }
+})
+test('Maker logs distinguish a cancelled credential read from a missing key',async()=>{
+ const controller=new AbortController()
+ const f=fixture({secret:null})
+ const read=f.db.rpc
+ f.db.rpc=(name,args)=>{
+  if(name!=='upt_god_database_secret')return read(name,args)
+  const pending=new Promise(()=>{})
+  pending.abortSignal=signal=>{queueMicrotask(()=>controller.abort());assert.equal(signal.aborted,false);return pending}
+  return pending
+ }
+ const result=await makerObservabilityResponse(f.db,
+  new Request(origin+'/api/god/logs?environment=production',{signal:controller.signal}),cookie,env,'/api/god/logs')
+ assert.equal(result.status,503)
+ assert.doesNotMatch((await result.json()).error,/Koppel/)
+})
+
+test('Main Cloudflare logs release an interrupted stream without returning an empty snapshot',async t=>{
+ const client=new AbortController(),f=fixture()
+ let ready,finish,cancelled=false,transport,timer
+ const reading=new Promise(resolve=>{ready=resolve})
+ const stream=new ReadableStream({start(c){finish=()=>c.close()},pull(){ready()},cancel(){cancelled=true}},{highWaterMark:0})
+ const fetch=t.mock.method(globalThis,'fetch',async(_url,options)=>{
+  transport=options.signal
+  return new Response(stream)
+ })
+ const req=new Request(request('/api/god/cloudflare-logs?environment=main'),{signal:client.signal})
+ const pending=makerObservabilityResponse(f.db,req,cookie,
+  {...env,CLOUDFLARE_OBSERVABILITY_CONFIG:JSON.stringify({accountId:'a'.repeat(32),token:'b'.repeat(24)})},
+  '/api/god/cloudflare-logs')
+ await reading
+ client.abort()
+ const result=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+ clearTimeout(timer)
+ if(!result){finish();await pending}
+ assert.ok(result,'operator navigation must release the log stream')
+ assert.equal(result.status,503)
+ assert.equal((await result.json()).logs,undefined)
+ assert.equal(fetch.mock.callCount(),1)
+ assert.equal(transport.aborted,true)
+ assert.equal(cancelled,true)
+})
+
+test('Main Cloudflare distinguishes a denied token and unavailable service without reading either response body',async t=>{
+ const f=fixture(),statuses=[403,503],signals=[]
+ const fetch=t.mock.method(globalThis,'fetch',async(_url,options)=>{
+  signals.push(options.signal)
+  const status=statuses.shift()
+  return new Response('synthetic private upstream detail',{status})
+ })
+ const path='/api/god/cloudflare-logs'
+ for(const status of [403,503]){
+  const res=await makerObservabilityResponse(f.db,request(path+'?environment=main'),cookie,
+   {...env,CLOUDFLARE_OBSERVABILITY_CONFIG:JSON.stringify({accountId:'a'.repeat(32),token:'b'.repeat(24)})},path)
+  assert.equal(res.status,status)
+  const body=await res.json()
+  assert.equal(body.logs,undefined)
+  assert.doesNotMatch(body.error,/synthetic private/)
+  assert.match(body.error,status===403?/queryrechten/:/tijdelijk niet beschikbaar/)
+ }
+ assert.equal(fetch.mock.callCount(),2)
+ assert.equal(new Set(signals).size,2)
+})
+
+for(const phase of ['credential','body']){
+ test('Main platform logs release a cancelled '+phase+' without requesting a new key',async t=>{
+  const client=new AbortController(),f=fixture()
+  let started,finish,transport,cancelled=false,timer
+  const reading=new Promise(resolve=>{started=resolve})
+  const rpc=f.db.rpc,secret='synthetic-management-key'
+  f.db.rpc=(name,args)=>{
+   if(name!=='upt_god_database_secret')return rpc(name,args)
+   if(phase==='body')return Promise.resolve({data:secret,error:null})
+   return new Promise(resolve=>{finish=()=>resolve({data:secret,error:null});started()})
+  }
+  const fetch=t.mock.method(globalThis,'fetch',async(_url,options)=>{
+   if(phase==='credential')assert.fail('cancelled credential read must not start provider transport')
+   transport=options.signal
+   return new Response(new ReadableStream({start(c){finish=()=>c.close()},pull(){started()},cancel(){cancelled=true}},{highWaterMark:0}))
+  })
+  const req=new Request(request('/api/god/platform-logs?environment=main'),{signal:client.signal})
+  const pending=makerObservabilityResponse(f.db,req,cookie,env,'/api/god/platform-logs')
+  await reading
+  client.abort()
+  const result=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+  clearTimeout(timer)
+  if(!result){finish();await pending}
+  assert.ok(result)
+  assert.equal(result.status,503)
+  assert.equal((await result.json()).logs,undefined)
+  if(phase==='credential'){finish();await new Promise(setImmediate);assert.equal(fetch.mock.callCount(),0)}
+  else{assert.equal(fetch.mock.callCount(),1);assert.equal(transport.aborted,true);assert.equal(cancelled,true)}
+ })
+}
+
+test('Main platform logs distinguish a failed credential lookup from a confirmed absent credential',async t=>{
+ const f=fixture(),rpc=f.db.rpc
+ f.db.rpc=(name,args)=>name==='upt_god_database_secret'
+  ?Promise.resolve({data:null,error:{message:'private internal error'}}):rpc(name,args)
+ const fetch=t.mock.method(globalThis,'fetch',async()=>assert.fail('unconfirmed credentials must not reach network'))
+ const path='/api/god/platform-logs'
+ const failed=await makerObservabilityResponse(f.db,request(path+'?environment=main'),cookie,env,path)
+ assert.equal(failed.status,503)
+ assert.doesNotMatch((await failed.json()).error,/private internal/)
+ const absent=await makerObservabilityResponse(fixture().db,request(path+'?environment=main'),cookie,env,path)
+ assert.equal(absent.status,428)
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+test('native cross-environment logs release all unfinished response bodies on navigation',async t=>{
+ const parent=new AbortController(),start=Promise.withResolvers(),streams=[]
+ let reads=0,cancels=0
+ const f=fixture({secret:'fixture-management-key'})
+ const provider=t.mock.method(globalThis,'fetch',async()=>new Response(new ReadableStream({
+  start(controller){streams.push(controller)},pull(){if(++reads===3)start.resolve()},cancel(){cancels++},
+ },{highWaterMark:0})))
+ const req=new Request(request('/api/god/logs?environment=production'),{signal:parent.signal})
+ const pending=makerObservabilityResponse(f.db,req,cookie,env,'/api/god/logs')
+ await start.promise
+ parent.abort()
+ const result=await pending
+ try{
+  assert.equal(result.status,503)
+  assert.equal((await result.json()).logs,undefined)
+  assert.equal(provider.mock.callCount(),3)
+  assert.equal(cancels,3,'each started response body must be released')
+ }finally{if(cancels===0)for(const stream of streams)stream.close()}
+})
+
+for(const scope of ['platform','cloudflare'])test('Main '+scope+' logs reject a non-empty but unusable sample',async t=>{
+ const f=fixture({secret:'synthetic-management-token'}),path=scope==='platform'?'/api/god/platform-logs':'/api/god/cloudflare-logs'
+ const script='uptilldawn-main',other='unrelated-fixture'
+ const payload=scope==='platform'?{result:[null,{timestamp:7,source:'auth_logs'}]}:
+  {success:true,result:{events:{events:[{timestamp:null,$metadata:{service:script}},{timestamp:1700000000000,$metadata:{service:other}}]}}}
+ const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json(payload))
+ const response=await makerObservabilityResponse(f.db,request(path+'?environment=main'),cookie,
+  {...env,CLOUDFLARE_OBSERVABILITY_CONFIG:JSON.stringify({accountId:'a'.repeat(32),token:'b'.repeat(24)})},path)
+ assert.equal(response.status,502)
+ const reply=await response.json()
+ assert.equal(reply.logs,undefined)
+ assert.doesNotMatch(JSON.stringify(reply),/unrelated-fixture|synthetic-management-token/)
+ assert.equal(fetch.mock.callCount(),1)
 })

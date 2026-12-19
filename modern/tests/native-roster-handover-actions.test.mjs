@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import {encode} from "../../lib/migration/wire.ts"
+import {decode,encode} from "../../lib/migration/wire.ts"
 import app from "../src/api/worker.ts"
 import {
  nativeRosterActionIds,nativeRosterAdminActionIds,nativeRosterResponsibleActionIds,
@@ -35,11 +35,11 @@ function post(key,fields={},options={}){
  return new Request(origin+"/api/migration/actions",{
   method:"POST",headers:{
    Origin:options.origin??origin,"Sec-Fetch-Site":options.site??"same-origin",
-   "X-UpTillDawn-Action-Hint":key
+   "X-UpTillDawn-Action-Hint":key,"Accept-Language":options.locale??"nl"
   },body
  })
 }
-function fixture({signed=true,approved=true,blocked=false,admin=true,role="responsible_lead",effectiveRole=role,error=null}={}){
+function fixture({signed=true,approved=true,blocked=false,admin=true,role="responsible_lead",effectiveRole=role,error=null,emergencyReceipt={data:null,error},saveReceipt={data:handover,error},acceptReceipt={data:null,error}}={}){
  const calls=[]
  const db={
   auth:{getUser:async()=>({data:{user:signed?{id:user}:null},error:null})},
@@ -49,6 +49,9 @@ function fixture({signed=true,approved=true,blocked=false,admin=true,role="respo
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked,role}],error:null}
    if(name==="upt_current_effective_role")return {data:effectiveRole,error:null}
+   if(name==="upt_upsert_event_emergency_information")return emergencyReceipt
+   if(name==="upt_save_shift_handover")return saveReceipt
+   if(name==="upt_accept_shift_handover")return acceptReceipt
    return {data:null,error}
   }
  }
@@ -92,7 +95,9 @@ test("three admin, two responsible and two approved-member paths enforce separat
   const response=await nativeRosterActionResponse(post(key,fields),f.db,key)
   assert.equal(response.status,200,name)
   assert.equal(response.headers.get("cache-control"),"private, no-store")
-  assert.deepEqual(await response.json(),{value:["undefined"],refresh:true},name)
+  const result=await response.json()
+  assert.equal(result.refresh,true,name)
+  assert.deepEqual(decode(result.value,new FormData()),name==="setEventAvailability"?{saved:true}:undefined,name)
   assert.deepEqual(f.calls,kind==="admin"?[
    ["upt_is_approved",undefined],["upt_is_admin",{uid:user}],[rpc,args]
   ]:kind==="responsible"?[
@@ -141,11 +146,11 @@ test("malformed payloads, forged action identifiers, invalid shifts and incomple
 })
 test("real RPC failures do not leak metadata or claim success",async()=>{
  for(const [name,fields]of cases){
-  const key=id(name),f=fixture({error:{message:"PRIVATE_TOKEN_MUST_NOT_LEAK"}})
+  const key=id(name),f=fixture({error:{code:"P0001",message:"PRIVATE_TOKEN_MUST_NOT_LEAK"}})
   const response=await nativeRosterActionResponse(post(key,fields),f.db,key)
   assert.equal(response.status,422)
   assert.deepEqual(await response.json(),{
-   error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:"action_failed"
+   error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:name==="updateEventEmergencyInformation"?"emergency_save_rejected":"action_failed"
   })
  }
 })
@@ -167,4 +172,177 @@ test('emergency editing never stores an ambiguous contact or truncates it into a
   assert.equal(response.status,422,emergency_number)
   assert.ok(!f.calls.some(([rpc])=>rpc==='upt_upsert_event_emergency_information'))
  }
+})
+
+test('Main shift creation and editing expose capacity conflicts, not internal database details',async()=>{
+ const message='Maximumbezetting van deze werkplek wordt overschreden.'
+ for(const [name,fields,rpc] of cases.filter(([name])=>['createShift','updateShift','declineShift'].includes(name))){
+  const key=id(name),f=fixture({error:{code:'P0001',message,details:'Private fixture details'}})
+  const result=await nativeRosterActionResponse(post(key,fields),f.db,key)
+  assert.equal(result.status,422)
+  const body=await result.json()
+  assert.deepEqual(body,name==='declineShift'?
+   {code:'action_failed',error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.'}:
+   {code:'workplace_capacity_exceeded',error:message})
+  assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+ }
+})
+
+test("Main emergency save reports an unknown result in all languages without replay",async()=>{
+ const key=id("updateEventEmergencyInformation")
+ for(const [locale,text] of [["nl",/noodinformatie/],["fr",/informations d’urgence/],["en",/emergency information/],["de",/Notfallinformationen/]]){
+  for(const emergencyReceipt of [{error:null},{data:undefined,error:null}]){
+   const f=fixture({emergencyReceipt})
+   const result=await nativeRosterActionResponse(post(key,{event_id:event,emergency_number:"112"},{locale}),f.db,key)
+   assert.equal(result.status,409)
+   assert.equal(result.headers.get("cache-control"),"private, no-store")
+   const body=await result.json()
+   assert.equal(body.code,"emergency_save_unconfirmed")
+   assert.match(body.error,text)
+   assert.equal(f.calls.filter(([rpc])=>rpc==="upt_upsert_event_emergency_information").length,1)
+  }
+ }
+})
+
+test('Main reports a definite emergency-save rejection without refreshing or replaying',async()=>{
+ const key=id('updateEventEmergencyInformation')
+ const f=fixture({emergencyReceipt:{data:null,error:{code:'P0001',message:'fixture detail'}}})
+ const result=await nativeRosterActionResponse(post(key,{event_id:event,emergency_number:'112'}),f.db,key)
+ assert.equal(result.status,422)
+ const body=await result.json()
+ assert.equal(body.code,'emergency_save_rejected')
+ assert.equal(body.refresh,undefined)
+ assert.doesNotMatch(body.error,/fixture detail/)
+ assert.equal(f.calls.filter(([rpc])=>rpc==='upt_upsert_event_emergency_information').length,1)
+})
+
+test("handover save and accept never refresh after a partial or malformed acknowledgement",async()=>{
+ const replies=[
+  ["saveReceipt",cases[3],{data:null,error:null}],
+  ["saveReceipt",cases[3],{data:handover}],
+  ["saveReceipt",cases[3],{data:"not-a-handover",error:null}],
+  ["acceptReceipt",cases[4],{data:null}],
+  ["acceptReceipt",cases[4],{data:handover,error:null}],
+  ["acceptReceipt",cases[4],{data:null,error:{code:"504",message:"fixture internal details"}}],
+ ]
+ const messages={nl:"Wijziging niet bevestigd",fr:"Modification non confirmée",en:"Change not confirmed",de:"Änderung nicht bestätigt"}
+ for(const locale of Object.keys(messages)){
+  for(const [option,[name,fields,rpc],reply] of replies){
+   const key=id(name),f=fixture({[option]:reply})
+   const response=await nativeRosterActionResponse(post(key,fields,{locale}),f.db,key)
+   assert.equal(response.status,409)
+   assert.equal(response.headers.get("cache-control"),"private, no-store")
+   const outcome=await response.json()
+   assert.equal(outcome.code,"handover_write_unconfirmed")
+   assert.ok(outcome.error.startsWith(messages[locale]))
+   assert.equal(outcome.refresh,undefined)
+   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+  }
+ }
+})
+
+test('roster rejects incomplete signed reads without writing or confusing a temporary read with denied access',async()=>{
+ const [,fields]=cases.find(row=>row[0]==='saveShiftHandover')
+ const selected=id('saveShiftHandover')
+ const alternatives=[
+  ['upt_current_profile',{data:null,error:{message:'unavailable'}}],
+  ['upt_current_profile',{data:[{approved:true,role:'responsible_lead'},{approved:true,role:'staff'}],error:null}],
+  ['upt_current_effective_role',{data:null,error:null}],
+  ['upt_current_effective_role',{data:{name:'responsible_lead'},error:null}],
+  ['upt_current_effective_role',{data:null,error:{message:'unavailable'}}],
+ ]
+ for(const [stage,reply] of alternatives){
+  const f=fixture(),rpc=f.db.rpc
+  f.db.rpc=(name,args)=>name===stage?Promise.resolve(reply):rpc(name,args)
+  const response=await nativeRosterActionResponse(post(selected,fields),f.db,selected)
+  assert.equal(response.status,503,stage)
+  assert.equal((await response.json()).code,'action_unavailable')
+  assert.ok(!f.calls.some(([name])=>name==='upt_save_shift_handover'))
+ }
+ const f=fixture()
+ f.db.auth.getUser=async()=>({data:{user:null},error:{status:503}})
+ assert.equal((await nativeRosterActionResponse(post(selected,fields),f.db,selected)).status,503)
+ assert.deepEqual(f.calls,[])
+})
+
+for(const [action,stage] of [
+ ['setEventAvailability','session'],
+ ['setEventAvailability','upt_current_profile'],
+ ['saveShiftHandover','upt_current_effective_role'],
+ ['updateEventEmergencyInformation','upt_is_admin'],
+])test('roster does not send a change after the '+stage+' check passes its deadline',async t=>{
+ const [,fields,command]=cases.find(row=>row[0]===action)
+ const selected=id(action),f=fixture(),rpc=f.db.rpc
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ let cancelled
+ if(stage==='session'){
+  f.db.auth.getUser=()=>{entered.resolve();return reply.promise}
+ }else{
+  f.db.rpc=(name,args)=>name!==stage?rpc(name,args):Object.assign(reply.promise,{
+   retry(value){assert.equal(value,false);return this},
+   abortSignal(signal){cancelled=signal;entered.resolve();return this},
+  })
+ }
+ t.mock.timers.enable({apis:['setTimeout']})
+ const result=nativeRosterActionResponse(post(selected,fields),f.db,selected)
+ try{
+  await entered.promise
+  t.mock.timers.tick(4500)
+  const response=await result
+  assert.equal(response.status,503)
+  assert.equal((await response.json()).code,'action_unavailable')
+  if(cancelled)assert.equal(cancelled.aborted,true)
+ }finally{
+  const data=stage==='session'?{user:{id:user}}:stage==='upt_current_profile'?
+   [{approved:true,role:'responsible_lead',account_blocked:false}]:stage==='upt_is_admin'?true:'responsible_lead'
+  reply.resolve({data,error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+ }
+ assert.ok(!f.calls.some(([name])=>name===command))
+})
+
+test('Main availability never refreshes or repeats an ambiguous save',async()=>{
+ const [,fields]=cases.find(row=>row[0]==='setEventAvailability')
+ const selected=id('setEventAvailability')
+ for(const receipt of [{data:false,error:null},{data:undefined,error:null},{data:null,error:{code:'PGRST000'}}]){
+  const f=fixture(),rpc=f.db.rpc,attempts=[]
+  f.db.rpc=(name,args)=>{
+   if(name!=='upt_set_event_availability_with_reason')return rpc(name,args)
+   attempts.push(args)
+   return Promise.resolve(receipt)
+  }
+  const response=await nativeRosterActionResponse(post(selected,fields),f.db,selected)
+  assert.equal(response.status,200)
+  const envelope=await response.json()
+  assert.equal(envelope.refresh,false)
+  assert.deepEqual(decode(envelope.value,new FormData()),{code:'availability_unconfirmed'})
+  assert.equal(attempts.length,1)
+ }
+})
+
+test('Main availability times out one stalled write and cannot treat a late receipt as success',async t=>{
+ const [,fields]=cases.find(row=>row[0]==='setEventAvailability')
+ const selected=id('setEventAvailability'),f=fixture(),rpc=f.db.rpc
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ let cancelled,attempts=0
+ f.db.rpc=(name,args)=>{
+  if(name!=='upt_set_event_availability_with_reason')return rpc(name,args)
+  attempts++
+  return Object.assign(reply.promise,{
+   retry(value){assert.equal(value,false);return this},
+   abortSignal(signal){cancelled=signal;entered.resolve();return this},
+  })
+ }
+ t.mock.timers.enable({apis:['setTimeout']})
+ const pending=nativeRosterActionResponse(post(selected,fields),f.db,selected)
+ await entered.promise
+ t.mock.timers.tick(7500)
+ const response=await pending
+ const outcome=await response.json()
+ assert.deepEqual(decode(outcome.value,new FormData()),{code:'availability_unconfirmed'})
+ assert.equal(outcome.refresh,false)
+ assert.equal(cancelled.aborted,true)
+ reply.resolve({data:null,error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(attempts,1)
 })

@@ -44,12 +44,22 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let stall=true, attempts=0
+    let stall=true, attempts=0, confirmOnReload=false, confirmationsIssued=0
     const writes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
-     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin===origin&&!loc.pathname.startsWith('/api')){
+      if(confirmOnReload&&loc.pathname==='/chat'&&r.request().isNavigationRequest()){
+       // Issue the fixture cookie with the new document, not while the old
+       // page can still consume it from its background notification poll.
+       confirmOnReload=false
+       const response=await r.fetch()
+       confirmationsIssued++
+       return r.fulfill({response,headers:{...response.headers(),'set-cookie':'upt-save-success=saved; Path=/; Max-Age=60; SameSite=Lax'}})
+      }
+      return r.continue()
+     }
      if(loc.origin!==db)return r.fulfill({status:404,json:{}})
      const respond=(status,json)=>r.fulfill({status,json,headers})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -90,14 +100,20 @@ try{
     assert.equal(navigations,1,'never retry a protected route automatically')
     const before=attempts
     stall=false
-    await ctx.addCookies([{name:'upt-save-success',value:'saved',url:origin}])
+    confirmOnReload=true
+    const savedNotice=page.locator('[data-sonner-toast]').getByText(saved,{exact:true})
     await Promise.all([
+     savedNotice.waitFor(),
      page.waitForRequest(req=>req.isNavigationRequest()&&req.url()===target.split('#')[0]),
      recovery.getByRole('button',{name:retry,exact:true}).click(),
     ])
-    await page.locator('section textarea[maxlength="4000"]').waitFor({state:'visible'})
-    await page.locator('[data-sonner-toast]').getByText(saved,{exact:true}).waitFor()
+    assert.equal(confirmationsIssued,1)
     assert.equal((await ctx.cookies()).some(cookie=>cookie.name==='upt-save-success'),false,'lazy notice consumes the stored confirmation exactly once')
+    await ctx.addCookies([{name:'upt-save-success',value:'unknown_notice',url:origin}])
+    await page.clock.runFor(375)
+    assert.equal((await ctx.cookies()).some(cookie=>cookie.name==='upt-save-success'),false,'invalid status is cleaned without showing a new success')
+    assert.equal(await savedNotice.count(),1)
+    await page.locator('section textarea[maxlength="4000"]').waitFor({state:'visible'})
     assert.equal(await recovery.count(),0)
     assert.equal(page.url(),target)
     assert.ok(attempts>before)

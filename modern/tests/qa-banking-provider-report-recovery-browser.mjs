@@ -43,6 +43,14 @@ const labelCopy={
  de:['Eventnamen sind nicht verfügbar.','Eventnamen neu laden'],
 }
 const oldMappedName='Fixture older mapped event'
+const bankCsvOnly=process.env.UPT_BANK_CSV_RECOVERY_ONLY==='1'
+const bankCsvCopy={
+ nl:['Bankafschriften en factuurafstemming','Banktransacties importeren','Het CSV-bestand kon niet worden gelezen. Selecteer het opnieuw.','Opslaan niet bevestigd. Vernieuw de gegevens voor je opnieuw probeert.','Gegevens vernieuwen'],
+ fr:['Relevés bancaires et rapprochement des factures','Importer les transactions','Impossible de lire le fichier CSV. Sélectionnez-le de nouveau.','Enregistrement non confirmé. Actualisez les données avant de réessayer.','Actualiser'],
+ en:['Bank statements and invoice matching','Import bank transactions','The CSV file could not be read. Select it again.',"Saving wasn't confirmed. Refresh the data before trying again.",'Refresh data'],
+ de:['Kontoauszüge und Rechnungsabgleich','Banktransaktionen importieren','Die CSV-Datei konnte nicht gelesen werden. Wähle sie erneut aus.','Speichern nicht bestätigt. Aktualisiere die Daten, bevor du es erneut versuchst.','Aktualisieren'],
+}
+const bankCsv='transaction_id,booked_on,direction,amount,currency,payment_reference,description\nFIXTURE-1,2026-03-01,credit,3.55,EUR,Ref 1,Synthetic deposit\n'
 const settlementOnly=process.env.UPT_BANK_SETTLEMENT_ONLY==='1'
 const longHistory=process.env.UPT_BANK_SETTLEMENT_LONG_HISTORY==='1'
 const rows=Array.from({length:501},(_,n)=>({id:'10000000-0000-4000-8000-'+(n+1).toString(16).padStart(12,'0'),
@@ -50,8 +58,8 @@ const rows=Array.from({length:501},(_,n)=>({id:'10000000-0000-4000-8000-'+(n+1).
 const bankId='20000000-0000-4000-8000-000000000001'
 const navigation={nl:['Vorige','Volgende'],fr:['Précédente','Suivante'],en:['Previous','Next'],de:['Zurück','Weiter']}
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?await builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:pontoOnly?'ponto-account-retry-routed':longHistory?'provider-settlement-page-routed':settlementOnly?'provider-settlement-retry-routed':'provider-transaction-report-routed',
- tracked:pontoOnly?['components/administration/ponto-bank-import.tsx']:settlementOnly||longHistory?['components/administration/provider-bank-settlement-workspace.tsx','lib/request-deadline.ts']:
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:bankCsvOnly?'bank-csv-recovery-routed':pontoOnly?'ponto-account-retry-routed':longHistory?'provider-settlement-page-routed':settlementOnly?'provider-settlement-retry-routed':'provider-transaction-report-routed',
+ tracked:bankCsvOnly?['components/administration/bank-statement-workspace.tsx','lib/request-deadline.ts']:pontoOnly?['components/administration/ponto-bank-import.tsx']:settlementOnly||longHistory?['components/administration/provider-bank-settlement-workspace.tsx','lib/request-deadline.ts']:
   ['components/administration/provider-transaction-workspace.tsx','lib/administration/provider-transaction-overview.ts'],
 }):null
 const settlementCopy={
@@ -72,7 +80,15 @@ try{
   const page=await ctx.newPage()
   let releaseSettlement=()=>{}
   try{
-   if(settlementOnly)await page.clock.install()
+   if(settlementOnly||bankCsvOnly)await page.clock.install()
+   if(bankCsvOnly)await page.addInitScript(()=>{
+    const fileText=File.prototype.text
+    File.prototype.text=function(){
+     if(this.name!=='held.csv')return fileText.call(this)
+     window.finishHeldBankCsv=null
+     return new Promise(resolve=>{window.finishHeldBankCsv=()=>fileText.call(this).then(resolve)})
+    }
+   })
    if(pontoOnly)await page.addInitScript(()=>{
     const real=window.setTimeout.bind(window)
     window.setTimeout=(fn,ms,...args)=>real(fn,ms===12000?1250:ms,...args)
@@ -80,13 +96,19 @@ try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let changes=0,mode='ready',reportReads=0,settlementReads=0,eventLabelReads=0,labelFailure=false
-   let pontoMode='held',pontoReads=0
+   let pontoMode='held',pontoReads=0,bankWrites=0,bankReads=0
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/view-data'){
      const key=r.request().postDataJSON().id
      return r.fulfill({json:{value:key==='external-services-view'?{access:{ok:false},lookup:{available:false,rows:[]},events:null,oauthStorageReady:false,weeztixReady:false,oauthReady:{sumup:false,peppol:false}}:[]}})
+    }
+    if(bankCsvOnly&&loc.origin===origin&&key==='bank-statements'){
+     if(method==='GET'){bankReads++;return r.fulfill({json:{statements:[],invoices:[],existingPayments:[],canApprove:true}})}
+     assert.equal(method,'POST')
+     bankWrites++
+     return r.fulfill({status:503,json:{error:mode==='unreadable-bank-csv'?'bank_file_unreadable':'unexpected_import_result'}})
     }
     if(pontoOnly&&loc.origin===origin&&loc.pathname==='/api/administration/integrations/ponto'){
      if(method!=='GET'){changes++;return r.abort()}
@@ -109,7 +131,8 @@ try{
      reportReads++
      const exceptions={conflicts:mode==='partial'?null:[],unmatched:[],duplicates:[],pending:[]}
      const report={events:[{eventId:labelsOnly?previousEventId:eventId,netCents:totals,paidCents:totals,refundedCents:{...totals,bar:0},acceptedTransactions:1}],exceptions,totals,acceptedCount:1}
-     return r.fulfill({json:{report,transactionCount:1,eventPayRecordedCoverage:[]}})
+     const coverage=mode==='invalid-eventpay-time'?[{eventId,count:1,lastTransactionAt:'2026-02-31T14:00:00Z',lastRecordedAt:null}]:[]
+     return r.fulfill({json:{report,transactionCount:mode==='contradictory-empty'?0:1,eventPayRecordedCoverage:coverage}})
     }
     if((loc.origin===origin&&method==='POST')||(loc.origin===database&&(method==='PATCH'||method==='DELETE'||method==='PUT'||method==='POST'&&!loc.pathname.startsWith('/rest/v1/rpc/')))){changes++}
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
@@ -138,6 +161,52 @@ try{
     const before=reportReads
     const target=origin+path+'?fixture=finance'
     await evidence?.start(page)
+    if(bankCsvOnly){
+     const [title,save,readAgain,needsRefresh,refresh]=bankCsvCopy[locale]
+     const panel=page.getByRole('region',{name:title,exact:true})
+     const input=panel.locator('input[type=file]')
+     const submit=panel.getByRole('button',{name:save,exact:true})
+     const reload=panel.getByRole('button',{name:refresh,exact:true})
+     const select=name=>input.setInputFiles({name,mimeType:'text/csv',buffer:Buffer.from(bankCsv)})
+     const press=control=>mobile?control.tap():control.click()
+     const beforeWrites=bankWrites
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     await input.waitFor()
+     await input.and(panel.locator('input:enabled')).waitFor()
+     await select('held.csv')
+     await page.waitForFunction(()=>typeof window.finishHeldBankCsv==='function')
+     assert.equal(await submit.isDisabled(),true)
+     await page.clock.fastForward(6_050)
+     await panel.getByText(readAgain,{exact:true}).waitFor()
+     await page.evaluate(()=>window.finishHeldBankCsv())
+     assert.equal(await submit.isDisabled(),true)
+     assert.equal(bankWrites,beforeWrites)
+     await select('valid.csv')
+     mode='unreadable-bank-csv'
+     await press(submit)
+     await panel.getByText(readAgain,{exact:true}).waitFor()
+     assert.equal(await input.isEnabled(),true)
+     assert.equal(await submit.isDisabled(),true)
+     assert.equal(bankWrites,beforeWrites+1)
+     await select('valid.csv')
+     mode='unknown-bank-csv'
+     await press(submit)
+     await panel.getByText(needsRefresh,{exact:true}).waitFor()
+     assert.equal(await input.isDisabled(),true)
+     assert.equal(await submit.isDisabled(),true)
+     assert.equal(bankWrites,beforeWrites+2)
+     const beforeRefresh=bankReads
+     await press(reload)
+     await input.and(panel.locator('input:enabled')).waitFor()
+     await submit.and(panel.locator('button:enabled')).waitFor()
+     assert.equal(bankReads,beforeRefresh+1)
+     assert.equal(bankWrites,beforeWrites+2)
+     assert.equal(page.url(),target)
+     assert.equal(changes,0)
+     await evidence?.finish(page)
+     console.log('PASS bank CSV retry distinguishes unreadable file from uncertain import',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(pontoOnly){
      pontoMode='held'
      const [title,loading,failed,refreshName,importName]=pontoCopy[locale]
@@ -291,6 +360,7 @@ try{
      assert.equal(await workspace.getByText(labelWarn,{exact:true}).count(),0)
      assert.equal(page.url(),target)
      assert.equal(changes,0)
+     await evidence?.finish(page)
      console.log('PASS older event names and independent retry with CSV retained',path,locale,mobile?'mobile':'desktop')
      continue
     }
@@ -300,16 +370,29 @@ try{
     assert.equal(await report.getAttribute('data-provider-report-state'),'failed')
     assert.equal(await link.count(),0)
     assert.match(await file.inputValue(),/fixture\.csv$/)
+    mode='contradictory-empty'
+    await tap(retryReport)
+    await report.getByRole('alert').waitFor({timeout:15000})
+    assert.equal(await report.getAttribute('data-provider-report-state'),'failed','a contradictory count is not an empty register')
+    assert.equal(await link.count(),0)
+    assert.match(await file.inputValue(),/fixture\.csv$/)
+    mode='invalid-eventpay-time'
+    const invalidReceipt=page.waitForResponse(r=>r.url()===origin+'/api/administration/provider-transactions')
+    await tap(retryReport)
+    await invalidReceipt
+    await report.getByRole('alert').waitFor({timeout:15000})
+    assert.equal(await link.count(),0,'An invalid EventPay instant cannot unlock exports')
+    assert.match(await file.inputValue(),/fixture\.csv$/)
     mode='ready'
     await tap(retryReport)
     await link.waitFor({timeout:15000})
     assert.equal(await report.getAttribute('data-provider-report-state'),'ready')
     assert.match(await file.inputValue(),/fixture\.csv$/)
-    assert.equal(reportReads,before+3)
+    assert.equal(reportReads,before+5)
     assert.equal(page.url(),target)
     assert.equal(changes,0,'Read-only report retries must not import or register transactions')
     await evidence?.finish(page)
-    console.log('PASS provider report partial response recovery',path,locale,mobile?'mobile':'desktop')
+    console.log('PASS partial or contradictory provider report recovery',path,locale,mobile?'mobile':'desktop')
    }
   }finally{releaseSettlement();await ctx.close()}
  }

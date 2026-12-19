@@ -27,3 +27,20 @@ test('query outages leave verified deployment unknown, even if an older run resp
  assert.equal(result.available,false)
  assert.deepEqual(result.successful,[])
 })
+
+test('a malformed publication receipt is not a known status or proof of deployment',async()=>{
+ for(const bad of [
+  {...job(11),status:null}, {...job(11),status:''}, {...job(11),status:'not-a-state'},
+  {...job(11),conclusion:[]},{...job(11),status:'in_progress',conclusion:'skipped'},
+ ]){
+  const result=await inspectMainPublications([first,next],async path=>({jobs:[path.includes('/11/')?bad:job(10)]}))
+  assert.equal(result.available,false)
+  assert.deepEqual(result.successful,[])
+  assert.equal(result.latest.id,10)
+ }
+ const stillRunning={...next,status:'in_progress',conclusion:null}
+ const result=await inspectMainPublications([stillRunning],async()=>({jobs:[job(11,null,'in_progress')]}))
+ assert.equal(result.available,true)
+ assert.equal(result.latest.status,'in_progress')
+ assert.deepEqual(result.successful,[])
+})

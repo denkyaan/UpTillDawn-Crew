@@ -29,3 +29,14 @@ export async function withRequestDeadline<T>(
     parent?.removeEventListener('abort',cancel)
   }
 }
+
+export type CancellableQuery<T>=PromiseLike<T>&{
+ retry?:(enabled:boolean)=>CancellableQuery<T>
+ abortSignal?:(signal:AbortSignal)=>CancellableQuery<T>
+}
+
+/** Apply a single attempt and transport cancellation to SDK query builders. */
+export function requestQueryOnce<T>(query:CancellableQuery<T>,signal:AbortSignal):PromiseLike<T>{
+ const once=query.retry?.(false)??query
+ return once.abortSignal?.(signal)??once
+}

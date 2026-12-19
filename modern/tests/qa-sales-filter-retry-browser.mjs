@@ -5,6 +5,7 @@ import {createServer} from 'node:http'
 import {fileURLToPath} from 'node:url'
 import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
+import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {buildXlsx} from '../src/api/worker-xlsx.ts'
 import {disposableMainRegisterProfile} from '../scripts/main-writable-release-profile.mjs'
 
@@ -129,6 +130,13 @@ const values=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnit
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const sourceEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='all'?(()=>{
+  assert.ok(verifyStall&&!reproduceStall&&!packaged&&fixtureDb==='http://127.0.0.1:54321',
+   'MAPPED_SALES_EVIDENCE_REQUIRES_READ_ONLY_LOOPBACK_STALL_FIXTURE')
+  return observedBrowserBundleEvidence({
+   root:fileURLToPath(new URL('../..',import.meta.url)),dist:root,origin,fixture:'sales-report-recovery',
+  })
+ })():null
  let checked=0
  const only=process.env.UPT_SALES_SCOPE_BROWSER_LOCALE
  if(only)assert.ok(Object.hasOwn(words,only))
@@ -282,6 +290,7 @@ try{
     })
     const page=await ctx.newPage()
     page.setDefaultTimeout(7500)
+    await sourceEvidence?.start(page)
     const go=url=>page.goto(url,{waitUntil:'domcontentloaded'})
     const click=control=>mobile?control.tap():control.click()
     for(const portal of ['/sales','/portals/administration/sales']){
@@ -800,9 +809,11 @@ try{
      caseProgress('pass')
      console.log(JSON.stringify({locale,mobile,portal,exactPriceListRetry:true,draftAndFilePreserved:true,openedExactFile:true,writes:0}))
     }
+    await sourceEvidence?.finish(page)
    }finally{await ctx.close()}
   }
  }
  assert.equal(checked,only?4:16)
+ sourceEvidence?.write()
  console.log(`${exportOnly?'Workplace Excel downloads':'Sales explicit scope, exact retry, linked help, own register report and cash count'}: ${checked}/${only?4:16} passed.`)
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

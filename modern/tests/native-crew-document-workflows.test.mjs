@@ -11,14 +11,14 @@ function fixture({lead=false,missingReceipt=false,lookupFound=false}={}){
  const changes=[],reads=[]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
-  rpc:async(name,args)=>{
+  rpc:(name,args)=>{
    if(name==='upt_current_session_context'){
     const role=lead?'responsible_lead':'admin'
     return {data:[{id:actor,approved:true,role,effective_role:role,is_owner:false,account_blocked:false}],error:null}
    }
    assert.equal(name,'upt_create_event_document')
    changes.push(['create',args])
-   return missingReceipt?{data:null,error:new Error('unconfirmed fixture response')}:{data:doc,error:null}
+   return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.equal(signal.aborted,false);return Promise.resolve(missingReceipt?{data:null,error:new Error('unconfirmed fixture response')}:{data:doc,error:null})}}
   },
   storage:{from(bucket){
    assert.equal(bucket,'work-media')
@@ -79,4 +79,14 @@ test('unconfirmed document upload checks the exact stored document without delet
   assert.deepEqual(f.changes.map(([action])=>action),['upload','create'])
   assert.deepEqual(f.reads,[[['event_id',event],['uploaded_by',actor],['storage_path',f.changes[0][1]],['workplace_id',null]]])
  }
+})
+test('uploaded price-list names remain valid at the workplace label limit',async()=>{
+ const workplaceName='A'.repeat(187)+'🌙'+'B'.repeat(11)
+ const f=fixture({lead:true})
+ const response=await run(f,'createPriceListDocument',{event_id:event,workplace_id:workplace,workplace_name:workplaceName,document:file})
+ assert.equal(response.status,200)
+ const args=f.changes[1][1]
+ assert.ok(args.p_title.startsWith('Prijslijst · '))
+ assert.ok(args.p_title.length<=200&&args.p_title.isWellFormed())
+ assert.equal(args.p_description,'Actuele prijslijst voor '+workplaceName+'.')
 })

@@ -13,8 +13,8 @@ const externalId=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/
 const amount=/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/
 const controls=/[\u0000-\u001f\u007f]/
 const empty=():BankStatementImport=>({rows:[],errors:[],creditCents:0,debitCents:0})
-function validDate(value:string):boolean{
- if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false
+export function isBankLedgerDate(value:unknown):value is string{
+ if(typeof value!=='string'||value.startsWith('0000-')||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false
  const date=Date.parse(value+'T00:00:00Z')
  return Number.isFinite(date)&&new Date(date).toISOString().slice(0,10)===value
 }
@@ -41,7 +41,7 @@ export function validateBankStatementCsv(csv:string,maxRows=500):BankStatementIm
   if(!externalId.test(transactionId)||seen.has(transactionId)){
    result.errors.push({line,message:'Invalid or repeated transaction ID'});continue
   }
-  if(!validDate(bookedOn)){result.errors.push({line,message:'Invalid booking date'});continue}
+  if(!isBankLedgerDate(bookedOn)){result.errors.push({line,message:'Invalid booking date'});continue}
   if(direction!=='credit'&&direction!=='debit'){
    result.errors.push({line,message:'Invalid direction'});continue
   }

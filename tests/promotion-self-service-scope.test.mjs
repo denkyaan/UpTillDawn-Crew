@@ -37,7 +37,7 @@ function fixture({user={},assignment='allowed',shift='ongoing',locale='nl'}={}){
  const data={
   upt_my_portal_assignments:assignment==='allowed'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null}]:
    assignment==='revoked'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:'2026-12-08'}]:[],
-  upt_own_profile_details:[{full_name:'Own profile',profile_photo_url:null}],
+  upt_own_profile_details:[{id:actor,full_name:'Own profile',profile_photo_url:null}],
   upt_profile_workplace_options:[{id:desk,name:'Own desk'}],
   upt_current_work_context:shift==='ongoing'?[{event_id:event,workplace_id:desk,event_name:'Own event',workplace_name:'Own desk'}]:[],
   shifts:[],
@@ -47,8 +47,9 @@ function fixture({user={},assignment='allowed',shift='ongoing',locale='nl'}={}){
  }
  function query(name){
   const filters=[]
-  const q={then(resolve,reject){
-   calls.push({name,filters})
+  let signal
+  const q={retry(){return q},abortSignal(value){signal=value;return q},then(resolve,reject){
+   calls.push({name,filters,signal})
    const error=(name==='upt_my_portal_assignments'&&assignment==='error')||(name==='upt_current_work_context'&&shift==='error')
    return Promise.resolve({data:data[name]??null,error:error?{message:'Fixture unavailable'}:null}).then(resolve,reject)
   }}
@@ -103,7 +104,9 @@ test('Promotion Help verifies membership and active scope, even for an account t
   assert.equal(form?.props.defaultWorkplaceId,desk)
   assert.equal(all(result).some(n=>n.type?.name==='IncidentControls'),false)
   assert.equal(calls.some(c=>c.name==='responsible_assignments'),false)
-  assert.deepEqual(calls.find(c=>c.name==='incidents')?.filters.slice(-2),[
+  const incidentRead=calls.find(c=>c.name==='incidents')
+  assert.ok(incidentRead?.signal instanceof AbortSignal)
+  assert.deepEqual(incidentRead?.filters.slice(-2),[
    ['in','event_id',[event]],['or','reporter_id.eq.'+actor+',user_id.eq.'+actor],
   ])
   const layout=readFileSync('components/layout/app-layout.tsx','utf8')

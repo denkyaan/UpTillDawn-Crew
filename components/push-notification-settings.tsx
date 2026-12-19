@@ -2,7 +2,7 @@
 
 import { useEffect,useState } from "react"
 import { BellRing,BellOff } from "lucide-react"
-import { disablePushNotifications,enablePushNotifications,getPushState,type PushState } from "@/lib/push-client"
+import { pausePushNotifications,enablePushNotifications,getPushState,type PushState } from "@/lib/push-client"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT} from "@/lib/locale-preferences"
 import {translateUiExtension} from "@/lib/ui-translation-extensions"
 
@@ -44,7 +44,7 @@ export function PushNotificationSettings({locale}:{locale:keyof typeof copy}){
   }
   const disable=async()=>{
     setBusy(true)
-    setState(await disablePushNotifications())
+    setState(await pausePushNotifications())
     setBusy(false)
   }
 

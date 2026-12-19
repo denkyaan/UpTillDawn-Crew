@@ -1,5 +1,7 @@
+import {readGodWorkflowRows,type GodWorkflowRun as Run} from '../../../lib/god-workflow-rows.ts'
 import {godOverviewProductionReportQuery,parseGodOverviewProductionReportRows,summarizeGodOverviewReports,GOD_OVERVIEW_REPORT_LIMIT} from '../../../lib/god-overview-report-evidence.ts'
-import {godOverviewReadCredential,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
+import {godOverviewOptionalRead,godOverviewDatabaseCredential} from '../../../lib/god-overview-optional-reads.ts'
+import {godOverviewSavedGitHubRead,godOverviewReadCredential,type ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {godSchemaBaselineQuery,parseGodSchemaBaseline} from '../../../lib/god-schema-baseline.ts'
 import {inspectMainPublications} from '../../../lib/main-publication-evidence.ts'
 // Native read-only original Maker overview. The current original Main app
@@ -10,10 +12,6 @@ import {makerPublicRepositoryReader,makerBoundedJson} from "./native-maker-studi
 
 type Db=Pick<SupabaseClient,"rpc">
 type Target="main"|"production"
-type Run={
- id:number;name:string;event:string;head_sha:string;head_branch:string;
- status:string;conclusion:string|null;html_url:string;created_at:string
-}
 const repository="denkyaan/UpTillDawn-Crew"
 const project="eakoavcieossazqzplke" // exact production project; never browser-controlled
 const workflows={
@@ -31,11 +29,8 @@ function summary(run:Run|null,currentSha:string|null){
   sha:run.head_sha,createdAt:run.created_at
  }:null
 }
-async function loadRuns(filename:string,github:ReturnType<typeof makerPublicRepositoryReader>):Promise<Run[]>{
- const data=await github.read("/actions/workflows/"+filename+"/runs?branch=main&per_page=40")
- const runs=(data as {workflow_runs?:unknown})?.workflow_runs
- if(!Array.isArray(runs))throw Error("bad_github_runs")
- return runs as Run[]
+async function loadRuns(filename:string,github:ReturnType<typeof makerPublicRepositoryReader>){
+ return readGodWorkflowRows(await github.read("/actions/workflows/"+filename+"/runs?branch=main&per_page=40"))
 }
 async function management(secret:string,sql:string):Promise<unknown|null>{
  try{
@@ -59,32 +54,41 @@ export async function nativeMakerOverviewResponse(
  db:Db,token:string,request:Request,env:ManagedGodGitHubBindings&{SUPABASE_URL:string}
 ):Promise<Response>{
  const target:Target=new URL(request.url).searchParams.get("environment")==="production"?"production":"main"
- const [resolved,dbResult]=await Promise.all([
-  godOverviewReadCredential(async()=>{
-   try{
-    const {data,error}=await db.rpc("upt_god_repository_secret",{p_token:token})
-    return !error&&typeof data==="string"&&data?data:undefined
-   }catch{return undefined}
-  },env,env.SUPABASE_URL),
-  Promise.resolve(db.rpc("upt_god_database_secret",{p_token:token})).catch(()=>null),
- ])
- const dbCredential=dbResult&&!dbResult.error&&typeof dbResult.data==="string"&&dbResult.data?dbResult.data:undefined
+ const cancelled=()=>Response.json({error:"Overzicht tijdelijk niet beschikbaar."},{status:503,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}})
+ const signal=request.signal
+ const database=godOverviewOptionalRead(()=>{
+  const query=db.rpc("upt_god_database_secret",{p_token:token})
+  return query.retry?.(false)??query
+ },4500,signal).then(godOverviewDatabaseCredential)
+ const reportsRead=target==="main"
+  ?godOverviewOptionalRead(()=>{
+   const query=db.rpc("upt_god_error_reports",{p_token:token,p_limit:GOD_OVERVIEW_REPORT_LIMIT})
+   return query.retry?.(false)??query
+  },4500,signal)
+  :database.then(credential=>credential?prodErrors(credential):null).catch(()=>null)
+ const schemaRead=target==="production"
+  ?database.then(credential=>credential?prodSchema(credential):null).catch(()=>null):null
+ const resolved=await godOverviewReadCredential(()=>godOverviewSavedGitHubRead(
+  ()=>db.rpc("upt_god_repository_secret",{p_token:token}),request.signal
+ ),env,env.SUPABASE_URL)
+ if(signal.aborted)return cancelled()
  const config=workflows[target]
- const github=makerPublicRepositoryReader(resolved.credential,!resolved.managed,resolved.failure)
- const [headResult,ciResult,deployResult,reportResult,schemaResult]=await Promise.allSettled([
+ const github=makerPublicRepositoryReader(resolved.credential,!resolved.managed,resolved.failure,signal)
+ const [headResult,ciResult,deployResult,reportResult,schemaResult,databaseResult]=await Promise.allSettled([
   github.read("/git/ref/heads/main"),
   loadRuns(config.ci,github),
   loadRuns(config.deploy,github),
-  target==="main"?db.rpc("upt_god_error_reports",{p_token:token,p_limit:GOD_OVERVIEW_REPORT_LIMIT}):
-   dbCredential?prodErrors(dbCredential):Promise.resolve(null),
-  target==="production"&&dbCredential?prodSchema(dbCredential):Promise.resolve(null)
+  reportsRead,schemaRead,database,
  ])
+ if(signal.aborted)return cancelled()
+ const dbCredential=databaseResult.status==="fulfilled"?databaseResult.value:undefined
  const candidate=headResult.status==="fulfilled"?headResult.value as {object?:{sha?:string}}:null
  const mainHead=typeof candidate?.object?.sha==="string"&&/^[0-9a-f]{40}$/.test(candidate.object.sha)?candidate.object.sha:null
  const ciRuns=ciResult.status==="fulfilled"?ciResult.value:null
  const deployRuns=deployResult.status==="fulfilled"?deployResult.value:null
  const latestCi=newest(ciRuns,config.ciEvent)
  const actualMain=target==="main"?await inspectMainPublications(deployRuns,path=>github.read(path)):null
+ if(signal.aborted)return cancelled()
  const latestDeploy=actualMain?actualMain.latest:newest(deployRuns,config.deployEvent)
  const lastSuccessfulDeploy=actualMain?actualMain.successful[0]??null:deployRuns?.filter(run=>run.event===config.deployEvent&&run.head_branch==='main'&&run.conclusion==='success').sort((a,b)=>b.id-a.id)[0]??null
  const relevantHead=target==="main"?mainHead:latestCi?.head_sha||lastSuccessfulDeploy?.head_sha||null

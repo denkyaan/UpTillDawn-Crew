@@ -33,11 +33,13 @@ type WorkplaceContext = {
 }
 
 const fieldLabels={
- nl:{event:'Evenement',workplace:'Werkplek (optioneel)',people:'Betrokken personen (optioneel)',message:'Wat is er aan de hand?'},
- fr:{event:'Événement',workplace:'Poste de travail (facultatif)',people:'Personnes impliquées (facultatif)',message:'Que se passe-t-il ?'},
- en:{event:'Event',workplace:'Workplace (optional)',people:'People involved (optional)',message:'What is happening?'},
- de:{event:'Veranstaltung',workplace:'Arbeitsplatz (optional)',people:'Beteiligte Personen (optional)',message:'Was ist passiert?'},
+ nl:{heading:'Urgent melden',event:'Evenement',selectEvent:'Selecteer evenement',noEvent:'Er is geen beschikbaar evenement voor deze melding.',workplace:'Werkplek (optioneel)',noWorkplace:'Geen specifieke werkplek',people:'Betrokken personen (optioneel)',message:'Wat is er aan de hand?',category:'Categorie',categories:['Algemeen','Medisch','Veiligheid','Beveiliging','Materiaal','Technisch','Personeel'],urgency:'Urgentie',priorities:['Normaal','Hoog','Urgent'],media:'Optionele foto of video',removeMedia:'Bijlage verwijderen',limits:'Foto maximaal 10 MB · video maximaal 50 MB.',saving:'Bewaren…',send:'Urgent versturen',required:'Beschrijf eerst wat er aan de hand is.',saved:'Melding op dit toestel bewaard. Bekijk de wachtrij voor de verzendstatus.',failed:'De melding kon niet worden bewaard. Controleer of verwijder de bijlage, als je er een hebt toegevoegd, en probeer opnieuw.'},
+ fr:{heading:'Signaler en urgence',event:'Événement',selectEvent:'Choisir un événement',noEvent:'Aucun événement n’est disponible pour ce signalement.',workplace:'Poste de travail (facultatif)',noWorkplace:'Aucun poste précis',people:'Personnes impliquées (facultatif)',message:'Que se passe-t-il ?',category:'Catégorie',categories:['Général','Médical','Sécurité','Sûreté','Matériel','Technique','Personnel'],urgency:'Urgence',priorities:['Normale','Élevée','Urgente'],media:'Photo ou vidéo facultative',removeMedia:'Retirer la pièce jointe',limits:'Photo : 10 Mo max. · Vidéo : 50 Mo max.',saving:'Enregistrement…',send:'Envoyer en urgence',required:'Décrivez d’abord ce qui se passe.',saved:'Signalement enregistré sur cet appareil. Consultez la file d’attente pour connaître son état d’envoi.',failed:'Le signalement n’a pas pu être enregistré. Vérifiez ou retirez la pièce jointe, le cas échéant, puis réessayez.'},
+ en:{heading:'Urgent report',event:'Event',selectEvent:'Select an event',noEvent:'No event is available for this report.',workplace:'Workplace (optional)',noWorkplace:'No specific workplace',people:'People involved (optional)',message:'What is happening?',category:'Category',categories:['General','Medical','Safety','Security','Equipment','Technical','Staff'],urgency:'Urgency',priorities:['Normal','High','Urgent'],media:'Optional photo or video',removeMedia:'Remove attachment',limits:'Photo up to 10 MB · video up to 50 MB.',saving:'Saving…',send:'Send urgent report',required:'Describe what is happening first.',saved:'Report saved on this device. Check the queue for delivery status.',failed:'The report could not be saved. Check or remove the attachment, if any, and try again.'},
+ de:{heading:'Dringende Meldung',event:'Veranstaltung',selectEvent:'Veranstaltung auswählen',noEvent:'Für diese Meldung ist keine Veranstaltung verfügbar.',workplace:'Arbeitsplatz (optional)',noWorkplace:'Kein bestimmter Arbeitsplatz',people:'Beteiligte Personen (optional)',message:'Was ist passiert?',category:'Kategorie',categories:['Allgemein','Medizinisch','Arbeitssicherheit','Sicherheitsdienst','Material','Technik','Personal'],urgency:'Dringlichkeit',priorities:['Normal','Hoch','Dringend'],media:'Optionales Foto oder Video',removeMedia:'Anhang entfernen',limits:'Foto bis zu 10 MB · Video bis zu 50 MB.',saving:'Wird gespeichert…',send:'Dringende Meldung senden',required:'Beschreibe zuerst, was passiert ist.',saved:'Meldung auf diesem Gerät gespeichert. Prüfe den Versandstatus in der Warteschlange.',failed:'Die Meldung konnte nicht gespeichert werden. Prüfe oder entferne gegebenenfalls den Anhang und versuche es erneut.'},
 } as const
+const categories=['general','medical','safety','security','equipment','technical','staff'] as const
+const priorities=['normal','high','urgent'] as const
 
 export function IncidentForm({
   userId,
@@ -60,22 +62,25 @@ export function IncidentForm({
   const [eventId,setEventId]=useState(defaultEventId||'')
   const [workplaceId,setWorkplaceId]=useState(defaultWorkplaceId||'')
   const [file,setFile]=useState<File|null>(null)
-  const [fileKey,setFileKey]=useState(0)
+  const fileInput=useRef<HTMLInputElement>(null)
   const router=useRouter()
   const labels=fieldLabels[locale]
 
-  return <form className="space-y-3 rounded-2xl border border-red-500 p-5" onSubmit={async e=>{
+  return <form data-no-translate className="space-y-3 rounded-2xl border border-red-500 p-5" onSubmit={async e=>{
     e.preventDefault()
     if(submitting.current)return
-    submitting.current=true
-    setBusy(true);setStatus('')
-    const fd=new FormData(e.currentTarget)
+    const form=e.currentTarget
+    const fd=new FormData(form)
     const selectedEvent=String(fd.get('event')||'')
     const selectedWorkplace=String(fd.get('workplace')||'')
     const message=String(fd.get('message')||'').trim()
     const category=String(fd.get('category')||'general')
     const urgency=String(fd.get('urgency')||'normal')
     const peopleInvolved=String(fd.get('people_involved')||'').trim()
+    if(!events.some(event=>event.id===selectedEvent)){setStatus(events.length?labels.selectEvent:labels.noEvent);return}
+    if(!message){setStatus(labels.required);return}
+    submitting.current=true
+    setBusy(true);setStatus('')
     try{
       const location=await optionalIncidentLocation()
       const payload={
@@ -87,51 +92,49 @@ export function IncidentForm({
         people_involved:peopleInvolved,
         ...(location||{}),
       }
-      if(file){
-        await enqueueIncidentPhoto(userId,payload,file)
-        setFile(null);setFileKey(k=>k+1)
-        setStatus(navigator.onLine
-          ? 'URGENT melding en media zijn bewaard voor serververwerking.'
-          : 'URGENT melding en media zijn lokaal bewaard en worden automatisch verzonden zodra je online bent.')
-      }else{
-        await enqueue(userId,'incident',payload)
-        setStatus('Melding bewaard. Alleen serverbevestigde incidenten gelden als gesynchroniseerd.')
-      }
-      router.refresh()
-    }catch(error){
-      setStatus(error instanceof Error?error.message:'Melding kon niet worden bewaard. Probeer opnieuw.')
+      if(file)await enqueueIncidentPhoto(userId,payload,file)
+      else await enqueue(userId,'incident',payload)
+    }catch{
+      setStatus(labels.failed)
+      return
     }finally{submitting.current=false;setBusy(false)}
+    form.reset()
+    setFile(null)
+    setStatus(labels.saved)
+    router.refresh()
   }}>
-    <h2 className="text-xl font-black text-red-400">URGENT MELDEN</h2>
+    <h2 className="text-xl font-black text-red-400">{labels.heading}</h2>
+    {!events.length&&<p role="status">{labels.noEvent}</p>}
+    <fieldset disabled={busy||!events.length} className="space-y-3">
     <label className="grid gap-1 text-sm">
-      <span data-no-translate>{labels.event}</span>
+      <span>{labels.event}</span>
     <select name="event" required value={eventId} onChange={e=>{
       const next=e.target.value
       setEventId(next)
       if(!contexts.some(context=>context.event_id===next&&context.workplace_id===workplaceId))setWorkplaceId('')
     }} className="w-full rounded-lg border bg-background p-3">
-      <option value="">Selecteer evenement</option>
+      <option value="">{labels.selectEvent}</option>
       {events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}
     </select>
     </label>
     <label className="grid gap-1 text-sm">
       <span data-no-translate>{labels.workplace}</span>
     <select name="workplace" value={workplaceId} onChange={e=>setWorkplaceId(e.target.value)} className="w-full rounded-lg border bg-background p-3">
-      <option value="">Geen specifieke werkplek</option>
+      <option value="">{labels.noWorkplace}</option>
       {contexts.filter(context=>!eventId||context.event_id===eventId).map(context=>
         <option key={`${context.event_id}:${context.workplace_id}`} value={context.workplace_id}>{context.workplace_name}</option>
       )}
     </select>
     </label>
     <div className="grid gap-2 md:grid-cols-2">
-      <label className="grid gap-1 text-sm">Categorie
+      <label className="grid gap-1 text-sm">{labels.category}
         <select name="category" defaultValue="general" className="rounded-lg border bg-background p-3">
-          <option value="general">Algemeen</option><option value="medical">Medisch</option><option value="safety">Veiligheid</option><option value="security">Security</option><option value="equipment">Materiaal</option><option value="technical">Technisch</option><option value="staff">Personeel</option>
+          {categories.map((code,index)=><option key={code} value={code}>{labels.categories[index]}</option>)}
         </select>
       </label>
-      <label className="grid gap-1 text-sm">Urgentie
+      <label className="grid gap-1 text-sm">{labels.urgency}
         <select name="urgency" defaultValue="normal" className="rounded-lg border bg-background p-3">
-          <option value="normal">Normaal</option><option value="high">Hoog</option><option value="urgent">Urgent</option>
+          {priorities.map((code,index)=><option key={code} value={code}>{labels.priorities[index]}</option>)}
         </select>
       </label>
     </div>
@@ -143,11 +146,18 @@ export function IncidentForm({
       <span data-no-translate>{labels.message}</span>
       <textarea name="message" required maxLength={4000} className="min-h-28 w-full rounded-lg border bg-background p-3"/>
     </label>
-    <label className="block text-sm">Optionele foto of video
-      <input key={fileKey} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" onChange={e=>setFile(e.target.files?.[0]||null)} className="mt-1 block w-full rounded-lg border bg-background p-3"/>
-      <span className="mt-1 block text-xs text-muted-foreground">Foto maximaal 10 MB · video maximaal 50 MB.</span>
+    <label className="block text-sm">{labels.media}
+      <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" onChange={e=>setFile(e.target.files?.[0]||null)} className="mt-1 block w-full rounded-lg border bg-background p-3"/>
+      <span className="mt-1 block text-xs text-muted-foreground">{labels.limits}</span>
     </label>
-    <button data-action="incident-submit" disabled={busy} className="w-full rounded-xl bg-red-600 p-4 font-black text-white">{busy?'BEWAREN…':'URGENT VERSTUREN'}</button>
+    {file&&<button type="button" className="rounded-lg border px-3 py-2" onClick={()=>{
+      if(!fileInput.current)return
+      fileInput.current.value=''
+      setFile(null)
+      fileInput.current.focus()
+    }}>{labels.removeMedia}</button>}
+    <button data-action="incident-submit" disabled={busy} className="w-full rounded-xl bg-red-600 p-4 font-black text-white">{busy?labels.saving:labels.send}</button>
+    </fieldset>
     {status&&<p role="status">{status}</p>}
   </form>
 }

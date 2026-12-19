@@ -1,11 +1,15 @@
+import {confirmCrewAction,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from '../../../lib/crew/crew-confirmation-receipt.ts'
+import {requestQueryOnce,withRequestDeadline} from '../../../lib/request-deadline.ts'
+import {portalRoleWriteReceipt} from '../../../lib/portal-role-write-receipt.ts'
 // Wave seven A: eleven exact original crew-account/promotion/receipt actions.
 // No UI changes. The public Worker blocks all mutations before this module.
 import {z} from "zod"
-import {batchWriteOutcome,inspectInventoryBatch,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
+import {confirmInventoryBatchPost,inspectInventoryBatch,singleInventoryProofRead,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
 import {encode} from "../../../lib/migration/wire.ts"
-import {isAdministrationPersonnelAction,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
-import {expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {promotionTaskRemovalFeedback,promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
+import {confirmedPersonnelAccountWrite,confirmPersonnelApproval,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
+import {confirmedPersonnelRolePair,expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
 
 export const megaPeopleActionIds=[
@@ -78,8 +82,8 @@ function inventoryRows(fd:FormData){
 const receiptOutcome=(state:BulkReceiptState)=>Response.json(
  {value:encode(state,new FormData()),refresh:false},{headers:{"Cache-Control":"private, no-store"}},
 )
-const roleReloadOutcome=()=>Response.json(
- {value:encode({error:null,reload:true},new FormData()),refresh:false},{headers:{"Cache-Control":"private, no-store"}},
+const roleReloadOutcome=(unconfirmed=false)=>Response.json(
+ {value:encode({error:null,reload:true,...(unconfirmed?{unconfirmed:true}:{})},new FormData()),refresh:false},{headers:{"Cache-Control":"private, no-store"}},
 )
 export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,selected:MegaPeopleActionId):Promise<Response>{
  const stateIndex=selected==="lib/actions/admin-inventory-batch.ts#receiveAdminInventoryBatch"||
@@ -101,37 +105,26 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     const names=[...new Set(fd.getAll("user_id").map(String))]
     if(!names.length||names.length>100)throw Error("Invalid recipients")
     const users=names.map(uuid)
-    const {error}=await client.rpc("upt_admin_create_promotion_task",{
-     p_request:request,p_title:title.parse(fd.get("title")),
-     p_description:z.string().max(4000).parse(String(fd.get("description")||"")),p_users:users
-    })
-    return promotionReturn(fd,error?"save":undefined)
+    const payload={p_request:request,p_title:title.parse(fd.get("title")),
+     p_description:z.string().max(4000).parse(String(fd.get("description")||"")),p_users:users}
+    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_create_promotion_task",payload),request))
    }
    case "assignGeneralPromotionTask":{
-    const {error}=await client.rpc("upt_admin_assign_promotion_task",{
-     p_task:uuid(fd.get("task_id")),p_user:uuid(fd.get("user_id"))
-    })
-    return promotionReturn(fd,error?"save":undefined)
+    const payload={p_task:uuid(fd.get("task_id")),p_user:uuid(fd.get("user_id"))}
+    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_assign_promotion_task",payload)))
    }
    case "editPromotionTask":{
     const expected=String(fd.get("expected_updated_at")||"")
     if(!expected||!Number.isFinite(Date.parse(expected)))throw Error("Invalid version")
-    const {error}=await client.rpc("upt_admin_update_promotion_task",{
-     p_task:uuid(fd.get("task_id")),p_title:title.parse(fd.get("title")),
-     p_description:z.string().max(4000).parse(String(fd.get("description")||"")),
-     p_expected_updated_at:expected
-    })
-    const code=(error as {code?:string}|null)?.code
-    return promotionReturn(fd,code==="40001"?"conflict":error?"save":undefined)
+    const payload={p_task:uuid(fd.get("task_id")),p_title:title.parse(fd.get("title")),
+     p_description:z.string().max(4000).parse(String(fd.get("description")||"")),p_expected_updated_at:expected}
+    return promotionReturn(fd,await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_update_promotion_task",payload),payload.p_task,true))
    }
    case "removeGeneralPromotionAssignment":{
     const id=uuid(fd.get("assignment_id"))
-    const {data,error:lookup}=await client.from("task_assignments")
-     .select("tasks(promotion_only,event_id)").eq("id",id).maybeSingle()
-    if(lookup||!data?.tasks?.promotion_only||data.tasks.event_id!==null)
-     return promotionReturn(fd,"invalid")
-    const {error}=await client.rpc("upt_remove_task_assignment",{p_assignment:id})
-    return promotionReturn(fd,error?"save":undefined)
+    return promotionReturn(fd,await promotionTaskRemovalFeedback(id,
+     ()=>client.from("task_assignments").select("id,tasks(promotion_only,event_id)").eq("id",id).maybeSingle(),
+     ()=>client.rpc("upt_remove_task_assignment",{p_assignment:id}),req.signal))
    }
    case "receiveAdminInventoryBatch":{
     const {data:allowed,error:gateError}=await client.rpc("upt_can_manage_administration")
@@ -143,15 +136,14 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     if(fd.get("intent")==="check"){
      if(!await approvedAdmin(client,actor))return receiptOutcome({ok:false,count:0,code:"denied"})
      const state=await inspectInventoryBatch(request,document,rows,actor.id,
-      (ids,doc)=>client.from("admin_financial_lines").select("id,document_id").eq("document_id",doc).in("id",ids),
-      (ids,uid)=>client.from("admin_inventory_receipts").select("request_id,line_id,item_id,quantity,received_by").eq("received_by",uid).in("request_id",ids))
+      (ids,doc,signal)=>singleInventoryProofRead(client.from("admin_financial_lines").select("id,document_id").eq("document_id",doc).in("id",ids),signal),
+      (ids,uid,signal)=>singleInventoryProofRead(client.from("admin_inventory_receipts").select("request_id,line_id,item_id,quantity,received_by").eq("received_by",uid).in("request_id",ids),signal),
+      req.signal)
      return receiptOutcome(state)
     }
-    try{
-     const {data,error}=await client.rpc("upt_admin_receive_inventory_batch",{p_request:request,p_document:document,p_rows:rows})
-     const state=batchWriteOutcome(data,error,rows.length)
-     return state.ok?done(state):receiptOutcome(state)
-    }catch{return receiptOutcome(batchWriteOutcome(null,null,rows.length))}
+    const state=await confirmInventoryBatchPost(rows.length,()=>
+     client.rpc("upt_admin_receive_inventory_batch",{p_request:request,p_document:document,p_rows:rows}),req.signal)
+    return state.ok?done(state):receiptOutcome(state)
    }
    case "changePortalRole":{
     const portals={
@@ -162,13 +154,22 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     const portal=String(fd.get("portal")||"")
     const permission=String(fd.get("role")||"")
     const action=String(fd.get("action")||"")
-    if(target===actor.id||!portals[portal]?.includes(permission)||
+    if(target===actor.id||!Object.hasOwn(portals,portal)||!portals[portal].includes(permission)||
       !["assign_approved","approve","revoke"].includes(action))
       throw Error("Invalid role mutation")
-    const {error}=await client.rpc("upt_admin_set_portal_role",{
-     p_user_id:target,p_portal:portal,p_role:permission,p_action:action
-    })
-    if(error)throw Error("Role write denied")
+    const receipt=await portalRoleWriteReceipt(signal=>{
+     const operation=client.rpc("upt_admin_set_portal_role",{
+      p_user_id:target,p_portal:portal,p_role:permission,p_action:action
+     })
+     const mutation=operation as typeof operation&{
+      retry?:(enabled:boolean)=>typeof operation
+      abortSignal?:(abortSignal:AbortSignal)=>typeof operation
+     }
+     const once=(mutation.retry?.(false)??mutation) as typeof mutation
+     return once.abortSignal?.(signal)??once
+    },{signal:req.signal})
+    if(receipt==="unconfirmed")return done(false,false)
+    if(receipt==="rejected")throw Error("Role write denied")
     return done()
    }
    case "savePersonnelRoleSlot":{
@@ -178,9 +179,19 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
      const revision=expectedPersonnelRoleRevision(fd.get("roles_revision"))
      if(revision===undefined)return roleReloadOutcome()
      const target=uuid(fd.get("user_id")),pair=rolePair(fd)
-     const {error}=await client.rpc("upt_admin_set_personnel_roles_if_current",{
-      p_user:target,...pair,p_expected_updated_at:revision
-     })
+     const receipt=await withRequestDeadline(6000,signal=>{
+      type RoleTransport=ReturnType<typeof client.rpc>&{
+       retry?:(enabled:boolean)=>RoleTransport
+       abortSignal?:(active:AbortSignal)=>RoleTransport
+      }
+      const query=client.rpc("upt_admin_set_personnel_roles_if_current",{
+       p_user:target,...pair,p_expected_updated_at:revision
+      }) as RoleTransport
+      const once=query.retry?.(false)??query
+      return once.abortSignal?.(signal)??once
+     },req.signal).catch(()=>null)
+     if(!receipt)return roleReloadOutcome(true)
+     const {data,error}=receipt
      if(error){
       const code=(error as {code?:string}).code
       if(code==="40001")return roleReloadOutcome()
@@ -190,44 +201,62 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
        code==="22023"?"Deze rolcombinatie is niet toegestaan of vereist extra bevestiging.":
        "Rolwijziging niet uitgevoerd."})
      }
+     if(!confirmedPersonnelRolePair(data,pair.p_role_one,pair.p_role_two))return roleReloadOutcome(true)
      return redirect(personnelActionReturn(personnelOrigin,"roles_saved",target))
     }catch{return done({error:"Ongeldige rolkeuze. Controleer de velden."})}
    }
    case "setPersonnelBlock":{
     const target=uuid(fd.get("user_id"))
     if(target===actor.id)throw Error("No self block")
+    const selection=fd.getAll("blocked")
+    if(selection.length!==1)return failure(422,"action_failed")
+    const blocked=z.enum(["true","false"]).parse(selection[0])==="true"
     if(!await approvedAdmin(client,actor))return failure(422,"action_failed")
-    const {error}=await client.rpc("upt_admin_set_personnel_block",{
-     p_user:target,p_blocked:fd.get("blocked")==="true",
-     p_reason:option(fd,"reason",1000)
-    })
-    if(error)throw Error("Block mutation denied")
+    const confirmed=await confirmCrewAction("upt_admin_set_personnel_block",signal=>{
+     const query=client.rpc("upt_admin_set_personnel_block",{
+      p_user:target,p_blocked:blocked,p_reason:option(fd,"reason",1000)
+     })
+     const transport=query as typeof query&{
+      retry?:(enabled:boolean)=>typeof query
+      abortSignal?:(abort:AbortSignal)=>typeof query
+     }
+     const once=(transport.retry?.(false)??transport) as typeof transport
+     return once.abortSignal?.(signal)??once
+    },req.signal)
+    if(!confirmed)throw Error("Block mutation denied")
     return done()
    }
    case "setPersonnelRole":{
     const target=uuid(fd.get("user_id")),requested=role.parse(fd.get("role")||"staff")
     if(target===actor.id&&requested!=="admin")throw Error("No self demotion")
     if(!await approvedAdmin(client,actor))return failure(422,"action_failed")
-    const {error}=await client.rpc("upt_admin_set_account",{
-     p_user:target,p_approved:true,p_role:requested
-    })
-    if(error)throw Error("Role mutation denied")
+    const confirmed=await confirmCrewAction("upt_admin_set_account",signal=>
+     platformRpcOnce(client,"upt_admin_set_account",{
+      p_user:target,p_approved:true,p_role:requested,
+     },signal),req.signal)
+    if(!confirmed)throw Error("Role mutation denied")
     return done()
    }
    case "approvePersonnelAccount":{
     const target=uuid(fd.get("user_id")),requested=z.enum(["responsible_lead","staff"]).parse(fd.get("role")||"staff")
     if(target===actor.id)throw Error("No self approval")
     if(!await approvedAdmin(client,actor))return failure(422,"action_failed")
-    const {error}=await client.rpc("upt_admin_set_account",{
-     p_user:target,p_approved:true,p_role:requested
-    })
-    if(error)throw Error("Approval failed")
-    const {error:firstProfileError}=await client.rpc("upt_require_first_profile",{p_user:target})
-    if(firstProfileError)throw Error("Profile gate failed")
-    const {data:pending}=await client.rpc("upt_admin_pending_profiles")
-    // The RPC itself returns the safe pending projection in updated_at order.
-    const next=Array.isArray(pending)?pending.find(row=>typeof row?.id==="string"&&row.id!==target):null
-    return redirect(personnelActionReturn(personnelOrigin,"approved",next?.id))
+    const issue=await confirmPersonnelApproval(
+     signal=>platformRpcOnce(client,"upt_admin_set_account",{p_user:target,p_approved:true,p_role:requested},signal),
+     signal=>requestQueryOnce(client.rpc("upt_require_first_profile",{p_user:target}),signal),
+     req.signal,
+    )
+    if(issue)return redirect(personnelActionReturn(personnelOrigin,issue))
+    const next=await nextPendingPersonnelWithinDeadline(signal=>{
+     const query=client.rpc("upt_admin_pending_profiles")
+     const transport=query as typeof query&{
+      retry?:(enabled:boolean)=>typeof query
+      abortSignal?:(abort:AbortSignal)=>typeof query
+     }
+     const once=(transport.retry?.(false)??transport) as typeof transport
+     return once.abortSignal?.(signal)??once
+    },target,req.signal)
+    return redirect(personnelActionReturn(personnelOrigin,"approved",next))
    }
    case "setAccountStatus":{
     let feedback="role_saved"
@@ -238,16 +267,17 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
      const requested=role.parse(fd.get("role")||"staff")
      if(target===actor.id&&(status!=="approved"||requested!=="admin"))
       throw Error("No self demotion")
-     const {error}=await client.rpc("upt_admin_set_account",{
+     const receipt=await client.rpc("upt_admin_set_account",{
       p_user:target,p_approved:status==="approved",p_role:requested
      })
-     if(error)throw Error("Account mutation failed")
+     if(!confirmedPersonnelAccountWrite(receipt))feedback="role_error"
     }catch{feedback="role_error"}
     return redirect("/personnel?feedback="+feedback)
    }
   }
   return failure(404,"unknown_action")
- }catch{
+ }catch(error){
+  if(error instanceof CrewConfirmationUnconfirmed)return crewConfirmationUnconfirmedResponse(req)
   if(["createPromotionTask","assignGeneralPromotionTask","editPromotionTask","removeGeneralPromotionAssignment"].includes(id))
    return promotionReturn(fd,"invalid")
   return failure(422,"action_failed")

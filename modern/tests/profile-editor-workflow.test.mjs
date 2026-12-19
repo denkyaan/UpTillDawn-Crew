@@ -1,0 +1,171 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+
+const seam='globalThis.__crewProfileFixture'
+const locationId='10000000-0000-4000-8000-000000000001'
+const uid='10000000-0000-4000-8000-000000000002'
+const fixtureId='10000000-0000-4000-8000-000000000003'
+const hooks=registerHooks({resolve(specifier,ctx,next){
+ if(/\/profile-editor\.ts(?:\?read-only)?$/.test(ctx.parentURL??'')){
+  if(specifier==='./supabase')return {url:'data:text/javascript,export const supabase=()=>'+seam+'.db',shortCircuit:true}
+  if(specifier==='./operational-writes')return {url:'data:text/javascript,export const MIGRATION_WRITES_ENABLED='+!ctx.parentURL.endsWith('?read-only')+';export const verifyOwnSession=()=>'+seam+'.verify()',shortCircuit:true}
+  if(specifier==='../shared/profile-validation')return next(new URL('../shared/profile-validation.ts',ctx.parentURL).href,ctx)
+ }
+ return next(specifier,ctx)
+}})
+const profile=await import('../src/lib/profile-editor.ts')
+const readOnly=await import('../src/lib/profile-editor.ts?read-only')
+hooks.deregister()
+
+const staff={fullName:'  Test   Profiel ',phone:' +32000000000 ',dateOfBirth:'2000-02-29',
+ address:' Testadres ',nationalRegister:'synthetic-fixture',iban:'BE68 5390 0754 7034',
+ preferredWorkplace:locationId,preferredOptions:[{id:locationId,name:'Bar'}],isAdmin:false}
+const admin={...staff,isAdmin:true,preferredOptions:[]}
+const png=new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,0,0,0,0,0)],'fixture.png',{type:'image/png'})
+const jpeg=new File([Uint8Array.of(255,216,255)],'fixture.jpg',{type:'image/jpeg'})
+const webp=new File([Uint8Array.of(82,73,70,70,0,0,0,0,87,69,66,80,0,0,0,0)],'fixture.webp',{type:'image/webp'})
+const update='upt_update_own_profile', preference='upt_set_own_workplace_preference'
+const completion='upt_current_profile_completion', mark='upt_mark_own_profile_complete'
+const okay={data:null,error:null}
+function setup(t){
+ const calls=[]
+ const state={owner:uid,replies:{[completion]:{data:[{required:true,completed:false}],error:null},[mark]:{data:true,error:null}},upload:okay,
+  remove:okay,photo:{data:{signedUrl:'https://fixture.invalid/photo'},error:null}}
+ const rpc=(name,args)=>{
+  const call={name,args};calls.push(call)
+  const result=async()=>{
+   const value=state.replies[name]??okay
+   if(value instanceof Error)throw value
+   return typeof value==='function'?value(call.signal):value
+  }
+  const query={then:(resolve,reject)=>result().then(resolve,reject),
+   retry:enabled=>{assert.equal(name,completion);assert.equal(enabled,false);return query},
+   abortSignal:signal=>{call.signal=signal;return result()}}
+  return query
+ }
+ globalThis.__crewProfileFixture={
+  verify:async()=>{calls.push({name:'verify'});return state.owner},
+  db:{rpc,storage:{from:bucket=>{
+   assert.equal(bucket,'profile-photos')
+   return {
+    upload:async(path,file,options)=>{calls.push({name:'upload',path,file,options});if(state.upload instanceof Error)throw state.upload;return state.upload},
+    remove:async paths=>{calls.push({name:'remove',paths});if(state.remove instanceof Error)throw state.remove;return state.remove},
+    createSignedUrl:async(path,ttl)=>{calls.push({name:'sign',path,ttl});return state.photo},
+   }
+  }}}
+ }
+ t.after(()=>delete globalThis.__crewProfileFixture)
+ return {state,calls,names:()=>calls.map(x=>x.name)}
+}
+
+test('staff profile persists normalized input, workplace and completion in that order',async t=>{
+ const x=setup(t)
+ await profile.saveOwnProfile(uid,staff,null,true)
+ assert.deepEqual(x.names(),['verify',update,preference,completion,mark])
+ assert.deepEqual(x.calls[1].args,{p_full_name:'Test Profiel',p_phone_number:'+32000000000',p_date_of_birth:'2000-02-29',p_home_address:'Testadres',p_national_register_number:'synthetic-fixture',p_iban:'BE68539007547034',p_profile_photo_path:undefined})
+ assert.deepEqual(x.calls[2].args,{p_workplace:locationId})
+})
+for(const [format,photo] of [['png',png],['jpg',jpeg],['webp',webp]])test('admin may add '+format+' without sending staff fields or removing the old photo',async t=>{
+ const x=setup(t)
+ x.state.replies[completion]={data:[{required:true,completed:true}],error:null}
+ await profile.saveOwnProfile(uid,admin,photo,false)
+ assert.deepEqual(x.names(),['verify','upload',update,completion])
+ const u=x.calls[1], r=x.calls[2].args
+ assert.ok(u.path.startsWith(uid+'/')&&u.path.endsWith('.'+format))
+ assert.equal(u.file,photo)
+ assert.deepEqual(u.options,{contentType:photo.type,upsert:false})
+ assert.deepEqual(r,{p_full_name:'Test Profiel',p_phone_number:'+32000000000',p_date_of_birth:'2000-02-29',p_home_address:undefined,p_national_register_number:undefined,p_iban:undefined,p_profile_photo_path:u.path})
+})
+test('unavailable editing or invalid local inputs do not start a profile write',async t=>{
+ const x=setup(t)
+ await assert.rejects(readOnly.saveOwnProfile(uid,staff,png,false),{message:'migration_writes_not_enabled'})
+ for(const [photo,code] of [
+  [new File([],'empty.png',{type:'image/png'}),'photo_too_large'],
+  [new File([new Uint8Array(5*1024*1024+1)],'large.png',{type:'image/png'}),'photo_too_large'],
+  [new File(['fixture'],'notes.txt',{type:'text/plain'}),'invalid_photo_type'],
+  [new File(['plain text'],'wrong.png',{type:'image/png'}),'invalid_photo_signature'],
+  [null,'profile_photo_required'],
+ ])await assert.rejects(profile.saveOwnProfile(uid,staff,photo,false),{message:code})
+ await assert.rejects(profile.saveOwnProfile(uid,{...staff,preferredOptions:[]},png,false),{message:'invalid_workplace_preference'})
+ assert.deepEqual(x.calls,[])
+ x.state.owner=fixtureId
+ await assert.rejects(profile.saveOwnProfile(uid,staff,png,false),{message:'profile_identity_changed'})
+ assert.deepEqual(x.names(),['verify'])
+})
+test('upload failure stops before profile write, with one attempted cleanup',async t=>{
+ const x=setup(t)
+ x.state.upload={error:{message:'unavailable'}}
+ x.state.remove=Error('also unavailable')
+ await assert.rejects(profile.saveOwnProfile(uid,staff,png,false),{message:'photo_upload_failed'})
+ assert.deepEqual(x.names(),['verify','upload','remove'])
+ assert.deepEqual(x.calls[2].paths,[x.calls[1].path])
+})
+for(const failure of [Error('connection interrupted'),{data:null,error:{message:'unconfirmed'}}])test('an unconfirmed profile write preserves the uploaded photo and does not replay the update',async t=>{
+ const x=setup(t)
+ x.state.replies[update]=failure
+ await assert.rejects(profile.saveOwnProfile(uid,staff,png,false),{message:'profile_write_uncertain'})
+ assert.deepEqual(x.names(),['verify','upload',update])
+})
+for(const [stage,status,expected] of [
+ [preference,{error:{message:'readiness lost'}},['verify','upload',update,preference]],
+ [completion,{data:[],error:null},['verify','upload',update,preference,completion]],
+ [completion,{data:[null],error:null},['verify','upload',update,preference,completion]],
+ [completion,{data:[{}],error:null},['verify','upload',update,preference,completion]],
+ [completion,{data:[{required:true,completed:'false'}],error:null},['verify','upload',update,preference,completion]],
+ [completion,{data:[{required:false,completed:false}],error:null},['verify','upload',update,preference,completion]],
+ [completion,{data:[{required:true,completed:false}],error:{message:'service failed'}},['verify','upload',update,preference,completion]],
+ [mark,{data:false,error:null},['verify','upload',update,preference,completion,mark]],
+ [mark,{data:true,error:{message:'unconfirmed'}},['verify','upload',update,preference,completion,mark]],
+])test('partial save preserves the uploaded photo: '+stage,async t=>{
+ const x=setup(t)
+ x.state.replies[stage]=status
+ await assert.rejects(profile.saveOwnProfile(uid,staff,png,false),{message:'profile_partially_saved'})
+ assert.deepEqual(x.names(),expected)
+})
+test('profile options preserve a confirmed preference and filter invalid rows independently',async t=>{
+ const x=setup(t), sig=new AbortController().signal
+ const pc='upt_own_workplace_preference', oc='upt_profile_workplace_options'
+ x.state.replies[pc]={data:locationId,error:null}
+ const option={id:locationId,name:'Bar'}
+ x.state.replies[oc]={data:[null,2,{id:'wrong',name:'Bad'},{id:fixtureId,name:false},option],error:null}
+ assert.deepEqual(await profile.ownWorkplacePreferences(sig),{preferred:locationId,options:[option]})
+ assert.ok(x.calls.every(c=>c.signal===sig))
+ x.state.replies[pc]={data:'not selected',error:null}
+ x.state.replies[oc]={data:[...Array(200).fill(null),option],error:null}
+ assert.deepEqual(await profile.ownWorkplacePreferences(sig),{preferred:null,options:[]})
+ x.state.replies[oc]={data:null,error:null}
+ await assert.rejects(profile.ownWorkplacePreferences(sig),{message:'workplace_preference_unavailable'})
+ x.state.replies[oc]={data:[],error:{message:'failed'}}
+ await assert.rejects(profile.ownWorkplacePreferences(sig),{message:'workplace_preference_unavailable'})
+ x.state.replies[oc]={data:[],error:null}
+ x.state.replies[pc]={data:null,error:{message:'failed'}}
+ await assert.rejects(profile.ownWorkplacePreferences(sig),{message:'workplace_preference_unavailable'})
+})
+test('photo link is short-lived; a signing error or absent photo is not shown as a link',async t=>{
+ const x=setup(t), path=uid+'/photo.png'
+ assert.equal(await profile.signedOwnPhoto(''),null)
+ assert.deepEqual(x.calls,[])
+ assert.equal(await profile.signedOwnPhoto(path),'https://fixture.invalid/photo')
+ assert.deepEqual(x.calls,[{name:'sign',path,ttl:180}])
+ x.state.photo={data:{signedUrl:'https://fixture.invalid/stale'},error:{message:'not available'}}
+ assert.equal(await profile.signedOwnPhoto(path),null)
+ x.state.photo=okay
+ assert.equal(await profile.signedOwnPhoto(path),null)
+})
+
+test('profile save reports partial success when the completion check stalls, with no repeat write or photo removal',async t=>{
+ const x=setup(t),started=Promise.withResolvers(),late=Promise.withResolvers()
+ x.state.replies[completion]=signal=>{started.resolve(signal);return late.promise}
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=profile.saveOwnProfile(uid,staff,png,false)
+  const signal=await started.promise
+  t.mock.timers.tick(5000)
+  await assert.rejects(result,{message:'profile_partially_saved'})
+  assert.equal(signal.aborted,true)
+  late.resolve({data:[{required:true,completed:false}],error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(x.names(),['verify','upload',update,preference,completion])
+ }finally{late.resolve();t.mock.timers.reset()}
+})

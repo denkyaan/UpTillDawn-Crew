@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseGuestlistDelimited} from '../lib/events/guestlist-delimited.ts'
+import {hasGuestlistHeader,parseGuestlistDelimited} from '../lib/events/guestlist-delimited.ts'
 import {parseCsv} from '../lib/administration/ticket-import.ts'
 
 test('guestlist detects comma, semicolon and tab outside quotes in the first nonempty record',()=>{
@@ -21,4 +21,15 @@ test('ticket and invoice CSV retain their strict comma-only defaults',()=>{
  assert.deepEqual(parseCsv('a;b,c\r\n"d,e",f'),[['a;b','c'],['d,e','f']])
  assert.throws(()=>parseCsv(' "bad",sample'),/Unexpected quote/)
  assert.throws(()=>parseCsv('"bad" ,sample'),/Unexpected characters/)
+})
+
+test('guestlist positional rows do not turn artist or guest types into headers',()=>{
+ for(const first of [
+  ['dj mira','artist','2','water','stage'],
+  ['jade','gast'],
+  ['dj','performer','1','tea'],
+ ])assert.equal(hasGuestlistHeader(first),false)
+ for(const first of [['naam','type','plaatsen'],['artist','spots','notes'],['guest','drinks'],['name','guest'],['naam','artiest'],['','','name']]){
+  assert.equal(hasGuestlistHeader(first),true)
+ }
 })

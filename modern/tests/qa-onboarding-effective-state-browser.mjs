@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {nativeWaveTwoActionResponse} from '../src/api/native-platform-actions.ts'
 
 const db='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,db,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -36,6 +37,8 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const old=process.env.UPT_ONBOARDING_BEFORE==='1'
+ const copy={nl:/wijziging niet bevestigd/i,fr:/modification n’est pas confirmée/i,en:/change was not confirmed/i,de:/änderung ist nicht bestätigt/i}
+ const action='lib/actions/onboarding.ts#completeEventOnboardingStep'
  for(const [locale,[ready,missing,retry]] of Object.entries(translations)){
   await Promise.all((old?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
@@ -43,12 +46,31 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let response={ready:true}
+    let response={ready:true},incomplete=null
     const statusRequests=[],mutations=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
+      const headers=new Headers(r.request().headers())
+      headers.set('Origin',origin);headers.set('Cookie','uptilldawn-language='+locale)
+      const req=new Request(loc,{method,headers,body:r.request().postDataBuffer()})
+      const dbFixture={
+       auth:{getUser:async()=>({data:{user:{id:actorId}},error:null})},
+       rpc:async(name,args)=>{
+        if(name==='upt_is_approved')return {data:true,error:null}
+        assert.equal(name,'upt_complete_event_onboarding_step')
+        assert.deepEqual(args,{p_event:event,p_step:'confirmed'})
+        mutations.push(args)
+        if(mutations.length===1)return {data:{unknown:true},error:null}
+        response=evidence([...requiredSteps,'confirmed'],true)
+        return {data:null,error:null}
+       },
+      }
+      const result=await nativeWaveTwoActionResponse(req,dbFixture,action)
+      return r.fulfill({status:result.status,json:await result.json()})
+     }
      if(loc.origin!==db)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      if(key==='upt_event_onboarding_status')statusRequests.push(r.request().postDataJSON().p_event)
@@ -57,8 +79,8 @@ try{
       loc.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?false:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
-      key==='event_members'?[{event_id:event},{event_id:optional}]:
-      key==='events'?[row(event,'Fixture event preparation',true,1),row(optional,'Fixture optional preparation',false,2),...(old?[]:[row(foreign,'Fixture foreign event',true,3)])]:
+      key==='event_members'?(incomplete==='members'?[null]:[{event_id:event},{event_id:optional}]):
+      key==='events'?(incomplete==='events'?[null]:[row(event,'Fixture event preparation',true,1),row(optional,'Fixture optional preparation',false,2),...(old?[]:[row(foreign,'Fixture foreign event',true,3)])]):
       key==='upt_event_onboarding_status'?response:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
@@ -71,6 +93,20 @@ try{
     const readyHeading=page.getByRole('heading',{name:ready,exact:true})
     const write=page.locator('form').filter({has:page.locator('input[name=step]')})
     const finish=write.filter({has:page.locator('input[name=step][value=confirmed]')}).getByRole('button')
+    if(!old){
+     incomplete='members'
+     await goto(event)
+     const unavailablePage=page.locator('main').getByRole('link',{name:retry,exact:true})
+     await unavailablePage.waitFor()
+     assert.equal(await write.count(),0)
+     assert.equal(statusRequests.length,0)
+     incomplete='events'
+     await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/rest/v1/events'),touch(unavailablePage)])
+     await unavailablePage.waitFor()
+     assert.equal(page.url(),href(event))
+     assert.equal(statusRequests.length,0)
+     incomplete=null
+    }
     await goto(old?foreign:event)
     if(old){
      await readyHeading.waitFor()
@@ -101,9 +137,18 @@ try{
     assert.equal(await readyHeading.count(),0)
     assert.equal(await write.locator('input[name=event_id]').inputValue(),event)
 
-    response=evidence([...requiredSteps,'confirmed'],true)
-    await page.reload({waitUntil:'domcontentloaded'})
+    const actionResponse=()=>page.waitForResponse(result=>new URL(result.url()).pathname==='/api/migration/actions')
+    const [uncertain]=await Promise.all([actionResponse(),touch(finish)])
+    assert.equal(uncertain.status(),409)
+    await page.getByText(copy[locale]).first().waitFor()
+    assert.equal(await readyHeading.count(),0)
+    assert.equal(page.url(),href(event))
+    assert.equal(mutations.length,1)
+    assert.equal(await finish.isEnabled(),true)
+    const [accepted]=await Promise.all([actionResponse(),touch(finish)])
+    assert.equal(accepted.status(),200)
     await readyHeading.waitFor()
+    assert.equal(mutations.length,2)
     assert.equal(await write.count(),0)
     assert.ok(statusRequests.length>=4&&statusRequests.every(id=>id===event))
     const currentCount=statusRequests.length
@@ -121,8 +166,8 @@ try{
     assert.equal(await unavailable.count(),0)
     assert.equal(await write.count(),0)
     assert.equal(statusRequests.length,currentCount)
-    assert.deepEqual(mutations,[])
-    console.log(locale,mobile?'mobile':'desktop','exact preparation event, incomplete proof retry, effective briefing and final confirmation')
+    assert.deepEqual(mutations,[{p_event:event,p_step:'confirmed'},{p_event:event,p_step:'confirmed'}])
+    console.log(locale,mobile?'mobile':'desktop','onboarding read recovery, uncertain response remains local, confirmed user retry')
    }finally{await ctx.close()}
   }))
   if(old)break

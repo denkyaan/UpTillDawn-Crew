@@ -1,0 +1,278 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
+import {createContext,Script} from 'node:vm'
+
+const rendererPath=fileURLToPath(new URL('../public/offline-content.js',import.meta.url))
+const renderer=new Script(readFileSync(rendererPath,'utf8'),{filename:rendererPath})
+const actor='sample-crew-member'
+const eventDate='2026-03-16T18:00:00Z'
+
+class Element {
+ constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.style={};this.attributes={};this.textContent='';this.innerHTML=''}
+ append(...children){this.children.push(...children)}
+ insertBefore(child,before){const i=this.children.indexOf(before);assert.notEqual(i,-1);this.children.splice(i,0,child)}
+ setAttribute(name,value){this.attributes[name]=value}
+ *walk(){yield this;for(const child of this.children)yield*child.walk()}
+}
+
+function offlineFixture({locale='nl-BE',activeUser=actor,content,documents=[],queuePanel=true,mainExists=true}={}){
+ const main=new Element('main'),queue=queuePanel?new Element('section'):null
+ const status=new Element('p'),opened=[],closed=[],writes=[],events=[],documentBlobs=[],contentKeys=[]
+ if(queue)main.append(queue)
+ let rejectNextWrite=false,serial=0,heldOpen=null,holdNextOpen=false,heldWrite=null,holdNextWrite=false
+ const timers=new Map()
+ const resultAsync=result=>{const request={result};queueMicrotask(()=>request.onsuccess());return request}
+ const stores={
+  'uptilldawn-offline-shell':{
+   meta:{get:key=>resultAsync(key==='activeUserId'&&activeUser?{value:activeUser}:undefined)},
+  },
+  'uptilldawn-offline-content':{
+   content:{get:key=>{contentKeys.push(key);return resultAsync(content)}},
+   documents:{getAll:()=>resultAsync(documents)},
+  },
+  'uptilldawn-operations':{},
+ }
+ const indexedDB={open(name){
+  assert.ok(Object.hasOwn(stores,name),name)
+  opened.push(name)
+  const db={
+   close(){closed.push(name)},
+   transaction(store,mode){
+    if(mode==='readwrite'){
+     assert.equal(name,'uptilldawn-operations');assert.equal(store,'operations')
+     const tx={objectStore:key=>{
+      assert.equal(key,store)
+      return {put:value=>{
+       queueMicrotask(()=>{
+        if(rejectNextWrite){rejectNextWrite=false;tx.error=new Error('disk unavailable');tx.onabort()}
+        else {writes.push(JSON.parse(JSON.stringify(value)));tx.oncomplete()}
+       })
+      }}
+     }}
+     if(holdNextWrite){
+     holdNextWrite=false
+     tx.objectStore=()=>({put(){}})
+     tx.abort=()=>queueMicrotask(()=>tx.onabort())
+     heldWrite=tx
+    }
+    return tx
+    }
+    assert.ok(Object.hasOwn(stores[name],store),store)
+    return {objectStore:key=>{assert.equal(key,store);return stores[name][store]}}
+   },
+  }
+  if(name==='uptilldawn-operations'&&holdNextOpen){
+   holdNextOpen=false
+   heldOpen={result:db}
+   return heldOpen
+  }
+  return resultAsync(db)
+ }}
+ renderer.runInContext(createContext({
+  indexedDB,navigator:{languages:[locale]},
+  document:{querySelector:selector=>selector==='main'&&mainExists?main:null,
+   getElementById:name=>name==='queue'?queue:name==='offlineActionStatus'?status:null,
+   createElement:tag=>new Element(tag)},
+  crypto:{randomUUID:()=>`fixture-op-${++serial}`},
+  URL:{createObjectURL:blob=>{documentBlobs.push(blob);return 'blob:http://127.0.0.1/fixture'}},
+  Event,setTimeout:(fn,delay)=>{timers.set(delay,fn);return delay},clearTimeout:id=>timers.delete(id),
+  window:{dispatchEvent:event=>events.push(event.type)},
+ }))
+ const flush=()=>new Promise(resolve=>setImmediate(resolve))
+ const action=(name,which=0)=>[...main.walk()].filter(el=>el.dataset.offlineAction===name)[which]
+ const markup=()=>[...main.walk()].map(el=>el.innerHTML||el.textContent).join('\n')
+ return {main,status,opened,closed,writes,events,documentBlobs,contentKeys,flush,action,markup,
+  failNextWrite:()=>{rejectNextWrite=true},holdOpen:()=>{holdNextOpen=true},heldOpen:()=>heldOpen,
+  holdWrite:()=>{holdNextWrite=true},heldWrite:()=>heldWrite,expire:delay=>timers.get(delay)()}
+}
+
+test('standalone offline page never loads a personal snapshot without an active local user',async()=>{
+ const f=offlineFixture({activeUser:null,content:{tasks:[{title:'Cached task'}]},documents:[{userId:actor,title:'Cached doc'}]})
+ await f.flush()
+ assert.deepEqual(f.opened,['uptilldawn-offline-shell'])
+ assert.deepEqual(f.closed,f.opened)
+ assert.doesNotMatch(f.markup(),/Cached task|Cached doc/)
+ assert.deepEqual(f.writes,[])
+})
+
+test('an active user can read a document-only cache without showing another user’s document',async()=>{
+ const ownBlob=new Blob(['fixture'])
+ const f=offlineFixture({documents:[{userId:actor,blob:ownBlob,title:'Eigen briefing',event_name:'Fixture',file_name:'briefing.txt'},
+  {userId:'different-crew-member',title:'Ander bestand',blob:new Blob(['other'])}]})
+ await f.flush()
+ assert.deepEqual(f.contentKeys,[actor])
+ assert.deepEqual(f.documentBlobs,[ownBlob])
+ assert.match(f.markup(),/Eigen briefing/)
+ assert.match(f.markup(),/download="briefing.txt"/)
+ assert.doesNotMatch(f.markup(),/Ander bestand/)
+ assert.deepEqual(f.closed,f.opened)
+})
+
+test('cached operations render agenda, emergency info, instructions and inventory after an offline restart',async()=>{
+ const f=offlineFixture({queuePanel:false,content:{
+  savedAt:eventDate,events:[{id:'e',name:'Festival & opbouw',address:'Brussel',start_at:eventDate,end_at:eventDate,status:'open'}],
+  workplaces:[{id:'w',name:'Toog',description:'Dicht bij podium'}],
+  shifts:[{role_name:'Barploeg',scheduled_start:eventDate,scheduled_end:eventDate,status:'accepted'}],
+  emergency:[{event_name:'Crew festival',emergency_number:'112',event_address:'Poort 2',first_aid_contact:'EHBO-team'}],
+  briefings:[{kind:'personal',title:'Briefing ingang',version:3,body:'Rails vrijhouden'}],
+  tasks:[{title:'Verdeel materiaal',status:'open',description:'Breng naar de toog'}],
+  incidents:[{status:'open',message:'Lichten defect',created_at:eventDate,escalated_at:eventDate}],
+  inventoryItems:[{id:'m',workplace_id:'w',name:'Walkietalkie'}],inventoryIssues:[{item_id:'m',outstanding_quantity:2}],
+ }})
+ await f.flush()
+ for(const value of ['Festival &amp; opbouw','Brussel','Dicht bij podium','Barploeg','112','Poort 2','EHBO-team','Briefing ingang','Rails vrijhouden','Verdeel materiaal','Lichten defect','Walkietalkie','Laatst online bijgewerkt']){
+  assert.ok(f.markup().includes(value),value)
+ }
+ assert.deepEqual(f.writes,[])
+})
+
+const copy={
+ 'nl-BE':['Afvinken','Heropenen','Inchecken +1','WACHT OP SYNC','Actie kon niet lokaal worden bewaard. Probeer opnieuw.'],
+ 'fr-BE':['Cocher','Rouvrir','Enregistrer une entrée +1','EN ATTENTE DE SYNC','Impossible d’enregistrer l’action localement. Réessayez.'],
+ 'en-GB':['Check off','Reopen','Check in +1','WAITING FOR SYNC','Could not save this action locally. Try again.'],
+ 'de-BE':['Abhaken','Wieder öffnen','Einchecken +1','WARTET AUF SYNC','Aktion konnte nicht lokal gespeichert werden. Versuche es erneut.'],
+}
+for(const [locale,[complete,reopen,guest,pending,failed]] of Object.entries(copy)){
+ test(`offline controls gate photos and full entry counts, recover from local failure and queue only once (${locale})`,async()=>{
+  const f=offlineFixture({locale,content:{
+   checklists:[{title:'Fixture opening',description:'Kontrollokal',items:[
+    {id:'photo',label:'Photo required',requires_photo:true},
+    {id:'ready',label:'Completed',completed_at:eventDate,requires_photo:true},
+    {id:'open',label:'Open'},
+   ]}],
+   guestlist:[{id:'full',name:'Full booking',spots_checked_in:2,spots_total:2},
+    {id:'room',name:'Open booking',spots_checked_in:1,spots_total:2}],
+  }})
+  await f.flush()
+  const button=(name,which=0)=>f.action(name,which).children[0]
+  assert.equal(button(complete).disabled,true)
+  assert.equal(button(guest).disabled,true)
+  await Promise.all([button(complete).onclick(),button(guest).onclick()])
+  assert.deepEqual(f.writes,[])
+  const reopenControl=f.action(reopen),reopenButton=reopenControl.children[0]
+  assert.equal(reopenButton.disabled,false)
+  f.failNextWrite()
+  await reopenButton.onclick()
+  assert.equal(reopenButton.disabled,false)
+  assert.equal(reopenControl.children[1].attributes.role,'status')
+  assert.equal(reopenControl.children[1].textContent,failed)
+  assert.deepEqual(f.events,[])
+  await Promise.all([reopenButton.onclick(),reopenButton.onclick()])
+  assert.equal(reopenButton.disabled,true)
+  assert.equal(reopenButton.textContent,pending)
+  await button(guest,1).onclick()
+  assert.deepEqual(f.writes.map(({userId,type,payload})=>({userId,type,payload})),[
+   {userId:actor,type:'checklist_item',payload:{item_id:'ready',complete:false}},
+   {userId:actor,type:'guestlist_checkin',payload:{entry_id:'room',delta:1}},
+  ])
+  assert.deepEqual(f.events,['crew-queue-change','crew-queue-change'])
+ })
+}
+
+test('without an active private layout the offline script never exposes cached data',async()=>{
+ const f=offlineFixture({mainExists:false,content:{tasks:[{title:'Unrendered task'}]}})
+ await f.flush()
+ assert.doesNotMatch(f.markup(),/Unrendered task/)
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.closed,f.opened)
+})
+
+test('the legacy offline sale buttons record only a local request, not a confirmed payment',async()=>{
+ const f=offlineFixture({locale:'en-GB',content:{
+  events:[{id:'e',name:'Fixture event'}],workplaces:[{id:'w',name:'Fixture merchandise'}],
+  saleItems:[{id:'sku',event_id:'e',workplace_id:'w',name:'Fixture keyring',sale_price_cents:500,available_quantity:4}],
+ }})
+ await f.flush()
+ assert.match(f.markup(),/Fixture keyring · €5\.00/)
+ assert.match(f.markup(),/Fixture event · Fixture merchandise · 4 available/)
+ assert.deepEqual(f.writes,[])
+ const cash=f.action('Cash +1').children[0]
+ const card=f.action('Card +1').children[0]
+ await Promise.all([cash.onclick(),cash.onclick()])
+ await Promise.all([card.onclick(),card.onclick()])
+ for(const button of [cash,card])assert.equal(button.textContent,'WAITING FOR SYNC')
+ assert.deepEqual(f.writes.map(({userId,type,payload})=>({userId,type,payload})),[
+  {userId:actor,type:'sale',payload:{item_id:'sku',quantity:1,payment_method:'cash'}},
+  {userId:actor,type:'sale',payload:{item_id:'sku',quantity:1,payment_method:'card'}},
+ ])
+ assert.deepEqual(f.events,['crew-queue-change','crew-queue-change'])
+})
+
+
+const oneChecklist={checklists:[{title:'Fixture',items:[{id:'one',label:'One'}]}]}
+test('offline operations ignore an abandoned schema upgrade and close an abandoned successful connection',async()=>{
+ const f=offlineFixture({content:oneChecklist})
+ await f.flush()
+ const action=f.action('Afvinken'),button=action.children[0]
+ for(const reason of ['blocked','timeout']){
+  f.holdOpen()
+  const pending=button.onclick(),open=f.heldOpen()
+  if(reason==='blocked')open.onblocked();else f.expire(2500)
+  await pending
+  assert.equal(button.disabled,false)
+  assert.match(action.children[1].textContent,/Probeer opnieuw/)
+  let aborted=0
+  open.transaction={abort(){aborted++}}
+  open.onupgradeneeded()
+  assert.equal(aborted,1)
+  open.onsuccess()
+ }
+ assert.equal(f.closed.filter(name=>name==='uptilldawn-operations').length,2)
+ assert.deepEqual(f.writes,[])
+ await button.onclick()
+ assert.equal(f.writes.length,1)
+ assert.deepEqual(f.events,['crew-queue-change'])
+})
+
+test('offline actions stay disabled once a timed-out transaction is committing, until the real result arrives',async()=>{
+ const f=offlineFixture({content:oneChecklist})
+ await f.flush()
+ const action=f.action('Afvinken'),button=action.children[0]
+ f.holdWrite()
+ const aborted=button.onclick()
+ await f.flush()
+ f.expire(3500)
+ await aborted
+ assert.equal(button.disabled,false)
+ assert.deepEqual(f.events,[])
+ f.holdWrite()
+ const committing=button.onclick()
+ await f.flush()
+ const tx=f.heldWrite()
+ tx.abort=()=>{throw new Error('Already committing')}
+ f.expire(3500)
+ await f.flush()
+ assert.equal(button.disabled,true)
+ assert.equal(action.children[1].textContent,'')
+ assert.deepEqual(f.events,[])
+ tx.oncomplete()
+ await committing
+ assert.equal(button.textContent,'WACHT OP SYNC')
+ assert.deepEqual(f.events,['crew-queue-change'])
+})
+
+test('first offline save prepares both stores and an upgrade preserves the existing operations store',async()=>{
+ for(const startingNames of [[],['operations']]){
+  const f=offlineFixture({content:oneChecklist})
+  await f.flush()
+  const button=f.action('Afvinken').children[0]
+  f.holdOpen()
+  const pending=button.onclick(),open=f.heldOpen()
+  const names=new Set(startingNames),created=[]
+  open.result.objectStoreNames={contains:name=>names.has(name)}
+  open.result.createObjectStore=(name,options)=>{
+   assert.equal(names.has(name),false)
+   assert.equal(options.keyPath,'id')
+   names.add(name);created.push(name)
+  }
+  open.onupgradeneeded()
+  assert.deepEqual(created,startingNames.length?['uploads']:['operations','uploads'])
+  assert.deepEqual(f.writes,[])
+  open.onsuccess()
+  await pending
+  assert.equal(f.writes.length,1)
+  assert.deepEqual(f.events,['crew-queue-change'])
+ }
+})

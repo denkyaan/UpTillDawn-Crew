@@ -43,7 +43,13 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
  const mod={exports:{}}
  new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
  const {GET}=mod.exports
- const calls=[]
+ const calls=[],transactionPages=[]
+ const withSignal=target=>Object.assign(target,{
+  retry(value){assert.equal(value,false);return this},
+  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+ })
+ const reconciliationRows=[rows[0],rows[1],rows.at(-1)]
+ let activeRows=rows
  let personnelCalls=0,outage=false,approved=true,own=paperReport,patch=null,openingCash=500,reviewPage=null
  globalThis.__salesExportDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
@@ -51,45 +57,47 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
    if(name==='upt_admin_personnel_details_v2'){
     personnelCalls++
     return {select(columns){
-     assert.equal(columns,'id,full_name');return {async in(column,ids){
-      assert.equal(column,'id');assert.deepEqual(ids,[event]);return {data:[{id:event,full_name:'Verkoper A'}],error:null}
+     assert.equal(columns,'id,full_name');return {in(column,ids){
+      assert.equal(column,'id');assert.deepEqual(ids,[event]);return withSignal(Promise.resolve({data:[{id:event,full_name:'Verkoper A'}],error:null}))
      }}
     }}
    }
-   if(name==='upt_own_register_admin_review_page')return {abortSignal(signal){
+   if(name==='upt_own_register_admin_review_page')return {retry(value){assert.equal(value,false);return this},abortSignal(signal){
     assert.ok(signal instanceof AbortSignal)
     assert.deepEqual(args,{p_event:event,p_after_case:reviewPage.afterCase})
     return Promise.resolve({data:reviewPage,error:null})
    }}
-   return (async()=>{
+   return withSignal((async()=>{
    if(name==='upt_own_register_admin_report'){
     assert.deepEqual(args,{p_event:event})
     return own===null?{data:null,error:{code:'timeout'}}:{data:own,error:null}
    }
    return {error:null,data:approved}
-  })()},
+  })())},
   from(table){
    calls.push(table)
-   const values=table==='sales_transactions'?rows:table==='events'?[{id:event,name:'Event',start_at:time,end_at:time}]:table==='sales_registers'&&openingCash!==null?[{event_id:event,workplace_id:'post',opening_cash_cents:openingCash}]:[]
+   const values=table==='sales_transactions'?activeRows:table==='events'?[{id:event,name:'Event',start_at:time,end_at:time}]:table==='sales_registers'&&openingCash!==null?[{event_id:event,workplace_id:'post',opening_cash_cents:openingCash}]:[]
    const ordering=[]
-   const query={
+   const query=withSignal({
     eq(key,value){assert.equal(value,event);assert.equal(key,table==='events'?'id':'event_id');return query},
     order(key){ordering.push(key);return query},
     single:async()=>({data:values[0],error:null}),
     range:async(from,to)=>{
      assert.deepEqual(ordering,table==='sales_transactions'?['created_at','id']:table==='sales_registers'?['workplace_id']:['id'])
+     if(table==='sales_transactions')transactionPages.push([from,to])
      return outage&&table==='sales_transactions'&&from===1000
       ?{data:null,error:{code:'timeout'},count:null}
       :{data:values.slice(from,to+1).map(row=>table==='sales_transactions'&&patch&&row.id==='1000'?{...row,...patch}:row),count:values.length,error:null}
     },
     then(resolve){resolve({data:values.slice(0,1000),error:null})},
-   }
+   })
    return {select:()=>query}
   },
  }
  try{
   const result=await GET(request)
   assert.equal(result.status,200)
+  assert.deepEqual(transactionPages,[[0,499],[500,999],[1000,1499]])
   assert.equal(personnelCalls,0,'an event without sellers must not read the personnel details')
   const workbook=new ExcelJS.Workbook()
   await workbook.xlsx.load(Buffer.from(await result.arrayBuffer()))
@@ -107,7 +115,11 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   assert.deepEqual([14,15,16].map(row=>refundSummary.getRow(row).values.slice(1)),[
    ['Bruto verkoop vóór terugbetalingen',2000],['Terugbetaald via cash',2],['Terugbetaald via kaart',0],
   ])
-  for(const [opening,expected] of [[null,'Niet bevestigd'],[0,1998]]){
+  // Subsequent scenarios test reconciliation independently of the page
+  // boundary. Keep a sale, the same refund and its exact ID while avoiding
+  // serializing/deserializing thousands of unrelated spreadsheet cells each time.
+  activeRows=reconciliationRows
+  for(const [opening,expected] of [[null,'Niet bevestigd'],[0,2]]){
    openingCash=opening
    const response=await GET(request)
    assert.equal(response.status,200)
@@ -115,10 +127,11 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
    await result.xlsx.load(Buffer.from(await response.arrayBuffer()))
    const closeout=result.getWorksheet('Samenvatting')
    assert.equal(closeout.getCell('B12').value,opening===null?'Niet ingesteld':opening)
-   assert.equal(closeout.getCell('C12').value,1998)
+   assert.equal(closeout.getCell('C12').value,2)
    assert.equal(closeout.getCell('D12').value,expected)
   }
   openingCash=500
+  activeRows=rows
   patch={seller_id:event}
   const scopedResponse=await GET(request)
   assert.equal(scopedResponse.status,200)
@@ -127,6 +140,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   assert.equal(scopedWorkbook.getWorksheet('Transacties').getCell('K1002').value,'Verkoper A')
   assert.equal(personnelCalls,1)
   patch=null
+  activeRows=reconciliationRows
   const paper=workbook.getWorksheet('Eigen kassa')
   assert.ok(paper,'a valid mixed export cannot leave out the separate signed register ledger')
   const physicalDesks=workbook.getWorksheet('Eigen kassa per werkplek')
@@ -150,7 +164,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
    assert.match(sheets.getCell('A3').value,/niet bevestigd/)
    assert.equal(sheets.rowCount,3,'no incomplete drawer amounts may be exported')
    assert.equal(unresolved.getWorksheet('Eigen kassa').getCell('D8').value,44.75)
-   assert.equal(unresolved.getWorksheet('Samenvatting').getCell('B5').value,1998)
+   assert.equal(unresolved.getWorksheet('Samenvatting').getCell('B5').value,2)
   }
   own=paperReport
   assert.equal(paper.getCell('C8').value,44.73)
@@ -241,6 +255,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   own=paperReport
   for(const malformed of [{total_cents:null},{total_cents:'200.0'},{total_cents:-200},{total_cents:201},
    {transaction_type:'unknown'},{sale_category:'unknown'},{payment_method:'unknown'},{quantity:0},{event_id:'other-event'}]){
+   activeRows=malformed.total_cents===null?rows:reconciliationRows
    patch=malformed
    const missing=await GET(request)
    assert.equal(missing.status,503,JSON.stringify(malformed))
@@ -251,8 +266,11 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
    const mismatched=await GET(new Request(request.url+suffix))
    assert.equal(mismatched.status,400,'an event-wide workbook must not silently broaden a filtered request')
   }
+  activeRows=rows
+  transactionPages.length=0
   outage=true
   const unavailable=await GET(request)
+  assert.deepEqual(transactionPages,[[0,499],[500,999],[1000,1499]])
   assert.equal(unavailable.status,503)
   assert.equal(unavailable.headers.get('cache-control'),'private, no-store')
   assert.equal(unavailable.headers.get('content-disposition'),null)

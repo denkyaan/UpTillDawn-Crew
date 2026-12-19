@@ -15,7 +15,11 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const first={id:one,name:'Fixture Alpha'}, previous={id:historical,name:'Fixture History'}
-const actionBefore=process.env.UPT_TIMESHEET_ACTION_BEFORE==='1', actionOnly=process.env.UPT_TIMESHEET_ACTION_ONLY==='1'||actionBefore
+const readDeadline=process.env.UPT_TIMESHEET_READ_DEADLINE==='1'
+const reproduceDeadline=process.env.UPT_TIMESHEET_READ_DEADLINE_BEFORE==='1'
+const accelerateDeadline=readDeadline&&!reproduceDeadline&&process.env.UPT_TIMESHEET_REAL_CLOCK!=='1'
+const preciseOnly=process.env.UPT_TIMESHEET_EXACT_ONLY==='1'
+const actionBefore=process.env.UPT_TIMESHEET_ACTION_BEFORE==='1', actionOnly=preciseOnly||process.env.UPT_TIMESHEET_ACTION_ONLY==='1'||actionBefore
 const reviewId='2aae9a09-eec9-4089-b9fa-53ed1b76c3d0', staffId='eeae4381-c1be-458c-bc65-f43c83f64561'
 const ownSheet='dfa1f58a-fdf3-4a2d-b910-c666f513d254'
 const reasonCopy={nl:'Reden van afwijzing',en:'Rejection reason',fr:'Motif du refus',de:'Ablehnungsgrund'}
@@ -63,14 +67,16 @@ try{
  const old=process.env.UPT_TIMESHEET_BEFORE==='1'
  const paths=['/timesheets','/portals/administration/timesheets','/admin/management/timesheets']
  for(const [locale,[missing,retry]] of Object.entries(labels)){
-  await Promise.all((old||priorDriver||actionBefore?[false]:[false,true]).map(async mobile=>{
+  if(reproduceDeadline&&locale!=='nl')break
+  await Promise.all((old||priorDriver||actionBefore||reproduceDeadline?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let catalogueCase='',role='admin', outage=false, wrongCatalogue=false, wrongRows=false, missingPage=false, cappedSheets=false
-    let driverCase='off', actionStatus=null, actionExpected=null, actionTest=false, staleAcknowledgement=false, resolveOnNavigation=false
+    let driverCase='off', actionStatus=null, actionExpected=null, actionTest=false, staleAcknowledgement=false, resolveOnNavigation=false, receiptMode=''
+    let stalling='',stalls=0,stalledRead
     const reads=[],writes=[],workOffsets=[],timesheetOffsets=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -92,6 +98,11 @@ try{
       if(key==='upt_submit_timesheet')assert.deepEqual(body,{p_event:historical})
       if(key==='upt_review_timesheet')assert.deepEqual(body,{p_timesheet:reviewId,p_approve:actionExpected==='approved',...(actionExpected==='rejected'?{p_reason:'Fixture only'}:{})})
       if(key==='upt_lock_timesheet')assert.deepEqual(body,{p_timesheet:reviewId})
+      if(receiptMode==='wrong-receipt')return r.fulfill({status:200,json:key==='upt_submit_timesheet'?reviewId:{ok:true},headers})
+      if(receiptMode==='wrong-status'||receiptMode==='confirmed'){
+       actionStatus=receiptMode==='confirmed'?actionExpected:actionExpected==='rejected'?'approved':'rejected'
+       return r.fulfill({status:200,json:key==='upt_submit_timesheet'?ownSheet:null,headers})
+      }
       if(staleAcknowledgement)return r.fulfill({status:200,json:key==='upt_submit_timesheet'?ownSheet:null,headers})
       actionStatus=actionExpected
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
@@ -118,6 +129,12 @@ try{
      const selected=key==='events'&&loc.searchParams.get('select')==='id,name'
      const membership=key==='event_members'&&loc.searchParams.get('select')==='event_id,events(id,name)'
      const id=selected?loc.searchParams.get('id')?.slice(3):event
+     if(readDeadline&&(
+      stalling==='catalogue'&&(selected||membership)&&!id&&loc.searchParams.get('limit')==='500'||
+      stalling==='active-event'&&(selected||membership)&&id===historical||
+      stalling==='timesheets'&&key==='timesheets'&&event===historical||
+      stalling==='names'&&key==='upt_visible_operational_profiles'
+     )){stalls++;stalledRead?.();return}
      if((selected||membership)&&id&&outage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
       headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if((selected||membership)&&!id&&(loc.searchParams.get('select')??'').includes('name')){
@@ -142,6 +159,7 @@ try{
     const page=await ctx.newPage()
     await evidence?.start(page)
     page.setDefaultTimeout(13000)
+    if(accelerateDeadline)await page.clock.install()
     const goto=url=>page.goto(url,{waitUntil:'domcontentloaded'}), touch=target=>mobile?target.tap():target.click()
     const blocked=page.locator('[data-timesheet-scope-unavailable]')
     const submit=page.locator('[data-action="timesheet-submit"]')
@@ -153,6 +171,47 @@ try{
      role=isOffice?'admin':'staff'
      const urlFor=id=>origin+path+'?event='+id+(isOffice?'&mode=review':'')
      const target=urlFor(unavailable), exact=urlFor(historical)
+     if(readDeadline){
+      const cases=reproduceDeadline?['catalogue']:['catalogue','active-event','timesheets','names']
+      let count=0
+      for(const scenario of cases){
+       stalling=scenario;stalls=0
+       const started=new Promise(resolve=>{stalledRead=resolve})
+       await goto(exact)
+       if(accelerateDeadline){
+        let timer
+        try{
+         await Promise.race([started,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Expected signed timesheet read did not start: '+scenario)),5000)})])
+        }finally{clearTimeout(timer)}
+        await page.clock.fastForward(scenario==='names'?2000:4500)
+       }
+       await page.waitForFunction(()=>document.readyState!=='loading')
+       const retryLink=blocked.getByRole('link',{name:retry,exact:true})
+       if(reproduceDeadline){
+        await assert.rejects(retryLink.waitFor({timeout:5800}),{name:'TimeoutError'})
+        assert.ok(stalls>0,'baseline must actually reach the stalled query')
+        console.log('Reproduced stalled timesheet catalogue prevents recovery',path)
+        return
+       }
+       if(scenario==='names'){
+        await submit.waitFor({timeout:6200})
+        assert.equal(await blocked.count(),0,'optional profile labels must not block timesheet controls')
+       }else{
+        await retryLink.waitFor({timeout:6200})
+        assert.equal(await submit.count(),0)
+        assert.equal(await retryLink.getAttribute('href'),exact.slice(origin.length))
+        stalling=''
+        await touch(retryLink)
+        await submit.waitFor()
+       }
+       assert.equal(stalls,1,'no automatic retry of any stalled read')
+       assert.equal(page.url(),exact)
+       assert.deepEqual(writes,[])
+       count++
+      }
+      console.log('PASS '+count+' bounded timesheet reads',path,locale,mobile?'mobile':'desktop')
+      continue
+     }
      if(catalogueOnly||(!old&&!actionOnly&&!driverOnly&&!truncationOnly)){
       catalogueCase='full'
       const initial=origin+path+(isOffice?'?mode=review':'')
@@ -211,9 +270,16 @@ try{
      }
      if(actionOnly||(!old&&!driverOnly)){
       actionTest=true
-      const scenarios=isOffice?[['approve','submitted','approved'],['reject','submitted','rejected'],['lock','approved','locked']]:[['submit',null,'submitted'],...(!actionBefore?[['submit',null,'submitted','stale']]:[])]
+      const scenarios=preciseOnly?(isOffice?[
+       ['approve','submitted','approved','wrong-status'],['approve','submitted','approved','confirmed'],
+       ['reject','submitted','rejected','wrong-receipt'],['reject','submitted','rejected','confirmed'],
+       ['lock','approved','locked','wrong-receipt'],['lock','approved','locked','confirmed'],
+      ]:[
+       ['submit','rejected','submitted','wrong-receipt'],['submit','rejected','submitted','wrong-status'],
+       ['submit',null,'submitted','confirmed'],['submit','rejected','submitted','confirmed'],
+      ]):isOffice?[['approve','submitted','approved'],['reject','submitted','rejected'],['lock','approved','locked']]:[['submit',null,'submitted'],...(!actionBefore?[['submit',null,'submitted','stale']]:[])]
       for(const [name,initial,result,mode] of scenarios){
-       actionStatus=initial;actionExpected=result;staleAcknowledgement=mode==='stale'
+       actionStatus=initial;actionExpected=result;staleAcknowledgement=mode==='stale';receiptMode=mode||''
        const before=writes.length
        await goto(exact)
        const button=page.locator('[data-action="timesheet-'+name+'"]')
@@ -225,7 +291,7 @@ try{
          await review.getByLabel(reasonCopy[locale],{exact:true}).fill('Fixture only')
         }else await review.locator('input').fill('Fixture only')
        }
-       const readback=staleAcknowledgement?page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname.endsWith('/timesheets')&&new URL(response.url()).origin===database):null
+       const readback=(staleAcknowledgement||mode==='wrong-status'||mode==='confirmed')?page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname.endsWith('/timesheets')&&new URL(response.url()).origin===database):null
        await touch(button)
        if(readback)await readback
        if(actionBefore){
@@ -236,14 +302,33 @@ try{
         continue
        }
        const check=page.locator('[data-timesheet-action-recheck]')
+       if(mode==='confirmed'){
+        const status=isOffice?page.locator('[data-timesheet-id="'+reviewId+'"]').getByText(statusCopy[locale][result],{exact:true}):
+         page.locator('[data-timesheet-own-status]').filter({hasText:statusCopy[locale][result]})
+        await status.waitFor()
+        assert.equal(await check.count(),0)
+        assert.equal(writes.length,before+1)
+        assert.equal(page.url(),exact)
+        continue
+       }
+       if(mode==='wrong-status'){
+        const actual=result==='rejected'?'approved':'rejected'
+        const status=isOffice?page.locator('[data-timesheet-id="'+reviewId+'"]').getByText(statusCopy[locale][actual],{exact:true}):
+         page.locator('[data-timesheet-own-status]').filter({hasText:statusCopy[locale][actual]})
+        await status.waitFor()
+       }
        await check.waitFor()
-       assert.equal(await button.isDisabled(),true)
+       if(await button.count())assert.equal(await button.isDisabled(),true)
+       else assert.equal(mode,'wrong-status')
        assert.equal(new URL(await check.getAttribute('href'),origin).href,exact)
        assert.doesNotMatch(await check.locator('..').textContent(),/PRIVATE diagnostic|object Object/)
-       if(staleAcknowledgement){
+       if(staleAcknowledgement||mode==='wrong-status'){
         assert.equal(await check.locator('..').getByRole('status').count(),1)
         resolveOnNavigation=true
-       }else assert.equal(await check.locator('..').getByRole('alert').count(),1)
+       }else{
+        assert.equal(await check.locator('..').getByRole('alert').count(),1)
+        if(mode==='wrong-receipt')resolveOnNavigation=true
+       }
        await touch(check)
        const status=isOffice?page.locator('[data-timesheet-id="'+reviewId+'"]').getByText(statusCopy[locale][result],{exact:true}):
         page.locator('[data-timesheet-own-status]').filter({hasText:statusCopy[locale][result]})
@@ -253,7 +338,7 @@ try{
        assert.equal(await page.locator('[data-timesheet-action-recheck]').count(),0)
        assert.equal(writes.length,before+1,'rechecking the same route must not repeat the write')
       }
-      actionTest=false;actionStatus=null;staleAcknowledgement=false;writes.length=0
+      actionTest=false;actionStatus=null;staleAcknowledgement=false;receiptMode='';writes.length=0
       console.log(locale,mobile?'mobile':'desktop','timesheet exact write outcome recovery',path)
       if(actionOnly)continue
      }

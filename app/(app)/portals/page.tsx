@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { getCurrentUser } from '@/lib/actions/auth'
-import { createClient } from '@/lib/supabase/crew-server'
+import { currentPortalAssignments } from '@/lib/portal-access-server'
 import { userVisiblePortals, type PortalAssignment, type Portal } from '@/lib/portal-access'
 import { requestUiLocale } from '@/lib/server-locale'
 
@@ -27,10 +27,10 @@ const portalDetails: Record<Portal, {
 }
 
 const copy={
- nl:{heading:'Mijn portalen',intro:'Kies het portaal waarin je wilt werken. Bij meerdere rollen blijven alle goedgekeurde portalen hier beschikbaar.',roles:'Mijn portaalrollen',unavailable:'Portaalrechten konden niet worden opgehaald. Alleen je bestaande basisrechten worden getoond.',empty:'Er is nog geen portaal goedgekeurd voor je account. Vraag een beheerder om toegang.',last:'Laatst gebruikt',open:'Open portaal'},
- fr:{heading:'Mes portails',intro:'Choisissez votre espace de travail. Si vous avez plusieurs rôles, tous vos portails approuvés restent disponibles.',roles:'Mes rôles de portail',unavailable:'Impossible de charger les autorisations. Seuls vos accès de base sont affichés.',empty:'Aucun portail approuvé pour votre compte. Contactez un administrateur.',last:'Utilisé récemment',open:'Ouvrir le portail'},
- en:{heading:'My portals',intro:'Choose where to work. When you have multiple roles, all approved portals remain available here.',roles:'My portal roles',unavailable:'Portal permissions could not be loaded. Only your existing base access is shown.',empty:'No portal has been approved for your account. Contact an administrator.',last:'Last used',open:'Open portal'},
- de:{heading:'Meine Portale',intro:'Wähle deinen Arbeitsbereich. Bei mehreren Rollen bleiben hier alle genehmigten Portale verfügbar.',roles:'Meine Portalrollen',unavailable:'Portalberechtigungen konnten nicht geladen werden. Nur bestehende Basisrechte werden angezeigt.',empty:'Für dein Konto ist noch kein Portal freigegeben. Wende dich an einen Administrator.',last:'Zuletzt verwendet',open:'Portal öffnen'},
+ nl:{heading:'Mijn portalen',intro:'Kies het portaal waarin je wilt werken. Bij meerdere rollen blijven alle goedgekeurde portalen hier beschikbaar.',roles:'Mijn portaalrollen',unavailable:'Portaalrechten konden niet worden opgehaald. Alleen je bestaande basisrechten worden getoond.',empty:'Er is nog geen portaal goedgekeurd voor je account. Vraag een beheerder om toegang.',last:'Laatst gebruikt',open:'Open portaal',retry:'Opnieuw proberen'},
+ fr:{heading:'Mes portails',intro:'Choisissez votre espace de travail. Si vous avez plusieurs rôles, tous vos portails approuvés restent disponibles.',roles:'Mes rôles de portail',unavailable:'Impossible de charger les autorisations. Seuls vos accès de base sont affichés.',empty:'Aucun portail approuvé pour votre compte. Contactez un administrateur.',last:'Utilisé récemment',open:'Ouvrir le portail',retry:'Réessayer'},
+ en:{heading:'My portals',intro:'Choose where to work. When you have multiple roles, all approved portals remain available here.',roles:'My portal roles',unavailable:'Portal permissions could not be loaded. Only your existing base access is shown.',empty:'No portal has been approved for your account. Contact an administrator.',last:'Last used',open:'Open portal',retry:'Try again'},
+ de:{heading:'Meine Portale',intro:'Wähle deinen Arbeitsbereich. Bei mehreren Rollen bleiben hier alle genehmigten Portale verfügbar.',roles:'Meine Portalrollen',unavailable:'Portalberechtigungen konnten nicht geladen werden. Nur bestehende Basisrechte werden angezeigt.',empty:'Für dein Konto ist noch kein Portal freigegeben. Wende dich an einen Administrator.',last:'Zuletzt verwendet',open:'Portal öffnen',retry:'Erneut versuchen'},
 } as const
 
 export default async function PortalSelector() {
@@ -38,15 +38,16 @@ export default async function PortalSelector() {
  if (!current) redirect('/login')
  const locale = await requestUiLocale()
  const t = copy[locale]
- const db = await createClient()
- const {data,error} = await db.rpc('upt_my_portal_assignments')
+ const {data,error} = current.isOwner || current.realIsAdmin
+  ? {data:[],error:null}
+  : await currentPortalAssignments()
  const portals = userVisiblePortals(error?[]:(data??[]) as PortalAssignment[],{
   approved:current.approved,blocked:current.account_blocked===true,
-  isOwner:current.isOwner,realIsAdmin:current.realIsAdmin,role:current.role,
+  isOwner:current.isOwner,realIsAdmin:current.realIsAdmin,role:current.realRole,
  })
  // Never skip the chooser when a user has multiple portal roles.
- if(portals.length===1)redirect('/portals/switch/'+portals[0])
- const last=(await cookies()).get('uptilldawn-last-portal')?.value
+ if(portals.length===1&&!error)redirect('/portals/switch/'+portals[0])
+ const last=await cookies().then(store=>store.get('uptilldawn-last-portal')?.value).catch(()=>undefined)
 
  return <main className="mx-auto max-w-4xl space-y-6 p-4 pb-28 md:p-8">
   <header>
@@ -54,8 +55,12 @@ export default async function PortalSelector() {
    <p className="mt-2 text-sm text-muted-foreground">{t.intro}</p>
    {!current.realIsAdmin&&<Link href="/portals/roles" className="mt-3 inline-flex rounded-lg border px-3 py-2 text-sm font-medium text-violet-400 hover:border-violet-500">{t.roles} →</Link>}
   </header>
-  {error&&<p role="alert" className="rounded-xl border border-amber-500/50 p-4 text-sm">{t.unavailable}</p>}
-  {portals.length===0&&<p role="status" className="rounded-xl border p-4">{t.empty}</p>}
+  {error&&<div className="rounded-xl border border-amber-500/50 p-4 text-sm">
+    <p role="alert">{t.unavailable}</p>
+    {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Retry must reload the same URL with a fresh server permission read. */}
+    <a className="mt-2 inline-block font-semibold underline underline-offset-2" href="/portals">{t.retry}</a>
+   </div>}
+  {portals.length===0&&!error&&<p role="status" className="rounded-xl border p-4">{t.empty}</p>}
   <nav className="grid gap-4 sm:grid-cols-2" aria-label={t.heading}>
    {portals.map(portal=>{
     const detail=portalDetails[portal]

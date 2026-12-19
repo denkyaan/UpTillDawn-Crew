@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import app from "../src/api/worker.ts"
+import {MAIN_ORIGIN,MAIN_QA_DATABASE} from "../src/api/runtime-scope.ts"
 import {administrationReportResponse} from "../src/api/native-administration-reports.ts"
 import {reportProviderTransactions} from "../../lib/administration/provider-transaction-report.ts"
 import {salesReconciliationCsv,salesReconciliationExceptionsCsv} from "../../lib/administration/sales-reconciliation-report.ts"
@@ -81,6 +82,14 @@ test("provider mappings include older active entries and refuse incomplete or dr
   assert.deepEqual(await refused.json(),{error:"mapping_read_failed"})
  }
 })
+test("provider mappings never return malformed stored rows as available",async()=>{
+ for(const patch of [{id:"invalid"},{provider:"unknown"},{external_event_id:null},{event_id:"invalid"},{enabled:"false"},{created_at:"invalid"},{created_at:"2026-02-30T12:00:00Z"},{created_at:"2026-11-22T24:00:00Z"},{created_at:"2026-11-22"}]){
+  const malformed=dbFixture({mappingsResult:[{...mappings[0],...patch}]})
+  const response=await administrationReportResponse(malformed.db,"provider-mappings",origin)
+  assert.equal(response.status,503,JSON.stringify(patch))
+  assert.deepEqual(await response.json(),{error:"mapping_read_failed"})
+ }
+})
 test("provider reconciliation report and BOTH CSV variants retain source outputs byte-for-byte",async()=>{
  const expected=reportProviderTransactions(payments)
  for(const [query,filename,csv] of [
@@ -97,6 +106,17 @@ test("provider reconciliation report and BOTH CSV variants retain source outputs
    assert.equal(response.headers.get("content-type"),"text/csv; charset=utf-8")
    assert.equal(await bodyBytes(response),csv)
   }else assert.deepEqual(await response.json(),{report:expected,transactionCount:1,eventPayRecordedCoverage:[]})
+ }
+})
+test("provider reports never export malformed enum or calendar receipts",async()=>{
+ for(const patch of [{category:["tickets"]},{status:["paid"]},{occurred_at:"2026-02-31T12:00:00Z"}]){
+  for(const query of ["","?export=net","?export=exceptions"]){
+   const f=dbFixture({paymentsResult:[{...payments[0],...patch}]})
+   const response=await administrationReportResponse(f.db,"provider-transactions",origin+query)
+   assert.equal(response.status,503,JSON.stringify(patch)+query)
+   assert.equal(response.headers.get("content-disposition"),null)
+   assert.deepEqual(await response.json(),{error:"invalid_reconciliation_data"})
+  }
  }
 })
 test("EventPay import freshness respects signed report scope; no extra or live provider read",async()=>{
@@ -191,4 +211,64 @@ test("native provider report uses the exact source report serializers and query 
  }
  assert.ok(native.includes('upt_can_manage_administration'))
  assert.ok(!native.includes('MAIN_AUTH'))
+})
+
+test('aborted provider report permission read does not surface a server error or fetch report rows',async()=>{
+ const ctl=new AbortController()
+ const rpc=()=>{throw Error('fixture permission transport stopped')}
+ const db={rpc,from:()=>assert.fail('report rows may not be read')}
+ ctl.abort()
+ const response=await administrationReportResponse(db,'provider-mappings',origin,ctl.signal)
+ assert.equal(response.status,503)
+ assert.deepEqual(await response.json(),{error:'access_denied'})
+})
+
+test("signed Main wiring serves provider mapping and CSV snapshots and rechecks authorization",async t=>{
+ const database=new URL(MAIN_QA_DATABASE),prior=globalThis.fetch
+ const expires=Math.floor(Date.now()/1000)+3600
+ const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url")
+ const token=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub:event,exp:expires})+".Zml4dHVyZQ"
+ const cookie="sb-"+database.hostname.split(".")[0]+"-auth-token=base64-"+encode({
+  access_token:token,refresh_token:"fixture-refresh",expires_at:expires,user:{id:event,app_metadata:{},user_metadata:{}},
+ })
+ const calls=[]
+ let allow=true,unavailable=false
+ globalThis.fetch=async (input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(url.origin,database.origin,"the Worker must not call a live provider")
+  assert.equal(req.headers.get("authorization"),"Bearer "+token)
+  const name=url.pathname.split("/").at(-1)
+  calls.push(name)
+  if(name==="upt_current_session_context")return Response.json([{id:event,role:"admin",approved:true,account_blocked:false,is_owner:false}])
+  if(name==="upt_can_manage_administration")return Response.json(allow)
+  assert.equal(req.method,"GET")
+  assert.match(req.headers.get("prefer")??"",/count=exact/)
+  assert.equal(url.searchParams.get("offset"),"0")
+  const rows=name==="admin_provider_event_mappings"?mappings:payments
+  assert.ok(["admin_provider_event_mappings","admin_provider_transactions"].includes(name))
+  return Response.json(rows,{headers:{"Content-Range":unavailable?"0-0/2":"0-0/1"}})
+ }
+ t.after(()=>{globalThis.fetch=prior})
+ const env={SUPABASE_URL:database.origin,SUPABASE_ANON_KEY:"sb_publishable_route_fixture",
+  UPT_MIGRATION_NATIVE_AUTH_ENABLED:"true",UPT_MIGRATION_RUNTIME_TARGET:"main-standalone",UPT_MIGRATION_ALLOW_WRITES:"false"}
+ const request=path=>app.request(new Request(MAIN_ORIGIN+path,{headers:{Cookie:cookie}}),{},env)
+ const prefix="/api/administration/provider-"
+ const maps=await request(prefix+"mappings")
+ assert.equal(maps.status,200)
+ assert.deepEqual(await maps.json(),{mappings,canActivate:true})
+ assert.deepEqual(calls.splice(0),["upt_current_session_context","upt_can_manage_administration","admin_provider_event_mappings"])
+ const csvResponse=await request(prefix+"transactions?export=net")
+ assert.equal(csvResponse.status,200)
+ assert.equal(csvResponse.headers.get("cache-control"),"private, no-store")
+ assert.equal(await bodyBytes(csvResponse),salesReconciliationCsv(reportProviderTransactions(payments)))
+ assert.deepEqual(calls.splice(0),["upt_current_session_context","upt_can_manage_administration","admin_provider_transactions"])
+ unavailable=true
+ const incomplete=await request(prefix+"transactions?export=net")
+ assert.equal(incomplete.status,503)
+ assert.equal(incomplete.headers.get("content-disposition"),null)
+ assert.deepEqual(calls.splice(0),["upt_current_session_context","upt_can_manage_administration","admin_provider_transactions"])
+ allow=false
+ const revoked=await request(prefix+"mappings")
+ assert.equal(revoked.status,403)
+ assert.deepEqual(calls,["upt_current_session_context","upt_can_manage_administration"])
 })

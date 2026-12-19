@@ -3,24 +3,27 @@ import {createServer} from 'node:http'
 import {resolve} from 'node:path'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import {browserEvidencePlan} from '../modern/tooling/chromium-source-evidence.mjs'
 import {GOD_SQL_RELATIONS} from '../lib/god-managed-sql.ts'
 
-const {outputFiles}=await build({
+const root=resolve(import.meta.dirname,'..')
+function makeBundle(buildOptions){return build({
+ outfile:'fixture.js',...buildOptions,
  stdin:{contents:`
   import {createRoot} from 'react-dom/client'
   import {GodSqlEditor} from './components/god-mode/god-sql-editor'
   createRoot(document.querySelector('main')).render(<GodSqlEditor environment={new URLSearchParams(location.search).get('environment')==='production'?'production':'main'}/>)
  `,loader:'tsx',sourcefile:'managed-sql-browser.tsx',resolveDir:process.cwd()},
- bundle:true,jsx:'automatic',write:false,outfile:'fixture.js',
+ bundle:true,jsx:'automatic',write:false,
  define:{'process.env.NODE_ENV':'"development"'},
  plugins:[{name:'resolve-original-app-alias',setup(builder){
   builder.onResolve({filter:/^@\//},async args=>builder.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
  }}],
-})
-const bundle=outputFiles[0].contents
+})}
+let bundle
 let calls=[],posts=[],fail=true,writeResult='unconfirmed'
 const server=createServer((req,res)=>{
- if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');return res.end(bundle)}
+ if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript; charset=utf-8');return res.end(bundle)}
  const url=new URL(req.url,'http://127.0.0.1')
  if(url.pathname==='/api/god/sql'){
   if(req.method==='POST'){
@@ -50,9 +53,15 @@ const server=createServer((req,res)=>{
   res.statusCode=400;return res.end('{}')
  }
  const locale=url.searchParams.get('locale')
- res.setHeader('content-type','text/html');res.end('<!doctype html><html lang="'+(['nl','fr','en','de'].includes(locale)?locale:'nl')+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
+ res.setHeader('content-type','text/html; charset=utf-8');res.end('<!doctype html><html lang="'+(['nl','fr','en','de'].includes(locale)?locale:'nl')+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
+const base='http://127.0.0.1:'+server.address().port
+const plan=browserEvidencePlan({root,fixture:'maker-sql-diagnostics-recovery',
+ tracked:['components/god-mode/god-sql-editor.tsx'],bundleUrl:base+'/fixture.js'})
+const {outputFiles}=await makeBundle(plan.buildOptions)
+bundle=outputFiles.find(file=>file.path.endsWith('.js')).contents
+const evidence=plan.track(outputFiles)
 const words={
  nl:['Verbinding controleren','Tabellen controleren','Migraties bekijken','Controle is niet beschikbaar','Verbinding bevestigd','Ontbreekt'],
  fr:['Vérifier la connexion','Vérifier les tables','Voir les migrations','Contrôle indisponible','Connexion confirmée','Manquante'],
@@ -73,7 +82,8 @@ try{
   page.setDefaultTimeout(5000)
   async function button(name){const b=page.getByRole('button',{name,exact:true});return mobile?b.tap():b.click()}
   fail=true;calls=[]
-  await page.goto('http://127.0.0.1:'+server.address().port+'/?locale='+locale)
+  await evidence?.start(page)
+  await page.goto(base+'/?locale='+locale)
   await button(checks[0])
   await page.getByRole('alert').filter({hasText:new RegExp(checks[3],'i')}).waitFor()
   await button(checks[0])
@@ -107,6 +117,7 @@ try{
   await button(reviewed)
   assert.equal(await page.getByRole('checkbox',{name:write,exact:true}).isEnabled(),true)
   assert.equal(posts.length,2,'no automatic replay or approval request')
+  await evidence?.finish(page)
   await page.close()
   console.log('PASS tokenless database checks and retry',locale,mobile?'mobile':'desktop')
  }
@@ -149,4 +160,5 @@ try{
  assert.equal(await code.inputValue(),'')
  console.log('PASS production confirmation reset and successful mock write without replay')
  await page.close()
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

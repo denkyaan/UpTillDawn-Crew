@@ -1,3 +1,5 @@
+import {readStrictJson} from './strict-json-body.ts'
+
 /** A request-scoped fallback for the Studio's public read-only repository.
  * Never use for connection verification, private data or a repository write. */
 export function publicGodRepositoryReader<T>(
@@ -38,6 +40,7 @@ export function githubRateLimited(response: Pick<Response, 'status' | 'headers'>
 
 export function canReadPublicRepository(error: unknown) {
  if (!(error instanceof Error) || !('providerStatus' in error)) return false
+ if(error instanceof GodGitHubError&&error.status!==403)return false
  return !('rateLimited' in error && error.rateLimited === true) &&
   (error.providerStatus === 401 || error.providerStatus === 403)
 }
@@ -79,16 +82,17 @@ export function githubRetryHeaders(error: unknown): Record<string, string> {
  return wait === null ? {} : {'Retry-After': String(wait)}
 }
 
-export async function godGitHubRequest(credential: string | undefined, send: () => Promise<Response>) {
+export async function godGitHubRequest(credential: string | undefined, send: () => Promise<Response>, signal?:AbortSignal) {
  const bucket = await gitHubBucket(credential)
  const until = cooldowns.get(bucket)
  if (until !== undefined) {
   if (until > Date.now()) throw rateLimitError(429, until)
   cooldowns.delete(bucket)
  }
+ signal?.throwIfAborted()
  const response = await send()
  if (response.ok) return response
- try { await githubFailed(response) }
+ try { return await githubFailed(response, Date.now(), signal) }
  catch (error) {
   if (error instanceof GodGitHubError && error.retryAt !== undefined) {
    for (const [key, expires] of cooldowns) if (expires <= Date.now()) cooldowns.delete(key)
@@ -101,19 +105,21 @@ export async function godGitHubRequest(credential: string | undefined, send: () 
   }
   throw error
  }
- throw new Error('Unreachable GitHub status')
 }
 
-export async function githubFailed(response: Response, now = Date.now()): Promise<never> {
+export async function githubFailed(response: Response, now = Date.now(), signal?:AbortSignal): Promise<never> {
  const {status} = response
  let limited = githubRateLimited(response)
  if (status === 403 && !limited) {
   try {
    // GitHub may omit both limit headers on a secondary 403. Read only a
    // bounded JSON message to distinguish throttling from a permission error.
-   const data = await godBoundedJson(response, 8_192) as {message?: unknown} | null
+   const data = await godBoundedJson(response, 8_192, signal) as {message?: unknown} | null
    limited = typeof data?.message === 'string' && /(?:secondary rate limit|API rate limit exceeded|abuse detection)/i.test(data.message)
-  } catch { /* No recognizable GitHub throttle message. */ }
+  } catch(error) {
+   if(error instanceof GodGitHubError&&error.status===503)throw error
+   /* No recognizable GitHub throttle message. */
+  }
  } else {
   void response.body?.cancel().catch(() => {})
  }
@@ -145,7 +151,7 @@ export function validGodGitHubPath(path: string) {
   ((path === '' || path.startsWith('/')) && !path.includes('..')))
 }
 
-export async function godBoundedJson(response: Response, limit = 6_000_000): Promise<unknown> {
+export async function godBoundedJson(response: Response, limit = 6_000_000, signal?:AbortSignal): Promise<unknown> {
  const oversized = () => new GodGitHubError('GitHub-resultaat is te groot.', 413, response.status)
  const unusable = () => new GodGitHubError('GitHub gaf geen bruikbaar antwoord.', 502, response.status)
  const length = response.headers.get('content-length')
@@ -153,25 +159,15 @@ export async function godBoundedJson(response: Response, limit = 6_000_000): Pro
   void response.body?.cancel().catch(() => {})
   throw oversized()
  }
- if (!response.body) throw unusable()
- const chunks: Uint8Array[] = []
- let size = 0
- const reader = response.body.getReader()
- try {
-  for (;;) {
-   const {done, value} = await reader.read()
-   if (done) break
-   size += value.byteLength
-   if (size > limit) {
-    await reader.cancel().catch(() => {})
-    throw oversized()
-   }
-   chunks.push(value)
-  }
- } finally { reader.releaseLock() }
- const bytes = new Uint8Array(size)
- let offset = 0
- for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length }
- try { return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)) }
- catch { throw unusable() }
+ const unavailable=()=>new GodGitHubError('GitHub is tijdelijk niet beschikbaar.',503,response.status)
+ if(signal?.aborted){
+  void response.body?.cancel().catch(()=>{})
+  throw unavailable()
+ }
+ try{return await readStrictJson(response,limit,{signal:signal??new AbortController().signal,timeoutMs:8000})}
+ catch(error){
+  if(signal?.aborted||(error instanceof Error&&error.name==='TimeoutError'))throw unavailable()
+  if(error instanceof Error&&error.message==='too_large')throw oversized()
+  throw unusable()
+ }
 }

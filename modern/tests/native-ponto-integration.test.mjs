@@ -32,7 +32,7 @@ function request(body,headers={}){
   body:JSON.stringify(body)
  })
 }
-function network(){
+function network(next=null){
  const seen=[]
  const previous=globalThis.fetch
  globalThis.fetch=async(url,options)=>{
@@ -48,7 +48,7 @@ function network(){
    },attributes:{
     currency:"EUR",amount:12.50,valueDate:"2026-11-23T10:30:00Z",
     description:"Validated transaction",remittanceInformation:"123456"
-   }}],links:{next:null}})
+   }}],links:{next}})
   throw Error("Unrecognized provider target "+target)
  }
  return {seen,restore:()=>{globalThis.fetch=previous}}
@@ -81,6 +81,16 @@ test("Ponto POST fetches only one booked page and imports it through the existin
   assert.equal(net.seen.length,3)
   assert.equal(net.seen.filter(x=>x.method==="GET").length,2)
   assert.ok(net.seen.every(x=>!x.url.includes("payments")&&!x.url.includes("transfer")))
+ }finally{net.restore()}
+})
+test("Ponto Main never imports a page whose next cursor did not advance",async()=>{
+ const f=await makeFixture(),net=network("https://api.myponto.com/next")
+ try{
+  const result=await nativePontoPost(f.db,request({accountId:account,after:transaction}),env)
+  assert.equal(result.status,422)
+  assert.deepEqual(await result.json(),{error:"ponto_data_incompatible"})
+  assert.ok(!f.calls.some(call=>call.name==="upt_admin_import_bank_statement_transactions"))
+  assert.equal(net.seen.length,3)
  }finally{net.restore()}
 })
 test("Ponto refuses unprivileged / broken role before fetching encrypted credentials",async()=>{
@@ -141,4 +151,195 @@ test("both native Ponto POST and provider diagnostic POST are closed on deployed
   assert.deepEqual(await response.json(),{error:"migration_writes_disabled"})
  }
  assert.equal(proxied,0)
+})
+
+for(const blocked of ["upt_can_manage_integrations","upt_integration_credentials"]){
+ test("Ponto POST stops at an interrupted "+blocked+" without starting bank import",async t=>{
+  const cancel=new AbortController()
+  const calls=[]
+  const accepted=await sealOAuthToken("banking",configured,key)
+  let resume
+  const db={rpc(name){
+   calls.push(name)
+   const result=name==="upt_can_manage_integrations"?{data:true,error:null}:
+    {data:{configured:true,ciphertext:accepted},error:null}
+   if(name!==blocked)return Promise.resolve(result)
+   return new Promise(resolve=>{resume=()=>resolve(result);queueMicrotask(()=>cancel.abort())})
+  }}
+  const net=network()
+  t.after(net.restore)
+  const pending=nativePontoPost(db,new Request(request({accountId:account}),{signal:cancel.signal}),env)
+  const raced=await Promise.race([pending,new Promise(resolve=>setTimeout(()=>resolve(null),60))])
+  // Release the synthetic read so even the pre-fix request cannot run past the test.
+  assert.ok(resume)
+  resume()
+  await pending
+  assert.ok(raced,"the request must finish without waiting for the interrupted read")
+  assert.equal(raced.status,503)
+  assert.deepEqual(await raced.json(),{error:blocked==="upt_can_manage_integrations"?"access_denied":"ponto_unavailable"})
+  assert.deepEqual(calls,blocked==="upt_can_manage_integrations"?[blocked]:
+   ["upt_can_manage_integrations",blocked])
+  assert.deepEqual(net.seen,[])
+ })
+}
+
+test("abandoning a prepared Ponto page never starts the import",async t=>{
+ const f=await makeFixture()
+ const abort=new AbortController()
+ const net=network()
+ const providerFetch=globalThis.fetch
+ t.after(net.restore)
+ globalThis.fetch=async (url,options)=>{
+  const reply=await providerFetch(url,options)
+  if(String(url).includes("/transactions?"))abort.abort()
+  return reply
+ }
+ const result=await nativePontoPost(f.db,new Request(request({accountId:account}),{signal:abort.signal}),env)
+ assert.equal(result.status,503)
+ assert.deepEqual(await result.json(),{error:"ponto_unavailable"})
+ assert.deepEqual(f.calls.map(x=>x.name),["upt_can_manage_integrations","upt_integration_credentials"])
+ assert.equal(net.seen.length,3)
+})
+
+test('Ponto import exits on a missing receipt without retrying the pending bank entry',async t=>{
+ const fixture=await makeFixture(),net=network()
+ const rpc=fixture.db.rpc
+ let attempts=0,abort,allowRetry
+ fixture.db.rpc=(name,args)=>{
+  if(name!=='upt_admin_import_bank_statement_transactions')return rpc(name,args)
+  attempts++
+  const pending={retry(enabled){allowRetry=enabled;return pending},abortSignal(signal){abort=signal;return pending},then(){return new Promise(()=>{})}}
+  return pending
+ }
+ const normal=setTimeout
+ globalThis.setTimeout=(fn,ms,...args)=>normal(fn,ms===8000?10:ms,...args)
+ t.after(()=>{net.restore();globalThis.setTimeout=normal})
+ const response=await nativePontoPost(fixture.db,request({accountId:account}),env)
+ assert.equal(response.status,503)
+ assert.deepEqual(await response.json(),{error:'unexpected_import_result'})
+ assert.equal(allowRetry,false)
+ assert.equal(abort.aborted,true)
+ assert.equal(attempts,1)
+ assert.equal(net.seen.length,3)
+})
+
+for(const phase of ['token','accounts'])for(const closed of [true,false])
+ test('Main Ponto '+(closed?'cancels':'bounds')+' an unavailable account view during '+phase,{timeout:1500},async t=>{
+  const f=await makeFixture(),entered=Promise.withResolvers(),release=Promise.withResolvers()
+  const controller=new AbortController(),calls=[]
+  t.mock.method(globalThis,'fetch',(url,options)=>{
+   const path=new URL(url).pathname
+   calls.push(path)
+   if(path===(phase==='token'?'/oauth2/token':'/accounts')){
+    entered.resolve(options.signal)
+    return release.promise
+   }
+   if(path==='/oauth2/token')return Response.json({access_token:'access-token-1234567',scope:'ai'})
+   if(path==='/accounts')return Response.json({data:[{type:'account',id:account}]})
+   throw Error('Unexpected mocked route '+path)
+  })
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const pending=nativePontoGet(f.db,env,controller.signal)
+   const transport=await entered.promise
+   if(closed)controller.abort()
+   else t.mock.timers.tick(12000)
+   const result=await pending
+   assert.equal(result.status,503)
+   assert.equal(transport.aborted,true)
+   assert.deepEqual(await result.json(),{error:'ponto_unavailable'})
+   release.resolve(Response.json(phase==='token'?{access_token:'access-token-1234567',scope:'ai'}:{data:[{type:'account',id:account}]}))
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(calls,phase==='token'?['/oauth2/token']:['/oauth2/token','/accounts'])
+   assert.deepEqual(f.calls.map(x=>x.name),['upt_can_manage_integrations','upt_integration_credentials'])
+  }finally{release.resolve();t.mock.timers.reset()}
+ })
+
+test('Main Ponto releases an interrupted booked page without attempting import',async t=>{
+ const fixture=await makeFixture(),net=network(),provider=globalThis.fetch
+ t.after(net.restore)
+ const client=new AbortController()
+ let finish,started,cancelled=false,timer
+ const body=new ReadableStream({start(c){finish=()=>c.close()},pull(){started()},cancel(){cancelled=true}},{highWaterMark:0})
+ const reading=new Promise(resolve=>{started=resolve})
+ globalThis.fetch=async (url,options)=>{
+  const response=await provider(url,options)
+  return String(url).includes('/transactions?')?new Response(body,{headers:{'content-type':'application/json'}}):response
+ }
+ const pending=nativePontoPost(fixture.db,new Request(request({accountId:account}),{signal:client.signal}),env)
+ await reading
+ client.abort()
+ const result=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+ clearTimeout(timer)
+ if(!result){finish();await pending}
+ assert.ok(result,'bank page must stop without an EOF from the transport')
+ assert.equal(result.status,503)
+ assert.equal(cancelled,true)
+ assert.equal(net.seen.length,3)
+ assert.deepEqual(fixture.calls.map(x=>x.name),['upt_can_manage_integrations','upt_integration_credentials'])
+})
+
+test('Ponto reports the exact audited import refusal without repeating the request',async()=>{
+ for(const [code,status,error] of [
+  ['23505',409,'conflicting_transaction'],['42501',403,'access_denied'],['OTHER',422,'import_rejected'],
+ ]){
+  const fixture=await makeFixture({writeError:{code}}),net=network()
+  try{
+   const response=await nativePontoPost(fixture.db,request({accountId:account}),env)
+   assert.equal(response.status,status)
+   assert.deepEqual(await response.json(),{error})
+   assert.equal(fixture.calls.filter(x=>x.name==='upt_admin_import_bank_statement_transactions').length,1)
+  }finally{net.restore()}
+ }
+})
+
+test('the routed bank import preserves refusal versus an unknown permission without contacting the bank',async t=>{
+ const fixtureActor='513a0800-0000-4000-8000-000000000022'
+ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+ const exp=Math.floor(Date.now()/1000)+3600
+ const token=encode({alg:'HS256'})+'.'+encode({sub:fixtureActor,exp})+'.synthetic'
+ const session={access_token:token,refresh_token:'fixture-refresh',expires_at:exp,
+  user:{id:fixtureActor,app_metadata:{},user_metadata:{}}}
+ const localeRequest=(headers={})=>request({accountId:'not-an-account'},headers)
+ const cookie='sb-'+new URL(qa).hostname.split('.')[0]+'-auth-token=base64-'+encode(session)
+ const bindings={SUPABASE_URL:qa,SUPABASE_ANON_KEY:'sb_publishable_ponto_route_fixture',
+  UPT_MIGRATION_RUNTIME_TARGET:'main-qa',UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',UPT_MIGRATION_ALLOW_WRITES:'true'}
+ const calls=[]
+ let permission=false
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),path=new URL(req.url)
+  assert.equal(path.origin,qa,'the bank/provider cannot be contacted by this preflight')
+  const name=path.pathname.split('/').at(-1)
+  calls.push(name)
+  assert.equal(req.headers.get('authorization'),'Bearer '+token)
+  if(name==='upt_current_session_context')return Response.json([{id:fixtureActor,role:'staff',approved:true,account_blocked:false,is_owner:false}])
+  assert.equal(name,'upt_can_manage_integrations')
+  return Response.json(permission)
+ })
+ const blocked=await app.request(localeRequest(),{},bindings)
+ assert.equal(blocked.status,401)
+ assert.deepEqual(await blocked.json(),{error:'access_denied'})
+ assert.deepEqual(calls,[])
+ for(const [data,status] of [[false,403],[null,503],[[true],503],['false',503],[true,422]]){
+  calls.length=0;permission=data
+  const outcome=await app.request(localeRequest({Cookie:cookie}),{},bindings)
+  assert.equal(outcome.status,status)
+  assert.deepEqual(await outcome.json(),{error:status===422?'invalid_request':'access_denied'})
+  assert.deepEqual(calls,['upt_current_session_context','upt_can_manage_integrations'])
+ }
+})
+
+test("Ponto aborts an unreadable or oversized import request before opening credentials",async t=>{
+ const network=t.mock.method(globalThis,"fetch",async()=>{throw Error("Provider must not be called for a rejected request")})
+ for(const [body,status] of [["{",400],[JSON.stringify({accountId:account,after:"x".repeat(256)}),413]]){
+  const f=await makeFixture()
+  const result=await nativePontoPost(f.db,new Request(origin+"/api/administration/integrations/ponto",{
+   method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body,
+  }),env)
+  assert.equal(result.status,status)
+  assert.match(result.headers.get("cache-control"),/no-store/)
+  assert.deepEqual(await result.json(),{error:"invalid_request"})
+  assert.deepEqual(f.calls.map(x=>x.name),["upt_can_manage_integrations"])
+ }
+ assert.equal(network.mock.callCount(),0)
 })

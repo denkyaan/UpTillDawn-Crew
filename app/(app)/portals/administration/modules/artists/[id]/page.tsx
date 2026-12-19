@@ -1,3 +1,5 @@
+import {confirmPlatformInsert,confirmPlatformRow} from "@/lib/administration/platform-operation-receipts"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {BookingCommunicationHistory} from "@/components/administration/booking-communication-history"
 import {bookingCommunicationPage} from "@/lib/administration/booking-communication-pages"
 import {readArtistBookingOptions} from "@/lib/administration/artist-booking-options"
@@ -26,20 +28,22 @@ async function recordCommunication(form:FormData){
  "use server"
  const adminEvent=eventArtistFormEvent(form)
  const db=await access(adminEvent)
- const id=String(form.get("id")??"")
+ const id=eventArtistId(form.get("id"))
  const kind=String(form.get("kind")??"")
  const details=String(form.get("details")??"").trim()
- if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||!["email_sent","reply_received","follow_up"].includes(kind)||details.length<3||details.length>1500)throw new Error("Invalid communication record")
- const bookingQuery=db.from("admin_artist_bookings").select("id").eq("id",id)
- const {data:booking,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
- if(error||!booking)notFound()
- const {error:insertError}=await db.from("admin_artist_booking_communications").insert({booking_id:id,kind,details})
- if(insertError)throw new Error("Communication record could not be saved")
- // Recording an actual follow-up closes its outstanding reminder. Other contact
- // types must not silently clear a scheduled follow-up.
- if(kind==="follow_up"){
-  const clear=db.from("admin_artist_bookings").update({follow_up_at:null,updated_at:new Date().toISOString()}).eq("id",id).in("status",["enquiry","negotiating"])
-  const {error:clearError}=await (adminEvent?clear.eq("event_id",adminEvent):clear)
+ if(!id||!["email_sent","reply_received","follow_up"].includes(kind)||details.length<3||details.length>1500)throw new Error("Invalid communication record")
+ const bookingQuery=db.from("admin_artist_bookings").select("id,event_id,status,follow_up_at").eq("id",id)
+ const {data:booking,error}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).abortSignal(signal).maybeSingle())
+ if(error)throw new Error("Booking could not be loaded")
+ if(booking?.id!==id||adminEvent&&booking.event_id!==adminEvent)notFound()
+ await confirmPlatformInsert((noteId,signal)=>db.from("admin_artist_booking_communications").insert({
+  id:noteId,booking_id:id,kind,details
+ }).select("id").retry(false).abortSignal(signal).maybeSingle())
+ // Do not clear a newly scheduled reminder from another editor.
+ if(kind==="follow_up"&&booking.follow_up_at&&["enquiry","negotiating"].includes(booking.status)){
+  const clear=db.from("admin_artist_bookings").update({follow_up_at:null,updated_at:new Date().toISOString()})
+   .eq("id",id).eq("follow_up_at",booking.follow_up_at).in("status",["enquiry","negotiating"])
+  const {error:clearError}=await withRequestDeadline(3500,signal=>(adminEvent?clear.eq("event_id",adminEvent):clear).retry(false).abortSignal(signal))
   if(clearError)throw new Error("Follow-up was recorded, but its reminder could not be cleared")
  }
  revalidatePath(base)
@@ -51,16 +55,17 @@ async function updateBooking(form:FormData){
  const adminEvent=eventArtistFormEvent(form)
  const db=await access(adminEvent)
  const operator=await getCurrentUser()
- const id=String(form.get("id")??"")
+ const id=eventArtistId(form.get("id"))
  const status=String(form.get("status")??"")
  const rider_notes=String(form.get("rider_notes")??"").trim()
  const internal_notes=String(form.get("internal_notes")??"").trim()
- if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||!["enquiry","negotiating","confirmed","cancelled"].includes(status)||rider_notes.length>5000||internal_notes.length>5000)throw new Error("Invalid booking update")
+ if(!id||!["enquiry","negotiating","confirmed","cancelled"].includes(status)||rider_notes.length>5000||internal_notes.length>5000)throw new Error("Invalid booking update")
  const edit=bookingDraftDetails(form)
  if(edit===undefined)throw new Error("Invalid booking details")
- const bookingQuery=db.from("admin_artist_bookings").select("id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at,follow_up_at").eq("id",id)
- const {data:booking,error:readError}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
- if(readError||!booking)notFound()
+ const bookingQuery=db.from("admin_artist_bookings").select("id,event_id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at,follow_up_at").eq("id",id)
+ const {data:booking,error:readError}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).abortSignal(signal).maybeSingle())
+ if(readError)throw new Error("Booking could not be loaded")
+ if(booking?.id!==id||adminEvent&&booking.event_id!==adminEvent)notFound()
  const transitions:Record<string,string[]>={enquiry:["enquiry","negotiating","cancelled"],negotiating:["negotiating","confirmed","cancelled"],confirmed:["confirmed","cancelled"],cancelled:["cancelled"]}
  if(status!==booking.status&&(["confirmed","cancelled"].includes(status)||["confirmed","cancelled"].includes(booking.status))&&!operator?.realIsAdmin&&!operator?.isOwner)throw new Error("Admin required")
  if(!transitions[booking.status]?.includes(status))throw new Error("Invalid booking status transition")
@@ -69,20 +74,20 @@ async function updateBooking(form:FormData){
  if(!followUp)throw new Error("Invalid follow-up date")
  const details=edit?.values??booking
  const confirming=status==="confirmed"&&booking.status!=="confirmed"
- if(confirming&&(!details.agency_contact_id||!details.performance_at||details.fee_amount===null))throw new Error("Complete the agency, performance date and agreed fee before confirming")
+ if(confirming&&(!details.agency_contact_id||!details.performance_at||details.fee_amount===null||!booking.updated_at))throw new Error("Complete the agency, performance date and agreed fee before confirming")
  if(details.agency_contact_id&&(confirming||edit&&details.agency_contact_id!==booking.agency_contact_id)){
-  const {data:agency,error:agencyError}=await db.from("admin_counterparties").select("id,email,kind").eq("id",details.agency_contact_id).maybeSingle()
-  if(agencyError||agency?.id!==details.agency_contact_id||(edit&&details.agency_contact_id!==booking.agency_contact_id&&!["supplier","both"].includes(agency.kind))||confirming&&(!agency.email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email)))throw new Error("A valid agency is required")
+  const {data:agency,error:agencyError}=await withRequestDeadline(3500,signal=>db.from("admin_counterparties").select("id,email,kind").eq("id",details.agency_contact_id!).retry(false).abortSignal(signal).maybeSingle())
+  if(agencyError||agency?.id!==details.agency_contact_id||!["supplier","both"].includes(agency.kind)||confirming&&(!agency.email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email)))throw new Error("A valid agency is required")
  }
 
  const history=(booking.internal_notes??"").split("\n").filter(line=>/^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /.test(line))
  const notes=[internal_notes,...history].filter(Boolean).join("\n")
  let updateQuery=db.from("admin_artist_bookings").update({...edit?.values,status,rider_notes:rider_notes||null,internal_notes:notes||null,...followUp,updated_at:new Date().toISOString()}).eq("id",id).eq("status",booking.status)
  if(adminEvent)updateQuery=updateQuery.eq("event_id",adminEvent)
- if(edit)updateQuery=updateQuery.eq("updated_at",edit.revision)
+ if(edit||confirming)updateQuery=updateQuery.eq("updated_at",edit?.revision??booking.updated_at)
  else if("follow_up_at" in followUp&&!["confirmed","cancelled"].includes(status))updateQuery=booking.follow_up_at===null?updateQuery.is("follow_up_at",null):updateQuery.eq("follow_up_at",booking.follow_up_at)
- const {error}=await (booking.internal_notes===null?updateQuery.is("internal_notes",null):updateQuery.eq("internal_notes",booking.internal_notes)).select("id").single()
- if(error)throw new Error("Booking update failed")
+ await confirmPlatformRow(id,(_rowId,signal)=>(booking.internal_notes===null?updateQuery.is("internal_notes",null):updateQuery.eq("internal_notes",booking.internal_notes))
+  .select("id").retry(false).abortSignal(signal).maybeSingle())
  revalidatePath(base)
  revalidatePath(`${base}/${id}`)
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:id}):edit?`${base}/${id}`:base)
@@ -102,14 +107,20 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
  const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,rider_notes,internal_notes,event_id,agency_contact_id,performance_at,fee_amount,currency,follow_up_at,updated_at").eq("id",id)
  const {data:booking,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
  if(error||!booking)notFound()
- const [eventResult,agencyResult]=await Promise.all([db.from("events").select("name,start_at").eq("id",booking.event_id).maybeSingle(),booking.agency_contact_id?db.from("admin_counterparties").select("name,email").eq("id",booking.agency_contact_id).maybeSingle():Promise.resolve({data:null})])
- const event=eventResult.data
- const agency=agencyResult.data
+ const editableDetails=["enquiry","negotiating"].includes(booking.status)
+ const agencyId=booking.agency_contact_id
+ const unavailable={data:null,error:true} as const
+ const [eventResult,agencyResult,availableAgencies]=await Promise.all([
+  withRequestDeadline(4200,signal=>db.from("events").select("name,start_at").eq("id",booking.event_id).retry(false).abortSignal(signal).maybeSingle()).catch(()=>unavailable),
+  agencyId?withRequestDeadline(4200,signal=>db.from("admin_counterparties").select("name,email").eq("id",agencyId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>unavailable):{data:null,error:null},
+  editableDetails?readArtistBookingOptions(db,"agency"):null,
+ ])
+ const event=eventResult.error?null:eventResult.data
+ const agency=agencyResult.error?null:agencyResult.data
+ const communicationUnavailable=Boolean(eventResult.error||agencyResult.error)
  const historyPage=bookingCommunicationPage((await searchParams)?.historyPage)
  const historyRoot=adminEvent?eventArtistWorkspacePath(adminEvent,{view:"booking",bookingId:id}):base+"/"+id
  const locale=await requestUiLocale()
- const editableDetails=["enquiry","negotiating"].includes(booking.status)
- const availableAgencies=editableDetails?await readArtistBookingOptions(db,"agency"):null
  const agencyOptions=new Map((availableAgencies?.data??[]).map(row=>[row.id,row.name]))
  const detailLabels=({
   nl:{agency:"Agentschap (optioneel)",none:"Geen agentschap",time:"Optreden (datum en uur)",zone:"Tijdzone van je toestel",fee:"Afgesproken vergoeding (EUR)",hint:"Bijvoorbeeld 150,00. Laat leeg zolang er geen vergoeding is afgesproken.",unavailable:"De agentschappen konden niet worden geladen. Herlaad om boekingsgegevens te wijzigen.",retry:"Opnieuw proberen"},
@@ -127,7 +138,7 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
  const date=booking.performance_at?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"full",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(booking.performance_at)):null
  const subject=`Up Till Dawn — ${booking.artist_name} — ${event?.name??""} — ${labels[booking.status as "enquiry"|"negotiating"|"confirmed"|"cancelled"]}`
  const body=[`${booking.artist_name} — ${event?.name??""}`,date??"",`${labels.status}: ${labels[booking.status as "enquiry"|"negotiating"|"confirmed"|"cancelled"]}`,booking.fee_amount!=null?`${booking.fee_amount} ${booking.currency}`:"",booking.rider_notes??""].filter(Boolean).join("\n\n")
- const mailto=agency?.email&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email)?`mailto:${encodeURIComponent(agency.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`:null
+ const mailto=!communicationUnavailable&&agency?.email&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email)?`mailto:${encodeURIComponent(agency.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`:null
  const logEntries=(booking.internal_notes??"").split("\n").filter(line=>/^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /.test(line))
  const editableNotes=(booking.internal_notes??"").split("\n").filter(line=>!logEntries.includes(line)).join("\n")
  const allowed:Record<string,("enquiry"|"negotiating"|"confirmed"|"cancelled")[]>={enquiry:["enquiry","negotiating","cancelled"],negotiating:["negotiating","confirmed","cancelled"],confirmed:["confirmed","cancelled"],cancelled:["cancelled"]}
@@ -137,7 +148,12 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
   <section className="space-y-3 rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{labels.communication}</h2>
    <p className="text-sm">{labels.recipient}: {agency?.name??"—"} · {agency?.email??"—"}</p>
-   {mailto?<a href={mailto} className="inline-flex rounded-xl bg-violet-600 px-4 py-3 text-sm font-semibold text-white">{labels.draft}</a>:<p className="text-sm text-muted-foreground">{labels.noEmail} <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"contacts",bookingId:booking.id}):"/portals/administration/contacts"} className="text-violet-400 underline">{labels.contacts}</Link></p>}
+   {communicationUnavailable?<div role="status" className="text-sm"><p>{({
+    nl:"De evenement- of contactgegevens konden niet worden geladen.",
+    fr:"Impossible de charger les données de l’événement ou du contact.",
+    en:"Event or contact details could not be loaded.",
+    de:"Veranstaltungs- oder Kontaktdaten konnten nicht geladen werden.",
+   } as const)[locale]}</p><a href="" className="text-violet-400 underline">{detailLabels.retry}</a></div>:mailto?<a href={mailto} className="inline-flex rounded-xl bg-violet-600 px-4 py-3 text-sm font-semibold text-white">{labels.draft}</a>:<p className="text-sm text-muted-foreground">{labels.noEmail} <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"contacts",bookingId:booking.id}):"/portals/administration/contacts"} className="text-violet-400 underline">{labels.contacts}</Link></p>}
    <p className="text-xs text-muted-foreground">{labels.review}</p>
    <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"notes",bookingId:booking.id}):`/portals/administration/modules/ai?bookingId=${booking.id}`} className="inline-flex rounded-xl border px-4 py-3 text-sm font-semibold">{({nl:"Notities met AI-werkruimte bewerken",fr:"Modifier les notes dans l’espace IA",en:"Edit notes in AI workspace",de:"Notizen im KI-Arbeitsbereich bearbeiten"} as const)[locale]}</Link>
    <Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):`${base}/${booking.id}/agreement`} className="inline-flex rounded-xl border px-4 py-3 text-sm font-semibold">{({nl:"Boekingsafspraak voorbereiden",fr:"Préparer l’accord de réservation",en:"Prepare booking agreement",de:"Buchungsvereinbarung vorbereiten"} as const)[locale]}</Link>

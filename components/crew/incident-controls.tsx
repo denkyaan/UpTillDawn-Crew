@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/crew-client'
 
+import { operationalWriteOutcome } from '@/lib/crew-operational-write-receipt'
 import { withRequestDeadline } from '@/lib/request-deadline'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
 
@@ -41,17 +42,17 @@ export function IncidentControls({ id, status, resolved, locale }: { id: string;
       const s = createClient()
       const result=await withRequestDeadline(incidentActionDeadlineMs,signal=>(kind==='acknowledge'
         ?s.rpc('upt_acknowledge_incident',{p_incident:id})
-        :s.rpc('upt_resolve_incident',{p_incident:id})).abortSignal(signal))
-      if(result.error&&(result.status===0||result.status===408||result.status>=500)){
+        :s.rpc('upt_resolve_incident',{p_incident:id})).retry(false).abortSignal(signal))
+      const outcome=operationalWriteOutcome(result,null)
+      if(outcome==='unconfirmed'){
         setNeedsRecheck(true)
         return
       }
-      if(result.error)throw result.error
+      if(outcome==='rejected'){setMessage(incidentOutcome.error);return}
       setMessage(kind === 'acknowledge' ? incidentOutcome.ack : incidentOutcome.done)
       router.refresh()
-    } catch(error) {
-      if(error instanceof Error&&error.name==='TimeoutError')setNeedsRecheck(true)
-      else setMessage(incidentOutcome.error)
+    } catch {
+      setNeedsRecheck(true)
     } finally {
       request.current = false
       setBusy(false)

@@ -1,3 +1,4 @@
+import {withRequestDeadline} from '../request-deadline.ts'
 import {readStaffRegisterShift} from './staff-register-shift.ts'
 import {readStrictJson} from '../strict-json-body.ts'
 import {readOperatorPhoto,type OperatorPhotoScope} from './staff-register-photo.ts'
@@ -16,7 +17,7 @@ export type StaffRegisterBackend={
  receipt:(ref:CheckoutReference)=>Promise<unknown>
  closeUnbooked?:(ref:CheckoutReference,tenderClear:true)=>Promise<unknown>
 }
-export type StaffRegisterAuthority=(request:Request)=>Promise<StaffRegisterBackend|null>
+export type StaffRegisterAuthority=(request:Request,signal:AbortSignal)=>Promise<StaffRegisterBackend|null>
 
 const scopeKeys=['station','eventId','workplaceId','workSessionId'] as const
 const referenceKeys=[...scopeKeys,'requestId'] as const
@@ -87,8 +88,9 @@ export function staffRegisterRequest({origin,prefix,authorize}:{origin:string;pr
   const source=request.headers.get('origin'),site=request.headers.get('sec-fetch-site')
   if((source!==null&&source!==origin)||(site!==null&&site!=='same-origin'&&site!=='none')||
      (request.method==='POST'&&source!==origin))return failure(403)
-  try{
-   const db=await authorize(request)
+  return withRequestDeadline(7000,async signal=>{
+   const db=await authorize(request,signal)
+   signal.throwIfAborted()
    if(!db)return failure(401)
    if(operation==='active-register'){
     if(url.searchParams.size)return failure(400)
@@ -130,8 +132,10 @@ export function staffRegisterRequest({origin,prefix,authorize}:{origin:string;pr
    }
    if(url.searchParams.size||request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return failure(400)
    let body:unknown
-   try{body=await readStrictJson(request,operation==='checkout'?16_000:2_000)}
-   catch(error){return failure(error instanceof Error&&error.message==='too_large'?413:400)}
+   try{body=await readStrictJson(request,operation==='checkout'?16_000:2_000,{signal,timeoutMs:3000})}
+   catch(error){return failure(error instanceof Error&&error.message==='too_large'?413:
+    error instanceof Error&&error.message==='invalid_json'?400:503)}
+   signal.throwIfAborted()
    if(!record(body))return failure(400)
    if(operation==='close-unbooked'){
     const ref=readReference(body.ref)
@@ -145,6 +149,6 @@ export function staffRegisterRequest({origin,prefix,authorize}:{origin:string;pr
    if(!exact(body,[...referenceKeys,...fields]))return failure(400)
    const intent=prepareRegisterCheckout(ref,ref.requestId,{station:ref.station,...pick(body,fields)})
    return intent?replyFor(await db.checkout(intent),ref,operation):failure(400)
-  }catch{return failure(503)}
+  },request.signal).catch(()=>failure(503))
  }
 }

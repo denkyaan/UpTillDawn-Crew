@@ -27,9 +27,14 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const rosterPath=adminAdministrationHref('admin-rosters'), timesheetsPath=adminAdministrationHref('admin-timesheets')
+const timesheetReadOnly=process.env.UPT_TIMESHEET_READ_ONLY==='1'
 const rosterOnly=process.env.UPT_ROSTER_CATALOGUE_ONLY==='1'
 const recoveryOnly=process.env.UPT_ROSTER_RECOVERY_ONLY==='1'
 const recoveryPart=process.env.UPT_ROSTER_RECOVERY_PART
+const stalledBefore=process.env.UPT_ROSTER_STALLED_BEFORE==='1'
+const stalledOnly=stalledBefore||process.env.UPT_ROSTER_STALLED_ONLY==='1'
+const malformedOnly=process.env.UPT_ROSTER_MALFORMED_ONLY==='1'
+const malformedBefore=malformedOnly&&process.env.UPT_ROSTER_MALFORMED_BEFORE==='1'
 const pagingOnly=process.env.UPT_ROSTER_PAGING_ONLY==='1'
 const rosterEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'administration-roster-routed',
@@ -60,15 +65,32 @@ const pagingCopy={
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const locale of ['nl','fr','en','de'])for(const mobile of [false,true]){
+ for(const locale of ((stalledBefore||malformedBefore)?['nl']:['nl','fr','en','de']))for(const mobile of ((stalledBefore||malformedBefore)?[false]:[false,true])){
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
-  let rosterWrites=0,reviewWrites=0,reviewed=false,catalogueOutage=false,restoreStaff=false,catalogueFixture=false,existingShiftFixture=false,pagingFixture=false,failedRosterRead=""
+  let readCase='',rosterWrites=0,reviewWrites=0,reviewed=false,catalogueOutage=false,restoreStaff=false,catalogueFixture=false,existingShiftFixture=false,pagingFixture=false,failedRosterRead="",malformedRead="",malformedValue=null
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
+   if(stalledOnly)await context.addInitScript(()=>{
+    const fetchOriginal=fetch.bind(window),schedule=setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===6200&&window.rosterFixture.key?850:ms,...args)
+    const key=sessionStorage.getItem('fixture-roster-resume')===location.pathname+location.search?null:new URL(location.href).searchParams.get('stalled')
+    window.rosterFixture={calls:0,aborts:0,key}
+    window.fetch=(input,init)=>{
+     const url=new URL(input instanceof Request?input.url:String(input),location.href)
+     const state=window.rosterFixture
+     if(state.key&&url.pathname.endsWith('/'+state.key)&&(state.key!=='events'||url.searchParams.get('select')==='id,name')){
+      state.calls++
+      const signal=init?.signal||(input instanceof Request?input.signal:null)
+      signal?.addEventListener('abort',()=>{state.aborts++},{once:true})
+      return new Promise(()=>{})
+     }
+     return fetchOriginal(input,init)
+    }
+   })
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -79,10 +101,17 @@ try{
     }
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(timesheetReadOnly&&key==='timesheets'){
+     const rows=[{id:sheetId,event_id:eventId,user_id:staffId,status:'submitted'}]
+     return r.fulfill({status:200,json:readCase==='missing-list'?null:readCase==='empty-with-total'?[]:rows,headers:{...headers,...(readCase==='missing-count'?{}:{'content-range':'0-0/1'})}})
+    }
+    if(timesheetReadOnly&&key==='upt_administration_timesheet_labels'&&readCase==='missing-labels')
+     return r.fulfill({status:200,json:[null],headers})
     if(key==='upt_review_timesheet'){
      assert.deepEqual(r.request().postDataJSON(),{p_timesheet:sheetId,p_approve:true})
      reviewWrites++;reviewed=true
-     return r.fulfill({status:200,json:true,headers})
+     // The deployed review RPC returns void; PostgREST confirms it with JSON null.
+     return r.fulfill({status:200,json:null,headers})
     }
     if(pagingFixture&&key==='admin_roster_proposals'){
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||100)
@@ -94,6 +123,8 @@ try{
      const range=(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/101'
      return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':range}})
     }
+    if(malformedRead&&key===malformedRead&&(key!=='events'||loc.searchParams.get('select')==='id,name'))
+     return r.fulfill({status:200,json:[malformedValue],headers:{...headers,'content-range':'0-0/1'}})
     if(failedRosterRead&&key===failedRosterRead)
      return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     if(catalogueFixture&&key==='events'&&loc.searchParams.get('select')==='id,name'){
@@ -120,6 +151,94 @@ try{
     return r.fulfill({status:200,json,headers:{...headers,'content-range':key==='timesheets'&&!loc.searchParams.get('select')?.includes('updated_at')?'0-0/26':Array.isArray(json)?(json.length?`0-${json.length-1}/${json.length}`:'*/0'):'0-0/1'}})
    })
    const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
+   if(malformedOnly){
+    existingShiftFixture=true
+    catalogueFixture=true
+    restoreStaff=true
+    const [proposalError,shiftError,candidateError,retry]=recoveryCopy[locale]
+    const reads=[
+     ['admin_roster_proposals',proposalError,null],
+     ['admin_roster_proposals',proposalError,{id:draftId,title:'Malformed proposal',status:'draft',event_id:eventId,proposed_start:'invalid date',proposed_end:'2035-01-01T12:00:00Z'}],
+     ['upt_admin_roster_shift_options',shiftError,{id:shiftId,event_id:eventId,scheduled_start:'invalid date',scheduled_end:'2035-01-01T12:00:00Z'}],
+     ['upt_admin_roster_staff_options',candidateError,null],
+     ['upt_admin_roster_workplace_options',candidateError,{event_id:eventId,workplace_id:postId,name:{invalid:true}}],
+     ['events',catalogueCopy[locale][0],{id:eventId,name:null}],
+    ]
+    await rosterEvidence?.start(page)
+    for(const route of [rosterPath,'/portals/administration/rosters']){
+     for(const [table,message,value] of (malformedBefore?reads.slice(0,1):reads)){
+      malformedRead=table
+      malformedValue=value
+      const url=origin+route+'?fixture=malformed&page=2'
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      const alert=page.getByRole('alert').filter({hasText:message})
+      if(malformedBefore){
+       // The previous renderer throws before either the heading/form or local recovery can appear.
+       await page.waitForTimeout(1200)
+       assert.equal(await alert.count(),0)
+       assert.equal(await page.locator('select[name="event"]').count(),0)
+       console.log('REPRO: a successful transport with a null proposal row crashes the roster')
+       break
+      }
+      await alert.waitFor()
+      assert.equal(page.url(),url)
+      const draft=page.locator('article').filter({hasText:'Fixture existing shift proposal'})
+      assert.equal(await draft.count(),table==='admin_roster_proposals'?0:1)
+      assert.equal(await page.locator('select[name="event"]').isDisabled(),table==='events')
+      malformedRead=''
+      await tap(page.getByRole('link',{name:retry,exact:true}).first())
+      await page.getByText('Fixture existing shift proposal',{exact:true}).waitFor()
+      assert.equal(page.url(),url)
+      assert.equal(await alert.count(),0)
+      assert.equal(rosterWrites,0)
+     }
+     if(malformedBefore)break
+     console.log('PASS six malformed roster responses recover in the same portal',route,locale,mobile?'mobile':'desktop')
+    }
+    await rosterEvidence?.finish(page)
+    continue
+   }
+   if(stalledOnly){
+    await rosterEvidence?.start(page)
+    existingShiftFixture=true
+    catalogueFixture=true
+    restoreStaff=true
+    const [proposalError,shiftError,candidateError,retry]=recoveryCopy[locale]
+    const reads=[['events',catalogueCopy[locale][0]],['admin_roster_proposals',proposalError],['upt_admin_roster_shift_options',shiftError],
+     ['upt_admin_roster_staff_options',candidateError],['upt_admin_roster_workplace_options',candidateError]]
+    for(const route of [rosterPath,'/portals/administration/rosters']){
+     for(const [table,message] of reads){
+      const url=origin+route+'?fixture=reads&stalled='+table+'#keep'
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      await page.waitForFunction(()=>window.rosterFixture.calls>0)
+      const alert=page.getByRole('alert').filter({hasText:message})
+      if(stalledBefore){
+       await page.waitForTimeout(1000)
+       assert.equal(await alert.count(),0)
+       assert.equal(await page.locator('select[name="event"]').count(),0)
+       console.log('REPRO: stalled event read holds the entire roster screen')
+       break
+      }
+      await alert.waitFor({timeout:4600})
+      assert.equal(page.url(),url)
+      assert.equal(await page.evaluate(()=>window.rosterFixture.calls),1)
+      assert.equal(await page.evaluate(()=>window.rosterFixture.aborts),1)
+      const draft=page.locator('article').filter({hasText:'Fixture existing shift proposal'})
+      assert.equal(await draft.count(),table==='admin_roster_proposals'?0:1)
+      assert.equal(await page.locator('select[name="event"]').isDisabled(),table==='events')
+      await page.evaluate(()=>{window.sessionStorage.setItem('fixture-roster-resume',location.pathname+location.search)})
+      await tap(page.getByRole('link',{name:retry,exact:true}).first())
+      await page.getByText('Fixture existing shift proposal',{exact:true}).waitFor()
+      assert.equal(page.url().split('#')[0],url.split('#')[0])
+      assert.equal(await alert.count(),0)
+      assert.equal(rosterWrites,0)
+     }
+     if(stalledBefore)break
+     console.log('PASS five independent roster read timeouts recover in the same portal',route,locale,mobile?'mobile':'desktop')
+    }
+    await rosterEvidence?.finish(page)
+    continue
+   }
    const path=target=>page.waitForURL(u=>u.pathname===target,{timeout:12_000})
    const nav=mobile?page.locator('nav').filter({has:page.locator('#role-navigation-subtabs')}):page.locator('aside nav')
    const group=key=>page.locator(`nav [data-role-category="${key}"]:visible`)
@@ -158,6 +277,29 @@ try{
      console.log('PASS roster complete event list, same-portal retry and unavailable candidate recovery',route,locale,mobile?'mobile':'desktop')
     }
     catalogueFixture=false
+   }
+   if(timesheetReadOnly){
+    const retry=recoveryCopy[locale][3]
+    for(const route of [timesheetsPath,'/portals/administration/timesheets']){
+     const url=origin+route+'?event='+eventId+'&status=submitted'
+     for(const mode of ['missing-list','missing-count','missing-labels','empty-with-total']){
+      readCase=mode
+      await page.goto(url)
+      const again=page.getByRole('button',{name:retry,exact:true})
+      await again.waitFor()
+      await page.getByRole('alert').first().waitFor()
+      assert.equal(await page.locator('main article').count(),mode==='missing-list'||mode==='empty-with-total'?0:1)
+      if(mode==='missing-count'||mode==='empty-with-total')assert.ok(!(await page.locator('main').last().innerText()).includes(({nl:'Totaal:',fr:'Total:',en:'Total:',de:'Gesamt:'})[locale]))
+      readCase='valid'
+      await tap(again)
+      await page.getByText('Fixture medewerker',{exact:true}).waitFor()
+      assert.equal(page.url(),url)
+      assert.equal(await again.count(),0)
+     }
+    }
+    assert.equal(rosterWrites+reviewWrites,0)
+    console.log('PASS timesheet read recovery preserves event/status without writes',locale,mobile?'mobile':'desktop')
+    continue
    }
    if(!rosterOnly&&!recoveryOnly){
     pagingFixture=true

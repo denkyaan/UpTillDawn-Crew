@@ -1,0 +1,168 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {nativeFinanceExportResponse as main} from '../modern/src/api/native-finance-export.ts'
+
+const source=new URL('../app/api/administration/finance/export/route.ts',import.meta.url).href
+const hook=registerHooks({resolve(id,ctx,next){
+ if(ctx.parentURL===source){
+  if(id==='next/server')return next('next/server.js',ctx)
+  if(id==='@/lib/supabase/crew-server')return {url:'data:text/javascript,export const createClient=async()=>globalThis.__financeFixture.db',shortCircuit:true}
+  if(id==='@/lib/actions/auth')return {url:'data:text/javascript,export const getCurrentUser=async()=>globalThis.__financeFixture.actor',shortCircuit:true}
+  if(id.startsWith('@/lib/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
+ }
+ return next(id,ctx)
+}})
+const {GET:next}=await import(source).finally(()=>hook.deregister())
+
+const docsTable='admin_financial_documents',paymentsTable='admin_financial_payments'
+const user={id:'fixture-operator',role:'staff',approved:true,realIsAdmin:false,isOwner:false,account_blocked:false,is_owner:false}
+const invoice={id:'invoice',kind:'sales_invoice',document_number:'Fictieve factuur',status:'issued',
+ currency:'EUR',gross_amount:'20.00',due_date:null,issue_date:'2026-04-04',original_invoice_id:null}
+const credit={...invoice,id:'credit',kind:'credit_note',status:'approved',gross_amount:'2.25',original_invoice_id:invoice.id}
+const payment={id:'payment',document_id:invoice.id,amount:'7.50'}
+const goodGrant={portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}
+const result=(data,count=data?.length??0,error=null)=>({data,count,error})
+
+async function request(runtime,{actor=user,grants=[goodGrant],documents=[invoice],payments=[],read}={}){
+ const calls=[]
+ const db={
+  async rpc(name){
+   calls.push(name)
+   assert.equal(name,'upt_my_portal_assignments')
+   return {data:grants,error:null}
+  },
+  from(table){
+   assert.ok([docsTable,paymentsTable].includes(table))
+   let order=[]
+   const query={select(fields,options){
+    assert.equal(options?.count,'exact')
+    assert.match(fields,/\bid\b/)
+    return query
+   },order(field){order.push(field);return query},async range(start,end){
+    assert.deepEqual(order,table===docsTable?['id']:['document_id','id'])
+    assert.equal(end-start,499)
+    calls.push([table,start,end])
+    const list=table===docsTable?documents:payments
+    return read?.(table,start,end,list)??result(list.slice(start,end+1),list.length)
+   }}
+   return query
+  }
+ }
+ globalThis.__financeFixture={actor,db}
+ try{return {res:runtime==='Main'?await main(db,actor):await next(new Request('https://finance.fixture.invalid/api/administration/finance/export')),calls}}
+ finally{delete globalThis.__financeFixture}
+}
+async function rejected(res,status,error){
+ assert.equal(res.status,status)
+ assert.equal(res.headers.get('content-disposition'),null)
+ assert.deepEqual(await res.json(),{error})
+}
+
+test('the original export abandons a stalled signed invoice snapshot rather than waiting or starting payments',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const arrived=Promise.withResolvers(),reply=Promise.withResolvers()
+ const reads=[]
+ let appliedSignal
+ const q={
+  select:()=>q,order:()=>q,range:()=>q,then(resolve,reject){arrived.resolve();return reply.promise.then(resolve,reject)},
+  retry(enabled){assert.equal(enabled,false);return q},
+  abortSignal(signal){appliedSignal=signal;return q},
+ }
+ globalThis.__financeFixture={actor:{...user,role:'admin',realIsAdmin:true},db:{
+  from(name){reads.push(name);return q},
+ }}
+ t.after(()=>{
+  t.mock.timers.reset()
+  delete globalThis.__financeFixture
+ })
+ const pending=next(new Request('https://finance.fixture.invalid/api/administration/finance/export'))
+ await arrived.promise
+ t.mock.timers.tick(27_000)
+ const res=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+ assert.ok(res,'a stalled invoice page must not block the original export')
+ await rejected(res,503,'Financial export temporarily unavailable')
+ assert.equal(res.headers.get('cache-control'),'private, no-store')
+ assert.equal(appliedSignal?.aborted,true)
+ reply.resolve(result([invoice]))
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(reads,[docsTable])
+})
+
+for(const runtime of ['Main','Next']){
+ test(runtime+' exports normal complete data, credit and cash reconciliation privately',async()=>{
+  const {res,calls}=await request(runtime,{documents:[credit,invoice],payments:[payment]})
+  assert.equal(res.status,200)
+  assert.equal(res.headers.get('cache-control'),'private, no-store')
+  assert.equal(res.headers.get('content-disposition'),'attachment; filename="administration-finance.csv"')
+  assert.equal(res.headers.get('x-content-type-options'),'nosniff')
+  const rows=(await res.text()).trimEnd().split('\r\n')
+  assert.equal(rows.length,3)
+  assert.match(rows[1],/"not_applicable"/)
+  assert.match(rows[2],/"20\.00";"7\.50";"2\.25";"10\.25";"0\.00";"no_due_date"/)
+  assert.deepEqual(calls,['upt_my_portal_assignments',[docsTable,0,499],[paymentsTable,0,499]])
+ })
+ test(runtime+' marks an invalid invoice settlement for review instead of reporting it as settled',async()=>{
+  for(const [status,issue] of [['review','unapproved_document_has_settlement'],['void','void_document_has_settlement']]){
+   const {res,calls}=await request(runtime,{documents:[{...invoice,status}],payments:[{...payment,amount:'20.00'}]})
+   assert.equal(res.status,200)
+   assert.match(await res.text(),new RegExp('"20\\.00";"20\\.00";"0\\.00";"0\\.00";"0\\.00";"needs_review";"'+issue+'"'))
+   assert.deepEqual(calls,['upt_my_portal_assignments',[docsTable,0,499],[paymentsTable,0,499]])
+  }
+ })
+ test(runtime+' keeps exact cents in a high aggregate supported by the integer ledger',async()=>{
+  const payments=Array.from({length:8},(_,index)=>({...payment,id:'fixture-payment-'+index,
+   amount:index===7?'9999999999999.97':'9999999999999.99'}))
+  const {res}=await request(runtime,{payments})
+  assert.equal(res.status,200)
+  assert.match(await res.text(),/"20\.00";"79999999999999\.90";"0\.00";"0\.00";"79999999999979\.90";"settled";"overpayment; settled_but_not_marked_paid"/)
+ })
+ test(runtime+' refuses an incomplete or changing page without downloading a partial ledger',async()=>{
+  const documents=Array.from({length:501},(_,index)=>({...invoice,id:String(index).padStart(4,'0')}))
+  for(const [response,status,message] of [
+   [result([],501),503,'Incomplete document export'],
+   [result([],500),409,'Document count changed during export'],
+   [result([documents[499]],501),409,'Document pagination changed during export'],
+  ]){
+   const {res,calls}=await request(runtime,{documents,read:(table,start)=>table===docsTable&&start===500?response:undefined})
+   await rejected(res,status,message)
+   assert.deepEqual(calls,['upt_my_portal_assignments',[docsTable,0,499],[docsTable,500,999]])
+  }
+  const {res,calls}=await request(runtime,{documents})
+  assert.equal((await res.text()).trimEnd().split('\r\n').length,502)
+  assert.deepEqual(calls,['upt_my_portal_assignments',[docsTable,0,499],[docsTable,500,999],[paymentsTable,0,499]])
+ })
+ test(runtime+' never reports an empty register for a missing invoice or payment list',async()=>{
+  for(const [table,message] of [[docsTable,'Financial documents unavailable'],[paymentsTable,'Payments unavailable']]){
+   for(const malformed of [null,{}]){
+    const {res,calls}=await request(runtime,{read:name=>name===table?result(malformed,0):undefined})
+    await rejected(res,503,message)
+    assert.deepEqual(calls,table===docsTable?['upt_my_portal_assignments',[docsTable,0,499]]:
+     ['upt_my_portal_assignments',[docsTable,0,499],[paymentsTable,0,499]])
+   }
+  }
+ })
+ test(runtime+' never reads invoices or cash rows if the assignment is revoked',async()=>{
+  const {res,calls}=await request(runtime,{grants:[{...goodGrant,revoked_at:'2026-04-01T12:00:00Z'}]})
+  await rejected(res,403,'Forbidden')
+  assert.deepEqual(calls,['upt_my_portal_assignments'])
+ })
+ test(runtime+' rejects an unverifiable cash subtotal and unrelated credit notes',async()=>{
+  const orphan=await request(runtime,{payments:[{...payment,document_id:'unknown-invoice'}]})
+  await rejected(orphan.res,409,'Payment references a missing document')
+  const wrongCurrency=await request(runtime,{documents:[{...credit,currency:'USD'},invoice]})
+  await rejected(wrongCurrency.res,422,'Credit note has an invalid original invoice')
+  const partial=await request(runtime,{read:table=>table===paymentsTable?result([payment],2):undefined})
+  await rejected(partial.res,503,'Incomplete payment export')
+  const duplicate=await request(runtime,{payments:[payment,payment]})
+  await rejected(duplicate.res,409,'Payment pagination changed during export')
+  const malformed=await request(runtime,{payments:[{...payment,amount:'1.001'}]})
+  await rejected(malformed.res,422,'Invalid payment amount in export')
+ })
+}
+
+test('expired Next session does not query any financial data',async()=>{
+ const {res,calls}=await request('Next',{actor:null})
+ await rejected(res,401,'Unauthorized')
+ assert.deepEqual(calls,[])
+})

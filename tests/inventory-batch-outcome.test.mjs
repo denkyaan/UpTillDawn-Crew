@@ -36,3 +36,22 @@ test('bulk receipt proof must match all original lines, actor, quantities and ex
  assert.equal((await inspectInventoryBatch(request,doc,rows,actor,()=>{throw Error('offline')},async()=>ok(records))).code,'unknown')
  assert.equal(inventoryBatchRowRequest(request,rows[0].line,rows[0].item),'cd8dec7c-6357-83ab-e78c-99d6dabcc1b4')
 })
+
+test('interrupted inventory proof cannot report a missing or confirmed booking after the user leaves',async ()=>{
+ const controller=new AbortController()
+ let release,readSignal
+ const pending=inspectInventoryBatch(request,doc,rows,actor,
+  (ids,d,signal)=>{
+   readSignal=signal
+   assert.deepEqual(ids,rows.map(r=>r.line));assert.equal(d,doc)
+   return new Promise(resolve=>{release=resolve;queueMicrotask(()=>controller.abort())})
+  },
+  async(ids,u)=>{assert.deepEqual(ids,records.map(r=>r.request_id));assert.equal(u,actor);return ok(records)},
+  controller.signal)
+ const result=await Promise.race([pending,new Promise(resolve=>setTimeout(()=>resolve(null),60))])
+ assert.ok(release)
+ release(ok(lineRows))
+ await pending
+ assert.deepEqual(result,{ok:false,count:0,code:'unknown'})
+ assert.equal(readSignal?.aborted,true)
+})

@@ -23,3 +23,22 @@ test('rejected timesheet requires a recorded review and rejection reason before 
  assert.equal(timesheetCanSubmit({...base,rejectionReason:' '}),false)
  assert.equal(timesheetCanSubmit({...base,reviewedAt:null,reviewedBy:null}),false)
 })
+
+test('rest constraints hold on both sides of a shift, without comparing other people or an old copy of the same shift',()=>{
+ const shift={id:'candidate',userId:'crew-1',startsAt:36_000_000,endsAt:43_200_000}
+ const previous={id:'previous',userId:shift.userId,startsAt:25_200_000,endsAt:32_400_000}
+ const next={id:'next',userId:shift.userId,startsAt:46_800_000,endsAt:54_000_000}
+ assert.deepEqual(detectPlanningConflicts(shift,[previous,next],1),[])
+ assert.deepEqual(detectPlanningConflicts(shift,[{...previous,endsAt:32_400_001}],1),['insufficient-rest'])
+ assert.deepEqual(detectPlanningConflicts(shift,[{...next,startsAt:46_799_999}],1),['insufficient-rest'])
+ assert.deepEqual(detectPlanningConflicts(shift,[{...previous,endsAt:shift.startsAt}],0),[])
+ assert.deepEqual(detectPlanningConflicts(shift,[{...previous,endsAt:shift.startsAt},{...next,startsAt:shift.endsAt}],1),['insufficient-rest'])
+ assert.deepEqual(detectPlanningConflicts(shift,[{...shift,endsAt:0},{...shift,id:'another',userId:'crew-2'}],1),[])
+ assert.deepEqual(detectPlanningConflicts(shift,[],Number.MAX_VALUE),['invalid-range'])
+})
+test('staffing thresholds distinguish minimum, target, optional target and malformed counts',()=>{
+ for(const [active,minimum,target,expected] of [
+  [2,3,5,'understaffed'],[3,3,5,'ok'],[5,3,5,'ok'],[6,3,5,'overstaffed'],
+  [3,3,1,'ok'],[4,3,1,'overstaffed'],[5,3,undefined,'ok'],[2,0,-1,'understaffed'],[2.5,0,3,'understaffed']
+ ])assert.equal(occupancyStatus(active,minimum,target),expected)
+})

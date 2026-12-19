@@ -7,14 +7,38 @@ const copy={
  en:'Saving could not be confirmed. Reload this page and check the task or briefing and its attachments before saving again.',
  de:'Das Speichern ist nicht bestätigt. Lade die Seite neu und prüfe die Aufgabe oder Anweisung und ihre Anhänge, bevor du erneut speicherst.',
 } as const
+const countUnavailableCopy={
+ nl:'Het aantal bijlagen kon niet worden gecontroleerd. Probeer opnieuw.',
+ fr:'Impossible de vérifier le nombre de pièces jointes. Réessayez.',
+ en:'Could not check the attachment count. Please try again.',
+ de:'Die Anzahl der Anhänge konnte nicht geprüft werden. Versuche es erneut.',
+} as const
+export class WorkAttachmentCountUnavailable extends Error{
+ constructor(){super(countUnavailableCopy.nl);this.name='WorkAttachmentCountUnavailable'}
+}
+export async function requireWorkAttachmentCapacity(
+ files:number,load:(signal:AbortSignal)=>PromiseLike<{count:number|null;error:unknown}>,
+){
+ const result=await withRequestDeadline(3500,load).catch(()=>null)
+ const count=result?.count
+ if(result?.error!==null||typeof count!=='number'||!Number.isSafeInteger(count)||count<0)
+  throw new WorkAttachmentCountUnavailable()
+ if(count>10-files)throw Error('Per instructie of taak kun je maximaal 10 bijlagen bewaren.')
+}
 export class WorkAttachmentUnconfirmed extends Error{
  constructor(){super(copy.nl,{cause:'work_attachment_unconfirmed'});this.name='WorkAttachmentUnconfirmed'}
 }
-export function workAttachmentUnconfirmedResponse(request:Request){
+function attachmentResponseLocale(request:Request){
  const language=request.headers.get('cookie')?.split(';').map(part=>part.trim())
   .find(part=>part.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
- const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
- return Response.json({code:'work_attachment_unconfirmed',error:copy[locale]},
+ return parseUiLocale(language)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
+}
+export function workAttachmentCountUnavailableResponse(request:Request){
+ return Response.json({code:'work_attachment_count_unavailable',error:countUnavailableCopy[attachmentResponseLocale(request)]},
+  {status:503,headers:{'Cache-Control':'private, no-store'}})
+}
+export function workAttachmentUnconfirmedResponse(request:Request){
+ return Response.json({code:'work_attachment_unconfirmed',error:copy[attachmentResponseLocale(request)]},
   {status:409,headers:{'Cache-Control':'private, no-store'}})
 }
 const rejections=new Set(['23502','23503','23505','23514','42501'])
@@ -35,7 +59,7 @@ export async function confirmWorkAttachment(
 ):Promise<'saved'|'rejected'>{
  try{
   const result=await withRequestDeadline(8000,insert)
-  if(!result.error)return 'saved'
+  if(result.error===null)return 'saved'
   if(confirmedRejection(result.error))return 'rejected'
  }catch{/* The transaction may have committed. */}
  try{
@@ -44,25 +68,38 @@ export async function confirmWorkAttachment(
    .eq(proof.scope,proof.parent).eq('storage_path',proof.path).eq('uploaded_by',proof.actor)
    .retry(false).abortSignal(signal).maybeSingle())
   const row=typeof data==='object'&&data!==null?data as Record<string,unknown>:null
-  if(!error&&row&&typeof row.id==='string'&&idPattern.test(row.id)&&
+  if(error===null&&row&&typeof row.id==='string'&&idPattern.test(row.id)&&
    row[proof.scope]===proof.parent&&row.storage_path===proof.path&&
    row.uploaded_by===proof.actor&&row.mime_type===proof.mime)return 'saved'
  }catch{/* Keep the parent and object; do not silently retry. */}
  throw new WorkAttachmentUnconfirmed()
 }
 
-export async function editWorkWithAttachments(
- paths:readonly string[],edit:()=>PromiseLike<{error:unknown}>,cleanup:()=>Promise<unknown>,
+// A newly generated parent ID must be echoed before uploading or rolling back
+// attachments. A lost or mismatched receipt cannot authorize another write.
+export async function confirmWorkInstructionCreation(
+ id:string,insert:(signal:AbortSignal)=>PromiseLike<LinkResult>,
 ){
- let result:{error:unknown}
- try{result=await withRequestDeadline(8000,edit)}catch(error){
-  if(paths.length)throw new WorkAttachmentUnconfirmed()
-  throw error
- }
- if(!result.error)return
- if(paths.length){
+ let result:LinkResult
+ try{result=await withRequestDeadline(8000,insert)}catch{throw new WorkAttachmentUnconfirmed()}
+ if(confirmedRejection(result?.error))throw Error('Instruction insertion failed')
+ const row=result?.data
+ if(result?.error!==null||!row||typeof row!=='object'||Array.isArray(row)||!('id' in row)||row.id!==id)
+  throw new WorkAttachmentUnconfirmed()
+}
+
+export async function editWorkWithAttachments(
+ paths:readonly string[],expected:{id:string;title:string;body:string},
+ edit:(signal:AbortSignal)=>PromiseLike<LinkResult>,cleanup:()=>Promise<unknown>,
+){
+ let result:LinkResult
+ try{result=await withRequestDeadline(8000,edit)}catch{throw new WorkAttachmentUnconfirmed()}
+ if(result.error){
   if(!confirmedRejection(result.error))throw new WorkAttachmentUnconfirmed()
-  await cleanup()
+  if(paths.length)await cleanup()
+  throw Error('Instruction update failed')
  }
- throw Error('Instruction update failed')
+ const row=result.data as Partial<typeof expected>|null
+ if(!row||row.id!==expected.id||row.title!==expected.title||row.body!==expected.body)
+  throw new WorkAttachmentUnconfirmed()
 }

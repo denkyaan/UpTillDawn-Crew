@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
 import {buildXlsx} from "../src/api/worker-xlsx.ts"
 import {nativeGuestlistImport,nativeGuestlistXlsx} from "../src/api/native-original-guestlist.ts"
 import {forwardMainAuth} from "../src/api/main-auth.ts"
@@ -123,4 +124,153 @@ test("malformed guestlist does not import valid prefix rows",async()=>{
  assert.equal(result.status,400)
  assert.match((await result.json()).error,/aanhalingstekens/)
  assert.deepEqual(f.calls.map(x=>x.name),["upt_is_approved","upt_is_admin"])
+})
+
+test('headerless guest lists retain the first artist and later guests',async()=>{
+ const rows=[
+  ['DJ Mira','artist','2','Water','Stage'],
+  ['Crew Jade','guest','1','Tea','Entrance']
+ ]
+ const files=[
+  new File([rows.map(row=>row.join(';')).join('\n')],'guests.csv',{type:'text/csv'}),
+  new File([buildXlsx([{name:'Guestlist',rows}])],'guests.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+ ]
+ for(const file of files){
+  const f=db()
+  const response=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+  assert.equal(response.status,200,file.name)
+  const write=f.calls.find(call=>call.name==='upt_guestlist_import')
+  assert.deepEqual(write?.args.p_entries?.map(row=>[row.name,row.type,row.spots]),
+   [['DJ Mira','artist','2'],['Crew Jade','guest','1']],file.name)
+ }
+})
+
+test('guestlist access timeout never reads or imports the file, even after late approval',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const csv=()=>new File(['name,spots\nSynthetic Guest,2\n'],'guests.csv',{type:'text/csv'})
+ const req=request('/api/guestlist/import',form(csv()))
+ let finish,active
+ const old=db()
+ const lookup=old.rpc
+ old.rpc=(name,args)=>{
+  if(name!=='upt_is_admin')return lookup(name,args)
+  old.calls.push({name,args})
+  return {
+   retry(flag){assert.equal(flag,false);return this},
+   abortSignal(signal){active=signal;return new Promise(resolve=>{finish=resolve})},
+  }
+ }
+ const response=nativeGuestlistImport(old,event,req)
+ for(let i=0;i<8;i++)await Promise.resolve()
+ assert.equal(active.aborted,false)
+ assert.equal(req.bodyUsed,false)
+ t.mock.timers.tick(3500)
+ const timedOut=await response
+ assert.equal(timedOut.status,503)
+ assert.equal((await timedOut.json()).code,'guestlist_access_unavailable')
+ assert.equal(active.aborted,true)
+ finish({data:true,error:null})
+ assert.equal(req.bodyUsed,false)
+ assert.deepEqual(old.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+ const fresh=db()
+ const retried=await nativeGuestlistImport(fresh,event,request('/api/guestlist/import',form(csv())))
+ assert.equal(retried.status,200)
+ assert.equal(fresh.calls.filter(x=>x.name==='upt_guestlist_import').length,1)
+})
+
+test('malformed signed guestlist permission is unavailable, not an authoritative denial',async()=>{
+ const synthetic=new File(['name,spots\nSynthetic Guest,2'],'guests.csv',{type:'text/csv'})
+ for(const [admin,expected] of [[null,503],[false,403]]){
+  const req=request('/api/guestlist/import',form(synthetic))
+  const f=db(true,admin)
+  const response=await nativeGuestlistImport(f,event,req)
+  assert.equal(response.status,expected)
+  assert.equal(req.bodyUsed,false)
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+ }
+})
+
+test("standard compressed Excel shared strings preserve multilingual guest names and cell columns",async ()=>{
+ // ExcelJS-generated standard ZIP/DEFLATE workbook with two sheets, shared
+ // and rich strings, and deliberately empty cells. Keep the actual bytes
+ // rather than requiring a production XLSX writer in the isolated Worker CI.
+ const encoded=readFileSync(new URL("./fixtures/guestlist-office-xlsx.base64",import.meta.url),"utf8")
+ const file=new File([Buffer.from(encoded,"base64")],"guests.xlsx",{
+  type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+ })
+ const f=db()
+ const result=await nativeGuestlistImport(f,event,request("/api/guestlist/import",form(file)))
+ assert.equal(result.status,200)
+ assert.deepEqual(await result.json(),{inserted:2,duplicates:0,supplemented:0})
+ const writes=f.calls.filter(x=>x.name==="upt_guestlist_import")
+ assert.equal(writes.length,1)
+ assert.deepEqual(writes[0].args.p_entries,[
+  {name:"Élodie & Jürgen",type:"guest",spots:"2",notes:'Label "red" <door> > café',drinks:"",hospitality_notes:""},
+  {name:"DJ L’été",type:"artist",spots:"1",notes:"",drinks:"Eau",hospitality_notes:"Tür"},
+ ])
+})
+
+test("guestlist file input rejects a mistaken file type or unreadable form without booking guests",async ()=>{
+ for(const [req,error] of [
+  [request("/api/guestlist/import",form(new File(["text fixture"],"guestlist.rtf",{type:"text/rtf"}))),/Gebruik PDF/],
+  [request("/api/guestlist/import",null),/Ongeldig importbestand/],
+ ]){
+  const f=db()
+  const result=await nativeGuestlistImport(f,event,req)
+  assert.equal(result.status,400)
+  assert.match((await result.json()).error,error)
+  assert.equal(result.headers.get("cache-control"),"private, no-store")
+  assert.deepEqual(f.calls.map(x=>x.name),["upt_is_approved","upt_is_admin"])
+ }
+})
+
+test('XLSX ignores blank named rows and keeps named guests and notes in their original columns',async()=>{
+ // Standard compressed workbook with a blank row before the title, blank A3 and D5 cells, and a blank row 4.
+ const bytes=Buffer.from(readFileSync(new URL('./fixtures/guestlist-office-empty-cells.base64',import.meta.url),'utf8'),'base64')
+ const f=db()
+ const file=new File([bytes],'guests.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+ const response=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+ assert.equal(response.status,200)
+ assert.deepEqual(await response.json(),{inserted:1,duplicates:0,supplemented:0})
+ assert.deepEqual(f.calls.at(-1).args.p_entries,[
+  {name:'Noémie & équipe',type:'guest',spots:'2',drinks:'',notes:'Ingang naast de trap',hospitality_notes:''},
+ ])
+})
+
+test('Main cancels interrupted login and account forms without signing in or publishing cookies',{timeout:3000},async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let authRequests=0,configRequests=0
+ t.mock.method(globalThis,'fetch',async()=>{authRequests++;throw Error('unexpected authentication transport')})
+ const native={SUPABASE_URL:qa,SUPABASE_ANON_KEY:'sb_publishable_admin-fixture',
+  MAIN_AUTH_RUNTIME:{runtimeConfiguration:async()=>{configRequests++;return {protocol:'main-auth-native-v1',projectUrl:qa,values:{}}}}}
+ for(const route of ['admin-login','portal-login','account-action'])for(const disconnect of [false,true]){
+  const controller=new AbortController()
+  const started=Promise.withResolvers()
+  let cancelled=0
+  const body=new ReadableStream({pull(){started.resolve();return new Promise(()=>{})},cancel(){cancelled++}},{highWaterMark:0})
+  const pending=forwardMainAuth(new Request(origin+'/api/auth/'+route,{method:'POST',
+   headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'multipart/form-data; boundary=fixture'},
+   body,duplex:'half',signal:controller.signal,
+  }),native)
+  await started.promise
+  if(disconnect)controller.abort()
+  else t.mock.timers.tick(8_000)
+  const response=await pending
+  assert.equal(cancelled,1)
+  assert.equal(response.headers.get('set-cookie'),null)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.equal(response.headers.get('x-uptilldawn-auth-runtime'),null)
+  if(route==='admin-login'){
+   assert.equal(response.status,303)
+   const retry=new URL(response.headers.get('location'))
+   assert.equal(retry.origin,origin)
+   assert.equal(retry.pathname,'/login/admin')
+   assert.match(retry.searchParams.get('error'),/Probeer opnieuw/)
+  }else{
+   assert.equal(response.status,503)
+   assert.equal((await response.json()).code,route==='portal-login'?'login_temporarily_unavailable':'auth_temporarily_unavailable')
+  }
+ }
+ assert.equal(authRequests,0)
+ assert.equal(configRequests,0)
 })

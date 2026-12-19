@@ -17,7 +17,7 @@ test('shared chat releases the send lock after all outcomes',()=>{
  assert.match(send,/catch\([a-z]+\)\{[\s\S]*?finally\{sendInFlight\.current=false;setBusy\(false\)\}/)
 })
 test('shared chat distinguishes missing read receipts from a successful empty read',()=>{
- assert.match(source,/if\(error\|\|!Array\.isArray\(data\)\)throw/)
+ assert.match(source,/confirmedChatReaders\(data,error\)/)
  assert.match(source,/currentReaders\.phase==='error'/)
  assert.match(source,/showReaders\(currentReaders\.messageId\)/)
 })

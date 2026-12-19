@@ -1,3 +1,5 @@
+import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse,ShiftRequestUnconfirmed,shiftRequestUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
+import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedResponse} from '../../../lib/events/event-configuration-receipt.ts'
 // Third independent, disabled-by-default server-action wave: event lifecycle
 // and self-service shift changes. Exact original source IDs and Supabase RPCs.
 // Never trust a browser role or expose privileged service-role credentials.
@@ -5,6 +7,7 @@ import {z} from "zod"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {capacityActionFailure} from "./native-mega-helpers.ts"
 
 export const nativeEventAdminActionIds=[
  "lib/actions/events.ts#closeEvent",
@@ -153,8 +156,51 @@ export async function nativeWaveThreeActionResponse(
     return failure(422,"action_failed")
   }
   const command=originalWaveThreeCommand(selected,args[0])
-  const {error}=await db.rpc(command.rpc,command.args)
-  if(error)return failure(422,"action_failed")
+  if(selected.startsWith("lib/actions/events.ts#")){
+   const result=await confirmEventLifecycle(()=>db.rpc(command.rpc,command.args),{signal:request.signal})
+   if(!result.confirmed)return failure(422,"action_failed")
+   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+  }
+  const once=(operation:ReturnType<NativeAdminActionDb["rpc"]>,signal:AbortSignal)=>{
+   const mutation=operation as typeof operation&{
+    retry?:(enabled:boolean)=>typeof operation
+    abortSignal?:(abortSignal:AbortSignal)=>typeof operation
+   }
+   const request=(mutation.retry?.(false)??mutation) as typeof mutation
+   return request.abortSignal?.(signal)??request
+  }
+  if(command.rpc==="upt_respond_shift_change"||command.rpc==="upt_cancel_shift_change"||command.rpc==="upt_decide_shift_change"){
+   const id=uuid.parse(command.args.p_request)
+   const result=await confirmShiftDecision(id,
+    command.rpc==="upt_respond_shift_change"?{kind:"respond",actorId:user.id,response:enumResponse.parse(command.args.p_response)}
+     :command.rpc==="upt_cancel_shift_change"?{kind:"cancel",actorId:user.id}
+     :{kind:"decide",status:enumDecision.parse(command.args.p_decision),reason:String(command.args.p_reason??"")},
+    signal=>once(db.rpc(command.rpc,command.args),signal),
+    signal=>{
+     const operation=db.rpc("upt_shift_change_requests")
+     const filter=operation as typeof operation&{
+      select?:(columns:string)=>typeof operation
+      eq?:(column:string,value:string)=>typeof operation
+     }
+     const columns=filter.select?.("id,status,replacement_response,replacement_user_id,requester_id,decision_reason")??filter
+     const query=(columns as typeof filter).eq?.("id",id)
+     if(!query)throw new ShiftRequestUnconfirmed()
+     return once(query,signal)
+    },{signal:request.signal})
+   if(!result.confirmed)return (command.rpc==="upt_decide_shift_change"?capacityActionFailure(result.error):null)??failure(422,"action_failed")
+   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+  }
+  if(command.rpc==="upt_request_shift_change"){
+   const result=await confirmShiftRequest(signal=>once(db.rpc(command.rpc,command.args),signal),{signal:request.signal})
+   if(result==="rejected")return failure(422,"action_failed")
+   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+  }
+  const result=await confirmShiftPlan(()=>db.rpc(command.rpc,command.args),"void",request.signal)
+  if(!result.confirmed)return ((command.rpc==="upt_confirm_shift"||command.rpc==="upt_reassign_shift")?capacityActionFailure(result.error):null)??failure(422,"action_failed")
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof ShiftPlanUnconfirmed)return shiftPlanUnconfirmedResponse(request)
+  if(error instanceof ShiftRequestUnconfirmed)return shiftRequestUnconfirmedResponse(request)
+  return error instanceof EventConfigurationUnconfirmed?eventConfigurationUnconfirmedResponse(request):failure(422,"action_failed")
+ }
 }

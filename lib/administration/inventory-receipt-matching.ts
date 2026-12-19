@@ -27,6 +27,7 @@ export function proposeExactInventoryReceipts(
  const byName=new Map<string,PurchasableInventoryItem[]>()
  for(const item of eventItems){
   const name=key(item.name)
+  if(!name)continue
   byName.set(name,[...(byName.get(name)??[]),item])
  }
  const received=new Map<string,number>()

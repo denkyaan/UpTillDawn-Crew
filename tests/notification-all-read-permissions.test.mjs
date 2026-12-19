@@ -11,7 +11,7 @@ const confirm=readFileSync('components/notification-dismiss-button.tsx','utf8')
 
 test('bulk-read uses one database statement on the signed caller and fixed snapshot',()=>{
  const body=actions.slice(actions.indexOf('export async function markAllNotificationsRead('),actions.indexOf('export async function archiveEvent('))
- assert.match(body,/s\.rpc\('upt_manage_own_notification_inbox',notificationInboxIntent\(fd\)\)/)
+ assert.match(body,/const intent=notificationInboxIntent\(fd\)[\s\S]*?rpc\('upt_manage_own_notification_inbox',intent\)[\s\S]*?confirmedNotificationInboxCount\(data,intent\)/)
  assert.doesNotMatch(body,/\.update\(|service_role|adminClient|for *\(/)
  assert.match(migration,/v_user uuid:=auth\.uid\(\)/)
  assert.match(migration,/n\.user_id=v_user and n\.dismissed_at is null and n\.created_at<=v_now/)
@@ -21,7 +21,7 @@ test('bulk-read uses one database statement on the signed caller and fixed snaps
 })
 test('all inboxes keep refresh and require a second click before dismissing',()=>{
  for(const href of ['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications'])assert.ok(actions.includes("revalidatePath('"+href+"')"))
- assert.match(notification,/form action=\{markAllNotificationsRead\}/)
+ assert.match(notification,/NotificationWriteForm action=\{markAllNotificationsRead\} locale=\{locale\}/)
  assert.match(notification,/NotificationDismissButton.*id=\{n\.id\}/)
  assert.match(notification,/PendingSubmitButton/)
  for(const text of ['alle pagina’s','toutes les pages','all pages','alle Seiten'])assert.ok(notification.includes(text),text)
@@ -38,4 +38,18 @@ test('invalid actions, duplicate keys and missing confirmation are rejected',()=
  assert.deepEqual(notificationInboxIntent(request),{p_action:"dismiss_all"})
  request.append("confirm","yes")
  assert.throws(()=>notificationInboxIntent(request))
+})
+
+test('confirmed notification actions still require a matching complete intent',()=>{
+ for(const bad of [
+  {notification_action:'cancel'},
+  {notification_action:'dismiss_all',notification_id:'8bf9ce34-a2c7-4a1f-bfff-76b309e31be5'},
+  {notification_action:'dismiss_one'},
+  {notification_action:'dismiss_one',notification_id:'invalid'},
+ ]){
+  const form=new FormData()
+  form.set('confirm','yes')
+  for(const [name,value] of Object.entries(bad))form.set(name,value)
+  assert.throws(()=>notificationInboxIntent(form),/Invalid notification action/)
+ }
 })

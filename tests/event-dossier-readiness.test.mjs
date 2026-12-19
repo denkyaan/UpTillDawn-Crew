@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {completeEventReportRows,exactOperationalAlerts,mayRetryEventDossier,parseEventCommandSnapshot,parseEventReadinessDetails,recordedGrossMinutes} from '../lib/events/event-dossier-readiness.ts'
+import {completeEventReportRows,exactOperationalAlerts,exactPlannedCrewCount,exactWorkedCrewSummary,mayRetryEventDossier,parseEventCommandSnapshot,parseEventReadinessDetails,recordedGrossMinutes} from '../lib/events/event-dossier-readiness.ts'
 
 test('event summary preserves applied authorization on a confirmed denial and distinguishes an outage',()=>{
  for(const code of ['42501','28000','28P01','22P02','PGRST116','PGRST301','PGRST302','PGRST303'])
@@ -69,4 +69,25 @@ test('event dossier requires exact scope and complete typed proof, including sig
  assert.deepEqual(parseEventReadinessDetails(details),details)
  assert.equal(parseEventReadinessDetails({...details,missingBriefings:[null]}),null)
  assert.equal(parseEventReadinessDetails({missingResponsibles:[]}),null)
+})
+
+
+test('post-event staffing shows only complete, event-scoped staffing and session evidence',()=>{
+ const event='fixture-event', first={id:'row-one',event_id:event,user_id:'crew-one'}
+ const second={...first,id:'row-two'}
+ const read=(...data)=>({data,count:data.length,error:null})
+ assert.equal(exactPlannedCrewCount(read(),event),0)
+ assert.equal(exactPlannedCrewCount(read(first,second),event),1)
+ assert.equal(exactPlannedCrewCount(read(first,{...second,user_id:'crew-two'}),event),2)
+ for(const invalid of [read(null),read(first,first),read({...first,event_id:'other'}),read({...first,user_id:''}),read({...first,id:' '}),{...read(first),count:2}]){
+  assert.equal(exactPlannedCrewCount(invalid,event),null)
+  assert.equal(exactWorkedCrewSummary(invalid,event),null)
+ }
+ const closed={...first,started_at:'2026-01-01T10:00:00Z',ended_at:'2026-01-01T10:10:00Z'}
+ const open={...closed,id:'row-two',ended_at:null}
+ assert.deepEqual(exactWorkedCrewSummary(read(),event),{attendedCrew:0,grossMinutes:0,hasOpenSession:false})
+ assert.deepEqual(exactWorkedCrewSummary(read(closed),event),{attendedCrew:1,grossMinutes:10,hasOpenSession:false})
+ assert.deepEqual(exactWorkedCrewSummary(read(closed,open),event),{attendedCrew:1,grossMinutes:null,hasOpenSession:true})
+ for(const invalid of [{...open,started_at:'invalid'},{...closed,ended_at:undefined},{...closed,ended_at:'invalid'},{...closed,ended_at:'2026-01-01T09:00:00Z'}])
+  assert.equal(exactWorkedCrewSummary(read(invalid),event),null)
 })

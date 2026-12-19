@@ -8,16 +8,16 @@ import {MAIN_ORIGIN} from '../src/api/runtime-scope.ts'
 const id='40000000-0000-4000-8000-000000000001'
 const owner='40000000-0000-4000-8000-000000000002'
 const action='app/(app)/portals/administration/modules/artists/[id]/page.tsx#updateBooking'
-function post(){
+function post(status='negotiating'){
  const fd=new FormData()
- for(const [key,value] of Object.entries({id,status:'negotiating',rider_notes:'Expected rider'}))fd.set(key,value)
+ for(const [key,value] of Object.entries({id,status,rider_notes:'Expected rider'}))fd.set(key,value)
  const body=new FormData()
  body.set('_id',action)
  body.set('_args',JSON.stringify(encode([fd],body)))
  return new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body})
 }
-function fixture(readShape){
+function fixture(readShape,writeShape="exact"){
  const methods=[]
  const rest=new PostgrestClient('http://127.0.0.1:18499/rest/v1',{fetch:async(url,request)=>{
   assert.equal(new URL(url).pathname,'/rest/v1/admin_artist_bookings')
@@ -36,7 +36,7 @@ function fixture(readShape){
   assert.equal(patch.status,'negotiating')
   assert.equal(patch.rider_notes,'Expected rider')
   assert.equal(patch.internal_notes,null)
-  return Response.json({id})
+  return Response.json(writeShape==="wrong"?{id:owner}:writeShape==="missing"?[]:{id})
  }})
  const db={
   auth:{getUser:async()=>({data:{user:{id:owner}},error:null})},
@@ -61,6 +61,14 @@ for(const shape of ['object','array','empty','multiple','wrong']){
   if(valid)assert.deepEqual(await response.json(),{redirect:'/portals/administration/modules/artists'})
  })
 }
+
+for(const shape of ['wrong','missing'])test('booking write acknowledgement must match exactly: '+shape,async()=>{
+ const {db,methods}=fixture('object',shape)
+ const response=await finalAdminDetailsResponse(post(),db,action)
+ assert.equal(response.status,409)
+ assert.equal((await response.json()).code,'platform_operation_unknown')
+ assert.deepEqual(methods,['GET','PATCH'])
+})
 
 const revision='2026-12-05T10:00:00.123456+00:00'
 const overdue='2001-02-02T13:34:12.123456+00:00'
@@ -128,3 +136,39 @@ for(const scenario of ['complete','confirm','admin-required','agency-unavailable
   if(valid)assert.deepEqual(await result.json(),{redirect:'/portals/administration/modules/artists/'+id})
  })
 }
+
+
+for(const mode of ['supplier','both','customer','wrong-agency','stale-booking'])test('confirmation of an existing agency: '+mode,async()=>{
+ const calls=[]
+ const rest=new PostgrestClient('http://127.0.0.1:18499/rest/v1',{fetch:async(url,request)=>{
+  const uri=new URL(url)
+  const table=uri.pathname.split('/').pop()
+  calls.push([table,request.method,uri.searchParams.get('updated_at')])
+  if(table==='admin_counterparties'){
+   assert.equal(uri.searchParams.get('id'),'eq.'+selectedAgency)
+   return Response.json({id:mode==='wrong-agency'?owner:selectedAgency,kind:['customer','both'].includes(mode)?mode:'supplier',email:'qa@example.invalid'})
+  }
+  assert.equal(table,'admin_artist_bookings')
+  assert.equal(uri.searchParams.get('id'),'eq.'+id)
+  if(request.method==='GET')return Response.json({id,status:'negotiating',internal_notes:null,agency_contact_id:selectedAgency,performance_at:'2027-07-14T19:30:00Z',fee_amount:120,updated_at:revision})
+  assert.equal(JSON.parse(request.body).status,'confirmed')
+  return Response.json(mode==='stale-booking'&&uri.searchParams.has('updated_at')?[]:{id})
+ }})
+ const db={
+  auth:{getUser:async()=>({data:{user:{id:owner}},error:null})},
+  rpc:async(name)=>{
+   if(name==='upt_current_session_context')return {data:[{id:owner,role:'admin',approved:true,account_blocked:false,is_owner:false,effective_role:'admin'}],error:null}
+   if(name==='upt_is_admin')return {data:true,error:null}
+   assert.equal(name,'upt_my_portal_assignments')
+   return {data:[],error:null}
+  },
+  from:rest.from.bind(rest)
+ }
+ const response=await finalAdminDetailsResponse(post('confirmed'),db,action)
+ const eligible=!['customer','wrong-agency'].includes(mode)
+ assert.equal(response.status,mode==='stale-booking'?409:eligible?200:422)
+ assert.deepEqual(calls,[
+  ['admin_artist_bookings','GET',null],['admin_counterparties','GET',null],
+  ...(eligible?[['admin_artist_bookings','PATCH','eq.'+revision]]:[])
+ ])
+})

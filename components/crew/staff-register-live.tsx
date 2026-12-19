@@ -7,6 +7,7 @@ import {StaffEarlierRegisterTender} from './staff-earlier-register-tender'
 import {StaffEarlierRegisterReceipts} from './staff-earlier-register-receipts'
 import {readCurrentOperatorRegister} from '../../lib/venue/current-operator-register'
 import {GOD_ENVIRONMENTS} from '../../lib/god-mode-environments'
+import {withRequestDeadline} from '../../lib/request-deadline'
 import {earlierUnsubmittedTenders,type CheckoutScope,type RegisterCheckoutTransport} from '../../lib/venue/register-checkout-intent'
 import type {VoucherLocale} from '../../lib/venue/voucher-handout'
 
@@ -150,6 +151,7 @@ function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
  const openedRef=useRef(false)
  const setOpened=(next:boolean)=>{openedRef.current=next;updateOpened(next)}
  const [discoveryUnavailable,setDiscoveryUnavailable]=useState(false)
+ const [retrying,setRetrying]=useState(false)
  const retryDiscovery=useRef<(()=>void)|null>(null)
  const [unavailable,retryLabel]=(ordinary?ordinaryDiscoveryCopy:discoveryCopy)[locale]
  useEffect(()=>{
@@ -160,15 +162,16 @@ function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
   if(!shell||!container)return
   let active:AbortController|null=null
   let mounted=true
+  let manualRead=false
   let lastStartedAt=-Infinity
   function confirm(fromRetry=false,automatic=false){
    if(!mounted)return
    if(container?.getAttribute('data-workplace-context-ready')!=='true'){
-    active?.abort();active=null
-    setScope(null);setOpened(false);setDiscoveryUnavailable(false);setEndedReceipts(false)
+    active?.abort();active=null;manualRead=false
+    setScope(null);setOpened(false);setDiscoveryUnavailable(false);setEndedReceipts(false);setRetrying(false)
     return
    }
-   if(openedRef.current)return // Preserve an open basket. Its own signed calls verify its shift.
+   if(openedRef.current||manualRead)return // Preserve an open basket or an active manual read.
    if(automatic&&(document.visibilityState!=='visible'||navigator.onLine===false||
       Date.now()-lastStartedAt<coalesceRefreshMs))return
    if(active){
@@ -178,10 +181,9 @@ function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
    const controller=new AbortController()
    active=controller
    lastStartedAt=Date.now()
-   if(fromRetry)setDiscoveryUnavailable(false)
+   if(fromRetry){manualRead=true;setRetrying(true)}
    const current=()=>mounted&&active===controller
-   const timer=setTimeout(()=>controller.abort(),8000)
-   void discover(controller.signal).then(result=>{
+   void withRequestDeadline(8000,discover,controller.signal).then(result=>{
     if(!current()||controller.signal.aborted||openedRef.current)return
     if(result===registerNotAuthorized){
      setEndedReceipts(false);setDiscoveryUnavailable(false);setScope(null)
@@ -198,8 +200,10 @@ function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
     if(!current()||openedRef.current)return
     setScope(null);setOpened(false);setDiscoveryUnavailable(true);setEndedReceipts(false)
    }).finally(()=>{
-    clearTimeout(timer)
-    if(current())active=null
+    if(current()){
+     active=null
+     if(manualRead){manualRead=false;setRetrying(false)}
+    }
    })
   }
   retryDiscovery.current=()=>confirm(true)
@@ -241,9 +245,9 @@ function Entry({actorId,cards,locale,ordinary=false,environment='main'}:Props){
   setOpened(false);setScope(null);setEndedReceipts(false);retryDiscovery.current?.()
  }
  return <div ref={host} hidden={!scope&&!endedReceipts&&!discoveryUnavailable}>
-  {discoveryUnavailable&&<div data-staff-app-register-discovery-error className="space-y-2 rounded-xl border p-4">
+  {discoveryUnavailable&&<div data-staff-app-register-discovery-error aria-busy={retrying} className="space-y-2 rounded-xl border p-4">
    <p role="status">{unavailable}</p>
-   <button type="button" className="rounded-md border px-3 py-2" onClick={()=>retryDiscovery.current?.()}>{retryLabel}</button>
+   <button type="button" className="rounded-md border px-3 py-2 aria-disabled:opacity-50" aria-disabled={retrying} onClick={()=>retryDiscovery.current?.()}>{retryLabel}</button>
   </div>}
   {(scope||endedReceipts)&&priorCheck?.items===null&&<div data-no-translate>
    <p id={priorTenderHelp} role="status">{priorTenderUnavailable[locale]}</p>

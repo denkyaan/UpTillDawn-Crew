@@ -1,3 +1,4 @@
+import {confirmRosterAction,readRosterReview} from "@/lib/administration/roster-action-receipt"
 import {administrationPageAccess} from "@/lib/administration/page-access"
 import {canOpenAdminWorkflow,type WorkflowWorkspace} from "@/lib/administration/admin-workflow-scope"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
@@ -8,6 +9,8 @@ import Link from "next/link"
 import { requestUiLocale } from "@/lib/server-locale"
 import { parseBrusselsRosterTime } from "@/lib/administration/roster-local-time"
 import {readCompleteRowPages} from "@/lib/complete-row-pages"
+import {confirmedRosterRows,rosterProposalRow,rosterShiftRow,rosterStaffRow,rosterWorkplaceRow} from "@/lib/administration/roster-read-rows"
+import {withRequestDeadline} from "@/lib/request-deadline"
 const route="/portals/administration/rosters"
 const adminRoute="/admin/management/rosters"
 const proposalPageSize=100
@@ -32,8 +35,7 @@ async function createProposal(form:FormData){
  if(details.length>2000)throw new Error("Roster details too long")
  const startAt=parseBrusselsRosterTime(start),endAt=parseBrusselsRosterTime(end)
  if(endAt<=startAt)throw new Error("Invalid roster time range")
- const {error}=await (db as unknown as SupabaseClient).rpc("upt_admin_roster_create",{p_event:event,p_title:title,p_details:details,p_start:startAt.toISOString(),p_end:endAt.toISOString()})
- if(error)throw new Error("Roster proposal could not be created")
+ await confirmRosterAction(()=>(db as unknown as SupabaseClient).rpc("upt_admin_roster_create",{p_event:event,p_title:title,p_details:details,p_start:startAt.toISOString(),p_end:endAt.toISOString()}),"create","Roster proposal could not be created")
  revalidatePath(route)
  revalidatePath(adminRoute)
 }
@@ -49,8 +51,7 @@ async function shiftAction(form:FormData){
  if(rpc==="upt_admin_roster_apply"&&!user.realIsAdmin&&!user.isOwner)throw new Error("Admin required")
  if(rpc==="upt_admin_roster_target"&&!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(shift))throw new Error("Invalid shift identifier")
  const args=rpc==="upt_admin_roster_target"?{p_id:id,p_shift:shift}:{p_id:id}
- const {error}=await (db as unknown as SupabaseClient).rpc(rpc,args)
- if(error)throw new Error("Roster shift action failed")
+ await confirmRosterAction(()=>(db as unknown as SupabaseClient).rpc(rpc,args),"transition","Roster shift action failed")
  revalidatePath(route)
  revalidatePath(adminRoute)
 }
@@ -66,11 +67,10 @@ async function planNewShift(form:FormData){
  const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
  if(![id,workplace,staff].every(value=>uuid.test(value))||
   !role||role.length>200||!["event","setup","breakdown"].includes(kind))throw Error("Invalid roster assignment")
- const {error}=await (db as unknown as SupabaseClient).rpc("upt_admin_roster_plan_new",{
+ await confirmRosterAction(()=>(db as unknown as SupabaseClient).rpc("upt_admin_roster_plan_new",{
   p_id:id,p_workplace:workplace,p_user:staff,p_role_name:role,
   p_shift_kind:kind,p_overlap_allowed:overlap
- })
- if(error)throw Error("New shift proposal could not be prepared")
+ }),"transition","New shift proposal could not be prepared")
  revalidatePath(route)
  revalidatePath(adminRoute)
 }
@@ -85,12 +85,12 @@ async function changeStatus(form:FormData){
  if(note.length>2000||(action==="reject"&&!note))throw new Error("Rejection requires a reason")
  if(action!=="submit"&&!user.realIsAdmin&&!user.isOwner)throw new Error("Admin required for roster review")
  if(action!=="submit"){
-  const {data:proposal,error:lookupError}=await (db as unknown as SupabaseClient).from("admin_roster_proposals").select("created_by,status").eq("id",id).maybeSingle()
-  if(lookupError||!proposal||proposal.status!=="submitted")throw new Error("Roster is not awaiting review")
+  const {data:proposal}=await readRosterReview(signal=>(db as unknown as SupabaseClient)
+   .from("admin_roster_proposals").select("id,created_by,status").eq("id",id).retry(false).abortSignal(signal).maybeSingle())
+  if(proposal?.id!==id||typeof proposal.created_by!=="string"||!proposal.created_by||proposal.status!=="submitted")throw new Error("Roster is not awaiting review")
   if(proposal.created_by===user.id)throw new Error("Roster creator cannot review their own proposal")
  }
- const result=action==="submit"?await (db as unknown as SupabaseClient).rpc("upt_admin_roster_submit",{p_id:id}):await (db as unknown as SupabaseClient).rpc("upt_admin_roster_review",{p_id:id,p_approve:action==="approve",p_note:note})
- if(result.error)throw new Error("Roster transition failed")
+ await confirmRosterAction(()=>action==="submit"?(db as unknown as SupabaseClient).rpc("upt_admin_roster_submit",{p_id:id}):(db as unknown as SupabaseClient).rpc("upt_admin_roster_review",{p_id:id,p_approve:action==="approve",p_note:note}),"transition","Roster transition failed")
  revalidatePath(route)
  revalidatePath(adminRoute)
 }
@@ -135,29 +135,37 @@ export default async function RostersPage({workspace="administration",searchPara
   de:['Dienstplanvorschläge durchblättern','Zurück','Weiter','Seite','Keine Vorschläge auf dieser Seite.'],
  }[locale]
  const timeLabel=(iso:string)=>new Intl.DateTimeFormat(locale,{timeZone:"Europe/Brussels",dateStyle:"short",timeStyle:"short"}).format(new Date(iso))
+ const rosterDb=db as unknown as SupabaseClient
+ const read=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>withRequestDeadline(6200,load)
+ const unavailable={data:null,error:true,count:null} as const
  const [events,proposals,shifts,staff,workplaces]=await Promise.all([
-  readCompleteRowPages((from,to)=>db.from("events").select("id,name",{count:"exact"}).order("id").range(from,to),row=>row?.id).catch(()=>null),
-  (db as unknown as SupabaseClient).from("admin_roster_proposals")
+  read(signal=>readCompleteRowPages((from,to)=>{
+   signal.throwIfAborted()
+   return db.from("events").select("id,name",{count:"exact"}).order("id").range(from,to).retry(false).abortSignal(signal)
+  },row=>row?.id)).catch(()=>null),
+  read(signal=>rosterDb.from("admin_roster_proposals")
    .select("id,title,details,status,proposed_start,proposed_end,created_by,review_note,event_id,target_shift_id,applied_at,plan_kind,planned_user_id,planned_workplace_id,planned_role_name,planned_shift_kind,planned_overlap_allowed,created_shift_id",{count:"exact"})
-   .order("created_at",{ascending:false}).order("id",{ascending:false}).range(first,first+proposalPageSize-1),
-  (db as unknown as SupabaseClient).rpc("upt_admin_roster_shift_options"),
-  (db as unknown as SupabaseClient).rpc("upt_admin_roster_staff_options"),
-  (db as unknown as SupabaseClient).rpc("upt_admin_roster_workplace_options")
+   .order("created_at",{ascending:false}).order("id",{ascending:false}).range(first,first+proposalPageSize-1)
+   .retry(false).abortSignal(signal)).catch(()=>unavailable),
+  read(signal=>rosterDb.rpc("upt_admin_roster_shift_options").retry(false).abortSignal(signal)).catch(()=>unavailable),
+  read(signal=>rosterDb.rpc("upt_admin_roster_staff_options").retry(false).abortSignal(signal)).catch(()=>unavailable),
+  read(signal=>rosterDb.rpc("upt_admin_roster_workplace_options").retry(false).abortSignal(signal)).catch(()=>unavailable),
  ])
  const eventNameOrder=new Intl.Collator(locale)
  const availableEvents=events?.every(event=>typeof event.name==='string')?events.sort((a,b)=>eventNameOrder.compare(a.name,b.name)):null
- const proposalsFailed=Boolean(proposals.error)||!Array.isArray(proposals.data)
- const previousPage=proposals.data?.length?page-1:1
- const hasNext=page<maxPage&&!proposalsFailed&&(typeof proposals.count==="number"
+ const rosterProposals=confirmedRosterRows(proposals,rosterProposalRow)
+ const previousPage=rosterProposals?.length?page-1:1
+ const hasNext=page<maxPage&&rosterProposals!==null&&(typeof proposals.count==="number"
   ?first+proposalPageSize<proposals.count
-  :proposals.data?.length===proposalPageSize)
- const shiftsFailed=Boolean(shifts.error)||!Array.isArray(shifts.data)
- const staffFailed=Boolean(staff.error)||!Array.isArray(staff.data)
- const workplacesFailed=Boolean(workplaces.error)||!Array.isArray(workplaces.data)
- const candidatesFailed=staffFailed||workplacesFailed
- const rosterShifts=(shiftsFailed?[]:shifts.data) as {id:string;event_id:string;scheduled_start:string;scheduled_end:string}[]
- const rosterStaff=(staffFailed?[]:staff.data) as {user_id:string;event_id:string;full_name:string}[]
- const rosterWorkplaces=(workplacesFailed?[]:workplaces.data) as {workplace_id:string;event_id:string;name:string}[]
+  :rosterProposals.length===proposalPageSize)
+ const confirmedShifts=confirmedRosterRows(shifts,rosterShiftRow)
+ const confirmedStaff=confirmedRosterRows(staff,rosterStaffRow)
+ const confirmedWorkplaces=confirmedRosterRows(workplaces,rosterWorkplaceRow)
+ const shiftsFailed=confirmedShifts===null
+ const candidatesFailed=confirmedStaff===null||confirmedWorkplaces===null
+ const rosterShifts=confirmedShifts??[]
+ const rosterStaff=confirmedStaff??[]
+ const rosterWorkplaces=confirmedWorkplaces??[]
  return <main className="mx-auto w-full max-w-5xl space-y-5 p-4 sm:p-6">
   <header><h1 className="text-2xl font-bold">{l.heading}</h1><p className="mt-2 text-sm text-muted-foreground">{l.intro}</p></header>
   {availableEvents===null?<div className="space-y-2 rounded-lg border p-3"><p role="alert">{availabilityCopy.events}</p><a className="underline" href="">{availabilityCopy.retry}</a></div>:
@@ -172,9 +180,9 @@ export default async function RostersPage({workspace="administration",searchPara
    <button disabled={!availableEvents?.length} className="rounded-xl bg-violet-600 px-4 py-3 font-semibold text-white sm:col-span-2">{l.create}</button>
   </form>
   <section className="space-y-3">
-   {(proposalsFailed||shiftsFailed||candidatesFailed)&&<div className="space-y-2 rounded-lg border p-3 text-sm" data-no-translate>
+   {(rosterProposals===null||shiftsFailed||candidatesFailed)&&<div className="space-y-2 rounded-lg border p-3 text-sm" data-no-translate>
     <div role="alert">
-     {proposalsFailed&&<p>{readCopy[0]}</p>}
+     {rosterProposals===null&&<p>{readCopy[0]}</p>}
      {shiftsFailed&&<p>{l.shiftsError}</p>}
      {candidatesFailed&&<p>{readCopy[1]}</p>}
     </div>
@@ -185,7 +193,7 @@ export default async function RostersPage({workspace="administration",searchPara
     <span aria-current="page">{pagination[3]} {page}</span>
     {hasNext&&<Link prefetch={false} className="rounded border px-3 py-2" href={pageHref(page+1)}>{pagination[2]}</Link>}
    </nav>}
-   {proposalsFailed?null:!proposals.data?.length?<p>{page>1?pagination[4]:l.empty}</p>:proposals.data.map(p=>{
+   {rosterProposals===null?null:!rosterProposals.length?<p>{page>1?pagination[4]:l.empty}</p>:rosterProposals.map(p=>{
    const available=rosterShifts.filter(shift=>shift.event_id===p.event_id)
    const chosen=available.find(shift=>shift.id===p.target_shift_id)
    const staffFor=rosterStaff.filter(person=>person.event_id===p.event_id)

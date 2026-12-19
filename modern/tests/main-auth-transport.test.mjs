@@ -121,3 +121,10 @@ test("malformed and ambiguous callback locations fail closed before cookie relay
   assert.equal(response.status,502,location);assert.equal(response.headers.get("set-cookie"),null)
  }
 })
+
+test('legacy header adapters preserve a legitimate auth response with no cookie update',()=>{
+ const headers=new Headers({'Content-Type':'application/json'})
+ Object.defineProperty(headers,'getSetCookie',{value:undefined})
+ Object.defineProperty(headers,'getAll',{value:undefined})
+ assert.deepEqual(authResponseCookies(headers),[])
+})

@@ -6,10 +6,11 @@ import { EventDocumentsView, loadInventoryDocuments } from '@/components/crew/ev
 import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import { WorkplaceInventoryMaterials, type WorkplaceInventoryMaterial } from '@/components/crew/workplace-inventory-materials'
 import { requestUiLocale } from '@/lib/server-locale'
+import { withRequestDeadline } from '@/lib/request-deadline'
+import {confirmInventoryMaterialRows,joinInventoryWorkplaceEvents} from '@/lib/crew/inventory-event-join'
 import {
+  CatalogReadRetry,
   WorkplaceCatalogInventory,
-  type CatalogItem,
-  type CatalogWorkplace,
 } from '@/components/crew/workplace-catalog-inventory'
 
 export const dynamic='force-dynamic'
@@ -35,82 +36,52 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
 
   const s=await createClient()
 
-  let catalogWorkplaces:CatalogWorkplace[]=[]
-  let catalogItems:CatalogItem[]=[]
-  let catalogLoadError=false
+  const catalogReads=isAdmin?Promise.all([
+    withRequestDeadline(3400,signal=>s.from('workplace_catalog')
+      .select('id,name,description,sort_order,is_active,minimum_staff,target_staff,maximum_staff')
+      .order('sort_order').order('name').abortSignal(signal)).catch(()=>null),
+    withRequestDeadline(3400,signal=>s.from('workplace_catalog_items')
+      .select('id,catalog_workplace_id,name,category,default_quantity,is_active')
+      .order('category').order('name').abortSignal(signal)).catch(()=>null),
+  ]):null
+  const readInventory=<T,>(query:(signal:AbortSignal)=>PromiseLike<T>)=>
+    withRequestDeadline(3400,query).catch(()=>null)
   let workplaceLoadError=false
-  let materialLoadError=false
-  if(isAdmin){
-    const [{data:catalog,error:catalogError},{data:items,error:itemError}]=await Promise.all([
-      s.from('workplace_catalog')
-        .select('id,name,description,sort_order,is_active,minimum_staff,target_staff,maximum_staff')
-        .order('sort_order')
-        .order('name'),
-      s.from('workplace_catalog_items')
-        .select('id,catalog_workplace_id,name,category,default_quantity,is_active')
-        .order('category')
-        .order('name'),
+  let allowedWorkplaces:string[]|null=null
+  if(!isAdmin){
+    const [shifts,responsibility]=await Promise.all([
+      readInventory(signal=>s.from('shifts').select('event_id,workplace_id').eq('user_id',current.id)
+        .neq('status','cancelled').neq('response_status','declined').abortSignal(signal)),
+      readInventory(signal=>s.from('responsible_assignments').select('event_id,workplace_id')
+        .eq('user_id',current.id).abortSignal(signal)),
     ])
-    catalogLoadError=Boolean(catalogError||itemError)
-    catalogWorkplaces=(catalog||[]) as CatalogWorkplace[]
-    catalogItems=(items||[]) as CatalogItem[]
-  }
-
-  let workplaces:Workplace[]=[]
-  if(isAdmin){
-    // Fetch workplaces and events separately. The embedded PostgREST relation
-    // can fail independently (schema-cache/relation ambiguity) and used to
-    // surface a false amber load error even when both tables were available.
-    const {data:workplaceRows,error:workplaceError}=await s
-      .from('workplaces')
-      .select('id,event_id,name,is_active')
-      .eq('is_active',true)
-      .order('name')
-    workplaceLoadError=Boolean(workplaceError)
-    if(!workplaceError&&workplaceRows?.length){
-      const eventIds=[...new Set(workplaceRows.map(row=>row.event_id))]
-      const {data:eventRows,error:eventError}=await s
-        .from('events')
-        .select('id,name,status,end_at')
-        .in('id',eventIds)
-      workplaceLoadError=Boolean(eventError)
-      if(!eventError){
-        const eventsById=new Map((eventRows||[]).map(event=>[event.id,event]))
-        workplaces=workplaceRows.map(row=>({
-          ...row,
-          events:eventsById.get(row.event_id)||null,
-        })) as Workplace[]
-      }
-    }
-  }else{
-    const [{data:shiftRows},{data:responsibleRows}]=await Promise.all([
-      s.from('shifts').select('event_id,workplace_id').eq('user_id',current.id).neq('status','cancelled').neq('response_status','declined'),
-      s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',current.id),
-    ])
-    const workplaceIds=[...new Set([
+    const usable=(result:typeof shifts|typeof responsibility)=>
+      result&&!result.error&&Array.isArray(result.data)?result.data:null
+    const shiftRows=usable(shifts),responsibleRows=usable(responsibility)
+    workplaceLoadError=!shiftRows||!responsibleRows
+    allowedWorkplaces=[...new Set([
       ...(shiftRows||[]).map(row=>row.workplace_id),
       ...(responsibleRows||[]).map(row=>row.workplace_id),
     ])]
-    if(workplaceIds.length){
-      const {data:workplaceRows,error:workplaceError}=await s
-        .from('workplaces')
-        .select('id,event_id,name,is_active')
-        .in('id',workplaceIds)
-        .eq('is_active',true)
-        .order('name')
-      workplaceLoadError=Boolean(workplaceError)
-      if(!workplaceError&&workplaceRows?.length){
-        const eventIds=[...new Set(workplaceRows.map(row=>row.event_id))]
-        const {data:eventRows,error:eventError}=await s
-          .from('events')
-          .select('id,name,status,end_at')
-          .in('id',eventIds)
-        workplaceLoadError=Boolean(eventError)
-        const eventsById=new Map((eventRows||[]).map(event=>[event.id,event]))
-        workplaces=workplaceRows.map(row=>({
-          ...row,
-          events:eventsById.get(row.event_id)||null,
-        })) as Workplace[]
+  }
+
+  let workplaces:Workplace[]=[]
+  if(isAdmin||allowedWorkplaces?.length){
+    const result=await readInventory(signal=>{
+      const query=s.from('workplaces').select('id,event_id,name,is_active').eq('is_active',true)
+      return (allowedWorkplaces?query.in('id',allowedWorkplaces):query).order('name').abortSignal(signal)
+    })
+    if(result?.error||!Array.isArray(result?.data)){
+      workplaceLoadError=true
+    }else if(result.data.length){
+      const ids=[...new Set(result.data.map(row=>row.event_id))]
+      const events=await readInventory(signal=>s.from('events').select('id,name,status,end_at').in('id',ids).abortSignal(signal))
+      if(events?.error||!Array.isArray(events?.data)){
+        workplaceLoadError=true
+      }else{
+        const joined=joinInventoryWorkplaceEvents(result.data,events.data)
+        workplaces=joined.rows
+        workplaceLoadError=workplaceLoadError||joined.incomplete
       }
     }
   }
@@ -123,19 +94,22 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
       return Number(bSelected)-Number(aSelected)||a.name.localeCompare(b.name,'nl')
     })
   const workplaceIds=visible.map(workplace=>workplace.id)
-  const [materialResult,documentPanels]=await Promise.all([
+  const [materialResult,documentPanels,catalog]=await Promise.all([
     workplaceIds.length
-    ? s.from('inventory_items')
+    ? readInventory(signal=>s.from('inventory_items')
         .select('id,workplace_id,name,category,total_quantity,available_quantity,issued_quantity,damaged_quantity,missing_quantity,item_kind,asset_code,barcode,serial_number')
         .in('workplace_id',workplaceIds)
         .eq('is_active',true)
         .order('category')
-        .order('name')
+        .order('name').abortSignal(signal))
     : {data:[],error:null},
     loadInventoryDocuments(visible),
+    catalogReads,
   ])
-  materialLoadError=Boolean(materialResult.error)
-  const materials=(materialResult.data||[]) as WorkplaceInventoryMaterial[]
+  const catalogLoadError=catalog?.some(result=>result?.error||!Array.isArray(result?.data))
+  const materialRows=materialResult?.error?null:confirmInventoryMaterialRows(materialResult?.data,workplaceIds)
+  const materialLoadError=materialRows===null
+  const materials=(materialRows??[]) as WorkplaceInventoryMaterial[]
 
 
   return <main className="space-y-6 p-4 pb-28 md:p-8">
@@ -153,14 +127,16 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
       </Link>}
     </div>
 
-    {catalogLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Standaardinventaris kon tijdelijk niet volledig worden geladen. Vernieuw de pagina om opnieuw te proberen.</p>}
-    {workplaceLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Eventwerkplekken konden tijdelijk niet volledig worden geladen.</p>}
-    {materialLoadError&&<p className="rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-600">Materialen konden tijdelijk niet volledig worden geladen.</p>}
+
+    {workplaceLoadError&&<CatalogReadRetry section="workplaces" description="Eventwerkplekken konden tijdelijk niet volledig worden geladen."/>}
+    {materialLoadError&&<CatalogReadRetry section="materials" description="Materialen konden tijdelijk niet volledig worden geladen."/>}
 
     {isAdmin&&<PlatformAiAssistant contextKey="inventory" contextLabel="Inventory"/>}
-    {isAdmin&&<WorkplaceCatalogInventory workplaces={catalogWorkplaces} items={catalogItems}/>} 
+    {catalog&&(catalogLoadError
+      ?<CatalogReadRetry description="Standaardinventaris kon tijdelijk niet volledig worden geladen. Vernieuw de pagina om opnieuw te proberen."/>
+      :<WorkplaceCatalogInventory locale={locale} workplaces={catalog[0]?.data??[]} items={catalog[1]?.data??[]}/>)}
 
-    {!visible.length&&<p className="rounded-2xl border p-5 text-muted-foreground">
+    {!workplaceLoadError&&!visible.length&&<p className="rounded-2xl border p-5 text-muted-foreground">
       {isAdmin
         ? 'Nog geen evenementwerkplekken. De standaardwerkplekken hierboven blijven altijd beschikbaar en worden automatisch naar nieuwe evenementen gekopieerd.'
         : 'Geen toegewezen werkplek met inventaris beschikbaar.'}
@@ -172,14 +148,14 @@ export default async function InventoryPage({searchParams}:{searchParams?:Promis
         <p className="text-sm text-muted-foreground">{workplace.events?.name}</p>
       </div>
 
-      <WorkplaceInventoryMaterials
+      {!materialLoadError&&<WorkplaceInventoryMaterials
         workplaceId={workplace.id}
         workplaceName={workplace.name}
         materials={materials.filter(item=>item.workplace_id===workplace.id)}
         isAdmin={isAdmin}
         isResponsible={isResponsible}
         locale={locale}
-      />
+      />}
 
       <EventDocumentsView
         loaded={documentPanels.get(workplace.id)!}

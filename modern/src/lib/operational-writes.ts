@@ -52,7 +52,7 @@ export async function sendOwnChatMessage(input:{
   p_operation:input.operationId,p_channel:input.channelId,p_body:body,
   p_reply_to:input.replyTo||undefined,p_mention_ids:[],
  })
- if(error||typeof data!=="string")throw new Error("chat_send_rejected")
+ if(error||typeof data!=="string"||!UUID.test(data))throw new Error("chat_send_rejected")
  return data
 }
 export async function markOwnChatRead(channelId:string):Promise<void>{

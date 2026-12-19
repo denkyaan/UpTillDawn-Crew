@@ -94,6 +94,17 @@ test('esbuild route-group paths map to exact original source, not a lookalike or
  assert.throws(()=>exactMappedLocations({...opts,tracked:['app/(auth)/operations/operations-client.tsx']}),/MISSING_SOURCE/)
 })
 
+test('esbuild dynamic route paths map to exact original source, not a lookalike or stale file',()=>{
+ const source='app/(app)/login/[portal]/page.tsx'
+ const relative='../app/%28app%29/login/%5Bportal%5D/page.tsx'
+ const opts={root:'/project',bundleText:'xy',mapFile:'/project/local/bundle.js.map',tracked:[source],
+  mapText:JSON.stringify({version:3,sources:[relative],sourcesContent:['ab'],names:[],mappings:'AAAA,CAAC'}),
+  loadSource:path=>{assert.equal(path,source);return 'ab'}}
+ assert.deepEqual(exactMappedLocations(opts).locations.map(row=>row.file),[source,source])
+ assert.throws(()=>exactMappedLocations({...opts,loadSource:()=> 'different'}),/STALE_MAP/)
+ assert.throws(()=>exactMappedLocations({...opts,tracked:['app/(app)/login/portal/page.tsx']}),/MISSING_SOURCE/)
+})
+
 test('the exact captured bundle can explicitly record a mapped file with zero hits',async()=>{
  const root=mkdtempSync(join(tmpdir(),'upt-browser-zero-'))
  try{
@@ -120,7 +131,13 @@ test('the exact captured bundle can explicitly record a mapped file with zero hi
   assert.throws(()=>permitted.write(),/NO_EXECUTION/)
   entries=[{...script,functions:[]}]
   await assert.rejects(permitted.finish(page),/INVALID_CAPTURE/)
-  entries=[script]
+  const withoutSource={url:script.url,functions:[{ranges:[{startOffset:0,endOffset:3,count:7}]}]}
+  entries=[withoutSource]
+  await assert.rejects(permitted.finish(page),/WRONG_BUNDLE/)
+  entries=[withoutSource,script,{...script,source:'abd'}]
+  await assert.rejects(permitted.finish(page),/WRONG_BUNDLE/)
+  entries=[withoutSource,script]
+  // The byte-matched entry hits nothing; the unverified entry must not add hits.
   await strict.finish(page)
   assert.throws(()=>strict.write(),/NO_EXECUTION/)
   await permitted.finish(page)

@@ -8,8 +8,9 @@ test('non-owner Maker and God Mode requests fail closed before server component 
  assert.match(source,/const makerRoute = pathname === '\/maker-mode'/)
  assert.match(source,/pathname === '\/god-mode' \|\| pathname\.startsWith\('\/god-mode\/'\)/)
  assert.match(source,/const authenticated = !claimsError && typeof verified\?\.claims\?\.sub === 'string'/)
- assert.match(source,/if \(authenticated && makerRoute\) \{[\s\S]*?rpc\('upt_current_is_owner'\)/)
- assert.match(source,/if \(ownerError \|\| isOwner !== true\) \{[\s\S]*?url\.pathname = '\/unauthorized'/)
+ assert.match(source,/if \(authenticated && makerRoute\) \{[\s\S]*?readPermission\('upt_current_is_owner'\)/)
+ assert.match(source,/if \(ownerError\) return authzUnavailable\(\)/)
+ assert.match(source,/if \(isOwner !== true\) \{[\s\S]*?url\.pathname = '\/unauthorized'/)
  assert.match(source,/supabaseResponse\.cookies\.getAll\(\)\.forEach\(cookie => response\.cookies\.set\(cookie\)\)/)
 })
 

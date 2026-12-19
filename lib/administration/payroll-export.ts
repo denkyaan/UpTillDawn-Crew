@@ -19,10 +19,12 @@ function exactUtcTimestamp(value:string):number {
 }
 export type PayrollRow={session_id:string;event_id:string;event_name:string;user_id:string;full_name:string|null;timesheet_status:string;started_at:string;ended_at:string;gross_seconds:number|string;break_seconds:number|string;net_seconds:number|string}
 /** Approved recorded time for payroll review; never infers wages or statutory overtime. */
-export function payrollCsv(rows:readonly PayrollRow[]):string{
+export function payrollCsv(rows:readonly PayrollRow[],expectedEventId?:string):string{
+ const expectedEvent=expectedEventId?.toLowerCase()
  const seen=new Set<string>()
  const output:unknown[][]=[['Session ID','Event ID','Event','User ID','Name','Timesheet status','Start UTC','End UTC','Gross seconds','Break seconds','Net seconds','Net hours']]
  for(const row of rows){
+  if(expectedEvent!==undefined&&(typeof row.event_id!=='string'||row.event_id.toLowerCase()!==expectedEvent))throw Error('Invalid approved payroll row')
   const gross=exactSeconds(row.gross_seconds),pause=exactSeconds(row.break_seconds),net=exactSeconds(row.net_seconds)
   const start=exactUtcTimestamp(row.started_at),end=exactUtcTimestamp(row.ended_at)
   if(!row.session_id?.trim()||!row.event_id?.trim()||!row.user_id?.trim()||!row.event_name?.trim()||seen.has(row.session_id)||!['approved','locked'].includes(row.timesheet_status)||![gross,pause,net].every(v=>Number.isSafeInteger(v)&&v>=0)||!Number.isFinite(start)||!Number.isFinite(end)||end<start||!Number.isSafeInteger((end-start)/1000)||gross-pause!==net||(end-start)/1000!==gross)throw Error('Invalid approved payroll row')

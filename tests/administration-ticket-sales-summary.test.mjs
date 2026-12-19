@@ -14,6 +14,15 @@ test('rejects invalid RPC shapes and oversized datasets',()=>{
  assert.equal(validateTicketSalesSummary(Array.from({length:10001},()=>row())),false)
 })
 
+test('a ticket report must contain one subtotal per event and exact source',()=>{
+ const first=row()
+ const otherEvent=row({event_id:'123e4567-e89b-42d3-a456-426614174001'})
+ assert.equal(validateTicketSalesSummary([first,otherEvent,row({source:'sumup'})]),true)
+ for(const duplicate of [row(),row({gross_cents:'4000'}),row({event_id:first.event_id.toUpperCase()})]){
+  assert.equal(validateTicketSalesSummary([first,otherEvent,duplicate]),false)
+ }
+})
+
 test('aggregates multiple event channels without floating point rounding',()=>{
  const rows=[row({gross_cents:'9007199254740991',quantity:'2'}),row({gross_cents:'9007199254740991',quantity:'3'})]
  const totals=ticketSalesTotals(rows)

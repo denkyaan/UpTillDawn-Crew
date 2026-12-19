@@ -4,6 +4,30 @@ export type ProviderEventMapping={provider:Provider;externalEventId:string;event
 export type MappingResult={mappings:ProviderEventMapping[];errors:string[]}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const external=/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/
+export type ProviderMappingRow={id:string;provider:Provider;external_event_id:string;event_id:string;enabled:boolean}
+
+function isProviderMappingRow(value:unknown):value is ProviderMappingRow{
+ if(!value||typeof value!=='object'||Array.isArray(value))return false
+ const row=value as Record<string,unknown>
+ return typeof row.id==='string'&&uuid.test(row.id)&&
+  (row.provider==='eventix'||row.provider==='sumup'||row.provider==='eventpay')&&
+  typeof row.external_event_id==='string'&&external.test(row.external_event_id)&&
+  typeof row.event_id==='string'&&uuid.test(row.event_id)&&typeof row.enabled==='boolean'
+}
+
+export function readProviderMappingRows(value:unknown):ProviderMappingRow[]|null{
+ if(!Array.isArray(value))return null
+ const rows:ProviderMappingRow[]=[],seen=new Set<string>()
+ for(const row of value){
+  if(!isProviderMappingRow(row))return null
+  const id=row.id.toLowerCase()
+  if(seen.has(id))return null
+  seen.add(id)
+  rows.push(row)
+ }
+ return rows
+}
+
 /** Reject ambiguous mappings; never guess an internal event from a name or date. */
 export function validateProviderEventMappings(input:readonly ProviderEventMapping[]):MappingResult{
  const mappings:ProviderEventMapping[]=[],errors:string[]=[]
@@ -26,4 +50,17 @@ export function validateProviderEventMappings(input:readonly ProviderEventMappin
 export function resolveProviderEvent(provider:Provider,externalEventId:string,mappings:readonly ProviderEventMapping[]):string|null{
  const matches=mappings.filter(m=>m.enabled&&m.provider===provider&&m.externalEventId===externalEventId&&uuid.test(m.eventId))
  return matches.length===1?matches[0].eventId:null
+}
+
+export function confirmsProviderMappingCreation(value:unknown,expected:ProviderEventMapping):boolean{
+ if(!value||typeof value!=='object'||Array.isArray(value))return false
+ const row=value as Record<string,unknown>
+ return typeof row.id==='string'&&uuid.test(row.id)&&row.provider===expected.provider&&
+  row.external_event_id===expected.externalEventId&&typeof row.event_id==='string'&&
+  row.event_id.toLowerCase()===expected.eventId.toLowerCase()&&row.enabled===false
+}
+export function confirmsProviderMappingUpdate(value:unknown,id:string,enabled:boolean):boolean{
+ if(!value||typeof value!=='object'||Array.isArray(value))return false
+ const row=value as Record<string,unknown>
+ return typeof row.id==='string'&&uuid.test(row.id)&&row.id.toLowerCase()===id.toLowerCase()&&row.enabled===enabled
 }

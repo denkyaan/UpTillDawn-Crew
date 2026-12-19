@@ -1,5 +1,8 @@
+import {GOD_SESSION_UNAVAILABLE,SIGNED_ACCESS_UNAVAILABLE} from '../../../lib/god-session-check.ts'
+import {withRequestDeadline} from '../../../lib/request-deadline.ts'
+import {readStrictJson} from '../../../lib/strict-json-body.ts'
 import type {ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
-import {canImportBriefing} from '../../../lib/briefing-session.ts'
+import {briefingAccessUnavailable,readBriefingAccess} from '../../../lib/briefing-session.ts'
 import {Hono} from "hono"
 import {originalApiAllowed} from "./main-source.ts"
 import {sourceReadSession,attachSourceCookies,pushConfigResponse} from "./native-main-reads.ts"
@@ -50,6 +53,7 @@ import {nativeOriginalAdministrationOcr} from "./native-original-administration-
 import {nativeOriginalViewData} from "./native-original-view-data.ts"
 import {nativeMainOcrDiagnostic} from "./native-original-ocr-diagnostic.ts"
 import {nativeGodPreviewRolePost,nativeGodRulesPost} from "./native-maker-writes.ts"
+import {isGodLogSnapshot} from "../../../lib/god-log-snapshot.ts"
 import {makerObservabilityResponse} from "./native-maker-observability.ts"
 import {nativeMakerStudioReadResponse} from "./native-maker-studio-reads.ts"
 import {nativeIntegrationsSummary} from "./native-integration-read.ts"
@@ -66,7 +70,7 @@ import {nativeFinanceExportResponse} from "./native-finance-export.ts"
 import {nativeGuestlistImport,type GuestlistAI} from "./native-original-guestlist.ts"
 import {nativeSalesXlsx,nativeWorkSessionsXlsx} from "./native-original-xlsx-exports.ts"
 import {nativeOriginalProviderOAuth,nativeOriginalWeeztixOAuth} from "./native-original-provider-oauth.ts"
-import {nativePortalSwitchResponse,nativeFacebookEventResponse,nativeGeoapifyAutocompleteResponse} from "./native-standalone-routes.ts"
+import {nativePortalSwitchResponse,portalSwitchUnavailable,nativeFacebookEventResponse,nativeGeoapifyAutocompleteResponse} from "./native-standalone-routes.ts"
 
 import {nativeStaffRegister,type NativeStaffRegisterEnvironment} from "./native-staff-register.ts"
 import {inactivePreviewDenial,type InactivePreviewEnvironment} from "./native-preview-read-only.ts"
@@ -116,8 +120,8 @@ app.get("/api/v1/health",c=>{
  * original user-scoped RPC access; do not invoke the legacy Next Worker. */
 app.get("/api/push/config",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:actor.status===401?"Aanmelden vereist.":"Push is nog niet geconfigureerd."},actor.status)
- return attachSourceCookies(await pushConfigResponse(actor.db),actor)
+ if(!actor.ok)return c.json({error:actor.status===401?"Aanmelden vereist.":SIGNED_ACCESS_UNAVAILABLE},actor.status,{"Cache-Control":"no-store"})
+ return attachSourceCookies(await pushConfigResponse(actor.db,c.req.raw.signal),actor)
 })
 
 // The original source serializers, RLS and permission RPCs are reused.
@@ -134,7 +138,7 @@ for(const [path,kind] of [
   if(!actor.ok)return c.json({error:kind==="payroll"?"access_denied":"forbidden"},actor.status)
   return attachSourceCookies(await administrationCsvResponse(
    actor.db as unknown as AdminExportDb,kind,
-   new URL(c.req.url).searchParams.get("event")),actor)
+   new URL(c.req.url).searchParams.get("event"),c.req.raw.signal),actor)
  })
 }
 for(const [path,kind] of [
@@ -146,8 +150,14 @@ for(const [path,kind] of [
   if(!actor.ok)return c.json({error:"access_denied"},actor.status)
   return attachSourceCookies(await administrationReportResponse(
    actor.db as unknown as import("@supabase/supabase-js").SupabaseClient,
-   kind as AdminReportKind,c.req.url),actor)
+   kind as AdminReportKind,c.req.url,c.req.raw.signal),actor)
  })
+}
+
+// A failed session lookup is retryable; only confirmed denial asks for sign-in.
+function godSourceSessionError(status:401|503){
+ return Response.json({error:status===401?"Meld opnieuw aan bij God Mode.":GOD_SESSION_UNAVAILABLE},
+  {status,headers:{"Cache-Control":"no-store"}})
 }
 
 // Owner-only God Mode reads and user error-report status no longer invoke
@@ -159,7 +169,7 @@ for(const path of [
 ] as const){
  app.get(path,async c=>{
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await makerReadResponse(
    actor.db as unknown as ReadDb,c.req.raw,actor.cookieHeader,path as GodReadPath),actor)
  })
@@ -170,7 +180,7 @@ for(const path of [
 for(const path of ["/api/god/logs","/api/god/platform-logs","/api/god/cloudflare-logs"] as const){
  app.get(path,async c=>{
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await makerObservabilityResponse(
    actor.db,c.req.raw,actor.cookieHeader,c.env,path
   ),actor)
@@ -182,7 +192,7 @@ for(const path of ["/api/god/logs","/api/god/platform-logs","/api/god/cloudflare
 for(const path of ["/api/god/source","/api/god/sql","/api/god/overview"] as const){
  app.get(path,async c=>{
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await nativeMakerStudioReadResponse(
    actor.db,c.req.raw,actor.cookieHeader,c.env,path
   ),actor)
@@ -202,7 +212,7 @@ for(const [path,kind] of [
   if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
    return c.json({error:"migration_writes_disabled"},503)
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await nativeMakerBusinessResponse(
    actor.db,c.req.raw,actor.cookieHeader,c.env,kind
   ),actor)
@@ -212,7 +222,7 @@ app.delete("/api/god/connection",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+ if(!actor.ok)return godSourceSessionError(actor.status)
  return attachSourceCookies(await nativeMakerBusinessResponse(
   actor.db,c.req.raw,actor.cookieHeader,c.env,"disconnect"
  ),actor)
@@ -229,7 +239,7 @@ for(const [path,kind] of [
   if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
    return c.json({error:"migration_writes_disabled"},503)
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await (kind==="source"
    ?nativeMakerSourcePost(actor.db,c.req.raw,actor.cookieHeader,c.env)
    :nativeMakerSqlPost(actor.db,c.req.raw,actor.cookieHeader,c.env)),actor)
@@ -255,7 +265,7 @@ app.post("/api/god/text-execution",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+ if(!actor.ok)return godSourceSessionError(actor.status)
  return attachSourceCookies(await nativeMakerTextExecution(
   actor.db,c.req.raw,actor.cookieHeader,c.env,c.env.AI
  ),actor)
@@ -277,7 +287,7 @@ app.post("/api/weeztix/scan",async c=>{
 
 app.get("/api/error-reports",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Aanmelden vereist."},actor.status)
+ if(!actor.ok)return c.json({error:actor.status===401?"Aanmelden vereist.":SIGNED_ACCESS_UNAVAILABLE},actor.status,{"Cache-Control":"no-store"})
  return attachSourceCookies(await userErrorReportReadResponse(
   actor.db as unknown as ReadDb,c.req.raw),actor)
 })
@@ -315,7 +325,7 @@ for(const method of ["POST","DELETE"] as const){
 app.get("/api/administration/integrations/ponto",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
  if(!actor.ok)return c.json({error:"access_denied"},actor.status)
- return attachSourceCookies(await nativePontoGet(actor.db,c.env),actor)
+ return attachSourceCookies(await nativePontoGet(actor.db,c.env,c.req.raw.signal),actor)
 })
 app.post("/api/administration/integrations/ponto",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
@@ -383,7 +393,7 @@ app.post("/api/guestlist/import",async c=>{
 app.get("/api/uptilldawn/export",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
  if(!actor.ok)return new Response("Aanmelden vereist.",{status:actor.status})
- return attachSourceCookies(await nativeWorkSessionsXlsx(actor.db,actor.identity.id),actor)
+ return attachSourceCookies(await nativeWorkSessionsXlsx(actor.db,actor.identity.id,c.req.raw.signal),actor)
 })
 app.get("/api/uptilldawn/sales-export",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
@@ -391,9 +401,14 @@ app.get("/api/uptilldawn/sales-export",async c=>{
  return attachSourceCookies(await nativeSalesXlsx(actor.db,c.req.raw,actor.identity.id),actor)
 })
 app.get("/api/administration/finance/export",async c=>{
- const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:actor.status===401?"Unauthorized":"Service unavailable"},actor.status)
- return attachSourceCookies(await nativeFinanceExportResponse(actor.db,actor.identity),actor)
+ const request=c.req.raw
+ const headers={"Cache-Control":"private, no-store"}
+ try{return await withRequestDeadline(27_000,async signal=>{
+  const actor=await sourceReadSession(request,c.env)
+  signal.throwIfAborted()
+  if(!actor.ok)return c.json({error:actor.status===401?"Unauthorized":"Service unavailable"},actor.status,headers)
+  return attachSourceCookies(await nativeFinanceExportResponse(actor.db,actor.identity,signal),actor)
+ },request.signal)}catch{return c.json({error:"Service unavailable"},503,headers)}
 })
 app.get("/api/facebook-event",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
@@ -412,9 +427,9 @@ app.get("/api/geocode/autocomplete",async c=>{
 })
 app.get("/portals/switch/:portal",async c=>{
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return new Response(null,{status:307,headers:{
-  Location:"/login","Cache-Control":"private, no-store"
- }})
+ if(!actor.ok)return actor.status===503
+  ?portalSwitchUnavailable(c.req.raw,c.req.param("portal"))
+  :new Response(null,{status:307,headers:{Location:"/login","Cache-Control":"private, no-store"}})
  return attachSourceCookies(await nativePortalSwitchResponse(
   actor.db,actor.identity,c.req.raw,c.req.param("portal")
  ),actor)
@@ -432,9 +447,11 @@ const adminRoute=async(
   return Response.json({error:"migration_writes_disabled"},{status:503})
  const actor=await sourceReadSession(request,env)
  if(!actor.ok)return Response.json({error:"access_denied"},{status:actor.status})
- const permitted=await nativeAdministrationPermission(actor.db)
- if(permitted!==200)return attachSourceCookies(
-  Response.json({error:"access_denied"},{status:permitted}),actor)
+ // Bound authorization before dispatch so a late grant can never start the action.
+ const permitted=await withRequestDeadline(5_000,signal=>
+  nativeAdministrationPermission(actor.db,signal),request.signal).catch(()=>503)
+ if(permitted!==200||request.signal.aborted)return attachSourceCookies(
+  Response.json({error:"access_denied"},{status:request.signal.aborted?503:permitted}),actor)
  return attachSourceCookies(await execute(actor.db,actor.identity.id),actor)
 }
 // Source-preserved imports and three bounded AI assistants. All POSTs
@@ -442,37 +459,42 @@ const adminRoute=async(
 // Original artist agreements are private NON-SPA routes. A browser that
 // is not logged in is redirected to the same original login UI, not served
 // a blank static shell. Every file is authorized with signed SQL & Storage RLS.
+const artistContractUnavailable=(error="contract_read_unavailable")=>Response.json({error},{status:503,headers:{"Cache-Control":"private, no-store"}})
 const artistAgreementRoute=async(
  req:Request,env:Bindings,
- handler:(db:import("@supabase/supabase-js").SupabaseClient)=>Promise<Response>
+ handler:(db:import("@supabase/supabase-js").SupabaseClient,signal:AbortSignal)=>Promise<Response>
 ):Promise<Response>=>{
- const actor=await sourceReadSession(req,env)
- if(!actor.ok){
-  if(actor.status===503)return Response.json({error:"access_unavailable"},{status:503})
-  return new Response(null,{status:307,headers:{
-   Location:"/login","Cache-Control":"private, no-store"
+ try{return await withRequestDeadline(7000,async signal=>{
+  const actor=await sourceReadSession(req,env)
+  if(signal.aborted)return artistContractUnavailable()
+  if(!actor.ok){
+   if(actor.status===503)return artistContractUnavailable("access_unavailable")
+   return new Response(null,{status:307,headers:{
+    Location:"/login","Cache-Control":"private, no-store"
+   }})
+  }
+  const permission=await nativeAdministrationPermission(actor.db,signal)
+  if(signal.aborted)return artistContractUnavailable()
+  if(permission===503)return artistContractUnavailable("access_unavailable")
+  if(permission!==200)return new Response(null,{status:307,headers:{
+   Location:"/portals","Cache-Control":"private, no-store"
   }})
- }
- const permission=await nativeAdministrationPermission(actor.db)
- if(permission===503)return Response.json({error:"access_unavailable"},{status:503})
- if(permission!==200)return new Response(null,{status:307,headers:{
-  Location:"/portals","Cache-Control":"private, no-store"
- }})
- return attachSourceCookies(await handler(actor.db),actor)
+  return attachSourceCookies(await handler(actor.db,signal),actor)
+ },req.signal)}catch{return artistContractUnavailable()}
 }
 app.get("/portals/administration/modules/artists/:id/agreement/archive/:versionId",c=>
- artistAgreementRoute(c.req.raw,c.env,db=>nativeArtistContractArchive(
-  db,c.req.raw,c.req.param("id"),c.req.param("versionId")
- )))
+ artistAgreementRoute(c.req.raw,c.env,(db,signal)=>nativeArtistContractArchive(
+  db,c.req.raw,c.req.param("id"),c.req.param("versionId"),signal
+  )))
 app.get("/portals/administration/modules/artists/:id/agreement/print/:versionId",c=>
- artistAgreementRoute(c.req.raw,c.env,db=>nativeArtistContractPrint(
-  db,c.req.param("id"),c.req.param("versionId"),c.env.CONTRACT_ISSUER_EMAIL
- )))
+ artistAgreementRoute(c.req.raw,c.env,(db,signal)=>nativeArtistContractPrint(
+  db,c.req.param("id"),c.req.param("versionId"),c.env.CONTRACT_ISSUER_EMAIL,signal
+  )))
 app.post("/api/error-reports",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Aanmelden vereist."},actor.status)
+ if(!actor.ok)return c.json({error:actor.status===401?"Aanmelden vereist.":SIGNED_ACCESS_UNAVAILABLE},actor.status,{"Cache-Control":"no-store"})
  let schedule:((job:Promise<unknown>)=>void)|undefined
  try{const runtime=c.executionCtx;schedule=job=>runtime.waitUntil(job)}catch{}
  return attachSourceCookies(await nativeUserErrorReportPost(
@@ -492,7 +514,7 @@ for(const [path,handler] of [
   if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
    return c.json({error:"migration_writes_disabled"},503)
   const actor=await sourceReadSession(c.req.raw,c.env)
-  if(!actor.ok)return c.json({error:"Meld opnieuw aan bij God Mode."},actor.status)
+  if(!actor.ok)return godSourceSessionError(actor.status)
   return attachSourceCookies(await handler(
    actor.db,c.req.raw,actor.cookieHeader
   ),actor)
@@ -505,7 +527,7 @@ app.post("/api/briefing-analyze",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Niet ingelogd."},actor.status)
+ if(!actor.ok)return c.json({error:actor.status===401?"Niet ingelogd.":briefingAccessUnavailable},actor.status,{"Cache-Control":"no-store"})
  return attachSourceCookies(await nativeOriginalBriefingAnalyze(
   c.req.raw,actor.db,actor.identity.id,c.env
  ),actor)
@@ -521,10 +543,10 @@ app.post("/api/briefing-extract-media",async c=>{
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true")
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
- if(!actor.ok)return c.json({error:"Niet ingelogd."},actor.status)
- const session=await actor.db.rpc("upt_current_session_context")
- if(session.error||!canImportBriefing(actor.identity.id,session.data))
-  return c.json({error:"Geen toegang."},403)
+ if(!actor.ok)return c.json({error:actor.status===401?"Niet ingelogd.":briefingAccessUnavailable},actor.status,{"Cache-Control":"no-store"})
+ const access=await readBriefingAccess(actor.identity.id,()=>actor.db.rpc("upt_current_session_context"),c.req.raw.signal)
+ if(access==="unavailable")return c.json({error:briefingAccessUnavailable},503)
+ if(access!=="allowed")return c.json({error:"Geen toegang."},403)
  return attachSourceCookies(await nativeBriefingMediaExtract(c.req.raw),actor)
 })
 app.post("/api/administration/finance/invoice-lines/import",c=>
@@ -540,9 +562,10 @@ app.post("/api/admin-assistant",async c=>{
   return c.json({error:"migration_writes_disabled"},503)
  const actor=await sourceReadSession(c.req.raw,c.env)
  if(!actor.ok)return c.json({error:"Aanmelden vereist."},actor.status)
- const {data:admin,error}=await actor.db.rpc("upt_is_admin",{uid:actor.identity.id})
- if(error)return c.json({error:"Toegangscontrole tijdelijk niet beschikbaar."},503)
- if(admin!==true)return c.json({error:"Geen toegang."},403)
+ const access=await withRequestDeadline(5000,signal=>actor.db
+  .rpc("upt_is_admin",{uid:actor.identity.id}).retry(false).abortSignal(signal),c.req.raw.signal).catch(()=>null)
+ if(!access||access.error)return c.json({error:"Toegangscontrole tijdelijk niet beschikbaar."},503)
+ if(access.data!==true)return c.json({error:"Geen toegang."},403)
  return attachSourceCookies(await nativeOperationalAdminAssistant(
   actor.db,c.req.raw,c.env.AI
  ),actor)
@@ -554,17 +577,17 @@ app.patch("/api/administration/provider-mappings/:id",c=>
 app.post("/api/administration/provider-transactions",c=>
  adminRoute(c.req.raw,c.env,db=>nativeProviderTransactionsImport(db,c.req.raw),true))
 app.get("/api/administration/bank-statements",c=>
- adminRoute(c.req.raw,c.env,db=>nativeBankStatementRegister(db)))
+ adminRoute(c.req.raw,c.env,db=>nativeBankStatementRegister(db,c.req.raw.signal)))
 app.post("/api/administration/bank-statements",c=>
  adminRoute(c.req.raw,c.env,db=>nativeBankStatementImport(db,c.req.raw),true))
 app.patch("/api/administration/bank-statements",c=>
  adminRoute(c.req.raw,c.env,db=>nativeBankStatementReview(db,c.req.raw),true))
 app.get("/api/administration/provider-settlements",c=>
- adminRoute(c.req.raw,c.env,db=>nativeProviderSettlementRegister(db)))
+ adminRoute(c.req.raw,c.env,db=>nativeProviderSettlementRegister(db,c.req.raw.signal)))
 app.post("/api/administration/provider-settlements",c=>
  adminRoute(c.req.raw,c.env,db=>nativeProviderSettlementApprove(db,c.req.raw),true))
 app.get("/api/administration/finance/attachments/:id",c=>
- adminRoute(c.req.raw,c.env,db=>nativeFinancialAttachment(db,c.req.param("id"))))
+ adminRoute(c.req.raw,c.env,db=>nativeFinancialAttachment(db,c.req.param("id"),c.env.SUPABASE_URL,c.req.query("download")==="prepare",c.req.raw.signal)))
 app.get("/api/administration/peppol/prepare",c=>
  adminRoute(c.req.raw,c.env,db=>nativePeppolPreparation(db,c.req.raw,false)))
 // Read-only XML generation by POST; signed + CSRF checked, no database writes.
@@ -632,9 +655,12 @@ app.get("/api/v1/session",async c=>{
  // No identity, token or response is shared across requests.
  const db=createClient(url,key,{global:{headers:{Authorization:"Bearer "+match[1]}},
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})
- const {data:rows,error,status}=await db.rpc("upt_current_session_context")
+ const receipt=await withRequestDeadline(3500,signal=>db.rpc("upt_current_session_context")
+  .retry(false).abortSignal(signal),c.req.raw.signal).catch(()=>null)
+ if(!receipt)return c.json({error:"identity_unavailable"},503)
+ const {data:rows,error,status}=receipt
  if(status===401)return c.json({error:"authentication_required"},401)
- if(error)return c.json({error:"identity_unavailable"},503)
+ if(error!==null)return c.json({error:"identity_unavailable"},503)
  const identity=parseIdentity(Array.isArray(rows)&&rows.length===1?rows[0]:null)
  if(!identity||!isActive(identity))return c.json({error:"access_denied"},403)
  return c.json({id:identity.id,role:identity.role,effectiveRole:identity.effective_role,owner:identity.is_owner})
@@ -642,7 +668,7 @@ app.get("/api/v1/session",async c=>{
 
 // Verified per-request identity: never trust browser-supplied roles. The
 // publishable Supabase key is used with the current signed user's JWT only.
-async function scopedActor(c:{req:{header:(key:string)=>string|undefined};env:Bindings}){
+async function scopedActor(c:{req:{header:(key:string)=>string|undefined};env:Bindings},signal?:AbortSignal){
  const auth=c.req.header("Authorization")||""
  const match=/^Bearer ([A-Za-z0-9._~+-]{30,8192})$/.exec(auth)
  if(!match)return {error:"authentication_required" as const,status:401 as const}
@@ -653,29 +679,52 @@ async function scopedActor(c:{req:{header:(key:string)=>string|undefined};env:Bi
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
  })
  const {data:claims,error:claimsError}=await db.auth.getClaims(match[1])
+ signal?.throwIfAborted()
  if(claimsError||!claims?.claims?.sub)return {error:"authentication_required" as const,status:401 as const}
- const {data:context,error}=await db.rpc("upt_current_session_context")
- if(error)return {error:"identity_unavailable" as const,status:503 as const}
- const identity=parseIdentity(Array.isArray(context)?context[0]:null)
- if(!identity||identity.id!==claims.claims.sub||!isActive(identity))
-  return {error:"access_denied" as const,status:403 as const}
+ const contextQuery=db.rpc("upt_current_session_context")
+ const {data:context,error}=await (signal?contextQuery.retry(false).abortSignal(signal):contextQuery)
+ if(error!==null||!Array.isArray(context)||context.length>1)
+  return {error:"identity_unavailable" as const,status:503 as const}
+ if(context.length===0)return {error:"access_denied" as const,status:403 as const}
+ const identity=parseIdentity(context[0])
+ if(!identity||identity.id!==claims.claims.sub)
+  return {error:"identity_unavailable" as const,status:503 as const}
+ if(!isActive(identity))return {error:"access_denied" as const,status:403 as const}
  return {db,identity}
 }
 const safeText=(value:unknown,max=180)=>typeof value==="string"?value.slice(0,max):null
-const validList=(v:unknown):Record<string,unknown>[]=>Array.isArray(v)?v.filter(x=>Boolean(x)&&typeof x==="object"&&!Array.isArray(x)).slice(0,25) as Record<string,unknown>[]:[]
+const integrationProviders=new Set(["weeztix","sumup","peppol","banking","documenso"])
+function exactIntegrationMetadata(value:unknown){
+ if(!Array.isArray(value)||value.length>integrationProviders.size)return null
+ const seen=new Set<string>()
+ const configured:{provider:string;updatedAt:string}[]=[]
+ for(const row of value){
+  if(!row||typeof row!=="object"||Array.isArray(row))return null
+  const {provider,updated_at:updatedAt}=row
+  if(typeof provider!=="string"||!integrationProviders.has(provider)||seen.has(provider)||
+   typeof updatedAt!=="string"||updatedAt.length>60||!/^\d{4}-\d{2}-\d{2}T/.test(updatedAt)||
+   !Number.isFinite(Date.parse(updatedAt)))return null
+  seen.add(provider)
+  // Explicit allowlist: never send credential fields or account identifiers.
+  configured.push({provider,updatedAt})
+ }
+ return configured
+}
 
 app.get("/api/v1/integrations/status",async c=>{
- const actor=await scopedActor(c)
+ c.header("Cache-Control","private, no-store")
+ const signal=c.req.raw.signal
+ const actor=await withRequestDeadline(6000,readSignal=>scopedActor(c,readSignal),signal).catch(()=>null)
+ if(!actor)return c.json({error:"identity_unavailable"},503)
  if("error" in actor)return c.json({error:actor.error},actor.status)
- const {data:allowed,error:accessError}=await actor.db.rpc("upt_can_manage_integrations")
- if(accessError)return c.json({error:"permission_check_unavailable"},503)
- if(allowed!==true)return c.json({error:"access_denied"},403)
- const {data:configuration,error}=await actor.db.rpc("upt_integration_credentials",{p_action:"list"})
- if(error||!Array.isArray(configuration))return c.json({error:"integration_status_unavailable"},503)
- // Explicit metadata allowlist: no ciphertext, tokens or provider credentials.
- const accepted=new Set(["weeztix","sumup","peppol","banking","documenso"])
- const configured=validList(configuration).filter(x=>accepted.has(String(x.provider)))
-  .map(x=>({provider:x.provider,updatedAt:safeText(x.updated_at,60)}))
+ const access=await withRequestDeadline(5000,readSignal=>actor.db
+  .rpc("upt_can_manage_integrations").retry(false).abortSignal(readSignal),signal).catch(()=>null)
+ if(!access||access.error)return c.json({error:"permission_check_unavailable"},503)
+ if(access.data!==true)return c.json({error:"access_denied"},403)
+ const result=await withRequestDeadline(5000,readSignal=>actor.db
+  .rpc("upt_integration_credentials",{p_action:"list"}).retry(false).abortSignal(readSignal),signal).catch(()=>null)
+ const configured=result&&!result.error?exactIntegrationMetadata(result.data):null
+ if(!configured)return c.json({error:"integration_status_unavailable"},503)
  return c.json({configured,connectionFlow:"requires_configured_provider_oauth",
   oauthReady:{
    sumup:c.env.UPT_MIGRATION_ALLOW_WRITES==="true"&&oauthReady(c.env,"sumup",c.req.url),
@@ -685,36 +734,21 @@ app.get("/api/v1/integrations/status",async c=>{
 })
 
 
-// Bounded JSON input; do not buffer attacker-controlled request bodies.
+// A closed camera or connection form must release its unfinished upload.
 async function boundedJson(request:Request,limit=4096):Promise<Record<string,unknown>|null>{
- if(!request.body)return null
  const length=request.headers.get("content-length")
  if(length&&(!/^\d+$/.test(length)||Number(length)>limit))return null
- const chunks:Uint8Array[]=[];let bytes=0
- const reader=request.body.getReader()
- try{
-  while(true){
-   const {done,value}=await reader.read()
-   if(done)break
-   bytes+=value.byteLength
-   if(bytes>limit){await reader.cancel().catch(()=>{});return null}
-   chunks.push(value)
-  }
- }catch{return null}
- finally{reader.releaseLock()}
- const merged=new Uint8Array(bytes);let offset=0
- for(const chunk of chunks){merged.set(chunk,offset);offset+=chunk.byteLength}
- try{
-  const result:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(merged))
-  return result&&typeof result==="object"&&!Array.isArray(result)?result as Record<string,unknown>:null
- }catch{return null}
+ const result=await readStrictJson(request,limit,{signal:request.signal,timeoutMs:3500}).catch(()=>null)
+ return result&&typeof result==="object"&&!Array.isArray(result)?result as Record<string,unknown>:null
 }
-async function managedOauthActor(c:Parameters<typeof scopedActor>[0]){
- const actor=await scopedActor(c)
+async function managedOauthActor(c:Parameters<typeof scopedActor>[0],signal:AbortSignal){
+ const actor=await withRequestDeadline(3500,readSignal=>scopedActor(c,readSignal),signal).catch(()=>null)
+ if(!actor)return {error:"identity_unavailable" as const,status:503 as const}
  if("error" in actor)return actor
- const {data:allowed,error}=await actor.db.rpc("upt_can_manage_integrations")
- if(error)return {error:"integration_permission_unavailable" as const,status:503 as const}
- if(allowed!==true)return {error:"access_denied" as const,status:403 as const}
+ const permission=await withRequestDeadline(2500,readSignal=>actor.db.rpc("upt_can_manage_integrations")
+  .retry(false).abortSignal(readSignal),signal).catch(()=>null)
+ if(!permission||permission.error)return {error:"integration_permission_unavailable" as const,status:503 as const}
+ if(permission.data!==true)return {error:"access_denied" as const,status:403 as const}
  return actor
 }
 // POST only: Authorization bearer + Origin must match the operator-configured
@@ -724,7 +758,7 @@ app.post("/api/v1/integrations/oauth/start",async c=>{
   return c.json({error:"authentication_required"},401)
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true"||c.env.UPT_MIGRATION_OAUTH_ENABLED!=="true")
   return c.json({error:"migration_writes_disabled"},503)
- const actor=await managedOauthActor(c)
+ const actor=await managedOauthActor(c,c.req.raw.signal)
  if("error" in actor)return c.json({error:actor.error},actor.status)
  const body=await boundedJson(c.req.raw)
  if(!body||!isOAuthProvider(body.provider))return c.json({error:"invalid_provider"},422)
@@ -744,7 +778,7 @@ app.post("/api/v1/integrations/oauth/complete",async c=>{
   return c.json({error:"authentication_required"},401)
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true"||c.env.UPT_MIGRATION_OAUTH_ENABLED!=="true")
   return c.json({error:"migration_writes_disabled"},503)
- const actor=await managedOauthActor(c)
+ const actor=await managedOauthActor(c,c.req.raw.signal)
  if("error" in actor)return c.json({error:actor.error},actor.status)
  const body=await boundedJson(c.req.raw)
  if(!body||!isOAuthProvider(body.provider))return c.json({error:"invalid_provider"},422)
@@ -758,49 +792,58 @@ app.post("/api/v1/integrations/oauth/complete",async c=>{
   !(await verifyOAuthState(provider,actor.identity.id,c.env.UPT_INTEGRATION_ENCRYPTION_KEY!,
    c.req.header("Cookie")||"",body.state)))
   return c.json({error:"oauth_state_denied"},403)
+ const signal=c.req.raw.signal
+ if(signal.aborted)return c.json({error:"provider_token_unavailable"},502)
  const token=await exchangeOAuthCode(c.env,provider,body.code,origin)
- if(!token)return c.json({error:"provider_token_unavailable"},502)
+ if(!token||signal.aborted)return c.json({error:"provider_token_unavailable"},502)
  const ciphertext=await sealOAuthToken(provider,tokenConfiguration(provider,token,c.env),
   c.env.UPT_INTEGRATION_ENCRYPTION_KEY!)
- // The existing SECURITY DEFINER RPC checks current admin/administration role,
- // audits every change and stores ciphertext in its private table. Never
- // store provider tokens in browser cookies, logs or service-worker cache.
- const {data,error}=await actor.db.rpc("upt_integration_credentials",{
+ // The scoped RPC remains the only writer. A missing receipt is not a
+ // failure confirmation, and must never cause a second save attempt.
+ const receipt=await withRequestDeadline(5_000,writeSignal=>actor.db.rpc("upt_integration_credentials",{
   p_action:"save",p_provider:provider,p_ciphertext:ciphertext
- })
- if(error||!data||typeof data!=="object"||(data as Record<string,unknown>).configured!==true)
+ }).retry(false).abortSignal(writeSignal),signal).catch(()=>null)
+ const data=receipt?.data
+ if(!receipt||receipt.error||!data||typeof data!=="object"||Array.isArray(data)||(data as Record<string,unknown>).configured!==true)
   return c.json({error:"integration_save_unconfirmed"},503)
  return c.json({connected:true})
 })
 
 app.get("/api/v1/god/diagnostics",async c=>{
- const actor=await scopedActor(c)
+ c.header("Cache-Control","private, no-store")
+ const signal=c.req.raw.signal
+ const actor=await withRequestDeadline(3500,readSignal=>scopedActor(c,readSignal),signal).catch(()=>null)
+ if(!actor)return c.json({error:"identity_unavailable"},503)
  if("error" in actor)return c.json({error:actor.error},actor.status)
  // Technical Maker does not receive business/financial integration authority.
  if(!actor.identity.is_owner)return c.json({error:"access_denied"},403)
- const {data:owner,error:ownerError}=await actor.db.rpc("upt_current_is_owner")
- if(ownerError)return c.json({error:"maker_check_unavailable"},503)
- if(owner!==true)return c.json({error:"access_denied"},403)
+ const ownership=await withRequestDeadline(2500,readSignal=>actor.db.rpc("upt_current_is_owner")
+  .retry(false).abortSignal(readSignal),signal).catch(()=>null)
+ if(!ownership||ownership.error)return c.json({error:"maker_check_unavailable"},503)
+ if(ownership.data!==true)return c.json({error:"access_denied"},403)
  // Ephemeral God token exists on the Worker stack ONLY for this one request.
  // Never serialize it to JSON, use browser storage or place it in a cookie.
- const {data:token,error:loginError}=await actor.db.rpc("upt_god_login_owner")
- if(loginError||typeof token!=="string"||!token)return c.json({error:"maker_session_unavailable"},503)
+ const session=await withRequestDeadline(2500,readSignal=>actor.db.rpc("upt_god_login_owner")
+  .retry(false).abortSignal(readSignal),signal).catch(()=>null)
+ const token=session?.data
+ if(!session||session.error||typeof token!=="string"||!token)return c.json({error:"maker_session_unavailable"},503)
  try{
-  const {data:snapshot,error}=await actor.db.rpc("upt_god_maker_log_snapshot",{p_token:token,p_limit:20})
-  if(error||!snapshot||typeof snapshot!=="object"||Array.isArray(snapshot))
+  const result=await withRequestDeadline(3000,readSignal=>actor.db
+   .rpc("upt_god_maker_log_snapshot",{p_token:token,p_limit:20}).retry(false).abortSignal(readSignal),signal).catch(()=>null)
+  const snapshot=result?.data
+  if(!result||result.error||!isGodLogSnapshot(snapshot,20))
    return c.json({error:"diagnostics_unavailable"},503)
-  const row=snapshot as Record<string,unknown>
   // No raw stack traces, metadata, client context, secrets or personal IDs.
   return c.json({
-   audit:validList(row.audit).map(x=>({
+   audit:snapshot.audit.map(x=>({
     action:safeText(x.action,80),entityType:safeText(x.entity_type,80),
     at:safeText(x.created_at,60)
    })),
-   recovery:validList(row.recovery).map(x=>({
+   recovery:snapshot.recovery.map(x=>({
     type:safeText(x.check_type,80),status:safeText(x.status,45),
     at:safeText(x.checked_at,60)
    })),
-   errors:validList(row.errors).map(x=>({
+   errors:snapshot.errors.map(x=>({
     name:sanitizedMakerName(x.error_name),route:sanitizedMakerRoute(x.route),
     status:safeText(x.status,45),severity:sanitizedMakerSeverity(x.ai_severity),
     needsMaker:x.maker_action_required===true,
@@ -809,8 +852,9 @@ app.get("/api/v1/god/diagnostics",async c=>{
    }))
   })
  }finally{
-  // Session token must be invalidated even on a failed database read.
-  try{await actor.db.rpc("upt_god_logout",{p_token:token})}catch{/* Never disclose privileged token. */}
+  // Invalidate issued sessions even when the caller has disconnected.
+  await withRequestDeadline(750,cleanupSignal=>actor.db.rpc("upt_god_logout",{p_token:token})
+   .retry(false).abortSignal(cleanupSignal)).catch(()=>null)
  }
 })
 
@@ -820,6 +864,7 @@ app.get("/api/v1/god/diagnostics",async c=>{
 // the exact Main HTTPS origin; the user must be authenticated and assigned to
 // an entrance workplace, independently verified by Postgres.
 app.post("/api/v1/tickets/weeztix/scan",async c=>{
+ c.header("Cache-Control","private, no-store")
  const header=c.req.header("Authorization")||""
  if(!/^Bearer [A-Za-z0-9._~+-]{30,8192}$/.test(header))
   return c.json({ok:false,code:"unauthorized"},401)
@@ -832,9 +877,11 @@ app.post("/api/v1/tickets/weeztix/scan",async c=>{
   return c.json({ok:false,code:"invalid_request"},415)
  const body=await boundedJson(c.req.raw,1024)
  if(!validScanRequest(body))return c.json({ok:false,code:"invalid_request"},422)
- const actor=await scopedActor(c)
- if("error" in actor)return c.json({ok:false,code:actor.error==="authentication_required"?"unauthorized":"forbidden"},actor.status)
- const out=await scanWeeztix(actor.db as unknown as RpcDb,c.env,body)
+ const actor=await withRequestDeadline(3500,signal=>scopedActor(c,signal),c.req.raw.signal).catch(()=>null)
+ if(!actor||c.req.raw.signal.aborted)return c.json({ok:false,code:"authorization_unavailable"},503)
+ if("error" in actor)return c.json({ok:false,code:actor.status===503?"authorization_unavailable":
+  actor.status===401?"unauthorized":"forbidden"},actor.status)
+ const out=await scanWeeztix(actor.db as unknown as RpcDb,c.env,body,c.req.raw.signal)
  return c.json(out.body,out.status as 200|403|404|409|422|503)
 })
 

@@ -114,6 +114,24 @@ try{
    const count=number=>card().getByText(number+"/3",{exact:true})
    const calls=()=>page.evaluate(()=>window.calls)
    const readMode=mode=>page.evaluate(value=>{document.documentElement.dataset.read=value},mode)
+   await view("normal")
+   await count(0).waitFor()
+   await page.waitForFunction(()=>typeof window.deliver==='function')
+   await page.evaluate(id=>new Promise(resolve=>{
+    const row=window.rows.find(item=>item.id===id)
+    const {name,...partial}=row
+    window.deliver({eventType:"UPDATE",new:{...partial,spots_checked_in:1}})
+    requestAnimationFrame(()=>requestAnimationFrame(resolve))
+   }),first)
+   assert.equal(await card().getByText("Guest Fixture",{exact:true}).count(),1)
+   await count(0).waitFor()
+   assert.equal(errors.length,0)
+   await page.evaluate(id=>{
+    const row=window.rows.find(item=>item.id===id)
+    window.deliver({eventType:"UPDATE",new:{...row,spots_checked_in:1}})
+   },first)
+   await count(1).waitFor()
+   assert.deepEqual(await calls(),[])
    for(const scenario of ["lost","malformed","rejected"]){
     await view(scenario)
     await plus().click()

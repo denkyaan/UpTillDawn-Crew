@@ -6,6 +6,8 @@ import {fileURLToPath} from 'node:url'
 import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
 import {resolve} from 'node:path'
+import {buildXlsx} from '../src/api/worker-xlsx.ts'
+import {XLSX_CONTENT_TYPE} from '../../lib/administration/export-download.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 let origin
@@ -44,6 +46,9 @@ const missingWords={
 }
 const drinks='84359cfb-67c5-4579-8994-efc8b7b589c8'
 const names=missingWords
+const downloadNotice={nl:'Excel-bestand niet beschikbaar. Probeer opnieuw.',en:'Excel file unavailable. Try again.',
+ fr:'Fichier Excel indisponible. Réessayez.',de:'Excel-Datei nicht verfügbar. Versuche es erneut.'}
+const workbook=Buffer.from(buildXlsx([{name:'Fixture',rows:[['Fixture'],[1]]}]))
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'sales-exact-event-routed',
  tracked:['components/sales/sales-report.tsx'],
@@ -61,12 +66,19 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    const requests=[],writes=[]
+    const requests=[],writes=[],exports=[]
     let mode='ready',admin=true
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
     await ctx.route('**/*',async r=>{
      const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
+     if(url.origin===origin&&method==='GET'&&url.pathname==='/api/uptilldawn/sales-export'){
+      const count=exports.push(url.href)
+      assert.equal(url.searchParams.get('event'),older.id)
+      assert.equal(url.searchParams.has('workplace'),false)
+      if(count===1)return r.fulfill({status:503,body:'Fixture temporarily unavailable'})
+      return r.fulfill({contentType:XLSX_CONTENT_TYPE,headers:{'content-disposition':'attachment; filename="uptilldawn-sales-'+older.id+'.xlsx"'},body:workbook})
+     }
      if(url.origin===origin&&method==='GET'&&!url.pathname.startsWith('/api'))return r.continue()
      if(url.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -110,6 +122,19 @@ try{
      }
      assert.ok(protectedReads(ready).length>0)
      assert.ok(protectedReads(ready).every(r=>r.event==='eq.'+older.id),'no substitution')
+     if(admin){
+      const exportLink=page.locator('[data-sales-export]')
+      await exportLink.click()
+      await page.getByRole('alert').getByText(downloadNotice[locale],{exact:true}).waitFor()
+      assert.equal(page.url(),base)
+      assert.equal(await selector.inputValue(),older.id)
+      const [download]=await Promise.all([page.waitForEvent('download'),exportLink.click()])
+      assert.equal(download.suggestedFilename(),'uptilldawn-sales-'+older.id+'.xlsx')
+      assert.equal(exports.length,2)
+      assert.equal(exports[0],exports[1])
+      assert.equal(page.url(),base)
+     }
+
      mode='archived'
      start=requests.length
      await go(base)

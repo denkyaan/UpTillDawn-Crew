@@ -8,7 +8,7 @@ const qa=readFileSync('scripts/main-30-distinct-staff.mjs','utf8')
 test('Finance GET authorizes before expensive protected server rendering',()=>{
  const earlyRole=middleware.indexOf('const requiresEarlyRoleCheck')
  const bypass=middleware.indexOf('if (safeRead && ordinaryAppPage && !requiresEarlyRoleCheck')
- const auth=middleware.indexOf("supabase.rpc('upt_can_manage_administration')")
+ const auth=middleware.indexOf("readPermission('upt_can_manage_administration')")
  assert.ok(earlyRole>=0 && earlyRole<bypass,'Finance guard must precede generic safe GET bypass')
  assert.match(middleware,/const isFinanceArea = pathname === '\/portals\/administration\/finance'/)
  assert.match(middleware,/pathname === '\/admin' \|\| pathname.startsWith\('\/admin\/'\) \|\| isFinanceArea/)

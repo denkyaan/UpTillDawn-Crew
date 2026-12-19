@@ -1,3 +1,4 @@
+import {finalAdminDetailsResponse} from '../src/api/native-final-admin-details.ts'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
@@ -7,13 +8,15 @@ import {decode} from '../../lib/migration/wire.ts'
 import {inventoryBatchRowRequest} from '../../lib/administration/inventory-batch-outcome.ts'
 import {megaPeopleResponse} from '../src/api/native-mega-people-actions.ts'
 
-const port=55463, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const purchaseOnly=process.env.UPT_INVENTORY_PURCHASE_CONFIRMATION_ONLY==='1'
+const port=purchaseOnly?55468:55463, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const id=n=>`11111111-1111-4111-8111-${String(n).padStart(12,'0')}`
 const [actorId,eventId,doc,lineA,lineB,itemA,itemB]=[1,2,3,4,5,6,7].map(id)
 const route='/portals/administration/modules/inventory?event='+eventId
 const action='lib/actions/admin-inventory-batch.ts#receiveAdminInventoryBatch'
+const purchase='components/administration/inventory-receipts.tsx#receive'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
 const to64=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
@@ -36,6 +39,18 @@ const labels={
  fr:['Réceptionner tous les articles proposés','La mise à jour du stock n’est pas confirmée. Vérifiez d’abord si cette réception a été enregistrée.','Vérifier la réception','Lignes reçues: 2','Reconfirmer la même réception'],
  de:['Alle vorgeschlagenen Artikel übernehmen','Die Bestandsbuchung ist nicht bestätigt. Prüfe zuerst, ob dieser Wareneingang bereits gebucht wurde.','Wareneingang prüfen','Erhaltene Positionen: 2','Denselben Wareneingang erneut bestätigen'],
 }
+const manualReadLabels={
+ nl:['Aankoopgegevens konden niet worden geladen.','Ontvangsten konden niet worden gecontroleerd.','Opnieuw proberen','Ontvangst boeken'],
+ en:['Unable to load purchase records.','Unable to verify receipts.','Try again','Record receipt'],
+ fr:['Impossible de charger les achats.','Impossible de vérifier les réceptions.','Réessayer','Enregistrer la réception'],
+ de:['Einkäufe konnten nicht geladen werden.','Wareneingänge konnten nicht geprüft werden.','Erneut versuchen','Eingang buchen'],
+}
+const purchaseLabels={
+ nl:['De voorraadboeking is niet bevestigd. Controleer de inventaris vóór je opnieuw probeert.','Bevestig dezelfde ontvangst opnieuw','Volledig ontvangen.'],
+ fr:['La réception n’est pas confirmée. Vérifiez le stock avant de réessayer.','Reconfirmer la même réception','Réception complète.'],
+ en:['The receipt is unconfirmed. Check inventory before trying again.','Reconfirm the same receipt','Fully received.'],
+ de:['Der Eingang ist nicht bestätigt. Prüfe den Bestand, bevor du es erneut versuchst.','Denselben Wareneingang erneut bestätigen','Vollständig erhalten.'],
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -44,12 +59,32 @@ try{
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+to64(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
-   let stage='post',writes=0,reads=0,committed=[],original=null
+   let stage='post',manualRead='',stalls=0,writes=0,reads=0,committed=[],original=null
+   let purchaseCalls=0,purchaseArgs=null
+   const pending=[]
    const missingFirst=locale==='en'||locale==='de'
    const authz=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
    const db={
     auth:{getUser:async()=>({data:{user:actor},error:null})},
-    rpc:async(name,args)=>{
+    rpc(name,args){
+     if(name==='upt_receive_invoice_inventory')return {retry(retry){
+      assert.equal(retry,false)
+      return {abortSignal:async signal=>{
+       assert.equal(signal.aborted,false)
+       assert.equal(args.p_line,lineA)
+       assert.equal(args.p_item,itemA)
+       assert.equal(args.p_quantity,2)
+       purchaseCalls++
+       if(purchaseCalls===1){
+        purchaseArgs=args
+        committed=[{request_id:args.p_request,line_id:lineA,item_id:itemA,quantity:2,received_by:actorId}]
+        return {data:null,error:null}
+       }
+       assert.deepEqual(args,purchaseArgs)
+       return {data:false,error:null}
+      }}
+     }}
+     return (async()=>{
      if(name==='upt_current_session_context')return {data:[profile],error:null}
      if(name==='upt_can_manage_administration'||name==='upt_is_admin')return {data:true,error:null}
      assert.equal(name,'upt_admin_receive_inventory_batch')
@@ -61,6 +96,7 @@ try{
      if(missingFirst&&writes===1)return {data:null,error:{code:'504'}}
      if(!committed.length)committed=args.p_rows.map(row=>({request_id:inventoryBatchRowRequest(args.p_request,row.line,row.item),line_id:row.line,item_id:row.item,quantity:row.quantity,received_by:actorId}))
      return {data:2,error:null}
+     })()
     },
     from(table){
      const conditions=[]
@@ -82,9 +118,21 @@ try{
     },
    }
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
+   const isManualRead=req=>{
+    const url=new URL(req.url()),key=url.pathname.split('/').at(-1),select=url.searchParams.get('select')
+    return url.origin===database&&req.method()==='GET'&&(
+     manualRead==='lines'&&key==='admin_financial_lines'&&select==='id,document_id,description,quantity'&&!req.headers().prefer?.includes('count=exact')||
+     manualRead==='history'&&key==='admin_inventory_receipts'&&select==='request_id,line_id,quantity')
+   }
    await context.route('**/*',async r=>{
     const req=r.request(),url=new URL(req.url()),method=req.method(),key=url.pathname.split('/').at(-1)
     if(url.origin===origin&&!url.pathname.startsWith('/api'))return r.continue()
+    if(purchaseOnly&&url.origin===origin&&url.pathname==='/api/migration/actions'&&req.headers()['x-uptilldawn-action-hint']===purchase){
+     const source={headers:{origin,'sec-fetch-site':'same-origin','content-type':req.headers()['content-type'],'accept-language':locale},method:'POST',body:req.postDataBuffer()}
+     const response=await finalAdminDetailsResponse(new Request(req.url(),source),db,purchase)
+     assert.equal(response.status,purchaseCalls===1?409:200)
+     return r.fulfill({status:response.status,body:await response.text(),contentType:'application/json'})
+    }
     if(url.origin===origin&&url.pathname==='/api/migration/actions'&&req.headers()['x-uptilldawn-action-hint']===action){
      const source={headers:{origin,'sec-fetch-site':'same-origin','content-type':req.headers()['content-type']},method:'POST',body:req.postDataBuffer()}
      const body=await new Request(req.url(),source).formData()
@@ -97,11 +145,17 @@ try{
     }
     if(url.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(isManualRead(req)){
+     assert.equal(method,'GET')
+     stalls++
+     console.log("Simulated pending individual inventory read",manualRead,locale,mobile?"mobile":"desktop")
+     return new Promise(resolve=>pending.push(async()=>{await r.abort().catch(()=>{});resolve()}))
+    }
     const data=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
      ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
      key==='upt_my_portal_assignments'?authz:key==='events'?[{id:eventId,name:'Fixture concert',status:'draft',start_at:'2034-01-01T19:00:00Z'}]:
      key==='admin_financial_documents'?[invoice]:key==='admin_financial_lines'?lines:key==='inventory_items'?stock:
-     key==='admin_inventory_receipts'&&writes>1?committed:[]
+     key==='admin_inventory_receipts'&&(writes>1||purchaseCalls>1)?committed:[]
     const single=(req.headers().accept||'').includes('application/vnd.pgrst.object')
     return r.fulfill({status:200,json:single&&Array.isArray(data)?data[0]??null:data,
      headers:Array.isArray(data)?{...headers,'content-range':data.length?`0-${data.length-1}/${data.length}`:'*/0'}:headers})
@@ -109,7 +163,58 @@ try{
    const page=await context.newPage()
    page.setDefaultTimeout(7500)
    const tap=target=>mobile?target.tap():target.click()
-   await page.goto(origin+route,{waitUntil:'domcontentloaded'})
+   const [loadError,historyError,readRetry,recordReceipt]=manualReadLabels[locale]
+   const manual=page.locator('#inventory-receipts')
+   const bulk=page.locator('#inventory-bulk-receipts')
+   const manualForm=manual.getByRole('button',{name:recordReceipt,exact:true})
+   if(purchaseOnly){
+    const [notConfirmed,reconfirm,completed]=purchaseLabels[locale]
+    await page.goto(origin+route,{waitUntil:'domcontentloaded'})
+    const summary=manual.locator('summary').filter({hasText:/^BULK-A$/})
+    await tap(summary)
+    const form=manual.locator('form').first()
+    await form.locator('input[name=quantity]').fill('2')
+    await tap(manualForm.first())
+    await form.getByRole('alert').getByText(notConfirmed,{exact:true}).waitFor()
+    assert.equal(await form.locator('input[name=quantity]').inputValue(),'2')
+    assert.equal(await form.locator('input[name=quantity]').isDisabled(),true)
+    assert.equal(await manual.getByText(completed,{exact:true}).count(),0)
+    assert.equal(page.url(),origin+route)
+    assert.equal(purchaseCalls,1)
+    await tap(form.getByRole('button',{name:reconfirm,exact:true}))
+    // Wait for that line to refresh. Its receipt was committed exactly once.
+    await manual.getByText(completed,{exact:true}).waitFor({state:'attached'})
+    assert.equal(purchaseCalls,2)
+    assert.equal(committed.length,1)
+    assert.equal(page.url(),origin+route)
+    console.log('PASS individual inventory confirmation without duplicate stock',locale,mobile?'mobile':'desktop')
+    continue
+   }
+   for(const kind of ['lines','history']){
+    manualRead=kind
+    const before=stalls
+    const request=page.waitForRequest(isManualRead,{timeout:15000})
+    await page.goto(origin+route,{waitUntil:'domcontentloaded'})
+    await request
+    await manual.getByRole('alert').filter({hasText:kind==='lines'?loadError:historyError}).waitFor({timeout:6000})
+    assert.equal(stalls,before+1)
+    assert.equal(await manualForm.count(),0)
+    await bulk.locator('summary').filter({hasText:'BULK-A'}).waitFor()
+    if(kind==='history'){
+     await tap(manual.locator('summary').filter({hasText:/^BULK-A$/}))
+     await manual.getByText('Fixture cola · 2',{exact:true}).waitFor()
+    }
+    manualRead=''
+    await tap(manual.getByRole('link',{name:readRetry,exact:true}))
+    await manual.locator('summary').filter({hasText:/^BULK-A$/}).waitFor()
+    await Promise.all(pending.splice(0).map(stop=>stop()))
+    await tap(manual.locator('summary').filter({hasText:/^BULK-A$/}))
+    await manualForm.first().waitFor()
+    assert.equal(await manual.getByRole('alert').count(),0)
+    assert.equal(page.url(),origin+route)
+    assert.equal(writes,0)
+   }
+   console.log('PASS individual inventory read recovery',locale,mobile?'mobile':'desktop')
    await tap(page.locator('summary').filter({hasText:/^.+: BULK-A/}))
    const form=page.locator('[data-bulk-inventory-receipt]')
    await tap(form.getByRole('checkbox'))

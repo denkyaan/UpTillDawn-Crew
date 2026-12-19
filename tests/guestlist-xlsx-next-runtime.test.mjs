@@ -1,8 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createRequire} from 'node:module'
+import {createRequire,registerHooks} from 'node:module'
 import {readFile} from 'node:fs/promises'
-import {build} from 'esbuild'
 import ExcelJS from 'exceljs'
 
 const event='11111111-1111-4111-8111-111111111111'
@@ -15,32 +14,36 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
  const fromExcel=createRequire(rootRequire.resolve('exceljs'))
  assert.equal(fromExcel('unzipper/package.json').version,lock.packages['node_modules/unzipper'].version)
  assert.match(lock.packages['node_modules/unzipper'].version,/^0\.12\.(?:[4-9]|[1-9]\d+)$/)
- const {outputFiles}=await build({
-  entryPoints:['app/api/guestlist/import/route.ts'],platform:'node',bundle:true,format:'cjs',write:false,
-  external:['exceljs','zod','@opennextjs/cloudflare'],
-  plugins:[{name:'guestlist-fixtures',setup(b){
-   const inputs={
-    '@/lib/supabase/crew-server':'export const createClient=async()=>globalThis.__guestlistSpreadsheetDb',
-    '@/lib/upload-security':'export const validateUploadSecurity=async(file)=>globalThis.__guestlistSpreadsheetScan(file)',
-   }
-   b.onResolve({filter:/^@\/lib\//},({path})=>Object.hasOwn(inputs,path)?{namespace:'fixture',path}:undefined)
-   b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:inputs[path]}))
-  }}],
- })
- const mod={exports:{}}
- new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,rootRequire)
+ const next=new URL('../app/api/guestlist/import/route.ts',import.meta.url)
+ const worker=new URL('../modern/src/api/native-original-guestlist.ts',import.meta.url)
+ const lib=new URL('../lib/',import.meta.url)
+ const bridge=source=>({url:'data:text/javascript,'+encodeURIComponent(source),shortCircuit:true})
+ const hooks=registerHooks({resolve(id,context,nextResolve){
+  if(context.parentURL!==next.href&&context.parentURL!==worker.href)return nextResolve(id,context)
+  if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>globalThis.__guestlistSpreadsheetDb')
+  if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>{if(globalThis.__guestlistSpreadsheetContextUnavailable)throw Error("private fixture context");return {env:{AI:globalThis.__guestlistSpreadsheetAI}}}')
+  if(id==='@/lib/upload-security'||id.endsWith('/lib/upload-security.ts'))
+   return bridge('export const validateUploadSecurity=async(file)=>globalThis.__guestlistSpreadsheetScan(file)')
+  if(id.startsWith('@/lib/'))return nextResolve(new URL(id.slice(6)+'.ts',lib).href,context)
+  if(id.endsWith('/guestlist-delimited'))return nextResolve(new URL('events/guestlist-delimited.ts',lib).href,context)
+  return nextResolve(id,context)
+ }})
+ const [{POST},{nativeGuestlistImport}]=await Promise.all([import(next.href),import(worker.href)]).finally(()=>hooks.deregister())
  const fileName='guestlist-test.xlsx',writes=[]
  let validated=false,approved=true,expectedFileName=fileName,expectedMime=mime
+ let receipt={inserted:1,duplicates:0,supplemented:0},dbFailure=null,accessFailure=false
  globalThis.__guestlistSpreadsheetScan=async file=>{assert.equal(file.name,expectedFileName);assert.equal(file.type,expectedMime);validated=true}
  globalThis.__guestlistSpreadsheetDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
   async rpc(name,input){
    if(name==='upt_is_approved')return {data:approved}
-   if(name==='upt_is_admin')return {data:true}
+   if(name==='upt_is_admin')return accessFailure?{data:null,error:{message:'private credential lookup error'}}:{data:true}
    assert.equal(name,'upt_guestlist_import')
    assert.equal(validated,true)
    writes.push(input)
-   return {data:{inserted:1}}
+   if(dbFailure==='transport')throw Error('private fixture write error')
+   if(dbFailure)return {data:null,error:{code:dbFailure,message:'private fixture database error'}}
+   return {data:receipt}
   },
  }
  const workbook=new ExcelJS.Workbook()
@@ -48,35 +51,284 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
  worksheet.addRow(['Naam','Type','Plaatsen','Notitie'])
  worksheet.addRow(['Fictieve gast','gast',2,'Geen echte gastgegevens'])
  const bytes=await workbook.xlsx.writeBuffer()
- const request=(content=bytes)=>{
+ const request=(content=bytes,signal)=>{
   const body=new FormData()
   body.set('event_id',event)
   body.set('file',new File([content],expectedFileName,{type:expectedMime}))
-  return new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body})
+  return new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body,signal})
  }
  try{
-  const result=await mod.exports.POST(request())
+  const actorRead=globalThis.__guestlistSpreadsheetDb.auth.getUser
+  const accessRpc=globalThis.__guestlistSpreadsheetDb.rpc
+  let releaseIdentity,markStarted,lateAccess=0
+  const identityStarted=new Promise(resolve=>{markStarted=resolve})
+  globalThis.__guestlistSpreadsheetDb.auth.getUser=()=>new Promise(resolve=>{releaseIdentity=resolve;markStarted()})
+  globalThis.__guestlistSpreadsheetDb.rpc=(...args)=>{lateAccess++;return accessRpc(...args)}
+  const abandoned=new AbortController()
+  const interruptedRequest=request(bytes,abandoned.signal)
+  const pending=POST(interruptedRequest)
+  await identityStarted
+  abandoned.abort()
+  let observer
+  try{
+   const interrupted=await Promise.race([pending,new Promise(resolve=>{observer=setTimeout(()=>resolve(null),75)})])
+   assert.ok(interrupted,'a closed upload must not keep waiting for identity')
+   assert.equal(interrupted.status,503)
+   assert.equal((await interrupted.json()).code,'guestlist_access_unavailable')
+   assert.equal(interruptedRequest.bodyUsed,false)
+  }finally{
+   clearTimeout(observer)
+   releaseIdentity({data:{user:{id:event}}})
+   await pending
+   globalThis.__guestlistSpreadsheetDb.auth.getUser=actorRead
+   globalThis.__guestlistSpreadsheetDb.rpc=accessRpc
+  }
+  assert.equal(lateAccess,0)
+  for(const [status,expected] of [[0,503],[503,503],[401,401]]){
+   const req=request()
+   globalThis.__guestlistSpreadsheetDb.auth.getUser=async()=>({data:{user:null},error:{status,message:'fixture internal auth error'}})
+   const result=await POST(req)
+   assert.equal(result.status,expected)
+   assert.equal(req.bodyUsed,false)
+   assert.equal(result.headers.get('cache-control'),'private, no-store')
+   assert.doesNotMatch(await result.text(),/fixture internal auth error/)
+  }
+  globalThis.__guestlistSpreadsheetDb.auth.getUser=actorRead
+  assert.equal(validated,false)
+  assert.deepEqual(writes,[])
+  for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+   const started=Promise.withResolvers(),requestAbort=new AbortController()
+   let bodyController,cancellations=0,observed
+   const body=new ReadableStream({
+    start(controller){bodyController=controller},
+    pull(){started.resolve();return new Promise(()=>{})},
+    cancel(){cancellations++},
+   },{highWaterMark:0})
+   const req=new Request(origin+'/api/guestlist/import',{method:'POST',
+    headers:{origin,'Content-Type':'multipart/form-data; boundary=fixture-read'},
+    body,duplex:'half',signal:requestAbort.signal})
+   const pending=submit(req).then(response=>{observed=response})
+   try{
+    await started.promise
+    requestAbort.abort()
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(observed?.status,503,label+' abandoned upload must stop immediately')
+    assert.equal((await observed.json()).code,'guestlist_file_unreadable')
+    assert.equal(cancellations,1)
+    assert.equal(validated,false)
+   }finally{
+    try{bodyController.close()}catch{}
+    await pending
+   }
+   assert.deepEqual(writes,[])
+  }
+  const wrongOrigin=new Request(origin+'/api/guestlist/import',{method:'POST',
+   headers:{origin:'https://another.fixture.invalid'},body:new FormData()})
+  assert.equal((await POST(wrongOrigin)).status,403)
+  assert.equal(wrongOrigin.bodyUsed,false)
+  assert.equal(validated,false)
+  assert.deepEqual(writes,[])
+  accessFailure=true
+  const unavailableRequest=request()
+  const unavailable=await POST(unavailableRequest)
+  assert.equal(unavailable.status,503)
+  const failure=await unavailable.json()
+  assert.equal(failure.code,'guestlist_access_unavailable')
+  assert.doesNotMatch(failure.error,/private credential/)
+  assert.equal(unavailableRequest.bodyUsed,false)
+  assert.equal(validated,false)
+  assert.deepEqual(writes,[])
+  accessFailure=false
+  const result=await POST(request())
   assert.equal(result.status,200)
   assert.deepEqual(await result.json(),{inserted:1,duplicates:0,supplemented:0})
   assert.deepEqual(writes,[{p_event:event,p_source_document:fileName,p_entries:[{
    name:'Fictieve gast',type:'guest',spots:'2',notes:'Geen echte gastgegevens',drinks:'',hospitality_notes:'',
   }]}])
   expectedFileName='guestlist-test.csv';expectedMime='text/csv';validated=false
-  const csv=await mod.exports.POST(request('Naam;Plaatsen;Notitie\r\n"Fictieve gast; Duo";2;"eerste\r\ntweede regel"'))
+  const csv=await POST(request('Naam;Plaatsen;Notitie\r\n"Fictieve gast; Duo";2;"eerste\r\ntweede regel"'))
   assert.equal(csv.status,200)
   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[{
    name:'Fictieve gast; Duo',type:'guest',spots:'2',notes:'eerste\r\ntweede regel',drinks:'',hospitality_notes:'',
   }]})
-  const malformed=await mod.exports.POST(request('Naam;Plaatsen\nFictieve gast;2\n"onafgesloten;1'))
+  const malformed=await POST(request('Naam;Plaatsen\nFictieve gast;2\n"onafgesloten;1'))
   assert.equal(malformed.status,400)
   assert.match((await malformed.json()).error,/aanhalingstekens/)
   assert.equal(writes.length,2)
+  for(const [label,submit] of [['Next',POST],['Main',request=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,request)]]){
+   receipt={inserted:2,duplicates:0,supplemented:0};validated=false
+   const headerless=await submit(request('DJ Mira;artist;2;Water;Stage\nCrew Jade;gast;1;Tea;Entrance'))
+   assert.equal(headerless.status,200,label)
+   assert.deepEqual(await headerless.json(),receipt)
+   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[
+    {name:'DJ Mira',type:'artist',spots:'2',notes:'Stage',drinks:'Water',hospitality_notes:''},
+    {name:'Crew Jade',type:'guest',spots:'1',notes:'Entrance',drinks:'Tea',hospitality_notes:''},
+   ]},label)
+   receipt={inserted:1,duplicates:0,supplemented:0};validated=false
+   const labelled=await submit(request('Naam;Artiest\nDJ Mira;DJ Mira'))
+   assert.equal(labelled.status,200,label)
+   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[
+    {name:'DJ Mira',type:'artist',spots:'1',notes:'',drinks:'',hospitality_notes:''},
+   ]},label)
+   for(const malformedReceipt of [null,{}, {inserted:1}, {inserted:'1',duplicates:0,supplemented:0},
+    {inserted:0,duplicates:0,supplemented:0}, {inserted:1,duplicates:0,supplemented:1}]){
+    receipt=malformedReceipt;validated=false
+    const before=writes.length
+    const result=await submit(request('Naam;Plaatsen\nFictieve gast;2'))
+    assert.equal(result.status,502,label)
+    assert.match((await result.json()).error,/controleer.*guestlist/i)
+    assert.equal(writes.length,before+1,label)
+   }
+   receipt={inserted:0,duplicates:1,supplemented:1};validated=false
+   const existing=await submit(request('Naam;Plaatsen\nFictieve gast;2'))
+   assert.equal(existing.status,200,label)
+   assert.deepEqual(await existing.json(),receipt)
+   for(const [code,status] of [['transport',502],['PGRST000',502],['P0001',400]]){
+    dbFailure=code;validated=false
+    const before=writes.length
+    const result=await submit(request('Naam;Plaatsen\nFictieve gast;2'))
+    assert.equal(result.status,status,label)
+    assert.equal((await result.text()).includes('private fixture'),false,label)
+    assert.equal(writes.length,before+1,label)
+   }
+   dbFailure=null
+  }
+  const empty=new Request(origin+'/api/guestlist/import',{method:'POST',body:'not a form'})
+  const malformedBody=await POST(empty)
+  assert.equal(malformedBody.status,400)
+  assert.deepEqual(await malformedBody.json(),{error:'Ongeldig importbestand.'})
+  const blankBook=new ExcelJS.Workbook()
+  blankBook.addWorksheet('Guestlist').addRow(['Naam','Plaatsen'])
+  const blankBytes=await blankBook.xlsx.writeBuffer()
+  for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+   const before=writes.length
+   for(const [name,type,data] of [
+    ['empty.csv','text/csv','Naam;Plaatsen\n'],
+    ['empty.txt','text/plain','Naam;Plaatsen\n'],
+    ['empty.xlsx',mime,blankBytes],
+   ]){
+    expectedFileName=name;expectedMime=type;validated=false
+    const response=await submit(request(data))
+    assert.equal(response.status,400,label+' '+name)
+    assert.deepEqual(await response.json(),{error:'Geen bruikbare guestlistregels gevonden.'},label+' '+name)
+    assert.equal(validated,true)
+    assert.equal(writes.length,before)
+   }
+  }
+  expectedFileName='fixture.pdf';expectedMime='application/pdf'
+  const source='Fictieve artiest, 4 plaatsen. Geen echte gastgegevens.'
+  const parsed={entries:[{name:'Fictieve artiest',type:'artist',spots:4,notes:null,drinks:null,hospitality_notes:null}]}
+  for(const name of ['Next','Main']){
+   for(const scenario of ['good','plain-object','conversion-error','conversion-invalid','provider-down','model-down','invalid-model','aborted']){
+    const effects=[]
+    const controller=new AbortController()
+    const ai={
+     toMarkdown:async (file,options)=>{
+      effects.push('convert')
+      assert.equal(file.name,expectedFileName)
+      assert.equal(options.conversionOptions.pdf.metadata,false)
+      if(scenario==='conversion-error')return {format:'error',error:'private fixture diagnostic'}
+      if(scenario==='conversion-invalid')return {format:'text',data:{private:'fixture'}}
+      if(scenario==='provider-down')throw Error('private fixture connection detail')
+      if(scenario==='aborted')controller.abort()
+      return [{format:'text',data:source}]
+     },
+     run:async (_model,input)=>{
+      effects.push('model')
+      assert.deepEqual(input.messages[1],{role:'user',content:source})
+      if(scenario==='model-down')throw Error('private fixture model detail')
+      if(scenario==='invalid-model')return {response:'not valid JSON'}
+      return scenario==='plain-object'?parsed:{response:JSON.stringify(parsed)}
+     },
+    }
+    globalThis.__guestlistSpreadsheetAI=ai
+    const before=writes.length
+    receipt={inserted:1,duplicates:0,supplemented:0}
+    const body=new FormData()
+    body.set('event_id',event)
+    body.set('file',new File(['%PDF-fake-local-only'],expectedFileName,{type:expectedMime}))
+    const req=new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body,signal:controller.signal})
+    const result=name==='Next'?await POST(req):await nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req,ai)
+    const ok=['good','plain-object'].includes(scenario)
+    const temporary=['provider-down','model-down','aborted'].includes(scenario)
+    assert.equal(result.status,ok?200:temporary?503:400,name+' '+scenario)
+    assert.match(result.headers.get('cache-control'),/no-store/)
+    assert.equal((await result.text()).includes('private fixture'),false)
+    assert.deepEqual(effects,([ 'conversion-error','conversion-invalid','provider-down','aborted'].includes(scenario))?['convert']:['convert','model'])
+    assert.equal(writes.length,before+(ok?1:0),name+' '+scenario)
+    if(ok)assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,
+      p_entries:[{name:'Fictieve artiest',type:'artist',spots:'4',notes:'',drinks:'',hospitality_notes:''}]})
+   }
+  }
+  const confirmedWrites=writes.length
+  globalThis.__guestlistSpreadsheetAI=undefined
+  globalThis.__guestlistSpreadsheetContextUnavailable=true
+  for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+   const unconfigured=await submit(request('%PDF-fake-local-only'))
+   assert.equal(unconfigured.status,503,label)
+   assert.doesNotMatch(await unconfigured.text(),/private fixture context/)
+   assert.equal(unconfigured.headers.get('cache-control'),'private, no-store')
+   for(const [file,selectedEvent] of [[undefined,event],['dummy.txt',undefined]]){
+    const body=new FormData()
+    if(file)body.set('file',new File(['fixture'],file,{type:'text/plain'}))
+    if(selectedEvent)body.set('event_id',selectedEvent)
+    validated=false
+    const invalid=await submit(new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body}))
+    assert.equal(invalid.status,400,label)
+    assert.match((await invalid.json()).error,/Evenement en bestand zijn verplicht/)
+    assert.equal(validated,false,label)
+   }
+   expectedFileName='fixture.unsupported';expectedMime='application/octet-stream'
+   const unsupported=await submit(request('fixture only'))
+   assert.equal(unsupported.status,400,label)
+   assert.match((await unsupported.json()).error,/Gebruik PDF.*XLSX.*CSV/)
+   assert.equal(validated,false,label)
+   expectedFileName='fixture.pdf';expectedMime='application/pdf'
+   assert.equal(writes.length,confirmedWrites,label)
+  }
+  // Ordinary fixture spreadsheets whose local reads stall. A late read
+  // must never result in a write once the operator left the screen.
+  const scan=globalThis.__guestlistSpreadsheetScan
+  for(const [fixtureFile,fixtureMime,method,data,answer] of [
+   ['fixture.csv','text/csv','text','Naam,Type,Plaatsen\nTest gast,gast,1','Naam,Type,Plaatsen\nTest gast,gast,1'],
+   [fileName,mime,'arrayBuffer',bytes,Uint8Array.from(bytes).buffer],
+  ]){
+   expectedFileName=fixtureFile;expectedMime=fixtureMime
+   for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+    const started=Promise.withResolvers(),release=Promise.withResolvers()
+    globalThis.__guestlistSpreadsheetScan=async file=>{
+     await scan(file)
+     file[method]=()=>{started.resolve();return release.promise}
+    }
+    const navigation=new AbortController(),baseline=writes.length
+    let response
+    const pending=submit(request(data,navigation.signal)).then(result=>{response=result;return result})
+    try{
+     await started.promise
+     navigation.abort()
+     await new Promise(resolve=>setImmediate(resolve))
+     assert.equal(response?.status,503,label+', a local '+method+' read must not hold the import open')
+     const body=await response.json()
+     assert.equal(body.code,'guestlist_file_unreadable')
+     assert.match(body.error,/Selecteer het bestand opnieuw/)
+     assert.equal(writes.length,baseline,label)
+    }finally{
+     release.resolve(answer)
+     await pending
+     globalThis.__guestlistSpreadsheetScan=scan
+    }
+    assert.equal(writes.length,baseline,label+', no write after a late read')
+   }
+  }
+  const knownWrites=writes.length
   approved=false;validated=false
-  assert.equal((await mod.exports.POST(request())).status,403)
+  assert.equal((await POST(request())).status,403)
   assert.equal(validated,false)
-  assert.equal(writes.length,2)
+  assert.equal(writes.length,knownWrites)
  }finally{
   delete globalThis.__guestlistSpreadsheetDb
   delete globalThis.__guestlistSpreadsheetScan
+  delete globalThis.__guestlistSpreadsheetAI
+  delete globalThis.__guestlistSpreadsheetContextUnavailable
  }
 })

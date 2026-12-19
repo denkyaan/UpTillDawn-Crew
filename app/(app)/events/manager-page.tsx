@@ -1,6 +1,11 @@
 
 import {operationalClock} from '@/lib/events/operational-clock'
 import Link from 'next/link'
+import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
+import {availabilityFormCopy} from '@/lib/crew/event-availability-copy'
+import {shiftPlanCopy} from '@/lib/crew/shift-plan-copy'
+import {workplaceMaintenanceCopy} from '@/lib/crew/workplace-maintenance'
+import {eventCreateCopy,eventTemplateCopy,eventUpdateCopy} from '@/lib/events/event-update-copy'
 import { DateInput } from '@/components/crew/date-input'
 import { AdminOnly } from '@/components/auth/admin-only'
 import { GeoapifyPlaceFields } from '@/components/events/geoapify-place-fields'
@@ -9,6 +14,9 @@ import { ArchiveEventButton } from '@/components/events/archive-event-button'
 import { ArchiveCenter } from '@/components/events/archive-center'
 import { ContextLink } from '@/components/admin/context-link'
 import {eventCommandPath,eventCommandDestination,eventWorkplaceRecoveryPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
+import {observeManagerEventList,observeManagerTemplateList} from '@/lib/events/event-manager-list-observation'
+import {observeEventMembership,observeEventAvailability,observeEventStaffingRoster,observeEventStaffingShifts} from '@/lib/events/event-staffing-observation'
+import {observeEventEmergencyRead} from '@/lib/events/emergency-observation'
 import { EmergencyInformationPanel } from '@/components/crew/emergency-information-panel'
 import { EventDocumentsPanel } from '@/components/crew/event-documents-panel'
 import { nlStatus } from '@/lib/ui-nl'
@@ -52,13 +60,12 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     .select('event_id,user_id,response,setup_available,breakdown_available,updated_at,queue_joined_at')
   const scopedAvailability=user.isAdmin?availabilityQuery:availabilityQuery.eq('user_id',user.id)
 
-  const [eventsResult,membershipResult,shiftResult,availabilityResult,responsibleResult,emergencyResult]=await boundedQueries([
+  const [eventsResult,membershipResult,shiftResult,availabilityResult,responsibleResult]=await boundedQueries([
     s.from('events').select('id,name,venue,address,start_at,end_at,registration_deadline,max_joiners,status,latitude,longitude,checkin_radius_m,archived_at,archived_by,archive_reason,restored_at,restored_by,pre_archive_status').order('start_at'),
     s.from('event_members').select('event_id,user_id'),
     s.from('shifts').select('event_id,workplace_id,workplaces(name)').eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined'),
     scopedAvailability,
     s.from('responsible_assignments').select('event_id,workplace_id,workplaces(name,is_active)').eq('user_id',user.id),
-    s.from('event_emergency_information').select('*'),
   ],3)
   const locale=await requestUiLocale()
   const workplaceSetup={
@@ -68,46 +75,60 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     de:{saved:"Veranstaltung gespeichert. Die Standardarbeitsplätze und ihr Bestand konnten nicht kopiert werden.",retry:"Standardarbeitsplätze erneut anwenden",help:"Dadurch wird keine weitere Veranstaltung erstellt. Die aktuellen Vorgaben werden auf verknüpfte Arbeitsplätze angewendet."},
   }[locale]
   const checklistLabel=user.isAdmin?({nl:"Dossier & checklist",en:"Dossier & checklist",fr:"Dossier et checklist",de:"Dossier und Checkliste"})[locale]:"COMMAND CENTER"
+  const staffingReadHelp={
+    nl:'Personeel of diensten konden niet worden geladen. Laad de planning opnieuw voordat je iemand inplant.',
+    fr:'Impossible de charger le personnel ou les services. Rechargez le planning avant une affectation.',
+    en:'Could not load staff or shifts. Reload the schedule before assigning anyone.',
+    de:'Personal oder Schichten konnten nicht geladen werden. Lade den Dienstplan neu, bevor du jemanden einteilst.',
+  }[locale]
   const recoveryCopy={
-    nl:{events:'Evenementen konden niet worden geladen.',templates:'De evenementsjablonen konden niet worden geladen.',members:'Bevestigde deelnemers konden niet worden geladen.',availability:'De beschikbaarheid kon niet worden geladen.',retry:'Opnieuw proberen'},
-    fr:{events:'Impossible de charger les événements.',templates:'Impossible de charger les modèles d’événement.',members:'Impossible de charger les participants confirmés.',availability:'Impossible de charger les disponibilités.',retry:'Réessayer'},
-    en:{events:'Unable to load events.',templates:'Unable to load event templates.',members:'Unable to load confirmed participants.',availability:'Unable to load availability.',retry:'Try again'},
-    de:{events:'Veranstaltungen konnten nicht geladen werden.',templates:'Veranstaltungsvorlagen konnten nicht geladen werden.',members:'Bestätigte Teilnehmende konnten nicht geladen werden.',availability:'Die Verfügbarkeit konnte nicht geladen werden.',retry:'Erneut versuchen'},
+    nl:{events:'Evenementen konden niet worden geladen.',templates:'De evenementsjablonen konden niet worden geladen.',members:'Bevestigde deelnemers konden niet worden geladen.',availability:'De beschikbaarheid kon niet worden geladen.',emergency:'Noodinformatie kon niet worden geladen.',retry:'Opnieuw proberen'},
+    fr:{events:'Impossible de charger les événements.',templates:'Impossible de charger les modèles d’événement.',members:'Impossible de charger les participants confirmés.',availability:'Impossible de charger les disponibilités.',emergency:'Impossible de charger les informations d’urgence.',retry:'Réessayer'},
+    en:{events:'Unable to load events.',templates:'Unable to load event templates.',members:'Unable to load confirmed participants.',availability:'Unable to load availability.',emergency:'Unable to load emergency information.',retry:'Try again'},
+    de:{events:'Veranstaltungen konnten nicht geladen werden.',templates:'Veranstaltungsvorlagen konnten nicht geladen werden.',members:'Bestätigte Teilnehmende konnten nicht geladen werden.',availability:'Die Verfügbarkeit konnte nicht geladen werden.',emergency:'Notfallinformationen konnten nicht geladen werden.',retry:'Erneut versuchen'},
   }[locale]
   const retryHref=params.event
     ? eventWorkplaceRecoveryPath(workspace,params.event,params.workplace_setup==='retry')
     : workspace==='administration'?eventCommandDestination(workspace,'events')+'?view=management':eventCommandDestination(workspace,'events')
-  const retryRead=(message:string)=><div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/60 p-3">
-    <p>{message}</p>
+  const retryRead=(message:string,emergency=false)=><div role="alert" data-event-emergency-recovery={emergency||undefined} className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/60 p-3">
+    <p data-no-translate={emergency||undefined}>{message}</p>
     <Link prefetch={false} href={retryHref} replace className="rounded-lg border px-3 py-2 text-sm font-bold">{recoveryCopy.retry}</Link>
   </div>
-  const templateResult=user.isAdmin
-    ? await boundedSetupRead(signal=>s.from('event_templates').select('id,name,sections,source_event_id,created_at').order('updated_at',{ascending:false}).abortSignal(signal))
-    : {data:[],error:null}
-  const peopleResult=user.isAdmin
-    ? await s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,preferred_workplace_id').eq('approved',true).order('full_name')
-    : {data:[],error:null}
-  const [workplacesResult,adminShiftsResult]=user.isAdmin
+  const [templateResult,emergencyResult]=await Promise.all([
+    user.isAdmin
+      ? boundedSetupRead(signal=>s.from('event_templates').select('id,name,sections,source_event_id,created_at').order('updated_at',{ascending:false}).abortSignal(signal))
+      : {data:[],error:null},
+    boundedSetupRead(signal=>s.from('event_emergency_information').select('*').abortSignal(signal)),
+  ])
+  const [peopleResult,workplacesResult,adminShiftsResult]=user.isAdmin
     ? await Promise.all([
-        boundedSetupRead(signal=>s.from('workplaces').select('id,event_id,name,is_active,catalog_workplace_id').order('sort_order').abortSignal(signal)),
-        s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,scheduled_start,scheduled_end,status,shift_kind').order('scheduled_start'),
+        boundedSetupRead(signal=>s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,preferred_workplace_id').eq('approved',true).order('full_name').retry(false).abortSignal(signal)),
+        boundedSetupRead(signal=>s.from('workplaces').select('id,event_id,name,is_active,catalog_workplace_id').order('sort_order').retry(false).abortSignal(signal)),
+        boundedSetupRead(signal=>s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,scheduled_start,scheduled_end,status,shift_kind').order('scheduled_start').retry(false).abortSignal(signal)),
       ])
-    : [{data:[],error:null},{data:[],error:null}]
+    : [{data:[],error:null},{data:[],error:null},{data:[],error:null}]
 
   const nowMs=new Date().getTime()
-  const events=eventsResult.error?[]:eventsResult.data||[]
-  const people=peopleResult.data||[]
+  const eventRead=observeManagerEventList(eventsResult)
+  const templateRead=observeManagerTemplateList(templateResult)
+  const events=eventRead??[]
+  const peopleRead=observeEventStaffingRoster(peopleResult)
+  const people=peopleRead??[]
   const activeEvents=events.filter(event=>event.status!=='archived')
   const archivedEvents=events.filter(event=>event.status==='archived').sort((a,b)=>Number(b.id===params.event)-Number(a.id===params.event)||Date.parse(b.archived_at||b.end_at)-Date.parse(a.archived_at||a.end_at))
   const workplaceListKnown=!workplacesResult.error
   const workplaces=workplaceListKnown?(workplacesResult.data||[]):[]
   const workplaceCopy=workplaceSetupCopy[locale]
-  const adminShifts=adminShiftsResult.data||[]
-  const membershipsKnown=!membershipResult.error
-  const availabilityKnown=!availabilityResult.error
-  const staffingKnown=membershipsKnown&&availabilityKnown
-  const memberships=membershipsKnown?membershipResult.data||[]:[]
-  const availability=availabilityKnown?availabilityResult.data||[]:[]
+  const adminShiftsRead=observeEventStaffingShifts(adminShiftsResult)
+  const adminShifts=adminShiftsRead??[]
+  const schedulingReadComplete=peopleRead!==null&&adminShiftsRead!==null
+  const membershipRead=observeEventMembership(membershipResult)
+  const availabilityRead=observeEventAvailability(availabilityResult,user.isAdmin?undefined:user.id)
+  const membershipsKnown=membershipRead!==null
+  const availabilityKnown=availabilityRead!==null
+  const staffingKnown=membershipsKnown&&availabilityKnown&&peopleRead!==null
+  const memberships=membershipRead??[]
+  const availability=availabilityRead??[]
   // start_at is already present on every fetched event; no second event query.
   const startedEventIds=new Set(events.filter(event=>Date.parse(event.start_at)<=nowMs).map(event=>event.id))
   const assignedEventIds=new Set([
@@ -153,10 +174,10 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
     adminShiftsByEventAndUser.set(key,rows)
   }
   const peopleById=new Map(people.map(person=>[person.id,person]))
-  const emergencyByEvent=new Map((emergencyResult.data||[]).map(row=>[row.event_id,row]))
+  const emergencyByEvent=observeEventEmergencyRead(emergencyResult)
 
   const focusedArchiveId=archivedEvents.find(event=>event.id===params.event)?.id
-  const archiveCenter=user.isAdmin?<AdminOnly><ArchiveCenter workspace={workspace} locale={locale} focusedEventId={focusedArchiveId} events={archivedEvents.map(event=>({id:event.id,name:event.name,venue:event.venue,address:event.address,startAt:event.start_at,endAt:event.end_at,archivedAt:event.archived_at,archivedByName:event.archived_by?peopleById.get(event.archived_by)?.full_name||null:null,archiveReason:event.archive_reason,preArchiveStatus:event.pre_archive_status}))}/></AdminOnly>:null
+  const archiveCenter=user.isAdmin&&eventRead!==null?<AdminOnly><ArchiveCenter workspace={workspace} locale={locale} focusedEventId={focusedArchiveId} events={archivedEvents.map(event=>({id:event.id,name:event.name,venue:event.venue,address:event.address,startAt:event.start_at,endAt:event.end_at,archivedAt:event.archived_at,archivedByName:event.archived_by?peopleById.get(event.archived_by)?.full_name||null:null,archiveReason:event.archive_reason,preArchiveStatus:event.pre_archive_status}))}/></AdminOnly>:null
 
   return <main id="eventbeheer" className="scroll-mt-24 space-y-6 p-4 md:p-8">
     <div>
@@ -164,14 +185,15 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
       <p className="text-sm text-muted-foreground">Beheer de volledige eventlevenscyclus: planning, briefing, readiness, documenten, afsluiting en archief. Klik op een evenement om de context mee te nemen naar andere modules.</p>
     </div>
 
-    {eventsResult.error&&retryRead(recoveryCopy.events)}
-    {!eventsResult.error&&!membershipsKnown&&retryRead(recoveryCopy.members)}
-    {!eventsResult.error&&!availabilityKnown&&retryRead(recoveryCopy.availability)}
-    {!eventsResult.error&&user.isAdmin&&!workplaceListKnown&&retryRead(workplaceCopy.unavailable)}
+    {eventRead===null&&retryRead(recoveryCopy.events)}
+    {eventRead!==null&&!membershipsKnown&&retryRead(recoveryCopy.members)}
+    {eventRead!==null&&!availabilityKnown&&retryRead(recoveryCopy.availability)}
+    {eventRead!==null&&user.isAdmin&&!workplaceListKnown&&retryRead(workplaceCopy.unavailable)}
+    {eventRead!==null&&user.isAdmin&&!schedulingReadComplete&&<div data-event-staffing-recovery data-no-translate>{retryRead(staffingReadHelp)}</div>}
     {focusedArchiveId&&archiveCenter}
-    {user.isAdmin&&<AdminOnly><form id="event-aanmaken" action={createEvent} className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
+    {user.isAdmin&&<AdminOnly><ConfirmedWriteForm id="event-aanmaken" createAction={createEvent} messages={eventCreateCopy(locale)} timeoutMs={25000} submitLabel="EVENEMENT AANMAKEN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold disabled:opacity-50" className="grid scroll-mt-24 gap-3 rounded-2xl border p-4">
       <input type="hidden" name="event_workspace" value={workspace}/>
-      <FacebookEventField/>
+      <FacebookEventField locale={locale}/>
       <div className="rounded-xl border p-3">
         <p className="mb-3 text-sm font-semibold">Handmatige gegevens / fallback</p>
         <div className="grid gap-3">
@@ -187,8 +209,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
         </div>
       </div>
       <p className="text-xs text-muted-foreground">Bij een openbare Facebook-link worden gevonden naam, locatie en evenementuren automatisch gebruikt. Ontbrekende gegevens worden uit de handmatige velden genomen.</p>
-      <button className="rounded-xl bg-violet-600 p-3 font-bold">EVENEMENT AANMAKEN</button>
-    </form></AdminOnly>}
+    </ConfirmedWriteForm></AdminOnly>}
 
     {user.isAdmin&&<AdminOnly><section className="space-y-4 rounded-2xl border p-4">
       <div>
@@ -197,30 +218,28 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
         <p className="text-sm text-muted-foreground">Sla een bestaand event op als template of maak een nieuw event vanuit werkplekken, briefing, taken, checklists en inventory.</p>
       </div>
       <div className="grid gap-4 xl:grid-cols-2">
-        <form action={captureEventTemplate} className="grid gap-2 rounded-xl border p-3">
+        <ConfirmedWriteForm createAction={captureEventTemplate} timeoutMs={15000} messages={eventTemplateCopy(locale)} disabled={eventRead===null} submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50" submitLabel="TEMPLATE OPSLAAN" className="grid gap-2 rounded-xl border p-3">
           <b>Template maken van bestaand event</b>
-          <select name="event_id" disabled={Boolean(eventsResult.error)} required className={input}><option value="">Bron-event…</option>{activeEvents.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
+          <select name="event_id" disabled={eventRead===null} required className={input}><option value="">Bron-event…</option>{activeEvents.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
           <input name="template_name" required minLength={3} maxLength={200} placeholder="Templatenaam" className={input}/>
           <div className="grid grid-cols-2 gap-2 text-sm">
             {['workplaces','briefing','tasks','checklists','inventory'].map(section=><label key={section} className="flex items-center gap-2 rounded-lg border p-2"><input type="checkbox" name={'section_'+section} defaultChecked/>{section}</label>)}
           </div>
-          <button disabled={Boolean(eventsResult.error)} className="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50">TEMPLATE OPSLAAN</button>
-        </form>
-        <form action={applyEventTemplate} className="grid gap-2 rounded-xl border p-3">
+        </ConfirmedWriteForm>
+        <ConfirmedWriteForm createAction={applyEventTemplate} timeoutMs={15000} messages={eventTemplateCopy(locale)} disabled={templateRead===null} submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50" submitLabel="EVENT VAN TEMPLATE MAKEN" className="grid gap-2 rounded-xl border p-3">
           <input type="hidden" name="event_workspace" value={workspace}/>
           <b>Nieuw event vanuit template</b>
-          {templateResult.error&&retryRead(recoveryCopy.templates)}
-          <select name="template_id" disabled={Boolean(templateResult.error)} required className={input}><option value="">Template…</option>{(templateResult.error?[]:templateResult.data||[]).map(template=><option key={template.id} value={template.id}>{template.name}</option>)}</select>
+          {templateRead===null&&retryRead(recoveryCopy.templates)}
+          <select name="template_id" disabled={templateRead===null} required className={input}><option value="">Template…</option>{(templateRead??[]).map(template=><option key={template.id} value={template.id}>{template.name}</option>)}</select>
           <input name="name" required maxLength={200} placeholder="Naam nieuw evenement" className={input}/>
           <DateInput name="start_at" required/>
           <DateInput name="end_at" required/>
           <GeoapifyPlaceFields withCoordinates={false}/>
-          <button disabled={Boolean(templateResult.error)} className="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50">EVENT VAN TEMPLATE MAKEN</button>
-        </form>
+        </ConfirmedWriteForm>
       </div>
     </section></AdminOnly>}
 
-    {!eventsResult.error&&!visibleEvents.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen evenementen beschikbaar.</p>}
+    {eventRead!==null&&!visibleEvents.length&&<p className="rounded-xl border p-4 text-muted-foreground">Geen evenementen beschikbaar.</p>}
 
     <div className="space-y-3">{visibleEvents.map(event=>{
       const started=startedEventIds.has(event.id)
@@ -305,7 +324,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
             {user.isAdmin&&<ContextLink href={eventCommandDestination(workspace,'workplaces')} context={{eventId:event.id}} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold" title="Open werkplaatsen, verantwoordelijken, personeel en shifts voor dit evenement.">Werkplaatsen & shifts</ContextLink>}
           </div>
           {!user.isAdmin&&assigned&&<Link prefetch={false} href={'/briefings?event='+encodeURIComponent(event.id)} className="inline-flex rounded-xl border px-3 py-2 text-sm font-bold">Briefing</Link>}
-          <EmergencyInformationPanel
+          {emergencyByEvent?<EmergencyInformationPanel
             locale={locale}
             compact
             canEdit={user.isAdmin}
@@ -320,7 +339,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
               procedure:emergencyByEvent.get(event.id)?.procedure||null,
               updatedAt:emergencyByEvent.get(event.id)?.updated_at||null,
             }}
-          />
+          />:retryRead(recoveryCopy.emergency,true)}
 
           <EventDocumentsPanel
             eventId={event.id}
@@ -337,7 +356,8 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
 
           {!user.isAdmin&&availabilityKnown&&registrationOpen&&<section className="space-y-3">
             <p className="font-semibold">Beschikbaarheid bevestigen</p>
-            <form action={setEventAvailability} className="grid gap-3 rounded-xl border p-3 md:grid-cols-3">
+            <ConfirmedWriteForm createAction={setEventAvailability} messages={availabilityFormCopy(locale)} timeoutMs={11_000} keepValues
+              submitLabel="BESCHIKBAARHEID OPSLAAN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white md:col-span-3" className="grid gap-3 rounded-xl border p-3 md:grid-cols-3">
               <input type="hidden" name="event_id" value={event.id}/>
               <fieldset className="space-y-2">
                 <legend className="text-sm font-semibold">Evenement</legend>
@@ -354,11 +374,11 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                 <label className="flex items-center gap-2"><input required type="radio" name="breakdown_available" value="yes" defaultChecked={myAvailability?.breakdown_available===true}/> Ja</label>
                 <label className="flex items-center gap-2"><input required type="radio" name="breakdown_available" value="no" defaultChecked={myAvailability?.breakdown_available===false}/> Nee</label>
               </fieldset>
-              <button className="rounded-xl bg-violet-600 p-3 font-bold text-white md:col-span-3">BESCHIKBAARHEID OPSLAAN</button>
-            </form>
+            </ConfirmedWriteForm>
           </section>}
 
-          {!user.isAdmin&&availabilityKnown&&!registrationOpen&&!ended&&(assigned||myResponse==='can')&&<form action={setEventAvailability} className="rounded-xl border border-amber-500/40 p-3">
+          {!user.isAdmin&&availabilityKnown&&!registrationOpen&&!ended&&(assigned||myResponse==='can')&&<ConfirmedWriteForm createAction={setEventAvailability} messages={availabilityFormCopy(locale)} timeoutMs={11_000} keepValues
+            submitLabel="IK KAN TOCH NIET" submitClassName="rounded-lg border border-red-500/50 px-3 py-2 text-sm font-bold text-red-500" className="rounded-xl border border-amber-500/40 p-3">
             <input type="hidden" name="event_id" value={event.id}/>
             <input type="hidden" name="response" value="cannot"/>
             <input type="hidden" name="setup_available" value="no"/>
@@ -367,8 +387,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
             <label className="mb-3 grid gap-1 text-sm font-semibold">Reden van afmelding
               <textarea name="reason" required minLength={3} maxLength={1000} placeholder="Geef kort aan waarom je niet meer kunt deelnemen." className={input}/>
             </label>
-            <button className="rounded-lg border border-red-500/50 px-3 py-2 text-sm font-bold text-red-500">IK KAN TOCH NIET</button>
-          </form>}
+          </ConfirmedWriteForm>}
 
           {!user.isAdmin&&started&&assigned&&<div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-3 text-sm">
             <p className="text-muted-foreground">Na afloop blijft de eventchat beschikbaar tot {operationalClock(chatUntil,locale)}.</p>
@@ -387,15 +406,14 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
 
               {workplaceListKnown&&!eventWorkplaces.length&&<div className="rounded-xl border border-amber-500/40 p-3">
                 <p className="text-sm font-semibold">Maak eerst minstens één werkplek voor dit evenement.</p>
-                <form action={addWorkplace} className="mt-3 grid gap-2 md:grid-cols-2">
+                <ConfirmedWriteForm createAction={addWorkplace} timeoutMs={15000} messages={workplaceMaintenanceCopy(locale)} submitClassName="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white md:col-span-2" submitLabel="WERKPLEK TOEVOEGEN" className="mt-3 grid gap-2 md:grid-cols-2">
                   <input type="hidden" name="event_id" value={event.id}/>
                   <label data-no-translate className="grid gap-1 text-sm">{workplaceCopy.nameLabel}<input name="name" required maxLength={200} className={input}/></label>
                   <label data-no-translate className="grid gap-1 text-sm">{workplaceCopy.descriptionLabel}<input name="description" maxLength={1000} className={input}/></label>
                   <div data-no-translate><DateInput name="default_shift_start" initial={event.start_at} label={workplaceCopy.start} timeZoneLabel={workplaceCopy.zone}/></div>
                   <div data-no-translate><DateInput name="default_shift_end" initial={event.end_at} label={workplaceCopy.end} timeZoneLabel={workplaceCopy.zone}/></div>
                   <p data-no-translate className="text-sm text-muted-foreground md:col-span-2">{workplaceCopy.help}</p>
-                  <button className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white md:col-span-2">WERKPLEK TOEVOEGEN</button>
-                </form>
+                </ConfirmedWriteForm>
               </div>}
 
               {staffingKnown&&(canRows.length
@@ -433,7 +451,9 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                         })}
                       </div>}
 
-                      {eventWorkplaces.length>0&&<form action={assignAvailableCrewShift} className="mt-3 grid gap-2 md:grid-cols-2">
+                      {schedulingReadComplete&&person&&eventWorkplaces.length>0&&<ConfirmedWriteForm createAction={assignAvailableCrewShift} messages={shiftPlanCopy(locale)} timeoutMs={15_000}
+                        submitLabel={alreadyAdded?'DIENST TOEVOEGEN':'TOEWIJZEN + DIENST AANMAKEN'}
+                        submitClassName="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white md:col-span-2" className="mt-3 grid gap-2 md:grid-cols-2">
                         <input type="hidden" name="event_id" value={event.id}/>
                         <input type="hidden" name="user_id" value={row.user_id}/>
                         <label className="grid gap-1 text-sm">Werkplek
@@ -457,10 +477,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                         <label className="flex items-center gap-2 text-sm md:col-span-2">
                           <input type="checkbox" name="overlap_allowed"/> Overlappende dienst expliciet toestaan
                         </label>
-                        <button className="rounded-xl bg-violet-600 px-4 py-3 font-bold text-white md:col-span-2">
-                          {alreadyAdded?'DIENST TOEVOEGEN':'TOEWIJZEN + DIENST AANMAKEN'}
-                        </button>
-                      </form>}
+                      </ConfirmedWriteForm>}
                     </article>
                   })}</div>
                 : <p className="text-sm text-muted-foreground">Nog niemand heeft beschikbaarheid bevestigd.</p>)}
@@ -468,7 +485,8 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
 
             <details className="rounded-xl border p-3">
               <summary className="cursor-pointer font-semibold">Alle informatie bewerken</summary>
-              <form action={updateEvent} className="mt-3 grid gap-3">
+              <ConfirmedWriteForm createAction={updateEvent} messages={eventUpdateCopy(locale)} keepValues timeoutMs={15_000}
+                className="mt-3 grid gap-3" submitLabel="WIJZIGINGEN OPSLAAN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold">
                 <input type="hidden" name="event_id" value={event.id}/>
                 <input aria-label="Evenementnaam" name="name" required maxLength={200} defaultValue={event.name} className={input}/>
                 <GeoapifyPlaceFields defaultVenue={event.venue} defaultAddress={event.address} defaultLatitude={event.latitude} defaultLongitude={event.longitude}/>
@@ -479,22 +497,20 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                   <label className="grid gap-1 text-sm">Maximum bevestigde deelnemers<input name="max_joiners" type="number" min="1" max="10000" defaultValue={event.max_joiners??''} placeholder="Onbeperkt" className={input}/></label>
                   <label className="grid gap-1 text-sm">GPS-radius (m)<input name="radius" type="number" min={10} max={10000} defaultValue={event.checkin_radius_m} className={input}/></label>
                 </div>
-                <button className="rounded-xl bg-violet-600 p-3 font-bold">WIJZIGINGEN OPSLAAN</button>
-              </form>
+              </ConfirmedWriteForm>
             </details>
 
             <details className="rounded-xl border p-3">
               <summary className="cursor-pointer font-semibold">Evenement dupliceren</summary>
-              <form action={duplicateEvent} className="mt-3 grid gap-2">
+              <ConfirmedWriteForm createAction={duplicateEvent} messages={eventCreateCopy(locale)} timeoutMs={15000} submitLabel="Configuratie kopiëren" submitClassName="rounded-xl border p-3 disabled:opacity-50" className="mt-3 grid gap-2">
                 <input type="hidden" name="event_id" value={event.id}/>
                 <input name="name" required maxLength={200} defaultValue={`${event.name} — kopie`} className={input}/>
                 <DateInput name="start_at"/>
                 <DateInput name="end_at"/>
-                <button className="rounded-xl border p-3">Configuratie kopiëren</button>
-              </form>
+              </ConfirmedWriteForm>
             </details>
 
-            <ArchiveEventButton eventId={event.id} eventName={event.name} eventStatus={event.status}/>
+            <ArchiveEventButton eventId={event.id} eventName={event.name} eventStatus={event.status} locale={locale}/>
           </div></AdminOnly>}
         </div>
       </details>

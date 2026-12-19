@@ -1,13 +1,22 @@
 import "server-only"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {createClient} from "@/lib/supabase/crew-server"
 import {isIntegrationProvider,integrationProviders,parseIntegrationConfiguration,type IntegrationProvider,type IntegrationSummary,type IntegrationConfiguration} from "@/lib/administration/integration-credentials"
 import {sealIntegrationSecrets,openIntegrationSecrets,validIntegrationMasterKey} from "@/lib/administration/integration-crypto"
 
 type Db=Awaited<ReturnType<typeof createClient>>
 type RpcResponse={data:unknown;error:{message?:string;code?:string}|null}
-function rpc(db:Db,action:"list"|"read"|"save"|"disconnect",provider:IntegrationProvider|null=null,ciphertext:string|null=null):Promise<RpcResponse>{
- const invoke=db.rpc.bind(db) as unknown as (name:string,args:{p_action:string;p_provider:string|null;p_ciphertext:string|null})=>Promise<RpcResponse>
- return invoke("upt_integration_credentials",{p_action:action,p_provider:provider,p_ciphertext:ciphertext})
+type IntegrationQuery=PromiseLike<RpcResponse>&{
+ retry?:(enabled:boolean)=>IntegrationQuery
+ abortSignal?:(signal:AbortSignal)=>PromiseLike<RpcResponse>
+}
+function rpc(db:Db,action:"list"|"read"|"save"|"disconnect",provider:IntegrationProvider|null=null,ciphertext:string|null=null,signal?:AbortSignal):PromiseLike<RpcResponse>{
+ signal?.throwIfAborted()
+ const invoke=db.rpc.bind(db) as unknown as (name:string,args:{p_action:string;p_provider:string|null;p_ciphertext:string|null})=>IntegrationQuery
+ const query=invoke("upt_integration_credentials",{p_action:action,p_provider:provider,p_ciphertext:ciphertext})
+ if(!signal)return query
+ const once=query.retry?.(false)??query
+ return once.abortSignal?.(signal)??once
 }
 function masterKey():string{
  const value=process.env.UPT_INTEGRATION_ENCRYPTION_KEY
@@ -15,8 +24,8 @@ function masterKey():string{
  return value
 }
 /** Read metadata only; no ciphertext or secret values are returned to the browser. */
-export async function listIntegrationSummaries(db:Db):Promise<IntegrationSummary[]>{
- const {data,error}=await rpc(db,"list")
+export async function listIntegrationSummaries(db:Db,signal?:AbortSignal):Promise<IntegrationSummary[]>{
+ const {data,error}=await rpc(db,"list",null,null,signal)
  if(error||!Array.isArray(data))throw Error("integration_storage_unavailable")
  const rows:IntegrationSummary[]=[]
  for(const value of data){
@@ -27,14 +36,14 @@ export async function listIntegrationSummaries(db:Db):Promise<IntegrationSummary
  }
  return rows
 }
-export async function saveIntegrationCredentials(db:Db,provider:IntegrationProvider,fields:unknown):Promise<void>{
+export async function saveIntegrationCredentials(db:Db,provider:IntegrationProvider,fields:unknown,parent?:AbortSignal):Promise<void>{
  const parsed=parseIntegrationConfiguration(provider,fields)
  if(!parsed)throw Error("integration_invalid_configuration")
  let next={...parsed}
  // Preserve an OAuth token for the same Weeztix Client when editing event
  // settings. Replacing the manual token/client revokes the old refresh pair.
  if(provider==="weeztix"&&!Object.prototype.hasOwnProperty.call(next,"WEEZTIX_REFRESH_TOKEN")){
-  const previous=await getManagedIntegrationConfig(db,"weeztix")
+  const previous=await getManagedIntegrationConfig(db,"weeztix",parent)
   if(previous&&previous.WEEZTIX_CLIENT_ID===next.WEEZTIX_CLIENT_ID&&
      previous.WEEZTIX_CLIENT_SECRET===next.WEEZTIX_CLIENT_SECRET&&
      previous.WEEZTIX_REFRESH_TOKEN&&previous.WEEZTIX_TOKEN_EXPIRES_AT&&
@@ -47,16 +56,16 @@ export async function saveIntegrationCredentials(db:Db,provider:IntegrationProvi
  const validated=parseIntegrationConfiguration(provider,next)
  if(!validated)throw Error("integration_invalid_configuration")
  const cipher=await sealIntegrationSecrets(provider,validated as Record<string,string>,masterKey())
- const {error,data}=await rpc(db,"save",provider,cipher)
+ const {error,data}=await withRequestDeadline(8000,signal=>rpc(db,"save",provider,cipher,signal),parent)
  if(error||!data||typeof data!=="object"||(data as {configured?:unknown}).configured!==true)throw Error("integration_storage_unavailable")
 }
-export async function disconnectIntegration(db:Db,provider:IntegrationProvider):Promise<void>{
- const {error,data}=await rpc(db,"disconnect",provider)
+export async function disconnectIntegration(db:Db,provider:IntegrationProvider,parent?:AbortSignal):Promise<void>{
+ const {error,data}=await withRequestDeadline(8000,signal=>rpc(db,"disconnect",provider,null,signal),parent)
  if(error||!data||typeof data!=="object"||(data as {configured?:unknown}).configured!==false)throw Error("integration_storage_unavailable")
 }
 /** Internal-only: decrypted values cannot be exposed by any API route. */
-export async function getManagedIntegrationConfig(db:Db,provider:IntegrationProvider):Promise<IntegrationConfiguration|null>{
- const {data,error}=await rpc(db,"read",provider)
+export async function getManagedIntegrationConfig(db:Db,provider:IntegrationProvider,parent?:AbortSignal):Promise<IntegrationConfiguration|null>{
+ const {data,error}=await withRequestDeadline(6500,signal=>rpc(db,"read",provider,null,signal),parent)
  if(error)throw Error("integration_storage_unavailable")
  if(!data||typeof data!=="object")throw Error("integration_storage_unavailable")
  const row=data as Record<string,unknown>
@@ -115,9 +124,12 @@ export async function getScopedWeeztixConnection(db:Db,eventId:string,workplaceI
 export async function getScopedWeeztixScanConfig(db:Db,eventId:string,workplaceId:string):Promise<IntegrationConfiguration|null>{
  return (await getScopedWeeztixConnection(db,eventId,workplaceId))?.config??null
 }
-export async function claimScopedWeeztixRefresh(db:Db,eventId:string,workplaceId:string):Promise<string|null>{
- const invoke=db.rpc.bind(db) as unknown as (name:string,args:Record<string,string>)=>Promise<RpcResponse>
- const {data,error}=await invoke("upt_weeztix_claim_refresh",{p_event_id:eventId,p_workplace_id:workplaceId})
+export async function claimScopedWeeztixRefresh(db:Db,eventId:string,workplaceId:string,signal?:AbortSignal):Promise<string|null>{
+ signal?.throwIfAborted()
+ const invoke=db.rpc.bind(db) as unknown as (name:string,args:Record<string,string>)=>IntegrationQuery
+ const query=invoke("upt_weeztix_claim_refresh",{p_event_id:eventId,p_workplace_id:workplaceId})
+ const once=query.retry?.(false)??query
+ const {data,error}=await (signal?once.abortSignal?.(signal)??once:once)
  if(error)throw Error("weeztix_refresh_unavailable")
  return typeof data==="string"&&/^[0-9a-f-]{36}$/i.test(data)?data:null
 }
@@ -133,9 +145,12 @@ export async function commitScopedWeeztixRefresh(db:Db,eventId:string,workplaceI
  if(error)throw Error("weeztix_refresh_unavailable")
  return data===true
 }
-export async function releaseScopedWeeztixRefresh(db:Db,eventId:string,workplaceId:string,claimId:string):Promise<void>{
- const invoke=db.rpc.bind(db) as unknown as (name:string,args:Record<string,string>)=>Promise<RpcResponse>
- await invoke("upt_weeztix_release_refresh",{p_event_id:eventId,p_workplace_id:workplaceId,p_claim_id:claimId})
+export async function releaseScopedWeeztixRefresh(db:Db,eventId:string,workplaceId:string,claimId:string,signal?:AbortSignal):Promise<void>{
+ signal?.throwIfAborted()
+ const invoke=db.rpc.bind(db) as unknown as (name:string,args:Record<string,string>)=>IntegrationQuery
+ const query=invoke("upt_weeztix_release_refresh",{p_event_id:eventId,p_workplace_id:workplaceId,p_claim_id:claimId})
+ const once=query.retry?.(false)??query
+ await (signal?once.abortSignal?.(signal)??once:once)
 }
 
 

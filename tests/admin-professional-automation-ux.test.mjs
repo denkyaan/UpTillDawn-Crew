@@ -60,7 +60,9 @@ test('click context persists across modules and prefills the next relevant actio
     read('components/sales/sales-report.tsx'),
     read('app/(app)/incidents/page.tsx'),
   ])
-  for(const key of ['eventId','workplaceId','userId','shiftId','focus'])assert.ok(provider.includes(key))
+  assert.match(provider,/adminSelectionHref\(base,selection,patch\)/)
+  const source=await read('lib/admin-selection.ts')
+  for(const key of ['eventId','workplaceId','userId','shiftId','focus'])assert.ok(source.includes(key))
   assert.match(provider,/localStorage/)
   assert.match(contextLink,/setSelection/)
   assert.match(bar,/Context/)
@@ -85,7 +87,9 @@ test('critical clicks are guarded against duplicate or accidental destructive su
   assert.match(pending,/useFormStatus/)
   assert.match(pending,/disabled=\{Boolean\(props\.disabled\)\|\|pending\}/)
   assert.doesNotMatch(archive,/window\.confirm/)
-  assert.match(deleteButton,/confirmation\.trim\(\)===name\.trim\(\)/)
+  assert.match(deleteButton,/const expected=name\.trim\(\)/)
+  assert.match(deleteButton,/const matches=!!expected&&confirmation\.trim\(\)===expected/)
+  assert.match(deleteButton,/PendingSubmitButton disabled=\{!matches\}/)
   assert.match(deleteButton,/Account definitief verwijderen\?/)
   assert.match(crew,/PersonnelDeleteButton/)
 })
@@ -125,8 +129,7 @@ test('notification clicks preserve admin context and smart alerts deep link to e
     read('supabase/migrations/20260929091000_notification_context_deeplinks.sql'),
   ])
   assert.match(page,/NotificationOpenLink/)
-  assert.match(link,/selectionFromHref/)
-  assert.match(link,/eventFromPath/)
+  assert.match(link,/adminSelectionFromLocation\(new URL\(target,window.location.href\)\)/)
   assert.match(migration,/responsible-missing.*\/workplaces/s)
   assert.match(migration,/briefing-unread.*\/briefings/s)
   assert.match(migration,/inventory-low.*\/inventory/s)

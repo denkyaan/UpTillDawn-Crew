@@ -1,3 +1,6 @@
+import {withRequestDeadline} from '../request-deadline.ts'
+import {readProviderMappingRows} from './provider-event-mapping.ts'
+import {readProviderCsvUpload} from './provider-upload-form.ts'
 import {parseCsv} from './ticket-import.ts'
 import type {ExternalPayment} from './sales-channel-reconciliation.ts'
 
@@ -75,4 +78,77 @@ export function validateProviderTransactionCsv(
  }
  if(result.errors.length)return {...empty(),errors:result.errors}
  return result
+}
+
+type ImportDbResult={data:unknown;error:{code:string}|null}
+type ImportLookup={
+ eq(column:'id'|'enabled',value:string|boolean):ImportLookup
+ retry?(enabled:false):ImportLookup
+ abortSignal?(signal:AbortSignal):ImportLookup
+ maybeSingle():PromiseLike<ImportDbResult>
+}
+type ImportWrite=PromiseLike<ImportDbResult>&{
+ retry?(enabled:false):ImportWrite
+ abortSignal?(signal:AbortSignal):PromiseLike<ImportDbResult>
+}
+// Shared source must typecheck with either runtime's dependency tree on its own.
+export type ImportClient={
+ from(table:'admin_provider_event_mappings'):{
+  select(selection:'id,event_id,external_event_id,provider,enabled'):ImportLookup
+ }
+ rpc(name:'upt_import_admin_provider_transactions',args:{
+  p_mapping:string
+  p_rows:Omit<ProviderTransaction,'eventId'|'currency'>[]
+ }):ImportWrite
+}
+type ImportDecision={status:number;body:unknown}
+const rejected=(status:number,error:string):ImportDecision=>({status,body:{error}})
+
+/** Shared signed import for both runtimes. Confirm the selected active mapping
+ * before writing. A missing write receipt remains uncertain; do not replay. */
+export async function confirmedProviderTransactionImport(db:ImportClient,request:Request):Promise<ImportDecision>{
+ const upload=await readProviderCsvUpload(request)
+ if(!upload.form)return rejected(upload.status,upload.error)
+ const file=upload.form.get('file'),mappingId=String(upload.form.get('mappingId')??'').toLowerCase()
+ if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(mappingId)||
+  upload.form.getAll('mappingId').length!==1||upload.form.getAll('file').length!==1||
+  !(file instanceof File)||!file.name.toLowerCase().endsWith('.csv')||file.size===0)
+  return rejected(422,'invalid_import')
+ if(file.size>1_000_000)return rejected(413,'file_too_large')
+ let importing=false
+ try{
+  return await withRequestDeadline(8_000,async signal=>{
+   const query=db.from('admin_provider_event_mappings').select('id,event_id,external_event_id,provider,enabled')
+    .eq('id',mappingId).eq('enabled',true)
+   const lookup=query.retry?.(false)??query
+   const {data:raw,error:mappingError}=await (lookup.abortSignal?.(signal)??lookup).maybeSingle()
+   signal.throwIfAborted()
+   if(mappingError)return rejected(503,'mapping_unavailable')
+   if(raw===null)return rejected(409,'mapping_inactive')
+   const mapping=readProviderMappingRows([raw])?.[0]
+   if(!mapping||mapping.id.toLowerCase()!==mappingId||!mapping.enabled)
+    return rejected(503,'mapping_unavailable')
+   const parsed=validateProviderTransactionCsv(await file.text(),mapping.event_id,mapping.external_event_id,500,mapping.provider)
+   signal.throwIfAborted()
+   if(parsed.errors.length)return {status:422,body:{error:'invalid_rows',errors:parsed.errors.slice(0,20)}}
+   // SQL rechecks its locked mapping independently, including its enabled state.
+   importing=true
+   const operation=db.rpc('upt_import_admin_provider_transactions',{
+    p_mapping:mappingId,
+    p_rows:parsed.rows.map(({transactionId,category,saleReference,status,amountCents,occurredAt})=>
+     ({transactionId,category,saleReference,status,amountCents,occurredAt})),
+   })
+   const once=operation.retry?.(false)??operation
+   const {data,error}=await (once.abortSignal?.(signal)??once)
+   signal.throwIfAborted()
+   if(error)return error.code==='23505'?rejected(409,'conflicting_transaction'):
+    error.code==='42501'?rejected(403,'mapping_inactive'):rejected(422,'import_rejected')
+   const receipt=data&&typeof data==='object'&&!Array.isArray(data)?data as Record<string,unknown>:null
+   const inserted=receipt?.inserted,skipped=receipt?.skipped
+   if(typeof inserted!=='number'||typeof skipped!=='number'||!Number.isSafeInteger(inserted)||!Number.isSafeInteger(skipped)||
+    inserted<0||skipped<0||inserted+skipped!==parsed.rows.length)return rejected(503,'unexpected_import_result')
+   const {paidCents,refundedCents,pendingCount}=parsed
+   return {status:200,body:{result:{inserted,skipped},preview:{paidCents,refundedCents,pendingCount}}}
+  },request.signal)
+ }catch{return rejected(503,importing?'unexpected_import_result':'mapping_unavailable')}
 }

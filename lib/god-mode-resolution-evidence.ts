@@ -1,3 +1,4 @@
+import {withRequestDeadline} from './request-deadline.ts'
 import {GodGitHubError} from './god-github-read.ts'
 import {inspectMainPublications} from './main-publication-evidence.ts'
 
@@ -51,9 +52,24 @@ export class IncidentReleaseReadError extends Error {
 
 /** Fixed public repository reads only. The caller authenticates the Maker and
  * constructs the read transport from that environment's connection. */
-export async function readIncidentDeploymentEvidence(environment:ReleaseTarget,read:(path:string)=>Promise<unknown>){
+export async function readIncidentDeploymentEvidence(
+ environment:ReleaseTarget,read:(path:string,signal:AbortSignal)=>Promise<unknown>,parent?:AbortSignal,
+){
+ try{return await withRequestDeadline(10_000,signal=>readDeployment(environment,read,signal),parent)}
+ catch(error){
+  if(error instanceof IncidentReleaseReadError||error instanceof GodGitHubError&&error.rateLimited)throw error
+  throw new IncidentReleaseReadError()
+ }
+}
+
+async function readDeployment(environment:ReleaseTarget,read:(path:string,signal:AbortSignal)=>Promise<unknown>,signal:AbortSignal){
  const request=async (path:string)=>{
-  try{return await read(path)}catch(error){
+  try{
+   signal.throwIfAborted()
+   const result=await read(path,signal)
+   signal.throwIfAborted()
+   return result
+  }catch(error){
    if(error instanceof GodGitHubError&&error.rateLimited)throw error
    throw new IncidentReleaseReadError()
   }
@@ -114,8 +130,9 @@ export function evaluateReleaseEvidence(input:{
  runs:DeployEvidence[]
  productionCurrentSha?:string|null
 }):VerifiedClosure{
- const {environment,sha,report,runs,productionCurrentSha}=input
- if(!SHA.test(sha))return {ok:false,reason:'Gebruik de volledige commit-SHA van 40 tekens.'}
+ const {environment,report,runs,productionCurrentSha}=input
+ if(!SHA.test(input.sha))return {ok:false,reason:'Gebruik de volledige commit-SHA van 40 tekens.'}
+ const sha=input.sha.toLowerCase()
  if(!['reported','processing','needs_maker','maker_working','failed'].includes(report.status))
   return {ok:false,reason:'Het foutrapport is al afgesloten.'}
  const first=timestamp(report.created_at),reported=timestamp(report.last_reported_at)

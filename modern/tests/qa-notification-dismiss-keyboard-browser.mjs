@@ -6,15 +6,15 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39585'
-const evidence=browserEvidencePlan({root,fixture:'notification-dismiss',tracked:['components/notification-dismiss-button.tsx','components/ui/pending-submit-button.tsx'],bundleUrl:origin+'/bundle.js'})
+const evidence=browserEvidencePlan({root,fixture:'notification-dismiss',tracked:['components/notification-dismiss-button.tsx','components/notification-write-form.tsx','components/ui/pending-submit-button.tsx'],bundleUrl:origin+'/bundle.js'})
 const {outputFiles}=await build({...evidence.buildOptions,bundle:true,absWorkingDir:root,write:false,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import {NotificationDismissButton} from './components/notification-dismiss-button'
-  window.fixture={submissions:[],release:null}
+  window.fixture={submissions:[],release:null,reject:null}
   const submit=fd=>{
    window.fixture.submissions.push(Object.fromEntries(fd))
-   return new Promise(resolve=>{window.fixture.release=resolve})
+   return new Promise((resolve,reject)=>{window.fixture.release=resolve;window.fixture.reject=reject})
   }
   const locale=document.documentElement.lang
   createRoot(document.querySelector('main')).render(<>
@@ -33,10 +33,11 @@ const labels={
  de:{busy:'Wird verarbeitet…',one:'Entfernen',all:'Alle Mitteilungen entfernen',cancel:'Abbrechen',confirm:'Entfernen bestätigen'},
 }
 const active=locator=>locator.evaluate(element=>element===element.ownerDocument.activeElement)
+const retryText={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
 try{
- for(const [lang,t] of Object.entries(labels)){
-  const page=await browser.newPage({viewport:lang==='nl'||lang==='de'?{width:390,height:844}:{width:1280,height:800}})
+ for(const [lang,t] of Object.entries(labels))for(const mobile of [false,true]){
+  const page=await browser.newPage({locale:lang,viewport:mobile?{width:390,height:844}:{width:1280,height:800},isMobile:mobile,hasTouch:mobile})
   await coverage?.start(page)
   const errors=[]
   page.on('pageerror',err=>errors.push(err.message))
@@ -64,10 +65,13 @@ try{
    await page.keyboard.press('Enter')
    await page.keyboard.press('Shift+Tab')
    assert.equal(await active(confirm),true)
-   await page.keyboard.press('Enter')
+   await confirm.evaluate(button=>{
+    button.form.requestSubmit(button)
+    button.form.requestSubmit(button)
+   })
    expected=[...expected,{notification_action:scope==='one'?'dismiss_one':'dismiss_all',confirm:'yes',
     ...(scope==='one'?{notification_id:'synthetic-notice'}:{})}]
-   await page.waitForFunction(count=>window.fixture.submissions.length===count,expected.length)
+   await page.waitForFunction(count=>window.fixture.submissions.length>=count,expected.length)
    assert.deepEqual(await page.evaluate(()=>window.fixture.submissions),expected)
    const busy=section.getByRole('button',{name:t.busy,exact:true})
    await busy.waitFor()
@@ -79,11 +83,23 @@ try{
    await confirm.waitFor()
    assert.equal(await cancel.isEnabled(),true,'Cancellation is available again after the action settles')
    assert.deepEqual(await page.evaluate(()=>window.fixture.submissions),expected)
+   await confirm.press('Enter')
+   expected=[...expected,expected.at(-1)]
+   await busy.waitFor()
+   await page.evaluate(()=>window.fixture.reject(new Error('Synthetic confirmation lost')))
+   const retry=section.getByRole('link',{name:retryText[lang],exact:true})
+   await retry.waitFor()
+   assert.equal(await active(retry),true)
+   assert.equal(new URL(await retry.evaluate(anchor=>anchor.href)).pathname,'/notifications')
+   assert.equal(await confirm.isDisabled(),true)
+   assert.equal(await section.getByRole('alert').isVisible(),true)
+   await confirm.evaluate(button=>button.form.requestSubmit(button))
+   assert.deepEqual(await page.evaluate(()=>window.fixture.submissions),expected)
   }
   assert.deepEqual(errors,[])
   await coverage?.finish(page)
   await page.close()
  }
  coverage?.write()
- console.log('PASS: one and all notification confirmations keep keyboard focus and submit only when explicitly confirmed in NL/FR/EN/DE')
+ console.log('PASS: one and all notification confirmations keep keyboard focus, prevent duplicate writes, and recover locally after missing confirmation (eight profiles)')
 }finally{await browser.close()}

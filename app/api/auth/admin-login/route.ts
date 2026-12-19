@@ -1,11 +1,12 @@
 import {authRequestOrigin} from '@/lib/request-origin'
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient } from '@supabase/ssr'
+import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { createClient } from '@/lib/supabase/crew-server'
 import type { Database } from '@/types/crew-database'
 import { sendSecurityLoginEmail } from '@/lib/security-login-email'
 import { resolveLoginEmail } from '@/lib/maker-login'
 import { readBoundedFormData } from '@/lib/bounded-form-data'
+import { withRequestDeadline } from '@/lib/request-deadline'
 
 function loginUrl(request: NextRequest, error?: string) {
   const url = new URL('/login/admin', authRequestOrigin(request,process.env.NEXT_PUBLIC_APP_URL) ?? request.url)
@@ -14,11 +15,12 @@ function loginUrl(request: NextRequest, error?: string) {
 }
 
 export async function POST(request: NextRequest) {
-  // A native 303 redirect must explicitly forward the session cookie changes.
-  const sessionResponse = new NextResponse()
+  // Keep the full SDK cookie updates, including deletions and attributes,
+  // so both response implementations forward the same final session state.
+  const sessionCookies = new Map<string,{name:string;value:string;options:CookieOptions}>()
   const redirectWithSession = (url: URL) => {
     const response = NextResponse.redirect(url, 303)
-    for (const cookie of sessionResponse.cookies.getAll()) response.cookies.set(cookie)
+    for (const {name,value,options} of sessionCookies.values()) response.cookies.set(name,value,options)
     response.headers.set('Cache-Control', 'private, no-store')
     return response
   }
@@ -35,8 +37,12 @@ export async function POST(request: NextRequest) {
   if(!origin)
     return redirectWithSession(loginUrl(request,'Ongeldige aanvraag.'))
   let formData:FormData
-  try{formData=await readBoundedFormData(request,16_384,true)}
-  catch(error){return redirectWithSession(loginUrl(request,error instanceof Error&&error.message==='too_large'?'Aanvraag te groot.':'Ongeldig formulier.'))}
+  try{formData=await withRequestDeadline(8_000,signal=>readBoundedFormData(request,16_384,true,signal),request.signal)}
+  catch(error){
+    if(request.signal.aborted||error instanceof DOMException&&error.name==='TimeoutError')
+      return redirectWithSession(loginUrl(request,'Aanmelden is tijdelijk niet beschikbaar. Probeer opnieuw.'))
+    return redirectWithSession(loginUrl(request,error instanceof Error&&error.message==='too_large'?'Aanvraag te groot.':'Ongeldig formulier.'))
+  }
   try {
   const submittedLogin = String(formData.get('email') || '').trim().toLowerCase()
   const password = String(formData.get('password') || '')
@@ -58,7 +64,7 @@ export async function POST(request: NextRequest) {
         setAll(updates) {
           for (const { name, value, options } of updates) {
             request.cookies.set(name, value)
-            sessionResponse.cookies.set(name, value, options)
+            sessionCookies.set(name+'|'+(options.domain??'')+'|'+(options.path??'/'),{name,value,options})
           }
         },
       },
@@ -141,28 +147,25 @@ export async function POST(request: NextRequest) {
 
   enterPhase('success_audit')
   try {
-    const { error: auditError } = await supabase.rpc('upt_admin_login_success', {
-      p_login: email,
-      p_ip: ip ?? undefined,
-      p_location: approximateLocation ?? undefined,
-      p_user_agent: userAgent ?? undefined,
-    })
-    if (auditError) {
-      console.error('[admin-login] success audit rejected', { message: auditError.message })
-    }
-  } catch (auditError) {
-    console.error('[admin-login] success audit failed', {
-      message: auditError instanceof Error ? auditError.message : String(auditError),
-    })
+    const { error: auditError } = await withRequestDeadline(2000, signal =>
+      supabase.rpc('upt_admin_login_success', {
+        p_login: email,
+        p_ip: ip ?? undefined,
+        p_location: approximateLocation ?? undefined,
+        p_user_agent: userAgent ?? undefined,
+      }).retry(false).abortSignal(signal), request.signal)
+    if (auditError) console.error('[admin-login] success audit rejected')
+  } catch {
+    // Audit acknowledgement is best-effort after the approved role was confirmed.
+    // Log neither login details nor the potentially private backend reply.
+    console.error('[admin-login] success audit unavailable')
   }
 
   enterPhase('success_notification')
   try {
     await notify('success', 'login_success')
-  } catch (notifyError) {
-    console.error('[admin-login] success notification failed', {
-      message: notifyError instanceof Error ? notifyError.message : String(notifyError),
-    })
+  } catch {
+    console.error('[admin-login] success notification failed')
   }
 
   enterPhase('redirect')

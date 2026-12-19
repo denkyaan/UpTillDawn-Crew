@@ -10,14 +10,14 @@ const origin='http://127.0.0.1:8000'
 const assets=['/offline.html','/offline-public.html','/offline-content.js','/up-till-dawn-mark.webp']
 function fixture(){
  const handlers=new Map(),history=[],cacheName=source.match(/const CACHE='([^']+)'/)?.[1]
- let network=async()=>{throw new Error('test network offline')},ocrCached=null
+ let network=async()=>{throw new Error('test network offline')},ocrCached=null,pushPaused=false
  const cache={addAll:async paths=>{history.push(['precache',Array.from(paths)])},
   match:async()=>ocrCached,put:async(request,response)=>{history.push(['put',request.url,response.status])}}
  const caches={
   open:async name=>{history.push(['open',name]);return cache},
-  keys:async()=>['uptilldawn-public-v12','uptilldawn-ocr-v1',cacheName,'unrelated'],
+  keys:async()=>['uptilldawn-public-v12','uptilldawn-ocr-v1',cacheName,'uptilldawn-push-preference-v1','unrelated'],
   delete:async key=>{history.push(['delete',key]);return true},
-  match:async input=>typeof input!=='string'?null:new Response(input==='/offline.html'?'<main>Private fixture</main></body>':'<main>Public fixture</main>',{headers:{'content-type':'text/html'}}),
+  match:async (input,options)=>options?.cacheName==='uptilldawn-push-preference-v1'?(pushPaused?new Response('1'):undefined):typeof input!=='string'?null:new Response(input==='/offline.html'?'<main>Private fixture</main></body>':'<main>Public fixture</main>',{headers:{'content-type':'text/html'}}),
  }
  let windows=[]
  const self={location:{origin},addEventListener:(type,fn)=>handlers.set(type,fn),skipWaiting:async()=>{history.push(['skip'])},
@@ -33,7 +33,7 @@ function fixture(){
   handlers.get(name)({...fields,waitUntil:promise=>promises.push(promise),respondWith:value=>{response=value}})
   return {pending:Promise.all(promises),response}
  }
- return {cacheName,history,dispatch,setNetwork:handler=>{network=handler},setOcrCache:value=>{ocrCached=value},setWindows:value=>{windows=value}}
+ return {cacheName,history,dispatch,setNetwork:handler=>{network=handler},setOcrCache:value=>{ocrCached=value},setWindows:value=>{windows=value},setPaused:value=>{pushPaused=value}}
 }
 
 test('offline Worker waits for activation and removes only replaced app cache',async()=>{
@@ -103,11 +103,15 @@ test('offline Worker renews a synthetic subscription and falls back to refreshin
   if(path==='/api/push/config')return new Response(JSON.stringify({publicKey:'AQ'}))
   assert.equal(path,'/api/push/subscription')
   assert.equal(options.method,'POST')
-  saved=JSON.parse(options.body);return new Response('{}')
+  saved=JSON.parse(options.body)
+  return Response.json({ok:true,id:'1943397b-a8c0-496c-9e44-2051a3303341'})
  })
  await dispatch('pushsubscriptionchange').pending
  assert.equal(saved.endpoint,origin+'/local-subscription')
  assert.equal(history.some(([action])=>action==='refresh'),false)
+ setNetwork(async(path)=>path==='/api/push/config'?Response.json({publicKey:'AQ'}):Response.json({ok:true,id:null}))
+ await dispatch('pushsubscriptionchange').pending
+ assert.deepEqual(history.at(-1),['refresh','UPT_PUSH_REFRESH'])
  setNetwork(async()=>new Response('{}',{status:503}))
  await dispatch('pushsubscriptionchange').pending
  assert.deepEqual(history.at(-1),['refresh','UPT_PUSH_REFRESH'])
@@ -126,4 +130,13 @@ test('only the configured periodic refresh tag checks the manifest and signals s
  assert.deepEqual(history,[])
  await dispatch('periodicsync',{tag:'uptilldawn-app-refresh'}).pending
  assert.deepEqual(history,[['update'],['manifest'],['refresh','UPT_PUSH_REFRESH']])
+})
+
+test('device opt-out stops delayed push display and worker re-enrollment without changing the app badge',async()=>{
+ const {dispatch,history,setNetwork,setPaused}=fixture()
+ setPaused(true)
+ setNetwork(async()=>{history.push(['unexpected network']);throw Error('must not fetch')})
+ await dispatch('pushsubscriptionchange').pending
+ await dispatch('push',{data:{json:()=>({title:'No notification',badgeCount:8})}}).pending
+ assert.deepEqual(history,[])
 })

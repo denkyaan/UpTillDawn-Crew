@@ -1,4 +1,4 @@
-import { updateEventEmergencyInformation } from '@/lib/actions/uptilldawn'
+import {EmergencyInformationSaveForm} from './emergency-information-save-form'
 import { emergencyDialNumber,emergencyInformationIsUsable } from '@/lib/emergency-mode'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
@@ -80,7 +80,7 @@ export function EmergencyInformationPanel({
 
     {canEdit&&<details className="rounded-xl border bg-background p-3">
       <summary className="cursor-pointer font-semibold">Noodinformatie bewerken</summary>
-      <form action={updateEventEmergencyInformation} className="mt-3 grid gap-2">
+      <EmergencyInformationSaveForm locale={locale} invalidNumber={t[4]}>
         <input type="hidden" name="event_id" value={info.eventId}/>
         <label className="grid gap-1 text-sm">Noodnummer
           <input name="emergency_number" type="tel" inputMode="tel" required aria-describedby={'emergency-phone-'+info.eventId} maxLength={40} defaultValue={info.emergencyNumber||'112'} className="rounded-lg border bg-background p-3"/>
@@ -98,8 +98,7 @@ export function EmergencyInformationPanel({
         <label className="grid gap-1 text-sm">Noodprocedure
           <textarea name="procedure" maxLength={5000} defaultValue={info.procedure||''} placeholder="Wat moet personeel doen bij evacuatie, brand, medisch incident…" className="min-h-28 rounded-lg border bg-background p-3"/>
         </label>
-        <button className="rounded-lg bg-violet-600 p-3 font-bold text-white">NOODINFORMATIE OPSLAAN</button>
-      </form>
+      </EmergencyInformationSaveForm>
     </details>}
   </section>
 }

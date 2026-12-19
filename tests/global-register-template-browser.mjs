@@ -15,7 +15,7 @@ const plan=browserEvidencePlan({root,fixture:'register-layout-templates',bundleU
 
 const stores={bar:[],merch:[]}
 const writes=[],saveAttempts=[]
-let sequence=0
+let sequence=0,failedPhotoReads=0
 const fixture={name:'register-layouts-fixture',setup(b){
  b.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'test-rpc',namespace:'register'}))
  b.onLoad({filter:/.*/,namespace:'register'},()=>({contents:`export const createClient=()=>({rpc:(name,body)=>{
@@ -47,7 +47,10 @@ const server=createServer(async(req,res)=>{
   if(p.p_event!==undefined||p.p_inventory!==undefined)return reply(null,{code:'invalid-scope'})
   if(name==='upt_register_layout_library_list')return reply(station.map(header))
   if(name==='upt_register_layout_library_load')return found?reply({...header(found),station:found.station,tiles:found.tiles.map(({photo,...tile})=>({...tile,hasPhoto:Boolean(photo),matchState:tile.stockName==='Cola'?'matched':'pending'}))}):reply(null,{code:'missing'})
-  if(name==='upt_register_layout_library_photos')return reply(Object.fromEntries(found.tiles.filter(t=>p.p_items.includes(t.id)&&t.photo).map(t=>[t.id,t.photo])))
+  if(name==='upt_register_layout_library_photos'){
+   if(found.name==='Weekendbar'&&failedPhotoReads===0){failedPhotoReads++;return reply(null,{code:'503'})}
+   return reply(Object.fromEntries(found.tiles.filter(t=>p.p_items.includes(t.id)&&t.photo).map(t=>[t.id,t.photo])))
+  }
   if(name==='upt_register_layout_library_save'){
    saveAttempts.push(p)
    if(found&&found.revision!==p.p_revision)return reply(null,{code:'40001'})
@@ -56,6 +59,10 @@ const server=createServer(async(req,res)=>{
     tiles:p.p_tiles.map(tile=>({...tile,photo:tile.photo??found?.tiles.find(t=>t.id===tile.id)?.photo}))}
    if(found)station.splice(station.indexOf(found),1)
    station.push(data);writes.push(['save',p.p_station,p.p_name,p.p_tiles.length])
+   if(p.p_name==='Synthetic lost response'){
+    res.statusCode=504
+    return reply(null,{code:'504'})
+   }
    return reply(p.p_name==='Synthetic unconfirmed layout'?{...header(data),revision:0}:header(data))
   }
   if(name==='upt_register_layout_library_pick_default'){
@@ -108,7 +115,8 @@ try{
  assert.equal(hdr.tiles[1].stockName,undefined)
  const cola=grid.getByRole('button',{name:'Cola met foto',exact:true})
  assert.equal(await cola.evaluate(b=>b.style.getPropertyValue('--product-accent')),'#cc3355')
- await cola.locator('img').waitFor()
+ assert.equal(failedPhotoReads,1,'simulate an unavailable photo read after the save was confirmed')
+ await cola.locator('img').waitFor({timeout:3000})
  assert.equal(await cola.locator('img').evaluate(i=>i.complete&&i.naturalWidth===32),true)
  await desktop.getByRole('button',{name:'Nieuwe indeling',exact:true}).click()
  await name.fill('Zomerbar')
@@ -211,7 +219,7 @@ try{
   ['fr','Nom du modèle','Enregistrer le modèle','Recharger','Enregistrement non confirmé. Vérifiez la version enregistrée avant de réessayer.','Modèle enregistré.'],
   ['de','Name der Vorlage','Vorlage speichern','Neu laden','Speichern nicht bestätigt. Prüfe die gespeicherte Version, bevor du erneut speicherst.','Vorlage gespeichert.'],
  ]){
-  for(const isMobile of [false,true]){
+  for(const isMobile of [false,true])for(const layoutName of ['Synthetic unconfirmed layout','Synthetic lost response']){
    stores.bar.length=0
    const page=await browser.newPage({viewport:{width:isMobile?390:1280,height:850},isMobile,hasTouch:isMobile})
    const name=page.getByLabel(fieldLabel,{exact:true})
@@ -221,21 +229,22 @@ try{
    await page.goto(url+'?locale='+locale)
    await name.waitFor()
    const before=saveAttempts.length
-   await name.fill('Synthetic unconfirmed layout')
+   await name.fill(layoutName)
    await click(save)
    const notice=page.getByRole('alert')
    await notice.waitFor({timeout:4000})
    assert.ok((await notice.textContent()).startsWith(unknown))
    assert.equal(await page.getByText(saved,{exact:true}).count(),0)
-   assert.equal(await name.inputValue(),'Synthetic unconfirmed layout')
+   assert.equal(await name.inputValue(),layoutName)
    assert.equal(await save.isDisabled(),true)
+   assert.equal(await page.getByRole('combobox').isDisabled(),true,'a fresh library read must precede switching drafts')
    await name.fill('Keep this local draft')
    assert.equal(await save.isDisabled(),true,'changing the draft cannot reopen a write after an unconfirmed save')
    assert.equal(saveAttempts.length,before+1)
    page.once('dialog',dialog=>dialog.accept())
    await click(page.getByRole('button',{name:reloadLabel,exact:true}))
    await name.waitFor()
-   assert.equal(await name.inputValue(),'Synthetic unconfirmed layout','reload reads the persisted version')
+   assert.equal(await name.inputValue(),layoutName,'reload reads the persisted version')
    assert.equal(await save.isDisabled(),true)
    assert.equal(await page.getByRole('alert').count(),0)
    assert.equal(saveAttempts.length,before+1,'recovery does not send a second save')
@@ -243,13 +252,53 @@ try{
    await page.close()
   }
  }
+ // Promoting a layout must not re-label old tiles with someone else's newer revision.
+ for(const [locale,fieldLabel,saveLabel,pickLabel,reloadLabel,conflict] of [
+  ['nl','Naam van de indeling','Indeling opslaan','Instellen als standaard','Opnieuw laden','Iemand anders heeft de indeling gewijzigd.'],
+  ['en','Layout name','Save layout','Set as default','Reload','Someone else changed the layout.'],
+  ['fr','Nom du modèle','Enregistrer le modèle','Définir par défaut','Recharger','Une autre personne a modifié le modèle.'],
+  ['de','Name der Vorlage','Vorlage speichern','Als Standard festlegen','Neu laden','Jemand hat die Vorlage geändert.'],
+ ]){
+  for(const isMobile of [false,true]){
+   const fixture={id:'stale-layout',name:'Original fixture',station:'bar',isDefault:false,revision:1,tiles:[]}
+   stores.bar.splice(0,stores.bar.length,fixture)
+   const page=await browser.newPage({viewport:{width:isMobile?390:1280,height:850},isMobile,hasTouch:isMobile})
+   const name=page.getByLabel(fieldLabel,{exact:true})
+   const pick=page.getByRole('button',{name:pickLabel,exact:true})
+   const save=page.getByRole('button',{name:saveLabel,exact:true})
+   const click=button=>isMobile?button.tap():button.click()
+   await evidence?.start(page)
+   await page.goto(url+'?locale='+locale)
+   await name.waitFor()
+   assert.equal(await name.inputValue(),'Original fixture')
+   const attempts=saveAttempts.length
+   fixture.revision=2
+   fixture.name='Newer fixture'
+   fixture.tiles=[{id:'revision-two-tile',name:'Newer tile',menu:'softs',price:1,description:'',color:null}]
+   await click(pick)
+   const alert=page.getByRole('alert').filter({hasText:conflict})
+   await alert.waitFor({timeout:4000})
+   assert.equal(fixture.isDefault,true)
+   assert.equal(await pick.isDisabled(),true)
+   await name.fill('Edited stale fixture')
+   assert.equal(await save.isDisabled(),true)
+   assert.equal(saveAttempts.length,attempts)
+   page.once('dialog',dialog=>dialog.accept())
+   await click(alert.getByRole('button',{name:reloadLabel,exact:true}))
+   await page.getByRole('button',{name:'Newer tile',exact:true}).waitFor()
+   assert.equal(await name.inputValue(),'Newer fixture')
+   assert.equal(saveAttempts.length,attempts)
+   await evidence?.finish(page)
+   await page.close()
+  }
+ }
  // A stalled read must not leave the editor stuck on its loader or disable the
  // previous draft permanently. Stall a real browser request without touching any provider.
- for(const [locale,fieldLabel,selection,reloadLabel,failed] of [
-  ['nl','Naam van de indeling','Opgeslagen indeling','Opnieuw laden','Kon de indeling niet laden.'],
-  ['en','Layout name','Saved layout','Reload','Could not load the layout.'],
-  ['fr','Nom du modèle','Modèle enregistré','Recharger','Impossible de charger le modèle.'],
-  ['de','Name der Vorlage','Gespeicherte Vorlage','Neu laden','Vorlage konnte nicht geladen werden.'],
+ for(const [locale,fieldLabel,selection,reloadLabel,failed,saveLabel] of [
+  ['nl','Naam van de indeling','Opgeslagen indeling','Opnieuw laden','Kon de indeling niet laden.','Indeling opslaan'],
+  ['en','Layout name','Saved layout','Reload','Could not load the layout.','Save layout'],
+  ['fr','Nom du modèle','Modèle enregistré','Recharger','Impossible de charger le modèle.','Enregistrer le modèle'],
+  ['de','Name der Vorlage','Gespeicherte Vorlage','Neu laden','Vorlage konnte nicht geladen werden.','Vorlage speichern'],
  ]){
   for(const isMobile of [false,true]){
    stores.bar.splice(0,stores.bar.length,
@@ -272,6 +321,15 @@ try{
    assert.ok((await alert.textContent()).startsWith(failed))
    await page.unroute(listPattern)
    const reload=page.getByRole('button',{name:reloadLabel,exact:true})
+   await page.route(listPattern,route=>route.fulfill({json:{data:[{id:'first-layout',name:'First fixture',revision:null,isDefault:true}],error:null}}))
+   const badLibrary=page.waitForResponse(listPattern)
+   await (isMobile?reload.tap():reload.click())
+   await badLibrary
+   await alert.waitFor()
+   assert.ok((await alert.textContent()).startsWith(failed))
+   assert.equal(await field.count(),0,'malformed rows must not create an editable layout')
+   assert.equal(writes.length,writesBefore)
+   await page.unroute(listPattern)
    await (isMobile?reload.tap():reload.click())
    await field.waitFor()
    assert.equal(await field.inputValue(),'First fixture')
@@ -290,11 +348,34 @@ try{
    await page.waitForFunction(label=>Array.from(document.querySelectorAll('input')).some(input=>input.value===label),'Second fixture')
    assert.equal(await page.getByRole('alert').count(),0)
    assert.equal(writes.length,writesBefore)
+
+   // The server can finish while the browser never receives its reply.
+   const save=page.getByRole('button',{name:saveLabel,exact:true})
+   const writePattern='**/rpc/upt_register_layout_library_save'
+   let acknowledgeServer
+   const committed=new Promise(resolve=>{acknowledgeServer=resolve})
+   await page.route(writePattern,async route=>{
+    const response=await route.fetch()
+    assert.equal(response.status(),200)
+    await response.dispose()
+    acknowledgeServer()
+    // Intentionally keep the intercepted response pending until browser abort.
+   })
+   await field.fill('Fixture stored without a reply')
+   await (isMobile?save.tap():save.click())
+   await committed
+   await page.clock.fastForward(16000)
+   await alert.waitFor({timeout:2000})
+   await reload.waitFor()
+   assert.equal(await save.isDisabled(),true)
+   assert.equal(await field.inputValue(),'Fixture stored without a reply')
+   assert.equal(stores.bar.find(x=>x.id==='second-layout').name,'Fixture stored without a reply')
+   assert.equal(writes.length,writesBefore+1)
    await evidence?.finish(page)
    await page.close()
   }
  }
- console.log('PASS stalled template list and selection recover without writes in four languages on desktop and mobile.')
+ console.log('PASS stalled template reads and committed-but-unacknowledged writes recover in four languages on desktop and mobile.')
  evidence?.write()
  console.log('PASS unconfirmed layout revision preserves draft and requires read-only verification in four languages on desktop and mobile.')
  console.log('Named register layout browser: no event or stock, explicit save, two named layouts, default, separate stations, JPEG/color, touch reorder, reload, stale draft retained.')

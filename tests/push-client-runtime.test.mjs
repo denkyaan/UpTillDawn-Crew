@@ -12,19 +12,21 @@ hook.deregister()
 
 const endpoint='https://push.example.invalid/fixture'
 const keys={p256dh:'fake-key',auth:'fake-auth'}
+const confirmed={ok:true,id:'1943397b-a8c0-496c-9e44-2051a3303341'}
 function fixture(t,{permission='granted',prompt='granted',device='desktop',standalone=false,installed=false,
- current=null,ready,config={publicKey:'-_8',unreadCount:8},badConfig=false,badSave=false,badBadge=false}={}){
+ current=null,ready,holdSubscribe,config={publicKey:'-_8',unreadCount:8},badConfig=false,badSave=false,badBadge=false,holdBadgeConfig,failDelete=false,receipt=confirmed}={}){
  const receipts=[]
  const makeSub=(key=[251,255],id=endpoint,body={endpoint:id,keys})=>({
   endpoint:id,options:{applicationServerKey:key===null?null:new Uint8Array(key).buffer},
   toJSON:()=>body,
-  unsubscribe:async()=>{receipts.push(['unsubscribe',id]);return true},
+  unsubscribe:async()=>{receipts.push(['unsubscribe',id]);subscription=null;return true},
  })
  let subscription=current?makeSub(...current):null
  const pushManager={
   getSubscription:async()=>subscription,
   subscribe:async options=>{
    receipts.push(['subscribe',Array.from(options.applicationServerKey),options.userVisibleOnly])
+   if(holdSubscribe)await holdSubscribe()
    subscription=makeSub()
    return subscription
   },
@@ -35,8 +37,11 @@ function fixture(t,{permission='granted',prompt='granted',device='desktop',stand
   setAppBadge:async n=>{receipts.push(['set badge',n]);if(badBadge)throw Error('Badge unavailable')},
   clearAppBadge:async()=>{receipts.push(['clear badge'])},
  }
- const Notification={permission,requestPermission:async()=>{receipts.push(['prompt']);return prompt}}
- const globalValues={navigator,Notification,document:{documentElement:{lang:'fr'}},window:{
+ const Notification={permission,requestPermission:async()=>{receipts.push(['prompt']);return await prompt}}
+ const stored=new Map()
+ const cache={put:async(key,value)=>{stored.set(key,value)},delete:async key=>stored.delete(key)}
+ const caches={match:async key=>stored.get(key),open:async()=>cache}
+ const globalValues={navigator,Notification,caches,document:{documentElement:{lang:'fr'}},window:{
   navigator,Notification,PushManager:class{},matchMedia:()=>({matches:standalone}),atob:globalThis.atob,
  }}
  for(const [name,value] of Object.entries(globalValues)){
@@ -48,11 +53,13 @@ function fixture(t,{permission='granted',prompt='granted',device='desktop',stand
   assert.ok(request.signal instanceof AbortSignal)
   if(url==='/api/push/config'){
    receipts.push(['read config',request.cache,request.credentials])
+   if(holdBadgeConfig)await holdBadgeConfig()
    return {ok:!badConfig,json:async()=>config}
   }
   assert.equal(url,'/api/push/subscription')
   receipts.push([request.method,JSON.parse(request.body)])
-  return {ok:!badSave}
+  if(failDelete&&request.method==='DELETE')throw Error('Network offline')
+  return {ok:!badSave,json:async()=>receipt}
  })
  return {receipts,navigator}
 }
@@ -129,6 +136,35 @@ test('a never-ready service worker times out without mutating subscriptions or b
  assert.deepEqual(f.receipts,[])
 })
 
+for(const detach of ['disablePushNotifications','clearLocalPushSubscription'])
+ test(`${detach} cancels an older enrollment before any late subscription can be persisted`,async t=>{
+  const started=Promise.withResolvers(), subscribed=Promise.withResolvers()
+  const f=fixture(t,{holdSubscribe:()=>{
+   started.resolve()
+   return subscribed.promise
+  }})
+  const enabling=push.enablePushNotifications({requestPermission:false})
+  await started.promise
+  await push[detach]()
+  subscribed.resolve()
+  assert.equal(await enabling,'default')
+  assert.deepEqual(f.receipts,[configCall,['subscribe',[251,255],true],['clear badge'],['unsubscribe',endpoint]])
+  assert.equal(await push.getPushState(),'default')
+  f.receipts.length=0
+  assert.equal(await push.enablePushNotifications({requestPermission:false}),'granted')
+  assert.deepEqual(f.receipts,[configCall,['subscribe',[251,255],true],saveCall,['set badge',8]])
+ })
+
+test('a permission dialog that resolves after detaching cannot start a server enrollment',async t=>{
+ const permission=Promise.withResolvers()
+ const f=fixture(t,{permission:'default',prompt:permission.promise})
+ const enabling=push.enablePushNotifications()
+ await push.disablePushNotifications()
+ permission.resolve('granted')
+ assert.equal(await enabling,'default')
+ assert.deepEqual(f.receipts,[['prompt'],['clear badge']])
+})
+
 for(const options of [{badConfig:true},{badSave:true},{current:[[251,255],endpoint,{endpoint,keys:{auth:'only-auth'}}]}])
  test('bad config or persistence cannot publish a success badge: '+Object.keys(options)[0],async t=>{
   const f=fixture(t,options)
@@ -138,9 +174,74 @@ for(const options of [{badConfig:true},{badSave:true},{current:[[251,255],endpoi
   if(options.badConfig||options.current)assert.ok(!f.receipts.some(([kind])=>kind==='POST'))
  })
 
+for(const receipt of [null,{}, {ok:true,id:null},{ok:true,id:'unknown'},{ok:false,id:confirmed.id}])
+ test('an unconfirmed push save stays retryable without changing the app badge: '+JSON.stringify(receipt),async t=>{
+  const f=fixture(t,{receipt})
+  t.mock.method(console,'error',()=>{})
+  assert.equal(await push.enablePushNotifications(),'error')
+  assert.deepEqual(f.receipts,[configCall,['subscribe',[251,255],true],saveCall])
+ })
+
 test('badge refresh only reads unread state and can clear an empty badge',async t=>{
  const f=fixture(t,{config:{publicKey:'-_8',unreadCount:0}})
  assert.equal(await push.getPushState(),'default')
  await push.refreshPushBadge()
  assert.deepEqual(f.receipts,[configCall,['clear badge']])
+})
+
+test('a late unread count cannot put a previous account badge back after local detach',async t=>{
+ const started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const f=fixture(t,{current:[[251,255]],holdBadgeConfig:()=>{started.resolve();return reply.promise}})
+ const old=push.refreshPushBadge()
+ await started.promise
+ await push.clearLocalPushSubscription()
+ reply.resolve()
+ await old
+ assert.deepEqual(f.receipts,[configCall,['unsubscribe',endpoint],['DELETE',{endpoint}],['clear badge']])
+ await push.refreshPushBadge()
+ assert.deepEqual(f.receipts.slice(-2),[configCall,['set badge',8]],'later refreshes still work')
+})
+
+test('an offline server delete still clears the local subscription and device badge',async t=>{
+ const f=fixture(t,{current:[[251,255]],failDelete:true})
+ assert.equal(await push.disablePushNotifications(),'default')
+ assert.equal(await push.getPushState(),'default')
+ assert.deepEqual(f.receipts,[['unsubscribe',endpoint],['DELETE',{endpoint}],['clear badge']])
+})
+
+for(const unreadCount of [null,'6',-1,2.5])
+ test('unconfirmed unread count does not replace the device badge: '+String(unreadCount),async t=>{
+  const f=fixture(t,{config:{publicKey:'-_8',unreadCount}})
+  await push.refreshPushBadge()
+  assert.deepEqual(f.receipts,[configCall])
+ })
+
+test('settings opt-out survives reopening and blocks background enrollment until an explicit enable',async t=>{
+ const f=fixture(t,{current:[[251,255]]})
+ await push.pausePushNotifications()
+ f.receipts.length=0
+ assert.equal(await push.getPushState(),'default')
+ assert.equal(await push.enablePushNotifications({requestPermission:false}),'default')
+ await push.refreshPushBadge()
+ assert.deepEqual(f.receipts,[])
+ assert.equal(await push.enablePushNotifications(),'granted')
+ assert.ok(f.receipts.some(([kind])=>kind==='POST'))
+})
+
+test('a stalled permission dialog releases the action without late enrollment and permits an explicit retry',{timeout:3000},async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ t.mock.method(console,'error',()=>{})
+ const decision=Promise.withResolvers()
+ const f=fixture(t,{permission:'default',prompt:decision.promise})
+ const enabling=push.enablePushNotifications()
+ assert.deepEqual(f.receipts,[['prompt']],'the native permission dialog opens synchronously')
+ t.mock.timers.tick(45_000)
+ const observed=await Promise.race([enabling,new Promise(resolve=>setImmediate(()=>resolve('still waiting')))])
+ assert.equal(observed,'error')
+ globalThis.Notification.permission='granted'
+ decision.resolve('granted')
+ await decision.promise
+ assert.deepEqual(f.receipts,[['prompt']],'late permission must not run the old enrollment')
+ assert.equal(await push.enablePushNotifications(),'granted')
+ assert.deepEqual(f.receipts,[['prompt'],configCall,['subscribe',[251,255],true],saveCall,['set badge',8]])
 })

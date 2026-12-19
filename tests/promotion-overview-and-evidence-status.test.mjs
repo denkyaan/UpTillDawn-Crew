@@ -20,8 +20,9 @@ test("promotion task list supports stable paginated access in all four languages
  for(const label of ["Vorige","Précédent","Previous","Zurück","Volgende","Suivant","Next","Weiter"])assert.ok(tasks.includes(label))
 })
 test("promotion evidence history failures are visible in all supported languages",()=>{
- assert.match(tasks,/data:evidence,error:evidenceError/)
- assert.match(tasks,/evidenceError&&<p role="alert"/)
+ assert.match(tasks,/observePromotionEvidenceList\(evidence,new Set\(visibleAssignmentIds\)\)/)
+ assert.match(tasks,/const evidenceUnavailable=confirmedEvidence===null/)
+ assert.match(tasks,/evidenceUnavailable&&<p role="alert"/)
  for(const label of ["Bewijsstatussen konden niet","Les statuts des preuves","Evidence statuses are unavailable","Nachweisstatus nicht verfügbar"])assert.ok(tasks.includes(label))
 })
 

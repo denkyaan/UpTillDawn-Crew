@@ -2,17 +2,16 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {encode,decode} from "../../lib/migration/wire.ts"
 import {boundedMigrationForm} from "../../lib/migration/bounded-form.ts"
-import {build} from "esbuild"
-import {fileURLToPath} from "node:url"
-// Node's native TS loader does not resolve extensionless Vite/TS imports.
-// Bundle ONLY the real browser transport module for these isolated tests.
-const transportBundle=await build({
- entryPoints:[fileURLToPath(new URL("../src/original/transport.ts",import.meta.url))],
- bundle:true,platform:"browser",format:"esm",target:"es2022",write:false,logLevel:"silent"
-})
-const transport=await import("data:text/javascript;base64,"+
- Buffer.from(transportBundle.outputFiles[0].contents).toString("base64"))
-const {invokeOriginalAction,invokeOriginalRead}=transport
+import {registerHooks} from "node:module"
+
+// Resolve the Vite alias of the Original bridge used by the cookie adapter.
+const hook=registerHooks({resolve(id,context,next){
+ if(id==='../original/transport'&&context.parentURL?.endsWith('/src/compat/headers.ts'))return next(id+'.ts',context)
+ return next(id,context)
+}})
+const [{invokeOriginalAction,invokeOriginalRead},{cookies}]=await Promise.all([
+ import('../src/original/transport.ts'),import('../src/compat/headers.ts'),
+]).finally(()=>hook.deregister())
 
 test("original source action wire round-trips exact user input, nested values, duplicate fields, dates, and binary attachments",async()=>{
  const form=new FormData()
@@ -93,4 +92,118 @@ test("candidate view-data bridge reports authorization failures instead of false
   }
   await assert.rejects(invokeOriginalRead("portal-preference",[]),/gegevens konden niet worden geladen/)
  }finally{globalThis.fetch=old}
+})
+
+test("a hung view-data request or body cannot leave the page in an endless loading state",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ for(const pending of ["request","body"]){
+  const signal=[]
+  const fetch=t.mock.method(globalThis,"fetch",(_url,opts)=>{
+   signal.push(opts.signal)
+   const awaitAbort=()=>opts.signal.aborted?Promise.reject(opts.signal.reason):new Promise((_,reject)=>opts.signal.addEventListener("abort",()=>reject(opts.signal.reason),{once:true}))
+   return pending==="request"?awaitAbort():Promise.resolve({ok:true,json:awaitAbort})
+  })
+  const checking=invokeOriginalRead("portal-preference",[])
+  await new Promise(resolve=>setImmediate(resolve))
+  const check=assert.rejects(checking,/gegevens konden niet worden geladen/)
+  assert.equal(signal.length,1)
+  assert.ok(signal[0] instanceof AbortSignal)
+  t.mock.timers.tick(1799)
+  assert.equal(signal[0].aborted,false)
+  t.mock.timers.tick(1)
+  await check
+  assert.equal(signal[0].aborted,true)
+  fetch.mock.restore()
+ }
+})
+
+test("only external-service read failures get one delayed retry with the same deadline",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const calls=[]
+ let failingMethod=0
+ const fetch=t.mock.method(globalThis,"fetch",(_url,options)=>{
+  calls.push(options)
+  if(calls.length===1){
+   if(failingMethod===1)return Promise.reject(Error("synthetic transport loss"))
+   return Promise.resolve({ok:false,status:503})
+  }
+  return Promise.resolve({ok:true,json:async()=>({value:{rows:[],confirmed:true}})})
+ })
+ for(failingMethod=0;failingMethod<2;failingMethod++){
+  calls.length=0
+  const result=invokeOriginalRead("external-services-view",[])
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.length,1)
+  t.mock.timers.tick(1799)
+  assert.equal(calls.length,1)
+  t.mock.timers.tick(1)
+  assert.deepEqual(await result,{rows:[],confirmed:true})
+  assert.equal(calls.length,2)
+  assert.equal(calls[0].signal,calls[1].signal)
+  assert.equal(calls[0].body,calls[1].body)
+  assert.equal(calls[0].redirect,"error")
+ }
+ fetch.mock.restore()
+})
+
+test("external-service retry does not start when the first response used the remaining deadline",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ let response
+ let count=0
+ t.mock.method(globalThis,"fetch",()=>{
+  count++
+  return new Promise(resolve=>{response=resolve})
+ })
+ const checking=invokeOriginalRead("external-services-view",[])
+ const check=assert.rejects(checking,/gegevens konden niet worden geladen/)
+ await new Promise(resolve=>setImmediate(resolve))
+ t.mock.timers.tick(11_999)
+ response({ok:false,status:503})
+ await new Promise(resolve=>setImmediate(resolve))
+ t.mock.timers.tick(1)
+ await check
+ t.mock.timers.tick(1800)
+ assert.equal(count,1)
+})
+
+test("a second failed integration read is final; ordinary and non-transient reads do not retry",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ for(const [id,status,count] of [
+  ["external-services-view",502,2],["external-services-view",503,2],
+  ["external-services-view",504,2],["external-services-view",401,1],
+  ["external-services-view",429,1],["portal-preference",503,1],
+ ]){
+  const fetch=t.mock.method(globalThis,"fetch",async()=>({ok:false,status}))
+  const check=assert.rejects(invokeOriginalRead(id,[]),/gegevens konden niet worden geladen/)
+  await new Promise(resolve=>setImmediate(resolve))
+  t.mock.timers.tick(1800)
+  await check
+  assert.equal(fetch.mock.callCount(),count,id+" / "+status)
+  fetch.mock.restore()
+ }
+})
+
+test('the portal chooser only uses a confirmed last-used badge; no valid menu depends on that read',async t=>{
+ const fixture='uptilldawn-last-portal=administration; invalid; ui=de'
+ const ordinary=await cookies(false,fixture)
+ assert.equal(ordinary.get('ui')?.value,'de')
+ assert.equal(ordinary.get('invalid'),undefined)
+ assert.deepEqual(ordinary.getAll().map(x=>x.name),['uptilldawn-last-portal','ui'])
+ assert.throws(()=>ordinary.set(),/Server cookies require/)
+ for(const [response,expected] of [
+  [Response.json({value:{lastPortal:'promotion'}}),'promotion'],
+  [Response.json({value:{lastPortal:'events'}}),'events'],
+  [Response.json({value:{lastPortal:'administration'}}),'administration'],
+  [Response.json({value:null}),undefined],
+  [Response.json({value:{lastPortal:[]}}),undefined],
+  [Response.json({error:'private fixture'},{status:503}),undefined],
+ ]){
+  const read=t.mock.method(globalThis,'fetch',async()=>response)
+  try{
+   const selected=await cookies(true,fixture)
+   assert.equal(selected.get('uptilldawn-last-portal')?.value,expected)
+   assert.equal(selected.get('ui')?.value,'de')
+   assert.equal(read.mock.callCount(),1)
+  }finally{read.mock.restore()}
+ }
 })

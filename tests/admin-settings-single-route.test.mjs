@@ -16,5 +16,5 @@ test('core settings for language profile and device notifications stay available
   assert.match(settings,/<ProfileForm/)
   assert.match(settings,/<PushNotificationSettings/)
   assert.match(settings,/<LanguageSwitcher/)
-  assert.match(settings,/s\.rpc\('upt_own_profile_details'\)/)
+  assert.match(settings,/await readOwnProfileSettings\(s,user\.id,isAdminProfile,isAdmin\)/)
 })

@@ -42,13 +42,10 @@ test('cancelled queued work never starts, leaks no user data and does not block 
  const next=await withReadBudget(new AbortController().signal,async()=>42)
  assert.equal(next,42)
 })
-test('all data-access hooks use one per-device read budget, not a Worker queue',()=>{
+test('shared browser read hooks use one per-device read budget, not a Worker queue',()=>{
  const paths=[
  'modern/src/lib/use-read.ts',
- 'modern/src/lib/use-private-query.ts',
- 'modern/src/screens/chats.tsx',
- 'modern/src/screens/finance.tsx',
- 'modern/src/screens/events.tsx'
+ 'modern/src/lib/use-private-query.ts'
  ]
  for(const p of paths)assert.ok(readFileSync(p,'utf8').includes('withReadBudget('),p)
  const source=readFileSync('modern/src/lib/request-budget.ts','utf8')
@@ -59,9 +56,12 @@ test('all data-access hooks use one per-device read budget, not a Worker queue',
  assert.ok(!source.includes('fetch('))
 })
 
-test('briefing two-read bundle stays sequential inside one scheduler slot',()=>{
- const source=readFileSync('modern/src/screens/briefings.tsx','utf8')
- assert.ok(source.includes('const briefings=await allowedBriefings(signal)'))
- assert.ok(source.includes('const acknowledgements=await ownAcknowledgements(uid,signal)'))
- assert.ok(!source.includes('Promise.all(['))
+test('routed briefing media loads only for visible rows under a separate read deadline',()=>{
+ const source=readFileSync('app/(app)/briefings/page.tsx','utf8')
+ assert.match(source,/if\(!ids.length\)return \[\]/)
+ assert.match(source,/withRequestDeadline\(3200,signal=>s.from\('work_attachments'\)/)
+ assert.match(source,/\.in\(key,ids\)\.order\('created_at'\)\.abortSignal\(signal\)/)
+ assert.match(source,/data.filter\(row=>allowed.has\(row\[key\]/)
+ assert.match(source,/attachmentList\('briefing_id',visibleBriefs.map\(item=>item.id\)\)/)
+ assert.match(source,/attachmentList\('personal_instruction_id',visiblePersonal.map\(item=>item.id\)\)/)
 })

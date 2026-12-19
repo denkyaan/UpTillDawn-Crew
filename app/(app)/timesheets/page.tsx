@@ -54,30 +54,33 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
   </main>
  const isEventOption=(row:{id:unknown;name:unknown}|null|undefined):row is {id:string;name:string}=>
   typeof row?.id==='string'&&EVENT_ID.test(row.id)&&typeof row.name==='string'
- const eventOptions=await (async()=>{
+ const eventOptions=await withRequestDeadline(4200,async signal=>{
   if(isAdmin){
    const rows=await readCompleteRowPages((from,to)=>s.from('events').select('id,name',{count:'exact'})
-    .order('start_at',{ascending:false}).order('id').range(from,to),row=>isEventOption(row)?row.id:null)
+    .order('start_at',{ascending:false}).order('id').range(from,to).retry(false).abortSignal(signal),row=>isEventOption(row)?row.id:null)
    return rows.filter(isEventOption)
   }
   const rows=await readCompleteRowPages((from,to)=>s.from('event_members').select('event_id,events(id,name)',{count:'exact'})
-   .eq('user_id',current.id).order('event_id').range(from,to),row=>
+   .eq('user_id',current.id).order('event_id').range(from,to).retry(false).abortSignal(signal),row=>
     typeof row?.event_id==='string'&&EVENT_ID.test(row.event_id)&&
     (row.events===null||(isEventOption(row.events)&&row.events.id===row.event_id))?row.event_id:null)
   // A membership can remain present when RLS no longer exposes its event.
   return rows.flatMap(row=>isEventOption(row.events)?[row.events]:[])
- })().catch(()=>null)
+ }).catch(()=>null)
  if(!eventOptions)return unavailable(true)
  // Recheck the exact selected event when it wasn't in the catalogue snapshot.
  if(requestedId&&!eventOptions.some(event=>event.id===requestedId)){
   if(isAdmin){
-   const {data,error}=await s.from('events').select('id,name').eq('id',requestedId).maybeSingle()
-   if(error||data&&data.id!==requestedId)return unavailable(true)
-   if(data)eventOptions.unshift({id:data.id,name:data.name})
+   const check=await withRequestDeadline(4200,signal=>s.from('events').select('id,name').eq('id',requestedId)
+    .retry(false).abortSignal(signal).maybeSingle()).catch(()=>null)
+   if(!check||check.error||(check.data&&(!isEventOption(check.data)||check.data.id!==requestedId)))return unavailable(true)
+   if(check.data)eventOptions.unshift({id:check.data.id,name:check.data.name})
   }else{
-   const {data,error}=await s.from('event_members').select('event_id,events(id,name)').eq('user_id',current.id).eq('event_id',requestedId).maybeSingle()
-   if(error||data&&(data.event_id!==requestedId||data.events&&data.events.id!==requestedId))return unavailable(true)
-   if(data?.events)eventOptions.unshift({id:data.events.id,name:data.events.name})
+   const check=await withRequestDeadline(4200,signal=>s.from('event_members').select('event_id,events(id,name)')
+    .eq('user_id',current.id).eq('event_id',requestedId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null)
+   if(!check||check.error||(check.data&&(check.data.event_id!==requestedId||
+    (check.data.events!==null&&(!isEventOption(check.data.events)||check.data.events.id!==requestedId)))))return unavailable(true)
+   if(check.data?.events)eventOptions.unshift({id:check.data.events.id,name:check.data.events.name})
   }
  }
  if(explicit&&(!requestedId||!eventOptions.some(event=>event.id===requestedId)))return unavailable(false,eventOptions)
@@ -85,10 +88,10 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
  if(!eventId)return <main className="p-8"><h1 className="text-3xl font-black">{copy.title}</h1><p className="mt-4">{copy.empty}</p></main>
  // REST caps unpaged responses. A missing row on an incomplete list is not an open timesheet.
  const team=isAdmin||isResponsible
- const rows=await readCompleteRowPages((from,to)=>{
+ const rows=await withRequestDeadline(4200,signal=>readCompleteRowPages((from,to)=>{
   const query=s.from('timesheets').select('id,event_id,user_id,status,rejection_reason,updated_at',{count:'exact'}).eq('event_id',eventId)
-  return (team?query:query.eq('user_id',current.id)).order('id').range(from,to)
- },row=>row?.id).catch(()=>null)
+  return (team?query:query.eq('user_id',current.id)).order('id').range(from,to).retry(false).abortSignal(signal)
+ },row=>row?.id)).catch(()=>null)
  if(!rows||rows.some(row=>row?.event_id!==eventId))return unavailable(true,[],eventId)
  if(rows.some(row=>typeof row.user_id!=='string'||(!team&&row.user_id!==current.id))||new Set(rows.map(row=>row.user_id)).size!==rows.length)return unavailable(true,[],eventId)
  // Use the immutable ID for page boundaries, preserving the existing latest-first display.
@@ -124,15 +127,16 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
    }
    return summarizeTimesheetDriving(work,drives,eventId,drivers)
   }).catch(()=>null),
-  (async()=>{
+  withRequestDeadline(1800,async signal=>{
    const result=[]
    // Keep each GET URL small, including when the team spans several result pages.
    for(const ids of batches(visibleUserIds)){
-    const {data}=await s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').in('id',ids)
-    if(Array.isArray(data))result.push(...data)
+    signal.throwIfAborted()
+    const {data,error}=await s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').in('id',ids).retry(false).abortSignal(signal)
+    if(!error&&Array.isArray(data))result.push(...data.filter(row=>ids.includes(row.id)))
    }
    return result
-  })().catch(()=>[]),
+  }).catch(()=>[]),
  ])
  const names:Record<string,string>=Object.fromEntries((Array.isArray(profileRows)?profileRows:[]).filter((p):p is typeof p & {full_name:string}=>typeof p?.full_name==='string'&&p.full_name.trim().length>0).map(p=>[p.id,p.full_name]))
  const duration=(seconds:number)=>`${Math.floor(seconds/3600)}${locale==='nl'?'u':'h'} ${Math.floor(seconds%3600/60)}m`

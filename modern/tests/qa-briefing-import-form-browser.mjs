@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
+import {deflateRawSync} from 'node:zlib'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
@@ -10,11 +11,11 @@ function makeZip(files){
  for(const [name,source] of files){
   const filename=Buffer.from(name)
   const uncompressed=Buffer.from(source)
-  const compressed=uncompressed
+  const compressed=deflateRawSync(uncompressed)
   const header=Buffer.alloc(30)
   header.writeUInt32LE(0x04034b50,0)
   header.writeUInt16LE(20,4)
-  header.writeUInt16LE(0,8)
+  header.writeUInt16LE(8,8)
   header.writeUInt32LE(compressed.length,18)
   header.writeUInt32LE(uncompressed.length,22)
   header.writeUInt16LE(filename.length,26)
@@ -23,7 +24,7 @@ function makeZip(files){
   entry.writeUInt32LE(0x02014b50,0)
   entry.writeUInt16LE(20,4)
   entry.writeUInt16LE(20,6)
-  entry.writeUInt16LE(0,10)
+  entry.writeUInt16LE(8,10)
   entry.writeUInt32LE(compressed.length,20)
   entry.writeUInt32LE(uncompressed.length,24)
   entry.writeUInt16LE(filename.length,28)
@@ -53,6 +54,14 @@ const copy={
  en:['Read this file again','Text too long','Remove imported attachments (keep text)','Too many attachments'],
  de:['Diese Datei erneut lesen','Text zu lang','Importierte Anhänge entfernen (Text behalten)','Zu viele Anhänge'],
 }
+const timeouts={nl:"Het lezen duurt te lang",fr:"La lecture prend trop de temps",en:"Reading is taking too long",de:"Das Lesen dauert zu lange"}
+const preserveCopy={
+ nl:'Je wijzigingen zijn behouden.',
+ fr:'Vos modifications ont été conservées.',
+ en:'Your edits were kept.',
+ de:'Deine Änderungen wurden beibehalten.',
+}
+const templateCopy={nl:'Gebruik crewbriefing-sjabloon',fr:'Utiliser le modèle de briefing',en:'Use crew briefing template',de:'Crewbriefing-Vorlage verwenden'}
 const fieldLabels={
  nl:['Briefingbestand','Titel','Instructies'],
  fr:['Fichier du briefing','Titre','Instructions'],
@@ -80,6 +89,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
    export function isSupportedLocalOcrLanguage(){return true}
    export async function recognizeLocally(file){
     window.ocr.push(file.name)
+    if(file.name==='slow-briefing.pdf')return await new Promise(resolve=>{window.finishBriefing=()=>resolve({text:'Stale title\\nStale draft'})})
     if(window.ocr.length===1)throw new Error('Temporary OCR error')
     return {text:'Imported title\\n'+('Instructions. '.repeat(1550))}
    }
@@ -154,9 +164,85 @@ try{
    assert.equal(await body.inputValue(),'Office title')
    await (mobile?save.tap():save.click())
    assert.deepEqual(await page.evaluate(()=>window.submitted[2]),['Office title','',['manual.png']])
+   await page.evaluate(()=>{
+    const schedule=window.setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===15_000?50:ms,...args)
+    window.fixtureFileRead=Blob.prototype.arrayBuffer
+    Blob.prototype.arrayBuffer=function(){
+     if(this instanceof File&&['offline.txt','images.docx'].includes(this.name))
+      return new Promise(resolve=>{window.finishFileRead=()=>resolve(new TextEncoder().encode('Late draft').buffer)})
+     return window.fixtureFileRead.call(this)
+    }
+   })
+   for(const source of [
+    {name:'offline.txt',mimeType:'text/plain',buffer:Buffer.from('Offline briefing')},
+    docx,
+   ]){
+    await input.setInputFiles(source)
+    await button.waitFor()
+    assert.equal(await page.getByRole('status').filter({hasText:timeouts[locale]}).isVisible(),true)
+    assert.equal(await input.isEnabled(),true)
+    await page.evaluate(()=>window.finishFileRead())
+    assert.equal(await body.inputValue(),'Office title')
+    assert.equal(await page.locator('input[type=file][name=photos][aria-hidden]').evaluate(field=>field.files.length),0)
+   }
+   await page.evaluate(()=>{Blob.prototype.arrayBuffer=window.fixtureFileRead})
+   const browserPng=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/png').split(',')[1])
+   const scan={...manual,buffer:Buffer.from(browserPng,'base64')}
+   await page.evaluate(()=>{
+    const schedule=window.setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===15_000?50:ms,...args)
+    window.fixtureDecoder=window.createImageBitmap
+    window.fixtureEncoder=HTMLCanvasElement.prototype.toBlob
+    window.createImageBitmap=()=>new Promise(()=>{})
+   })
+   for(const stage of ['decode','encode']){
+    if(stage==='encode')await page.evaluate(()=>{
+     window.createImageBitmap=window.fixtureDecoder
+     HTMLCanvasElement.prototype.toBlob=()=>{}
+    })
+    await input.setInputFiles(scan)
+    await button.waitFor()
+    assert.equal(await page.getByRole("status").filter({hasText:timeouts[locale]}).isVisible(),true)
+    assert.equal(await input.isEnabled(),true)
+    assert.equal(await input.evaluate(field=>field.files[0]?.name),'manual.png')
+    assert.equal(await body.inputValue(),'Office title')
+    assert.deepEqual(await page.evaluate(()=>window.ocr),['original.pdf','original.pdf'])
+   }
+   await page.evaluate(()=>{HTMLCanvasElement.prototype.toBlob=window.fixtureEncoder})
+   await (mobile?button.tap():button.click())
+   await page.waitForFunction(()=>window.ocr.length===3)
+   await alert.waitFor()
+   assert.equal(await input.isEnabled(),true)
+   assert.deepEqual(await page.evaluate(()=>window.ocr),['original.pdf','original.pdf','manual.png'])
+   const title=page.getByRole('textbox',{name:titleLabel,exact:true})
+   await body.fill('Existing shortened instructions')
+   for(const changed of ['title','body','template']){
+    await input.setInputFiles({name:'slow-briefing.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7')})
+    await page.waitForFunction(()=>typeof window.finishBriefing==='function')
+    if(changed==='title')await title.fill('Latest typed title')
+    else if(changed==='body')await body.fill('Latest typed instructions')
+    else{
+     page.once('dialog',dialog=>dialog.accept())
+     const template=page.getByRole('button',{name:templateCopy[locale],exact:true})
+     await (mobile?template.tap():template.click())
+    }
+    const expected=[await title.inputValue(),await body.inputValue()]
+    await page.evaluate(()=>{window.finishBriefing();delete window.finishBriefing})
+    await input.waitFor()
+    await page.waitForFunction(()=>!document.querySelector('[name=briefing_document]').disabled)
+    assert.deepEqual([await title.inputValue(),await body.inputValue()],expected,'late OCR must not overwrite live edits')
+    await page.getByRole('status').filter({hasText:preserveCopy[locale]}).waitFor()
+    await button.waitFor()
+   }
+   await (mobile?button.tap():button.click())
+   await page.waitForFunction(()=>typeof window.finishBriefing==='function')
+   await page.evaluate(()=>window.finishBriefing())
+   await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Stale title')
+   assert.equal(await body.inputValue(),'Stale title\nStale draft','explicit retry can apply an unchanged draft')
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,externalRequests:0}))
+   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,decoderAndEncoderTimeoutRetry:true,externalRequests:0}))
   }finally{await page.close()}
  }
  evidence?.write()

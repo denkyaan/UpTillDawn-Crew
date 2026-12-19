@@ -1,3 +1,4 @@
+import {withRequestDeadline} from '../request-deadline.ts'
 import type {StoredProviderTransaction} from './provider-transaction-report.ts'
 
 const limit=5000
@@ -8,9 +9,13 @@ type SnapshotPage={
  error:unknown
  count:number|null
 }
+type SnapshotRead<T>=PromiseLike<T>&{
+ retry?:(enabled:false)=>SnapshotRead<T>
+ abortSignal?:(signal:AbortSignal)=>PromiseLike<T>
+}
 type SnapshotOrder={
  order(column:'occurred_at'|'id',options:{ascending:false}):SnapshotOrder
- range(from:number,to:number):PromiseLike<SnapshotPage>
+ range(from:number,to:number):SnapshotRead<SnapshotPage>
 }
 // Shared between runtimes. Their adapters retain their own Supabase dependency.
 type SnapshotClient={
@@ -25,16 +30,25 @@ type SnapshotClient={
  * or drifting results rather than producing a misleading finance export.
  * Provider transactions are append-only for signed users.
  */
-export async function readProviderTransactionSnapshot(db:SnapshotClient):Promise<StoredProviderTransaction[]|null>{
+export async function readProviderTransactionSnapshot(db:SnapshotClient,options:{signal?:AbortSignal;timeoutMs?:number}={}):Promise<StoredProviderTransaction[]|null>{
+ try{return await withRequestDeadline(options.timeoutMs??6000,signal=>readSnapshot(db,signal),options.signal)}
+ catch{return null}
+}
+
+async function readSnapshot(db:SnapshotClient,signal:AbortSignal):Promise<StoredProviderTransaction[]|null>{
  const rows:StoredProviderTransaction[]=[]
  const ids=new Set<string>()
  let expected:number|null=null
  try{
   for(let offset=0;offset<limit;offset+=pageSize){
-   const {data,error,count}=await db.from('admin_provider_transactions')
+   signal.throwIfAborted()
+   const query=db.from('admin_provider_transactions')
     .select(fields,{count:'exact'})
     .order('occurred_at',{ascending:false}).order('id',{ascending:false})
     .range(offset,offset+pageSize-1)
+   const once=query.retry?.(false)??query
+   const {data,error,count}=await (once.abortSignal?.(signal)??once)
+   signal.throwIfAborted()
    if(error||!data||count===null||!Number.isSafeInteger(count)||count<0||count>limit)return null
    if(expected===null)expected=count
    if(count!==expected||data.length!==Math.min(pageSize,expected-offset))return null

@@ -42,17 +42,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isOwner,setIsOwner]=useState(false)
   const [loading,setLoading]=useState(true)
   const userRef=useRef<User|null>(null)
-  const profileRequestRef=useRef<Promise<void>|null>(null)
+  const profileRequestRef=useRef<{userId:string;controller:AbortController;promise:Promise<void>}|null>(null)
   const lastProfileLoadRef=useRef(0)
 
-  useEffect(()=>{userRef.current=user},[user])
+  const clearProfile=useCallback(()=>{
+    setProfile(null);setRoles([]);setRoleModeState(null);setIsOwner(false)
+  },[])
+
+  const applySession=useCallback((nextSession:Session|null)=>{
+    const nextUser=nextSession?.user??null
+    if(userRef.current?.id!==nextUser?.id){
+      profileRequestRef.current?.controller.abort()
+      profileRequestRef.current=null
+      lastProfileLoadRef.current=0
+      clearProfile()
+      if(nextUser)setLoading(true)
+    }
+    userRef.current=nextUser
+    setSession(nextSession);setUser(nextUser)
+    return nextUser
+  },[clearProfile])
 
   const loadProfile=useCallback(async(userId:string,force=false)=>{
-    const now=Date.now()
-    if(!force&&now-lastProfileLoadRef.current<15_000)return
-    if(profileRequestRef.current)return profileRequestRef.current
+    if(userRef.current?.id!==userId)return
+    if(!force&&Date.now()-lastProfileLoadRef.current<15_000)return
+    const inFlight=profileRequestRef.current
+    if(inFlight?.userId===userId)return inFlight.promise
+    const controller=new AbortController()
 
-    const request=(async()=>{
+    const promise=Promise.resolve().then(async()=>{
       // One PostgREST-verified, self-scoped JWT context replaces three
       // independent profile/Owner/role RPCs on login, focus and role changes.
       // This function is SECURITY INVOKER, is not callable by anon, and
@@ -60,18 +78,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       type SessionContext={id:string;full_name:string|null;profile_photo_url:string|null;
         approved:boolean;role:string;account_blocked:boolean;is_owner:boolean;
         effective_role:string|null}
+      if(controller.signal.aborted)return
+      type ProfileReply={data:SessionContext[]|null;error:unknown}
       const readContext=supabase.rpc.bind(supabase) as unknown as
-        (name:'upt_current_session_context')=>Promise<{data:SessionContext[]|null;error:{message:string}|null}>
-      const {data:contexts,error}=await readContext('upt_current_session_context')
-      const data=contexts?.[0]??null
+        (name:'upt_current_session_context')=>{abortSignal(signal:AbortSignal):PromiseLike<ProfileReply>}
+      let result:ProfileReply|null
+      try{result=await readContext('upt_current_session_context').abortSignal(controller.signal)}
+      catch{result=null}
+      if(profileRequestRef.current?.controller!==controller||userRef.current?.id!==userId)return
+      const data=Array.isArray(result?.data)&&result.data.length===1?result.data[0]:null
       lastProfileLoadRef.current=Date.now()
       const role=data?.role
-      if(error||!data||data.id!==userId||(role!=="staff"&&role!=="responsible_lead"&&role!=="admin")){
-        setProfile(null);setRoles([]);setRoleModeState(null);setIsOwner(false);return
+      if(!result||result.error||!data||data.id!==userId||(role!=="staff"&&role!=="responsible_lead"&&role!=="admin")){
+        clearProfile();return
       }
       const owner=data.is_owner===true
       if((data.account_blocked&&!owner)||(!data.approved&&!owner)){
-        setProfile(null);setRoles([]);setRoleModeState(null);setIsOwner(false);return
+        clearProfile();return
       }
       setIsOwner(owner)
       setProfile({id:data.id,full_name:data.full_name??"",profile_photo_url:data.profile_photo_url,approved:data.approved||owner,role})
@@ -82,23 +105,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         effectiveRole==="admin"?"admin":baseUiRole
       setRoles([resolved])
       setRoleModeState(resolved)
-    })().finally(()=>{profileRequestRef.current=null})
+    }).finally(()=>{if(profileRequestRef.current?.controller===controller)profileRequestRef.current=null})
 
-    profileRequestRef.current=request
-    return request
-  },[supabase])
+    profileRequestRef.current={userId,controller,promise}
+    return promise
+  },[clearProfile,supabase])
 
   useEffect(()=>{
-    let alive=true
+    let alive=true,sawAuthEvent=false
     const refreshAuth=async()=>{
-      const {data:{session:currentSession}}=await supabase.auth.getSession()
-      if(!alive)return
-      const currentUser=currentSession?.user??null
-      userRef.current=currentUser
-      setUser(currentUser);setSession(currentSession)
+      const result=await supabase.auth.getSession().catch(()=>null)
+      if(!alive||sawAuthEvent||!result||result.error)return
+      const currentUser=applySession(result.data.session)
       if(currentUser)await loadProfile(currentUser.id,true)
-      else{setProfile(null);setRoles([]);setRoleModeState(null);setIsOwner(false);await clearOfflineIdentity().catch(()=>{})}
-      if(alive)setLoading(false)
+      else await clearOfflineIdentity().catch(()=>{})
+      if(alive&&!sawAuthEvent)setLoading(false)
     }
     void refreshAuth()
 
@@ -123,25 +144,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     document.addEventListener("visibilitychange",visibility)
 
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event,currentSession)=>{
-      const nextUser=currentSession?.user??null
-      const previousId=userRef.current?.id??null
-      userRef.current=nextUser
-      setSession(currentSession);setUser(nextUser)
+      const firstEvent=!sawAuthEvent
+      sawAuthEvent=true
+      const previousId=userRef.current?.id
+      const nextUser=applySession(currentSession)
       if(nextUser){
-        if(nextUser.id!==previousId||event==="SIGNED_IN")setTimeout(()=>void loadProfile(nextUser.id,true),0)
+        if(firstEvent||nextUser.id!==previousId||event==="SIGNED_IN")setTimeout(async()=>{
+          if(!alive||userRef.current?.id!==nextUser.id)return
+          await loadProfile(nextUser.id,true)
+          if(alive&&userRef.current?.id===nextUser.id)setLoading(false)
+        },0)
       }else{
-        setProfile(null);setRoles([]);setRoleModeState(null);setIsOwner(false);void clearOfflineIdentity().catch(()=>{})
+        setLoading(false);void clearOfflineIdentity().catch(()=>{})
       }
     })
 
     return()=>{
       alive=false
+      profileRequestRef.current?.controller.abort()
+      profileRequestRef.current=null
       window.removeEventListener("focus",focus)
       window.removeEventListener("online",online)
       document.removeEventListener("visibilitychange",visibility)
       subscription.unsubscribe()
     }
-  },[loadProfile,supabase])
+  },[applySession,loadProfile,supabase])
 
   const realIsAdmin = profile?.role === "admin" || isOwner
   const effectiveRoles:UiRole[]=roles
@@ -159,4 +186,4 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 }
 
 export function useAuth(){return useContext(AuthContext)}
-export function useDisplayName():string{const{profile,user}=useAuth();if(profile?.full_name)return profile.full_name;if(user?.email)return user.email.split("@")[0];return "Personeel"}
+export function useDisplayName(fallback="Personeel"):string{const{profile,user}=useAuth();if(profile?.full_name)return profile.full_name;if(user?.email)return user.email.split("@")[0];return fallback}

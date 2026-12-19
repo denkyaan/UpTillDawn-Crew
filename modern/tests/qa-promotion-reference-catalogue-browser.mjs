@@ -73,7 +73,7 @@ try{
 
    const tap=target=>mobile?target.tap({timeout:15000}):target.click({timeout:15000})
    for(const path of [adminAdministrationHref('admin-promotion-discipline'),'/portals/administration/promotion-discipline']){
-    const url=origin+path+'?fixture=reference'
+    const url=origin+path+'?reviewPage=2'
     mode='ready'
     await evidence?.start(page)
     await page.goto(url,{waitUntil:'domcontentloaded'})
@@ -99,7 +99,7 @@ try{
     assert.equal(await file.isDisabled(),true)
     assert.equal(await submit.isDisabled(),true)
     mode='ready'
-    await tap(form.getByRole('link',{name:retry,exact:true}))
+    await tap(page.getByRole('link',{name:retry,exact:true}))
     await verifyOld()
     assert.equal(page.url(),url)
     mode='empty'

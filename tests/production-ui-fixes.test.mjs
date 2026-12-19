@@ -16,24 +16,26 @@ test('admin inventory exposes permanent pre-event workplace catalog',async()=>{
 
 test('new events inherit master workplaces and inventory',async()=>{
   const actions=await read('lib/actions/events.ts')
-  assert.match(actions,/select\('id'\)\.single\(\)/)
+  assert.match(actions,/select\('id'\)\.retry\(false\)\.abortSignal\(signal\)\.single\(\)/)
+  assert.match(actions,/tryEventWorkplaceSetup\(\(\)=>s\.rpc\('upt_sync_workplace_catalog_to_event',\{p_event:receipt\}\)\)/)
   assert.match(actions,/upt_sync_workplace_catalog_to_event/)
   assert.match(actions,/revalidatePath\('\/inventory'\)/)
 })
 
-test('approvals and approved personnel are split into focused admin workflows',async()=>{
+test('approval requests and existing accounts stay separate even after blocking an account',async()=>{
   const approvals=await read('components/admin/personnel-approvals.tsx')
   const crew=await read('app/(app)/crew/page.tsx')
   const deleteButton=await read('components/admin/personnel-delete-button.tsx')
+  const blockForm=await read('components/admin/personnel-block-form.tsx')
   const personnel=await read('lib/actions/personnel.ts')
   const auth=await read('lib/actions/auth.ts')
   assert.match(approvals,/Goedkeuringen/)
-  assert.match(approvals,/filter\(person=>!person\.approved\)/)
+  assert.match(approvals,/filter\(person=>person\.approved===false&&person\.account_blocked!==true\)/)
   assert.match(approvals,/approvePersonnelAccount/)
   assert.doesNotMatch(approvals,/BLOKKEREN/)
-  assert.match(crew,/filter\(person=>person\.approved\)/)
-  assert.match(crew,/BLOKKEREN/)
-  assert.match(crew,/DEBLOKKEREN/)
+  assert.match(crew,/filter\(person=>person\.approved===true\|\|person\.account_blocked===true\)/)
+  assert.match(crew,/PersonnelBlockForm.*blocked=\{person\.account_blocked===true\}/)
+  assert.match(blockForm,/blocked\?t\.unblock:t\.block/)
   assert.match(deleteButton,/DEFINITIEF VERWIJDEREN/)
   assert.match(personnel,/upt_admin_set_personnel_block/)
   assert.match(auth,/account_blocked/)

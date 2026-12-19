@@ -57,8 +57,10 @@ test('admin click context persists across related modules and action-center clic
 
   assert.match(provider,/uptilldawn-admin-selection-v1/)
   assert.match(provider,/localStorage/)
-  assert.match(provider,/eventId/)
-  assert.match(provider,/workplaceId/)
+  assert.match(provider,/adminSelectionHref\(base,selection,patch\)/)
+  const href=await read('lib/admin-selection.ts')
+  assert.match(href,/\["eventId","event"\]/)
+  assert.match(href,/\["workplaceId","workplace"\]/)
   assert.match(link,/setSelection/)
   assert.match(layout,/AdminSelectionProvider/)
   assert.match(bar,/Context wissen/)

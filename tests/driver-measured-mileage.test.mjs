@@ -25,8 +25,11 @@ test("a bad fix, long gap, or discontinuous jump cannot become a recorded trip",
 test("stop path does not borrow estimates or a track from a previous browser mount",()=>{
  const source=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8")
  const ops=source("app/(app)/operations/operations-client.tsx")
- assert.match(ops,/tracking\.current=startDriverMileage\(startedRideId/)
- assert.match(ops,/current\?\.rideId===activeDriving\.id\?measuredDriverKm/)
+ assert.match(ops,/initial\.id===exactId[\s\S]{0,80}tracking\.current=startDriverMileage\(exactId,initial\.point\)/)
+ const stop=ops.slice(ops.indexOf('async function stopDriving()'),ops.indexOf('async function returning()'))
+ assert.match(stop,/const \{id\}=activeDriving/)
+ assert.match(stop,/current\?\.rideId===id\?measuredDriverKm\(addDriverFix\(current,fix\(pos\)\),id\):undefined/)
+ assert.match(stop,/p_driver_session:id,[^\n]+p_actual_km:actual/)
  assert.doesNotMatch(ops,/const fallback=.*expected_km|p_actual_km:.*expected_km/)
  const sql=source("supabase/migrations/20261203222500_driver_measured_mileage.sql")
  assert.match(sql,/actual_km=p_actual_km/)
@@ -39,4 +42,27 @@ test("stop path does not borrow estimates or a track from a previous browser mou
  const totals=source('lib/crew/timesheet-driving-totals.ts')
  assert.match(totals,/row\.ended_at!==null&&km===null/)
  assert.doesNotMatch(timesheets+totals,/expected_km/)
+})
+
+test('late GPS samples cannot add detours or replace the latest valid fix',()=>{
+ const firstLeg=addDriverFix(startDriverMileage("ride-1",first),next)
+ const late={...first,latitude:51,timestamp:5000}
+ assert.equal(addDriverFix(firstLeg,late),firstLeg)
+ const finalFix={...next,latitude:50.903,timestamp:21000}
+ const track=addDriverFix(addDriverFix(firstLeg,late),finalFix)
+ assert.deepEqual(track.last,finalFix)
+ assert.equal(measuredDriverKm(track,"ride-1"),0.33)
+})
+
+test('inaccurate start or an interrupted trip stays unmeasured, even after GPS resumes',()=>{
+ const invalid=startDriverMileage("ride-1",{...first,accuracy:101})
+ assert.equal(addDriverFix(invalid,next),invalid)
+ assert.equal(measuredDriverKm(invalid,"ride-1"),undefined)
+ const firstLeg=addDriverFix(startDriverMileage("ride-1",first),next)
+ const exactBoundary={...next,latitude:50.903,timestamp:next.timestamp+60_000}
+ assert.equal(measuredDriverKm(addDriverFix(firstLeg,exactBoundary),"ride-1"),0.33)
+ const missing=addDriverFix(firstLeg,{...exactBoundary,timestamp:exactBoundary.timestamp+1})
+ const recovered={...exactBoundary,latitude:50.904,timestamp:exactBoundary.timestamp+1000}
+ assert.equal(addDriverFix(missing,recovered),missing)
+ assert.equal(measuredDriverKm(missing,"ride-1"),undefined)
 })

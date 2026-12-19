@@ -1,9 +1,17 @@
+import {parseEventUpdate} from "../shared/event-update-form.ts"
+import {eventConfigurationUnconfirmedResponse} from "../../../lib/events/event-configuration-receipt.ts"
+import {confirmPlatformRow,confirmPlatformInsert,PlatformOperationFailure,platformOperationFailure,platformOperationReceipt} from '../../../lib/administration/platform-operation-receipts.ts'
+import {salesEuroToCents} from '../../../lib/sales/euro-amount.ts'
+import {ChecklistItemMutationUnconfirmed,checklistItemMutationUnconfirmed,mutateChecklistItem} from "../../../lib/crew/checklist-item-mutation.ts"
+import {confirmTaskAssignmentRemoval,readTaskRemovalScope,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
+import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure,type QrCreateQuery} from "../../../lib/qr-resource-registration.ts"
+import {archiveEventDocumentAndCleanup,EventDocumentArchiveUnconfirmed,eventDocumentArchiveUnconfirmedResponse} from "../../../lib/crew/event-document-write-confirmation.ts"
 import {assetMaintenanceTimestamp} from '../../../lib/administration/asset-maintenance-clock.ts'
-import {notificationInboxIntent} from "../../../lib/notification-inbox-intent.ts"
+import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInboxWriteUnconfirmed,notificationInboxUnconfirmedResponse,requestNotificationInboxUpdate} from "../../../lib/notification-inbox-intent.ts"
 // Wave seven B: ten direct-table and post-RPC original admin/crew operations.
 // Source UI and server-side flag stay unchanged; real Main-QA writes disabled.
 import {z} from "zod"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,approvedAdmin,uuid,option,done,failure} from "./native-mega-helpers.ts"
 
 export const megaOperationsActionIds=[
@@ -23,25 +31,11 @@ const ids=new Set<string>(megaOperationsActionIds)
 export const megaOperationsAllowed=(id:string|null):id is MegaOperationsActionId=>
  typeof id==="string"&&ids.has(id)
 const title=z.string().trim().min(1).max(200)
-const date=z.string().datetime({offset:true})
 const manager=(role:string)=>["admin","responsible_lead"].includes(role)
-const toCents=(raw:unknown,max=10000000)=>
- Math.round(z.coerce.number().min(0).max(max).parse(raw)*100)
 function optionalUuid(fd:FormData,key:string){
  const raw=String(fd.get(key)||"")
  return raw?uuid(raw):null
 }
-function eventLocation(fd:FormData){
- const venue=String(fd.get("venue")||"").trim().slice(0,200)
- const address=String(fd.get("address")||"").trim().slice(0,500)
- const latitudeRaw=String(fd.get("latitude")||"").trim()
- const longitudeRaw=String(fd.get("longitude")||"").trim()
- const latitude=latitudeRaw?z.coerce.number().min(-90).max(90).parse(latitudeRaw):null
- const longitude=longitudeRaw?z.coerce.number().min(-180).max(180).parse(longitudeRaw):null
- if((latitude===null)!==(longitude===null))throw Error("Invalid map location")
- return {venue,address,latitude,longitude}
-}
-
 export async function megaOperationsResponse(
  req:Request,db:NativeAdminActionDb,selected:MegaOperationsActionId
 ):Promise<Response>{
@@ -62,130 +56,129 @@ export async function megaOperationsResponse(
  try{
   switch(id){
    case "savePayRate":{
-    const hourly=z.coerce.number().min(0).max(100000).parse(fd.get("hourly_rate"))
+    const hourly=salesEuroToCents(fd.get("hourly_rate"))
     const multiplier=z.coerce.number().min(1).max(5).parse(fd.get("employer_multiplier")||1)
     const effective=z.string().date().parse(fd.get("effective_from"))
-    const {error}=await client.from("staff_pay_rates").insert({
-     user_id:uuid(fd.get("user_id")),hourly_rate_cents:Math.round(hourly*100),
+    await confirmPlatformInsert((id,signal)=>client.from("staff_pay_rates").insert({
+     id,
+     user_id:uuid(fd.get("user_id")),hourly_rate_cents:hourly,
      employer_cost_multiplier_bps:Math.round(multiplier*10000),
      currency:"EUR",effective_from:effective,notes:option(fd,"notes",1000)||null,
      created_by:actor.id
-    })
-    if(error)throw Error("Pay rate insert rejected")
-    return done()
+    }).select("id").retry(false).abortSignal(signal).maybeSingle())
+    return done({saved:true})
    }
    case "createKnowledgeArticle":{
     const body=z.string().trim().min(1).max(20000).parse(fd.get("body"))
-    const {error}=await client.from("knowledge_articles").insert({
+    await confirmPlatformInsert((id,signal)=>client.from("knowledge_articles").insert({
+     id,
      event_id:optionalUuid(fd,"event_id"),
      workplace_id:optionalUuid(fd,"workplace_id"),
      category:option(fd,"category",120)||null,
      title:title.parse(fd.get("title")),body,
      offline_critical:fd.get("offline_critical")==="on",is_published:true,
      created_by:actor.id
-    })
-    if(error)throw Error("Knowledge insert rejected")
-    return done()
+    }).select("id").retry(false).abortSignal(signal).maybeSingle())
+    return done({saved:true})
    }
    case "createQrResource":{
-    const resource=z.enum(["workplace","inventory","document","checklist","task","knowledge"])
-     .parse(fd.get("resource_type"))
-    const {error}=await client.from("qr_resources").insert({
-     event_id:optionalUuid(fd,"event_id"),
-     workplace_id:optionalUuid(fd,"workplace_id"),
-     resource_type:resource,resource_id:optionalUuid(fd,"resource_id"),
-     title:title.parse(fd.get("title")),
-     route:z.string().trim().min(1).max(500).parse(fd.get("route")),
-     active:true,created_by:actor.id
-    })
-    if(error)throw Error("QR insert rejected")
-    return done()
+    await registerOperationalQr(fd,(workplace,signal)=>client.from("workplaces").select("id,event_id")
+     .eq("id",workplace).retry(false).abortSignal(signal).maybeSingle(),
+    (args,signal)=>(client.rpc("upt_create_qr_resource",args) as unknown as QrCreateQuery).retry(false).abortSignal(signal),req.signal)
+    return done({saved:true})
    }
    case "updateAssetMetadata":{
     const reorder=z.coerce.number().int().min(0).max(100000)
      .parse(fd.get("reorder_threshold")||0)
     const raw=String(fd.get("unit_cost")||"").trim()
-    const {error}=await client.rpc("upt_update_inventory_asset_form",{
+    const unitCost=raw?salesEuroToCents(raw,1_000_000_000):undefined
+    const dueAt=assetMaintenanceTimestamp(fd.get("maintenance_due_at"),fd.get("maintenance_occurrence"))
+    // The live signed client returns a PostgREST builder for this RPC.
+    // The portable shared contract only exposes its Promise interface.
+    type AssetRpcQuery={
+     retry:(value:false)=>{abortSignal:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>}
+    }
+    await platformOperationReceipt("upt_update_inventory_asset_form",null,signal=>(client.rpc("upt_update_inventory_asset_form",{
      p_item:uuid(fd.get("item_id")),
      p_asset_code:option(fd,"asset_code",120),
      p_barcode:option(fd,"barcode",200),
      p_serial_number:option(fd,"serial_number",200),
      p_location_label:option(fd,"location_label",300),
-     p_maintenance_due_at:assetMaintenanceTimestamp(fd.get('maintenance_due_at'),fd.get('maintenance_occurrence')),
+     p_maintenance_due_at:dueAt,
      p_reorder_threshold:reorder,
-     p_unit_cost_cents:raw?toCents(raw):undefined,
+     p_unit_cost_cents:unitCost,
      p_notes:option(fd,"asset_notes",4000)
-    })
-    if(error)throw Error("Asset update rejected")
-    return done()
+    }) as unknown as AssetRpcQuery).retry(false).abortSignal(signal))
+    return done({saved:true})
    }
    case "removeOperationalChecklistItem":
    case "reopenOperationalChecklistItem":{
     const item=uuid(fd.get("item_id"))
-    const {data,error:lookup}=await client.from("checklist_items")
-     .select("photo_path").eq("id",item).maybeSingle()
-    if(lookup)throw Error("Checklist read failed")
-    const {error}=id==="removeOperationalChecklistItem"
-     ?await client.rpc("upt_remove_operational_checklist_item",{p_item:item})
-     :await client.rpc("upt_set_operational_checklist_item",{p_item:item,p_complete:false})
-    if(error)throw Error("Checklist RPC rejected")
-    if(data?.photo_path)await client.storage.from("work-media").remove([data.photo_path])
+    const changed=await mutateChecklistItem(item,
+     signal=>client.from("checklist_items").select("id,photo_path").eq("id",item).retry(false).abortSignal(signal).maybeSingle(),
+     ()=>id==="removeOperationalChecklistItem"
+      ?client.rpc("upt_remove_operational_checklist_item",{p_item:item})
+      :client.rpc("upt_set_operational_checklist_item",{p_item:item,p_complete:false}),
+     path=>client.storage.from("work-media").remove([path]),req.signal)
+    if(!changed)throw Error("Checklist RPC rejected")
     return done()
    }
    case "archiveEventDocument":{
-    const {data:path,error}=await client.rpc("upt_archive_event_document",{
-     p_document:uuid(fd.get("document_id"))
-    })
-    if(error)throw Error("Event document archive rejected")
-    if(path)await client.storage.from("work-media").remove([path])
+    const document=uuid(fd.get("document_id"))
+    await archiveEventDocumentAndCleanup(()=>client.rpc("upt_archive_event_document",{p_document:document}),
+     path=>client.storage.from("work-media").remove([path]),req.signal)
     return done()
    }
    case "removeTaskAssignment":{
     const assignment=uuid(fd.get("assignment_id"))
-    const {data,error:lookup}=await client.from("task_assignments")
-     .select("tasks(event_id,workplace_id)").eq("id",assignment).single()
-    const task=data?.tasks
+    type AssignmentRow={id:string;tasks:{event_id:string;workplace_id:string|null}|null}
+    const {data,error:lookup}=await readTaskRemovalScope<{data:AssignmentRow|null;error:unknown}>(signal=>client.from("task_assignments")
+     .select("id,tasks(event_id,workplace_id)").eq("id",assignment).retry(false).abortSignal(signal).single(),req.signal)
+    const task=data?.id===assignment?data.tasks:null
     if(lookup||!task?.event_id)throw Error("Event task not found")
     if(effectiveRole==="responsible_lead"){
      if(!task.workplace_id)throw Error("No responsible workplace")
-     const {data:responsible,error:matchError}=await client.from("responsible_assignments")
+     const {data:responsible,error:matchError}=await readTaskRemovalScope<{data:{workplace_id:string}|null;error:unknown}>(signal=>client.from("responsible_assignments")
       .select("workplace_id").eq("event_id",task.event_id)
-      .eq("workplace_id",task.workplace_id).eq("user_id",actor.id).maybeSingle()
-     if(matchError||!responsible)throw Error("Not assigned as responsible")
-     const {data:allowed,error:featureError}=await client.rpc("upt_feature_allowed",{
-      p_feature:"tasks",p_event:task.event_id,p_workplace:task.workplace_id
-     })
+      .eq("workplace_id",task.workplace_id).eq("user_id",actor.id).retry(false).abortSignal(signal).maybeSingle(),req.signal)
+     if(matchError||responsible?.workplace_id!==task.workplace_id)throw Error("Not assigned as responsible")
+     const {data:allowed,error:featureError}=await readTaskRemovalScope(signal=>
+      platformRpcOnce(client,"upt_feature_allowed",{
+       p_feature:"tasks",p_event:task.event_id,p_workplace:task.workplace_id
+      },signal),req.signal)
      if(featureError||allowed!==true)throw Error("Task permission denied")
     }
-    const {error}=await client.rpc("upt_remove_task_assignment",{
-     p_assignment:assignment
-    })
-    if(error)throw Error("Task assignment removal failed")
+    const removed=await confirmTaskAssignmentRemoval(signal=>platformRpcOnce(client,"upt_remove_task_assignment",{p_assignment:assignment},signal),8000,req.signal)
+    if(!removed)throw Error("Task assignment removal failed")
     return done()
    }
    case "markAllNotificationsRead":{
-    const {error}=await client.rpc("upt_manage_own_notification_inbox",notificationInboxIntent(fd))
-    if(error)throw Error("Notification update rejected")
+    const intent=notificationInboxIntent(fd)
+    const {data,error}=await requestNotificationInboxUpdate(()=>client.rpc("upt_manage_own_notification_inbox",intent),req.signal)
+    if(error||!confirmedNotificationInboxCount(data,intent))throw Error("Notification update rejected")
     return done()
    }
    case "updateEvent":{
-    const start=date.parse(fd.get("start_at")),end=date.parse(fd.get("end_at"))
-    if(Date.parse(end)<=Date.parse(start))throw Error("Invalid event times")
-    const deadline=String(fd.get("registration_deadline")||"").trim()
-    const deadlineDate=deadline?date.parse(deadline):start
-    if(Date.parse(deadlineDate)>Date.parse(start))throw Error("Invalid registration deadline")
-    const max=String(fd.get("max_joiners")||"").trim()
-    const maxJoiners=max?z.coerce.number().int().min(1).max(10000).parse(max):null
-    const {error}=await client.from("events").update({
-     name:title.parse(fd.get("name")),...eventLocation(fd),
-     start_at:start,end_at:end,start_date:start,end_date:end,
-     registration_deadline:deadlineDate,max_joiners:maxJoiners,
-     checkin_radius_m:z.coerce.number().int().min(10).max(10000).parse(fd.get("radius"))
-    }).eq("id",uuid(fd.get("event_id")))
-    if(error)throw Error("Event update rejected")
-    return done()
+    const input=parseEventUpdate(fd)
+    if("code" in input)return done({code:input.code},false)
+    try{
+     await confirmPlatformRow(input.id,(id,signal)=>client.from("events").update(input.values)
+      .eq("id",id).select("id").retry(false).abortSignal(signal).maybeSingle())
+    }catch(error){
+     if(error instanceof PlatformOperationFailure&&error.kind==="rejected")return done({code:"event_edit_rejected"},false)
+     return eventConfigurationUnconfirmedResponse(req)
+    }
+    return done({saved:true})
    }
   }
   return failure(404,"unknown_action")
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof NotificationInboxWriteUnconfirmed)return notificationInboxUnconfirmedResponse(req)
+  if(error instanceof PlatformOperationFailure)return platformOperationFailure(req,error)
+  if(error instanceof ChecklistItemMutationUnconfirmed)return checklistItemMutationUnconfirmed(req,error)
+  if(error instanceof TaskRemovalUnconfirmed)return taskRemovalUnconfirmed(req)
+  if(error instanceof EventDocumentArchiveUnconfirmed)return eventDocumentArchiveUnconfirmedResponse(req,error)
+  if(error instanceof QrRegistrationFailure)return qrRegistrationFailure(req,error)
+  return failure(422,"action_failed")
+ }
 }

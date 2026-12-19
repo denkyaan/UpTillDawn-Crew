@@ -4,7 +4,8 @@ import Link from "next/link"
 import {redirect} from "next/navigation"
 import {administrationAccess} from "@/lib/administration/access"
 import {requestUiLocale} from "@/lib/server-locale"
-import {WorkplaceCatalogInventory} from "@/components/crew/workplace-catalog-inventory"
+import {withRequestDeadline} from "@/lib/request-deadline"
+import {CatalogReadRetry,WorkplaceCatalogInventory} from "@/components/crew/workplace-catalog-inventory"
 
 export const dynamic = "force-dynamic"
 
@@ -40,13 +41,13 @@ export default async function Page({searchParams}:{searchParams:Promise<ModuleSe
  }[locale]
  const canEdit=access.user.realIsAdmin===true
  const catalog=canEdit?await Promise.all([
-  access.db.from("workplace_catalog").select("id,name,description,sort_order,is_active,minimum_staff,target_staff,maximum_staff").order("sort_order").order("name"),
-  access.db.from("workplace_catalog_items").select("id,catalog_workplace_id,name,category,default_quantity,is_active").order("category").order("name"),
+  withRequestDeadline(3400,signal=>access.db.from("workplace_catalog").select("id,name,description,sort_order,is_active,minimum_staff,target_staff,maximum_staff").order("sort_order").order("name").abortSignal(signal)).catch(()=>null),
+  withRequestDeadline(3400,signal=>access.db.from("workplace_catalog_items").select("id,catalog_workplace_id,name,category,default_quantity,is_active").order("category").order("name").abortSignal(signal)).catch(()=>null),
  ]):null
  return <main className="mx-auto max-w-6xl space-y-4 p-4 pb-28">
   <Link prefetch={false} href="/portals/administration/sales?tab=register&scope=template" className="text-sm font-semibold text-violet-400">← {copy[1]}</Link>
   <h1 className="text-2xl font-bold">{copy[0]}</h1>
-  {!catalog?<p>{copy[2]}</p>:catalog.some(result=>result.error)?<p role="alert">{copy[3]}</p>:
-   <WorkplaceCatalogInventory workplaces={catalog[0].data??[]} items={catalog[1].data??[]}/>}
+  {!catalog?<p>{copy[2]}</p>:catalog.some(result=>result?.error||!Array.isArray(result?.data))?<CatalogReadRetry description={copy[3]}/>:
+   <WorkplaceCatalogInventory locale={locale} workplaces={catalog[0]?.data??[]} items={catalog[1]?.data??[]}/>}
  </main>
 }

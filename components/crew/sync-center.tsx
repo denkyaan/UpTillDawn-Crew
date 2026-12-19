@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '@/lib/providers'
-import { activeUiLocale } from '@/lib/locale-preferences'
+import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '@/lib/locale-preferences'
+import { withRequestDeadline } from '@/lib/request-deadline'
 import { translateCrewExtraUi } from '@/lib/ui-translation-catalog-crew-extra'
 import {
   discardQueuedOperation,
@@ -30,51 +31,70 @@ const labels: Record<string,string> = {
   chat_photo: 'CHATFOTO',
 }
 
+// Only these routes need this copy; keep it out of the shared app shell.
+const queueCopy = {
+  nl: ["Lokale wachtrij controleren…", "De lokale wachtrij kon niet worden gecontroleerd. De status van acties en bestanden is onbekend.", "Lokale wachtrij herladen"],
+  fr: ["Vérification de la file locale…", "Impossible de vérifier la file locale. L’état des actions et des fichiers est inconnu.", "Recharger la file locale"],
+  en: ["Checking the local queue…", "The local queue could not be checked. The status of actions and files is unknown.", "Reload local queue"],
+  de: ["Lokale Warteschlange wird geprüft…", "Die lokale Warteschlange konnte nicht geprüft werden. Der Status von Aktionen und Dateien ist unbekannt.", "Lokale Warteschlange neu laden"],
+} as const
+
 export function SyncCenter() {
   const { user } = useAuth()
-  const userId = user?.id
-  const [ops, setOps] = useState<QueuedOperation[]>([])
-  const [uploads, setUploads] = useState<QueuedUpload[]>([])
+  return user?.id?<AccountSyncCenter key={user.id} userId={user.id}/>:null
+}
+
+function AccountSyncCenter({userId}:{userId:string}) {
+  const [snapshot, setSnapshot] = useState<{available:boolean;ops:QueuedOperation[];uploads:QueuedUpload[]} | null>(null)
+  const readSequence = useRef(0)
+  const invalidatePendingReads = useCallback(() => { readSequence.current++ }, [])
+  const [locale, setLocale] = useState<SupportedUiLocale>('nl')
+  useEffect(() => {
+    const apply = () => setLocale(activeUiLocale())
+    apply()
+    window.addEventListener(LANGUAGE_APPLIED_EVENT, apply)
+    return () => window.removeEventListener(LANGUAGE_APPLIED_EVENT, apply)
+  }, [])
+  const [checking, unavailable, reload] = queueCopy[locale]
   const [online, setOnline] = useState(true)
   const [busy, setBusy] = useState(false)
   const activeAction = useRef(false)
   const [message, setMessage] = useState('')
 
-  async function refresh() {
-    if (!userId) return
-    const [nextOps, nextUploads] = await Promise.all([queued(userId), queuedUploads(userId)])
-    setOps(nextOps)
-    setUploads(nextUploads)
-  }
+  const refresh = useCallback(async () => {
+    const read = ++readSequence.current
+    try {
+      const [ops, uploads] = await withRequestDeadline(3_000, () => Promise.all([queued(userId), queuedUploads(userId)]))
+      if (read !== readSequence.current) return false
+      setSnapshot({available:true,ops,uploads})
+      return true
+    } catch {
+      if (read === readSequence.current) setSnapshot(previous => ({
+        available:false,ops:previous?.ops??[],uploads:previous?.uploads??[],
+      }))
+      return false
+    }
+  }, [userId])
 
   useEffect(() => {
-    if (!userId) return
-    let alive = true
-    const update = () => {
-      void Promise.all([queued(userId), queuedUploads(userId)]).then(([nextOps, nextUploads]) => {
-        if (!alive) return
-        setOps(nextOps)
-        setUploads(nextUploads)
-      }).catch(() => {})
-    }
+    const update = () => { void refresh() }
     const network = () => { setOnline(navigator.onLine); update() }
-    const first=window.setTimeout(()=>setOnline(navigator.onLine),0)
+    const first = window.setTimeout(() => setOnline(navigator.onLine), 0)
     update()
     window.addEventListener('crew-queue-change', update)
     window.addEventListener('online', network)
     window.addEventListener('offline', network)
     return () => {
-      alive = false
+      invalidatePendingReads()
       window.clearTimeout(first)
       window.removeEventListener('crew-queue-change', update)
       window.removeEventListener('online', network)
       window.removeEventListener('offline', network)
     }
-  }, [userId])
+  }, [refresh, invalidatePendingReads])
 
-  if (!userId) return null
-  const authenticatedUserId: string = userId
-
+  const authenticatedUserId=userId
+  const {ops=[],uploads=[]}=snapshot??{}
   const total = ops.length + uploads.length
 
   function beginAction() {
@@ -90,11 +110,16 @@ export function SyncCenter() {
     setBusy(false)
   }
 
-  async function retry() {
+  async function reloadLocalQueue() {
     if (!beginAction()) return
+    try { await refresh() } finally { endAction() }
+  }
+
+  async function retry() {
+    if (!snapshot?.available || !beginAction()) return
     try {
       await synchronize(authenticatedUserId)
-      await refresh()
+      if (!await refresh()) return
       setMessage('Synchronisatie opnieuw uitgevoerd. Alleen serverbevestigde acties zijn verwijderd uit de wachtrij.')
     } catch (error) {
       const reason = error instanceof Error ? error.message : ''
@@ -107,7 +132,7 @@ export function SyncCenter() {
   }
 
   async function discard(kind: 'operation' | 'upload', id: string) {
-    if (activeAction.current) return
+    if (!snapshot?.available || activeAction.current) return
     const question = kind === 'operation'
       ? 'Deze actie is nog niet door de server bevestigd. Definitief verwijderen?'
       : 'Dit bestand is mogelijk nog NIET door de server verwerkt. Definitief lokaal verwijderen?'
@@ -118,8 +143,11 @@ export function SyncCenter() {
       const removed = kind === 'operation'
         ? await discardQueuedOperation(authenticatedUserId, id)
         : await discardQueuedUpload(authenticatedUserId, id)
-      if (kind === 'operation') setOps(rows => rows.filter(row => row.id !== id))
-      else setUploads(rows => rows.filter(row => row.id !== id))
+      setSnapshot(previous => previous ? {
+        ...previous,
+        ops:kind==='operation'?previous.ops.filter(row=>row.id!==id):previous.ops,
+        uploads:kind==='upload'?previous.uploads.filter(row=>row.id!==id):previous.uploads,
+      } : previous)
       setMessage(removed
         ? kind === 'operation'
           ? 'Actie expliciet verwijderd uit de lokale wachtrij.'
@@ -136,12 +164,17 @@ export function SyncCenter() {
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4">
       <div>
         <p className="font-bold">{online ? 'VERBONDEN' : 'NIET VERBONDEN'}</p>
-        <p className="text-sm text-muted-foreground">{ops.length} actie(s) + {uploads.length} bestand(en) wachten op serverbevestiging.</p>
+        {snapshot?.available && <p className="text-sm text-muted-foreground">{ops.length} actie(s) + {uploads.length} bestand(en) wachten op serverbevestiging.</p>}
       </div>
-      <button disabled={busy || !online || !total} onClick={retry} className="rounded-xl bg-violet-600 px-4 py-3 font-bold">OPNIEUW SYNCHRONISEREN</button>
+      <button disabled={busy || !online || !snapshot?.available || !total} onClick={retry} className="rounded-xl bg-violet-600 px-4 py-3 font-bold">OPNIEUW SYNCHRONISEREN</button>
     </div>
 
-    {!total && <p className="rounded-xl border p-4">Geen openstaande synchronisatieacties of bestanden.</p>}
+    {!snapshot && <p className="rounded-xl border p-4" role="status">{checking}</p>}
+    {snapshot?.available===false && <div className="rounded-xl border border-amber-500 p-4">
+      <p role="alert">{unavailable}</p>
+      <button type="button" disabled={busy} onClick={() => void reloadLocalQueue()} className="mt-3 rounded-lg border px-3 py-2 font-semibold">{reload}</button>
+    </div>}
+    {snapshot?.available && !total && <p className="rounded-xl border p-4">Geen openstaande synchronisatieacties of bestanden.</p>}
 
     {ops.map(op => <article key={op.id} className={`rounded-xl border p-4 ${op.error ? 'border-amber-500' : ''}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -156,7 +189,7 @@ export function SyncCenter() {
         <summary className="cursor-pointer text-sm underline">Technische actiedetails</summary>
         <pre className="mt-2 max-h-52 overflow-auto rounded-lg border p-3 text-xs">{JSON.stringify(op.payload, null, 2)}</pre>
       </details>
-      <button disabled={busy} onClick={() => void discard('operation', op.id)} className="mt-3 rounded-lg border border-red-500/50 px-3 py-2 text-sm text-red-300">Definitief uit wachtrij verwijderen</button>
+      <button disabled={busy || !snapshot?.available} onClick={() => void discard('operation', op.id)} className="mt-3 rounded-lg border border-red-500/50 px-3 py-2 text-sm text-red-300">Definitief uit wachtrij verwijderen</button>
     </article>)}
 
     {uploads.map(upload => <article key={upload.id} className={`rounded-xl border p-4 ${upload.error ? 'border-amber-500' : ''}`}>
@@ -168,7 +201,7 @@ export function SyncCenter() {
         <span className="rounded-full border px-2 py-1 text-xs font-bold">{upload.error ? 'CONTROLE NODIG' : 'WACHTEND'}</span>
       </div>
       {upload.error && <p className="mt-3 rounded-lg bg-amber-500/10 p-3 text-sm">{upload.error}</p>}
-      <button disabled={busy} onClick={() => void discard('upload', upload.id)} className="mt-3 rounded-lg border border-red-500/50 px-3 py-2 text-sm text-red-300">Bestand definitief verwijderen</button>
+      <button disabled={busy || !snapshot?.available} onClick={() => void discard('upload', upload.id)} className="mt-3 rounded-lg border border-red-500/50 px-3 py-2 text-sm text-red-300">Bestand definitief verwijderen</button>
     </article>)}
 
     {message && <p role="status" className="rounded-xl border p-4">{message}</p>}

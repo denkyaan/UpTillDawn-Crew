@@ -1,4 +1,5 @@
 import "server-only"
+import {isContractArchivePath} from "./contract-archive.ts"
 import type {SigningLedger,SigningRecord} from "./contract-signing-ledger"
 import type {ContractSigningState} from "./contract-signing-status"
 
@@ -33,7 +34,7 @@ export function createSigningLedger(store:SigningLedgerStore):SigningLedger{
   },
   async recordSignedPdf({envelopeId,path}){
    if(!/^[a-zA-Z0-9_-]{1,128}$/.test(envelopeId))throw new Error("Invalid signing envelope")
-   if(!/^(artist|staff)\/[0-9a-f-]{36}\/v[1-9][0-9]*\/signed-[a-f0-9]{64}\.pdf$/.test(path)){
+   if(!isContractArchivePath(path)||!path.split("/")[3].startsWith("signed-")){
     throw new Error("Invalid signed contract archive path")
    }
    const changed=await store.saveSignedPdf(envelopeId,path)

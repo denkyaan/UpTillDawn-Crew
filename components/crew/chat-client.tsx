@@ -8,7 +8,7 @@ import {useEffect,useMemo,useRef,useState} from 'react'
 import {useRouter} from 'next/navigation'
 import {Bell,ChevronDown,FileText,MessageCirclePlus,Paperclip,Phone,Pin,Search,Send,Trash2,Users,X} from 'lucide-react'
 import {createClient} from '@/lib/supabase/crew-client'
-import {enqueue,enqueueChatPhoto} from '@/lib/crew-queue'
+import {enqueueChatText,enqueueChatPhoto} from '@/lib/crew-queue'
 import type {Database,Tables} from '@/types/crew-database'
 import {liveTranslateText,type LiveTranslationLocale} from '@/lib/browser-live-translation'
 import {chatTranslationKey,createChatTranslationQueue,rememberChatTranslation} from '@/lib/chat-translation-queue'
@@ -16,13 +16,19 @@ import {translateRuntimeUi,translateSystemMessage} from '@/lib/ui-translation-ru
 import {ChatReplyPreview} from './chat-reply-preview'
 import {ChatFocusedMessage} from './chat-focused-message'
 import {usePrivateChatOpening} from './use-private-chat-opening'
-import {compareChatHistory,olderChatHistoryFilter} from '@/lib/chat-history-order'
+import {confirmedChatReaders,type ChatReader} from '@/lib/chat-reader-receipts'
+import {compareChatHistory,confirmedFocusedChatMessage,olderChatHistoryFilter} from '@/lib/chat-history-order'
 
 type CrewMember=Database['public']['Functions']['upt_crew_directory']['Returns'][number]
 type ChatPerson=Database['public']['Functions']['upt_chat_channel_people']['Returns'][number]
 type ChatSummary=Database['public']['Functions']['upt_chat_channel_summaries']['Returns'][number]
 type ChatPin=Database['public']['Functions']['upt_chat_pins']['Returns'][number]
 type ChatSearchResult=Database['public']['Functions']['upt_search_chat_messages']['Returns'][number]
+type PinIntent={messageId:string;pinned:boolean}
+type PinRead={phase:'loading'|'ready'|'error';rows:ChatPin[];pending?:PinIntent;notice?:'confirmed'|'unchanged'}
+type ChatMuteMode='all'|'mentions'|'muted'
+type ChatMuteCheck={wanted:ChatMuteMode;phase:'pending'|'unconfirmed'|'unchanged'|'confirmed'}
+const isChatMuteMode=(mode:unknown):mode is ChatMuteMode=>mode==='all'||mode==='mentions'||mode==='muted'
 type Attachment={url:string;mimeType:string|null}
 type ChannelCache={messages:Tables<'messages'>[];attachments:Record<string,Attachment[]>;replyTargets:Record<string,Tables<'messages'>>;hasMore:boolean}
 type MentionState={start:number;end:number;query:string}
@@ -129,21 +135,45 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const [mentionState,setMentionState]=useState<MentionState|null>(null)
   const [selectedMentionIds,setSelectedMentionIds]=useState<string[]>([])
   const [channelStates,setChannelStates]=useState<Record<string,ChatSummary>>(initialChannelStates)
-  const [pinsByChannel,setPinsByChannel]=useState<Record<string,ChatPin[]>>({})
+  const [muteChecks,setMuteChecks]=useState<Record<string,ChatMuteCheck>>({})
+  const [verifiedMuteModes,setVerifiedMuteModes]=useState<Record<string,ChatMuteMode>>({})
+  const muteRequests=useRef(new Map<string,AbortController>())
+  const muteRevision=useRef(0)
+  useEffect(()=>{
+    const requests=muteRequests.current
+    return()=>{for(const request of requests.values())request.abort();requests.clear()}
+  },[userId])
+  const [pinReads,setPinReads]=useState<Record<string,PinRead>>({})
+  const pinRequests=useRef(new Map<string,AbortController>())
+  useEffect(()=>{
+    const requests=pinRequests.current
+    return()=>{for(const request of requests.values())request.abort();requests.clear()}
+  },[userId])
   const [typingUsers,setTypingUsers]=useState<string[]>([])
   const [olderRead,setOlderRead]=useState<{scope:string;phase:"loading"|"failed"}|null>(null)
   const olderRequest=useRef<AbortController|null>(null)
+  const searchToggle=useRef<HTMLButtonElement>(null)
+  const pinsToggle=useRef<HTMLButtonElement>(null)
   const [searchOpen,setSearchOpen]=useState(false)
   const [searchQuery,setSearchQuery]=useState('')
   const [searchSender,setSearchSender]=useState('')
   const [searchAttachment,setSearchAttachment]=useState('')
   const [searchFrom,setSearchFrom]=useState('')
   const [searchTo,setSearchTo]=useState('')
-  const [searchResults,setSearchResults]=useState<ChatSearchResult[]>([])
-  const [searchBusy,setSearchBusy]=useState(false)
+  const [searchState,setSearchState]=useState<{scope:string;phase:'loading'|'ready'|'error';results:ChatSearchResult[]}|null>(null)
+  const searchRequest=useRef<AbortController|null>(null)
+  function clearSearch(){
+    searchRequest.current?.abort()
+    searchRequest.current=null
+    setSearchState(null)
+  }
+  function toggleSearch(open:boolean){
+    clearSearch()
+    setSearchOpen(open)
+  }
   const [pinsOpen,setPinsOpen]=useState(false)
   const [profileOpen,setProfileOpen]=useState(false)
-  const [readerState,setReaderState]=useState<{scope:string;messageId:string;phase:'loading'|'ready'|'error';people:{user_id:string;full_name:string;read_at:string}[]}|null>(null)
+  const [readerState,setReaderState]=useState<{scope:string;messageId:string;phase:'loading'|'ready'|'error';people:ChatReader[]}|null>(null)
   const readerRequest=useRef<AbortController|null>(null)
   function closeReaders(){
     readerRequest.current?.abort()
@@ -159,8 +189,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     try{
       const {data,error}=await withRequestDeadline(8000,signal=>createClient()
         .rpc('upt_chat_message_readers' as never,{p_message:messageId} as never).abortSignal(signal),request.signal)
-      if(error||!Array.isArray(data))throw error||Error('READ_RECEIPTS_UNAVAILABLE')
-      if(readerRequest.current===request)setReaderState({scope,messageId,phase:'ready',people:data as {user_id:string;full_name:string;read_at:string}[]})
+      const people=confirmedChatReaders(data,error)
+      if(readerRequest.current===request)setReaderState({scope,messageId,phase:'ready',people})
     }catch{
       if(readerRequest.current===request)setReaderState({scope,messageId,phase:'error',people:[]})
     }finally{
@@ -168,7 +198,8 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     }
   }
   const [highlightedMessageId,setHighlightedMessageId]=useState<string|null>(null)
-  const [messageFocus,setMessageFocus]=useState<{scope:string;row:Tables<'messages'>;attachments:Attachment[]}|null>(null)
+  const [messageFocus,setMessageFocus]=useState<{scope:string;row:NonNullable<ReturnType<typeof confirmedFocusedChatMessage>>;attachments:Attachment[];returnTo:HTMLButtonElement|null}|null>(null)
+  const [messageFocusRetry,setMessageFocusRetry]=useState<{scope:string;id:string;returnTo:HTMLButtonElement|null}|null>(null)
   const focusRequest=useRef<AbortController|null>(null)
   const unreadCutoffs=useRef<Record<string,string|null>>(Object.fromEntries(Object.entries(initialChannelStates).map(([id,state])=>[id,state.last_read_at||null])))
   const endRef=useRef<HTMLDivElement>(null)
@@ -191,6 +222,10 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   const effectiveSelected=selected&&channels.some(channel=>channel.id===selected)?selected:defaultChannelId||channels[0]?.id||''
   const current=cache[effectiveSelected]||{messages:EMPTY_MESSAGES,attachments:{},replyTargets:{},hasMore:false}
   const translationScope=JSON.stringify([userId,effectiveSelected])
+  const activeSearch=searchState?.scope===translationScope?searchState:null
+  const searchBusy=activeSearch?.phase==='loading'
+  const searchResults=activeSearch?.results??[]
+  useEffect(()=>()=>{searchRequest.current?.abort();searchRequest.current=null},[translationScope])
   const loadingOlder=olderRead?.scope===translationScope&&olderRead.phase==="loading"
   const olderFailed=olderRead?.scope===translationScope&&olderRead.phase==="failed"
   useEffect(()=>()=>{olderRequest.current?.abort();olderRequest.current=null},[translationScope])
@@ -202,6 +237,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     }
   },[translationScope])
   const activeMessageFocus=messageFocus?.scope===translationScope?messageFocus:null
+  const activeFocusRetry=messageFocusRetry?.scope===translationScope?messageFocusRetry:null
   useEffect(()=>()=>{focusRequest.current?.abort();focusRequest.current=null},[translationScope])
   const [translationQueue]=useState(()=>createChatTranslationQueue())
   const selectedChannel=channels.find(channel=>channel.id===effectiveSelected)
@@ -324,10 +360,10 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   },[effectiveSelected,userId])
 
   useEffect(()=>{
-    if(!focusMessageId||!effectiveSelected)return
+    if(!focusMessageId||!effectiveSelected||effectiveSelected!==defaultChannelId)return
     void ensureMessageVisible(focusMessageId)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[focusMessageId,effectiveSelected])
+  },[focusMessageId,effectiveSelected,defaultChannelId])
 
   useEffect(()=>{
     if(!effectiveSelected)return
@@ -343,6 +379,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     if(!effectiveSelected)return
     const db=createClient()
     const channelId=effectiveSelected
+    const attachmentScope=new AbortController()
     let alive=true,inFlight=false,pending=false,live=false,lastAttempt=0
     let retryTimer:number|null=null
     const signedCache=new Map<string,{url:string;expires:number}>()
@@ -362,51 +399,77 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         const {data,error}=await db.from('messages').select('*').eq('channel_id',channelId)
           .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100).abortSignal(browserTimeoutSignal(9000))
         if(!alive)return
-        if(error){setStatus('Berichten konden niet worden geladen.');return}
-        const ordered=((data||[]) as Tables<'messages'>[]).reverse()
+        if(error||!Array.isArray(data)){setStatus('Berichten konden niet worden geladen.');return}
+        const ordered=(data as Tables<'messages'>[]).reverse()
         const ids=ordered.map(message=>message.id)
         const idSet=new Set(ids)
         const missingReplyIds=[...new Set(ordered.map(message=>message.reply_to_message_id).filter((id):id is string=>Boolean(id)&&!idSet.has(id!)))]
-        const replyTargets:Record<string,Tables<'messages'>>={}
-        if(missingReplyIds.length){
-          const {data:replyRows}=await db.from('messages').select('*').in('id',missingReplyIds)
-            .abortSignal(browserTimeoutSignal(9000))
-          for(const row of (replyRows||[]) as Tables<'messages'>[])replyTargets[row.id]=row
-        }
-        const grouped:Record<string,Attachment[]>={}
-        if(ids.length){
-          const {data:rows}=await db.from('message_attachments')
-            .select('message_id,storage_path,mime_type').in('message_id',ids)
-            .abortSignal(browserTimeoutSignal(9000))
-          const now=Date.now()
-          for(const [path,entry] of signedCache)if(entry.expires<=now)signedCache.delete(path)
-          const paths=[...new Set((rows||[]).map(row=>row.storage_path).filter((path):path is string=>Boolean(path)))]
-          const unsigned=paths.filter(path=>!signedCache.has(path))
-          for(let i=0;i<unsigned.length;i+=80){
-            const {data:batch}=await db.storage.from('chat-attachments').createSignedUrls(unsigned.slice(i,i+80),300)
-            for(const item of batch||[])
-              if(!item.error&&item.path&&item.signedUrl)
-                signedCache.set(item.path,{url:item.signedUrl,expires:Date.now()+240_000})
-          }
-          for(const row of rows||[]){
-            const item=row.storage_path?signedCache.get(row.storage_path):null
-            if(item)(grouped[row.message_id]||=[]).push({url:item.url,mimeType:row.mime_type})
-          }
-        }
-        if(alive)setCache(previous=>{
+        // Signed attachment URLs and optional replies cannot block confirmed text.
+        setCache(previous=>{
           const prior=previous[channelId]
           const olderHistoryLoaded=Boolean(prior?.messages[0]&&ordered[0]&&compareChatHistory(prior.messages[0],ordered[0])<0)
           return {...previous,[channelId]:{
             messages:mergeMessages(prior?.messages||[],ordered),
-            attachments:{...(prior?.attachments||{}),...grouped},
-            replyTargets:{...(prior?.replyTargets||{}),...replyTargets},
+            attachments:prior?.attachments||{},
+            replyTargets:prior?.replyTargets||{},
             hasMore:olderHistoryLoaded&&prior?prior.hasMore:ordered.length===100,
           }}
         })
+        if(!alive||(!ids.length&&!missingReplyIds.length))return
+        const updateDetails=(details:Partial<Pick<ChannelCache,'attachments'|'replyTargets'>>)=>{
+          if(!alive||attachmentScope.signal.aborted)return
+          setCache(previous=>{
+            const prior=previous[channelId]
+            if(!prior)return previous
+            return {...previous,[channelId]:{...prior,
+              attachments:{...prior.attachments,...details.attachments},
+              replyTargets:{...prior.replyTargets,...details.replyTargets},
+            }}
+          })
+        }
+        await Promise.all([
+          missingReplyIds.length?withRequestDeadline(6000,async signal=>{
+            const {data:replyRows,error}=await db.from('messages').select('*').in('id',missingReplyIds)
+              .retry(false).abortSignal(signal)
+            signal.throwIfAborted()
+            if(error||!Array.isArray(replyRows))return
+            const wanted=new Set(missingReplyIds)
+            const replyTargets:Record<string,Tables<'messages'>>={}
+            for(const row of replyRows)if(wanted.has(row.id))replyTargets[row.id]=row
+            updateDetails({replyTargets})
+          },attachmentScope.signal).catch(()=>undefined):undefined,
+          ids.length?withRequestDeadline(6000,async signal=>{
+            const {data:rows,error}=await db.from('message_attachments')
+              .select('message_id,storage_path,mime_type').in('message_id',ids)
+              .retry(false).abortSignal(signal)
+            signal.throwIfAborted()
+            if(error||!Array.isArray(rows))return
+            const scopedRows=rows.filter(row=>idSet.has(row.message_id))
+            const now=Date.now()
+            for(const [path,entry] of signedCache)if(entry.expires<=now)signedCache.delete(path)
+            const paths=[...new Set(scopedRows.map(row=>row.storage_path).filter((path):path is string=>Boolean(path)))]
+            const unsigned=paths.filter(path=>!signedCache.has(path))
+            for(let i=0;i<unsigned.length;i+=80){
+              const paths=unsigned.slice(i,i+80)
+              const wanted=new Set(paths)
+              const {data:batch}=await db.storage.from('chat-attachments').createSignedUrls(paths,300)
+              signal.throwIfAborted()
+              for(const item of batch||[])
+                if(!item.error&&item.path&&wanted.has(item.path)&&item.signedUrl)
+                  signedCache.set(item.path,{url:item.signedUrl,expires:Date.now()+240_000})
+            }
+            const grouped:Record<string,Attachment[]>={}
+            for(const row of scopedRows){
+              const item=row.storage_path?signedCache.get(row.storage_path):null
+              if(item)(grouped[row.message_id]||=[]).push({url:item.url,mimeType:row.mime_type})
+            }
+            updateDetails({attachments:grouped})
+          },attachmentScope.signal).catch(()=>undefined):undefined,
+        ])
       }catch{if(alive)setStatus('Berichten konden niet worden geladen.')}
       finally{
         inFlight=false
-        if(pending){pending=false;queueReload(400)}
+        if(alive&&pending){pending=false;queueReload(400)}
       }
     }
     void load(true)
@@ -421,6 +484,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     document.addEventListener('visibilitychange',onVisibility)
     return()=>{
       alive=false
+      attachmentScope.abort()
       window.clearInterval(timer)
       if(retryTimer!==null)window.clearTimeout(retryTimer)
       document.removeEventListener('visibilitychange',onVisibility)
@@ -528,13 +592,12 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     setPrivatePickerOpen(false)
     setStatus('')
     setMentionState(null)
-    setSearchOpen(false)
-    setSearchResults([])
+    toggleSearch(false)
     setPinsOpen(false)
     setProfileOpen(false)
   }
 
-  function senderName(message:Tables<'messages'>){
+  function senderName(message:Pick<Tables<'messages'>,'sender_id'>){
     if(message.sender_id===null)return 'Up Till Dawn'
     if(message.sender_id===userId)return translateRuntimeUi('Jij',uiLocale)
     return directory.get(message.sender_id)?.full_name||translateRuntimeUi('Personeelslid',uiLocale)
@@ -580,21 +643,55 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     if(now-stateLastAttemptRef.current<minDelay)return
     stateInFlightRef.current=true
     stateLastAttemptRef.current=now
+    const revision=muteRevision.current
     try{
       const {data,error}=await createClient().rpc('upt_chat_channel_summaries')
         .abortSignal(browserTimeoutSignal(8000))
       if(error||!data){stateFailureRef.current++;return}
       stateFailureRef.current=0
       setChannelStates(Object.fromEntries((data as ChatSummary[]).map(item=>[item.channel_id,item])))
+      if(revision===muteRevision.current&&!muteRequests.current.size){
+        setVerifiedMuteModes(previous=>{
+          const next={...previous}
+          for(const row of data)if(isChatMuteMode(row.mute_mode))delete next[JSON.stringify([userId,row.channel_id])]
+          return next
+        })
+      }
     }catch{stateFailureRef.current++}
     finally{stateInFlightRef.current=false}
   }
 
-  async function loadPins(channelId:string){
-    const s=createClient()
-    const {data,error}=await s.rpc('upt_chat_pins',{p_channel:channelId})
-    if(error)return
-    setPinsByChannel(previous=>({...previous,[channelId]:(data||[]) as ChatPin[]}))
+  async function loadPins(channelId:string,intent?:PinIntent,submit=false){
+    if(!channelId)return
+    const scope=JSON.stringify([userId,channelId])
+    if(pinRequests.current.has(scope))return
+    const request=new AbortController()
+    pinRequests.current.set(scope,request)
+    setPinReads(previous=>({...previous,[scope]:{phase:'loading',rows:previous[scope]?.rows??[],pending:intent}}))
+    try{
+      const rows=await withRequestDeadline(8000,async signal=>{
+        const s=createClient()
+        if(intent&&submit)await Promise.resolve().then(()=>s.rpc('upt_toggle_chat_pin',{p_message:intent.messageId,p_pinned:intent.pinned})
+          .retry(false).abortSignal(signal)).catch(()=>null)
+        signal.throwIfAborted()
+        const {data,error}=await s.rpc('upt_chat_pins',{p_channel:channelId}).retry(false).abortSignal(signal)
+        if(error||!Array.isArray(data)||data.length>5||data.some(row=>!row||typeof row.message_id!=='string'||!row.message_id||
+          (row.body!==null&&typeof row.body!=='string')||typeof row.pinned_at!=='string'||!Number.isFinite(Date.parse(row.pinned_at)))||
+          new Set(data.map(row=>row.message_id)).size!==data.length)throw Error('CHAT_PINS_UNCONFIRMED')
+        return data
+      },request.signal)
+      if(!request.signal.aborted){
+        const notice=intent?(rows.some(row=>row.message_id===intent.messageId)===intent.pinned?'confirmed':'unchanged'):undefined
+        setPinReads(previous=>({...previous,[scope]:{phase:'ready',rows,notice,pending:intent}}))
+      }
+    }catch{
+      if(!request.signal.aborted)setPinReads(previous=>({...previous,[scope]:{phase:'error',rows:previous[scope]?.rows??[],pending:intent}}))
+    }finally{if(pinRequests.current.get(scope)===request)pinRequests.current.delete(scope)}
+  }
+
+  function togglePin(messageId:string,pinned:boolean){
+    if(activePins?.phase!=='ready')return
+    void loadPins(effectiveSelected,{messageId,pinned},true)
   }
 
   async function markCurrentRead(){
@@ -690,11 +787,15 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     }
   }
 
-  async function ensureMessageVisible(messageId:string){
+  async function ensureMessageVisible(messageId:string,returnTo:HTMLButtonElement|null=null){
     focusRequest.current?.abort()
     const request=new AbortController()
     focusRequest.current=request
+    // Search results and pinned lists close after selection. Keep the
+    // initiating control reachable while the original message is fetched.
+    returnTo?.focus({preventScroll:true})
     setMessageFocus(null)
+    setMessageFocusRetry(null)
     setStatus('')
     if(displayedMessageIds.has(messageId)){
       setHighlightedMessageId(messageId)
@@ -705,11 +806,11 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     try{
       const focus=await withRequestDeadline(9000,async signal=>{
         const s=createClient()
-        const {data,error}=await s.from('messages').select('*').eq('id',messageId).eq('channel_id',effectiveSelected).abortSignal(signal).maybeSingle()
+        const {data,error}=await s.from('messages').select('id,channel_id,body,content,sender_id,moderated_at').eq('id',messageId).eq('channel_id',effectiveSelected).retry(false).abortSignal(signal).maybeSingle()
         if(signal.aborted)return null
         if(error)throw error
-        if(!data)return null
-        const row=data as Tables<'messages'>
+        const row=confirmedFocusedChatMessage(data,messageId,effectiveSelected)
+        if(!row)return null
         const attachments:Attachment[]=[]
         if(!row.moderated_at){
           const {data:rows}=await s.from('message_attachments').select('storage_path,mime_type').eq('message_id',messageId).abortSignal(signal)
@@ -728,16 +829,22 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       if(request.signal.aborted)return
       if(!focus){setStatus(translateRuntimeUi('Dit bericht is niet meer beschikbaar.',uiLocale));return}
       const {row,attachments}=focus
-      setMessageFocus({scope:translationScope,row,attachments})
-    }catch{if(!request.signal.aborted)setStatus(translateRuntimeUi('Bericht kon niet worden geopend. Probeer opnieuw.',uiLocale))}
+      setMessageFocus({scope:translationScope,row,attachments,returnTo})
+    }catch{
+      if(!request.signal.aborted)setMessageFocusRetry({scope:translationScope,id:messageId,returnTo})
+    }finally{
+      if(focusRequest.current===request)focusRequest.current=null
+    }
   }
 
   async function runSearch(){
-    if(!effectiveSelected||searchBusy)return
-    setSearchBusy(true)
+    if(!effectiveSelected||searchRequest.current)return
+    const request=new AbortController()
+    searchRequest.current=request
+    const scope=translationScope
+    setSearchState({scope,phase:'loading',results:[]})
     try{
-      const s=createClient()
-      const {data,error}=await s.rpc('upt_search_chat_messages',{
+      const {data,error}=await withRequestDeadline(8000,signal=>createClient().rpc('upt_search_chat_messages',{
         p_channel:effectiveSelected,
         p_query:searchQuery.trim()||undefined,
         p_sender:searchSender||undefined,
@@ -745,33 +852,46 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         p_from:searchFrom?new Date(`${searchFrom}T00:00:00`).toISOString():undefined,
         p_to:searchTo?new Date(`${searchTo}T23:59:59.999`).toISOString():undefined,
         p_limit:50,
-      })
-      if(error)throw error
-      setSearchResults((data||[]) as ChatSearchResult[])
+      }).retry(false).abortSignal(signal),request.signal)
+      if(error||!Array.isArray(data)||data.some(row=>!row||typeof row.id!=='string'||!row.id||
+        (row.body!==null&&typeof row.body!=='string')||
+        typeof row.created_at!=='string'||!Number.isFinite(Date.parse(row.created_at))||
+        (row.sender_id!==null&&typeof row.sender_id!=='string'))||
+        new Set(data.map(row=>row.id)).size!==data.length)throw Error('CHAT_SEARCH_UNCONFIRMED')
+      if(searchRequest.current===request)setSearchState({scope,phase:'ready',results:data})
     }catch{
-      setStatus('Zoeken mislukt.')
-    }finally{setSearchBusy(false)}
+      if(searchRequest.current===request)setSearchState({scope,phase:'error',results:[]})
+    }finally{
+      if(searchRequest.current===request)searchRequest.current=null
+    }
   }
 
-  async function togglePin(messageId:string,pinned:boolean){
-    const s=createClient()
-    const {error}=await s.rpc('upt_toggle_chat_pin',{p_message:messageId,p_pinned:pinned})
-    if(error){setStatus(error.message);return}
-    await loadPins(effectiveSelected)
-    await refreshChannelStates()
-    setStatus(pinned?'Bericht vastgepind.':'Pin verwijderd.')
-  }
 
-  async function setMuteMode(mode:string){
-    if(!effectiveSelected)return
-    const s=createClient()
-    const {error}=await s.rpc('upt_set_chat_mute',{p_channel:effectiveSelected,p_mode:mode})
-    if(error){setStatus(error.message);return}
-    setChannelStates(previous=>{
-      const state=previous[effectiveSelected]
-      return state?{...previous,[effectiveSelected]:{...state,mute_mode:mode}}:previous
-    })
-    setStatus('Meldingen bijgewerkt.')
+  async function checkMuteMode(wanted:string,submit:boolean){
+    const channelId=effectiveSelected,scope=translationScope
+    if(!channelId||!isChatMuteMode(wanted)||muteRequests.current.has(scope))return
+    const request=new AbortController()
+    muteRequests.current.set(scope,request)
+    muteRevision.current++
+    const setCheck=(phase:ChatMuteCheck['phase'])=>setMuteChecks(previous=>({...previous,[scope]:{wanted,phase}}))
+    setCheck('pending')
+    try{
+      const confirmed=await withRequestDeadline(8000,async signal=>{
+        const s=createClient()
+        if(submit)await Promise.resolve().then(()=>s.rpc('upt_set_chat_mute',{p_channel:channelId,p_mode:wanted}).retry(false).abortSignal(signal)).catch(()=>null)
+        signal.throwIfAborted()
+        const {data,error}=await s.rpc('upt_chat_channel_summaries').select('channel_id,mute_mode')
+          .eq('channel_id',channelId).retry(false).abortSignal(signal)
+        if(error||!Array.isArray(data)||data.length!==1||data[0]?.channel_id!==channelId||!isChatMuteMode(data[0].mute_mode))
+          throw Error('CHAT_NOTIFICATION_SETTING_UNCONFIRMED')
+        return data[0].mute_mode
+      },request.signal)
+      if(!request.signal.aborted){
+        setVerifiedMuteModes(previous=>({...previous,[scope]:confirmed}))
+        setCheck(confirmed===wanted?'confirmed':'unchanged')
+      }
+    }catch{if(!request.signal.aborted)setCheck('unconfirmed')}
+    finally{if(muteRequests.current.get(scope)===request){muteRevision.current++;muteRequests.current.delete(scope)}}
   }
 
   const scopedLocale=JSON.stringify([translationScope,uiLocale])
@@ -824,13 +944,10 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       const replyId=replyTo?.id||null
       const presentMentionIds=new Set(mentionIdsForText(trimmed,currentPeople,userId))
       const mentionIds=selectedMentionIds.filter(id=>presentMentionIds.has(id))
-      if(file){
-        await enqueueChatPhoto(userId,effectiveSelected,trimmed,file,replyId,mentionIds)
-        setStatus(navigator.onLine?'Bestand verzonden.':'Bestand is lokaal bewaard en wordt verzonden zodra je online bent.')
-      }else{
-        await enqueue(userId,'message',{channel_id:effectiveSelected,body:trimmed,reply_to_message_id:replyId,mention_ids:mentionIds})
-        setStatus(translateRuntimeUi(navigator.onLine?'Verzonden.':'Bericht staat in de wachtrij.',uiLocale))
-      }
+      const confirmed=file
+        ?(await enqueueChatPhoto(userId,effectiveSelected,trimmed,file,replyId,mentionIds)).confirmed
+        :await enqueueChatText(userId,{channel_id:effectiveSelected,body:trimmed,reply_to_message_id:replyId,mention_ids:mentionIds})
+      setStatus(translateRuntimeUi(confirmed?(file?'Bestand verzonden.':'Verzonden.'):'Bericht staat in de wachtrij.',uiLocale))
       // Only clear the submitted values. Edits made while the queue was
       // saving belong to the next message, even if they repeat the same text.
       const current=draftRevision.current
@@ -861,7 +978,9 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
           ?`Bestand kon niet naar de server worden verzonden: ${message.slice('UPLOAD_SYNC_FAILED:'.length)}`
           :message==='UPLOAD_SESSION_MISMATCH'
             ?'Je sessie is gewijzigd. Meld opnieuw aan voordat je het bestand opnieuw verzendt.'
-            :message||'Bericht kon niet worden bewaard.')
+            :message.startsWith('OFFLINE_QUEUE_DATABASE_')
+              ?translateRuntimeUi('Bericht kon niet worden bewaard.',uiLocale)
+              :message||'Bericht kon niet worden bewaard.')
       console.error('[chat-upload]',error)
     }finally{sendInFlight.current=false;setBusy(false)}
   }
@@ -911,7 +1030,10 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
   }
 
   const currentState=channelStates[effectiveSelected]
-  const currentPins=pinsByChannel[effectiveSelected]||[]
+  const muteCheck=muteChecks[translationScope]
+  const verifiedMuteMode=verifiedMuteModes[translationScope]??currentState?.mute_mode??'mentions'
+  const activePins=pinReads[translationScope]
+  const currentPins=activePins?.rows??[]
   const pinnedIds=new Set(currentPins.map(pin=>pin.message_id))
   const privatePeerId=selectedChannel?.kind==='private'&&selectedChannel.name!=='Up Till Dawn · persoonlijk'?privatePeerIds[selectedChannel.id]:undefined
   const privatePeer=privatePeerId?directory.get(privatePeerId):undefined
@@ -926,6 +1048,12 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     fr:{empty:'Pas encore lu',failed:'Impossible de charger les confirmations de lecture.',retry:'Réessayer'},
     en:{empty:'Not read yet',failed:'Could not load read receipts.',retry:'Try again'},
     de:{empty:'Noch nicht gelesen',failed:'Lesebestätigungen konnten nicht geladen werden.',retry:'Erneut versuchen'},
+  }[uiLocale]
+  const pinCopy={
+    nl:{load:'Vastgepinde berichten konden niet worden geladen.',check:'Pinwijziging niet bevestigd.',unchanged:'Pin niet gewijzigd.'},
+    fr:{load:'Impossible de charger les messages épinglés.',check:'Modification de l’épinglage non confirmée.',unchanged:'Épinglage inchangé.'},
+    en:{load:'Pinned messages could not be loaded.',check:'Pin change not confirmed.',unchanged:'Pin unchanged.'},
+    de:{load:'Angeheftete Nachrichten konnten nicht geladen werden.',check:'Änderung der Anheftung nicht bestätigt.',unchanged:'Anheftung unverändert.'},
   }[uiLocale]
   return <>{currentReaders&&<div role="dialog" aria-modal="true" aria-label={receiptLabel} className="fixed inset-0 z-[100] flex items-end justify-center bg-black/60 p-4 sm:items-center"><div className="w-full max-w-md rounded-2xl border bg-background p-5 shadow-xl"><div className="mb-4 flex items-center justify-between"><h2 className="font-bold">{receiptLabel}</h2><button type="button" onClick={closeReaders} aria-label={translateRuntimeUi("Sluiten",uiLocale)}><X className="h-5 w-5"/></button></div>{currentReaders.phase==='loading'?<p role="status" className="text-sm text-muted-foreground">…</p>:currentReaders.phase==='error'?<div data-no-translate className="space-y-2"><p role="alert" className="text-sm text-muted-foreground">{receiptCopy.failed}</p><button type="button" className="rounded-xl border px-3 py-2 text-sm" onClick={()=>void showReaders(currentReaders.messageId)}>{receiptCopy.retry}</button></div>:currentReaders.people.length?currentReaders.people.map(person=><div key={person.user_id} className="flex items-center gap-3 border-t py-3"><ChannelAvatar src={profilePhotoUrls[person.user_id]} size="sm"/><span className="font-medium">{person.full_name}</span></div>):<p className="text-sm text-muted-foreground">{receiptCopy.empty}</p>}</div></div>}<section className="relative flex min-h-[calc(100dvh-9rem)] flex-col overflow-hidden bg-background md:min-h-[70vh] md:rounded-3xl md:border">
     <header className="sticky top-0 z-30 border-b bg-background/95 px-3 py-3 backdrop-blur md:px-4">
@@ -943,36 +1071,41 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         {!typingUsers.length&&<span className="mr-auto"/>}
         <label className="flex items-center gap-1 rounded-lg border bg-card px-2 py-1.5" title={translateRuntimeUi('Meldingen voor deze chat',uiLocale)}>
           <Bell className="h-3.5 w-3.5"/>
-          <select disabled={selectedChannel.name==='Up Till Dawn · persoonlijk'} value={selectedChannel.name==='Up Till Dawn · persoonlijk'?'all':currentState?.mute_mode||'mentions'} onChange={event=>void setMuteMode(event.target.value)} className="max-w-[11rem] bg-transparent text-[11px] outline-none">
+          <select aria-label={translateRuntimeUi('Meldingen voor deze chat',uiLocale)} disabled={selectedChannel.name==='Up Till Dawn · persoonlijk'||muteCheck?.phase==='pending'||muteCheck?.phase==='unconfirmed'} value={selectedChannel.name==='Up Till Dawn · persoonlijk'?'all':verifiedMuteMode} onChange={event=>void checkMuteMode(event.target.value,true)} className="max-w-[11rem] bg-transparent text-[11px] outline-none">
             <option value="all">{translateRuntimeUi('Alle berichten',uiLocale)}</option>
             <option value="mentions">{translateRuntimeUi('Alleen @mentions en antwoorden',uiLocale)}</option>
             <option value="muted">{translateRuntimeUi('Gedempt',uiLocale)}</option>
           </select>
         </label>
-        <button type="button" onClick={()=>{setSearchOpen(open=>!open);setPinsOpen(false);setProfileOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Zoeken in chat',uiLocale)} title={translateRuntimeUi('Zoeken in chat',uiLocale)}><Search className="h-4 w-4"/></button>
-        <button type="button" onClick={()=>{setPinsOpen(open=>!open);setSearchOpen(false);setProfileOpen(false);void loadPins(effectiveSelected)}} className="relative rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Vastgepind',uiLocale)} title={translateRuntimeUi('Vastgepind',uiLocale)}><Pin className="h-4 w-4"/>{currentPins.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-violet-600 px-1 text-[9px] font-black text-white">{currentPins.length}</span>}</button>
-        {privatePeer&&<button type="button" onClick={()=>{setProfileOpen(open=>!open);setSearchOpen(false);setPinsOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Contact',uiLocale)} title={translateRuntimeUi('Contact',uiLocale)}><Phone className="h-4 w-4"/></button>}
+        <button ref={searchToggle} type="button" onClick={()=>{toggleSearch(!searchOpen);setPinsOpen(false);setProfileOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Zoeken in chat',uiLocale)} title={translateRuntimeUi('Zoeken in chat',uiLocale)}><Search className="h-4 w-4"/></button>
+        <button ref={pinsToggle} type="button" onClick={()=>{setPinsOpen(open=>!open);toggleSearch(false);setProfileOpen(false);if(!pinsOpen&&activePins?.phase!=='error')void loadPins(effectiveSelected)}} className="relative rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Vastgepind',uiLocale)} title={translateRuntimeUi('Vastgepind',uiLocale)}><Pin className="h-4 w-4"/>{currentPins.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-violet-600 px-1 text-[9px] font-black text-white">{currentPins.length}</span>}</button>
+        {privatePeer&&<button type="button" onClick={()=>{setProfileOpen(open=>!open);toggleSearch(false);setPinsOpen(false)}} className="rounded-lg border bg-card p-2" aria-label={translateRuntimeUi('Contact',uiLocale)} title={translateRuntimeUi('Contact',uiLocale)}><Phone className="h-4 w-4"/></button>}
       </div>
       {profileOpen&&privatePeer&&<div className="mt-3 rounded-2xl border bg-card p-3 shadow-sm">
         <div className="flex items-center gap-3"><ChannelAvatar src={profilePhotoUrls[privatePeer.id]}/><div className="min-w-0"><p className="truncate font-black">{privatePeer.full_name}</p><p className="text-xs text-muted-foreground">{privatePeer.phone_number||translateRuntimeUi('Geen telefoonnummer beschikbaar.',uiLocale)}</p></div></div>
       </div>}
+      {muteCheck?.phase==='unconfirmed'&&<div className="mt-2 flex flex-wrap items-center gap-2 text-xs"><p role="alert">{translateRuntimeUi('Meldingsinstelling niet bevestigd.',uiLocale)}</p><button type="button" className="rounded-lg border px-2 py-1" onClick={()=>void checkMuteMode(muteCheck.wanted,false)}>{translateRuntimeUi('Opnieuw controleren',uiLocale)}</button></div>}
+      {muteCheck&&muteCheck.phase!=='unconfirmed'&&<p role="status" className="mt-2 text-xs text-muted-foreground">{translateRuntimeUi(muteCheck.phase==='confirmed'?'Meldingen bijgewerkt.':muteCheck.phase==='unchanged'?'Meldingsinstelling niet gewijzigd.':'Meldingsinstelling controleren…',uiLocale)}</p>}
+      {activePins?.phase==='error'&&(pinsOpen||activePins.pending||currentState?.can_pin)&&<div className="mt-2 flex flex-wrap items-center gap-2 text-xs"><p role="alert">{activePins.pending?pinCopy.check:pinCopy.load}</p><button type="button" className="rounded-lg border px-2 py-1" onClick={()=>void loadPins(effectiveSelected,activePins.pending)}>{translateRuntimeUi('Opnieuw controleren',uiLocale)}</button></div>}
+      {activePins?.notice&&<p role="status" className="mt-2 text-xs text-muted-foreground">{activePins.notice==='unchanged'?pinCopy.unchanged:translateRuntimeUi(activePins.pending?.pinned?'Bericht vastgepind.':'Pin verwijderd.',uiLocale)}</p>}
       {pinsOpen&&<div className="mt-3 max-h-56 overflow-y-auto rounded-2xl border bg-card p-2 shadow-sm">
-        <p className="px-2 py-1 text-xs font-black">{translateRuntimeUi('Vastgepind',uiLocale)} · {currentPins.length}/5</p>
-        {currentPins.length?currentPins.map(pin=><button key={pin.message_id} type="button" onClick={()=>{void ensureMessageVisible(pin.message_id);setPinsOpen(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted">
+        <p className="px-2 py-1 text-xs font-black">{translateRuntimeUi('Vastgepind',uiLocale)}{activePins?.phase==='ready'?` · ${currentPins.length}/5`:''}</p>
+        {currentPins.length?currentPins.map(pin=><button key={pin.message_id} type="button" onClick={()=>{void ensureMessageVisible(pin.message_id,pinsToggle.current);setPinsOpen(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted">
           <span className="block truncate text-sm font-semibold">{pin.body||translateRuntimeUi('Bestand',uiLocale)}</span>
           <span className="text-[10px] text-muted-foreground">{new Date(pin.pinned_at).toLocaleString()}</span>
-        </button>):<p className="px-3 py-4 text-sm text-muted-foreground">{translateRuntimeUi('Geen vastgepinde berichten.',uiLocale)}</p>}
+        </button>):activePins?.phase==='ready'?<p className="px-3 py-4 text-sm text-muted-foreground">{translateRuntimeUi('Geen vastgepinde berichten.',uiLocale)}</p>:activePins?.phase==='loading'?<p role="status" className="px-3 py-4 text-sm text-muted-foreground">…</p>:null}
       </div>}
       {searchOpen&&<div className="mt-3 rounded-2xl border bg-card p-3 shadow-sm">
         <div className="grid gap-2 sm:grid-cols-2">
-          <input value={searchQuery} onChange={event=>setSearchQuery(event.target.value)} placeholder={translateRuntimeUi('Zoek in chat…',uiLocale)} className="rounded-xl border bg-background px-3 py-2 text-sm sm:col-span-2"/>
-          <select value={searchSender} onChange={event=>setSearchSender(event.target.value)} className="rounded-xl border bg-background px-3 py-2 text-sm"><option value="">{translateRuntimeUi('Iedereen',uiLocale)}</option>{currentPeople.map(person=><option key={person.id} value={person.id}>{person.full_name}</option>)}</select>
-          <select value={searchAttachment} onChange={event=>setSearchAttachment(event.target.value)} className="rounded-xl border bg-background px-3 py-2 text-sm"><option value="">{translateRuntimeUi('Alle berichten',uiLocale)}</option><option value="any">{translateRuntimeUi('Elke bijlage',uiLocale)}</option><option value="media">{translateRuntimeUi('Afbeeldingen/video',uiLocale)}</option><option value="file">{translateRuntimeUi('Documenten',uiLocale)}</option></select>
-          <label className="text-[11px] text-muted-foreground">{translateRuntimeUi('Van datum',uiLocale)}<input type="date" value={searchFrom} onChange={event=>setSearchFrom(event.target.value)} className="mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground"/></label>
-          <label className="text-[11px] text-muted-foreground">{translateRuntimeUi('Tot datum',uiLocale)}<input type="date" value={searchTo} onChange={event=>setSearchTo(event.target.value)} className="mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground"/></label>
+          <input value={searchQuery} onChange={event=>{clearSearch();setSearchQuery(event.target.value)}} placeholder={translateRuntimeUi('Zoek in chat…',uiLocale)} className="rounded-xl border bg-background px-3 py-2 text-sm sm:col-span-2"/>
+          <select value={searchSender} onChange={event=>{clearSearch();setSearchSender(event.target.value)}} className="rounded-xl border bg-background px-3 py-2 text-sm"><option value="">{translateRuntimeUi('Iedereen',uiLocale)}</option>{currentPeople.map(person=><option key={person.id} value={person.id}>{person.full_name}</option>)}</select>
+          <select value={searchAttachment} onChange={event=>{clearSearch();setSearchAttachment(event.target.value)}} className="rounded-xl border bg-background px-3 py-2 text-sm"><option value="">{translateRuntimeUi('Alle berichten',uiLocale)}</option><option value="any">{translateRuntimeUi('Elke bijlage',uiLocale)}</option><option value="media">{translateRuntimeUi('Afbeeldingen/video',uiLocale)}</option><option value="file">{translateRuntimeUi('Documenten',uiLocale)}</option></select>
+          <label className="text-[11px] text-muted-foreground">{translateRuntimeUi('Van datum',uiLocale)}<input type="date" value={searchFrom} onChange={event=>{clearSearch();setSearchFrom(event.target.value)}} className="mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground"/></label>
+          <label className="text-[11px] text-muted-foreground">{translateRuntimeUi('Tot datum',uiLocale)}<input type="date" value={searchTo} onChange={event=>{clearSearch();setSearchTo(event.target.value)}} className="mt-1 block w-full rounded-xl border bg-background px-3 py-2 text-sm text-foreground"/></label>
         </div>
         <button type="button" disabled={searchBusy} onClick={()=>void runSearch()} className="mt-2 w-full rounded-xl bg-violet-600 px-3 py-2 text-sm font-black text-white disabled:opacity-50">{searchBusy?translateRuntimeUi('Zoeken…',uiLocale):translateRuntimeUi('Zoek',uiLocale)}</button>
-        <div className="mt-2 max-h-52 overflow-y-auto">{searchResults.length?searchResults.map(result=><button key={result.id} type="button" onClick={()=>{void ensureMessageVisible(result.id);setSearchOpen(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted"><span className="block truncate text-sm font-semibold">{result.body||translateRuntimeUi('Bestand',uiLocale)}</span><span className="text-[10px] text-muted-foreground">{result.sender_id?directory.get(result.sender_id)?.full_name||translateRuntimeUi('Personeelslid',uiLocale):'Up Till Dawn'} · {new Date(result.created_at).toLocaleString()}</span></button>):<p className="px-3 py-3 text-sm text-muted-foreground">{translateRuntimeUi('Geen zoekresultaten.',uiLocale)}</p>}</div>
+        {activeSearch?.phase==='error'&&<p role="alert" className="px-3 py-3 text-sm text-destructive">{translateRuntimeUi('Zoeken mislukt.',uiLocale)}</p>}
+        <div className="mt-2 max-h-52 overflow-y-auto">{searchResults.length?searchResults.map(result=><button key={result.id} type="button" onClick={()=>{void ensureMessageVisible(result.id,searchToggle.current);toggleSearch(false)}} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted"><span className="block truncate text-sm font-semibold">{result.body||translateRuntimeUi('Bestand',uiLocale)}</span><span className="text-[10px] text-muted-foreground">{result.sender_id?directory.get(result.sender_id)?.full_name||translateRuntimeUi('Personeelslid',uiLocale):'Up Till Dawn'} · {new Date(result.created_at).toLocaleString()}</span></button>):activeSearch?.phase==='ready'?<p className="px-3 py-3 text-sm text-muted-foreground">{translateRuntimeUi('Geen zoekresultaten.',uiLocale)}</p>:null}</div>
       </div>}
       {pickerOpen&&<div className="absolute left-3 right-3 top-[4.5rem] z-40 max-h-[65vh] overflow-y-auto rounded-2xl border bg-card p-2 shadow-2xl">
         <div className="flex items-center justify-between px-2 py-1"><p className="text-sm font-black">{translateRuntimeUi('Gesprekken',uiLocale)}</p><button type="button" onClick={()=>setPickerOpen(false)} aria-label={translateRuntimeUi('Sluiten',uiLocale)} className="rounded-full p-2"><X className="h-4 w-4"/></button></div>
@@ -995,10 +1128,17 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
       </div>}
     </header>
 
+    {activeFocusRetry&&<div role="alert" data-chat-focused-retry className="shrink-0 rounded-xl border p-3">
+      <p>{translateRuntimeUi('Bericht kon niet worden geopend. Probeer opnieuw.',uiLocale)}</p>
+      <button type="button" className="rounded border px-2 py-1 text-sm" onClick={()=>void ensureMessageVisible(activeFocusRetry.id,activeFocusRetry.returnTo)}>{translateRuntimeUi('Opnieuw proberen',uiLocale)}</button>
+    </div>}
     {activeMessageFocus&&<ChatFocusedMessage id={activeMessageFocus.row.id} title={translateRuntimeUi('Gevonden bericht',uiLocale)} sender={senderName(activeMessageFocus.row)}
       body={activeMessageFocus.row.moderated_at?translateRuntimeUi('Bericht verwijderd door beheerder',uiLocale):
         activeMessageFocus.row.sender_id===null?translateSystemMessage(activeMessageFocus.row.body||'',activeMessageFocus.row.content,uiLocale):activeMessageFocus.row.body||translateRuntimeUi('Bestand',uiLocale)}
-      close={translateRuntimeUi('Sluiten',uiLocale)} onClose={()=>setMessageFocus(null)}>
+      close={translateRuntimeUi('Sluiten',uiLocale)} onClose={()=>{
+        (activeMessageFocus.returnTo??searchToggle.current)?.focus({preventScroll:true})
+        setMessageFocus(null)
+      }}>
       {activeMessageFocus.attachments.map((file,index)=><AttachmentView key={index} attachment={file} mine={false} uiLocale={uiLocale}/>)}
     </ChatFocusedMessage>}
     <div ref={messageListRef} data-chat-history-channel={effectiveSelected} onScroll={event=>{if(event.currentTarget.scrollTop<80&&current.hasMore&&!loadingOlder&&!olderFailed)void loadOlder()}} className="flex-1 space-y-3 overflow-y-auto px-3 py-4 md:px-5">
@@ -1050,7 +1190,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
                   ?setOriginalMessages(previous=>rememberChatTranslation(previous,originalKey,true))
                   :void translateMessage(message.id,message.body||'',cachedTranslation)} className="underline">{translateRuntimeUi(translated!==undefined?'Origineel':translating===translationKey?'Vertalen…':'Vertaal',uiLocale)}</button>}
                 {!moderated&&selectedChannel.name!=='Up Till Dawn · persoonlijk'&&<button type="button" onClick={()=>{draftRevision.current.reply+=1;setReplyTo(message);setPendingDraftReplyId(null);requestAnimationFrame(()=>textareaRef.current?.focus())}} className="font-semibold underline">{translateRuntimeUi('Antwoorden',uiLocale)}</button>}
-                {!moderated&&currentState?.can_pin&&<button type="button" onClick={()=>void togglePin(message.id,!isPinned)} className="font-semibold underline">{translateRuntimeUi(isPinned?'Pin verwijderen':'Vastpinnen',uiLocale)}</button>}
+                {!moderated&&currentState?.can_pin&&<button type="button" disabled={activePins?.phase!=='ready'} onClick={()=>togglePin(message.id,!isPinned)} className="font-semibold underline">{translateRuntimeUi(isPinned?'Pin verwijderen':'Vastpinnen',uiLocale)}</button>}
                 {isAdmin&&!moderated&&<button type="button" disabled={busy} onClick={()=>moderate(message.id)} className="underline">Modereer</button>}
               </div>
             </div>

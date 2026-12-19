@@ -1,0 +1,680 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {createHash} from 'node:crypto'
+
+const party='71000000-0000-4000-8000-000000000022'
+const other='71000000-0000-4000-8000-000000000023'
+const admin='/admin/management/finance'
+const office='/portals/administration/finance'
+const mocks={
+ 'server-only':'',
+ 'next/navigation':"export function redirect(location){throw Object.assign(Error('fixture redirect'),{location})}",
+ 'next/cache':"export const revalidatePath=()=>{}",
+ '@/lib/actions/auth':"export const getCurrentUser=async()=>globalThis.__financeAccessFixture ? globalThis.__financeAccessFixture.user : ({id:'71000000-0000-4000-8000-000000000022',approved:true,realIsAdmin:true,role:'admin',isAdmin:true})",
+ '@/lib/portal-access-server':"export async function currentPortalAssignments(){if(globalThis.__financeAccessFixture)return globalThis.__financeAccessFixture.assignments();throw Error('fixture: unexpected role lookup')}",
+ '@/lib/supabase/crew-server':"export const createClient=async()=>globalThis.__financeContactFixture",
+}
+const hooks=registerHooks({resolve(id,context,next){
+ if(Object.hasOwn(mocks,id))return {url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true}
+ if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
+ return next(id,context)
+}})
+const handlers=await import('../lib/migration/generated/app___app___portals__administration__finance__page.ts')
+ .finally(()=>hooks.deregister())
+
+test('Both original Finance workspaces confirm exact contact receipts before redirecting as saved',async()=>{
+ for(const operation of ['createCounterparty','updateCounterparty'])for(const [workspace,base] of [['admin',admin],['office',office]])
+ for(const mode of ['ok','unknown','wrong','rejected','transport']){
+  let write,selected
+  const filter=[],calls=[]
+  const q={
+   insert:(value)=>{calls.push('insert');write=value;return q},
+   update:(value)=>{calls.push('update');write=value;return q},
+   eq:(key,v)=>{filter.push([key,v]);return q},
+   select:(fields)=>{selected=fields;return q},
+   then:(ok,bad)=>Promise.resolve().then(()=>{
+    if(mode==='transport')throw Error('fixture request interrupted')
+    if(mode==='unknown')return {data:null,error:null}
+    if(mode==='wrong')return {data:[{id:other}],error:null}
+    if(mode==='rejected')return {data:null,error:{code:'23514'}}
+    return {data:[{id:write.id??party}],error:null}
+   }).then(ok,bad),
+  }
+  globalThis.__financeContactFixture={from(table){assert.equal(table,'admin_counterparties');return q}}
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,counterparty_id:party,name:'Fictieve leverancier',kind:'supplier'}))fd.set(key,value)
+  try{
+   const expected=base+(mode==='ok'?'':mode==='rejected'?'?error=1':'?contactUnconfirmed=1')
+   await assert.rejects(handlers[operation](fd),{location:expected})
+   const create=operation==='createCounterparty'
+   assert.deepEqual(calls,create?['insert']:['update'])
+   if(create)assert.match(write.id,/^[a-f0-9-]{36}$/i)
+   assert.deepEqual(filter,create?[]:[['id',party]])
+   assert.equal(selected,'id')
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+
+test('original reminder actions require the exact saved row and stay in the selected workspace',async()=>{
+ const email='fixture@example.invalid'
+ const operations=[
+  ['createPaymentReminder',{document_id:party,recipient_email:email,subject:'Synthetic reminder',body:'Fixture only'}],
+  ['editPaymentReminderDraft',{reminder_id:other,expected_revision:'2',recipient_email:email,subject:'Synthetic reminder',body:'Fixture only'}],
+  ['updatePaymentReminder',{reminder_id:other,expected_revision:'2',status:'cancelled'}],
+ ]
+ for(const [operation,fields] of operations)for(const [workspace,base] of [['admin',admin],['office',office]])
+ for(const outcome of ['saved','unknown','wrong','rejected','transport']){
+  const writes=[]
+  const create=operation==='createPaymentReminder'
+  globalThis.__financeContactFixture={
+   auth:{getUser:async()=>({data:{user:{id:party}}})},
+   from(table){
+    let payload,selected
+    const filters=[]
+    const q={select:(name)=>{selected=name;return q},eq:(k,v)=>{filters.push([k,v]);return q},
+     order:()=>q,limit:()=>q,in:()=>q,
+     retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     insert:(value)=>{payload=value;return q},
+     update:(value)=>{payload=value;return q},
+     maybeSingle:async()=>({data:{id:party,kind:'sales_invoice',status:'issued',due_date:'2020-01-01',gross_amount:'20.00'},error:null}),
+     then:(ok,bad)=>Promise.resolve().then(()=>{
+      if(!payload)return {data:[],count:0,error:null}
+      assert.equal(table,'admin_payment_reminders')
+      assert.equal(selected,'id')
+      writes.push({payload,filters})
+      if(outcome==='transport')throw Error('fixture connection lost')
+      if(outcome==='unknown')return {data:null,error:null}
+      if(outcome==='wrong')return {data:[{id:party}],error:null}
+      if(outcome==='rejected')return {data:null,error:{code:'23514'}}
+      return {data:[{id:create?payload.id:other}],error:null}
+     }).then(ok,bad),
+    }
+    return q
+   },
+  }
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,...fields}))fd.set(key,value)
+  try{
+   const expected=base+(outcome==='saved'?'':outcome==='rejected'?'?error=1':'?reminderUnconfirmed=1')
+   await assert.rejects(handlers[operation](fd),{location:expected})
+   assert.equal(writes.length,1)
+   if(create)assert.equal(writes[0].payload.status,'draft')
+   else assert.deepEqual(writes[0].filters,[['id',other],['status','draft'],['revision',2]])
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+
+test('the original draft action validates source identities, terms and the saved record',async()=>{
+ const forms=[
+  [{kind:'credit_note',original_invoice_id:other},{}],
+  [{kind:'sales_invoice',event_id:other,counterparty_id:other,issue_date:'2028-02-28'},{due_date:'2028-03-29'}],
+  [{kind:'purchase_invoice',counterparty_id:other},{counterparty_id:other,due_date:null}],
+  [{kind:'sales_invoice',counterparty_id:other,issue_date:'2028-02-28',due_date:'2028-03-01'},{due_date:'2028-03-01'}],
+  [{kind:'quote',counterparty_id:other,issue_date:'2028-02-28'},{due_date:null}],
+  [{kind:'quote'},{kind:'quote'}],
+  [{kind:'expense'},{kind:'expense'}],
+ ]
+ for(const [workspace,base] of [['admin',admin],['office',office]])for(const [fields,expectedFields] of forms)
+ for(const outcome of ['saved','noReceipt','wrongReceipt','badSource','preflightUnavailable','knownRejection']){
+  if(['badSource','preflightUnavailable'].includes(outcome)&&!fields.original_invoice_id&&!fields.event_id&&!fields.counterparty_id)continue
+  const inserts=[]
+  globalThis.__financeContactFixture={from(table){
+   let id,data
+   const response=()=>({data:table==='events'?{id}:
+    table==='admin_counterparties'?{id,kind:'both',payment_terms_days:30}:
+    {id,kind:'sales_invoice',status:'issued',currency:'EUR'},error:outcome==='preflightUnavailable'?{code:'fixture_read_unavailable'}:null})
+   const q={select:()=>q,eq:(_key,value)=>{id=outcome==='badSource'?party:value;return q},
+    retry(value){assert.equal(value,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    maybeSingle:async()=>response(),
+    insert:(row)=>{assert.equal(table,'admin_financial_documents');inserts.push(row);data=row;return q},
+    then:(ok,bad)=>Promise.resolve({
+     error:outcome==='knownRejection'?{code:'23514'}:null,
+     data:outcome==='saved'?[{id:data.id}]:outcome==='wrongReceipt'?[{id:party}]:null,
+    }).then(ok,bad),
+   }
+   return q
+  }}
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,net_amount:'10.00',tax_amount:'0',...fields}))fd.set(key,value)
+  try {
+   const expected=base+(outcome==='saved'?'':['noReceipt','wrongReceipt','preflightUnavailable'].includes(outcome)?'?draftUnconfirmed=1':'?error=1')
+   await assert.rejects(handlers.createDraft(fd),{location:expected})
+   assert.equal(inserts.length,['badSource','preflightUnavailable'].includes(outcome)?0:1)
+   if(inserts.length)for(const [k,v] of Object.entries(expectedFields))assert.equal(inserts[0][k],v)
+  } finally {delete globalThis.__financeContactFixture}
+ }
+})
+
+
+test('original invoice editing uses the exact draft and exact one-write receipt in both workspaces',async()=>{
+ const basics={description:'Fixture line',quantity:'2',unit_price:'5.00',vat_rate:'21'}
+ const modes=[
+  ['addInvoiceLine',basics,'admin_financial_lines'],
+  ['updateInvoiceLine',{...basics,line_id:other},'admin_financial_lines'],
+  ['removeInvoiceLine',{line_id:other},'admin_financial_lines'],
+  ['updateDraftCounterparty',{counterparty_id:other,use_payment_terms:'on'},'admin_financial_documents'],
+  ['updateDraftNotes',{notes:'Fixture notes'},'admin_financial_documents'],
+  ['updateDraftDocumentNumber',{document_number:'TEST001'},'admin_financial_documents'],
+  ['updateInvoiceDates',{issue_date:'2028-02-28',use_payment_terms:'on'},'admin_financial_documents'],
+ ]
+ for(const [workspace,base] of [['admin',admin],['office',office]])for(const [action,form,expectedTable] of modes)
+ for(const outcome of ['saved','unknown','wrong','rejected','transport']){
+  let writes=0
+  globalThis.__financeContactFixture={from(table){
+   let id,data,actionKind
+   const response=()=>({data:table==='admin_counterparties'?{id,kind:'both',payment_terms_days:30}:
+    {id,kind:'sales_invoice',status:'draft',issue_date:'2028-02-28',counterparty_id:other},error:null})
+   const q={select:()=>q,eq:(key,v)=>{if(key==='id')id=v;return q},
+    retry:enabled=>{assert.equal(enabled,false);return q},
+    abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
+    single:async()=>response(),maybeSingle:async()=>response(),
+    insert:(row)=>{data=row;actionKind='insert';return q},
+    update:(row)=>{data=row;actionKind='update';return q},
+    delete:()=>{actionKind='delete';return q},
+    then:(ok,bad)=>Promise.resolve().then(()=>{
+     assert.equal(table,expectedTable)
+     assert.ok(actionKind)
+     writes++
+     if(outcome==='transport')throw Error('Fixture interrupted')
+     return {data:outcome==='saved'?[{id:data?.id??id}]:outcome==='wrong'?[{id:'wrong-fixture-row'}]:null,
+      error:outcome==='rejected'?{code:'23514'}:null}
+    }).then(ok,bad),
+   }
+   return q
+  }}
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,...form}))fd.set(key,value)
+  try {
+   const expected=base+(outcome==='saved'?'':outcome==='rejected'?'?error=1':'?draftUnconfirmed=1')
+   await assert.rejects(handlers[action](fd),{location:expected})
+   assert.equal(writes,1)
+  } finally {delete globalThis.__financeContactFixture}
+ }
+})
+
+for(const [code,status] of [[null,'?paymentUnconfirmed=1'],['23514','?error=1']])test('original ledger does not replay a payment without a matching receipt after '+(code??'a lost confirmation'),async()=>{
+ const writes=[],reads=[]
+ globalThis.__financeContactFixture={from(table){
+  let fields,lookup,inserted=false,countRequested=false,retryEnabled
+  const q={
+   select(columns,options){fields=columns;countRequested=options?.count==='exact';return q},
+   eq(key,id){if(key==='id')lookup=id;return q},
+   in(){return q},limit(){return q},retry(value){assert.equal(value,false);retryEnabled=value;return q},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+   insert(payload){inserted=true;writes.push(payload);return q},
+   maybeSingle:async()=>{
+    reads.push([table,lookup])
+    if(table==='admin_financial_documents')return {data:{id:party,kind:'sales_invoice',status:'issued',gross_amount:'20.00'},error:null}
+    assert.equal(retryEnabled,false,'exact receipt reads must not retry in the transport')
+    return {data:null,error:null}
+   },
+   then(resolve,reject){
+    if(inserted)assert.equal(retryEnabled,false)
+    const value=inserted?{data:null,error:code===null?null:{code}}:countRequested?{data:[],count:0,error:null}:null
+    assert.ok(fields||inserted)
+    return Promise.resolve(value).then(resolve,reject)
+   },
+  }
+  return q
+ }}
+ const fd=new FormData()
+ for(const [key,value] of Object.entries({admin_finance_workspace:'office',document_id:party,payment_id:other,amount:'12.00',paid_on:'2026-12-01'}))fd.set(key,value)
+ try{
+  await assert.rejects(handlers.recordFinancialPayment(fd),{location:office+status})
+  assert.equal(writes.length,1,'never replay a write without knowing what happened')
+  assert.deepEqual(reads.filter(row=>row[0]==='admin_financial_payments'),[
+   ['admin_financial_payments',other],['admin_financial_payments',other],
+  ])
+ }finally{delete globalThis.__financeContactFixture}
+})
+
+test('original Finance does not round invalid payment amounts into ledger entries',async()=>{
+ globalThis.__financeContactFixture={from:()=>assert.fail('Invalid amount must not read or write the ledger')}
+ try{
+  for(const [workspace,path] of [['admin',admin],['office',office]])for(const amount of ['3.015','0.001','3e1','3,15','0.00','999999999.01']){
+   const fields=new FormData()
+   for(const [key,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,payment_id:other,amount,paid_on:'2026-12-01'}))fields.set(key,value)
+   await assert.rejects(handlers.recordFinancialPayment(fields),{location:path+'?error=1'})
+  }
+ }finally{delete globalThis.__financeContactFixture}
+})
+
+test('original status updates require the selected document and the new status, with one guarded write',async()=>{
+ for(const [workspace,base] of [['admin',admin],['office',office]])for(const mode of ['ok','otherDocument','readError','stale','wrongReceipt','wrongStatus','unknown','rejected']){
+  const writes=[],reads=[]
+  const q=(write)=>{const eq=[]
+   const chain={
+    eq(key,value){eq.push([key,value]);return chain},
+    select(fields){assert.equal(fields,'id,status');return chain},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return chain},
+    retry(value){assert.equal(value,false);return chain},
+    async maybeSingle(){
+     reads.push(eq)
+     if(mode==='readError')return {data:null,error:{message:'unavailable'}}
+     return {data:{id:mode==='otherDocument'?other:party,status:mode==='stale'?'issued':'draft'},error:null}
+    },
+    then(resolve,reject){
+     writes.push([write,eq])
+     const data=mode==='unknown'?null:[{id:mode==='wrongReceipt'?other:party,status:mode==='wrongStatus'?'draft':'review'}]
+     return Promise.resolve({data,error:mode==='rejected'?{code:'23514'}:null}).then(resolve,reject)
+    }
+   };return chain
+  }
+  globalThis.__financeContactFixture={auth:{getUser:async()=>({data:{user:{id:other}}})},from(table){
+   assert.equal(table,'admin_financial_documents')
+   return {select:fields=>q().select(fields),update:patch=>q(patch)}
+  }}
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,status:'review'}))fd.set(key,value)
+  const suffix={ok:'',otherDocument:'?error=1',readError:'?error=1',stale:'?conflict=1',wrongReceipt:'?draftUnconfirmed=1',wrongStatus:'?draftUnconfirmed=1',unknown:'?draftUnconfirmed=1',rejected:'?error=1'}[mode]
+  await assert.rejects(handlers.updateFinancialStatus(fd),{location:base+suffix})
+  assert.deepEqual(reads,[[['id',party]]])
+  assert.deepEqual(writes,['otherDocument','readError','stale'].includes(mode)?[]:[[{status:'review'},[['id',party],['status','draft']]]])
+ }
+ delete globalThis.__financeContactFixture
+})
+
+test('original Finance attachment reads the exact editable document and keeps ambiguous files intact',async()=>{
+ const content='%PDF-1.7\nSynthetic finance attachment.\n%%EOF'
+ const sha=createHash('sha256').update(content).digest('hex')
+ for(const [workspace,base] of [['admin',admin],['office',office]])
+ for(const mode of ['saved','wrong-target','read-error','not-editable','no-file','unknown','recovered','duplicate','existing','foreign-duplicate','wrong-checksum','duplicate-lookup-failed']){
+  const changes=[],reads=[]
+  let metadata,current
+  globalThis.__financeContactFixture={
+   auth:{getUser:async()=>({data:{user:{id:other}},error:null})},
+   from(table){
+    let columns,filters=[],bounded=false,unretried=false
+    const q={select(value){columns=value;return q},eq(k,v){filters.push([k,v]);return q},limit:()=>q,
+     retry(value){unretried=value===false;return q},abortSignal(signal){bounded=signal instanceof AbortSignal;return q},
+     async maybeSingle(){
+      reads.push({columns,filters,bounded,unretried})
+      if(table==='admin_financial_documents')return {data:{id:mode==='wrong-target'?other:party,
+       status:mode==='not-editable'?'approved':'draft'},error:mode==='read-error'?{code:'502'}:null}
+      assert.equal(table,'admin_financial_attachments')
+      if(columns==='id'||columns==='id,document_id,sha256'){
+       const existing={id:other,document_id:mode==='foreign-duplicate'?other:party,sha256:mode==='wrong-checksum'?'c'.repeat(64):sha}
+       return {data:['existing','foreign-duplicate','wrong-checksum'].includes(mode)?existing:null,
+        error:mode==='duplicate-lookup-failed'?{code:'502'}:null}
+      }
+      return {data:mode==='recovered'?{id:other,...metadata}:null,error:null}
+     },
+     async insert(row){
+      assert.equal(table,'admin_financial_attachments')
+      metadata=row;changes.push('link')
+      if(mode==='duplicate')return {error:{code:'23505'}}
+      if(mode==='unknown'||mode==='recovered')return {}
+      return {error:null}
+     },
+    }
+    return q
+   },
+   storage:{from(bucket){
+    assert.equal(bucket,'admin-financial-attachments')
+    return {async upload(path,bytes,options){
+     assert.ok(path.startsWith(other+'/'))
+     assert.equal(Buffer.from(bytes).toString(),content)
+     assert.equal(options.upsert,false)
+     current=path;changes.push('upload');return {error:null}
+    },async remove(paths){assert.deepEqual(paths,[current]);changes.push('remove');return {error:null}}}
+   }},
+  }
+  const fd=new FormData()
+  fd.set('admin_finance_workspace',workspace)
+  fd.set('document_id',party)
+  if(mode!=='no-file')fd.set('file',new File([content],'synthetic.pdf',{type:'application/pdf'}))
+  try{
+   const valid=['saved','unknown','recovered','duplicate'].includes(mode)
+   const suffix=['unknown','foreign-duplicate','wrong-checksum','duplicate-lookup-failed'].includes(mode)?'?attachmentUnconfirmed=1':
+    ['existing','duplicate'].includes(mode)?'?duplicate=1':valid?'':'?error=1'
+   await assert.rejects(handlers.uploadFinancialAttachment(fd),{location:base+suffix})
+   assert.deepEqual(changes,valid?['upload','link',...(mode==='duplicate'?['remove']:[])]:[])
+   if(mode!=='no-file')assert.deepEqual(reads[0],{columns:'id,status',filters:[['id',party]],bounded:true,unretried:true})
+   if(reads.length>1)assert.deepEqual(reads[1],{columns:'id,document_id,sha256',
+    filters:[['document_id',party],['sha256',sha]],bounded:true,unretried:true})
+   if(mode==='unknown'||mode==='recovered'){
+    assert.equal(reads.length,3)
+    assert.deepEqual(reads[2].filters,[['document_id',party],['sha256',metadata.sha256],
+     ['storage_path',metadata.storage_path],['uploaded_by',other]])
+   }
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+test('original signed finance form only reconfirms the identical saved draft',async()=>{
+ const attempt='34faaede-e4db-48ad-95df-5f6319657d72'
+ for(const workspace of ['admin','office']){
+  let row,commits=0,submissions=0,reads=0,hideRead=true
+  globalThis.__financeContactFixture={from(table){
+   assert.equal(table,'admin_financial_documents')
+   let values
+   const filters=[]
+   const q={insert(payload){values=payload;return q},select(){return q},
+    eq(key,value){filters.push([key,value]);return q},
+    retry(value){assert.equal(value,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    maybeSingle:async()=>{
+     reads++
+     assert.deepEqual(filters,[['id',attempt],['created_by',party]])
+     return {data:hideRead?null:row,error:null}
+    },
+    then(ok,bad){
+     submissions++
+     assert.equal(values.id,attempt)
+     if(!row){
+      row={...values,created_by:party}
+      commits++
+      return Promise.resolve({data:null,error:null}).then(ok,bad)
+     }
+     return Promise.resolve({data:null,error:{code:'23505'}}).then(ok,bad)
+    },
+   }
+   return q
+  }}
+  const form=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,finance_draft_attempt:attempt,notes:'Fixture text',kind:'quote',net_amount:'10',tax_amount:'2'}))form.set(key,value)
+  try{
+   assert.equal(await handlers.createDraft(form),'unconfirmed')
+   hideRead=false
+   assert.equal(await handlers.createDraft(form),'saved')
+   form.set('notes','Different fixture')
+   assert.equal(await handlers.createDraft(form),'unconfirmed')
+   form.set('finance_draft_attempt','invalid')
+   assert.equal(await handlers.createDraft(form),'rejected')
+   assert.deepEqual({commits,submissions,reads},{commits:1,submissions:3,reads:3})
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+test('Original waits at most six seconds for each reminder approval lookup without writing or replaying',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const blocked of ['admin_payment_reminders','admin_financial_documents']){
+  let entered,detached
+  const started=new Promise(resolve=>{entered=resolve})
+  const reads=[]
+  globalThis.__financeContactFixture={
+   auth:{getUser:()=>assert.fail('Unconfirmed approval must not reach the writer')},
+   from(table){
+    const q={select:()=>q,eq:()=>q,
+     retry(active){assert.equal(active,false);return q},
+     abortSignal(signal){if(table===blocked)detached=signal;return q},
+     maybeSingle(){
+      reads.push(table)
+      if(table===blocked){entered();return new Promise(()=>{})}
+      return Promise.resolve({data:{document_id:party},error:null})
+     },
+     update:()=>assert.fail('Unconfirmed approval must not mutate')
+    }
+    return q
+   }
+  }
+  const form=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:'admin',reminder_id:other,expected_revision:'2',status:'approved'}))form.set(key,value)
+  try{
+   const promise=assert.rejects(handlers.updatePaymentReminder(form),{location:admin+'?error=1'})
+   await started
+   t.mock.timers.tick(6000)
+   await promise
+   assert.equal(detached.aborted,true)
+   assert.deepEqual(reads,blocked==='admin_payment_reminders'?[blocked]:['admin_payment_reminders',blocked])
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+test('Original approval distinguishes an unavailable draft, a replaced draft and an eligible overdue invoice',async()=>{
+ for(const [mode,target] of [['no-draft','?conflict=1'],['wrong-kind','?error=1'],['settled','?error=1'],['eligible','']]){
+  const writes=[]
+  globalThis.__financeContactFixture={
+   auth:{getUser:async()=>({data:{user:{id:party}}})},
+   from(table){
+    let select,payload
+    const filters=[]
+    const q={select(fields){select=fields;return q},eq(k,v){filters.push([k,v]);return q},
+     in:()=>q,limit:()=>q,retry(active){assert.equal(active,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     update(value){payload=value;return q},
+     async maybeSingle(){
+      if(table==='admin_payment_reminders')return {data:mode==='no-draft'?null:{document_id:party},error:null}
+      return {data:{id:party,kind:mode==='wrong-kind'?'purchase_invoice':'sales_invoice',status:'issued',due_date:'2020-03-29',gross_amount:'20.00'},error:null}
+     },
+     then(ok,bad){
+      if(payload){
+       assert.equal(select,'id')
+       writes.push([payload,filters])
+       return Promise.resolve({data:[{id:other}],error:null}).then(ok,bad)
+      }
+      const data=table==='admin_financial_payments'&&mode==='settled'?[{amount:'20.00'}]:[]
+      return Promise.resolve({data,count:data.length,error:null}).then(ok,bad)
+     }
+    }
+    return q
+   }
+  }
+  const form=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:'admin',reminder_id:other,expected_revision:'2',status:'approved'}))form.set(key,value)
+  try{
+   await assert.rejects(handlers.updatePaymentReminder(form),{location:admin+target})
+   assert.equal(writes.length,mode==='eligible'?1:0)
+   if(writes.length){
+    const [[payload,filters]]=writes
+    assert.deepEqual(filters,[['id',other],['status','draft'],['revision',2]])
+    assert.equal(payload.approved_by,party)
+    assert.equal(payload.status,'approved')
+   }
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+test('Original Finance separates signed Administration review from Admin decisions and assignment outage',async()=>{
+ const accepted={portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}
+ for(const [mode,workspace,status,target] of [
+  ['signed-out','office','review','/login'],
+  ['blocked','office','review','/portals'],
+  ['assigned','admin','review','/unauthorized'],
+  ['unavailable','office','review',null],
+  ['revoked','office','review','/portals'],
+  ['assigned','office','approved',office+'?error=1'],
+  ['assigned','office','review',office],
+ ]){
+  const record=mode==='revoked'?{...accepted,revoked_at:'2026-03-03T00:00:00Z'}:accepted
+  const attempts=[],writes=[]
+  globalThis.__financeAccessFixture={
+   user:mode==='signed-out'?null:{id:party,approved:true,account_blocked:mode==='blocked',
+    role:'staff',isAdmin:false,realIsAdmin:false,isOwner:false},
+   async assignments(){attempts.push('assignments');return mode==='unavailable'?{data:null,error:{code:'FETCH_ERROR'}}:{data:[record],error:null}}
+  }
+  globalThis.__financeContactFixture={
+   auth:{getUser:async()=>({data:{user:{id:party}}})},
+   from(table){
+    assert.equal(mode==='assigned'&&workspace==='office'&&status==='review',true,'No document before authorization')
+    assert.equal(table,'admin_financial_documents')
+    const q={select:()=>q,eq:()=>q,abortSignal:()=>q,retry(value){assert.equal(value,false);return q},
+     async maybeSingle(){return {data:{id:party,status:'draft'},error:null}},
+     update(payload){writes.push(payload);return q},
+     then(resolve,reject){return Promise.resolve({data:[{id:party,status:'review'}],error:null}).then(resolve,reject)}
+    }
+    return q
+   },
+  }
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,status}))fd.set(key,value)
+  try{
+   await assert.rejects(handlers.updateFinancialStatus(fd),target===null?{message:'Administration access temporarily unavailable'}:{location:target})
+   assert.equal(attempts.length,['assigned','revoked','unavailable'].includes(mode)&&workspace==='office'?1:0)
+   assert.deepEqual(writes,target===office?[{status:'review'}]:[])
+  }finally{
+   delete globalThis.__financeContactFixture
+   delete globalThis.__financeAccessFixture
+  }
+ }
+})
+
+test('Original ledger distinguishes exact prior receipts, unavailable balance and contradictory retries',async()=>{
+ const paidOn='2026-12-01'
+ const stored={id:other,document_id:party,amount:'12.00',paid_on:paidOn,bank_reference:null}
+ for(const [mode,expected] of [
+  ['existing',''],['different','?error=1'],['firstUnavailable','?paymentUnconfirmed=1'],
+  ['unavailable','?paymentUnconfirmed=1'],['unavailableButSaved',''],['overBalance','?error=1'],
+  ['overBalanceButSaved',''],['malformedAmount','?error=1'],['invalidCalendarDate','?error=1'],
+ ]){
+  let receipts=0
+  const calls=[]
+  globalThis.__financeContactFixture={from(table){
+   let fields=''
+   const q={select(value){fields=value;return q},eq:()=>q,in:()=>q,limit:()=>q,
+    retry(on){assert.equal(on,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    async maybeSingle(){
+     if(table==='admin_financial_documents'){
+      calls.push('balance')
+      return {data:{id:party,kind:'sales_invoice',status:'issued',gross_amount:
+       mode.startsWith('unavailable')?'not-a-number':'10.00'},error:null}
+     }
+     receipts++
+     if(mode==='firstUnavailable')return {data:null,error:{code:'FETCH_ERROR'}}
+     if(mode==='existing'||receipts===2&&mode.endsWith('ButSaved'))return {data:stored,error:null}
+     if(mode==='different')return {data:{...stored,amount:'12.01'},error:null}
+     return {data:null,error:null}
+    },
+    insert:()=>assert.fail('A replay or unverified balance may never insert a payment'),
+    then(resolve,reject){
+     assert.ok(['amount','gross_amount'].includes(fields))
+     return Promise.resolve({data:[],count:0,error:null}).then(resolve,reject)
+    }
+   };return q
+  }}
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:'office',document_id:party,payment_id:other,
+   amount:mode==='malformedAmount'?'12.001':'12.00',paid_on:mode==='invalidCalendarDate'?'2026-02-30':paidOn}))fd.set(key,value)
+  try{
+   await assert.rejects(handlers.recordFinancialPayment(fd),{location:office+expected})
+   const noReads=['malformedAmount','invalidCalendarDate'].includes(mode)
+   const early=['existing','different','firstUnavailable'].includes(mode)
+   assert.equal(receipts,noReads?0:early?1:2)
+   assert.equal(calls.length,noReads||early?0:1)
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+test('Original invoice approval and paid status require a current signed decision and exact settlement',async()=>{
+ for(const [mode,prior,status,suffix] of [
+  ['approved','review','approved',''],
+  ['sessionMissing','review','approved','?error=1'],
+  ['paid','issued','paid',''],
+  ['short','issued','paid','?error=1'],
+  ['overpaid','issued','paid','?error=1'],
+  ['missingCount','issued','paid','?error=1'],
+  ['unrelatedInvoice','issued','paid','?error=1'],
+ ]){
+  const writes=[],counts=[]
+  globalThis.__financeContactFixture={
+   auth:{getUser:async()=>({data:{user:mode==='sessionMissing'?null:{id:party}}})},
+   from(table){
+    let select,patch
+    const filters=[]
+    const q={select(value){select=value;return q},eq(k,v){filters.push([k,v]);return q},
+     limit:()=>q,in:()=>q,retry(active){assert.equal(active,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     update(value){patch=value;return q},
+     async maybeSingle(){return {data:{id:select.includes('gross_amount')&&mode==='unrelatedInvoice'?other:party,
+      status:prior,kind:'sales_invoice',gross_amount:'20.00'},error:null}},
+     then(resolve,reject){
+      if(patch){
+       writes.push([patch,filters])
+       return Promise.resolve({data:[{id:party,status}],error:null}).then(resolve,reject)
+      }
+      counts.push(table)
+      const data=table==='admin_financial_payments'?[{amount:mode==='short'?'14.99':mode==='overpaid'?'15.01':'15.00'}]:[{gross_amount:'5.00'}]
+      return Promise.resolve({data,count:mode==='missingCount'?null:1,error:null}).then(resolve,reject)
+     }
+    };return q
+   }
+  }
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:'office',document_id:party,status}))fd.set(key,value)
+  try{
+   await assert.rejects(handlers.updateFinancialStatus(fd),{location:office+suffix})
+   assert.equal(counts.length,status==='paid'?2:0)
+   assert.equal(writes.length,suffix?0:1)
+   if(writes.length){
+    const [[payload,filters]]=writes
+    assert.deepEqual(filters,[['id',party],['status',prior]])
+    if(status==='approved'){
+     assert.equal(payload.approved_by,party)
+     assert.equal(new Date(payload.approved_at).toISOString(),payload.approved_at)
+    }else assert.deepEqual(payload,{status:'paid'})
+   }
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+test('Original finance independently bounds renewed identity and uploaded-file acknowledgement',async t=>{
+ for(const phase of ['session','upload'])await t.test(phase,async t=>{
+  const started=Promise.withResolvers(),late=Promise.withResolvers(),calls=[]
+  const q={select:()=>q,eq:()=>q,retry:()=>q,abortSignal:()=>q}
+  globalThis.__financeContactFixture={
+   auth:{getUser:async()=>{
+    calls.push('session')
+    if(phase==='session'){started.resolve();return late.promise}
+    return {data:{user:{id:other}},error:null}
+   }},
+   from(table){
+    calls.push(table)
+    return {...q,select:()=>q}
+   },
+   storage:{from(){return {upload:async()=>{calls.push('upload');started.resolve();return late.promise},
+    remove:async()=>{calls.push('remove')}}}},
+  }
+  q.maybeSingle=async()=>calls.at(-1)==='admin_financial_documents'?{data:{id:party,status:'draft'},error:null}:{data:null,error:null}
+  const fd=new FormData()
+  fd.set('document_id',party)
+  fd.set('file',new File(['%PDF-1.7\nSynthetic finance attachment.\n%%EOF'],'fixture.pdf',{type:'application/pdf'}))
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const result=handlers.uploadFinancialAttachment(fd)
+   await started.promise
+   t.mock.timers.tick(phase==='session'?3500:20_000)
+   await assert.rejects(result,{location:office+(phase==='session'?'?error=1':'?attachmentUnconfirmed=1')})
+   late.resolve(phase==='session'?{data:{user:{id:other}},error:null}:{error:null})
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(calls,phase==='session'?['admin_financial_documents','session']:
+    ['admin_financial_documents','session','admin_financial_attachments','upload'])
+  }finally{delete globalThis.__financeContactFixture;late.resolve();t.mock.timers.reset()}
+ })
+})
+
+test('finance keeps invalid and unreadable attachments in their own workspace with no upload or link',async t=>{
+ const bytes='%PDF-1.7\nSynthetic finance attachment.\n%%EOF'
+ for(const [workspace,base] of [['admin',admin],['office',office]])for(const variant of ['bad-header','file-became-unreadable']){
+  const seen=[]
+  const file=variant==='bad-header'
+   ?new File(['This is not a PDF.'],'fixture.pdf',{type:'application/pdf'})
+   :new File([bytes],'fixture.pdf',{type:'application/pdf'})
+  if(variant==='file-became-unreadable')t.mock.method(file,'arrayBuffer',async()=>{seen.push('read-bytes');throw Error('Local file is no longer available')})
+  const fd=new FormData()
+  fd.set('admin_finance_workspace',workspace)
+  fd.set('document_id',party)
+  fd.set('file',file)
+  const client={auth:{getUser:async()=>{seen.push('session');return {data:{user:{id:other}},error:null}}},
+   from(table){
+    seen.push(table)
+    assert.equal(table,'admin_financial_documents')
+    const q={select:()=>q,eq:(key,id)=>{assert.deepEqual([key,id],['id',party]);return q},
+     retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     maybeSingle:async()=>({data:{id:party,status:'draft'},error:null})}
+    return q
+   },
+   get storage(){seen.push('storage');assert.fail('Unusable bytes must not reach storage')},
+  }
+  globalThis.__financeContactFixture=client
+  try{
+   await assert.rejects(handlers.uploadFinancialAttachment(fd),{location:base+'?error=1'})
+   assert.deepEqual(seen,variant==='bad-header'?['admin_financial_documents']:['admin_financial_documents','session','read-bytes'])
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})

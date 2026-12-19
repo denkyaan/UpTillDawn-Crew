@@ -1,4 +1,5 @@
 import {assertOriginalSourceRoutes} from './helpers/modern-original-source-contract.mjs'
+import {pages,routePath} from '../modern/tooling/main-source.mjs'
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
@@ -57,7 +58,11 @@ test("QR, timesheet and incident UI use audited RPCs, live identity verification
  assert.ok(!/\.from\([^)]*\)\.insert\(|\.from\([^)]*\)\.update\(/.test(op))
  assert.ok(session.includes('VITE_MIGRATION_ALLOW_WRITES==="true"'))
  assertOriginalSourceRoutes()
- assert.ok(read("modern/src/screens/qr-workflow.tsx").includes("MIGRATION_WRITES_ENABLED"))
+ assert.deepEqual(pages.filter(file=>routePath(file)==="/qr"),["app/qr/page.tsx"])
+ const qrEntry=read("app/qr/page.tsx")
+ assert.match(qrEntry,/readQrEntry/)
+ assert.match(qrEntry,/state==='restricted'\)redirect/)
+ assert.match(read("components/crew/qr-shift-request.tsx"),/mustCheck/)
  assert.ok(read("modern/src/screens/incident-report.tsx").includes("MIGRATION_WRITES_ENABLED"))
  assert.ok(read("modern/src/screens/timesheet-workspace.tsx").includes("MIGRATION_WRITES_ENABLED"))
 })
@@ -75,11 +80,13 @@ test("timesheet review RLS uses bounded own/admin queries; no member can approve
 })
 test("incident retries reuse operation UUID and location; no fake offline dispatch or approvals",()=>{
  const incident=read("modern/src/screens/incident-report.tsx")
- const qr=read("modern/src/screens/qr-workflow.tsx")
+ const qr=read("components/crew/qr-shift-request.tsx")
  assert.ok(incident.includes("previous?.signature===signature?previous"))
  assert.ok(incident.includes("operationId:next.operationId,position:next.position"))
  assert.ok(incident.includes("NIET verzonden"))
- assert.ok(qr.includes("geen goedgekeurde check-in"))
+ assert.match(qr,/checked.action === 'requested' && !maySubmit/)
+ assert.match(qr,/options.recovery \? undefined : options.contact/)
+ assert.match(read("lib/qr-attendance-copy.ts"),/Je startaanvraag wacht op een beslissing/)
  const env=read("modern/.env.example")
  assert.ok(env.includes("VITE_MIGRATION_ALLOW_WRITES=false"))
  assert.ok(read("modern/scripts/inventory.mjs").includes("productionCutoverAllowed:false"))

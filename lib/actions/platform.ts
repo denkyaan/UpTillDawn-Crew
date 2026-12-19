@@ -1,76 +1,89 @@
 'use server'
 
+import {registerOperationalQr,QrRegistrationFailure,type QrCreateRpc} from '@/lib/qr-resource-registration'
+import {confirmPlatformInsert,platformOperationReceipt,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
+import {parseFeatureRolloutPercentage} from '../administration/platform-settings-input.ts'
+import {salesEuroToCents} from '@/lib/sales/euro-amount'
 import {assetMaintenanceTimestamp} from '@/lib/administration/asset-maintenance-clock'
 import { revalidatePath } from '@/lib/save-success'
 import {platformEventTemplateDestination} from '@/lib/events/event-command-navigation'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
+import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
 
 const uuid=z.string().uuid()
 
 async function adminClient(){
-  const s=await createClient()
-  const {data:{user}}=await s.auth.getUser()
-  if(!user)throw new Error('Aanmelden vereist.')
-  const [{data:approved},{data:isAdmin}]=await Promise.all([
-    s.rpc('upt_is_approved'),
-    s.rpc('upt_is_admin',{uid:user.id}),
-  ])
-  if(!approved||!isAdmin)throw new Error('Geen toegang.')
-  return {s,user}
+  return requireConfirmedAdminAction(createClient)
 }
 
 async function refresh(){
   for(const path of ['/admin/platform','/events','/shifts','/inventory','/operations'])await revalidatePath(path)
 }
 
+type OverviewOperation='upt_generate_planning_recommendations'|'upt_apply_planning_recommendation'|'upt_dismiss_planning_recommendation'|'upt_generate_event_report'
+async function saveOverviewOperation(fd:FormData,rpc:OverviewOperation){
+ const {s}=await adminClient()
+ const event=rpc==='upt_generate_planning_recommendations'||rpc==='upt_generate_event_report'
+ const id=uuid.parse(fd.get(event?'event_id':'recommendation_id'))
+ try{
+  await platformOperationReceipt(rpc,event?id:null,signal=>{
+   switch(rpc){
+    case 'upt_generate_planning_recommendations':return s.rpc('upt_generate_planning_recommendations',{p_event:id}).retry(false).abortSignal(signal)
+    case 'upt_apply_planning_recommendation':return s.rpc('upt_apply_planning_recommendation',{p_recommendation:id}).retry(false).abortSignal(signal)
+    case 'upt_dismiss_planning_recommendation':return s.rpc('upt_dismiss_planning_recommendation',{p_recommendation:id}).retry(false).abortSignal(signal)
+    case 'upt_generate_event_report':return s.rpc('upt_generate_event_report',{p_event:id}).retry(false).abortSignal(signal)
+   }
+  })
+ }catch(error){
+  if(error instanceof PlatformOperationFailure)return {code:'platform_operation_'+error.kind}
+  throw error
+ }
+ await refresh()
+ return {saved:true} as const
+}
 export async function generatePlanningRecommendations(fd:FormData){
-  const {s}=await adminClient()
-  const {error}=await s.rpc('upt_generate_planning_recommendations',{p_event:uuid.parse(fd.get('event_id'))})
-  if(error)throw new Error(error.message)
-  await refresh()
+ return saveOverviewOperation(fd,'upt_generate_planning_recommendations')
 }
-
 export async function applyPlanningRecommendation(fd:FormData){
-  const {s}=await adminClient()
-  const {error}=await s.rpc('upt_apply_planning_recommendation',{p_recommendation:uuid.parse(fd.get('recommendation_id'))})
-  if(error)throw new Error(error.message)
-  await refresh()
+ return saveOverviewOperation(fd,'upt_apply_planning_recommendation')
 }
-
 export async function dismissPlanningRecommendation(fd:FormData){
-  const {s}=await adminClient()
-  const {error}=await s.rpc('upt_dismiss_planning_recommendation',{p_recommendation:uuid.parse(fd.get('recommendation_id'))})
-  if(error)throw new Error(error.message)
-  await refresh()
+ return saveOverviewOperation(fd,'upt_dismiss_planning_recommendation')
+}
+export async function generateEventReport(fd:FormData){
+ return saveOverviewOperation(fd,'upt_generate_event_report')
 }
 
-export async function generateEventReport(fd:FormData){
-  const {s}=await adminClient()
-  const {error}=await s.rpc('upt_generate_event_report',{p_event:uuid.parse(fd.get('event_id'))})
-  if(error)throw new Error(error.message)
-  await refresh()
+async function platformFormWrite(write:()=>Promise<unknown>){
+ try{await write();return {saved:true} as const}
+ catch(error){
+  if(error instanceof PlatformOperationFailure)return {code:String(error.cause)}
+  throw error
+ }
 }
 
 export async function savePayRate(fd:FormData){
   const {s,user}=await adminClient()
   const userId=uuid.parse(fd.get('user_id'))
-  const hourly=z.coerce.number().min(0).max(100000).parse(fd.get('hourly_rate'))
+  const hourly=salesEuroToCents(fd.get('hourly_rate'))
   const multiplier=z.coerce.number().min(1).max(5).parse(fd.get('employer_multiplier')||1)
   const effectiveFrom=z.string().date().parse(fd.get('effective_from'))
   const notes=String(fd.get('notes')||'').trim().slice(0,1000)||null
-  const {error}=await s.from('staff_pay_rates').insert({
+  const result=await platformFormWrite(()=>confirmPlatformInsert((id,signal)=>s.from('staff_pay_rates').insert({
+    id,
     user_id:userId,
-    hourly_rate_cents:Math.round(hourly*100),
+    hourly_rate_cents:hourly,
     employer_cost_multiplier_bps:Math.round(multiplier*10000),
     currency:'EUR',
     effective_from:effectiveFrom,
     notes,
     created_by:user.id,
-  })
-  if(error)throw new Error('Kostentarief kon niet worden opgeslagen.')
+  }).select('id').retry(false).abortSignal(signal).maybeSingle()))
+  if(!result.saved)return result
   await refresh()
+  return result
 }
 
 export async function createKnowledgeArticle(fd:FormData){
@@ -79,7 +92,8 @@ export async function createKnowledgeArticle(fd:FormData){
   const workplaceRaw=String(fd.get('workplace_id')||'')
   const title=z.string().trim().min(1).max(200).parse(fd.get('title'))
   const body=z.string().trim().min(1).max(20000).parse(fd.get('body'))
-  const {error}=await s.from('knowledge_articles').insert({
+  const result=await platformFormWrite(()=>confirmPlatformInsert((id,signal)=>s.from('knowledge_articles').insert({
+    id,
     event_id:eventRaw?uuid.parse(eventRaw):null,
     workplace_id:workplaceRaw?uuid.parse(workplaceRaw):null,
     category:String(fd.get('category')||'').trim().slice(0,120)||null,
@@ -87,59 +101,60 @@ export async function createKnowledgeArticle(fd:FormData){
     offline_critical:fd.get('offline_critical')==='on',
     is_published:true,
     created_by:user.id,
-  })
-  if(error)throw new Error('Kennisartikel kon niet worden opgeslagen.')
+  }).select('id').retry(false).abortSignal(signal).maybeSingle()))
+  if(!result.saved)return result
   await refresh()
+  return result
 }
 
 export async function createQrResource(fd:FormData){
-  const {s,user}=await adminClient()
-  const eventRaw=String(fd.get('event_id')||'')
-  const workplaceRaw=String(fd.get('workplace_id')||'')
-  const resourceRaw=String(fd.get('resource_id')||'')
-  const {error}=await s.from('qr_resources').insert({
-    event_id:eventRaw?uuid.parse(eventRaw):null,
-    workplace_id:workplaceRaw?uuid.parse(workplaceRaw):null,
-    resource_type:z.enum(['workplace','inventory','document','checklist','task','knowledge']).parse(fd.get('resource_type')),
-    resource_id:resourceRaw?uuid.parse(resourceRaw):null,
-    title:z.string().trim().min(1).max(200).parse(fd.get('title')),
-    route:z.string().trim().min(1).max(500).parse(fd.get('route')),
-    active:true,
-    created_by:user.id,
-  })
-  if(error)throw new Error('QR-resource kon niet worden aangemaakt.')
+  const {s}=await adminClient()
+  // The SQL function accepts null optional UUIDs. The generated RPC type
+  // represents the PostgreSQL argument types without nullable variants.
+  const create=s.rpc.bind(s) as unknown as QrCreateRpc
+  try{
+   await registerOperationalQr(fd,(workplace,signal)=>s.from('workplaces').select('id,event_id')
+    .eq('id',workplace).retry(false).abortSignal(signal).maybeSingle(),(args,signal)=>create('upt_create_qr_resource',args).retry(false).abortSignal(signal))
+  }catch(error){
+   if(error instanceof QrRegistrationFailure)return {code:'qr_registration_'+error.kind}
+   throw error
+  }
   await refresh()
+  return {saved:true} as const
 }
 
 export async function setFeatureRollout(fd:FormData){
   const {s}=await adminClient()
-  const {error}=await s.rpc('upt_set_feature_rollout',{
+  const args={
     p_feature_key:z.string().trim().min(1).max(120).parse(fd.get('feature_key')),
     p_enabled:fd.get('enabled')==='on',
     p_audience:z.enum(['all','admin','responsible','staff']).parse(fd.get('audience')),
-    p_rollout_percentage:z.coerce.number().int().min(0).max(100).parse(fd.get('rollout_percentage')),
+    p_rollout_percentage:parseFeatureRolloutPercentage(fd.get('rollout_percentage')),
     p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
-  })
-  if(error)throw new Error(error.message)
+  }
+  await platformOperationReceipt('upt_set_feature_rollout',null,signal=>s.rpc('upt_set_feature_rollout',args).retry(false).abortSignal(signal))
   await refresh()
+  return {saved:true} as const
+}
+
+function withoutFalsePlatformSave(rpc:string,write:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>){
+ return platformOperationReceipt(rpc,null,write)
 }
 
 export async function snapshotPlatformConfiguration(fd:FormData){
   const {s}=await adminClient()
-  const {error}=await s.rpc('upt_snapshot_platform_configuration',{p_note:String(fd.get('note')||'').trim().slice(0,1000)||undefined})
-  if(error)throw new Error(error.message)
+  await withoutFalsePlatformSave('upt_snapshot_platform_configuration',signal=>
+   s.rpc('upt_snapshot_platform_configuration',{p_note:String(fd.get('note')||'').trim().slice(0,1000)||undefined}).retry(false).abortSignal(signal))
   await refresh()
 }
 
 export async function captureEventTemplate(fd:FormData){
   const {s}=await adminClient()
   const sections=fd.getAll('section').map(String)
-  const {error}=await s.rpc('upt_capture_event_template',{
-    p_event:uuid.parse(fd.get('event_id')),
-    p_name:z.string().trim().min(3).max(200).parse(fd.get('name')),
-    p_sections:sections,
-  })
-  if(error)throw new Error(error.message)
+  const event=uuid.parse(fd.get('event_id'))
+  const name=z.string().trim().min(3).max(200).parse(fd.get('name'))
+  await withoutFalsePlatformSave('upt_capture_event_template',signal=>
+   s.rpc('upt_capture_event_template',{p_event:event,p_name:name,p_sections:sections}).retry(false).abortSignal(signal))
   await refresh()
 }
 
@@ -147,17 +162,16 @@ export async function applyEventTemplate(fd:FormData){
   const {s}=await adminClient()
   const start=z.string().datetime({offset:true}).parse(fd.get('start_at'))
   const end=z.string().datetime({offset:true}).parse(fd.get('end_at'))
-  const {data,error}=await s.rpc('upt_apply_event_template',{
-    p_template:uuid.parse(fd.get('template_id')),
-    p_name:z.string().trim().min(1).max(200).parse(fd.get('name')),
-    p_start:start,
-    p_end:end,
+  if(Date.parse(end)<=Date.parse(start))throw Error('Einde moet na begin liggen.')
+  const template=uuid.parse(fd.get('template_id'))
+  const name=z.string().trim().min(1).max(200).parse(fd.get('name'))
+  await withoutFalsePlatformSave('upt_apply_event_template',signal=>s.rpc('upt_apply_event_template',{
+    p_template:template,p_name:name,p_start:start,p_end:end,
     p_venue:String(fd.get('venue')||'').trim().slice(0,200)||undefined,
     p_address:String(fd.get('address')||'').trim().slice(0,500)||undefined,
-  })
-  if(error)throw new Error(error.message)
+  }).retry(false).abortSignal(signal))
   await refresh()
-  if(data)redirect(platformEventTemplateDestination(fd.get('platform_origin')))
+  redirect(platformEventTemplateDestination(fd.get('platform_origin')))
 }
 
 export async function updateAssetMetadata(fd:FormData){
@@ -165,26 +179,30 @@ export async function updateAssetMetadata(fd:FormData){
   const id=uuid.parse(fd.get('item_id'))
   const reorder=z.coerce.number().int().min(0).max(100000).parse(fd.get('reorder_threshold')||0)
   const unit=String(fd.get('unit_cost')||'').trim()
-  const {error}=await s.rpc('upt_update_inventory_asset_form',{
+  const unitCost=unit?salesEuroToCents(unit,1_000_000_000):undefined
+  const dueAt=assetMaintenanceTimestamp(fd.get('maintenance_due_at'),fd.get('maintenance_occurrence'))
+  const result=await platformFormWrite(()=>platformOperationReceipt('upt_update_inventory_asset_form',null,signal=>s.rpc('upt_update_inventory_asset_form',{
     p_item:id,
     p_asset_code:String(fd.get('asset_code')||'').trim().slice(0,120)||undefined,
     p_barcode:String(fd.get('barcode')||'').trim().slice(0,200)||undefined,
     p_serial_number:String(fd.get('serial_number')||'').trim().slice(0,200)||undefined,
     p_location_label:String(fd.get('location_label')||'').trim().slice(0,300)||undefined,
-    p_maintenance_due_at:assetMaintenanceTimestamp(fd.get('maintenance_due_at'),fd.get('maintenance_occurrence')),
+    p_maintenance_due_at:dueAt,
     p_reorder_threshold:reorder,
-    p_unit_cost_cents:unit?Math.round(z.coerce.number().min(0).max(10000000).parse(unit)*100):undefined,
+    p_unit_cost_cents:unitCost,
     p_notes:String(fd.get('asset_notes')||'').trim().slice(0,4000)||undefined,
-  })
-  if(error)throw new Error('Assetgegevens konden niet worden opgeslagen.')
+  }).retry(false).abortSignal(signal)))
+  if(!result.saved)return result
   await refresh()
+  return result
 }
 
 
 export async function restorePlatformConfiguration(fd:FormData){
   const {s}=await adminClient()
-  const {error}=await s.rpc('upt_restore_platform_configuration',{p_version:uuid.parse(fd.get('version_id'))})
-  if(error)throw new Error(error.message)
+  const version=uuid.parse(fd.get('version_id'))
+  await platformOperationReceipt('upt_restore_platform_configuration',null,signal=>
+   s.rpc('upt_restore_platform_configuration',{p_version:version}).retry(false).abortSignal(signal))
   await refresh()
 }
 
@@ -196,8 +214,8 @@ export async function saveAutomationRule(fd:FormData){
     const raw=String(fd.get(name)||'').trim()
     return raw?z.coerce.number().int().min(1).max(43200).parse(raw):null
   }
-  const channels=fd.getAll('channel').map(String).filter(value=>['in_app','push','email'].includes(value))
-  const {error}=await s.rpc('upt_save_automation_rule',{
+  const channels=[...new Set(fd.getAll('channel').map(String).filter(value=>['in_app','push','email'].includes(value)))]
+  const args={
     p_key:key,
     p_enabled:fd.get('enabled')==='on',
     p_delay_minutes:z.coerce.number().int().min(0).max(43200).parse(fd.get('delay_minutes')||0),
@@ -206,8 +224,8 @@ export async function saveAutomationRule(fd:FormData){
     p_cooldown_minutes:z.coerce.number().int().min(0).max(43200).parse(fd.get('cooldown_minutes')||0),
     p_max_retries:z.coerce.number().int().min(0).max(20).parse(fd.get('max_retries')||0),
     p_channels:channels.length?channels:['in_app'],
-  })
-  if(error)throw new Error(error.message||'Automatisering kon niet worden opgeslagen.')
+  }
+  await platformOperationReceipt('upt_save_automation_rule',null,signal=>s.rpc('upt_save_automation_rule',args).retry(false).abortSignal(signal))
   await revalidatePath('/admin/platform')
   await revalidatePath('/settings')
   await revalidatePath('/admin')

@@ -3,8 +3,19 @@ import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {readFileSync} from 'node:fs'
 
+// The CLI derives its report from the source tree. Allow extra startup/scan
+// time on instrumented runners; this is not a timeout in the release gate.
+const readinessFixtureTimeoutMs=60_000
+function runReadiness(...flags){
+ const result=spawnSync(process.execPath,['modern/scripts/seven-bundle-readiness.mjs',...flags],
+  {encoding:'utf8',timeout:readinessFixtureTimeoutMs})
+ assert.ifError(result.error)
+ assert.equal(result.signal,null,'Readiness fixture must finish without a signal')
+ return result
+}
+
 test('one bundled release contract accounts for ALL seven migration domains without fabricated completion',()=>{
- const result=spawnSync(process.execPath,['modern/scripts/seven-bundle-readiness.mjs'],{encoding:'utf8',timeout:20000})
+ const result=runReadiness()
  assert.equal(result.status,0,result.stderr)
  const report=JSON.parse(result.stdout.trim())
  assert.equal(report.contract,'uptilldawn-main-seven-bundle-v1')
@@ -28,9 +39,7 @@ test('one bundled release contract accounts for ALL seven migration domains with
  assert.deepEqual(JSON.parse(readFileSync('test-results/modern-seven-bundle/readiness.json','utf8')),report)
 })
 test('attempting to cut over all seven domains before real acceptance must fail CLOSED',()=>{
- const gate=spawnSync(process.execPath,
-  ['modern/scripts/seven-bundle-readiness.mjs','--enforce-cutover'],
-  {encoding:'utf8',timeout:20000})
+ const gate=runReadiness('--enforce-cutover')
  assert.equal(gate.status,1,'Must never silently switch existing Main Worker')
  assert.match(gate.stderr,/ONE_BUNDLE_CUTOVER_BLOCKED/)
  for(const id of ['ui','actions','authorization','integrations','offline','e2e','cutover'])

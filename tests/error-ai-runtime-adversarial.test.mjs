@@ -36,7 +36,7 @@ function fixture(message='Unexpected error',options={}){
   route:'/events',error_name:'Error',error_message:message,stack_trace:null,
   source:'runtime',client_context:{},reported_count:1,...options,
  }
- const calls=[],aborted=[],selected=[],waiting=[]
+ const calls=[],aborted=[],selected=[],waiting=[],retryPolicy=[]
  const wait=(signal,phase,resolve)=>{
   if(options.hang!==phase)return resolve()
   waiting.push(phase)
@@ -44,7 +44,7 @@ function fixture(message='Unexpected error',options={}){
   return new Promise(()=>{})
  }
  const client={
-  rpc(name,parameters){return {abortSignal:signal=>wait(signal,name==='upt_claim_error_report_ai'?'claim':'finish',async()=>{
+  rpc(name,parameters){return {retry(enabled){retryPolicy.push([name,enabled]);return this},abortSignal:signal=>wait(signal,name==='upt_claim_error_report_ai'?'claim':'finish',async()=>{
    calls.push({name,parameters})
    if(name==='upt_claim_error_report_ai')return {data:options.started===false?null:attempt,error:null}
    if(name==='upt_finish_error_report_ai_attempt'){
@@ -57,7 +57,7 @@ function fixture(message='Unexpected error',options={}){
    assert.equal(table,'user_error_reports')
    let signal
    return {select(fields){selected.push(fields);return this},eq(key,id){assert.equal(key,'id');assert.equal(id,report.id);return this},
-    abortSignal(value){signal=value;return this},
+    retry(enabled){retryPolicy.push(['read',enabled]);return this},abortSignal(value){signal=value;return this},
     single:()=>wait(signal,'read',async()=>{
      if(options.throwRead)throw Error('synthetic read interruption')
      return {
@@ -67,7 +67,7 @@ function fixture(message='Unexpected error',options={}){
     })}
   },
  }
- return {client,calls,report,aborted,selected,waiting}
+ return {client,calls,report,aborted,selected,waiting,retryPolicy}
 
 }
 const model=(overrides={})=>({
@@ -80,6 +80,19 @@ const model=(overrides={})=>({
 })
 const finalized=calls=>calls.findLast(x=>x.name==='upt_finish_error_report_ai_attempt')?.parameters
 
+test('both diagnostic runtimes hand unsuccessful transport back to the existing lease recovery, not SDK retries',async()=>{
+ for(const process of [processErrorReport,nativeProcessErrorReport]){
+  const x=fixture('Synthetic error',{throwRead:true})
+  const modelCalls=[]
+  await process(x.client,x.report.id,{run:async()=>{modelCalls.push(true);return model()}})
+  assert.deepEqual(x.retryPolicy,[
+   ['upt_claim_error_report_ai',false],['read',false],['upt_finish_error_report_ai_attempt',false],
+  ])
+  assert.equal(finalized(x.calls).p_status,'failed')
+  assert.equal(finalized(x.calls).p_attempt,attempt)
+  assert.deepEqual(modelCalls,[])
+ }
+})
 test('real Error-AI pipeline does not dispatch nonexistent self-heal workflow or falsely resolve issues',async()=>{
  const x=fixture('Unexpected exception')
  const ai={run:async()=>model()}
@@ -347,3 +360,29 @@ test('known React boundary recovery and ordinary runtime errors never trigger au
   }
  }
 })
+
+for(const [runtime,pipeline] of [['Original',processErrorReport],['Main Worker',nativeProcessErrorReport]]){
+ test(runtime+' keeps confirmed permissions incidents from suggesting a reload',async()=>{
+  for(const exception of ['Hydration mismatch after permission denied','Unauthorized: workspace is read-only']){
+   const f=fixture(exception,{source:'boundary'})
+   let runs=0
+   await pipeline(f.client,f.report.id,{run:async()=>{runs++;return model()}})
+   const report=finalized(f.calls)
+   assert.equal(report.p_category,'permission')
+   assert.equal(report.p_severity,'high')
+   assert.equal(report.p_auto_action,'none')
+   assert.doesNotMatch(report.p_summary,/hydration mismatch/i)
+   assert.equal(runs,0,'a known permissions error does not wait on a remote model')
+  }
+ })
+ test(runtime+' ignores oversized textual diagnostics without reporting them as accepted',async()=>{
+  const f=fixture('Unexpected rendering failure')
+  const good=model({category:'configuration'}).response
+  const wrapper={response:' '.repeat(24_580)+JSON.stringify(good)}
+  let runs=0
+  await pipeline(f.client,f.report.id,{run:async()=>{runs++;return wrapper}})
+  assert.equal(runs,2)
+  assert.equal(finalized(f.calls)?.p_category,'unknown')
+  assert.equal(finalized(f.calls)?.p_auto_action,'none')
+ })
+}

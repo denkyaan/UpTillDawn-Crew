@@ -2,7 +2,7 @@
 // This checks that every referenced RPC was explicitly audited. It does NOT
 // claim a live project has matching functions or approve a production cutover.
 import {readdirSync,readFileSync} from "node:fs"
-import {resolve,join} from "node:path"
+import {resolve,join,relative} from "node:path"
 
 const root=resolve(import.meta.dirname,"..")
 const source=join(root,"src")
@@ -14,7 +14,9 @@ function sourceFiles(directory){
  })
 }
 const found=new Map()
-for(const file of sourceFiles(source)){
+// The native provider adapter delegates its audited import RPC to this shared service.
+const sharedProviderImport=resolve(root,"../lib/administration/provider-transaction-import.ts")
+for(const file of [...sourceFiles(source),sharedProviderImport]){
  const content=readFileSync(file,"utf8")
  // Only the vetted static native admin action table is allowed to add
  // literal RPC selectors. No dynamic/caller-provided SQL function strings.
@@ -25,9 +27,17 @@ for(const file of sourceFiles(source)){
  ]
  for(const selector of selectors)for(const match of content.matchAll(selector)){
   const list=found.get(match[1])||[]
-  list.push(file.slice(source.length+1))
+  list.push(relative(source,file))
   found.set(match[1],list)
  }
+}
+// Preserve the previously audited reader RPC through its actual routed
+// source. Other original-source RPCs are outside this native scanner's scope.
+const routedChat="components/crew/chat-client.tsx"
+const routedChatSource=readFileSync(resolve(root,"..",routedChat),"utf8")
+const readerRpc="upt_chat_message_readers"
+if(/\.rpc\s*\(\s*["']upt_chat_message_readers["']/.test(routedChatSource)){
+ found.set(readerRpc,[...(found.get(readerRpc)||[]),routedChat])
 }
 const expected=new Set(reference.requiredPublicRpcNames)
 const unreviewed=[...found.keys()].filter(name=>!expected.has(name)).sort()

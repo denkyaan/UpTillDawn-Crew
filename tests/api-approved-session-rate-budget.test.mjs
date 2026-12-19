@@ -8,22 +8,22 @@ const pushConfig=readFileSync('app/api/push/config/route.ts','utf8')
 const pushSubscription=readFileSync('app/api/push/subscription/route.ts','utf8')
 
 test('AI translation requires verified approved non-blocked session before reading body or invoking AI',()=>{
-  assert.match(translation,/await getCurrentUser\(\)/)
+  assert.match(translation,/await withRequestDeadline\(4500,\(\)=>getCurrentUser\(\),request.signal\)/)
   assert.doesNotMatch(translation,/auth\.getUser\(\)/)
-  assert.ok(translation.indexOf('await getCurrentUser()')<translation.indexOf('readStrictJson(request,8192)'))
-  assert.ok(translation.indexOf('readStrictJson(request,8192)')<translation.indexOf('ai.run('))
+  assert.ok(translation.indexOf('await withRequestDeadline(4500,()=>getCurrentUser(),request.signal)')<translation.indexOf('readChatTranslationJson(request)'))
+  assert.ok(translation.indexOf('readChatTranslationJson(request)')<translation.indexOf('ai.run('))
   assert.match(translation,/status:error instanceof Error&&error\.message==='too_large'\?413:400/)
 })
 
 test('push endpoints gate both writes and public configuration behind verified active session',()=>{
-  assert.match(pushConfig,/await getCurrentUser\(\)/)
+  assert.match(pushConfig,/await withRequestDeadline\(4500,\(\)=>getCurrentUser\(\),request.signal\)/)
   assert.doesNotMatch(pushConfig,/auth\.getUser\(\)/)
-  assert.equal(pushSubscription.match(/await getCurrentUser\(\)/g)?.length,2)
-  assert.equal(pushSubscription.match(/readStrictJson\(request,8192\)/g)?.length,2)
+  assert.equal(pushSubscription.match(/await withRequestDeadline\(4500,\(\)=>getCurrentUser\(\),request.signal\)/g)?.length,2)
+  assert.equal(pushSubscription.match(/readStrictJson\(request,8192,\{signal:request.signal,timeoutMs:3500\}\)/g)?.length,2)
   assert.doesNotMatch(pushSubscription,/auth\.getUser\(\)/)
   assert.doesNotMatch(pushSubscription,/request\.json\(\)/)
-  assert.ok(pushSubscription.indexOf('await getCurrentUser()')<pushSubscription.indexOf('readStrictJson(request,8192)'))
-  assert.ok(pushSubscription.indexOf('readStrictJson(request,8192)')<pushSubscription.indexOf('upt_save_push_subscription'))
+  assert.ok(pushSubscription.indexOf('await withRequestDeadline(4500,()=>getCurrentUser(),request.signal)')<pushSubscription.indexOf('readStrictJson(request,8192,'))
+  assert.ok(pushSubscription.indexOf('readStrictJson(request,8192,')<pushSubscription.indexOf('upt_save_push_subscription'))
 })
 
 test('bounded JSON reader rejects declared or streamed oversized payloads and invalid JSON',async()=>{

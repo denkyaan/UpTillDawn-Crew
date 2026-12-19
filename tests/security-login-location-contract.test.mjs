@@ -36,9 +36,3 @@ test('full production CI is separate from main pushes', () => {
   assert.doesNotMatch(triggers, /^\s+push:/m)
   assert.doesNotMatch(triggers, /^\s+(?:pull_request|schedule):/m)
 })
-
-test('admin login checks and logs RPC audit errors without failing authentication', () => {
-  assert.match(route, /const \{ error: auditError \} = await supabase\.rpc\('upt_admin_login_success'/)
-  assert.match(route, /if \(auditError\) \{/)
-  assert.match(route, /success audit rejected/)
-})

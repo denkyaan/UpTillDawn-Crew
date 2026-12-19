@@ -9,7 +9,9 @@
 import { redirect } from 'next/navigation'
 import { cache } from 'react'
 import { cookies, headers } from 'next/headers'
-import { createClient } from '@/lib/supabase/crew-server'
+import { isChunkLike } from '@supabase/ssr'
+import { createClient, createLogoutClient } from '@/lib/supabase/crew-server'
+import { withRequestDeadline } from '@/lib/request-deadline'
 import { passwordPolicyMessage } from '@/lib/password-policy'
 import { sendSecurityLoginEmail } from '@/lib/security-login-email'
 import { markSaveSuccess } from '@/lib/save-success'
@@ -30,34 +32,31 @@ async function lookupIpLocation(ip: string | null) {
     const apiKey = process.env.GEOAPIFY_API_KEY
     if (!apiKey || !ip) return null
 
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 2000)
     try {
-        const url = new URL('https://api.geoapify.com/v1/ipinfo')
-        url.searchParams.set('ip', ip)
-        url.searchParams.set('apiKey', apiKey)
-        url.searchParams.set('lang', 'nl')
+        return await withRequestDeadline(2000, async signal => {
+            const url = new URL('https://api.geoapify.com/v1/ipinfo')
+            url.searchParams.set('ip', ip)
+            url.searchParams.set('apiKey', apiKey)
+            url.searchParams.set('lang', 'nl')
 
-        const response = await fetch(url, { signal: controller.signal, cache: 'no-store' })
-        if (!response.ok) return null
-
-        const payload = await response.json() as {
-            city?: { name?: string }
-            state?: { name?: string }
-            country?: { name?: string }
-            postcode?: string
-        }
-        const parts = [
-            payload.city?.name,
-            payload.postcode,
-            payload.state?.name,
-            payload.country?.name,
-        ].filter((value): value is string => Boolean(value))
-        return parts.join(', ') || null
+            const response = await fetch(url, { signal, cache: 'no-store' })
+            if (!response.ok) return null
+            const payload = await response.json() as {
+                city?: { name?: unknown }
+                state?: { name?: unknown }
+                country?: { name?: unknown }
+                postcode?: unknown
+            } | null
+            const parts = [
+                payload?.city?.name,
+                payload?.postcode,
+                payload?.state?.name,
+                payload?.country?.name,
+            ].flatMap(value => typeof value === 'string' && value.trim() ? [value.trim().slice(0, 100)] : [])
+            return parts.join(', ') || null
+        })
     } catch {
         return null
-    } finally {
-        clearTimeout(timeout)
     }
 }
 
@@ -112,9 +111,6 @@ function signUpError(error: { code?: string; status?: number; message?: string }
     if (
         code === 'unexpected_failure' &&
         (
-            message.includes('send email') ||
-            message.includes('smtp') ||
-            message.includes('gomail') ||
             message.includes('testing emails') ||
             message.includes('verify a domain')
         )
@@ -124,6 +120,13 @@ function signUpError(error: { code?: string; status?: number; message?: string }
             code: 'email_delivery_test_mode',
         }
     }
+
+    const technicalFailure = {
+        error: 'Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.',
+        code: code === 'unexpected_failure' ? 'signup_auth_error' : code || 'signup_auth_error',
+    }
+    // Transport failures don't establish that test-mode or a form field caused the error.
+    if (code === 'unexpected_failure') return technicalFailure
 
     if (
         code === 'email_address_invalid' ||
@@ -157,10 +160,7 @@ function signUpError(error: { code?: string; status?: number; message?: string }
         }
     }
 
-    return {
-        error: 'Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.',
-        code: code || 'signup_auth_error',
-    }
+    return technicalFailure
 }
 
 // ── Sign Up ──────────────────────────────────────────────────
@@ -258,14 +258,18 @@ export async function signIn(formData: FormData) {
     const hasPermanentAdminAccess = isOwner === true || (profile.approved === true && role === 'admin')
     let assignedPortalAccess = false
     if ((requestedPortal === 'promotion' || requestedPortal === 'administration') && !hasPermanentAdminAccess) {
-        const { data: assignments, error: assignmentError } = await supabase.rpc('upt_my_portal_assignments')
-        if (assignmentError) {
+        const lookup = await Promise.resolve().then(() => supabase.rpc('upt_my_portal_assignments')).catch(() => null)
+        const assignments = lookup?.data
+        if (!lookup || lookup.error || !Array.isArray(assignments) || assignments.some(entry =>
+            !entry || typeof entry !== 'object' || typeof entry.portal !== 'string' ||
+            typeof entry.role !== 'string' || typeof entry.approved !== 'boolean' ||
+            !(entry.revoked_at === null || typeof entry.revoked_at === 'string'))) {
             await notifySecurity('denied', 'portal_access_unavailable')
             await supabase.auth.signOut()
             return { error: 'Aanmelden mislukt. Probeer opnieuw.', code: 'portal_access_unavailable' }
         }
-        assignedPortalAccess = (assignments ?? []).some((entry: { portal: string; role: string; approved: boolean; revoked_at: string | null }) =>
-            entry.portal === requestedPortal && entry.approved && !entry.revoked_at &&
+        assignedPortalAccess = assignments.some(entry =>
+            entry.portal === requestedPortal && entry.approved === true && entry.revoked_at === null &&
             (requestedPortal === 'promotion' ? ['promoter', 'admin'].includes(entry.role) : ['administrative_staff', 'admin'].includes(entry.role)))
     }
     const allowed = requestedPortal === 'promotion' || requestedPortal === 'administration' ? (assignedPortalAccess || hasPermanentAdminAccess) : requestedPortal === 'admin' ? hasPermanentAdminAccess : requestedPortal === 'responsible' ? role === 'responsible_lead' || hasPermanentAdminAccess : role === 'staff' || role === 'responsible_lead' || hasPermanentAdminAccess
@@ -324,8 +328,28 @@ export async function signInAdmin(formData: FormData) {
 
 // ── Sign Out ──────────────────────────────────────────────────
 export async function signOut() {
-    const supabase = await createClient(); await supabase.auth.signOut()
-    const cookieStore = await cookies(); cookieStore.delete('uptilldawn-admin-edit-mode'); cookieStore.delete('uptilldawn-admin-edit-role'); cookieStore.delete('uptilldawn-last-workspace'); cookieStore.delete('uptilldawn-last-portal'); redirect('/login')
+    const cookieStore = await cookies()
+    try {
+        await withRequestDeadline(3500, async signal => {
+            const supabase = await createLogoutClient(signal)
+            signal.throwIfAborted()
+            await supabase.auth.signOut()
+        })
+    } catch {
+        // Local logout still works. This does not confirm remote revocation.
+    }
+    const projectUrl = URL.parse(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '')
+    if (projectUrl && (projectUrl.protocol === 'https:' || projectUrl.protocol === 'http:')) {
+        const storageKey = `sb-${projectUrl.hostname.split('.')[0]}-auth-token`
+        for (const { name } of cookieStore.getAll()) {
+            if (isChunkLike(name, storageKey) || isChunkLike(name, `${storageKey}-code-verifier`)) cookieStore.delete(name)
+        }
+    }
+    cookieStore.delete('uptilldawn-admin-edit-mode')
+    cookieStore.delete('uptilldawn-admin-edit-role')
+    cookieStore.delete('uptilldawn-last-workspace')
+    cookieStore.delete('uptilldawn-last-portal')
+    redirect('/login')
 }
 
 // ── Forgot Password ──────────────────────────────────────────
@@ -333,14 +357,16 @@ export async function forgotPassword(formData: FormData) {
     const submittedEmail = String(formData.get('email') || '').trim().toLowerCase(); if (!submittedEmail) return { error: 'Vul je e-mailadres in.' }
     const email = resolveLoginEmail(submittedEmail)
     const origin = appOrigin(formData.get('_callback_origin')); if (!origin) return { error: 'De applicatieconfiguratie is onvolledig. Neem contact op met de beheerder.' }
-    const supabase = await createClient(); const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/auth/callback?next=/auth/reset-password` })
-    if (error) {
+    const unavailable = { error: 'De herstelmail kon niet worden verstuurd. Probeer het later opnieuw.' }
+    try {
+        const supabase = await createClient()
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/auth/callback?next=/auth/reset-password` })
+        if (!error) return { success: true, message: 'Als dit account bestaat, is een herstel-link naar het e-mailadres verstuurd.' }
         if (error.status === 429 || error.code === 'over_email_send_rate_limit' || error.message.toLowerCase().includes('rate limit')) {
             return { error: 'Er is zojuist al een herstelmail verstuurd. Wacht even en gebruik de meest recente herstelmail in je inbox.' }
         }
-        return { error: 'De herstelmail kon niet worden verstuurd. Probeer het later opnieuw.' }
-    }
-    return { success: true, message: 'Als dit account bestaat, is een herstel-link naar het e-mailadres verstuurd.' }
+        return unavailable
+    } catch { return unavailable }
 }
 
 // ── Update Password ──────────────────────────────────────────
@@ -361,9 +387,21 @@ export async function updatePassword(formData: FormData) {
         }
         return { error: 'Het wachtwoord kon niet worden gewijzigd. Probeer opnieuw.' }
     }
-    const { error: signOutError } = await supabase.auth.signOut({ scope: 'global' }); if (signOutError) await supabase.auth.signOut({ scope: 'local' })
-    const cookieStore = await cookies(); cookieStore.delete('uptilldawn-admin-edit-mode'); cookieStore.delete('uptilldawn-admin-edit-role')
-    await markSaveSuccess()
+    // The password update is already confirmed. A failed sign-out must not
+    // turn it into a generic failure that encourages resetting it again.
+    const confirmSignOut=async(scope:'global'|'local')=>{
+        try { const result=await supabase.auth.signOut({scope}); return result?.error===null }
+        catch { return false }
+    }
+    const globalConfirmed=await confirmSignOut('global')
+    const localConfirmed=globalConfirmed||await confirmSignOut('local')
+    try {
+        const cookieStore=await cookies()
+        cookieStore.delete('uptilldawn-admin-edit-mode')
+        cookieStore.delete('uptilldawn-admin-edit-role')
+        if(globalConfirmed) await markSaveSuccess()
+    } catch { /* preference cookies and the toast are not evidence of a password change */ }
+    if(!globalConfirmed)return {success:true,sessionWarning:localConfirmed?'other_devices':'this_device'} as const
     return { success: true, message: 'Wachtwoord is bijgewerkt. Log opnieuw in.' }
 }
 
@@ -372,9 +410,13 @@ export async function resendVerificationEmail(formData: FormData) {
     const submittedEmail = String(formData.get('email') || '').trim().toLowerCase(); if (!submittedEmail) return { error: 'Vul je e-mailadres in.' }
     const email = resolveLoginEmail(submittedEmail)
     const origin = appOrigin(formData.get('_callback_origin')); if (!origin) return { error: 'De applicatieconfiguratie is onvolledig. Neem contact op met de beheerder.' }
-    const supabase = await createClient(); const { error } = await supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo: `${origin}/auth/callback` } })
-    if (error) return { error: 'De verificatiemail kon niet worden verstuurd. Probeer opnieuw.' }
-    return { success: true, message: 'Verificatiemail opnieuw verstuurd.' }
+    const unavailable = { error: 'De verificatiemail kon niet worden verstuurd. Probeer opnieuw.' }
+    try {
+        const supabase = await createClient()
+        const { error } = await supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo: `${origin}/auth/callback` } })
+        if (error) return unavailable
+        return { success: true, message: 'Verificatiemail opnieuw verstuurd.' }
+    } catch { return unavailable }
 }
 
 // ── Get Current User with Profile ────────────────────────────
@@ -385,8 +427,8 @@ export async function enterNormalAppFromMakerSession(formData: FormData) {
         : 'admin'
 
     const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) redirect(`/login/${portal}`)
+    const { data: { user }, error: sessionError } = await supabase.auth.getUser()
+    if (sessionError || !user) redirect(`/login/${portal}`)
 
     const { data: isOwner, error: ownerError } = await supabase.rpc('upt_current_is_owner')
     if (ownerError || isOwner !== true) redirect('/unauthorized')
@@ -480,7 +522,3 @@ export const getCurrentUser = cache(async function getCurrentUser() {
         isEditMode: false,
     }
 })
-
-export async function verifyAdminSettingsCode() {
-    return { ok: false, error: 'De oude PIN-editor is verwijderd. Gebruik God Mode.' }
-}

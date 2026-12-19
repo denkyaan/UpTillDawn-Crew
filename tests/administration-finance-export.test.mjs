@@ -18,7 +18,9 @@ test('financial export requires authenticated portal access and paginates',()=>{
 test('dashboard shows overdue buckets and export link',()=>{
  assert.match(page,/agingCounts/)
  assert.match(page,/upt_administration_finance_summary/)
- assert.match(page,/\/api\/administration\/finance\/export/)
+ assert.match(page,/<FinanceCsvDownload locale=\{locale\}/)
+ const link=readFileSync('components/administration/finance-csv-download.tsx','utf8')
+ assert.match(link,/<VerifiedCsvDownload href="\/api\/administration\/finance\/export" filename="administration-finance\.csv"/)
 })
 
 test('export reconciles approved credit notes and payments without treating draft credits as settled',()=>{
@@ -43,7 +45,7 @@ test('credit notes are not counted as open invoices in finance CSV',()=>{
  assert.match(api,/creditsByInvoice\.get\(doc\.id\)/)
 })
 test('finance export uses exact cents for payments, credits and gross amounts',()=>{
- assert.match(api,/import \{reconcileFinanceInvoice,financialAmountCents\}/)
+ assert.match(api,/import \{reconcileFinanceInvoice,financialAmountCents(?:,[^}]+)?\}/)
  assert.match(api,/financialAmountCents\(value\)/)
  assert.match(api,/safeFinancialCents\(payment\.amount\)/)
  assert.match(api,/safeFinancialCents\(doc\.gross_amount\)/)

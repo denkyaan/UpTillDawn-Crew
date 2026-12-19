@@ -12,6 +12,7 @@ export async function signedDirectoryPhotoUrls(
  members:readonly DirectoryPhotoMember[],
  signMany:BatchSigner,
  stop?:AbortSignal,
+ expiresIn=3600,
 ):Promise<Record<string,string>>{
  const idsByPath=new Map<string,string[]>()
  for(const member of members){
@@ -29,9 +30,9 @@ export async function signedDirectoryPhotoUrls(
   if(stop?.aborted)break
   let batch:SignedPhotoBatch|undefined
   try{
-   if(!stop)batch=await signMany(paths.slice(i,i+100),3600)
+   if(!stop)batch=await signMany(paths.slice(i,i+100),expiresIn)
    else{
-    const request=signMany(paths.slice(i,i+100),3600)
+    const request=signMany(paths.slice(i,i+100),expiresIn)
     // Storage's batch API does not expose a caller signal. Stop waiting for
     // this optional batch and do not start a later one after the deadline.
     let abort=()=>{}

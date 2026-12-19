@@ -55,7 +55,10 @@ export default function SignupPage() {
     setFieldErrors({})
 
     startTransition(async () => {
-      const result = await signUp(formData)
+      const result = await signUp(formData).catch(() => ({
+        error: 'Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.',
+        code: 'signup_auth_error',
+      }))
       if ('error' in result && result.error) {
         setServerError(result.error)
         setServerErrorCode('code' in result && typeof result.code === 'string' ? result.code : 'signup_error')
@@ -83,7 +86,7 @@ export default function SignupPage() {
       <CardContent className="space-y-5 pt-2">
         {/* Server error */}
         {serverError && (
-          <div className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
+          <div role="alert" className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
             <AlertCircle className="h-5 w-5 shrink-0 text-destructive mt-0.5" />
             <div>
               <p className="text-sm text-destructive">{serverError}</p>

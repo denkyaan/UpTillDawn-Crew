@@ -29,7 +29,12 @@ test('shift actions integrate accept decline and admin reassignment', async () =
   assert.match(source, /p_response:'declined'/)
   assert.match(source, /export async function reassignShift/)
   assert.match(source, /upt_reassign_shift/)
-  assert.match(source, /neq\('response_status','declined'\)/)
+  assert.match(source, /upt_admin_set_responsible_assignment/)
+  const migration = await readFile(new URL('../supabase/migrations/20261126210000_event_template_and_responsible_atomicity.sql', import.meta.url), 'utf8')
+  const responsible = migration.slice(migration.indexOf('CREATE OR REPLACE FUNCTION public.upt_admin_set_responsible_assignment'))
+  assert.match(responsible, /s\.response_status<>'declined'/)
+  assert.match(responsible, /candidate\.response_status<>'declined'/)
+  assert.match(responsible, /existing\.response_status<>'declined'/)
 })
 
 test('merged workplace shift UI exposes response state refusal and controlled reassignment', async () => {

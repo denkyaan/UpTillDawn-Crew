@@ -46,7 +46,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='admin', outage=false
+    let role='admin', outage=false, corrupt=null, shellMembershipDefect=false, confirmedShift=false
     const reads=[],writes=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -60,12 +60,18 @@ try{
      if(method==='POST'&&/guestlist.*(set|checkin|import)/.test(key))writes.push(key)
      if(key==='events'&&outage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
       headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
+     if(corrupt?.source===key&&loc.searchParams.get('select')===({
+      events:'id,name,status,start_at,end_at',event_members:'event_id',
+     })[key])return r.fulfill({status:200,json:corrupt.rows,headers})
      let json=key==='upt_current_session_context'?[{id:actorId,role,effective_role:role,approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}]:
       loc.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?role==='admin':
       key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
-      key==='event_members'?[{event_id:two}]:key==='events'?(role==='admin'?events:[events[1]]):[]
+      key==='event_members'?(shellMembershipDefect&&loc.searchParams.get('select')==='event_id,event_role'?[{event_id:two},null]:[{event_id:two}]):
+      key==='shifts'&&confirmedShift?[{event_id:two,scheduled_start:events[1].start_at,scheduled_end:events[1].end_at,
+       workplace_id:unavailable,work_sessions:[],status:'published',response_status:'accepted'}]:
+      key==='events'?(role==='admin'?events:[events[1]]):[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
     })
@@ -74,6 +80,51 @@ try{
     const goto=url=>page.goto(url,{waitUntil:'domcontentloaded'}), touch=target=>mobile?target.tap():target.click()
     const blocked=page.locator('[data-guestlist-event-unavailable]')
     const forms=page.locator('input[name=event_id]')
+    async function corruptedScope(target,source,rows){
+     corrupt={source,rows}
+     reads.length=0
+     await goto(target)
+     const retryLink=blocked.getByRole('link',{name:retry,exact:true})
+     await retryLink.waitFor()
+     assert.equal(page.url(),target)
+     assert.equal(await forms.count(),0)
+     assert.deepEqual(reads,[],'no guest-list data may be read before event scope is confirmed')
+     corrupt=null
+     await touch(retryLink)
+     await page.locator('[data-guestlist-event-unavailable]').waitFor({state:'detached'})
+     const activeEvent=page.locator('main header select[name=event]')
+     await activeEvent.waitFor()
+     assert.equal(await activeEvent.inputValue(),two)
+     assert.equal(page.url(),target)
+     assert.ok(reads.length>0&&reads.every(([,id])=>id==='eq.'+two))
+     assert.deepEqual(writes,[])
+    }
+    if(process.env.UPT_GUESTLIST_SHELL_MEMBERSHIP_ONLY==='1'){
+     role='staff'
+     shellMembershipDefect=true
+     await goto(origin+'/guestlist?event='+two)
+     await page.locator('[data-feature-hidden]').waitFor()
+     assert.equal(await forms.count(),0,'malformed membership does not establish access to a feature')
+     assert.deepEqual(reads,[])
+     confirmedShift=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     const activeEvent=page.locator('main header select[name=event]')
+     await activeEvent.waitFor()
+     assert.equal(await activeEvent.inputValue(),two)
+     assert.equal(page.url(),origin+'/guestlist?event='+two)
+     assert.ok(reads.length>0&&reads.every(([,id])=>id==='eq.'+two))
+     assert.deepEqual(writes,[])
+     console.log('PASS invalid shell membership does not block a verified shift',locale,mobile?'mobile':'desktop')
+     return
+    }
+    if(process.env.UPT_GUESTLIST_MALFORMED_ONLY==='1'){
+     for(const path of paths)await corruptedScope(origin+path+'?event='+two,'events',[events[1],null])
+     role='staff'
+     await corruptedScope(origin+'/guestlist?event='+two,'event_members',[{event_id:two},null])
+     await corruptedScope(origin+'/guestlist?event='+two,'events',events)
+     console.log('PASS invalid event or assignment data stays in the same guest list',locale,mobile?'mobile':'desktop')
+     return
+    }
     for(const path of paths){
      const target=origin+path+'?event='+unavailable
      reads.length=0
@@ -143,6 +194,13 @@ try{
      assert.deepEqual(options,['',two])
      assert.equal(await forms.count(),0)
      assert.deepEqual(writes,[])
+     for(const path of paths){
+      role='admin'
+      await corruptedScope(origin+path+'?event='+two,'events',[events[1],null])
+     }
+     role='staff'
+     await corruptedScope(origin+'/guestlist?event='+two,'event_members',[{event_id:two},null])
+     await corruptedScope(origin+'/guestlist?event='+two,'events',events)
      console.log('PASS guestlist exact event, explicit reselection and same-portal retry; staff sees only assigned options',locale,mobile?'mobile':'desktop')
     }
    }finally{await ctx.close()}

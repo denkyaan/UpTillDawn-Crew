@@ -36,7 +36,10 @@ function correctionSummary(value:unknown,receiptCount:number):CorrectionSummary|
 const isId=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)
 function parseRecentCorrections(value:unknown,summary:CorrectionSummary|null,event:string,workplace:string|null):Correction[]|null{
  if(!summary||!Array.isArray(value)||value.length!==Math.min(summary.total,10))return null
- return parseCorrections(value,event,workplace,summary)
+ const rows=parseCorrections(value,event,workplace,summary)
+ // The last row is the next page's cursor. Trust it only when the ordered slice is confirmed.
+ if(!rows||rows.some((row,index)=>index>0&&compareCorrectionOrder(row,rows[index-1])>=0))return null
+ return rows
 }
 function parseCorrections(value:unknown[],event:string,workplace:string|null,summary?:CorrectionSummary):Correction[]|null{
  const seenCases=new Set<string>(),seenReceipts=new Set<string>()

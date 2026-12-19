@@ -118,13 +118,13 @@ try{
      if(stage==='report-down')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture report interrupted'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      let count=0,json=[]
      if(stage==='truncated'&&key==='work_sessions'){
-      count=2;json=[{user_id:actorId,started_at:record.startAt,ended_at:record.endAt}]
+      count=2;json=[{id:'11804090-c83c-453f-a5e7-52b424a62ce0',event_id:eventId,user_id:actorId,started_at:record.startAt,ended_at:record.endAt}]
      }
      if(stage==='truncated'&&key==='incidents')count=4
      if(key==='work_sessions'&&(stage==='open-session'||stage==='gross-total')){
       count=2
-      json=[{user_id:actorId,started_at:'2025-01-01T10:00:00Z',ended_at:'2025-01-01T10:00:29Z'},
-       {user_id:actorId,started_at:'2025-01-01T11:00:00Z',ended_at:stage==='open-session'?null:'2025-01-01T11:00:29Z'}]
+      json=[{id:'11804090-c83c-453f-a5e7-52b424a62ce0',event_id:eventId,user_id:actorId,started_at:'2025-01-01T10:00:00Z',ended_at:'2025-01-01T10:00:29Z'},
+       {id:'99e5730e-bea7-42db-9798-78a2ed844074',event_id:eventId,user_id:actorId,started_at:'2025-01-01T11:00:00Z',ended_at:stage==='open-session'?null:'2025-01-01T11:00:29Z'}]
      }
      const responseHeaders={...headers,'access-control-expose-headers':'content-range','content-range':count?`0-${Math.max(0,method==='HEAD'?count-1:json.length-1)}/${count}`:'*/0'}
      if(method==='HEAD')return r.fulfill({status:200,headers:responseHeaders})
@@ -143,6 +143,58 @@ try{
    })
    const page=await ctx.newPage(),path=origin+'/portals/administration/modules/events/'+eventId+'/command'
    page.setDefaultTimeout(15000)
+   const crewSalesHref='/sales?event='+eventId
+   const officeSalesHref='/portals/administration/sales?event='+eventId
+   const salesInDossier=href=>page.locator('main header a[href="'+href+'"]')
+   if(process.env.UPT_DOSSIER_SALES_LINKS_ONLY==='1'){
+    stage='verified-empty'
+    const crew=origin+'/events/'+eventId+'/command'
+    for(const [target,href] of [[path,officeSalesHref],[crew,crewSalesHref]]){
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     await page.getByRole('heading',{name:record.name,exact:true}).waitFor()
+     const link=salesInDossier(href)
+     assert.equal(await link.count(),1,'authorized sales link stays in the active portal')
+     await (mobile?link.tap():link.click())
+     await page.waitForURL(origin+href)
+    }
+    await page.goto(crew,{waitUntil:'domcontentloaded'})
+    for(const role of ['responsible_lead','staff']){
+     alertRole=role
+     await page.reload({waitUntil:'domcontentloaded'})
+     await page.getByRole('heading',{name:record.name,exact:true}).waitFor()
+     assert.equal(page.url(),crew)
+     assert.equal(await salesInDossier(crewSalesHref).count(),0,role+' must not see an admin-only sales link')
+    }
+    assert.equal(writes,0)
+    console.log('PASS dossier Sales link only appears in authorized workspace',locale,mobile?'mobile':'desktop')
+    continue
+   }
+   if(process.env.UPT_END_REPORT_RETRY_ONLY==='1'){
+    for(const target of [path,origin+'/events/'+eventId+'/command']){
+     stage='truncated'
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     const panel=page.locator('[data-event-end-report]')
+     await panel.getByRole('heading',{name:reportTitle,exact:true}).waitFor()
+     await panel.getByRole('status').waitFor()
+     assert.deepEqual((await panel.locator('b').allTextContents()).slice(0,4),['0',unknown,unknown,'4'])
+     const retryReport=panel.getByRole('link',{name:retry,exact:true})
+     await retryReport.waitFor({timeout:4000})
+     assert.equal(new URL(await retryReport.getAttribute('href'),origin).href,target)
+     stage='verified-empty'
+     await (mobile?retryReport.tap():retryReport.click())
+     await panel.getByRole('heading',{name:reportTitle,exact:true}).waitFor()
+     assert.deepEqual((await panel.locator('b').allTextContents()).slice(0,4).map(v=>v.match(/\d+/g)),[['0'],['0'],['0','0'],['0']])
+     assert.equal(await retryReport.count(),0)
+     assert.equal(page.url(),target)
+     assert.equal(writes,0)
+     stage='open-session'
+     await page.reload({waitUntil:'domcontentloaded'})
+     await panel.locator('[data-event-report-time]').getByRole('status').waitFor()
+     assert.equal(await retryReport.count(),0,'open session is not an outage')
+     console.log('PASS end report reload stays in dossier',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(verifyDossierStalls){
     for(const [suffix,scenario,unconfirmed,restored] of [
      ['/portals/administration/modules/events/','register-stalled','[data-event-register-total="unavailable"]','[data-event-register-total="verified"]'],
@@ -335,8 +387,10 @@ try{
    await (mobile?retryLink.tap():retryLink.click())
    await panel.waitFor()
    assert.equal(page.url(),crewPath)
+   assert.equal(await salesInDossier(crewSalesHref).count(),1)
    await page.goto(path,{waitUntil:'domcontentloaded'})
    await panel.waitFor()
+   assert.equal(await salesInDossier(officeSalesHref).count(),1)
    const closePanel=page.locator('[data-event-close]')
    assert.equal(await closePanel.count(),0,'already closed events cannot be closed again')
    assert.equal(await page.locator('dialog form input[name="event_id"][value="'+eventId+'"]').count(),1)
@@ -396,6 +450,7 @@ try{
    await page.goto(origin+'/events/'+eventId+'/command',{waitUntil:'domcontentloaded'})
    await page.locator('[data-event-alerts="verified"]').waitFor()
    assert.equal(await page.locator('[data-event-end-report]').count(),0)
+   assert.equal(await salesInDossier(crewSalesHref).count(),0,'responsible must not see an admin-only sales link')
    alertRole='staff'
    const previousReads=alertReads,previousRegisterReads=registerReads
    await page.reload()
@@ -403,6 +458,7 @@ try{
    assert.equal(alertReads,previousReads,'staff must not query the operational alerts RPC')
    assert.equal(await alerts.count(),0)
    assert.equal(registerReads,previousRegisterReads)
+   assert.equal(await salesInDossier(crewSalesHref).count(),0,'staff must not see an admin-only sales link')
    console.log('PASS Office / Admin / Responsible alerts and event register with read retry; staff receives no privileged reads',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }

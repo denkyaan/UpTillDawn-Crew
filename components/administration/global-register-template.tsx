@@ -5,6 +5,7 @@ import {createClient} from '@/lib/supabase/crew-client'
 import {withRequestDeadline} from '../../lib/request-deadline'
 import {normalizeCatalogDraft,type CatalogTile} from '../../lib/venue/register-catalog'
 import {registerPhotoJpeg} from '../../lib/venue/register-photo'
+import {readRegisterLayoutLibrary,readRegisterLayoutSummary,type RegisterLayoutSummary as LayoutSummary} from '../../lib/venue/register-library-read'
 import {RegisterCatalogEditor} from './register-catalog-editor'
 
 const messages={
@@ -16,7 +17,6 @@ const messages={
 
 type Locale=keyof typeof messages
 type Station='bar'|'merch'
-type LayoutSummary={id:string;name:string;revision:number;isDefault:boolean}
 type MatchState='matched'|'pending'|'ambiguous'
 type LayoutTile=CatalogTile&{stockName?:string;photo?:string;matchState?:MatchState}
 type TileRow={id:string;name:string;stockName?:string|null;menu:string;description:string;color:string|null;price:number;hasPhoto:boolean;matchState?:MatchState}
@@ -33,27 +33,32 @@ const layoutRpcs={
  pick:'upt_register_layout_library_pick_default',
 } as const
 function confirmedSave(value:unknown,expected:{p_layout:string|null;p_name:string;p_revision:number|null}):LayoutSummary|null{
- if(!value||typeof value!=='object'||Array.isArray(value))return null
- const {id,name,revision,isDefault}=value as Record<string,unknown>
- if(typeof id!=='string'||!id||id.length>100||id.trim()!==id||(expected.p_layout!==null&&id!==expected.p_layout)||
-  name!==expected.p_name||typeof revision!=='number'||!Number.isSafeInteger(revision)||revision!==(expected.p_revision??0)+1||
-  typeof isDefault!=='boolean')return null
- return {id,name:expected.p_name,revision,isDefault}
+ const summary=readRegisterLayoutSummary(value)
+ if(!summary||(expected.p_layout!==null&&summary.id!==expected.p_layout)||
+  summary.name!==expected.p_name||summary.revision!==(expected.p_revision??0)+1)return null
+ return summary
 }
 const blank=():LayoutDraft=>({key:crypto.randomUUID(),id:null,name:'',revision:null,isDefault:false,tiles:[],dirty:false})
 
 type RpcResponse={data:unknown;error:{code?:string}|null}
 const layoutReadDeadline=7000
+const layoutWriteDeadline=15000
+const rejectedWrite=(code?:string)=>code==='22023'||code==='42501'
 async function rpc(name:keyof typeof layoutRpcs,args:Record<string,unknown>,signal?:AbortSignal){
  const request=(createClient().rpc as unknown as (name:string,args:Record<string,unknown>)=>
   PromiseLike<RpcResponse>&{abortSignal:(signal:AbortSignal)=>PromiseLike<RpcResponse>})(layoutRpcs[name],args)
  return signal?request.abortSignal(signal):request
 }
 
+function write(name:'save'|'pick',args:Record<string,unknown>){
+ return withRequestDeadline(layoutWriteDeadline,signal=>rpc(name,args,signal))
+}
+
 async function list(station:Station,parent?:AbortSignal):Promise<LayoutSummary[]>{
  const response=await withRequestDeadline(layoutReadDeadline,signal=>rpc('list',{p_station:station},signal),parent)
- if(response.error||!Array.isArray(response.data))throw Error('layout library unavailable')
- return response.data as LayoutSummary[]
+ const layouts=readRegisterLayoutLibrary(response.data)
+ if(response.error||layouts===null)throw Error('layout library unavailable')
+ return layouts
 }
 
 function load(id:string,station:Station,parent?:AbortSignal){
@@ -64,7 +69,8 @@ async function readLayout(id:string,station:Station,signal:AbortSignal):Promise<
  const response=await rpc('load',{p_layout:id},signal)
  if(response.error||!response.data||typeof response.data!=='object')throw Error('template unavailable')
  const layout=response.data as LayoutSummary&{station:Station;tiles:TileRow[]}
- if(layout.id!==id||layout.station!==station||!Array.isArray(layout.tiles))throw Error('layout scope mismatch')
+ const summary=readRegisterLayoutSummary(layout)
+ if(!summary||summary.id!==id||layout.station!==station||!Array.isArray(layout.tiles))throw Error('layout scope mismatch')
  const ids=layout.tiles.filter(row=>row.hasPhoto).map(row=>row.id)
  const pictures:Record<string,string>={}
  for(let offset=0;offset<ids.length;offset+=16){
@@ -82,7 +88,7 @@ async function readLayout(id:string,station:Station,signal:AbortSignal):Promise<
   if(!parsed)throw Error('invalid saved tile') // Never silently remove a tile from a subsequent save.
   return {...parsed,id:row.id,stockName:row.stockName??undefined,imageSrc:pictures[row.id],matchState:row.matchState} as LayoutTile
  })
- return {key:crypto.randomUUID(),id:layout.id,name:layout.name,revision:layout.revision,isDefault:layout.isDefault,tiles,dirty:false}
+ return {key:crypto.randomUUID(),...summary,tiles,dirty:false}
 }
 
 export function GlobalRegisterTemplate({locale}:{locale:Locale}){
@@ -128,7 +134,7 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
   setLibrary(prev=>prev?.draft.key===key?{...prev,draft:change(prev.draft)}:prev)
  }
  async function choose(id:string|null){
-  if((id!==null&&draft?.id===id)||!current||!canLeave())return
+  if((id!==null&&draft?.id===id)||!current||mustReload||!canLeave())return
   busy.current=true;setPending(true);setStatus(null)
   try{
    const next=id?await load(id,station):blank()
@@ -145,9 +151,9 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
      description:tile.description,color:tile.color??null,price:tile.station==='bar'?tile.voucherPrice:tile.priceCents,
      ...(tile.photo?{photo:tile.photo}:{})}))}
    if(new TextEncoder().encode(JSON.stringify(payload)).length>2*1024*1024){setStatus(layoutStatus.size);return}
-   const response=await rpc('save',payload)
+   const response=await write('save',payload)
    if(response.error?.code==='40001'){setStatus(layoutStatus.conflict);return}
-   if(response.error)throw Error('layout not saved')
+   if(response.error){setStatus(rejectedWrite(response.error.code)?layoutStatus.error:layoutStatus.unconfirmed);return}
    const saved=confirmedSave(response.data,payload)
    if(!saved||(!payload.p_layout&&current.layouts.some(x=>x.id===saved.id))){
     // An ambiguous acknowledgement is not proof of failure or success. Keep
@@ -157,24 +163,35 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
    }
    const layouts=current.layouts.filter(x=>x.id!==saved.id).map(x=>saved.isDefault?{...x,isDefault:false}:x)
    const fallback={...draft,...saved,dirty:false,tiles:draft.tiles.map(tile=>({...tile,photo:undefined}))}
-   const verified=await load(saved.id,station).then(value=>({...value,key:draft.key})).catch(()=>fallback)
+   const verified=await load(saved.id,station).then(value=>{
+    // The exact save receipt includes the new photos. Keep those previews if
+    // their separate read is unavailable, but never mix in a newer revision.
+    if(value.revision===saved.revision){
+     const uploaded=new Map(draft.tiles.filter(tile=>tile.photo).map(tile=>[tile.id,tile.imageSrc]))
+     value.tiles=value.tiles.map(tile=>tile.imageSrc||!uploaded.has(tile.id)?tile:{...tile,imageSrc:uploaded.get(tile.id)})
+    }
+    return {...value,key:draft.key}
+   }).catch(()=>fallback)
    setLibrary({station,layouts:[...layouts,saved].sort((a,b)=>a.name.localeCompare(b.name,locale)),draft:verified})
    setStatus(layoutStatus.saved)
-  }catch{setStatus(layoutStatus.error)}
+  }catch{setStatus(layoutStatus.unconfirmed)}
   finally{busy.current=false;setPending(false)}
  }
  async function pickDefault(){
-  if(!draft?.id||!current||draft.dirty||editing||draft.isDefault||busy.current)return
+  if(!draft?.id||!current||draft.dirty||editing||draft.isDefault||busy.current||mustReload)return
   busy.current=true;setPending(true);setStatus(null)
   try{
-   const response=await rpc('pick',{p_station:station,p_layout:draft.id})
-   if(response.error)throw Error('layout not set as default')
+   const response=await write('pick',{p_station:station,p_layout:draft.id})
+   if(response.error){setStatus(rejectedWrite(response.error.code)?layoutStatus.error:layoutStatus.unconfirmed);return}
    const layouts=await list(station)
    const matching=layouts.find(x=>x.id===draft.id)
-   if(!matching?.isDefault)throw Error('default missing')
-   setLibrary({station,layouts,draft:{...draft,...matching}})
+   if(matching?.isDefault!==true){setStatus(layoutStatus.unconfirmed);return}
+   // Setting the default does not replace the visible tiles. Never attach a
+   // colleague's newer revision to this stale tile draft.
+   if(matching.revision!==draft.revision||matching.name!==draft.name){setStatus(layoutStatus.conflict);return}
+   setLibrary({station,layouts,draft:{...draft,isDefault:true}})
    setStatus(layoutStatus.selected)
-  }catch{setStatus(layoutStatus.error)}
+  }catch{setStatus(layoutStatus.unconfirmed)}
   finally{busy.current=false;setPending(false)}
  }
 
@@ -189,15 +206,15 @@ export function GlobalRegisterTemplate({locale}:{locale:Locale}){
   {!draft&&status!=='failed'&&<p role="status">{copy.loading}</p>}
   {draft&&current&&<>
    <div className="flex flex-wrap items-end gap-3">
-    <label className="grid gap-1">{copy.choose}<select aria-label={copy.choose} value={draft.id??''} disabled={pending} className="rounded border bg-background p-2"
+    <label className="grid gap-1">{copy.choose}<select aria-label={copy.choose} value={draft.id??''} disabled={pending||mustReload} className="rounded border bg-background p-2"
      onChange={event=>void choose(event.currentTarget.value||null)}>
      <option value="">{copy.new}</option>
      {current.layouts.map(layout=><option key={layout.id} value={layout.id}>{layout.name}{layout.isDefault?' · '+copy.defaultLabel:''}</option>)}
     </select></label>
-    <button type="button" className="rounded border px-3 py-2" disabled={pending} onClick={()=>void choose(null)}>{copy.new}</button>
+    <button type="button" className="rounded border px-3 py-2" disabled={pending||mustReload} onClick={()=>void choose(null)}>{copy.new}</button>
     <label className="grid gap-1">{copy.name}<input value={draft.name} maxLength={80} disabled={pending} className="rounded border bg-background p-2"
      onChange={event=>{const name=event.currentTarget.value;update(draft.key,d=>({...d,name,dirty:true}));if(!mustReload)setStatus(null)}}/></label>
-    {draft.id&&<button type="button" className="rounded border px-3 py-2" disabled={pending||editing||draft.dirty||draft.isDefault}
+    {draft.id&&<button type="button" className="rounded border px-3 py-2" disabled={pending||editing||draft.dirty||draft.isDefault||mustReload}
      onClick={()=>void pickDefault()}>{draft.isDefault?copy.defaultLabel:copy.pick}</button>}
    </div>
    <div className="flex flex-wrap items-center gap-2">

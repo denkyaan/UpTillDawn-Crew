@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {collectOfflineCriticalDocuments,offlineDocumentFailure} from '../lib/offline-critical-documents.ts'
+import {collectOfflineCriticalDocuments,isCompleteOfflineDocumentManifest,offlineDocumentFailure} from '../lib/offline-critical-documents.ts'
 
 const row=(id,change={})=>({id,event_id:'event',kind:'plan',title:'Fresh title',description:null,file_name:'plan.pdf',mime_type:'application/pdf',storage_path:'event/'+id,updated_at:'latest',events:{name:'Fresh event'},...change})
 const old=(id,change={})=>({...row(id),key:'crew:'+id,userId:'crew',event_name:'Old event',title:'Old title',updated_at:'previous',blob:new Blob(['last known working']),...change})
@@ -97,3 +97,15 @@ for(const [relation,previous] of [
   }
  }
 }
+
+test('the offline document manifest accepts confirmed empty and complete rows, not partial or malformed results',()=>{
+ const first=row('first')
+ assert.equal(isCompleteOfflineDocumentManifest([],0),true)
+ assert.equal(isCompleteOfflineDocumentManifest([first,row('second',{events:null,description:'Instructions'})],2),true)
+ for(const [result,count] of [[null,0],[{},0],[[],null],[[first],2],
+  [[first,first],2],[[null],1],[[[]],1],[[row(' ')],1],
+  [[row('other',{storage_path:''})],1],[[row('other',{mime_type:42})],1],
+  [[row('other',{description:undefined})],1],[[row('other',{events:{name:false}})],1]]){
+  assert.equal(isCompleteOfflineDocumentManifest(result,count),false)
+ }
+})

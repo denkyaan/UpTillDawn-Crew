@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {getDefaultRoleUiRules,hasActiveResponsibleAssignment,ruleMatches,ruleUsable} from '../lib/role-ui.ts'
+import {getDefaultRoleUiLabel,getDefaultRoleUiRules,hasActiveResponsibleAssignment,ruleMatches,ruleUsable} from '../lib/role-ui.ts'
 
 const operations=role=>getDefaultRoleUiRules(role).find(rule=>rule.feature_key==='operations')
 const outside={assignedEvent:false,assignedWorkplaceRole:false,eventActive:false,shiftActive:false}
@@ -79,5 +79,13 @@ test('an open work session keeps only permitted Operations visible after schedul
    assert.equal(ruleMatches(other,context),false)
   }
   assert.equal(ruleMatches(rule,{...context,activeWorkSession:false}),false)
+ }
+})
+
+test('default navigation labels distinguish operational views and preserve unconfigured labels',()=>{
+ assert.equal(getDefaultRoleUiLabel('admin','operations','Fallback'),'Werkuren')
+ for(const role of ['staff','responsible_lead']){
+  assert.equal(getDefaultRoleUiLabel(role,'operations','Fallback'),'Mijn werkuren')
+  assert.equal(getDefaultRoleUiLabel(role,'unknown','Fallback'),'Fallback')
  }
 })

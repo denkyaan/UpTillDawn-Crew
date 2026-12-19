@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { accessiblePortals, canOpenPortal, safeNotificationPath } from "../lib/portal-access.ts"
+import { accessiblePortals, canOpenPortal, promotionNotificationHref, resolveVisiblePortals, safeNotificationPath } from "../lib/portal-access.ts"
 
 const account = { approved: true, blocked: false }
 const grants = [
@@ -31,4 +31,32 @@ test("notification destinations reject off-origin and unsafe paths", () => {
   for (const path of ["//evil.example", "https://evil.example", "/\\evil", "/hello\nworld", null]) {
     assert.equal(safeNotificationPath(path), "/notifications")
   }
+})
+
+
+test("promotion notification destinations stay in the promotion portal", () => {
+  const root = "/portals/promotion"
+  for (const route of ["", "/chats", "/help", "/notifications", "/profile", "/staff", "/sync", "/tasks"]) {
+    assert.equal(promotionNotificationHref(root + route), root + route)
+  }
+  assert.equal(promotionNotificationHref(root + "/tasks?status=open#today"), root + "/tasks?status=open#today")
+  assert.equal(promotionNotificationHref("/notifications?view=all#today"), root + "/notifications?view=all#today")
+  assert.equal(promotionNotificationHref("/notifications"), root + "/notifications")
+  for (const route of [null, "", "/tasks", "/admin", "/portals/administration", root + "/archive", root + "/tasks/old"]) {
+    assert.equal(promotionNotificationHref(route), null)
+  }
+})
+
+test("assignment lookup outage keeps verified primary access, but not unconfirmed delegation", async () => {
+  for (const load of [
+    async () => { throw Error("database response lost") },
+    async () => ({ data: grants, error: Error("availability unconfirmed") }),
+    async () => ({ data: { portal: "promotion" }, error: null }),
+  ]) {
+    const identity = { ...account, isOwner: false, realIsAdmin: false }
+    assert.deepEqual(await resolveVisiblePortals(load, { ...identity, role: "staff" }), ["events"])
+    assert.deepEqual(await resolveVisiblePortals(load, { ...identity, role: "promoter" }), [])
+  }
+  assert.deepEqual(await resolveVisiblePortals(async () => ({ data: grants, error: null }),
+    { ...account, isOwner: false, realIsAdmin: false, role: "staff" }), ["events", "promotion"])
 })

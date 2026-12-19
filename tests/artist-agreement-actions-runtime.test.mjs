@@ -1,0 +1,471 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {registerHooks} from 'node:module'
+import {encode} from '../lib/migration/wire.ts'
+import {eventArtistWorkspacePath} from '../lib/events/event-artist-workspace.ts'
+import {finalAgreementsResponse} from '../modern/src/api/native-final-agreements-actions.ts'
+
+const source='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx'
+const generated=new URL('../lib/migration/generated/app___app___portals__administration__modules__artists___id___agreement__page.ts',import.meta.url).href
+const mocks={
+ 'server-only':'',
+ 'next/cache':'export const revalidatePath=value=>globalThis.artistAgreementFixture.refresh.push(value)',
+ 'next/navigation':"export const notFound=()=>{throw Error('NOT_FOUND')};export const redirect=path=>{throw Error('REDIRECT:'+path)}",
+ '@/lib/actions/auth':'export const getCurrentUser=async()=>globalThis.artistAgreementFixture.user',
+ '@/lib/supabase/crew-server':'export const createClient=async()=>globalThis.artistAgreementFixture.db',
+ '@/lib/administration/contract-signing-refresh':"export const refreshContractSigningStatus=()=>{throw Error('No provider expected')}",
+ '@/lib/administration/contract-approval-verifier':'export const createApprovedArtistVersionVerifier=db=>globalThis.artistAgreementFixture.verify(db)',
+}
+const hook=registerHooks({resolve(id,context,next){
+ if(context.parentURL===generated&&Object.hasOwn(mocks,id))
+  return {url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true}
+ if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
+ return next(id,context)
+}})
+const actions=await import(generated).finally(()=>hook.deregister())
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [booking,other,version,request,reviewer,creator,event,agency]=[1,2,3,4,5,6,7,8].map(id)
+const terms={agreement_payment_terms:'After show',agreement_cancellation_terms:'On notice',
+ agreement_liability_terms:'As agreed',agreement_governing_law:'BE'}
+const bookingRow={id:booking,status:'negotiating',event_id:event,artist_name:'Fixture',
+ agency_contact_id:agency,performance_at:'2026-03-03T12:00:00Z',fee_amount:0,currency:'EUR',rider_notes:'Agreed',...terms}
+const date='2026-03-02T11:00:00Z', recipient='agency@example.invalid'
+const approved={id:version,approved_at:date,version_number:2}
+const redirect='/portals/administration/modules/artists/'+booking+'/agreement'
+const endpoint='https://fixture.invalid/api/migration/actions'
+const form=extra=>{
+ const out=new FormData()
+ for(const [name,value] of Object.entries({id:booking,version_id:version,request_id:request,recipient_email:recipient,...terms,...extra}))
+  out.set(name,value)
+ return out
+}
+const response=(data,error=null)=>({data,error})
+const row=(table,data, filters=[])=>({table,data,filters})
+function fixture(steps,cancelData){
+ const seen=[],refresh=[],verifications=[],fixtureErrors=[]
+ const checked=fn=>{try{return fn()}catch(error){fixtureErrors.push(error);throw error}}
+ const user={id:reviewer,approved:true,account_blocked:false,isOwner:false,isAdmin:true,realIsAdmin:true}
+ let index=0
+ const db={
+  auth:{getUser:async()=>response({user:{id:reviewer}})},
+  async rpc(name,args){
+   if(name==='upt_current_session_context')return response([{...user,role:'admin',is_owner:false}])
+   if(name==='upt_is_admin'){assert.deepEqual(args,{uid:reviewer});return response(true)}
+   checked(()=>{
+    assert.equal(name,'upt_cancel_artist_signature_preparation')
+    assert.deepEqual(args,{p_request_id:request})
+   })
+   seen.push('cancel')
+   return response(cancelData)
+  },
+  from(table){
+   const step=steps[index++]
+   checked(()=>{assert.ok(step,'Unexpected query '+table);assert.equal(table,step.table)})
+   const filters=[]
+   let readSignal
+   const finish=()=>{
+    checked(()=>{for(const f of step.filters)assert.ok(filters.some(a=>JSON.stringify(a)===JSON.stringify(f)),JSON.stringify({f,filters}))})
+    return step.resolve?step.resolve(readSignal):response(step.data,step.error??null)
+   }
+   const q={
+    select:()=>q,retry(value){assert.equal(value,false);return q},abortSignal(value){readSignal=value;return q},eq:(...args)=>{filters.push(args);return q},in:()=>q,is:()=>q,order:()=>q,limit:()=>q,
+    update(value){seen.push(['update',table,value]);return q},
+    insert(value){seen.push(['insert',table,value]);return q},
+    async maybeSingle(){return finish()},async single(){return finish()},
+    then(resolve,reject){return Promise.resolve().then(finish).then(resolve,reject)},
+   }
+   return q
+  },
+ }
+ return {user,db,seen,refresh,verifications,fixtureErrors,queries:()=>index,
+  verify(client){assert.equal(client,db);return async value=>{verifications.push(value);return true}}}
+}
+async function execute(runtime,name,fixture,fd=form(),expected=null,unavailable=false){
+ globalThis.artistAgreementFixture=fixture
+ try{
+  if(runtime==='original'){
+   if(expected)await assert.rejects(actions[name](fd),{message:'REDIRECT:'+expected})
+   else if(unavailable)await assert.rejects(actions[name](fd),{name:'TimeoutError'})
+   else await assert.rejects(actions[name](fd),error=>!error.message.startsWith('REDIRECT:')&&error.name!=='AssertionError')
+   return
+  }
+  const action=source+'#'+name
+  const wire=new FormData()
+  wire.set('_id',action)
+  wire.set('_args',JSON.stringify(encode([fd],wire)))
+  const r=await finalAgreementsResponse(new Request(endpoint,{
+   method:'POST',headers:{origin:'https://fixture.invalid'},body:wire,
+  }),fixture.db,action)
+  assert.deepEqual(fixture.fixtureErrors,[])
+  assert.equal(r.status,unavailable?503:expected?200:422)
+  if(expected)assert.deepEqual(await r.json(),{redirect:expected})
+  else assert.equal((await r.json()).code,unavailable?(name==='saveTerms'?'agreement_terms_unavailable':'agreement_snapshot_unavailable'):'action_failed')
+ }finally{delete globalThis.artistAgreementFixture}
+}
+
+const bookingTable='admin_artist_bookings', versions='admin_artist_agreement_versions'
+const requests='admin_artist_agreement_signature_requests', counterparty='admin_counterparties'
+const selection=row(bookingTable,{id:booking,event_id:event},[['id',booking],['event_id',event]])
+for(const runtime of ['original','Main']){
+ test(runtime+' agreement terms require the exact booking receipt and keep the Admin event route',async()=>{
+  for(const actual of [null,{id:other},{id:booking}]){
+   const f=fixture([selection,row(bookingTable,actual,[['id',booking],['event_id',event]])])
+   const url=eventArtistWorkspacePath(event,{view:'agreement',bookingId:booking})
+   await execute(runtime,'saveTerms',f,form({admin_artist_event:event}),actual?.id===booking?url:null)
+   assert.equal(f.seen.length,1)
+   assert.equal(f.refresh.length,runtime==='original'&&actual?.id===booking?1:0)
+  }
+ })
+ test(runtime+' complete agreement snapshot is scoped, and partial or mismatched data does not create a version',async()=>{
+  const steps=[row(bookingTable,bookingRow,[['id',booking]]),
+   row(counterparty,{name:'Fixture agency',email:recipient},[['id',agency]]),
+   row('events',{name:'Fixture event',start_at:date},[['id',event]]),
+   row(versions,{version_number:2},[['booking_id',booking]]),
+   row(versions,{id:version,booking_id:booking,version_number:3})]
+  const good=fixture(steps)
+  await execute(runtime,'snapshotAgreement',good,form(),redirect)
+  assert.equal(good.seen.length,1)
+  assert.equal(good.seen[0][2].version_number,3)
+  assert.equal(good.seen[0][2].snapshot.agency_email,recipient)
+  for(const receipt of [null,{id:version,booking_id:other,version_number:3},{id:version,booking_id:booking,version_number:2}]){
+   const f=fixture([...steps.slice(0,-1),row(versions,receipt)])
+   await execute(runtime,'snapshotAgreement',f)
+   assert.equal(f.seen.length,1)
+   assert.deepEqual(f.refresh,[])
+  }
+  for(const bad of [{...bookingRow,id:other},{...bookingRow,rider_notes:''},{...bookingRow,fee_amount:-1},{...bookingRow,status:undefined},{...bookingRow,status:'awaiting_sync'}]){
+   const f=fixture([row(bookingTable,bad)])
+   await execute(runtime,'snapshotAgreement',f)
+   assert.equal(f.queries(),1)
+   assert.deepEqual(f.seen,[])
+  }
+ })
+ test(runtime+' contract creation deadline stops a stalled read but does not race a confirmed write',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const signalGate=Promise.withResolvers(),releaseRead=Promise.withResolvers()
+  const reads=[row(bookingTable,bookingRow,[['id',booking]]),
+   row(counterparty,{name:'Fixture agency',email:recipient},[['id',agency]]),
+   row('events',{name:'Fixture event',start_at:date},[['id',event]])]
+  const versionRead=row(versions,{version_number:2},[['booking_id',booking]])
+  const goodReceipt={id:version,booking_id:booking,version_number:3}
+  const delayed=fixture([...reads,{...versionRead,resolve(signal){signalGate.resolve(signal);return releaseRead.promise}}])
+  const result=execute(runtime,'snapshotAgreement',delayed,form(),null,true)
+  const signal=await signalGate.promise
+  assert.ok(signal instanceof AbortSignal)
+  assert.equal(delayed.queries(),4)
+  t.mock.timers.tick(7000)
+  await result
+  assert.equal(signal.aborted,true)
+  releaseRead.resolve(response(versionRead.data))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(delayed.seen,[])
+  assert.deepEqual(delayed.fixtureErrors,[])
+
+  const started=Promise.withResolvers(),commit=Promise.withResolvers()
+  const saving=fixture([...reads,versionRead,{...row(versions,null),resolve(signal){
+   started.resolve(signal)
+   return commit.promise
+  }}])
+  const outcome=execute(runtime,'snapshotAgreement',saving,form(),redirect)
+  assert.equal(await started.promise,undefined)
+  t.mock.timers.tick(7000)
+  commit.resolve(response(goodReceipt))
+  await outcome
+  assert.equal(saving.seen.length,1)
+  assert.equal(saving.seen[0][2].version_number,3)
+ })
+ test(runtime+' missing contract inputs never write a new snapshot',async()=>{
+  for(const [party,eventDetails,prior] of [
+   [null,{name:'Event',start_at:date},2],
+   [{name:'Agency',email:'invalid'},{name:'Event',start_at:date},2],
+   [{name:'Agency',email:recipient},{name:'Event',start_at:'invalid'},2],
+   [{name:'Agency',email:recipient},{name:'Event',start_at:date},Number.MAX_SAFE_INTEGER],
+  ]){
+   const f=fixture([row(bookingTable,bookingRow),row(counterparty,party),row('events',eventDetails),
+    row(versions,{version_number:prior})])
+   await execute(runtime,'snapshotAgreement',f)
+   assert.equal(f.queries(),4)
+   assert.deepEqual(f.seen,[])
+   assert.deepEqual(f.fixtureErrors,[])
+  }
+ })
+ test(runtime+' agreement approval never writes after a timed-out reviewer preflight',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const f=fixture([{...row(versions,null),resolve(signal){started.resolve(signal);return release.promise}},
+   row(versions,{id:version},[['id',version],['booking_id',booking]])])
+  globalThis.artistAgreementFixture=f
+  try{
+   const action=source+'#approveAgreement'
+   const wire=new FormData()
+   wire.set('_id',action)
+   wire.set('_args',JSON.stringify(encode([form()],wire)))
+   const result=(runtime==='original'?actions.approveAgreement(form()):finalAgreementsResponse(new Request(endpoint,{
+    method:'POST',headers:{origin:'https://fixture.invalid'},body:wire,
+   }),f.db,action)).then(async value=>({status:value?.status,body:await value?.json()}),error=>({name:error.name}))
+   const signal=await started.promise
+   t.mock.timers.tick(7000)
+   const early=await Promise.race([result,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+   release.resolve(response({id:version,created_by:creator,approved_at:null}))
+   await result
+   assert.equal(signal?.aborted,true)
+   assert.deepEqual(early,runtime==='original'?{name:'TimeoutError'}:
+    {status:503,body:{error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.',code:'agreement_approval_unavailable'}})
+   assert.deepEqual(f.seen,[])
+   assert.deepEqual(f.refresh,[])
+  }finally{delete globalThis.artistAgreementFixture}
+ })
+ test(runtime+' separate reviewer and exact approval receipt are both required',async()=>{
+  for(const [record,receipt,expectUpdate] of [
+   [{id:other,created_by:creator},null,false],[{id:version,created_by:reviewer},null,false],
+   [{id:version},null,false],[{id:version,created_by:creator},{id:other},true],
+   [{id:version,created_by:creator},{id:version},true],
+  ]){
+   const f=fixture([row(versions,record,[['id',version],['booking_id',booking]]),
+    row(versions,receipt,[['id',version],['booking_id',booking]])])
+   await execute(runtime,'approveAgreement',f,form(),receipt?.id===version?redirect:null)
+   assert.equal(f.seen.length,expectUpdate?1:0)
+  }
+ })
+ test(runtime+' signature preparation requires the exact approved version and matching contact',async()=>{
+  const confirmed={id:request,agreement_version_id:version,recipient_email:recipient,status:'prepared'}
+  for(const [record,contact,receipt,write,ok] of [
+   [{...approved,id:other},recipient,null,false,false],
+   [approved,'wrong@example.invalid',null,false,false],
+   [approved,recipient,null,true,false],
+   [approved,recipient,{...confirmed,agreement_version_id:other},true,false],
+   [approved,recipient,{...confirmed,recipient_email:'wrong@example.invalid'},true,false],
+   [approved,recipient,{...confirmed,status:'cancelled'},true,false],
+   [approved,recipient,confirmed,true,true],
+  ]){
+   const steps=[row(versions,record,[['booking_id',booking],['id',version]])]
+   if(runtime==='Main'&&record.id===version)steps.push(row(versions,approved,[['id',version],['version_number',2]]))
+   steps.push(row(bookingTable,bookingRow,[['id',booking]]),row(counterparty,{id:agency,email:contact},[['id',agency]]),row(requests,receipt))
+   const f=fixture(steps)
+   await execute(runtime,'prepareSignature',f,form(),ok?redirect:null)
+   assert.equal(f.seen.length,write?1:0)
+   if(ok)assert.deepEqual(f.seen[0],['insert',requests,{agreement_version_id:version,recipient_email:recipient}])
+  }
+ })
+ test(runtime+' signature preparation rejects changed event, dossier, status, or party receipts',async()=>{
+  for(const [target,party] of [
+   [{...bookingRow,id:other},undefined],
+   [{...bookingRow,event_id:other},undefined],
+   [{...bookingRow,status:null},undefined],
+   [bookingRow,{id:other,email:recipient}],
+  ]){
+   const steps=[selection,row(versions,approved),...(runtime==='Main'?[row(versions,approved)]:[]),
+    row(bookingTable,target,[['id',booking],['event_id',event]]),...(party?[row(counterparty,party,[['id',agency]])]:[])]
+   const f=fixture(steps)
+   await execute(runtime,'prepareSignature',f,form({admin_artist_event:event}))
+   assert.equal(f.queries(),steps.length)
+   assert.deepEqual(f.seen,[])
+  }
+ })
+ if(runtime==='Main')test('Main signature preparation ignores an approval receipt for another revision',async()=>{
+  const f=fixture([row(versions,approved),row(versions,{...approved,version_number:approved.version_number+1})])
+  await execute(runtime,'prepareSignature',f)
+  assert.equal(f.queries(),2)
+  assert.deepEqual(f.seen,[])
+ })
+ test(runtime+' signature preparation and cancellation never write after timed-out preflight',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const name of ['prepareSignature','cancelSignaturePreparation']){
+   const started=Promise.withResolvers(),release=Promise.withResolvers()
+   const prepare=name==='prepareSignature'
+   const prepared={id:request,agreement_version_id:version,recipient_email:recipient,status:'prepared'}
+   const heldRow=prepare?row(counterparty,{id:agency,email:recipient}):row(versions,{id:version})
+   const held={...heldRow,resolve(signal){started.resolve(signal);return release.promise}}
+   const steps=prepare?[row(versions,approved),...(runtime==='Main'?[row(versions,approved)]:[]),row(bookingTable,bookingRow),held,row(requests,prepared)]:
+    [row(requests,prepared),held]
+   const f=fixture(steps,true)
+   globalThis.artistAgreementFixture=f
+   try{
+    const action=source+'#'+name
+    const wire=new FormData()
+    wire.set('_id',action)
+    wire.set('_args',JSON.stringify(encode([form()],wire)))
+    const result=(runtime==='original'?actions[name](form()):finalAgreementsResponse(new Request(endpoint,{
+     method:'POST',headers:{origin:'https://fixture.invalid'},body:wire,
+    }),f.db,action)).then(async value=>({status:value?.status,code:(await value?.json())?.code}),error=>({name:error.name}))
+    const signal=await started.promise
+    t.mock.timers.tick(7000)
+    const early=await Promise.race([result,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+    release.resolve(response(heldRow.data))
+    await result
+    assert.deepEqual(f.seen,[])
+    assert.equal(signal?.aborted,true)
+    assert.deepEqual(early,runtime==='original'?{name:'TimeoutError'}:
+     {status:503,code:'signature_preparation_unavailable'})
+    assert.deepEqual(f.refresh,[])
+   }finally{delete globalThis.artistAgreementFixture}
+  }
+ })
+ test(runtime+' signature cancellation requires matching records and an actual boolean receipt',async()=>{
+  for(const [record,belonging,receipt,expectedCancel] of [
+   [other,version,true,false],[request,other,true,false],[request,version,'false',true],
+   [request,version,false,true],[request,version,true,true],
+  ]){
+   const f=fixture([row(requests,{id:record,agreement_version_id:version,status:'prepared'},[['id',request]]),
+    row(versions,{id:belonging},[['id',version],['booking_id',booking]])],receipt)
+   await execute(runtime,'cancelSignaturePreparation',f,form(),expectedCancel&&receipt===true?redirect:null)
+   assert.deepEqual(f.seen,expectedCancel?['cancel']:[])
+  }
+ })
+}
+
+test('Original artist agreements keep approved Administration access, without treating unavailable assignments as revoked',async()=>{
+ const operations=['saveTerms','snapshotAgreement','approveAgreement','prepareSignature','cancelSignaturePreparation','refreshSigning']
+ for(const name of operations){
+  for(const mode of ['unavailable','revoked']){
+   const f=fixture([])
+   f.user.isAdmin=false
+   f.user.realIsAdmin=name==='approveAgreement'
+   let lookups=0
+   f.db.rpc=(rpc)=>{
+    assert.equal(rpc,'upt_my_portal_assignments')
+    lookups++
+    const query={
+     retry(active){assert.equal(active,false);return query},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
+     then(resolve,reject){
+      return Promise.resolve(mode==='unavailable'?response(null,{code:'FETCH_ERROR'}):response([
+       {portal:'administration',role:'administrative_staff',approved:true,revoked_at:date},
+      ])).then(resolve,reject)
+     }
+    }
+    return query
+   }
+   globalThis.artistAgreementFixture=f
+   try{
+    await assert.rejects(actions[name](form({booking_id:booking,version:'2'})),
+     {message:mode==='unavailable'?'Administration access temporarily unavailable':'REDIRECT:/portals'})
+    assert.equal(lookups,1)
+    assert.equal(f.queries(),0)
+    assert.deepEqual(f.seen,[])
+    assert.deepEqual(f.refresh,[])
+   }finally{delete globalThis.artistAgreementFixture}
+  }
+ }
+ const f=fixture([row(bookingTable,{id:booking},[['id',booking]])])
+ f.user.isAdmin=false
+ f.user.realIsAdmin=false
+ f.db.rpc=name=>{
+  assert.equal(name,'upt_my_portal_assignments')
+  return {retry(flag){
+   assert.equal(flag,false)
+   return {abortSignal(signal){
+    assert.equal(signal.aborted,false)
+    return Promise.resolve(response([{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]))
+   }}
+  }}
+ }
+ await execute('original','saveTerms',f,form(),redirect)
+ assert.equal(f.seen.length,1)
+})
+
+test('Original permanent admin in a preview role must confirm current Administration access before approving',async()=>{
+ const f=fixture([row(versions,{id:version,created_by:creator,approved_at:null},[['id',version],['booking_id',booking]]),
+  row(versions,{id:version},[['id',version],['booking_id',booking]])])
+ f.user.isAdmin=false
+ f.db.rpc=name=>{
+  assert.equal(name,'upt_my_portal_assignments')
+  return {retry:(flag)=>{
+   assert.equal(flag,false)
+   return {abortSignal:signal=>{assert.equal(signal.aborted,false)
+    return Promise.resolve(response([{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]))
+   }}
+  }}
+ }
+ await execute('original','approveAgreement',f,form(),redirect)
+ assert.equal(f.seen.length,1)
+ assert.equal(f.refresh.length,1)
+})
+
+test('an Administration assignment alone cannot approve an artist agreement',async()=>{
+ const f=fixture([])
+ f.user.isAdmin=false
+ f.user.realIsAdmin=false
+ f.db.rpc=()=>assert.fail('Must not look up an agreement or elevated permission')
+ globalThis.artistAgreementFixture=f
+ try{
+  await assert.rejects(actions.approveAgreement(form()),{message:'REDIRECT:/portals'})
+  assert.equal(f.queries(),0)
+  assert.deepEqual(f.seen,[])
+ }finally{delete globalThis.artistAgreementFixture}
+})
+
+for(const runtime of ['original','Main']){
+ test(runtime+' agreement terms stop before saving when the event scope cannot be confirmed',{timeout:1500},async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const scope={...selection,resolve(signal){started.resolve(signal);return release.promise}}
+  const f=fixture([scope])
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const result=execute(runtime,'saveTerms',f,form({admin_artist_event:event}),null,true)
+   const outcome=Promise.allSettled([result])
+   const signal=await started.promise
+   assert.ok(signal instanceof AbortSignal,'The existing event scope read must be cancellable')
+   t.mock.timers.tick(7000)
+   assert.equal(signal.aborted,true)
+   const [settled]=await outcome
+   assert.equal(settled.status,'fulfilled',settled.reason?.stack)
+   assert.deepEqual(f.seen,[])
+   assert.deepEqual(f.refresh,[])
+  }finally{release.resolve(response(null));t.mock.timers.reset()}
+ })
+}
+
+for(const runtime of ['original','Main']){
+ test(runtime+' agreement terms stop waiting for an unconfirmed save without replay',{timeout:1500},async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const pending={...row(bookingTable,{id:booking},[['id',booking]]),
+   resolve(signal){started.resolve(signal);return release.promise}}
+  const f=fixture([pending])
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const result=execute(runtime,'saveTerms',f,form(),null,true)
+   const outcome=Promise.allSettled([result])
+   const signal=await started.promise
+   assert.equal(signal.aborted,false)
+   t.mock.timers.tick(6000)
+   assert.equal(signal.aborted,true)
+   const [settled]=await outcome
+   assert.equal(settled.status,'fulfilled',settled.reason?.stack)
+   release.resolve(response({id:booking}))
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(f.seen.length,1)
+   assert.deepEqual(f.refresh,[])
+  }finally{release.resolve(response(null));t.mock.timers.reset()}
+ })
+}
+
+test('agreement terms treat an invalid signed Administration grant as unavailable in both runtimes',async()=>{
+ for(const data of [null,[null],[{portal:'administration',role:'administrative_staff',approved:'yes',revoked_at:null}]]){
+  const f=fixture([])
+  f.user.isAdmin=false
+  f.user.realIsAdmin=false
+  const rpc=f.db.rpc
+  f.db.rpc=(name,args)=>{
+   if(name==='upt_current_session_context')return Promise.resolve(response([{...f.user,role:'staff',is_owner:false}]))
+   if(name!=='upt_my_portal_assignments')return rpc(name,args)
+   const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(signal){
+    assert.equal(signal.aborted,false)
+    return Promise.resolve(response(data))
+   }}
+   return query
+  }
+  globalThis.artistAgreementFixture=f
+  try{
+   await assert.rejects(actions.saveTerms(form()),{message:'Administration access temporarily unavailable'})
+  }finally{delete globalThis.artistAgreementFixture}
+  const action=source+'#saveTerms',wire=new FormData()
+  wire.set('_id',action)
+  wire.set('_args',JSON.stringify(encode([form()],wire)))
+  const result=await finalAgreementsResponse(new Request(endpoint,{method:'POST',headers:{origin:'https://fixture.invalid'},body:wire}),f.db,action)
+  assert.equal(result.status,503)
+  assert.equal((await result.json()).code,'agreement_terms_unavailable')
+  assert.equal(f.queries(),0)
+  assert.deepEqual(f.seen,[])
+ }
+})

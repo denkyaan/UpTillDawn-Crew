@@ -36,16 +36,16 @@ export async function withSignedStaffWorker({actor,testEvent,lookupIdentity,repl
   }
   calls.push(u.pathname)
   if(u.pathname==='/rest/v1/rpc/upt_current_session_context')return Response.json(await lookupIdentity())
-  try{return Response.json(await replayRpc(await req.json()))}
+  try{return Response.json(await replayRpc(await req.json(),req.signal))}
   catch(error){
    if(error instanceof TypeError)throw error // Fetch-level failure: the response never reached the app.
    return Response.json({message:'fixture checkout unavailable',code:'42501'},{status:403})
   }
  }
  let runtime,disabledRuntime
- const request=(path,{body,cookies=cookie,origin=MAIN_ORIGIN,extra={}}={})=>
+ const request=(path,{body,cookies=cookie,origin=MAIN_ORIGIN,extra={},signal}={})=>
   new Request(origin+'/api/crew/register/'+path,{
-   method:body===undefined?'GET':'POST',
+   signal,method:body===undefined?'GET':'POST',
    headers:{Cookie:cookies,'Sec-Fetch-Site':'same-origin',...(body===undefined?{}:{Origin:origin,'Content-Type':'application/json'}),...extra},
    ...(body===undefined?{}:{body:JSON.stringify(body)}),
   })

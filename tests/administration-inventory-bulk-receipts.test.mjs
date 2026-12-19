@@ -83,7 +83,9 @@ test('UI keeps individual inventory receipts and localized review-before-post in
  assert.match(server,/proposeExactInventoryReceipts/)
  assert.match(server,/\.limit\(500\)/)
  assert.match(server,/\.limit\(1000\)/)
- assert.match(server,/\[lines,receipts\]\.every\(inventoryReceiptRowsComplete\)\s*&&\s*items!==null/)
+ assert.ok(server.indexOf("!inventoryReceiptRowsComplete(lines)")<server.indexOf("db.from('admin_inventory_receipts')"))
+ assert.match(server,/!items\.every\(row=>eventIds\.includes\(row\.event_id\)/)
+ assert.match(server,/if\(signal.aborted\|\|!inventoryReceiptRowsComplete\(receipts\)\)return null/)
  assert.equal([...server.matchAll(/count:'exact'/g)].length,3)
  assert.match(server,/proposals\.slice\(0,50\)/)
  assert.match(form,/useActionState/)
@@ -104,4 +106,11 @@ test('exact receipt counts detect a server response cap even at precisely 1000 r
  assert.equal(inventoryReceiptRowsComplete({data:[],error:null,count:0}),true)
  assert.equal(inventoryReceiptRowsComplete({data:null,error:null,count:0}),false)
  assert.equal(inventoryReceiptRowsComplete({data,error:{},count:1000}),false)
+})
+
+test('whitespace-only historical inventory names never match blank invoice descriptions',()=>{
+ const blankLine={id:'blank',document_id:'doc1',description:'\u00a0\n',quantity:4}
+ const blankItem={id:'blank-item',event_id:'event1',name:'\t'}
+ const [valid]=proposeExactInventoryReceipts(invoice,[lines[0]],items,[])
+ assert.deepEqual(proposeExactInventoryReceipts(invoice,[blankLine,lines[0]],[blankItem,...items],[]),[valid])
 })

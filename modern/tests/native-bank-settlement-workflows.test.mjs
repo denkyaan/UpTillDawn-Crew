@@ -25,10 +25,21 @@ function csvReq(text){
 function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:1},statementRow=statement,providerRows=entries,error=null}={}){
  const calls=[],reads=[]
  const db={
-  async rpc(name,args){
+  rpc(name,args){
+   const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(){return query},then(resolve,reject){return execute().then(resolve,reject)}}
+   return query
+   async function execute(){
    calls.push([name,args])
    if(name==='upt_is_admin')return {data:canApprove,error:roleError}
-   return {data:name==='upt_admin_import_bank_statement_transactions'?importData:{confirmed:true},error}
+   const reviews={
+    upt_admin_post_bank_statement_payment:{created:true,paymentId:payment,documentId:doc},
+    upt_admin_link_existing_bank_statement_payment:{linked:true,paymentId:payment,documentId:doc},
+    upt_admin_ignore_bank_statement:{ignored:true,statementId:bank},
+   }
+   const settlement={id:key(7),provider:'sumup',eventId:event,providerNetCents:1800,feeCents:125,payoutCents:1675,transactions:2}
+   return {data:name==='upt_admin_import_bank_statement_transactions'?importData:
+    name==='upt_admin_settle_provider_bank_statement'?settlement:reviews[name],error}
+   }
   },
   from(table){
    let cols
@@ -37,6 +48,7 @@ function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:
     select(value){cols=value;return q},
     eq(k,v){filters.push([k,v]);return q},
     in(k,v){filters.push([k,v]);return q},
+    retry(enabled){assert.equal(enabled,false);return q},abortSignal(){return q},
     async maybeSingle(){reads.push([table,cols,filters]);assert.equal(table,'admin_bank_statement_transactions');return {data:statementRow,error:null}},
     then(y,n){reads.push([table,cols,filters]);assert.equal(table,'admin_provider_transactions');return Promise.resolve({data:providerRows,error:null}).then(y,n)}
    };return q
@@ -72,7 +84,8 @@ test('explicit review records only the selected operation, with a reason for ign
   const f=fixture()
   const result=await nativeBankStatementReview(f.db,req({statementId:bank,...fields}))
   assert.equal(result.status,200)
-  assert.deepEqual(await result.json(),{result:{confirmed:true}})
+  const expected={post:{created:true,paymentId:payment,documentId:doc},link:{linked:true,paymentId:payment,documentId:doc},ignore:{ignored:true,statementId:bank}}
+  assert.deepEqual(await result.json(),{result:expected[fields.action]})
   assert.deepEqual(f.calls,[auth,call])
  }
  for(const [setup,status] of [[{canApprove:false},403],[{roleError:new Error('fixture unavailable')},503]]){
@@ -94,7 +107,7 @@ test('only an exact provider payout reconciles sales, refunds and fees; stale re
  for(const invalid of [{statementRow:{...statement,amount_cents:'1674'}},{providerRows:[entries[0]]},
   {providerRows:[entries[0],{...entries[1],status:'pending'}]},{statementRow:{...statement,posted_payment_id:payment}}]){
   const rejected=fixture(invalid)
-  assert.equal((await nativeProviderSettlementApprove(rejected.db,req(fields))).status,422)
+  assert.equal((await nativeProviderSettlementApprove(rejected.db,req(fields))).status,invalid.providerRows?.length===1?503:422)
   assert.deepEqual(rejected.calls,[auth])
  }
  const already=fixture({error:{code:'23505'}})

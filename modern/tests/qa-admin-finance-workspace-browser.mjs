@@ -3,6 +3,8 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {decode} from '../../lib/migration/wire.ts'
+import {finalFinanceResponse} from '../src/api/native-final-finance-actions.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {adminAdministrationHref,adminAdministrationLabel} from '../../lib/admin-administration-navigation.ts'
 
@@ -29,12 +31,45 @@ const finance='/admin/management/finance',invoices='/admin/management/invoices',
 const id='bbb16c71-1399-436e-a5ea-a2f3eacc965d'
 const invoice={id,kind:'sales_invoice',status:'draft',gross_amount:10,net_amount:10,tax_amount:0,currency:'EUR',
  document_number:'INVOICE-FIXTURE',issue_date:'2026-03-08',due_date:'2026-04-08',created_at:'2026-03-08T10:00:00Z'}
+const draftAttemptOnly=process.env.UPT_FINANCE_DRAFT_ATTEMPT_ONLY==='1'
+const administrationNavOnly=process.env.UPT_ADMINISTRATION_NAV_ACTIVE_ONLY==='1'
+const draftAction='app/(app)/portals/administration/finance/page.tsx#createDraft'
+const draftLabels={
+ nl:['Opslaan is niet bevestigd.', 'Hetzelfde concept opnieuw bevestigen','Concept opgeslagen.'],
+ en:['Saving was not confirmed.', 'Reconfirm the same draft','Draft saved.'],
+ fr:['L’enregistrement n’est pas confirmé.', 'Reconfirmer le même brouillon','Brouillon enregistré.'],
+ de:['Das Speichern wurde nicht bestätigt.', 'Denselben Entwurf erneut bestätigen','Entwurf gespeichert.'],
+}
 const attachmentConfirmationOnly=process.env.UPT_FINANCE_ATTACHMENT_CONFIRMATION_ONLY==='1'
+const invalidSettlementOnly=process.env.UPT_FINANCE_INVALID_SETTLEMENT_ONLY==='1'
 const attachmentConfirmation={
  nl:'Opslaan van de bijlage is niet bevestigd.',
  fr:'L’enregistrement de la pièce jointe n’est pas confirmé.',
  en:'Saving the attachment could not be confirmed.',
  de:'Das Speichern des Anhangs ist nicht bestätigt.',
+}
+const paymentConfirmationOnly=process.env.UPT_FINANCE_PAYMENT_CONFIRMATION_ONLY==='1'
+const paymentConfirmation={
+ nl:'De boeking is niet bevestigd.',
+ fr:'L’enregistrement du paiement n’est pas confirmé.',
+ en:'The payment record was not confirmed.',
+ de:'Die Buchung ist nicht bestätigt.',
+}
+const csvOnly=process.env.UPT_FINANCE_CSV_ONLY==='1'
+const reconciliationOnly=process.env.UPT_FINANCE_RECONCILIATION_CSV_ONLY==='1'
+const reconciliationFailure={
+ nl:'CSV kon niet worden opgehaald. Probeer opnieuw.',
+ fr:'Impossible de récupérer le CSV. Réessayez.',
+ en:'Could not download the CSV. Try again.',
+ de:'Die CSV konnte nicht geladen werden. Versuche es erneut.',
+}
+
+const csvBefore=csvOnly&&process.env.UPT_FINANCE_CSV_BEFORE==='1'
+const csvCopy={
+ nl:['Financieel CSV-overzicht tijdelijk niet beschikbaar.','Dit overzicht bevat te veel records voor één export.'],
+ fr:['Le rapport financier CSV est temporairement indisponible.','Ce rapport contient trop de données pour un seul export.'],
+ en:['The finance CSV report is temporarily unavailable.','This report contains too many records for one export.'],
+ de:['Der Finanzbericht als CSV ist vorübergehend nicht verfügbar.','Dieser Bericht enthält zu viele Datensätze für einen einzigen Export.'],
 }
 const shellAiOnly=process.env.UPT_FINANCE_SHELL_AI_ONLY==='1'
 const shellAiLabels={
@@ -47,6 +82,8 @@ const panelAssets=shellAiOnly?Object.entries(JSON.parse(await readFile(resolve(r
  .filter(([path])=>path.split('?')[0].endsWith('/components/layout/admin-ai-panel.tsx')):[]
 if(shellAiOnly)assert.equal(panelAssets.length,1,'AI panel stays in a separate production chunk')
 const panelAsset=panelAssets[0]?.[1].file??null
+const ledgerShapeOnly=process.env.UPT_FINANCE_LEDGER_SHAPE_ONLY==='1'
+const ledgerShapeBefore=ledgerShapeOnly&&process.env.UPT_FINANCE_LEDGER_SHAPE_BEFORE==='1'
 const ledgerDeadlineOnly=process.env.UPT_FINANCE_LEDGER_DEADLINE_ONLY==='1'
 const ledgerDeadlineBefore=ledgerDeadlineOnly&&process.env.UPT_FINANCE_LEDGER_DEADLINE_BEFORE==='1'
 const ledgerRetryCopy={
@@ -59,6 +96,16 @@ const eventChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a8',i),name:'F
 const partyChoices=Array.from({length:501},(_,i)=>({id:fixtureId('a9',i),name:'Fixture counterparty '+i,kind:'customer'}))
 const olderEvent=eventChoices.at(-1),olderParty=partyChoices.at(-1)
 const relatedOnly=process.env.UPT_FINANCE_RELATED_ONLY==='1'
+const downloadOnly=process.env.UPT_FINANCE_DOWNLOAD_ONLY==='1'
+const downloadBefore=downloadOnly&&process.env.UPT_FINANCE_DOWNLOAD_BEFORE==='1'
+const approvedDownload='https://storage.example.invalid/storage/v1/object/sign/admin-financial-attachments/private.pdf?token=fixture-only'
+const downloadFailure={
+ nl:'De bijlage kon niet worden gedownload. Probeer opnieuw.',
+ fr:'Impossible de télécharger la pièce jointe. Réessayez.',
+ en:'The attachment could not be downloaded. Try again.',
+ de:'Der Anhang konnte nicht heruntergeladen werden. Versuche es erneut.',
+}
+
 const relatedRows={
  admin_financial_payments:['payments',1000,{document_id:id,amount:2,paid_on:'2026-03-08',bank_reference:'Fixture retained payment'},'Fixture retained payment'],
  admin_payment_reminders:['reminders',500,{document_id:id,reminder_number:1,subject:'Fixture retained reminder',recipient_email:'qa@example.invalid',status:'draft',body:'Only synthetic.',revision:1,created_at:'2026-03-08'},'Fixture retained reminder'],
@@ -75,8 +122,8 @@ const catalogueCopy={
  de:['Auswahllisten neu laden','Aktueller Geschäftspartner nicht verfügbar'],
 }
 const financeEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:shellAiOnly?'finance-lazy-ai-chrome-routed':'finance-lines-routed',
- tracked:shellAiOnly?['components/layout/admin-ai-panel.tsx']:['app/(app)/portals/administration/finance/page.tsx'],
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,resetOnNavigation:draftAttemptOnly||attachmentConfirmationOnly,fixture:attachmentConfirmationOnly?'finance-attachment-confirmation-routed':draftAttemptOnly?'finance-draft-attempt-routed':shellAiOnly?'finance-lazy-ai-chrome-routed':'finance-lines-routed',
+ tracked:draftAttemptOnly?['components/administration/finance-draft-create-form.tsx']:shellAiOnly?['components/layout/admin-ai-panel.tsx']:['app/(app)/portals/administration/finance/page.tsx'],
 }):null
 const fullLine={id:'ab82a3fe-203a-420f-9f67-9d26a0939814',document_id:id,description:'Fixture visible invoice line',quantity:1,unit_price:5,vat_rate:0,created_at:'2026-03-08T10:00:00Z'}
 const otherLine={...fullLine,id:'ab82a3fe-203a-420f-9f67-9d26a0939815',description:'Fixture second visible line'}
@@ -97,28 +144,104 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const locale of ['nl','fr','en','de'])for(const mobile of [false,true]){
+  if((csvBefore||ledgerShapeBefore)&&(locale!=='nl'||mobile))continue
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   let panelLoads=0
+  let csvState='failed',csvReads=0,releaseCsv=()=>{}
+  let invoiceStatus='issued'
+  let brokenLedger=false,financeListReads=0
   let holdLedger=false,ledgerStarted=0,releaseLedger=()=>{}
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
   let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false,originalFixture=''
+  const draftAttempts=[],draftRows=new Map()
+  let draftGatewayFailures=0,draftReceiptReads=0,draftAccepted=0
+  const draftDb={
+   auth:{getUser:async()=>({data:{user:actor},error:null})},
+   rpc:async key=>{
+    if(key==='upt_current_session_context')return {data:[profile],error:null}
+    assert.equal(key,'upt_is_admin')
+    return {data:true,error:null}
+   },
+   from(table){
+    assert.equal(table,'admin_financial_documents')
+    let values,selected
+    const filters=[]
+    const q={insert(payload){values=payload;return q},select(fields){selected=fields;return q},
+     eq(key,value){filters.push([key,value]);return q},
+     retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     maybeSingle:async()=>{
+      draftReceiptReads++
+      const row=draftRows.get(filters[0]?.[1])
+      assert.ok(row)
+      assert.deepEqual(filters,[['id',row.id],['created_by',actorId]])
+      assert.match(selected,/created_by/)
+      return {data:row,error:null}
+     },
+     then(ok,bad){
+      assert.equal(selected,'id')
+      assert.deepEqual(filters,[])
+      let result={data:null,error:{code:'23505'}}
+      if(!draftRows.has(values.id)){
+       draftRows.set(values.id,{...values,created_by:actorId})
+       draftAccepted++
+       result={data:[{id:values.id}],error:null}
+      }
+      return Promise.resolve(result).then(ok,bad)
+     },
+    }
+    return q
+   },
+  }
   const originalReads=[]
   const relatedReads=[],scanReads=[]
+  let downloadState="failed",downloadChecks=0,downloadFiles=0,releaseDownload=()=>{}
   const catalogueReads=[]
   let failCatalogue=null
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
-   if(ledgerDeadlineOnly)await page.clock.install()
+   if(ledgerDeadlineOnly||downloadOnly&&!downloadBefore||csvOnly&&!csvBefore)await page.clock.install()
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(panelAsset&&loc.origin===origin&&loc.pathname==='/'+panelAsset)panelLoads++
+    if(reconciliationOnly&&loc.origin===origin&&method==='GET'&&loc.pathname==='/api/administration/finance/summary/export'){
+     csvReads++
+     if(csvState==='invalid')return r.fulfill({status:200,json:{reference:'not CSV'}})
+     if(csvState==='ready')return r.fulfill({status:200,body:'"status";"invoice_count"\r\n"unpaid";"1"\r\n',headers:{
+      'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="invoice-reconciliation-summary.csv"',
+     }})
+     return r.fulfill({status:503,json:{error:'fixture_ledger_unavailable'}})
+    }
+    if(csvOnly&&loc.origin===origin&&method==='GET'&&loc.pathname==='/api/administration/finance/export'){
+     csvReads++
+     if(csvState==='limited')return r.fulfill({status:413,json:{error:'fixture_limit'}})
+     if(csvState==='invalid')return r.fulfill({status:200,json:{reference:'not CSV'}})
+     if(csvState==='held')await new Promise(resolve=>{releaseCsv=resolve})
+     if(csvState==='held'||csvState==='ready')return r.fulfill({status:200,body:'"Name";"Paid"\r\n"Fictief";"7.50"\r\n',headers:{
+      'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="administration-finance.csv"',
+     }})
+     return r.fulfill({status:503,json:{error:'fixture_ledger_unavailable'}})
+    }
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
+     if(draftAttemptOnly&&action===draftAction){
+      const req=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
+      const wire=await req.clone().formData(),[fields]=decode(JSON.parse(wire.get('_args')),wire)
+      draftAttempts.push(Object.fromEntries(fields.entries()))
+      const response=await finalFinanceResponse(req,draftDb,draftAction)
+      assert.equal(response.status,200)
+      assert.equal(decode((await response.clone().json()).value,new FormData()),'saved')
+      if(draftGatewayFailures>0){
+       draftGatewayFailures--
+       return r.fulfill({status:503,json:{error:'fixture transport unavailable'}})
+      }
+      return r.fulfill({status:response.status,body:await response.text(),contentType:'application/json'})
+     }
      assert.match(action,/finance\/page\.tsx#createCounterparty$/)
      assert.ok(r.request().postData().includes('admin_finance_workspace'))
      draftSaves++
@@ -132,6 +255,24 @@ try{
      assert.equal(loc.searchParams.get('documentId'),id)
      return r.fulfill({status:200,json:{ready:false,issues:[]}})
     }
+    if(downloadOnly&&loc.origin===origin&&method==='GET'&&loc.pathname.includes('/finance/attachments/')){
+     assert.equal(loc.pathname,'/api/administration/finance/attachments/'+fixtureId('b1',1))
+     assert.equal(loc.searchParams.get('download'),downloadBefore?null:'prepare')
+     downloadChecks++
+     if(downloadState==='held') {
+      await new Promise(resolve=>{releaseDownload=resolve})
+      return r.fulfill({status:200,json:{href:approvedDownload}}).catch(()=>{})
+     }
+     if(downloadState==='broken')return r.fulfill({status:200,json:{}})
+     if(downloadState==='ready')return r.fulfill({status:200,json:{href:approvedDownload}})
+     return r.fulfill({status:503,json:{error:'attachment_download_failed'}})
+    }
+    if(downloadOnly&&r.request().url()===approvedDownload){
+     downloadFiles++
+     return r.fulfill({status:200,body:'%PDF-1.7 synthetic',headers:{
+      'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="fixture-invoice.pdf"',
+     }})
+    }
     if(loc.origin===origin&&method==='POST')unexpectedWrites++
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -143,6 +284,11 @@ try{
      const pageRows=rows.slice(offset,offset+limit)
      if(failCatalogue===key&&offset===500)return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/501'}})
      return r.fulfill({status:200,json:pageRows,headers:{...headers,'content-range':`${offset}-${offset+pageRows.length-1}/501`}})
+    }
+    if(ledgerShapeOnly&&key==='admin_financial_documents')financeListReads++
+    if(brokenLedger&&key==='upt_administration_finance_summary'){
+     ledgerStarted++
+     return r.fulfill({status:200,json:{documents:'1',drafts:'1',paid_cents:'not-a-number',outstanding_cents:'0',overdue_cents:'0',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'0'},headers})
     }
     if(ledgerDeadlineOnly&&holdLedger&&key==='upt_administration_finance_summary'){
      ledgerStarted++
@@ -190,12 +336,210 @@ try{
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
      key==='events'?[event]:
+     reconciliationOnly&&key==='upt_administration_finance_summary'?{unpaid:'1',partial:'0',settled:'2',overpaid:'0'}:
      key==='upt_administration_finance_summary'?{documents:lineFixture?'1':'0',drafts:lineFixture?'1':'0',paid_cents:'0',outstanding_cents:'0',overdue_cents:'0',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'0'}:
      lineFixture&&key==='upt_administration_document_balances'?[{id,paid_cents:relatedFixture?'200':'0',credited_cents:'0',outstanding_cents:relatedFixture?'800':'1000'}]:
-     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[relatedFixture?{...invoice,status:'issued'}:cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
+     invalidSettlementOnly&&key==='admin_financial_payments'?[{
+      id:fixtureId('b1',1),amount:invoice.gross_amount,paid_on:'2026-03-08',bank_reference:'Synthetic settlement'
+     }]:
+     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[invalidSettlementOnly?{...invoice,status:invoiceStatus}:relatedFixture?{...invoice,status:'issued'}:cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
+   const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
+   if(administrationNavOnly){
+    await page.goto(origin+'/portals/administration/finance',{waitUntil:'domcontentloaded'})
+    const financeTab=page.locator('button[data-administration-category="finance"]')
+    await financeTab.waitFor()
+    if(!mobile){
+     await financeTab.focus()
+     await page.keyboard.press('Enter')
+     await page.locator('#administration-subtabs a:focus').waitFor()
+     await page.keyboard.press('Escape')
+     await page.locator('#administration-subtabs').waitFor({state:'hidden'})
+     assert.equal(await financeTab.evaluate(button=>button===button.ownerDocument.activeElement),true)
+    }
+    await tap(financeTab)
+    const activeFinance=page.locator('a[data-administration-subtab="finance"][aria-current="page"]')
+    await activeFinance.waitFor()
+    assert.equal(await activeFinance.getAttribute('href'),'/portals/administration/finance')
+    const home=page.locator('a[data-administration-category="overview"]')
+    await tap(home)
+    await page.waitForURL(u=>u.pathname==='/portals/administration')
+    await page.locator('a[data-administration-category="overview"][aria-current="page"]').waitFor()
+    await page.locator('#administration-subtabs').waitFor({state:'hidden'})
+    assert.equal(unexpectedWrites,0)
+    console.log('PASS active Administration navigation stays in its own portal',locale,mobile?'mobile':'desktop')
+    continue
+   }
+   if(draftAttemptOnly){
+    const [warn,retry,saved]=draftLabels[locale]
+    for(const target of [finance,'/portals/administration/finance']){
+     const prior=draftAttempts.length,accepted=draftAccepted,checks=draftReceiptReads
+     draftGatewayFailures=1
+     await financeEvidence?.start(page)
+     await page.goto(origin+target,{waitUntil:'domcontentloaded'})
+     const form=page.locator('[data-finance-draft-create]')
+     const field=name=>form.locator('[name="'+name+'"]')
+     const submit=form.locator('button[type="submit"]')
+     const fields={document_number:'DRAFT-FIXTURE-ONLY',notes:'Fixture notes must remain',net_amount:'5',tax_amount:'1'}
+     for(const [name,value] of Object.entries(fields))await field(name).fill(value)
+     await tap(submit)
+     await form.getByRole('alert').getByText(warn,{exact:false}).waitFor()
+     assert.equal(page.url(),origin+target)
+     for(const [name,value] of Object.entries(fields)){
+      assert.equal(await field(name).inputValue(),value)
+      assert.equal(await field(name).isDisabled(),true)
+     }
+     assert.equal(draftAttempts.length,prior+1)
+     assert.equal(draftAccepted,accepted+1)
+     await tap(form.getByRole('button',{name:retry,exact:true}))
+     await form.getByRole('status').getByText(saved,{exact:true}).waitFor()
+     assert.equal(draftAttempts.length,prior+2)
+     assert.deepEqual(draftAttempts[prior+1],draftAttempts[prior])
+     assert.equal(draftAccepted,accepted+1)
+     assert.equal(draftReceiptReads,checks+1)
+     assert.equal(await field('document_number').inputValue(),'')
+     assert.equal(page.url(),origin+target)
+     assert.equal(unexpectedWrites,0)
+     await financeEvidence?.finish(page)
+     console.log('PASS finance draft keeps input and reconfirms once after a lost response',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
+   if(reconciliationOnly){
+    for(const target of [bank,'/portals/administration/modules/banking']){
+     const url=origin+target+'?fixture=reconciliation'
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const link=page.locator('a[href="/api/administration/finance/summary/export"]')
+     const alert=link.locator('..').getByRole('alert')
+     const before=csvReads
+     for(const state of ['failed','invalid']){
+      csvState=state
+      await Promise.all([page.waitForResponse(r=>r.url().endsWith('/finance/summary/export')),tap(link)])
+      await alert.getByText(reconciliationFailure[locale],{exact:true}).waitFor()
+      assert.equal(page.url(),url)
+     }
+     csvState='ready'
+     const pendingFile=page.waitForEvent('download')
+     await tap(link)
+     const file=await pendingFile
+     assert.equal(file.suggestedFilename(),'invoice-reconciliation-summary.csv')
+     assert.match(await readFile(await file.path(),'utf8'),/"unpaid";"1"/)
+     await alert.waitFor({state:'detached'})
+     assert.equal(page.url(),url)
+     assert.equal(csvReads,before+3)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     console.log('PASS reconciliation CSV remains in banking workspace',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
+   if(csvOnly){
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target+'?fixture=finance#finance-document-list'
+     csvState='failed'
+     const before=csvReads
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const link=page.locator('a[href="/api/administration/finance/export"]')
+     await link.waitFor()
+     const failure=page.getByRole('alert').filter({hasText:csvCopy[locale][0]})
+     const limited=page.getByRole('alert').filter({hasText:csvCopy[locale][1]})
+     await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/administration/finance/export')),tap(link)])
+     if(csvBefore){
+      await page.waitForURL(/\/api\/administration\/finance\/export$/)
+      assert.match(await page.locator('body').textContent(),/fixture_ledger_unavailable/)
+      console.log('REPRO financial export replaces the selected finance view with JSON',target)
+      continue
+     }
+     await failure.waitFor()
+     assert.equal(page.url(),url)
+     csvState='held'
+     const held=page.waitForRequest(r=>r.url().endsWith('/api/administration/finance/export'))
+     await tap(link)
+     await held
+     await expectValue(()=>csvReads,before+2)
+     await tap(link)
+     assert.equal(csvReads,before+2,'the same in-flight export is never sent twice')
+     await page.clock.fastForward(30_001)
+     await failure.waitFor()
+     assert.equal(page.url(),url)
+     releaseCsv()
+     csvState='limited'
+     await tap(link)
+     await limited.waitFor()
+     assert.equal(page.url(),url)
+     csvState='invalid'
+     await tap(link)
+     await failure.waitFor()
+     assert.equal(page.url(),url)
+     csvState='ready'
+     const pendingFile=page.waitForEvent('download')
+     await tap(link)
+     const file=await pendingFile
+     assert.equal(file.suggestedFilename(),'administration-finance.csv')
+     assert.match(await readFile(await file.path(),'utf8'),/"Fictief";"7\.50"/)
+     assert.equal(page.url(),url)
+     assert.equal(await failure.count()+await limited.count(),0)
+     assert.equal(csvReads,before+5)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     console.log('PASS finance CSV recovery and exact download without leaving',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
+   if(downloadOnly){
+    relatedFixture=true;lineFixture=true
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target+'?fixture=finance#finance-document-list'
+     await financeEvidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const record=page.locator('#finance-document-'+id)
+     const link=record.getByRole('link',{name:'Fixture retained attachment.pdf',exact:true})
+     const failure=record.getByRole('alert').filter({hasText:downloadFailure[locale]})
+     const before=downloadChecks,filesBefore=downloadFiles
+     downloadState='failed'
+     await link.waitFor()
+     await Promise.all([page.waitForResponse(r=>r.url().includes('/finance/attachments/')&&r.status()===503),tap(link)])
+
+     if(downloadBefore){
+      await page.waitForURL(/\/api\/administration\/finance\/attachments\//)
+      assert.match(await page.locator('body').textContent(),/attachment_download_failed/)
+      console.log('REPRO attachment click replaces finance dossier with an API error',target,locale,mobile?'mobile':'desktop')
+      continue
+     }
+     await failure.waitFor()
+     assert.equal(page.url(),url)
+     await record.getByText('Fixture retained payment',{exact:false}).first().waitFor()
+     assert.equal(downloadFiles,filesBefore)
+     downloadState='held'
+     await tap(link)
+     await expectValue(()=>downloadChecks,before+2)
+     await tap(link)
+     assert.equal(downloadChecks,before+2,'Only one request while preparing the same file')
+     await page.clock.fastForward(10_000)
+     await failure.waitFor()
+     assert.equal(page.url(),url)
+     releaseDownload()
+     downloadState='broken'
+     await tap(link)
+     await expectValue(()=>downloadChecks,before+3)
+     await failure.waitFor()
+     assert.equal(downloadFiles,filesBefore,'Neither late nor incomplete responses initiate a download')
+     downloadState='ready'
+     const received=page.waitForEvent('download')
+     await tap(link)
+     const download=await received
+     assert.equal(download.suggestedFilename(),'fixture-invoice.pdf')
+     assert.equal(await download.failure(),null)
+     assert.equal(downloadFiles,filesBefore+1)
+     assert.equal(downloadChecks,before+4)
+     assert.equal(page.url(),url)
+     assert.equal(await failure.count(),0)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     await financeEvidence?.finish(page)
+     console.log('PASS attachment prepare, same-page retry and actual download',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(shellAiOnly){
     const [officeLabel,adminInput,officeTitle]=shellAiLabels[locale]
     for(const target of [finance,'/portals/administration/finance']){
@@ -225,6 +569,37 @@ try{
      assert.equal(draftSaves+unexpectedWrites,0)
      await financeEvidence?.finish(page)
      console.log('PASS AI client panel stays lazy and keeps both workspaces',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
+   if(ledgerShapeOnly){
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target+'?fixture=ledger-shape'
+     ledgerStarted=0
+     lineFixture=true
+     brokenLedger=true
+     financeListReads=0
+     await financeEvidence?.start(page)
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     await expectValue(()=>ledgerStarted,1)
+     const unavailable=page.locator('[data-finance-ledger-unavailable]')
+     if(ledgerShapeBefore){
+      await expectValue(()=>financeListReads>0,true)
+      assert.equal(await unavailable.count(),0)
+      console.log('REPRO invalid ledger continues to the finance view instead of offering a same-portal retry',target,locale)
+      continue
+     }
+     await unavailable.getByRole('alert').waitFor()
+     assert.equal(financeListReads,0,'do not render or query finance lists using an invalid ledger')
+     assert.equal(page.url(),url)
+     brokenLedger=false
+     await tap(unavailable.getByRole('link',{name:ledgerRetryCopy[locale],exact:true}))
+     await page.locator('#finance-document-'+id).waitFor()
+     assert.equal(await unavailable.count(),0)
+     assert.equal(page.url(),url)
+     assert.equal(draftSaves+unexpectedWrites,0)
+     await financeEvidence?.finish(page)
+     console.log('PASS invalid ledger recovers via read-only retry',target,locale,mobile?'mobile':'desktop')
     }
     continue
    }
@@ -264,18 +639,59 @@ try{
     }
     continue
    }
+   if(paymentConfirmationOnly){
+    for(const target of [finance,'/portals/administration/finance']){
+     const url=origin+target+'?paymentUnconfirmed=1'
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     await page.getByRole('alert').filter({hasText:paymentConfirmation[locale]}).waitFor()
+     assert.equal(page.url(),url,'stay in the exact workspace when confirming a recorded payment')
+     assert.equal(draftSaves+unexpectedWrites,0)
+     console.log('PASS payment receipt warning without replay',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
+   if(invalidSettlementOnly){
+    const warning={
+     nl:'Er is een betaling of creditnota geboekt terwijl de factuurstatus dit niet toelaat.',
+     fr:'Un paiement ou une note de crédit a été enregistré alors que le statut de la facture ne le permet pas.',
+     en:'A payment or credit note was recorded while the invoice status does not allow it.',
+     de:'Eine Zahlung oder Gutschrift wurde erfasst, obwohl der Rechnungsstatus dies nicht zulässt.',
+    }[locale]
+    for(const target of [invoices,'/portals/administration/modules/invoices']){
+     const url=origin+target+'/'+id
+     for(const status of ['review','void','issued']){
+      invoiceStatus=status
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      await page.getByText('Synthetic settlement',{exact:false}).waitFor()
+      if(status==='issued'){
+       const progress=page.getByRole('progressbar')
+       await progress.waitFor()
+       assert.equal(await progress.getAttribute('aria-valuenow'),'100')
+       assert.equal(await page.getByText(warning,{exact:true}).count(),0)
+      }else{
+       await page.getByText(warning,{exact:true}).waitFor()
+       assert.equal(await page.getByRole('progressbar').count(),0)
+      }
+      assert.equal(page.url(),url)
+      assert.equal(draftSaves+unexpectedWrites,0)
+     }
+     console.log('PASS invalid invoice settlement is flagged in the same portal without claiming a completed payment',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(attachmentConfirmationOnly){
     for(const target of [finance,'/portals/administration/finance']){
      const url=origin+target+'?attachmentUnconfirmed=1'
+     await financeEvidence?.start(page)
      await page.goto(url,{waitUntil:'domcontentloaded'})
      await page.getByRole('alert').filter({hasText:attachmentConfirmation[locale]}).waitFor()
      assert.equal(page.url(),url,'stay in the exact workspace when confirming an attachment')
      assert.equal(draftSaves+unexpectedWrites,0)
+     await financeEvidence?.finish(page)
      console.log('PASS attachment confirmation warning in the same workspace',target,locale,mobile?'mobile':'desktop')
     }
     continue
    }
-   const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
    const path=target=>page.waitForURL(u=>u.pathname===target,{timeout:12_000})
    const nav=mobile?page.locator('nav').filter({has:page.locator('#role-navigation-subtabs')}):page.locator('aside nav')
    const group=key=>page.locator(`nav [data-role-category="${key}"]:visible`)
@@ -506,7 +922,7 @@ try{
    assert.deepEqual(otherPortals,[])
    console.log('PASS Admin invoice filters/detail/Peppol/billing, bank-to-finance and sandbox contact save',locale,mobile?'mobile':'desktop')
   }catch(error){console.error('Admin-only finance fixture route',locale,mobile?'mobile':'desktop',new URL(page.url()).pathname);throw error}
-  finally{releaseLedger();await context.close()}
+  finally{releaseLedger();releaseDownload();await context.close()}
  }
  financeEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

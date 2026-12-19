@@ -78,3 +78,11 @@ test('Billit sandbox and consent checks perform the exact read-only requests wit
   ['https://api.sandbox.billit.be/v1/account/accountInformation','GET',{Authorization:'Bearer '+oauth.BILLIT_OAUTH_ACCESS_TOKEN,Accept:'application/json'}],
  ])
 })
+
+test('signing health stays unconfigured for a local development address or an unavailable connector',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('Unconfigured services must not make a network request'))
+ const local={DOCUMENSO_BASE_URL:'https://192.168.10.11',DOCUMENSO_API_KEY:'synthetic-fixture-key'}
+ assert.equal(await checkProviderConnection('documenso',local),'not_configured')
+ assert.equal(await checkProviderConnection('unlisted-fixture-service',local),'not_configured')
+ assert.equal(network.mock.callCount(),0)
+})

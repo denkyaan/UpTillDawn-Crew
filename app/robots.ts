@@ -25,6 +25,13 @@ export default function robots(): MetadataRoute.Robots {
           '/sync',
           '/tasks',
           '/workplaces',
+          // These routes publish no indexable content. Authorization still
+          // belongs to the application, not to crawler directives.
+          '/portals',
+          '/maker-mode',
+          '/god-mode',
+          '/q/',
+          '/qr/',
         ],
       },
     ],

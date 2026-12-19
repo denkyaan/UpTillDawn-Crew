@@ -36,6 +36,9 @@ const {outputFiles}=await build({
  stdin:{sourcefile:'push-worker-recovery.tsx',resolveDir:root,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {Topbar} from './components/layout/topbar'
+ import {refreshPushBadge} from './lib/push-client'
+ window.fixtureStartBadge=()=>{window.fixtureBadgePending=refreshPushBadge()}
+
  import {PushNotificationSettings} from './components/push-notification-settings'
  const locale=new URLSearchParams(location.search).get('locale')
  document.documentElement.lang=locale
@@ -43,6 +46,9 @@ const {outputFiles}=await build({
  window.fixtureLogouts=0
  window.fixturePushCalls=[]
  window.fixtureUnsubscribe=0
+ window.fixtureBadge=[]
+ Object.defineProperty(navigator,'setAppBadge',{configurable:true,value:async count=>{window.fixtureBadge.push(['set',count])}})
+ Object.defineProperty(navigator,'clearAppBadge',{configurable:true,value:async()=>{window.fixtureBadge.push(['clear'])}})
  let local=null,open
  const pending=new Promise(resolve=>{open=resolve})
  const subscription={
@@ -62,8 +68,17 @@ const {outputFiles}=await build({
  window.fetch=async (resource,options={})=>{
   const method=options.method||'GET'
   window.fixturePushCalls.push([method,String(resource)])
-  if(String(resource)==='/api/push/config')return new Response(JSON.stringify({publicKey:'AQ',unreadCount:0}))
-  if(method==='POST')return new Response('{}')
+  if(String(resource)==='/api/push/config'){
+   if(window.fixtureHoldBadge)return new Promise(resolve=>{
+    window.fixtureFinishBadge=()=>resolve(Response.json({publicKey:'AQ',unreadCount:8}))
+   })
+   return Response.json({publicKey:'AQ',unreadCount:null})
+  }
+  if(method==='POST'){
+   const submissions=window.fixturePushCalls.filter(([method])=>method==='POST').length
+   return Response.json({ok:true,id:submissions===1?null:'1943397b-a8c0-496c-9e44-2051a3303341'})
+  }
+  if(method==='DELETE'&&window.fixtureRemoveNow)return Response.json({ok:true})
   if(method==='DELETE')return new Promise((_resolve,reject)=>options.signal?.addEventListener('abort',()=>reject(Error('Fixture fetch aborted')),{once:true}))
   throw Error('Unexpected request')
  }
@@ -121,16 +136,54 @@ try{
    assert.equal(await activate.isEnabled(),true)
    await page.evaluate(()=>window.fixtureResolveWorker())
    await hit(activate)
+   await page.waitForFunction(()=>window.fixturePushCalls.filter(([method])=>method==='POST').length===1)
+   await page.getByRole('status').filter({hasText:error}).waitFor()
+   assert.equal(await page.getByRole('button',{name:disable,exact:true}).count(),0)
+   await activate.waitFor()
+   await hit(activate)
    await page.getByRole('button',{name:disable,exact:true}).waitFor()
+   assert.equal(await page.evaluate(()=>window.fixturePushCalls.filter(([method])=>method==='POST').length),2)
+   assert.deepEqual(await page.evaluate(()=>window.fixtureBadge),[],'unknown unread count must not overwrite the device badge')
+   await page.evaluate(()=>{window.fixtureRemoveNow=true})
+   await hit(page.getByRole('button',{name:disable,exact:true}))
+   await activate.waitFor()
+   assert.equal(await page.evaluate(()=>window.fixtureUnsubscribe),1)
+   await page.reload()
+   await activate.waitFor()
+   await page.evaluate(()=>window.fixtureResolveWorker())
+   await page.clock.fastForward(11000)
+   assert.deepEqual(await page.evaluate(()=>window.fixturePushCalls),[],'reopening must not re-enroll or overwrite the badge')
+   await hit(activate)
+   await page.waitForFunction(()=>window.fixturePushCalls.filter(([method])=>method==='POST').length===1)
+   await page.getByRole('status').filter({hasText:error}).waitFor()
+   assert.equal(await page.evaluate(async()=>Boolean(await caches.match('/__local_push_paused',{cacheName:'uptilldawn-push-preference-v1'}))),true)
+   await hit(activate)
+   await page.getByRole('button',{name:disable,exact:true}).waitFor()
+   assert.equal(await page.evaluate(async()=>Boolean(await caches.match('/__local_push_paused',{cacheName:'uptilldawn-push-preference-v1'}))),false)
    await page.evaluate(()=>{window.fixturePushCalls=[];window.fixtureLogouts=0})
    await hit(logout)
    await page.waitForFunction(()=>window.fixturePushCalls.some(([method])=>method==='DELETE'))
    await page.clock.fastForward(8000)
    await page.waitForFunction(()=>window.fixtureLogouts===1)
    assert.equal(await page.evaluate(()=>window.fixtureUnsubscribe),1)
+   // The synthetic sign-out never navigates, letting the real topbar run in
+   // another account cycle while requests and browser badge calls stay local.
+   await page.reload()
+   await activate.waitFor()
+   await page.evaluate(()=>window.fixtureResolveWorker())
+   await hit(activate)
+   await page.getByRole('status').filter({hasText:error}).waitFor()
+   await hit(activate)
+   await page.getByRole('button',{name:disable,exact:true}).waitFor()
+   await page.evaluate(()=>{window.fixtureRemoveNow=true;window.fixtureHoldBadge=true;window.fixtureStartBadge()})
+   await page.waitForFunction(()=>typeof window.fixtureFinishBadge==='function')
+   await hit(logout)
+   await page.waitForFunction(()=>window.fixtureLogouts===1)
+   await page.evaluate(async()=>{window.fixtureFinishBadge();await window.fixtureBadgePending})
+   assert.deepEqual(await page.evaluate(()=>window.fixtureBadge),[['clear']],'late reply must not restore previous account badge')
    assert.deepEqual(external,[])
    await evidence?.finish(page)
-   console.log('PASS push readiness and hung cleanup recover without trapping logout',locale,mobile?'mobile':'desktop')
+   console.log('PASS persistent device push opt-out, explicit recovery, and bounded logout',locale,mobile?'mobile':'desktop')
   }finally{await context.close()}
  }
  evidence?.write()

@@ -1,5 +1,8 @@
+import {confirmChecklistLifecycle,ChecklistLifecycleUnconfirmed,checklistLifecycleUnconfirmedResponse} from '../../../lib/crew/checklist-lifecycle-receipt.ts'
 // Fourth disabled native action wave: inventory tracking and checklist
 // lifecycle. Original action IDs, field names and audited RPCs only.
+import {ChecklistCreationUnconfirmed,checklistCreationUnconfirmedResponse,requireChecklistCreation} from "../../../lib/crew/checklist-creation-receipt.ts"
+import {confirmInventoryWrite,confirmInventoryCancellation,InventoryWriteUnconfirmed,inventoryWriteUnconfirmedResponse,requiresInventoryWriteReceipt} from "../../../lib/crew/inventory-write-receipt.ts"
 import {z} from "zod"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
@@ -171,10 +174,35 @@ export async function nativeInventoryActionResponse(
    )))return failure(422,"action_failed")
   }
   const command=originalInventoryCommand(selected,args[0])
-  const {error}=await db.rpc(command.rpc,command.args)
-  if(error)return failure(422,"action_failed")
+  const write=(signal:AbortSignal)=>{
+   const operation=db.rpc(command.rpc,command.args)
+   const mutation=operation as typeof operation&{
+    retry?:(enabled:boolean)=>typeof operation
+    abortSignal?:(abortSignal:AbortSignal)=>typeof operation
+   }
+   const once=(mutation.retry?.(false)??mutation) as typeof mutation
+   return once.abortSignal?.(signal)??once
+  }
+  if(command.rpc==="upt_apply_operational_checklist_template"||command.rpc==="upt_add_operational_checklist_item"){
+   const saved=await requireChecklistCreation(()=>db.rpc(command.rpc,command.args))
+   if(!saved)return failure(422,"action_failed")
+  }else if(command.rpc==="upt_close_operational_checklist"||command.rpc==="upt_reopen_operational_checklist"){
+   const saved=await confirmChecklistLifecycle(write,{signal:request.signal})
+   if(!saved)return failure(422,"action_failed")
+  }else if(command.rpc==="upt_cancel_inventory_settlement"||requiresInventoryWriteReceipt(command.rpc)){
+   const saved=await (command.rpc==="upt_cancel_inventory_settlement"
+    ?confirmInventoryCancellation:confirmInventoryWrite)(write,request.signal)
+   if(!saved)return failure(422,"action_failed")
+  }else{
+   const {error}=await db.rpc(command.rpc,command.args)
+   if(error)return failure(422,"action_failed")
+  }
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{
    headers:{"Cache-Control":"private, no-store"}
   })
- }catch{return failure(422,"action_failed")}
+ }catch(error){
+  if(error instanceof ChecklistLifecycleUnconfirmed)return checklistLifecycleUnconfirmedResponse(request)
+  if(error instanceof InventoryWriteUnconfirmed)return inventoryWriteUnconfirmedResponse(request)
+  return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):failure(422,"action_failed")
+ }
 }

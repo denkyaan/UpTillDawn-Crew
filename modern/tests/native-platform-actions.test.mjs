@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import app from "../src/api/worker.ts"
-import {encode} from "../../lib/migration/wire.ts"
+import {decode,encode} from "../../lib/migration/wire.ts"
 import {nativeWaveTwoAllowed,nativeWaveTwoActionIds,nativePlatformAdminActionIds,
  nativeMemberActionIds,originalWaveTwoCommand,nativeWaveTwoActionResponse} from "../src/api/native-platform-actions.ts"
 
@@ -26,6 +26,8 @@ const cases=[
  ["uptilldawn.ts#acknowledgeInstruction",{id:item},"upt_acknowledge_personal_instruction",{p_instruction:item}]
 ]
 const action=x=>"lib/actions/"+x
+const uuidResult=new Set(cases.slice(1,4).map(row=>row[0]))
+const settingsResult=new Set([cases[0][0],cases[4][0],cases[5][0]])
 function fd(values={}){const f=new FormData();for(const [k,v]of Object.entries(values)){if(Array.isArray(v)){for(const x of v)f.append(k,x)}else f.set(k,v)}return f}
 function post(id,fields={},options={}){
  const files=new FormData()
@@ -34,7 +36,7 @@ function post(id,fields={},options={}){
  return new Request(origin+"/api/migration/actions",{method:"POST",headers:{
   Origin:options.origin??origin,"Sec-Fetch-Site":options.site??"same-origin",
   "X-UpTillDawn-Action-Hint":id,...(options.headers??{})
- },body:files})
+ },body:files,signal:options.signal})
 }
 function fixture({admin=true,approved=true,user=true,data=null,error=null}={}){
  const calls=[]
@@ -71,10 +73,14 @@ test("11 second-wave exact original source IDs and RPC procedures are immutable"
 })
 test("7 admin and 4 member actions verify original approved role and signed user",async()=>{
  for(const [name,fields,rpc,args]of cases){
-  const id=action(name),f=fixture()
+  const id=action(name),f=fixture({data:uuidResult.has(name)||rpc==="upt_acknowledge_personal_instruction"?event:rpc==="upt_sync_workplace_catalog_to_event"?{workplaces:0,items:0}:null})
   const result=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
   assert.equal(result.status,200,id)
-  assert.deepEqual(await result.json(),{value:["undefined"],refresh:true},id)
+  const json=await result.json()
+  if(name==="platform.ts#setFeatureRollout"){
+   assert.deepEqual(decode(json.value,new FormData()),{saved:true},id)
+   assert.equal(json.refresh,true)
+  }else assert.deepEqual(json,name==="platform.ts#applyEventTemplate"?{redirect:"/events"}:{value:["undefined"],refresh:true},id)
   assert.equal(result.headers.get("cache-control"),"private, no-store")
   assert.deepEqual(f.calls,[
    ["upt_is_approved",undefined],
@@ -96,12 +102,13 @@ test("exact original event-template redirect only when SQL returns a new event U
  assert.equal(response.status,200)
  assert.deepEqual(await response.json(),{redirect:"/events"})
  const none=await nativeWaveTwoActionResponse(post(id,fields),fixture({data:null}).db,id)
- assert.deepEqual(await none.json(),{value:["undefined"],refresh:true})
+ assert.equal(none.status,409)
+ assert.equal((await none.json()).code,"platform_operation_unknown")
 })
 test("recovery reruns only catalog setup on the original event, clears the notice only on success",async()=>{
  const id=action("workplace-catalog.ts#syncCatalogToEvent")
  const fields={event_id:event,event_workspace:"administration",workplace_setup:"retry"}
- for(const [options,status] of [[{},200],[{error:{message:"sync rejected"}},422],[{admin:false},422]]){
+ for(const [options,status] of [[{data:{workplaces:0,items:0}},200],[{data:null},422],[{data:{workplaces:1,items:-1}},422],[{error:{message:"sync rejected"}},422],[{admin:false},422]]){
   const f=fixture(options)
   const response=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
   assert.equal(response.status,status)
@@ -112,13 +119,50 @@ test("recovery reruns only catalog setup on the original event, clears the notic
   else assert.equal(payload.redirect,undefined)
  }
 })
+test("manual same-event catalog recovery exits a stalled request without clearing the notice",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const id=action("workplace-catalog.ts#syncCatalogToEvent")
+ const fields={event_id:event,event_workspace:"administration",workplace_setup:"retry"}
+ const f=fixture({data:{workplaces:2,items:3}})
+ const rpc=f.db.rpc
+ let attempt,release
+ f.db.rpc=(name,args)=>{
+  const prior=rpc(name,args)
+  if(name!=="upt_sync_workplace_catalog_to_event"||release)return prior
+  return {
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(signal){attempt=signal;return new Promise(resolve=>{release=resolve})}
+  }
+ }
+ const sent=nativeWaveTwoActionResponse(post(id,fields),f.db,id)
+ await new Promise(setImmediate)
+ assert.ok(attempt)
+ t.mock.timers.tick(5000)
+ const incomplete=await sent
+ assert.equal(incomplete.status,422)
+ assert.equal((await incomplete.json()).redirect,undefined)
+ assert.equal(attempt.aborted,true)
+ release({data:{workplaces:2,items:3},error:null})
+ await new Promise(setImmediate)
+ assert.equal(f.calls.filter(x=>x[0]==="upt_sync_workplace_catalog_to_event").length,1)
+ const retry=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
+ assert.deepEqual(await retry.json(),{
+  redirect:"/portals/administration/modules/events?view=management&event="+event
+ })
+ assert.deepEqual(f.calls.filter(x=>x[0]==="upt_sync_workplace_catalog_to_event"),[
+  ["upt_sync_workplace_catalog_to_event",{p_event:event}],
+  ["upt_sync_workplace_catalog_to_event",{p_event:event}],
+ ])
+})
+
 test("all action DB errors are redacted and no success/refresh is fabricated",async()=>{
  for(const [name,fields]of cases){
   const id=action(name)
-  const db=fixture({error:{message:"private integration token leak"}})
+  const db=fixture({error:{...(nativeMemberActionIds.includes(id)?{code:"P0001"}:{}),message:"private integration token leak"}})
   const response=await nativeWaveTwoActionResponse(post(id,fields),db.db,id)
-  assert.equal(response.status,422,id)
-  assert.deepEqual(await response.json(),{error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:"action_failed"})
+  assert.equal(response.status,uuidResult.has(name)||settingsResult.has(name)?409:422,id)
+  if(uuidResult.has(name)||settingsResult.has(name))assert.equal((await response.json()).code,"platform_operation_unknown")
+  else assert.deepEqual(await response.json(),{error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code:"action_failed"})
  }
 })
 test("CSV, JSON and forged multipart requests cannot bypass original CSRF/session/ID/validation",async()=>{
@@ -171,4 +215,153 @@ test("template application returns to the Office only for the fixed, known works
  assert.equal(originalWaveTwoCommand(id,form).redirectOnData,"/events")
  assert.equal(originalWaveTwoCommand(id,form).rpc,rpc)
  assert.equal(originalWaveTwoCommand(id,form).args.p_template,args.p_template)
+})
+
+test('template capture, template creation and configuration snapshot never claim an unconfirmed save',async()=>{
+ for(const [name,fields,rpc] of cases.slice(1,4))for(const data of [null,undefined,true,{},'incorrect',[]]){
+  const id=action(name),f=fixture({data})
+  const response=await nativeWaveTwoActionResponse(post(id,fields,{headers:{'Accept-Language':'en'}}),f.db,id)
+  assert.equal(response.status,409)
+  const payload=await response.json()
+  assert.equal(payload.code,'platform_operation_unknown')
+  assert.match(payload.error,/unconfirmed/)
+  assert.equal(payload.redirect,undefined)
+  assert.equal(payload.refresh,undefined)
+  assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+ }
+})
+test('template with a reversed or equal time range never starts a create',async()=>{
+ const [name,fields,rpc]=cases[3],id=action(name)
+ for(const end_at of [fields.start_at,'2026-11-24T18:00:00+02:00']){
+  const f=fixture({data:event})
+  const res=await nativeWaveTwoActionResponse(post(id,{...fields,end_at}),f.db,id)
+  assert.equal(res.status,422)
+  assert.equal(f.calls.some(call=>call[0]===rpc),false)
+ }
+})
+
+test("platform settings do not report success or replay without a confirmed void result",async()=>{
+ const translated={nl:/niet bevestigd/,fr:/pas confirmée/,en:/unconfirmed/,de:/nicht bestätigt/}
+ for(const [name,fields,rpc] of cases.filter(([name])=>settingsResult.has(name))){
+  const key=action(name)
+  for(const [locale,expected] of Object.entries(translated)){
+   const f=fixture({data:false})
+   const response=await nativeWaveTwoActionResponse(post(key,fields,{headers:{"Accept-Language":locale}}),f.db,key)
+   assert.equal(response.status,409)
+   const result=await response.json()
+   assert.equal(result.code,"platform_operation_unknown")
+   assert.match(result.error,expected)
+   assert.equal('refresh' in result,false)
+   assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
+  }
+  const f=fixture({data:null,error:{code:'P0001',message:'fixture'}})
+  const response=await nativeWaveTwoActionResponse(post(key,fields,{headers:{"Accept-Language":"en"}}),f.db,key)
+  assert.equal(response.status,422)
+  assert.match((await response.json()).error,/setting was rejected/)
+ }
+ const [name,fields]=cases[5]
+ const command=originalWaveTwoCommand(action(name),fd({...fields,channel:["push","push","in_app","push"]}))
+ assert.deepEqual(command.args.p_channels,["push","in_app"])
+})
+
+
+test("all four crew confirmation buttons reject ambiguous acknowledgements without refreshing",async()=>{
+ for(const [name,fields,rpc,args] of cases.slice(-4)){
+  const id=action(name)
+  const expected=rpc==="upt_acknowledge_personal_instruction"?item:null
+  const invalid=expected===null?[{},true,item]:[null,true,"00000000-0000-0000-0000-000000000000"]
+  for(const data of invalid){
+   const f=fixture({data})
+   const result=await nativeWaveTwoActionResponse(post(id,fields,{headers:{Cookie:"uptilldawn-language=en"}}),f.db,id)
+   assert.equal(result.status,409,id)
+   const body=await result.json()
+   assert.equal(body.code,"crew_confirmation_unconfirmed")
+   assert.match(body.error,/not confirmed/i)
+   assert.equal(body.refresh,undefined)
+   assert.deepEqual(f.calls,[["upt_is_approved",undefined],[rpc,args]])
+  }
+  for(const [lang,copy] of [['nl',/niet bevestigd/],['fr',/n’est pas confirmée/],['de',/nicht bestätigt/]]){
+   const f=fixture({data:invalid[0]})
+   const result=await nativeWaveTwoActionResponse(post(id,fields,{headers:{Cookie:"uptilldawn-language="+lang}}),f.db,id)
+   assert.equal(result.status,409,id)
+   assert.equal(result.headers.get("cache-control"),"private, no-store")
+   assert.match((await result.json()).error,copy)
+   assert.deepEqual(f.calls,[["upt_is_approved",undefined],[rpc,args]])
+  }
+ }
+})
+
+test("interrupted event template does not retry, refresh, or navigate to another section",async()=>{
+ const [name,fields,rpc]=cases.find(x=>x[0]==="platform.ts#applyEventTemplate")
+ const id=action(name),f=fixture(),controller=new AbortController(),base=f.db.rpc
+ let entered,release,signal,retry
+ const sent=new Promise(resolve=>{entered=resolve}), late=new Promise(resolve=>{release=resolve})
+ f.db.rpc=(method,args)=>{
+  if(method!==rpc)return base(method,args)
+  f.calls.push([method,args])
+  return {
+   retry(value){retry=value;return this},
+   abortSignal(value){signal=value;return this},
+   then(resolve,reject){entered();return late.then(resolve,reject)},
+  }
+ }
+ const pending=nativeWaveTwoActionResponse(post(id,{...fields,platform_origin:"administration"},{signal:controller.signal}),f.db,id)
+ await sent
+ controller.abort()
+ release({data:event,error:null})
+ const response=await pending,body=await response.json()
+ assert.equal(response.status,409)
+ assert.equal(body.code,"platform_operation_unknown")
+ assert.equal(body.refresh,undefined)
+ assert.equal(body.redirect,undefined)
+ assert.equal(retry,false)
+ assert.equal(signal?.aborted,true)
+ assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
+})
+
+for(const blocked of ["auth","approval","receipt"])test("single notification read has a bounded "+blocked+" and does not replay",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const id=action("uptilldawn.ts#markNotificationRead")
+ let release,active
+ const calls=[]
+ const hung=signal=>{active=signal;return new Promise(resolve=>{release=resolve})}
+ const db={
+  auth:{getUser:()=>blocked==="auth"?hung():Promise.resolve({data:{user:{id:u}},error:null})},
+  rpc:(name,args)=>{
+   calls.push([name,args])
+   const gate=name==="upt_is_approved",output={data:gate?true:null,error:null}
+   return {
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(signal){assert.ok(signal);return blocked===(gate?"approval":"receipt")?hung(signal):Promise.resolve(output)}
+   }
+  },
+ }
+ const response=nativeWaveTwoActionResponse(post(id,{notification_id:item}),db,id)
+ await new Promise(setImmediate)
+ assert.ok(release)
+ t.mock.timers.tick(blocked==="receipt"?8000:7000)
+ const unresolved=await response
+ assert.equal(unresolved.status,409)
+ assert.equal((await unresolved.json()).code,"crew_confirmation_unconfirmed")
+ if(active)assert.equal(active.aborted,true)
+ release(blocked==="auth"?{data:{user:{id:u}},error:null}:{data:blocked==="approval"?true:null,error:null})
+ await new Promise(setImmediate)
+ assert.deepEqual(calls,blocked==="auth"?[]:blocked==="approval"?[["upt_is_approved",undefined]]:
+  [["upt_is_approved",undefined],["upt_mark_notification_read",{p_notification:item}]])
+})
+
+test('Main rejects absent rollout percentages before mutation; explicit zero stays valid',async()=>{
+ const id=action('platform.ts#setFeatureRollout')
+ const base={feature_key:'test_feature',enabled:'on',audience:'staff'}
+ for(const fields of [base,{...base,rollout_percentage:''},{...base,rollout_percentage:'   '},
+  {...base,rollout_percentage:'100.5'},{...base,rollout_percentage:'101'}]){
+  const {db,calls}=fixture()
+  const response=await nativeWaveTwoActionResponse(post(id,fields),db,id)
+  assert.equal(response.status,422)
+  assert.equal(calls.some(c=>c[0]==='upt_set_feature_rollout'),false)
+ }
+ const {db,calls}=fixture()
+ const result=await nativeWaveTwoActionResponse(post(id,{...base,rollout_percentage:'0'}),db,id)
+ assert.equal(result.status,200)
+ assert.equal(calls.find(c=>c[0]==='upt_set_feature_rollout')[1].p_rollout_percentage,0)
 })

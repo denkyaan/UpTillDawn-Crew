@@ -10,7 +10,7 @@ test('God Mode is reachable only through the authenticated maker flow',async()=>
     readFile(new URL('../lib/maker-login.ts',import.meta.url),'utf8'),
     readFile(new URL('../app/maker-mode/page.tsx',import.meta.url),'utf8'),
     readFile(new URL('../lib/actions/god-mode.ts',import.meta.url),'utf8'),
-    readFile(new URL('../lib/actions/god-mode-login.ts',import.meta.url),'utf8'),
+    readFile(new URL('../app/god-mode/login/page.tsx',import.meta.url),'utf8'),
     readFile(new URL('../app/god-mode/setup/page.tsx',import.meta.url),'utf8'),
     readFile(new URL('../components/god-mode/god-mode-editor.tsx',import.meta.url),'utf8'),
     readFile(new URL('./sql/security-definer-surface.sql',import.meta.url),'utf8'),

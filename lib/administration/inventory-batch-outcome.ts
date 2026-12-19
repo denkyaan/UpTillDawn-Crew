@@ -1,8 +1,14 @@
 import {createHash} from 'node:crypto'
+import {withRequestDeadline} from '../request-deadline.ts'
 
 type Row={line:string;item:string;quantity:number}
 export type BulkReceiptState={ok:boolean;count:number;code:null|'invalid'|'rejected'|'denied'|'unknown'|'not_found'}
 type Result={data:unknown;error:unknown}
+type Read=PromiseLike<Result>&{retry?:(enabled:false)=>Read;abortSignal?:(signal:AbortSignal)=>PromiseLike<Result>}
+export function singleInventoryProofRead(query:Read,signal:AbortSignal){
+ const once=query.retry?.(false)??query
+ return once.abortSignal?.(signal)??once
+}
 const state=(code:BulkReceiptState['code'],count=0):BulkReceiptState=>({ok:code===null,count,code})
 const id=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
@@ -21,17 +27,29 @@ export function batchWriteOutcome(data:unknown,error:unknown,expected:number):Bu
  return state('unknown')
 }
 
+/** A missing acknowledgement does not prove a rolled-back stock booking.
+ * Make one cancellable attempt; only the separate read-only proof can confirm it afterward. */
+export async function confirmInventoryBatchPost(expected:number,write:()=>Read,signal?:AbortSignal):Promise<BulkReceiptState>{
+ try{
+  const {data,error}=await withRequestDeadline(6000,attempt=>singleInventoryProofRead(write(),attempt),signal)
+  return batchWriteOutcome(data,error,expected)
+ }catch{return state('unknown')}
+}
+
 export async function inspectInventoryBatch(
  request:string,document:string,rows:readonly Row[],actor:string,
- readLines:(ids:string[],document:string)=>PromiseLike<Result>,
- readReceipts:(ids:string[],actor:string)=>PromiseLike<Result>,
+ readLines:(ids:string[],document:string,signal:AbortSignal)=>PromiseLike<Result>,
+ readReceipts:(ids:string[],actor:string,signal:AbortSignal)=>PromiseLike<Result>,
+ signal?:AbortSignal,
 ):Promise<BulkReceiptState>{
  if(!id.test(request)||!id.test(document)||!id.test(actor)||rows.length<1||rows.length>50)return state('unknown')
  const ids=rows.map(row=>row.line.toLowerCase())
  if(new Set(ids).size!==rows.length)return state('unknown')
  const expected=new Map(rows.map(row=>[inventoryBatchRowRequest(request,row.line,row.item),row]))
  try{
-  const [lines,receipts]=await Promise.all([readLines(ids,document),readReceipts([...expected.keys()],actor)])
+  const [lines,receipts]=await withRequestDeadline(6000,connection=>Promise.all([
+   readLines(ids,document,connection),readReceipts([...expected.keys()],actor,connection),
+  ]),signal)
   if(lines.error||receipts.error||!Array.isArray(lines.data)||!Array.isArray(receipts.data))return state('unknown')
   const seen=new Set<string>()
   for(const row of lines.data){

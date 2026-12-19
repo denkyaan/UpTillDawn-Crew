@@ -67,6 +67,7 @@ try{
      assert.ok(docs.some(x=>x.storage_path==='fixture-event/'+key),'only a confirmed, scoped document can be signed')
      opened.push(key)
      if(key==='held.pdf'&&phase==='held-link')return
+     if(key==='held.pdf'&&phase==='unavailable')return r.fulfill({status:503,json:{message:'unavailable'},headers})
      if(key==='held.pdf'&&phase==='denied')return r.fulfill({status:403,json:{message:'restricted'},headers})
      return r.fulfill({json:{signedURL:'/object/sign/work-media/fixture-event/'+key+'?token=loopback-fixture'},headers})
     }
@@ -81,7 +82,7 @@ try{
      key==='events'?[selected]:key==='event_documents'?docs:
      key==='responsible_assignments'?[]:key==='shifts'?[{event_id:event,workplace_id:workplace,scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2099-01-01T00:00:00Z',work_sessions:[]}]:
      key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture assigned workplace',is_active:true}]:
-     key==='inventory_items'?[{id:'controlled-material',event_id:event,workplace_id:workplace,name:'Fixture available material',category:'other',item_kind:testMaterialLabels?'asset':'stock',total_quantity:testMaterialLabels?5:3,available_quantity:3,issued_quantity:0,damaged_quantity:testMaterialLabels?1:0,missing_quantity:testMaterialLabels?1:0}]:
+     key==='inventory_items'?[{id:'controlled-material',event_id:event,workplace_id:workplace,name:'Fixture available material',category:'other',item_kind:testMaterialLabels?'asset':'consumable',total_quantity:testMaterialLabels?5:3,available_quantity:3,issued_quantity:0,damaged_quantity:testMaterialLabels?1:0,missing_quantity:testMaterialLabels?1:0}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     if(key==='events')headers['content-range']='0-0/1'
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
@@ -201,6 +202,16 @@ try{
    await held.locator('a[target="_blank"]').waitFor()
    assert.match(await held.locator('a[target="_blank"]').getAttribute('href'),/^http:\/\/127\.0\.0\.1:54321\/storage\/v1\/object\/sign\/work-media\/fixture-event\/held\.pdf\?token=loopback-fixture$/)
    assert.equal(await linkRetry.count(),0)
+   assert.equal(page.url(),target)
+   phase='unavailable'
+   await page.reload({waitUntil:'domcontentloaded'})
+   await ready.locator('a[target="_blank"]').waitFor()
+   assert.equal(await held.locator('a[target="_blank"]').count(),0)
+   await linkRetry.waitFor({timeout:3000})
+   await held.getByText(heldCopy,{exact:true}).waitFor()
+   phase='available'
+   await click(linkRetry)
+   await held.locator('a[target="_blank"]').waitFor()
    assert.equal(page.url(),target)
    phase='denied'
    await page.reload({waitUntil:'domcontentloaded'})

@@ -3,6 +3,7 @@
 import {useEffect,useState,useSyncExternalStore} from "react"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT} from "@/lib/locale-preferences"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {integrationFields,type IntegrationProvider,type IntegrationSummary} from "@/lib/administration/integration-credentials"
 
 const names={sumup:"SumUp",documenso:"Documenso",banking:"Ponto",weeztix:"Weeztix",peppol:"Billit / Peppol"} as const
@@ -22,8 +23,29 @@ const copy={
 type AuditEvent={provider:IntegrationProvider;action:"connected"|"updated"|"disconnected";actor_name:string;occurred_at:string}
 type State={integrations:IntegrationSummary[];audit:AuditEvent[];secureStoreAvailable:boolean;weeztixOauthReady:boolean;weeztixOauthCallbackUrl:string|null}
 const endpoint="/api/administration/integrations"
+const recovery={
+ nl:["Opnieuw laden","Verbinding niet bevestigd.","De wijziging kon niet worden bevestigd. Laad de instellingen opnieuw."],
+ fr:["Actualiser","Connexion non confirmée.","Modification non confirmée. Actualisez les paramètres."],
+ en:["Reload","Connection not confirmed.","The change could not be confirmed. Reload the settings."],
+ de:["Neu laden","Verbindung nicht bestätigt.","Die Änderung konnte nicht bestätigt werden. Lade die Einstellungen neu."],
+} as const
+async function readState(signal?:AbortSignal):Promise<State>{
+ return withRequestDeadline(8_000,async requestSignal=>{
+  const response=await fetch(endpoint,{cache:"no-store",signal:requestSignal})
+  if(!response.ok)throw Error("unavailable")
+  const data:unknown=await response.json()
+  if(!data||typeof data!=="object"||!("integrations" in data)||!Array.isArray(data.integrations)||
+     !("audit" in data)||!Array.isArray(data.audit)||
+     !("secureStoreAvailable" in data)||typeof data.secureStoreAvailable!=="boolean"||
+     !("weeztixOauthReady" in data)||typeof data.weeztixOauthReady!=="boolean"||
+     !("weeztixOauthCallbackUrl" in data)||(data.weeztixOauthCallbackUrl!==null&&typeof data.weeztixOauthCallbackUrl!=="string"))
+   throw Error("unavailable")
+  return data as State
+ },signal)
+}
+
 const defaults:Record<string,string>={DOCUMENSO_BASE_URL:"https://app.documenso.com",WEEZTIX_SCANNING_ENABLED:"false"}
-const errorCodes={general:"unavailable",invalid:"invalid",missingKey:"keyMissing",denied:"forbidden"} as const
+const errorCodes={general:"unavailable",invalid:"invalid",missingKey:"keyMissing",denied:"forbidden",unconfirmed:"unknown"} as const
 function subscribeLocation(){return ()=>{}}
 function readOAuthResult(){return new URLSearchParams(window.location.search).get("weeztix_oauth")}
 function serverOAuthResult(){return null}
@@ -38,35 +60,37 @@ export function IntegrationCredentialManager({initialLocale,provider,events=[]}:
  const [notice,setNotice]=useState("")
  const [error,setError]=useState("")
  useEffect(()=>{const apply=()=>setLocale(activeUiLocale());apply();window.addEventListener(LANGUAGE_APPLIED_EVENT,apply);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,apply)},[])
+ const [reloading,setReloading]=useState(false)
  useEffect(()=>{
   const controller=new AbortController()
-  fetch(endpoint,{cache:"no-store",signal:controller.signal}).then(async r=>{
-   if(!r.ok)throw Error("error")
-   const body:unknown=await r.json()
-   if(!body||typeof body!=="object"||!("integrations" in body)||!Array.isArray(body.integrations))throw Error("error")
-   if(!controller.signal.aborted)setState({integrations:body.integrations as IntegrationSummary[],audit:"audit" in body&&Array.isArray(body.audit)?body.audit as AuditEvent[]:[],secureStoreAvailable:"secureStoreAvailable" in body&&body.secureStoreAvailable===true,weeztixOauthReady:"weeztixOauthReady" in body&&body.weeztixOauthReady===true,weeztixOauthCallbackUrl:"weeztixOauthCallbackUrl" in body&&typeof body.weeztixOauthCallbackUrl==="string"?body.weeztixOauthCallbackUrl:null})
-  }).catch(()=>{if(!controller.signal.aborted)setError("unavailable")})
+  readState(controller.signal).then(result=>{if(!controller.signal.aborted)setState(result)})
+   .catch(()=>{if(!controller.signal.aborted)setError("unavailable")})
   return()=>controller.abort()
  },[])
  async function refresh(){
-  const response=await fetch(endpoint,{cache:"no-store"})
-  if(!response.ok)throw Error("unavailable")
-  const result:unknown=await response.json()
-  if(!result||typeof result!=="object"||!("integrations" in result)||!Array.isArray(result.integrations))throw Error("unavailable")
-  setState({integrations:result.integrations as IntegrationSummary[],audit:"audit" in result&&Array.isArray(result.audit)?result.audit as AuditEvent[]:[],secureStoreAvailable:"secureStoreAvailable" in result&&result.secureStoreAvailable===true,weeztixOauthReady:"weeztixOauthReady" in result&&result.weeztixOauthReady===true,weeztixOauthCallbackUrl:"weeztixOauthCallbackUrl" in result&&typeof result.weeztixOauthCallbackUrl==="string"?result.weeztixOauthCallbackUrl:null})
+  setReloading(true)
+  try{setState(await readState());setError("")}
+  catch{setState(null);setError("unavailable")}
+  finally{setReloading(false)}
  }
  async function perform(method:"POST"|"DELETE"){
-  if(busy)return
+  if(busy||reloading||!state?.secureStoreAvailable)return
   setBusy(true);setError("");setNotice("")
   try{
    const body=method==="POST"?{provider,credentials:Object.fromEntries(integrationFields[provider].map(k=>[k,fields[k]??defaults[k]??""]))}:{provider}
-   const response=await fetch(endpoint,{method,headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",body:JSON.stringify(body)})
+   const {response,detail}=await withRequestDeadline(12_000,async signal=>{
+    const response=await fetch(endpoint,{method,headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",body:JSON.stringify(body),signal})
+    return {response,detail:await response.json().catch(()=>null) as unknown}
+   })
+   if(response.status>=500&&(!detail||typeof detail!=="object"||!("error" in detail)||detail.error!=="integration_master_key_unavailable"))
+    throw Error("unknown")
    if(!response.ok){
-    const detail:unknown=await response.json().catch(()=>null)
     const code=detail&&typeof detail==="object"&&"error" in detail?String(detail.error):"unavailable"
     setError(code==="invalid_credentials"?errorCodes.invalid:code==="integration_master_key_unavailable"?errorCodes.missingKey:response.status===403?errorCodes.denied:errorCodes.general)
     return
    }
+   if(!detail||typeof detail!=="object"||!("ok" in detail)||detail.ok!==true||
+     !("configured" in detail)||detail.configured!==(method==="POST"))throw Error("unknown")
    setFields({});setConfirm(false);setNotice(method==="POST"?"saved":"removed")
    // Notify the existing read-only connection checker after a successful server save.
    // No credentials or provider responses are exposed through this client event.
@@ -76,18 +100,19 @@ export function IntegrationCredentialManager({initialLocale,provider,events=[]}:
     }))
    }
    await refresh()
-  }catch{setError("unavailable")}finally{setBusy(false)}
+  }catch{setState(null);setConfirm(false);setError(errorCodes.unconfirmed)}finally{setBusy(false)}
  }
- const t=copy[locale],entries=state?.integrations??[]
+ const t=copy[locale],entries=state?.integrations??[],[reload,unconfirmed,unknown]=recovery[locale]
  const oauthMessage=oauthResult==="connected"?t.oauthSaved:oauthResult==="expired"?t.oauthExpiry:oauthResult==="denied"?t.oauthDeclined:oauthResult==="failed"?t.oauthFailed:null
  const entry=entries.find(x=>x.provider===provider)
- const textOf=(code:string)=>({saved:t.saved,removed:t.removed,keyMissing:t.keyMissing,invalid:t.invalid,forbidden:t.forbidden} as Record<string,string>)[code]??t.unavailable
+ const audit=state?.audit.filter(row=>row.provider===provider)??[]
+ const textOf=(code:string)=>({saved:t.saved,removed:t.removed,keyMissing:t.keyMissing,invalid:t.invalid,forbidden:t.forbidden,unknown} as Record<string,string>)[code]??t.unavailable
  return <section className="mt-4 space-y-3 rounded-xl border p-4" aria-label={t.title}>
   <h3 className="font-semibold">{names[provider]} · {t.title}</h3>
   <p className="text-xs text-muted-foreground">{t.intro}</p>
-  <p className="text-xs font-semibold">{entry?t.configured:t.missing}</p>
+  <p className="text-xs font-semibold">{entry?t.configured:state?t.missing:unconfirmed}</p>
   {entry&&<p className="text-xs text-muted-foreground">{t.last}: {new Date(entry.updated_at).toLocaleString(locale)}</p>}
-  {!state?.secureStoreAvailable&&<p className="text-xs text-amber-600" role="status">{t.keyMissing}</p>}
+  {state?.secureStoreAvailable===false&&<p className="text-xs text-amber-600" role="status">{t.keyMissing}</p>}
   <form className="space-y-3" autoComplete="off" onSubmit={e=>{e.preventDefault();void perform("POST")}}>
    {integrationFields[provider].map(key=>key==="WEEZTIX_SCANNING_ENABLED"?
     <label key={key} className="flex min-h-11 items-center gap-3 text-sm">
@@ -103,7 +128,7 @@ export function IntegrationCredentialManager({initialLocale,provider,events=[]}:
     <input type={key==="DOCUMENSO_BASE_URL"||key==="WEEZTIX_ACTIVE_EVENT_ID"||key==="SUMUP_MERCHANT_CODE"||key==="PONTO_CLIENT_ID"||key==="BILLIT_SANDBOX_PARTY_ID"||key==="WEEZTIX_CLIENT_ID"?"text":"password"} className="mt-1 w-full min-h-11 rounded-lg border bg-background px-3" required={provider!=="weeztix"||key==="WEEZTIX_ACTIVE_EVENT_ID"} minLength={key==="WEEZTIX_ACCESS_TOKEN"||key==="WEEZTIX_CLIENT_ID"||key==="WEEZTIX_CLIENT_SECRET"?0:3} maxLength={4096} autoComplete="off" spellCheck={false} value={fields[key]??defaults[key]??""} onChange={e=>setFields(old=>({...old,[key]:e.target.value}))}/>}
    </label>)}
    <div className="flex flex-wrap gap-2">
-    <button type="submit" disabled={busy||!state?.secureStoreAvailable} className="min-h-11 rounded-lg bg-violet-700 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.busy:t.save}</button>
+    <button type="submit" disabled={busy||reloading||!state?.secureStoreAvailable} className="min-h-11 rounded-lg bg-violet-700 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy?t.busy:t.save}</button>
     {entry&&!confirm&&<button type="button" disabled={busy} onClick={()=>setConfirm(true)} className="min-h-11 rounded-lg border px-4 py-2 font-semibold">{t.remove}</button>}
     {entry&&confirm&&<>
      <button type="button" disabled={busy} onClick={()=>void perform("DELETE")} className="min-h-11 rounded-lg border border-red-600 px-4 py-2 font-semibold text-red-600">{t.confirm}</button>
@@ -121,12 +146,13 @@ export function IntegrationCredentialManager({initialLocale,provider,events=[]}:
   </section>}
   {notice&&<p role="status" className="text-sm text-green-600">{textOf(notice)}</p>}
   {error&&<p role="alert" className="text-sm text-red-600">{textOf(error)}</p>}
+  {(!state&&error)&&<button type="button" disabled={busy||reloading} onClick={()=>void refresh()} className="min-h-11 rounded-lg border px-4 py-2">{reload}</button>}
   <p className="text-xs text-muted-foreground">{t.warning}</p>
   <details className="rounded-lg border p-3">
    <summary className="cursor-pointer text-sm font-semibold">{t.auditTitle}</summary>
-   {state?.audit.length?
+   {state===null?<p className="mt-2 text-xs text-muted-foreground">{unconfirmed}</p>:audit.length?
     <ol className="mt-2 divide-y">
-     {state.audit.filter(row=>row.provider===provider).map((row,index)=><li key={row.provider+row.occurred_at+index} className="py-2 text-xs">
+     {audit.map((row,index)=><li key={row.provider+row.occurred_at+index} className="py-2 text-xs">
       <strong>{names[row.provider]}</strong> · {row.action==="connected"?t.auditConnected:row.action==="updated"?t.auditUpdated:t.auditDisconnected}
       {" · "}{new Date(row.occurred_at).toLocaleString(locale)} · {t.auditBy} {row.actor_name}
      </li>)}

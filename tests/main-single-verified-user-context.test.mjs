@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs'
 const migration=readFileSync('supabase/migrations/20261117175500_single_verified_session_context.sql','utf8')
 const actions=readFileSync('lib/actions/auth.ts','utf8')
 const middleware=readFileSync('lib/supabase/middleware.ts','utf8')
-const context=actions.slice(actions.indexOf('export const getCurrentUser = cache('),actions.indexOf('export async function verifyAdminSettingsCode'))
+const context=actions.slice(actions.indexOf('export const getCurrentUser = cache('))
 
 test('composed identity is a single invoker RPC which scopes every field to signed JWT auth.uid',()=>{
  assert.match(migration,/create or replace function public\.upt_current_session_context\(\)/i)
