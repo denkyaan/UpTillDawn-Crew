@@ -287,14 +287,13 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
     <section className="grid gap-5 xl:grid-cols-2">
       <article className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('rollouts').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('rollouts').description}</p></div>
-        {(featuresResult.data||[]).map(feature=><form key={feature.feature_key} action={setFeatureRollout} className="grid gap-2 rounded-xl border p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+        {(featuresResult.data||[]).map(feature=><ConfirmedWriteForm key={feature.feature_key} createAction={setFeatureRollout} messages={settingsMessages} timeoutMs={16_000} keepValues className="grid gap-2 rounded-xl border p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]" submitLabel="OPSLAAN" submitClassName="rounded-xl border px-3 py-2 font-bold">
           <input type="hidden" name="feature_key" value={feature.feature_key}/><div><b>{feature.feature_key}</b><p className="text-xs text-muted-foreground">{feature.notes||'Geen notitie'}</p></div>
           <select name="audience" defaultValue={feature.audience} className={input}><option value="all">all</option><option value="admin">admin</option><option value="responsible">responsible</option><option value="staff">staff</option></select>
-          <input name="rollout_percentage" type="number" min="0" max="100" defaultValue={feature.rollout_percentage} className={input+' w-24'}/>
+          <input name="rollout_percentage" type="number" min="0" max="100" required aria-label={{nl:"Uitrolpercentage",fr:"Pourcentage de déploiement",en:"Rollout percentage",de:"Rollout-Prozentsatz"}[locale]} defaultValue={feature.rollout_percentage} className={input+' w-24'}/>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="enabled" defaultChecked={feature.enabled}/> Actief</label>
           <input name="notes" defaultValue={feature.notes||''} placeholder="Notitie" className={input}/>
-          <button className="rounded-xl border px-3 py-2 font-bold">OPSLAAN</button>
-        </form>)}
+        </ConfirmedWriteForm>)}
       </article>
 
       <article className="space-y-3 rounded-2xl border p-4">

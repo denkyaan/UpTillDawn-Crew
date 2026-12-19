@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {decode,encode as encodeWire} from '../../lib/migration/wire.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 let origin
@@ -20,6 +21,7 @@ const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
 const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
 const locales=['nl','en','fr','de']
 const badgeOnly=process.env.UPT_PLATFORM_AUTOMATION_BADGE_ONLY==='1'
+const rolloutOnly=process.env.UPT_PLATFORM_ROLLOUT_ONLY==='1'
 const formsOnly=process.env.UPT_PLATFORM_SAVE_FORMS_ONLY==='1'
 const qrOnly=process.env.UPT_PLATFORM_QR_FORM_ONLY==='1'
 const reportOnly=process.env.UPT_PLATFORM_REPORT_RECEIPTS_ONLY==='1'
@@ -41,8 +43,8 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
-const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:badgeOnly?'platform-automation-badge-localization':'platform-asset-pagination-recovery',
+const evidence=['1','all'].includes(process.env.UPT_LOCAL_ROUTE_SOURCE_MAP)?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:badgeOnly?'platform-automation-badge-localization':rolloutOnly?'platform-rollout-validation':'platform-asset-pagination-recovery',
  tracked:badgeOnly?['components/admin/automation-manager.tsx']:['components/admin/platform-workspace.tsx','components/admin/retry-platform-asset-page.tsx'],
 }):null
 let browser
@@ -68,8 +70,8 @@ try{
     let overviewStage='blocked'
     let failPage=false,healthyRule=false,reportUnavailable=reportOnly,failedCenter=liveOnly
     const centerReads=[]
-    const reportWrites=[],formWrites=[],qrRequests=[]
-    let qrStatus='reject'
+    const reportWrites=[],formWrites=[],qrRequests=[],rolloutWrites=[]
+    let qrStatus='reject',rolloutResponse='reject'
     let assetKnown=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -83,6 +85,16 @@ try{
       qrRequests.push(body)
       if(qrStatus==='reject')return r.fulfill({status:422,json:{code:'qr_registration_rejected',error:'Synthetic rejected'}})
       return // no response ever arrives; don't replay the request
+     }
+     if(rolloutOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
+      assert.equal(method,'POST')
+      assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/platform.ts#setFeatureRollout')
+      const body=await new Response(r.request().postDataBuffer(),{headers:{'content-type':r.request().headers()['content-type']}}).formData()
+      const [input]=decode(JSON.parse(body.get('_args')),body)
+      rolloutWrites.push(Object.fromEntries(input))
+      if(rolloutResponse==='unknown')return r.fulfill({status:409,json:{code:'platform_operation_unknown',error:'Synthetic unconfirmed'}})
+      if(rolloutResponse==='saved')return r.fulfill({json:{value:encodeWire({saved:true},new FormData()),refresh:true}})
+      return r.fulfill({status:422,json:{code:'platform_operation_rejected',error:'Synthetic rejected'}})
      }
      if(formsOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
       assert.equal(method,'POST')
@@ -139,6 +151,7 @@ try{
       loc.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_can_manage_administration'].includes(key)?true:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
+      key==='feature_rollouts'&&rolloutOnly?[{feature_key:'test_feature',audience:'staff',enabled:true,rollout_percentage:70,notes:'Fixture only'}]:
       key==='automation_rules'&&badgeOnly?[{...badgeRule,last_run_at:healthyRule?new Date().toISOString():null}]:
       key==='upt_admin_personnel_details_v2'&&formsOnly?[{...actor,full_name:'Synthetic Crew'}]:
       key==='inventory_items'?Array.from({length:21},(_,i)=>({id:'asset-'+i,event_id:two,workplace_id:workplace,name:'Synthetic Asset '+String(i+1).padStart(2,'0'),maintenance_due_at:null,available_quantity:1,total_quantity:1,reorder_threshold:0})).slice(offset,offset+limit):
@@ -152,6 +165,55 @@ try{
     const page=await ctx.newPage()
     page.setDefaultTimeout(7500)
     await evidence?.start(page)
+    if(rolloutOnly){
+     const label={nl:'Uitrolpercentage',fr:'Pourcentage de déploiement',en:'Rollout percentage',de:'Rollout-Prozentsatz'}[locale]
+     for(const path of ['/admin/platform','/portals/administration/modules/settings?platform=1']){
+      const href=origin+path
+      const prior=rolloutWrites.length
+      await page.goto(href,{waitUntil:'domcontentloaded'})
+      const percentage=page.getByRole('spinbutton',{name:label,exact:true})
+      const form=page.locator('form').filter({has:percentage})
+      const button=form.locator('button[type=submit]')
+      const submit=()=>mobile?button.tap():button.click()
+      const [rejected,confirmed,unknown]={
+       nl:['De instelling is geweigerd.','Wijziging bevestigd.','De wijziging is niet bevestigd.'],
+       fr:['Le paramètre a été refusé.','Modification confirmée.','La modification n’est pas confirmée.'],
+       en:['The setting was rejected.','Change confirmed.','The change is unconfirmed.'],
+       de:['Die Einstellung wurde abgelehnt.','Änderung bestätigt.','Die Änderung ist nicht bestätigt.'],
+      }[locale]
+      assert.equal(await percentage.inputValue(),'70')
+      await percentage.fill('')
+      await submit()
+      assert.equal(await percentage.evaluate(el=>el.validity.valueMissing),true)
+      assert.equal(rolloutWrites.length,prior)
+      rolloutResponse='reject'
+      await percentage.fill('0')
+      await submit()
+      await form.getByRole('alert').filter({hasText:rejected}).waitFor()
+      assert.equal(rolloutWrites.length,prior+1)
+      assert.equal(rolloutWrites.at(-1).rollout_percentage,'0')
+      assert.equal(rolloutWrites.at(-1).feature_key,'test_feature')
+      assert.equal(await percentage.inputValue(),'0')
+      rolloutResponse='saved'
+      await submit()
+      await form.getByRole('status').filter({hasText:confirmed}).waitFor()
+      assert.equal(rolloutWrites.length,prior+2)
+      assert.equal(rolloutWrites.at(-1).rollout_percentage,'0')
+      rolloutResponse='unknown'
+      await percentage.fill('15')
+      await submit()
+      await form.getByRole('alert').filter({hasText:unknown}).waitFor()
+      assert.equal(await percentage.inputValue(),'15')
+      assert.equal(await button.isDisabled(),true)
+      await form.evaluate(el=>el.requestSubmit())
+      assert.equal(rolloutWrites.length,prior+3)
+      assert.equal(page.url(),href)
+      console.log('PASS rollout validates input and distinguishes confirmed, rejected and unconfirmed saves',locale,mobile?'mobile':'desktop',path)
+     }
+     assert.deepEqual(unexpectedWrites,[])
+     await evidence?.finish(page)
+     return
+    }
     if(overviewOnly){
      const copy={
       nl:['Niet alle platformgegevens konden worden geladen.','Overzicht opnieuw laden'],

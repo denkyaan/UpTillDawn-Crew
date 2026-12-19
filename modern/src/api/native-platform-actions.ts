@@ -1,3 +1,4 @@
+import {featureRolloutPercentage} from '../../../lib/administration/platform-settings-input.ts'
 import {confirmCrewAction,isCrewConfirmationRpc,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from "../../../lib/crew/crew-confirmation-receipt.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
@@ -58,7 +59,7 @@ export function originalWaveTwoCommand(id:NativeWaveTwoActionId,fd:FormData):Com
     p_feature_key:text(1,120).parse(fd.get("feature_key")),
     p_enabled:fd.get("enabled")==="on",
     p_audience:z.enum(["all","admin","responsible","staff"]).parse(fd.get("audience")),
-    p_rollout_percentage:int(0,100).parse(fd.get("rollout_percentage")),
+    p_rollout_percentage:featureRolloutPercentage.parse(fd.get("rollout_percentage")),
     p_notes:trimmed(fd,"notes",1000)
    }}
   case "lib/actions/platform.ts#snapshotPlatformConfiguration":
@@ -161,7 +162,8 @@ export async function nativeWaveTwoActionResponse(
   if(isPlatformOperation(command.rpc)){
    await platformOperationReceipt(command.rpc,null,signal=>platformRpcOnce(db,command.rpc,command.args,signal),undefined,request.signal)
    if(command.redirectOnData)return Response.json({redirect:command.redirectOnData},{headers:noStore})
-   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
+   const receipt=command.rpc==="upt_set_feature_rollout"?{saved:true}:undefined
+   return Response.json({value:encode(receipt,new FormData()),refresh:true},{headers:noStore})
   }
   if(isCrewConfirmationRpc(command.rpc)){
    const saved=await confirmCrewAction(command.rpc,signal=>notificationRead?

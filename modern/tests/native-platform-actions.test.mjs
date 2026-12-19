@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import app from "../src/api/worker.ts"
-import {encode} from "../../lib/migration/wire.ts"
+import {decode,encode} from "../../lib/migration/wire.ts"
 import {nativeWaveTwoAllowed,nativeWaveTwoActionIds,nativePlatformAdminActionIds,
  nativeMemberActionIds,originalWaveTwoCommand,nativeWaveTwoActionResponse} from "../src/api/native-platform-actions.ts"
 
@@ -76,7 +76,11 @@ test("7 admin and 4 member actions verify original approved role and signed user
   const id=action(name),f=fixture({data:uuidResult.has(name)||rpc==="upt_acknowledge_personal_instruction"?event:rpc==="upt_sync_workplace_catalog_to_event"?{workplaces:0,items:0}:null})
   const result=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
   assert.equal(result.status,200,id)
-  assert.deepEqual(await result.json(),name==="platform.ts#applyEventTemplate"?{redirect:"/events"}:{value:["undefined"],refresh:true},id)
+  const json=await result.json()
+  if(name==="platform.ts#setFeatureRollout"){
+   assert.deepEqual(decode(json.value,new FormData()),{saved:true},id)
+   assert.equal(json.refresh,true)
+  }else assert.deepEqual(json,name==="platform.ts#applyEventTemplate"?{redirect:"/events"}:{value:["undefined"],refresh:true},id)
   assert.equal(result.headers.get("cache-control"),"private, no-store")
   assert.deepEqual(f.calls,[
    ["upt_is_approved",undefined],
@@ -344,4 +348,20 @@ for(const blocked of ["auth","approval","receipt"])test("single notification rea
  await new Promise(setImmediate)
  assert.deepEqual(calls,blocked==="auth"?[]:blocked==="approval"?[["upt_is_approved",undefined]]:
   [["upt_is_approved",undefined],["upt_mark_notification_read",{p_notification:item}]])
+})
+
+test('Main rejects absent rollout percentages before mutation; explicit zero stays valid',async()=>{
+ const id=action('platform.ts#setFeatureRollout')
+ const base={feature_key:'test_feature',enabled:'on',audience:'staff'}
+ for(const fields of [base,{...base,rollout_percentage:''},{...base,rollout_percentage:'   '},
+  {...base,rollout_percentage:'100.5'},{...base,rollout_percentage:'101'}]){
+  const {db,calls}=fixture()
+  const response=await nativeWaveTwoActionResponse(post(id,fields),db,id)
+  assert.equal(response.status,422)
+  assert.equal(calls.some(c=>c[0]==='upt_set_feature_rollout'),false)
+ }
+ const {db,calls}=fixture()
+ const result=await nativeWaveTwoActionResponse(post(id,{...base,rollout_percentage:'0'}),db,id)
+ assert.equal(result.status,200)
+ assert.equal(calls.find(c=>c[0]==='upt_set_feature_rollout')[1].p_rollout_percentage,0)
 })

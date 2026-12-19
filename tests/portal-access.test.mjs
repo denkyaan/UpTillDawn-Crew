@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { accessiblePortals, canOpenPortal, promotionNotificationHref, safeNotificationPath } from "../lib/portal-access.ts"
+import { accessiblePortals, canOpenPortal, promotionNotificationHref, resolveVisiblePortals, safeNotificationPath } from "../lib/portal-access.ts"
 
 const account = { approved: true, blocked: false }
 const grants = [
@@ -45,4 +45,18 @@ test("promotion notification destinations stay in the promotion portal", () => {
   for (const route of [null, "", "/tasks", "/admin", "/portals/administration", root + "/archive", root + "/tasks/old"]) {
     assert.equal(promotionNotificationHref(route), null)
   }
+})
+
+test("assignment lookup outage keeps verified primary access, but not unconfirmed delegation", async () => {
+  for (const load of [
+    async () => { throw Error("database response lost") },
+    async () => ({ data: grants, error: Error("availability unconfirmed") }),
+    async () => ({ data: { portal: "promotion" }, error: null }),
+  ]) {
+    const identity = { ...account, isOwner: false, realIsAdmin: false }
+    assert.deepEqual(await resolveVisiblePortals(load, { ...identity, role: "staff" }), ["events"])
+    assert.deepEqual(await resolveVisiblePortals(load, { ...identity, role: "promoter" }), [])
+  }
+  assert.deepEqual(await resolveVisiblePortals(async () => ({ data: grants, error: null }),
+    { ...account, isOwner: false, realIsAdmin: false, role: "staff" }), ["events", "promotion"])
 })

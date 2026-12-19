@@ -2,6 +2,7 @@
 
 import {registerOperationalQr,QrRegistrationFailure,type QrCreateRpc} from '@/lib/qr-resource-registration'
 import {confirmPlatformInsert,platformOperationReceipt,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
+import {featureRolloutPercentage} from '../administration/platform-settings-input.ts'
 import {salesEuroToCents} from '@/lib/sales/euro-amount'
 import {assetMaintenanceTimestamp} from '@/lib/administration/asset-maintenance-clock'
 import { revalidatePath } from '@/lib/save-success'
@@ -128,11 +129,12 @@ export async function setFeatureRollout(fd:FormData){
     p_feature_key:z.string().trim().min(1).max(120).parse(fd.get('feature_key')),
     p_enabled:fd.get('enabled')==='on',
     p_audience:z.enum(['all','admin','responsible','staff']).parse(fd.get('audience')),
-    p_rollout_percentage:z.coerce.number().int().min(0).max(100).parse(fd.get('rollout_percentage')),
+    p_rollout_percentage:featureRolloutPercentage.parse(fd.get('rollout_percentage')),
     p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
   }
   await platformOperationReceipt('upt_set_feature_rollout',null,signal=>s.rpc('upt_set_feature_rollout',args).retry(false).abortSignal(signal))
   await refresh()
+  return {saved:true} as const
 }
 
 function withoutFalsePlatformSave(rpc:string,write:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>){

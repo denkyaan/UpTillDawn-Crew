@@ -133,6 +133,7 @@ try{
     assert.equal(page.url(),path)
     assert.equal(reads,0)
     assert.equal(writes,0)
+    await evidence?.finish(page)
     console.log('PASS signing readiness distinguishes unverified and missing certificate, then retries safely',locale,mobile?'mobile':'desktop')
     continue
    }

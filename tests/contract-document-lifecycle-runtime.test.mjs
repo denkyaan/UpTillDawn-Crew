@@ -190,6 +190,17 @@ test('verified archive round-trip is idempotent and rejects a missing or corrupt
  await assert.rejects(verify(),/integrity check failed/)
  blobs.set(archived.pdfPath,new Blob([pdf.slice(0,-6)]))
  await assert.rejects(verify(),/PDF invalid or incomplete/)
+ // Storage can return a complete record with a manifest for another
+ // contract; verification must still bind the metadata to this draft.
+ blobs.set(archived.pdfPath,new Blob([pdf]))
+ const parsed=JSON.parse(await blobs.get(archived.manifestPath).text())
+ const wrongManifest=new TextEncoder().encode(JSON.stringify({...parsed,reference:parsed.reference.replace('v3','v4')}))
+ const manifestPath=archived.manifestPath.replace(/evidence-[0-9a-f]{64}\.json$/,'evidence-'+hash(wrongManifest)+'.json')
+ assert.notEqual(manifestPath,archived.manifestPath)
+ blobs.set(manifestPath,new Blob([wrongManifest]))
+ await assert.rejects(verify({manifestPath}),/manifest mismatch/)
+ assert.deepEqual((await verify()).pdf,pdf)
+
 })
 
 function fixtureArtistApproval(calls,replies){

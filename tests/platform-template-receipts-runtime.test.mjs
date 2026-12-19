@@ -154,3 +154,17 @@ test('asset metadata submits once and refreshes only on a confirmed void respons
  await assert.rejects(actions.updateAssetMetadata(input({...fields,unit_cost:'2,005'})))
  assert.ok(!invalid.calls.some(c=>c[0]==='upt_update_inventory_asset_form'))
 })
+
+test('feature rollout requires an explicitly entered percentage; zero remains valid',async()=>{
+ const base={feature_key:'test_feature',enabled:'on',audience:'staff'}
+ for(const fields of [base,{...base,rollout_percentage:''},{...base,rollout_percentage:'   '},
+  {...base,rollout_percentage:'100.5'},{...base,rollout_percentage:'101'}]){
+  const f=setup({data:null})
+  await assert.rejects(actions.setFeatureRollout(input(fields)))
+  assert.equal(f.calls.some(c=>c[0]==='upt_set_feature_rollout'),false)
+  assert.deepEqual(f.paths,[])
+ }
+ const f=setup({data:null})
+ assert.deepEqual(await actions.setFeatureRollout(input({...base,rollout_percentage:'0'})),{saved:true})
+ assert.equal(f.calls.find(c=>c[0]==='upt_set_feature_rollout')[1].p_rollout_percentage,0)
+})
