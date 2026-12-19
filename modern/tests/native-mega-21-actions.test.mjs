@@ -66,7 +66,7 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert,roleSignals}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
@@ -93,6 +93,12 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
   auth:{getUser:async()=>({data:{user:auth?{id:user}:null},error:null})},
   rpc:(name,args)=>{
    calls.push(["rpc",name,args])
+   if(name==="upt_admin_set_personnel_roles_if_current"&&roleSignals){
+    return {retry(value){
+     assert.equal(value,false)
+     return {abortSignal(signal){roleSignals.push(signal);return new Promise(()=>{})}}
+    }}
+   }
    if(name==="upt_create_qr_resource"){
     const reply=Object.hasOwn(rpcResults,name)?rpcResults[name]:{data:"a".repeat(20),error}
     return {retry(enabled){
@@ -783,3 +789,24 @@ for(const scenario of ["confirmed","confirmed-empty","interrupted"]){
   assert.equal(calls.filter(x=>x[1]===rpc).length,0)
  })
 }
+
+
+test("signed role-save disconnect yields an unconfirmed receipt and never repeats the write",async()=>{
+ const [name,fields,rpc]=people.find(([name])=>name.endsWith("#savePersonnelRoleSlot"))
+ const ctrl=new AbortController(),roleSignals=[]
+ const req=new Request(request(name,{...fields,personnel_origin:"administration"}),{signal:ctrl.signal})
+ const {db,calls}=fixture({roleSignals})
+ const pending=megaPeopleResponse(req,db,id(name))
+ for(let i=0;i<30&&!roleSignals.length;i++)await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(roleSignals.length,1)
+ ctrl.abort()
+ const result=await pending
+ assert.equal(result.status,200)
+ assert.equal(result.headers.get("cache-control"),"private, no-store")
+ const body=await result.json()
+ assert.deepEqual(decode(body.value,new FormData()),{error:null,reload:true,unconfirmed:true})
+ assert.equal(body.refresh,false)
+ assert.equal(body.redirect,undefined)
+ assert.equal(roleSignals[0].aborted,true)
+ assert.equal(calls.filter(x=>x[0]==="rpc"&&x[1]===rpc).length,1)
+})

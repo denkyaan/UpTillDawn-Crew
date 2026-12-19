@@ -1,3 +1,4 @@
+import {withRequestDeadline} from '../../../lib/request-deadline.ts'
 import {portalRoleWriteReceipt} from '../../../lib/portal-role-write-receipt.ts'
 // Wave seven A: eleven exact original crew-account/promotion/receipt actions.
 // No UI changes. The public Worker blocks all mutations before this module.
@@ -179,9 +180,19 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
      const revision=expectedPersonnelRoleRevision(fd.get("roles_revision"))
      if(revision===undefined)return roleReloadOutcome()
      const target=uuid(fd.get("user_id")),pair=rolePair(fd)
-     const {data,error}=await client.rpc("upt_admin_set_personnel_roles_if_current",{
-      p_user:target,...pair,p_expected_updated_at:revision
-     })
+     const receipt=await withRequestDeadline(6000,signal=>{
+      type RoleTransport=ReturnType<typeof client.rpc>&{
+       retry?:(enabled:boolean)=>RoleTransport
+       abortSignal?:(active:AbortSignal)=>RoleTransport
+      }
+      const query=client.rpc("upt_admin_set_personnel_roles_if_current",{
+       p_user:target,...pair,p_expected_updated_at:revision
+      }) as RoleTransport
+      const once=query.retry?.(false)??query
+      return once.abortSignal?.(signal)??once
+     },req.signal).catch(()=>null)
+     if(!receipt)return roleReloadOutcome(true)
+     const {data,error}=receipt
      if(error){
       const code=(error as {code?:string}).code
       if(code==="40001")return roleReloadOutcome()

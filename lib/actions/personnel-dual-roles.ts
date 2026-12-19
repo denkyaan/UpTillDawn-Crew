@@ -2,6 +2,7 @@
 import {revalidatePath} from 'next/cache'
 import {redirect} from 'next/navigation'
 import {z} from 'zod'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {createClient} from '@/lib/supabase/crew-server'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {ADMINISTRATION_PERSONNEL_PATH,isAdministrationPersonnelAction,personnelActionReturn} from '@/lib/personnel-workspace'
@@ -33,9 +34,11 @@ export async function savePersonnelRoleSlot(_state:RoleSaveState,form:FormData):
    (roleTwo==='administration'&&leadership.has(roleOne)))
   return {error:'Deze combinatie van twee rollen is niet toegestaan. Kies een andere tweede rol.'}
  const db=await createClient()
- const {data,error}=await db.rpc('upt_admin_set_personnel_roles_if_current' as never,{
+ const receipt=await withRequestDeadline(6000,signal=>db.rpc('upt_admin_set_personnel_roles_if_current' as never,{
   p_user:user,p_role_one:roleOne,p_role_two:roleTwo,p_confirm_head:confirmHead,p_expected_updated_at:revision,p_save_slot:Number(slot.data)
- } as never)
+ } as never).retry(false).abortSignal(signal)).catch(()=>null)
+ if(!receipt)return {error:null,reload:true,unconfirmed:true}
+ const {data,error}=receipt
  if(error){
   if(error.code==='40001')return {error:null,reload:true}
   console.error('[personnel-role-save] database rejected role change',{code:error.code})

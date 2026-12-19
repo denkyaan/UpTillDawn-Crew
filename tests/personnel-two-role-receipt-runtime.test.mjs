@@ -12,7 +12,7 @@ const imports=registerHooks({resolve(id,context,next){
   if(id==='next/navigation')return bridge('export const redirect=path=>{'+state+'.redirects.push(path);throw Error("fixture redirect")}')
   if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>'+state+'.db')
   if(id==='@/lib/actions/auth')return bridge('export const getCurrentUser=async()=>'+state+'.actor')
-  if(id==='@/lib/personnel-workspace'||id==='@/lib/personnel-role-revision')
+  if(id==='@/lib/personnel-workspace'||id==='@/lib/personnel-role-revision'||id==='@/lib/request-deadline')
    return next(new URL('../'+id.split('/').at(-1)+'.ts',source).href,context)
  }
  return next(id,context)
@@ -29,11 +29,15 @@ function form(partial={}){
  for(const [k,v] of Object.entries({...valid,...partial}))if(v!==null)f.set(k,v)
  return f
 }
-function fixture(t,{actor={realIsAdmin:true,isAdmin:true,approved:true,account_blocked:false},data=exact,error=null}={}){
- const calls=[],paths=[],redirects=[]
- globalThis[slot]={actor,paths,redirects,db:{async rpc(name,args){calls.push([name,args]);return {data,error}}}}
+function fixture(t,{actor={realIsAdmin:true,isAdmin:true,approved:true,account_blocked:false},data=exact,error=null,stalled=false}={}){
+ const calls=[],paths=[],redirects=[],signals=[]
+ globalThis[slot]={actor,paths,redirects,db:{rpc(name,args){calls.push([name,args])
+  const q={retry(enabled){assert.equal(enabled,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);signals.push(signal);return q},
+   then(resolve,reject){return (stalled?new Promise(()=>{}):Promise.resolve({data,error})).then(resolve,reject)}}
+  return q
+ }}}
  t.after(()=>delete globalThis[slot])
- return {calls,paths,redirects}
+ return {calls,paths,redirects,signals}
 }
 test('exact receipt refreshes the admin views and preserves the originating portal',async t=>{
  const f=fixture(t)
@@ -91,4 +95,34 @@ test('a stale version returns to explicit reload, not the success route',async t
  assert.deepEqual(await savePersonnelRoleSlot(stateInit,form()),{error:null,reload:true})
  assert.equal(f.calls.length,1)
  assert.deepEqual(f.redirects,[])
+})
+
+test('Original role save times out exactly once and keeps the existing page for verification',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const f=fixture(t,{stalled:true})
+ const pending=savePersonnelRoleSlot(stateInit,form())
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(f.calls.length,1)
+ t.mock.timers.tick(6000)
+ const result=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve('save still pending')))])
+ assert.deepEqual(result,{error:null,reload:true,unconfirmed:true})
+ assert.equal(f.signals[0].aborted,true)
+ assert.equal(f.calls.length,1)
+ assert.deepEqual(f.paths,[])
+ assert.deepEqual(f.redirects,[])
+})
+
+test('Original role save reports confirmed business refusals without changing the current portal',async t=>{
+ t.mock.method(console,'error',()=>{})
+ for(const [code,expected] of [
+  ['23514',/Draag eerst/],['42501',/Alleen de Hoofdadmin/],['23505',/al toegewezen/],
+  ['22023',/rolcombinatie/],['PGRST000',/niet uitgevoerd/],
+ ]){
+  const f=fixture(t,{error:{code}})
+  const state=await savePersonnelRoleSlot(stateInit,form())
+  assert.match(state.error,expected)
+  assert.equal(f.calls.length,1)
+  assert.equal(f.signals.length,1)
+  assert.deepEqual(f.redirects,[])
+ }
 })

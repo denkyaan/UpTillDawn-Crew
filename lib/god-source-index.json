@@ -2878,7 +2878,7 @@
 {"file":"lib/actions/guestlist.ts","line":65,"kind":"functie","label":"setBackstageWorkplace","handler":"setBackstageWorkplace"},
 {"file":"lib/actions/guestlist.ts","line":75,"kind":"functie","label":"setArtistHospitality","handler":"setArtistHospitality"},
 {"file":"lib/actions/onboarding.ts","line":11,"kind":"functie","label":"completeEventOnboardingStep","handler":"completeEventOnboardingStep"},
-{"file":"lib/actions/personnel-dual-roles.ts","line":15,"kind":"functie","label":"savePersonnelRoleSlot","handler":"savePersonnelRoleSlot"},
+{"file":"lib/actions/personnel-dual-roles.ts","line":16,"kind":"functie","label":"savePersonnelRoleSlot","handler":"savePersonnelRoleSlot"},
 {"file":"lib/actions/personnel.ts","line":15,"kind":"functie","label":"deletePersonnel","handler":"deletePersonnel"},
 {"file":"lib/actions/personnel.ts","line":36,"kind":"functie","label":"setPersonnelBlock","handler":"setPersonnelBlock"},
 {"file":"lib/actions/personnel.ts","line":48,"kind":"functie","label":"setPersonnelRole","handler":"setPersonnelRole"},
