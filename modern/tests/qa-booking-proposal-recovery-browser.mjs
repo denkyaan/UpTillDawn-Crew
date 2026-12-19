@@ -14,6 +14,9 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at
 const sess={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const old='Fixture: musician arrives at the stage door'
 const draft='Fixture: caller has confirmed access'
+const verifyList=process.env.UPT_BOOKING_CHOICES_ONLY==='1'
+const beforeList=process.env.UPT_BOOKING_CHOICES_BEFORE==='1'
+const listCopy={nl:['Boekingen laden','De wijziging kon niet worden uitgevoerd. Herlaad de boeking.'],fr:['Charger les réservations','Modification impossible. Rechargez la réservation.'],en:['Load bookings','Update failed. Reload the booking.'],de:['Buchungen laden','Änderung fehlgeschlagen. Buchung neu laden.']}
 const replacement='Fixture: musician uses the stage door'
 const booking={id:bookingId,status:'confirmed',artist_name:'Synthetic booking',internal_notes:old}
 const names={
@@ -40,13 +43,19 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(sess),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let proposals=0,writes=0,release
+   let proposals=0,writes=0,listReads=0,listMode='valid',release
    const permit=new Promise(resolve=>{release=resolve})
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST')return r.fulfill({json:{value:[]}})
     if(loc.origin===origin&&loc.pathname==='/api/administration/assistant/booking-notes'&&method==='GET'){
+     if(verifyList&&!loc.searchParams.has('bookingId')){
+      listReads++
+      const row={id:bookingId,artist_name:booking.artist_name,status:booking.status}
+      const variants={valid:[row],malformed:[null],duplicate:[row,row]}
+      return r.fulfill({json:{bookings:variants[listMode],hasMore:false,page:0}})
+     }
      assert.equal(loc.searchParams.get('bookingId'),bookingId)
      return r.fulfill({json:{booking,audit:[]}})
     }
@@ -75,6 +84,39 @@ try{
    await p.goto(target,{waitUntil:'domcontentloaded'})
    const area=p.getByRole('textbox',{name:notes,exact:true})
    const button=p.getByRole('button',{name:generate,exact:true})
+   if(verifyList){
+    const [label,failed]=listCopy[locale]
+    const submit=p.getByRole('button',{name:label,exact:true})
+    const option=p.locator('option[value="'+bookingId+'"]')
+    const tap=target=>mobile?target.tap():target.click()
+    await area.fill(draft)
+    await tap(submit)
+    await option.waitFor({state:'attached'})
+    listMode='malformed'
+    await tap(submit)
+    if(beforeList){
+     await area.waitFor({state:'detached',timeout:3000})
+     assert.equal(listReads,2)
+     console.log('REPRO: malformed booking catalogue unmounts editing and loses the draft',locale,mobile)
+     return
+    }
+    await p.getByRole('status').getByText(failed,{exact:true}).waitFor()
+    await option.waitFor({state:'attached'})
+    assert.equal(await area.inputValue(),draft)
+    listMode='duplicate'
+    await tap(submit)
+    await p.getByRole('status').getByText(failed,{exact:true}).waitFor()
+    assert.equal(await option.count(),1)
+    listMode='valid'
+    await tap(submit)
+    await p.getByRole('status').getByText(failed,{exact:true}).waitFor({state:'detached'})
+    assert.equal(await area.inputValue(),draft)
+    assert.equal(listReads,4)
+    assert.equal(writes,0)
+    assert.equal(p.url(),target)
+    console.log('PASS booking catalogue rejects malformed and duplicate rows, preserves the draft and retries',locale,mobile?'mobile':'desktop')
+    return
+   }
    const prompt=p.locator('section').filter({has:button}).last().locator('textarea[rows="2"]')
    await area.waitFor()
    assert.equal(await area.inputValue(),old)

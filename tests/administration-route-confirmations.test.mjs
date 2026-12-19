@@ -78,7 +78,10 @@ function fixture(t,opts={}){
     log.push({...info,terminal:[method,...args]})
     return Promise.resolve(data)
    }
-   q.range=(...args)=>complete('range',args,result('list',[]))
+   q.range=(...args)=>{
+    q.then=(ok,bad)=>complete('range',args,result('list',[])).then(ok,bad)
+    return q
+   }
    q.retry=flag=>{assert.equal(flag,false);return q}
    q.abortSignal=signal=>{info.signal=signal;return q}
    q.limit=(...args)=>{
@@ -161,9 +164,9 @@ for(const [runtime,readNote,saveNote,importCsv] of [
   ])
   const empty=fixture(t)
   assert.deepEqual(await (await readNote(empty,get(bookingPath))).json(),{bookings:[],hasMore:false,page:0})
-  for(const options of [{list:null},{listError:{code:'503'}}]){
+  for(const options of [{list:null},{list:[null]},{list:[list[0],list[0]]},{listError:{code:'503'}}]){
    const failed=fixture(t,options)
-   await error(await readNote(failed,get(bookingPath)),500,'Read failed')
+   await error(await readNote(failed,get(bookingPath)),503,'Read failed')
   }
   const invalid=fixture(t)
   await error(await readNote(invalid,get(bookingPath,'?page=-1')),400,'Invalid search')

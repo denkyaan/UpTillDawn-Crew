@@ -90,3 +90,55 @@ test('an error or concurrent booking change does not replay the one attempted no
   assert.equal(f.changes.length,1)
  }
 })
+
+function choicesFixture(rows,{hold=false}={}){
+ const calls=[]
+ const query={
+  select(value){calls.push(['select',value]);return query},
+  neq(k,v){calls.push(['exclude',k,v]);return query},
+  ilike(k,v){calls.push(['search',k,v]);return query},
+  order(k){calls.push(['order',k]);return query},
+  range(a,b){calls.push(['range',a,b]);return query},
+  retry(value){calls.push(['retry',value]);return query},
+  abortSignal(signal){
+   calls.push(['signal',signal])
+   if(!hold)return Promise.resolve({data:rows,error:null})
+   return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+  }
+ }
+ return {calls,db:{from(table){assert.equal(table,'admin_artist_bookings');return query}}}
+}
+
+test('booking-note choices verify the full private page before exposing records and preserve the sentinel',async()=>{
+ const rows=Array.from({length:26},(_,i)=>({id:key(i+10),artist_name:'Artist '+i,status:'negotiating',internal_notes:'not requested'}))
+ const f=choicesFixture(rows)
+ const result=await nativeBookingNotesGet(f.db,new Request(origin+path+'?search=Artist&page=2'))
+ assert.equal(result.status,200)
+ assert.equal(result.headers.get('cache-control'),'private, no-store')
+ const body=await result.json()
+ assert.deepEqual(body,{page:2,hasMore:true,bookings:rows.slice(0,25).map(({id,artist_name,status})=>({id,artist_name,status}))})
+ assert.deepEqual(f.calls.slice(0,-1),[['select','id,artist_name,status'],['exclude','status','cancelled'],['search','artist_name','%Artist%'],['order','artist_name'],['order','id'],['range',50,75],['retry',false]])
+})
+test('booking-note choice read rejects malformed rows, duplicated IDs and an oversized page without false empty success',async()=>{
+ const valid={id:bookingId,artist_name:'Artist',status:'negotiating'}
+ const upper={id:'71000000-0000-4000-8000-00000000000A',artist_name:'Artist',status:'negotiating'}
+ for(const rows of [[valid,null],[upper,{...upper,id:upper.id.toLowerCase()}],[{...valid,status:'cancelled'}],
+  [{...valid,artist_name:''}],[{...valid,id:'bad'}],Array.from({length:27},(_,i)=>({...valid,id:key(30+i)}))]){
+  const f=choicesFixture(rows)
+  const result=await nativeBookingNotesGet(f.db,new Request(origin+path))
+  assert.equal(result.status,503)
+  assert.deepEqual(await result.json(),{error:'Read failed'})
+ }
+ const f=choicesFixture([])
+ assert.deepEqual(await (await nativeBookingNotesGet(f.db,new Request(origin+path))).json(),{bookings:[],hasMore:false,page:0})
+})
+test('leaving a held booking-note choice read cancels the real query once and never returns an empty page',async()=>{
+ const f=choicesFixture([],{hold:true}),controller=new AbortController()
+ const result=nativeBookingNotesGet(f.db,new Request(origin+path,{signal:controller.signal}))
+ await Promise.resolve()
+ assert.equal(f.calls.filter(([op])=>op==='range').length,1)
+ controller.abort()
+ assert.equal((await result).status,503)
+ assert.equal(f.calls.at(-1)[1].aborted,true)
+ assert.equal(f.calls.filter(([op])=>op==='range').length,1)
+})

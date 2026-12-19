@@ -110,7 +110,7 @@ test("booking notes preserve source search shape and reject cross-origin or inva
  const db={from:table=>{
   assert.equal(table,"admin_artist_bookings")
   const row=q([{id:uid,artist_name:"Studio",status:"confirmed"}])
-  row.range=async()=>({data:[{id:uid,artist_name:"Studio",status:"confirmed"}],error:null})
+  row.range=()=>{row.then=(ok,bad)=>Promise.resolve({data:[{id:uid,artist_name:"Studio",status:"confirmed"}],error:null}).then(ok,bad);return row}
   return row
  }}
  const browse=await nativeBookingNotesGet(db,req("/api/administration/assistant/booking-notes?page=0"))

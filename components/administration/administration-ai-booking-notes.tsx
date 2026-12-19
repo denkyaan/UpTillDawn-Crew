@@ -1,6 +1,7 @@
 "use client"
 import {useCallback,useEffect,useRef,useState} from "react"
 import {withRequestDeadline} from "@/lib/request-deadline"
+import {readBookingNoteChoices,type BookingNoteChoice} from "@/lib/administration/booking-note-choices"
 import {operationalClock} from "@/lib/events/operational-clock"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 const labels={
@@ -66,7 +67,7 @@ export function AdministrationAiBookingNotes({locale,initialBookingId,lockedBook
  const [manualId,setManualId]=useState(initialBookingId??"")
  const [booking,setBooking]=useState<Booking|null>(null)
  const [audit,setAudit]=useState<AuditEntry[]|null>(null)
- const [choices,setChoices]=useState<Array<Pick<Booking,"id"|"artist_name"|"status">>>([])
+ const [choices,setChoices]=useState<BookingNoteChoice[]>([])
  const [search,setSearch]=useState("")
  const [page,setPage]=useState(0)
  const [hasMore,setHasMore]=useState(false)
@@ -141,16 +142,18 @@ export function AdministrationAiBookingNotes({locale,initialBookingId,lockedBook
   finally{busyRef.current=false;setBusy(false)}
  }
  async function listBookings(nextPage=0){
-  if(busy)return
+  if(busy||busyRef.current)return
+  busyRef.current=true
   const listRequestId=++listRequestRef.current
   const query=search.trim()
   setBusy(true);setFeedback("")
   try{
-   const {response,payload}=await jsonWithin<{bookings?:Array<Pick<Booking,"id"|"artist_name"|"status">>;hasMore?:boolean}>(notesPath+"?search="+encodeURIComponent(query)+"&page="+nextPage,8000)
+   const {response,payload}=await jsonWithin<unknown>(notesPath+"?search="+encodeURIComponent(query)+"&page="+nextPage,8000)
    if(listRequestId!==listRequestRef.current)return
-   if(!response.ok||!Array.isArray(payload?.bookings)){setFeedback(t.error);return}
-   setChoices(payload.bookings);setPage(nextPage);setHasMore(Boolean(payload.hasMore))
-  }catch{if(listRequestId===listRequestRef.current)setFeedback(t.error)}finally{setBusy(false)}
+   const confirmed=response.ok?readBookingNoteChoices(payload,nextPage):null
+   if(!confirmed){setFeedback(t.error);return}
+   setChoices(confirmed.rows);setPage(nextPage);setHasMore(confirmed.hasMore)
+  }catch{if(listRequestId===listRequestRef.current)setFeedback(t.error)}finally{busyRef.current=false;setBusy(false)}
  }
  async function propose(){
   if(!booking||busy||busyRef.current||conflict||unconfirmed||!instruction.trim())return

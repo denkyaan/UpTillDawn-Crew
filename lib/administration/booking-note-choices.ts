@@ -1,0 +1,29 @@
+export const bookingNoteChoicesPageSize=25
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export type BookingNoteChoice={id:string;artist_name:string;status:string}
+
+/** Do not expose a partial or internally contradictory page in the booking selector. */
+export function readBookingNoteChoiceRows(value:unknown,limit:number):BookingNoteChoice[]|null{
+ if(!Array.isArray(value)||value.length>limit)return null
+ const rows:BookingNoteChoice[]=[]
+ const ids=new Set<string>()
+ for(const entry of value){
+  if(!entry||typeof entry!=='object'||Array.isArray(entry))return null
+  const {id,artist_name,status}=entry as Record<string,unknown>
+  if(typeof id!=='string'||!uuid.test(id)||typeof artist_name!=='string'||!artist_name.trim()||
+   typeof status!=='string'||!status.trim()||status==='cancelled')return null
+  const key=id.toLowerCase()
+  if(ids.has(key))return null
+  ids.add(key)
+  rows.push({id:key,artist_name,status})
+ }
+ return rows
+}
+
+export function readBookingNoteChoices(value:unknown,expectedPage:number){
+ if(!value||typeof value!=='object'||Array.isArray(value))return null
+ const {bookings,hasMore,page}=value as Record<string,unknown>
+ if(page!==expectedPage||typeof hasMore!=='boolean')return null
+ const rows=readBookingNoteChoiceRows(bookings,bookingNoteChoicesPageSize)
+ return rows&&(!hasMore||rows.length===bookingNoteChoicesPageSize)?{rows,hasMore}:null
+}

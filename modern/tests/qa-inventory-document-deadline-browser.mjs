@@ -82,7 +82,7 @@ try{
      key==='events'?[selected]:key==='event_documents'?docs:
      key==='responsible_assignments'?[]:key==='shifts'?[{event_id:event,workplace_id:workplace,scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2099-01-01T00:00:00Z',work_sessions:[]}]:
      key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture assigned workplace',is_active:true}]:
-     key==='inventory_items'?[{id:'controlled-material',event_id:event,workplace_id:workplace,name:'Fixture available material',category:'other',item_kind:testMaterialLabels?'asset':'stock',total_quantity:testMaterialLabels?5:3,available_quantity:3,issued_quantity:0,damaged_quantity:testMaterialLabels?1:0,missing_quantity:testMaterialLabels?1:0}]:
+     key==='inventory_items'?[{id:'controlled-material',event_id:event,workplace_id:workplace,name:'Fixture available material',category:'other',item_kind:testMaterialLabels?'asset':'consumable',total_quantity:testMaterialLabels?5:3,available_quantity:3,issued_quantity:0,damaged_quantity:testMaterialLabels?1:0,missing_quantity:testMaterialLabels?1:0}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     if(key==='events')headers['content-range']='0-0/1'
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
