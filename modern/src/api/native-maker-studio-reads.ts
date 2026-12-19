@@ -92,8 +92,8 @@ export async function makerGithubRead(path:string,credential?:string,signal=Abor
    ...(credential?{Authorization:"Bearer "+credential}:{})
   },
   cache:"no-store",redirect:"manual",signal
- }))
- return godBoundedJson(response)
+ }),signal)
+ return godBoundedJson(response,undefined,signal)
 }
 /**
  * Optional public reads only, on the one configured public repository.

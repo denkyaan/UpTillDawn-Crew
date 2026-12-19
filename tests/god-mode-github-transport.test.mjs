@@ -60,6 +60,31 @@ test('secondary limit 403 with only a message does not fall back, and uses the d
   error.status===429 && !canReadPublicRepository(error) && githubRetrySeconds(error,now)===60
  )
 })
+
+test('a stalled GitHub permission body is unavailable, not a confirmed permission denial',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let stream,discarded=false,requests=0
+ const reader=publicGodRepositoryReader('fake-key',async(_path,key)=>{
+  requests++
+  if(!key)return 'PUBLIC_FALLBACK_MUST_NOT_START'
+  return githubFailed(new Response(new ReadableStream({
+   start(controller){stream=controller},cancel(){discarded=true},
+  }),{status:403}))
+ },canReadPublicRepository)
+ const pending=reader.read('/public').then(value=>({value}),error=>({error}))
+ try{
+  await new Promise(setImmediate)
+  t.mock.timers.tick(10001)
+  const outcome=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  assert.equal(outcome?.error?.status,503)
+  assert.equal(discarded,true)
+  assert.equal(requests,1)
+  assert.equal(reader.degraded,false)
+ }finally{
+  if(!discarded)stream.close()
+  await pending
+ }
+})
 test('cooldown honors both provider timers without affecting a different credential bucket', async()=>{
  const now=Date.now()
  const reset=Math.ceil(now/1000)+135

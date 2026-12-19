@@ -56,9 +56,9 @@ export async function github<T>(path: string, credential?: string, method = 'GET
     cache: 'no-store',
     redirect: 'manual',
     signal,
-  }))
+  }),signal)
   if (response.status === 204) return undefined as T
-  return await godBoundedJson(response) as T
+  return await godBoundedJson(response,undefined,signal) as T
 }
 
 export function studioManagedGitHubEnv():ManagedGodGitHubBindings {

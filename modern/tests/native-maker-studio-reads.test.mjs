@@ -486,6 +486,35 @@ test("closing the source view cancels credential transport without starting GitH
  assert.equal(absent.status,428,"only authoritative absence prompts for setup")
 })
 
+test('Maker source gives a retryable result for an interrupted permission body, without an anonymous retry',async t=>{
+ const f=fixture({repoSecret:'fictional-active-repository-key'})
+ const controller=new AbortController()
+ const entered=Promise.withResolvers()
+ const calls=[]
+ let bodyCancelled=false
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const url=new URL(input)
+  assert.equal(url.origin,'https://api.github.com')
+  assert.equal(init?.method??'GET','GET')
+  calls.push(init?.headers.Authorization)
+  return new Response(new ReadableStream({
+   pull(){entered.resolve()},
+   cancel(){bodyCancelled=true},
+  }),{status:403})
+ })
+ const path='/api/god/source?action=tree'
+ const pending=nativeMakerStudioReadResponse(f.db,new Request(origin+path,{signal:controller.signal}),cookie,{SUPABASE_URL:qa},'/api/god/source')
+ await entered.promise
+ await new Promise(setImmediate)
+ controller.abort()
+ const response=await pending
+ assert.equal(response.status,503)
+ assert.equal(response.headers.get('cache-control'),'no-store')
+ assert.match((await response.json()).error,/tijdelijk/)
+ assert.equal(bodyCancelled,true)
+ assert.deepEqual(calls,['Bearer fictional-active-repository-key'])
+})
+
 test('Main does not fall back to public GitHub on incomplete vault receipts',async()=>{
  const original=globalThis.fetch
  let providerCalls=0
