@@ -374,7 +374,9 @@ export async function finalFinanceResponse(
     if(preflight==='duplicate')return redirect(location+"?duplicate=1")
     const path=actor.id+"/"+crypto.randomUUID()+"."+validation.extension
     const storage=client.storage.from("admin-financial-attachments")
-    chk(await storage.upload(path,bytes,{contentType:validation.mime,upsert:false}))
+    const uploaded=await withRequestDeadline(20_000,()=>storage.upload(path,bytes,{contentType:validation.mime,upsert:false}),req.signal).catch(()=>null)
+    if(uploaded?.error===undefined||req.signal.aborted)return redirect(location+"?attachmentUnconfirmed=1")
+    if(uploaded.error!==null)return error()
     const attachment={
      document_id:doc,storage_path:path,original_name:safeUploadName(file.name),
      mime_type:validation.mime,size_bytes:validation.size,uploaded_by:actor.id,
@@ -382,7 +384,7 @@ export async function finalFinanceResponse(
     }
     const outcome=await confirmFinancialAttachment(client,attachment,()=>client.from("admin_financial_attachments").insert(attachment))
     if(outcome==='duplicate'){
-     try{await storage.remove([path])}catch{/* The earlier document remains intact. */}
+     try{await withRequestDeadline(3500,()=>storage.remove([path]),req.signal)}catch{/* The earlier document remains intact. */}
      return redirect(location+"?duplicate=1")
     }
     if(outcome==='unconfirmed')return redirect(location+"?attachmentUnconfirmed=1")

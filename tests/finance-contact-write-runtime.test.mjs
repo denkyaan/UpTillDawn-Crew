@@ -598,3 +598,38 @@ test('Original invoice approval and paid status require a current signed decisio
   }finally{delete globalThis.__financeContactFixture}
  }
 })
+
+test('Original finance independently bounds renewed identity and uploaded-file acknowledgement',async t=>{
+ for(const phase of ['session','upload'])await t.test(phase,async t=>{
+  const started=Promise.withResolvers(),late=Promise.withResolvers(),calls=[]
+  const q={select:()=>q,eq:()=>q,retry:()=>q,abortSignal:()=>q}
+  globalThis.__financeContactFixture={
+   auth:{getUser:async()=>{
+    calls.push('session')
+    if(phase==='session'){started.resolve();return late.promise}
+    return {data:{user:{id:other}},error:null}
+   }},
+   from(table){
+    calls.push(table)
+    return {...q,select:()=>q}
+   },
+   storage:{from(){return {upload:async()=>{calls.push('upload');started.resolve();return late.promise},
+    remove:async()=>{calls.push('remove')}}}},
+  }
+  q.maybeSingle=async()=>calls.at(-1)==='admin_financial_documents'?{data:{id:party,status:'draft'},error:null}:{data:null,error:null}
+  const fd=new FormData()
+  fd.set('document_id',party)
+  fd.set('file',new File(['%PDF-1.7\nSynthetic finance attachment.\n%%EOF'],'fixture.pdf',{type:'application/pdf'}))
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const result=handlers.uploadFinancialAttachment(fd)
+   await started.promise
+   t.mock.timers.tick(phase==='session'?3500:20_000)
+   await assert.rejects(result,{location:office+(phase==='session'?'?error=1':'?attachmentUnconfirmed=1')})
+   late.resolve(phase==='session'?{data:{user:{id:other}},error:null}:{error:null})
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(calls,phase==='session'?['admin_financial_documents','session']:
+    ['admin_financial_documents','session','admin_financial_attachments','upload'])
+  }finally{delete globalThis.__financeContactFixture;late.resolve();t.mock.timers.reset()}
+ })
+})

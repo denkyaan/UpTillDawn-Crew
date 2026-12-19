@@ -583,8 +583,9 @@ async function uploadFinancialAttachment(formData:FormData) {
  let validation
  try {validation=await validateUploadSecurity(file)} catch {redirect(location+'?error=1')}
  if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(validation.mime)) redirect(location+'?error=1')
- const {data:{user},error:sessionError}=await supabase.auth.getUser()
- if(sessionError||!user)redirect(location+'?error=1')
+ const session=await withRequestDeadline(3500,()=>supabase.auth.getUser()).catch(()=>null)
+ const user=session?.data?.user
+ if(session?.error!==null||!user)redirect(location+'?error=1')
  let payload
  try {payload=await financialAttachmentPayload(file)}
  catch {redirect(location+'?error=1')}
@@ -597,8 +598,12 @@ async function uploadFinancialAttachment(formData:FormData) {
  if(preflight==='unconfirmed')redirect(location+'?attachmentUnconfirmed=1')
  if(preflight==='duplicate')redirect(location+'?duplicate=1')
  const path=user.id+'/'+randomUUID()+'.'+validation.extension
- const {error:uploadError}=await supabase.storage.from('admin-financial-attachments').upload(path,payload.bytes,{contentType:validation.mime,upsert:false})
- if(uploadError) redirect(location+'?error=1')
+ const storage=supabase.storage.from('admin-financial-attachments')
+ // The storage SDK does not expose cancellation for this upload. A stalled or
+ // lost reply must not publish the link, delete the object or replay the upload.
+ const uploaded=await withRequestDeadline(20_000,()=>storage.upload(path,payload.bytes,{contentType:validation.mime,upsert:false})).catch(()=>null)
+ if(uploaded?.error===undefined)redirect(location+'?attachmentUnconfirmed=1')
+ if(uploaded.error!==null)redirect(location+'?error=1')
  const attachment={
   document_id:documentId,storage_path:path,original_name:safeUploadName(file.name),
   mime_type:validation.mime,size_bytes:validation.size,uploaded_by:user.id,
@@ -607,7 +612,7 @@ async function uploadFinancialAttachment(formData:FormData) {
  const outcome=await confirmFinancialAttachment(metadata as unknown as FinancialAttachmentDb,attachment,
   ()=>metadata.from('admin_financial_attachments').insert(attachment))
  if(outcome==='duplicate'){
-  try{await supabase.storage.from('admin-financial-attachments').remove([path])}catch{/* Earlier file remains intact. */}
+  try{await withRequestDeadline(3500,()=>storage.remove([path]))}catch{/* Earlier file remains intact. */}
   redirect(location+'?duplicate=1')
  }
  if(outcome==='unconfirmed')redirect(location+'?attachmentUnconfirmed=1')

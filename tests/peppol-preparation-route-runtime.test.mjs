@@ -31,19 +31,23 @@ const seed={
  admin_financial_lines:invoice.lines,
  admin_financial_payments:[],
 }
-async function invoke(runtime,{download=false,records={},denied,requested=id,body,headers={},broken=false}={}){
+async function invoke(runtime,{download=false,records={},denied,requested=id,body,headers={},broken=false,controller,hold,loadStarted,signals=[]}={}){
  const calls=[]
  const db={from(table){
   calls.push(table)
   const data={...seed,...records}[table]
-  const query={select:()=>query,eq:()=>query,order:()=>query,
-   async maybeSingle(){if(broken)throw Error('private fixture error');return {data:data?.[0]??null,error:null}},
-   async limit(){return {data,count:data.length,error:null}}}
+  let signal
+  const pause=()=>{if(hold?.table===table){loadStarted?.resolve();return hold.late.promise}}
+  const query={select:()=>query,eq:()=>query,order:()=>query,limit:()=>query,
+   retry(enabled){assert.equal(enabled,false);return query},
+   abortSignal(value){signal=value;signals.push(value);return query},
+   async maybeSingle(){assert.ok(signal instanceof AbortSignal);if(broken)throw Error('private fixture error');await pause();return {data:data?.[0]??null,error:null}},
+   then(resolve,reject){assert.ok(signal instanceof AbortSignal);return Promise.resolve(pause()).then(()=>({data,count:data.length,error:null})).then(resolve,reject)}}
   return query
  }}
  globalThis.peppolRouteFixture=denied?{ok:false,status:denied}:{ok:true,db}
  const request=new Request(origin+'/api/administration/peppol/prepare?documentId='+requested,download?
-  {method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...headers},body:body??JSON.stringify({documentId:requested})}:undefined)
+  {method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...headers},body:body??JSON.stringify({documentId:requested}),signal:controller?.signal}:{signal:controller?.signal})
  try{
   return {r:runtime==='Main'?await nativePeppolPreparation(db,request,download):await (download?POST(request):GET(request)),calls}
  }finally{delete globalThis.peppolRouteFixture}
@@ -85,5 +89,23 @@ for(const runtime of ['Next','Main']){
    assert.equal(r.headers.get('content-disposition'),null)
    assert.deepEqual(calls,['admin_financial_documents'])
   }
+ })
+}
+
+for(const runtime of ['Next','Main'])for(const stage of ['admin_financial_documents','admin_financial_lines']){
+ test(runtime+' cancels the exact Peppol reads without emitting XML or starting late queries: '+stage,async()=>{
+  const controller=new AbortController(),loadStarted=Promise.withResolvers(),late=Promise.withResolvers(),signals=[]
+  const result=invoke(runtime,{download:true,hold:{table:stage,late},loadStarted,controller,signals})
+  await loadStarted.promise
+  controller.abort()
+  const {r,calls}=await result
+  assert.equal(r.status,503)
+  assert.deepEqual(await r.json(),{error:'unavailable'})
+  assert.equal(r.headers.get('content-disposition'),null)
+  late.resolve()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.length,stage==='admin_financial_documents'?1:5)
+  assert.ok(signals.every(signal=>signal.aborted))
+  assert.equal(new Set(signals).size,1)
  })
 }

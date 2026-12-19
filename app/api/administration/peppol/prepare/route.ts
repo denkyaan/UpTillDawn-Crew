@@ -21,7 +21,7 @@ async function prepare(request:Request,download:boolean){
   }catch{return Response.json({error:'invalid_document'},{status:400,headers})}
  }
  if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))return Response.json({error:'invalid_document'},{status:400,headers})
- const result=await withRequestDeadline(8500,()=>loadPeppolPreparation(access.db as unknown as SupabaseClient,id),request.signal)
+ const result=await withRequestDeadline(8500,signal=>loadPeppolPreparation(access.db as unknown as SupabaseClient,id,signal),request.signal)
   .catch(()=>({error:'unavailable' as const}))
  if(result.error)return Response.json({error:result.error},{status:result.error==='not_found'?404:503,headers})
  if(!download||!result.xml)return Response.json({document:result.document,ready:Boolean(result.xml),issues:result.issues},{status:download?422:200,headers})

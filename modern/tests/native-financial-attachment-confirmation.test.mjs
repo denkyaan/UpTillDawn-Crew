@@ -10,7 +10,7 @@ const origin='https://fixture.invalid'
 const action='app/(app)/portals/administration/finance/page.tsx#uploadFinancialAttachment'
 const payload='%PDF-1.7\nSynthetic invoice.\n%%EOF'
 const sha=createHash('sha256').update(payload).digest('hex')
-function fixture({commit=true,reply='lost',observed={},documentRow={id:document,status:'draft'},documentError=null,duplicateRow=null,duplicateError=null,throwOnLookup=false,abortLookup}={}){
+function fixture({commit=true,reply='lost',observed={},documentRow={id:document,status:'draft'},documentError=null,duplicateRow=null,duplicateError=null,throwOnLookup=false,abortLookup,storageReply}={}){
  const changes=[],reads=[],objects=new Set()
  let row=null
  const db={
@@ -55,7 +55,7 @@ function fixture({commit=true,reply='lost',observed={},documentRow={id:document,
   storage:{from(bucket){
    assert.equal(bucket,'admin-financial-attachments')
    return {async upload(path,bytes){
-    assert.equal(Buffer.from(bytes).toString(),payload);objects.add(path);changes.push('upload');return {error:null}
+    assert.equal(Buffer.from(bytes).toString(),payload);objects.add(path);changes.push('upload');return storageReply?storageReply():{error:null}
    },async remove(paths){for(const path of paths)objects.delete(path);changes.push('remove');return {error:null}}}
   }},
  }
@@ -150,4 +150,28 @@ test('cancelling while the duplicate check hangs cannot upload an attachment',as
  assert.deepEqual(await post(f,false,abortLookup.signal),{redirect:'/portals/administration/finance?attachmentUnconfirmed=1'})
  assert.equal(f.reads.length,1)
  assert.deepEqual(f.changes,[])
+})
+
+test('finance attachment does not link, delete or retry an unconfirmed storage upload',async t=>{
+ for(const mode of ['timeout','cancelled','incomplete','rejected'])await t.test(mode,async t=>{
+  const started=Promise.withResolvers(),late=Promise.withResolvers(),parent=new AbortController()
+  const f=fixture({storageReply:()=>{
+   started.resolve()
+   if(mode==='incomplete')return {}
+   if(mode==='rejected')return {error:{statusCode:'403'}}
+   return late.promise
+  }})
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const result=post(f,true,parent.signal)
+   await started.promise
+   if(mode==='timeout')t.mock.timers.tick(20_000)
+   if(mode==='cancelled')parent.abort()
+   assert.deepEqual(await result,{redirect:'/admin/management/finance?'+(mode==='rejected'?'error=1':'attachmentUnconfirmed=1')})
+   late.resolve({error:null})
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(f.changes,['upload'])
+   assert.equal(f.objects.size,1)
+  }finally{late.resolve();t.mock.timers.reset()}
+ })
 })
