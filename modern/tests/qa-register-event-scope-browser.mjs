@@ -110,7 +110,8 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[unavailable,priceLabel,saveLabel,loadLabel,keepLabel,useLabel,savedLabel,loadFailed]] of Object.entries(wording)){
-  for(const mobile of [false,true]){
+  // Each viewport owns the browser context, intercepted RPCs and fixture state.
+  const results=await Promise.allSettled([false,true].map(async mobile=>{
    const ctx=await browser.newContext({locale:locale==='en'?'en-IE':locale+'-BE',serviceWorkers:'block',
     viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
@@ -619,7 +620,9 @@ try{
     console.log('PASS isolated signed cash settings stale event, token tile edits, tariff revision, layout, photo and activation recovery',locale,mobile?'mobile':'desktop')
 
    }finally{await ctx.close()}
-  }
+  }))
+  const failure=results.find(result=>result.status==='rejected')
+  if(failure)throw failure.reason
  }
  tariffEvidence?.write()
  registerEvidence?.write()

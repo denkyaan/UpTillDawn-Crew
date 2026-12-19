@@ -68,7 +68,29 @@ try{
  assert.equal(await page.locator('#statusBody[role="alert"]').count(),0)
  await (mobile?action.tap():action.click())
  await page.locator('#queueBody').getByText('start_break',{exact:false}).waitFor()
- console.log('PASS offline storage blocked, late upgrade stops, explicit retry safely restores pauses',locale,mobile?'mobile':'desktop')
+ // An open connection is not enough: a write in another tab can block
+ // the initial read transaction after the two version checks have passed.
+ await legacy.evaluate(async()=>{
+  const db=await new Promise((ok,no)=>{
+   const r=indexedDB.open('uptilldawn-operations',2)
+   r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)
+  })
+  const tx=db.transaction('operations','readwrite'),store=tx.objectStore('operations')
+  window.releaseReadLock=()=>{tx.abort();db.close()}
+  await new Promise(ok=>{
+   const keep=()=>{const r=store.get('fixture-lock');r.onsuccess=()=>{keep();ok()}}
+   keep()
+  })
+ })
+ try{
+  await page.reload()
+  await page.locator('#statusBody[role="alert"]').getByText(unavailable,{exact:true}).waitFor({timeout:5500})
+  assert.equal(await page.locator('#statusBody button').count(),0)
+ }finally{await legacy.evaluate(()=>window.releaseReadLock())}
+ await Promise.all([page.waitForNavigation(),mobile?retry.tap():retry.click()])
+ await page.locator('#queueBody').getByText('start_break',{exact:false}).waitFor()
+ assert.equal(await page.locator('#queueBody').getByText('start_break',{exact:false}).count(),1)
+ console.log('PASS offline storage recovers retained operations after a blocked upgrade or read',locale,mobile?'mobile':'desktop')
  }finally{await ctx.close()}
  }
 }finally{await browser.close();await new Promise(r=>s.close(r))}

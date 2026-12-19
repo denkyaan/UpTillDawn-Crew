@@ -80,7 +80,15 @@ const TIME_TYPES=new Set(['start_break','stop_break','transition'])
 const retiredClock=new Set(['start_work','stop_work'])
 let snapshot=null,userId='',ops=[],uploads=[]
 
-function req(request){return new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)})}
+function req(tx,read){return new Promise((resolve,reject)=>{
+ const request=read(tx)
+ const timer=setTimeout(()=>{
+  reject(new Error('Offline database read timed out'))
+  try{tx.abort()}catch{/* A completed read has no pending side effect. */}
+ },3500)
+ request.onsuccess=()=>{clearTimeout(timer);resolve(request.result)}
+ request.onerror=()=>{clearTimeout(timer);reject(request.error)}
+})}
 function txDone(tx){return new Promise((resolve,reject)=>{
   // Cancel the actual queued write. A timeout alone would let it commit after retry.
   const timer=setTimeout(()=>{try{tx.abort()}catch{/* Already committing: wait for its receipt. */}},3500)
@@ -115,16 +123,19 @@ function queueDb(){return openLocalDatabase('uptilldawn-operations',2,db=>{if(!d
 
 async function loadSnapshot(){
  const db=await shellDb();try{
-  const meta=await req(db.transaction('meta').objectStore('meta').get('activeUserId'))
+  const meta=await req(db.transaction('meta'),tx=>tx.objectStore('meta').get('activeUserId'))
   userId=meta?.value||''
-  if(userId)snapshot=await req(db.transaction('snapshots').objectStore('snapshots').get(userId))
+  if(userId)snapshot=await req(db.transaction('snapshots'),tx=>tx.objectStore('snapshots').get(userId))
  }finally{db.close()}
 }
 async function loadQueue(){
  if(!userId){ops=[];uploads=[];return}
  const db=await queueDb();try{
-  const o=await req(db.transaction('operations').objectStore('operations').getAll())
-  const u=await req(db.transaction('uploads').objectStore('uploads').getAll())
+  const tx=db.transaction(['operations','uploads'])
+  const [o,u]=await Promise.all([
+   req(tx,read=>read.objectStore('operations').getAll()),
+   req(tx,read=>read.objectStore('uploads').getAll()),
+  ])
   ops=(o||[]).filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt)
   uploads=(u||[]).filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt)
  }finally{db.close()}
