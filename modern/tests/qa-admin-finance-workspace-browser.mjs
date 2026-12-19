@@ -41,6 +41,7 @@ const draftLabels={
  de:['Das Speichern wurde nicht bestätigt.', 'Denselben Entwurf erneut bestätigen','Entwurf gespeichert.'],
 }
 const attachmentConfirmationOnly=process.env.UPT_FINANCE_ATTACHMENT_CONFIRMATION_ONLY==='1'
+const invalidSettlementOnly=process.env.UPT_FINANCE_INVALID_SETTLEMENT_ONLY==='1'
 const attachmentConfirmation={
  nl:'Opslaan van de bijlage is niet bevestigd.',
  fr:'L’enregistrement de la pièce jointe n’est pas confirmé.',
@@ -149,6 +150,7 @@ try{
   page.setDefaultTimeout(12_000)
   let panelLoads=0
   let csvState='failed',csvReads=0,releaseCsv=()=>{}
+  let invoiceStatus='issued'
   let brokenLedger=false,financeListReads=0
   let holdLedger=false,ledgerStarted=0,releaseLedger=()=>{}
   let draftSaves=0,unexpectedWrites=0,lineFixture=cataloguesOnly,incompleteLines=false,ledgerOutage=false
@@ -337,7 +339,10 @@ try{
      reconciliationOnly&&key==='upt_administration_finance_summary'?{unpaid:'1',partial:'0',settled:'2',overpaid:'0'}:
      key==='upt_administration_finance_summary'?{documents:lineFixture?'1':'0',drafts:lineFixture?'1':'0',paid_cents:'0',outstanding_cents:'0',overdue_cents:'0',overdue_1_30:'0',overdue_31_60:'0',overdue_61_plus:'0'}:
      lineFixture&&key==='upt_administration_document_balances'?[{id,paid_cents:relatedFixture?'200':'0',credited_cents:'0',outstanding_cents:relatedFixture?'800':'1000'}]:
-     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[relatedFixture?{...invoice,status:'issued'}:cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
+     invalidSettlementOnly&&key==='admin_financial_payments'?[{
+      id:fixtureId('b1',1),amount:invoice.gross_amount,paid_on:'2026-03-08',bank_reference:'Synthetic settlement'
+     }]:
+     key==='admin_financial_documents'&&loc.searchParams.get('kind')!=='eq.credit_note'?[invalidSettlementOnly?{...invoice,status:invoiceStatus}:relatedFixture?{...invoice,status:'issued'}:cataloguesOnly?{...invoice,counterparty_id:olderParty.id}:invoice]:[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers:{...headers,'content-range':Array.isArray(json)&&json.length===0?'*/0':'0-0/'+(Array.isArray(json)?json.length:1)}})
    })
@@ -642,6 +647,35 @@ try{
      assert.equal(page.url(),url,'stay in the exact workspace when confirming a recorded payment')
      assert.equal(draftSaves+unexpectedWrites,0)
      console.log('PASS payment receipt warning without replay',target,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
+   if(invalidSettlementOnly){
+    const warning={
+     nl:'Er is een betaling of creditnota geboekt terwijl de factuurstatus dit niet toelaat.',
+     fr:'Un paiement ou une note de crédit a été enregistré alors que le statut de la facture ne le permet pas.',
+     en:'A payment or credit note was recorded while the invoice status does not allow it.',
+     de:'Eine Zahlung oder Gutschrift wurde erfasst, obwohl der Rechnungsstatus dies nicht zulässt.',
+    }[locale]
+    for(const target of [invoices,'/portals/administration/modules/invoices']){
+     const url=origin+target+'/'+id
+     for(const status of ['review','void','issued']){
+      invoiceStatus=status
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      await page.getByText('Synthetic settlement',{exact:false}).waitFor()
+      if(status==='issued'){
+       const progress=page.getByRole('progressbar')
+       await progress.waitFor()
+       assert.equal(await progress.getAttribute('aria-valuenow'),'100')
+       assert.equal(await page.getByText(warning,{exact:true}).count(),0)
+      }else{
+       await page.getByText(warning,{exact:true}).waitFor()
+       assert.equal(await page.getByRole('progressbar').count(),0)
+      }
+      assert.equal(page.url(),url)
+      assert.equal(draftSaves+unexpectedWrites,0)
+     }
+     console.log('PASS invalid invoice settlement is flagged in the same portal without claiming a completed payment',target,locale,mobile?'mobile':'desktop')
     }
     continue
    }

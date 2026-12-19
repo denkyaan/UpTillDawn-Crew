@@ -45,7 +45,7 @@ test('credit notes are not counted as open invoices in finance CSV',()=>{
  assert.match(api,/creditsByInvoice\.get\(doc\.id\)/)
 })
 test('finance export uses exact cents for payments, credits and gross amounts',()=>{
- assert.match(api,/import \{reconcileFinanceInvoice,financialAmountCents\}/)
+ assert.match(api,/import \{reconcileFinanceInvoice,financialAmountCents(?:,[^}]+)?\}/)
  assert.match(api,/financialAmountCents\(value\)/)
  assert.match(api,/safeFinancialCents\(payment\.amount\)/)
  assert.match(api,/safeFinancialCents\(doc\.gross_amount\)/)

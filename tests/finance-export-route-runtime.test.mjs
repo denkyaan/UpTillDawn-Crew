@@ -72,6 +72,14 @@ for(const runtime of ['Main','Next']){
   assert.match(rows[2],/"20\.00";"7\.50";"2\.25";"10\.25";"0\.00";"no_due_date"/)
   assert.deepEqual(calls,['upt_my_portal_assignments',[docsTable,0,499],[paymentsTable,0,499]])
  })
+ test(runtime+' marks an invalid invoice settlement for review instead of reporting it as settled',async()=>{
+  for(const [status,issue] of [['review','unapproved_document_has_settlement'],['void','void_document_has_settlement']]){
+   const {res,calls}=await request(runtime,{documents:[{...invoice,status}],payments:[{...payment,amount:'20.00'}]})
+   assert.equal(res.status,200)
+   assert.match(await res.text(),new RegExp('"20\\.00";"20\\.00";"0\\.00";"0\\.00";"0\\.00";"needs_review";"'+issue+'"'))
+   assert.deepEqual(calls,['upt_my_portal_assignments',[docsTable,0,499],[paymentsTable,0,499]])
+  }
+ })
  test(runtime+' keeps exact cents in a high aggregate supported by the integer ledger',async()=>{
   const payments=Array.from({length:8},(_,index)=>({...payment,id:'fixture-payment-'+index,
    amount:index===7?'9999999999999.97':'9999999999999.99'}))

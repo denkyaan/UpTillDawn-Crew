@@ -5,7 +5,7 @@
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {canOpenPortal,type PortalAssignment} from "../../../lib/portal-access.ts"
 import {financeCsv,financialAging,financialCsvAmount} from "../../../lib/administration/finance-report.ts"
-import {reconcileFinanceInvoice,financialAmountCents} from "../../../lib/administration/finance-reconciliation.ts"
+import {reconcileFinanceInvoice,financialAmountCents,invalidFinanceSettlementIssue} from "../../../lib/administration/finance-reconciliation.ts"
 import type {VerifiedIdentity} from "../shared/identity.ts"
 
 /** Reject invalid database money instead of silently rounding fractional cents. */
@@ -109,7 +109,9 @@ export async function nativeFinanceExportResponse(
   const reconciliation=invoice?reconcileFinanceInvoice(grossCents,paidCents,creditCents,doc.status):null
   const outstanding=reconciliation?reconciliation.outstandingCents:0
   const overpayment=reconciliation?reconciliation.overpaymentCents:0
-  rows.push([doc.id,doc.document_number,doc.kind,doc.status,doc.issue_date,doc.due_date,doc.currency,financialCsvAmount(grossCents),financialCsvAmount(paidCents),financialCsvAmount(creditCents),financialCsvAmount(outstanding),financialCsvAmount(overpayment),doc.kind==='sales_invoice'||doc.kind==='purchase_invoice'?(outstanding>0?financialAging(doc.due_date,today):'settled'):'not_applicable',reconciliation?.issues.join('; ')??''])
+  const statusIssue=invalidFinanceSettlementIssue(doc.status)
+  const needsReview=statusIssue!==null&&reconciliation?.issues.includes(statusIssue)
+  rows.push([doc.id,doc.document_number,doc.kind,doc.status,doc.issue_date,doc.due_date,doc.currency,financialCsvAmount(grossCents),financialCsvAmount(paidCents),financialCsvAmount(creditCents),financialCsvAmount(outstanding),financialCsvAmount(overpayment),doc.kind==='sales_invoice'||doc.kind==='purchase_invoice'?(needsReview?'needs_review':outstanding>0?financialAging(doc.due_date,today):'settled'):'not_applicable',reconciliation?.issues.join('; ')??''])
  }
  return new Response(financeCsv(rows),{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="administration-finance.csv"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
 }
