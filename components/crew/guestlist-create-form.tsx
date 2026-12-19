@@ -2,7 +2,7 @@
 
 import {useRef,useState,type FormEvent,type ReactNode} from 'react'
 import {addGuestlistEntry} from '@/lib/actions/guestlist'
-import {GUESTLIST_CREATE_UNCONFIRMED} from '@/lib/guestlist-create-receipt-copy'
+import {GUESTLIST_CREATE_FORM_MS,GUESTLIST_CREATE_UNCONFIRMED} from '@/lib/guestlist-create-receipt-copy'
 import {createClient} from '@/lib/supabase/crew-client'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
@@ -34,7 +34,7 @@ export function GuestlistCreateForm({eventId,locale,children}:{eventId:string;lo
   state.current='busy'
   setBusy(true)
   try{
-   await addGuestlistEntry(payload)
+   await withRequestDeadline(GUESTLIST_CREATE_FORM_MS,()=>addGuestlistEntry(payload))
    form.reset()
    state.current='ready'
   }catch{
@@ -55,7 +55,7 @@ export function GuestlistCreateForm({eventId,locale,children}:{eventId:string;lo
    const s=createClient()
    const result=await withRequestDeadline(3500,signal=>s.from('event_guestlist_entries')
     .select('id,event_id,name,spots_total').eq('event_id',eventId).eq('name',name).eq('is_active',true)
-    .limit(25).abortSignal(signal))
+    .limit(25).retry(false).abortSignal(signal))
    if(result.error||!Array.isArray(result.data)||result.data.some(row=>
     !row||row.event_id!==eventId||row.name!==name||typeof row.id!=='string'||
     !Number.isSafeInteger(row.spots_total)||row.spots_total<1))throw Error('Guest list not confirmed')

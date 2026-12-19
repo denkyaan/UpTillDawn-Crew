@@ -4,3 +4,8 @@ export const GUESTLIST_CREATE_UNCONFIRMED={
  fr:'L’ajout de l’invité n’est pas confirmé. Vérifiez la liste des invités avant de réessayer.',
  de:'Das Hinzufügen wurde nicht bestätigt. Prüfe zuerst die Gästeliste, bevor du den Gast erneut hinzufügst.',
 } as const
+
+// Allow the database to report first, then bound a missing action response.
+export const GUESTLIST_CREATE_DATABASE_MS=8_000
+export const GUESTLIST_CREATE_TRANSPORT_MS=12_000
+export const GUESTLIST_CREATE_FORM_MS=14_000

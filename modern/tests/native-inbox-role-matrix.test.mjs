@@ -130,12 +130,17 @@ for(const [surface,id,handler] of routes){
    const req=new Request(origin+'/api/migration/actions',{method:'POST',signal:controller.signal,
     headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Accept-Language':'en'},body:wire})
    const timer=globalThis.setTimeout
-   if(stop==='timeout')globalThis.setTimeout=(fn,ms,...args)=>timer(fn,ms===8000?10:ms,...args)
+   let expire
+   if(stop==='timeout')globalThis.setTimeout=(fn,ms,...args)=>{
+    if(ms!==8000)return timer(fn,ms,...args)
+    expire=()=>fn(...args)
+    return timer(()=>{},60_000)
+   }
    try{
     const pending=handler(req,db,id)
     await started
     if(stop==='client'){controller.abort();release()}
-    else timer(release,35)
+    else{assert.equal(typeof expire,'function');expire()}
     const response=await pending
     assert.equal(response.status,503)
     assert.match(response.headers.get('cache-control'),/no-store/)

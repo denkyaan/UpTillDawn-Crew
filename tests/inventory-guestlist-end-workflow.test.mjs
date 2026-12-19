@@ -29,7 +29,7 @@ test('guestlist end workflow supports manual entry document import search artist
   read('components/crew/guestlist-create-form.tsx'),
  ])
  assert.match(page,/<GuestlistCreateForm[^>]+eventId=\{selected\.id\}/)
- assert.match(creator,/await addGuestlistEntry\(payload\)/)
+ assert.match(creator,/await withRequestDeadline\(GUESTLIST_CREATE_FORM_MS,\(\)=>addGuestlistEntry\(payload\)\)/)
  assert.match(creator,/GUESTLIST_CREATE_UNCONFIRMED\[locale\]/)
  assert.match(page,/GuestlistImportForm/)
  assert.match(client,/Zoek naam, artiest, guest of notitie/)

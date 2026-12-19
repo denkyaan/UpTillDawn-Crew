@@ -141,6 +141,34 @@ test("guestlist creation without a verified row ID asks the operator to check th
   assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
  }
 })
+test("a stopped guestlist write is bounded, single-attempt and never refreshes after a late success",async()=>{
+ const [id,fields,rpc]=cases[0]
+ const {db,calls}=stub()
+ const proceed=db.rpc
+ const requestAbort=new AbortController()
+ let querySignal,attempts=0,settle,started
+ const inFlight=new Promise(resolve=>{started=resolve})
+ db.rpc=(name,args)=>{
+  if(name!==rpc)return proceed(name,args)
+  attempts++
+  const pending=new Promise(resolve=>{settle=resolve})
+  pending.retry=enabled=>{assert.equal(enabled,false);return pending}
+  pending.abortSignal=signal=>{querySignal=signal;started();return pending}
+  return pending
+ }
+ const response=nativeAdminActionResponse(request(id,fields,{signal:requestAbort.signal}),db,id)
+ await inFlight
+ requestAbort.abort()
+ const result=await response
+ assert.equal(querySignal.aborted,true)
+ assert.equal(result.status,409)
+ const payload=await result.json()
+ assert.equal(payload.code,"guestlist_add_unconfirmed")
+ assert.equal(payload.refresh,undefined)
+ settle({data:entry,error:null})
+ assert.equal(attempts,1)
+ assert.equal(calls.length,2)
+})
 test("the unconfirmed guestlist message is localized in all four supported languages",async()=>{
  const [id,fields]=cases[0]
  for(const [locale,pattern] of [["nl",/Controleer eerst de gastenlijst/],["en",/Check the guest list/],

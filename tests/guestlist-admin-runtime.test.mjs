@@ -9,6 +9,7 @@ const hook=registerHooks({resolve(id,ctx,next){
  if(ctx.parentURL===source){
   if(id==='@/lib/supabase/crew-server')return {url:'data:text/javascript,export const createClient=async()=>'+state+'.db',shortCircuit:true}
   if(id==='@/lib/server-locale')return {url:'data:text/javascript,export const requestUiLocale=async()=>"nl"',shortCircuit:true}
+  if(id==='@/lib/request-deadline')return next(new URL('../request-deadline.ts',source).href,ctx)
   if(id==='@/lib/guestlist-create-receipt-copy')return next(new URL('../guestlist-create-receipt-copy.ts',source).href,ctx)
   if(id==='@/lib/save-success')return {url:'data:text/javascript,export const revalidatePath=async path=>'+state+'.paths.push(path)',shortCircuit:true}
  }
@@ -39,11 +40,13 @@ function fixture(t,opts={}){
  const calls=[],paths=[]
  globalThis[slot]={paths,db:{
   auth:{getUser:async()=>opts.session??{data:{user:{id:actor}},error:null}},
-  rpc:async(name,args)=>{
+  rpc:(name,args)=>{
    calls.push([name,args])
-   if(name==='upt_is_approved')return opts.approved??flag
-   if(name==='upt_is_admin')return opts.admin??flag
-   return opts.response??(name==='upt_guestlist_add_entry'?{data:entry,error:null}:ok)
+   if(name==='upt_is_approved')return Promise.resolve(opts.approved??flag)
+   if(name==='upt_is_admin')return Promise.resolve(opts.admin??flag)
+   const result=opts.response??(name==='upt_guestlist_add_entry'?{data:entry,error:null}:ok)
+   if(name!=='upt_guestlist_add_entry')return Promise.resolve(result)
+   return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve(result)}}
   },
  }}
  t.after(()=>delete globalThis[slot])

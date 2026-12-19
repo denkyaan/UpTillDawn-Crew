@@ -3,6 +3,8 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+import {encode as encodeActionValue} from '../../lib/migration/wire.ts'
 import {nativeAdminActionResponse} from '../src/api/native-admin-actions.ts'
 
 const dbOrigin='http://127.0.0.1:54321'
@@ -15,6 +17,7 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:ex,expires_in:3600,user:actor}
 const workplace='ae2331f8-a3ff-4072-9805-75289af461f6'
 const actionId='lib/actions/guestlist.ts#addGuestlistEntry'
+const lateTransport=process.env.UPT_GUESTLIST_CREATE_LATE_TRANSPORT==='1'
 let site, writes=0, syntheticEntry=false, failRead=false, checks=0
 const db={auth:{getUser:async()=>({data:{user:actor},error:null})},rpc:async(name,args)=>{
  if(name==='upt_is_approved'||name==='upt_is_admin')return {data:true,error:null}
@@ -32,6 +35,11 @@ const server=createServer(async(req,res)=>{
    for await (const chunk of req)chunks.push(chunk)
    const request=new Request(site+req.url,{method:'POST',headers:req.headers,body:Buffer.concat(chunks)})
    const answer=await nativeAdminActionResponse(request,db,actionId)
+   if(lateTransport){
+    await new Promise(resolve=>setTimeout(resolve,1_000))
+    if(!res.destroyed){res.setHeader('content-type','application/json');res.end(JSON.stringify({value:encodeActionValue(undefined,new FormData()),refresh:true}))}
+    return
+   }
    res.statusCode=answer.status
    for(const [key,value]of answer.headers)res.setHeader(key,value)
    res.end(await answer.text());return
@@ -46,6 +54,8 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 site='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_BROWSER_EVIDENCE_ALL==='1'?builtBrowserChunkEvidence({root:resolve(import.meta.dirname,'../..'),dist,origin:site,
+ fixture:'guestlist-create-deadline-review',tracked:['components/crew/guestlist-create-form.tsx']}):null
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -59,6 +69,10 @@ try{
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
    writes=0;syntheticEntry=false;failRead=true;checks=0
+   if(lateTransport)await ctx.addInitScript(()=>{
+    const timer=window.setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...args)=>timer(fn,ms===12_000?325:ms,...args)
+   })
    const route='/guestlist?event='+event+'&workplace='+workplace
    const target=site+route
    const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,real_is_admin:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
@@ -80,7 +94,7 @@ try{
     let value=key==='upt_current_session_context'||key==='upt_current_profile'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
      key==='upt_current_effective_role'?'admin':key==='upt_my_portal_assignments'?[{portal:'administration',role:'admin',approved:true,revoked_at:null}]:
-     key==='events'?[{id:event,name:'Fixture event',status:'published'}]:
+     key==='events'?[{id:event,name:'Fixture event',status:'published',start_at:'2034-01-01T10:00:00Z',end_at:'2034-01-01T12:00:00Z'}]:
      key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture event workplace',is_active:true}]:
      key==='event_guestlist_entries'&&syntheticEntry?
        [{id:'693ee24d-b568-4733-adc1-abdc6488adac',event_id:event,name:'Fixture new guest',entry_type:'guest',spots_total:1,spots_checked_in:0,notes:null,source:'manual',source_document_name:null,last_checked_in_at:null,arrival_notified_at:null}]:
@@ -89,17 +103,18 @@ try{
     return r.fulfill({json:value,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(16000)
+   await evidence?.start(page)
    await page.goto(target,{waitUntil:'domcontentloaded'})
    const create=page.locator('[data-guestlist-create]')
    const name=create.locator('input[name=name]')
    const submit=create.locator('button[type=submit]')
    await name.fill('Fixture new guest')
-   const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/migration/actions')
+   const actionRequest=r=>new URL(r.url()).pathname==='/api/migration/actions'
+   const receipt=lateTransport?page.waitForEvent('requestfailed',{predicate:actionRequest,timeout:2_000}):page.waitForResponse(actionRequest)
    await submit.click()
-   const result=await response
-   assert.equal(result.status(),409)
-   const data=await result.json()
-   assert.equal(data.code,'guestlist_add_unconfirmed')
+   const result=await receipt
+   if(lateTransport)assert.match(result.failure()?.errorText??'',/abort/i)
+   else{assert.equal(result.status(),409);assert.equal((await result.json()).code,'guestlist_add_unconfirmed')}
    assert.equal(writes,1)
    await create.getByRole('alert').getByText(warning,{exact:false}).waitFor()
    assert.equal(page.url(),target)
@@ -122,7 +137,9 @@ try{
    await confirm.click()
    assert.equal(await submit.isEnabled(),true)
    assert.equal(writes,1)
+   await evidence?.finish(page)
    console.log('PASS guestlist same-page warning, draft and safe review',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

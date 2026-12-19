@@ -1,6 +1,7 @@
 import {encode,decode} from '../../../lib/migration/wire.ts'
 import {withRequestDeadline} from '../../../lib/request-deadline.ts'
 import {activeUiLocale} from '../../../lib/locale-preferences.ts'
+import {GUESTLIST_CREATE_TRANSPORT_MS} from '../../../lib/guestlist-create-receipt-copy.ts'
 import {crewConfirmationCopy} from '../../../lib/crew/crew-confirmation-copy.ts'
 const unknownActionOutcome=()=>Error(crewConfirmationCopy[activeUiLocale()],{cause:'crew_confirmation_unconfirmed'})
 export async function invokeOriginalAction(id:string,args:unknown[]):Promise<unknown>{
@@ -10,7 +11,8 @@ export async function invokeOriginalAction(id:string,args:unknown[]):Promise<unk
  // multipart body and the original admin/RLS grants before any write.
  let response:Response,result:unknown
  try{
-  const timeout=[...body.values()].some(value=>typeof value!=='string')?120_000:45_000
+  const timeout=id==='lib/actions/guestlist.ts#addGuestlistEntry'?GUESTLIST_CREATE_TRANSPORT_MS:
+   [...body.values()].some(value=>typeof value!=='string')?120_000:45_000
   const receipt=await withRequestDeadline(timeout,async signal=>{
    const pending=await fetch('/api/migration/actions',{method:'POST',body,headers:{'X-UpTillDawn-Action-Hint':id},credentials:'same-origin',redirect:'error',signal})
    signal.throwIfAborted()
