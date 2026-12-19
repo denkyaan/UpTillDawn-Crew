@@ -165,3 +165,24 @@ test('provider CSV upload distinguishes invalid multipart from a valid form or o
  const oversized=new Request(url,{method:'POST',headers:{'Content-Type':'multipart/form-data; boundary=fixture','Content-Length':'1100001'},body:'fixture'})
  assert.deepEqual(await readProviderCsvUpload(oversized),{status:413,error:'file_too_large'})
 })
+
+test('finance report applies a verified refund using the same provider transaction ID as the payment',()=>{
+ const paid=stored()
+ const refund=stored({id:'623e4567-e89b-42d3-a456-426614174000',status:'refunded',amount_cents:'500'})
+ assert.equal(refund.transaction_id,paid.transaction_id)
+ const result=reportProviderTransactions([refund,paid])
+ assert.equal(result.acceptedCount,2)
+ assert.equal(result.events[0].refundedCents.tickets,500)
+ assert.equal(result.events[0].netCents.tickets,2500)
+ assert.deepEqual(result.exceptions.conflicts,[])
+})
+
+test('a refund sharing an ID cannot be attached to a different sale even when it exists',()=>{
+ const first=stored()
+ const second=stored({id:'623e4567-e89b-42d3-a456-426614174000',transaction_id:'PAY-002',sale_reference:'ORDER-2'})
+ const refund=stored({id:'723e4567-e89b-42d3-a456-426614174000',sale_reference:'ORDER-2',status:'refunded',amount_cents:'500'})
+ const result=reportProviderTransactions([refund,second,first])
+ assert.equal(result.acceptedCount,2)
+ assert.equal(result.events[0].netCents.tickets,6000)
+ assert.deepEqual(result.exceptions.conflicts,['eventix:PAY-001'])
+})

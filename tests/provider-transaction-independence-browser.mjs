@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import {eventPayRecordedCoverage,reportProviderTransactions} from '../lib/administration/provider-transaction-report.ts'
 
 const event='aaaabbbb-cccc-dddd-eeee-000000000001'
 const row={id:'aaaabbbb-cccc-dddd-eeee-000000000002',provider:'eventpay',
@@ -36,8 +37,8 @@ const unknownLabels={
  fr:'L’enregistrement n’a pas pu être confirmé.',
  de:'Die Speicherung konnte nicht bestätigt werden.',
 }
-const scenarios=process.env.UPT_PROVIDER_MAPPING_SHAPE_ONLY==='1'?['mapping-shape']:process.env.UPT_PROVIDER_MAPPING_RETENTION_ONLY==='1'?['retention']:process.env.UPT_PROVIDER_WRITE_ONLY==='1'?['write']
- :process.env.UPT_PROVIDER_DEADLINE_ONLY==='1'?['read']:['first','read','write','retention','mapping-shape']
+const scenarios=process.env.UPT_PROVIDER_REFUND_ONLY==='1'?['refund']:process.env.UPT_PROVIDER_MAPPING_SHAPE_ONLY==='1'?['mapping-shape']:process.env.UPT_PROVIDER_MAPPING_RETENTION_ONLY==='1'?['retention']:process.env.UPT_PROVIDER_WRITE_ONLY==='1'?['write']
+ :process.env.UPT_PROVIDER_DEADLINE_ONLY==='1'?['read']:['first','read','write','retention','mapping-shape','refund']
 const source='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at\nBAR-1,RAVE-OLD,bar,ORDER-1,paid,8.00,EUR,2026-12-05T12:00:00Z\n'
 let browser
 try{
@@ -86,6 +87,12 @@ try{
      }
      assert.equal(route.request().method(),'GET')
      reportReads++
+     if(variant==='refund'){
+      const paid={id:row.id,event_id:event,provider:'eventpay',transaction_id:'BAR-1',category:'bar',sale_reference:'ORDER-1',status:'paid',amount_cents:800,currency:'EUR',occurred_at:'2026-12-05T12:00:00Z'}
+      const movements=[{...paid,id:'aaaabbbb-cccc-dddd-eeee-000000000003',event_id:event.toUpperCase(),status:'refunded',amount_cents:300},paid]
+      return route.fulfill({json:{transactionCount:2,report:reportProviderTransactions(movements),
+       eventPayRecordedCoverage:eventPayRecordedCoverage(movements)}})
+     }
      if(reportStalled)return route.fulfill({json:{},headers:{'x-fixture-stall':'fetch'}})
      if(!reportUp)return route.fulfill({status:503,json:{error:'reconciliation_unavailable_or_too_large'}})
      const totals={bar:800,merch:0,tokens:0,tickets:0,topups:0}
@@ -95,6 +102,15 @@ try{
     })
     await page.goto(origin+'/?locale='+locale)
     const panel=page.getByRole('region',{name:title})
+    if(variant==='refund'){
+     const money=new Intl.NumberFormat(locale,{style:'currency',currency:'EUR'}).format(5)
+     const bar=panel.getByText('Bar',{exact:true}).locator('..')
+     await bar.getByText(money,{exact:true}).waitFor()
+     await panel.getByRole('link',{name:download,exact:true}).waitFor()
+     assert.deepEqual({mappingReads,reportReads,imports},{mappingReads:1,reportReads:1,imports:0})
+     console.log('PASS provider report deducts the refund in the same event',locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(variant==='mapping-shape'){
      page.setDefaultTimeout(2500)
      const file=panel.getByLabel(fileLabel,{exact:true})

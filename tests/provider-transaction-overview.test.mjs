@@ -70,3 +70,17 @@ test('case differences cannot turn one EventPay event into two otherwise balance
  repeatTotals.report.events[1].eventId=first.toUpperCase()
  assert.throws(()=>readProviderTransactionOverview(repeatTotals),/Invalid provider event totals/)
 })
+
+test('mixed-case UUID representations count as one event and retain both verified movements',()=>{
+ const event='ab000000-0000-4000-8000-000000000001'
+ const payload=actual([
+  {...row,event_id:event},
+  {...row,event_id:event.toUpperCase(),id:'00000000-0000-4000-8000-000000000003',status:'refunded',amount_cents:300},
+ ])
+ assert.equal(payload.report.events.length,1)
+ assert.equal(payload.report.events[0].eventId,event)
+ assert.equal(payload.report.totals.bar,500)
+ assert.equal(payload.eventPayRecordedCoverage.length,1)
+ assert.equal(payload.eventPayRecordedCoverage[0].count,2)
+ assert.equal(readProviderTransactionOverview(payload),payload)
+})

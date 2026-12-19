@@ -41,7 +41,7 @@ export function decodeProviderTransactions(value:unknown):ExternalPayment[]{
   return {
    provider:row.provider as ExternalPayment['provider'],
    transactionId:row.transaction_id,
-   eventId:row.event_id,
+   eventId:row.event_id.toLowerCase(),
    category:row.category as ExternalPayment['category'],
    saleReference:row.sale_reference as string|null,
    status:row.status as ExternalPayment['status'],
@@ -71,12 +71,13 @@ export function eventPayRecordedCoverage(rows:readonly StoredProviderTransaction
   if(row.provider!=='eventpay')continue
   const at=recordedTimestamp(row.occurred_at)
   if(!at||!uuid.test(row.event_id))throw Error('Invalid EventPay transaction timestamp or event')
+  const eventId=row.event_id.toLowerCase()
   const recorded=recordedTimestamp(row.imported_at)
-  if(!recorded)incomplete.add(row.event_id)
-  const existing=byEvent.get(row.event_id)
+  if(!recorded)incomplete.add(eventId)
+  const existing=byEvent.get(eventId)
   const lastTransactionAt=existing&&existing.lastTransactionAt>at?existing.lastTransactionAt:at
   const lastRecordedAt=existing?.lastRecordedAt&&(!recorded||existing.lastRecordedAt>recorded)?existing.lastRecordedAt:recorded
-  byEvent.set(row.event_id,{eventId:row.event_id,count:(existing?.count??0)+1,lastTransactionAt,lastRecordedAt})
+  byEvent.set(eventId,{eventId,count:(existing?.count??0)+1,lastTransactionAt,lastRecordedAt})
  }
  return [...byEvent.values()].map(row=>incomplete.has(row.eventId)?{...row,lastRecordedAt:null}:row)
   .sort((a,b)=>a.eventId.localeCompare(b.eventId))
