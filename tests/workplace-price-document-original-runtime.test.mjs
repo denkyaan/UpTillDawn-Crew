@@ -140,3 +140,18 @@ test('an unfinished Original workplace lookup never uploads or registers after t
   assert.deepEqual(f.refresh,[])
  }
 })
+
+test('original workplace text documents preserve multilingual filenames and meaningful blank-name fallbacks',async t=>{
+ for(const [action,field,label,filename] of [
+  [api.createInventoryTextEntry,'title','Re\u0301serve boissons','Réserve-boissons.txt'],
+  [api.createInventoryTextEntry,'title','🌙','inventaris.txt'],
+  [api.createPriceListTextEntry,'workplace_name','Straße Süd','Straße-Süd-prijzen.txt'],
+  [api.createPriceListTextEntry,'workplace_name','---','prijslijst-prijzen.txt'],
+ ]){
+  const f=setup(t)
+  await action(form({[field]:label}))
+  assert.equal(f.writes[0].p_file_name,filename)
+  assert.equal(f.uploads[0][1],word)
+  assert.equal(f.writes[0].p_storage_path,f.uploads[0][0])
+ }
+})

@@ -3344,6 +3344,7 @@
 {"file":"lib/crew/planning-staffing-read.ts","line":32,"kind":"functie","label":"confirmedPlanningResponsibilities","handler":"confirmedPlanningResponsibilities"},
 {"file":"lib/crew/planning-staffing-read.ts","line":44,"kind":"functie","label":"observeShiftCandidates","handler":"observeShiftCandidates"},
 {"file":"lib/crew/price-list-document-title.ts","line":5,"kind":"functie","label":"priceListDocumentTitle","handler":"priceListDocumentTitle"},
+{"file":"lib/crew/price-list-document-title.ts","line":14,"kind":"functie","label":"workplaceTextDocumentFileName","handler":"workplaceTextDocumentFileName"},
 {"file":"lib/crew/responsible-assignment-result.ts","line":26,"kind":"functie","label":"responsibleAssignmentFormCopy","handler":"responsibleAssignmentFormCopy"},
 {"file":"lib/crew/responsible-assignment-result.ts","line":37,"kind":"functie","label":"responsibleAssignmentFailure","handler":"responsibleAssignmentFailure"},
 {"file":"lib/crew/responsible-assignment-result.ts","line":47,"kind":"functie","label":"confirmResponsibleAssignment","handler":"confirmResponsibleAssignment"},

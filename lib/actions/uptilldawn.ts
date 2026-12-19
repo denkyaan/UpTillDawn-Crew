@@ -9,7 +9,7 @@ import {parseEventUpdate} from '@/modern/src/shared/event-update-form'
 import {confirmPlatformRow,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
 import {confirmEmergencySave} from '@/lib/events/emergency-save-confirmation'
 
-import {priceListDocumentTitle} from '@/lib/crew/price-list-document-title'
+import {priceListDocumentTitle,workplaceTextDocumentFileName} from '@/lib/crew/price-list-document-title'
 import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
 import {confirmInventoryWrite,confirmInventoryCancellation} from '@/lib/crew/inventory-write-receipt'
@@ -1140,7 +1140,7 @@ export async function createInventoryTextEntry(fd:FormData){
   p_title:title,
   p_description:content.slice(0,2000),
   p_storage_path:storagePath,
-  p_file_name:`${title.replace(/[^a-z0-9-_]+/gi,'-').slice(0,80)||'inventaris'}.txt`,
+  p_file_name:workplaceTextDocumentFileName(title,'inventory'),
   p_mime_type:'text/plain',
   p_file_size_bytes:new TextEncoder().encode(content).byteLength,
   p_offline_critical:true,
@@ -1164,7 +1164,7 @@ export async function createPriceListTextEntry(fd:FormData){
  const args={
   p_event:eventId,p_workplace:workplaceId,p_kind:'technical',p_audience:'employee',
   p_title:title,p_description:content.slice(0,2000),p_storage_path:storagePath,
-  p_file_name:`${workplaceName.replace(/[^a-z0-9-_]+/gi,'-').slice(0,60)||'prijslijst'}-prijzen.txt`,
+  p_file_name:workplaceTextDocumentFileName(workplaceName,'price-list'),
   p_mime_type:'text/plain',p_file_size_bytes:new TextEncoder().encode(content).byteLength,p_offline_critical:true,
  }
  await uploadEventDocumentOnce(()=>s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false}))

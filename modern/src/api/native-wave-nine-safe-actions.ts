@@ -1,5 +1,5 @@
 
-import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
+import {priceListDocumentTitle,workplaceTextDocumentFileName} from '../../../lib/crew/price-list-document-title.ts'
 import {uploadChecklistEvidence,confirmChecklistCompletion,ChecklistCompletionFailure,checklistCompletionFailure} from "../../../lib/crew/checklist-completion-result.ts"
 import {confirmedDocumentWorkplace,confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed,uploadEventDocumentOnce} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Ninth guarded extraction: original text documents, checklist photo and
@@ -30,9 +30,7 @@ async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:bool
   .select("event_id,is_active").eq("id",workplace).retry(false).abortSignal(active).single(),signal))
   throw Error("Source workplace validation denied")
  const heading=title.parse(priceList?priceListDocumentTitle(name):name)
- const safe=name.replace(/[^a-z0-9-_]+/gi,"-").slice(0,priceList?60:80)||
-  (priceList?"prijslijst":"inventaris")
- const fileName=priceList?safe+"-prijzen.txt":safe+".txt"
+ const fileName=workplaceTextDocumentFileName(name,priceList?"price-list":"inventory")
  const path=userId+"/document/"+crypto.randomUUID()+".txt"
  const blob=new Blob([body],{type:"text/plain"})
  await uploadEventDocumentOnce(()=>db.storage.from("work-media").upload(path,blob,{

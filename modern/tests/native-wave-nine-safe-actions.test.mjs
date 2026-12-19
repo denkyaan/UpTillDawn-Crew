@@ -259,3 +259,22 @@ test("closing the Worker checklist leaves a late photo or completion untouched",
   assert.equal(f.calls.some(x=>x[0]==="remove"||x[1]==="checklist_items"),false)
  }
 })
+
+test("typed workplace documents retain accented filenames, with a clear fallback for symbols only",async()=>{
+ for(const [caseIndex,key,value,expected] of [
+  [0,"title","Re\u0301serve boissons","Réserve-boissons.txt"],
+  [0,"title","🌙","inventaris.txt"],
+  [1,"workplace_name","Straße Süd","Straße-Süd-prijzen.txt"],
+  [1,"workplace_name","---","prijslijst-prijzen.txt"],
+  [1,"workplace_name","x".repeat(59)+"𐐀"+"d","x".repeat(59)+"-prijzen.txt"],
+ ]){
+  const f=fixture(),[action,fields]=cases[caseIndex]
+  const result=await nativeWaveNineResponse(post(action,{...fields,[key]:value}),f.db,"lib/actions/"+action)
+  assert.equal(result.status,200)
+  const metadata=f.calls.find(([,name])=>name==="upt_create_event_document")?.[2]
+  assert.equal(metadata.p_file_name,expected)
+  const storage=f.calls.filter(([op])=>op==="upload")
+  assert.equal(storage.length,1)
+  assert.equal(metadata.p_storage_path,storage[0][2])
+ }
+})
