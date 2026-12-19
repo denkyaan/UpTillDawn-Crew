@@ -55,16 +55,31 @@ function fields(name,invalid=false){
 }
 function fixture(mode,hold){
  const calls=[],uploads=new Set()
+ const role=mode.startsWith('remove-lead-')?'responsible_lead':'admin'
  let row=null,scope=null,workId=mode.startsWith('instruction-edit-')?receipt:null
  const fetch=async(raw,options)=>{
   const url=new URL(raw)
   assert.equal(url.origin,server,'requests must stay isolated')
   const path=url.pathname
   if(path.endsWith('/upt_is_admin')||path.endsWith('/upt_is_approved'))return Response.json(true)
-  if(path.endsWith('/upt_current_effective_role'))return Response.json('admin')
-  if(path.endsWith('/upt_current_profile'))return Response.json([{approved:true,account_blocked:false,role:'admin'}])
+  if(path.endsWith('/upt_current_effective_role'))return Response.json(role)
+  if(path.endsWith('/upt_current_profile'))return Response.json([{approved:true,account_blocked:false,role}])
   if(path.endsWith('/upt_current_session_context'))
-   return Response.json([{id:actor,approved:true,role:'admin',effective_role:'admin',account_blocked:false,is_owner:false}])
+   return Response.json([{id:actor,approved:true,role,effective_role:role,account_blocked:false,is_owner:false}])
+  if(path.endsWith('/responsible_assignments')){
+   assert.equal(role,'responsible_lead')
+   assert.equal(url.searchParams.get('event_id'),'eq.'+event)
+   assert.equal(url.searchParams.get('workplace_id'),'eq.'+desk)
+   assert.equal(url.searchParams.get('user_id'),'eq.'+actor)
+   calls.push(['lead-workplace'])
+   return Response.json({workplace_id:mode==='remove-lead-other-workplace'?foreign:desk})
+  }
+  if(path.endsWith('/upt_feature_allowed')){
+   assert.equal(role,'responsible_lead')
+   assert.deepEqual(JSON.parse(options.body),{p_feature:'tasks',p_event:event,p_workplace:desk})
+   calls.push(['lead-feature'])
+   return Response.json(mode==='remove-lead-confirmed')
+  }
   if(path.endsWith('/workplaces'))return Response.json({event_id:event,is_active:true})
   if(path.startsWith('/storage/v1/object/work-media/')){
    assert.equal(options.method,'POST')
@@ -127,8 +142,10 @@ function fixture(mode,hold){
    if(mode==='checklist-rejected')return Response.json({code:'P0001',message:'fixture rejection'},{status:400})
    return Response.json(mode==='checklist-unknown'?{unexpected:true}:null)
   }
-  if(path.endsWith('/task_assignments'))
+  if(path.endsWith('/task_assignments')){
+   if(mode==='remove-held-lookup')await hold(options.signal)
    return Response.json({id:mode==='remove-stale'?foreign:receipt,tasks:{event_id:event,workplace_id:desk}})
+  }
   if(path.endsWith('/upt_remove_task_assignment')){
    assert.deepEqual(JSON.parse(options.body),{p_assignment:receipt})
    calls.push(['remove-assignment'])
@@ -138,6 +155,7 @@ function fixture(mode,hold){
   if(path.endsWith('/upt_archive_event_document')){
    assert.deepEqual(JSON.parse(options.body),{p_document:receipt})
    calls.push(['archive'])
+   if(mode==='archive-held')await hold(options.signal)
    return Response.json(mode==='archive-missing'?null:mode==='archive-invalid'?{unconfirmed:true}:actor+'/document/'+receipt+'.txt')
   }
   if(path==='/storage/v1/object/work-media'&&options.method==='DELETE'){
@@ -464,5 +482,96 @@ test('Checklist maintenance cancels the real SDK transport and does not clean up
     delete globalThis.__documentFixtureClient
    }
   }
+ }
+})
+
+test('Document archival cancels interrupted transport before touching the private object',async t=>{
+ const h=await loadHandlers()
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const runtime of ['original','worker']){
+  const fd=new FormData()
+  fd.set('document_id',receipt)
+  const entered=Promise.withResolvers(),release=Promise.withResolvers()
+  const {db,calls}=fixture('archive-held',signal=>{entered.resolve(signal);return release.promise})
+  const parent=new AbortController()
+  const [req,id]=request('archiveEventDocument',fd,'en',parent.signal)
+  globalThis.__documentFixtureClient=db
+  try{
+   const pending=runtime==='worker'?h.nativeArchive(req,db,id):h.archiveEventDocument(fd)
+   const result=pending.then(value=>({value}),error=>({error}))
+   const signal=await entered.promise
+   if(runtime==='worker')parent.abort()
+   else t.mock.timers.tick(8000)
+   await new Promise(setImmediate)
+   const aborted=signal?.aborted
+   release.resolve()
+   const {value,error}=await result
+   assert.equal(aborted,true,runtime+' must stop the archive transport')
+   if(runtime==='worker'){
+    assert.equal(value.status,409)
+    assert.equal((await value.json()).code,'document_archive_unconfirmed')
+   }else assert.equal(error?.phase,'archive')
+   assert.deepEqual(calls,[['archive']])
+  }finally{
+   release.resolve()
+   delete globalThis.__documentFixtureClient
+  }
+ }
+})
+
+test('Task removal lookup is cancellable and cannot start a removal after its view closes',async t=>{
+ const h=await loadHandlers()
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const runtime of ['original','worker']){
+  const fd=new FormData()
+  fd.set('assignment_id',receipt)
+  const entered=Promise.withResolvers(),release=Promise.withResolvers()
+  const {db,calls}=fixture('remove-held-lookup',signal=>{entered.resolve(signal);return release.promise})
+  const parent=new AbortController()
+  const [req,id]=request('removeTaskAssignment',fd,'en',parent.signal)
+  globalThis.__documentFixtureClient=db
+  try{
+   const pending=runtime==='worker'?h.nativeArchive(req,db,id):h.removeTaskAssignment(fd)
+   const result=pending.then(value=>({value}),error=>({error}))
+   const signal=await entered.promise
+   if(runtime==='worker')parent.abort()
+   else t.mock.timers.tick(6000)
+   await new Promise(setImmediate)
+   const aborted=signal?.aborted
+   release.resolve()
+   const {value,error}=await result
+   assert.equal(aborted,true,runtime+' must stop the read for the selected assignment')
+   if(runtime==='worker'){
+    assert.equal(value.status,409)
+    assert.equal((await value.json()).code,'task_removal_unconfirmed')
+   }else assert.equal(error?.cause,'task_removal_unconfirmed')
+   assert.deepEqual(calls,[])
+  }finally{
+   release.resolve()
+   delete globalThis.__documentFixtureClient
+  }
+ }
+})
+
+test('Task removal honors the responsible user’s signed workplace and task capability on both runtimes',async()=>{
+ const h=await loadHandlers()
+ const operation='removeTaskAssignment'
+ const fd=new FormData()
+ fd.set('assignment_id',receipt)
+ for(const mode of ['remove-lead-confirmed','remove-lead-denied','remove-lead-other-workplace']){
+  const authorized=mode==='remove-lead-confirmed',wrongWorkplace=mode==='remove-lead-other-workplace'
+  const expected=[['lead-workplace'],...(wrongWorkplace?[]:[['lead-feature']]),...(authorized?[['remove-assignment']]:[])]
+  const {db,calls}=fixture(mode)
+  const [req,id]=request(operation,fd)
+  const response=await h.nativeArchive(req,db,id)
+  assert.equal(response.status,authorized?200:422)
+  assert.deepEqual(calls,expected)
+  const original=fixture(mode)
+  globalThis.__documentFixtureClient=original.db
+  try{
+   if(authorized)await h.removeTaskAssignment(fd)
+   else await assert.rejects(h.removeTaskAssignment(fd),wrongWorkplace?/eigen toegewezen werkplek/:/functie is voor jouw rol/)
+   assert.deepEqual(original.calls,expected)
+  }finally{delete globalThis.__documentFixtureClient}
  }
 })

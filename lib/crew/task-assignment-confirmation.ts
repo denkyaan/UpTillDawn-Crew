@@ -71,6 +71,11 @@ export function taskRemovalUnconfirmed(request:Request){
  return Response.json({code:'task_removal_unconfirmed',error:removalCopy[locale]},
   {status:409,headers:{'Cache-Control':'private, no-store'}})
 }
+/** Required assignment and permission reads must finish before the removal can start. */
+export async function readTaskRemovalScope<T>(read:(signal:AbortSignal)=>PromiseLike<T>,parent?:AbortSignal):Promise<T>{
+ try{return await withRequestDeadline(6000,read,parent)}
+ catch{throw new TaskRemovalUnconfirmed()}
+}
 /** The signed removal RPC returns void and rejects missing or unauthorized rows. */
 export async function confirmTaskAssignmentRemoval(write:(signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,parent?:AbortSignal){
  let result

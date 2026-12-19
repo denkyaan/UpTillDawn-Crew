@@ -3,7 +3,7 @@ import {eventConfigurationUnconfirmedResponse} from "../../../lib/events/event-c
 import {confirmPlatformRow,confirmPlatformInsert,PlatformOperationFailure,platformOperationFailure,platformOperationReceipt} from '../../../lib/administration/platform-operation-receipts.ts'
 import {salesEuroToCents} from '../../../lib/sales/euro-amount.ts'
 import {ChecklistItemMutationUnconfirmed,checklistItemMutationUnconfirmed,mutateChecklistItem} from "../../../lib/crew/checklist-item-mutation.ts"
-import {confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
+import {confirmTaskAssignmentRemoval,readTaskRemovalScope,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure,type QrCreateQuery} from "../../../lib/qr-resource-registration.ts"
 import {archiveEventDocumentAndCleanup,EventDocumentArchiveUnconfirmed,eventDocumentArchiveUnconfirmedResponse} from "../../../lib/crew/event-document-write-confirmation.ts"
 import {assetMaintenanceTimestamp} from '../../../lib/administration/asset-maintenance-clock.ts'
@@ -11,7 +11,7 @@ import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInbo
 // Wave seven B: ten direct-table and post-RPC original admin/crew operations.
 // Source UI and server-side flag stay unchanged; real Main-QA writes disabled.
 import {z} from "zod"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,approvedAdmin,uuid,option,done,failure} from "./native-mega-helpers.ts"
 
 export const megaOperationsActionIds=[
@@ -126,27 +126,29 @@ export async function megaOperationsResponse(
    case "archiveEventDocument":{
     const document=uuid(fd.get("document_id"))
     await archiveEventDocumentAndCleanup(()=>client.rpc("upt_archive_event_document",{p_document:document}),
-     path=>client.storage.from("work-media").remove([path]))
+     path=>client.storage.from("work-media").remove([path]),req.signal)
     return done()
    }
    case "removeTaskAssignment":{
     const assignment=uuid(fd.get("assignment_id"))
-    const {data,error:lookup}=await client.from("task_assignments")
-     .select("id,tasks(event_id,workplace_id)").eq("id",assignment).single()
+    type AssignmentRow={id:string;tasks:{event_id:string;workplace_id:string|null}|null}
+    const {data,error:lookup}=await readTaskRemovalScope<{data:AssignmentRow|null;error:unknown}>(signal=>client.from("task_assignments")
+     .select("id,tasks(event_id,workplace_id)").eq("id",assignment).retry(false).abortSignal(signal).single(),req.signal)
     const task=data?.id===assignment?data.tasks:null
     if(lookup||!task?.event_id)throw Error("Event task not found")
     if(effectiveRole==="responsible_lead"){
      if(!task.workplace_id)throw Error("No responsible workplace")
-     const {data:responsible,error:matchError}=await client.from("responsible_assignments")
+     const {data:responsible,error:matchError}=await readTaskRemovalScope<{data:{workplace_id:string}|null;error:unknown}>(signal=>client.from("responsible_assignments")
       .select("workplace_id").eq("event_id",task.event_id)
-      .eq("workplace_id",task.workplace_id).eq("user_id",actor.id).maybeSingle()
-     if(matchError||!responsible)throw Error("Not assigned as responsible")
-     const {data:allowed,error:featureError}=await client.rpc("upt_feature_allowed",{
-      p_feature:"tasks",p_event:task.event_id,p_workplace:task.workplace_id
-     })
+      .eq("workplace_id",task.workplace_id).eq("user_id",actor.id).retry(false).abortSignal(signal).maybeSingle(),req.signal)
+     if(matchError||responsible?.workplace_id!==task.workplace_id)throw Error("Not assigned as responsible")
+     const {data:allowed,error:featureError}=await readTaskRemovalScope(signal=>
+      platformRpcOnce(client,"upt_feature_allowed",{
+       p_feature:"tasks",p_event:task.event_id,p_workplace:task.workplace_id
+      },signal),req.signal)
      if(featureError||allowed!==true)throw Error("Task permission denied")
     }
-    const removed=await confirmTaskAssignmentRemoval(()=>client.rpc("upt_remove_task_assignment",{p_assignment:assignment}))
+    const removed=await confirmTaskAssignmentRemoval(signal=>platformRpcOnce(client,"upt_remove_task_assignment",{p_assignment:assignment},signal),8000,req.signal)
     if(!removed)throw Error("Task assignment removal failed")
     return done()
    }

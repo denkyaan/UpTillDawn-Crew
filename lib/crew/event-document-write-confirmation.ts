@@ -1,6 +1,6 @@
 import type {Database} from '../../types/crew-database'
 
-import {withRequestDeadline} from '../request-deadline.ts'
+import {withRequestDeadline,requestQueryOnce,type CancellableQuery} from '../request-deadline.ts'
 import {parseAcceptLanguage,parseUiLocale} from '../locale-preferences.ts'
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const isDocumentId=(value:unknown):value is string=>
@@ -112,10 +112,11 @@ export function eventDocumentArchiveUnconfirmedResponse(request:Request,error:Ev
 // An archive receipt must be the private path issued by the signed RPC.
 // Never repeat archiving or remove anything if that receipt is unconfirmed.
 export async function archiveEventDocumentAndCleanup(
- archive:()=>PromiseLike<CreateResult>,cleanup:(path:string)=>PromiseLike<{error:unknown}>,
+ archive:()=>CancellableQuery<CreateResult>,cleanup:(path:string)=>PromiseLike<{error:unknown}>,
+ parent?:AbortSignal,
 ):Promise<void>{
  let result:CreateResult
- try{result=await withRequestDeadline(8000,archive)}catch{throw new EventDocumentArchiveUnconfirmed('archive')}
+ try{result=await withRequestDeadline(8000,signal=>requestQueryOnce(archive(),signal),parent)}catch{throw new EventDocumentArchiveUnconfirmed('archive')}
  const path=result?.data
  const parts=typeof path==='string'?path.split('/'):[]
  if(result?.error||typeof path!=='string'||parts.length!==3||!uuid.test(parts[0])||

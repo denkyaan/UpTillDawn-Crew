@@ -18,7 +18,7 @@ import {confirmChecklistLifecycle} from '@/lib/crew/checklist-lifecycle-receipt'
 import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
 import {uploadChecklistEvidence,confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
-import {confirmAssignedTaskCreation,confirmedTaskCleanup,confirmTaskAssignmentRemoval,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
+import {confirmAssignedTaskCreation,confirmedTaskCleanup,confirmTaskAssignmentRemoval,readTaskRemovalScope,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
 import {confirmedDriverTripShift} from '@/lib/operations/driver-trip-shift-observation'
 import {getCurrentUser} from '@/lib/actions/auth'
@@ -969,7 +969,8 @@ export async function removeTaskAssignment(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
  const assignmentId=uuid.parse(fd.get('assignment_id'))
- const {data:assignment,error:assignmentError}=await s.from('task_assignments').select('id,tasks(event_id,workplace_id)').eq('id',assignmentId).single()
+ const {data:assignment,error:assignmentError}=await readTaskRemovalScope(signal=>s.from('task_assignments')
+  .select('id,tasks(event_id,workplace_id)').eq('id',assignmentId).retry(false).abortSignal(signal).single())
  check(assignmentError)
  const task=assignment?.id===assignmentId?assignment.tasks:null
  if(!task?.event_id)throw new Error('Gebruik het promotiebeheer voor taken zonder evenement.')
@@ -977,25 +978,30 @@ export async function removeTaskAssignment(fd:FormData){
  if(profile.role==='responsible_lead'){
   if(!task.workplace_id)throw new Error('Je kunt alleen taken beheren binnen je eigen toegewezen werkplek.')
 
-  const {data:responsibleAssignment,error:responsibleError}=await s.from('responsible_assignments')
+  const {data:responsibleAssignment,error:responsibleError}=await readTaskRemovalScope(signal=>s.from('responsible_assignments')
    .select('workplace_id')
    .eq('event_id',task.event_id)
    .eq('workplace_id',task.workplace_id)
    .eq('user_id',user.id)
-   .maybeSingle()
+   .retry(false).abortSignal(signal).maybeSingle())
 
   check(responsibleError)
 
-  if(!responsibleAssignment){
+  if(responsibleAssignment?.workplace_id!==task.workplace_id){
    throw new Error('Je kunt alleen taken beheren binnen je eigen toegewezen werkplek.')
   }
  }else{
   await requireEventManager(s,user.id,profile.role,task.event_id)
  }
 
- await requireFeature(s,profile.role,'tasks',task.event_id,task.workplace_id)
+ if(profile.role==='responsible_lead'){
+  const {data:allowed,error}=await readTaskRemovalScope(signal=>s.rpc('upt_feature_allowed',{
+   p_feature:'tasks',p_event:task.event_id,p_workplace:task.workplace_id??undefined,
+  }).retry(false).abortSignal(signal))
+  if(error||allowed!==true)throw new Error('Deze functie is voor jouw rol op dit moment niet beschikbaar.')
+ }
 
- const removed=await confirmTaskAssignmentRemoval(()=>s.rpc('upt_remove_task_assignment',{p_assignment:assignmentId}))
+ const removed=await confirmTaskAssignmentRemoval(signal=>s.rpc('upt_remove_task_assignment',{p_assignment:assignmentId}).retry(false).abortSignal(signal))
  if(!removed)throw Error('Toewijzing kon niet worden verwijderd.')
  await revalidatePath('/tasks')
 }

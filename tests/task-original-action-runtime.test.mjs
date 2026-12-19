@@ -123,19 +123,20 @@ function removalFixture(t,{role='admin',read=ok({id:assignment,tasks:{event_id:e
  t.mock.method(globalThis,'fetch',()=>{throw Error('Network forbidden in this fixture')})
  globalThis.taskOriginalFixture={effects,db:{
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
-  rpc:async(name,args)=>{
+  rpc:(name,args)=>{
    if(name==='upt_current_profile')return ok([{approved:true,account_blocked:false,role}])
    if(name==='upt_current_effective_role')return ok(role)
    calls.push([name,args])
-   if(name==='upt_feature_allowed')return feature
-   assert.equal(name,'upt_remove_task_assignment')
-   return removed
+   assert.ok(['upt_feature_allowed','upt_remove_task_assignment'].includes(name))
+   return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);assert.equal(signal.aborted,false);return Promise.resolve(name==='upt_feature_allowed'?feature:removed)}}
   },
   from:table=>{
    const filters=[]
    const query={
     select(fields){calls.push(['select',table,fields]);return query},
     eq(key,value){filters.push([key,value]);return query},
+    retry(enabled){assert.equal(enabled,false);return query},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);assert.equal(signal.aborted,false);return query},
     async single(){
      assert.equal(table,'task_assignments')
      assert.deepEqual(filters,[['id',assignment]])
@@ -188,6 +189,7 @@ for(const [label,options,expected] of [
  ['promotion task',{read:ok({id:assignment,tasks:{event_id:null,workplace_id:null}})},/promotiebeheer/],
  ['responsible without workplace',{role:'responsible_lead',read:ok({id:assignment,tasks:{event_id:event,workplace_id:null}})},/eigen toegewezen werkplek/],
  ['missing responsible assignment',{role:'responsible_lead',responsibility:ok(null)},/eigen toegewezen werkplek/],
+ ['wrong responsible workplace',{role:'responsible_lead',responsibility:ok({workplace_id:first})},/eigen toegewezen werkplek/],
  ['unreadable responsible assignment',{role:'responsible_lead',responsibility:offline},/Opslaan mislukt/],
  ['feature disabled',{role:'responsible_lead',feature:ok(false)},/voor jouw rol/],
 ]){
