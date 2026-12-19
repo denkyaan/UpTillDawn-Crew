@@ -7,6 +7,7 @@ import OperationsClient from './operations-client'
 import {operationsDestination,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
 import {pendingShiftReviews} from '@/lib/operations/pending-shift-review'
 import {confirmedEarlyStartReviews} from '@/lib/operations/early-start-review-list'
+import {findScheduledActiveShift,isExactActiveShift} from '@/lib/operations/active-shift-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
@@ -108,15 +109,14 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const hasResponsibleAssignment=isResponsible&&responsibleEventRows.length>0
   if(!isAdmin&&!personalWork&&!hasResponsibleAssignment&&!current.isEditMode)redirect(operationsDestination(workspace,'events'))
 
-  const sessionShift=session.data?.shift_id?(shifts.data||[]).find(row=>row.id===session.data?.shift_id):null
   // The scheduled chooser omits elapsed shifts. An open work session may outlive that schedule.
   const openSession=session.data
-  const sessionShiftId=openSession?.shift_id
-  const needsVerifiedShift=Boolean(!sessionShift&&sessionShiftId)
+  const expectedShift=openSession?.shift_id?{id:openSession.shift_id,eventId:openSession.event_id,userId:current.id}:null
+  const sessionShift=expectedShift?findScheduledActiveShift(shifts.data,expectedShift):null
   const [verifiedSessionShift,scopedAssignments]=await Promise.all([
-    !sessionShift&&openSession&&sessionShiftId
+    !sessionShift&&expectedShift
       ?readWork(signal=>s.from('shifts').select('id,user_id,event_id,workplace_id')
-        .eq('id',sessionShiftId).eq('user_id',current.id).eq('event_id',openSession.event_id)
+        .eq('id',expectedShift.id).eq('user_id',expectedShift.userId).eq('event_id',expectedShift.eventId)
         .neq('status','cancelled').retry(false).abortSignal(signal).maybeSingle())
       :{data:null,error:null},
     !isAdmin&&manager
@@ -127,10 +127,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   if(!scopedAssignments||scopedAssignments.error||!Array.isArray(scopedAssignments.data))
     return readRetry('scope',workReadFailure)
   const verifiedShift=verifiedSessionShift?.data
-  if(needsVerifiedShift&&(!verifiedSessionShift||verifiedSessionShift.error!==null||
-    (verifiedShift!==null&&(verifiedShift?.id!==sessionShiftId||
-      verifiedShift?.event_id!==openSession?.event_id||verifiedShift?.user_id!==current.id||
-      typeof verifiedShift?.workplace_id!=='string'||!verifiedShift.workplace_id))))
+  if(!sessionShift&&expectedShift&&(!verifiedSessionShift||verifiedSessionShift.error!==null||
+    (verifiedShift!==null&&!isExactActiveShift(verifiedShift,expectedShift))))
     return readRetry('driver-shift',workReadFailure)
   const activeShift=sessionShift??verifiedShift
 
@@ -174,7 +172,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const summaryRead=personalWork&&workSessionId
     ? withRequestDeadline(3400,signal=>s.rpc('upt_work_session_time_summary',{p_work_session:workSessionId}).abortSignal(signal)).catch(()=>null)
     : null
-  const activeWorkplace=activeShift?(workplaces.data||[]).find(row=>row.id===activeShift.workplace_id):null
+  const activeWorkplace=activeShift?workplaces.data.find(row=>row.id===activeShift.workplace_id&&row.event_id===activeShift.event_id):null
   const isDriverSession=Boolean(session.data&&activeWorkplace&&/driver/i.test(activeWorkplace.name))
   const driverEvent=isDriverSession&&session.data?(candidateEvents||[]).find(event=>event.id===session.data?.event_id):null
   const rideColumns='id,task_id,user_id,work_session_id,event_id,ended_at,started_at' as const

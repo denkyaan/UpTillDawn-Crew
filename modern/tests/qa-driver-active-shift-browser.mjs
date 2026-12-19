@@ -19,6 +19,8 @@ const time=delta=>new Date(Date.now()+delta).toISOString()
 const activeEvent={id:event,name:'Driver fixture event',status:'active',start_at:time(-3600000),end_at:time(3600000),latitude:50.9,longitude:4.7}
 const pastShift={id:shift,event_id:event,user_id:uid,workplace_id:post,status:'confirmed',scheduled_start:time(-3600000),scheduled_end:time(-1800000)}
 const workSession={id:work,event_id:event,user_id:uid,shift_id:shift,started_at:time(-3500000),ended_at:null}
+const scheduledOnly=process.env.UPT_DRIVER_SCHEDULE_RECEIPT_ONLY==='1'
+const scheduledBefore=scheduledOnly&&process.env.UPT_DRIVER_SCHEDULE_RECEIPT_BEFORE==='1'
 const verifyStart=process.env.UPT_DRIVER_START_RECOVERY_ONLY==='1'
 const verifyStop=process.env.UPT_DRIVER_STOP_RECOVERY_ONLY==='1'
 const verifyAssignment=process.env.UPT_DRIVER_ASSIGNMENT_STALL_ONLY==='1'
@@ -49,14 +51,14 @@ try{
  }):null
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const old=process.env.UPT_DRIVER_SHIFT_BEFORE==='1'
- for(const [locale,stopLabel] of Object.entries(old?{nl:stop.nl}:stop)){
-  await Promise.all((old?[false]:[false,true]).map(async mobile=>{
+ for(const [locale,stopLabel] of Object.entries(old||scheduledBefore?{nl:stop.nl}:stop)){
+  await Promise.all((old||scheduledBefore?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let mode='known',driverReads=0,badScope=0,verifyTasks=verifyAssignment,ended=null,tripStatus=verifyStart?'planned':'returning',rideExists=!verifyStart,showRide=!verifyStart
+    let mode=scheduledBefore?'scheduled-foreign':'known',driverReads=0,badScope=0,verifyTasks=verifyAssignment,ended=null,tripStatus=verifyStart?'planned':'returning',rideExists=!verifyStart,showRide=!verifyStart
     const rideStart=time(-3000000)
     const exactShiftQueries=[],writes=[],held=[],exactTasks=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -120,12 +122,20 @@ try{
        [{id:ride,task_id:trip,user_id:uid,work_session_id:work,event_id:event,started_at:rideStart,ended_at:ended}]:[]:
       key==='task_assignments'?[{task_id:trip}]:
       key==='driver_task_details'?[{task_id:trip,status:tripStatus,direction:'pickup',passenger_name:'Fixture rider',address:'Fixture street',scheduled_at:time(-3000000)}]:[]
+     if(scheduledOnly&&key==='shifts'&&loc.searchParams.has('scheduled_end')){
+      const scheduled={...pastShift,scheduled_end:time(3600000)}
+      if(mode==='scheduled-foreign')data=[{...scheduled,event_id:id(90)}]
+      if(mode==='scheduled-duplicate')data=[scheduled,scheduled]
+      if(mode==='scheduled-invalid')data=[{...scheduled,workplace_id:''}]
+      if(mode==='scheduled-cancelled')data=[{...scheduled,status:'cancelled'}]
+      if(mode==='scheduled-known')data=[scheduled]
+     }
      if(key==='shifts'&&loc.searchParams.get('id')){
       exactShiftQueries.push(loc.search)
       const q=loc.searchParams
       if(q.get('id')!=='eq.'+shift||q.get('user_id')!=='eq.'+uid||q.get('event_id')!=='eq.'+event)badScope++
       if(mode==='outage')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
-      data=mode==='missing'?[]:mode==='foreign'?[{...pastShift,event_id:post}]:
+      data=mode==='missing'?[]:mode==='foreign'||(scheduledOnly&&mode.startsWith('scheduled-')&&mode!=='scheduled-known')?[{...pastShift,event_id:post}]:
        mode==='malformed'?[{...pastShift,workplace_id:null}]:[pastShift]
      }
      return r.fulfill({status:200,json:data,headers:{...headers,'access-control-expose-headers':'Content-Range','content-range':Array.isArray(data)&&data.length?'0-'+(data.length-1)+'/'+data.length:'*/0'}})
@@ -144,6 +154,35 @@ try{
     })
     await page.goto(origin+'/operations')
     const stopButton=page.getByRole('button',{name:stopLabel,exact:true})
+    if(scheduledOnly){
+     if(scheduledBefore){
+      await stopButton.waitFor()
+      assert.equal(exactShiftQueries.length,0)
+      assert.deepEqual(writes,[])
+      console.log('REPRO: a scheduled row from the wrong event bypasses the exact active shift check')
+      return
+     }
+     await stopButton.waitFor()
+     const warning=page.locator('[data-operations-read-retry="driver-shift"]')
+     for(const scenario of ['scheduled-foreign','scheduled-duplicate','scheduled-invalid','scheduled-cancelled']){
+      mode=scenario
+      exactShiftQueries.length=0
+      await page.reload()
+      await warning.waitFor()
+      assert.equal(await stopButton.count(),0)
+      assert.equal(exactShiftQueries.length,1)
+      assert.equal(badScope,0)
+      mode='scheduled-known'
+      await warning.getByRole('link',{name:retry[locale],exact:true})[mobile?'tap':'click']()
+      await stopButton.waitFor()
+      assert.equal(exactShiftQueries.length,1,'confirmed scheduled shift does not need the fallback')
+      assert.equal(page.url(),origin+'/operations')
+      assert.deepEqual(writes,[])
+      console.log('PASS confirmed scheduled shift after rejected read',scenario,locale,mobile?'mobile':'desktop')
+     }
+     await evidence?.finish(page)
+     return
+    }
     const checkAssignments=async()=>{
      verifyTasks=true
      for(const scenario of ['assignment-wide-stall','assignment-unknown']){
