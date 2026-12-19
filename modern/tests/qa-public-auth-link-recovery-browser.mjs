@@ -16,6 +16,12 @@ const copy={
  fr:['Lien de récupération invalide','Réinitialiser le mot de passe','Lien de confirmation invalide','Renvoyer l’e-mail de vérification','Retour à la connexion'],
  de:['Ungültiger Wiederherstellungslink','Passwort zurücksetzen','Ungültiger Bestätigungslink','Bestätigungs-E-Mail erneut senden','Zurück zur Anmeldung'],
 }
+const unavailable={
+ nl:'Aanmelden tijdelijk niet beschikbaar. Probeer opnieuw.',
+ en:'Sign-in is temporarily unavailable. Try again.',
+ fr:'La connexion est temporairement indisponible. Réessayez.',
+ de:'Die Anmeldung ist vorübergehend nicht verfügbar. Versuche es erneut.',
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,[badReset,reset,badConfirm,resend,login]] of Object.entries(copy))for(const mobile of [false,true]){
@@ -60,10 +66,16 @@ try{
    assert.equal(await link(resend).count(),0,'invite recovery must not offer an unrelated signup email')
    await activate(link(login))
    await page.waitForURL(origin+'/login')
+   for(const path of ['/forgot-password?error=temporarily_unavailable',
+    '/verify-email?error='+encodeURIComponent(unavailable.nl)]){
+    await page.goto(origin+path)
+    await page.getByRole('alert').getByText(unavailable[locale],{exact:true}).waitFor()
+    await page.locator('input[type=email]').waitFor()
+   }
    assert.equal(writes,0,'opening a recovery screen never sends an email on behalf of the visitor')
    assert.equal(callbacks,0,'invalid links must not use a confirmation code')
    await evidence?.finish(page)
-   console.log('PASS invalid recovery, verification and invite navigation',locale,mobile?'mobile':'desktop')
+   console.log('PASS invalid links, invites and temporary auth outages',locale,mobile?'mobile':'desktop')
   }finally{await context.close()}
  }
  evidence?.write()

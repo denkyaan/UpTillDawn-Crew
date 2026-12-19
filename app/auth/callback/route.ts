@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import type { EmailOtpType } from '@supabase/supabase-js'
-import { createClient } from '@/lib/supabase/crew-server'
+import { createCallbackClient } from '@/lib/supabase/crew-server'
 import { safeAuthReturnPath } from '@/lib/auth-return-path'
+import { requestQueryOnce, withRequestDeadline } from '@/lib/request-deadline'
 
+const unavailableCopy = 'Aanmelden tijdelijk niet beschikbaar. Probeer opnieuw.'
 const EMAIL_OTP_TYPES = new Set<EmailOtpType>([
   'email',
   'signup',
@@ -23,41 +25,53 @@ export async function GET(request: NextRequest) {
 
   const requested = safeAuthReturnPath(params.get('next'), request.nextUrl.origin)
   const isRecovery = type === 'recovery' || params.get('next') === '/auth/reset-password'
+  const redirect = (target: string) => NextResponse.redirect(new URL(target, request.nextUrl.origin), {
+    status: 307, headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' },
+  })
   const invalidLink = () => {
     const target = isRecovery
       ? '/forgot-password?error=invalid_or_expired'
       : '/verify-email?error=De%20link%20is%20ongeldig%20of%20verlopen.'
-    return NextResponse.redirect(new URL(target, request.nextUrl.origin))
+    return redirect(target)
   }
+  const unavailable = () => redirect(isRecovery
+    ? '/forgot-password?error=temporarily_unavailable'
+    : '/verify-email?error=' + encodeURIComponent(unavailableCopy))
   // An incomplete link cannot be used; its retry screen does not depend on
   // creating a session client or contacting the authentication service.
   if (params.has('error') || (!code && !(tokenHash && type))) return invalidLink()
 
-  const supabase = await createClient()
-  const result = code
-    ? await supabase.auth.exchangeCodeForSession(code)
-    : tokenHash && type ? await supabase.auth.verifyOtp({ token_hash: tokenHash, type }) : null
-  if (result?.error !== null) return invalidLink()
+  try {
+    return await withRequestDeadline(12_000,async signal=>{
+      const {supabase,confirm}=await createCallbackClient(signal)
+      signal.throwIfAborted()
+      const result = code
+        ? await supabase.auth.exchangeCodeForSession(code)
+        : tokenHash && type ? await supabase.auth.verifyOtp({token_hash:tokenHash,type}) : null
+      signal.throwIfAborted()
+      if(result?.error!==null){
+        const status=result?.error?.status
+        return result?.error?.name==='AuthRetryableFetchError'||status===429||(typeof status==='number'&&status>=500)
+          ?unavailable():invalidLink()
+      }
+      if(!result.data.session)return unavailable()
+      confirm()
 
-  if (isRecovery) {
-    return NextResponse.redirect(new URL('/auth/reset-password', request.nextUrl.origin))
-  }
+      if(isRecovery)return redirect('/auth/reset-password')
 
-  const { data: { user }, error: userError } = await supabase.auth.getUser()
-  if (userError || !user) {
-    return NextResponse.redirect(new URL('/verify-email', request.nextUrl.origin))
-  }
-  // Direct profile reads are intentionally restricted. Use the same signed,
-  // user-scoped profile lookup as portal sign-in, even before approval.
-  const { data: rows, error: profileError } = await supabase.rpc('upt_current_profile')
-  const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null
-  const profile = row?.id === user.id ? row : null
-  if (profile?.account_blocked === true) {
-    return NextResponse.redirect(new URL('/disabled', request.nextUrl.origin))
-  }
-  if (profileError || profile?.approved !== true) {
-    return NextResponse.redirect(new URL('/pending-approval', request.nextUrl.origin))
-  }
+      const {data:{user},error:userError}=await supabase.auth.getUser()
+      signal.throwIfAborted()
+      if(userError||!user)return redirect('/verify-email')
+      confirm()
 
-  return NextResponse.redirect(new URL(requested, request.nextUrl.origin))
+      // Use only the same signed, user-scoped lookup as portal sign-in.
+      const {data:rows,error:profileError}=await requestQueryOnce(supabase.rpc('upt_current_profile'),signal)
+      signal.throwIfAborted()
+      const row=Array.isArray(rows)&&rows.length===1?rows[0]:null
+      const profile=row?.id===user.id?row:null
+      if(profile?.account_blocked===true)return redirect('/disabled')
+      if(profileError||profile?.approved!==true)return redirect('/pending-approval')
+      return redirect(requested)
+    },request.signal)
+  }catch{return unavailable()}
 }

@@ -215,10 +215,41 @@ test('the verified email callback reads only the signed profile RPC before routi
    }
    const result=await nativeOriginalAuth(new Request(origin+'/auth/callback?token_hash=local-fixture-confirmation&type=signup&next=%2Fportals%2Fstaff'),binding,key)
    assert.equal(new URL(result.headers.get('location')).pathname,target)
+   assert.ok(result.headers.get('set-cookie'),'the confirmed callback forwards the session cookies')
+   assert.equal(result.headers.get('cache-control'),'private, no-store')
+   assert.equal(result.headers.get('referrer-policy'),'no-referrer')
    assert.ok(paths.includes('/rest/v1/rpc/upt_current_profile'))
    assert.ok(!paths.includes('/rest/v1/profiles'))
   }
  }finally{globalThis.fetch=previous}
+})
+
+test('native recovery stops one held verification and never attaches an unconfirmed session cookie',async t=>{
+ const requestAbort=new AbortController()
+ const user={id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}}
+ let entered,release,signal,calls=0
+ const started=new Promise(resolve=>{entered=resolve})
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(url.origin,MAIN_QA_PROJECT)
+  assert.equal(url.pathname,'/auth/v1/verify')
+  calls++
+  signal=req.signal
+  await new Promise(resolve=>{release=resolve;entered()})
+  return Response.json({access_token:jwt,token_type:'bearer',refresh_token:'synthetic-refresh',expires_in:3600,user})
+ })
+ const pending=nativeOriginalAuth(new Request(origin+'/auth/callback?token_hash=local-fixture-recovery&type=recovery',{signal:requestAbort.signal}),binding,key)
+ await started
+ requestAbort.abort()
+ const result=await pending
+ assert.equal(signal.aborted,true)
+ assert.equal(result.headers.has('set-cookie'),false)
+ const location=new URL(result.headers.get('location'))
+ assert.equal(location.pathname,'/forgot-password')
+ assert.equal(location.searchParams.get('error'),'temporarily_unavailable')
+ release()
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(calls,1)
 })
 
 test('native Administration and Promotion login cleanly recover from an unusable permission lookup',async()=>{

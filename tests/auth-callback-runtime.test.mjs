@@ -6,7 +6,16 @@ const source=new URL('../app/auth/callback/route.ts',import.meta.url).href
 const hook=registerHooks({resolve(id,ctx,next){
  if(ctx.parentURL===source){
   if(id==='next/server')return next('next/server.js',ctx)
-  if(id==='@/lib/supabase/crew-server')return {url:'data:text/javascript,export const createClient=async()=>{if(globalThis.__callbackOffline)throw Error("fixture server client unavailable"); return globalThis.__callbackFixture}',shortCircuit:true}
+  if(id==='@/lib/supabase/crew-server')return {url:'data:text/javascript,'+encodeURIComponent(`
+   export const createClient=async()=>{
+    if(globalThis.__callbackOffline)throw Error("fixture server client unavailable")
+    return globalThis.__callbackFixture
+   }
+   export const createCallbackClient=async signal=>{
+    globalThis.__callbackSignal=signal
+    return {supabase:await createClient(),confirm(){globalThis.__callbackConfirmed=true}}
+   }
+  `),shortCircuit:true}
   if(id.startsWith('@/lib/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
  }
  return next(id,ctx)
@@ -21,23 +30,25 @@ const error={message:'Synthetic connection error'}
 const confirmation='token_hash=fixture-confirmation&type=signup&next=%2Fportals%2Fstaff'
 const recovery='token_hash=fixture-recovery&type=recovery'
 
-async function request(query,{verifyError=null,user=signed,userError=null,rows=normal,profileError=null}={}){
+async function request(query,{verifyError=null,session={access_token:'fixture'},user=signed,userError=null,rows=normal,profileError=null}={}){
  const calls=[]
  const record=(name,args)=>{
   calls.push([name,args])
  }
  globalThis.__callbackFixture={auth:{
-  async verifyOtp(args){record('verify',args);return {error:verifyError}},
-  async exchangeCodeForSession(code){record('exchange',code);return {error:verifyError}},
+  async verifyOtp(args){record('verify',args);return {data:{session},error:verifyError}},
+  async exchangeCodeForSession(code){record('exchange',code);return {data:{session},error:verifyError}},
   async getUser(){record('user');return {data:{user},error:userError}},
  },async rpc(name){record(name);assert.equal(name,'upt_current_profile');return {data:rows,error:profileError}}}
  try{
-  const res=await GET({nextUrl:new URL('/auth/callback?'+query,origin)})
+  const res=await GET({nextUrl:new URL('/auth/callback?'+query,origin),signal:new AbortController().signal})
   assert.equal(res.status,307)
   const target=new URL(res.headers.get('location'))
   assert.equal(target.origin,origin)
   return {target,calls}
- }finally{delete globalThis.__callbackFixture}
+ }finally{
+  for(const key of ['__callbackFixture','__callbackSignal','__callbackConfirmed'])delete globalThis[key]
+ }
 }
 
 test('expired sign-up confirmation shows its own retry screen without reading the session',async()=>{
@@ -102,4 +113,80 @@ test('invalid or incomplete email links give a usable retry destination even whe
    assert.deepEqual(calls,[])
   }
  }finally{delete globalThis.__callbackOffline}
+})
+
+test('a stalled one-time exchange returns a usable recovery destination without retrying or committing a late session',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ globalThis.__callbackConfirmed=false
+ const hits=[]
+ let finish
+ globalThis.__callbackFixture={auth:{exchangeCodeForSession(code){
+  hits.push(code)
+  return new Promise(resolve=>{finish=resolve})
+ }}}
+ t.after(()=>{
+  t.mock.timers.reset()
+  for(const key of ['__callbackFixture','__callbackSignal','__callbackConfirmed'])delete globalThis[key]
+ })
+ const path='/auth/callback?code=local-fixture-code&next=%2Fauth%2Freset-password'
+ const request=GET({nextUrl:new URL(path,origin),signal:new AbortController().signal})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(typeof finish,'function')
+ t.mock.timers.tick(12_000)
+ const result=await Promise.race([request,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+ assert.ok(result,'callback must not wait for a stuck authentication transport')
+ const target=new URL(result.headers.get('location'))
+ assert.equal(target.pathname,'/forgot-password')
+ assert.equal(target.searchParams.get('error'),'temporarily_unavailable')
+ assert.equal(globalThis.__callbackSignal.aborted,true)
+ finish({data:{session:{access_token:'fixture'}},error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(hits,['local-fixture-code'])
+ assert.notEqual(globalThis.__callbackConfirmed,true)
+})
+
+test('a provider outage or an apparently successful response with no session does not label the link expired',async()=>{
+ for(const fixture of [{verifyError:{status:503}},{verifyError:{status:429}},{verifyError:{name:'AuthRetryableFetchError'}},{session:null}]){
+  const {target,calls}=await request(recovery,fixture)
+  assert.equal(target.pathname,'/forgot-password')
+  assert.equal(target.searchParams.get('error'),'temporarily_unavailable')
+  assert.equal(calls.length,1)
+ }
+})
+
+test('a late profile cannot route to a protected portal and the confirmed session is retained',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const hits=[]
+ let finish,requestSignal
+ globalThis.__callbackFixture={auth:{
+  async verifyOtp(){hits.push('verify');return {data:{session:{access_token:'fixture'}},error:null}},
+  async getUser(){hits.push('user');return {data:{user:signed},error:null}},
+ },rpc(name){
+  hits.push(name)
+  return {
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(signal){
+    requestSignal=signal
+    return new Promise(resolve=>{finish=resolve})
+   },
+  }
+ }}
+ t.after(()=>{
+  t.mock.timers.reset()
+  for(const key of ['__callbackFixture','__callbackSignal','__callbackConfirmed'])delete globalThis[key]
+ })
+ const path='/auth/callback?'+confirmation
+ const pending=GET({nextUrl:new URL(path,origin),signal:new AbortController().signal})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(typeof finish,'function')
+ assert.equal(globalThis.__callbackConfirmed,true)
+ t.mock.timers.tick(12_000)
+ const response=await pending
+ const target=new URL(response.headers.get('location'))
+ assert.equal(target.pathname,'/verify-email')
+ assert.match(target.searchParams.get('error'),/tijdelijk/)
+ assert.equal(requestSignal.aborted,true)
+ finish({data:normal,error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(hits,['verify','user','upt_current_profile'])
 })

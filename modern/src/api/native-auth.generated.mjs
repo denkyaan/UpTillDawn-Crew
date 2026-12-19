@@ -92,6 +92,10 @@ async function withRequestDeadline(timeoutMs, load, parent) {
     parent?.removeEventListener("abort", cancel);
   }
 }
+function requestQueryOnce(query, signal) {
+  const once = query.retry?.(false) ?? query;
+  return once.abortSignal?.(signal) ?? once;
+}
 
 // lib/security-login-email.ts
 function escapeHtml(value) {
@@ -497,6 +501,33 @@ var createRequestClient = cache(async () => {
 });
 async function createClient() {
   return createRequestClient();
+}
+async function createCallbackClient(signal) {
+  const cookieStore = await cookies();
+  signal.throwIfAborted();
+  const pending = /* @__PURE__ */ new Map();
+  const supabase = createServerClient2(__nativeEnvironment3().NEXT_PUBLIC_SUPABASE_URL, __nativeEnvironment3().NEXT_PUBLIC_SUPABASE_ANON_KEY, {
+    global: { fetch: (input, init) => {
+      signal.throwIfAborted();
+      const upstream = init?.signal ?? (input instanceof Request ? input.signal : null);
+      return fetch(input, { ...init, signal: upstream ? AbortSignal.any([signal, upstream]) : signal });
+    } },
+    cookies: {
+      getAll: () => cookieStore.getAll(),
+      setAll(updates) {
+        if (signal.aborted)
+          return;
+        for (const update of updates)
+          pending.set(update.name + "|" + (update.options.domain ?? "") + "|" + (update.options.path ?? "/"), update);
+      }
+    }
+  });
+  return { supabase, confirm() {
+    signal.throwIfAborted();
+    for (const { name, value, options } of pending.values())
+      cookieStore.set(name, value, options);
+    pending.clear();
+  } };
 }
 async function createLogoutClient(signal) {
   const cookieStore = await cookies();
@@ -1064,6 +1095,7 @@ function safeAuthReturnPath(value, origin) {
 }
 
 // app/auth/callback/route.ts
+var unavailableCopy = "Aanmelden tijdelijk niet beschikbaar. Probeer opnieuw.";
 var EMAIL_OTP_TYPES = /* @__PURE__ */ new Set([
   "email",
   "signup",
@@ -1080,33 +1112,50 @@ async function GET(request) {
   const type = rawType && EMAIL_OTP_TYPES.has(rawType) ? rawType : null;
   const requested = safeAuthReturnPath(params.get("next"), request.nextUrl.origin);
   const isRecovery = type === "recovery" || params.get("next") === "/auth/reset-password";
+  const redirect2 = (target) => NextResponse4.redirect(new URL(target, request.nextUrl.origin), {
+    status: 307,
+    headers: { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" }
+  });
   const invalidLink = () => {
     const target = isRecovery ? "/forgot-password?error=invalid_or_expired" : "/verify-email?error=De%20link%20is%20ongeldig%20of%20verlopen.";
-    return NextResponse4.redirect(new URL(target, request.nextUrl.origin));
+    return redirect2(target);
   };
+  const unavailable = () => redirect2(isRecovery ? "/forgot-password?error=temporarily_unavailable" : "/verify-email?error=" + encodeURIComponent(unavailableCopy));
   if (params.has("error") || !code && !(tokenHash && type))
     return invalidLink();
-  const supabase = await createClient();
-  const result = code ? await supabase.auth.exchangeCodeForSession(code) : tokenHash && type ? await supabase.auth.verifyOtp({ token_hash: tokenHash, type }) : null;
-  if (result?.error !== null)
-    return invalidLink();
-  if (isRecovery) {
-    return NextResponse4.redirect(new URL("/auth/reset-password", request.nextUrl.origin));
+  try {
+    return await withRequestDeadline(12e3, async (signal) => {
+      const { supabase, confirm } = await createCallbackClient(signal);
+      signal.throwIfAborted();
+      const result = code ? await supabase.auth.exchangeCodeForSession(code) : tokenHash && type ? await supabase.auth.verifyOtp({ token_hash: tokenHash, type }) : null;
+      signal.throwIfAborted();
+      if (result?.error !== null) {
+        const status = result?.error?.status;
+        return result?.error?.name === "AuthRetryableFetchError" || status === 429 || typeof status === "number" && status >= 500 ? unavailable() : invalidLink();
+      }
+      if (!result.data.session)
+        return unavailable();
+      confirm();
+      if (isRecovery)
+        return redirect2("/auth/reset-password");
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      signal.throwIfAborted();
+      if (userError || !user)
+        return redirect2("/verify-email");
+      confirm();
+      const { data: rows, error: profileError } = await requestQueryOnce(supabase.rpc("upt_current_profile"), signal);
+      signal.throwIfAborted();
+      const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+      const profile = row?.id === user.id ? row : null;
+      if (profile?.account_blocked === true)
+        return redirect2("/disabled");
+      if (profileError || profile?.approved !== true)
+        return redirect2("/pending-approval");
+      return redirect2(requested);
+    }, request.signal);
+  } catch {
+    return unavailable();
   }
-  const { data: { user }, error: userError } = await supabase.auth.getUser();
-  if (userError || !user) {
-    return NextResponse4.redirect(new URL("/verify-email", request.nextUrl.origin));
-  }
-  const { data: rows, error: profileError } = await supabase.rpc("upt_current_profile");
-  const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
-  const profile = row?.id === user.id ? row : null;
-  if (profile?.account_blocked === true) {
-    return NextResponse4.redirect(new URL("/disabled", request.nextUrl.origin));
-  }
-  if (profileError || profile?.approved !== true) {
-    return NextResponse4.redirect(new URL("/pending-approval", request.nextUrl.origin));
-  }
-  return NextResponse4.redirect(new URL(requested, request.nextUrl.origin));
 }
 
 // <stdin>
