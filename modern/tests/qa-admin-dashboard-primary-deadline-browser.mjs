@@ -6,6 +6,8 @@ import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 let origin
+const pagingOnly=process.env.UPT_ADMIN_APPROVED_PAGES_ONLY==='1'
+const retryCopy={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
 const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
@@ -58,7 +60,8 @@ try{
      return nativeFetch(input,init)
     }
    })
-   let writes=0
+   let writes=0,paging='normal'
+   const checkOffsets=[]
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -85,7 +88,16 @@ try{
      check_ins:[operation],
      incidents:[{...operation,message:'Fictieve open hulpvraag',status:'open',urgency:'urgent',created_at:start}],
     })[key]??[]
-    if((r.request().headers().prefer||'').includes('count=exact'))headers['content-range']='*/'+(key==='task_assignments'?2:0)
+    if(key==='check_ins'&&loc.searchParams.get('status')==='eq.approved'){
+     const from=Number(loc.searchParams.get('offset')||0)
+     checkOffsets.push(from)
+     const rows=paging==='normal'?[operation]:Array.from({length:501},(_,n)=>({
+      ...operation,id:'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),
+      user_id:n===500?operatorId:'00000000-0000-4001-8000-'+String(n).padStart(12,'0'),
+     }))
+     json=paging==='partial'&&from>0?[]:rows.slice(from,from+500)
+     headers['content-range']=(json.length?`${from}-${from+json.length-1}`:'*')+'/'+rows.length
+    }else if((r.request().headers().prefer||'').includes('count=exact'))headers['content-range']='*/'+(key==='task_assignments'?2:0)
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers})
    })
@@ -111,6 +123,34 @@ try{
     assert.equal(await actions.locator('a[href^="/incidents"]').filter({hasText:'Fictieve open hulpvraag'}).count(),1)
     assert.equal(await actions.getByText('Fixture upcoming crew',{exact:false}).count(),0,'upcoming shift is not overdue')
     return checkin
+   }
+   if(pagingOnly||(locale==='nl'&&!mobile)){
+    await evidence?.start(page)
+    const target=origin+'/admin?checkins=paged'
+    const missing=page.locator('main section a[href="/operations"][aria-label]').last()
+    const alert=page.locator('#actiecentrum a[href*="focus=missing-checkin"]')
+    const partial=page.locator('[data-admin-overview-partial]')
+    paging='full'
+    await page.goto(target,{waitUntil:'domcontentloaded'})
+    await missing.getByText('0',{exact:true}).waitFor()
+    assert.deepEqual(checkOffsets,[0,500])
+    assert.equal(await alert.count(),0)
+    paging='partial'
+    await page.goto(target,{waitUntil:'domcontentloaded'})
+    await missing.getByText('—',{exact:true}).waitFor()
+    assert.equal(await alert.count(),0)
+    await page.getByText('Fictieve open hulpvraag',{exact:true}).first().waitFor()
+    paging='full'
+    const retry=partial.getByRole('link',{name:retryCopy[locale],exact:true})
+    await (mobile?retry.tap():retry.click())
+    await missing.getByText('0',{exact:true}).waitFor()
+    assert.equal(page.url(),target)
+    assert.equal(await partial.count(),0)
+    assert.equal(writes,0)
+    await evidence?.finish(page)
+    console.log('PASS approved check-in pagination and same-route recovery',locale,mobile?'mobile':'desktop')
+    if(pagingOnly)continue
+    paging='normal'
    }
    await evidence?.start(page)
    const finalPrimary=page.waitForResponse(response=>response.url().endsWith('/rpc/upt_operational_alerts'))

@@ -8,6 +8,7 @@ import {createElement} from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
 import * as observations from '../lib/admin-dashboard-observations.ts'
 import {dashboardTimestamp} from '../lib/admin-dashboard-timing.ts'
+import {readCompleteRowPages} from '../lib/complete-row-pages.ts'
 
 const require=createRequire(import.meta.url)
 function moduleAt(file,stubs={}){
@@ -35,11 +36,20 @@ async function render(overrides={},office=false,signal=AbortSignal.timeout(15000
  const queries=[]
  const db={rpc:source=>builder(source),from:source=>builder(source)}
  function builder(source){
+  let from=0,to=499
   const q={select:()=>q,neq:()=>q,gte:()=>q,lte:()=>q,is:()=>q,order:()=>q,not:()=>q,
    eq:(key,v)=>key==='status'&&v==='approved'?builder('approvedChecks'):q,
-   limit:()=>builder('historicalEventCheck'),in:()=>q,
+   limit:()=>builder('historicalEventCheck'),in:()=>q,retry:()=>q,
+   range:(offset,end)=>{from=offset;to=end;return q},
    abortSignal:()=>{
     queries.push(source)
+    if(source==='approvedChecks'){
+      const response=Object.hasOwn(overrides,source)?overrides[source]:known([])
+      const count='count' in response?response.count:Array.isArray(response.data)?response.data.length:null
+      let data=response.data
+      if(Array.isArray(data)) data=overrides.cutApprovedSecondPage&&from>0?[]:data.slice(from,to+1)
+      return Promise.resolve({...response,data,count})
+    }
     return Promise.resolve(Object.hasOwn(overrides,source)?overrides[source]:
      source==='task_assignments'||source==='offline_operation_records'?{count:0,error:null}:known([]))
    }}
@@ -55,6 +65,7 @@ async function render(overrides={},office=false,signal=AbortSignal.timeout(15000
   '@/lib/admin-dashboard-timing':{dashboardTimestamp},
   '@/lib/admin-dashboard-query-observations':moduleAt('lib/admin-dashboard-query-observations.ts'),
   '@/lib/admin-dashboard-observations':observations,
+  '@/lib/complete-row-pages':{readCompleteRowPages},
   'next/navigation':{redirect:()=>{throw Error('unexpected redirect')}},
   'next/link':anchor,
   '@/lib/actions/auth':{getCurrentUser:async()=>({isAdmin:true})},
@@ -113,7 +124,7 @@ test('invalid event or break data is not a verified empty response',async()=>{
 test('confirmed actions and exact counts remain usable in Administration during a partial read',async()=>{
  const {html}=await render({
   events:known([activeEvent()]), shifts:known([shift()]), work_sessions:known([session()]),
-  upt_admin_operational_profiles:known([staff]), approvedChecks:known([{user_id:'crew',event_id:'ev',workplace_id:'bar'}]),
+  upt_admin_operational_profiles:known([staff]), approvedChecks:known([{id:'checkin',user_id:'crew',event_id:'ev',workplace_id:'bar'}]),
   break_sessions:known([{id:'break',work_session_id:'session',started_at:iso(-6000),ended_at:null}]),
   responsible_assignments:failure, offline_operation_records:{count:4,error:null},
  },true)
@@ -171,5 +182,19 @@ test('dashboard flags missing check-ins only for shifts already due in both port
   assert.equal(mixed.queries.filter(name=>name==='approvedChecks').length,1)
   assert.match(mixed.html,/Ontbrekende inklokacties: 1/)
   assert.equal(mixed.html.match(/INKLOKKEN ONTBREEKT/g)?.length,1)
+ }
+})
+
+test('approved check-in on the second database page does not create a false missed shift',async()=>{
+ const rows=Array.from({length:501},(_,n)=>({id:String(n),user_id:n===500?'crew':'other-'+n,event_id:'ev',workplace_id:'bar'}))
+ const data={shifts:known([shift()]),upt_admin_operational_profiles:known([staff]),approvedChecks:known(rows)}
+ for(const office of [false,true]){
+  const completed=await render(data,office)
+  assert.match(completed.html,/Ontbrekende inklokacties: 0/)
+  assert.doesNotMatch(completed.html,/INKLOKKEN ONTBREEKT/)
+  assert.equal(completed.queries.filter(name=>name==='approvedChecks').length,2)
+  const interrupted=await render({...data,cutApprovedSecondPage:true},office)
+  assert.match(interrupted.html,/Ontbrekende inklokacties: status niet beschikbaar/)
+  assert.doesNotMatch(interrupted.html,/INKLOKKEN ONTBREEKT/)
  }
 })

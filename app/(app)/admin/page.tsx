@@ -6,6 +6,7 @@ import {adminDashboardHref,usesOfficeDashboard,type DashboardSearch} from '@/lib
 import {eventCommandPath} from '@/lib/events/event-command-navigation'
 import { dashboardTimestamp } from '@/lib/admin-dashboard-timing'
 import {confirmDashboardRows,confirmDashboardCount,dashboardFields,dashboardDates} from '@/lib/admin-dashboard-observations'
+import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import { boundedQueryObservations } from '@/lib/admin-dashboard-query-observations'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
@@ -69,7 +70,12 @@ export default async function Page({searchParams}:{searchParams?:Promise<Dashboa
  const eventRows=events.data,sessionRows=sessions.data
  const activeSessionIds=sessionRows.map(row=>row.id)
  const [approvedRead,historyRead,breakRead]=await Promise.all([
-  relevantEventIds.length?readOverviewDetail(signal=>s.from('check_ins').select('user_id,event_id,workplace_id').eq('status','approved').in('event_id',relevantEventIds).abortSignal(signal)):Promise.resolve({data:[],error:null}),
+  relevantEventIds.length?readOverviewDetail(async signal=>({
+   data:await readCompleteRowPages((from,to)=>s.from('check_ins')
+    .select('id,user_id,event_id,workplace_id',{count:'exact'}).eq('status','approved').in('event_id',relevantEventIds)
+    .order('id').range(from,to).retry(false).abortSignal(signal),row=>row?.id,'approved_checkins_unavailable',signal),
+   error:null,
+  })):Promise.resolve({data:[],error:null}),
   events.error||eventRows.length?Promise.resolve(null):readOverviewDetail(signal=>s.from('events').select('id').limit(1).abortSignal(signal)),
   activeSessionIds.length?readOverviewDetail(signal=>s.from('break_sessions').select('id,work_session_id,started_at,ended_at').in('work_session_id',activeSessionIds).order('started_at').abortSignal(signal)):Promise.resolve({data:[],error:null}),
  ])
@@ -185,7 +191,9 @@ export default async function Page({searchParams}:{searchParams?:Promise<Dashboa
  }):actionQueue
  return <main className="mx-auto max-w-7xl space-y-7 p-4 pb-28 md:p-8"><RealtimeRefresh/><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-bold tracking-[.2em] text-violet-400">UP TILL DAWN BEHEER</p><h1 className="text-3xl font-black">Operationeel command center</h1><p className="text-muted-foreground">Realtime serverstatus voor personeel, goedkeuringen, help oproepen, taken en synchronisatie.</p></div></div>
  {showFirstUse&&<FirstUseReadiness office={office} pendingApprovals={pendingProfileRows.length} approvedCrew={profileRows.length}/>}
- {failedOverviewSources>0&&<p role="status" data-admin-overview-partial className="rounded-xl border border-amber-500/50 p-3 text-sm text-muted-foreground">Een deel van de realtime beheergegevens is tijdelijk niet beschikbaar. De beschikbare onderdelen blijven bruikbaar.</p>}
+ {failedOverviewSources>0&&<p role="status" data-admin-overview-partial className="rounded-xl border border-amber-500/50 p-3 text-sm text-muted-foreground">Een deel van de realtime beheergegevens is tijdelijk niet beschikbaar. De beschikbare onderdelen blijven bruikbaar.{' '}
+  <a href="" className="font-semibold underline" data-no-translate>{{nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}[locale]}</a>
+ </p>}
  <AdminActionCenter items={scopedActionQueue} complete={failedOverviewSources===0}/>
  <section className="space-y-3 rounded-2xl border p-4">
   <div className="flex items-center justify-between gap-3"><div><h2 className="text-xl font-bold">Event command centers</h2><p className="text-sm text-muted-foreground">Lopende en eerstvolgende evenementen met directe toegang tot readiness, briefing, inventory, guestlist en sales.</p></div></div>
