@@ -3174,6 +3174,7 @@
 {"file":"lib/administration/platform-overview-read.ts","line":8,"kind":"functie","label":"readPlatformRows","handler":"readPlatformRows"},
 {"file":"lib/administration/platform-overview-read.ts","line":16,"kind":"functie","label":"readPlatformRecovery","handler":"readPlatformRecovery"},
 {"file":"lib/administration/platform-overview-read.ts","line":26,"kind":"functie","label":"platformReleaseSnapshot","handler":"platformReleaseSnapshot"},
+{"file":"lib/administration/platform-settings-input.ts","line":2,"kind":"functie","label":"parseFeatureRolloutPercentage","handler":"parseFeatureRolloutPercentage"},
 {"file":"lib/administration/ponto-import.ts","line":31,"kind":"functie","label":"normalizePontoTransactions","handler":"normalizePontoTransactions"},
 {"file":"lib/administration/ponto-readonly.ts","line":6,"kind":"functie","label":"pontoAccessToken","handler":"pontoAccessToken"},
 {"file":"lib/administration/ponto-readonly.ts","line":28,"kind":"functie","label":"pontoAuthorizedAccounts","handler":"pontoAuthorizedAccounts"},
