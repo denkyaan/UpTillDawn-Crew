@@ -2,7 +2,7 @@ import {withRequestDeadline} from "@/lib/request-deadline"
 import {getCloudflareContext} from "@opennextjs/cloudflare"
 import {z} from "zod"
 import {readStrictJson} from "@/lib/strict-json-body"
-import {assistantExactCount,assistantSample} from "@/lib/administration/assistant-evidence"
+import {assistantExactCount,assistantSample,hasAssistantEvidence,readAssistantDatabaseQuery} from "@/lib/administration/assistant-evidence"
 import {createClient} from "@/lib/supabase/crew-server"
 import {getCurrentUser} from "@/lib/actions/auth"
 import {canOpenPortal,type PortalAssignment} from "@/lib/portal-access"
@@ -16,8 +16,11 @@ export async function POST(request:Request){
  if(!user)return Response.json({error:"Unauthorized"},{status:401})
  if((!user.approved||user.account_blocked)&&!user.isOwner)return Response.json({error:"Forbidden"},{status:403})
  const db=await createClient()
- const {data:assignments,error:accessError}=await db.rpc("upt_my_portal_assignments")
- if((accessError&&!user.isAdmin&&!user.isOwner)||(!user.isAdmin&&!user.isOwner&&!canOpenPortal("administration",(assignments??[]) as PortalAssignment[],{approved:user.approved,blocked:user.account_blocked===true})))return Response.json({error:"Forbidden"},{status:403})
+ if(!user.isAdmin&&!user.isOwner){
+  const access=await withRequestDeadline(1500,signal=>db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal),request.signal).catch(()=>null)
+  if(!access||access.error)return Response.json({error:"AI unavailable"},{status:503,headers:{"Cache-Control":"no-store"}})
+  if(!canOpenPortal("administration",(access.data??[]) as PortalAssignment[],{approved:user.approved,blocked:user.account_blocked===true}))return Response.json({error:"Forbidden"},{status:403})
+ }
  let body:unknown
  try{body=await readStrictJson(request,256_000)}
  catch(error){return Response.json({error:"Invalid request"},{
@@ -31,20 +34,23 @@ export async function POST(request:Request){
  const now=new Date()
  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Brussels",year:"numeric",month:"2-digit",day:"2-digit"}).format(now)
  const nextWeek=new Date(now.getTime()+7*86400000).toISOString()
- const [rosters,inventory,artists,documents,reminders,submittedTimesheetCount,financialDocumentCount,openArtistBookingCount,pendingRosterCount,overdueDocumentCount,upcomingFollowUpCount,inventoryDiscrepancyCount]=await Promise.allSettled([
-  db.from("admin_roster_proposals").select("status,title,proposed_start").limit(30),
-  db.from("inventory_items").select("name,missing_quantity,damaged_quantity").or("missing_quantity.gt.0,damaged_quantity.gt.0").limit(100),
-  db.from("admin_artist_bookings").select("artist_name,status,follow_up_at,performance_at").in("status",["enquiry","negotiating","confirmed"]).order("follow_up_at",{ascending:true,nullsFirst:false}).limit(30),
-  db.from("admin_financial_documents").select("document_number,kind,status,currency,gross_amount,due_date").limit(50),
-  db.from("admin_payment_reminders").select("status,created_at").limit(30),
-  db.from("timesheets").select("id",{count:"exact",head:true}).eq("status","submitted"),
-  db.from("admin_financial_documents").select("id",{count:"exact",head:true}).in("status",["review","approved","issued"]),
-  db.from("admin_artist_bookings").select("id",{count:"exact",head:true}).in("status",["enquiry","negotiating"]),
-  db.from("admin_roster_proposals").select("id",{count:"exact",head:true}).eq("status","submitted"),
-  db.from("admin_financial_documents").select("id",{count:"exact",head:true}).in("status",["review","approved","issued"]).lt("due_date",today),
-  db.from("admin_artist_bookings").select("id",{count:"exact",head:true}).in("status",["enquiry","negotiating","confirmed"]).gte("follow_up_at",now.toISOString()).lte("follow_up_at",nextWeek),
-  db.from("inventory_items").select("id",{count:"exact",head:true}).or("missing_quantity.gt.0,damaged_quantity.gt.0")
+ const results=await Promise.allSettled([
+  readAssistantDatabaseQuery(db.from("admin_roster_proposals").select("status,title,proposed_start").limit(30),request.signal),
+  readAssistantDatabaseQuery(db.from("inventory_items").select("name,missing_quantity,damaged_quantity").or("missing_quantity.gt.0,damaged_quantity.gt.0").limit(100),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_artist_bookings").select("artist_name,status,follow_up_at,performance_at").in("status",["enquiry","negotiating","confirmed"]).order("follow_up_at",{ascending:true,nullsFirst:false}).limit(30),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_financial_documents").select("document_number,kind,status,currency,gross_amount,due_date").limit(50),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_payment_reminders").select("status,created_at").limit(30),request.signal),
+  readAssistantDatabaseQuery(db.from("timesheets").select("id",{count:"exact",head:true}).eq("status","submitted"),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_financial_documents").select("id",{count:"exact",head:true}).in("status",["review","approved","issued"]),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_artist_bookings").select("id",{count:"exact",head:true}).in("status",["enquiry","negotiating"]),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_roster_proposals").select("id",{count:"exact",head:true}).eq("status","submitted"),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_financial_documents").select("id",{count:"exact",head:true}).in("status",["review","approved","issued"]).lt("due_date",today),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_artist_bookings").select("id",{count:"exact",head:true}).in("status",["enquiry","negotiating","confirmed"]).gte("follow_up_at",now.toISOString()).lte("follow_up_at",nextWeek),request.signal),
+  readAssistantDatabaseQuery(db.from("inventory_items").select("id",{count:"exact",head:true}).or("missing_quantity.gt.0,damaged_quantity.gt.0"),request.signal),
  ])
+ if(request.signal.aborted||!hasAssistantEvidence(results))
+  return Response.json({error:"AI unavailable"},{status:503,headers:{"Cache-Control":"no-store"}})
+ const [rosters,inventory,artists,documents,reminders,submittedTimesheetCount,financialDocumentCount,openArtistBookingCount,pendingRosterCount,overdueDocumentCount,upcomingFollowUpCount,inventoryDiscrepancyCount]=results
  const context={
   generatedAt:now.toISOString(),
   source:"Live read-only queries under the signed-in user permissions",

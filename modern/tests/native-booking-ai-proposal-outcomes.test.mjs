@@ -156,7 +156,7 @@ test('Administration AI uses exact counts only when the query returned a count, 
    eq:(...args)=>{filters.push(args);return q},or:(...args)=>{filters.push(args);return q},
    in:(...args)=>{filters.push(args);return q},order:()=>q,lt:(...args)=>{filters.push(args);return q},
    gte:(...args)=>{filters.push(args);return q},lte:(...args)=>{filters.push(args);return q},
-   limit:cap=>{scoped.cap=cap;return q},
+   limit:cap=>{scoped.cap=cap;return q},retry:()=>q,abortSignal:()=>q,
    then:(resolve,reject)=>{
     reads.push({table,scoped,filters})
     if(table==='inventory_items')return Promise.resolve({data:null,error:{message:'unavailable'}}).then(resolve,reject)

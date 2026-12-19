@@ -30,14 +30,22 @@ const sampleKeys=['admin_roster_proposals','inventory_items','admin_artist_booki
 function fixture(t,opts={}){
  const reads=[],prompts=[]
  const db={
-  async rpc(name){
+  rpc(name){
    assert.equal(name,'upt_my_portal_assignments')
-   return {data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
+   return {retry(enabled){
+    assert.equal(enabled,false)
+    return {async abortSignal(signal){
+     assert.ok(signal instanceof AbortSignal)
+     return {data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
+    }}
+   }}
   },
   from(table){
    let fields,selection,max
    const filters=[]
-   const q={select(f,s){fields=f;selection=s;return q},limit(limit){max=limit;return q}}
+   const q={select(f,s){fields=f;selection=s;return q},limit(limit){max=limit;return q},
+    retry(enabled){assert.equal(enabled,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q}}
    for(const method of ['or','in','eq','lt','gte','lte','order']){
     q[method]=(...args)=>{filters.push([method,...args]);return q}
    }

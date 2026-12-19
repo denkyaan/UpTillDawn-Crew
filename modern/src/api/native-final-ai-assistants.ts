@@ -5,7 +5,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {z} from "zod"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
-import {assistantExactCount,assistantSample} from "../../../lib/administration/assistant-evidence.ts"
+import {assistantExactCount,assistantSample,hasAssistantEvidence,readAssistantDatabaseQuery} from "../../../lib/administration/assistant-evidence.ts"
 import {operationalSalesFields,operationalRegisterFields,operationalSalesLimit,operationalRegisterLimit,
   operationalSalesSample,operationalRegisterSample,operationalSalesClassification} from '../../../lib/sales/operational-ai-sample.ts'
 import type {NativeTranslationAI} from "./native-push-translation.ts"
@@ -67,20 +67,23 @@ export async function nativeAdministrationAssistant(db:SupabaseClient,request:Re
  const now=new Date()
  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Brussels",year:"numeric",month:"2-digit",day:"2-digit"}).format(now)
  const nextWeek=new Date(now.getTime()+7*86400000).toISOString()
- const [rosters,inventory,artists,documents,reminders,submittedTimesheetCount,financialDocumentCount,openArtistBookingCount,pendingRosterCount,overdueDocumentCount,upcomingFollowUpCount,inventoryDiscrepancyCount]=await Promise.allSettled([
-  db.from("admin_roster_proposals").select("status,title,proposed_start").limit(30),
-  db.from("inventory_items").select("name,missing_quantity,damaged_quantity").or("missing_quantity.gt.0,damaged_quantity.gt.0").limit(100),
-  db.from("admin_artist_bookings").select("artist_name,status,follow_up_at,performance_at").in("status",["enquiry","negotiating","confirmed"]).order("follow_up_at",{ascending:true,nullsFirst:false}).limit(30),
-  db.from("admin_financial_documents").select("document_number,kind,status,currency,gross_amount,due_date").limit(50),
-  db.from("admin_payment_reminders").select("status,created_at").limit(30),
-  db.from("timesheets").select("id",{count:"exact",head:true}).eq("status","submitted"),
-  db.from("admin_financial_documents").select("id",{count:"exact",head:true}).in("status",["review","approved","issued"]),
-  db.from("admin_artist_bookings").select("id",{count:"exact",head:true}).in("status",["enquiry","negotiating"]),
-  db.from("admin_roster_proposals").select("id",{count:"exact",head:true}).eq("status","submitted"),
-  db.from("admin_financial_documents").select("id",{count:"exact",head:true}).in("status",["review","approved","issued"]).lt("due_date",today),
-  db.from("admin_artist_bookings").select("id",{count:"exact",head:true}).in("status",["enquiry","negotiating","confirmed"]).gte("follow_up_at",now.toISOString()).lte("follow_up_at",nextWeek),
-  db.from("inventory_items").select("id",{count:"exact",head:true}).or("missing_quantity.gt.0,damaged_quantity.gt.0")
+ const results=await Promise.allSettled([
+  readAssistantDatabaseQuery(db.from("admin_roster_proposals").select("status,title,proposed_start").limit(30),request.signal),
+  readAssistantDatabaseQuery(db.from("inventory_items").select("name,missing_quantity,damaged_quantity").or("missing_quantity.gt.0,damaged_quantity.gt.0").limit(100),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_artist_bookings").select("artist_name,status,follow_up_at,performance_at").in("status",["enquiry","negotiating","confirmed"]).order("follow_up_at",{ascending:true,nullsFirst:false}).limit(30),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_financial_documents").select("document_number,kind,status,currency,gross_amount,due_date").limit(50),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_payment_reminders").select("status,created_at").limit(30),request.signal),
+  readAssistantDatabaseQuery(db.from("timesheets").select("id",{count:"exact",head:true}).eq("status","submitted"),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_financial_documents").select("id",{count:"exact",head:true}).in("status",["review","approved","issued"]),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_artist_bookings").select("id",{count:"exact",head:true}).in("status",["enquiry","negotiating"]),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_roster_proposals").select("id",{count:"exact",head:true}).eq("status","submitted"),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_financial_documents").select("id",{count:"exact",head:true}).in("status",["review","approved","issued"]).lt("due_date",today),request.signal),
+  readAssistantDatabaseQuery(db.from("admin_artist_bookings").select("id",{count:"exact",head:true}).in("status",["enquiry","negotiating","confirmed"]).gte("follow_up_at",now.toISOString()).lte("follow_up_at",nextWeek),request.signal),
+  readAssistantDatabaseQuery(db.from("inventory_items").select("id",{count:"exact",head:true}).or("missing_quantity.gt.0,damaged_quantity.gt.0"),request.signal),
  ])
+ if(request.signal.aborted||!hasAssistantEvidence(results))
+  return Response.json({error:"AI unavailable"},{status:503,headers:{"Cache-Control":"no-store"}})
+ const [rosters,inventory,artists,documents,reminders,submittedTimesheetCount,financialDocumentCount,openArtistBookingCount,pendingRosterCount,overdueDocumentCount,upcomingFollowUpCount,inventoryDiscrepancyCount]=results
  const context={
   generatedAt:now.toISOString(),
   source:"Live read-only queries under the signed-in user permissions",
