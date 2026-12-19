@@ -5,6 +5,7 @@
 import "server-only"
 import {readStrictJson} from "../strict-json-body.ts"
 import {withRequestDeadline} from "../request-deadline.ts"
+import {confirmedDocumensoStatus} from "./documenso-probe-status.ts"
 
 export type SigningConnectionStatus =
  | {configured:false;healthy:false;certificateReady:false;reason:"not_configured"}
@@ -37,9 +38,8 @@ export async function checkSigningConnection():Promise<SigningConnectionStatus>{
   if(results[0].status!=="fulfilled"||results[1].status!=="fulfilled")
    return {configured:true,healthy:false,certificateReady:false,reason:"unreachable"}
   const healthData=results[0].value,certData=results[1].value
-  const status=(value:unknown)=>value!==null&&typeof value==="object"&&"status" in value?String(value.status):""
-  const healthy=status(healthData)==="ok"
-  const certificateReady=status(certData)==="ok"
+  const healthy=confirmedDocumensoStatus(healthData)
+  const certificateReady=confirmedDocumensoStatus(certData)
   return {configured:true,healthy,certificateReady,reason:healthy&&certificateReady?"ready":"certificate_missing"}
  }catch{return {configured:true,healthy:false,certificateReady:false,reason:"unreachable"}}
 }

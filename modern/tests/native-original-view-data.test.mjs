@@ -188,6 +188,8 @@ test('Documenso readiness never treats unavailable or oversized certificate data
  const env={DOCUMENSO_BASE_URL:'https://signing.example.invalid',DOCUMENSO_API_KEY:'synthetic secret'}
  for(const [caseName,make,expected] of [
   ['negative status',()=>Response.json({status:'not_ready'}),{healthy:true,reason:'certificate_missing'}],
+  ['non-string status',()=>Response.json({status:['ok']}),{healthy:true,reason:'certificate_missing'}],
+  ['invalid UTF-8',()=>new Response(Uint8Array.from([0xc3,0x28])),{healthy:true,reason:'certificate_missing'}],
   ['missing body',()=>new Response(null),{healthy:true,reason:'certificate_missing'}],
   ['invalid JSON',()=>new Response('{'),{healthy:true,reason:'certificate_missing'}],
   ['oversized body',()=>new Response('x'.repeat(8193)),{healthy:true,reason:'certificate_missing'}],
@@ -204,6 +206,41 @@ test('Documenso readiness never treats unavailable or oversized certificate data
    assert.deepEqual(await signingConnectionView(env),{configured:true,certificateReady:false,...expected})
   })
  }
+})
+
+test('leaving the signing view cancels both probes and never reads a late provider body',async t=>{
+ const requestAbort=new AbortController()
+ const urls=[],signals=[]
+ let settle,bodyCancelled=false
+ t.mock.method(globalThis,'fetch',(input,init)=>{
+  const url=new URL(input)
+  assert.equal(url.origin,'https://signing.example.invalid')
+  urls.push(url.pathname);signals.push(init.signal)
+  if(url.pathname==='/api/health')return Promise.resolve(Response.json({status:'ok'}))
+  return new Promise(resolve=>{settle=resolve})
+ })
+ const pending=signingConnectionView({DOCUMENSO_BASE_URL:'https://signing.example.invalid',DOCUMENSO_API_KEY:'synthetic secret'},requestAbort.signal)
+ await new Promise(setImmediate)
+ requestAbort.abort()
+ assert.deepEqual(await pending,{configured:true,healthy:false,certificateReady:false,reason:'unreachable'})
+ assert.deepEqual(urls,['/api/health','/api/certificate-status'])
+ assert.ok(signals.every(signal=>signal.aborted))
+ settle(new Response(new ReadableStream({cancel(){bodyCancelled=true}})))
+ await new Promise(setImmediate)
+ assert.equal(bodyCancelled,true)
+})
+
+test('a stalled signing status body is cancelled by the shared deadline',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let bodyCancelled=false
+ t.mock.method(globalThis,'fetch',async input=>new URL(input).pathname==='/api/health'?
+  Response.json({status:'ok'}):new Response(new ReadableStream({cancel(){bodyCancelled=true}})))
+ const pending=signingConnectionView({DOCUMENSO_BASE_URL:'https://signing.example.invalid',DOCUMENSO_API_KEY:'synthetic secret'})
+ await new Promise(setImmediate)
+ t.mock.timers.tick(5001)
+ assert.deepEqual(await pending,{configured:true,healthy:false,certificateReady:false,reason:'unreachable'})
+ await new Promise(setImmediate)
+ assert.equal(bodyCancelled,true)
 })
 
 

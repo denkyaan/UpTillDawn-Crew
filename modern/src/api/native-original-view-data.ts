@@ -4,12 +4,14 @@
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseCookieHeader} from "@supabase/ssr"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {readStrictJson} from "../../../lib/strict-json-body.ts"
 import {readCompleteRowPages} from "../../../lib/complete-row-pages.ts"
 import {boundedMigrationJson} from "../../../lib/migration/bounded-json.ts"
 import {canOpenPortal,PORTALS,type PortalAssignment} from "../../../lib/portal-access.ts"
 import {integrationServicesForWorkspace} from "../../../lib/administration/integration-placement.ts"
 import {externalServicesReadiness} from "../../../lib/administration/external-services-readiness.ts"
 import {isIntegrationProvider} from "../../../lib/administration/integration-credentials.ts"
+import {confirmedDocumensoStatus} from "../../../lib/administration/documenso-probe-status.ts"
 import {validMasterKey} from "./provider-oauth.ts"
 import {godSourceReadResponse} from "./native-maker-reads.ts"
 import type {VerifiedIdentity} from "../shared/identity.ts"
@@ -124,49 +126,31 @@ function documensoOrigin(env:Environment):string|null{
   return u.origin
  }catch{return null}
 }
-async function boundedStatus(response:Response){
- if(!response.ok)return ""
+async function boundedStatus(response:Response,signal:AbortSignal){
  const length=response.headers.get("content-length")
- if(length!==null&&(!/^\d+$/.test(length)||Number(length)>8192))return ""
- if(!response.body)return ""
- const reader=response.body.getReader()
- let total=0;const chunks:Uint8Array[]=[]
- try{
-  for(;;){
-   const {done,value}=await reader.read()
-   if(done)break
-   total+=value.byteLength
-   if(total>8192){await reader.cancel().catch(()=>{});return ""}
-   chunks.push(value)
-  }
- }finally{reader.releaseLock()}
- const bytes=new Uint8Array(total);let offset=0
- for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
- try{
-  const parsed:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes))
-  return parsed&&typeof parsed==="object"&&"status" in parsed?
-   String((parsed as {status?:unknown}).status):""
- }catch{return ""}
+ if(length!==null&&(!/^\d+$/.test(length)||Number(length)>8192)){
+  void response.body?.cancel().catch(()=>{})
+  return false
+ }
+ try{return confirmedDocumensoStatus(await readStrictJson(response,8192,{signal,timeoutMs:5000}))}
+ catch(error){if(signal.aborted)throw error;return false}
 }
-export async function signingConnectionView(env:Environment):Promise<unknown>{
+export async function signingConnectionView(env:Environment,parent?:AbortSignal):Promise<unknown>{
  const origin=documensoOrigin(env)
  if(!origin)return {configured:false,healthy:false,certificateReady:false,reason:"not_configured"}
  try{
-  const [health,certificate]=await Promise.all([
-   fetch(origin+"/api/health",{
-    cache:"no-store",redirect:"error",signal:AbortSignal.timeout(5000)
+  const [health,certificate]=await withRequestDeadline(5000,signal=>Promise.allSettled(
+   ["/api/health","/api/certificate-status"].map(async path=>{
+    const response=await fetch(origin+path,{cache:"no-store",redirect:"error",signal})
+    if(signal.aborted||!response.ok){
+     void response.body?.cancel().catch(()=>{})
+     throw new Error("Signing service unavailable")
+    }
+    return boundedStatus(response,signal)
    }),
-   fetch(origin+"/api/certificate-status",{
-    cache:"no-store",redirect:"error",signal:AbortSignal.timeout(5000)
-   })
-  ])
-  if(!health.ok||!certificate.ok)return {
-   configured:true,healthy:false,certificateReady:false,reason:"unreachable"
-  }
-  const [healthStatus,certificateStatus]=await Promise.all([
-   boundedStatus(health),boundedStatus(certificate)
-  ])
-  const healthy=healthStatus==="ok",certificateReady=certificateStatus==="ok"
+  ),parent)
+  if(health.status!=="fulfilled"||certificate.status!=="fulfilled")throw new Error("Signing service unavailable")
+  const healthy=health.value,certificateReady=certificate.value
   return {configured:true,healthy,certificateReady,
    reason:healthy&&certificateReady?"ready":"certificate_missing"}
  }catch{return {configured:true,healthy:false,certificateReady:false,reason:"unreachable"}}
@@ -251,7 +235,10 @@ export async function nativeOriginalViewData(
    const services=externalServicesReadiness(env).filter(service=>ids.has(service.id))
    return reply(await externalServicesView(db,identity,env,services,page,request.signal))
   }
-  if(body.id==="signing-connection")return reply(await signingConnectionView(env))
+  if(body.id==="signing-connection"){
+   const value=await signingConnectionView(env,request.signal)
+   return request.signal.aborted?unavailable(503):reply(value)
+  }
   if(body.id==="artist-signing-preflight"){
    const input=body.args[0]
    if(!input||typeof input!=="object"||Array.isArray(input)||

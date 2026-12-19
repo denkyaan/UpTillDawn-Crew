@@ -103,6 +103,7 @@ test('Documenso health distinguishes confirmed readiness, missing certificate an
  for(const [certificate,expected] of [
   [{status:'ok'},{healthy:true,certificateReady:true,reason:'ready'}],
   [{status:'missing'},{healthy:true,certificateReady:false,reason:'certificate_missing'}],
+  [{status:['ok']},{healthy:true,certificateReady:false,reason:'certificate_missing'}],
   [{status:'o'.repeat(65_000)},{healthy:false,certificateReady:false,reason:'unreachable'}],
  ]){
   const fetch=t.mock.method(globalThis,'fetch',async url=>{
