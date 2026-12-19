@@ -7,16 +7,27 @@ const fixture={name:'paper-token-signed-fixture',setup(build){
  build.onResolve({filter:/^@\/lib\/supabase\/crew-client$/},()=>({path:'test-rpc',namespace:'fixture'}))
  build.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`export const createClient=()=>({rpc:(name,body)=>{
   const fetchRpc=async signal=>(await fetch('/rpc/'+name,{method:'POST',signal,headers:{'content-type':'application/json'},body:JSON.stringify(body)})).json()
-  return {then:(resolve,reject)=>fetchRpc().then(resolve,reject),abortSignal:fetchRpc}
+  const query={then:(resolve,reject)=>fetchRpc().then(resolve,reject),abortSignal:fetchRpc,retry(value){
+   (window.tokenRetries??=[]).push([name,value]);return query
+  }}
+  return query
  }})`}))
 }}
 const {outputFiles}=await build({stdin:{sourcefile:'paper-token-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
+ import {useState} from 'react'
  import {PaperTokenSettingsWorkspace} from './components/administration/paper-token-settings-workspace'
- createRoot(document.querySelector('main')).render(<PaperTokenSettingsWorkspace event="fixture-event" locale="en"/>)
+ function Fixture(){
+  const [open,setOpen]=useState(true)
+  return <><button type="button" onClick={()=>setOpen(!open)}>{open?'Close token settings':'Open token settings'}</button>
+   {open&&<PaperTokenSettingsWorkspace event="fixture-event" locale="en"/>}</>
+ }
+ createRoot(document.querySelector('main')).render(<Fixture/>)
 `},jsx:'automatic',bundle:true,write:false,outfile:'fixture.js',plugins:[fixture]})
 let saved={settings:null,revision:0,locked:false,reason:null}
 const writes=[]
+let holdNextSave=false
+const heldSaves=[]
 const assets=new Map(outputFiles.map(file=>[file.path.endsWith('.css')?'/fixture.css':'/fixture.js',file.contents]))
 const server=createServer(async(req,res)=>{
  if(req.url.startsWith('/rpc/')){
@@ -28,6 +39,11 @@ const server=createServer(async(req,res)=>{
   assert.equal(p.p_event,'fixture-event')
   if(name==='upt_admin_paper_token_tariff_get')return reply(saved)
   if(name==='upt_admin_paper_token_tariff_save'){
+   if(holdNextSave){
+    holdNextSave=false
+    heldSaves.push(p)
+    return
+   }
    if(p.p_revision!==saved.revision)return reply(null,{code:'40001'})
    writes.push([p.p_voucher,p.p_strip,p.p_half,p.p_minimum,p.p_tiles])
    saved={...saved,settings:{voucherCents:p.p_voucher,vouchersPerStrip:p.p_strip,allowHalf:p.p_half,minimumCents:p.p_minimum,amounts:p.p_tiles},revision:saved.revision+1}
@@ -192,5 +208,23 @@ try{
  assert.equal(await total(),'€0.00')
  assert.equal(await reg.locator('[data-token-limit]').count(),0)
 
+ // Leaving this settings screen must cancel exactly the save receipt wait.
+ // The fixture does not change the stored revision or simulate a real payment.
+ holdNextSave=true
+ const pendingSave=page.waitForRequest(request=>request.url().endsWith('/upt_admin_paper_token_tariff_save'))
+ await unit.fill('2.50')
+ await save.tap()
+ await pendingSave
+ const stopped=page.waitForEvent('requestfailed',{predicate:request=>request.url().endsWith('/upt_admin_paper_token_tariff_save'),timeout:2500})
+ await page.getByRole('button',{name:'Close token settings'}).tap()
+ await stopped
+ assert.equal(heldSaves.length,1)
+ assert.equal(heldSaves[0].p_event,'fixture-event')
+ assert.equal(heldSaves[0].p_revision,saved.revision)
+ assert.deepEqual(await page.evaluate(()=>window.tokenRetries.at(-1)),['upt_admin_paper_token_tariff_save',false])
+ await page.getByRole('button',{name:'Open token settings'}).tap()
+ await unit.waitFor()
+ assert.equal(await unit.inputValue(),'0.01','returned settings come from confirmed storage, not the unfinished edit')
+ assert.equal(heldSaves.length,1,'returning never submits again')
  console.log('Mobile Tokens: Administration form defaults and changes, touch add/hold, keyboard minus, minimum and exact voucher count; no payment or issuance.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

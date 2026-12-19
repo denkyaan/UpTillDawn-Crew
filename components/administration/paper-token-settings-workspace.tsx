@@ -1,7 +1,7 @@
 'use client'
 
 import {useEffect,useRef,useState} from 'react'
-import {withRequestDeadline} from '../../lib/request-deadline'
+import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from '../../lib/request-deadline'
 import {createClient} from '@/lib/supabase/crew-client'
 import {sameTokenTariff,tokenBasketFor,tokenQuote,validTokenAmounts,type TokenSettings} from '@/lib/venue/paper-token-register'
 import {ecoCupVoucherUnits} from '@/lib/venue/eco-cup-credit'
@@ -31,11 +31,9 @@ const copy={
  fr:['Chargement des paramètres des jetons…','Impossible de charger les paramètres des jetons.','Réessayer','Cet événement utilise EventPay. Ne configurez pas le prix par ticket ici.','Les paramètres des jetons sont verrouillés : l’événement a démarré, est terminé ou des tickets ont déjà été délivrés.'],
  de:['Token-Einstellungen werden geladen…','Token-Einstellungen konnten nicht geladen werden.','Erneut versuchen','Dieses Event verwendet EventPay. Lege den Bonpreis nicht hier fest.','Die Token-Einstellungen sind gesperrt: Das Event hat begonnen, ist beendet oder Bons wurden bereits ausgegeben.'],
 } as const
-const rpc=(name:string,args:Record<string,unknown>,signal?:AbortSignal)=>{
- const request=(createClient().rpc as unknown as (name:string,args:Record<string,unknown>)=>
-  PromiseLike<RpcResponse>&{abortSignal:(signal:AbortSignal)=>PromiseLike<RpcResponse>})(name,args)
- return signal?request.abortSignal(signal):request
-}
+const rpc=(name:string,args:Record<string,unknown>,signal:AbortSignal)=>
+ requestQueryOnce((createClient().rpc as unknown as (name:string,args:Record<string,unknown>)=>
+  CancellableQuery<RpcResponse>)(name,args),signal)
 const record=(x:unknown):x is Record<string,unknown>=>x!==null&&typeof x==='object'&&!Array.isArray(x)
 function parseTariff(data:unknown):Tariff|null{
  if(!record(data)||typeof data.revision!=='number'||!Number.isSafeInteger(data.revision)||data.revision<0||
@@ -60,11 +58,13 @@ export function PaperTokenSettingsWorkspace({event,locale}:{event:string;locale:
  const [reset,setReset]=useState(0)
  const [retained,setRetained]=useState(false)
  const reviewing=useRef(false)
+ const lifecycle=useRef<AbortController|null>(null)
  const reviewWords=reviewCopy[locale]
  const euro=(cents:number)=>new Intl.NumberFormat(locale,{style:'currency',currency:'EUR'}).format(cents/100)
  const [loading,error,retryText,eventpay,locked]=copy[locale]
  useEffect(()=>{
   const controller=new AbortController()
+  lifecycle.current=controller
   void (async()=>{
    try{
     const response=await withRequestDeadline(5500,signal=>
@@ -73,12 +73,13 @@ export function PaperTokenSettingsWorkspace({event,locale}:{event:string;locale:
     if(!controller.signal.aborted)setLoad({tariff:received,failed:!received})
    }catch{if(!controller.signal.aborted)setLoad({tariff:null,failed:true})}
   })()
-  return ()=>controller.abort()
+  return ()=>{controller.abort();if(lifecycle.current===controller)lifecycle.current=null}
  },[event,retry])
  if(!tariff)return failed?<p role="alert">{error} <button type="button" className="underline" onClick={()=>{setLoad({tariff:null,failed:false});setRetry(n=>n+1)}}>{retryText}</button></p>:<p role="status">{loading}</p>
  if(tariff.reason==='eventpay')return <p role="status">{eventpay}</p>
  async function save(settings:TokenSettingsWithCup){
-  if(!tariff||tariff.locked||review)return false
+  const parent=lifecycle.current?.signal
+  if(!tariff||tariff.locked||review||!parent||parent.aborted)return false
   const args={p_event:event,p_voucher:settings.voucherCents,p_strip:settings.vouchersPerStrip,p_half:settings.allowHalf,
    p_minimum:settings.minimumCents,p_tiles:settings.amounts,p_revision:tariff.revision}
   const updateCup=settings.ecoCupCents!==undefined||tariff.settings?.ecoCupCents!==undefined
@@ -86,10 +87,12 @@ export function PaperTokenSettingsWorkspace({event,locale}:{event:string;locale:
   try{
    response=await withRequestDeadline(10000,signal=>updateCup?
     rpc('upt_admin_paper_token_tariff_eco_save',{...args,p_cup_cents:settings.ecoCupCents??null},signal):
-    rpc('upt_admin_paper_token_tariff_save',args,signal))
+    rpc('upt_admin_paper_token_tariff_save',args,signal),parent)
   }catch{
+   if(parent.aborted)return false
    setRetained(false);setReview({state:'stale',requiresNewRevision:false});return 'conflict' as const
   }
+  if(parent.aborted)return false
   if(record(response.error)&&response.error.code==='40001'){
    setRetained(false);setReview({state:'stale',requiresNewRevision:true});return 'conflict' as const
   }
@@ -100,16 +103,18 @@ export function PaperTokenSettingsWorkspace({event,locale}:{event:string;locale:
   setRetained(false);setLoad({tariff:received,failed:false});return true
  }
  async function loadLatest(){
-  if(!tariff||!review||reviewing.current)return
+  const parent=lifecycle.current?.signal
+  if(!tariff||!review||reviewing.current||!parent||parent.aborted)return
   const {requiresNewRevision}=review
   reviewing.current=true;setReview({state:'reading',requiresNewRevision})
   try{
-   const response=await withRequestDeadline(8000,signal=>rpc('upt_admin_paper_token_tariff_get',{p_event:event},signal))
+   const response=await withRequestDeadline(8000,signal=>rpc('upt_admin_paper_token_tariff_get',{p_event:event},signal),parent)
+   if(parent.aborted)return
    const latest=response.error?null:parseTariff(response.data)
    if(!latest||latest.revision<tariff.revision||
       (requiresNewRevision&&latest.revision===tariff.revision&&!latest.locked&&latest.reason===tariff.reason))throw Error('tariff revision not refreshed')
    setReview({state:'review',latest,requiresNewRevision})
-  }catch{setReview({state:'unavailable',requiresNewRevision})}
+  }catch{if(!parent.aborted)setReview({state:'unavailable',requiresNewRevision})}
   finally{reviewing.current=false}
  }
  function choose(latest:Tariff,keep:boolean){
