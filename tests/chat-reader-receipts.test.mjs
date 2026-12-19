@@ -14,3 +14,12 @@ test('receipt inconsistencies never appear as an empty or partial reader list',(
   assert.throws(()=>confirmedChatReaders(data,null),{message:'READ_RECEIPTS_UNAVAILABLE'})
  }
 })
+
+test('read times require a real calendar date and a timezone',()=>{
+ const valid={...receipt,read_at:'2028-02-29T13:45:00.123456+01:00'}
+ assert.deepEqual(confirmedChatReaders([valid],null),[valid])
+ for(const read_at of ['2026-02-29T00:00:00Z','2026-02-31T00:00:00Z',
+  '2026-01-04','2026-01-04T00:00:00','2026-01-04T24:00:00Z']){
+  assert.throws(()=>confirmedChatReaders([{...receipt,read_at}],null),{message:'READ_RECEIPTS_UNAVAILABLE'})
+ }
+})

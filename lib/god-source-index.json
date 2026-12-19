@@ -3308,7 +3308,7 @@
 {"file":"lib/chat-history-order.ts","line":8,"kind":"functie","label":"compareChatHistory","handler":"compareChatHistory"},
 {"file":"lib/chat-history-order.ts","line":15,"kind":"functie","label":"olderChatHistoryFilter","handler":"olderChatHistoryFilter"},
 {"file":"lib/chat-history-order.ts","line":27,"kind":"functie","label":"confirmedFocusedChatMessage","handler":"confirmedFocusedChatMessage"},
-{"file":"lib/chat-reader-receipts.ts","line":5,"kind":"functie","label":"confirmedChatReaders","handler":"confirmedChatReaders"},
+{"file":"lib/chat-reader-receipts.ts","line":7,"kind":"functie","label":"confirmedChatReaders","handler":"confirmedChatReaders"},
 {"file":"lib/chat-translation-queue.ts","line":5,"kind":"functie","label":"chatTranslationKey","handler":"chatTranslationKey"},
 {"file":"lib/chat-translation-queue.ts","line":9,"kind":"functie","label":"rememberChatTranslation","handler":"rememberChatTranslation"},
 {"file":"lib/chat-translation-queue.ts","line":18,"kind":"functie","label":"createChatTranslationQueue","handler":"createChatTranslationQueue"},

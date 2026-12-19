@@ -73,7 +73,7 @@ try{
        await new Promise(resolve=>{releaseFirst=resolve})
       }
       if(failed)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
-      return respond(200,[{user_id:readerId,full_name:message===id?reader:newerReader,read_at:malformed?'unparseable':'2026-01-04T00:00:00Z'}]).catch(()=>{})
+      return respond(200,[{user_id:readerId,full_name:message===id?reader:newerReader,read_at:malformed?'2026-02-29T00:00:00Z':'2026-01-04T00:00:00.123456+00:00'}]).catch(()=>{})
      }
      if((method==='POST'&&!loc.pathname.includes('/rpc/'))||['PATCH','DELETE','PUT'].includes(method))writes.push(key)
      let json=key==='upt_current_session_context'?[profile]:
