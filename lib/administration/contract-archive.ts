@@ -41,6 +41,10 @@ export class ContractArchiveReadUnavailable extends Error {
 class ContractArchiveReadMissing extends Error {
  constructor(){super("Contract archive download failed")}
 }
+class ContractArchiveReadInvalidSize extends Error {
+ constructor(){super("Contract archive file size invalid")}
+}
+const maxArchiveBytes=15*1024*1024
 export async function readContractArchiveObject(
  download:(signal:AbortSignal)=>Promise<{data:Blob|null;error:unknown}>,
  parent?:AbortSignal
@@ -56,12 +60,16 @@ export async function readContractArchiveObject(
     throw new ContractArchiveReadUnavailable()
    }
    if(!result.data)throw new ContractArchiveReadUnavailable()
+   const size=result.data.size
+   if(!Number.isSafeInteger(size)||size<=0||size>maxArchiveBytes)throw new ContractArchiveReadInvalidSize()
    const bytes=new Uint8Array(await result.data.arrayBuffer())
    signal.throwIfAborted()
+   if(bytes.byteLength!==size)throw new ContractArchiveReadInvalidSize()
    return bytes
   },parent)
  }catch(error){
-  if(error instanceof ContractArchiveReadMissing||error instanceof ContractArchiveReadUnavailable)throw error
+  if(error instanceof ContractArchiveReadMissing||error instanceof ContractArchiveReadUnavailable||
+   error instanceof ContractArchiveReadInvalidSize)throw error
   throw new ContractArchiveReadUnavailable()
  }
 }

@@ -371,3 +371,23 @@ test('an unconfirmed archive upload stops waiting without overwriting or attempt
  await new Promise(resolve=>setImmediate(resolve))
  assert.deepEqual(calls,[['upload',contractArchivePath({documentType:'artist',documentId:id,version:3,kind:'draft',sha256:hash(pdf)}),false]])
 })
+
+test('contract archive rejects an empty or oversized object before making a second byte copy',async()=>{
+ const path=contractArchivePath({documentType:'artist',documentId:id,version:3,kind:'draft',sha256:hash(pdf)})
+ for(const size of [0,15*1024*1024+1]){
+  let bodyReads=0
+  const client={storage:{from(){return {async download(){
+   return {data:{size,async arrayBuffer(){bodyReads++;return pdf.buffer}},error:null}
+  }}}}}
+  await assert.rejects(downloadContractArchive(path,client),/Contract archive file size invalid/)
+  assert.equal(bodyReads,0)
+ }
+})
+
+test('contract archive refuses a truncated read even if the remaining bytes still look like the valid PDF',async()=>{
+ const path=contractArchivePath({documentType:'artist',documentId:id,version:3,kind:'draft',sha256:hash(pdf)})
+ const client={storage:{from(){return {async download(){
+  return {data:{size:pdf.byteLength+1,async arrayBuffer(){return pdf.buffer}},error:null}
+ }}}}}
+ await assert.rejects(downloadContractArchive(path,client),/Contract archive file size invalid/)
+})

@@ -59,7 +59,6 @@ export async function downloadContractArchive(path:string,client:ArchiveStorageC
  if(!isContractArchivePath(path))throw new Error("Invalid contract archive path")
  const bytes=await readContractArchiveObject(deadline=>
   client.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path,{}, {signal:deadline}),signal)
- if(bytes.byteLength===0||bytes.byteLength>15*1024*1024)throw new Error("Contract archive file size invalid")
  const kind=path.split("/").at(-1)?.startsWith("evidence-")?"evidence":"pdf"
  if(kind==="pdf"&&!validPdf(bytes))throw new Error("Contract archive PDF invalid or incomplete")
  if(kind==="evidence"){

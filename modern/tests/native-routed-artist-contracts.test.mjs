@@ -28,7 +28,7 @@ const row={id:version,version_number:4,approved_at:'2025-02-01T10:00:00Z',snapsh
  agency_name:'Mock agency',agency_email:'agency@example.test',currency:'EUR',fee_amount:200,
 }}
 const identity='upt_current_session_context',access='upt_can_manage_administration',record='admin_artist_agreement_versions'
-function fixture(t,{grant=true,stall}={}){
+function fixture(t,{grant=true,stall,pdfResult=pdf}={}){
  const calls=[]
  const started=Promise.withResolvers(),release=Promise.withResolvers()
  t.mock.method(globalThis,'fetch',async(input,init)=>{
@@ -47,7 +47,7 @@ function fixture(t,{grant=true,stall}={}){
     return Response.json((req.headers.get('accept')??'').includes('vnd.pgrst.object')?row:[row])
    case 'pdf':
     assert.ok(url.pathname.endsWith('/administration-contracts/'+storagePath))
-    return new Response(pdf,{headers:{'content-type':'application/pdf'}})
+    return new Response(pdfResult,{headers:{'content-type':'application/pdf'}})
    default:throw Error('Unexpected mocked route '+name)
   }
  })
@@ -103,3 +103,16 @@ for(const [stage,operation,expected] of [
   }finally{f.release.resolve();t.mock.timers.reset()}
  })
 }
+
+
+test('Main artist archive never offers an empty or mismatched storage object as a download',async t=>{
+ for(const pdfResult of [Buffer.alloc(0),Buffer.from('%PDF-1.4\nUnexpected archived object\n%%EOF\n')]){
+  const f=fixture(t,{pdfResult})
+  const response=await read('archive')
+  assert.equal(response.status,404)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(f.calls,[identity,access,record,'pdf'])
+  t.mock.restoreAll()
+ }
+})
