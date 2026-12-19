@@ -3593,7 +3593,7 @@
 {"file":"lib/god-mode-error-triage.ts","line":138,"kind":"functie","label":"confirmMakerClosure","handler":"confirmMakerClosure"},
 {"file":"lib/god-mode-resolution-evidence.ts","line":55,"kind":"functie","label":"readIncidentDeploymentEvidence","handler":"readIncidentDeploymentEvidence"},
 {"file":"lib/god-mode-resolution-evidence.ts","line":126,"kind":"functie","label":"evaluateReleaseEvidence","handler":"evaluateReleaseEvidence"},
-{"file":"lib/god-mode-resolution-evidence.ts","line":162,"kind":"functie","label":"verifiedIncidentNote","handler":"verifiedIncidentNote"},
+{"file":"lib/god-mode-resolution-evidence.ts","line":163,"kind":"functie","label":"verifiedIncidentNote","handler":"verifiedIncidentNote"},
 {"file":"lib/god-observability-log-read.ts","line":10,"kind":"functie","label":"readGodObservabilityReply","handler":"readGodObservabilityReply"},
 {"file":"lib/god-overview-optional-reads.ts","line":6,"kind":"functie","label":"godOverviewOptionalRead","handler":"godOverviewOptionalRead"},
 {"file":"lib/god-overview-optional-reads.ts","line":13,"kind":"functie","label":"godOverviewDatabaseCredential","handler":"godOverviewDatabaseCredential"},

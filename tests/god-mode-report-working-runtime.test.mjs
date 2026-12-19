@@ -14,10 +14,10 @@ const mocked={
  export const studioPublicRepositoryReader=()=>({read:()=>{throw Error('Unexpected provider request')}})
  `,
  '@/lib/god-managed-github-read':"export async function godEvidenceReadCredential(fallback){return globalThis.godWorkingReportFixture.legacy?{managed:false,credential:await fallback()}:{managed:true,credential:undefined}}",
- '@/lib/god-mode-environments':"export function currentGodEnvironment(){return 'main'}",
+ '@/lib/god-mode-environments':"export function currentGodEnvironment(){return globalThis.godWorkingReportFixture.unknownEnvironment?null:'main'}",
  '@/lib/god-mode-resolution-evidence':`
  export class IncidentReleaseReadError extends Error{}
- export const evaluateReleaseEvidence=({sha})=>({ok:true,runId:123,environment:'main',sha})
+ export const evaluateReleaseEvidence=({sha})=>globalThis.godWorkingReportFixture.rejectedRelease??({ok:true,runId:123,environment:'main',sha})
  export const readIncidentDeploymentEvidence=()=>{globalThis.godWorkingReportFixture.onReleaseRead?.();return {}}
  export const verifiedIncidentNote=note=>note
  `,
@@ -27,7 +27,7 @@ const hook=registerHooks({resolve(id,s,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,s)
  return next(id,s)
 }})
-const {POST}=await import('../app/api/god/error-reports/route.ts').finally(()=>hook.deregister())
+const {GET,POST}=await import('../app/api/god/error-reports/route.ts').finally(()=>hook.deregister())
 
 const id='10000000-0000-4000-8000-000000000001'
 const date='2026-12-01T10:00:00Z'
@@ -175,4 +175,52 @@ test('Original Maker keeps the report open when the legacy connection read outli
  assert.equal(retryUsed,false)
  assert.equal(releaseReads,0)
  assert.deepEqual(calls,['upt_god_open_error_report','upt_god_repository_secret'])
+})
+
+for(const [title,options,status,expectedRead,expectedProof] of [
+ ['unknown environment',{unknownEnvironment:true},503,0,0],
+ ['missing incident',{report:null},409,1,0],
+ ['mismatched incident',{report:{...confirmed,id:'10000000-0000-4000-8000-000000000033'}},503,1,0],
+ ['rejected release evidence',{report:confirmed,rejectedRelease:{ok:false,reason:'Uitrol niet bevestigd.'}},409,1,1],
+])test('Maker never closes an incident with '+title,async t=>{
+ const calls=[]
+ let proof=0
+ globalThis.godWorkingReportFixture={...options,onReleaseRead:()=>proof++,authorize:async()=>({token:'signed fixture',client:{
+  rpc(name){
+   calls.push(name)
+   if(name!=='upt_god_open_error_report')assert.fail('Unconfirmed closure attempted '+name)
+   return Promise.resolve({data:options.report,error:null})
+  },
+ }})}
+ t.after(()=>delete globalThis.godWorkingReportFixture)
+ const response=await POST(new Request('https://fixture.invalid/api/god/error-reports',{
+  method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({action:'resolve',reportId:id,note:'Synthetic documented verification note, no data changed.',sha:'a'.repeat(40)})
+ }))
+ assert.equal(response.status,status)
+ assert.equal(response.headers.get('cache-control'),'no-store')
+ assert.equal((await response.json()).ok,undefined)
+ assert.deepEqual(calls,expectedRead?['upt_god_open_error_report']:[])
+ assert.equal(proof,expectedProof)
+})
+
+test('Maker report readers do not turn a malformed signed result into an empty mailbox',async t=>{
+ t.after(()=>delete globalThis.godWorkingReportFixture)
+ for(const [query,data,status,expectedRead,body] of [
+  ['?id='+id+'&id='+id,null,400,undefined,undefined],
+  ['?id='+id,{...confirmed,reported_count:0},503,'upt_god_open_error_report',undefined],
+  ['?limit=1',[confirmed,{...confirmed}],503,'upt_god_error_reports',undefined],
+  ['?limit=4',[],200,'upt_god_error_reports',{reports:[]}],
+ ]){
+  const calls=[]
+  globalThis.godWorkingReportFixture={authorize:async()=>({token:'signed fixture',client:{
+   rpc(name,args){calls.push([name,args]);return Promise.resolve({data,error:null})},
+  }})}
+  const response=await GET(new Request('https://fixture.invalid/api/god/error-reports'+query))
+  assert.equal(response.status,status)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.deepEqual(calls.map(([name])=>name),expectedRead?[expectedRead]:[])
+  if(body)assert.deepEqual(await response.json(),body)
+  if(expectedRead==='upt_god_error_reports')assert.equal(calls[0][1].p_limit,Number(query.split('=')[1]))
+ }
 })

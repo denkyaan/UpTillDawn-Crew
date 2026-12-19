@@ -75,6 +75,17 @@ test('God Mode: production requires independently confirmed live tag and product
  }
 })
 
+test('Maker accepts differently cased copies of the same commit, not a different release',()=>{
+ const mixed='Ab'.repeat(20),canonical=mixed.toLowerCase()
+ assert.deepEqual(check({sha:mixed,runs:[run(canonical)]}),{ok:true,runId:12345,sha:canonical,environment:'main'})
+ assert.equal(check({sha:mixed,runs:[run(SHA_B)]}).ok,false)
+ const production={environment:'production',sha:mixed,report,productionCurrentSha:canonical,
+  runs:[{...run(SHA_B,'production'),published_sha:canonical,rollout_started_at:gt(23)}]}
+ assert.deepEqual(evaluateReleaseEvidence(production),{ok:true,runId:12345,sha:canonical,environment:'production',runAttempt:1})
+ assert.equal(evaluateReleaseEvidence({...production,productionCurrentSha:SHA_B}).ok,false)
+ assert.equal(evaluateReleaseEvidence({...production,runs:[{...production.runs[0],published_sha:SHA_B}]}).ok,false)
+})
+
 test('God Mode: resolving a report requires a real manually entered retest and verified release',()=>{
  const api=readFileSync('app/api/god/error-reports/route.ts','utf8')
  const ui=readFileSync('components/god-mode/god-studio.tsx','utf8')

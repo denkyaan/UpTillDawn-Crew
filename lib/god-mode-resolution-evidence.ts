@@ -130,8 +130,9 @@ export function evaluateReleaseEvidence(input:{
  runs:DeployEvidence[]
  productionCurrentSha?:string|null
 }):VerifiedClosure{
- const {environment,sha,report,runs,productionCurrentSha}=input
- if(!SHA.test(sha))return {ok:false,reason:'Gebruik de volledige commit-SHA van 40 tekens.'}
+ const {environment,report,runs,productionCurrentSha}=input
+ if(!SHA.test(input.sha))return {ok:false,reason:'Gebruik de volledige commit-SHA van 40 tekens.'}
+ const sha=input.sha.toLowerCase()
  if(!['reported','processing','needs_maker','maker_working','failed'].includes(report.status))
   return {ok:false,reason:'Het foutrapport is al afgesloten.'}
  const first=timestamp(report.created_at),reported=timestamp(report.last_reported_at)
