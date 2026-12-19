@@ -1,6 +1,6 @@
 import {promotionModerationCopy} from "../../../lib/promotion-moderation-feedback.ts"
 import {promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
-import {promotionPhotoFields,promotionPhotoReceipt,promotionReceipt} from "../../../lib/promotion-action-receipt.ts"
+import {promotionPhotoFields,promotionPhotoReceipt,promotionPhotoUpload,promotionReceipt} from "../../../lib/promotion-action-receipt.ts"
 import {confirmRosterAction,RosterActionUnconfirmed,rosterActionUnconfirmedResponse} from "../../../lib/administration/roster-action-receipt.ts"
 import {confirmAdditionalTaskAssignment,confirmEventTaskEdit,confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
@@ -55,7 +55,7 @@ async function operationAccess(db:MegaDb,a:AuthContext,which:"promotion"|"admini
  const role=which==="promotion"?"promoter":"administrative_staff"
  return data.some(r=>r?.portal===which&&(r.role===role||r.role==="admin")&&r.approved===true&&r.revoked_at===null)
 }
-async function photo(db:MegaDb,actor:string,file:File,type:"promotion"|"promotion-reference"){
+async function photo(db:MegaDb,actor:string,file:File,type:"promotion"|"promotion-reference",signal:AbortSignal){
  const security=await validateUploadSecurity(file,{allowDocuments:false})
  if(security.kind!=="image")throw Error("Image required")
  // Original upload flow checks PNG IHDR rather than only the eight-byte magic.
@@ -68,7 +68,9 @@ async function photo(db:MegaDb,actor:string,file:File,type:"promotion"|"promotio
  const digest=await crypto.subtle.digest("SHA-256",bytes)
  const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("")
  const path=actor+"/"+type+"/"+crypto.randomUUID()+"."+security.extension
- chk(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
+ const result=await promotionPhotoUpload(()=>db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}),signal)
+ if(result==="rejected")throw Error("Promotion photo upload rejected")
+ if(result!=="confirmed")throw new PromotionPhotoUnconfirmed()
  return {path,hash}
 }
 
@@ -220,7 +222,7 @@ export async function finalOperationsActionResponse(
    case "registerReference":{
     const task=uuid(fd.get("task_id")),file=fd.get("reference")
     if(!(file instanceof File))throw Error("Reference image required")
-    const proof=await photo(client,actor.id,file,"promotion-reference")
+    const proof=await photo(client,actor.id,file,"promotion-reference",req.signal)
     await confirmPromotionPhoto(client,actor.id,task,true,proof,req.signal)
     break
    }
@@ -242,7 +244,7 @@ export async function finalOperationsActionResponse(
      if(assignment.status!=="IN PROGRESS")throw Error("Only started tasks accept evidence")
      const file=fd.get("evidence")
      if(!(file instanceof File))throw Error("Evidence photo required")
-     const proof=await photo(client,actor.id,file,"promotion")
+     const proof=await photo(client,actor.id,file,"promotion",req.signal)
      await confirmPromotionPhoto(client,actor.id,id,false,proof,req.signal)
     }
     break

@@ -25,6 +25,14 @@ export async function promotionReceipt(write:()=>Read,expected?:string|null,pare
  return 'unknown'
 }
 
+/** Storage may accept the bytes even when no timely receipt arrives. */
+export async function promotionPhotoUpload(upload:()=>PromiseLike<{error:unknown}>,parent?:AbortSignal){
+ try{
+  const result=await withRequestDeadline(22000,upload,parent)
+  return result?.error===null?'confirmed':result?.error?'rejected':'unknown'
+ }catch{return 'unknown'}
+}
+
 export function promotionPhotoFields(actor:string,subject:string,reference:boolean,path:string,hash:string):Record<string,string>{
  return {
   [reference?'task_id':'assignment_id']:subject,

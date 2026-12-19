@@ -1,6 +1,6 @@
 import {ConfirmedWriteForm} from "@/components/crew/task-create-form"
 import {promotionModerationCopy} from "@/lib/promotion-moderation-feedback"
-import {promotionPhotoFields,promotionPhotoReceipt,promotionReceipt} from "@/lib/promotion-action-receipt"
+import {promotionPhotoFields,promotionPhotoReceipt,promotionPhotoUpload,promotionReceipt} from "@/lib/promotion-action-receipt"
 import Link from "next/link"
 import {PromotionVisualReview} from "@/components/promotion-visual-review"
 import {createHash,randomUUID} from "node:crypto"
@@ -51,8 +51,9 @@ async function registerReference(form:FormData){
  const sha=createHash("sha256").update(bytes).digest("hex")
  const ext=file.type==="image/png"?"png":file.type==="image/webp"?"webp":"jpg"
  const path=`${actor.id}/promotion-reference/${randomUUID()}.${ext}`
- const {error:uploadError}=await db.storage.from("work-media").upload(path,bytes,{contentType:file.type,upsert:false})
- if(uploadError)throw new Error("Reference upload failed")
+ const upload=await promotionPhotoUpload(()=>db.storage.from("work-media").upload(path,bytes,{contentType:file.type,upsert:false}))
+ if(upload==="rejected")throw new Error("Reference upload failed")
+ if(upload!=="confirmed")throw new Error("Foto-opslag niet bevestigd. Controleer de referenties voordat je opnieuw uploadt.")
  const expected=promotionPhotoFields(actor.id,task,true,path,sha)
  const receipt=await promotionPhotoReceipt(
   ()=>db.rpc("upt_admin_register_promotion_reference" as never,{p_task:task,p_path:path,p_sha256:sha} as never),

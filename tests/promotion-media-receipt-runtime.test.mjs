@@ -33,7 +33,7 @@ const hash=createHash('sha256').update(bytes).digest('hex')
 const ok=data=>({data,error:null})
 function fixture({
  status='IN PROGRESS',blocked=false,readId=subject,scope='promotion',
- write='confirm',lookup='exact',admin=true,moderationResult=ok(null),
+ write='confirm',lookup='exact',admin=true,moderationResult=ok(null),uploadResult,
 }={}){
  const sent=[],queries=[],refresh=[],uploads=[],removed=[]
  const user={id:actor,approved:true,account_blocked:false,isOwner:false,realIsAdmin:admin}
@@ -69,13 +69,13 @@ function fixture({
   },
   storage:{from(bucket){
    assert.equal(bucket,'work-media')
-   return {async upload(path,input,options){uploads.push([path,options,input instanceof File?input.size:input.byteLength]);return ok({path})},
+   return {async upload(path,input,options){uploads.push([path,options,input instanceof File?input.size:input.byteLength]);return uploadResult?uploadResult():ok({path})},
     async remove(paths){removed.push(...paths);return ok([])}}
   }},
  }
  return {db,user,sent,queries,refresh,uploads,removed}
 }
-async function execute(runtime,kind,f,outcome='confirmed',invalid=false){
+async function execute(runtime,kind,f,outcome='confirmed',invalid=false,signal){
  const actions=kind==='registerReference'?reference:evidence
  const form=new FormData()
  for(const [name,value] of Object.entries({assignment_id:subject,task_id:subject,status:'IN PROGRESS'}))
@@ -88,7 +88,7 @@ async function execute(runtime,kind,f,outcome='confirmed',invalid=false){
   const wire=new FormData()
   wire.set('_id',key);wire.set('_args',JSON.stringify(encode([form],wire)))
   return finalOperationsActionResponse(new Request('https://fixture.invalid/api/migration/actions',{
-   method:'POST',headers:{origin:'https://fixture.invalid','accept-language':'en'},body:wire
+   method:'POST',headers:{origin:'https://fixture.invalid','accept-language':'en'},body:wire,signal
   }),f.db,key)
  }
  globalThis.promoMediaFixture=f
@@ -200,3 +200,34 @@ for(const [action,rpc,fields,args] of [
   }
  })
 }
+
+test('a late promotion photo never registers or removes media after deadline or closing',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const runtime of ['Next','Main'])for(const kind of ['submitPromotionEvidence','registerReference']){
+  let begin,release
+  const started=new Promise(resolve=>{begin=resolve})
+  const f=fixture({uploadResult:()=>new Promise(resolve=>{release=resolve;begin()})})
+  const controller=new AbortController()
+  const operation=execute(runtime,kind,f,'unknown',false,controller.signal)
+  await started
+  if(runtime==='Main')controller.abort()
+  else t.mock.timers.tick(22000)
+  await operation
+  release(ok({path:'late synthetic receipt'}))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.uploads.length,1)
+  assert.deepEqual(f.sent,[])
+  assert.deepEqual(f.removed,[])
+  assert.deepEqual(f.refresh,[])
+ }
+})
+
+test('an explicit storage refusal is not an unconfirmed promotion submission',async()=>{
+ for(const runtime of ['Next','Main'])for(const kind of ['submitPromotionEvidence','registerReference']){
+  const f=fixture({uploadResult:()=>({data:null,error:{code:'fixture_storage_refused'}})})
+  await execute(runtime,kind,f,'denied')
+  assert.equal(f.uploads.length,1)
+  assert.deepEqual(f.sent,[])
+  assert.deepEqual(f.removed,[])
+ }
+})

@@ -1,6 +1,6 @@
 // Generated from app/(app)/portals/promotion/tasks/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
-import { promotionPhotoFields, promotionPhotoReceipt, promotionReceipt } from "@/lib/promotion-action-receipt";
+import { promotionPhotoFields, promotionPhotoReceipt, promotionPhotoUpload, promotionReceipt } from "@/lib/promotion-action-receipt";
 import { createHash, randomUUID } from "node:crypto";
 import { createClient } from "@/lib/supabase/crew-server";
 import { getCurrentUser } from "@/lib/actions/auth";
@@ -71,9 +71,11 @@ export async function submitPromotionEvidence(formData: FormData) {
     const sha = createHash("sha256").update(bytes).digest("hex");
     const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
     const path = `${user.id}/promotion/${randomUUID()}.${ext}`;
-    const { error: uploadError } = await db.storage.from("work-media").upload(path, bytes, { contentType: file.type, upsert: false });
-    if (uploadError)
+    const upload = await promotionPhotoUpload(() => db.storage.from("work-media").upload(path, bytes, { contentType: file.type, upsert: false }));
+    if (upload === "rejected")
         throw new Error("Evidence upload failed");
+    if (upload !== "confirmed")
+        throw new Error("Foto-opslag niet bevestigd. Controleer de fotolijst voordat je opnieuw uploadt.");
     const expected = promotionPhotoFields(user.id, assignment, false, path, sha);
     const receipt = await promotionPhotoReceipt(() => db.rpc("upt_submit_promotion_evidence" as never, { p_assignment: assignment, p_storage_path: path, p_sha256: sha } as never), signal => db.from("promotion_evidence" as never).select("id,assignment_id,submitted_by,storage_path,evidence_sha256")
         .eq("assignment_id", assignment).eq("submitted_by", user.id).eq("storage_path", path).eq("evidence_sha256", sha).retry(false).abortSignal(signal).maybeSingle(), expected);

@@ -7,7 +7,7 @@ import {MAIN_ORIGIN} from '../src/api/runtime-scope.ts'
 const actor='aaaabbbb-cccc-4ddd-8eee-000000000001'
 const subject='aaaabbbb-cccc-4ddd-8eee-000000000002'
 const receipt='aaaabbbb-cccc-4ddd-8eee-000000000003'
-for(const reference of [false,true])for(const mode of ['accepted','lost','mismatch','no-read','rejected']){
+for(const reference of [false,true])for(const mode of ['accepted','png','lost','mismatch','no-read','rejected']){
  test((reference?'Reference photo ':'Proof photo ')+mode,async()=>{
   const action=finalOperationsActionIds.find(x=>x.endsWith(reference?'#registerReference':'#submitPromotionEvidence'))
   const rpc=reference?'upt_admin_register_promotion_reference':'upt_submit_promotion_evidence'
@@ -16,7 +16,9 @@ for(const reference of [false,true])for(const mode of ['accepted','lost','mismat
   const hashKey=reference?'sha256':'evidence_sha256'
   const f=new FormData()
   f.set(key,subject)
-  f.set(reference?'reference':'evidence',new File([new Uint8Array([0xff,0xd8,0xff,0xd9])],'synthetic.jpg',{type:'image/jpeg'}))
+  const png=mode==='png'
+  const image=png?Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0JsAAAAASUVORK5CYII=','base64'):new Uint8Array([0xff,0xd8,0xff,0xd9])
+  f.set(reference?'reference':'evidence',new File([image],png?'fixture.png':'fixture.jpg',{type:png?'image/png':'image/jpeg'}))
   const body=new FormData()
   body.set('_id',action)
   body.set('_args',JSON.stringify(encode([f],body)))
@@ -36,7 +38,7 @@ for(const reference of [false,true])for(const mode of ['accepted','lost','mismat
     const path=args.p_storage_path??args.p_path
     assert.ok(kept.has(path))
     expected={[key]:subject,[actorKey]:actor,storage_path:path,[hashKey]:args.p_sha256}
-    if(mode==='accepted')return {data:receipt,error:null}
+    if(mode==='accepted'||mode==='png')return {data:receipt,error:null}
     if(mode==='rejected')return {error:{code:'42501'}}
     if(mode==='lost')return {data:null,error:{message:'gateway lost the response'}}
     throw Error('connection closed')
@@ -63,10 +65,10 @@ for(const reference of [false,true])for(const mode of ['accepted','lost','mismat
   }
   const response=await finalOperationsActionResponse(request,db,action)
   assert.equal(kept.size,1,'never remove potentially registered media')
-  const lookedUp=!['accepted','rejected'].includes(mode)
+  const lookedUp=!['accepted','png','rejected'].includes(mode)
   assert.deepEqual(calls,lookedUp?['upload',rpc,'lookup']:['upload',rpc])
   if(lookedUp)assert.deepEqual(where,expected)
-  const ok=mode==='accepted'||mode==='lost'
+  const ok=mode==='accepted'||mode==='png'||mode==='lost'
   assert.equal(response.status,ok?200:mode==='rejected'?422:409)
   const result=await response.json()
   if(ok)assert.equal(result.refresh,true)
