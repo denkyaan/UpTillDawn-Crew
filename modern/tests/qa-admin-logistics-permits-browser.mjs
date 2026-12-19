@@ -212,8 +212,19 @@ try{
     const form=queue.locator('form').filter({has:page.locator('select[name="event"]')})
     await form.locator('input[name="title"]').fill('Fixture '+kind)
     await form.locator('input[name="deadline"]').fill('2035-02-01')
+    const before=writes.length
+    const receipt=page.waitForResponse(response=>{
+     const request=response.request()
+     return response.url()===origin+'/api/migration/actions'&&request.method()==='POST'&&
+      request.headers()['x-uptilldawn-action-hint']==='components/administration/operational-work-queue.tsx#saveCase'
+    })
     await tap(form.locator('button'))
-    await page.waitForFunction(()=>document.querySelector('#administration-work-queue'))
+    const response=await receipt
+    assert.equal(response.status(),200)
+    assert.equal((await response.json()).refresh,true)
+    assert.equal(writes.length,before+1)
+    assert.ok(writes.at(-1)?.includes('Fixture '+kind))
+    await queue.waitFor()
     assert.equal(new URL(page.url()).pathname,target)
    }
    assert.equal(writes.length,2)
