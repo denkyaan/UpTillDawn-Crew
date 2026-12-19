@@ -33,6 +33,8 @@ const recoveryOnly=process.env.UPT_ROSTER_RECOVERY_ONLY==='1'
 const recoveryPart=process.env.UPT_ROSTER_RECOVERY_PART
 const stalledBefore=process.env.UPT_ROSTER_STALLED_BEFORE==='1'
 const stalledOnly=stalledBefore||process.env.UPT_ROSTER_STALLED_ONLY==='1'
+const malformedOnly=process.env.UPT_ROSTER_MALFORMED_ONLY==='1'
+const malformedBefore=malformedOnly&&process.env.UPT_ROSTER_MALFORMED_BEFORE==='1'
 const pagingOnly=process.env.UPT_ROSTER_PAGING_ONLY==='1'
 const rosterEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'administration-roster-routed',
@@ -63,11 +65,11 @@ const pagingCopy={
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const locale of (stalledBefore?['nl']:['nl','fr','en','de']))for(const mobile of (stalledBefore?[false]:[false,true])){
+ for(const locale of ((stalledBefore||malformedBefore)?['nl']:['nl','fr','en','de']))for(const mobile of ((stalledBefore||malformedBefore)?[false]:[false,true])){
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
-  let readCase='',rosterWrites=0,reviewWrites=0,reviewed=false,catalogueOutage=false,restoreStaff=false,catalogueFixture=false,existingShiftFixture=false,pagingFixture=false,failedRosterRead=""
+  let readCase='',rosterWrites=0,reviewWrites=0,reviewed=false,catalogueOutage=false,restoreStaff=false,catalogueFixture=false,existingShiftFixture=false,pagingFixture=false,failedRosterRead="",malformedRead="",malformedValue=null
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -121,6 +123,8 @@ try{
      const range=(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/101'
      return r.fulfill({status:200,json:rows,headers:{...headers,'content-range':range}})
     }
+    if(malformedRead&&key===malformedRead&&(key!=='events'||loc.searchParams.get('select')==='id,name'))
+     return r.fulfill({status:200,json:[malformedValue],headers:{...headers,'content-range':'0-0/1'}})
     if(failedRosterRead&&key===failedRosterRead)
      return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
     if(catalogueFixture&&key==='events'&&loc.searchParams.get('select')==='id,name'){
@@ -147,6 +151,53 @@ try{
     return r.fulfill({status:200,json,headers:{...headers,'content-range':key==='timesheets'&&!loc.searchParams.get('select')?.includes('updated_at')?'0-0/26':Array.isArray(json)?(json.length?`0-${json.length-1}/${json.length}`:'*/0'):'0-0/1'}})
    })
    const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
+   if(malformedOnly){
+    existingShiftFixture=true
+    catalogueFixture=true
+    restoreStaff=true
+    const [proposalError,shiftError,candidateError,retry]=recoveryCopy[locale]
+    const reads=[
+     ['admin_roster_proposals',proposalError,null],
+     ['admin_roster_proposals',proposalError,{id:draftId,title:'Malformed proposal',status:'draft',event_id:eventId,proposed_start:'invalid date',proposed_end:'2035-01-01T12:00:00Z'}],
+     ['upt_admin_roster_shift_options',shiftError,{id:shiftId,event_id:eventId,scheduled_start:'invalid date',scheduled_end:'2035-01-01T12:00:00Z'}],
+     ['upt_admin_roster_staff_options',candidateError,null],
+     ['upt_admin_roster_workplace_options',candidateError,{event_id:eventId,workplace_id:postId,name:{invalid:true}}],
+     ['events',catalogueCopy[locale][0],{id:eventId,name:null}],
+    ]
+    await rosterEvidence?.start(page)
+    for(const route of [rosterPath,'/portals/administration/rosters']){
+     for(const [table,message,value] of (malformedBefore?reads.slice(0,1):reads)){
+      malformedRead=table
+      malformedValue=value
+      const url=origin+route+'?fixture=malformed&page=2'
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      const alert=page.getByRole('alert').filter({hasText:message})
+      if(malformedBefore){
+       // The previous renderer throws before either the heading/form or local recovery can appear.
+       await page.waitForTimeout(1200)
+       assert.equal(await alert.count(),0)
+       assert.equal(await page.locator('select[name="event"]').count(),0)
+       console.log('REPRO: a successful transport with a null proposal row crashes the roster')
+       break
+      }
+      await alert.waitFor()
+      assert.equal(page.url(),url)
+      const draft=page.locator('article').filter({hasText:'Fixture existing shift proposal'})
+      assert.equal(await draft.count(),table==='admin_roster_proposals'?0:1)
+      assert.equal(await page.locator('select[name="event"]').isDisabled(),table==='events')
+      malformedRead=''
+      await tap(page.getByRole('link',{name:retry,exact:true}).first())
+      await page.getByText('Fixture existing shift proposal',{exact:true}).waitFor()
+      assert.equal(page.url(),url)
+      assert.equal(await alert.count(),0)
+      assert.equal(rosterWrites,0)
+     }
+     if(malformedBefore)break
+     console.log('PASS six malformed roster responses recover in the same portal',route,locale,mobile?'mobile':'desktop')
+    }
+    await rosterEvidence?.finish(page)
+    continue
+   }
    if(stalledOnly){
     await rosterEvidence?.start(page)
     existingShiftFixture=true

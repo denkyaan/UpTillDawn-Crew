@@ -9,6 +9,7 @@ import Link from "next/link"
 import { requestUiLocale } from "@/lib/server-locale"
 import { parseBrusselsRosterTime } from "@/lib/administration/roster-local-time"
 import {readCompleteRowPages} from "@/lib/complete-row-pages"
+import {confirmedRosterRows,rosterProposalRow,rosterShiftRow,rosterStaffRow,rosterWorkplaceRow} from "@/lib/administration/roster-read-rows"
 import {withRequestDeadline} from "@/lib/request-deadline"
 const route="/portals/administration/rosters"
 const adminRoute="/admin/management/rosters"
@@ -151,18 +152,19 @@ export default async function RostersPage({workspace="administration",searchPara
  ])
  const eventNameOrder=new Intl.Collator(locale)
  const availableEvents=events?.every(event=>typeof event.name==='string')?events.sort((a,b)=>eventNameOrder.compare(a.name,b.name)):null
- const proposalsFailed=Boolean(proposals.error)||!Array.isArray(proposals.data)
- const previousPage=proposals.data?.length?page-1:1
- const hasNext=page<maxPage&&!proposalsFailed&&(typeof proposals.count==="number"
+ const rosterProposals=confirmedRosterRows(proposals,rosterProposalRow)
+ const previousPage=rosterProposals?.length?page-1:1
+ const hasNext=page<maxPage&&rosterProposals!==null&&(typeof proposals.count==="number"
   ?first+proposalPageSize<proposals.count
-  :proposals.data?.length===proposalPageSize)
- const shiftsFailed=Boolean(shifts.error)||!Array.isArray(shifts.data)
- const staffFailed=Boolean(staff.error)||!Array.isArray(staff.data)
- const workplacesFailed=Boolean(workplaces.error)||!Array.isArray(workplaces.data)
- const candidatesFailed=staffFailed||workplacesFailed
- const rosterShifts=(shiftsFailed?[]:shifts.data) as {id:string;event_id:string;scheduled_start:string;scheduled_end:string}[]
- const rosterStaff=(staffFailed?[]:staff.data) as {user_id:string;event_id:string;full_name:string}[]
- const rosterWorkplaces=(workplacesFailed?[]:workplaces.data) as {workplace_id:string;event_id:string;name:string}[]
+  :rosterProposals.length===proposalPageSize)
+ const confirmedShifts=confirmedRosterRows(shifts,rosterShiftRow)
+ const confirmedStaff=confirmedRosterRows(staff,rosterStaffRow)
+ const confirmedWorkplaces=confirmedRosterRows(workplaces,rosterWorkplaceRow)
+ const shiftsFailed=confirmedShifts===null
+ const candidatesFailed=confirmedStaff===null||confirmedWorkplaces===null
+ const rosterShifts=confirmedShifts??[]
+ const rosterStaff=confirmedStaff??[]
+ const rosterWorkplaces=confirmedWorkplaces??[]
  return <main className="mx-auto w-full max-w-5xl space-y-5 p-4 sm:p-6">
   <header><h1 className="text-2xl font-bold">{l.heading}</h1><p className="mt-2 text-sm text-muted-foreground">{l.intro}</p></header>
   {availableEvents===null?<div className="space-y-2 rounded-lg border p-3"><p role="alert">{availabilityCopy.events}</p><a className="underline" href="">{availabilityCopy.retry}</a></div>:
@@ -177,9 +179,9 @@ export default async function RostersPage({workspace="administration",searchPara
    <button disabled={!availableEvents?.length} className="rounded-xl bg-violet-600 px-4 py-3 font-semibold text-white sm:col-span-2">{l.create}</button>
   </form>
   <section className="space-y-3">
-   {(proposalsFailed||shiftsFailed||candidatesFailed)&&<div className="space-y-2 rounded-lg border p-3 text-sm" data-no-translate>
+   {(rosterProposals===null||shiftsFailed||candidatesFailed)&&<div className="space-y-2 rounded-lg border p-3 text-sm" data-no-translate>
     <div role="alert">
-     {proposalsFailed&&<p>{readCopy[0]}</p>}
+     {rosterProposals===null&&<p>{readCopy[0]}</p>}
      {shiftsFailed&&<p>{l.shiftsError}</p>}
      {candidatesFailed&&<p>{readCopy[1]}</p>}
     </div>
@@ -190,7 +192,7 @@ export default async function RostersPage({workspace="administration",searchPara
     <span aria-current="page">{pagination[3]} {page}</span>
     {hasNext&&<Link prefetch={false} className="rounded border px-3 py-2" href={pageHref(page+1)}>{pagination[2]}</Link>}
    </nav>}
-   {proposalsFailed?null:!proposals.data?.length?<p>{page>1?pagination[4]:l.empty}</p>:proposals.data.map(p=>{
+   {rosterProposals===null?null:!rosterProposals.length?<p>{page>1?pagination[4]:l.empty}</p>:rosterProposals.map(p=>{
    const available=rosterShifts.filter(shift=>shift.event_id===p.event_id)
    const chosen=available.find(shift=>shift.id===p.target_shift_id)
    const staffFor=rosterStaff.filter(person=>person.event_id===p.event_id)
