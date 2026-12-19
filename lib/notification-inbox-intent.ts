@@ -48,10 +48,13 @@ type InboxWriteQuery<T extends InboxWriteResult>=PromiseLike<T>&{
 
 export async function requestNotificationInboxUpdate<T extends InboxWriteResult>(apply:()=>InboxWriteQuery<T>,parent?:AbortSignal):Promise<T>{
  try{
-  return await withRequestDeadline(8000,signal=>{
+  const reply=await withRequestDeadline(8000,signal=>{
    const pending=apply()
    const once=pending.retry?.(false)??pending
    return once.abortSignal?.(signal)??once
   },parent)
+  if(!reply||(reply.error!==null&&(typeof reply.error!=='object'||Array.isArray(reply.error))))
+   throw new NotificationInboxWriteUnconfirmed()
+  return reply
  }catch{throw new NotificationInboxWriteUnconfirmed()}
 }

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {notificationInboxIntent} from '../lib/notification-inbox-intent.ts'
+import {notificationInboxIntent,requestNotificationInboxUpdate,NotificationInboxWriteUnconfirmed} from '../lib/notification-inbox-intent.ts'
 
 const actions=readFileSync('lib/actions/uptilldawn.ts','utf8')
 const notification=readFileSync('app/(app)/notifications/page.tsx','utf8')
@@ -52,4 +52,16 @@ test('confirmed notification actions still require a matching complete intent',(
   for(const [name,value] of Object.entries(bad))form.set(name,value)
   assert.throws(()=>notificationInboxIntent(form),/Invalid notification action/)
  }
+})
+
+test('a bulk inbox change with a plausible count but unconfirmed status is not acknowledged or replayed',async()=>{
+ for(const error of [undefined,false,0,'']){
+  let calls=0
+  await assert.rejects(requestNotificationInboxUpdate(()=>{
+   calls++
+   return Promise.resolve(error===undefined?{data:1}:{data:1,error})
+  }),NotificationInboxWriteUnconfirmed)
+  assert.equal(calls,1)
+ }
+ assert.deepEqual(await requestNotificationInboxUpdate(()=>Promise.resolve({data:0,error:null})),{data:0,error:null})
 })
