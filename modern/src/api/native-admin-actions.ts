@@ -15,7 +15,7 @@ export type NativeAdminActionDb={
 }
 // The routed Worker uses a PostgREST builder. Keep any Promise-only
 // adapters compatible while configuring the actual SDK request before awaiting it.
-export function platformRpcOnce(db:NativeAdminActionDb,name:string,args:Record<string,unknown>,signal:AbortSignal){
+export function platformRpcOnce(db:NativeAdminActionDb,name:string,args:Record<string,unknown>|undefined,signal:AbortSignal){
  const pending=db.rpc(name,args)
  type Operation=typeof pending&{
   retry?:(enabled:boolean)=>Operation

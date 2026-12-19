@@ -1,7 +1,8 @@
 'use server'
 
 import {EventCreateFormError,parseEventDuplicate} from '../../modern/src/shared/event-create-form.ts'
-import {confirmCrewAction} from '@/lib/crew/crew-confirmation-receipt'
+import {confirmCrewAction,CrewConfirmationUnconfirmed} from '@/lib/crew/crew-confirmation-receipt'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {confirmHandoverWrite,handoverSaveCopy} from '@/lib/operations/handover-save-receipt'
 import {insertWorkplace,saveWorkplace} from '@/lib/crew/workplace-maintenance'
 import {parseWorkplaceCreation,parseWorkplaceUpdate} from '@/modern/src/shared/workplace-update-form'
@@ -1034,8 +1035,8 @@ export async function acceptShiftHandover(fd:FormData){
 }
 
 export async function markNotificationRead(fd:FormData){
- const s=await createClient()
  const id=uuid.parse(fd.get('notification_id'))
+ const s=await withRequestDeadline(7000,createClient).catch(()=>{throw new CrewConfirmationUnconfirmed()})
  const saved=await confirmCrewAction('upt_mark_notification_read',signal=>s.rpc('upt_mark_notification_read',{p_notification:id}).retry(false).abortSignal(signal))
  check(saved?null:{code:'CREW_CONFIRMATION_REJECTED'});await revalidatePath('/notifications')
  await revalidatePath('/portals/administration/modules/notifications')

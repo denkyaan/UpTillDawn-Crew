@@ -3,11 +3,13 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {nativeWaveTwoActionResponse} from '../src/api/native-platform-actions.ts'
 import {megaOperationsResponse} from '../src/api/native-mega-operations-actions.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
 const verifyAdministration=process.env.UPT_INBOX_ADMINISTRATION==='1'
+const verifySingleRead=process.env.UPT_INBOX_SINGLE_READ==='1'
 const verifyBulkTimeout=process.env.UPT_INBOX_BULK_TIMEOUT==='1'
 const verifySessionRecovery=process.env.UPT_INBOX_SESSION_RECOVERY==='1'
 const verifyBadgeFreshness=process.env.UPT_INBOX_BADGE_FRESHNESS==='1'
@@ -42,6 +44,8 @@ const copies={
  en:['Try again','No unread notifications.','Remove all notifications'],
  de:['Erneut versuchen','Keine ungelesenen Mitteilungen.','Alle Mitteilungen entfernen'],
 }
+const singleAction='lib/actions/uptilldawn.ts#markNotificationRead'
+const singleReadCopy={nl:'Markeer gelezen',fr:'Marquer comme lu',en:'Mark as read',de:'Als gelesen markieren'}
 const bulkAction='lib/actions/uptilldawn.ts#markAllNotificationsRead'
 const readAllCopy={nl:'Alles als gelezen (alle pagina’s)',fr:'Tout marquer comme lu (toutes les pages)',en:'Mark all as read (all pages)',de:'Alle als gelesen markieren (alle Seiten)'}
 const confirmCopy={nl:'Verwijderen bevestigen',fr:'Confirmer la suppression',en:'Confirm removal',de:'Entfernen bestätigen'}
@@ -78,7 +82,8 @@ try{
     [{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null}]
    let stage='list-error',listReads=0,samples=0,writes=0
    const pending=[], bulkRequests=[]
-   let bulkReceipt=null
+   let bulkReceipt=null, singleReceipt=null
+   const singleRequests=[]
    const stall=r=>new Promise(resolve=>pending.push(async()=>{await r.abort().catch(()=>{});resolve()}))
    const row={id:'8bf9ce34-a2c7-4a1f-bfff-76b309e31be5',title:'Fixture inbox row',body:null,kind:'task',link:null,read_at:null,created_at:'2026-03-08T10:00:00Z'}
    const promotedRows=[
@@ -90,6 +95,25 @@ try{
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+    if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&stage.startsWith('single-')){
+     assert.equal(method,'POST')
+     const headers=await r.request().allHeaders()
+     assert.equal(headers['x-uptilldawn-action-hint'],singleAction)
+     const req=new Request(loc,{method,headers,body:r.request().postDataBuffer()})
+     const reply=await nativeWaveTwoActionResponse(req,{
+      auth:{getUser:async()=>({data:{user:actor},error:null})},
+      rpc:async(name,intent)=>{
+       if(name==='upt_is_approved')return {data:true,error:null}
+       assert.equal(name,'upt_mark_notification_read')
+       singleRequests.push(intent)
+       if(singleReceipt===null)return {data:null,error:{code:'PGRST000'}}
+       stage='single-empty'
+       return {data:null,error:null}
+      },
+     },singleAction)
+     assert.equal(reply.status,singleReceipt===null?409:200)
+     return r.fulfill({status:reply.status,headers:Object.fromEntries(reply.headers),body:await reply.text()})
+    }
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&stage.startsWith('bulk-')){
      assert.equal(method,'POST')
      const headers=await r.request().allHeaders()
@@ -150,7 +174,7 @@ try{
      if(stage==='list-missing')return r.fulfill({status:200,json:null,headers})
      if(stage==='list-invalid-row')return r.fulfill({status:200,json:[null],headers})
      if(stage==='list-error')return r.fulfill({status:503,json:dbFailure,headers})
-     return r.fulfill({status:200,json:['badge-stall','bulk-row','badge-missing'].includes(stage)?[row]:[],headers})
+     return r.fulfill({status:200,json:['badge-stall','bulk-row','badge-missing','single-row'].includes(stage)?[row]:[],headers})
     }
     if(loc.pathname==='/auth/v1/user'&&stage==='session-outage')return r.fulfill({status:503,json:dbFailure,headers})
     const json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -234,6 +258,37 @@ try{
    const paths=verifyAdministration?['/portals/administration/modules/notifications']:['/notifications','/portals/promotion/notifications']
    for(const path of paths){
     const url=origin+path+'?view=unread'+(verifyBulkTimeout?'&page=2':'')
+    if(verifySingleRead){
+     stage='single-row';singleReceipt=null
+     const click=locator=>mobile?locator.tap():locator.click()
+     const address=url+'&page=2'
+     const responses=()=>page.waitForResponse(resp=>resp.url()===origin+'/api/migration/actions')
+     const title=inbox.getByRole('heading',{name:row.title,exact:true})
+     const button=inbox.getByRole('button',{name:singleReadCopy[locale],exact:true})
+     const reads=()=>singleRequests.length
+     const count=reads()
+     await page.goto(address,{waitUntil:'domcontentloaded'})
+     await title.waitFor()
+     let result=responses()
+     await click(button)
+     assert.equal((await result).status(),409)
+     await retry.waitFor()
+     assert.equal(await button.isDisabled(),true)
+     assert.equal(await retry.evaluate(link=>link===document.activeElement),true)
+     await click(retry)
+     await title.waitFor()
+     assert.equal(page.url(),address)
+     assert.equal(reads(),count+1)
+     singleReceipt=true
+     result=responses()
+     await click(button)
+     assert.equal((await result).status(),200)
+     await title.waitFor({state:'hidden'})
+     assert.equal(page.url(),address)
+     assert.deepEqual(singleRequests.slice(count),[{p_notification:row.id},{p_notification:row.id}])
+     console.log('PASS single notification confirmation and same-inbox refresh',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     if(verifyBulkTimeout){
      for(const action of ['read_all','dismiss_all']){
       stage='bulk-row';bulkReceipt=null

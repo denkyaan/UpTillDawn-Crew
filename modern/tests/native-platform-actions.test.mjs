@@ -314,3 +314,34 @@ test("interrupted event template does not retry, refresh, or navigate to another
  assert.equal(signal?.aborted,true)
  assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
 })
+
+for(const blocked of ["auth","approval","receipt"])test("single notification read has a bounded "+blocked+" and does not replay",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const id=action("uptilldawn.ts#markNotificationRead")
+ let release,active
+ const calls=[]
+ const hung=signal=>{active=signal;return new Promise(resolve=>{release=resolve})}
+ const db={
+  auth:{getUser:()=>blocked==="auth"?hung():Promise.resolve({data:{user:{id:u}},error:null})},
+  rpc:(name,args)=>{
+   calls.push([name,args])
+   const gate=name==="upt_is_approved",output={data:gate?true:null,error:null}
+   return {
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(signal){assert.ok(signal);return blocked===(gate?"approval":"receipt")?hung(signal):Promise.resolve(output)}
+   }
+  },
+ }
+ const response=nativeWaveTwoActionResponse(post(id,{notification_id:item}),db,id)
+ await new Promise(setImmediate)
+ assert.ok(release)
+ t.mock.timers.tick(blocked==="receipt"?8000:7000)
+ const unresolved=await response
+ assert.equal(unresolved.status,409)
+ assert.equal((await unresolved.json()).code,"crew_confirmation_unconfirmed")
+ if(active)assert.equal(active.aborted,true)
+ release(blocked==="auth"?{data:{user:{id:u}},error:null}:{data:blocked==="approval"?true:null,error:null})
+ await new Promise(setImmediate)
+ assert.deepEqual(calls,blocked==="auth"?[]:blocked==="approval"?[["upt_is_approved",undefined]]:
+  [["upt_is_approved",undefined],["upt_mark_notification_read",{p_notification:item}]])
+})

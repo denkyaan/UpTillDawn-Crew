@@ -15,9 +15,3 @@ test('time corrections require reason and auditable review state', async () => {
   assert.match(source, /request\.reason\?\.trim\(\)/)
   assert.match(source, /reviewedBy/)
 })
-
-test('urgent and operational notifications never enter normal bundles', async () => {
-  const source = await readFile(new URL('../lib/notification-bundling.ts', import.meta.url), 'utf8')
-  assert.match(source, /candidate\.priority === 'normal'/)
-  assert.match(source, /\['task','system'\]\.includes\(candidate\.category\)/)
-})

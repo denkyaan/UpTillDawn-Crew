@@ -533,3 +533,18 @@ test('Next requires an explicit receipt for reading messages and acknowledging b
   assert.deepEqual(state.effects,paths)
  }
 })
+
+test('Next cannot mark a notification as read after signed client acquisition timed out',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const calls=setup(),db=state.db
+ let resume
+ state.db=new Promise(resolve=>{resume=resolve})
+ const pending=actions.markNotificationRead(form({notification_id:uuid(5)}))
+ await new Promise(setImmediate)
+ t.mock.timers.tick(7000)
+ await assert.rejects(pending,{name:'CrewConfirmationUnconfirmed'})
+ resume(db)
+ await new Promise(setImmediate)
+ assert.deepEqual(calls,[])
+ assert.deepEqual(state.effects,[])
+})

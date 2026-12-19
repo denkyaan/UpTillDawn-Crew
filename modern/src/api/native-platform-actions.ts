@@ -1,4 +1,5 @@
 import {confirmCrewAction,isCrewConfirmationRpc,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from "../../../lib/crew/crew-confirmation-receipt.ts"
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {isPlatformOperation,platformOperationReceipt,PlatformOperationFailure,platformOperationFailure} from '../../../lib/administration/platform-operation-receipts.ts'
 // Independent second wave: exact IDs/field validation/RPC names from
@@ -134,10 +135,22 @@ export async function nativeWaveTwoActionResponse(
  if(!Array.isArray(args)||args.length!==1||!(args[0] instanceof FormData))
   return failure(400,"invalid_arguments")
  try{
-  const {data:{user},error:authError}=await db.auth.getUser()
-  if(authError||!user)return failure(401,"authentication_required")
-  const {data:approved,error:approvedError}=await db.rpc("upt_is_approved")
-  if(approvedError||approved!==true)return failure(422,"action_failed")
+  const notificationRead=selected==="lib/actions/uptilldawn.ts#markNotificationRead"
+  const authorize=async (signal?:AbortSignal)=>{
+   const {data:{user},error:authError}=await db.auth.getUser()
+   signal?.throwIfAborted()
+   if(authError||!user)return {status:401} as const
+   const {data:approved,error:approvedError}=await (signal?
+    platformRpcOnce(db,"upt_is_approved",undefined,signal):db.rpc("upt_is_approved"))
+   if(approvedError||approved!==true)return {status:422} as const
+   return {status:200,user} as const
+  }
+  const access=notificationRead?
+   await withRequestDeadline(7000,authorize,request.signal).catch(()=>{throw new CrewConfirmationUnconfirmed()}):
+   await authorize()
+  if(access.status===401)return failure(401,"authentication_required")
+  if(access.status===422)return failure(422,"action_failed")
+  const {user}=access
   if(adminIds.has(selected)){
    const {data:isAdmin,error:adminError}=await db.rpc("upt_is_admin",{uid:user.id})
    if(adminError||isAdmin!==true)return failure(422,"action_failed")
@@ -151,7 +164,8 @@ export async function nativeWaveTwoActionResponse(
    return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
   }
   if(isCrewConfirmationRpc(command.rpc)){
-   const saved=await confirmCrewAction(command.rpc,()=>db.rpc(command.rpc,command.args),request.signal)
+   const saved=await confirmCrewAction(command.rpc,signal=>notificationRead?
+    platformRpcOnce(db,command.rpc,command.args,signal):db.rpc(command.rpc,command.args),request.signal)
    if(!saved)return failure(422,"action_failed")
    return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
   }
