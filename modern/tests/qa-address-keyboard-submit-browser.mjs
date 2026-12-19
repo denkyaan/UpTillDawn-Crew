@@ -35,9 +35,9 @@ const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWor
 const bundle=outputFiles.find(file=>!file.path.endsWith('.map'))
 const evidence=evidencePlan.track(outputFiles)
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
-try{
- for(const lang of ['nl','fr','en','de'])for(const mobile of [false,true]){
+async function profile(lang,mobile){
   const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},isMobile:mobile,hasTouch:mobile})
+  try{
   await evidence?.start(page)
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
@@ -225,7 +225,12 @@ try{
   assert.deepEqual(errors,[])
   await evidence?.finish(page)
   console.log(JSON.stringify({lang,mobile,eventAndSharedRefocus:true,staleResponseIgnored:true,selectedAddressNotResent:true,independentEventDrafts:true,keyboardRetryBothFields:true,scrollAndTabThroughSuggestions:true}))
-  await page.close()
+  }finally{await page.close()}
+}
+try{
+ for(const lang of ['nl','fr','en','de']){
+  const profiles=await Promise.allSettled([profile(lang,false),profile(lang,true)])
+  for(const result of profiles)if(result.status==='rejected')throw result.reason
  }
  evidence?.write()
  console.log('PASS: online lookup does not submit the form; keyboard/pointer selection, repeat lookup, retry, and manual Save work in NL/FR/EN/DE')
