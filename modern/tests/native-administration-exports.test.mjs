@@ -85,6 +85,16 @@ test("source invalid responses fail closed and cannot be passed as successful ex
   assert.deepEqual(await r.json(),{error:"report_unavailable"})
  }
 })
+test("duplicate stored event-source subtotals never produce a downloadable CSV",async()=>{
+ for(const kind of ["tickets","ticket-sales"]){
+  const duplicate=stub(true,{},[...rows,{...rows[0],gross_cents:"350"}])
+  const report=await administrationCsvResponse(duplicate.db,kind)
+  assert.equal(report.status,503)
+  assert.equal(report.headers.get("content-disposition"),null)
+  assert.deepEqual(await report.json(),{error:"invalid_report_data"})
+  assert.deepEqual(duplicate.calls,["upt_can_manage_administration","upt_ticket_sales_summary"])
+ }
+})
 test("ticket-sales CSV retains all source rows, case-insensitive event filtering and exact filename",async()=>{
  const x=stub()
  const r=await administrationCsvResponse(x.db,"ticket-sales",two.toUpperCase())

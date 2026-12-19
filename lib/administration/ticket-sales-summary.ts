@@ -4,13 +4,20 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const nonNegativeInteger=(value:unknown):value is string=>typeof value==='string'&&/^\d+$/.test(value)&&BigInt(value)<=BigInt(Number.MAX_SAFE_INTEGER)
 export function validateTicketSalesSummary(value:unknown):value is TicketSalesSummary[]{
  if(!Array.isArray(value)||value.length>10000)return false
- return value.every((row:unknown)=>{
+ const scopedSources=new Set<string>()
+ for(const row of value){
   if(!row||typeof row!=='object')return false
   const r=row as Record<string,unknown>
-  return typeof r.event_id==='string'&&uuid.test(r.event_id)
-   &&typeof r.source==='string'&&r.source.length>0&&r.source.length<=160
-   &&nonNegativeInteger(r.sale_rows)&&nonNegativeInteger(r.quantity)&&nonNegativeInteger(r.gross_cents)
- })
+  if(typeof r.event_id!=='string'||!uuid.test(r.event_id)||
+   typeof r.source!=='string'||r.source.length===0||r.source.length>160||
+   !nonNegativeInteger(r.sale_rows)||!nonNegativeInteger(r.quantity)||!nonNegativeInteger(r.gross_cents))return false
+  // The SQL snapshot groups by (event_id, source). A repeated group is
+  // contradictory data, not another sale that can safely be added.
+  const key=r.event_id.toLowerCase()+':'+r.source
+  if(scopedSources.has(key))return false
+  scopedSources.add(key)
+ }
+ return true
 }
 
 /** Aggregate exact integer cents without converting database values to floating point. */

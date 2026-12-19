@@ -14,14 +14,14 @@ const labels={
 }
 let bundle
 const server=createServer((req,res)=>{
- if(req.url==='/fixture.js'){res.setHeader('content-type','application/javascript');return res.end(bundle)}
- res.setHeader('content-type','text/html')
+ if(req.url==='/fixture.js'){res.setHeader('content-type','application/javascript; charset=utf-8');return res.end(bundle)}
+ res.setHeader('content-type','text/html; charset=utf-8')
  res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const plan=browserEvidencePlan({root,fixture:'administration-subtab-metric-recovery',bundleUrl:origin+'/fixture.js',
- tracked:['components/administration/administration-subtab-status.tsx','lib/administration/subtab-metric-reads.ts']})
+ tracked:['components/administration/administration-subtab-status.tsx','lib/administration/subtab-metric-reads.ts','lib/administration/ticket-sales-summary.ts']})
 let browser
 try{
  const {outputFiles}=await build({
@@ -49,6 +49,10 @@ try{
         const fixture=window.subtabFixture
         fixture.count[table]=(fixture.count[table]||0)+1
         if(table==='admin_artist_bookings'&&!fixture.recover)return Promise.reject(Error('temporary status outage'))
+        if(table==='upt_ticket_sales_summary'){
+         const row={event_id:'123e4567-e89b-42d3-a456-426614174000',source:'fixture',sale_rows:'2',quantity:'3',gross_cents:'1500'}
+         return Promise.resolve({data:fixture.recover?[row]:[row,{...row,quantity:'4'}],error:null})
+        }
         const count=table==='admin_artist_bookings'?3:table==='sales_transactions'?7:0
         return Promise.resolve({count,data:[],error:null})
        }
@@ -74,21 +78,25 @@ try{
    const metric=slug=>page.locator('[data-administration-subtab-status="'+slug+'"]')
    const artists=metric('artists')
    const sales=metric('sales')
+   const ticketing=metric('ticketing')
    const button=page.getByRole('button',{name:labels[locale][0],exact:true})
    await button.waitFor()
    assert.match(await artists.innerText(),new RegExp(labels[locale][1]))
    assert.equal(await artists.getByRole('status').innerText(),'—')
+   assert.match(await ticketing.innerText(),new RegExp(labels[locale][1]))
+   assert.equal(await ticketing.getByRole('status').innerText(),'—')
    assert.equal(await sales.getByRole('status').innerText(),'7')
    assert.equal(await sales.getAttribute('href'),'/portals/administration/sales')
    assert.equal(await page.evaluate(()=>window.subtabFixture.count.promotion_evidence||0),0)
    await page.evaluate(()=>{window.subtabFixture.recover=true})
    await button.click()
    await artists.getByRole('status').getByText('3',{exact:true}).waitFor()
+   assert.equal(await ticketing.getByRole('status').innerText(),'3')
    assert.equal(await sales.getByRole('status').innerText(),'7')
    assert.equal(new URL(page.url()).pathname,'/portals/administration')
    assert.equal(await page.evaluate(()=>window.subtabFixture.count.admin_artist_bookings),2)
    await evidence?.finish(page)
-   console.log('PASS Administration subtab recovery keeps confirmed sibling and canonical link',locale,mobile?'mobile':'desktop')
+   console.log('PASS Administration rejects duplicate ticket groups and recovers without losing confirmed siblings',locale,mobile?'mobile':'desktop')
   }finally{await page.close()}
  }))
  evidence?.write()
