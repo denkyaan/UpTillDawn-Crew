@@ -2,7 +2,7 @@ import {EventCreateFormError,parseEventDuplicate} from '../shared/event-create-f
 // Sixth disabled Main-QA action wave: original catalog maintenance, event
 // templates, event duplication/archive aliases and checklist creation.
 // The original Next UI and production remain unchanged; Hono writes stay OFF.
-import {ChecklistCreationUnconfirmed,checklistCreationUnconfirmedResponse,requireChecklistCreation} from "../../../lib/crew/checklist-creation-receipt.ts"
+import {ChecklistCreationUnconfirmed,ChecklistWorkplaceUnavailable,checklistCreationUnconfirmedResponse,readChecklistWorkplaceEvent,requireChecklistCreation} from "../../../lib/crew/checklist-creation-receipt.ts"
 import {z} from "zod"
 import {EventTemplateFormError,parseTemplateApply,parseTemplateCapture} from "../shared/event-template-form.ts"
 import {eventWorkplaceRecoveryPath} from "../../../lib/events/event-command-navigation.ts"
@@ -12,6 +12,7 @@ import {confirmWorkplaceCatalogCreation,confirmWorkplaceCatalogUpdate,WorkplaceC
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
+import {requestQueryOnce,type CancellableQuery} from "../../../lib/request-deadline.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 
 export const nativeCatalogAdminActionIds=[
@@ -112,18 +113,22 @@ export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Com
    }}
  }
 }
-type DatabaseResult<T>={data:T|null;error:unknown}
-type WorkplaceQuery={
- select:(columns:string)=>{eq:(field:string,value:string)=>{
-  single:()=>Promise<DatabaseResult<{event_id:string}>>
- }}
+type WorkplaceRowRead={
+ retry?:(enabled:boolean)=>WorkplaceRowRead
+ abortSignal?:(signal:AbortSignal)=>WorkplaceRowRead
+ maybeSingle:()=>PromiseLike<{data:unknown;error:unknown}>
 }
-async function workplaceEvent(db:NativeAdminActionDb,workplaceId:string){
- const source=db as unknown as {from:(table:string)=>WorkplaceQuery}
- const {data,error}=await source.from("workplaces").select("event_id")
-  .eq("id",workplaceId).single()
- if(error||!data)throw Error("Workplace not found")
- return uuid.parse(data.event_id)
+async function workplaceEvent(db:NativeAdminActionDb,workplaceId:string,parent:AbortSignal){
+ const source=db as unknown as {from:(table:string)=>{
+  select(columns:string):{eq(column:string,value:string):WorkplaceRowRead}
+ }}
+ const event=await readChecklistWorkplaceEvent(workplaceId,signal=>{
+  const query=source.from("workplaces").select("id,event_id").eq("id",workplaceId)
+  const once=query.retry?.(false)??query
+  return (once.abortSignal?.(signal)??once).maybeSingle()
+ },parent)
+ if(!event)throw Error("Workplace not found")
+ return event
 }
 export async function nativeCatalogActionResponse(
  request:Request,db:NativeAdminActionDb,selected:NativeCatalogActionId
@@ -165,20 +170,13 @@ export async function nativeCatalogActionResponse(
   }
   const command=originalCatalogCommand(selected,args[0])
   if(command.post==="read-workplace")
-   command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string)
+   command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string,request.signal)
   const newConfiguration=command.rpc==="upt_duplicate_event"||command.rpc==="upt_capture_event_template"||command.rpc==="upt_apply_event_template_v2"
   const templateCommand=command.rpc==="upt_capture_event_template"||command.rpc==="upt_apply_event_template_v2"
   const newCatalogEntry=command.rpc==="upt_create_workplace_catalog"||command.rpc==="upt_create_workplace_catalog_item"
   const catalogUpdate=command.rpc==="upt_update_workplace_catalog"||command.rpc==="upt_update_workplace_catalog_item"
-  const writeOnce=(signal:AbortSignal)=>{
-   const pending=db.rpc(command.rpc,command.args)
-   const mutation=pending as typeof pending&{
-    retry?:(enabled:boolean)=>typeof pending
-    abortSignal?:(signal:AbortSignal)=>typeof pending
-   }
-   const once=(mutation.retry?.(false)??mutation) as typeof mutation
-   return once.abortSignal?.(signal)??once
-  }
+  const writeOnce=(signal:AbortSignal)=>requestQueryOnce(db.rpc(command.rpc,command.args) as
+   CancellableQuery<{data:unknown;error:unknown}>,signal)
   const outcome=command.rpc==="upt_archive_event"
    ?{data:null,error:!(await confirmEventLifecycle(()=>db.rpc(command.rpc,command.args),{signal:request.signal})).confirmed}
    :newCatalogEntry
@@ -190,7 +188,7 @@ export async function nativeCatalogActionResponse(
     signal:request.signal,sourceId:command.rpc==="upt_duplicate_event"?String(command.args.p_event):undefined,
    }),error:null}
    :command.post==="read-workplace"
-   ?{data:await requireChecklistCreation(()=>db.rpc(command.rpc,command.args)),error:null}
+   ?{data:await requireChecklistCreation(writeOnce,request.signal),error:null}
    :await db.rpc(command.rpc,command.args)
   const {data,error}=outcome
   if(newConfiguration&&!error&&!data)return Response.json({value:encode({code:templateCommand?"event_template_rejected":"event_create_rejected"},new FormData()),refresh:false},{headers:noStore})
@@ -208,6 +206,7 @@ export async function nativeCatalogActionResponse(
   if(error instanceof EventTemplateFormError||error instanceof EventCreateFormError)return Response.json({value:encode({code:error.code},new FormData()),refresh:false},{headers:noStore})
   if(error instanceof WorkplaceCatalogCreationUnconfirmed)return workplaceCatalogCreationUnconfirmedResponse(request)
   if(error instanceof EventConfigurationUnconfirmed)return eventConfigurationUnconfirmedResponse(request)
+  if(error instanceof ChecklistWorkplaceUnavailable)return checklistCreationUnconfirmedResponse(request,true)
   return error instanceof ChecklistCreationUnconfirmed?checklistCreationUnconfirmedResponse(request):fail(422,"action_failed")
  }
 }

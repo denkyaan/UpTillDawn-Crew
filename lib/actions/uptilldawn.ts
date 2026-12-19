@@ -15,7 +15,7 @@ import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
 import {confirmInventoryWrite,confirmInventoryCancellation} from '@/lib/crew/inventory-write-receipt'
 import {confirmChecklistLifecycle} from '@/lib/crew/checklist-lifecycle-receipt'
-import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
+import {readChecklistWorkplaceEvent,requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
 import {uploadChecklistEvidence,confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
 import {confirmAssignedTaskCreation,confirmedTaskCleanup,confirmTaskAssignmentRemoval,readTaskRemovalScope,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
@@ -799,11 +799,11 @@ export async function createOperationalChecklist(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
  const workplaceId=uuid.parse(fd.get('workplace_id'))
- const {data:workplace,error:workplaceError}=await s.from('workplaces').select('event_id').eq('id',workplaceId).single()
- check(workplaceError)
- if(!workplace)throw new Error('Werkplek niet gevonden.')
+ const event=await readChecklistWorkplaceEvent(workplaceId,signal=>s.from('workplaces').select('id,event_id')
+  .eq('id',workplaceId).retry(false).abortSignal(signal).maybeSingle())
+ if(!event)throw new Error('Werkplek niet gevonden.')
  const saved=await requireChecklistCreation(signal=>s.rpc('upt_create_operational_checklist',{
-  p_event:workplace.event_id,
+  p_event:event,
   p_workplace:workplaceId,
   p_kind:z.enum(['opening','closing','safety','custom']).parse(fd.get('kind')),
   p_title:text.parse(fd.get('title')),

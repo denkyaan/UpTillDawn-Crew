@@ -84,13 +84,13 @@ function post(key,fields={},options={}){
   method:"POST",
   headers:{Origin:options.origin??origin,"Sec-Fetch-Site":options.site??"same-origin",
    "X-UpTillDawn-Action-Hint":key,"Accept-Language":options.locale??"nl"},
-  body
+  body,signal:options.signal
  })
 }
 function fixture({
  signed=true,approved=true,admin=true,blocked=false,role="responsible_lead",
  effectiveRole=role,events=[{id:event},{id:other}],workplaceEvent=event,
- businessError=null,createdEvent=created,createdChecklist=created,createdCatalogEntry=created,catalogError=null,futureError=null,syncReceipt={workplaces:1,items:0},archiveReply,catalogUpdateReply
+ workplaceLookup,businessError=null,createdEvent=created,createdChecklist=created,createdCatalogEntry=created,catalogError=null,futureError=null,syncReceipt={workplaces:1,items:0},archiveReply,catalogUpdateReply
 }={}){
  const calls=[]
  const db={
@@ -123,12 +123,18 @@ function fixture({
    }
    if(table==="workplaces")return{
     select:cols=>({
-     eq:(column,id)=>({
-      single:async()=>{
-       calls.push(["workplace-lookup",{cols,column,id}])
-       return {data:workplaceEvent?{event_id:workplaceEvent}:null,error:null}
+     eq:(column,id)=>{
+      let signal
+      const query={
+       retry(enabled){assert.equal(enabled,false);return query},
+       abortSignal(value){signal=value;return query},
+       async maybeSingle(){
+        calls.push(["workplace-lookup",{cols,column,id}])
+        return workplaceLookup?await workplaceLookup(signal):{data:workplaceEvent?{id:workplace,event_id:workplaceEvent}:null,error:null}
+       }
       }
-     })
+      return query
+     }
     })
    }
    throw Error("Unexpected table "+table)
@@ -262,7 +268,7 @@ test("checklist derives event id only from the signed workplace lookup and origi
  assert.deepEqual(f.calls.slice(0,5),[
   ["upt_current_profile",undefined],["upt_current_effective_role",undefined],
   ["from","workplaces"],
-  ["workplace-lookup",{cols:"event_id",column:"id",id:workplace}],
+  ["workplace-lookup",{cols:"id,event_id",column:"id",id:workplace}],
   [rpc,{...args,p_event:event}]
  ])
  const denied=fixture({admin:false,role:"staff",effectiveRole:"staff"})
@@ -271,6 +277,67 @@ test("checklist derives event id only from the signed workplace lookup and origi
  const noWorkplace=fixture({workplaceEvent:null})
  assert.equal((await nativeCatalogActionResponse(post(key,fields),noWorkplace.db,key)).status,422)
  assert.equal(noWorkplace.calls.some(x=>x[0]===rpc),false)
+})
+test('an interrupted Main checklist workplace lookup never writes or sends a late success',async()=>{
+ const started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const parent=new AbortController()
+ const f=fixture({workplaceLookup:signal=>{started.resolve(signal);return reply.promise}})
+ const [name,fields,rpc]=cases[9],key=id(name)
+ const pending=nativeCatalogActionResponse(post(key,fields,{locale:'fr',signal:parent.signal}),f.db,key)
+ const signal=await started.promise
+ try{
+  assert.ok(signal instanceof AbortSignal)
+  parent.abort()
+  const response=await pending
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('Cache-Control'),'private, no-store')
+  const body=await response.json()
+  assert.equal(body.code,'checklist_workplace_unavailable')
+  assert.match(body.error,/Rien n’a été enregistré/)
+  assert.equal(signal.aborted,true)
+ }finally{reply.resolve({data:{id:workplace,event_id:event},error:null});await pending}
+ assert.equal(f.calls.some(x=>x[0]===rpc),false)
+})
+test('malformed Main checklist workplace receipts get localized retry without creating a checklist',async()=>{
+ const labels={nl:/niets opgeslagen/,fr:/Rien n’a été enregistré/,en:/Nothing was saved/,de:/nichts gespeichert/}
+ const [name,fields,rpc]=cases[9],key=id(name)
+ for(const [locale,pattern] of Object.entries(labels)){
+  for(const data of [{id:other,event_id:event},{id:workplace,event_id:'not confirmed'}]){
+   const f=fixture({workplaceLookup:async()=>({data,error:null})})
+   const response=await nativeCatalogActionResponse(post(key,fields,{locale}),f.db,key)
+   assert.equal(response.status,503)
+   const body=await response.json()
+   assert.equal(body.code,'checklist_workplace_unavailable')
+   assert.match(body.error,pattern)
+   assert.equal(f.calls.some(x=>x[0]===rpc),false)
+  }
+ }
+})
+test('disconnecting after one Main checklist write cancels transport without replay or refresh',async()=>{
+ const f=fixture(),parent=new AbortController()
+ const started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const [name,fields,rpc]=cases[9],key=id(name)
+ const prior=f.db.rpc
+ f.db.rpc=(action,args)=>{
+  const ordinary=prior(action,args)
+  if(action!==rpc)return ordinary
+  return {
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(signal){started.resolve(signal);return reply.promise},
+  }
+ }
+ const pending=nativeCatalogActionResponse(post(key,fields,{signal:parent.signal}),f.db,key)
+ const signal=await started.promise
+ try{
+  parent.abort()
+  const response=await pending
+  assert.equal(response.status,409)
+  const body=await response.json()
+  assert.equal(body.code,'checklist_creation_unconfirmed')
+  assert.equal('refresh' in body,false)
+  assert.equal(signal.aborted,true)
+ }finally{reply.resolve({data:created,error:null});await pending}
+ assert.equal(f.calls.filter(x=>x[0]===rpc).length,1)
 })
 test("unauthenticated, unapproved, blocked, and non-admin callers cannot invoke business RPCs",async()=>{
  for(const [name,fields,rpc]of cases){

@@ -28,13 +28,14 @@ const form=()=>{
  for(const [k,v] of Object.entries({event_id:event,workplace_id:workplace,checklist_id:checklist,template_id:template,kind:'opening',title:'Fixture checklist',label:'Fixture item'}))f.set(k,v)
  return f
 }
-function fixture(t,receipt){
+function fixture(t,receipt,readWorkplace){
  const effects=[],writes=[]
  globalThis.checklistCreationFixture={effects,db:{
   auth:{getUser:async()=>ok({user:{id:actor}})},
   from(table){
    assert.equal(table,'workplaces')
-   const query={select(){return query},eq(k,v){assert.deepEqual([k,v],['id',workplace]);return query},single:async()=>ok({event_id:event})}
+   const query={select(){return query},eq(k,v){assert.deepEqual([k,v],['id',workplace]);return query},retry(enabled){assert.equal(enabled,false);return query},abortSignal(signal){query.signal=signal;return query},
+    maybeSingle:async()=>readWorkplace?readWorkplace(query.signal):ok({id:workplace,event_id:event})}
    return query
   },
   rpc(name,args){
@@ -76,4 +77,20 @@ test('original checklist actions never request a second write or refresh on an u
    assert.deepEqual(f.effects,[])
   }
  }
+})
+
+test('original checklist stops a stalled signed workplace read before any write and retains the current view',async t=>{
+ const started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const f=fixture(t,ok(created),signal=>{started.resolve(signal);return reply.promise})
+ t.mock.timers.enable({apis:['setTimeout']})
+ const creation=createOperationalChecklist(form())
+ const signal=await started.promise
+ try{
+  assert.ok(signal instanceof AbortSignal,'the SDK read must receive a deadline')
+  t.mock.timers.tick(3500)
+  await assert.rejects(creation,{name:'ChecklistWorkplaceUnavailable'})
+  assert.equal(signal.aborted,true)
+ }finally{reply.resolve(ok({id:workplace,event_id:event}));await creation.catch(()=>{})}
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.effects,[])
 })

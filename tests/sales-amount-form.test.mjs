@@ -76,6 +76,13 @@ for(const [label,opts,message] of [
  assert.deepEqual(paths,[])
 })
 
+test('a confirmed legacy refund passes the requested count and refreshes the affected views once',async t=>{
+ const {calls,paths}=fixture(t)
+ await refundSale(form({sale_id:item,quantity:'2',notes:' Correctie fixture '}))
+ assert.deepEqual(calls,[['upt_sales_refund',{p_sale:item,p_quantity:2,p_notes:'Correctie fixture'}]])
+ assert.deepEqual(paths,['/sales','/inventory','/admin/platform'])
+})
+
 test('a refused refund is never refreshed as saved or sent again',async t=>{
  const {calls,paths}=fixture(t,{writeError:{message:'Fixture refund refused'}})
  await assert.rejects(refundSale(form({sale_id:item,quantity:'2',notes:' Testreden '})),/Fixture refund refused/)
