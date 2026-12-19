@@ -5,6 +5,7 @@ import {redirect} from 'next/navigation'
 import {revalidatePath} from 'next/cache'
 import {administrationAccess} from '@/lib/administration/access'
 import {administrationDeadline} from '@/lib/administration/deadline'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {workQueueAvailability} from '@/lib/administration/operational-work-queue-availability'
 import {EventChoiceReadFailure} from '@/components/administration/event-choice-read-failure'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
@@ -88,8 +89,13 @@ export default async function OperationalWorkQueue({kind,locale,events,page=1,st
   .select('id,title,details,due_at,status,review_note,created_by,updated_at',{count:'exact'}).eq('kind',kind)
  if(focus)query=query.eq('id',focus)
  else if(status!=='all')query=query.eq('status',status)
- const {data,error,count}=await query.order('due_at',{ascending:true})
-  .order('id',{ascending:true}).range(offset,offset+pageSize-1)
+ const result=await withRequestDeadline(3700,signal=>query.order('due_at',{ascending:true})
+  .order('id',{ascending:true}).range(offset,offset+pageSize-1).retry(false).abortSignal(signal)).catch(()=>null)
+ const data=result&&!result.error&&Array.isArray(result.data)&&result.data.every(row=>
+  row&&typeof row.id==='string'&&typeof row.title==='string'&&typeof row.due_at==='string'&&Number.isFinite(Date.parse(row.due_at))
+  &&(!focus||row.id.toLowerCase()===focus.toLowerCase()))?result.data:null
+ const error=data===null
+ const count=data&&typeof result?.count==='number'?result.count:null
  const pageHref=(target:number,filter=status)=>(adminTool?'/admin/management/':'/portals/administration/modules/')+kind+'?'+new URLSearchParams({page:String(target),...(filter==='all'?{}:{status:filter})}).toString()
  return <section id="administration-work-queue" tabIndex={-1} aria-labelledby="administration-work-queue-title" className="scroll-mt-24 space-y-4 rounded-2xl border bg-card p-5"><h2 id="administration-work-queue-title" className="text-lg font-semibold">{t.title}</h2><p className="text-sm text-muted-foreground">{t.intro}</p>
   {events===null?<EventChoiceReadFailure locale={locale}/>:<form action={saveCase} className="grid gap-3 sm:grid-cols-2"><input type="hidden" name="kind" value={kind}/>

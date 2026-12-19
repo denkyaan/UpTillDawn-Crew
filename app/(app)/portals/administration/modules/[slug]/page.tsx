@@ -330,8 +330,9 @@ export default async function AdministrationModulePage({params,searchParams,admi
   :null
  const settingsUserNames=new Map((settingsNames?.data??[]).map(row=>[row.id,row.full_name]))
  const workQueueEvents=["logistics","permits","tasks"].includes(slug)
-  ?await readCompleteRowPages((from,to)=>supabase.from("events").select("id,name",{count:"exact"})
-   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to),event=>event?.id).catch(()=>null)
+  ?await withRequestDeadline(3700,signal=>readCompleteRowPages((from,to)=>supabase.from("events").select("id,name",{count:"exact"})
+   .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal),
+   event=>event?.id,undefined,signal)).catch(()=>null)
   :null
  // The manually followed task list and automatic-run history can recover independently.
  const [automationRuns,automationTaskRows]=slug==="automations"?await Promise.all([
