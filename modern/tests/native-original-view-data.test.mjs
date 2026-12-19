@@ -136,6 +136,17 @@ test("signing connection remains not configured without private server values",a
  })
  assert.equal(direct.configured,false)
 })
+test("signing settings reject internal deployment addresses without a connection attempt",async t=>{
+ const connect=t.mock.method(globalThis,"fetch",async()=>{assert.fail("no connection may be attempted")})
+ for(const host of ["10.25.0.2","172.16.0.8","192.168.10.3","169.254.0.2","127.0.0.1"]){
+  const value=await signingConnectionView({
+   DOCUMENSO_BASE_URL:"https://"+host+"/",
+   DOCUMENSO_API_KEY:"synthetic settings fixture"
+  })
+  assert.deepEqual(value,{configured:false,healthy:false,certificateReady:false,reason:"not_configured"})
+ }
+ assert.equal(connect.mock.callCount(),0)
+})
 test("signing preflight validates IDs, RLS and reports read-only blocked dispatch",async()=>{
  const f=fixture()
  const invalid=await nativeOriginalViewData(f.db,identity,request("artist-signing-preflight",[
