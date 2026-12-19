@@ -8,7 +8,7 @@ function platformObject(value:unknown):value is Record<string,unknown>{
 export async function readPlatformRows<T>(read:Read<T[]>,ms=6500){
  try{
   const {data,error}=await withRequestDeadline(ms,read)
-  if(!error&&Array.isArray(data)&&data.every(platformObject))return {data,error:false}
+  if(error===null&&Array.isArray(data)&&data.every(platformObject))return {data,error:false}
  }catch{/* Leave the other workspace panels usable. */}
  return {data:null,error:true}
 }
@@ -16,7 +16,7 @@ export async function readPlatformRows<T>(read:Read<T[]>,ms=6500){
 export async function readPlatformRecovery<T>(read:Read<T>){
  try{
   const {data,error}=await withRequestDeadline(6500,read)
-  if(!error&&platformObject(data)&&data.physicalRestoreProofRequired===true&&
+  if(error===null&&platformObject(data)&&data.physicalRestoreProofRequired===true&&
    typeof data.physicalRestoreProof==='string'&&platformObject(data.objectives))return {data,error:false}
  }catch{/* Recovery data must be confirmed before display. */}
  return {data:null,error:true}

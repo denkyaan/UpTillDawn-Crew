@@ -16,6 +16,7 @@ test('a blocked panel does not turn the other confirmed platform data into empty
  for(const invalid of [null,{},'unexpected',[null],[[]],{data:[],error:'read denied'}]){
   assert.deepEqual(await readPlatformRows(async()=>Object.hasOwn(invalid??{},'error')?invalid:ok(invalid)),{data:null,error:true})
  }
+ assert.deepEqual(await readPlatformRows(async()=>({data:[]})),{data:null,error:true})
  assert.deepEqual(await readPlatformRows(async()=>ok([])),{data:[],error:false})
  for(const invalid of [null,'false',[],42,{}, {physicalRestoreProof:'pending',objectives:{}}]){
   assert.deepEqual(await readPlatformRecovery(async()=>ok(invalid)),{data:null,error:true})

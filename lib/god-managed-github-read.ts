@@ -25,7 +25,7 @@ export function managedGodGitHubStatus(env:ManagedGodGitHubBindings,database:str
 // Vault returns null when no credential exists. Anything else must be usable text
 // before it can count as stored or be sent to a provider.
 function storedPersonalCredential(data:unknown,error:unknown):boolean|null{
- if(error)return null
+ if(error!==null)return null
  if(data===null)return false
  return typeof data==='string'&&data.length>0&&data===data.trim()&&!/[\s\p{Cc}]/u.test(data)?true:null
 }
@@ -129,7 +129,7 @@ export async function godOverviewSavedGitHubRead(query:()=>OverviewCredentialQue
    const request=query(),once=request.retry?.(false)??request
    return once.abortSignal?.(signal)??once
   },parent)
-  if(!error&&(data===null||data===''))return undefined
+  if(error===null&&(data===null||data===''))return undefined
   if(typeof data==='string'&&storedPersonalCredential(data,error)===true)return data
  }catch{/* Leave the affected section unavailable rather than pretending the link was removed. */}
  throw new ManagedGodGitHubError()

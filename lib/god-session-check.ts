@@ -8,7 +8,7 @@ export async function godSessionState(
 ){
  try{
   const {data,error}=await withRequestDeadline(4500,read,parent)
-  return error?'unavailable':data===true?'active':data===false?'expired':'unavailable'
+  return error!==null?'unavailable':data===true?'active':data===false?'expired':'unavailable'
  }catch{return 'unavailable'}
 }
 

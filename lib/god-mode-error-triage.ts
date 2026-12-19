@@ -114,7 +114,7 @@ export async function readMakerReport(read:()=>MakerRead,parent:AbortSignal):Pro
    const once=call.retry?.(false)??call
    return once.abortSignal?.(signal)??once
   },parent)
-  return error?undefined:data
+  return error===null?data:undefined
  }catch{return undefined}
 }
 

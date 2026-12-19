@@ -99,18 +99,27 @@ for(const runtime of ['Next','Main']){
  test(runtime+' keeps exact confirmed detail, absence, and an interrupted read distinct',async()=>{
   let ready
   const started=new Promise(resolve=>{ready=resolve})
-  let payload=detail
+  let payload=detail,complete=true
   const db={rpc(fn,args){
    if(fn==='upt_god_session_valid')return Promise.resolve({data:true,error:null})
    assert.equal(fn,'upt_god_open_error_report')
    assert.equal(args.p_report,detail.id)
    if(payload===undefined){ready();return new Promise(()=>{})}
-   return Promise.resolve({data:payload,error:null})
+   return Promise.resolve(complete?{data:payload,error:null}:{data:payload})
   }}
   const q='?id='+detail.id
   assert.deepEqual(await (await route(db,q)).json(),{report:detail})
   payload=null
   assert.deepEqual(await (await route(db,q)).json(),{report:null})
+  complete=false
+  for(const partial of [null,detail]){
+   payload=partial
+   const response=await route(db,q)
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get('cache-control'),'no-store')
+   assert.deepEqual(Object.keys(await response.json()),['error'])
+  }
+  complete=true
   payload=undefined
   const controller=new AbortController()
   const pending=route(db,q,controller.signal)
