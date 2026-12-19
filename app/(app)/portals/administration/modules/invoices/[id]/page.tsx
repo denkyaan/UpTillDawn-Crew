@@ -8,29 +8,41 @@ import {notFound,redirect} from "next/navigation"
 import {requestUiLocale} from "@/lib/server-locale"
 import {financialAmountCents,invalidFinanceSettlementIssue,reconcileFinanceInvoice,totalFinancialCents} from "@/lib/administration/finance-reconciliation"
 
+import {withRequestDeadline} from "@/lib/request-deadline"
+
+const unreadInvoiceResult={data:null,error:new Error('invoice_read_unconfirmed'),count:null} as const
+const emptyInvoicePage={data:[],error:null,count:null} as const
+async function invoiceRead<T>(read:(signal:AbortSignal)=>PromiseLike<T>){
+ try{return await withRequestDeadline(5_500,read)}
+ catch{return unreadInvoiceResult}
+}
+
 export default async function InvoiceDetails({params,adminTool=false}:{params:Promise<{id:string}>;adminTool?:boolean}){
  const id=(await params).id.toLowerCase()
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))notFound()
  const access=await administrationPageAccess("effective")
  if(!access.ok){
-  if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
+  if(access.status===503)return <AdministrationUnavailable locale={await requestUiLocale()} inAdmin={adminTool}/>
   redirect(adminTool?(access.status===401?"/login":"/unauthorized"):(access.status===401?"/login/administration":"/portals"))
  }
  if(adminTool&&!canUseAdminFinance(access.user))notFound()
  const {db:supabase}=access
- const {data:doc,error}=await supabase.from("admin_financial_documents").select("id,kind,status,document_number,issue_date,due_date,currency,net_amount,tax_amount,gross_amount,notes,original_invoice_id").eq("id",id).in("kind",["sales_invoice","purchase_invoice"]).maybeSingle()
+ const {data:doc,error}=await invoiceRead(signal=>supabase.from("admin_financial_documents").select("id,kind,status,document_number,issue_date,due_date,currency,net_amount,tax_amount,gross_amount,notes,original_invoice_id").eq("id",id).in("kind",["sales_invoice","purchase_invoice"]).retry(false).abortSignal(signal).maybeSingle())
  const locale=await requestUiLocale()
- if(error)return <AdministrationUnavailable locale={locale}/>
+ if(error)return <AdministrationUnavailable locale={locale} inAdmin={adminTool}/>
  if(!doc)notFound()
- if(doc.id!==id)return <AdministrationUnavailable locale={locale}/>
- const [{data:payments,error:paymentsError,count:paymentCount},{data:reminders,error:remindersError,count:reminderTotal}]=await Promise.all([
-  supabase.from("admin_financial_payments").select("id,amount,paid_on,bank_reference,note",{count:"exact"}).eq("document_id",id).order("paid_on",{ascending:false}).order("id",{ascending:false}).limit(100),
-  supabase.from("admin_payment_reminders").select("id,reminder_number,subject,recipient_email,status,created_at",{count:"exact"}).eq("document_id",id).order("created_at",{ascending:false}).limit(100)
+ if(doc.id!==id)return <AdministrationUnavailable locale={locale} inAdmin={adminTool}/>
+ const [paymentFirst,reminderFirst,creditFirst]=await Promise.all([
+  invoiceRead(signal=>supabase.from("admin_financial_payments").select("id,amount,paid_on,bank_reference,note",{count:"exact"}).eq("document_id",id).order("paid_on",{ascending:false}).order("id",{ascending:false}).limit(100).retry(false).abortSignal(signal)),
+  invoiceRead(signal=>supabase.from("admin_payment_reminders").select("id,reminder_number,subject,recipient_email,status,created_at",{count:"exact"}).eq("document_id",id).order("created_at",{ascending:false}).limit(100).retry(false).abortSignal(signal)),
+  invoiceRead(signal=>supabase.from("admin_financial_documents").select("id,document_number,status,issue_date,gross_amount,currency",{count:"exact"}).eq("kind","credit_note").eq("original_invoice_id",id).order("issue_date",{ascending:false}).order("id",{ascending:false}).limit(100).retry(false).abortSignal(signal))
  ])
- const {data:creditNotes,error:creditNotesError,count:creditNoteCount}=await supabase.from("admin_financial_documents").select("id,document_number,status,issue_date,gross_amount,currency",{count:"exact"}).eq("kind","credit_note").eq("original_invoice_id",id).order("issue_date",{ascending:false}).order("id",{ascending:false}).limit(100)
+ const {data:payments,error:paymentsError,count:paymentCount}=paymentFirst
+ const {data:reminders,error:remindersError,count:reminderTotal}=reminderFirst
+ const {data:creditNotes,error:creditNotesError,count:creditNoteCount}=creditFirst
  const [paymentTotals,creditTotals]=await Promise.all([
-  paymentCount!==null&&paymentCount>100&&paymentCount<=1000&&!paymentsError?supabase.from("admin_financial_payments").select("id,amount",{count:"exact"}).eq("document_id",id).order("paid_on",{ascending:false}).order("id",{ascending:false}).range(100,999):Promise.resolve({data:[],error:null,count:null}),
-  creditNoteCount!==null&&creditNoteCount>100&&creditNoteCount<=1000&&!creditNotesError?supabase.from("admin_financial_documents").select("id,gross_amount,status,currency",{count:"exact"}).eq("kind","credit_note").eq("original_invoice_id",id).order("issue_date",{ascending:false}).order("id",{ascending:false}).range(100,999):Promise.resolve({data:[],error:null,count:null})
+  paymentCount!==null&&paymentCount>100&&paymentCount<=1000&&!paymentsError?invoiceRead(signal=>supabase.from("admin_financial_payments").select("id,amount",{count:"exact"}).eq("document_id",id).order("paid_on",{ascending:false}).order("id",{ascending:false}).range(100,999).retry(false).abortSignal(signal)):emptyInvoicePage,
+  creditNoteCount!==null&&creditNoteCount>100&&creditNoteCount<=1000&&!creditNotesError?invoiceRead(signal=>supabase.from("admin_financial_documents").select("id,gross_amount,status,currency",{count:"exact"}).eq("kind","credit_note").eq("original_invoice_id",id).order("issue_date",{ascending:false}).order("id",{ascending:false}).range(100,999).retry(false).abortSignal(signal)):emptyInvoicePage
  ])
  const labels={
   nl:{back:"Terug naar facturen",title:"Factuurdetails",number:"Factuurnummer",kind:"Type",status:"Status",issue:"Factuurdatum",due:"Vervaldatum",net:"Exclusief btw",tax:"Btw",gross:"Totaal",notes:"Notities",finance:"Open financiële administratie",payments:"Geregistreerde betalingen",reminders:"Betalingsherinneringen",none:"Geen registraties",loadError:"Gegevens konden niet geladen worden",paidOn:"Betaald op",reference:"Bankreferentie",recipient:"Ontvanger",recorded:"Geregistreerd",amount:"Bedrag",paymentSummary:"Betalingsoverzicht",recordedAmount:"Geregistreerd bedrag",outstanding:"Nog te betalen",overpaid:"Te veel betaald",displayed:"Betalingen getoond",tooMany:"Totaal niet beschikbaar bij meer dan 1.000 betalingen",progress:"Betalingsvoortgang",dueStatus:"Vervaldagstatus",overdue:"Vervallen",dueToday:"Vervalt vandaag",notDue:"Nog niet vervallen",noDue:"Geen vervaldatum",daysOverdue:"Dagen vervallen",latestReminder:"Laatste herinnering",noReminder:"Geen herinnering",closed:"Afgesloten",discrepancy:"Betalingsverschil",statusMismatch:"Betalingsstatus komt niet overeen met registraties",checks:"Betalingscontrole",negative:"Negatief factuurbedrag",excess:"Betalingen groter dan factuurbedrag",missingTotal:"Factuur zonder totaalbedrag",fullySettled:"Onbetaalde factuur volledig vereffend",reminderCount:"Herinneringen getoond",incomplete:"Historiek onvolledig",creditNotes:"Gekoppelde creditnota's",creditedTotal:"Totaal goedgekeurde creditnota's",netAfterCredit:"Resterend factuurbedrag na creditnota's",creditNote:"Creditnota",originalInvoice:"Originele factuur",documentNumber:"Documentnummer",documentStatus:"Documentstatus",incompleteCredits:"Creditnota-overzicht onvolledig",reconciliation:"Financiële afstemming",finalBalance:"Totaal na creditnota's en betalingen",finalOverpayment:"Overbetaling na creditnota's",creditCount:"Creditnota's getoond",reconciliationUnavailable:"Afstemming niet beschikbaar zolang gegevens ontbreken",excessAfterCredits:"Betalingen overschrijden resterend factuurbedrag",combined:"Betalingen en creditnota's samen",afterCredits:"Betalingen na verrekening",outstandingAfterCredits:"Nog openstaand na verrekening",settlement:"Vereffening",excessCredits:"Creditnota's overschrijden het factuurbedrag"},

@@ -3,17 +3,8 @@ import {supabase} from "./supabase"
 import {verifyOwnSession,MIGRATION_WRITES_ENABLED} from "./operational-writes"
 import {validateProfileInput,validPhotoSignature,type ProfileInput} from "../shared/profile-validation"
 
-export type PrivateDetails={id:string;email:string|null;full_name:string|null;phone_number:string|null;
- home_address:string|null;date_of_birth:string|null;national_register_number:string|null;
- iban:string|null;profile_photo_url:string|null}
 export type WorkplaceOption={id:string;name:string}
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-export async function ownPrivateProfile(uid:string,signal:AbortSignal):Promise<PrivateDetails>{
- const {data,error}=await supabase().rpc("upt_own_profile_details").abortSignal(signal)
- const row=Array.isArray(data)&&data.length===1?data[0] as PrivateDetails:null
- if(error||!row||row.id!==uid)throw new Error("profile_private_unavailable")
- return row
-}
 export async function ownWorkplacePreferences(signal:AbortSignal):Promise<{preferred:string|null;options:WorkplaceOption[]}>{
  // Access to options and the existing choice is enforced by the server.
  // Only load after opening the profile editor (never on every navigation).

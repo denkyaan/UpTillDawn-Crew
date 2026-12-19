@@ -65,6 +65,7 @@ try{
   de:['Daten konnten nicht geladen werden','Angezeigte Zahlungen','Angezeigte Gutschriften','Angezeigte Erinnerungen'],
  }
  const detailOnly=process.env.UPT_INVOICE_DETAIL_ONLY==='1',detailBefore=process.env.UPT_INVOICE_DETAIL_BEFORE==='1'
+ const deadlineOnly=process.env.UPT_INVOICE_DETAIL_DEADLINE_ONLY==='1',deadlineBefore=process.env.UPT_INVOICE_DETAIL_DEADLINE_BEFORE==='1'
  const detailLabels={
   nl:['Opnieuw proberen','Historiek onvolledig','Afstemming niet beschikbaar zolang gegevens ontbreken','Nog openstaand na verrekening'],
   en:['Try again','Incomplete history','Reconciliation unavailable until all records are loaded','Outstanding after credits'],
@@ -74,13 +75,14 @@ try{
  const paymentRows=Array.from({length:101},(_,i)=>({id:g(200+i),amount:i===0?0.02:0.01,paid_on:'2026-03-08',bank_reference:null,note:null}))
  const creditRows=Array.from({length:101},(_,i)=>({id:g(500+i),status:'issued',currency:'EUR',gross_amount:0.01,document_number:'CREDIT-'+i}))
  for(const [locale,[invoice,next]] of Object.entries(copies))for(const mobile of [false,true]){
-  if((detailBefore||partialBefore)&&(locale!=='nl'||mobile))continue
+  if((detailBefore||partialBefore||deadlineBefore)&&(locale!=='nl'||mobile))continue
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let writes=0, finance=importOnly, balanceCase=importOnly?'ready':'duplicate',detailCase=null,importMode='stall'
    const imports=[]
+   let stalledRead, stalledRequests=0
    let peppolState='ready',peppolGets=0,peppolDownloads=0
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -120,6 +122,14 @@ try{
     if(detailCase&&['admin_financial_documents','admin_financial_payments','admin_payment_reminders'].includes(key)){
      const select=loc.searchParams.get('select')??'', range=Number(loc.searchParams.get('offset'))||0
      const counts=(start,end,count)=>({...headers,'content-range':count===0?'*/0':start+'-'+end+'/'+count,'access-control-expose-headers':'content-range'})
+     const sourceRead=key==='admin_financial_documents'&&loc.searchParams.has('id')
+     if(stalledRead&&(detailCase==='stall-document'&&sourceRead||detailCase==='stall-payment-totals'&&key==='admin_financial_payments'&&range===100)){
+      stalledRequests++
+      const current=stalledRead
+      current.entered.resolve()
+      await current.release.promise
+      return r.abort().catch(()=>{})
+     }
      if(key==='admin_financial_documents'&&loc.searchParams.has('id')){
       assert.equal(loc.searchParams.get('id'),'eq.'+first.id)
       if(detailCase==='source-error')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
@@ -275,6 +285,45 @@ try{
     assert.equal(writes,0)
     await evidence?.finish(page)
     console.log('PASS CSV import retains the exact draft/file and retries only on request',locale,mobile?'mobile':'desktop')
+    continue
+   }
+   if(deadlineOnly||deadlineBefore){
+    const [retry,,unavailable,outstanding]=detailLabels[locale]
+    await page.clock.install()
+    for(const portal of ['/admin/management/invoices','/portals/administration/modules/invoices']){
+     const url=origin+portal+'/'+first.id+'?source=accounting'
+     for(const kind of ['stall-document','stall-payment-totals']){
+      detailCase=kind
+      const hold={entered:Promise.withResolvers(),release:Promise.withResolvers()}
+      stalledRead=hold
+      stalledRequests=0
+      try{
+       await evidence?.start(page)
+       await page.goto(url,{waitUntil:'domcontentloaded'})
+       await Promise.race([hold.entered.promise,page.waitForEvent('close',{timeout:10_000})])
+       await page.clock.runFor(5_700)
+       const retryLink=page.getByRole('link',{name:retry,exact:true})
+       await retryLink.waitFor({timeout:3000})
+       if(kind==='stall-payment-totals'){
+        await page.getByText('Reminder fixture',{exact:true}).waitFor()
+        const combined=page.locator('[data-invoice-combined]')
+        await combined.getByText(unavailable,{exact:true}).waitFor()
+        assert.equal(await combined.getByText(outstanding,{exact:true}).count(),0)
+       }
+       assert.equal(stalledRequests,1)
+       detailCase='ok'
+       hold.release.resolve()
+       await evidence?.finish(page)
+       await evidence?.start(page)
+       await (mobile?retryLink.tap():retryLink.click())
+       await page.locator('[data-invoice-combined]').getByText(outstanding,{exact:true}).waitFor()
+       assert.equal(page.url(),url)
+       assert.equal(writes,0)
+       await evidence?.finish(page)
+      }finally{hold.release.resolve();stalledRead=null}
+     }
+     console.log('PASS stalled invoice document or totals can recover without writes',portal,locale,mobile?'mobile':'desktop')
+    }
     continue
    }
    if(!balanceBefore){
