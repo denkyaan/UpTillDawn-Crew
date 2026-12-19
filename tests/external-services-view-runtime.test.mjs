@@ -68,3 +68,10 @@ test('unapproved integrations view performs no settings or event reads',async t=
  assert.equal(result.events,null)
  assert.deepEqual(calls,[])
 })
+
+test('Original integration permissions outage does not look like confirmed access denial',async t=>{
+ const calls=setup(t)
+ globalThis.externalServiceViewFixture.access=async()=>({ok:false,status:503})
+ await assert.rejects(loadExternalServicesView(services),{message:'integration_access_unavailable'})
+ assert.deepEqual(calls,[])
+})

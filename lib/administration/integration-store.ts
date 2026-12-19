@@ -24,8 +24,8 @@ function masterKey():string{
  return value
 }
 /** Read metadata only; no ciphertext or secret values are returned to the browser. */
-export async function listIntegrationSummaries(db:Db):Promise<IntegrationSummary[]>{
- const {data,error}=await rpc(db,"list")
+export async function listIntegrationSummaries(db:Db,signal?:AbortSignal):Promise<IntegrationSummary[]>{
+ const {data,error}=await rpc(db,"list",null,null,signal)
  if(error||!Array.isArray(data))throw Error("integration_storage_unavailable")
  const rows:IntegrationSummary[]=[]
  for(const value of data){

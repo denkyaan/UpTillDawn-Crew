@@ -21,12 +21,24 @@ const unavailable=(status:number)=>Response.json({error:"view_data_unavailable"}
 const reply=(value:unknown)=>Response.json({value},{headers})
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
+type ObservedRpc=PromiseLike<{data:unknown;error:unknown}>&{
+ retry?:(enabled:boolean)=>ObservedRpc
+ abortSignal?:(active:AbortSignal)=>ObservedRpc
+}
+function observeRpc(db:Db,name:string,signal:AbortSignal,args?:Record<string,unknown>){
+ signal.throwIfAborted()
+ const invoke=db.rpc.bind(db) as unknown as (name:string,args?:Record<string,unknown>)=>ObservedRpc
+ const query=invoke(name,args)
+ const once=query.retry?.(false)??query
+ return once.abortSignal?.(signal)??once
+}
+
 /** Matches administrationPageAccess: owner and permanent Admin bypass portal
  * assignment; all other approved users need a signed, non-revoked portal row. */
-async function administrationAccess(db:Db,identity:VerifiedIdentity):Promise<number>{
+async function administrationAccess(db:Db,identity:VerifiedIdentity,parent:AbortSignal):Promise<number>{
  if(!identity.is_owner&&(!identity.approved||identity.account_blocked))return 403
  if(identity.is_owner||identity.role==="admin")return 200
- const result=await withRequestDeadline(4500,()=>db.rpc("upt_my_portal_assignments")).catch(()=>null)
+ const result=await withRequestDeadline(4500,signal=>observeRpc(db,"upt_my_portal_assignments",signal),parent).catch(()=>null)
  if(!result||result.error)return 503
  const {data}=result
  if(!Array.isArray(data)||data.some(row=>!row||typeof row!=="object"||
@@ -37,10 +49,11 @@ async function administrationAccess(db:Db,identity:VerifiedIdentity):Promise<num
  }))return 403
  return 200
 }
-async function integrationAccess(db:Db,administration:number):Promise<boolean>{
+async function integrationAccess(db:Db,administration:number,parent:AbortSignal):Promise<boolean>{
  if(administration!==200)return false
- const result=await withRequestDeadline(4500,()=>db.rpc("upt_can_manage_integrations")).catch(()=>null)
- return !!result&&!result.error&&result.data===true
+ const result=await withRequestDeadline(4500,signal=>observeRpc(db,"upt_can_manage_integrations",signal),parent).catch(()=>null)
+ if(!result||result.error||typeof result.data!=="boolean")throw Error("integration_access_unavailable")
+ return result.data
 }
 function providerReady(env:Environment,key:string):boolean{
  return typeof env[key]==="string"&&Boolean(env[key]?.trim())
@@ -56,12 +69,12 @@ function userOAuthReady(env:Environment,provider:"sumup"|"peppol"):boolean{
  * enter the externally visible result. All reads use the signed caller. */
 async function externalServicesView(
  db:Db,identity:VerifiedIdentity,env:Environment,services:readonly {id:string}[],
- administration:number
+ administration:number,parent:AbortSignal
 ):Promise<unknown>{
- const access=await integrationAccess(db,administration)
+ const access=await integrationAccess(db,administration,parent)
  const denied={available:false,rows:[]}
- const lookupRead=access?withRequestDeadline(4500,async()=>{
-  const {data,error}=await db.rpc("upt_integration_credentials",{
+ const lookupRead=access?withRequestDeadline(4500,async signal=>{
+  const {data,error}=await observeRpc(db,"upt_integration_credentials",signal,{
    p_action:"list",p_provider:null,p_ciphertext:null
   })
   if(error||!Array.isArray(data)||data.length>100)throw Error("unavailable")
@@ -71,14 +84,15 @@ async function externalServicesView(
    return {provider:entry.provider}
   })
   return {available:true,rows}
- }).catch(()=>denied):denied
+ },parent).catch(()=>denied):denied
  const eventsRead=access&&services.some(service=>service.id==="weeztix")
   ?withRequestDeadline(4500,signal=>readCompleteRowPages((from,to)=>{
    signal.throwIfAborted()
    return db.from("events").select("id,name",{count:"exact"})
     .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal)
-  },row=>row?.id)).then(data=>({data,error:null})).catch(()=>({data:null,error:true})):null
+  },row=>row?.id),parent).then(data=>({data,error:null})).catch(()=>({data:null,error:true})):null
  const [lookup,events]=await Promise.all([lookupRead,eventsRead])
+ parent.throwIfAborted()
  return {
   access:{ok:access},lookup,events,
   oauthStorageReady:access&&validMasterKey(env.UPT_INTEGRATION_ENCRYPTION_KEY),
@@ -218,7 +232,8 @@ export async function nativeOriginalViewData(
   if(!identity.is_owner)return unavailable(403)
   return godSourceReadResponse(db,cookieHeader,body.args,request.signal)
  }
- const page=await administrationAccess(db,identity)
+ const page=await administrationAccess(db,identity,request.signal)
+ if(page===503||request.signal.aborted)return unavailable(503)
  if(page!==200&&body.id!=="external-services"&&body.id!=="external-services-view")
   return unavailable(page)
  try{
@@ -234,7 +249,7 @@ export async function nativeOriginalViewData(
    if(page!==200&&Array.from(ids).some(id=>id!=="sumup"&&id!=="eventpay"))
     return unavailable(403)
    const services=externalServicesReadiness(env).filter(service=>ids.has(service.id))
-   return reply(await externalServicesView(db,identity,env,services,page))
+   return reply(await externalServicesView(db,identity,env,services,page,request.signal))
   }
   if(body.id==="signing-connection")return reply(await signingConnectionView(env))
   if(body.id==="artist-signing-preflight"){

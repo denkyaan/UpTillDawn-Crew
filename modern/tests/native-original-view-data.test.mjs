@@ -266,3 +266,62 @@ test("temporary malformed Administration assignments get a retryable result, not
   assert.deepEqual(calls,["upt_my_portal_assignments"])
  }
 })
+
+test("temporary integration permissions failure stays retryable without reading any connection settings",async()=>{
+ for(const [which,record] of [
+  ["upt_my_portal_assignments",{data:null,error:{message:"Private fixture detail"}}],
+  ["upt_can_manage_integrations",{data:null,error:{message:"Private fixture detail"}}],
+  ["upt_can_manage_integrations",{data:null,error:null}],
+ ]){
+  const calls=[]
+  const f=fixture()
+  const original=f.db.rpc
+  f.db.rpc=(name,args)=>{
+   calls.push(name)
+   if(name===which){
+    const q={retry(enabled){assert.equal(enabled,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     then(resolve,reject){return Promise.resolve(record).then(resolve,reject)}}
+    return q
+   }
+   return original(name,args)
+  }
+  const response=await nativeOriginalViewData(f.db,identity,request("external-services-view",[[{id:"weeztix"}]]),"",{})
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get("cache-control"),"private, no-store")
+  assert.deepEqual(await response.json(),{error:"view_data_unavailable"})
+  assert.equal(calls.filter(name=>name===which).length,1)
+  assert.ok(!calls.includes("upt_integration_credentials"))
+  assert.ok(!f.calls.some(([name])=>name==="from"))
+ }
+})
+
+test("leaving the integration view cancels both signed reads without inventing a completed result",async()=>{
+ const ctrl=new AbortController(),signals=[],calls=[]
+ const f=fixture()
+ const rpc=f.db.rpc,from=f.db.from
+ const suspend=signal=>{signals.push(signal);return new Promise(()=>{})}
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_integration_credentials")return rpc(name,args)
+  calls.push("lookup")
+  return {retry(enabled){assert.equal(enabled,false);return this},abortSignal:suspend}
+ }
+ f.db.from=table=>{
+  if(table!=="events")return from(table)
+  calls.push("events")
+  const q={select:()=>q,order:()=>q,range:()=>q,
+   retry(enabled){assert.equal(enabled,false);return q},abortSignal:suspend}
+  return q
+ }
+ const req=new Request(request("external-services-view",[[{id:"weeztix"}]]),{signal:ctrl.signal})
+ const pending=nativeOriginalViewData(f.db,identity,req,"",{})
+ for(let n=0;n<40&&signals.length<2;n++)await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(calls,["lookup","events"])
+ assert.equal(signals.length,2)
+ ctrl.abort()
+ const response=await pending
+ assert.equal(response.status,503)
+ assert.deepEqual(await response.json(),{error:"view_data_unavailable"})
+ assert.ok(signals.every(signal=>signal.aborted))
+ assert.deepEqual(calls,["lookup","events"])
+})

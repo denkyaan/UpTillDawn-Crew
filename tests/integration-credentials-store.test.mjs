@@ -99,7 +99,7 @@ test("integration audit reads metadata only, with deny-by-default direct access 
 test("provider readiness reflects encrypted in-app credentials without duplicate menus or public API fields",()=>{
  const panel=src("components/admin/external-services-readiness.tsx")+src("lib/administration/external-services-view-data.ts")
  assert.match(panel,/integrationManagementAccess\(\)/)
- assert.match(panel,/listIntegrationSummaries\(access\.db\)/)
+ assert.match(panel,/listIntegrationSummaries\(access\.db,signal\)/)
  assert.match(panel,/configured\.has\(service\.id/)
  assert.match(panel,/t\.states\.credentials_present/)
  assert.equal((panel.match(/<IntegrationCredentialManager /g)||[]).length,0)

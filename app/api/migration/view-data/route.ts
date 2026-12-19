@@ -38,6 +38,7 @@ export async function POST(request:Request){
    return NextResponse.json({value:{data:result.data,error:result.error?{message:'God Mode-gegevens niet beschikbaar'}:null}},{headers})
   }
   const access=await administrationPageAccess()
+  if(!access.ok&&access.status===503)return reject(503)
   if(!access.ok&&!['external-services','external-services-view'].includes(body.id||''))return reject(access.status)
   let value:unknown
   if(body.id==='external-services'){
@@ -48,7 +49,7 @@ export async function POST(request:Request){
   else if(body.id==='external-services-view'){
    const ids:Set<string>=Array.isArray(body.args[0])?new Set(body.args[0].map(x=>typeof x==='object'&&x!==null&&'id'in x?String(x.id):'')):new Set<string>()
    if(!access.ok&&Array.from(ids).some(id=>!['sumup','eventpay'].includes(id)))return reject(403)
-   value=await loadExternalServicesView(externalServicesReadiness(process.env).filter(x=>ids.has(x.id)))
+   value=await loadExternalServicesView(externalServicesReadiness(process.env).filter(x=>ids.has(x.id)),request.signal)
   }else if(body.id==='signing-connection')value=await checkSigningConnection()
   else if(body.id==='artist-signing-preflight'){
    const input=body.args[0] as {bookingId?:string;agreementVersionId?:string}|undefined
