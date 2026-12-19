@@ -31,6 +31,7 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
 }):null
 const paths=[adminAdministrationHref('admin-counterparties'),'/portals/administration/counterparties']
 const before=process.env.UPT_COUNTERPARTY_RECOVERY_BEFORE==='1'
+const malformedFieldsBefore=process.env.UPT_COUNTERPARTY_FIELDS_BEFORE==='1'
 const stalled=process.env.UPT_COUNTERPARTY_STALLED_READS==='1'
 const labels={
  nl:['Relaties konden niet worden geladen.','De gekozen relatie kon niet worden geladen.','Opnieuw proberen','Deze relatie is niet meer beschikbaar.','Terug naar de lijst'],
@@ -43,7 +44,7 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[listError,recordError,retry,notFound,back]] of Object.entries(labels))for(const mobile of [false,true]){
-  if(before&&(locale!=='nl'||mobile))continue
+  if((before||malformedFieldsBefore)&&(locale!=='nl'||mobile))continue
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
@@ -70,6 +71,12 @@ try{
      const json=exact?[{id:'96645fd1-9c0a-4355-9d26-e07fcbaa3962',kind:'supplier',name:'Wrong fixture'}]:{unexpected:[]}
      return r.fulfill({status:200,json,headers})
     }
+    if(exact&&malformed==='fields'){
+     const json=[{id:contact,name:'Fixture Supplier',kind:'supplier',vat_number:null,
+      enterprise_number:null,email:'fixture@example.invalid',street_address:{unexpected:'wrong address'},
+      postal_code:null,city:null,country_code:null}]
+     return r.fulfill({status:200,json,headers})
+    }
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
@@ -86,6 +93,16 @@ try{
    const edit=page.locator('form').filter({has:page.locator('input[name="id"]')})
    for(const pathOf of before?paths.slice(0,1):paths){
     const target=origin+pathOf+'?q=Fixture&kind=supplier&page=2'
+    const editUrl=target+'&edit='+contact
+    if(malformedFieldsBefore){
+     malformed='fields'
+     await goto(editUrl)
+     await edit.locator('input[name="street_address"]').waitFor()
+     assert.equal(await edit.locator('input[name="street_address"]').inputValue(),'[object Object]')
+     assert.deepEqual(writes,[])
+     console.log('Reproduced malformed address offered as editable counterparty data',pathOf)
+     continue
+    }
     outage='list'
     await goto(target)
     if(before){
@@ -119,12 +136,18 @@ try{
     await recover(target,'list',listError)
     await list.waitFor()
     outage='record'
-    const editUrl=target+'&edit='+contact
     await goto(editUrl)
     await list.waitFor()
     assert.equal(await edit.count(),0)
     await recover(editUrl,'record',recordError)
     assert.equal(await edit.locator('input[name="name"]').inputValue(),'Fixture Supplier')
+    malformed='fields'
+    await goto(editUrl)
+    await panel('record').waitFor()
+    assert.equal(await edit.count(),0)
+    await list.waitFor()
+    assert.equal(page.url(),editUrl)
+    await evidence?.finish(page)
     malformed='record'
     await goto(editUrl)
     await panel('record').waitFor()

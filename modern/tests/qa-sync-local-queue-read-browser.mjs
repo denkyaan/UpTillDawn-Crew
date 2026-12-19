@@ -28,7 +28,7 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
-const syncPaths=['/sync','/portals/promotion/sync']
+const syncPaths=['/sync','/portals/promotion/sync','/portals/administration/sync']
 const evidence=builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'local-queue-read-recovery',allSources:true,
 })
@@ -53,8 +53,9 @@ try{
      if(['PATCH','DELETE','PUT'].includes(method)||['upt_sync_operation','upt_send_chat_message_operation_v2','upt_send_chat_photo_message_operation_v2','upt_attach_incident_photo'].includes(key))writes.push(key)
      let json=key==='upt_current_session_context'?[{id:actorId,email:actor.email,full_name:'Fixture Person',role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,verified_email:actor.email}]:
       loc.pathname==='/auth/v1/user'?actor:
-      ['upt_is_admin','upt_current_is_owner','upt_can_manage_administration'].includes(key)?false:
-      key==='upt_my_portal_assignments'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
+      ['upt_is_admin','upt_current_is_owner'].includes(key)?false:
+      key==='upt_can_manage_administration'?true:
+      key==='upt_my_portal_assignments'?[{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null},{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
       ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
       key==='upt_current_profile_completion'?[{required:true,completed:true}]:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null

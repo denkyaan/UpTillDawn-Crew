@@ -163,7 +163,13 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
  const rows=error?[]:data?.slice(0,pageSize)
  const pageHref=(target:number)=>root+(scope?'&':'?')+new URLSearchParams({...(query?{q:query}:{}),...(kindFilter?{kind:kindFilter}:{}),page:String(target)}).toString()
  const editHref=(id:string)=>root+(scope?'&':'?')+new URLSearchParams({...(query?{q:query}:{}),...(kindFilter?{kind:kindFilter}:{}),...(page>1?{page:String(page)}:{}),edit:id}).toString()
- const selectedError=Boolean(selectedId&&(!selected||selected.error||(selected.data!==null&&(!validContact(selected.data)||selected.data?.id!==selectedId))))
+ const selectedData=selected?.data
+ const invalidEditFields=selectedData!=null&&[
+  selectedData.vat_number,selectedData.enterprise_number,selectedData.email,
+  selectedData.street_address,selectedData.postal_code,selectedData.city,selectedData.country_code,
+ ].some(value=>value!=null&&typeof value!=='string')
+ const selectedError=Boolean(selectedId&&(!selected||selected.error||invalidEditFields||
+  (selectedData!==null&&(!validContact(selectedData)||selectedData?.id!==selectedId))))
  const unavailableCopy={
   nl:{list:'Relaties konden niet worden geladen.',record:'De gekozen relatie kon niet worden geladen.',missing:'Deze relatie is niet meer beschikbaar.',back:'Terug naar de lijst'},
   fr:{list:'Impossible de charger les contacts.',record:'Impossible de charger le contact sélectionné.',missing:'Ce contact n’est plus disponible.',back:'Retour à la liste'},
