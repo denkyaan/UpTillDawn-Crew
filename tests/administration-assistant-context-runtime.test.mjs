@@ -137,3 +137,36 @@ for(const [runtime,run] of [
   assert.equal(empty.prompts.length,1)
  })
 }
+
+for(const [runtime,run] of [
+ ['Next',(_f,r)=>POST(r)],
+ ['Main Worker',(f,r)=>nativeAdministrationAssistant(f.db,r,f.ai)],
+]){
+ test(runtime+' office AI releases a stalled model and discards its late answer',async t=>{
+  const f=fixture(t)
+  t.mock.timers.enable({apis:['setTimeout']})
+  let release, calls=0
+  f.ai.run=()=>{calls++;return new Promise(resolve=>{release=resolve})}
+  let response
+  const pending=run(f,make()).then(value=>{response=value;return value})
+  await new Promise(setImmediate)
+  assert.equal(calls,1)
+  t.mock.timers.tick(18_000)
+  await new Promise(setImmediate)
+  release({response:'Late synthetic answer'})
+  const result=await pending
+  assert.equal(result.status,503)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.equal('answer' in await result.json(),false)
+  assert.equal(calls,1)
+ })
+ test(runtime+' office AI never starts a model after the request was cancelled',async t=>{
+  const f=fixture(t)
+  const controller=new AbortController()
+  const request=new Request(make(),{signal:controller.signal})
+  controller.abort()
+  const response=await run(f,request)
+  assert.equal(response.status,503)
+  assert.equal(f.prompts.length,0)
+ })
+}

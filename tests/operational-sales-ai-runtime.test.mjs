@@ -22,7 +22,7 @@ const hooks=registerHooks({resolve(id,context,next){
 const {POST:next}=await import(nextUrl.href).finally(()=>hooks.deregister())
 
 test('Admin AI scopes operations and validates legacy financial samples before model submission',async t=>{
- for(const runtime of ['Next','Main'])await t.test(runtime,async()=>{
+ for(const runtime of ['Next','Main'])await t.test(runtime,async localTest=>{
   const selected=[sale('sale',current,{total_cents:'200'}),sale('refund',current,{transaction_type:'refund'}),
    sale('merch',current,{sale_category:'merch',unit_price_cents:350,total_cents:350,payment_method:'card'}),
    sale('zero',current,{unit_price_cents:0,total_cents:0})]
@@ -210,6 +210,28 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    assert.deepEqual(empty.sales,[])
    assert.deepEqual(empty.cashRegisters,[])
    assert.deepEqual(empty.unavailableSources,[])
+
+   localTest.mock.timers.enable({apis:['setTimeout']})
+   for(const stop of ['timeout','caller']){
+    const controller=new AbortController()
+    let release,invocations=0
+    ai.run=()=>{invocations++;return new Promise(resolve=>{release=resolve})}
+    const request=new Request('https://crew.example.test/api/admin-assistant',{method:'POST',
+     headers:{origin:'https://crew.example.test','content-type':'application/json'},
+     body:JSON.stringify({eventId:current,message:'Synthetic retry',locale:'en'}),signal:controller.signal})
+    const pending=runtime==='Next'?next(request):native(db,request,ai)
+    await new Promise(setImmediate)
+    assert.equal(invocations,1)
+    if(stop==='timeout')localTest.mock.timers.tick(18_000)
+    else controller.abort()
+    await new Promise(setImmediate)
+    release({response:'Late synthetic answer'})
+    const response=await pending
+    assert.equal(response.status,503)
+    assert.equal(response.headers.get('cache-control'),'no-store')
+    assert.equal('answer' in await response.json(),false)
+    assert.equal(invocations,1)
+   }
   }finally{delete globalThis.__operationsFixture}
  })
 })
