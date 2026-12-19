@@ -20,7 +20,8 @@ test('chat no longer hammers PostgREST typing, messages and summary reads',()=>{
  assert.doesNotMatch(chat,/setInterval\(\(\)=>void load\(\),10000\)/)
  assert.match(chat,/stateInFlightRef\.current/)
  assert.match(chat,/\.abortSignal\(browserTimeoutSignal\(/)
- assert.match(chat,/createSignedUrls\(unsigned\.slice\(i,i\+80\),300\)/)
+ assert.match(chat,/const paths=unsigned\.slice\(i,i\+80\)[\s\S]*?createSignedUrls\(paths,300\)\s+signal\.throwIfAborted\(\)/)
+ assert.match(chat,/messages:mergeMessages\(prior\?\.messages\|\|\[\],ordered\)[\s\S]*?withRequestDeadline\(6000,async signal=>[\s\S]*?from\('message_attachments'\)/)
  assert.doesNotMatch(chat,/\.createSignedUrl\(row\.storage_path/)
 })
 test('Promotion uses the same bounded realtime chat implementation instead of a separate poller',()=>{

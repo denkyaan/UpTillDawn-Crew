@@ -379,6 +379,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     if(!effectiveSelected)return
     const db=createClient()
     const channelId=effectiveSelected
+    const attachmentScope=new AbortController()
     let alive=true,inFlight=false,pending=false,live=false,lastAttempt=0
     let retryTimer:number|null=null
     const signedCache=new Map<string,{url:string;expires:number}>()
@@ -398,51 +399,77 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
         const {data,error}=await db.from('messages').select('*').eq('channel_id',channelId)
           .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100).abortSignal(browserTimeoutSignal(9000))
         if(!alive)return
-        if(error){setStatus('Berichten konden niet worden geladen.');return}
-        const ordered=((data||[]) as Tables<'messages'>[]).reverse()
+        if(error||!Array.isArray(data)){setStatus('Berichten konden niet worden geladen.');return}
+        const ordered=(data as Tables<'messages'>[]).reverse()
         const ids=ordered.map(message=>message.id)
         const idSet=new Set(ids)
         const missingReplyIds=[...new Set(ordered.map(message=>message.reply_to_message_id).filter((id):id is string=>Boolean(id)&&!idSet.has(id!)))]
-        const replyTargets:Record<string,Tables<'messages'>>={}
-        if(missingReplyIds.length){
-          const {data:replyRows}=await db.from('messages').select('*').in('id',missingReplyIds)
-            .abortSignal(browserTimeoutSignal(9000))
-          for(const row of (replyRows||[]) as Tables<'messages'>[])replyTargets[row.id]=row
-        }
-        const grouped:Record<string,Attachment[]>={}
-        if(ids.length){
-          const {data:rows}=await db.from('message_attachments')
-            .select('message_id,storage_path,mime_type').in('message_id',ids)
-            .abortSignal(browserTimeoutSignal(9000))
-          const now=Date.now()
-          for(const [path,entry] of signedCache)if(entry.expires<=now)signedCache.delete(path)
-          const paths=[...new Set((rows||[]).map(row=>row.storage_path).filter((path):path is string=>Boolean(path)))]
-          const unsigned=paths.filter(path=>!signedCache.has(path))
-          for(let i=0;i<unsigned.length;i+=80){
-            const {data:batch}=await db.storage.from('chat-attachments').createSignedUrls(unsigned.slice(i,i+80),300)
-            for(const item of batch||[])
-              if(!item.error&&item.path&&item.signedUrl)
-                signedCache.set(item.path,{url:item.signedUrl,expires:Date.now()+240_000})
-          }
-          for(const row of rows||[]){
-            const item=row.storage_path?signedCache.get(row.storage_path):null
-            if(item)(grouped[row.message_id]||=[]).push({url:item.url,mimeType:row.mime_type})
-          }
-        }
-        if(alive)setCache(previous=>{
+        // Signed attachment URLs and optional replies cannot block confirmed text.
+        setCache(previous=>{
           const prior=previous[channelId]
           const olderHistoryLoaded=Boolean(prior?.messages[0]&&ordered[0]&&compareChatHistory(prior.messages[0],ordered[0])<0)
           return {...previous,[channelId]:{
             messages:mergeMessages(prior?.messages||[],ordered),
-            attachments:{...(prior?.attachments||{}),...grouped},
-            replyTargets:{...(prior?.replyTargets||{}),...replyTargets},
+            attachments:prior?.attachments||{},
+            replyTargets:prior?.replyTargets||{},
             hasMore:olderHistoryLoaded&&prior?prior.hasMore:ordered.length===100,
           }}
         })
+        if(!alive||(!ids.length&&!missingReplyIds.length))return
+        const updateDetails=(details:Partial<Pick<ChannelCache,'attachments'|'replyTargets'>>)=>{
+          if(!alive||attachmentScope.signal.aborted)return
+          setCache(previous=>{
+            const prior=previous[channelId]
+            if(!prior)return previous
+            return {...previous,[channelId]:{...prior,
+              attachments:{...prior.attachments,...details.attachments},
+              replyTargets:{...prior.replyTargets,...details.replyTargets},
+            }}
+          })
+        }
+        await Promise.all([
+          missingReplyIds.length?withRequestDeadline(6000,async signal=>{
+            const {data:replyRows,error}=await db.from('messages').select('*').in('id',missingReplyIds)
+              .retry(false).abortSignal(signal)
+            signal.throwIfAborted()
+            if(error||!Array.isArray(replyRows))return
+            const wanted=new Set(missingReplyIds)
+            const replyTargets:Record<string,Tables<'messages'>>={}
+            for(const row of replyRows)if(wanted.has(row.id))replyTargets[row.id]=row
+            updateDetails({replyTargets})
+          },attachmentScope.signal).catch(()=>undefined):undefined,
+          ids.length?withRequestDeadline(6000,async signal=>{
+            const {data:rows,error}=await db.from('message_attachments')
+              .select('message_id,storage_path,mime_type').in('message_id',ids)
+              .retry(false).abortSignal(signal)
+            signal.throwIfAborted()
+            if(error||!Array.isArray(rows))return
+            const scopedRows=rows.filter(row=>idSet.has(row.message_id))
+            const now=Date.now()
+            for(const [path,entry] of signedCache)if(entry.expires<=now)signedCache.delete(path)
+            const paths=[...new Set(scopedRows.map(row=>row.storage_path).filter((path):path is string=>Boolean(path)))]
+            const unsigned=paths.filter(path=>!signedCache.has(path))
+            for(let i=0;i<unsigned.length;i+=80){
+              const paths=unsigned.slice(i,i+80)
+              const wanted=new Set(paths)
+              const {data:batch}=await db.storage.from('chat-attachments').createSignedUrls(paths,300)
+              signal.throwIfAborted()
+              for(const item of batch||[])
+                if(!item.error&&item.path&&wanted.has(item.path)&&item.signedUrl)
+                  signedCache.set(item.path,{url:item.signedUrl,expires:Date.now()+240_000})
+            }
+            const grouped:Record<string,Attachment[]>={}
+            for(const row of scopedRows){
+              const item=row.storage_path?signedCache.get(row.storage_path):null
+              if(item)(grouped[row.message_id]||=[]).push({url:item.url,mimeType:row.mime_type})
+            }
+            updateDetails({attachments:grouped})
+          },attachmentScope.signal).catch(()=>undefined):undefined,
+        ])
       }catch{if(alive)setStatus('Berichten konden niet worden geladen.')}
       finally{
         inFlight=false
-        if(pending){pending=false;queueReload(400)}
+        if(alive&&pending){pending=false;queueReload(400)}
       }
     }
     void load(true)
@@ -457,6 +484,7 @@ export function ChatClient({channels,defaultChannelId,userId,crewDirectory,isAdm
     document.addEventListener('visibilitychange',onVisibility)
     return()=>{
       alive=false
+      attachmentScope.abort()
       window.clearInterval(timer)
       if(retryTimer!==null)window.clearTimeout(retryTimer)
       document.removeEventListener('visibilitychange',onVisibility)
