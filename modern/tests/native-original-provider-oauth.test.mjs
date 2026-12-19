@@ -360,3 +360,42 @@ test("leaving a provider callback aborts its pending exchange and does not save 
   }finally{mock.mock.restore()}
  }
 })
+
+const verifiedAdminWorkspace={id:user,role:"admin",effective_role:"admin",
+ approved:true,account_blocked:false,is_owner:false}
+for(const provider of ["weeztix","sumup","peppol"])for(const phase of ["start","callback"])
+ for(const [label,receipt] of [
+  ["missing",[]],["ambiguous",[verifiedAdminWorkspace,verifiedAdminWorkspace]],
+  ["different identity",[{...verifiedAdminWorkspace,id:event}]],
+  ["incomplete approval",[{...verifiedAdminWorkspace,approved:null}]],
+  ["invalid effective role",[{...verifiedAdminWorkspace,effective_role:17}]],
+ ])test(provider+" "+phase+" preserves Admin workspace when the signed context is "+label,async t=>{
+  let outbound=0
+  t.mock.method(globalThis,"fetch",async()=>{outbound++;throw Error("Live providers not used")})
+  const ticket=provider==="weeztix"
+  const scope="/api/administration/integrations/"+(ticket?"weeztix":"oauth/"+provider)
+  const configuration={...env,UPT_WEEZTIX_OAUTH_CLIENT_ID:"weeztix-app",UPT_WEEZTIX_OAUTH_CLIENT_SECRET:"weeztix-secret-long"}
+  const s="8".repeat(64)
+  const cookie="upt_"+(ticket?"weeztix_oauth_state":"provider_oauth_"+provider+"_state")+"="+s+":"+user+(ticket?":"+event:"")+":admin"
+  const request=phase==="callback"?req(scope+"/callback?state="+s+"&error=access_denied",cookie):
+   req(scope+"/start?workspace=admin&eventId="+event)
+  const f=fixture()
+  const upstream=f.db.rpc
+  let contextReads=0
+  f.db.rpc=(name,args)=>{
+   if(name!=="upt_current_session_context")return upstream(name,args)
+   contextReads++
+   return Promise.resolve({data:receipt,error:null})
+  }
+  const response=ticket?await nativeOriginalWeeztixOAuth(f.db,user,request,configuration,phase):
+   await nativeOriginalProviderOAuth(f.db,user,request,configuration,provider,phase)
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get("location"),null)
+  assert.equal(response.headers.get("set-cookie"),null)
+  assert.equal(response.headers.get("cache-control"),"no-store")
+  assert.equal(response.headers.get("referrer-policy"),"no-referrer")
+  assert.deepEqual(await response.json(),{error:"workspace_unavailable"})
+  assert.equal(contextReads,1)
+  assert.equal(outbound,0)
+  assert.ok(!f.calls.some(row=>row.args?.p_action==="save"))
+ })

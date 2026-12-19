@@ -94,7 +94,12 @@ async function adminWorkspace(db:Db,userId:string,wanted:boolean,signal:AbortSig
  const {data,error}=await readSignedReport(()=>db.rpc("upt_current_session_context"),4_500,signal)
  if(error||!Array.isArray(data))return "unavailable"
  const actor=data.length===1?vaultRecord(data[0]):null
- if(!actor||actor.id!==userId)return "office"
+ // Unconfirmed context must not choose a different portal or consume the
+ // originating workspace's callback. A confirmed non-Admin still uses Office.
+ if(!actor||actor.id!==userId||typeof actor.role!=="string"||!actor.role||
+  typeof actor.approved!=="boolean"||typeof actor.account_blocked!=="boolean"||
+  (actor.effective_role!=null&&(typeof actor.effective_role!=="string"||!actor.effective_role))||
+  (actor.is_owner!=null&&typeof actor.is_owner!=="boolean"))return "unavailable"
  return actor.approved===true&&actor.account_blocked===false&&
   (actor.role==="admin"||actor.is_owner===true)&&(actor.effective_role??actor.role)==="admin"?"admin":"office"
 }
