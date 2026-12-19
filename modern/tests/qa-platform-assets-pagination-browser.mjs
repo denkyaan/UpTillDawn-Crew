@@ -21,6 +21,7 @@ const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
 const locales=['nl','en','fr','de']
 const badgeOnly=process.env.UPT_PLATFORM_AUTOMATION_BADGE_ONLY==='1'
 const formsOnly=process.env.UPT_PLATFORM_SAVE_FORMS_ONLY==='1'
+const qrOnly=process.env.UPT_PLATFORM_QR_FORM_ONLY==='1'
 const reportOnly=process.env.UPT_PLATFORM_REPORT_RECEIPTS_ONLY==='1'
 const liveOnly=process.env.UPT_PLATFORM_COMMAND_CENTER_ONLY==='1'
 const overviewOnly=process.env.UPT_PLATFORM_OVERVIEW_READ_ONLY==='1'
@@ -59,16 +60,30 @@ try{
      const set=globalThis.setTimeout
      globalThis.setTimeout=(fn,ms,...args)=>set(fn,ms===6500?260:ms,...args)
     })
+    if(qrOnly)await ctx.addInitScript(()=>{
+     const set=globalThis.setTimeout
+     globalThis.setTimeout=(fn,ms,...args)=>set(fn,ms===16000?1300:ms,...args)
+    })
     const unexpectedWrites=[],reads=[],overviewReads=[]
     let overviewStage='blocked'
     let failPage=false,healthyRule=false,reportUnavailable=reportOnly,failedCenter=liveOnly
     const centerReads=[]
-    const reportWrites=[],formWrites=[]
+    const reportWrites=[],formWrites=[],qrRequests=[]
+    let qrStatus='reject'
     let assetKnown=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(qrOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
+      assert.equal(method,'POST')
+      assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/platform.ts#createQrResource')
+      const body=r.request().postData()
+      assert.ok(body.includes(workplace)&&body.includes(two)&&body.includes('/inventory'))
+      qrRequests.push(body)
+      if(qrStatus==='reject')return r.fulfill({status:422,json:{code:'qr_registration_rejected',error:'Synthetic rejected'}})
+      return // no response ever arrives; don't replay the request
+     }
      if(formsOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
       assert.equal(method,'POST')
       const action=r.request().headers()['x-uptilldawn-action-hint']
@@ -175,6 +190,47 @@ try{
       console.log('PASS Platform partial reads and release snapshot recover in place',locale,mobile?'mobile':'desktop',path)
      }
      assert.deepEqual(unexpectedWrites,[])
+     return
+    }
+    if(qrOnly){
+     const [unknown,reload,rejected]={
+      nl:['Aanmaken niet bevestigd.','QR-lijst opnieuw laden','Kies een geldige interne route'],
+      fr:['Création non confirmée.','Recharger la liste QR','Choisissez un chemin interne valide'],
+      en:['Creation unconfirmed.','Reload QR list','Choose a valid internal path'],
+      de:['Erstellung nicht bestätigt.','QR-Liste neu laden','Wähle einen gültigen internen Pfad'],
+     }[locale]
+     for(const path of ['/admin/platform','/portals/administration/modules/settings?platform=1']){
+      const href=origin+path
+      const prior=qrRequests.length
+      await page.goto(href,{waitUntil:'domcontentloaded'})
+      const form=page.locator('form').filter({has:page.locator('select[name="resource_type"]')})
+      const button=form.locator('button[type="submit"]')
+      const input=name=>form.locator('[name="'+name+'"]')
+      await input('title').fill('Synthetic QR')
+      await input('event_id').selectOption(two)
+      await input('workplace_id').selectOption(workplace)
+      await input('route').fill('/inventory')
+      qrStatus='reject'
+      await (mobile?button.tap():button.click())
+      await form.getByRole('alert').filter({hasText:rejected}).waitFor()
+      assert.equal(await button.isEnabled(),true)
+      qrStatus='stall'
+      await (mobile?button.tap():button.click())
+      await form.getByRole('alert').filter({hasText:unknown}).waitFor()
+      for(const [name,value] of [['title','Synthetic QR'],['event_id',two],['workplace_id',workplace],['route','/inventory']])
+       assert.equal(await input(name).inputValue(),value)
+      assert.equal(await button.isDisabled(),true)
+      await form.evaluate(el=>el.requestSubmit())
+      assert.equal(qrRequests.length,prior+2)
+      const recheck=form.getByRole('button',{name:reload,exact:true})
+      await Promise.all([page.waitForEvent('domcontentloaded'),mobile?recheck.tap():recheck.click()])
+      await button.waitFor()
+      assert.equal(page.url(),href)
+      assert.equal(qrRequests.length,prior+2)
+      console.log('PASS QR form retains inputs on transport outage, requires same-portal recheck and does not replay',locale,mobile?'mobile':'desktop',path)
+     }
+     assert.deepEqual(unexpectedWrites,[])
+     await evidence?.finish(page)
      return
     }
     if(formsOnly){

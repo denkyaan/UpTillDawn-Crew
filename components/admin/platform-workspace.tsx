@@ -273,7 +273,7 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
 
       <article className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('qr').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('qr').description}</p></div>
-        <ConfirmedWriteForm createAction={createQrResource} disabled={scopeUnavailable} messages={qrRegistrationCopy} className="grid gap-2" submitLabel="QR-RESOURCE AANMAKEN" submitClassName="rounded-xl border p-3 font-bold">
+        <ConfirmedWriteForm createAction={createQrResource} disabled={scopeUnavailable} timeoutMs={16_000} messages={qrRegistrationCopy} className="grid gap-2" submitLabel="QR-RESOURCE AANMAKEN" submitClassName="rounded-xl border p-3 font-bold">
           <label className="grid gap-1">{qr.title}<input name="title" required maxLength={200} className={input}/></label>
           <label className="grid gap-1">{qr.type}<select name="resource_type" className={input} defaultValue="workplace">{['workplace','inventory','document','checklist','task','knowledge'].map((x,i)=><option key={x} value={x}>{qr.types[i]}</option>)}</select></label>
           <label className="grid gap-1">{qr.event}<select name="event_id" className={input}><option value="">Geen specifiek evenement</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>

@@ -145,6 +145,8 @@ const targeted=[
   fixtureEnv:{UPT_INBOX_SINGLE_READ:'1',UPT_INBOX_ADMINISTRATION:'1'}},
  {id:'god-proposal-source-recovery',file:'modern/tests/qa-god-linked-proposal-recovery-browser.mjs',portGroup:null,
   fixtureEnv:{UPT_GOD_PROPOSAL_SOURCE_RECOVERY:'1'}},
+ {id:'platform-qr-form-recovery',file:'modern/tests/qa-platform-assets-pagination-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_PLATFORM_QR_FORM_ONLY:'1'}},
  {id:'office-signing-readiness-recovery',file:'modern/tests/qa-office-signing-status-browser.mjs',portGroup:'55429',
   fixtureEnv:{UPT_AGREEMENT_PROVIDER_CHECK_ONLY:'1'}},
 ]
