@@ -22,7 +22,7 @@ export async function pendingShiftReviews<Row extends {id:string}>(
     const last=page===maxPages-1
     const result=await load(from,from+pageSize-(last?0:1),signal)
     signal.throwIfAborted()
-    if(result?.error||!Array.isArray(result?.data)||result.data.length>pageSize+(last?1:0))return unavailable()
+    if(result?.error!==null||!Array.isArray(result?.data)||result.data.length>pageSize+(last?1:0))return unavailable()
     for(const row of result.data){
      if(!row||typeof row.id!=="string"||!row.id||rows.has(row.id))return unavailable()
      rows.set(row.id,row)

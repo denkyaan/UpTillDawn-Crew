@@ -95,3 +95,15 @@ test('completed arrival and departure queues keep separate confirmed records',as
   {data:[departure],unavailable:false,hasMore:false},
  ])
 })
+
+test('a page missing an explicit null error is unavailable, not an empty or complete queue',async()=>{
+ for(const error of [undefined,false,0,'']){
+  const offsets=[]
+  const result=await pendingShiftReviews(async from=>{
+   offsets.push(from)
+   return from===0?{data:raw.slice(0,100),error:null}:{data:[],error}
+  })
+  assert.deepEqual(result,{data:[],unavailable:true,hasMore:false})
+  assert.deepEqual(offsets,[0,100])
+ }
+})

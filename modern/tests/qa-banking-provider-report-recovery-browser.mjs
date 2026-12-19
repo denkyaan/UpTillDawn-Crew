@@ -90,7 +90,7 @@ const totals={bar:800,merch:0,tokens:0,tickets:0,topups:0}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,retry] of Object.entries(labels))for(const mobile of [false,true]){
+ const checkProfile=async([locale,retry],mobile)=>{
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await ctx.newPage()
   let releaseSettlement=()=>{}
@@ -472,6 +472,13 @@ try{
     console.log('PASS partial or contradictory provider report recovery',path,locale,mobile?'mobile':'desktop')
    }
   }finally{releaseSettlement();await ctx.close()}
+ }
+ const profiles=Object.entries(labels).flatMap(entry=>[false,true].map(mobile=>[entry,mobile]))
+ // Separate cookies, routes, fixture counters and coverage samples per context.
+ const width=process.env.UPT_SERIAL_BANKING_PROFILES==='1'?1:2
+ for(let from=0;from<profiles.length;from+=width){
+  const outcomes=await Promise.allSettled(profiles.slice(from,from+width).map(([entry,mobile])=>checkProfile(entry,mobile)))
+  for(const outcome of outcomes)if(outcome.status==='rejected')throw outcome.reason
  }
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
