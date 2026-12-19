@@ -37,7 +37,7 @@ import { declineRequiresReason } from '@/lib/crew-self-service'
 import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
-import {archiveEventDocumentAndCleanup,confirmedDocumentWorkplace,confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
+import {archiveEventDocumentAndCleanup,confirmedDocumentWorkplace,confirmUploadedEventDocument,uploadEventDocumentOnce,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
 import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
@@ -1095,9 +1095,8 @@ export async function createEventDocument(fd:FormData){
   p_file_size_bytes:fileValue.size,
   p_offline_critical:fd.get('offline_critical')==='on',
  }
- const {error:uploadError}=await s.storage.from('work-media').upload(storagePath,fileValue,{contentType:fileValue.type,upsert:false})
- if(uploadError)throw new Error('Document uploaden mislukt.')
- await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,()=>s.rpc('upt_create_event_document',args))
+ await uploadEventDocumentOnce(()=>s.storage.from('work-media').upload(storagePath,fileValue,{contentType:fileValue.type,upsert:false}))
+ await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,signal=>s.rpc('upt_create_event_document',args).retry(false).abortSignal(signal))
  await revalidatePath('/events');await revalidatePath('/inventory');await revalidatePath('/notifications');await revalidatePath('/portals/administration/modules/documents')
 }
 export async function createInventoryTextEntry(fd:FormData){
@@ -1123,9 +1122,8 @@ export async function createInventoryTextEntry(fd:FormData){
   p_file_size_bytes:new TextEncoder().encode(content).byteLength,
   p_offline_critical:true,
  }
- const {error:uploadError}=await s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false})
- if(uploadError)throw new Error('Tekst opslaan mislukt.')
- await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,()=>s.rpc('upt_create_event_document',args))
+ await uploadEventDocumentOnce(()=>s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false}))
+ await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,signal=>s.rpc('upt_create_event_document',args).retry(false).abortSignal(signal))
  await revalidatePath('/inventory');await revalidatePath('/workplaces')
 }
 
@@ -1146,9 +1144,8 @@ export async function createPriceListTextEntry(fd:FormData){
   p_file_name:`${workplaceName.replace(/[^a-z0-9-_]+/gi,'-').slice(0,60)||'prijslijst'}-prijzen.txt`,
   p_mime_type:'text/plain',p_file_size_bytes:new TextEncoder().encode(content).byteLength,p_offline_critical:true,
  }
- const {error:uploadError}=await s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false})
- if(uploadError)throw new Error('Prijslijst opslaan mislukt.')
- await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,()=>s.rpc('upt_create_event_document',args))
+ await uploadEventDocumentOnce(()=>s.storage.from('work-media').upload(storagePath,body,{contentType:'text/plain',upsert:false}))
+ await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,signal=>s.rpc('upt_create_event_document',args).retry(false).abortSignal(signal))
  await revalidatePath('/sales');await revalidatePath('/workplaces')
 }
 

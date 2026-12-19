@@ -49,13 +49,25 @@ export async function confirmedDocumentWorkplace(
  }catch{return false}
 }
 
+/** The storage SDK does not expose transport cancellation for upload.
+ * Ignore any late receipt: do not register, retry or delete an uncertain object. */
+export async function uploadEventDocumentOnce(
+ upload:()=>PromiseLike<{error:unknown}>,signal?:AbortSignal,
+){
+ try{
+  const result=await withRequestDeadline(25000,upload,signal)
+  if(result?.error===null)return
+ }catch{/* Storage may have received the bytes. */}
+ throw new EventDocumentUnconfirmed()
+}
+
 /** Once metadata may have been committed, never remove its uploaded object
  * based on a timeout, network failure or an empty follow-up read. */
 export async function confirmUploadedEventDocument(
- db:DocumentDb,actor:string,args:Args,save:()=>PromiseLike<CreateResult>,
+ db:DocumentDb,actor:string,args:Args,save:(signal:AbortSignal)=>PromiseLike<CreateResult>,parent?:AbortSignal,
 ){
  try{
-  const result=await withRequestDeadline(8000,save)
+  const result=await withRequestDeadline(8000,save,parent)
   if(result?.error===null&&isDocumentId(result.data))return
  }catch{/* The transaction may have committed even if the response was lost. */}
 
@@ -65,7 +77,7 @@ export async function confirmUploadedEventDocument(
    .eq('event_id',args.p_event).eq('uploaded_by',actor).eq('storage_path',args.p_storage_path)
   const {data,error}=await withRequestDeadline(6000,signal=>
    (expectedWorkplace===null?query.is('workplace_id',null):query.eq('workplace_id',expectedWorkplace))
-    .retry(false).abortSignal(signal).maybeSingle())
+    .retry(false).abortSignal(signal).maybeSingle(),parent)
   const row=data&&typeof data==='object'&&!Array.isArray(data)?data as DocumentRow:null
   if(error===null&&row&&isDocumentId(row.id)&&row.is_active===true&&
      row.event_id===args.p_event&&row.workplace_id===expectedWorkplace&&

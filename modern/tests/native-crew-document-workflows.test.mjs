@@ -11,14 +11,14 @@ function fixture({lead=false,missingReceipt=false,lookupFound=false}={}){
  const changes=[],reads=[]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
-  rpc:async(name,args)=>{
+  rpc:(name,args)=>{
    if(name==='upt_current_session_context'){
     const role=lead?'responsible_lead':'admin'
     return {data:[{id:actor,approved:true,role,effective_role:role,is_owner:false,account_blocked:false}],error:null}
    }
    assert.equal(name,'upt_create_event_document')
    changes.push(['create',args])
-   return missingReceipt?{data:null,error:new Error('unconfirmed fixture response')}:{data:doc,error:null}
+   return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.equal(signal.aborted,false);return Promise.resolve(missingReceipt?{data:null,error:new Error('unconfirmed fixture response')}:{data:doc,error:null})}}
   },
   storage:{from(bucket){
    assert.equal(bucket,'work-media')

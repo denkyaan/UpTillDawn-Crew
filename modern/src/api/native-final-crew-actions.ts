@@ -7,7 +7,7 @@ import {parseDriverRouteEstimate} from "../../../lib/operations/driver-route-est
 import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentCountUnavailable,workAttachmentCountUnavailableResponse,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
-import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
+import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed,uploadEventDocumentOnce} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Final native action bundle — original crew briefings, personal instructions,
 // assigned tasks, event documents and driver trips. The deployed Main QA Worker
 // still blocks all writes; every entrypoint additionally verifies signed identity.
@@ -15,7 +15,7 @@ import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocum
 import {z} from "zod"
 import {readBoundedUpstreamJson} from "./native-bounded-upstream.ts"
 import {safeUploadName,validateUploadSecurity} from "../../../lib/upload-security.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,approvedAdmin,uuid,done,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 export const finalCrewActionIds=[
@@ -196,7 +196,7 @@ async function task(fd:FormData,db:MegaDb,a:AuthContext){
   retainOnAttachmentError:error=>error instanceof WorkAttachmentUnconfirmed,
  })
 }
-async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean){
+async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean,signal:AbortSignal){
  manager(a)
  if(priceList){
   const name=title.parse(fd.get("workplace_name"))
@@ -227,8 +227,8 @@ async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean){
    p_mime_type:file.type,p_file_size_bytes:file.size,
    p_offline_critical:fd.get("offline_critical")==="on"
  }
- check(await db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}))
- await confirmUploadedEventDocument(db,a.id,args,()=>db.rpc("upt_create_event_document",args))
+ await uploadEventDocumentOnce(()=>db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}),signal)
+ await confirmUploadedEventDocument(db,a.id,args,active=>platformRpcOnce(db,"upt_create_event_document",args,active),signal)
 }
 async function geoapify(key:string,path:string,params:URLSearchParams){
  if(!key)throw Error("Geoapify unavailable")
@@ -338,8 +338,8 @@ export async function finalCrewActionResponse(
    case "updateBriefing":case "updatePersonalInstruction":
     await briefing(fd,client,actor,name);break
    case "createTask":await task(fd,client,actor);return done({saved:true})
-   case "createEventDocument":await document(fd,client,actor,false);break
-   case "createPriceListDocument":await document(fd,client,actor,true);break
+   case "createEventDocument":await document(fd,client,actor,false,req.signal);break
+   case "createPriceListDocument":await document(fd,client,actor,true,req.signal);break
    case "createDriverTransportTask":{
     const result=await driver(fd,client,actor,geoKey)
     return result?done(result,false):done()

@@ -1,7 +1,7 @@
 
 import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
 import {confirmChecklistCompletion,ChecklistCompletionFailure,checklistCompletionFailure} from "../../../lib/crew/checklist-completion-result.ts"
-import {confirmedDocumentWorkplace,confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
+import {confirmedDocumentWorkplace,confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed,uploadEventDocumentOnce} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Ninth guarded extraction: original text documents, checklist photo and
 // personnel cleanup. Main UI and production are unchanged; public writes off.
 import {z} from "zod"
@@ -35,9 +35,9 @@ async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:bool
  const fileName=priceList?safe+"-prijzen.txt":safe+".txt"
  const path=userId+"/document/"+crypto.randomUUID()+".txt"
  const blob=new Blob([body],{type:"text/plain"})
- check(await db.storage.from("work-media").upload(path,blob,{
+ await uploadEventDocumentOnce(()=>db.storage.from("work-media").upload(path,blob,{
   contentType:"text/plain",upsert:false
- }))
+ }),signal)
  const args={
    p_event:event,p_workplace:workplace,p_kind:"technical",p_audience:"employee",
    p_title:heading,p_description:body.slice(0,2000),p_storage_path:path,
@@ -45,7 +45,7 @@ async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:bool
    p_file_size_bytes:new TextEncoder().encode(body).byteLength,
    p_offline_critical:true
  }
- await confirmUploadedEventDocument(db,userId,args,()=>db.rpc("upt_create_event_document",args))
+ await confirmUploadedEventDocument(db,userId,args,active=>db.rpc("upt_create_event_document",args).retry(false).abortSignal(active),signal)
 }
 async function finishChecklistItem(fd:FormData,db:any,userId:string){
  const item=uuid(fd.get("item_id"))

@@ -56,7 +56,10 @@ function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadErro
    if(name==="upt_admin_profiles")return table("profiles")
    if(name==="upt_current_session_context")return {data:[actor],error:null}
    if(name==="upt_is_admin")return {data:admin,error:null}
-   if(name==="upt_create_event_document"&&!rpcError)return {data:item,error:null}
+   if(name==="upt_create_event_document")return {
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(signal){assert.equal(signal.aborted,false);return Promise.resolve({data:rpcError?null:item,error:rpcError})}
+   }
    return {data:null,error:rpcError}
   },
   from:name=>{calls.push(["from",name]);return table(name)},

@@ -39,11 +39,11 @@ async function loadHandlers(){
  new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
  return mod.exports
 }
-function request(name,fd,lang='en'){
+function request(name,fd,lang='en',signal){
  const id='lib/actions/uptilldawn.ts#'+name,form=new FormData()
  form.set('_id',id);form.set('_args',JSON.stringify(encode([fd],form)))
  return [new Request(origin+'/api/migration/actions',{method:'POST',headers:{Origin:origin,
-  'Sec-Fetch-Site':'same-origin','Cookie':'uptilldawn-language='+lang,'Accept-Language':'nl'},body:form}),id]
+  'Sec-Fetch-Site':'same-origin','Cookie':'uptilldawn-language='+lang,'Accept-Language':'nl'},body:form,signal}),id]
 }
 function fields(name,invalid=false){
  const fd=new FormData()
@@ -53,7 +53,7 @@ function fields(name,invalid=false){
  if(name.endsWith('Document'))fd.set('document',new File(['fixture only'],'fixture.txt',{type:'text/plain'}))
  return fd
 }
-function fixture(mode){
+function fixture(mode,hold){
  const calls=[],uploads=new Set()
  let row=null,scope=null,workId=mode.startsWith('instruction-edit-')?receipt:null
  const fetch=async(raw,options)=>{
@@ -72,6 +72,7 @@ function fixture(mode){
    const scoped=mode.startsWith('instruction-')?actor+'/'+(mode.endsWith('personal')?'instruction':'briefing')+'/'+workId+'/':actor+'/document/'
    assert.ok(object.startsWith(scoped))
    calls.push(['upload',object]);uploads.add(object)
+   if(hold)await hold()
    return Response.json({Key:'work-media/'+object})
   }
   if(mode.startsWith('instruction-')){
@@ -229,6 +230,37 @@ test('Both document action runtimes preserve the object on a lost response and o
    finally{delete globalThis.__documentFixtureClient}
   }
  })
+})
+
+test('a late upload cannot register, replay or remove a document after timeout or closing a Worker screen',async t=>{
+ const h=await loadHandlers()
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const name of names)for(const runtime of ['Next','Main']){
+  let release,started
+  const uploading=new Promise(resolve=>{started=resolve})
+  const {db,calls}=fixture('ok',()=>new Promise(resolve=>{release=resolve;started()}))
+  const controller=new AbortController()
+  globalThis.__documentFixtureClient=db
+  try{
+   const fd=fields(name)
+   const [req,id]=request(name,fd,'fr',controller.signal)
+   const result=runtime==='Main'?h[name.endsWith('Document')?'nativeFile':'nativeText'](req,db,id):
+    assert.rejects(h[name](fd),{name:'EventDocumentUnconfirmed'})
+   await uploading
+   if(runtime==='Main'){
+    controller.abort()
+    const response=await result
+    assert.equal(response.status,409)
+    assert.equal((await response.json()).code,'document_unconfirmed')
+   }else{
+    t.mock.timers.tick(25000)
+    await result
+   }
+   release()
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(calls.map(x=>x[0]),['upload'])
+  }finally{delete globalThis.__documentFixtureClient}
+ }
 })
 
 test('Both document runtimes distinguish uncertain archival from post-archive cleanup failure',async()=>{

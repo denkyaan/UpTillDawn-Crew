@@ -35,13 +35,13 @@ function setup(t,{mode='ok',post=event,role='admin',lookup}={}){
  const writes=[],uploads=[],reads=[],refresh=[]
  globalThis.workspacePriceDocFixture={refresh,db:{
   auth:{getUser:async()=>ok({user:{id:owner}})},
-  rpc:async(rpc,args)=>{
+  rpc:(rpc,args)=>{
    if(rpc==='upt_is_approved'||rpc==='upt_is_admin')return ok(true)
    if(rpc==='upt_current_profile')return ok([{approved:true,account_blocked:false,role}])
    if(rpc==='upt_current_effective_role')return ok(role)
    assert.equal(rpc,'upt_create_event_document')
    writes.push(args)
-   return ok(mode==='ok'?doc:null)
+   return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.equal(signal.aborted,false);return Promise.resolve(ok(mode==='ok'?doc:null))}}
   },
   from(table){
    let active
