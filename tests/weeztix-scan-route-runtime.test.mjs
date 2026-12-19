@@ -35,7 +35,7 @@ async function scan(t,options={}){
  const {
   user=normalUser,status=204,interruption=null,offline=null,configured=managed,
   resolution={token:managedToken},rows={},body=JSON.stringify({eventId,workplaceId,barcode}),
-  contentType='application/json',environment=legacyConfig,
+  contentType='application/json',environment=legacyConfig,signal,
  }=options
  const calls=[],upstream=[]
  const defaults={
@@ -86,7 +86,7 @@ async function scan(t,options={}){
    else process.env[key]=environment[key]
   }
   const headers={Origin:origin,'Content-Type':contentType}
-  const request=new Request(origin+'/api/weeztix/scan',{method:'POST',headers,body})
+  const request=new Request(origin+'/api/weeztix/scan',{method:'POST',headers,body,signal,...(body instanceof ReadableStream?{duplex:'half'}:{})})
   const response=await POST(request)
   assert.equal(response.headers.get('cache-control'),'no-store')
   return {status:response.status,receipt:await response.json(),calls,upstream}
@@ -165,4 +165,23 @@ test('Next entrance explains incomplete requests without reaching the provider',
  for(const body of ['{','[]',JSON.stringify({eventId,workplaceId}),JSON.stringify({eventId,workplaceId,barcode:'x'}),' '.repeat(1030)]){
   outcome(await scan(t,{body}),422,'invalid_request')
  }
+})
+
+test('Next entrance closes an interrupted QR upload before querying or scanning',async t=>{
+ let begin,end,cancelled=false
+ const reading=new Promise(resolve=>{begin=resolve})
+ const client=new AbortController()
+ const stream=new ReadableStream({start(controller){end=()=>controller.close()},
+  pull(){begin()},cancel(){cancelled=true}},{highWaterMark:0})
+ const posted=scan(t,{body:stream,signal:client.signal})
+ await reading
+ client.abort()
+ let timer
+ const result=await Promise.race([posted,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+ clearTimeout(timer)
+ if(!result){end();await posted}
+ assert.ok(result,'an interrupted upload must release the pending scan')
+ outcome(result,400,'invalid_request')
+ assert.deepEqual(result.calls,[])
+ assert.equal(cancelled,true)
 })

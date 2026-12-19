@@ -1,6 +1,7 @@
 import {NextResponse} from "next/server"
 import {getCurrentUser} from "@/lib/actions/auth"
 import {createClient} from "@/lib/supabase/crew-server"
+import {readStrictJson} from "@/lib/strict-json-body"
 import {requestHasSameOrigin} from "@/lib/request-origin"
 import {isEntranceWorkplace,validWeeztixBarcode} from "@/lib/weeztix-scanner"
 import {getScopedWeeztixConnection} from "@/lib/administration/integration-store"
@@ -9,23 +10,6 @@ import {resolveManagedWeeztixAccessToken} from "@/lib/administration/weeztix-ref
 export const dynamic="force-dynamic"
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const fail=(code:string,status:number)=>NextResponse.json({ok:false,code},{status,headers:{"Cache-Control":"no-store"}})
-
-async function boundedBody(request:Request):Promise<unknown>{
- const reader=request.body?.getReader()
- if(!reader)return null
- let length=0
- const chunks:Uint8Array[]=[]
- while(true){
-  const next=await reader.read()
-  if(next.done)break
-  length+=next.value.byteLength
-  if(length>1024){await reader.cancel().catch(()=>{});return null}
-  chunks.push(next.value)
- }
- const buffer=new Uint8Array(length);let offset=0
- for(const chunk of chunks){buffer.set(chunk,offset);offset+=chunk.length}
- try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(buffer))}catch{return null}
-}
 
 /**
  * Online Weeztix admission is authoritative: a QR decode alone never grants entrance.
@@ -45,7 +29,13 @@ async function scanForOperator(request:Request){
  if(!user)return fail("unauthorized",401)
  if(!user.approved||user.account_blocked)return fail("forbidden",403)
  let input:unknown
- try{input=await boundedBody(request)}catch{return fail("invalid_request",400)}
+ try{input=await readStrictJson(request,1024,{signal:request.signal,timeoutMs:3500})}
+ catch(error){
+  if(request.signal.aborted)return fail("invalid_request",400)
+  const reason=error instanceof Error?error.message:""
+  return fail("invalid_request",reason==="invalid_json"||reason==="too_large"?422:400)
+ }
+ if(request.signal.aborted)return fail("invalid_request",400)
  if(!input||typeof input!=="object"||Array.isArray(input))return fail("invalid_request",422)
  const raw=input as Record<string,unknown>
  const eventId=raw.eventId,workplaceId=raw.workplaceId,barcode=raw.barcode

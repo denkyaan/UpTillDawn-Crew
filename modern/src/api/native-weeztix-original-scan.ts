@@ -20,8 +20,9 @@ export async function nativeWeeztixSourceScan(
   return response("invalid_request",415)
  if(!scannerReady(env,request.url))return response("not_configured",503)
  let body:unknown
- try{body=await readStrictJson(request,1024)}
+ try{body=await readStrictJson(request,1024,{signal:request.signal,timeoutMs:3500})}
  catch{return response("invalid_request",400)}
+ if(request.signal.aborted)return response("invalid_request",400)
  if(!validScanRequest(body))return response("invalid_request",422)
  // The RPC itself validates current event, entrance workplace, non-archived
  // status, role assignments and signed staff approval (including explicit

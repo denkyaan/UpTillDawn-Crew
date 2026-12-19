@@ -179,3 +179,24 @@ test("signed entrance reads outage status from the actual Supabase RPC adapter",
  assert.equal(scopedReads,1)
  assert.equal(provider.mock.callCount(),0)
 })
+
+test("original Worker entrance releases an interrupted upload before scoped SQL",async()=>{
+ let begin,close,cancelled=false
+ const reading=new Promise(resolve=>{begin=resolve})
+ const client=new AbortController()
+ const body=new ReadableStream({start(controller){close=()=>controller.close()},
+  pull(){begin()},cancel(){cancelled=true}},{highWaterMark:0})
+ const pending=nativeWeeztixSourceScan({rpc:async()=>assert.fail("no SQL on incomplete camera upload")},identity,
+  new Request(origin+"/api/weeztix/scan",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},
+   body,duplex:"half",signal:client.signal}),env)
+ await reading
+ client.abort()
+ let timer
+ const r=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+ clearTimeout(timer)
+ if(!r){close();await pending}
+ assert.ok(r,"an interrupted upload must release the signed scan")
+ assert.equal(r.status,400)
+ assert.deepEqual(await r.json(),{ok:false,code:"invalid_request"})
+ assert.equal(cancelled,true)
+})

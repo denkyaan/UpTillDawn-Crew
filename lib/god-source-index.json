@@ -1077,7 +1077,7 @@
 {"file":"app/api/translate-chat/route.ts","line":14,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/uptilldawn/export/route.ts","line":21,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/uptilldawn/sales-export/route.ts","line":30,"kind":"functie","label":"GET","handler":"GET"},
-{"file":"app/api/weeztix/scan/route.ts","line":36,"kind":"functie","label":"POST","handler":"POST"},
+{"file":"app/api/weeztix/scan/route.ts","line":20,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/auth/callback/route.ts","line":15,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/auth/reset-password/page.tsx","line":23,"kind":"functie","label":"ResetPasswordPage","handler":"ResetPasswordPage"},
 {"file":"app/auth/reset-password/page.tsx","line":57,"kind":"h1","label":"Nieuw wachtwoord","handler":""},
