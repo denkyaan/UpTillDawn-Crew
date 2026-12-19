@@ -3783,7 +3783,7 @@
 {"file":"lib/operations/driver-mileage.ts","line":4,"kind":"functie","label":"driverDistanceKm","handler":"driverDistanceKm"},
 {"file":"lib/operations/driver-mileage.ts","line":18,"kind":"functie","label":"startDriverMileage","handler":"startDriverMileage"},
 {"file":"lib/operations/driver-mileage.ts","line":22,"kind":"functie","label":"addDriverFix","handler":"addDriverFix"},
-{"file":"lib/operations/driver-mileage.ts","line":30,"kind":"functie","label":"measuredDriverKm","handler":"measuredDriverKm"},
+{"file":"lib/operations/driver-mileage.ts","line":34,"kind":"functie","label":"measuredDriverKm","handler":"measuredDriverKm"},
 {"file":"lib/operations/driver-route-estimate.ts","line":2,"kind":"functie","label":"parseDriverRoutePoint","handler":"parseDriverRoutePoint"},
 {"file":"lib/operations/driver-route-estimate.ts","line":12,"kind":"functie","label":"parseDriverRouteEstimate","handler":"parseDriverRouteEstimate"},
 {"file":"lib/operations/driver-trip-recovery.ts","line":5,"kind":"functie","label":"driverMayStart","handler":"driverMayStart"},

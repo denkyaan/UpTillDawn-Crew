@@ -66,3 +66,15 @@ test('inaccurate start or an interrupted trip stays unmeasured, even after GPS r
  assert.equal(addDriverFix(missing,recovered),missing)
  assert.equal(measuredDriverKm(missing,"ride-1"),undefined)
 })
+
+test('GPS jumps below two kilometres still cannot inflate mileage in a split second',()=>{
+ const firstLeg=addDriverFix(startDriverMileage("ride-1",first),next)
+ const impossible={...next,latitude:50.910,timestamp:next.timestamp+500}
+ const broken=addDriverFix(firstLeg,impossible)
+ assert.equal(broken.complete,false)
+ assert.equal(measuredDriverKm(broken,"ride-1"),undefined)
+ const ordinary={...impossible,timestamp:next.timestamp+40_000}
+ assert.ok(measuredDriverKm(addDriverFix(firstLeg,ordinary),"ride-1")>1)
+ const jitter={...next,latitude:next.latitude+0.00005,timestamp:next.timestamp+100}
+ assert.equal(addDriverFix(firstLeg,jitter).complete,true)
+})
