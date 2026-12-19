@@ -61,7 +61,8 @@ try{
     }
    })
    let writes=0,paging='normal'
-   const checkOffsets=[]
+   const checkOffsets=[],breakOffsets=[]
+   let breakPaging='normal'
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -96,6 +97,15 @@ try{
       user_id:n===500?operatorId:'00000000-0000-4001-8000-'+String(n).padStart(12,'0'),
      }))
      json=paging==='partial'&&from>0?[]:rows.slice(from,from+500)
+     headers['content-range']=(json.length?`${from}-${from+json.length-1}`:'*')+'/'+rows.length
+    }else if(key==='break_sessions'&&loc.searchParams.has('work_session_id')){
+     const from=Number(loc.searchParams.get('offset')||0)
+     breakOffsets.push(from)
+     const rows=breakPaging==='normal'?json:Array.from({length:501},(_,n)=>({
+      id:'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),
+      work_session_id:caseId,started_at:stamp(-7000000+n),ended_at:n===500?null:stamp(-6999999+n),
+     }))
+     json=breakPaging==='partial'&&from>0?[]:rows.slice(from,from+500)
      headers['content-range']=(json.length?`${from}-${from+json.length-1}`:'*')+'/'+rows.length
     }else if((r.request().headers().prefer||'').includes('count=exact'))headers['content-range']='*/'+(key==='task_assignments'?2:0)
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
@@ -149,8 +159,28 @@ try{
     assert.equal(writes,0)
     await evidence?.finish(page)
     console.log('PASS approved check-in pagination and same-route recovery',locale,mobile?'mobile':'desktop')
-    if(pagingOnly)continue
     paging='normal'
+    breakPaging='full';breakOffsets.length=0
+    const breakTarget=origin+'/admin?breaks=paged'
+    await evidence?.start(page)
+    await page.goto(breakTarget,{waitUntil:'domcontentloaded'})
+    await assertLive()
+    assert.deepEqual(breakOffsets,[0,500])
+    breakPaging='partial'
+    await page.goto(breakTarget,{waitUntil:'domcontentloaded'})
+    await partial.waitFor()
+    await page.getByText('Fictieve open hulpvraag',{exact:true}).first().waitFor()
+    assert.equal(await page.locator('article').filter({hasText:'Fictieve barcollega'}).filter({has:page.locator('span.bg-amber-500\\/20')}).count(),0)
+    breakPaging='full'
+    await (mobile?retry.tap():retry.click())
+    await assertLive()
+    assert.equal(page.url(),breakTarget)
+    assert.equal(await partial.count(),0)
+    assert.equal(writes,0)
+    await evidence?.finish(page)
+    console.log('PASS scheduled pause pagination and same-route recovery',locale,mobile?'mobile':'desktop')
+    if(pagingOnly)continue
+    breakPaging='normal'
    }
    await evidence?.start(page)
    const finalPrimary=page.waitForResponse(response=>response.url().endsWith('/rpc/upt_operational_alerts'))

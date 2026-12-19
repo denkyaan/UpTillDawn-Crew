@@ -77,7 +77,12 @@ export default async function Page({searchParams}:{searchParams?:Promise<Dashboa
    error:null,
   })):Promise.resolve({data:[],error:null}),
   events.error||eventRows.length?Promise.resolve(null):readOverviewDetail(signal=>s.from('events').select('id').limit(1).abortSignal(signal)),
-  activeSessionIds.length?readOverviewDetail(signal=>s.from('break_sessions').select('id,work_session_id,started_at,ended_at').in('work_session_id',activeSessionIds).order('started_at').abortSignal(signal)):Promise.resolve({data:[],error:null}),
+  activeSessionIds.length?readOverviewDetail(async signal=>({
+   data:await readCompleteRowPages((from,to)=>s.from('break_sessions')
+    .select('id,work_session_id,started_at,ended_at',{count:'exact'}).in('work_session_id',activeSessionIds)
+    .order('started_at').order('id').range(from,to).retry(false).abortSignal(signal),row=>row?.id,'session_breaks_unavailable',signal),
+   error:null,
+  })):Promise.resolve({data:[],error:null}),
  ])
  const approvedChecks=confirmDashboardRows(approvedRead,row=>dashboardFields(row,'user_id','event_id')&&
   (row.workplace_id===null||dashboardFields(row,'workplace_id'))&&relevantEventIds.includes(row.event_id))

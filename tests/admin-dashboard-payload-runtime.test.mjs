@@ -43,11 +43,11 @@ async function render(overrides={},office=false,signal=AbortSignal.timeout(15000
    range:(offset,end)=>{from=offset;to=end;return q},
    abortSignal:()=>{
     queries.push(source)
-    if(source==='approvedChecks'){
+    if(source==='approvedChecks'||source==='break_sessions'){
       const response=Object.hasOwn(overrides,source)?overrides[source]:known([])
       const count='count' in response?response.count:Array.isArray(response.data)?response.data.length:null
       let data=response.data
-      if(Array.isArray(data)) data=overrides.cutApprovedSecondPage&&from>0?[]:data.slice(from,to+1)
+      if(Array.isArray(data)) data=(source==='approvedChecks'?overrides.cutApprovedSecondPage:overrides.cutBreaksSecondPage)&&from>0?[]:data.slice(from,to+1)
       return Promise.resolve({...response,data,count})
     }
     return Promise.resolve(Object.hasOwn(overrides,source)?overrides[source]:
@@ -196,5 +196,22 @@ test('approved check-in on the second database page does not create a false miss
   const interrupted=await render({...data,cutApprovedSecondPage:true},office)
   assert.match(interrupted.html,/Ontbrekende inklokacties: status niet beschikbaar/)
   assert.doesNotMatch(interrupted.html,/INKLOKKEN ONTBREEKT/)
+ }
+})
+
+test('on-duty pause on the second database page does not display a false working status',async()=>{
+ const breaks=Array.from({length:501},(_,n)=>({id:String(n),work_session_id:'session',started_at:iso(-600000+n),
+  ended_at:n===500?null:iso(-599999+n)}))
+ const data={events:known([activeEvent()]),shifts:known([shift()]),work_sessions:known([session()]),
+  upt_admin_operational_profiles:known([staff]),break_sessions:known(breaks)}
+ for(const office of [false,true]){
+  const completed=await render(data,office)
+  assert.match(completed.html,/1 op pauze/)
+  assert.match(completed.html,/PAUZE/)
+  assert.equal(completed.queries.filter(name=>name==='break_sessions').length,2)
+  const interrupted=await render({...data,cutBreaksSecondPage:true},office)
+  assert.match(interrupted.html,/Pauzestatus niet beschikbaar/)
+  assert.doesNotMatch(interrupted.html,/0 op pauze/)
+  assert.match(interrupted.html,/Fixture event/)
  }
 })
