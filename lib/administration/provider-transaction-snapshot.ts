@@ -3,6 +3,7 @@ import type {StoredProviderTransaction} from './provider-transaction-report.ts'
 
 const limit=5000
 const pageSize=500
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const fields='id,event_id,provider,transaction_id,category,sale_reference,status,amount_cents,currency,occurred_at,imported_at'
 type SnapshotPage={
  data:ReadonlyArray<{id:unknown}>|null
@@ -49,12 +50,14 @@ async function readSnapshot(db:SnapshotClient,signal:AbortSignal):Promise<Stored
    const once=query.retry?.(false)??query
    const {data,error,count}=await (once.abortSignal?.(signal)??once)
    signal.throwIfAborted()
-   if(error||!data||count===null||!Number.isSafeInteger(count)||count<0||count>limit)return null
+   if(error||!Array.isArray(data)||count===null||!Number.isSafeInteger(count)||count<0||count>limit)return null
    if(expected===null)expected=count
    if(count!==expected||data.length!==Math.min(pageSize,expected-offset))return null
    for(const row of data){
-    if(typeof row.id!=='string'||ids.has(row.id))return null
-    ids.add(row.id)
+    if(typeof row?.id!=='string'||!uuid.test(row.id))return null
+    const id=row.id.toLowerCase()
+    if(ids.has(id))return null
+    ids.add(id)
     rows.push(row as StoredProviderTransaction)
    }
    if(rows.length===expected)return rows

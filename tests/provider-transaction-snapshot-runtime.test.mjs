@@ -2,10 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readProviderTransactionSnapshot} from '../lib/administration/provider-transaction-snapshot.ts'
 
+const rowId=i=>'11111111-2222-4333-8444-'+i.toString(16).padStart(12,'0')
+
 function fixture(size, transforms={}){
  const ranges=[]
  const order=[]
- const rows=Array.from({length:size},(_,i)=>({id:String(size-i)}))
+ const rows=Array.from({length:size},(_,i)=>({id:rowId(size-i)}))
  return {ranges,order,rows,db:{from(table){
   assert.equal(table,'admin_provider_transactions')
   return {select(fields,opts){
@@ -35,7 +37,7 @@ test('refuses oversized or incomplete snapshots, duplicates and a drifting count
   p=>({...p,count:p.count+1}),
   p=>({...p,count:p.count-1}),
   p=>({...p,data:p.data.slice(1)}),
-  p=>({...p,data:[{id:'501'}]}),
+  p=>({...p,data:[{id:rowId(501)}]}),
   p=>({...p,data:[{id:null}]}),
   p=>({...p,error:new Error('unavailable')}),
   ()=>{throw new Error('unavailable')}
@@ -68,7 +70,20 @@ test('snapshot deadline aborts its pending signed page, never starting another p
  }}
  assert.equal(await readProviderTransactionSnapshot(db,{timeoutMs:25}),null)
  assert.equal(active.aborted,true)
- finish({data:Array.from({length:500},(_,id)=>({id:String(id)})),count:501,error:null})
+ finish({data:Array.from({length:500},(_,id)=>({id:rowId(id)})),count:501,error:null})
  await new Promise(resolve=>setImmediate(resolve))
  assert.deepEqual(offsets,[0])
+})
+
+test('malformed first-page receipts and case-equivalent identifiers stop further reads',async()=>{
+ for(const data of [
+  rows=>[{id:''},...rows.slice(1)],
+  rows=>[{id:'missing-uuid'},...rows.slice(1)],
+  rows=>[rows[0],{id:rows[0].id.toUpperCase()},...rows.slice(2)],
+  ()=>({length:500,*[Symbol.iterator](){assert.fail('non-array receipt must not be iterated')}}),
+ ]){
+  const {db,ranges}=fixture(501,{0:page=>({...page,data:data(page.data)})})
+  assert.equal(await readProviderTransactionSnapshot(db),null)
+  assert.deepEqual(ranges,[[0,499]],'no signed read follows an invalid receipt')
+ }
 })
