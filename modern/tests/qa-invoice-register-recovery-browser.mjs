@@ -5,6 +5,7 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 let origin
 const db='http://127.0.0.1:54321'
+const stallOnly=process.env.UPT_INVOICE_REGISTER_STALL_ONLY==='1'
 assert.equal(process.env.BOT_SUPABASE_URL,db,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const dist=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const mime={js:'application/javascript',css:'text/css',html:'text/html',json:'application/json'}
@@ -55,6 +56,7 @@ try{
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:[]
     if(key==='admin_financial_documents'&&loc.searchParams.get('select')?.includes('document_number,currency,issue_date')){
      readCount++
+     if(stage==='stall')return
      const rows=Array.from({length:50},(_,i)=>({id:'635fed14-00f9-4add-ae55-'+String(i+1).padStart(12,'0'),
       kind:'sales_invoice',status:'issued',gross_amount:10,currency:'EUR',due_date:'2025-01-01',issue_date:'2024-12-01',document_number:'INVOICE-FIXTURE-'+(i+1)}))
      const offset=Number(loc.searchParams.get('offset'))||0
@@ -72,16 +74,19 @@ try{
    })
    const page=await ctx.newPage()
    page.setDefaultTimeout(15000)
+   await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>timer(fn,ms===3600?600:ms,...a)})
    const [label,nextLabel,warning,retryLabel]=locales[locale]
    const panel=page.locator('[data-invoice-register-unavailable]')
    const tally=page.getByText(new RegExp('^'+label+':'))
    const next=page.getByRole('link',{name:nextLabel,exact:true})
    for(const base of ['/portals/administration/modules/invoices','/admin/management/invoices']){
     const path=base+'?invoiceSort=issued_desc&invoiceStatus=issued'
-    for(const view of ['missing-count','null-payload','malformed-row','duplicate','incomplete']){
+    for(const view of stallOnly?['stall']:['stall','missing-count','null-payload','malformed-row','duplicate','incomplete']){
      stage=view
-     await page.goto(origin+path)
-     await panel.getByText(warning,{exact:true}).waitFor()
+     const before=readCount
+     await page.goto(origin+path,{waitUntil:'domcontentloaded'})
+     await panel.getByText(warning,{exact:true}).waitFor({timeout:8000})
+     if(view==='stall')assert.equal(readCount-before,1)
      assert.equal(await tally.count(),0)
      assert.equal(await next.count(),0)
      assert.equal(new URL(page.url()).pathname,base)
@@ -96,6 +101,7 @@ try{
      assert.equal(u.searchParams.get('invoiceSort'),'issued_desc')
      assert.equal(u.searchParams.get('invoiceStatus'),'issued')
     }
+    if(stallOnly)continue
     await (mobile?next.tap():next.click())
     await page.getByText(label+': 1',{exact:true}).waitFor()
     assert.equal(new URL(page.url()).searchParams.get('invoicePage'),'2')
