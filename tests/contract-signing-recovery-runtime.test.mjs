@@ -162,6 +162,20 @@ test('signed PDF recovery archives once, checks provenance and keeps concurrent 
  assert.deepEqual(archive.uploads,[pdfPath])
 })
 
+test('direct signed-file retrieval checks every incomplete envelope without fetching a PDF or touching storage',async t=>{
+ let status
+ const reads=[]
+ mockProvider(t,{httpStatus:()=>json({id:envelopeId,status}),onRead:path=>reads.push(path)})
+ const client={storage:{from(){assert.fail('an incomplete envelope must not access the archive')}}}
+ for(const value of ['PENDING','DRAFT','REJECTED','CANCELLED']){
+  status=value
+  await assert.rejects(retrieveAndArchiveSignedContract({
+   ...identity,persistedEnvelopeId:envelopeId,approvedVersionVerified:true,client
+  }),/signature not complete/)
+ }
+ assert.deepEqual(reads,Array(4).fill('/api/v2/envelope/'+envelopeId))
+})
+
 test('signed file transport rejects incomplete content before the first archive write',async t=>{
  let deliver
  mockProvider(t,{pdfResult:()=>deliver()})

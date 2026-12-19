@@ -225,11 +225,15 @@ export async function disablePushNotifications(timeout=pushTimeout):Promise<Push
 
 export async function refreshPushBadge(){
   if(!supportsWebPush()||Notification.permission!=="granted")return
+  const revision=enrollmentRevision
   try{
     await pushRuntime(async signal=>{
       if(await pushStep(signal,pushPaused))return
       const config=await pushStep(signal,()=>fetchPushConfig(signal))
-      if(!await pushStep(signal,pushPaused))await pushStep(signal,()=>syncAppBadgeCount(config.unreadCount))
+      if(revision!==enrollmentRevision||await pushStep(signal,pushPaused))return
+      await pushStep(signal,async()=>{
+        if(revision===enrollmentRevision&&Notification.permission==="granted")await syncAppBadgeCount(config.unreadCount)
+      })
     })
   }catch{}
 }

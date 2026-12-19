@@ -14,7 +14,7 @@ const endpoint='https://push.example.invalid/fixture'
 const keys={p256dh:'fake-key',auth:'fake-auth'}
 const confirmed={ok:true,id:'1943397b-a8c0-496c-9e44-2051a3303341'}
 function fixture(t,{permission='granted',prompt='granted',device='desktop',standalone=false,installed=false,
- current=null,ready,holdSubscribe,config={publicKey:'-_8',unreadCount:8},badConfig=false,badSave=false,badBadge=false,receipt=confirmed}={}){
+ current=null,ready,holdSubscribe,config={publicKey:'-_8',unreadCount:8},badConfig=false,badSave=false,badBadge=false,holdBadgeConfig,failDelete=false,receipt=confirmed}={}){
  const receipts=[]
  const makeSub=(key=[251,255],id=endpoint,body={endpoint:id,keys})=>({
   endpoint:id,options:{applicationServerKey:key===null?null:new Uint8Array(key).buffer},
@@ -53,10 +53,12 @@ function fixture(t,{permission='granted',prompt='granted',device='desktop',stand
   assert.ok(request.signal instanceof AbortSignal)
   if(url==='/api/push/config'){
    receipts.push(['read config',request.cache,request.credentials])
+   if(holdBadgeConfig)await holdBadgeConfig()
    return {ok:!badConfig,json:async()=>config}
   }
   assert.equal(url,'/api/push/subscription')
   receipts.push([request.method,JSON.parse(request.body)])
+  if(failDelete&&request.method==='DELETE')throw Error('Network offline')
   return {ok:!badSave,json:async()=>receipt}
  })
  return {receipts,navigator}
@@ -185,6 +187,26 @@ test('badge refresh only reads unread state and can clear an empty badge',async 
  assert.equal(await push.getPushState(),'default')
  await push.refreshPushBadge()
  assert.deepEqual(f.receipts,[configCall,['clear badge']])
+})
+
+test('a late unread count cannot put a previous account badge back after local detach',async t=>{
+ const started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const f=fixture(t,{current:[[251,255]],holdBadgeConfig:()=>{started.resolve();return reply.promise}})
+ const old=push.refreshPushBadge()
+ await started.promise
+ await push.clearLocalPushSubscription()
+ reply.resolve()
+ await old
+ assert.deepEqual(f.receipts,[configCall,['unsubscribe',endpoint],['DELETE',{endpoint}],['clear badge']])
+ await push.refreshPushBadge()
+ assert.deepEqual(f.receipts.slice(-2),[configCall,['set badge',8]],'later refreshes still work')
+})
+
+test('an offline server delete still clears the local subscription and device badge',async t=>{
+ const f=fixture(t,{current:[[251,255]],failDelete:true})
+ assert.equal(await push.disablePushNotifications(),'default')
+ assert.equal(await push.getPushState(),'default')
+ assert.deepEqual(f.receipts,[['unsubscribe',endpoint],['DELETE',{endpoint}],['clear badge']])
 })
 
 for(const unreadCount of [null,'6',-1,2.5])

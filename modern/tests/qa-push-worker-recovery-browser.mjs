@@ -36,6 +36,9 @@ const {outputFiles}=await build({
  stdin:{sourcefile:'push-worker-recovery.tsx',resolveDir:root,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {Topbar} from './components/layout/topbar'
+ import {refreshPushBadge} from './lib/push-client'
+ window.fixtureStartBadge=()=>{window.fixtureBadgePending=refreshPushBadge()}
+
  import {PushNotificationSettings} from './components/push-notification-settings'
  const locale=new URLSearchParams(location.search).get('locale')
  document.documentElement.lang=locale
@@ -65,7 +68,12 @@ const {outputFiles}=await build({
  window.fetch=async (resource,options={})=>{
   const method=options.method||'GET'
   window.fixturePushCalls.push([method,String(resource)])
-  if(String(resource)==='/api/push/config')return new Response(JSON.stringify({publicKey:'AQ',unreadCount:null}))
+  if(String(resource)==='/api/push/config'){
+   if(window.fixtureHoldBadge)return new Promise(resolve=>{
+    window.fixtureFinishBadge=()=>resolve(Response.json({publicKey:'AQ',unreadCount:8}))
+   })
+   return Response.json({publicKey:'AQ',unreadCount:null})
+  }
   if(method==='POST'){
    const submissions=window.fixturePushCalls.filter(([method])=>method==='POST').length
    return Response.json({ok:true,id:submissions===1?null:'1943397b-a8c0-496c-9e44-2051a3303341'})
@@ -158,6 +166,21 @@ try{
    await page.clock.fastForward(8000)
    await page.waitForFunction(()=>window.fixtureLogouts===1)
    assert.equal(await page.evaluate(()=>window.fixtureUnsubscribe),1)
+   // The synthetic sign-out never navigates, letting the real topbar run in
+   // another account cycle while requests and browser badge calls stay local.
+   await page.reload()
+   await activate.waitFor()
+   await page.evaluate(()=>window.fixtureResolveWorker())
+   await hit(activate)
+   await page.getByRole('status').filter({hasText:error}).waitFor()
+   await hit(activate)
+   await page.getByRole('button',{name:disable,exact:true}).waitFor()
+   await page.evaluate(()=>{window.fixtureRemoveNow=true;window.fixtureHoldBadge=true;window.fixtureStartBadge()})
+   await page.waitForFunction(()=>typeof window.fixtureFinishBadge==='function')
+   await hit(logout)
+   await page.waitForFunction(()=>window.fixtureLogouts===1)
+   await page.evaluate(async()=>{window.fixtureFinishBadge();await window.fixtureBadgePending})
+   assert.deepEqual(await page.evaluate(()=>window.fixtureBadge),[['clear']],'late reply must not restore previous account badge')
    assert.deepEqual(external,[])
    await evidence?.finish(page)
    console.log('PASS persistent device push opt-out, explicit recovery, and bounded logout',locale,mobile?'mobile':'desktop')

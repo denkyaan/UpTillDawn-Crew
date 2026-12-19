@@ -17,6 +17,12 @@ const recoveryCopy={
  en:{timeout:'Reading is taking too long. Retry or fill in the briefing manually.',remove:'Remove imported attachments (keep text)',retry:'Read this file again',tooLong:'Text too long. Shorten the instructions to {limit} characters or fewer to save. The text was not automatically shortened to that limit.'},
  de:{timeout:'Das Lesen dauert zu lange. Versuche es erneut oder fülle das Briefing manuell aus.',remove:'Importierte Anhänge entfernen (Text behalten)',retry:'Diese Datei erneut lesen',tooLong:'Text zu lang. Kürze die Anweisungen zum Speichern auf höchstens {limit} Zeichen. Der Text wurde nicht automatisch auf diese Länge gekürzt.'},
 } as const
+const preservedEdit={
+ nl:'Je wijzigingen zijn behouden. Lees het bestand opnieuw om de tekst te importeren.',
+ fr:'Vos modifications ont été conservées. Relisez le fichier pour importer le texte.',
+ en:'Your edits were kept. Read the file again to import its text.',
+ de:'Deine Änderungen wurden beibehalten. Lies die Datei erneut, um den Text zu importieren.',
+} as const
 const fieldLabels={
  nl:{file:'Briefingbestand',body:'Instructies',bodyHelp:'Beschrijf wat de crew moet weten vóór en tijdens de shift.'},
  fr:{file:'Fichier du briefing',body:'Instructions',bodyHelp:'Décrivez ce que l’équipe doit savoir avant et pendant le service.'},
@@ -31,6 +37,7 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
  const [title,setTitle]=useState(defaultTitle),[body,setBody]=useState(defaultBody),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),extractedRef=useRef<HTMLInputElement>(null)
  const [importFailed,setImportFailed]=useState(false),[hasSource,setHasSource]=useState(false)
  const fileRef=useRef<HTMLInputElement>(null),bodyRef=useRef<HTMLTextAreaElement>(null)
+ const editRevision=useRef(0)
  const issueId=useId(),formatId=useId(),bodyHelpId=useId()
  const fields=fieldLabels[locale]
  const recovery=recoveryCopy[locale]
@@ -52,14 +59,17 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
   updateExtracted()
  }
  async function analyze(file:File){
+  const initialRevision=editRevision.current
   setBusy(true);setImportFailed(false);setMessage(t.importReading);updateExtracted()
   try{
    // Every supported format is processed locally, including Office media.
    // No upload or paid AI service is needed for this import.
    const result=await importBriefingLocally(file,locale)
+   if(editRevision.current!==initialRevision){
+    setMessage(preservedEdit[locale]);setImportFailed(true)
+    return
+   }
    if(!result.title?.trim()&&!result.instructions?.trim())throw new Error(t.importEmpty)
-   if(result.title?.trim())setTitle(result.title)
-   if(result.instructions?.trim())setBody(result.instructions)
    let extracted=0
    if(extractedRef.current&&result.images.length){
     const transfer=new DataTransfer()
@@ -67,6 +77,8 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
     extracted=transfer.files.length
     updateExtracted(transfer.files)
    }
+   if(result.title?.trim())setTitle(result.title)
+   if(result.instructions?.trim())setBody(result.instructions)
    const importedParts=[result.title?.trim()?t.importTitle:null,result.instructions?.trim()?t.importBody:null].filter(Boolean).join(t.importJoin)
    setMessage(extracted?importedParts+" "+t.importDone+" "+extracted+" "+t.importImages:importedParts+" "+t.importDone)
   }catch(error){
@@ -90,9 +102,9 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
    {importFailed&&<button type="button" className="justify-self-start rounded-lg border px-3 py-2 text-sm" disabled={busy}
     onClick={()=>{const file=fileRef.current?.files?.[0];if(file)void analyze(file)}}>{recovery.retry}</button>}
   </div>
-  <button type="button" className="rounded-lg border px-3 py-2 text-sm font-semibold" onClick={event=>{if((title.trim()||body.trim())&&!window.confirm(t.confirm))return;const form=event.currentTarget.closest('form');const data=form?new FormData(form):null;const workplaceId=String(data?.get('workplace_id')||'');const selectedEventId=String(data?.get('event_id')||'');const workplace=workplaceContexts.find(item=>item.id===workplaceId&&(!selectedEventId||item.event_id===selectedEventId));const eventId=selectedEventId||workplace?.event_id||'';const context=eventContexts.find(item=>item.id===eventId);const draft=generateCrewBriefingDraft({...context,name:context?.name||(!selectedEventId?eventName:undefined),workplace:workplace?.name});setTitle(draft.title);setBody(draft.body);setMessage(t.success)}}>{t.button}</button>
-  <label className="grid gap-1 text-sm font-semibold"><span>{t.titlePlaceholder}</span><input name="title" required className="border bg-background p-3 font-normal" value={title} onChange={event=>setTitle(event.target.value)}/></label>
-  <label className="grid gap-1 text-sm font-semibold"><span>{fields.body}</span><textarea ref={bodyRef} name="body" required aria-invalid={Boolean(lengthError)} aria-describedby={lengthError?bodyHelpId+' '+issueId:bodyHelpId} placeholder={bodyPlaceholder} className="min-h-28 border bg-background p-3 font-normal" value={body} onChange={event=>setBody(event.target.value)}/></label>
+  <button type="button" className="rounded-lg border px-3 py-2 text-sm font-semibold" onClick={event=>{if((title.trim()||body.trim())&&!window.confirm(t.confirm))return;const form=event.currentTarget.closest('form');const data=form?new FormData(form):null;const workplaceId=String(data?.get('workplace_id')||'');const selectedEventId=String(data?.get('event_id')||'');const workplace=workplaceContexts.find(item=>item.id===workplaceId&&(!selectedEventId||item.event_id===selectedEventId));const eventId=selectedEventId||workplace?.event_id||'';const context=eventContexts.find(item=>item.id===eventId);const draft=generateCrewBriefingDraft({...context,name:context?.name||(!selectedEventId?eventName:undefined),workplace:workplace?.name});editRevision.current++;setTitle(draft.title);setBody(draft.body);setMessage(t.success)}}>{t.button}</button>
+  <label className="grid gap-1 text-sm font-semibold"><span>{t.titlePlaceholder}</span><input name="title" required className="border bg-background p-3 font-normal" value={title} onChange={event=>{editRevision.current++;setTitle(event.target.value)}}/></label>
+  <label className="grid gap-1 text-sm font-semibold"><span>{fields.body}</span><textarea ref={bodyRef} name="body" required aria-invalid={Boolean(lengthError)} aria-describedby={lengthError?bodyHelpId+' '+issueId:bodyHelpId} placeholder={bodyPlaceholder} className="min-h-28 border bg-background p-3 font-normal" value={body} onChange={event=>{editRevision.current++;setBody(event.target.value)}}/></label>
   <p id={bodyHelpId} className="text-xs text-muted-foreground">{fields.bodyHelp}</p>
   {lengthError&&<p id={issueId} role="alert" className="text-sm text-red-400" data-no-translate>{lengthError}</p>}
   {(title.trim()||body.trim())&&<div role="status" aria-live="polite" className={`rounded-lg border p-3 text-sm ${review.ready?'border-emerald-500/40 bg-emerald-500/10':'border-amber-500/40 bg-amber-500/10'}`}> <strong>{review.ready?t.ready:t.review}</strong>{!review.ready&&<ul className="mt-2 list-disc pl-5">{review.issues.includes('title')&&<li>{t.titleMissing}</li>}{review.issues.includes('body')&&<li>{t.bodyMissing}</li>}{unresolved.map(item=><li key={item}>{item}</li>)}</ul>}</div>}

@@ -54,6 +54,13 @@ const copy={
  de:['Diese Datei erneut lesen','Text zu lang','Importierte Anhänge entfernen (Text behalten)','Zu viele Anhänge'],
 }
 const timeouts={nl:"Het lezen duurt te lang",fr:"La lecture prend trop de temps",en:"Reading is taking too long",de:"Das Lesen dauert zu lange"}
+const preserveCopy={
+ nl:'Je wijzigingen zijn behouden.',
+ fr:'Vos modifications ont été conservées.',
+ en:'Your edits were kept.',
+ de:'Deine Änderungen wurden beibehalten.',
+}
+const templateCopy={nl:'Gebruik crewbriefing-sjabloon',fr:'Utiliser le modèle de briefing',en:'Use crew briefing template',de:'Crewbriefing-Vorlage verwenden'}
 const fieldLabels={
  nl:['Briefingbestand','Titel','Instructies'],
  fr:['Fichier du briefing','Titre','Instructions'],
@@ -81,6 +88,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
    export function isSupportedLocalOcrLanguage(){return true}
    export async function recognizeLocally(file){
     window.ocr.push(file.name)
+    if(file.name==='slow-briefing.pdf')return await new Promise(resolve=>{window.finishBriefing=()=>resolve({text:'Stale title\\nStale draft'})})
     if(window.ocr.length===1)throw new Error('Temporary OCR error')
     return {text:'Imported title\\n'+('Instructions. '.repeat(1550))}
    }
@@ -183,6 +191,31 @@ try{
    await alert.waitFor()
    assert.equal(await input.isEnabled(),true)
    assert.deepEqual(await page.evaluate(()=>window.ocr),['original.pdf','original.pdf','manual.png'])
+   const title=page.getByRole('textbox',{name:titleLabel,exact:true})
+   await body.fill('Existing shortened instructions')
+   for(const changed of ['title','body','template']){
+    await input.setInputFiles({name:'slow-briefing.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7')})
+    await page.waitForFunction(()=>typeof window.finishBriefing==='function')
+    if(changed==='title')await title.fill('Latest typed title')
+    else if(changed==='body')await body.fill('Latest typed instructions')
+    else{
+     page.once('dialog',dialog=>dialog.accept())
+     const template=page.getByRole('button',{name:templateCopy[locale],exact:true})
+     await (mobile?template.tap():template.click())
+    }
+    const expected=[await title.inputValue(),await body.inputValue()]
+    await page.evaluate(()=>{window.finishBriefing();delete window.finishBriefing})
+    await input.waitFor()
+    await page.waitForFunction(()=>!document.querySelector('[name=briefing_document]').disabled)
+    assert.deepEqual([await title.inputValue(),await body.inputValue()],expected,'late OCR must not overwrite live edits')
+    await page.getByRole('status').filter({hasText:preserveCopy[locale]}).waitFor()
+    await button.waitFor()
+   }
+   await (mobile?button.tap():button.click())
+   await page.waitForFunction(()=>typeof window.finishBriefing==='function')
+   await page.evaluate(()=>window.finishBriefing())
+   await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Stale title')
+   assert.equal(await body.inputValue(),'Stale title\nStale draft','explicit retry can apply an unchanged draft')
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,decoderAndEncoderTimeoutRetry:true,externalRequests:0}))
