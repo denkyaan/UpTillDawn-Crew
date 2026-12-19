@@ -37,7 +37,7 @@ test('Maker, Admin, Finance, route handlers and normal auth pages keep edge veri
  assert.match(middleware,/pathname\.startsWith\('\/portals\/administration\/finance\/'\)/)
  assert.match(middleware,/pathname\.startsWith\('\/portals\/switch\/'\)/)
  assert.match(middleware,/agreement\\\/\(\?:archive\|print\)/)
- assert.match(middleware,/const claimsResult = await supabase\.auth\.getClaims\(\)/)
+ assert.match(middleware,/const claimsResult = await withRequestDeadline\([\s\S]*?return await supabase\.auth\.getClaims\(\)/)
  assert.match(middleware,/if \(!claimsResult\) return authzUnavailable\(\)/)
  assert.match(middleware,/const \{ data: verified, error: claimsError \} = claimsResult/)
  assert.match(middleware,/const makerRoute = pathname === '\/maker-mode'/)

@@ -3965,7 +3965,7 @@
 {"file":"lib/supabase/crew-client.ts","line":9,"kind":"functie","label":"createClient","handler":"createClient"},
 {"file":"lib/supabase/crew-server.ts","line":35,"kind":"functie","label":"createClient","handler":"createClient"},
 {"file":"lib/supabase/crew-server.ts","line":41,"kind":"functie","label":"createLogoutClient","handler":"createLogoutClient"},
-{"file":"lib/supabase/middleware.ts","line":49,"kind":"functie","label":"updateSession","handler":"updateSession"},
+{"file":"lib/supabase/middleware.ts","line":52,"kind":"functie","label":"updateSession","handler":"updateSession"},
 {"file":"lib/support-diagnostics.ts","line":16,"kind":"functie","label":"buildDiagnosticBundle","handler":"buildDiagnosticBundle"},
 {"file":"lib/support-diagnostics.ts","line":20,"kind":"functie","label":"diagnosticsShowSyncProblem","handler":"diagnosticsShowSyncProblem"},
 {"file":"lib/task-workflow.ts","line":13,"kind":"functie","label":"canTransitionTask","handler":"canTransitionTask"},

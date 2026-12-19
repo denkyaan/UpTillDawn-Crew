@@ -7,6 +7,9 @@ import {QR_LOGIN_RETURN,qrLoginPreference} from '../qr-login-continuity.ts'
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { LANGUAGE_STORAGE_KEY, parseAcceptLanguage, parseUiLocale } from '@/lib/locale-preferences'
+import { withRequestDeadline } from '../request-deadline.ts'
+
+const EARLY_AUTH_DEADLINE_MS = 4_500
 
 const AUTHZ_UNAVAILABLE = {
     nl: 'De toegangscontrole is tijdelijk niet beschikbaar. Laad deze pagina opnieuw.',
@@ -130,13 +133,24 @@ export async function updateSession(request: NextRequest) {
     }
 
     let supabaseResponse = NextResponse.next({ request })
+    let claimsSignal: AbortSignal | undefined
 
     const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+        global: {
+            fetch(input, init) {
+                const supplied = init?.signal ?? (input instanceof Request ? input.signal : undefined)
+                const signals = claimsSignal ? [claimsSignal, request.signal] : [request.signal]
+                if (supplied) signals.push(supplied)
+                return fetch(input, { ...init, signal: AbortSignal.any(signals) })
+            },
+        },
         cookies: {
             getAll() {
                 return request.cookies.getAll()
             },
             setAll(cookiesToSet) {
+                // Ignore late refresh callbacks after the request has stopped.
+                if (claimsSignal?.aborted || request.signal.aborted) return
                 cookiesToSet.forEach(({ name, value }) =>
                     request.cookies.set(name, value)
                 )
@@ -161,8 +175,15 @@ export async function updateSession(request: NextRequest) {
 
     // Verify signed claims without an extra Auth user-record network call
     // for each navigation. Live database permissions remain authoritative.
-    const claimsResult = await supabase.auth.getClaims().catch(() => null)
+    const claimsResult = await withRequestDeadline(EARLY_AUTH_DEADLINE_MS, async signal => {
+        claimsSignal = signal
+        return await supabase.auth.getClaims()
+    }, request.signal).catch(() => null)
     if (!claimsResult) return authzUnavailable()
+    claimsSignal = undefined
+    const readPermission = (name: 'upt_current_is_owner' | 'upt_current_effective_role' | 'upt_can_manage_administration') =>
+        withRequestDeadline(EARLY_AUTH_DEADLINE_MS, signal =>
+            supabase.rpc(name).retry(false).abortSignal(signal), request.signal)
     const { data: verified, error: claimsError } = claimsResult
     const authenticated = !claimsError && typeof verified?.claims?.sub === 'string'
     // Application pages are private by default. API routes remain responsible
@@ -186,7 +207,7 @@ export async function updateSession(request: NextRequest) {
         pathname === '/god-mode' || pathname.startsWith('/god-mode/')
     if (authenticated && makerRoute) {
         try {
-            const { data: isOwner, error: ownerError } = await supabase.rpc('upt_current_is_owner')
+            const { data: isOwner, error: ownerError } = await readPermission('upt_current_is_owner')
             if (ownerError) return authzUnavailable()
             if (isOwner !== true) {
                 const url = request.nextUrl.clone()
@@ -221,7 +242,7 @@ export async function updateSession(request: NextRequest) {
             if (isAdminArea) {
                 // Equivalent to getCurrentUser().isAdmin: effective role, not
                 // permanent DB role. A Maker in Staff preview mode remains denied.
-                const { data: effectiveRole, error } = await supabase.rpc('upt_current_effective_role')
+                const { data: effectiveRole, error } = await readPermission('upt_current_effective_role')
                 if (error) return authzUnavailable()
                 if (effectiveRole !== 'admin') return redirectDenied('/')
             } else {
@@ -230,7 +251,7 @@ export async function updateSession(request: NextRequest) {
                 // active Administration entitlement. Never trust role cookies.
                 // This avoids SSR of the expensive financial page for Staff.
                 // Network/DB errors remain 503 (not an incorrect 'denied' PASS).
-                const { data: canManage, error } = await supabase.rpc('upt_can_manage_administration')
+                const { data: canManage, error } = await readPermission('upt_can_manage_administration')
                 if (error) return authzUnavailable()
                 if (canManage !== true) return redirectDenied('/portals')
             }

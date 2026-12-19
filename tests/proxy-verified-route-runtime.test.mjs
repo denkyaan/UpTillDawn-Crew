@@ -36,10 +36,17 @@ function fixture(t,options={}){
     if(options.claims instanceof Error)throw options.claims
     return options.claims??signed
    }},
-   async rpc(name){
+   rpc(name){
     log.push(name)
-    if(options.permission instanceof Error)throw options.permission
-    return options.permission??{data:true,error:null}
+    return {
+     retry(value){assert.equal(value,false);return this},
+     abortSignal(signal){
+      assert.ok(signal instanceof AbortSignal)
+      return options.permission instanceof Error
+       ? Promise.reject(options.permission)
+       : Promise.resolve(options.permission??{data:true,error:null})
+     },
+    }
    },
   }
  }
