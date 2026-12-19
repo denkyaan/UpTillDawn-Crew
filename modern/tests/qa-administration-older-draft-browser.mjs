@@ -25,6 +25,13 @@ await new Promise(r=>server.listen(port,'127.0.0.1',r))
 import {finalOperationsActionResponse} from '../src/api/native-final-operations-actions.ts'
 const draftId='635fed14-00f9-4add-ae55-000000000101',foreign='635fed14-00f9-4add-ae55-000000000102'
 const path='/portals/administration/modules/events'
+const readRecovery=process.env.UPT_EVENT_REGISTER_RECOVERY_ONLY==='1'
+const recoveryCopy={
+ nl:['Evenementen konden niet worden geladen.','Opnieuw proberen','Geen evenementen gevonden.','Dit concept is niet beschikbaar.'],
+ fr:['Impossible de charger les événements.','Réessayer','Aucun événement.','Ce brouillon est indisponible.'],
+ en:['Unable to load events.','Try again','No events found.','This draft is unavailable.'],
+ de:['Veranstaltungen konnten nicht geladen werden.','Erneut versuchen','Keine Veranstaltungen gefunden.','Dieser Entwurf ist nicht verfügbar.'],
+}
 const action='app/(app)/portals/administration/modules/[slug]/page.tsx#saveAdministrationEventDraft'
 const newer=Array.from({length:50},(_,i)=>({id:'635fed14-00f9-4add-ae55-'+String(i+1).padStart(12,'0'),status:'draft',name:'Later fixture '+i,created_by:actorId,venue:'',start_at:'2034-01-21T11:00:00Z',end_at:'2034-01-21T13:00:00Z'}))
 let browser
@@ -35,7 +42,7 @@ try {
   try {
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let exact=0,writes=0,geocodes=0,scene
+   let exact=0,writes=0,geocodes=0,scene,listReads=0,pendingRead=''
    const assignments=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
    const rpc=async(key,args)=>{
     let data
@@ -78,16 +85,49 @@ try {
     if(key==='events'){
      if(loc.searchParams.has('id')){
       exact++
+      if(pendingRead==='draft')return
       assert.equal(loc.searchParams.get('created_by'),'eq.'+actorId)
       assert.equal(loc.searchParams.get('status'),'eq.draft')
       json=scene&&loc.searchParams.get('id')==='eq.'+draftId?[scene]:[]
-     }else json=newer
+     }else{
+      listReads++
+      if(pendingRead==='list')return
+      json=newer
+     }
     }
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    page.on('pageerror',e=>console.error('PAGEERROR',e.message))
+   if(readRecovery){
+    const target=origin+path+'?draft='+draftId
+    const [warn,retry,empty,absent]=recoveryCopy[locale]
+    const editor=page.locator('details[open] input[name=event_id][value="'+draftId+'"]')
+    scene={...newer[0],id:draftId,name:'Independently confirmed draft'}
+    await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>timer(fn,ms===3400?500:ms,...a)})
+    for(const mode of ['list','draft']){
+     pendingRead=mode;listReads=0;exact=0
+     await page.goto(target,{waitUntil:'domcontentloaded'})
+     const status=mode==='list'?page.getByRole('alert').filter({hasText:warn}):page.locator('[data-draft-read-unavailable]')
+     await status.waitFor({timeout:4000})
+     assert.equal(await page.getByText(empty,{exact:true}).count(),0)
+     assert.equal(await page.getByText(absent,{exact:false}).count(),0)
+     assert.equal(await editor.count(),mode==='list'?1:0)
+     assert.equal(await page.getByText('Later fixture 0',{exact:true}).count(),mode==='draft'?1:0)
+     assert.equal(page.url(),target)
+     assert.ok(listReads>=1);assert.ok(exact>=1)
+     pendingRead=''
+     const again=status.locator('..').getByRole('link',{name:retry,exact:true})
+     await (mobile?again.tap():again.click())
+     await editor.waitFor({state:'attached'})
+     await status.waitFor({state:'detached'})
+     assert.equal(page.url(),target)
+     assert.deepEqual([writes,geocodes],[0,0])
+     console.log('PASS event register preserves confirmed data',mode,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    await page.goto(origin+path+'?create=1',{waitUntil:'domcontentloaded'})
    await page.locator('[data-qa-control="office-draft-name"]').fill('Old signed draft fixture')
    await page.locator('#administration-event-draft input[type=datetime-local]').nth(0).fill('2030-01-10T10:00')

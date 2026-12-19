@@ -158,6 +158,8 @@ const targeted=[
   fixtureEnv:{UPT_ARTIST_BOOKING_READ_ONLY:'1'}},
  {id:'artist-booking-options-recovery',file:'modern/tests/qa-admin-artist-workspace-browser.mjs',portGroup:'55431',
   fixtureEnv:{UPT_ARTIST_OPTIONS_ONLY:'1'}},
+ {id:'office-event-draft-read-recovery',file:'modern/tests/qa-administration-older-draft-browser.mjs',portGroup:'55431',
+  fixtureEnv:{UPT_EVENT_REGISTER_RECOVERY_ONLY:'1'}},
  {id:'office-signing-readiness-recovery',file:'modern/tests/qa-office-signing-status-browser.mjs',portGroup:'55429',
   fixtureEnv:{UPT_AGREEMENT_PROVIDER_CHECK_ONLY:'1'}},
 ]
