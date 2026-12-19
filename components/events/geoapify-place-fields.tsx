@@ -159,10 +159,10 @@ export function GeoapifyPlaceFields({
     setAddress(suggestion.formatted.slice(0,500))
     setEdited(false)
     if(withCoordinates){
-      // The national register returns centroids for streets, cities and POIs.
-      // Only a specific registered address may set the check-in pin.
-      if(suggestion.resultType.startsWith("ngi-")&&suggestion.resultType!=="ngi-address")clearLink()
-      else{setLatitude(String(suggestion.latitude));setLongitude(String(suggestion.longitude))}
+      // Area/POI suggestions are useful labels, not verified entrance pins.
+      if(suggestion.resultType==="ngi-address"||suggestion.resultType==="building"){
+        setLatitude(String(suggestion.latitude));setLongitude(String(suggestion.longitude))
+      }else clearLink()
     }
     setSuggestions([])
     setActiveIndex(-1)

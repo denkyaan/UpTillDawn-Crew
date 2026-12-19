@@ -44,6 +44,11 @@ const server=createServer((req,res)=>{
   if(q?.startsWith("In-flight cancelled search"))return
   if(q?.startsWith("Stuck search")&&writes.filter(([text])=>text===q).length===1)return
   if(q==="Unavailable"){res.statusCode=503;return res.end(JSON.stringify({code:"lookup_unconfigured"}))}
+  if(q?.startsWith("Geoapify area ")){
+   const resultType=q.split(" ")[2]
+   return res.end(JSON.stringify({results:[{id:"fixture-"+resultType,name:"Fixture area",
+    formatted:"Fixture area, 1000",latitude:50.81,longitude:4.31,resultType}]}))
+  }
   if(q?.startsWith("NGI ")){
    const exact=q.startsWith("NGI full")
    return res.end(JSON.stringify({source:"ngi-be",results:[{id:exact?"ngi:addressId:1":"ngi:streetId:2",
@@ -52,7 +57,7 @@ const server=createServer((req,res)=>{
     postalCode:"1000",city:"Fixture City",countryCode:"BE",latitude:50.8,longitude:4.3,
     resultType:exact?"ngi-address":"ngi-street"}]}))
   }
-  return res.end(JSON.stringify({results:[{id:"fixture",name:"Provider Venue",addressLine1:"Fixture street",formatted:"Fixture street 3, 1000",latitude:50.8,longitude:4.3,streetAddress:"Fixture street 3",city:"Fixture City",countryCode:"BE"}]}))
+  return res.end(JSON.stringify({results:[{id:"fixture",name:"Provider Venue",addressLine1:"Fixture street",formatted:"Fixture street 3, 1000",latitude:50.8,longitude:4.3,streetAddress:"Fixture street 3",city:"Fixture City",countryCode:"BE",resultType:"building"}]}))
  }
  res.setHeader("content-type","text/html");res.end('<!doctype html><html lang="'+(["nl","fr","en","de"].includes(url.searchParams.get("lang"))?url.searchParams.get("lang"):"de")+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
 })
@@ -167,6 +172,14 @@ try{
    if(mobile)await eventOption.tap();else await eventOption.click()
    assert.equal(await value(event,"latitude"),"50.8")
    assert.equal(await value(event,"longitude"),"4.3")
+   for(const resultType of ["city","street","postcode","amenity","unknown","building"]){
+    await address.fill("Geoapify area "+resultType+" "+lang)
+    await eventOption.waitFor({timeout:2000})
+    if(mobile)await eventOption.tap();else await eventOption.click()
+    assert.equal(await value(event,"address"),"Fixture area, 1000")
+    assert.equal(await value(event,"latitude"),resultType==="building"?"50.81":"",resultType+" must not silently set the check-in pin")
+    assert.equal(await value(event,"longitude"),resultType==="building"?"4.31":"")
+   }
    await billingAddress.fill("NGI full "+lang)
    const exactBilling=billing.getByRole("option")
    await exactBilling.waitFor({timeout:2000})
