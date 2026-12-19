@@ -3,7 +3,7 @@ import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-titl
 import {confirmAssignedTaskCreation,confirmedTaskCleanup,saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
 import {confirmedDriverTripShift} from "../../../lib/operations/driver-trip-shift-observation.ts"
-import {parseDriverRouteEstimate} from "../../../lib/operations/driver-route-estimate.ts"
+import {parseDriverRouteEstimate,parseDriverRoutePoint} from "../../../lib/operations/driver-route-estimate.ts"
 import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentCountUnavailable,workAttachmentCountUnavailableResponse,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
@@ -245,8 +245,9 @@ async function geoPoint(key:string,address:string){
  const query=new URLSearchParams({text:address,format:"json",limit:"1",lang:"nl"})
  const data=await geoapify(key,"geocode/search",query)
  const row=data.results?.[0]
- if(!Number.isFinite(row?.lat)||!Number.isFinite(row?.lon))throw Error("Invalid online location")
- return {latitude:row.lat as number,longitude:row.lon as number}
+ const point=parseDriverRoutePoint(row?.lat,row?.lon)
+ if(!point)throw Error("Invalid online location")
+ return point
 }
 async function routeEstimate(key:string,from:{latitude:number;longitude:number},to:{latitude:number;longitude:number}){
  const query=new URLSearchParams({waypoints:from.latitude+","+from.longitude+"|"+to.latitude+","+to.longitude,mode:"drive"})
@@ -277,11 +278,10 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
   try{
    const ev=shift.events
    const eventAddress=String(ev.address||"").trim()
-   if((ev.latitude==null||ev.longitude==null)&&!eventAddress)return {code:"driver_route_unavailable" as const}
+   const eventPoint=parseDriverRoutePoint(ev.latitude,ev.longitude,true)
+   if(!eventPoint&&!eventAddress)return {code:"driver_route_unavailable" as const}
    const geoKey=typeof geoKeySource==="string"?geoKeySource:await geoKeySource()
-   const start=ev.latitude!=null&&ev.longitude!=null
-    ?{latitude:Number(ev.latitude),longitude:Number(ev.longitude)}
-    :await geoPoint(geoKey,eventAddress)
+   const start=eventPoint??await geoPoint(geoKey,eventAddress)
    const end=await geoPoint(geoKey,address)
    const route=await routeEstimate(geoKey,start,end)
    minutes=route.minutes;kilometers=route.kilometers

@@ -109,7 +109,7 @@ test('original route only cleans a definitively rejected trip and refuses an unk
 
 test('original online route uses the selected event and refuses unavailable estimates without creating a task',async t=>{
  const venue={latitude:50.88,longitude:4.71},destination={latitude:50.91,longitude:4.78}
- for(const [source,places] of [[shiftRow.events,['Event fixture','Fixture street']],[venue,['Fixture street']]]){
+ for(const [source,places] of [[shiftRow.events,['Event fixture','Fixture street']],[venue,['Fixture street']],[{latitude:'50.88',longitude:'4.71'},['Fixture street']],[{address:'Event fixture',latitude:' ',longitude:'4.71'},['Event fixture','Fixture street']]]){
   const geocoded=[]
   const f=await fixture(t,{shiftData:{...shiftRow,events:source},geocode:address=>{
    geocoded.push(address)
@@ -127,6 +127,17 @@ test('original online route uses the selected event and refuses unavailable esti
   const f=await fixture(t,{shiftData:{...shiftRow,events:venue},...failure})
   assert.deepEqual(await createDriverTransportTask(input({use_online_route:'on'})),{code:'driver_route_unavailable'})
   assert.ok(!f.calls.some(([kind])=>kind==='upt_create_assigned_task'||kind==='upt_set_driver_task_details'))
+  assert.deepEqual(f.effects,[])
+ }
+})
+
+test('original route with unusable event coordinates and no address does not contact the provider or save',async t=>{
+ for(const coordinates of [{latitude:' ',longitude:4.71},{latitude:91,longitude:4.71},{latitude:50.88,longitude:181},{latitude:50.88,longitude:'0x10'}]){
+  let providerCalls=0
+  const f=await fixture(t,{shiftData:{...shiftRow,events:{...coordinates,address:'  '}},geocode:()=>{providerCalls++;return null}})
+  assert.deepEqual(await createDriverTransportTask(input({use_online_route:'on'})),{code:'driver_route_unavailable'})
+  assert.equal(providerCalls,0)
+  assert.deepEqual(f.calls,[['shifts','id',shift]])
   assert.deepEqual(f.effects,[])
  }
 })

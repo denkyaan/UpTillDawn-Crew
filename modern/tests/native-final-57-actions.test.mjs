@@ -245,6 +245,8 @@ test("Online Driver trip saves verified distance and rejects incomplete or impos
  for(const [label,source,payload,status] of [
   ["address fallback",{address:"Synthetic venue"},{time:1481,distance:12456},200],
   ["event coordinates",{latitude:50.88,longitude:4.71},{time:1481,distance:12456},200],
+  ["stored decimals",{latitude:"50.88",longitude:"4.71"},{time:1481,distance:12456},200],
+  ["invalid stored coordinates with address",{latitude:"",longitude:4.71,address:"Synthetic venue"},{time:1481,distance:12456},200],
   ["same location",{latitude:50.88,longitude:4.71},{time:0,distance:0},200],
   ["missing distance",{latitude:50.88,longitude:4.71},{time:1481},422],
   ["negative distance",{latitude:50.88,longitude:4.71},{time:1481,distance:-10},422],
@@ -282,6 +284,32 @@ test("Online Driver trip saves verified distance and rejects incomplete or impos
    assert.equal(detail.p_expected_km,label==="same location"?0:12.46)
    assert.equal(detail.p_notify_at,label==="same location"?"2026-07-18T18:14:00.000Z":"2026-07-18T17:50:00.000Z")
    assert.equal(detail.p_guestlist_entry,subject)
+  })
+ }
+})
+
+test("Online Driver trip rejects impossible coordinates without sending a route request or creating a task",async t=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith("#createDriverTransportTask"))
+ const fields={shift_id:subject,direction:"pickup",passenger_name:"QA Passenger",passenger_phone:"0000",
+  address:"Synthetic destination",scheduled_at:"2026-07-18T20:30",use_online_route:"on"}
+ for(const [eventPoint,destination,expectedGeocodes] of [
+  [{latitude:91,longitude:4.71},{lat:50.91,lon:4.78},0],
+  [{latitude:50.88,longitude:4.71},{lat:50.91,lon:-181},1],
+  [{latitude:50.88,longitude:4.71},{lat:"50.91",lon:4.78},1],
+ ]){
+  await t.test(JSON.stringify([eventPoint,destination]),async t=>{
+   const queries=[];let keyReads=0
+   t.mock.method(globalThis,"fetch",async input=>{
+    queries.push(new URL(input).pathname)
+    return Response.json({results:[destination]})
+   })
+   const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:"scheduled",workplaces:{name:"Driver"},events:eventPoint}})
+   const response=await finalCrewActionResponse(post(id,fields),f.db,id,async()=>{keyReads++;return "fixture-only"})
+   assert.equal(response.status,200)
+   assert.deepEqual((await response.json()).value,encode({code:"driver_route_unavailable"},new FormData()))
+   assert.deepEqual(queries,Array(expectedGeocodes).fill("/v1/geocode/search"))
+   assert.equal(keyReads,expectedGeocodes)
+   assert.equal(f.calls.some(x=>x[1]==="upt_create_assigned_task"),false)
   })
  }
 })

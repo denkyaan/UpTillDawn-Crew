@@ -19,6 +19,7 @@ import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/even
 import {uploadChecklistEvidence,confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
 import {confirmAssignedTaskCreation,confirmedTaskCleanup,confirmTaskAssignmentRemoval,readTaskRemovalScope,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
+import {parseDriverRoutePoint} from '@/lib/operations/driver-route-estimate'
 import {confirmedDriverTripShift} from '@/lib/operations/driver-trip-shift-observation'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
@@ -1257,10 +1258,8 @@ export async function createDriverTransportTask(fd:FormData){
  let expectedKm:number
  if(useOnlineRoute){
   try{
-   let eventPoint=event.latitude!=null&&event.longitude!=null
-    ? {latitude:Number(event.latitude),longitude:Number(event.longitude)}
-    : null
-   if(!eventPoint&&event.address)eventPoint=await geocodeGeoapify(event.address)
+   let eventPoint=parseDriverRoutePoint(event.latitude,event.longitude,true)
+   if(!eventPoint&&event.address?.trim())eventPoint=await geocodeGeoapify(event.address)
    if(!eventPoint)throw new Error()
    const destination=await geocodeGeoapify(address)
    if(!destination)throw new Error()
