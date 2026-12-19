@@ -1,4 +1,5 @@
 import {withRequestDeadline} from './request-deadline.ts'
+import {readStrictJson} from './strict-json-body.ts'
 
 export type LiveTranslationLocale = 'nl' | 'fr' | 'en' | 'de'
 
@@ -33,15 +34,26 @@ async function browserTranslate(text:string,targetLanguage:LiveTranslationLocale
 }
 
 async function serverTranslate(text:string,targetLanguage:LiveTranslationLocale,signal?:AbortSignal){
-  const response=await fetch('/api/translate-chat',{
-    method:'POST',
-    signal,
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({text,targetLanguage}),
-  })
-  if(!response.ok)return null
-  const data=await response.json() as {translated?:unknown}
-  return typeof data.translated==='string'&&data.translated.trim()?data.translated:null
+  const limit=12_000
+  return withRequestDeadline(limit,async requestSignal=>{
+    const response=await fetch('/api/translate-chat',{
+      method:'POST',credentials:'same-origin',redirect:'error',signal:requestSignal,
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text,targetLanguage}),
+    })
+    if(requestSignal.aborted||!response.ok){
+      void response.body?.cancel().catch(()=>{})
+      requestSignal.throwIfAborted()
+      return null
+    }
+    const data=await readStrictJson(response,64*1024,{signal:requestSignal,timeoutMs:limit}).catch(()=>{
+      if(!response.body?.locked)void response.body?.cancel().catch(()=>{})
+      return null
+    })
+    requestSignal.throwIfAborted()
+    if(!data||typeof data!=='object'||Array.isArray(data)||'error' in data||'code' in data)return null
+    return 'translated' in data&&typeof data.translated==='string'&&data.translated.trim()?data.translated:null
+  },signal)
 }
 
 export async function liveTranslateText(text:string,targetLanguage:LiveTranslationLocale,signal?:AbortSignal){

@@ -3286,7 +3286,7 @@
 {"file":"lib/briefing-upload-form.ts","line":16,"kind":"functie","label":"briefingUploadInterrupted","handler":"briefingUploadInterrupted"},
 {"file":"lib/briefing-versioning.ts","line":15,"kind":"functie","label":"briefingNeedsConfirmation","handler":"briefingNeedsConfirmation"},
 {"file":"lib/briefing-versioning.ts","line":24,"kind":"functie","label":"nextBriefingVersion","handler":"nextBriefingVersion"},
-{"file":"lib/browser-live-translation.ts","line":47,"kind":"functie","label":"liveTranslateText","handler":"liveTranslateText"},
+{"file":"lib/browser-live-translation.ts","line":59,"kind":"functie","label":"liveTranslateText","handler":"liveTranslateText"},
 {"file":"lib/browser-timeout-signal.ts","line":2,"kind":"functie","label":"browserTimeoutSignal","handler":"browserTimeoutSignal"},
 {"file":"lib/chat-history-order.ts","line":8,"kind":"functie","label":"compareChatHistory","handler":"compareChatHistory"},
 {"file":"lib/chat-history-order.ts","line":15,"kind":"functie","label":"olderChatHistoryFilter","handler":"olderChatHistoryFilter"},
