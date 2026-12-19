@@ -29,7 +29,7 @@ function fixture(t,receipt,signed=true){
   from(name){
    assert.equal(name,'events')
    effects.push('lookup')
-   const query={select:()=>query,neq:()=>query,gte:()=>query,abortSignal:async()=>({data:[],error:null,count:0})}
+   const query={select:()=>query,neq:()=>query,gte:()=>query,retry(value){assert.equal(value,false);return query},abortSignal:async()=>({data:[],error:null,count:0})}
    return query
   }
  }}

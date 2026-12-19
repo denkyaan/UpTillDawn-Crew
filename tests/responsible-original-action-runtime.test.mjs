@@ -30,13 +30,15 @@ function fixture(t,{approved=true,admin=true,result={data:null,error:null}}={}){
  const effects=[],writes=[]
  globalThis.responsibleAssignmentFixture={effects,db:{
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
-  rpc:async(name,params)=>{
+  rpc:(name,params)=>{
    if(name==='upt_is_approved')return {data:approved,error:null}
    if(name==='upt_is_admin')return {data:admin,error:null}
    assert.equal(name,'upt_admin_set_responsible_assignment')
    writes.push(params)
-   if(result instanceof Error)throw result
-   return result
+   const once={retry(enabled){assert.equal(enabled,false);return once},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return once},
+    then(ok,fail){return (result instanceof Error?Promise.reject(result):Promise.resolve(result)).then(ok,fail)}}
+   return once
   },
   from:()=>assert.fail('Role and assignment must not be written separately'),
  }}

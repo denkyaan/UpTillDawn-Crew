@@ -4,9 +4,10 @@ import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 
 const noStore={"Cache-Control":"private, no-store"}
 type DatabaseResult<T>={data:T|null;error:unknown}
-type Abortable<T>=PromiseLike<T>&{abortSignal?:(signal:AbortSignal)=>PromiseLike<T>}
+type Abortable<T>=PromiseLike<T>&{retry?:(enabled:boolean)=>Abortable<T>;abortSignal?:(signal:AbortSignal)=>PromiseLike<T>}
 function abortable<T>(request:Abortable<T>,signal:AbortSignal):PromiseLike<T>{
- return request.abortSignal?.(signal)??request
+ const once=request.retry?.(false)??request
+ return once.abortSignal?.(signal)??once
 }
 type FutureQuery={
  select:(columns:string,options:{count:'exact'})=>{
@@ -17,11 +18,11 @@ type FutureQuery={
 }
 // Use the same signed Supabase client passed by sourceReadSession; no
 // browser service-role secret, and no new SQL endpoints/tables.
-async function syncFutureEvents(db:NativeAdminActionDb){
+async function syncFutureEvents(db:NativeAdminActionDb,parent?:AbortSignal){
  const source=db as unknown as {from:(table:string)=>FutureQuery}
  return syncFutureWorkplaceCatalog(signal=>abortable(source.from("events").select("id",{count:"exact"}).neq("status","archived")
   .gte("end_at",new Date().toISOString()),signal),
-  (event,signal)=>abortable(db.rpc("upt_sync_workplace_catalog_to_event",{p_event:event}),signal))
+  (event,signal)=>abortable(db.rpc("upt_sync_workplace_catalog_to_event",{p_event:event}),signal),undefined,parent)
 }
 function savedCatalog(status?:CatalogSyncResult,retry=false){
  const headers=new Headers(noStore)
@@ -30,6 +31,6 @@ function savedCatalog(status?:CatalogSyncResult,retry=false){
  return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers})
 }
 
-export async function nativeCatalogSyncResponse(db:NativeAdminActionDb,retry:boolean){
- return savedCatalog(await syncFutureEvents(db),retry)
+export async function nativeCatalogSyncResponse(db:NativeAdminActionDb,retry:boolean,parent?:AbortSignal){
+ return savedCatalog(await syncFutureEvents(db,parent),retry)
 }

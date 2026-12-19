@@ -13,6 +13,7 @@ export async function syncFutureWorkplaceCatalog(
  load:(signal:AbortSignal)=>PromiseLike<CatalogReply>,
  sync:(id:string,signal:AbortSignal)=>PromiseLike<CatalogReply>,
  budgetMs=7000,
+ parent?:AbortSignal,
 ):Promise<CatalogSyncResult>{
  try{
   return await withRequestDeadline<CatalogSyncResult>(budgetMs,async signal=>{
@@ -23,6 +24,7 @@ export async function syncFutureWorkplaceCatalog(
    for(const row of reply.data){
     const id=row?.id
     if(typeof id!=='string'||!uuid.test(id)){incomplete=true;continue}
+    if(ids.has(id))incomplete=true
     ids.add(id)
    }
    const scoped=[...ids]
@@ -37,6 +39,6 @@ export async function syncFutureWorkplaceCatalog(
     }
    }))
    return signal.aborted||incomplete?'incomplete':'complete'
-  })
+  },parent)
  }catch{return 'incomplete'}
 }

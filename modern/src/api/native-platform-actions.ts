@@ -143,7 +143,7 @@ export async function nativeWaveTwoActionResponse(
    if(adminError||isAdmin!==true)return failure(422,"action_failed")
   }
   if(selected==="lib/actions/workplace-catalog.ts#syncCatalogToEvent"&&args[0].get("catalog_sync_scope")==="future")
-   return nativeCatalogSyncResponse(db,true)
+   return nativeCatalogSyncResponse(db,true,request.signal)
   const command=originalWaveTwoCommand(selected,args[0])
   if(isPlatformOperation(command.rpc)){
    await platformOperationReceipt(command.rpc,null,signal=>platformRpcOnce(db,command.rpc,command.args,signal),undefined,request.signal)

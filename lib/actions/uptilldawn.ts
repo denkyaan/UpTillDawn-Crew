@@ -343,9 +343,9 @@ async function setResponsibleAssignment(fd:FormData,assign:boolean){
  const workplace=uuid.parse(fd.get('workplace_id'))
  const user=uuid.parse(fd.get('user_id'))
  try{
-  await confirmResponsibleAssignment(()=>s.rpc('upt_admin_set_responsible_assignment',{
+  await confirmResponsibleAssignment(signal=>s.rpc('upt_admin_set_responsible_assignment',{
    p_workplace:workplace,p_user:user,p_assign:assign,
-  }))
+  }).retry(false).abortSignal(signal))
  }catch(error){
   if(error instanceof ResponsibleAssignmentFailure)return {code:'responsible_assignment_'+error.kind}
   throw error

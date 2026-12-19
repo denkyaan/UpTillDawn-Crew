@@ -44,9 +44,9 @@ export function responsibleAssignmentFailure(request:Request,error:ResponsibleAs
 
 /** The one existing signed SQL command changes the role, membership and
  * workplace assignment atomically. Never trail an ambiguous result with a retry. */
-export async function confirmResponsibleAssignment(write:()=>PromiseLike<{data?:unknown;error?:unknown}>,ms=8000){
+export async function confirmResponsibleAssignment(write:(signal:AbortSignal)=>PromiseLike<{data?:unknown;error?:unknown}>,ms=8000,parent?:AbortSignal){
  let result:{data?:unknown;error?:unknown}
- try{result=await withRequestDeadline(ms,write)}
+ try{result=await withRequestDeadline(ms,write,parent)}
  catch{throw new ResponsibleAssignmentFailure('unknown')}
  if(result?.error===null&&result.data===null)return
  const error=result?.error as {code?:unknown;message?:unknown}|null

@@ -18,11 +18,11 @@ type CatalogRequest=PromiseLike<CatalogResult>&{
 }
 export async function tryEventWorkplaceSetup(run:()=>CatalogRequest,signal?:AbortSignal):Promise<boolean>{
  try{
-  return confirmedWorkplaceSetup(signal?await withRequestDeadline(5_000,attempt=>{
+  return confirmedWorkplaceSetup(await withRequestDeadline(5_000,attempt=>{
    const request=run()
    const once=request.retry?.(false)??request
    return once.abortSignal?.(attempt)??once
-  },signal):await run())
+  },signal))
  }catch{
   return false
  }

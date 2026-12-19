@@ -54,7 +54,7 @@ function post(name,values={},opts={}){
   },body,signal:opts.signal
  })
 }
-function fixture({owner=false,admin=true,approved=true,blocked=false,verified=true,rpcError=null,setupReceipt={workplaces:0,items:0},workplaceReceipt={id:workplace},lifecycleReply}={}){
+function fixture({owner=false,admin=true,approved=true,blocked=false,verified=true,rpcError=null,setupReceipt={workplaces:0,items:0},workplaceReceipt={id:workplace},lifecycleReply,responsibleReply}={}){
  const calls=[]
  const actor={id:user,role:"admin",approved,account_blocked:blocked,is_owner:owner,effective_role:"admin"}
  let deleted=false
@@ -105,6 +105,12 @@ function fixture({owner=false,admin=true,approved=true,blocked=false,verified=tr
    if(name==="upt_sync_workplace_catalog_to_event"){
     if(rpcError instanceof Error)throw rpcError
     return {data:setupReceipt,error:rpcError}
+   }
+   if(name==="upt_admin_set_responsible_assignment"){
+    const q={retry(enabled){calls.push(["responsibility retry",enabled]);return q},
+     abortSignal(signal){calls.push(["responsibility signal",signal]);return q},
+     then(ok,no){return Promise.resolve(responsibleReply??{data:null,error:rpcError}).then(ok,no)}}
+    return q
    }
    if(lifecycleReply!==undefined&&["upt_archive_event","upt_force_archive_event","upt_restore_event"].includes(name))return lifecycleReply
    return {data:null,error:rpcError}
@@ -308,6 +314,28 @@ test("responsible assignment and demotion use exactly one atomic signed RPC and 
    assert.equal(f.calls.some(x=>["from","insert","update","upsert","delete"].includes(x[0])||
     x[0]==="rpc"&&x[1]==="upt_admin_set_account"),false,name)
   }
+ }
+})
+test("leaving the workplace during an unresolved change cancels transport without replay",async()=>{
+ for(const name of ["uptilldawn.ts#assignResponsible","uptilldawn.ts#demoteResponsibleToStaff"]){
+  const parent=new AbortController()
+  let complete
+  const f=fixture({responsibleReply:new Promise(resolve=>{complete=resolve})})
+  const request=post(name,{workplace_id:workplace,user_id:target},{signal:parent.signal})
+  const sent=megaCrewEventResponse(request,f.db,id(name))
+  await new Promise(setImmediate)
+  assert.deepEqual(f.calls.filter(x=>x[0]==="responsibility retry"),[["responsibility retry",false]])
+  const signal=f.calls.find(x=>x[0]==="responsibility signal")?.[1]
+  assert.ok(signal instanceof AbortSignal)
+  assert.equal(signal.aborted,false)
+  parent.abort()
+  const response=await sent
+  assert.equal(response.status,409)
+  assert.equal((await response.json()).code,"responsible_assignment_unknown")
+  assert.equal(signal.aborted,true)
+  complete({data:null,error:null})
+  await new Promise(setImmediate)
+  assert.equal(f.calls.filter(x=>x[1]==="upt_admin_set_responsible_assignment").length,1)
  }
 })
 test("Maker portal mode, God Mode cookie, return path and signed logout preserve ownership",async()=>{

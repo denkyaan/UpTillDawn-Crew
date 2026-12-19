@@ -36,8 +36,8 @@ function capacity(fd:FormData){
 
 async function syncFutureEvents(s:Awaited<ReturnType<typeof createClient>>){
   return syncFutureWorkplaceCatalog(signal=>s.from('events').select('id',{count:'exact'})
-    .neq('status','archived').gte('end_at',new Date().toISOString()).abortSignal(signal),
-   (event,signal)=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:event}).abortSignal(signal))
+    .neq('status','archived').gte('end_at',new Date().toISOString()).retry(false).abortSignal(signal),
+   (event,signal)=>s.rpc('upt_sync_workplace_catalog_to_event',{p_event:event}).retry(false).abortSignal(signal))
 }
 
 async function finishCatalogSave(s:Awaited<ReturnType<typeof createClient>>,retry=false){

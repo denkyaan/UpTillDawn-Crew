@@ -202,7 +202,7 @@ export async function nativeCatalogActionResponse(
    if(!setupComplete)return Response.json({
     redirect:eventWorkplaceRecoveryPath(args[0].get("event_workspace"),eventId,true)
    },{headers:noStore})
-  }else if(command.post==="sync-future")return nativeCatalogSyncResponse(db,false)
+  }else if(command.post==="sync-future")return nativeCatalogSyncResponse(db,false,request.signal)
   return Response.json({value:encode(newConfiguration?{saved:true}:undefined,new FormData()),refresh:true},{headers:noStore})
  }catch(error){
   if(error instanceof EventTemplateFormError||error instanceof EventCreateFormError)return Response.json({value:encode({code:error.code},new FormData()),refresh:false},{headers:noStore})

@@ -29,12 +29,37 @@ test('complete, empty and invalid scoped listings are distinct; valid duplicate 
  assert.equal(await syncFutureWorkplaceCatalog(async()=>({...complete,data:[] ,count:0}),sync),'complete')
  assert.equal(await syncFutureWorkplaceCatalog(async()=>({data:null,error:{message:'unavailable'}}),sync),'incomplete')
  assert.deepEqual(calls,[])
- assert.equal(await syncFutureWorkplaceCatalog(async()=>({...complete,data:[{id:event},{id:event},{id:other}],count:3}),sync),'complete')
+ assert.equal(await syncFutureWorkplaceCatalog(async()=>({...complete,data:[{id:event},{id:event},{id:other}],count:3}),sync),'incomplete')
  assert.deepEqual(calls,[event,other])
  assert.equal(await syncFutureWorkplaceCatalog(async()=>({...complete,data:[{id:event},{id:'invalid'}]}),sync),'incomplete')
  assert.deepEqual(calls,[event,other,event])
  assert.equal(await syncFutureWorkplaceCatalog(async()=>({...complete,data:[{id:other}]}),sync),'incomplete')
  assert.deepEqual(calls,[event,other,event,other])
+})
+test('a repeated event ID cannot certify completion for all future events',async()=>{
+ const seen=[]
+ const result=await syncFutureWorkplaceCatalog(async()=>({data:[{id:event},{id:event}],count:2,error:null}),async id=>{seen.push(id);return ok})
+ assert.equal(result,'incomplete')
+ assert.deepEqual(seen,[event])
+})
+test('legacy single-event setup cancels a lost response and never replays automatically',async t=>{
+ const {tryEventWorkplaceSetup}=await import('../lib/events/workplace-setup.ts')
+ t.mock.timers.enable({apis:['setTimeout']})
+ const retries=[]
+ let signal,writes=0,finish
+ const pending=Object.assign(new Promise(resolve=>{finish=resolve}),{
+  retry(enabled){retries.push(enabled);return this},
+  abortSignal(active){signal=active;return this},
+ })
+ const result=tryEventWorkplaceSetup(()=>{writes++;return pending})
+ await Promise.resolve()
+ assert.deepEqual(retries,[false])
+ assert.ok(signal instanceof AbortSignal)
+ t.mock.timers.tick(5000)
+ assert.equal(await result,false)
+ assert.equal(signal.aborted,true)
+ finish(ok)
+ assert.equal(writes,1)
 })
 test('an unconfirmed event count or sync receipt cannot report fully synchronized',async()=>{
  const good={data:{workplaces:0,items:0},error:null}
@@ -59,6 +84,19 @@ test('follow-up stays bounded when a scoped event stalls; independent confirmed 
  assert.equal(result,'incomplete')
  assert.deepEqual(calls,[event,other])
  assert.equal(signals[0].aborted,true)
+})
+test('closing a future-workplace sync stops active requests without starting the remaining events',async()=>{
+ const parent=new AbortController(),started=[]
+ const upcoming={data:[1,2,3,4,5].map(n=>({id:id(n)})),error:null,count:5}
+ const result=syncFutureWorkplaceCatalog(async()=>upcoming,(key,signal)=>{
+  started.push([key,signal]);return new Promise(()=>{})
+ },undefined,parent.signal)
+ await new Promise(setImmediate)
+ assert.equal(started.length,3)
+ parent.abort()
+ assert.equal(await result,'incomplete')
+ assert.ok(started.every(([,signal])=>signal.aborted))
+ assert.deepEqual(started.map(([key])=>key),[id(1),id(2),id(3)])
 })
 function fixture(t,state){
  const calls=[],paths=[],notices=[]

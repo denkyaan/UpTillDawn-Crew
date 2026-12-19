@@ -106,11 +106,20 @@ async function assignCrewShift(fd:FormData,db:NativeAdminActionDb,signal:AbortSi
   p_start:start,p_end:end,p_overlap_allowed:fd.get("overlap_allowed")==="on",p_shift_kind:kind
  }),"created",signal)
 }
-async function setResponsible(fd:FormData,db:NativeAdminActionDb,assign:boolean){
+async function setResponsible(fd:FormData,db:NativeAdminActionDb,assign:boolean,parent:AbortSignal){
  const workplace=uuid(fd.get("workplace_id")),user=uuid(fd.get("user_id"))
- await confirmResponsibleAssignment(()=>db.rpc("upt_admin_set_responsible_assignment",{
-  p_workplace:workplace,p_user:user,p_assign:assign,
- }))
+ await confirmResponsibleAssignment(signal=>{
+  const pending=db.rpc("upt_admin_set_responsible_assignment",{
+   p_workplace:workplace,p_user:user,p_assign:assign,
+  })
+  type Operation=typeof pending&{
+   retry?:(enabled:boolean)=>Operation
+   abortSignal?:(active:AbortSignal)=>Operation
+  }
+  const action=pending as Operation
+  const once=action.retry?.(false)??action
+  return once.abortSignal?.(signal)??once
+ },undefined,parent)
 }
 export async function megaCrewEventResponse(
  req:Request,db:NativeAdminActionDb,selected:MegaCrewEventId
@@ -169,8 +178,8 @@ export async function megaCrewEventResponse(
     if(!result.confirmed)return capacityActionFailure(result.error)??fail()
     return done({saved:true})
    }
-   case "assignResponsible":await setResponsible(fd,client,true);return done({saved:true})
-   case "demoteResponsibleToStaff":await setResponsible(fd,client,false);return done({saved:true})
+   case "assignResponsible":await setResponsible(fd,client,true,req.signal);return done({saved:true})
+   case "demoteResponsibleToStaff":await setResponsible(fd,client,false,req.signal);return done({saved:true})
    default:return failure(404,"unknown_action")
   }
   return done()
