@@ -11,7 +11,7 @@ import {parseInvoiceLineForm} from "../../../lib/administration/invoice-line-for
 // settlement, reminder approvals, and signed storage attachments. The QA public
 // worker retains writes=false until explicit acceptance of every action.
 import {financialAmountCents,totalFinancialCents,reconcileFinanceInvoice} from "../../../lib/administration/finance-reconciliation.ts"
-import {confirmPaymentReminder,eligiblePaymentReminder,nextPaymentReminderNumber,overdueCustomerInvoice,validReminderRecipient} from "../../../lib/administration/payment-reminder-draft.ts"
+import {confirmPaymentReminder,eligiblePaymentReminder,readNextPaymentReminder,overdueCustomerInvoice,validReminderRecipient} from "../../../lib/administration/payment-reminder-draft.ts"
 import {safeUploadName,validateUploadSecurity} from "../../../lib/upload-security.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,approvedAdmin,uuid,redirect,failure,done,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
@@ -274,25 +274,25 @@ export async function finalFinanceResponse(
     if(!validReminderRecipient(recipient)||
       !subject||subject.length>200||!body||body.length>10000)return error()
     await remindable(client,doc,req.signal)
-    const {data,error:lookupError}=await client.from("admin_payment_reminders")
+    const next=await readNextPaymentReminder(signal=>client.from("admin_payment_reminders")
      .select("reminder_number").eq("document_id",doc).order("reminder_number",{ascending:false}).limit(1)
-    if(lookupError)return error()
-    const next=nextPaymentReminderNumber(data)
+     .retry(false).abortSignal(signal),req.signal)
+    if(next===null)return redirect(location+"?reminderUnconfirmed=1")
     if(next===undefined)return error()
     const id=crypto.randomUUID()
-    return reminderResult(await confirmPaymentReminder(id,false,()=>client.from("admin_payment_reminders").insert({
+    return reminderResult(await confirmPaymentReminder(id,false,signal=>client.from("admin_payment_reminders").insert({
      id,document_id:doc,reminder_number:next,recipient_email:recipient,
      subject,body,status:"draft"
-    }).select("id")))
+    }).select("id").retry(false).abortSignal(signal),req.signal))
    }
    case "editPaymentReminderDraft":{
     const id=uuid(fd.get("reminder_id")),version=revision(fd)
     const recipient=str(fd,"recipient_email"),subject=str(fd,"subject"),body=str(fd,"body")
     if(recipient.length>320||!email.test(recipient)||!subject||subject.length>200||
       !body||body.length>10000)return error()
-    return reminderResult(await confirmPaymentReminder(id,true,()=>client.from("admin_payment_reminders")
+    return reminderResult(await confirmPaymentReminder(id,true,signal=>client.from("admin_payment_reminders")
      .update({recipient_email:recipient,subject,body})
-     .eq("id",id).eq("status","draft").eq("revision",version).select("id")))
+     .eq("id",id).eq("status","draft").eq("revision",version).select("id").retry(false).abortSignal(signal),req.signal))
    }
    case "updatePaymentReminder":{
     await access(client,actor,true)
@@ -308,8 +308,8 @@ export async function finalFinanceResponse(
     const patch=status==="approved"?{
      status,approved_by:actor.id,approved_at:new Date().toISOString()
     }:{status}
-    return reminderResult(await confirmPaymentReminder(id,true,()=>client.from("admin_payment_reminders").update(patch)
-     .eq("id",id).eq("status","draft").eq("revision",version).select("id")))
+    return reminderResult(await confirmPaymentReminder(id,true,signal=>client.from("admin_payment_reminders").update(patch)
+     .eq("id",id).eq("status","draft").eq("revision",version).select("id").retry(false).abortSignal(signal),req.signal))
    }
    case "recordFinancialPayment":{
     const doc=uuid(fd.get("document_id")),payment=uuid(fd.get("payment_id"))

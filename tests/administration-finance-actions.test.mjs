@@ -117,11 +117,15 @@ function reminderDatabase(){
     retry:active=>{assert.equal(active,false);return query},
     abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return query},
     eq:(key,value)=>{filters.push([key,value]);return query},
-    select:()=>patch?Promise.resolve().then(()=>{
-     if(!filters.every(([key,value])=>row[key]===value))return {data:[],error:null}
-     Object.assign(row,patch,{revision:row.revision+1})
-     return {data:[{id:row.id}],error:null}
-    }):query,
+    select:()=>query,
+    then(resolve,reject){
+     return Promise.resolve().then(()=>{
+      assert.ok(patch,'Expected a reminder update')
+      if(!filters.every(([key,value])=>row[key]===value))return {data:[],error:null}
+      Object.assign(row,patch,{revision:row.revision+1})
+      return {data:[{id:row.id}],error:null}
+     }).then(resolve,reject)
+    },
     maybeSingle:async()=>table==='admin_payment_reminders'
      ?{data:filters.every(([key,value])=>row[key]===value)?{document_id:invoiceId}:null,error:null}
      :{data:{kind:'sales_invoice',status:'approved',due_date:'2026-11-01',gross_amount:100},error:null},

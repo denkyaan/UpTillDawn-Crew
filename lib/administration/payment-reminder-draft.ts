@@ -14,11 +14,25 @@ export function nextPaymentReminderNumber(rows: unknown): number | undefined {
   if(typeof n==='number'&&Number.isInteger(n)&&n>=1&&n<9)return n+1
 }
 
+/** An incomplete history cannot assign the next sequential draft number. */
+export async function readNextPaymentReminder(
+ read:(signal:AbortSignal)=>PromiseLike<{data?:unknown;error?:unknown}>,
+ parent?:AbortSignal,timeoutMs=5000,
+):Promise<number|null|undefined>{
+ try{
+  return await withRequestDeadline(timeoutMs,async signal=>{
+   const reply=await read(signal)
+   signal.throwIfAborted()
+   return reply?.error===null?nextPaymentReminderNumber(reply.data):null
+  },parent)
+ }catch{return null}
+}
+
 export async function confirmPaymentReminder(
-  id:string, revisionChecked:boolean, write:()=>PromiseLike<{data?:unknown;error?:unknown}>
+  id:string, revisionChecked:boolean, write:(signal:AbortSignal)=>PromiseLike<{data?:unknown;error?:unknown}>, parent?:AbortSignal
 ) {
   try {
-    const reply=await withRequestDeadline(8000,write)
+    const reply=await withRequestDeadline(8000,write,parent)
     if(reply?.error===null&&Array.isArray(reply.data)){
       if(reply.data.length===1&&reply.data[0]?.id===id)return 'saved'
       if(revisionChecked&&reply.data.length===0)return 'conflict'

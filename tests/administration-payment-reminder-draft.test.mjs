@@ -59,3 +59,20 @@ test('reminder deadline reports uncertainty once, even if a later exact receipt 
  await Promise.resolve()
  assert.equal(runs,1)
 })
+
+test('reminder number lookup distinguishes a stalled or failed read from a verified history',async()=>{
+ const {readNextPaymentReminder}=await import('../lib/administration/payment-reminder-draft.ts')
+ let calls=0, signal
+ const stalled=await readNextPaymentReminder(transport=>{
+  calls++
+  signal=transport
+  return new Promise(()=>{})
+ },undefined,6)
+ assert.equal(stalled,null)
+ assert.equal(calls,1)
+ assert.equal(signal.aborted,true)
+ assert.equal(await readNextPaymentReminder(async()=>({data:[],error:{code:'fixture_read_failed'}})),null)
+ assert.equal(await readNextPaymentReminder(async()=>({data:[],error:null})),1)
+ assert.equal(await readNextPaymentReminder(async()=>({data:[{reminder_number:4}],error:null})),5)
+ assert.equal(await readNextPaymentReminder(async()=>({data:[{reminder_number:9}],error:null})),undefined)
+})

@@ -7,7 +7,7 @@ const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,doc,party,event,line,payment]=Array.from({length:6},(_,i)=>key(i+1))
 const base='/admin/management/finance'
 const origin='https://fixture.invalid'
-function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowId=doc,settlementRowId=invoiceRowId,eventRowId=event,terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,reminderHistory=[],admin=true,failEventRead=false}={}){
+function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowId=doc,settlementRowId=invoiceRowId,eventRowId=event,terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,reminderHistory=[],readReminderHistory=null,admin=true,failEventRead=false}={}){
  const changes=[],reads=[],pendingPayments=[...paymentReads]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -50,9 +50,11 @@ function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowI
       return Promise.resolve(typeof writeResult==='function'?writeResult({action,table,payload,filters,signal:writeSignal,retryEnabled}):writeResult).then(resolve,reject)
      }
      reads.push([table,filters])
+     if(table==='admin_payment_reminders'&&readReminderHistory)
+      return Promise.resolve(readReminderHistory(writeSignal,retryEnabled)).then(resolve,reject)
      const data=table==='admin_payment_reminders'?reminderHistory:table==='admin_financial_payments'?payments:
       table==='admin_financial_documents'&&select==='gross_amount'?[{gross_amount:credited}]:[]
-     return Promise.resolve({data,count:table==='admin_financial_payments'?paymentCount:data.length,error:null}).then(resolve,reject)
+     return Promise.resolve({data,count:table==='admin_financial_payments'?paymentCount:data?.length??null,error:null}).then(resolve,reject)
     }
    };return q
   }
@@ -101,7 +103,11 @@ test('invoice line removal uses both line and draft document, never an issued in
 
 test('an overdue reminder stays a draft and incomplete or fully credited balances prevent drafting',async()=>{
  const fields={document_id:doc,recipient_email:'fixture@example.invalid',subject:'Fixture reminder',body:'Review the outstanding invoice.'}
- const f=fixture({status:'issued',dueDate:'2020-03-29',writeResult:({payload})=>({data:[{id:payload.id}],error:null})})
+ const f=fixture({status:'issued',dueDate:'2020-03-29',writeResult:({payload,signal,retryEnabled})=>{
+  assert.ok(signal instanceof AbortSignal)
+  assert.equal(retryEnabled,false)
+  return {data:[{id:payload.id}],error:null}
+ }})
  assert.deepEqual(await run(f,'createPaymentReminder',fields),{redirect:base})
  const id=f.changes[0]?.[2].id
  assert.match(id,/^[a-f0-9-]{36}$/i)
@@ -111,6 +117,30 @@ test('an overdue reminder stays a draft and incomplete or fully credited balance
   assert.deepEqual(await run(rejected,'createPaymentReminder',fields),{redirect:base+'?error=1'})
   assert.deepEqual(rejected.changes,[])
  }
+})
+
+test('cancelled reminder-history read does not hang or start a draft write',async()=>{
+ const cancel=new AbortController()
+ const fields={document_id:doc,recipient_email:'fixture@example.invalid',subject:'Fixture reminder',body:'Review the outstanding invoice.'}
+ let capturedRetry, readSignal, release, enter
+ const entered=new Promise(resolve=>{enter=resolve})
+ const f=fixture({status:'issued',dueDate:'2020-03-29',readReminderHistory:(signal,retry)=>{
+  readSignal=signal
+  capturedRetry=retry
+  return new Promise(resolve=>{release=resolve;enter();cancel.abort()})
+ }})
+ const reviewing=run(f,'createPaymentReminder',fields,200,cancel.signal)
+ await entered
+ const result=await Promise.race([
+  reviewing,
+  new Promise(resolve=>setTimeout(()=>resolve('hung'),80)),
+ ])
+ release?.({data:[],error:null})
+ assert.notEqual(result,'hung','cancelled history must resolve before its transport does')
+ assert.equal(readSignal?.aborted,true)
+ assert.equal(capturedRetry,false)
+ assert.deepEqual(result,{redirect:base+'?reminderUnconfirmed=1'})
+ assert.deepEqual(f.changes,[])
 })
 
 test('finance contact uses normalized account and address fields, with no write for invalid terms',async()=>{
