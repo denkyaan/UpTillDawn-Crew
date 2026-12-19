@@ -7,6 +7,7 @@ import ts from 'typescript'
 import {createElement} from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
 import * as observations from '../lib/admin-dashboard-observations.ts'
+import {dashboardTimestamp} from '../lib/admin-dashboard-timing.ts'
 
 const require=createRequire(import.meta.url)
 function moduleAt(file,stubs={}){
@@ -51,7 +52,7 @@ async function render(overrides={},office=false,signal=AbortSignal.timeout(15000
   '@/lib/request-deadline':{withRequestDeadline:(_,load)=>load(AbortSignal.timeout(3500))},
   '@/lib/admin-dashboard-workspace':workspace,
   '@/lib/events/event-command-navigation':{eventCommandPath:(portal,id)=>'/'+portal+'/events/'+id},
-  '@/lib/admin-dashboard-timing':{dashboardTimestamp:()=>performance.now()},
+  '@/lib/admin-dashboard-timing':{dashboardTimestamp},
   '@/lib/admin-dashboard-query-observations':moduleAt('lib/admin-dashboard-query-observations.ts'),
   '@/lib/admin-dashboard-observations':observations,
   'next/navigation':{redirect:()=>{throw Error('unexpected redirect')}},
@@ -148,4 +149,13 @@ test('a non-cooperative primary read cannot suppress confirmed events and action
  assert.match(html,/Open taaktoewijzingen: status niet beschikbaar/)
  assert.match(html,/data-admin-overview-partial/)
  assert.doesNotMatch(html,/Geen directe acties vereist/)
+})
+
+test('dashboard durations do not go negative on a wall clock correction',t=>{
+ t.mock.timers.enable({apis:['Date'],now:1_000_000})
+ const first=dashboardTimestamp()
+ t.mock.timers.setTime(1)
+ const second=dashboardTimestamp()
+ assert.ok(Number.isFinite(first)&&Number.isFinite(second))
+ assert.ok(second>=first,'dashboard duration must use a monotonic clock')
 })

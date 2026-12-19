@@ -131,3 +131,25 @@ test('cancelled push configuration cannot return a late key or a fake zero',asyn
  await Promise.resolve()
  assert.equal(requests.length,2)
 })
+
+test('Next push config recovers when the signed session stalls, without reading key or badge',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const identity=Promise.withResolvers(),lookups=[]
+ const request=new Request("https://fixture.invalid/api/push/config")
+ globalThis.__pushCountFixture={actor:identity.promise,db:{async rpc(name){lookups.push(name);return reportedData(null)}}}
+ const pending=next(request)
+ let observed
+ void pending.then(response=>{observed=response})
+ try{
+  await new Promise(setImmediate)
+  t.mock.timers.tick(4500)
+  await new Promise(setImmediate)
+  assert.equal(observed?.status,503)
+  assert.equal(observed.headers.get('cache-control'),'no-store')
+ }finally{
+  identity.resolve({id:'synthetic'})
+  await pending
+  delete globalThis.__pushCountFixture
+ }
+ assert.deepEqual(lookups,[])
+})

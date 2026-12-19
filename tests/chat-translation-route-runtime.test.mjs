@@ -73,3 +73,29 @@ for(const runtime of ['Main','Next']){
   assert.deepEqual(await retried.json(),{translated:'Nieuwe test'})
  })
 }
+
+test('Next no longer reads chat text or starts translation after the signed session deadline',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const identity=Promise.withResolvers()
+ let providers=0
+ globalThis.__translationFixture={user:identity.promise,ai:{run(){providers++;return {response:'Late answer'}}}}
+ const request=translatedRequest()
+ const pending=POST(request)
+ let observed
+ void pending.then(response=>{observed=response})
+ try{
+  await new Promise(setImmediate)
+  t.mock.timers.tick(4500)
+  await new Promise(setImmediate)
+  assert.equal(observed?.status,503)
+  assert.equal(observed.headers.get('cache-control'),'no-store')
+  assert.equal(request.bodyUsed,false)
+  assert.equal(providers,0)
+ }finally{
+  identity.resolve({id:'synthetic'})
+  await pending
+  delete globalThis.__translationFixture
+ }
+ assert.equal(request.bodyUsed,false)
+ assert.equal(providers,0)
+})

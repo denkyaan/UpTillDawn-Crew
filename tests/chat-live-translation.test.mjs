@@ -11,7 +11,7 @@ test('chat translation falls back to authenticated Workers AI',async()=>{
 
   assert.match(client,/fetch\('\/api\/translate-chat'/)
   assert.match(client,/Fall back to the authenticated Workers AI endpoint/)
-  assert.match(route,/await getCurrentUser\(\)/)
+  assert.match(route,/await withRequestDeadline\(4500,\(\)=>getCurrentUser\(\),request.signal\)/)
   assert.match(route,/readStrictJson\(request,8192\)/)
   assert.doesNotMatch(route,/client\.auth\.getUser\(\)/)
   assert.match(route,/getCloudflareContext\(\)\.env/)

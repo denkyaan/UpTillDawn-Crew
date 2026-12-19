@@ -18,7 +18,10 @@ export async function POST(request:Request){
   }
 
   // Verified, approved, non-blocked session: a Supabase login alone is not access.
-  const user=await getCurrentUser()
+  let user:Awaited<ReturnType<typeof getCurrentUser>>
+  try{user=await withRequestDeadline(4500,()=>getCurrentUser(),request.signal)}catch{
+    return Response.json({error:"Aanmelden is tijdelijk niet beschikbaar."},{status:503,headers:{"Cache-Control":"no-store"}})
+  }
   if(!user)return Response.json({error:'Aanmelden vereist.'},{status:401})
 
   let body:unknown

@@ -80,3 +80,29 @@ for(const runtime of ['Main','Next']){
   }
  })
 }
+
+test('leaving Next notification settings stops both signed subscription actions before reading or writing',async()=>{
+ for(const [method,handler] of [['POST',next],['DELETE',removeNext]]){
+  const cancellation=new AbortController(),identity=Promise.withResolvers(),lookups=[]
+  const req=new Request('http://127.0.0.1/api/push/subscription',{
+   method,headers:{'Content-Type':'application/json'},body:JSON.stringify(fixture),signal:cancellation.signal,
+  })
+  globalThis.__pushReceiptFixture={actor:identity.promise,db:{async rpc(name){lookups.push(name);return {data:id,error:null}}}}
+  const pending=handler(req)
+  let observed
+  void pending.then(response=>{observed=response})
+  try{
+   await new Promise(setImmediate)
+   cancellation.abort()
+   await new Promise(setImmediate)
+   assert.equal(observed?.status,503)
+   assert.equal(observed.headers.get('cache-control'),'no-store')
+   assert.equal(req.bodyUsed,false)
+  }finally{
+   identity.resolve({id:'synthetic'})
+   await pending
+   delete globalThis.__pushReceiptFixture
+  }
+  assert.deepEqual(lookups,[])
+ }
+})

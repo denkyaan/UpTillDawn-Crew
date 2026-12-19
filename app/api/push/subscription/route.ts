@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "@/lib/request-deadline"
 import { z } from "zod"
 import { createClient } from "@/lib/supabase/crew-server"
 import { getCurrentUser } from "@/lib/actions/auth"
@@ -25,7 +26,7 @@ function crossSite(request:Request){
 export async function POST(request:Request){
   if(crossSite(request))return Response.json({error:"Ongeldige oorsprong."},{status:403})
   let user:Awaited<ReturnType<typeof getCurrentUser>>
-  try{user=await getCurrentUser()}catch{
+  try{user=await withRequestDeadline(4500,()=>getCurrentUser(),request.signal)}catch{
     return Response.json({error:"Aanmelden is tijdelijk niet beschikbaar."},{status:503,headers:{"Cache-Control":"no-store"}})
   }
   if(!user)return Response.json({error:"Aanmelden vereist."},{status:401})
@@ -57,7 +58,7 @@ export async function POST(request:Request){
 export async function DELETE(request:Request){
   if(crossSite(request))return Response.json({error:"Ongeldige oorsprong."},{status:403})
   let user:Awaited<ReturnType<typeof getCurrentUser>>
-  try{user=await getCurrentUser()}catch{
+  try{user=await withRequestDeadline(4500,()=>getCurrentUser(),request.signal)}catch{
     return Response.json({error:"Aanmelden is tijdelijk niet beschikbaar."},{status:503,headers:{"Cache-Control":"no-store"}})
   }
   if(!user)return Response.json({error:"Aanmelden vereist."},{status:401})
