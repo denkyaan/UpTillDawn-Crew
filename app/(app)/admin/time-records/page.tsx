@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
+import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from '@/lib/request-deadline'
 import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/crew-server'
@@ -51,33 +52,37 @@ export default async function Page({searchParams,returnHref='/admin/time-records
     return path+(search?'?'+search:'')
   }
   const now=new Date().getTime()
+  const read=<T,>(load:()=>CancellableQuery<T>)=>
+    withRequestDeadline(4200,signal=>requestQueryOnce(load(),signal)).catch(()=>null)
   const [sessionResult,correctionResult]=await Promise.all([
-    s.from('work_sessions').select('id,user_id,event_id,shift_id,started_at,ended_at',{count:'exact'})
-      .order('started_at',{ascending:false}).order('id',{ascending:false}).range(fromSession,fromSession+PAGE_SIZE-1),
-    s.from('time_corrections').select('id,user_id,field_name,original_value,corrected_value,reason,corrected_at',{count:'exact'})
-      .order('corrected_at',{ascending:false}).order('id',{ascending:false}).range(fromAudit,fromAudit+PAGE_SIZE-1),
+    read(()=>s.from('work_sessions').select('id,user_id,event_id,shift_id,started_at,ended_at',{count:'exact'})
+      .order('started_at',{ascending:false}).order('id',{ascending:false}).range(fromSession,fromSession+PAGE_SIZE-1)),
+    read(()=>s.from('time_corrections').select('id,user_id,field_name,original_value,corrected_value,reason,corrected_at',{count:'exact'})
+      .order('corrected_at',{ascending:false}).order('id',{ascending:false}).range(fromAudit,fromAudit+PAGE_SIZE-1)),
   ])
-  const sessionsOk=!sessionResult.error&&verifiedPage(sessionResult.data,sessionResult.count,fromSession)
-  const correctionsOk=!correctionResult.error&&verifiedPage(correctionResult.data,correctionResult.count,fromAudit)
+  const sessionsOk=sessionResult!==null&&!sessionResult.error&&verifiedPage(sessionResult.data,sessionResult.count,fromSession)
+  const correctionsOk=correctionResult!==null&&!correctionResult.error&&verifiedPage(correctionResult.data,correctionResult.count,fromAudit)
   const sessions=sessionsOk?(sessionResult.data??[]):[]
   const corrections=correctionsOk?(correctionResult.data??[]):[]
   const sessionIds=sessions.map(session=>session.id)
   const shiftIds=[...new Set(sessions.map(session=>session.shift_id).filter((id):id is string=>Boolean(id)))]
   const userIds=[...new Set([...sessions,...corrections].map(row=>row.user_id))]
   const eventIds=[...new Set(sessions.map(session=>session.event_id))]
-  const [{data:breaks,error:breaksError},{data:shifts,error:shiftsError},{data:people,error:peopleError},{data:events,error:eventsError}]=await Promise.all([
-    sessionIds.length?readCompleteRowPages((from,to)=>s.from('break_sessions').select('id,work_session_id,user_id,started_at,ended_at',{count:'exact'})
-      .in('work_session_id',sessionIds).order('id').range(from,to),row=>row.id)
-      .then(data=>({data,error:false}),()=>({data:[],error:true})):Promise.resolve({data:[],error:false}),
-    shiftIds.length?s.from('shifts').select('id,scheduled_start,scheduled_end').in('id',shiftIds):Promise.resolve({data:[],error:null}),
-    userIds.length?s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').in('id',userIds):Promise.resolve({data:[],error:null}),
-    eventIds.length?s.from('events').select('id,name').in('id',eventIds):Promise.resolve({data:[],error:null}),
+  const empty={data:[],error:null}
+  const [breaks,shiftResult,peopleResult,eventResult]=await Promise.all([
+    sessionIds.length?withRequestDeadline(4200,signal=>readCompleteRowPages((from,to)=>requestQueryOnce(
+      s.from('break_sessions').select('id,work_session_id,user_id,started_at,ended_at',{count:'exact'})
+        .in('work_session_id',sessionIds).order('id').range(from,to),signal),row=>row?.id,'time_correction_breaks_unavailable',signal))
+      .catch(()=>null):[],
+    shiftIds.length?read(()=>s.from('shifts').select('id,scheduled_start,scheduled_end').in('id',shiftIds)):empty,
+    userIds.length?read(()=>s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').in('id',userIds)):empty,
+    eventIds.length?read(()=>s.from('events').select('id,name').in('id',eventIds)):empty,
   ])
-  const sessionsUnavailable=!sessionsOk||breaksError||shiftsError||peopleError||eventsError
-  const auditUnavailable=!correctionsOk||peopleError
-  const name=(id:string)=>people?.find(person=>person.id===id)?.full_name||text('Personeelslid')
+  const sessionsUnavailable=!sessionsOk||breaks===null||!shiftResult||shiftResult.error||!peopleResult||peopleResult.error||!eventResult||eventResult.error
+  const auditUnavailable=!correctionsOk||!peopleResult||peopleResult.error
+  const name=(id:string)=>peopleResult?.data?.find(person=>person.id===id)?.full_name||text('Personeelslid')
   const fieldName=(value:string)=>value==='started_at'?text('Starttijd'):value==='ended_at'?text('Eindtijd'):value
-  const eventName=(id:string)=>events?.find(event=>event.id===id)?.name||text('Evenement')
+  const eventName=(id:string)=>eventResult?.data?.find(event=>event.id===id)?.name||text('Evenement')
   const failure=(value:string)=><div role="alert" className="space-y-2"><p>{text(value)}</p><a className="inline-block rounded-lg border px-3 py-2" href={href()}>{text('Opnieuw proberen')}</a></div>
   const pager=(page:number,total:number,link:(page:number)=>string,label:string)=>page>1||page*PAGE_SIZE<total
     ?<nav aria-label={label} className="flex items-center justify-between gap-3">
@@ -99,7 +104,7 @@ export default async function Page({searchParams,returnHref='/admin/time-records
       {sessionsUnavailable?failure(sessionsOk?'Tijdregistraties konden niet volledig worden geladen.':'Tijdregistraties konden niet worden geladen.'):<>
       {sessions.map(session => {
         const ownBreaks=(breaks||[]).filter(pause=>pause.work_session_id===session.id)
-        const shift=shifts?.find(row=>row.id===session.shift_id)
+        const shift=shiftResult?.data?.find(row=>row.id===session.shift_id)
         const end=session.ended_at?Date.parse(session.ended_at):now
         const gross=Math.max(0,Math.floor((end-Date.parse(session.started_at))/1000))
         const pauseSeconds=ownBreaks.reduce((total,pause)=>total+Math.max(0,Math.floor(((pause.ended_at?Date.parse(pause.ended_at):now)-Date.parse(pause.started_at))/1000)),0)
@@ -117,14 +122,14 @@ export default async function Page({searchParams,returnHref='/admin/time-records
         </article>
       })}
       {!sessions.length&&<p className="rounded-xl border p-4 text-muted-foreground">Nog geen tijdregistraties.</p>}
-      {pager(sessionPage,sessionResult.count??0,page=>href(page),recordsLabel)}
+      {pager(sessionPage,sessionResult?.count??0,page=>href(page),recordsLabel)}
       </>}
     </section>
     <section aria-label={auditLabel} className="space-y-2">
       <h2 className="text-xl font-bold">Recente correctiegeschiedenis</h2>
       {auditUnavailable?failure('Tijdregistraties konden niet volledig worden geladen.'):<>
       {corrections.map(correction => <article key={correction.id} className="rounded-xl border p-3 text-sm"><p className="font-semibold">{name(correction.user_id)} · {fieldName(correction.field_name)}</p><p>{format(correction.original_value)} → {format(correction.corrected_value)}</p><p className="text-muted-foreground">{correction.reason} · {format(correction.corrected_at)}</p></article>)}
-      {pager(auditPage,correctionResult.count??0,page=>href(sessionPage,page),auditLabel)}
+      {pager(auditPage,correctionResult?.count??0,page=>href(sessionPage,page),auditLabel)}
       </>}
     </section>
   </main>
