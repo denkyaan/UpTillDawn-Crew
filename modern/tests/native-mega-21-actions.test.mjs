@@ -959,3 +959,28 @@ test('an interrupted legacy role save is reported once, without retry or refresh
   assert.equal(f.calls.filter(call=>call[1]===mutation).length,1)
  }finally{release.resolve({data:null,error:null})}
 })
+
+test("Main stock receipt stops on loss of its confirmation without posting the batch twice",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const [name,fields,rpc]=people[4]
+ const f=fixture(),original=f.db.rpc
+ let release,signal
+ f.db.rpc=(operation,args)=>{
+  if(operation!==rpc)return original(operation,args)
+  f.calls.push(["rpc",operation,args])
+  const q={retry(enabled){assert.equal(enabled,false);return q},abortSignal(active){signal=active;return q},
+   then(resolve,reject){return new Promise(done=>{release=done}).then(resolve,reject)}}
+  return q
+ }
+ const result=megaPeopleResponse(request(name,fields),f.db,id(name))
+ await new Promise(setImmediate)
+ assert.ok(signal instanceof AbortSignal)
+ t.mock.timers.tick(6000)
+ const body=await (await result).json()
+ assert.deepEqual(decode(body.value,new FormData()),{ok:false,count:0,code:"unknown"})
+ assert.equal(body.refresh,false)
+ assert.equal(signal.aborted,true)
+ release({data:1,error:null})
+ await new Promise(setImmediate)
+ assert.equal(f.calls.filter(([,operation])=>operation===rpc).length,1)
+})

@@ -27,6 +27,15 @@ export function batchWriteOutcome(data:unknown,error:unknown,expected:number):Bu
  return state('unknown')
 }
 
+/** A missing acknowledgement does not prove a rolled-back stock booking.
+ * Make one cancellable attempt; only the separate read-only proof can confirm it afterward. */
+export async function confirmInventoryBatchPost(expected:number,write:()=>Read,signal?:AbortSignal):Promise<BulkReceiptState>{
+ try{
+  const {data,error}=await withRequestDeadline(6000,attempt=>singleInventoryProofRead(write(),attempt),signal)
+  return batchWriteOutcome(data,error,expected)
+ }catch{return state('unknown')}
+}
+
 export async function inspectInventoryBatch(
  request:string,document:string,rows:readonly Row[],actor:string,
  readLines:(ids:string[],document:string,signal:AbortSignal)=>PromiseLike<Result>,

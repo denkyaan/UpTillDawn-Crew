@@ -4,7 +4,7 @@ import {registerHooks} from 'node:module'
 import {inventoryBatchRowRequest} from '../lib/administration/inventory-batch-outcome.ts'
 
 const id=n=>`11111111-1111-4111-8111-${String(n).padStart(12,'0')}`
-test('Next inventory action inspects the exact prior batch instead of booking again',async()=>{
+test('Next inventory action inspects the exact prior batch instead of booking again',async t=>{
  const actionUrl=new URL('../lib/actions/admin-inventory-batch.ts',import.meta.url)
  const lib=new URL('../lib/',import.meta.url)
  const bridge=source=>({url:'data:text/javascript,'+encodeURIComponent(source),shortCircuit:true})
@@ -73,5 +73,26 @@ test('Next inventory action inspects the exact prior batch instead of booking ag
   unconfirmed.delete('confirm')
   for(const form of [untrusted,unconfirmed])assert.deepEqual(await action({},form),{ok:false,count:0,code:'invalid'})
   assert.equal(dbWrites,3)
+
+  t.mock.timers.enable({apis:['setTimeout']})
+  let signal,release,attempts=0
+  db.rpc=(name,args)=>{
+   assert.equal(name,'upt_admin_receive_inventory_batch')
+   assert.equal(args.p_request,request)
+   attempts++
+   const q={retry(enabled){assert.equal(enabled,false);return q},abortSignal(next){signal=next;return q},
+    then(resolve,reject){return new Promise(done=>{release=done}).then(resolve,reject)}}
+   return q
+  }
+  const outstanding=action({},fields())
+  await new Promise(setImmediate)
+  assert.ok(signal instanceof AbortSignal)
+  t.mock.timers.tick(6000)
+  assert.deepEqual(await outstanding,{ok:false,count:0,code:'unknown'})
+  assert.equal(signal.aborted,true)
+  release({data:1,error:null})
+  await new Promise(setImmediate)
+  assert.equal(attempts,1)
+  assert.equal(globalThis.__stock.refresh,2)
  }finally{delete globalThis.__stock}
 })

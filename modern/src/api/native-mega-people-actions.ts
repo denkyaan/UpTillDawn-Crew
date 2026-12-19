@@ -4,7 +4,7 @@ import {portalRoleWriteReceipt} from '../../../lib/portal-role-write-receipt.ts'
 // Wave seven A: eleven exact original crew-account/promotion/receipt actions.
 // No UI changes. The public Worker blocks all mutations before this module.
 import {z} from "zod"
-import {batchWriteOutcome,inspectInventoryBatch,singleInventoryProofRead,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
+import {confirmInventoryBatchPost,inspectInventoryBatch,singleInventoryProofRead,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
 import {encode} from "../../../lib/migration/wire.ts"
 import {promotionTaskRemovalFeedback,promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
 import {confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
@@ -141,11 +141,9 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
       req.signal)
      return receiptOutcome(state)
     }
-    try{
-     const {data,error}=await client.rpc("upt_admin_receive_inventory_batch",{p_request:request,p_document:document,p_rows:rows})
-     const state=batchWriteOutcome(data,error,rows.length)
-     return state.ok?done(state):receiptOutcome(state)
-    }catch{return receiptOutcome(batchWriteOutcome(null,null,rows.length))}
+    const state=await confirmInventoryBatchPost(rows.length,()=>
+     client.rpc("upt_admin_receive_inventory_batch",{p_request:request,p_document:document,p_rows:rows}),req.signal)
+    return state.ok?done(state):receiptOutcome(state)
    }
    case "changePortalRole":{
     const portals={
