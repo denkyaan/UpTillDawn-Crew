@@ -1077,7 +1077,7 @@
 {"file":"app/api/push/subscription/route.ts","line":58,"kind":"functie","label":"DELETE","handler":"DELETE"},
 {"file":"app/api/test-auth-session/route.ts","line":7,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/translate-chat/route.ts","line":14,"kind":"functie","label":"POST","handler":"POST"},
-{"file":"app/api/uptilldawn/export/route.ts","line":20,"kind":"functie","label":"GET","handler":"GET"},
+{"file":"app/api/uptilldawn/export/route.ts","line":21,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/uptilldawn/sales-export/route.ts","line":29,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/weeztix/scan/route.ts","line":36,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/auth/callback/route.ts","line":15,"kind":"functie","label":"GET","handler":"GET"},

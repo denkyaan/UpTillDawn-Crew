@@ -1,3 +1,4 @@
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {administrativeExportAccess} from '@/lib/administration/export-access'
 import {workHoursExportShifts} from '@/lib/work-hours-export-shifts'
 import { NextResponse } from 'next/server'
@@ -18,11 +19,18 @@ function safeSpreadsheetText(value: unknown): string {
 }
 
 export async function GET(request?:Request) {
+  try{return await withRequestDeadline(27_000,exportHours,request?.signal)}
+  catch{return fail('Exportgegevens konden niet volledig worden geladen.',503)}
+}
+
+async function exportHours(signal:AbortSignal){
   const s = await createClient()
+  signal.throwIfAborted()
   const { data: { user }, error: sessionError } = await s.auth.getUser()
+  signal.throwIfAborted()
   if (sessionError || !user) return fail('Aanmelden vereist.', 401)
 
-  const access=await administrativeExportAccess(()=>s.rpc('upt_is_approved'),()=>s.rpc('upt_is_admin',{uid:user.id}),request?.signal)
+  const access=await administrativeExportAccess(()=>s.rpc('upt_is_approved'),()=>s.rpc('upt_is_admin',{uid:user.id}),signal)
   if(access==='denied')return fail('Geen toegang.',403)
   if(access==='unavailable')return fail('Toegangscontrole tijdelijk niet beschikbaar.',503)
 
@@ -43,24 +51,25 @@ export async function GET(request?:Request) {
   const allPages = hoursExportReader()
   try {
     ;[sessions, breaks, transitions, events, people, shifts, workplaces, leads, checkins, briefings, acks, tasks, assignments] = await Promise.all([
-      allPages<Tables<'work_sessions'>>((from, to) => s.from('work_sessions').select('*',{count:'exact'}).order('started_at').order('id').range(from, to)),
-      allPages<Tables<'break_sessions'>>((from, to) => s.from('break_sessions').select('*',{count:'exact'}).order('id').range(from, to)),
-      allPages<Tables<'workplace_transitions'>>((from, to) => s.from('workplace_transitions').select('*',{count:'exact'}).order('id').range(from, to)),
-      allPages<Tables<'events'>>((from, to) => s.from('events').select('*',{count:'exact'}).order('id').range(from, to)),
-      allPages<Pick<Tables<'profiles'>, 'id' | 'full_name'>>((from, to) => s.rpc('upt_visible_operational_profiles',undefined,{get:true,count:'exact'}).select('id,full_name').order('id').range(from, to)),
-      allPages<Tables<'shifts'>>((from, to) => s.from('shifts').select('*',{count:'exact'}).order('id').range(from, to)),
-      allPages<Pick<Tables<'workplaces'>, 'id' | 'name'>>((from, to) => s.from('workplaces').select('id,name',{count:'exact'}).order('id').range(from, to)),
-      allPages<Tables<'responsible_assignments'>>((from, to) => s.from('responsible_assignments').select('*',{count:'exact'}).order('id').range(from, to)),
-      allPages<Pick<Tables<'check_ins'>, 'id' | 'user_id' | 'event_id' | 'status'>>((from, to) => s.from('check_ins').select('id,user_id,event_id,status',{count:'exact'}).order('id').range(from, to)),
-      allPages<Tables<'briefings'>>((from, to) => s.from('briefings').select('*',{count:'exact'}).order('id').range(from, to)),
-      allPages<Tables<'briefing_acknowledgements'>>((from, to) => s.from('briefing_acknowledgements').select('*',{count:'exact'}).order('id').range(from, to)),
-      allPages<Tables<'tasks'>>((from, to) => s.from('tasks').select('*',{count:'exact'}).order('id').range(from, to)),
-      allPages<Tables<'task_assignments'>>((from, to) => s.from('task_assignments').select('*',{count:'exact'}).order('id').range(from, to)),
+      allPages<Tables<'work_sessions'>>((from, to) => s.from('work_sessions').select('*',{count:'exact'}).order('started_at').order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Tables<'break_sessions'>>((from, to) => s.from('break_sessions').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Tables<'workplace_transitions'>>((from, to) => s.from('workplace_transitions').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Tables<'events'>>((from, to) => s.from('events').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Pick<Tables<'profiles'>, 'id' | 'full_name'>>((from, to) => s.rpc('upt_visible_operational_profiles',undefined,{get:true,count:'exact'}).select('id,full_name').order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Tables<'shifts'>>((from, to) => s.from('shifts').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Pick<Tables<'workplaces'>, 'id' | 'name'>>((from, to) => s.from('workplaces').select('id,name',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Tables<'responsible_assignments'>>((from, to) => s.from('responsible_assignments').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Pick<Tables<'check_ins'>, 'id' | 'user_id' | 'event_id' | 'status'>>((from, to) => s.from('check_ins').select('id,user_id,event_id,status',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Tables<'briefings'>>((from, to) => s.from('briefings').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Tables<'briefing_acknowledgements'>>((from, to) => s.from('briefing_acknowledgements').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Tables<'tasks'>>((from, to) => s.from('tasks').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
+      allPages<Tables<'task_assignments'>>((from, to) => s.from('task_assignments').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
     ])
   } catch {
     return fail('Exportgegevens konden niet volledig worden geladen.', 503)
   }
 
+  signal.throwIfAborted()
   const exportShifts=workHoursExportShifts(sessions,shifts)
   let rows
   try {
@@ -118,7 +127,9 @@ export async function GET(request?:Request) {
 
   const buffer = await wb.xlsx.writeBuffer()
   try {
-    const { error } = await s.rpc('upt_audit_export')
+    signal.throwIfAborted()
+    const { error } = await s.rpc('upt_audit_export').retry(false).abortSignal(signal)
+    signal.throwIfAborted()
     if (error) return fail('Export kon niet worden geaudit.', 503)
   } catch {
     return fail('Export kon niet worden geaudit.', 503)

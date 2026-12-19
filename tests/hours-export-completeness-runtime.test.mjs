@@ -37,6 +37,10 @@ const {GET:next}=await import(source.href).finally(()=>hooks.deregister())
 
 function fixture(mode){
  const calls=[]
+ let started,release
+ const stalled=new Promise(resolve=>{started=resolve})
+ const hold=options=>new Promise(resolve=>{release=resolve;started(options.signal)})
+
  const fetch=async(raw,options)=>{
   const url=new URL(raw)
   assert.equal(url.origin,'http://127.0.0.1:55323','no real database access')
@@ -46,9 +50,10 @@ function fixture(mode){
   if(name.endsWith('upt_is_admin')&&mode==='access-error')return send({message:'Fixture interrupted'},499)
   if(name.endsWith('upt_is_admin')&&mode==='access-malformed')return send({not:'a confirmation'})
   if(name.endsWith('upt_is_admin')||name.endsWith('upt_is_approved'))return send(mode!=='denied')
-  if(name.endsWith('upt_audit_export')){calls.push({name});return send(mode==='audit-error'?{message:'Unconfirmed'}:null,mode==='audit-error'?403:200)}
+  if(name.endsWith('upt_audit_export')){calls.push({name});if(mode==='stall-audit')await hold(options);return send(mode==='audit-error'?{message:'Unconfirmed'}:null,mode==='audit-error'?403:200)}
   const offset=Number(url.searchParams.get('offset')??0),limit=Number(url.searchParams.get('limit')??1000)
   calls.push({name,offset,order:url.searchParams.get('order'),select:url.searchParams.get('select'),count:h.get('prefer')})
+  if(name==='work_sessions'&&mode==='stall-read')await hold(options)
   if(name==='profiles'&&mode==='good')return send({message:'profiles closed',code:'42501'},403)
   const rows=tables[name]??[]
   let values=rows.slice(offset,offset+limit),count=rows.length
@@ -64,7 +69,7 @@ function fixture(mode){
  }
  const db=createClient('http://127.0.0.1:55323','fixture-only',{global:{fetch},auth:{persistSession:false,autoRefreshToken:false}})
  db.auth.getUser=async()=>({data:{user:{id:user}},error:mode==='session-error'?{message:'session unavailable'}:null})
- return {db,calls}
+ return {db,calls,stalled,release:()=>release?.()}
 }
 test('both hours export runtime paths refuse incomplete payroll source data and keep the signed audit',async t=>{
  for(const runtime of ['Main','Next'])await t.test(runtime,async()=>{
@@ -103,3 +108,31 @@ test('Next hours export fails an uncertain session closed before any payroll rea
   assert.deepEqual(calls,[])
  }finally{delete globalThis.__hoursExportDB}
 })
+
+for(const runtime of ['Main','Next'])for(const [mode,trigger] of [['stall-read','deadline'],['stall-audit','navigation']]){
+ test(runtime+' hours export releases a stalled '+mode.slice(6)+' after '+trigger+' without sending a workbook',async t=>{
+  const {db,calls,stalled,release}=fixture(mode)
+  globalThis.__hoursExportDB=db
+  t.after(()=>delete globalThis.__hoursExportDB)
+  const controller=new AbortController()
+  if(trigger==='deadline')t.mock.timers.enable({apis:['setTimeout']})
+  const request=new Request('https://crew.fixture.invalid/api/uptilldawn/export',{signal:controller.signal})
+  let settled=false
+  const pending=(runtime==='Main'?main(db,user,request.signal):next(request)).then(value=>{settled=true;return value})
+  const querySignal=await stalled
+  if(trigger==='deadline')t.mock.timers.tick(27_000)
+  else controller.abort()
+  await new Promise(setImmediate)
+  const endedWithoutNetwork=settled
+  release()
+  const response=await pending
+  assert.equal(endedWithoutNetwork,true)
+  assert.equal(querySignal?.aborted,true)
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.equal(calls.filter(c=>c.name==='rpc/upt_audit_export').length,mode==='stall-audit'?1:0)
+  assert.equal(calls.filter(c=>c.name==='work_sessions').length,1)
+  if(runtime==='Main'&&mode==='stall-read')assert.equal(calls.some(c=>c.name==='events'),false)
+ })
+}

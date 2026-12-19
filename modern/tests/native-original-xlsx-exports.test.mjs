@@ -27,6 +27,12 @@ function parts(bytes){
  assert.equal(data.getUint32(offset,true),0x02014b50,"ZIP central directory exists")
  return entries
 }
+function exportQuery(pending){
+ return Object.assign(pending,{
+  retry(value){assert.equal(value,false,'export reads must not retry automatically');return this},
+  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+ })
+}
 function fakeDb(overrides={}){
  const calls=[]
  const tables=overrides.tables??{}
@@ -34,13 +40,13 @@ function fakeDb(overrides={}){
  return {
   calls,
   rpc:(name,args)=>{calls.push(name);
-   if(name==="upt_visible_operational_profiles")return {select:()=>({order:()=>({range:async()=>({data:[],count:0,error:null})})})}
+   if(name==="upt_visible_operational_profiles")return {select:()=>({order:()=>({range:()=>exportQuery(Promise.resolve({data:[],count:0,error:null}))})})}
    if(name==="upt_admin_personnel_details_v2")return {select(columns){
     assert.equal(columns,"id,full_name");return {in(column,ids){
      assert.equal(column,"id");assert.deepEqual(ids,[eventId]);return Promise.resolve({data:[{id:eventId,full_name:"Team"}],error:null})
     }}
    }}
-   return (async()=>{if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
+   return exportQuery((async()=>{if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
    if(name==="upt_own_register_admin_report"){
     assert.deepEqual(args,{p_event:eventId})
     return overrides.registerRpc??{data:{status:"not_active"},error:null}
@@ -49,10 +55,10 @@ function fakeDb(overrides={}){
     if(overrides.check?.[name] instanceof Error)throw overrides.check[name]
     return overrides.check?.[name]??{data:!overrides.denied,error:null}
    }
-   return {data:null,error:null}})()},
+   return {data:null,error:null}})())},
   from:(table)=>{calls.push("from:"+table)
    const ordered=[]
-   const query={eq:()=>query,order:(column)=>{ordered.push(column);return query},range:async(from,to)=>table==="sales_registers"&&ordered.join()!=="workplace_id"?{data:null,error:{code:"42703"},count:null}:overrides.page?.(table,from,to,result(table))??({data:result(table).slice(from,to+1),count:result(table).length,error:null}),
+   const query={eq:()=>query,order:(column)=>{ordered.push(column);return query},range:(from,to)=>exportQuery(Promise.resolve(table==="sales_registers"&&ordered.join()!=="workplace_id"?{data:null,error:{code:"42703"},count:null}:overrides.page?.(table,from,to,result(table))??({data:result(table).slice(from,to+1),count:result(table).length,error:null}))),
     single:async()=>({data:result(table)[0]??null,error:null})}
    return {select:()=>query}
   }
