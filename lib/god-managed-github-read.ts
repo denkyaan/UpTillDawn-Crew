@@ -129,7 +129,7 @@ export async function godOverviewSavedGitHubRead(query:()=>OverviewCredentialQue
    const request=query(),once=request.retry?.(false)??request
    return once.abortSignal?.(signal)??once
   },parent)
-  if(error===null&&(data===null||data===''))return undefined
+  if(error===null&&data===null)return undefined
   if(typeof data==='string'&&storedPersonalCredential(data,error)===true)return data
  }catch{/* Leave the affected section unavailable rather than pretending the link was removed. */}
  throw new ManagedGodGitHubError()

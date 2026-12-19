@@ -31,5 +31,6 @@ test('the Maker does not switch to a public lookup on an unconfirmed key-store r
    {credentialStored:null,managedReadStatus:'not-configured'})
  }
  assert.equal(await godOverviewSavedGitHubRead(()=>response({data:null,error:null}),stop),undefined)
+ await assert.rejects(godOverviewSavedGitHubRead(()=>response({data:'',error:null}),stop))
  assert.equal(await godOverviewSavedGitHubRead(()=>response({data:value,error:null}),stop),value)
 })

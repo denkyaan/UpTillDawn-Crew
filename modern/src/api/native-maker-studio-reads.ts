@@ -122,8 +122,8 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
  const personalKey=async()=>{
   try{
    const {data,error}=await readPersonal()
-   if(!error&&data===null)return undefined
-   if(!error&&typeof data==="string"&&/^[^\s\p{Cc}]+$/u.test(data))return data
+   if(error===null&&data===null)return undefined
+   if(error===null&&typeof data==="string"&&/^[^\s\p{Cc}]+$/u.test(data))return data
   }catch{/* An interrupted read cannot establish that the credential is absent. */}
   throw new StudioError("De GitHub-koppeling is tijdelijk niet controleerbaar. Probeer opnieuw.",503)
  }

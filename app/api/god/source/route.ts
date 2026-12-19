@@ -1,3 +1,4 @@
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {confirmedGodProposalPull,confirmedGodProposalRef,godProposalUnconfirmed,godPublicationBranch,godPublicationMainDistance,godPublicationReceipt,godPublicationUnconfirmed} from '@/lib/god-source-proposal-receipt'
 import {readGodProviderHistory} from '@/lib/god-studio-history'
 import {readGodSourceWorkflowChecks} from '@/lib/god-studio-workflow-checks'
@@ -23,8 +24,9 @@ export async function GET(request: Request) {
     const action = params.get('action') || 'tree'
     const proposalRead=params.get('purpose')==='proposal'&&(action==='tree'||action==='file')
     const database=process.env.NEXT_PUBLIC_SUPABASE_URL
-    const readPersonal=()=>context.client.rpc('upt_god_repository_secret',{p_token:context.token})
-    const personalKey=()=>godOverviewSavedGitHubRead(readPersonal,request.signal)
+    const personalQuery=()=>context.client.rpc('upt_god_repository_secret',{p_token:context.token})
+    const readPersonal=()=>withRequestDeadline(3800,signal=>personalQuery().retry(false).abortSignal(signal),request.signal)
+    const personalKey=()=>godOverviewSavedGitHubRead(personalQuery,request.signal)
     if (action === 'connection-status') {
       return studioResponse(await godGitHubConnectionStatus(readPersonal,env,database))
     }

@@ -11,7 +11,7 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   plugins:[{name:'mock-signed-edges',setup(builder){
    const mocks=new Map([
     ['next/headers','export const cookies=async()=>({get:()=>globalThis.__makerCookie ? {value:globalThis.__makerCookie} : undefined})'],
-    ['@/lib/supabase/crew-server','export const createClient=async()=>({rpc:(name,body)=>{const result=globalThis.__makerRpc(name,body);return Object.assign(result,{retry:()=>result,abortSignal:()=>result})}})'],
+    ['@/lib/supabase/crew-server','export const createClient=async()=>({rpc:(name,body)=>{if(globalThis.__makerQuery){const query=globalThis.__makerQuery(name,body);if(query)return query}const result=globalThis.__makerRpc(name,body);return Object.assign(result,{retry:()=>result,abortSignal:()=>result})}})'],
     ['@opennextjs/cloudflare','export const getCloudflareContext=()=>({env:globalThis.__makerBindings})'],
    ])
    builder.onResolve({filter:/^(next\/headers|@\/lib\/supabase\/crew-server|@opennextjs\/cloudflare)$/},args=>({path:args.path,namespace:'maker-test-runtime'}))
@@ -55,6 +55,36 @@ test('Next Maker source and SQL metadata use local read-only access without exte
   globalThis.__makerCookie='good-cookie'
   assert.equal((await GET(request('',{headers:{Origin:'https://outside.invalid'}}))).status,403)
   assert.equal((await GET(request('?action=file&path=bad&ref=bad'))).status,400)
+
+  // Closing this view must stop the optional DB request as well as the UI.
+  const optionalView=new AbortController()
+  let optionalCalls=0,optionalSignal,retry, started
+  const optionalStarted=new Promise(resolve=>{started=resolve})
+  globalThis.__makerQuery=(name)=>{
+   if(name!=='upt_god_repository_secret')return
+   optionalCalls++
+   const query={
+    retry(value){retry=value;return query},
+    abortSignal(signal){optionalSignal=signal;started();return new Promise(()=>{})},
+    then(){started()},
+   }
+   return query
+  }
+  try{
+   const providerStart=requests.length
+   const pending=GET(request('?action=connection-status',{signal:optionalView.signal}))
+   await optionalStarted
+   optionalView.abort()
+   assert.equal(retry,false)
+   assert.equal(optionalSignal?.aborted,true)
+   const result=await pending
+   assert.equal(result.status,200)
+   assert.equal(result.headers.get('cache-control'),'no-store')
+   assert.deepEqual(await result.json(),{credentialStored:null,managedReadStatus:'configured'})
+   assert.equal(optionalCalls,1)
+   assert.equal(requests.length,providerStart)
+  }finally{delete globalThis.__makerQuery}
+
   const originalRoleRpc=globalThis.__makerRpc
   const roleRow={role:'admin',feature_key:'chat',label:'Fixture chat',group_key:'work',visible:true,enabled:true,condition_key:'always',sort_order:10,settings:{}}
   try{

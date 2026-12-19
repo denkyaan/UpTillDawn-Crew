@@ -485,3 +485,28 @@ test("closing the source view cancels credential transport without starting GitH
  const absent=await call(fixture(),route)
  assert.equal(absent.status,428,"only authoritative absence prompts for setup")
 })
+
+test('Main does not fall back to public GitHub on incomplete vault receipts',async()=>{
+ const original=globalThis.fetch
+ let providerCalls=0
+ globalThis.fetch=async()=>{providerCalls++;throw Error('unexpected provider read')}
+ try{
+  for(const payload of [{data:null},{data:'fixture-only-value'},{data:null,error:false},{data:'',error:null}]){
+   const f=fixture(),rpc=f.db.rpc
+   let vaultReads=0
+   f.db.rpc=(name,args)=>{
+    if(name!=='upt_god_repository_secret')return rpc(name,args)
+    vaultReads++
+    return Promise.resolve(payload)
+   }
+   for(const action of ['history','tree&purpose=proposal']){
+    const result=await call(f,'/api/god/source?action='+action)
+    assert.equal(result.status,503)
+    assert.equal(result.headers.get('cache-control'),'no-store')
+    assert.match((await result.json()).error,/tijdelijk/)
+   }
+   assert.equal(vaultReads,2)
+  }
+  assert.equal(providerCalls,0)
+ }finally{globalThis.fetch=original}
+})
