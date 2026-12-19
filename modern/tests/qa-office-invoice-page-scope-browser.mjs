@@ -9,7 +9,8 @@ const peppolBefore=process.env.UPT_PEPPOL_PREPARATION_BEFORE==='1',peppolOnly=pe
 const peppolPageBefore=process.env.UPT_PEPPOL_PAGE_READ_BEFORE==='1',peppolPageOnly=peppolPageBefore||process.env.UPT_PEPPOL_PAGE_READ_ONLY==='1'
 
 
-const financeDeadlineOnly=process.env.UPT_FINANCE_REGISTER_DEADLINE_ONLY==='1'
+const financeScanOnly=process.env.UPT_FINANCE_REGISTER_SCAN_ONLY==='1'
+const financeDeadlineOnly=financeScanOnly||process.env.UPT_FINANCE_REGISTER_DEADLINE_ONLY==='1'
 const importBefore=process.env.UPT_INVOICE_IMPORT_BEFORE==='1',importOnly=importBefore||process.env.UPT_INVOICE_IMPORT_ONLY==='1'
 const importCopy={
  nl:['Factuurregels in één keer importeren','Regels toevoegen aan concept','Resultaat van de import niet bevestigd','Opnieuw proberen met hetzelfde bestand','Identiek bestand eerder geïmporteerd'],
@@ -161,8 +162,17 @@ try{
     if(financeDeadlineOnly&&stalledRead&&(detailCase==='finance-lines'&&key==='admin_financial_lines'||
        detailCase==='finance-balances'&&key==='upt_administration_document_balances'||
        detailCase==='finance-payment-list'&&key==='admin_financial_payments'||
-       detailCase==='finance-counterparties'&&key==='admin_counterparties')){
+       detailCase==='finance-counterparties'&&key==='admin_counterparties'||
+       detailCase==='finance-scan'&&key==='upload_security_scans')){
      stalledRequests++;stalledRead.entered.resolve();await stalledRead.release.promise
+    }
+    if(financeScanOnly&&key==='admin_financial_attachments'){
+     return r.fulfill({status:200,json:[{id:g(1800),document_id:first.id,original_name:'Fixture invoice.pdf',storage_path:'fixture/invoice.pdf',sha256:null}],
+      headers:{...headers,'content-range':'0-0/1','access-control-expose-headers':'Content-Range'}})
+    }
+    if(financeScanOnly&&key==='upload_security_scans'){
+     assert.equal(loc.searchParams.get('bucket_id'),'eq.admin-financial-attachments')
+     return r.fulfill({status:200,json:[{storage_path:'fixture/invoice.pdf',status:'clean'}],headers})
     }
     if(financeDeadlineOnly&&(['admin_counterparties','events','admin_financial_payments','admin_payment_reminders','admin_financial_attachments'].includes(key)||
        key==='admin_financial_documents'&&loc.searchParams.get('kind')?.startsWith('in.'))){
@@ -350,7 +360,7 @@ try{
     await page.clock.install()
     for(const portal of ['/admin/management/finance',balancePath]){
      const url=origin+portal+'?conflict=1'
-     for(const kind of ['finance-balances','finance-lines','finance-payment-list','finance-counterparties']){
+     for(const kind of (financeScanOnly?['finance-scan']:['finance-balances','finance-lines','finance-payment-list','finance-counterparties'])){
       detailCase=kind;balanceCase='ok';stalledRequests=0
       const hold={entered:Promise.withResolvers(),release:Promise.withResolvers()}
       stalledRead=hold
@@ -363,10 +373,16 @@ try{
         'finance-lines':'[data-finance-lines-unavailable]',
         'finance-payment-list':'[data-finance-related-unavailable="payments"]',
         'finance-counterparties':'[data-finance-catalogue-unavailable]',
+        'finance-scan':'[data-finance-scan-status-unavailable]',
        }[kind]).first()
        const retryLink=fallback.getByRole('link')
        await retryLink.waitFor({timeout:4000})
        assert.equal(stalledRequests,1)
+       const attachment=page.getByRole('link',{name:'Fixture invoice.pdf',exact:true})
+       if(financeScanOnly){
+        await page.getByText('Fixture invoice.pdf',{exact:false}).first().waitFor()
+        assert.equal(await attachment.count(),0)
+       }
        assert.equal(new URL(page.url()).pathname,portal)
        assert.equal(writes,0)
        detailCase=null
@@ -374,6 +390,7 @@ try{
        await (mobile?retryLink.tap():retryLink.click())
        await page.locator('#finance-document-'+second.id).waitFor()
        await fallback.waitFor({state:'hidden'})
+       if(financeScanOnly)await attachment.waitFor()
        assert.equal(page.url(),url)
        assert.equal(writes,0)
       }finally{hold.release.resolve();stalledRead=null}

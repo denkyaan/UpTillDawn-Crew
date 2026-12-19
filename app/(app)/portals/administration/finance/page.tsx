@@ -697,14 +697,24 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  const attachmentVerdicts=new Map<string,string>()
  // Leave a bounded number of Worker subrequests for the rest of the page.
  const scanPaths=storedPaths.slice(0,420)
- const unavailableScans=new Set(storedPaths.slice(scanPaths.length))
+ const unavailableScans=new Set(storedPaths)
  const scanBatches=Array.from({length:Math.ceil(scanPaths.length/35)},(_,index)=>scanPaths.slice(index*35,index*35+35))
- await boundedQueries(scanBatches.map(paths=>deferred(async()=>{
-  const {data,error}=await db.from('upload_security_scans').select('storage_path,status')
-   .eq('bucket_id','admin-financial-attachments').in('storage_path',paths).limit(paths.length)
-  if(error||!Array.isArray(data))paths.forEach(path=>unavailableScans.add(path))
-  else for(const row of data)if(row&&paths.includes(row.storage_path))attachmentVerdicts.set(row.storage_path,row.status)
- })),3)
+ if(scanBatches.length)await withRequestDeadline(7500,signal=>boundedQueries(scanBatches.map(paths=>deferred(async()=>{
+  if(signal.aborted)return
+  try{
+   const {data,error}=await requestQueryOnce(db.from('upload_security_scans').select('storage_path,status')
+    .eq('bucket_id','admin-financial-attachments').in('storage_path',paths).limit(paths.length),signal)
+   if(signal.aborted||error||!Array.isArray(data))return
+   const confirmed=new Map<string,string>()
+   for(const row of data){
+    if(!row||!paths.includes(row.storage_path)||confirmed.has(row.storage_path)||
+       !['pending','scanning','clean','suspicious','infected','scan_failed'].includes(row.status))return
+    confirmed.set(row.storage_path,row.status)
+   }
+   for(const path of paths)unavailableScans.delete(path)
+   for(const [path,status] of confirmed)attachmentVerdicts.set(path,status)
+  }catch{/* An unconfirmed scan never enables the linked download. */}
+ })),3)).catch(()=>null)
  const attachmentScanLabel=(path:string)=>{
   if(unavailableScans.has(path))return uploadLabels[locale].scanUnavailable
   const verdict=attachmentVerdicts.get(path)
@@ -845,6 +855,10 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   <section id="finance-document-list" className="scroll-mt-24 rounded-2xl border bg-card p-5">
    {balances&&lineList===null&&<div data-finance-lines-unavailable className="space-y-2 rounded-lg border p-3">
     <p role="alert">{lineCopy[0]}</p><a className="underline" href="">{lineCopy[1]}</a>
+   </div>}
+   {balances&&scanPaths.some(path=>unavailableScans.has(path))&&<div data-finance-scan-status-unavailable className="space-y-2 rounded-lg border p-3">
+    <p role="status">{uploadLabels[locale].scanUnavailable}</p>
+    <a className="underline" href={retryHref}>{({nl:'Scanstatus opnieuw controleren',fr:'Vérifier à nouveau le statut du scan',en:'Check scan status again',de:'Scanstatus erneut prüfen'} as const)[locale]}</a>
    </div>}
    {!balances?<div data-finance-document-balance-unavailable className="space-y-2">
     <p role="alert">{balanceStatus[locale][0]}</p>
