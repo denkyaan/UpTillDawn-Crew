@@ -39,16 +39,20 @@ export class GodLogReadError extends Error{
  constructor(message:string,status:number){super(message);this.status=status}
 }
 type Reply={data?:unknown;error?:unknown}
+type SignedLogQuery=PromiseLike<Reply>&{
+ retry?:(enabled:boolean)=>SignedLogQuery
+ abortSignal?:(signal:AbortSignal)=>PromiseLike<Reply>
+}
 
 /** Prefer aborting the actual signed PostgREST read. The separate deadline
  * still releases the route when a client ignores cancellation. */
 export async function godLogRpc(
- request:AbortSignal,read:()=>PromiseLike<Reply>&{abortSignal?:(signal:AbortSignal)=>PromiseLike<Reply>},ms=5000,
+ request:AbortSignal,read:()=>SignedLogQuery,ms=5000,
 ){
  try{
   return await withRequestDeadline(ms,signal=>{
-   const query=read()
-   return typeof query.abortSignal==='function'?query.abortSignal(signal):query
+   const query=read(),once=query.retry?.(false)??query
+   return once.abortSignal?.(signal)??once
   },request)
  }catch{throw new GodLogReadError('De logfunctie van deze omgeving is nog niet beschikbaar.',503)}
 }

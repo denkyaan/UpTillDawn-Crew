@@ -20,7 +20,7 @@ const empty={errors:[],audit:[],recovery:[]}
 const saved={audit:[{id:key(4),action:'fixture',entity_type:'event',created_at:'2026-01-01T10:00:00Z'}],
  recovery:[{id:key(3),check_type:'fixture',status:'complete',checked_at:'2026-01-01T10:00:00Z'}],errors:[{id:key(2),error_name:'TypeError',route:'/events',
  error_message:'Synthetic report',status:'open',reported_count:1,created_at:'2026-01-01T10:00:00Z'}]}
-function fixture(t,{snapshot=empty,validSession=true,owner=true,readSnapshot,logout,readClaims,sessionCheck}={}){
+function fixture(t,{snapshot=empty,validSession=true,owner=true,readSnapshot,logout,readClaims,sessionCheck,checkMakerSession}={}){
  const previous=globalThis.fetch
  const calls=[]
  globalThis.fetch=async (input,init)=>{
@@ -38,6 +38,7 @@ function fixture(t,{snapshot=empty,validSession=true,owner=true,readSnapshot,log
   if(name==='upt_god_session_valid'||name==='upt_god_logout'){
    assert.deepEqual(await req.json(),{p_token:makerToken})
    if(name==='upt_god_logout'&&logout)return logout(init?.signal??req.signal)
+   if(name==='upt_god_session_valid'&&checkMakerSession)return checkMakerSession(init?.signal??req.signal)
    return Response.json(validSession)
   }
   assert.equal(name,'upt_god_maker_log_snapshot')
@@ -93,6 +94,26 @@ for(const [label,snapshot,n] of [['valid empty',empty,0],['available rows',saved
 test('expired Maker session cannot open the exact log route',async t=>{
  const f=fixture(t,{validSession:false})
  assert.equal((await f.request(original)).status,401)
+ assert.deepEqual(f.calls,['upt_current_session_context','upt_god_session_valid'])
+})
+
+test('an unconfirmed Maker session shows a retryable outage instead of a false expiration',async t=>{
+ const f=fixture(t,{validSession:null})
+ for(const path of [original,'/api/god/platform-logs?environment=main','/api/god/cloudflare-logs?environment=main']){
+  f.calls.length=0
+  const r=await f.request(path)
+  assert.equal(r.status,503,path)
+  assert.match((await r.json()).error,/sessie tijdelijk niet controleren/)
+  assert.match(r.headers.get('cache-control'),/no-store/)
+  assert.deepEqual(f.calls,['upt_current_session_context','upt_god_session_valid'])
+ }
+})
+
+test('a session RPC outage makes one signed attempt and never starts a log read',async t=>{
+ const f=fixture(t,{checkMakerSession:()=>Response.json({code:'PGRST000',message:'private fixture diagnostic'},{status:503,headers:{'Retry-After':'0'}})})
+ const r=await f.request(original)
+ assert.equal(r.status,503)
+ assert.match((await r.json()).error,/sessie tijdelijk niet controleren/)
  assert.deepEqual(f.calls,['upt_current_session_context','upt_god_session_valid'])
 })
 

@@ -105,14 +105,17 @@ test('read-only signalled log requests stop on deadline or cancellation with no 
  for(const mode of ['timeout','cancel']){
   const parent=new AbortController()
   let calls=0,networkSignal
+  const retry=[]
   const result=godLogRpc(parent.signal,()=>{
    calls++
    const read=new Promise(()=>{})
+   read.retry=enabled=>{retry.push(enabled);return read}
    read.abortSignal=signal=>{networkSignal=signal;if(mode==='cancel')queueMicrotask(()=>parent.abort());return read}
    return read
   },10)
   await assert.rejects(result,error=>error instanceof GodLogReadError&&error.status===503)
   assert.equal(calls,1)
+  assert.deepEqual(retry,[false])
   assert.equal(networkSignal.aborted,true)
  }
  const controller=new AbortController()

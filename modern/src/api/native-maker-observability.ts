@@ -5,6 +5,7 @@
 import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
 import {godLogRpc,GodLogReadError,parseGodLogSections,requireGodLogCredential} from "../../../lib/god-log-snapshot.ts"
+import {GOD_SESSION_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 
@@ -47,8 +48,9 @@ async function auth(db:Db,request:Request,cookies:string):Promise<string>{
   throw new StudioError("Ongeldige oorsprong.",403)
  const token=parseCookieHeader(cookies).find(x=>x.name==="uptilldawn-god-session")?.value
  if(!token)throw new StudioError("Meld opnieuw aan bij God Mode.",401)
- const {data,error}=await godLogRpc(request.signal,()=>db.rpc("upt_god_session_valid",{p_token:token}))
- if(error||data!==true)throw new StudioError("God Mode sessie verlopen.",401)
+ const state=await signedReadAccess(()=>db.rpc("upt_god_session_valid",{p_token:token}),request.signal)
+ if(state==="unavailable")throw new StudioError(GOD_SESSION_UNAVAILABLE,503)
+ if(state==="expired")throw new StudioError("God Mode sessie verlopen.",401)
  return token
 }
 // Fixed URLs only, no browser-chosen project names, service keys or SQL.
