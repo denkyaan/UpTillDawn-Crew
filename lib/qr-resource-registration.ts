@@ -53,8 +53,8 @@ export async function registerOperationalQr(
  form:FormData,workplaceRead:(id:string,signal:AbortSignal)=>PromiseLike<Result>,
  create:(args:QrRegistrationArgs,signal:AbortSignal)=>PromiseLike<Result>,parent?:AbortSignal,
 ){
- const event=String(form.get('event_id')??'').trim(),workplace=String(form.get('workplace_id')??'').trim()
- const resource=String(form.get('resource_id')??'').trim(),type=String(form.get('resource_type')??'')
+ const event=String(form.get('event_id')??'').trim().toLowerCase(),workplace=String(form.get('workplace_id')??'').trim().toLowerCase()
+ const resource=String(form.get('resource_id')??'').trim().toLowerCase(),type=String(form.get('resource_type')??'')
  const title=String(form.get('title')??'').trim(),route=qrResourceRoute(String(form.get('route')??'').trim())
  if((event&&!key.test(event))||(workplace&&!key.test(workplace))||(resource&&!key.test(resource))||
    !qrTypes.has(type)||!title||title.length>200||!route)throw new QrRegistrationFailure('rejected')

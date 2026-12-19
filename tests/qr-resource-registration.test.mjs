@@ -113,3 +113,22 @@ test('QR errors keep the chosen UI language and distinguish recheck from correct
   }
  }
 })
+
+test('QR registration reconciles equivalent UUID casing without widening the selected workplace scope',async()=>{
+ const selectedEvent='abc00000-abcd-4000-8000-000000000001'
+ const selectedWorkplace='abc00000-abcd-4000-8000-000000000002'
+ const selectedResource='abc00000-abcd-4000-8000-000000000003'
+ const reads=[],writes=[]
+ const fields=form({
+  event_id:selectedEvent.toUpperCase(),workplace_id:selectedWorkplace.toUpperCase(),
+  resource_id:selectedResource.toUpperCase(),
+ })
+ const lookup=async id=>{reads.push(id);return ok({id:selectedWorkplace,event_id:selectedEvent})}
+ const write=async args=>{writes.push(args);return ok('e'.repeat(20))}
+ assert.equal(await registerOperationalQr(fields,lookup,write),'e'.repeat(20))
+ assert.deepEqual(reads,[selectedWorkplace])
+ assert.deepEqual(writes.map(item=>[item.p_event,item.p_workplace,item.p_resource_id]),[[selectedEvent,selectedWorkplace,selectedResource]])
+ fields.set('event_id',other.toUpperCase())
+ await assert.rejects(registerOperationalQr(fields,lookup,write),{kind:'rejected'})
+ assert.equal(writes.length,1)
+})
