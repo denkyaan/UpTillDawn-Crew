@@ -98,7 +98,8 @@ test('import confirmation reports extracted fields using four-language labels',(
 })
 
 test('briefing import progress and error states are localized',()=>{
- assert.match(editor,/setMessage\(t\.importReading\)/)
+ assert.match(editor,/role="status"[^>]*>\{busy\?t\.importReading:message\}/)
+ assert.match(editor,/submissionError=busy\?t\.importReading:lengthError/)
  assert.match(editor,/result\.error\|\|t\.importFailed/)
  for(const locale of ['nl','fr','en','de'])assert.match(editor,new RegExp(`${locale}:\\{[^\\n]+importEmpty:.*importReading:.*importFailed:`))
 })

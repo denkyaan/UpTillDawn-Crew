@@ -27,7 +27,8 @@ export async function collectGodSourceTargets(directory=root){
   const texts=await Promise.all(batch.map(file=>readFile(join(directory,file),'utf8')))
   for(const [index,file] of batch.entries()){
    const text=texts[index].replaceAll('\r\n','\n')
-   const source=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true,file.endsWith('tsx')?ts.ScriptKind.TSX:ts.ScriptKind.TS)
+   // The visitor only walks down and passes the source explicitly to text/position helpers.
+   const source=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,false,file.endsWith('tsx')?ts.ScriptKind.TSX:ts.ScriptKind.TS)
    const lineOf=node=>source.getLineAndCharacterOfPosition(node.getStart(source)).line+1
    function visit(node){
     if(ts.isJsxElement(node)||ts.isJsxSelfClosingElement(node)){

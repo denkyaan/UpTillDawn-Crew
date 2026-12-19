@@ -44,7 +44,10 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
  const recovery=recoveryCopy[locale]
  const lengthError=body.trim().length>CREW_BRIEFING_BODY_LIMIT?
   recovery.tooLong.replace('{limit}',new Intl.NumberFormat(locale).format(CREW_BRIEFING_BODY_LIMIT)):''
- useEffect(()=>{bodyRef.current?.setCustomValidity(lengthError)},[lengthError])
+ // A disabled file picker is omitted from FormData. Prevent native submission
+ // until the import settles, so a save cannot silently use the previous draft.
+ const submissionError=busy?t.importReading:lengthError
+ useEffect(()=>{bodyRef.current?.setCustomValidity(submissionError)},[submissionError])
  const review=crewBriefingReview(title,body)
  const unresolved=review.missing
  function updateExtracted(files?:FileList){
@@ -64,7 +67,7 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
   activeImport.current?.abort()
   const current=new AbortController();activeImport.current=current
   const initialRevision=editRevision.current
-  setBusy(true);setImportFailed(false);setMessage(t.importReading);updateExtracted()
+  setBusy(true);setImportFailed(false);setMessage('');updateExtracted()
   try{
    // Every supported format is processed locally, including Office media.
    // No upload or paid AI service is needed for this import.
@@ -103,7 +106,7 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
    <input ref={extractedRef} name="photos" type="file" multiple className="hidden" tabIndex={-1} aria-hidden="true"/>
    <span id={formatId} className="text-xs text-muted-foreground">{t.importFormats}</span>
    <OfflineOcrPrepButton locale={locale}/>
-   {message&&<span role="status" className="text-xs">{message}</span>}
+   {(busy||message)&&<span role="status" className="text-xs">{busy?t.importReading:message}</span>}
    {hasSource&&<button type="button" className="justify-self-start rounded-lg border px-3 py-2 text-sm" onClick={removeImport}>{busy?recovery.cancel:recovery.remove}</button>}
    {importFailed&&<button type="button" className="justify-self-start rounded-lg border px-3 py-2 text-sm" disabled={busy}
     onClick={()=>{const file=fileRef.current?.files?.[0];if(file)void analyze(file)}}>{recovery.retry}</button>}
