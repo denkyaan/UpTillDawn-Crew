@@ -356,3 +356,40 @@ test('native Admin login distinguishes a verified role, missing access and an un
 
  }
 })
+
+test('native Admin login releases a stalled optional audit and keeps the approved session',async t=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers(),calls=[]
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(url.origin,MAIN_QA_PROJECT,'only the mocked authentication transport is allowed')
+  calls.push(url.pathname)
+  if(url.pathname==='/auth/v1/token')return Response.json({access_token:jwt,token_type:'bearer',refresh_token:'fixture-refresh',expires_in:3600,user:{id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}}})
+  assert.equal(req.headers.get('authorization'),'Bearer '+jwt)
+  if(url.pathname.endsWith('/upt_current_profile'))return Response.json([{id:uid,approved:true,role:'admin'}])
+  if(url.pathname.endsWith('/upt_current_is_owner'))return Response.json(false)
+  if(url.pathname.endsWith('/upt_set_admin_role_mode'))return Response.json('admin')
+  if(url.pathname.endsWith('/upt_admin_login_success')){
+   started.resolve(req.signal)
+   await release.promise
+   return Response.json(null)
+  }
+  throw Error('Unexpected mocked route '+url.pathname)
+ })
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=nativeOriginalAuth(request('/api/auth/admin-login',{
+   email:'fixture@example.invalid',password:'synthetic-password',
+  }),binding,key)
+  const transport=await started.promise
+  t.mock.timers.tick(2000)
+  const response=await result
+  assert.equal(response.status,303)
+  assert.equal(new URL(response.headers.get('location')).pathname,'/admin')
+  assert.ok(response.headers.getSetCookie().some(cookie=>cookie.startsWith('sb-npbjrtiolqperdgljnhi-auth-token=')))
+  assert.equal(transport.aborted,true)
+  release.resolve()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.filter(path=>path.endsWith('/upt_admin_login_success')).length,1)
+  assert.ok(!calls.includes('/auth/v1/logout'))
+ }finally{release.resolve();t.mock.timers.reset()}
+})

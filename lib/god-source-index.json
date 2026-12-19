@@ -1026,7 +1026,7 @@
 {"file":"app/api/administration/ticketing/export/route.ts","line":10,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/administration/ticketing/import/route.ts","line":11,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/auth/account-action/route.ts","line":14,"kind":"functie","label":"POST","handler":"POST"},
-{"file":"app/api/auth/admin-login/route.ts","line":16,"kind":"functie","label":"POST","handler":"POST"},
+{"file":"app/api/auth/admin-login/route.ts","line":17,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/auth/portal-login/route.ts","line":19,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/briefing-analyze/route.ts","line":16,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/briefing-extract-media/route.ts","line":55,"kind":"functie","label":"POST","handler":"POST"},

@@ -273,6 +273,40 @@ async function readBoundedFormData(request, maxBytes = 16384, allowUrlEncoded = 
   }
 }
 
+// lib/request-deadline.ts
+async function withRequestDeadline(timeoutMs, load, parent) {
+  const cancelled = () => parent?.reason ?? new DOMException("Request cancelled", "AbortError");
+  if (parent?.aborted)
+    throw cancelled();
+  const controller = new AbortController();
+  let rejectStopped;
+  const stopped = new Promise((_, reject3) => {
+    rejectStopped = reject3;
+  });
+  const stop = (reason) => {
+    if (controller.signal.aborted)
+      return;
+    rejectStopped(reason);
+    controller.abort(reason);
+  };
+  const cancel = () => stop(cancelled());
+  parent?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(() => stop(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => {
+        if (controller.signal.aborted)
+          throw cancelled();
+        return load(controller.signal);
+      }),
+      stopped
+    ]);
+  } finally {
+    clearTimeout(timer);
+    parent?.removeEventListener("abort", cancel);
+  }
+}
+
 // app/api/auth/admin-login/route.ts
 function loginUrl(request, error) {
   const url = new URL("/login/admin", authRequestOrigin(request, __nativeEnvironment2().NEXT_PUBLIC_APP_URL) ?? request.url);
@@ -389,19 +423,16 @@ async function POST(request) {
     }
     enterPhase("success_audit");
     try {
-      const { error: auditError } = await supabase.rpc("upt_admin_login_success", {
+      const { error: auditError } = await withRequestDeadline(2e3, (signal) => supabase.rpc("upt_admin_login_success", {
         p_login: email,
         p_ip: ip ?? void 0,
         p_location: approximateLocation ?? void 0,
         p_user_agent: userAgent ?? void 0
-      });
-      if (auditError) {
-        console.error("[admin-login] success audit rejected", { message: auditError.message });
-      }
-    } catch (auditError) {
-      console.error("[admin-login] success audit failed", {
-        message: auditError instanceof Error ? auditError.message : String(auditError)
-      });
+      }).retry(false).abortSignal(signal), request.signal);
+      if (auditError)
+        console.error("[admin-login] success audit rejected");
+    } catch {
+      console.error("[admin-login] success audit unavailable");
     }
     enterPhase("success_notification");
     try {
@@ -472,40 +503,6 @@ async function createLogoutClient(signal) {
     cookies: { getAll: () => cookieStore.getAll(), setAll: () => {
     } }
   });
-}
-
-// lib/request-deadline.ts
-async function withRequestDeadline(timeoutMs, load, parent) {
-  const cancelled = () => parent?.reason ?? new DOMException("Request cancelled", "AbortError");
-  if (parent?.aborted)
-    throw cancelled();
-  const controller = new AbortController();
-  let rejectStopped;
-  const stopped = new Promise((_, reject3) => {
-    rejectStopped = reject3;
-  });
-  const stop = (reason) => {
-    if (controller.signal.aborted)
-      return;
-    rejectStopped(reason);
-    controller.abort(reason);
-  };
-  const cancel = () => stop(cancelled());
-  parent?.addEventListener("abort", cancel, { once: true });
-  const timer = setTimeout(() => stop(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
-  try {
-    return await Promise.race([
-      Promise.resolve().then(() => {
-        if (controller.signal.aborted)
-          throw cancelled();
-        return load(controller.signal);
-      }),
-      stopped
-    ]);
-  } finally {
-    clearTimeout(timer);
-    parent?.removeEventListener("abort", cancel);
-  }
 }
 
 // lib/password-policy.ts

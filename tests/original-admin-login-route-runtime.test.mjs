@@ -19,7 +19,7 @@ const {POST}=await import(source).finally(()=>hook.deregister())
 
 const origin='https://crew.fixture.invalid'
 async function attempt({input={email:'  Fixture@Example.invalid ',password:'isolated-fixture'},
- headers={},auth=true,owner=false,role='admin',approved=true,roleMode='admin',auditError,notifyError,crash=false,multipart=false}={}){
+ headers={},auth=true,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,crash=false,multipart=false}={}){
  const previousInfo=console.info,previousError=console.error
  console.info=()=>{};console.error=()=>{}
  const calls=[]
@@ -39,13 +39,18 @@ async function attempt({input={email:'  Fixture@Example.invalid ',password:'isol
       cookies.setAll([{name:'sb-qa-auth-token',value:'',options:{path:'/',maxAge:0}}])
      }
     },
-    async rpc(name,args){
+    rpc(name,args){
      calls.push([name,args])
+     if(name==='upt_admin_login_success')return {
+      retry(enabled){assert.equal(enabled,false);return this},
+      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return auditResponse?.(signal)??Promise.resolve({data:null,error:auditError})},
+     }
+     return (async()=>{
      if(name==='upt_current_profile')return {data:[{approved,role}],error:null}
      if(name==='upt_current_is_owner')return {data:owner,error:null}
      if(name==='upt_set_admin_role_mode')return {data:roleMode,error:null}
-     if(name==='upt_admin_login_success')return {data:null,error:auditError}
      throw Error('unexpected fixture RPC')
+     })()
     }
    }
   },
@@ -111,4 +116,24 @@ test('Original admin login handles missing fields before access and does not exp
  assert.equal(outage.location.pathname,'/login/admin')
  assert.doesNotMatch(outage.location.searchParams.get('error'),/private fixture error/)
  assert.deepEqual(outage.calls.map(([key])=>key),['client','login'])
+})
+
+test('Original admin login still returns to God Mode when the success audit does not answer',async t=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers()
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=attempt({owner:true,role:'staff',auditResponse:signal=>{started.resolve(signal);return release.promise}})
+  const transport=await started.promise
+  t.mock.timers.tick(2000)
+  const r=await result
+  assert.equal(transport.aborted,true)
+  assert.equal(r.location.pathname,'/maker-mode')
+  assert.equal(r.location.search,'?portal=admin')
+  assert.equal(r.cookie.value,'fixture-session')
+  assert.deepEqual(r.calls.at(-1),['notice','success','login_success'])
+  release.resolve({data:null,error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(r.calls.filter(([key])=>key==='upt_admin_login_success').length,1)
+  assert.equal(r.calls.filter(([key])=>key==='notice').length,1)
+ }finally{release.resolve();t.mock.timers.reset()}
 })

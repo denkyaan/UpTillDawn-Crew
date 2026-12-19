@@ -6,6 +6,7 @@ import type { Database } from '@/types/crew-database'
 import { sendSecurityLoginEmail } from '@/lib/security-login-email'
 import { resolveLoginEmail } from '@/lib/maker-login'
 import { readBoundedFormData } from '@/lib/bounded-form-data'
+import { withRequestDeadline } from '@/lib/request-deadline'
 
 function loginUrl(request: NextRequest, error?: string) {
   const url = new URL('/login/admin', authRequestOrigin(request,process.env.NEXT_PUBLIC_APP_URL) ?? request.url)
@@ -142,19 +143,18 @@ export async function POST(request: NextRequest) {
 
   enterPhase('success_audit')
   try {
-    const { error: auditError } = await supabase.rpc('upt_admin_login_success', {
-      p_login: email,
-      p_ip: ip ?? undefined,
-      p_location: approximateLocation ?? undefined,
-      p_user_agent: userAgent ?? undefined,
-    })
-    if (auditError) {
-      console.error('[admin-login] success audit rejected', { message: auditError.message })
-    }
-  } catch (auditError) {
-    console.error('[admin-login] success audit failed', {
-      message: auditError instanceof Error ? auditError.message : String(auditError),
-    })
+    const { error: auditError } = await withRequestDeadline(2000, signal =>
+      supabase.rpc('upt_admin_login_success', {
+        p_login: email,
+        p_ip: ip ?? undefined,
+        p_location: approximateLocation ?? undefined,
+        p_user_agent: userAgent ?? undefined,
+      }).retry(false).abortSignal(signal), request.signal)
+    if (auditError) console.error('[admin-login] success audit rejected')
+  } catch {
+    // Audit acknowledgement is best-effort after the approved role was confirmed.
+    // Log neither login details nor the potentially private backend reply.
+    console.error('[admin-login] success audit unavailable')
   }
 
   enterPhase('success_notification')
