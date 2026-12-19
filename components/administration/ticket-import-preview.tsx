@@ -1,7 +1,8 @@
 "use client"
 import {verifiedImportReceipt} from '@/lib/administration/import-receipt'
+import {readTicketCsvFile,unreadableTicketCsv} from "@/lib/administration/ticket-csv-file"
 import {withRequestDeadline} from '@/lib/request-deadline'
-import {useRef,useState,type ChangeEvent} from "react"
+import {useEffect,useRef,useState,type ChangeEvent} from "react"
 import {useRouter} from "next/navigation"
 import {validateTicketSalesCsv} from "@/lib/administration/ticket-import"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
@@ -25,12 +26,27 @@ export default function TicketImportPreview({events,locale}:{events:{id:string;n
  const [csv,setCsv]=useState<string|null>(null),[file,setFile]=useState<File|null>(null)
  const [feedback,setFeedback]=useState(""),[busy,setBusy]=useState(false),[unconfirmed,setUnconfirmed]=useState(false)
  const result=csv!==null&&eventId?validateTicketSalesCsv(csv,eventId):null
+ const reading=useRef<AbortController|null>(null)
+ useEffect(()=>()=>{reading.current?.abort()},[])
+ function clearFile(){
+  revision.current++;reading.current?.abort()
+  setFile(null);setCsv(null);setFeedback("")
+  if(inputRef.current)inputRef.current.value=""
+ }
  async function onFileChange(e:ChangeEvent<HTMLInputElement>){
-  const chosen=e.target.files?.[0],version=++revision.current
+  reading.current?.abort()
+  const input=e.currentTarget,chosen=input.files?.[0],version=++revision.current
   setCsv(null);setFile(null);setFeedback("")
   if(!chosen)return
   if(chosen.size>2_000_000||chosen.size===0||!chosen.name.toLowerCase().endsWith('.csv')){setFeedback(t.error);return}
-  try{const text=await chosen.text();if(version===revision.current){setCsv(text);setFile(chosen)}}catch{if(version===revision.current)setFeedback(t.error)}
+  const controller=new AbortController()
+  reading.current=controller
+  try{
+   const text=await readTicketCsvFile(chosen,controller.signal)
+   if(version===revision.current&&!controller.signal.aborted){setCsv(text);setFile(chosen)}
+  }catch{
+   if(version===revision.current&&!controller.signal.aborted){input.value="";setFeedback(unreadableTicketCsv[locale])}
+  }finally{if(reading.current===controller)reading.current=null}
  }
  async function save(retry=false){
   if(working.current||unconfirmed!==retry||!file||!result||result.errors.length||!result.rows.length||!events.some(event=>event.id===eventId))return
@@ -57,7 +73,7 @@ export default function TicketImportPreview({events,locale}:{events:{id:string;n
  return <section className="rounded-2xl border bg-card p-5" aria-label={t.title}>
   <h2 className="text-lg font-semibold">{t.title}</h2><p className="mt-2 text-sm text-muted-foreground">{t.intro}</p>
   <div className="mt-4 grid gap-4 sm:grid-cols-2">
-   <label className="grid gap-2 text-sm">{t.event}<select disabled={busy||unconfirmed} className="rounded-lg border bg-background p-2" value={eventId} onChange={e=>{revision.current++;setEventId(e.target.value);setCsv(null);setFile(null);setFeedback("")}}>{events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
+   <label className="grid gap-2 text-sm">{t.event}<select disabled={busy||unconfirmed} className="rounded-lg border bg-background p-2" value={eventId} onChange={e=>{clearFile();setEventId(e.target.value)}}>{events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
    <label className="grid gap-2 text-sm">{t.source}<input disabled={busy||unconfirmed} maxLength={40} className="rounded-lg border bg-background p-2" value={source} onChange={e=>{setSource(e.target.value);setFeedback("")}}/></label>
    <label className="grid gap-2 text-sm">{t.file}<input ref={inputRef} key={eventId} disabled={busy||!eventId||unconfirmed} type="file" accept=".csv,text/csv" onChange={onFileChange} className="max-w-full rounded-lg border p-2"/></label>
   </div>
@@ -68,7 +84,7 @@ export default function TicketImportPreview({events,locale}:{events:{id:string;n
    <p role="alert">{safe.unknown}</p>
    <div className="flex flex-wrap gap-2">
     <button type="button" disabled={busy} onClick={()=>void save(true)} className="rounded-lg border px-3 py-2">{safe.retry}</button>
-    <button type="button" disabled={busy} onClick={()=>{if(window.confirm(safe.check)){revision.current++;setFile(null);setCsv(null);setUnconfirmed(false);if(inputRef.current)inputRef.current.value=""}}} className="rounded-lg border px-3 py-2">{safe.reset}</button>
+    <button type="button" disabled={busy} onClick={()=>{if(window.confirm(safe.check)){clearFile();setUnconfirmed(false)}}} className="rounded-lg border px-3 py-2">{safe.reset}</button>
    </div>
   </div>}
   {feedback&&<p role="status" className="mt-3 text-sm">{feedback}</p>}

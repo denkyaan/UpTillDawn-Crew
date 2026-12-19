@@ -44,6 +44,15 @@ try{
   de:['Der Ticketimport ist nicht bestätigt','Mit denselben Angaben erneut versuchen','Gespeichert'],
  }
  const catalogueOnly=process.env.UPT_TICKETING_EVENT_CATALOGUE_ONLY==='1'
+ const fileRecovery=process.env.UPT_TICKET_FILE_RECOVERY_ONLY==='1'
+ const fileBefore=fileRecovery&&process.env.UPT_TICKET_FILE_RECOVERY_BEFORE==='1'
+ const fileCopy={
+  nl:'Het CSV-bestand kon niet gelezen worden. Selecteer het opnieuw.',
+  fr:'Le fichier CSV n’a pas pu être lu. Sélectionnez-le à nouveau.',
+  en:'The CSV file could not be read. Select it again.',
+  de:'Die CSV-Datei konnte nicht gelesen werden. Wähle sie erneut aus.',
+ }
+ const mapping={id:'806a68d2-bcca-4361-81c7-21b8cdbed3fe',provider:'eventix',external_event_id:'EXT-FIXTURE',event_id:'2398592a-cb8d-4c43-b2b7-bb070754d5cf',enabled:true}
  const exportOnly=process.env.UPT_TICKET_EXPORT_RECOVERY_ONLY==='1'
  const exportCopy={
   nl:'CSV kon niet worden opgehaald. Probeer opnieuw.',
@@ -62,7 +71,7 @@ try{
  }
  const listedId='2398592a-cb8d-4c43-b2b7-bb070754d5cf', forbiddenId='39b5abdd-744e-44cf-afb5-027a14cabf7e'
  const path=origin+'/admin/management/documents'
- const profiles=Object.entries(copies).flatMap(([locale,[title,unavailable]])=>[false,true].map(mobile=>({locale,title,unavailable,mobile})))
+ const profiles=Object.entries(copies).filter(([locale])=>!fileBefore||locale==='nl').flatMap(([locale,[title,unavailable]])=>[false,true].map(mobile=>({locale,title,unavailable,mobile})))
  const runProfile=async({locale,title,unavailable,mobile})=>{
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
@@ -99,7 +108,7 @@ try{
      return r.fulfill({status:200,json:{result:{id:listedId,inserted:salesMode==='invalid'?-1:0,skipped:salesMode==='invalid'?2:1}}})
     }
     if(method==='POST'&&(loc.pathname==='/api/migration/actions'||loc.pathname.endsWith('/ticketing/import')||key==='event_documents'))writes++
-    if(loc.origin===origin&&loc.pathname.endsWith('/provider-mappings')&&method==='GET')return r.fulfill({status:200,json:{mappings:[]}})
+    if(loc.origin===origin&&loc.pathname.endsWith('/provider-mappings')&&method==='GET')return r.fulfill({status:200,json:{mappings:fileRecovery?[mapping]:[]}})
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -166,6 +175,57 @@ try{
     }
     seenPortals.length=0
     ticketCatalogue=false
+   }
+   if(fileRecovery){
+    await page.addInitScript(()=>{
+     const original=File.prototype.text
+     File.prototype.text=function(){
+      if(this.name!=='held.csv')return original.call(this)
+      return new Promise(resolve=>{window.finishHeldTicketCsv=()=>original.call(this).then(resolve)})
+     }
+    })
+    await page.clock.install()
+    for(const target of ['/admin/management/ticketing','/portals/administration/modules/ticketing']){
+     await page.goto(origin+target,{waitUntil:'domcontentloaded'})
+     for(const mapped of [false,true]){
+      const marker=mapped?'mapped-ticket-sales-example.csv':'ticket-sales-example.csv'
+      const section=page.locator('section').filter({has:page.locator('a[download="'+marker+'"]')})
+      const input=section.locator('input[type=file]')
+      const save=section.locator('button').last()
+      const valid='external_id,'+(mapped?'external_event_id':'event_id')+',quantity,gross_amount,currency,sold_at\nSALE-1,'+
+       (mapped?mapping.external_event_id:listedId)+',2,5.00,EUR,2026-01-03T19:00:00Z\n'
+      const choose=(name,body=valid)=>input.setInputFiles({name,mimeType:'text/csv',buffer:Buffer.from(body)})
+      const invalid=valid.replace('2026-01-03T19:00:00Z','0001-01-01T00:00:00+01:00')
+      await choose('held.csv',invalid)
+      await page.waitForFunction(()=>typeof window.finishHeldTicketCsv==='function')
+      await page.clock.fastForward(6500)
+      const error=section.getByText(fileCopy[locale],{exact:true})
+      if(fileBefore){
+       assert.equal(await error.count(),0)
+       assert.match(await input.inputValue(),/held\.csv$/)
+       assert.ok(await save.isDisabled())
+       console.log('Reproduced held ticket CSV without any recovery feedback',target,locale)
+       return
+      }
+      await error.waitFor()
+      assert.equal(await input.inputValue(),'')
+      assert.ok(await save.isDisabled())
+      await choose('invalid-date.csv',invalid)
+      await section.getByRole('status').filter({hasText:/\(2\)/}).waitFor()
+      assert.ok(await save.isDisabled())
+      await choose('valid.csv')
+      await save.and(section.locator('button:not([disabled])')).waitFor()
+      await page.evaluate(async()=>{await window.finishHeldTicketCsv();delete window.finishHeldTicketCsv})
+      await page.clock.runFor(50)
+      assert.match(await input.inputValue(),/valid\.csv$/)
+      assert.equal(await save.isDisabled(),false)
+      assert.equal(await error.count(),0)
+      assert.equal(page.url(),origin+target)
+      assert.equal(writes,0)
+      console.log('PASS ticket file deadline and valid retry',target,mapped?'mapped':'direct',locale,mobile?'mobile':'desktop')
+     }
+    }
+    return
    }
    await checkCatalogue()
    if(exportOnly){
