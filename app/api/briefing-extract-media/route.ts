@@ -3,7 +3,7 @@ import { inflateRawSync } from 'node:zlib'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/crew-server'
 import { validateUploadSecurity } from '@/lib/upload-security'
-import { readBoundedFormData } from '@/lib/bounded-form-data'
+import {briefingUploadInterrupted,readBriefingUpload} from '@/lib/briefing-upload-form'
 
 export const runtime = 'nodejs'
 const MAX_FILE_SIZE = 20 * 1024 * 1024
@@ -63,8 +63,11 @@ export async function POST(request:Request){
   if(access!=='allowed')return NextResponse.json({error:'Geen toegang.'},{status:403})
  }catch{return NextResponse.json({error:briefingAccessUnavailable},{status:503})}
  let form:FormData
- try{form=await readBoundedFormData(request,MAX_FILE_SIZE+131072)}
- catch(error){return NextResponse.json({error:'Ongeldig of te groot briefingbestand.'},{
+ try{form=await readBriefingUpload(request,MAX_FILE_SIZE+131072)}
+ catch(error){
+  const interrupted=briefingUploadInterrupted(request,error)
+  if(interrupted)return NextResponse.json(interrupted,{status:408,headers:{'Cache-Control':'private, no-store'}})
+  return NextResponse.json({error:'Ongeldig of te groot briefingbestand.'},{
   status:error instanceof Error&&error.message==='too_large'?413:400
  })}
  const file=form.get('file');if(!(file instanceof File))return NextResponse.json({error:'Geen bestand ontvangen.'},{status:400})

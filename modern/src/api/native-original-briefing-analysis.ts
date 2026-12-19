@@ -1,7 +1,7 @@
 import {briefingAccessUnavailable,readBriefingAccess} from '../../../lib/briefing-session.ts'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {validateUploadSecurity} from '../../../lib/upload-security.ts'
-import {readBoundedFormData} from '../../../lib/bounded-form-data.ts'
+import {briefingUploadInterrupted,readBriefingUpload} from '../../../lib/briefing-upload-form.ts'
 import {sameOriginMutation} from './native-admin-document-routes.ts'
 import {withRequestDeadline} from '../../../lib/request-deadline.ts'
 import {readBoundedUpstreamJson} from './native-bounded-upstream.ts'
@@ -22,8 +22,11 @@ export async function nativeOriginalBriefingAnalyze(
  if(access==='unavailable')return Response.json({error:briefingAccessUnavailable},{status:503})
  if(access!=='allowed')return Response.json({error:'Geen toegang.'},{status:403})
  let formData:FormData
- try{formData=await readBoundedFormData(request,MAX_FILE_SIZE+131072)}
- catch{return Response.json({error:'Ongeldig of te groot briefingbestand.'},{status:413})}
+ try{formData=await readBriefingUpload(request,MAX_FILE_SIZE+131072)}
+ catch(error){
+  const interrupted=briefingUploadInterrupted(request,error)
+  if(interrupted)return Response.json(interrupted,{status:408,headers:{'Cache-Control':'private, no-store'}})
+  return Response.json({error:'Ongeldig of te groot briefingbestand.'},{status:413})}
  const file=formData.get('file')
  if(!(file instanceof File))return Response.json({error:'Geen bestand ontvangen.'},{status:400})
  if(file.size<=0||file.size>MAX_FILE_SIZE)return Response.json({error:'Bestand is leeg of groter dan 20 MB.'},{status:400})

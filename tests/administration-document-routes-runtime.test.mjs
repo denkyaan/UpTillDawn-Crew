@@ -7,13 +7,14 @@ import {nativeOriginalBriefingAnalyze} from '../modern/src/api/native-original-b
 
 const ocrRoute=new URL('../app/api/administration/ocr/route.ts',import.meta.url).href
 const mediaRoute=new URL('../app/api/briefing-extract-media/route.ts',import.meta.url).href
+const analysisRoute=new URL('../app/api/briefing-analyze/route.ts',import.meta.url).href
 const slot=Symbol.for('upt.administration.document.routes.fixture')
 const doubles={
  '@/lib/administration/access':'administrationAccess,sameOrigin',
  '@/lib/supabase/crew-server':'createClient',
 }
 const hook=registerHooks({resolve(id,ctx,next){
- if(ctx.parentURL===ocrRoute||ctx.parentURL===mediaRoute){
+ if([ocrRoute,mediaRoute,analysisRoute].includes(ctx.parentURL)){
   if(id==='next/server')return next('next/server.js',ctx)
   if(doubles[id])return {shortCircuit:true,url:'data:text/javascript,'+
    encodeURIComponent(doubles[id].split(',').map(name=>
@@ -22,7 +23,7 @@ const hook=registerHooks({resolve(id,ctx,next){
  }
  return next(id,ctx)
 }})
-const [{POST:ocr},{POST:media}]=await Promise.all([import(ocrRoute),import(mediaRoute)]).finally(()=>hook.deregister())
+const [{POST:ocr},{POST:media},{POST:analysis}]=await Promise.all([import(ocrRoute),import(mediaRoute),import(analysisRoute)]).finally(()=>hook.deregister())
 const origin='https://office.fixture.invalid'
 const ocrPath='/api/administration/ocr'
 const mediaPath='/api/briefing-extract-media'
@@ -175,3 +176,48 @@ for(const failure of ['throw','error'])test('briefing media and analysis return 
  assert.equal(analyzeRequest.bodyUsed,false)
  assert.deepEqual(calls,[])
 })
+
+for(const [name,path,run,locale,retryCopy] of [
+ ['Next media',mediaPath,media,'nl',/opnieuw/],
+ ['Worker media',mediaPath,nativeBriefingMediaExtract,'fr',/Réessayez/],
+ ['Next analysis','/api/briefing-analyze',analysis,'en',/Try uploading/],
+ ['Worker analysis','/api/briefing-analyze',async req=>nativeOriginalBriefingAnalyze(req,
+  await globalThis[slot].createClient(),user,{UPT_ENABLE_EXTERNAL_BRIEFING_AI:'true',OPENAI_API_KEY:key}),'de',/erneut/],
+]){
+ test(name+' releases a partial briefing upload with no document or provider action',async t=>{
+  const calls=fixture(t)
+  const realTimer=globalThis.setTimeout
+  for(const mode of ['abandoned','deadline']){
+   const parent=new AbortController()
+   let start,close,guard,cancelled=0
+   const editing=new Promise(resolve=>{start=resolve})
+   const body=new ReadableStream({
+    start(controller){close=()=>controller.close()},
+    pull(){start()},
+    cancel(){cancelled++},
+   },{highWaterMark:0})
+   const clock=mode==='deadline'?t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>realTimer(fn,ms===45_000?20:ms,...args)):null
+   try{
+    const pending=run(new Request(origin+path,{
+     method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'multipart/form-data; boundary=local-briefing','Accept-Language':locale,...(locale==='fr'?{Cookie:'uptilldawn-language=fr','Accept-Language':'nl'}:{})},
+     body,signal:parent.signal,duplex:'half',
+    }))
+    await editing
+    if(mode==='abandoned')parent.abort()
+    const reply=await Promise.race([pending,new Promise(resolve=>{guard=realTimer(()=>resolve(null),300)})])
+    clearTimeout(guard)
+    if(!reply){close();await pending}
+    assert.ok(reply,'partial document intake must not wait indefinitely')
+    assert.equal(reply.status,408)
+    assert.equal(reply.headers.get('cache-control'),'private, no-store')
+    const result=await reply.json()
+    assert.equal(result.code,'briefing_upload_interrupted')
+    assert.match(result.error,retryCopy)
+    assert.equal(result.images,undefined)
+    assert.equal(result.title,undefined)
+    assert.equal(cancelled,1)
+    assert.deepEqual(calls,[])
+   }finally{clock?.mock.restore()}
+  }
+ })
+}

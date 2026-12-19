@@ -3272,6 +3272,8 @@
 {"file":"lib/briefing-local-import.ts","line":206,"kind":"functie","label":"importBriefingLocally","handler":"importBriefingLocally"},
 {"file":"lib/briefing-session.ts","line":10,"kind":"functie","label":"canImportBriefing","handler":"canImportBriefing"},
 {"file":"lib/briefing-session.ts","line":21,"kind":"functie","label":"readBriefingAccess","handler":"readBriefingAccess"},
+{"file":"lib/briefing-upload-form.ts","line":12,"kind":"functie","label":"readBriefingUpload","handler":"readBriefingUpload"},
+{"file":"lib/briefing-upload-form.ts","line":16,"kind":"functie","label":"briefingUploadInterrupted","handler":"briefingUploadInterrupted"},
 {"file":"lib/briefing-versioning.ts","line":15,"kind":"functie","label":"briefingNeedsConfirmation","handler":"briefingNeedsConfirmation"},
 {"file":"lib/briefing-versioning.ts","line":24,"kind":"functie","label":"nextBriefingVersion","handler":"nextBriefingVersion"},
 {"file":"lib/browser-live-translation.ts","line":47,"kind":"functie","label":"liveTranslateText","handler":"liveTranslateText"},

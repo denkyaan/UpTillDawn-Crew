@@ -2,7 +2,7 @@ import {briefingAccessUnavailable,readBriefingAccess} from '@/lib/briefing-sessi
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/crew-server'
 import { validateUploadSecurity } from '@/lib/upload-security'
-import {readBoundedFormData} from '@/lib/bounded-form-data'
+import {briefingUploadInterrupted,readBriefingUpload} from '@/lib/briefing-upload-form'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {readStrictJson} from '@/lib/strict-json-body'
 import {authRequestOrigin} from '@/lib/request-origin'
@@ -25,8 +25,10 @@ export async function POST(request:Request){
   if(access!=='allowed')return NextResponse.json({error:'Geen toegang.'},{status:403})
  }catch{return NextResponse.json({error:briefingAccessUnavailable},{status:503})}
  let formData:FormData
- try{formData=await readBoundedFormData(request,MAX_FILE_SIZE+131072)}
+ try{formData=await readBriefingUpload(request,MAX_FILE_SIZE+131072)}
  catch(error){
+  const interrupted=briefingUploadInterrupted(request,error)
+  if(interrupted)return NextResponse.json(interrupted,{status:408,headers:{'Cache-Control':'private, no-store'}})
   return error instanceof Error&&error.message==='too_large'
    ?NextResponse.json({error:'Bestand is leeg of groter dan 20 MB.'},{status:413})
    :NextResponse.json({error:'Ongeldig briefingbestand.'},{status:400})
