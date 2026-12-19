@@ -11,7 +11,7 @@ test('timesheets list admin events independently of own event membership',()=>{
  assert.match(timesheets,/current\.realIsAdmin\|\|current\.isOwner/)
  assert.match(timesheets,/if\(isAdmin\)\{/)
  assert.match(timesheets,/s\.from\('events'\)\.select\('id,name'\)/)
- assert.match(timesheets,/await s\.from\('event_members'\)/)
+ assert.match(timesheets,/withRequestDeadline\(4200,signal=>s\.from\('event_members'\)[^\n]*\n[^\n]*\.eq\('user_id',current\.id\)\.eq\('event_id',requestedId\)\.retry\(false\)\.abortSignal\(signal\)\.maybeSingle\(\)/)
  assert.match(timesheets,/eventOptions\.map\(event=>/)
  assert.match(timesheets,/query\.set\('event',id\)/)
  assert.match(timesheets,/aria-current=\{event\.id===eventId/)

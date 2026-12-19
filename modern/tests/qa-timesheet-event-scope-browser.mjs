@@ -15,6 +15,9 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const first={id:one,name:'Fixture Alpha'}, previous={id:historical,name:'Fixture History'}
+const readDeadline=process.env.UPT_TIMESHEET_READ_DEADLINE==='1'
+const reproduceDeadline=process.env.UPT_TIMESHEET_READ_DEADLINE_BEFORE==='1'
+const accelerateDeadline=readDeadline&&!reproduceDeadline&&process.env.UPT_TIMESHEET_REAL_CLOCK!=='1'
 const preciseOnly=process.env.UPT_TIMESHEET_EXACT_ONLY==='1'
 const actionBefore=process.env.UPT_TIMESHEET_ACTION_BEFORE==='1', actionOnly=preciseOnly||process.env.UPT_TIMESHEET_ACTION_ONLY==='1'||actionBefore
 const reviewId='2aae9a09-eec9-4089-b9fa-53ed1b76c3d0', staffId='eeae4381-c1be-458c-bc65-f43c83f64561'
@@ -64,7 +67,8 @@ try{
  const old=process.env.UPT_TIMESHEET_BEFORE==='1'
  const paths=['/timesheets','/portals/administration/timesheets','/admin/management/timesheets']
  for(const [locale,[missing,retry]] of Object.entries(labels)){
-  await Promise.all((old||priorDriver||actionBefore?[false]:[false,true]).map(async mobile=>{
+  if(reproduceDeadline&&locale!=='nl')break
+  await Promise.all((old||priorDriver||actionBefore||reproduceDeadline?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
@@ -72,6 +76,7 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let catalogueCase='',role='admin', outage=false, wrongCatalogue=false, wrongRows=false, missingPage=false, cappedSheets=false
     let driverCase='off', actionStatus=null, actionExpected=null, actionTest=false, staleAcknowledgement=false, resolveOnNavigation=false, receiptMode=''
+    let stalling='',stalls=0,stalledRead
     const reads=[],writes=[],workOffsets=[],timesheetOffsets=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -124,6 +129,12 @@ try{
      const selected=key==='events'&&loc.searchParams.get('select')==='id,name'
      const membership=key==='event_members'&&loc.searchParams.get('select')==='event_id,events(id,name)'
      const id=selected?loc.searchParams.get('id')?.slice(3):event
+     if(readDeadline&&(
+      stalling==='catalogue'&&(selected||membership)&&!id&&loc.searchParams.get('limit')==='500'||
+      stalling==='active-event'&&(selected||membership)&&id===historical||
+      stalling==='timesheets'&&key==='timesheets'&&event===historical||
+      stalling==='names'&&key==='upt_visible_operational_profiles'
+     )){stalls++;stalledRead?.();return}
      if((selected||membership)&&id&&outage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
       headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if((selected||membership)&&!id&&(loc.searchParams.get('select')??'').includes('name')){
@@ -148,6 +159,7 @@ try{
     const page=await ctx.newPage()
     await evidence?.start(page)
     page.setDefaultTimeout(13000)
+    if(accelerateDeadline)await page.clock.install()
     const goto=url=>page.goto(url,{waitUntil:'domcontentloaded'}), touch=target=>mobile?target.tap():target.click()
     const blocked=page.locator('[data-timesheet-scope-unavailable]')
     const submit=page.locator('[data-action="timesheet-submit"]')
@@ -159,6 +171,47 @@ try{
      role=isOffice?'admin':'staff'
      const urlFor=id=>origin+path+'?event='+id+(isOffice?'&mode=review':'')
      const target=urlFor(unavailable), exact=urlFor(historical)
+     if(readDeadline){
+      const cases=reproduceDeadline?['catalogue']:['catalogue','active-event','timesheets','names']
+      let count=0
+      for(const scenario of cases){
+       stalling=scenario;stalls=0
+       const started=new Promise(resolve=>{stalledRead=resolve})
+       await goto(exact)
+       if(accelerateDeadline){
+        let timer
+        try{
+         await Promise.race([started,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Expected signed timesheet read did not start: '+scenario)),5000)})])
+        }finally{clearTimeout(timer)}
+        await page.clock.fastForward(scenario==='names'?2000:4500)
+       }
+       await page.waitForFunction(()=>document.readyState!=='loading')
+       const retryLink=blocked.getByRole('link',{name:retry,exact:true})
+       if(reproduceDeadline){
+        await assert.rejects(retryLink.waitFor({timeout:5800}),{name:'TimeoutError'})
+        assert.ok(stalls>0,'baseline must actually reach the stalled query')
+        console.log('Reproduced stalled timesheet catalogue prevents recovery',path)
+        return
+       }
+       if(scenario==='names'){
+        await submit.waitFor({timeout:6200})
+        assert.equal(await blocked.count(),0,'optional profile labels must not block timesheet controls')
+       }else{
+        await retryLink.waitFor({timeout:6200})
+        assert.equal(await submit.count(),0)
+        assert.equal(await retryLink.getAttribute('href'),exact.slice(origin.length))
+        stalling=''
+        await touch(retryLink)
+        await submit.waitFor()
+       }
+       assert.equal(stalls,1,'no automatic retry of any stalled read')
+       assert.equal(page.url(),exact)
+       assert.deepEqual(writes,[])
+       count++
+      }
+      console.log('PASS '+count+' bounded timesheet reads',path,locale,mobile?'mobile':'desktop')
+      continue
+     }
      if(catalogueOnly||(!old&&!actionOnly&&!driverOnly&&!truncationOnly)){
       catalogueCase='full'
       const initial=origin+path+(isOffice?'?mode=review':'')
