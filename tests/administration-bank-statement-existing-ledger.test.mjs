@@ -47,8 +47,10 @@ test('database is the authority for match permission, duplicate avoidance and on
  assert.match(sql,/posted_payment_id=p_payment/)
  assert.match(sql,/revoke all on function public\.upt_admin_link_existing_bank_statement_payment\(uuid,uuid\) from public,anon/)
  const route=read('../app/api/administration/bank-statements/route.ts')
- assert.match(route,/action==='link'/)
- assert.match(route,/upt_admin_link_existing_bank_statement_payment/)
+ assert.match(route,/reviewBankStatement\(client\(access.db\),request\)/)
+ const handler=read('../modern/src/api/native-bank-settlement-writes.ts')
+ assert.match(handler,/action==='link'/)
+ assert.match(handler,/upt_admin_link_existing_bank_statement_payment/)
  assert.match(route,/sameOrigin\(request\)/)
 })
 

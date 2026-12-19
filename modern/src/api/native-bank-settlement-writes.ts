@@ -54,32 +54,34 @@ export async function importBankStatement(db:SupabaseClient,request:Request){
 /** Final accounting entries require an explicit Admin click and SQL-enforced permission. */
 export async function nativeBankStatementReview(db:SupabaseClient,request:Request){
  if(!sameOriginMutation(request))return response({error:'forbidden'},403)
- const {data:canApprove,error:roleError}=await db.rpc('upt_is_admin')
- if(roleError)return response({error:'approval_permission_unavailable'},503)
+ return reviewBankStatement(db,request)
+}
+/** The route verifies origin and administration access before calling this. */
+export async function reviewBankStatement(db:SupabaseClient,request:Request){
+ const {data:canApprove,error:roleError}=await readSignedReport(()=>db.rpc('upt_is_admin'),4_500,request.signal)
+ if(roleError||typeof canApprove!=='boolean')return response({error:'approval_permission_unavailable'},503)
  if(canApprove!==true)return response({error:'admin_required'},403)
  let body:unknown
- try{body=await readStrictJson(request,4096)}catch{return response({error:'invalid_request'},400)}
+ try{body=await readStrictJson(request,4096,{signal:request.signal,timeoutMs:4_000})}catch{return response({error:'invalid_request'},400)}
  if(!body||typeof body!=='object'||Array.isArray(body))return response({error:'invalid_request'},422)
  const {action,statementId,documentId,paymentId,reason}=body as Record<string,unknown>
  if(typeof statementId!=='string'||!uuid.test(statementId))return response({error:'invalid_statement'},422)
- let result
+ let write
  let expected:BankReviewIntent
  if(action==='post'&&typeof documentId==='string'&&uuid.test(documentId)){
   expected={action,documentId}
-  result=await db.rpc('upt_admin_post_bank_statement_payment',{
-   p_statement:statementId,p_document:documentId
-  })
+  write=()=>db.rpc('upt_admin_post_bank_statement_payment',{p_statement:statementId,p_document:documentId})
  }else if(action==='link'&&typeof paymentId==='string'&&uuid.test(paymentId)){
   expected={action,paymentId}
-  result=await db.rpc('upt_admin_link_existing_bank_statement_payment',{
-   p_statement:statementId,p_payment:paymentId
-  })
+  write=()=>db.rpc('upt_admin_link_existing_bank_statement_payment',{p_statement:statementId,p_payment:paymentId})
  }else if(action==='ignore'&&typeof reason==='string'&&reason.trim().length>=5&&reason.trim().length<=500){
   expected={action,statementId}
-  result=await db.rpc('upt_admin_ignore_bank_statement',{
-   p_statement:statementId,p_reason:reason.trim()
-  })
+  const note=reason.trim()
+  write=()=>db.rpc('upt_admin_ignore_bank_statement',{p_statement:statementId,p_reason:note})
  }else return response({error:'invalid_action'},422)
+ const result=await withRequestDeadline(8_000,signal=>requestQueryOnce(write(),signal),request.signal).catch(()=>null)
+ if(!result||result.status===0||result.status>=500||result.error&&!result.error.code)
+  return response({error:'unexpected_review_result'},503)
  if(result.error)return response({error:result.error.code==='23505'?'already_resolved':
     result.error.code==='42501'?'admin_required':'match_rejected'},
   result.error.code==='23505'?409:result.error.code==='42501'?403:422)

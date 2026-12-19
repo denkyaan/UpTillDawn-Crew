@@ -172,7 +172,7 @@ try{
      const beforeWrites=bankWrites
      await page.goto(target,{waitUntil:'domcontentloaded'})
      await input.waitFor()
-     await page.waitForFunction(()=>!document.querySelector('input[type=file]')?.disabled)
+     await input.and(panel.locator('input:enabled')).waitFor()
      await select('held.csv')
      await page.waitForFunction(()=>typeof window.finishHeldBankCsv==='function')
      assert.equal(await submit.isDisabled(),true)
@@ -197,8 +197,8 @@ try{
      assert.equal(bankWrites,beforeWrites+2)
      const beforeRefresh=bankReads
      await press(reload)
-     await page.waitForFunction(()=>!document.querySelector('input[type=file]')?.disabled)
-     assert.equal(await submit.isEnabled(),true)
+     await input.and(panel.locator('input:enabled')).waitFor()
+     await submit.and(panel.locator('button:enabled')).waitFor()
      assert.equal(bankReads,beforeRefresh+1)
      assert.equal(bankWrites,beforeWrites+2)
      assert.equal(page.url(),target)

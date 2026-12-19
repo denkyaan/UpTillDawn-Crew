@@ -186,3 +186,45 @@ for(const runtime of ['Main','Next']){
   assert.equal(calls,1)
  })
 }
+
+for(const runtime of ['Main','Next']){
+ test(runtime+' cannot book after leaving a pending bank approval check',async()=>{
+  const ready=Promise.withResolvers(),pending=Promise.withResolvers(),requestAbort=new AbortController()
+  let signal,response
+  const calls=[]
+  const query={
+   retry(value){assert.equal(value,false);return this},
+   abortSignal(value){signal=value;return this},
+   then(resolve,reject){ready.resolve();return pending.promise.then(resolve,reject)},
+  }
+  const db={rpc(name,args){calls.push([name,args]);return name==='upt_is_admin'?query:Promise.resolve({data:receipt.post,error:null,status:200})}}
+  globalThis.__bankStatementFixture={access:{ok:true,db}}
+  const req=new Request(origin+'/api/administration/bank-statements',{method:'PATCH',
+   headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'application/json'},
+   body:JSON.stringify({statementId,action:'post',documentId}),signal:requestAbort.signal})
+  const run=(runtime==='Main'?mainReview(db,req):nextReview(req)).then(result=>{response=result})
+  try{
+   await ready.promise
+   requestAbort.abort()
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(response?.status,503)
+   await notConfirmed(response,'approval_permission_unavailable')
+   assert.equal(signal.aborted,true)
+  }finally{
+   pending.resolve({data:true,error:null,status:200})
+   await run
+   delete globalThis.__bankStatementFixture
+  }
+  assert.deepEqual(calls,[['upt_is_admin',undefined]])
+ })
+}
+
+for(const runtime of ['Main','Next']){
+ test(runtime+' does not mistake a malformed approval for a denial or a booking',async()=>{
+  for(const role of [null,'true',1]){
+   const {res,calls}=await request(runtime,{method:'PATCH',body:{statementId,action:'post',documentId},role})
+   await notConfirmed(res,'approval_permission_unavailable')
+   assert.deepEqual(calls,[['upt_is_admin',undefined]])
+  }
+ })
+}
