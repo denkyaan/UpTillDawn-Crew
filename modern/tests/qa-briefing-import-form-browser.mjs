@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
+import {deflateRawSync} from 'node:zlib'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
@@ -10,11 +11,11 @@ function makeZip(files){
  for(const [name,source] of files){
   const filename=Buffer.from(name)
   const uncompressed=Buffer.from(source)
-  const compressed=uncompressed
+  const compressed=deflateRawSync(uncompressed)
   const header=Buffer.alloc(30)
   header.writeUInt32LE(0x04034b50,0)
   header.writeUInt16LE(20,4)
-  header.writeUInt16LE(0,8)
+  header.writeUInt16LE(8,8)
   header.writeUInt32LE(compressed.length,18)
   header.writeUInt32LE(uncompressed.length,22)
   header.writeUInt16LE(filename.length,26)
@@ -23,6 +24,7 @@ function makeZip(files){
   entry.writeUInt32LE(0x02014b50,0)
   entry.writeUInt16LE(20,4)
   entry.writeUInt16LE(20,6)
+  entry.writeUInt16LE(8,10)
   entry.writeUInt16LE(0,10)
   entry.writeUInt32LE(compressed.length,20)
   entry.writeUInt32LE(uncompressed.length,24)
@@ -163,6 +165,29 @@ try{
    assert.equal(await body.inputValue(),'Office title')
    await (mobile?save.tap():save.click())
    assert.deepEqual(await page.evaluate(()=>window.submitted[2]),['Office title','',['manual.png']])
+   await page.evaluate(()=>{
+    const schedule=window.setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===15_000?50:ms,...args)
+    window.fixtureFileRead=Blob.prototype.arrayBuffer
+    Blob.prototype.arrayBuffer=function(){
+     if(this instanceof File&&['offline.txt','images.docx'].includes(this.name))
+      return new Promise(resolve=>{window.finishFileRead=()=>resolve(new TextEncoder().encode('Late draft').buffer)})
+     return window.fixtureFileRead.call(this)
+    }
+   })
+   for(const source of [
+    {name:'offline.txt',mimeType:'text/plain',buffer:Buffer.from('Offline briefing')},
+    docx,
+   ]){
+    await input.setInputFiles(source)
+    await button.waitFor()
+    assert.equal(await page.getByRole('status').filter({hasText:timeouts[locale]}).isVisible(),true)
+    assert.equal(await input.isEnabled(),true)
+    await page.evaluate(()=>window.finishFileRead())
+    assert.equal(await body.inputValue(),'Office title')
+    assert.equal(await page.locator('input[type=file][name=photos][aria-hidden]').evaluate(field=>field.files.length),0)
+   }
+   await page.evaluate(()=>{Blob.prototype.arrayBuffer=window.fixtureFileRead})
    const browserPng=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/png').split(',')[1])
    const scan={...manual,buffer:Buffer.from(browserPng,'base64')}
    await page.evaluate(()=>{

@@ -78,7 +78,8 @@ function readDirectory(bytes:Uint8Array):Entry[]{
  }
  return entries
 }
-async function unpack(bytes:Uint8Array,entry:Entry,maxBytes:number){
+async function unpack(bytes:Uint8Array,entry:Entry,maxBytes:number,signal:AbortSignal){
+ signal.throwIfAborted()
  if(entry.uncompressed>maxBytes||entry.compressed>MAX_FILE)throw Error("Office entry too large")
  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
  const p=entry.offset
@@ -93,15 +94,22 @@ async function unpack(bytes:Uint8Array,entry:Entry,maxBytes:number){
  const reader=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader()
  const chunks:Uint8Array[]=[]
  let total=0
+ const cancel=()=>{void reader.cancel().catch(()=>{})}
+ signal.addEventListener("abort",cancel,{once:true})
  try{
   for(;;){
    const {done,value}=await reader.read()
+   signal.throwIfAborted()
    if(done)break
    total+=value.byteLength
    if(total>maxBytes||total>entry.uncompressed)throw Error("Office decompression limit")
    chunks.push(value)
   }
- }finally{await reader.cancel().catch(()=>{})}
+ }finally{
+  signal.removeEventListener("abort",cancel)
+  if(!signal.aborted)cancel()
+  reader.releaseLock()
+ }
  if(total!==entry.uncompressed)throw Error("Office entry size mismatch")
  const out=new Uint8Array(total)
  let offset=0
@@ -115,10 +123,11 @@ function imageType(name:string,bytes:Uint8Array){
  if(ext==="webp"&&validUtf8(bytes.subarray(0,4))==="RIFF"&&validUtf8(bytes.subarray(8,12))==="WEBP")return "image/webp"
  return null
 }
-async function officeTextAndImages(file:File):Promise<{text:string;images:File[]}>{
+async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:string;images:File[]}>{
  const format=officeTypes[file.type]
  if(!format||!file.name.toLowerCase().endsWith("."+format.extension))throw Error("Unsupported Office file")
  const bytes=new Uint8Array(await file.arrayBuffer())
+ signal.throwIfAborted()
  if(bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)throw Error("Invalid Office signature")
  const entries=readDirectory(bytes)
  const xmlEntries=entries.filter(e=>(
@@ -133,7 +142,7 @@ async function officeTextAndImages(file:File):Promise<{text:string;images:File[]
  for(const entry of xmlEntries){
   total+=entry.uncompressed
   if(total>MAX_OFFICE_TOTAL)throw Error("Office text too large")
-  xmls.set(entry.name,validUtf8(await unpack(bytes,entry,MAX_OFFICE_ENTRY)))
+  xmls.set(entry.name,validUtf8(await unpack(bytes,entry,MAX_OFFICE_ENTRY,signal)))
  }
  const strings=Array.from((xmls.get("xl/sharedStrings.xml")||"").matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g),match=>textNodes(match[1]))
  let text=""
@@ -148,13 +157,13 @@ async function officeTextAndImages(file:File):Promise<{text:string;images:File[]
  for(const entry of imageEntries){
   if(images.length>=MAX_IMAGES||mediaTotal+entry.uncompressed>20*1024*1024)break
   try{
-   const data=await unpack(bytes,entry,MAX_MEDIA_BYTES)
+   const data=await unpack(bytes,entry,MAX_MEDIA_BYTES,signal)
    const mime=imageType(entry.name,data)
    if(!mime)continue
    const name=(entry.name.split("/").pop()||"image").replace(/[^a-zA-Z0-9._-]/g,"_").slice(-120)
    images.push(new File([data],name,{type:mime}))
    mediaTotal+=data.length
-  }catch{ /* A damaged Office image must not discard readable text. */ }
+  }catch{signal.throwIfAborted() /* A damaged Office image must not discard readable text. */}
  }
  return {text,images}
 }
@@ -208,13 +217,16 @@ export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de"
  let text=""
  let images:File[]=[]
  if(officeTypes[file.type]){
-  const result=await officeTextAndImages(file)
+  const result=await withRequestDeadline(15_000,signal=>officeTextAndImages(file,signal))
   text=result.text;images=result.images
  }else if(file.type==="text/plain"||file.type==="text/csv"){
   if(!/\.(txt|csv)$/i.test(file.name))throw Error("Invalid text extension")
-  const bytes=new Uint8Array(await file.arrayBuffer())
-  if(bytes.subarray(0,512).includes(0))throw Error("Invalid text file")
-  text=validUtf8(bytes)
+  text=await withRequestDeadline(15_000,async signal=>{
+   const bytes=new Uint8Array(await file.arrayBuffer())
+   signal.throwIfAborted()
+   if(bytes.subarray(0,512).includes(0))throw Error("Invalid text file")
+   return validUtf8(bytes)
+  })
  }else if(["application/pdf","image/png","image/jpeg","image/webp"].includes(file.type)){
   // Cap decoded image memory on mobile for JPEG/PNG/WebP, not just upload bytes.
   const source=file.type==="application/pdf"?file:await imageAsBoundedPng(file)

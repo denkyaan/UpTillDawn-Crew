@@ -125,3 +125,26 @@ test('an encoding timeout clears the canvas and releases the bitmap once',async 
  assert.equal(calls.filter(c=>c[0]==='close').length,1)
  assert.equal(calls.some(c=>c[0]==='recognize'),false)
 })
+
+test('a stalled local briefing file read releases the import without returning late draft data',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const [name,type] of [
+  ['crew.txt','text/plain'],
+  ['crew.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+ ]){
+  const source=new File(['Crew briefing'],name,{type})
+  const started=Promise.withResolvers(),pending=Promise.withResolvers()
+  source.arrayBuffer=()=>{started.resolve();return pending.promise}
+  let failure
+  const result=importBriefingLocally(source,'en').catch(error=>{failure=error})
+  try{
+   await started.promise
+   t.mock.timers.tick(15_000)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(failure?.name,'TimeoutError',name)
+  }finally{
+   pending.resolve(new TextEncoder().encode('Late briefing draft').buffer)
+   await result
+  }
+ }
+})
