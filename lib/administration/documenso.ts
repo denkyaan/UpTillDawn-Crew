@@ -3,6 +3,8 @@
  * Sending envelopes remains disabled until a signing instance is configured.
  */
 import "server-only"
+import {readStrictJson} from "../strict-json-body.ts"
+import {withRequestDeadline} from "../request-deadline.ts"
 
 export type SigningConnectionStatus =
  | {configured:false;healthy:false;certificateReady:false;reason:"not_configured"}
@@ -23,13 +25,18 @@ export async function checkSigningConnection():Promise<SigningConnectionStatus>{
  const config=getDocumensoConfig()
  if(!config)return {configured:false,healthy:false,certificateReady:false,reason:"not_configured"}
  try{
-  const [health,certificate]=await Promise.all([
-   fetch(config.baseUrl+"/api/health",{cache:"no-store",signal:AbortSignal.timeout(5000)}),
-   fetch(config.baseUrl+"/api/certificate-status",{cache:"no-store",signal:AbortSignal.timeout(5000)})
-  ])
-  if(!health.ok||!certificate.ok)return {configured:true,healthy:false,certificateReady:false,reason:"unreachable"}
-  const healthData:unknown=await health.json()
-  const certData:unknown=await certificate.json()
+  const probe=(path:string)=>withRequestDeadline(5000,async signal=>{
+   const response=await fetch(config.baseUrl+path,{cache:"no-store",redirect:"error",signal})
+   if(signal.aborted||!response.ok){
+    void response.body?.cancel().catch(()=>{})
+    throw new Error("Signing service unavailable")
+   }
+   return readStrictJson(response,64_000,{signal,timeoutMs:5000})
+  })
+  const results=await Promise.allSettled([probe("/api/health"),probe("/api/certificate-status")])
+  if(results[0].status!=="fulfilled"||results[1].status!=="fulfilled")
+   return {configured:true,healthy:false,certificateReady:false,reason:"unreachable"}
+  const healthData=results[0].value,certData=results[1].value
   const status=(value:unknown)=>value!==null&&typeof value==="object"&&"status" in value?String(value.status):""
   const healthy=status(healthData)==="ok"
   const certificateReady=status(certData)==="ok"

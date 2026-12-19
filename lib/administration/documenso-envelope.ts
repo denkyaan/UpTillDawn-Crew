@@ -1,4 +1,5 @@
 import "server-only"
+import {withRequestDeadline} from "../request-deadline.ts"
 import {getDocumensoConfig,signingDispatchEnabled} from "./documenso"
 
 /** Documenso v2 envelope API; deliberately separates creation from sending. */
@@ -9,37 +10,45 @@ function api(){
 }
 async function request(path:string,options:RequestInit={}):Promise<unknown>{
  const {base,token}=api()
- const timeout=AbortSignal.timeout(20000)
- const signal=options.signal?AbortSignal.any([options.signal,timeout]):timeout
- const response=await fetch(base+path,{
-  ...options,
-  headers:{Authorization:token,...options.headers},
-  cache:"no-store",redirect:"error",signal
- })
- if(!response.ok)throw new Error("Documenso request failed ("+response.status+")")
- const contentType=response.headers.get("content-type")??""
- if(!contentType.toLowerCase().includes("application/json"))throw new Error("Documenso returned a non-JSON response")
- const sizeHeader=response.headers.get("content-length")
- const size=sizeHeader===null?null:Number(sizeHeader)
- if(size!==null&&(!Number.isSafeInteger(size)||size<0||size>65536))throw new Error("Documenso response length invalid")
- const reader=response.body?.getReader()
- if(!reader)throw new Error("Documenso returned an empty response")
- const chunks:Uint8Array[]=[]
- let total=0
- try{
-  while(true){
-   const {done,value}=await reader.read()
-   if(done)break
-   total+=value.byteLength
-   if(total>65536){await reader.cancel();throw new Error("Documenso response too large")}
-   chunks.push(value)
+ return withRequestDeadline(20000,async signal=>{
+  const response=await fetch(base+path,{
+   ...options,
+   headers:{Authorization:token,...options.headers},
+   cache:"no-store",redirect:"error",signal
+  })
+  if(signal.aborted){
+   void response.body?.cancel().catch(()=>{})
+   signal.throwIfAborted()
   }
- }finally{reader.releaseLock()}
- const bytes=new Uint8Array(total)
- let offset=0
- for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
- try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)) as unknown}
- catch{throw new Error("Invalid Documenso JSON response")}
+  if(!response.ok)throw new Error("Documenso request failed ("+response.status+")")
+  const contentType=response.headers.get("content-type")??""
+  if(!contentType.toLowerCase().includes("application/json"))throw new Error("Documenso returned a non-JSON response")
+  const sizeHeader=response.headers.get("content-length")
+  const size=sizeHeader===null?null:Number(sizeHeader)
+  if(size!==null&&(!Number.isSafeInteger(size)||size<0||size>65536))throw new Error("Documenso response length invalid")
+  const reader=response.body?.getReader()
+  if(!reader)throw new Error("Documenso returned an empty response")
+  const chunks:Uint8Array[]=[]
+  const cancel=()=>{void reader.cancel().catch(()=>{})}
+  signal.addEventListener("abort",cancel,{once:true})
+  let total=0
+  try{
+   signal.throwIfAborted()
+   while(true){
+    const {done,value}=await reader.read()
+    signal.throwIfAborted()
+    if(done)break
+    total+=value.byteLength
+    if(total>65536){cancel();throw new Error("Documenso response too large")}
+    chunks.push(value)
+   }
+  }finally{signal.removeEventListener("abort",cancel);reader.releaseLock()}
+  const bytes=new Uint8Array(total)
+  let offset=0
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+  try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)) as unknown}
+  catch{throw new Error("Invalid Documenso JSON response")}
+ },options.signal??undefined)
 }
 function envelopeId(value:unknown):string{
  if(!value||typeof value!=="object"||!("id" in value)||typeof value.id!=="string"||
