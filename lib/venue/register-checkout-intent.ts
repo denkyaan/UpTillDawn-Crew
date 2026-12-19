@@ -49,6 +49,9 @@ function identity(value:unknown):CheckoutReference|null{
 }
 function barReceiptSummary(value:Record<string,unknown>):RegisterReceipt['barSummary']{
  if(!whole(value.redeemedHalfUnits,1,200_000)||!Array.isArray(value.lines)||value.lines.length<1||value.lines.length>100)return
+ // Old voucher-only slips may omit these fields. A supplied cash or issuance
+ // amount must always be zero, regardless of whether cup deposits were used.
+ if([value.originalCents,value.cashCents,value.issuedVouchers].some(amount=>amount!==undefined&&amount!==0))return
  const pieces=value.receivedHalfPieces
  // Historical receipts may predate composition evidence; absence is not zero.
  if(pieces!==undefined&&(!whole(pieces,0,value.redeemedHalfUnits)||(value.redeemedHalfUnits-pieces)%2!==0))return

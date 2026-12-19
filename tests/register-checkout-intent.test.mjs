@@ -261,6 +261,25 @@ test('Bar recovery shows only the exact persisted, fully reconcilable order deta
  assert.equal(await register.dismiss(id(5)),true)
 })
 
+test('voucher-only bar recovery never confirms a receipt that also claims cash or issued vouchers',async()=>{
+ const state=fake()
+ const base={...receipt('bar'),redeemedHalfUnits:4,lines:[
+  {tileId:id(8),label:'Cola',quantity:1,unitHalfUnits:4},
+ ]}
+ let envelope=base
+ const register=handoff(state,scope('bar'),{checkout:no,receipt:async()=>({status:'found',receipt:envelope})},
+  {acceptReceipt:result=>Boolean(result.barSummary)})
+ assert.equal((await register.submit(order.bar,true)).status,'unverified')
+ for(const field of ['originalCents','cashCents','issuedVouchers']){
+  envelope={...base,[field]:1}
+  assert.equal(validRegisterReceipt(envelope,ref('bar')),false,field)
+  assert.equal((await register.recover()).status,'unverified',field)
+  assert.equal(await register.dismiss(id(5)),false,'contradictory receipt cannot release the pending record')
+ }
+ envelope={...base,originalCents:0,cashCents:0,issuedVouchers:0}
+ assert.equal((await register.recover()).status,'confirmed')
+})
+
 test('Bar reconstructs only the stored physical half-voucher count',async()=>{
  const state=fake()
  const line={tileId:id(8),label:'Cola',quantity:1,unitHalfUnits:4}

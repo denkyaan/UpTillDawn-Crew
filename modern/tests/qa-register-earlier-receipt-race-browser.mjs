@@ -43,10 +43,10 @@ const pin=(receiptId)=>localStorage.setItem(key,JSON.stringify({v:1,reference,re
 pin(null)
 const damagedKey=key.replace(workplaceId,id(20));localStorage.setItem(damagedKey,'damaged-receipt-fixture')
 const held=[],writes=[]
-window.fixture={held,writes,pin,repair(){localStorage.removeItem(damagedKey)},resolve(index,receiptId){
+window.fixture={held,writes,pin,repair(){localStorage.removeItem(damagedKey)},resolve(index,receiptId,contradictory=false){
  const request=held[index]
  const details=station==="tokens"?{originalCents:1000,cashCents:1000,issuedVouchers:5,vouchersPerStrip:5,strips:1,looseVouchers:0,tariffRevision:1,redeemedHalfUnits:0,lines:[{amountCents:1000,quantity:1}]}:
- station==="bar"?{redeemedHalfUnits:2,receivedHalfPieces:0,cupEligible:1,cupReturned:1,cupUnitHalfUnits:3,originalCents:0,cashCents:0,issuedVouchers:0,lines:[{tileId:id(8),label:"Fixture cola",quantity:1,unitHalfUnits:2}]}:
+ station==="bar"?{redeemedHalfUnits:2,receivedHalfPieces:0,...(contradictory?{}:{cupEligible:1,cupReturned:1,cupUnitHalfUnits:3}),originalCents:0,cashCents:contradictory?100:0,issuedVouchers:0,lines:[{tileId:id(8),label:"Fixture cola",quantity:1,unitHalfUnits:2}]}:
  {originalCents:1000,cashCents:1000,issuedVouchers:0,redeemedHalfUnits:0,lines:[{tileId:id(8),label:"Fixture shirt",quantity:1,unitCents:1000}]}
  request.done(Response.json({status:"found",receipt:{...reference,receiptId,...details}}))
 }}
@@ -107,7 +107,15 @@ createRoot(document.querySelector("#mount")).render(<StaffRegisterLive actorId={
     assert.equal(await panel.locator('output').count(),0)
     await activate()
     await page.waitForFunction(()=>window.fixture.held.length===2)
-    await page.evaluate(receiptId=>window.fixture.resolve(1,receiptId),id(13))
+    if(station==='bar'){
+     await page.evaluate(receiptId=>window.fixture.resolve(1,receiptId,true),id(13))
+     await result.waitFor()
+     assert.equal(await result.getAttribute('data-staff-earlier-result'),'unverified','a contradictory cash receipt must not confirm paper-voucher collection')
+     assert.equal(await result.locator('output').count(),0)
+     await activate()
+     await page.waitForFunction(()=>window.fixture.held.length===3)
+    }
+    await page.evaluate(({index,receiptId})=>window.fixture.resolve(index,receiptId),{index:station==='bar'?2:1,receiptId:id(13)})
     const confirmed=panel.locator('[data-staff-earlier-result="confirmed"]')
     await confirmed.waitFor()
     assert.equal(await confirmed.locator('output').first().textContent(),id(13))

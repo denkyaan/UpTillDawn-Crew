@@ -19,28 +19,6 @@ export function reconcileBarCups(products:readonly CupProduct[],lines:readonly C
  return {drinksRequiringCup,chargedCups,removedCups:requestedCups-chargedCups}
 }
 
-/** An eco token or reusable cup cancels a cup charge; it is not a means of
- * paying for drinks or food. The subtotal must exclude all cups. */
-export function prepareEcoCupCredit(input:{
- requestedCups:number;drinksRequiringCup:number;returnedCups:number;ecoTokensReceived:number;
- cupChargeCents:number;unitVoucherCents:number|null;drinkFoodVouchers:number;
-}){
- const {requestedCups,drinksRequiringCup,returnedCups,ecoTokensReceived,cupChargeCents,unitVoucherCents,drinkFoodVouchers}=input
- if(![requestedCups,drinksRequiringCup,returnedCups,ecoTokensReceived].every(n=>valid(n,0,1000))||
-    !valid(cupChargeCents,1,100_000)||!valid(drinkFoodVouchers,0,100_000))return {ok:false,reason:'invalid'} as const
- const chargedCups=Math.min(requestedCups,drinksRequiringCup)
- const removedCups=requestedCups-chargedCups
- const credits=returnedCups+ecoTokensReceived
- if(credits>chargedCups)return {ok:false,reason:'additional_cup_not_charged'} as const
- if(chargedCups===0)return {ok:true,chargedCups,removedCups,creditVouchers:0,creditCents:0,netVouchers:drinkFoodVouchers} as const
- if(unitVoucherCents===null||!valid(unitVoucherCents,1,100_000)||cupChargeCents%unitVoucherCents!==0)
-  return {ok:false,reason:'conversion_required'} as const
- const unitCupVouchers=cupChargeCents/unitVoucherCents
- const netVouchers=drinkFoodVouchers+(chargedCups-credits)*unitCupVouchers
- if(!valid(netVouchers,0,100_000))return {ok:false,reason:'invalid'} as const
- return {ok:true,chargedCups,removedCups,creditVouchers:credits*unitCupVouchers,creditCents:credits*cupChargeCents,netVouchers} as const
-}
-
 /** One cup price must be expressible in the paper denominations enabled at
  * the bar. Compare doubled integer cents so odd voucher prices stay exact. */
 export function ecoCupVoucherUnits(cupCents:number,voucherCents:number,allowHalf:boolean):number|null{
