@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {pendingShiftReviews} from '../lib/operations/pending-shift-review.ts'
+import {pendingShiftReviews,pendingShiftReviewPair} from '../lib/operations/pending-shift-review.ts'
 
 const raw=Array.from({length:450},(_,i)=>({id:String(i)}))
 const run=async(records,failAt)=>{
@@ -58,4 +58,40 @@ test('a stalled transport is cancelled once, even if it later reports a full pag
  finish({data:raw.slice(0,100),error:null})
  await new Promise(resolve=>setImmediate(resolve))
  assert.deepEqual(calls,[[0,99]])
+})
+
+test('an incomplete arrival queue cancels an in-flight departure page and vice versa',async()=>{
+ for(const bad of ['ins','outs']){
+  const calls=[]
+  let hold,waiting
+  const stuck=new Promise(resolve=>{hold=resolve})
+  const entered=new Promise(resolve=>{waiting=resolve})
+  const ok=async(from,to,signal)=>{
+   calls.push([from,to,signal])
+   waiting()
+   return stuck
+  }
+  const missing=async()=>{await entered;return {data:null,error:new Error('fixture incomplete')}}
+  let result
+  const run=pendingShiftReviewPair(bad==='ins'?missing:ok,bad==='outs'?missing:ok,1000).then(value=>{result=value})
+  try{
+   await entered
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.ok(result,'unavailable queue must cancel its sibling immediately')
+  }finally{if(!result)hold({data:[],error:null});await run}
+  assert.deepEqual(result,[{data:[],unavailable:true,hasMore:false},{data:[],unavailable:true,hasMore:false}])
+  assert.equal(calls[0][2].aborted,true)
+  hold({data:raw.slice(0,100),error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(calls.map(([from,to])=>[from,to]),[[0,99]])
+ }
+})
+test('completed arrival and departure queues keep separate confirmed records',async()=>{
+ const expected=[{id:'arrival'}],departure={id:'departure'}
+ const queues=await pendingShiftReviewPair(async()=>({data:expected,error:null}),
+  async()=>({data:[departure],error:null}),1000)
+ assert.deepEqual(queues,[
+  {data:expected,unavailable:false,hasMore:false},
+  {data:[departure],unavailable:false,hasMore:false},
+ ])
 })

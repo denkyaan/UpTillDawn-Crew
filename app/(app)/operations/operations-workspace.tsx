@@ -5,7 +5,7 @@ import { visibleOperationsAlerts } from '@/lib/operations-alert-followup'
 import { redirect } from 'next/navigation'
 import OperationsClient from './operations-client'
 import {operationsDestination,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
-import {pendingShiftReviews} from '@/lib/operations/pending-shift-review'
+import {pendingShiftReviewPair} from '@/lib/operations/pending-shift-review'
 import {confirmedEarlyStartReviews} from '@/lib/operations/early-start-review-list'
 import {findScheduledActiveShift,isExactActiveShift} from '@/lib/operations/active-shift-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
@@ -83,7 +83,13 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
 
   if(!operationalEventIds.length){
     if(!isAdmin)redirect(operationsDestination(workspace,'events'))
-    return <main className="p-8">Er is momenteel geen actieve evenement-, opbouw- of afbouwshift.</main>
+    const empty={
+      nl:'Er is momenteel geen actieve evenement-, opbouw- of afbouwshift.',
+      fr:'Aucun service d’événement, de montage ou de démontage n’est en cours.',
+      en:'There is no active event, setup or teardown shift.',
+      de:'Aktuell läuft keine Veranstaltungs-, Aufbau- oder Abbauschicht.',
+    }[locale]
+    return <main className="p-8"><p role="status" data-no-translate>{empty}</p></main>
   }
 
   const operationalEvents=(candidateEvents||[]).filter(event=>operationalEventIds.includes(event.id))
@@ -144,18 +150,18 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const pendingWorkplaceIds=[...scopedWorkplaceIds]
   const showReviews=manager&&(isAdmin||pendingWorkplaceIds.length>0)
   const noReviews={data:[],unavailable:false,hasMore:false}
-  const [pendingIns,pendingOuts]=showReviews?await Promise.all([
-    pendingShiftReviews((from,to,signal)=>{
+  const [pendingIns,pendingOuts]=showReviews?await pendingShiftReviewPair(
+    (from,to,signal)=>{
       const query=s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('status','pending').neq('user_id',current.id)
       if(!isAdmin)query.in('workplace_id',pendingWorkplaceIds).or('reviewer_kind.neq.admin,reviewer_kind.is.null')
-      return query.order('requested_at').order('id').abortSignal(signal).range(from,to)
-    }),
-    pendingShiftReviews((from,to,signal)=>{
+      return query.order('requested_at').order('id').retry(false).abortSignal(signal).range(from,to)
+    },
+    (from,to,signal)=>{
       const query=s.from('check_outs').select('*').in('event_id',operationalEventIds).eq('status','pending').neq('user_id',current.id)
       if(!isAdmin)query.in('workplace_id',pendingWorkplaceIds).or('reviewer_kind.neq.admin,reviewer_kind.is.null')
-      return query.order('requested_at').order('id').abortSignal(signal).range(from,to)
-    }),
-  ]):[noReviews,noReviews]
+      return query.order('requested_at').order('id').retry(false).abortSignal(signal).range(from,to)
+    },
+  ):[noReviews,noReviews]
   if(pendingIns.unavailable||pendingOuts.unavailable)return readRetry('operations',workReadFailure)
   const visibleReview=(row:{event_id:string;user_id:string;workplace_id:string|null;status:string;reviewer_kind:string|null})=>
     row.status==='pending'&&row.user_id!==current.id&&operationalEventIds.includes(row.event_id)&&
