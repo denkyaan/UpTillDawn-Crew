@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {readArtistBookingOptions} from "@/lib/administration/artist-booking-options"
 import {administrationPageAccess} from "@/lib/administration/page-access"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
@@ -94,17 +95,23 @@ export default async function NewArtistBooking({params:routeParams,searchParams,
   en:{unavailable:"The selected event is unavailable. Choose another event.",temporary:"Booking details could not be loaded.",retry:"Try again",choose:"Choose another event"},
   de:{unavailable:"Die gewählte Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung.",temporary:"Die Buchungsdaten konnten nicht geladen werden.",retry:"Erneut versuchen",choose:"Andere Veranstaltung wählen"},
  } as const)[locale]
- const events=requestedEvent&&!scope?{data:[],error:null}:scope
-  ?await db.from("events").select("id,name").eq("id",scope).limit(1)
+ const failedRead={data:null,error:true} as const
+ const observe=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>withRequestDeadline(4200,load).catch(()=>failedRead)
+ const selectedEvent=scope?await observe(signal=>db.from("events").select("id,name").eq("id",scope).limit(1)
+  .retry(false).abortSignal(signal)):null
+ const events=requestedEvent&&!scope?{data:[],error:null}:selectedEvent
+  ?selectedEvent.error||!Array.isArray(selectedEvent.data)||selectedEvent.data.length>1
+   ||selectedEvent.data.some(row=>eventArtistId(row?.id)!==scope||typeof row?.name!=="string")
+   ?failedRead:selectedEvent
   :await readArtistBookingOptions(db,"event")
  const [agencies,bookings]=!events.error&&events.data?.length?await Promise.all([
   readArtistBookingOptions(db,"agency"),
-  db.from("admin_artist_bookings").select("id").limit(1)
+  observe(signal=>db.from("admin_artist_bookings").select("id").limit(1).retry(false).abortSignal(signal)),
  ]):[null,null]
  const localPath=adminTool?adminArtistRegisterPath:path
  const contractPath=adminTool?adminContractRegisterPath:"/portals/administration/modules/contracts"
  const contractQuery=scope?"?event="+encodeURIComponent(scope):""
- const temporary=Boolean(events.error||agencies?.error||bookings?.error)
+ const temporary=Boolean(events.error||agencies?.error||bookings&&(bookings.error||!Array.isArray(bookings.data)))
  const state=temporary?"retry":events.data?.length?"ready":requestedEvent?"event-unavailable":"no-events"
  const backHref=adminEvent?eventArtistWorkspacePath(adminEvent,{view:"list"}):
   contractContext||scope?contractPath+contractQuery:localPath

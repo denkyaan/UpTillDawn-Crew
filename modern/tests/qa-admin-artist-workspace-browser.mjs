@@ -289,7 +289,11 @@ try {
      return
     }
     if(contactOptionsOnly&&isContactMetadata)return r.fulfill({status:200,json:{name:'Fixture agency',email:'agency@example.invalid'},headers})
-    if(optionsOnly&&key===catalogueHold&&(r.request().headers().prefer||'').includes('count=exact')){
+    if(optionsOnly&&(
+     (key===catalogueHold&&(r.request().headers().prefer||'').includes('count=exact'))
+     ||(catalogueHold==='selected-event'&&key==='events'&&id==='eq.'+eventId&&selection==='id,name')
+     ||(catalogueHold==='booking-preflight'&&key==='admin_artist_bookings'&&method==='GET'&&!id&&selection==='id')
+    )){
      catalogueReads++
      return
     }
@@ -517,6 +521,8 @@ try {
     const [warn,createWarn,retry]=optionsCopy[locale]
     await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>timer(fn,ms===4200?500:ms,...a)})
     const scenarios=[
+     [view('new'),'selected-event',true],
+     ['/portals/administration/modules/artists/new?event='+eventId,'booking-preflight',true],
      ['/portals/administration/modules/artists/'+bookingId,'admin_counterparties',false],
      [view('booking'),'admin_counterparties',false],
      ['/portals/administration/modules/artists/new','events',true],
