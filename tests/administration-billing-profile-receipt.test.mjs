@@ -81,6 +81,21 @@ test('billing approval remains Admin only, stale revisions and explicit SQL deni
  }
 })
 
+test('billing create and edit stay in the originating workspace after explicit SQL rejection',async()=>{
+ for(const [workspace,path] of [['admin','/admin/management/finance/billing'],['office','/portals/administration/modules/settings']]){
+  for(const missing of [true,false]){
+   const f=fixture(null,{missing,error:{code:'42501'}})
+   await assert.rejects(f.run(save,{admin_finance_workspace:workspace}),{message:'REDIRECT:'+path+'?billing=error'})
+   assert.equal(f.writes.length,1)
+   const [{write,filters}]=f.writes
+   assert.equal(write.name,fields.name)
+   assert.equal(write.singleton,missing?true:undefined)
+   assert.deepEqual(filters,missing?[]:[['singleton',true],['updated_at',revision]])
+   assert.deepEqual(f.refresh,[])
+  }
+ }
+})
+
 test('billing save and approval do not mutate a profile if its revision is unavailable or malformed',async t=>{
  for(const action of [save,approve]){
   const malformed=fixture(null,{read:()=>({data:{singleton:true},error:null})})

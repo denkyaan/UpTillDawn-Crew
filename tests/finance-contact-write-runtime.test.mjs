@@ -233,6 +233,17 @@ for(const [code,status] of [[null,'?paymentUnconfirmed=1'],['23514','?error=1']]
  }finally{delete globalThis.__financeContactFixture}
 })
 
+test('original Finance does not round invalid payment amounts into ledger entries',async()=>{
+ globalThis.__financeContactFixture={from:()=>assert.fail('Invalid amount must not read or write the ledger')}
+ try{
+  for(const [workspace,path] of [['admin',admin],['office',office]])for(const amount of ['3.015','0.001','3e1','3,15','0.00','999999999.01']){
+   const fields=new FormData()
+   for(const [key,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,payment_id:other,amount,paid_on:'2026-12-01'}))fields.set(key,value)
+   await assert.rejects(handlers.recordFinancialPayment(fields),{location:path+'?error=1'})
+  }
+ }finally{delete globalThis.__financeContactFixture}
+})
+
 test('original status updates require the selected document and the new status, with one guarded write',async()=>{
  for(const [workspace,base] of [['admin',admin],['office',office]])for(const mode of ['ok','otherDocument','readError','stale','wrongReceipt','wrongStatus','unknown','rejected']){
   const writes=[],reads=[]

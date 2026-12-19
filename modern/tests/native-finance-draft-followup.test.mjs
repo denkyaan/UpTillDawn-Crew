@@ -177,6 +177,18 @@ test('recorded payment is acknowledged once after an uncertain response, but a d
  }
 })
 
+test('native Finance rejects non-exact or out-of-range payments before reading the ledger',async()=>{
+ for(const [workspace,path] of [['admin',base],['office','/portals/administration/finance']]){
+  for(const amount of ['3.015','0.001','3e1','3,15','0.00','999999999.01']){
+   const f=fixture({status:'issued'})
+   const fields={admin_finance_workspace:workspace,document_id:doc,payment_id:payment,amount,paid_on:'2028-02-29'}
+   assert.deepEqual(await run(f,'recordFinancialPayment',fields),{redirect:path+'?error=1'})
+   assert.deepEqual(f.reads,[])
+   assert.deepEqual(f.changes,[])
+  }
+ }
+})
+
 test('a definitively rejected payment is not replayed or shown as saved',async()=>{
  const fields={document_id:doc,payment_id:payment,amount:'50.00',paid_on:'2028-02-29'}
  const rejected=fixture({status:'issued',paymentReads:[null,null],writeResult:details=>{
