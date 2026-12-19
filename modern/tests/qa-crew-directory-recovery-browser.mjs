@@ -7,7 +7,8 @@ import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs
 
 const approvalsOnly=process.env.UPT_PERSONNEL_APPROVALS_ONLY==='1'
 const beforePages=process.env.UPT_CREW_PAGES_BEFORE==='1',pagesOnly=beforePages||process.env.UPT_CREW_PAGES_ONLY==='1'
-const port=approvalsOnly||pagesOnly?0:55446, database='http://127.0.0.1:54321'
+const beforeProfiles=process.env.UPT_CREW_PROFILES_BEFORE==='1',profilesOnly=beforeProfiles||process.env.UPT_CREW_PROFILES_ONLY==='1'
+const port=approvalsOnly||pagesOnly||profilesOnly?0:55446, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4'
@@ -54,7 +55,7 @@ try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
   let stage='',isAdmin=false,writes=0,localActionAttempts=0
-  const requests=[],directoryOffsets=[]
+  const requests=[],directoryOffsets=[],profileOffsets=[]
   if(deadlineOnly||approvalsOnly)await ctx.addInitScript(()=>{
    const original=globalThis.setTimeout
    globalThis.setTimeout=(fn,ms,...args)=>original(fn,ms===6500||ms===1200||ms===8000?220:ms,...args)
@@ -82,6 +83,18 @@ try{
     key==='upt_is_admin'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null},...(approvalsOnly?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:[]) ]:
     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
     key==='upt_admin_personnel_details_v2'?[stage==='stall:photo'?{...colleague,profile_photo_url:'fixture.png'}:colleague,blockedColleague,stage==='stall:photo'?{...pendingColleague,profile_photo_url:'pending-fixture.png'}:pendingColleague]:key==='upt_crew_directory'?[colleague]:[]
+   if(['upt_admin_personnel_details_v2','upt_crew_directory'].includes(key)&&!approvalsOnly&&
+      (stage.startsWith('profile-pages')||r.request().headers().prefer?.includes('count=exact'))){
+    const from=Number(loc.searchParams.get('offset')||0),limit=Math.min(500,Number(loc.searchParams.get('limit')||500))
+    profileOffsets.push([key,from])
+    const rows=stage.startsWith('profile-pages')?Array.from({length:501},(_,n)=>n===500?colleague:{
+     ...pendingColleague,id:'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),
+     full_name:'A Fixture '+String(n).padStart(3,'0'),
+    }):json
+    const data=stage==='profile-pages-partial'&&from>0?[]:rows.slice(from,from+limit)
+    return r.fulfill({status:200,json:data,headers:{...headers,'content-range':(data.length?`${from}-${from+data.length-1}`:'*')+'/'+rows.length,
+     'access-control-expose-headers':'Content-Range, Retry-After'}})
+   }
    if(['shifts','task_assignments','portal_role_assignments'].includes(key)&&!approvalsOnly){
     const from=Number(loc.searchParams.get('offset')||0),limit=Math.min(500,Number(loc.searchParams.get('limit')||500))
     directoryOffsets.push([key,from])
@@ -103,6 +116,36 @@ try{
   const [staffError,adminError,retryLabel,active,shiftsUnknown,tasksUnknown,portalsUnknown,shifts,tasks,reason]=words
   const retry=page.getByRole('link',{name:retryLabel,exact:true})
   const card=page.locator('article').filter({has:page.getByRole('heading',{name:colleague.full_name,exact:true})})
+  if(profilesOnly||(!pagesOnly&&!approvalsOnly&&!deadlineOnly&&locale==='nl'&&!mobile)){
+   for(const adminView of beforeProfiles?[true]:[false,true]){
+    isAdmin=adminView;stage='profile-pages';profileOffsets.length=0
+    const directory=adminView?'upt_admin_personnel_details_v2':'upt_crew_directory'
+    await evidence?.start(page)
+    await page.goto(url,{waitUntil:'domcontentloaded'})
+    if(beforeProfiles){
+     await page.getByText('0 '+active,{exact:true}).waitFor()
+     assert.equal(await card.count(),0)
+     console.log('Reproduced capped directory omitting active personnel from page two')
+     break
+    }
+    await card.waitFor()
+    if(adminView)await page.getByText('1 '+active,{exact:true}).waitFor()
+    assert.deepEqual(profileOffsets.filter(([name])=>name===directory).map(([,from])=>from),[0,500])
+    stage='profile-pages-partial'
+    await page.goto(url,{waitUntil:'domcontentloaded'})
+    await page.getByRole('alert').getByText(adminView?adminError:staffError,{exact:true}).waitFor()
+    assert.equal(await card.count(),0)
+    stage='profile-pages'
+    await (mobile?retry.tap():retry.click())
+    await card.waitFor()
+    assert.equal(page.url(),url)
+    assert.equal(writes,0)
+    console.log('PASS complete personnel profile pagination',locale,mobile?'mobile':'desktop',adminView?'admin':'staff')
+    await evidence?.finish(page)
+   }
+   if(profilesOnly)continue
+   stage=''
+  }
   if(pagesOnly||(!approvalsOnly&&!deadlineOnly&&locale==='nl'&&!mobile)){
    isAdmin=true;stage='full-pages';directoryOffsets.length=0
    await evidence?.start(page)

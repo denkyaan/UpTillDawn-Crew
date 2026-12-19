@@ -9,14 +9,21 @@ export async function readPersonnelDirectory<T>(load:Read<T>){
  }catch{return {data:null,error:true}}
 }
 
-export function readPersonnelDirectoryPages<Row extends {id:string;user_id:string}>(
- load:(from:number,to:number,signal:AbortSignal)=>PromiseLike<{data:Row[]|null;error:unknown;count:number|null}>,
-){
+type PageLoad<Row>=(from:number,to:number,signal:AbortSignal)=>PromiseLike<{data:Row[]|null;error:unknown;count:number|null}>
+
+function readDirectoryPages<Row>(load:PageLoad<Row>,identity:(row:Row)=>unknown){
  return readPersonnelDirectory(async signal=>({
-  data:await readCompleteRowPages((from,to)=>load(from,to,signal),row=>
-   typeof row?.user_id==='string'&&row.user_id?row.id:null,'personnel_directory_pages_unavailable',signal),
+  data:await readCompleteRowPages((from,to)=>load(from,to,signal),identity,'personnel_directory_pages_unavailable',signal),
   error:null,
  }))
+}
+
+export function readPersonnelDirectoryPages<Row extends {id:string;user_id:string}>(load:PageLoad<Row>){
+ return readDirectoryPages(load,row=>typeof row?.user_id==='string'&&row.user_id?row.id:null)
+}
+
+export function readPersonnelProfilePages<Row extends {id:string}>(load:PageLoad<Row>){
+ return readDirectoryPages(load,row=>row?.id)
 }
 
 export async function loadPersonnelDirectoryPhotos(members:readonly DirectoryPhotoMember[],sign:BatchSigner){

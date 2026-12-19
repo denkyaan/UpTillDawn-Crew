@@ -1,6 +1,6 @@
 
 import {operationalClock} from '@/lib/events/operational-clock'
-import {loadPersonnelDirectoryPhotos,readPersonnelDirectory,readPersonnelDirectoryPages} from '@/lib/crew/personnel-directory-read'
+import {loadPersonnelDirectoryPhotos,readPersonnelDirectoryPages,readPersonnelProfilePages} from '@/lib/crew/personnel-directory-read'
 import Image from 'next/image'
 import { createClient } from '@/lib/supabase/crew-server'
 import { redirect } from 'next/navigation'
@@ -30,7 +30,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
   const retryLink=<a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold" data-no-translate>{t.retry}</a>
 
   if(!isAdmin){
-    const {data:crew,error}=await readPersonnelDirectory(signal=>s.rpc('upt_crew_directory').retry(false).abortSignal(signal))
+    const {data:crew,error}=await readPersonnelProfilePages((from,to,signal)=>s.rpc('upt_crew_directory',undefined,{count:'exact'})
+      .order('full_name',{nullsFirst:false}).order('id').range(from,to).retry(false).abortSignal(signal))
     if(error||!Array.isArray(crew))return <main className="mx-auto max-w-4xl space-y-4 p-4 md:p-8" data-no-translate><h1 className="text-3xl font-black">{t.heading}</h1><div className="space-y-2 rounded-xl border p-4"><p role="alert">{t.staffError}</p>{retryLink}</div></main>
     const photos=await loadPersonnelDirectoryPhotos(crew,(paths,expiresIn)=>s.storage.from('profile-photos').createSignedUrls(paths,expiresIn))
     return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
@@ -45,7 +46,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
 
   const directoryNow=new Date().toISOString()
   const [{data,error},{data:shiftRows,error:shiftError},{data:taskRows,error:taskError},{data:portalAssignments,error:portalError}]=await Promise.all([
-    readPersonnelDirectory(signal=>s.rpc('upt_admin_personnel_details_v2').retry(false).abortSignal(signal)),
+    readPersonnelProfilePages((from,to,signal)=>s.rpc('upt_admin_personnel_details_v2',undefined,{count:'exact'})
+      .order('full_name',{nullsFirst:false}).order('email',{nullsFirst:false}).order('id').range(from,to).retry(false).abortSignal(signal)),
     readPersonnelDirectoryPages((from,to,signal)=>s.from('shifts')
       .select('id,user_id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status,response_status,events(name),workplaces(name)',{count:'exact'})
       .neq('status','cancelled')
@@ -73,6 +75,13 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
   }
   const taskCount=new Map<string,number>()
   for(const task of tasksLoaded?taskRows:[])taskCount.set(task.user_id,(taskCount.get(task.user_id)||0)+1)
+  const portalsByUser=new Map<string,NonNullable<typeof portalAssignments>>()
+  for(const assignment of portalsLoaded?portalAssignments:[]){
+    if(!assignment.approved||assignment.revoked_at)continue
+    const entries=portalsByUser.get(assignment.user_id)||[]
+    entries.push(assignment)
+    portalsByUser.set(assignment.user_id,entries)
+  }
 
   return <main className="mx-auto max-w-7xl space-y-5 p-4 pb-28 md:p-8">
     <header className="flex flex-wrap items-end justify-between gap-3">
@@ -93,7 +102,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
       const future=shiftsByUser.get(person.id)||[]
       const next=future[0]
       const focused=person.id===params.user
-      const assignedPortals=portalsLoaded?portalAssignments.filter(a=>a.user_id===person.id&&a.approved&&!a.revoked_at):[]
+      const assignedPortals=portalsLoaded?portalsByUser.get(person.id)||[]:[]
       return <article id={focused?'personnel-focus':undefined} key={person.id} className={'rounded-2xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}>
         <div className="flex gap-4">
           <div className="relative grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-xl border bg-muted text-xl font-black">{photos[person.id]?<Image src={photos[person.id]!} alt="" fill sizes="80px" unoptimized className="object-cover"/>:(person.full_name||'?').trim().charAt(0).toUpperCase()}</div>

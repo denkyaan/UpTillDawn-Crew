@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {loadPersonnelDirectoryPhotos,readPersonnelDirectory,readPersonnelDirectoryPages} from '../lib/crew/personnel-directory-read.ts'
+import {loadPersonnelDirectoryPhotos,readPersonnelDirectory,readPersonnelDirectoryPages,readPersonnelProfilePages} from '../lib/crew/personnel-directory-read.ts'
 import {readPersonnelRolePages,readPersonnelRoleSnapshots} from '../lib/crew/personnel-approval-role-read.ts'
 
 test('one stalled personnel read is unavailable while completed reads remain usable',async t=>{
@@ -107,4 +107,17 @@ test('directory deadline discards late first page without requesting a second pa
  await Promise.resolve()
  await Promise.resolve()
  assert.equal(calls,1)
+})
+
+test('crew profile pages do not drop the last visible account or accept an unnamed identity',async()=>{
+ const profiles=Array.from({length:501},(_,n)=>({id:String(n),full_name:n===500?'Fixture profile':null}))
+ const requests=[]
+ const result=await readPersonnelProfilePages(async(from,to)=>{
+  requests.push([from,to]);return {data:profiles.slice(from,to+1),count:501,error:null}
+ })
+ assert.deepEqual(result,{data:profiles,error:null})
+ assert.deepEqual(requests,[[0,499],[500,999]])
+ for(const bad of [{id:''},null,{id:'0'}]){
+  assert.deepEqual(await readPersonnelProfilePages(async(from)=>({data:from===0?profiles.slice(0,500):[bad],count:501,error:null})),{data:null,error:true})
+ }
 })
