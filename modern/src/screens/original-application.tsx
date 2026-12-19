@@ -78,6 +78,11 @@ function AuthenticatedRoutes(){
   return <Route key={path} path={path} element={node}/>
  })}<Route path="*" element={<AppLayout><NotFound/></AppLayout>}/></Routes>,[requestKey])
  if(auth.loading)return <Loading/>
+ // A failed permission read is not a verified denial. Keep the requested
+ // route and reveal no protected content until the profile can be confirmed.
+ if(auth.user&&auth.profileUnavailable)return <div data-app-error="true" data-session-profile-recovery>
+  <ProtectedStartupRecovery/>
+ </div>
  // The QR location is only a return preference; the original page still
  // validates the signed session and resolves the resource after login.
  const godModeTarget=godModeEntryRedirect(location.pathname,{signedIn:!!auth.user,owner:auth.isOwner})

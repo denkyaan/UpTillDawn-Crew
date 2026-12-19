@@ -38,7 +38,8 @@ test('maker bypass is resolved before ordinary account block gates on server and
 
   assert.match(providers,/readContext\('upt_current_session_context'\)/)
   assert.match(providers,/Array\.isArray\(result\?\.data\)&&result\.data\.length===1/)
-  assert.match(providers,/if\(!result\|\|result\.error\|\|!data\|\|data\.id!==userId/)
+  assert.match(providers,/if\(!result\|\|result\.error\)\{\s*clearProfile\(\);setProfileUnavailable\(true\);return/)
+  assert.match(providers,/if\(!data\|\|data\.id!==userId/)
   assert.doesNotMatch(providers,/needsOwnerCheck=Boolean/)
   assert.match(providers,/const owner=data\.is_owner===true/)
   assert.match(providers,/data\.account_blocked&&!owner/)

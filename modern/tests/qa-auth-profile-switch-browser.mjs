@@ -23,7 +23,7 @@ try{
    import {createRoot} from 'react-dom/client'
    import {AuthProvider,useAuth} from './lib/providers'
    function Profile(){const x=useAuth()
-    return <output data-loading={String(x.loading)}>{[x.user?.id??'signed-out',x.profile?.id??'none',x.roleMode??'none',x.isOwner?'owner':'ordinary'].join(':')}</output>
+    return <output data-loading={String(x.loading)} data-unavailable={String(x.profileUnavailable)}>{[x.user?.id??'signed-out',x.profile?.id??'none',x.roleMode??'none',x.isOwner?'owner':'ordinary'].join(':')}</output>
    }
    createRoot(document.querySelector('main')).render(<AuthProvider><Profile/></AuthProvider>)
   `},define:{'process.env.NODE_ENV':'"production"'},
@@ -118,6 +118,7 @@ try{
  await page.clock.fastForward(8001)
  await page.waitForFunction(()=>document.querySelector('output')?.dataset.loading==='false',undefined,{timeout:2500})
  await expectState('first:none:none:ordinary')
+ assert.equal(await shown().getAttribute('data-unavailable'),'true')
  assert.equal(await page.evaluate(()=>window.profileFixture.signals[0].aborted),true)
  await page.evaluate(()=>window.profileFixture.finish(0,'admin'))
  await page.clock.fastForward(100)
@@ -126,6 +127,7 @@ try{
  await page.waitForFunction(()=>window.profileFixture.reads.length===2,undefined,{timeout:2500})
  await page.evaluate(()=>window.profileFixture.finish(1,'staff'))
  await expectState('first:first:employee:ordinary')
+ assert.equal(await shown().getAttribute('data-unavailable'),'false')
  assert.deepEqual(runtimeErrors,[])
  await coverage?.finish(page)
  coverage?.write()

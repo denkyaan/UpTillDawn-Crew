@@ -11,6 +11,8 @@ const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55351'
 assert.ok(['http://127.0.0.1:55351','http://127.0.0.1:54321'].includes(database),'ISOLATED_UI_FIXTURE_DATABASE_ONLY')
 if(database.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const dist=process.env.QA_OFFICE_STATIC_ROOT||fileURLToPath(new URL('../dist',import.meta.url))
+const profileRecovery=process.env.UPT_SESSION_PROFILE_RECOVERY_ONLY==='1'
+const profileRecoveryBefore=profileRecovery&&process.env.UPT_SESSION_PROFILE_RECOVERY_BEFORE==='1'
 const assignmentShape=process.env.UPT_PROMOTION_ASSIGNMENT_SHAPE_ONLY==='1'
 const assignmentShapeBefore=assignmentShape&&process.env.UPT_PROMOTION_ASSIGNMENT_SHAPE_BEFORE==='1'
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='all'?observedBrowserBundleEvidence({
@@ -42,13 +44,14 @@ const labels={
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [language,copy] of Object.entries(labels))for(const mobile of [false,true])for(const role of (assignmentShape?['promotion']:['staff','responsible_lead','promotion'])){
+ for(const [language,copy] of Object.entries(labels))for(const mobile of [false,true])for(const role of (profileRecovery?['staff']:assignmentShape?['promotion']:['staff','responsible_lead','promotion'])){
+  if(profileRecoveryBefore&&(language!=='nl'||mobile))continue
   if(assignmentShapeBefore&&(language!=='nl'||mobile))continue
   const ctx=await browser.newContext({locale:language==='en'?'en-GB':language+'-BE',serviceWorkers:'block',viewport:mobile?{width:390,height:844}:{width:1366,height:900},...(mobile?{isMobile:true,hasTouch:true}:{})})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:language,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',socket=>socket.close())
-   let unavailable=false,brokenAssignment=false,assignmentReads=0,directoryReads=0,activePromotionShift=false
+   let profileUnavailable=profileRecovery,unavailable=false,brokenAssignment=false,assignmentReads=0,directoryReads=0,activePromotionShift=false
    const userRole=role==='promotion'?'staff':role
    const profile={id,role:userRole,effective_role:userRole,full_name:'Fictieve medewerker',approved:true,account_blocked:false,is_owner:false,verified_email:signedUser.email}
    await ctx.route('**/*',async r=>{
@@ -71,6 +74,7 @@ try{
      if(activePromotionShift&&key==='upt_current_work_context')response=[{event_id:promotionEvent,workplace_id:promotionDesk,
       event_name:'Fictional event',workplace_name:'Fictional floor'}]
     }
+    if(profileUnavailable&&key==='upt_current_session_context'){status=403;response={code:'fixture_read_failed'}}
     if(brokenAssignment&&key==='upt_my_portal_assignments')response={status:'temporarily-incomplete'}
     if(unavailable&&key==='upt_my_portal_assignments'){status=503;response={code:'PGRST000',message:'fixture unavailable'}}
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(response))response=response[0]??null
@@ -81,6 +85,25 @@ try{
    page.setDefaultTimeout(7500)
    const tapOrClick=locator=>mobile?locator.tap():locator.click()
    const app=page.locator('[data-app-shell-ready]')
+   if(profileRecovery){
+    const target=origin+'/god-mode'
+    await page.goto(target)
+    if(profileRecoveryBefore){
+     await page.waitForURL(origin+'/unauthorized')
+     console.log('REPRO failed profile read incorrectly reports that God Mode access was denied')
+     continue
+    }
+    const recovery=page.locator('[data-session-profile-recovery]')
+    await recovery.waitFor({state:'visible'})
+    assert.equal(page.url(),target,'a failed read must preserve the Maker route')
+    assert.equal(await app.count(),0,'no protected content on an unconfirmed role')
+    profileUnavailable=false
+    await tapOrClick(recovery.getByRole('button',{name:copy.retry,exact:true}))
+    await page.waitForURL(origin+'/unauthorized')
+    await evidence?.finish(page)
+    console.log('PASS profile unavailable is not access denied; retry confirms ordinary account',language,mobile?'mobile':'desktop')
+    continue
+   }
    if(assignmentShape){
     activePromotionShift=true
     for(const [section,marker] of [['profile','[data-own-profile-form]'],['help','[data-action="incident-submit"]']]){

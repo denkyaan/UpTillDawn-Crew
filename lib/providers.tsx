@@ -21,6 +21,7 @@ interface AuthContextType {
   user: User | null
   session: Session | null
   profile: UserProfile | null
+  profileUnavailable: boolean
   roles: UiRole[]
   isAdmin: boolean
   realIsAdmin: boolean
@@ -31,13 +32,14 @@ interface AuthContextType {
   refreshProfile: () => Promise<void>
 }
 
-const AuthContext = createContext<AuthContextType>({user:null,session:null,profile:null,roles:[],isAdmin:false,realIsAdmin:false,isOwner:false,roleMode:null,setRoleMode:async()=>{},loading:true,refreshProfile:async()=>{}})
+const AuthContext = createContext<AuthContextType>({user:null,session:null,profile:null,profileUnavailable:false,roles:[],isAdmin:false,realIsAdmin:false,isOwner:false,roleMode:null,setRoleMode:async()=>{},loading:true,refreshProfile:async()=>{}})
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const supabase=useMemo(()=>createClient(),[])
   const [user,setUser]=useState<User|null>(null)
   const [session,setSession]=useState<Session|null>(null)
   const [profile,setProfile]=useState<UserProfile|null>(null)
+  const [profileUnavailable,setProfileUnavailable]=useState(false)
   const [roles,setRoles]=useState<UiRole[]>([])
   const [roleMode,setRoleModeState]=useState<UiRole|null>(null)
   const [isOwner,setIsOwner]=useState(false)
@@ -57,6 +59,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       profileRequestRef.current=null
       lastProfileLoadRef.current=0
       clearProfile()
+      setProfileUnavailable(false)
       if(nextUser)setLoading(true)
     }
     userRef.current=nextUser
@@ -92,8 +95,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if(profileRequestRef.current?.controller!==controller||userRef.current?.id!==userId)return
       const data=Array.isArray(result?.data)&&result.data.length===1?result.data[0]:null
       lastProfileLoadRef.current=Date.now()
+      if(!result||result.error){
+        clearProfile();setProfileUnavailable(true);return
+      }
+      setProfileUnavailable(false)
       const role=data?.role
-      if(!result||result.error||!data||data.id!==userId||(role!=="staff"&&role!=="responsible_lead"&&role!=="admin")){
+      if(!data||data.id!==userId||(role!=="staff"&&role!=="responsible_lead"&&role!=="admin")){
         clearProfile();return
       }
       const owner=data.is_owner===true
@@ -186,7 +193,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await loadProfile(user!.id,true)
   }
 
-  return <AuthContext.Provider value={{user,session,profile,roles:effectiveRoles,isAdmin:effectiveIsAdmin,realIsAdmin:Boolean(realIsAdmin),isOwner,roleMode,setRoleMode,loading,refreshProfile:async()=>{if(user)await loadProfile(user.id,true)}}}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{user,session,profile,profileUnavailable,roles:effectiveRoles,isAdmin:effectiveIsAdmin,realIsAdmin:Boolean(realIsAdmin),isOwner,roleMode,setRoleMode,loading,refreshProfile:async()=>{if(user)await loadProfile(user.id,true)}}}>{children}</AuthContext.Provider>
 }
 
 export function useAuth(){return useContext(AuthContext)}
