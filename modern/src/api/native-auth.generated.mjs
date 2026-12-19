@@ -214,7 +214,8 @@ function resolveLoginEmail(value) {
 }
 
 // lib/bounded-form-data.ts
-async function readBoundedFormData(request, maxBytes = 16384, allowUrlEncoded = false) {
+async function readBoundedFormData(request, maxBytes = 16384, allowUrlEncoded = false, signal) {
+  signal?.throwIfAborted();
   const type = (request.headers.get("content-type") || "").trim();
   const multipart = type.toLowerCase().startsWith("multipart/form-data;");
   const encoded = allowUrlEncoded && /^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i.test(type);
@@ -233,20 +234,26 @@ async function readBoundedFormData(request, maxBytes = 16384, allowUrlEncoded = 
     throw new Error("invalid_form");
   const chunks = [];
   let total = 0;
+  const cancel = () => {
+    void reader.cancel().catch(() => {
+    });
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
     for (; ; ) {
       const part = await reader.read();
+      signal?.throwIfAborted();
       if (part.done)
         break;
       total += part.value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel().catch(() => {
-        });
+        cancel();
         throw new Error("too_large");
       }
       chunks.push(part.value);
     }
   } finally {
+    signal?.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
   const bytes = new Uint8Array(total);

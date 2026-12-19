@@ -5,7 +5,7 @@ import type {SupabaseClient} from "@supabase/supabase-js"
 import {confirmsProviderMappingCreation,confirmsProviderMappingUpdate,validateProviderEventMappings} from "../../../lib/administration/provider-event-mapping.ts"
 import {validateProviderTransactionCsv} from "../../../lib/administration/provider-transaction-import.ts"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
-import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
+import {readProviderCsvUpload} from "../../../lib/administration/provider-upload-form.ts"
 import {sameOriginMutation} from "./native-admin-document-routes.ts"
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const respond=(body:unknown,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store"}})
@@ -46,10 +46,9 @@ export async function nativeProviderMappingUpdate(db:SupabaseClient,id:string,re
 
 export async function nativeProviderTransactionsImport(db:SupabaseClient,request:Request){
  if(!sameOriginMutation(request))return reply({error:'forbidden'},403)
- let form:FormData
- try{form=await readBoundedFormData(request,1_100_000)}
- catch(e){return reply({error:e instanceof Error&&e.message==="too_large"?"file_too_large":"invalid_file"},
-  e instanceof Error&&e.message==="too_large"?413:400)}
+ const upload=await readProviderCsvUpload(request)
+ if(!upload.form)return reply({error:upload.error},upload.status)
+ const form=upload.form
  const file=form.get('file'),mappingId=String(form.get('mappingId')??'')
  if(!uuid.test(mappingId)||!(file instanceof File)||!file.name.toLowerCase().endsWith('.csv')||file.size===0)
   return reply({error:'invalid_import'},422)

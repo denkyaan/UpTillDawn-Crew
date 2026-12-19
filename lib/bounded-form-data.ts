@@ -3,7 +3,8 @@
  * A streamed body may omit the header or exceed a declared size.
  * Stop consuming before multipart parsing and credential processing.
  */
-export async function readBoundedFormData(request:Request,maxBytes=16_384,allowUrlEncoded=false):Promise<FormData>{
+export async function readBoundedFormData(request:Request,maxBytes=16_384,allowUrlEncoded=false,signal?:AbortSignal):Promise<FormData>{
+ signal?.throwIfAborted()
  const type=(request.headers.get('content-type')||'').trim()
  // Only original Admin's optional no-JS form permits URL encoding.
  // Portal and account APIs continue to require multipart at their own gates.
@@ -20,18 +21,24 @@ export async function readBoundedFormData(request:Request,maxBytes=16_384,allowU
  if(!reader)throw new Error('invalid_form')
  const chunks:Uint8Array[]=[]
  let total=0
+ const cancel=()=>{void reader.cancel().catch(()=>{})}
+ signal?.addEventListener('abort',cancel,{once:true})
  try{
   for(;;){
    const part=await reader.read()
+   signal?.throwIfAborted()
    if(part.done)break
    total+=part.value.byteLength
    if(total>maxBytes){
-    await reader.cancel().catch(()=>{})
+    cancel()
     throw new Error('too_large')
    }
    chunks.push(part.value)
   }
- }finally{reader.releaseLock()}
+ }finally{
+  signal?.removeEventListener('abort',cancel)
+  reader.releaseLock()
+ }
  const bytes=new Uint8Array(total)
  let offset=0
  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}

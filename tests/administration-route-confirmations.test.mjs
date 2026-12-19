@@ -201,6 +201,52 @@ for(const [runtime,readNote,saveNote,importCsv] of [
   await error(await saveNote(disappeared,noteRequest()),409,'Notes changed; refresh before saving')
   assert.equal(mutations(disappeared.log).length,1)
  })
+ test(runtime+' CSV upload releases the reader when the request stops, before any mapping read or import',async t=>{
+  const f=fixture(t), parent=new AbortController()
+  let started,close,cancellations=0,guard
+  const editing=new Promise(resolve=>{started=resolve})
+  const body=new ReadableStream({
+   start(controller){close=()=>controller.close()},
+   pull(){started()},
+   cancel(){cancellations++},
+  },{highWaterMark:0})
+  const pending=importCsv(f,new Request(origin+providerPath,{
+   method:'POST',headers:{Origin:origin,'Content-Type':'multipart/form-data; boundary=local-fixture'},
+   signal:parent.signal,body,duplex:'half',
+  }))
+  await editing
+  parent.abort()
+  const response=await Promise.race([pending,new Promise(resolve=>{guard=setTimeout(()=>resolve(null),300)})])
+  clearTimeout(guard)
+  if(!response){close();await pending}
+  assert.ok(response,'an abandoned upload must finish without waiting for the sender')
+  await error(response,408,'upload_interrupted')
+  assert.equal(cancellations,1)
+  assert.deepEqual(f.log,[])
+ })
+ test(runtime+' CSV upload has a deadline even while the sender remains connected',async t=>{
+  const f=fixture(t)
+  let started,close,cancellations=0,guard
+  const editing=new Promise(resolve=>{started=resolve})
+  const body=new ReadableStream({
+   start(controller){close=()=>controller.close()},
+   pull(){started()},
+   cancel(){cancellations++},
+  },{highWaterMark:0})
+  const realTimer=globalThis.setTimeout
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>realTimer(fn,ms===12_000?20:ms,...args))
+  const pending=importCsv(f,new Request(origin+providerPath,{
+   method:'POST',headers:{Origin:origin,'Content-Type':'multipart/form-data; boundary=local-fixture'},body,duplex:'half',
+  }))
+  await editing
+  const response=await Promise.race([pending,new Promise(resolve=>{guard=realTimer(()=>resolve(null),300)})])
+  clearTimeout(guard)
+  if(!response){close();await pending}
+  assert.ok(response)
+  await error(response,408,'upload_interrupted')
+  assert.equal(cancellations,1)
+  assert.deepEqual(f.log,[])
+ })
  test(runtime+' CSV import accepts only nonnegative counts accounting for every row and never repeats import',async t=>{
   for(const [receipt,status] of [
    [{inserted:1,skipped:0},200],[{inserted:0,skipped:1},200],[{inserted:-1,skipped:2},503],

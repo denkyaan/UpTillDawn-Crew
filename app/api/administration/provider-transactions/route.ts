@@ -1,3 +1,4 @@
+import {readProviderCsvUpload} from '@/lib/administration/provider-upload-form'
 import {NextResponse} from 'next/server'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess,sameOrigin} from '@/lib/administration/access'
@@ -38,25 +39,9 @@ export async function POST(request:Request){
  if(!sameOrigin(request))return reply({error:'forbidden'},403)
  const access=await administrationAccess()
  if(!access.ok)return reply({error:'access_denied'},access.status)
- const reader=request.body?.getReader()
- if(!reader)return reply({error:'invalid_file'},400)
- const chunks:Uint8Array[]=[]
- let length=0
- try{
-  while(true){
-   const part=await reader.read()
-   if(part.done)break
-   length+=part.value.byteLength
-   if(length>1_100_000){await reader.cancel();return reply({error:'file_too_large'},413)}
-   chunks.push(part.value)
-  }
- }catch{return reply({error:'invalid_file'},400)}
- const bytes=new Uint8Array(length)
- let offset=0
- for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
- let form:FormData
- try{form=await new Response(bytes,{headers:{'Content-Type':request.headers.get('content-type')??''}}).formData()}
- catch{return reply({error:'invalid_file'},400)}
+ const upload=await readProviderCsvUpload(request)
+ if(!upload.form)return reply({error:upload.error},upload.status)
+ const form=upload.form
  const file=form.get('file'),mappingId=String(form.get('mappingId')??'')
  if(!uuid.test(mappingId)||!(file instanceof File)||!file.name.toLowerCase().endsWith('.csv')||file.size===0)
   return reply({error:'invalid_import'},422)
