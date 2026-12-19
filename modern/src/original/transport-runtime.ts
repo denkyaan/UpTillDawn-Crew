@@ -1,5 +1,6 @@
 import {encode,decode} from '../../../lib/migration/wire.ts'
 import {withRequestDeadline} from '../../../lib/request-deadline.ts'
+import {signingStatusTransportMs} from '../../../lib/administration/contract-signing-observation.ts'
 import {activeUiLocale} from '../../../lib/locale-preferences.ts'
 import {GUESTLIST_CREATE_TRANSPORT_MS} from '../../../lib/guestlist-create-receipt-copy.ts'
 import {crewConfirmationCopy} from '../../../lib/crew/crew-confirmation-copy.ts'
@@ -12,6 +13,7 @@ export async function invokeOriginalAction(id:string,args:unknown[]):Promise<unk
  let response:Response,result:unknown
  try{
   const timeout=id==='lib/actions/guestlist.ts#addGuestlistEntry'?GUESTLIST_CREATE_TRANSPORT_MS:
+   id==='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#refreshSigning'?signingStatusTransportMs:
    [...body.values()].some(value=>typeof value!=='string')?120_000:45_000
   const receipt=await withRequestDeadline(timeout,async signal=>{
    const pending=await fetch('/api/migration/actions',{method:'POST',body,headers:{'X-UpTillDawn-Action-Hint':id},credentials:'same-origin',redirect:'error',signal})

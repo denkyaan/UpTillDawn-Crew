@@ -1,8 +1,9 @@
 'use client'
 
 import {useActionState} from 'react'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {eventArtistContextField} from '@/lib/events/event-artist-workspace'
-import {matchesSigningObservation,type SigningObservation} from '@/lib/administration/contract-signing-observation'
+import {matchesSigningObservation,signingStatusTransportMs,type SigningObservation} from '@/lib/administration/contract-signing-observation'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
 const copy={
@@ -19,7 +20,7 @@ export function SigningStatusCheck({refreshAction,locale,bookingId,versionId,ver
  const text=copy[locale]
  const [value,action,pending]=useActionState<SigningObservation|'unavailable'|null,FormData>(async(_,form)=>{
   try{
-   const next=await refreshAction(form)
+   const next=await withRequestDeadline(signingStatusTransportMs,()=>refreshAction(form))
    if(matchesSigningObservation(next,{bookingId,versionId,version}))return next
   }catch{/* Leave the signed document alone; status can be checked again. */}
   return 'unavailable'

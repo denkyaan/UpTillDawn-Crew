@@ -26,3 +26,6 @@ export function matchesSigningObservation(value:unknown,expected:Pick<SigningObs
   state(row.state)&&state(row.remoteState)&&row.requiresReconciliation===(row.state!==row.remoteState)&&
   (row.state==='draft'||(row.state==='sent'&&row.remoteState!=='draft')||row.state===row.remoteState)
 }
+
+// The signed provider lookup has a seven-second server deadline.
+export const signingStatusTransportMs=8500

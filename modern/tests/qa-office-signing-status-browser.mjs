@@ -81,7 +81,7 @@ try{
      assert.equal(raw.get('_id'),signingAction)
      const [form]=decode(JSON.parse(raw.get('_args')),raw)
      assert.deepEqual(Object.fromEntries(form),{booking_id:bookingId,version_id:versionId,version:'1'})
-     if(++reads===1)return r.fulfill({status:503,json:{error:'fixture offline'}})
+     if(++reads===1)return // Synthetic provider status request whose transport never replies.
      return r.fulfill({json:{refresh:false,value:encodeWire({bookingId,versionId:reads===2?actorId:versionId,version:1,
       state:'sent',remoteState:'completed',requiresReconciliation:true},new FormData())}})
     }
@@ -164,11 +164,19 @@ try{
    assert.equal(await page.getByText('unconfirmed@example.invalid',{exact:false}).count(),0)
    assert.equal(await page.getByRole('button',{name:newDraft,exact:true}).count(),0)
    const button=page.getByRole('button',{name:refresh,exact:true})
-   for(let i=0;i<2;i++){
-    await button.click()
-    await page.getByRole('alert').filter({hasText:unavailable}).waitFor()
-    assert.equal(await page.getByText(status,{exact:false}).count(),0)
-   }
+   await page.clock.install()
+   const first=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/migration/actions')
+   await Promise.all([first,button.click()])
+   await page.clock.fastForward(10_000)
+   await page.getByRole('alert').filter({hasText:unavailable}).waitFor({timeout:3000})
+   assert.equal(reads,1,'a stalled observation is never retried automatically')
+   assert.equal(await page.getByText(status,{exact:false}).count(),0)
+   await Promise.all([
+    page.waitForResponse(response=>new URL(response.url()).pathname==='/api/migration/actions'),
+    button.click(),
+   ])
+   await page.getByRole('alert').filter({hasText:unavailable}).waitFor()
+   assert.equal(await page.getByText(status,{exact:false}).count(),0)
    await button.click()
    await page.getByRole('status').filter({hasText:status}).waitFor()
    await page.getByRole('status').filter({hasText:notChanged}).waitFor()
