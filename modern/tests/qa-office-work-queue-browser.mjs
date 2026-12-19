@@ -72,6 +72,11 @@ try{
      return r.fulfill({status:200,json:rows,headers:{...headers,'access-control-expose-headers':'Content-Range',
       'content-range':(rows.length?`${offset}-${offset+rows.length-1}`:'*')+'/'+list.length}})
     }
+    const summaryKey=key==='tasks'&&loc.searchParams.get('select')==='id,title,status'?'tasks':
+     key==='inventory_movements'?'logistics':
+     key==='events'&&loc.searchParams.get('select')==='id,name,status,start_at'?'permits':null
+    if(summaryKey&&stalled==='summary-'+summaryKey)return
+    if(summaryKey&&stalled==='confirmed-'+summaryKey)return r.fulfill({status:200,headers,json:[{id:caseId,title:'Confirmed task summary',name:'Confirmed permits summary',status:'open'}]})
     if(key==='upt_can_manage_administration'&&stage==='temporary')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture role unavailable'},headers})
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?true:key==='upt_can_manage_administration'?stage!=='denied':
@@ -127,7 +132,7 @@ try{
    if(stalledOnly){
     stage='overview';catalogue=true
     const [caseError]=recoveryCopy[locale]
-    await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>timer(fn,ms===3700?650:ms,...a)})
+    await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>timer(fn,[3500,3700].includes(ms)?650:ms,...a)})
     const selected=['/portals/administration/modules/tasks','/admin/management/permits','/portals/administration/modules/logistics']
     for(const target of selected){
      kind=target.split('/').at(-1)
@@ -152,6 +157,32 @@ try{
       assert.equal(writes,0)
       console.log('PASS work queue stalled read and retry',source,target,locale,mobile?'mobile':'desktop')
      }
+    }
+    for(const entry of ['tasks','permits','logistics']){
+     kind=entry
+     const location=origin+'/portals/administration/modules/'+entry+'?status=open'
+     const queue=page.locator('#administration-work-queue')
+     const shell=page.locator('[data-qa-control="work-queue-summary-retry"]')
+     stalled='summary-'+entry
+     await page.goto(location,{waitUntil:'domcontentloaded'})
+     await shell.getByRole('alert').waitFor({timeout:5000})
+     await queue.getByText(title,{exact:true}).waitFor()
+     await queue.locator('select[name="event"]').waitFor()
+     assert.equal(page.url(),location)
+     stalled='confirmed-'+entry
+     const link=shell.getByRole('link',{name:retry,exact:true})
+     await (mobile?link.tap():link.click())
+     if(entry==='logistics'){
+      const fragments={nl:'1 recente bewegingen beschikbaar',fr:'1 mouvements récents disponibles',en:'1 recent movements available',de:'1 aktuelle Bewegungen verfügbar'}
+      await page.getByText(fragments[locale],{exact:true}).waitFor()
+     }else{
+      await page.getByText('Confirmed '+(entry==='tasks'?'task':'permits')+' summary',{exact:true}).waitFor()
+     }
+     await queue.getByText(title,{exact:true}).waitFor()
+     assert.equal(page.url(),location)
+     assert.equal(await shell.count(),0)
+     assert.equal(writes,0)
+     console.log('PASS work queue independent summary and retry',entry,locale,mobile?'mobile':'desktop')
     }
     continue
    }

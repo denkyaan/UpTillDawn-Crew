@@ -316,12 +316,13 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const relationshipOffset=(relationshipPage-1)*relationshipPageSize
  const counterpartyRows=slug==="sponsors"?await supabase.from("admin_counterparties").select("id,name,kind")
   .order("name").order("id").range(relationshipOffset,relationshipOffset+relationshipPageSize):null
- const movementRows=slug==="logistics"?await supabase.from("inventory_movements").select("*").limit(50):null
+ const movementRequest=slug==="logistics"?withRequestDeadline(3500,signal=>supabase.from("inventory_movements").select("id").limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
+ const permitEventRequest=slug==="permits"?withRequestDeadline(3500,signal=>supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
+ const taskRequest=slug==="tasks"?withRequestDeadline(3500,signal=>supabase.from("tasks").select("id,title,status").order("id",{ascending:false}).limit(50).retry(false).abortSignal(signal)).catch(()=>null):null
  const ticketEvents=slug==="ticketing"
   ?await readCompleteRowPages((from,to)=>supabase.from("events").select("id,name,status,start_at",{count:"exact"})
    .order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to),event=>event?.id).catch(()=>null)
   :null
- const permitEventRows=slug==="permits"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const marketingEventRows=slug==="marketing"?await supabase.from("events").select("id,name,status,start_at").order("start_at",{ascending:false}).limit(50):null
  const settingsAssignmentRows=slug==="settings"?await supabase.from("portal_role_assignments").select("id,user_id,approved,revoked_at").eq("portal","administration").order("created_at",{ascending:false}).order("id").limit(50):null
  const settingsUserIds=[...new Set((settingsAssignmentRows?.data??[]).map(row=>row.user_id))]
@@ -377,7 +378,12 @@ export default async function AdministrationModulePage({params,searchParams,admi
   ...(invoiceToFilter?{invoiceTo:invoiceToFilter}:{}),...(invoiceOverdueFilter?{invoiceOverdue:"1"}:{}),
   ...(invoiceSortFilter!=="due_asc"?{invoiceSort:invoiceSortFilter}:{}),invoicePage:String(page),
  })}`
- const taskRows=slug==="tasks"?await supabase.from("tasks").select("id,title,status").limit(50):null
+ const [movementRows,permitEventRows,taskRows]=await Promise.all([movementRequest,permitEventRequest,taskRequest])
+ const confirmedTaskRows=readAutomationTasks(taskRows)
+ const confirmedMovementRows=!movementRows?.error&&Array.isArray(movementRows?.data)&&movementRows.data.every(item=>item&&typeof item.id==="string")?movementRows.data:null
+ const confirmedPermitEventRows=!permitEventRows?.error&&Array.isArray(permitEventRows?.data)&&permitEventRows.data.every(item=>item&&typeof item.id==="string"&&typeof item.name==="string"&&typeof item.status==="string")?permitEventRows.data:null
+ const summaryEventRows=slug==="permits"?confirmedPermitEventRows:marketingEventRows?.error?null:marketingEventRows?.data??[]
+ const summaryReadAlert=(message:string)=><div className="mt-3 space-y-2" data-no-translate data-qa-control="work-queue-summary-retry"><p role="alert" className="text-sm text-muted-foreground">{message}</p><a href="" className="font-semibold">{readRetryLabel}</a></div>
  const eventColumns='id,name,status,start_at,end_at,venue,address,latitude,longitude,created_by'
  const eventReadFailure={data:null,error:true} as const
  const eventRows=slug==="events"?await withRequestDeadline(3400,signal=>supabase.from("events").select(eventColumns)
@@ -527,7 +533,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
   </section>}
   {(slug==="permits"||slug==="marketing")&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{slug==="permits"?({nl:"Evenementen voor vergunningen",fr:"Événements pour les permis",en:"Events for permits",de:"Veranstaltungen für Genehmigungen"} as const)[locale]:({nl:"Evenementen voor promotie",fr:"Événements pour la promotion",en:"Events for promotion",de:"Veranstaltungen für Werbung"} as const)[locale]}</h2>
-   {(slug==="permits"?permitEventRows:marketingEventRows)?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]}</p>:(slug==="permits"?permitEventRows:marketingEventRows)?.data?.length?<ul className="mt-3 divide-y">{(slug==="permits"?permitEventRows:marketingEventRows)?.data?.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
+   {summaryEventRows===null?summaryReadAlert(({nl:"Evenementen konden niet worden geladen.",fr:"Impossible de charger les événements.",en:"Unable to load events.",de:"Veranstaltungen konnten nicht geladen werden."} as const)[locale]):summaryEventRows?.length?<ul className="mt-3 divide-y">{summaryEventRows.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen evenementen gevonden.",fr:"Aucun événement.",en:"No events found.",de:"Keine Veranstaltungen gefunden."} as const)[locale]}</p>}
   </section>}
   {slug==="settings"&&<section className="rounded-2xl border bg-card p-5">
    {canUseAdminTools&&<Link prefetch={false} href="/portals/administration/modules/settings?platform=1" data-qa-control="office-platform-open" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Platformbeheer',fr:'Gestion de la plateforme',en:'Platform management',de:'Plattformverwaltung'} as const)[locale]}</Link>}
@@ -564,7 +570,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
     ] as const).map(([key,title])=><Link prefetch={false} key={key} data-qa-control="office-logistics-workspace" href={adminTool?'/'+key:'/portals/administration/modules/'+key} className="rounded-lg border px-3 py-2 text-sm font-semibold">{title[locale]}</Link>)}
    </nav>}
    <h2 className="text-lg font-semibold">{({nl:"Inventarisbewegingen",fr:"Mouvements de stock",en:"Inventory movements",de:"Lagerbewegungen"} as const)[locale]}</h2>
-   {movementRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Bewegingen konden niet worden geladen.",fr:"Impossible de charger les mouvements.",en:"Unable to load movements.",de:"Bewegungen konnten nicht geladen werden."} as const)[locale]}</p>:movementRows?.data?.length?<p className="mt-3 text-sm">{movementRows.data.length} {({nl:"recente bewegingen beschikbaar",fr:"mouvements récents disponibles",en:"recent movements available",de:"aktuelle Bewegungen verfügbar"} as const)[locale]}</p>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen inventarisbewegingen gevonden.",fr:"Aucun mouvement de stock.",en:"No inventory movements found.",de:"Keine Lagerbewegungen gefunden."} as const)[locale]}</p>}
+   {confirmedMovementRows===null?summaryReadAlert(({nl:"Bewegingen konden niet worden geladen.",fr:"Impossible de charger les mouvements.",en:"Unable to load movements.",de:"Bewegungen konnten nicht geladen werden."} as const)[locale]):confirmedMovementRows?.length?<p className="mt-3 text-sm">{confirmedMovementRows.length} {({nl:"recente bewegingen beschikbaar",fr:"mouvements récents disponibles",en:"recent movements available",de:"aktuelle Bewegungen verfügbar"} as const)[locale]}</p>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen inventarisbewegingen gevonden.",fr:"Aucun mouvement de stock.",en:"No inventory movements found.",de:"Keine Lagerbewegungen gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href={adminTool?"/admin/management/inventory":"/portals/administration/modules/inventory"} className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Inventaris openen",fr:"Ouvrir le stock",en:"Open inventory",de:"Inventar öffnen"} as const)[locale]}</Link>
   </section>}
   {slug==="sponsors"&&<RelationshipRegister locale={locale} rows={counterpartyRows?.error?null:counterpartyRows?.data??[]} page={relationshipPage} adminTool={adminTool}/>}
@@ -592,7 +598,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
   {slug==="tasks"&&<section className="rounded-2xl border bg-card p-5">
    {canUseAdminTools&&<Link prefetch={false} href={eventTasksHref(true)} data-qa-control="office-event-tasks-open" className="mb-3 inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:'Evenementtaken beheren',fr:'Gérer les tâches événementielles',en:'Manage event tasks',de:'Veranstaltungsaufgaben verwalten'} as const)[locale]}</Link>}
    <h2 className="text-lg font-semibold">{({nl:"Actuele taken",fr:"Tâches actuelles",en:"Current tasks",de:"Aktuelle Aufgaben"} as const)[locale]}</h2>
-   {taskRows?.error?<p role="alert" className="mt-3 text-sm text-muted-foreground">{({nl:"Taken konden niet worden geladen.",fr:"Impossible de charger les tâches.",en:"Unable to load tasks.",de:"Aufgaben konnten nicht geladen werden."} as const)[locale]}</p>:taskRows?.data?.length?<ul className="mt-3 divide-y">{taskRows.data.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.title}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen taken gevonden.",fr:"Aucune tâche.",en:"No tasks found.",de:"Keine Aufgaben gefunden."} as const)[locale]}</p>}
+   {confirmedTaskRows===null?summaryReadAlert(({nl:"Taken konden niet worden geladen.",fr:"Impossible de charger les tâches.",en:"Unable to load tasks.",de:"Aufgaben konnten nicht geladen werden."} as const)[locale]):confirmedTaskRows?.length?<ul className="mt-3 divide-y">{confirmedTaskRows.map(item=><li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span className="font-medium">{item.title}</span><span className="text-muted-foreground">{item.status}</span></li>)}</ul>:<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen taken gevonden.",fr:"Aucune tâche.",en:"No tasks found.",de:"Keine Aufgaben gefunden."} as const)[locale]}</p>}
    <Link prefetch={false} href="#administration-work-queue" className="mt-4 inline-flex rounded-lg border px-4 py-2 text-sm font-semibold">{({nl:"Taken beheren",fr:"Gérer les tâches",en:"Manage tasks",de:"Aufgaben verwalten"} as const)[locale]}</Link>
   </section>}
   {slug==="events"&&<section className="rounded-2xl border bg-card p-5">
