@@ -63,6 +63,7 @@ const files=[
   'modern/tests/qa-staff-task-target-browser.mjs',
   'modern/tests/qa-crew-action-recovery-browser.mjs',
   'modern/tests/qa-crew-directory-recovery-browser.mjs',
+  'modern/tests/qa-personnel-approvals-read-browser.mjs',
   'modern/tests/qa-office-personnel-deadline-browser.mjs',
   'modern/tests/qa-own-profile-save-browser.mjs',
   'modern/tests/qa-onboarding-effective-state-browser.mjs',

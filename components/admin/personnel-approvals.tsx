@@ -5,8 +5,8 @@ import { approvePersonnelAccount } from '@/lib/actions/uptilldawn'
 import { nlRole } from '@/lib/ui-nl'
 import { PendingSubmitButton } from '@/components/ui/pending-submit-button'
 import {PersonnelTwoRoleEditor,type AssignableRole} from '@/components/admin/personnel-two-role-editor'
-import {readCompleteRowPages} from '@/lib/complete-row-pages'
-import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
+import {loadPersonnelDirectoryPhotos,readPersonnelDirectory} from '@/lib/crew/personnel-directory-read'
+import {readPersonnelRolePages,readPersonnelRoleSnapshots} from '@/lib/crew/personnel-approval-role-read'
 import {personnelRoleRevision,personnelRoleRecoveryCopy} from '@/lib/personnel-role-revision'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateQaBotName} from '@/lib/ui-translation-catalog-app'
@@ -19,17 +19,17 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
   const s=await createClient()
   const locale=await requestUiLocale()
   const [{data,error},roleReads]=await Promise.all([
-   s.rpc('upt_admin_personnel_details_v2'),
-   Promise.all([
-    readCompleteRowPages((from,to)=>s.from('portal_role_assignments').select('user_id,portal,role',{count:'exact'})
+   readPersonnelDirectory(signal=>s.rpc('upt_admin_personnel_details_v2').retry(false).abortSignal(signal)),
+   readPersonnelRoleSnapshots(signal=>Promise.all([
+    readPersonnelRolePages(signal,(from,to)=>s.from('portal_role_assignments').select('user_id,portal,role',{count:'exact'})
      .eq('approved',true).is('revoked_at',null).in('portal',['promotion','administration'])
      .in('role',['promoter','administrative_staff']).order('user_id').order('portal').order('role')
-     .range(from,to).abortSignal(browserTimeoutSignal(8000)),row=>row.user_id+':'+row.portal+':'+row.role),
-    readCompleteRowPages((from,to)=>s.from('upt_organization_leadership').select('slot,user_id',{count:'exact'})
-     .order('slot').range(from,to).abortSignal(browserTimeoutSignal(8000)),row=>row.slot),
-    readCompleteRowPages((from,to)=>s.from('upt_personnel_role_slots').select('user_id,role_one,role_two,updated_at',{count:'exact'})
-     .order('user_id').range(from,to).abortSignal(browserTimeoutSignal(8000)),row=>row.user_id),
-   ]).catch(()=>null)
+     .range(from,to).retry(false).abortSignal(signal),row=>row.user_id+':'+row.portal+':'+row.role),
+    readPersonnelRolePages(signal,(from,to)=>s.from('upt_organization_leadership').select('slot,user_id',{count:'exact'})
+     .order('slot').range(from,to).retry(false).abortSignal(signal),row=>row.slot),
+    readPersonnelRolePages(signal,(from,to)=>s.from('upt_personnel_role_slots').select('user_id,role_one,role_two,updated_at',{count:'exact'})
+     .order('user_id').range(from,to).retry(false).abortSignal(signal),row=>row.user_id),
+   ]))
   ])
   const copy=personnelRoleRecoveryCopy[locale]
   const roleUnavailable=<div data-no-translate className="space-y-2 rounded-xl border p-3">
@@ -63,11 +63,8 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
   }
   const pending=data.filter(person=>person.approved===false&&person.account_blocked!==true).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
 
-  const photos=new Map<string,string>()
-  await Promise.all(pending.filter(person=>person.profile_photo_url).map(async person=>{
-    const {data:signed}=await s.storage.from('profile-photos').createSignedUrl(person.profile_photo_url!,300)
-    if(signed?.signedUrl)photos.set(person.id,signed.signedUrl)
-  }))
+  const photos=await loadPersonnelDirectoryPhotos(pending,(paths,expiresIn)=>
+   s.storage.from('profile-photos').createSignedUrls(paths,expiresIn))
 
   return <main className="mx-auto max-w-6xl space-y-5 p-4 pb-28 md:p-8">
     <header className="flex flex-wrap items-end justify-between gap-3">
@@ -86,8 +83,8 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
     <div className="grid gap-3">{pending.map(person=>{const focused=person.id===params.user;return <article id={focused?'approval-focus':undefined} key={person.id} className={'rounded-2xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}>
       <div className="flex flex-col gap-4 md:flex-row md:items-start">
         <div className="relative grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-xl border bg-muted text-xl font-black">
-          {photos.get(person.id)
-            ? <Image src={photos.get(person.id)!} alt="" fill sizes="80px" unoptimized className="object-cover"/>
+          {photos[person.id]
+            ? <Image src={photos[person.id]!} alt="" fill sizes="80px" unoptimized className="object-cover"/>
             : (person.full_name||'?').trim().charAt(0).toUpperCase()}
         </div>
         <div className="min-w-0 flex-1">

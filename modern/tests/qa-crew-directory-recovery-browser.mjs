@@ -5,13 +5,10 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
-const port=55446, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const approvalsOnly=process.env.UPT_PERSONNEL_APPROVALS_ONLY==='1'
+const port=approvalsOnly?0:55446, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
-const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'crew-directory-read-recovery-routed',
- tracked:['app/(app)/crew/page.tsx'],
-}):null
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const profile={id:actorId,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
@@ -19,14 +16,19 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
 const expires_at=Math.floor(Date.now()/1000)+3600
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const server=createServer(async(req,res)=>{
- const {pathname}=new URL(req.url,origin)
+ const {pathname}=new URL(req.url,'http://127.0.0.1')
  const asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
  const types={js:'application/javascript; charset=utf-8',css:'text/css; charset=utf-8',html:'text/html; charset=utf-8',json:'application/json'}
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
  catch{res.statusCode=404;res.end()}
 })
 await new Promise(r=>server.listen(port,'127.0.0.1',r))
-const colleague={id:'f2ce260f-a0de-46ab-a168-ddc9ed585b53',full_name:'Crew fixture',approved:true,role:'staff',account_blocked:false,profile_photo_url:null}
+const origin='http://127.0.0.1:'+server.address().port
+const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'crew-directory-read-recovery-routed',
+ tracked:['app/(app)/crew/page.tsx'],
+}):null
+const colleague={id:'f2ce260f-a0de-46ab-a168-ddc9ed585b53',full_name:'Crew fixture',phone_number:null,approved:true,role:'staff',account_blocked:false,profile_photo_url:null}
 const deadlineOnly=process.env.UPT_CREW_READ_DEADLINE_ONLY==='1'
 const blockedColleague={...colleague,id:'f2ce260f-a0de-46ab-a168-ddc9ed585b54',full_name:'Blocked fixture',approved:false,account_blocked:true}
 const pendingColleague={...colleague,id:'f2ce260f-a0de-46ab-a168-ddc9ed585b55',full_name:'Pending fixture',approved:false,account_blocked:false}
@@ -52,9 +54,9 @@ try{
   await ctx.routeWebSocket('**/*',ws=>ws.close())
   let stage='',isAdmin=false,writes=0,localActionAttempts=0
   const requests=[]
-  if(deadlineOnly)await ctx.addInitScript(()=>{
+  if(deadlineOnly||approvalsOnly)await ctx.addInitScript(()=>{
    const original=globalThis.setTimeout
-   globalThis.setTimeout=(fn,ms,...args)=>original(fn,ms===6500||ms===1200?220:ms,...args)
+   globalThis.setTimeout=(fn,ms,...args)=>original(fn,ms===6500||ms===1200||ms===8000?220:ms,...args)
   })
   await ctx.route('**/*',async r=>{
    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -73,11 +75,15 @@ try{
     requests.push(key)
     return
    }
+   if(stage==='malformedOffice'&&key==='upt_crew_directory')return r.fulfill({status:200,json:null,headers})
    if(stage===key)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
    const json=key==='upt_current_session_context'?[isAdmin?{...profile,role:'admin',effective_role:'admin'}:profile]:loc.pathname==='/auth/v1/user'?actor:
-    key==='upt_is_admin'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
+    key==='upt_is_admin'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null},...(approvalsOnly?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:[]) ]:
     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
-    key==='upt_admin_personnel_details_v2'?[stage==='stall:photo'?{...colleague,profile_photo_url:'fixture.png'}:colleague,blockedColleague,pendingColleague]:key==='upt_crew_directory'?[colleague]:[]
+    key==='upt_admin_personnel_details_v2'?[stage==='stall:photo'?{...colleague,profile_photo_url:'fixture.png'}:colleague,blockedColleague,stage==='stall:photo'?{...pendingColleague,profile_photo_url:'pending-fixture.png'}:pendingColleague]:key==='upt_crew_directory'?[colleague]:[]
+   if(approvalsOnly&&['portal_role_assignments','upt_organization_leadership','upt_personnel_role_slots'].includes(key)){
+    return r.fulfill({status:200,json,headers:{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range, Retry-After'}})
+   }
    return r.fulfill({status:200,json,headers})
   })
   const page=await ctx.newPage();page.setDefaultTimeout(7500)
@@ -85,6 +91,45 @@ try{
   const [staffError,adminError,retryLabel,active,shiftsUnknown,tasksUnknown,portalsUnknown,shifts,tasks,reason]=words
   const retry=page.getByRole('link',{name:retryLabel,exact:true})
   const card=page.locator('article').filter({has:page.getByRole('heading',{name:colleague.full_name,exact:true})})
+  if(approvalsOnly){
+   const approvalError={nl:'Accountaanvragen konden niet worden geladen.',fr:'Les demandes de compte n’ont pas pu être chargées.',en:'Account requests could not be loaded.',de:'Kontoanträge konnten nicht geladen werden.'}[locale]
+   const directoryError={nl:'De personeelslijst kon niet worden geladen.',fr:'Impossible de charger le personnel.',en:'Could not load staff directory.',de:'Das Personalverzeichnis konnte nicht geladen werden.'}[locale]
+   const pending=page.getByRole('heading',{name:pendingColleague.full_name,exact:true})
+   const office=origin+'/portals/administration/personnel'
+   isAdmin=true
+   for(const approvalsUrl of [origin+'/personnel?user='+pendingColleague.id,office+'?view=approvals&user='+pendingColleague.id]){
+    stage='stall:upt_admin_personnel_details_v2'
+    const before=requests.length
+    await page.goto(approvalsUrl,{waitUntil:'domcontentloaded'})
+    await page.getByText(approvalError,{exact:true}).waitFor({timeout:2600})
+    assert.equal(requests.length,before+1)
+    assert.equal(await pending.count(),0)
+    stage='stall:upt_personnel_role_slots'
+    await (mobile?retry.tap():retry.click())
+    await pending.waitFor({timeout:2600})
+    assert.equal(requests.length,before+2)
+    assert.equal(await page.locator('select[name=role_one]').count(),0)
+    stage='stall:photo'
+    await page.goto(approvalsUrl,{waitUntil:'domcontentloaded'})
+    await pending.waitFor({timeout:2600})
+    assert.equal(requests.length,before+3)
+    assert.equal(await page.locator('article').filter({has:pending}).locator('img').count(),0)
+    assert.equal(page.url(),approvalsUrl)
+   }
+   isAdmin=false
+   stage='malformedOffice'
+   await page.goto(office,{waitUntil:'domcontentloaded'})
+   await page.getByRole('alert').getByText(directoryError,{exact:true}).waitFor({timeout:2600})
+   assert.equal(await page.getByText(colleague.full_name,{exact:true}).count(),0)
+   stage=''
+   const officeRetry=page.getByRole('button',{name:retryLabel,exact:true})
+   await (mobile?officeRetry.tap():officeRetry.click())
+   await page.getByText(colleague.full_name,{exact:true}).waitFor()
+   assert.equal(page.url(),office)
+   assert.equal(writes,0)
+   console.log('PASS Actual Admin and Administration approvals and staff directory recover in place',locale,mobile?'mobile':'desktop')
+   continue
+  }
   if(deadlineOnly){
    for(const [key,text] of [['upt_crew_directory',staffError],['upt_admin_personnel_details_v2',adminError]]){
     isAdmin=key==='upt_admin_personnel_details_v2'
