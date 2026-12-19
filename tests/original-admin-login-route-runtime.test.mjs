@@ -32,13 +32,14 @@ async function attempt({input={email:'  Fixture@Example.invalid ',password:'isol
     auth:{
      async signInWithPassword(value){
       calls.push(['login',value])
-      if(crash)throw Error('private fixture error')
+      if(crash===true)throw Error('private fixture error')
       if(auth)cookies.setAll([{name:'sb-qa-auth-token',value:'fixture-session',options:{path:'/',httpOnly:true,secure:true}}])
       return {data:{user:auth?{id:'fixture-user'}:null},error:auth?null:{message:'fixture denied'}}
      },
      async signOut(){
       calls.push(['logout'])
       cookies.setAll([{name:'sb-qa-auth-token',value:'',options:{path:'/',maxAge:0}}])
+      if(crash==='logout')throw Error('private logout transport detail')
      }
     },
     rpc(name,args){
@@ -48,7 +49,10 @@ async function attempt({input={email:'  Fixture@Example.invalid ',password:'isol
       abortSignal(signal){assert.ok(signal instanceof AbortSignal);return auditResponse?.(signal)??Promise.resolve({data:null,error:auditError})},
      }
      return (async()=>{
-     if(name==='upt_current_profile')return {data:[{approved,role}],error:null}
+     if(name==='upt_current_profile'){
+      if(crash==='profile')throw Error('private fixture error after authentication')
+      return {data:[{approved,role}],error:null}
+     }
      if(name==='upt_current_is_owner')return {data:owner,error:null}
      if(name==='upt_set_admin_role_mode')return {data:roleMode,error:null}
      throw Error('unexpected fixture RPC')
@@ -136,7 +140,30 @@ test('Original admin login handles missing fields before access and does not exp
  const outage=await attempt({crash:true})
  assert.equal(outage.location.pathname,'/login/admin')
  assert.doesNotMatch(outage.location.searchParams.get('error'),/private fixture error/)
+ assert.deepEqual(outage.errors.map(([summary,detail])=>[summary,Object.keys(detail).sort()]),[
+  ['[admin-login] unhandled failure',['durationMs','phase']],
+ ])
+ assert.equal(outage.errors[0][1].phase,'password_auth')
+ assert.doesNotMatch(JSON.stringify(outage.errors),/private fixture error|isolated-fixture|fixture@example/)
  assert.deepEqual(outage.calls.map(([key])=>key),['client','login'])
+})
+
+test('a failed admin profile check never returns staged session cookies to the browser',async()=>{
+ const outage=await attempt({crash:'profile'})
+ assert.equal(outage.location.pathname,'/login/admin')
+ assert.equal(outage.cookie,undefined)
+ assert.deepEqual(outage.calls.map(([key])=>key),['client','login','upt_current_profile','upt_current_is_owner'])
+ assert.equal(outage.errors[0][1].phase,'admin_access')
+ assert.doesNotMatch(JSON.stringify(outage.errors),/private fixture error after authentication/)
+})
+
+test('an interrupted logout preserves an already-staged cookie deletion',async()=>{
+ const outage=await attempt({role:'staff',crash:'logout'})
+ assert.equal(outage.location.pathname,'/login/admin')
+ assert.equal(outage.cookie?.value,'')
+ assert.equal(outage.cookie?.maxAge,0)
+ assert.equal(outage.errors[0][1].phase,'denied_notification')
+ assert.doesNotMatch(JSON.stringify(outage.errors),/private logout transport detail/)
 })
 
 test('Original admin login still returns to God Mode when the success audit does not answer',async t=>{

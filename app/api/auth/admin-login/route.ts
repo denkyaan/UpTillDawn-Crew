@@ -175,11 +175,16 @@ export async function POST(request: NextRequest) {
 
   console.info('[admin-login] completed', { durationMs: Date.now() - startedAt, destination: isOwner === true ? 'maker' : 'admin' })
   return redirectWithSession(destination)
-  } catch (error) {
+  } catch {
+    // Never return a newly staged session after the admin flow failed.
+    // Preserve explicit SDK logout deletions, if any were already staged.
+    for(const [key,cookie] of sessionCookies){
+      if(cookie.value!==''||cookie.options.maxAge!==0)sessionCookies.delete(key)
+    }
+    // Transport errors may contain credentials, identifiers or raw service replies.
     console.error('[admin-login] unhandled failure', {
       phase,
       durationMs: Date.now() - startedAt,
-      message: error instanceof Error ? error.message : String(error),
     })
     return redirectWithSession(loginUrl(request, `Admin-login kon niet worden verwerkt (fase: ${phase}). Probeer opnieuw.`))
   }

@@ -454,11 +454,14 @@ async function POST(request) {
     const destination = isOwner === true ? new URL("/maker-mode?portal=admin", origin) : new URL("/admin", origin);
     console.info("[admin-login] completed", { durationMs: Date.now() - startedAt, destination: isOwner === true ? "maker" : "admin" });
     return redirectWithSession(destination);
-  } catch (error) {
+  } catch {
+    for (const [key, cookie] of sessionCookies) {
+      if (cookie.value !== "" || cookie.options.maxAge !== 0)
+        sessionCookies.delete(key);
+    }
     console.error("[admin-login] unhandled failure", {
       phase,
-      durationMs: Date.now() - startedAt,
-      message: error instanceof Error ? error.message : String(error)
+      durationMs: Date.now() - startedAt
     });
     return redirectWithSession(loginUrl(request, `Admin-login kon niet worden verwerkt (fase: ${phase}). Probeer opnieuw.`));
   }
