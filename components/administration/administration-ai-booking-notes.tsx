@@ -1,7 +1,7 @@
 "use client"
 import {useCallback,useEffect,useRef,useState} from "react"
 import {withRequestDeadline} from "@/lib/request-deadline"
-import {readBookingNoteChoices,type BookingNoteChoice} from "@/lib/administration/booking-note-choices"
+import {normalizeBookingNoteId,readBookingNoteChoices,type BookingNoteChoice} from "@/lib/administration/booking-note-choices"
 import {operationalClock} from "@/lib/events/operational-clock"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 const labels={
@@ -63,8 +63,9 @@ const auditRows=(payload:BookingRead|null)=>Array.isArray(payload?.audit)&&
 
 export function AdministrationAiBookingNotes({locale,initialBookingId,lockedBooking=false}:{locale:SupportedUiLocale;initialBookingId?:string;lockedBooking?:boolean}){
  const t=labels[locale]
- const [id,setId]=useState(initialBookingId??"")
- const [manualId,setManualId]=useState(initialBookingId??"")
+ const startingId=normalizeBookingNoteId(initialBookingId)
+ const [id,setId]=useState(startingId??"")
+ const [manualId,setManualId]=useState(startingId??"")
  const [booking,setBooking]=useState<Booking|null>(null)
  const [audit,setAudit]=useState<AuditEntry[]|null>(null)
  const [choices,setChoices]=useState<BookingNoteChoice[]>([])
@@ -82,7 +83,7 @@ export function AdministrationAiBookingNotes({locale,initialBookingId,lockedBook
  useEffect(()=>()=>{proposalRef.current?.abort();proposalRef.current=null},[])
  const busyRef=useRef(false)
  const initialLoadRef=useRef<string|null>(null)
- const selectionRef=useRef(initialBookingId??"")
+ const selectionRef=useRef(startingId??"")
  const requestRef=useRef(0)
  const listRequestRef=useRef(0)
  const hasDraft=Boolean(booking&&notes!==editableNotes(booking.internal_notes))
@@ -129,7 +130,7 @@ export function AdministrationAiBookingNotes({locale,initialBookingId,lockedBook
    setNotes(editableNotes(row.internal_notes))
   }catch{if(selectionRef.current===targetId&&requestRef.current===requestId)setFeedback(loadError)}finally{busyRef.current=false;setBusy(false)}
  },[locale,t.conflict,t.error,savedRefreshPending])
- useEffect(()=>{if(initialBookingId&&initialLoadRef.current!==initialBookingId&&/^[0-9a-f-]{36}$/i.test(initialBookingId)){initialLoadRef.current=initialBookingId;queueMicrotask(()=>{void load(initialBookingId)})}},[initialBookingId,load])
+ useEffect(()=>{if(startingId&&initialLoadRef.current!==startingId){initialLoadRef.current=startingId;queueMicrotask(()=>{void load(startingId)})}},[startingId,load])
  async function reloadAudit(targetId:string){
   if(busyRef.current||busy)return
   busyRef.current=true
@@ -213,12 +214,12 @@ export function AdministrationAiBookingNotes({locale,initialBookingId,lockedBook
   {!lockedBooking&&<>
   <form onSubmit={event=>{event.preventDefault();void listBookings(0)}} className="flex flex-wrap items-end gap-2"><label className="min-w-0 flex-1 text-sm">{t.search}<input value={search} maxLength={80} onChange={event=>setSearch(event.target.value)} className="mt-1 w-full rounded-lg border bg-background p-2"/></label><button type="submit" disabled={busy} className="rounded-lg border px-3 py-2 text-sm">{t.refresh}</button></form>
   <div className="flex flex-wrap items-end gap-2"><label className="min-w-0 flex-1 text-sm">{t.choose}<select disabled={busy} value={choices.some(item=>item.id===id)?id:""} onChange={event=>chooseBooking(event.target.value)} className="mt-1 w-full rounded-lg border bg-background p-2"><option value="">{t.choose}</option>{choices.map(item=><option key={item.id} value={item.id}>{item.artist_name} · {item.status}</option>)}</select></label><button type="button" disabled={busy||page===0} onClick={()=>void listBookings(page-1)} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.previous}</button><button type="button" disabled={busy||!hasMore} onClick={()=>void listBookings(page+1)} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.next}</button></div>
-  <form onSubmit={event=>{event.preventDefault();if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(manualId)){setFeedback(t.error);return}if(mayLeave()){setId(manualId);void load(manualId)}}} className="flex flex-wrap gap-2">
+  <form onSubmit={event=>{event.preventDefault();const target=normalizeBookingNoteId(manualId);if(!target){setFeedback(t.error);return}if(mayLeave()){setId(target);setManualId(target);void load(target)}}} className="flex flex-wrap gap-2">
    <label className="min-w-0 flex-1 text-sm">{t.id}<input disabled={busy} value={manualId} onChange={event=>setManualId(event.target.value)} required maxLength={36} className="mt-1 w-full rounded-lg border bg-background p-2"/></label>
    <button type="submit" disabled={busy} className="self-end rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.load}</button>
   </form>
   </>}
-  {lockedBooking&&!booking&&!savedRefreshPending&&initialBookingId&&<button type="button" disabled={busy} onClick={()=>void load(initialBookingId)} className="rounded-lg border px-3 py-2 text-sm">{t.reload}</button>}
+  {lockedBooking&&!booking&&!savedRefreshPending&&startingId&&<button type="button" disabled={busy} onClick={()=>void load(startingId)} className="rounded-lg border px-3 py-2 text-sm">{t.reload}</button>}
   {booking&&<div className="space-y-3 rounded-xl border p-3">
    <p className="font-semibold">{booking.artist_name}</p>
    {booking.status==="cancelled"?<p role="alert">{t.locked}</p>:<>

@@ -1,5 +1,5 @@
 "use client"
-import {useId,useState} from "react"
+import {useEffect,useId,useRef,useState} from "react"
 import {AdministrationAiBookingNotes} from "@/components/administration/administration-ai-booking-notes"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import {withRequestDeadline} from "@/lib/request-deadline"
@@ -22,19 +22,29 @@ export function AdministrationAiChat({locale,initialBookingId,compact=false}:{lo
  const inputId=useId()
  const [error,setError]=useState("")
  const [busy,setBusy]=useState(false)
+ const activeRequest=useRef<AbortController|null>(null)
+ useEffect(()=>()=>{activeRequest.current?.abort();activeRequest.current=null},[])
  async function submit(){
-  const value=message.trim()
-  if(!value||busy)return
+  const submittedDraft=message
+  const value=submittedDraft.trim()
+  if(!value||activeRequest.current)return
+  const pending=new AbortController()
+  activeRequest.current=pending
   setBusy(true);setError("")
   try{
    const {response,payload}=await withRequestDeadline(25_000,async signal=>{
     const response=await fetch("/api/administration/assistant",{method:"POST",cache:"no-store",signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({message:value,locale,history:history.slice(-8)})})
     const payload=await response.json().catch(()=>({})) as {answer?:string;error?:string}
     return {response,payload}
-   })
-   if(response.ok&&typeof payload.answer==="string"&&payload.answer.trim()){setHistory(previous=>[...previous,{role:"user" as const,content:value},{role:"assistant" as const,content:payload.answer!}].slice(-20));setMessage("")}
-   else setError(response.status===400?t.invalid:t.error)
-  }catch{setError(t.error)}finally{setBusy(false)}
+   },pending.signal)
+   if(activeRequest.current!==pending)return
+   if(response.ok&&typeof payload.answer==="string"&&payload.answer.trim()){
+    const answer=payload.answer
+    setHistory(previous=>[...previous,{role:"user" as const,content:value},{role:"assistant" as const,content:answer}].slice(-20))
+    setMessage(current=>current===submittedDraft?"":current)
+   }else setError(response.status===400?t.invalid:t.error)
+  }catch{if(activeRequest.current===pending&&!pending.signal.aborted)setError(t.error)}
+  finally{if(activeRequest.current===pending){activeRequest.current=null;setBusy(false)}}
  }
  return <section className={compact?"space-y-3":"space-y-4 rounded-2xl border bg-card p-5"}>
   <header><h1 className={compact?"text-lg font-bold":"text-2xl font-bold"}>{t.title}</h1><p className="mt-2 text-sm text-muted-foreground">{t.description}</p></header>

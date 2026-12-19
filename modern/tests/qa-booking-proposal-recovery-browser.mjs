@@ -14,6 +14,12 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at
 const sess={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const old='Fixture: musician arrives at the stage door'
 const draft='Fixture: caller has confirmed access'
+const verifyBookingId=process.env.UPT_BOOKING_CHOICE_ID_ONLY==='1'
+const beforeBookingId=process.env.UPT_BOOKING_CHOICE_ID_BEFORE==='1'
+const manualCopy={nl:['Boeking-ID','Boeking ophalen'],fr:['Identifiant de réservation','Charger la réservation'],en:['Booking ID','Load booking'],de:['Buchungs-ID','Buchung laden']}
+const verifyChat=process.env.UPT_ADMINISTRATION_AI_CHAT_ONLY==='1'
+const beforeChat=process.env.UPT_ADMINISTRATION_AI_CHAT_BEFORE==='1'
+const chatSend={nl:'Vraag stellen',fr:'Envoyer',en:'Ask AI',de:'KI fragen'}
 const verifyList=process.env.UPT_BOOKING_CHOICES_ONLY==='1'
 const beforeList=process.env.UPT_BOOKING_CHOICES_BEFORE==='1'
 const listCopy={nl:['Boekingen laden','De wijziging kon niet worden uitgevoerd. Herlaad de boeking.'],fr:['Charger les réservations','Modification impossible. Rechargez la réservation.'],en:['Load bookings','Update failed. Reload the booking.'],de:['Buchungen laden','Änderung fehlgeschlagen. Buchung neu laden.']}
@@ -43,12 +49,17 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(sess),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let proposals=0,writes=0,listReads=0,listMode='valid',release
+   let proposals=0,writes=0,listReads=0,listMode='valid',release,chats=[]
    const permit=new Promise(resolve=>{release=resolve})
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST')return r.fulfill({json:{value:[]}})
+    if(verifyChat&&loc.origin===origin&&loc.pathname==='/api/administration/assistant'&&method==='POST'){
+     chats.push(r.request().postDataJSON())
+     if(chats.length===1)await permit
+     return r.fulfill({json:{answer:'Fictional administration response '+chats.length}})
+    }
     if(loc.origin===origin&&loc.pathname==='/api/administration/assistant/booking-notes'&&method==='GET'){
      if(verifyList&&!loc.searchParams.has('bookingId')){
       listReads++
@@ -56,7 +67,9 @@ try{
       const variants={valid:[row],malformed:[null],duplicate:[row,row]}
       return r.fulfill({json:{bookings:variants[listMode],hasMore:false,page:0}})
      }
-     assert.equal(loc.searchParams.get('bookingId'),bookingId)
+     const received=loc.searchParams.get('bookingId')
+     if(verifyBookingId)assert.equal(beforeBookingId?received.toLowerCase():received,bookingId)
+     else assert.equal(received,bookingId)
      return r.fulfill({json:{booking,audit:[]}})
     }
     if(loc.origin===origin&&loc.pathname==='/api/administration/assistant/booking-notes/propose'&&method==='POST'){
@@ -80,9 +93,66 @@ try{
    })
    const p=await ctx.newPage();p.setDefaultTimeout(13_000)
    p.on('dialog',dialog=>dialog.accept())
-   const target=origin+'/portals/administration/modules/ai?bookingId='+bookingId
+   const target=origin+'/portals/administration/modules/ai?bookingId='+(verifyBookingId?bookingId.toUpperCase():bookingId)
    await p.goto(target,{waitUntil:'domcontentloaded'})
+   if(verifyChat){
+    const send=p.getByRole('button',{name:chatSend[locale],exact:true})
+    const input=p.locator('textarea[rows="5"]').first()
+    const first='Fixture question before network wait'
+    const next='Fixture new draft typed during network wait'
+    const tap=target=>mobile?target.tap():target.click()
+    await input.fill(first)
+    const received=p.waitForRequest(r=>new URL(r.url()).pathname==='/api/administration/assistant'&&r.method()==='POST')
+    await tap(send)
+    await received
+    await input.fill(next)
+    release()
+    await p.getByRole('log').getByText('Fictional administration response 1',{exact:true}).waitFor()
+    if(beforeChat){
+     assert.equal(await input.inputValue(),'')
+     console.log('REPRO: administration reply erases a newer unsent draft',locale,mobile?'mobile':'desktop')
+     return
+    }
+    assert.equal(await input.inputValue(),next)
+    assert.equal(chats.length,1)
+    await tap(send)
+    await p.getByRole('log').getByText('Fictional administration response 2',{exact:true}).waitFor()
+    assert.equal(await input.inputValue(),'')
+    assert.deepEqual(chats,[
+     {message:first,locale,history:[]},
+     {message:next,locale,history:[{role:'user',content:first},{role:'assistant',content:'Fictional administration response 1'}]}
+    ])
+    assert.equal(writes,0)
+    assert.equal(p.url(),target)
+    console.log('PASS administration reply preserves an unsent draft without resending',locale,mobile?'mobile':'desktop')
+    return
+   }
    const area=p.getByRole('textbox',{name:notes,exact:true})
+   if(verifyBookingId){
+    const [label,submitLabel]=manualCopy[locale]
+    const manual=p.getByRole('textbox',{name:label,exact:true})
+    if(beforeBookingId){
+     const result=p.getByRole('status').getByText(listCopy[locale][1],{exact:true})
+     await result.waitFor()
+     assert.equal(await area.count(),0)
+     console.log('REPRO: valid uppercase booking ID shows an error instead of its notes',locale,mobile?'mobile':'desktop')
+     return
+    }
+    await area.waitFor()
+    assert.equal(await area.inputValue(),old)
+    assert.equal(await manual.inputValue(),bookingId)
+    await manual.fill(bookingId.toUpperCase())
+    const submit=p.getByRole('button',{name:submitLabel,exact:true})
+    const requested=p.waitForRequest(r=>new URL(r.url()).pathname==='/api/administration/assistant/booking-notes'&&r.method()==='GET')
+    await (mobile?submit.tap():submit.click())
+    assert.equal(new URL((await requested).url()).searchParams.get('bookingId'),bookingId)
+    await area.waitFor()
+    assert.equal(await area.inputValue(),old)
+    assert.equal(p.url(),target)
+    assert.equal(writes,0)
+    console.log('PASS valid pasted uppercase booking ID loads the same confirmed booking',locale,mobile?'mobile':'desktop')
+    return
+   }
    const button=p.getByRole('button',{name:generate,exact:true})
    if(verifyList){
     const [label,failed]=listCopy[locale]

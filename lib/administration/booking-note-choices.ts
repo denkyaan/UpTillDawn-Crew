@@ -2,6 +2,10 @@ export const bookingNoteChoicesPageSize=25
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export type BookingNoteChoice={id:string;artist_name:string;status:string}
 
+export function normalizeBookingNoteId(value:unknown){
+ return typeof value==='string'&&uuid.test(value)?value.toLowerCase():null
+}
+
 /** Do not expose a partial or internally contradictory page in the booking selector. */
 export function readBookingNoteChoiceRows(value:unknown,limit:number):BookingNoteChoice[]|null{
  if(!Array.isArray(value)||value.length>limit)return null
@@ -10,9 +14,9 @@ export function readBookingNoteChoiceRows(value:unknown,limit:number):BookingNot
  for(const entry of value){
   if(!entry||typeof entry!=='object'||Array.isArray(entry))return null
   const {id,artist_name,status}=entry as Record<string,unknown>
-  if(typeof id!=='string'||!uuid.test(id)||typeof artist_name!=='string'||!artist_name.trim()||
+  const key=normalizeBookingNoteId(id)
+  if(!key||typeof artist_name!=='string'||!artist_name.trim()||
    typeof status!=='string'||!status.trim()||status==='cancelled')return null
-  const key=id.toLowerCase()
   if(ids.has(key))return null
   ids.add(key)
   rows.push({id:key,artist_name,status})

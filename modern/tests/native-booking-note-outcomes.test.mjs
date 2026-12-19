@@ -142,3 +142,25 @@ test('leaving a held booking-note choice read cancels the real query once and ne
  assert.equal(f.calls.at(-1)[1].aborted,true)
  assert.equal(f.calls.filter(([op])=>op==='range').length,1)
 })
+
+test('booking-note selector only accepts a complete, explicitly paged response',async()=>{
+ const {readBookingNoteChoices}=await import('../../lib/administration/booking-note-choices.ts')
+ const row={id:bookingId,artist_name:'Local artist',status:'negotiating'}
+ const accepted={bookings:[row],hasMore:false,page:3}
+ assert.deepEqual(readBookingNoteChoices(accepted,3),{rows:[row],hasMore:false})
+ assert.deepEqual(readBookingNoteChoices({bookings:[],hasMore:false,page:3},3),{rows:[],hasMore:false})
+ for(const bad of [null,[],{...accepted,page:2},{...accepted,bookings:[null]},{...accepted,hasMore:'false'},{...accepted,hasMore:true}]){
+  assert.equal(readBookingNoteChoices(bad,3),null)
+ }
+ const full=Array.from({length:25},(_,n)=>({...row,id:key(n+20)}))
+ assert.deepEqual(readBookingNoteChoices({bookings:full,hasMore:true,page:3},3),{rows:full,hasMore:true})
+})
+
+test('booking-note IDs normalize hexadecimal case without accepting a malformed or absent ID',async()=>{
+ const {normalizeBookingNoteId}=await import('../../lib/administration/booking-note-choices.ts')
+ const id='632cff13-00a5-43af-9bcd-ea637aaf9020'
+ assert.equal(normalizeBookingNoteId(id.toUpperCase()),id)
+ assert.equal(normalizeBookingNoteId(id),id)
+ assert.equal(normalizeBookingNoteId(id.replace('-','')),null)
+ assert.equal(normalizeBookingNoteId(undefined),null)
+})

@@ -11,5 +11,6 @@ test("artist booking links directly to its own AI notes editor",()=>{
  assert.match(page,/initialBookingId=\{initialBookingId\}/)
  assert.match(chat,/initialBookingId=\{initialBookingId\}/)
  assert.match(editor,/bookingPath=\(id:string\)=>notesPath\+"\?bookingId="\+encodeURIComponent\(id\)/)
- assert.match(editor,/initialBookingId&&/)
+ assert.match(editor,/normalizeBookingNoteId\(initialBookingId\)/)
+ assert.match(editor,/startingId&&initialLoadRef\.current!==startingId/)
 })
