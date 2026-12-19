@@ -123,3 +123,66 @@ test('Next denied administration access is checked before any bookkeeping',async
   assert.deepEqual(calls,[])
  }
 })
+
+for(const runtime of ['Main','Next']){
+ test(runtime+' does not book an interrupted local CSV read',async t=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),writes=[]
+  const db={async rpc(name,args){writes.push([name,args]);return {data:{inserted:2,skipped:0},error:null}}}
+  globalThis.__bankStatementFixture={access:{ok:true,db}}
+  const original=File.prototype.text
+  t.mock.method(File.prototype,'text',function(){
+   if(this.name!=='read-interrupted.csv')return original.call(this)
+   entered.resolve()
+   return release.promise
+  })
+  const fd=new FormData()
+  fd.set('file',new File([csv],'read-interrupted.csv',{type:'text/csv'}))
+  const abort=new AbortController()
+  const req=new Request(origin+'/api/administration/bank-statements',{method:'POST',
+   headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body:fd,signal:abort.signal})
+  let response
+  const run=(runtime==='Main'?mainImport(db,req):nextImport(req)).then(result=>{response=result})
+  try{
+   await entered.promise
+   abort.abort()
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(response?.status,503)
+   assert.deepEqual(await response.json(),{error:'bank_file_unreadable'})
+  }finally{
+   release.resolve(csv)
+   await run
+   delete globalThis.__bankStatementFixture
+  }
+  assert.deepEqual(writes,[])
+ })
+}
+
+for(const runtime of ['Main','Next']){
+ test(runtime+' cancels an unconfirmed bank write once and does not replay it',async()=>{
+  const ready=Promise.withResolvers(),pending=Promise.withResolvers(),requestAbort=new AbortController()
+  let signal,calls=0
+  const query={
+   retry(value){assert.equal(value,false);return this},
+   abortSignal(value){signal=value;return this},
+   then(resolve,reject){ready.resolve();return pending.promise.then(resolve,reject)},
+  }
+  const db={rpc(name){assert.equal(name,'upt_admin_import_bank_statement_transactions');calls++;return query}}
+  globalThis.__bankStatementFixture={access:{ok:true,db}}
+  const fd=new FormData()
+  fd.set('file',new File([csv],'write-interrupted.csv',{type:'text/csv'}))
+  const req=new Request(origin+'/api/administration/bank-statements',{method:'POST',
+   headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body:fd,signal:requestAbort.signal})
+  try{
+   const run=runtime==='Main'?mainImport(db,req):nextImport(req)
+   await ready.promise
+   requestAbort.abort()
+   await notConfirmed(await run,'unexpected_import_result')
+   assert.equal(signal.aborted,true)
+   assert.equal(calls,1)
+  }finally{
+   pending.resolve({data:{inserted:2,skipped:0},error:null,status:200})
+   delete globalThis.__bankStatementFixture
+  }
+  assert.equal(calls,1)
+ })
+}

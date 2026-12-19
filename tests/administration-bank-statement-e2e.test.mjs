@@ -60,12 +60,15 @@ test('server routes fail closed and distinguish read-only import from final Admi
  const api=read('../app/api/administration/bank-statements/route.ts')
  for(const fragment of [
   'sameOrigin(request)','administrationAccess()','upt_is_admin',
-  'validateBankStatementCsv','upt_admin_import_bank_statement_transactions',
+  'importBankStatement(client(access.db),request)',
   'upt_admin_post_bank_statement_payment','upt_admin_ignore_bank_statement',
   'nativeBankStatementRegister(client(access.db),request.signal)','result.data',
  ]){
   assert.ok(api.includes(fragment),fragment)
  }
+ const importer=read('../modern/src/api/native-bank-settlement-writes.ts')
+ for(const fragment of ['validateBankStatementCsv','upt_admin_import_bank_statement_transactions','requestQueryOnce','bank_file_unreadable'])
+  assert.ok(importer.includes(fragment),fragment)
  const register=read('../modern/src/api/native-bank-settlement-registers.ts')
  for(const fragment of ['readCompleteRowPages','count:\'exact\'','range(from,to)','result.count!==batch.length','financialAmountCents'])
   assert.ok(register.includes(fragment),fragment)

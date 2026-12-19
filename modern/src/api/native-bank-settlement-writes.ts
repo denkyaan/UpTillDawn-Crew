@@ -3,7 +3,7 @@
 // PL/pgSQL RPCs enforce Admin approval, row locks, audit and idempotency.
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
-import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {readSignedReport} from "../../../lib/administration/signed-report-read.ts"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
 import {verifiedBankReviewReceipt,type BankReviewIntent} from '../../../lib/administration/bank-statement-receipt.ts'
@@ -20,14 +20,31 @@ const reply=(body:unknown,status=200)=>Response.json(body,{status,headers:{
 }})
 export async function nativeBankStatementImport(db:SupabaseClient,request:Request){
  if(!sameOriginMutation(request))return response({error:'forbidden'},403)
- const form=await readBoundedFormData(request,1_100_000).catch(()=>null)
- const file=form?.get('file')
- if(!(file instanceof File)||!file.name.toLowerCase().endsWith('.csv')||file.size===0)
-  return response({error:'invalid_file_or_size'},422)
- if(file.size>1_000_000)return response({error:'file_too_large'},413)
- const parsed=validateBankStatementCsv(await file.text())
+ return importBankStatement(db,request)
+}
+/** Called only after same-origin and signed administration checks. */
+export async function importBankStatement(db:SupabaseClient,request:Request){
+ const upload=await withRequestDeadline(6_000,async signal=>{
+  const form=await readBoundedFormData(request,1_100_000,false,signal).catch(()=>null)
+  signal.throwIfAborted()
+  const file=form?.get('file')
+  if(!(file instanceof File)||!file.name.toLowerCase().endsWith('.csv')||file.size===0)
+   return {response:response({error:'invalid_file_or_size'},422)}
+  if(file.size>1_000_000)return {response:response({error:'file_too_large'},413)}
+  const text=await file.text()
+  signal.throwIfAborted()
+  return {text}
+ },request.signal).catch(()=>null)
+ if(!upload)return response({error:'bank_file_unreadable'},503)
+ if(upload.response)return upload.response
+ const parsed=validateBankStatementCsv(upload.text)
  if(parsed.errors.length)return response({error:'invalid_bank_rows',errors:parsed.errors.slice(0,20)},422)
- const {data,error}=await db.rpc('upt_admin_import_bank_statement_transactions',{p_rows:parsed.rows})
+ const result=await withRequestDeadline(8_000,signal=>requestQueryOnce(
+  db.rpc('upt_admin_import_bank_statement_transactions',{p_rows:parsed.rows}),signal
+ ),request.signal).catch(()=>null)
+ if(!result||result.status===0||result.status>=500||result.error&&!result.error.code)
+  return response({error:'unexpected_import_result'},503)
+ const {data,error}=result
  if(error)return response({error:error.code==='23505'?'conflicting_transaction':
     error.code==='42501'?'access_denied':'import_rejected'},error.code==='23505'?409:error.code==='42501'?403:422)
  const receipt=verifiedImportReceipt(data,parsed.rows.length,{kind:'bank-statement'})

@@ -27,6 +27,12 @@ const unconfirmedCopy={
  en:"Saving wasn't confirmed. Refresh the data before trying again.",
  de:"Speichern nicht bestätigt. Aktualisiere die Daten, bevor du es erneut versuchst.",
 } as const
+const unreadableCopy={
+ nl:"Het CSV-bestand kon niet worden gelezen. Selecteer het opnieuw.",
+ fr:"Impossible de lire le fichier CSV. Sélectionnez-le de nouveau.",
+ en:"The CSV file could not be read. Select it again.",
+ de:"Die CSV-Datei konnte nicht gelesen werden. Wähle sie erneut aus.",
+} as const
 const pageSize=20
 async function fetchWorkspace(signal?:AbortSignal):Promise<Data>{
  const response=await fetch("/api/administration/bank-statements",{cache:"no-store",signal})
@@ -41,6 +47,7 @@ async function fetchWorkspace(signal?:AbortSignal):Promise<Data>{
 export default function BankStatementWorkspace({locale}:{locale:SupportedUiLocale}){
  const t=translations[locale],revision=useRef(0)
  const fileInput=useRef<HTMLInputElement>(null),readController=useRef<AbortController|null>(null)
+ const fileController=useRef<AbortController|null>(null)
  const writeLock=useRef(false),writeUnconfirmed=useRef(false)
  const [unconfirmed,setUnconfirmed]=useState(false)
  const [workspace,setWorkspace]=useState<Data|null>(null)
@@ -73,26 +80,33 @@ export default function BankStatementWorkspace({locale}:{locale:SupportedUiLocal
   window.addEventListener("uptilldawn-ponto-imported",onImported)
   return()=>{
    active=false
+   revision.current++;fileController.current?.abort();fileController.current=null
    const controller=readController.current
    readController.current=null;controller?.abort()
    window.removeEventListener("uptilldawn-ponto-imported",onImported)
   }
  },[refresh])
  function resetFile(){
-  revision.current++;setFile(null);setCsv(null);setFeedback("")
+  revision.current++;fileController.current?.abort();fileController.current=null
+  setFile(null);setCsv(null);setFeedback("")
   if(fileInput.current)fileInput.current.value=""
  }
  async function chooseFile(event:ChangeEvent<HTMLInputElement>){
+  fileController.current?.abort();fileController.current=null
   const current=++revision.current,chosen=event.target.files?.[0]
   setFile(null);setCsv(null);setFeedback("")
   if(!chosen)return
   if(!chosen.name.toLowerCase().endsWith(".csv")||chosen.size===0||chosen.size>1_000_000){
    setFeedback(t.invalid);return
   }
+  const controller=new AbortController()
+  fileController.current=controller
   try{
-   const text=await chosen.text()
+   const text=await withRequestDeadline(6_000,()=>chosen.text(),controller.signal)
    if(current===revision.current){setFile(chosen);setCsv(text)}
-  }catch{if(current===revision.current)setFeedback(t.invalid)}
+  }catch{
+   if(current===revision.current){resetFile();setFeedback(unreadableCopy[locale])}
+  }finally{if(fileController.current===controller)fileController.current=null}
  }
  const preview=csv===null?null:validateBankStatementCsv(csv)
  const money=(value:number)=>new Intl.NumberFormat(locale,{style:"currency",currency:"EUR"}).format(value/100)
@@ -107,12 +121,14 @@ export default function BankStatementWorkspace({locale}:{locale:SupportedUiLocal
   writeLock.current=true;setBusy(true);setFeedback("")
   const form=new FormData();form.set("file",file)
   try{
-   const {response,body}=await withRequestDeadline(12000,async signal=>{
+   const {response,body}=await withRequestDeadline(22000,async signal=>{
     const response=await fetch("/api/administration/bank-statements",{method:"POST",body:form,signal})
     return {response,body:await response.json().catch(()=>null)}
    })
    if(!response.ok){
-    if(response.status===408||response.status>=500)markUnconfirmed()
+    if(response.status===503&&body?.error==="bank_file_unreadable"){
+     resetFile();setFeedback(unreadableCopy[locale])
+    }else if(response.status===408||response.status>=500)markUnconfirmed()
     else setFeedback(response.status===409?t.conflict:t.error)
     return
    }

@@ -1,10 +1,9 @@
 import {nativeBankStatementRegister} from '@/modern/src/api/native-bank-settlement-registers'
+import {importBankStatement} from '@/modern/src/api/native-bank-settlement-writes'
 import {NextResponse} from 'next/server'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess,sameOrigin} from '@/lib/administration/access'
 import {verifiedBankReviewReceipt,type BankReviewIntent} from '@/lib/administration/bank-statement-receipt'
-import {verifiedImportReceipt} from '@/lib/administration/import-receipt'
-import {validateBankStatementCsv} from '@/lib/administration/bank-statement-import'
 
 export const dynamic='force-dynamic'
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -12,26 +11,6 @@ const response=(body:unknown,status=200)=>NextResponse.json(body,{status,headers
  'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'
 }})
 const client=(db:unknown)=>db as SupabaseClient
-/** Bounded upload reader: Content-Length and client-side checks are not security controls. */
-async function multipart(request:Request,maxBytes:number):Promise<FormData|null>{
- const reader=request.body?.getReader()
- if(!reader)return null
- let count=0
- const chunks:Uint8Array[]=[]
- try{
-  while(true){
-   const next=await reader.read()
-   if(next.done)break
-   count+=next.value.byteLength
-   if(count>maxBytes){await reader.cancel();return null}
-   chunks.push(next.value)
-  }
-  const buffer=new Uint8Array(count)
-  let offset=0
-  for(const part of chunks){buffer.set(part,offset);offset+=part.byteLength}
-  return await new Response(buffer,{headers:{'Content-Type':request.headers.get('content-type')??''}}).formData()
- }catch{return null}
-}
 async function jsonRequest(request:Request,maxBytes=4096):Promise<unknown>{
  const reader=request.body?.getReader()
  if(!reader)throw Error('Missing body')
@@ -58,21 +37,9 @@ export async function GET(request:Request){
 /** Store claimed bank transactions; never mark an invoice paid without a separate Admin decision. */
 export async function POST(request:Request){
  if(!sameOrigin(request))return response({error:'forbidden'},403)
- const access=await administrationAccess()
+ const access=await administrationAccess(request.signal)
  if(!access.ok)return response({error:'access_denied'},access.status)
- const form=await multipart(request,1_100_000)
- const file=form?.get('file')
- if(!(file instanceof File)||!file.name.toLowerCase().endsWith('.csv')||file.size===0)
-  return response({error:'invalid_file_or_size'},422)
- if(file.size>1_000_000)return response({error:'file_too_large'},413)
- const parsed=validateBankStatementCsv(await file.text())
- if(parsed.errors.length)return response({error:'invalid_bank_rows',errors:parsed.errors.slice(0,20)},422)
- const {data,error}=await client(access.db).rpc('upt_admin_import_bank_statement_transactions',{p_rows:parsed.rows})
- if(error)return response({error:error.code==='23505'?'conflicting_transaction':
-    error.code==='42501'?'access_denied':'import_rejected'},error.code==='23505'?409:error.code==='42501'?403:422)
- const receipt=verifiedImportReceipt(data,parsed.rows.length,{kind:'bank-statement'})
- if(!receipt)return response({error:'unexpected_import_result'},503)
- return response({result:receipt,preview:{creditCents:parsed.creditCents,debitCents:parsed.debitCents}})
+ return importBankStatement(client(access.db),request)
 }
 /** Final accounting entries require an explicit Admin click and SQL-enforced permission. */
 export async function PATCH(request:Request){
