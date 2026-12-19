@@ -141,7 +141,12 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
   const revision=enrollmentRevision
   try{
     let permission=Notification.permission
-    if(permission==="default"&&requestPermission)permission=await Notification.requestPermission()
+    if(permission==="default"&&requestPermission){
+      // Start while the browser still grants click activation. A missing native
+      // receipt must not keep the button busy or start enrollment later.
+      const nativeDecision=Notification.requestPermission()
+      permission=await pushRuntime(()=>nativeDecision,45_000)
+    }
     if(permission==="denied")return "denied"
     if(permission!=="granted")return "default"
     if(revision!==enrollmentRevision)return "default"

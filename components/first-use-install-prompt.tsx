@@ -1,10 +1,11 @@
 "use client"
 
-import {lazy,Suspense,useCallback,useEffect,useState} from "react"
+import {lazy,Suspense,useCallback,useEffect,useRef,useState} from "react"
 import type {InstallMessage} from "./first-use-install-dialog"
 import {createClient} from "@/lib/supabase/crew-client"
 import {useAuth} from "@/lib/providers"
 import {isInstalledPwa} from "@/lib/push-client"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {
   LANGUAGE_APPLIED_EVENT,
   parseUiLocale,
@@ -37,8 +38,20 @@ export function FirstUseInstallPrompt(){
   const {user,loading}=useAuth()
   const [deferred,setDeferred]=useState<InstallPromptEvent|null>(null)
   const [visible,setVisible]=useState(false)
-  const [busy,setBusy]=useState(false)
+  const accountKey=user?.id??""
+  const [busyFor,setBusyFor]=useState<string|null>(null)
+  const busy=busyFor===accountKey
   const [message,setMessage]=useState<InstallMessage>("")
+  const attempt=useRef<AbortController|null>(null)
+  const finishTimer=useRef<number|null>(null)
+  const cancelAttempt=useCallback(()=>{
+    attempt.current?.abort()
+    attempt.current=null
+    if(finishTimer.current!==null)window.clearTimeout(finishTimer.current)
+    finishTimer.current=null
+  },[])
+  useEffect(()=>cancelAttempt,[cancelAttempt,user?.id])
+
   // Deterministic SSR/client first render; device locale is applied after mount.
   const [locale,setLocale]=useState<SupportedUiLocale>("nl")
 
@@ -80,11 +93,13 @@ export function FirstUseInstallPrompt(){
   },[loading,user])
 
   const finish=useCallback(()=>{
+    cancelAttempt()
+    setBusyFor(null)
     setVisible(false)
     setMessage("")
     clearQueuedPwaInstallPrompt(true)
     if(user)void createClient().auth.updateUser({data:{pwa_install_prompt_pending:false}}).catch(()=>{})
-  },[user])
+  },[cancelAttempt,user])
 
   useEffect(()=>{
     window.addEventListener("appinstalled",finish)
@@ -94,7 +109,10 @@ export function FirstUseInstallPrompt(){
   if(!visible)return null
 
   async function confirm(){
-    setBusy(true)
+    if(attempt.current||finishTimer.current!==null)return
+    const controller=new AbortController()
+    attempt.current=controller
+    setBusyFor(accountKey)
     setMessage("")
     try{
       if(isInstalledPwa()){
@@ -106,13 +124,19 @@ export function FirstUseInstallPrompt(){
         setDeferred(null)
         let choice:Awaited<InstallPromptEvent["userChoice"]>|null=null
         try{
-          await prompt.prompt()
-          choice=await prompt.userChoice
+          // Start the native dialog during the click, not after an async task.
+          const opened=prompt.prompt()
+          choice=await withRequestDeadline(30_000,async signal=>{
+            await opened
+            signal.throwIfAborted()
+            return prompt.userChoice
+          },controller.signal)
         }catch{/* A stale or refused native prompt must fall back to manual installation. */}
-        if(choice){
+        if(controller.signal.aborted)return
+        if(choice?.outcome==="accepted"||choice?.outcome==="dismissed"){
           if(choice.outcome==="accepted"){
             setMessage(MESSAGE.accepted)
-            window.setTimeout(finish,1200)
+            finishTimer.current=window.setTimeout(finish,1200)
           }else{
             dismissPwaInstallPrompt()
             setVisible(false)
@@ -122,11 +146,16 @@ export function FirstUseInstallPrompt(){
       }
       setMessage(isIos()?MESSAGE.ios:MESSAGE.manual)
     }finally{
-      setBusy(false)
+      if(attempt.current===controller){
+        attempt.current=null
+        setBusyFor(null)
+      }
     }
   }
 
   function dismiss(){
+    cancelAttempt()
+    setBusyFor(null)
     dismissPwaInstallPrompt()
     setVisible(false)
     if(user)void createClient().auth.updateUser({data:{pwa_install_prompt_pending:false}}).catch(()=>{})

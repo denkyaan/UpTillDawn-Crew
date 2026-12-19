@@ -227,3 +227,21 @@ test('settings opt-out survives reopening and blocks background enrollment until
  assert.equal(await push.enablePushNotifications(),'granted')
  assert.ok(f.receipts.some(([kind])=>kind==='POST'))
 })
+
+test('a stalled permission dialog releases the action without late enrollment and permits an explicit retry',{timeout:3000},async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ t.mock.method(console,'error',()=>{})
+ const decision=Promise.withResolvers()
+ const f=fixture(t,{permission:'default',prompt:decision.promise})
+ const enabling=push.enablePushNotifications()
+ assert.deepEqual(f.receipts,[['prompt']],'the native permission dialog opens synchronously')
+ t.mock.timers.tick(45_000)
+ const observed=await Promise.race([enabling,new Promise(resolve=>setImmediate(()=>resolve('still waiting')))])
+ assert.equal(observed,'error')
+ globalThis.Notification.permission='granted'
+ decision.resolve('granted')
+ await decision.promise
+ assert.deepEqual(f.receipts,[['prompt']],'late permission must not run the old enrollment')
+ assert.equal(await push.enablePushNotifications(),'granted')
+ assert.deepEqual(f.receipts,[['prompt'],configCall,['subscribe',[251,255],true],saveCall,['set badge',8]])
+})

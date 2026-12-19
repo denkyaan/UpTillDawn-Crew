@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
 const url='http://127.0.0.1:39581/'
@@ -9,7 +10,9 @@ const swaps={
  'next/navigation':`export function useSearchParams(){return new URLSearchParams(location.search)}`,
  '@/lib/providers':`export function useAuth(){return {user:{id:'fixture'},profile:{approved:true},loading:false}}`,
 }
-const {outputFiles:[bundle]}=await build({absWorkingDir:root,bundle:true,write:false,jsx:'automatic',
+const evidencePlan=browserEvidencePlan({root,fixture:'push-prompt-recovery',bundleUrl:url+'fixture.js',
+ tracked:['components/push-permission-prompt.tsx','components/push-permission-prompt-panel.tsx','lib/push-client.ts','lib/push-request-deadline.ts']})
+const {outputFiles}=await build({...evidencePlan.buildOptions,absWorkingDir:root,bundle:true,write:false,jsx:'automatic',
  plugins:[{name:'synthetic-identity',setup(p){
   p.onResolve({filter:/.*/},({path})=>Object.hasOwn(swaps,path)?{path,namespace:'fixture'}:null)
   p.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:swaps[path]}))
@@ -21,24 +24,29 @@ const {outputFiles:[bundle]}=await build({absWorkingDir:root,bundle:true,write:f
   createRoot(document.querySelector('main')).render(<><PushPermissionPrompt/><LocaleSync clientRendered/></>)
  `},
 })
+const bundle=outputFiles.find(file=>!file.path.endsWith('.map'))
+const evidence=evidencePlan.track(outputFiles)
 const labels={
- nl:['Pushmeldingen inschakelen?','Later',/^TOESTAAN$/],
- fr:['Activer les notifications push ?','Plus tard',/^AUTORISER$/],
- en:['Enable push notifications?','Later',/^ALLOW$/],
- de:['Push-Benachrichtigungen aktivieren?','Später',/^(ERLAUBEN|ZULASSEN)$/],
+ nl:['Pushmeldingen inschakelen?','Later',/^TOESTAAN$/,/Activeren is niet gelukt/],
+ fr:['Activer les notifications push ?','Plus tard',/^AUTORISER$/,/activation a échoué/],
+ en:['Enable push notifications?','Later',/^ALLOW$/,/Activation failed/],
+ de:['Push-Benachrichtigungen aktivieren?','Später',/^(ERLAUBEN|ZULASSEN)$/,/Aktivierung ist fehlgeschlagen|Aktivierung fehlgeschlagen/],
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- for(const [locale,[title,later,allow]] of Object.entries(labels))for(const mobile of [false,true])for(const scenario of ['no-read','no-save','denied','remembered']){
+ for(const [locale,[title,later,allow,retry]] of Object.entries(labels))for(const mobile of [false,true])for(const scenario of ['no-read','no-save','denied','remembered','stalled']){
   if(process.env.UPT_PUSH_PROMPT_BEFORE==='1'&&(locale!=='nl'||mobile||scenario!=='no-save'))continue
   const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
+   await evidence?.start(page)
    const unexpected=[],errors=[]
    page.on('pageerror',error=>errors.push(error.message))
    await page.addInitScript(scenario=>{
     const key='upt-push-prompt-dismissed'
     const get=Storage.prototype.getItem, set=Storage.prototype.setItem
     let permission='default'
+    const schedule=window.setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===45_000?500:ms,...args)
     const locale=document.documentElement?.lang||navigator.language
     document.cookie='uptilldawn-language='+locale+';path=/'
     document.cookie='uptilldawn-language-source=account;path=/'
@@ -60,7 +68,13 @@ try{
     Object.defineProperty(window,'PushManager',{value:class {},configurable:true})
     Object.defineProperty(window,'Notification',{value:{
      get permission(){return permission},
-     async requestPermission(){window.fixturePromptCalls++;permission='denied';return permission},
+     async requestPermission(){
+      window.fixturePromptCalls++
+      if(scenario==='stalled'&&window.fixturePromptCalls===1)
+       return new Promise(resolve=>window.finishOldConsent=()=>resolve('granted'))
+      permission='denied'
+      return permission
+     },
     },configurable:true})
    },scenario)
    await page.route('**/*',r=>{
@@ -77,14 +91,24 @@ try{
    if(scenario==='remembered')assert.equal(await banner.count(),0)
    else{
     await banner.getByText(title,{exact:true}).waitFor({timeout:3200})
-    const button=banner.getByRole('button',{name:scenario==='denied'?allow:later,exact:true})
-    await (mobile?button.tap():button.click())
+    const button=banner.getByRole('button',{name:scenario==='denied'||scenario==='stalled'?allow:later,exact:true})
+    const activate=()=>mobile?button.tap():button.click()
+    await activate()
+    if(scenario==='stalled'){
+     await banner.getByText(retry).waitFor({timeout:2700})
+     assert.equal(await button.isEnabled(),true)
+     assert.equal(await page.evaluate(()=>window.fixturePromptCalls),1)
+     await activate()
+     await page.evaluate(()=>window.finishOldConsent())
+    }
     await banner.waitFor({state:'detached',timeout:2200})
-    assert.equal(await page.evaluate(()=>window.fixturePromptCalls),scenario==='denied'?1:0)
+    assert.equal(await page.evaluate(()=>window.fixturePromptCalls),scenario==='stalled'?2:scenario==='denied'?1:0)
    }
    assert.deepEqual(unexpected,[],'dismissing or declining does not register with a server or provider')
    assert.deepEqual(errors,[])
+   await evidence?.finish(page)
    console.log('PASS push consent '+scenario,locale,mobile?'mobile':'desktop')
   }finally{await page.close()}
  }
+ evidence?.write()
 }finally{await browser.close()}
