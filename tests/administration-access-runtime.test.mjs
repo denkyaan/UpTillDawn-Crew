@@ -83,3 +83,42 @@ test('an incomplete business-integration permission reply is not a confirmed ref
   assert.deepEqual(calls,['identity','client','upt_my_portal_assignments','upt_can_manage_integrations'])
  }
 })
+
+for(const held of ['identity','client','upt_my_portal_assignments','upt_can_manage_integrations']){
+ test('Original provider access responds without following a late '+held+' result',async t=>{
+  const calls=[]
+  let entered,release,signal,retry
+  const started=new Promise(resolve=>{entered=resolve}), late=new Promise(resolve=>{release=resolve})
+  function query(name,result){
+   calls.push(name)
+   if(name!==held)return Promise.resolve(result)
+   return {
+    retry(value){retry=value;return this},
+    abortSignal(value){signal=value;return this},
+    then(resolve,reject){entered();return late.then(()=>result).then(resolve,reject)},
+   }
+  }
+  const database={rpc(name){
+   return query(name,name==='upt_my_portal_assignments'?{data:[grant],error:null}:{data:true,error:null})
+  }}
+  globalThis[key]={identity:()=>query('identity',office),client:()=>query('client',database)}
+  t.after(()=>delete globalThis[key])
+  const actualSetTimeout=globalThis.setTimeout
+  t.mock.method(globalThis,'setTimeout',(fn,delay,...args)=>actualSetTimeout(fn,delay===7000?18:delay,...args))
+  const pending=integrationManagementAccess()
+  await started
+  let safety
+  const result=await Promise.race([pending,new Promise(resolve=>{safety=actualSetTimeout(()=>resolve(null),75)})])
+  clearTimeout(safety)
+  const beforeRelease=[...calls]
+  release()
+  await pending
+  await Promise.resolve()
+  assert.deepEqual(result,unavailable)
+  assert.deepEqual(calls,beforeRelease,'an abandoned identity, client or portal read cannot continue authorization')
+  if(held.startsWith('upt_')){
+   assert.equal(retry,false)
+   assert.equal(signal.aborted,true)
+  }
+ })
+}
