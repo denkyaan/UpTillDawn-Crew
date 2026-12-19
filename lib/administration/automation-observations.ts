@@ -1,3 +1,5 @@
+import {postgresJsonTimestamp} from "../postgres-json-timestamp.ts"
+
 type AutomationRun = {id:string; completed_at:string; delivered:number; error_code:string|null}
 type FollowUpTask = {id:string; title:string; status:string}
 type QueryResult = {data:unknown; error:unknown}|null
@@ -12,8 +14,8 @@ function verifiedRows<T extends {id:string}>(result:QueryResult, valid:(row:unkn
  const rows:T[]=[]
  const ids=new Set<string>()
  for(const row of result.data){
-  if(!valid(row)||ids.has(row.id))return null
-  ids.add(row.id)
+  if(!valid(row)||ids.has(row.id.toLowerCase()))return null
+  ids.add(row.id.toLowerCase())
   rows.push(row)
  }
  return rows
@@ -22,7 +24,7 @@ function verifiedRows<T extends {id:string}>(result:QueryResult, valid:(row:unkn
 export function readAutomationRuns(result:QueryResult):AutomationRun[]|null{
  return verifiedRows(result,(row):row is AutomationRun=>record(row)
   &&typeof row.id==='string'&&uuid.test(row.id)
-  &&typeof row.completed_at==='string'&&Number.isFinite(Date.parse(row.completed_at))
+  &&postgresJsonTimestamp(row.completed_at)!==null
   &&typeof row.delivered==='number'&&Number.isSafeInteger(row.delivered)&&row.delivered>=0
   &&(row.error_code===null||(typeof row.error_code==='string'&&row.error_code.trim().length>0)))
 }

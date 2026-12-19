@@ -12,7 +12,7 @@ for(const [name,read,row] of [['history',readAutomationRuns,run],['follow-up',re
  test(`${name} distinguishes real empty and confirmed rows from missing and malformed replies`,()=>{
   assert.deepEqual(read(payload([])),[])
   assert.deepEqual(read(payload([row])),[row])
-  for(const invalid of [null,undefined,{},[null],[[]],[{}],[row,null],[row,row],[{...row,id:'wrong'}]]){
+  for(const invalid of [null,undefined,{},[null],[[]],[{}],[row,null],[row,row],[row,{...row,id:id.toUpperCase()}],[{...row,id:'wrong'}]]){
    assert.equal(read(payload(invalid)),null)
   }
   assert.equal(read(null),null)
@@ -21,11 +21,11 @@ for(const [name,read,row] of [['history',readAutomationRuns,run],['follow-up',re
 }
 
 test('automation completion timestamp and counts must be genuine, explicit zero and failed jobs remain visible',()=>{
- const failed={...run,delivered:0,error_code:'54000'}
+ const failed={...run,completed_at:'2026-12-01T11:00:00.123456+01:00',delivered:0,error_code:'54000'}
  assert.deepEqual(readAutomationRuns(payload([failed])),[failed])
  for(const delivered of [-1,0.5,NaN,Infinity,'0',Number.MAX_SAFE_INTEGER+1])
   assert.equal(readAutomationRuns(payload([{...run,delivered}])),null)
- for(const completed_at of [null,'','invalid'])
+ for(const completed_at of [null,'','invalid','2026-12-01','2026-11-31T12:15:00Z','2026-12-01T24:00:00Z'])
   assert.equal(readAutomationRuns(payload([{...run,completed_at}])),null)
  for(const error_code of [undefined,0,' '])
   assert.equal(readAutomationRuns(payload([{...run,error_code}])),null)

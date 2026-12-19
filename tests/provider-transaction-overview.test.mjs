@@ -45,3 +45,28 @@ test('a report cannot claim to be empty while carrying unresolved transaction re
  pending.transactionCount=0
  assert.throws(()=>readProviderTransactionOverview(pending),/Invalid/)
 })
+
+test('EventPay overview rejects invalid database times before showing terminal activity',()=>{
+ for(const key of ['lastTransactionAt','lastRecordedAt']){
+  for(const time of ['2026-02-29T22:30:00Z','2026-12-10T24:00:00+01:00','2026-12-10']){
+   const payload=actual([row])
+   payload.eventPayRecordedCoverage[0][key]=time
+   assert.throws(()=>readProviderTransactionOverview(payload),/Invalid EventPay recording coverage/)
+  }
+ }
+ const payload=actual([row])
+ payload.eventPayRecordedCoverage[0].lastRecordedAt='2026-12-10T23:10:21.123456+01:00'
+ assert.equal(readProviderTransactionOverview(payload),payload)
+})
+
+test('case differences cannot turn one EventPay event into two otherwise balanced records',()=>{
+ const first='ab000000-0000-4000-8000-000000000001',second='ab000000-0000-4000-8000-000000000002'
+ const payload=actual([{...row,event_id:first},{...row,id:'00000000-0000-4000-8000-000000000003',event_id:second,transaction_id:'T2',sale_reference:'R2'}])
+ assert.equal(readProviderTransactionOverview(payload),payload)
+ const repeatCoverage=structuredClone(payload)
+ repeatCoverage.eventPayRecordedCoverage[1].eventId=first.toUpperCase()
+ assert.throws(()=>readProviderTransactionOverview(repeatCoverage),/Invalid EventPay recording coverage/)
+ const repeatTotals=structuredClone(payload)
+ repeatTotals.report.events[1].eventId=first.toUpperCase()
+ assert.throws(()=>readProviderTransactionOverview(repeatTotals),/Invalid provider event totals/)
+})

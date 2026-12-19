@@ -155,6 +155,12 @@ test('Admin and Administration keep confirmed automation tasks visible when hist
   assert.match(html,/role="alert"/)
   assert.match(html,/href="">Opnieuw proberen/)
   assert.doesNotMatch(html,/Nog geen uitvoeringen geregistreerd/)
+  const malformed=await fixture({user:roles.head,adminTool,slug:'automations',automation:{tasks,admin_automation_runs:[{
+   id:'77aa86bc-306a-4f69-be21-2fcff741642d',completed_at:'2026-02-30T12:15:00Z',delivered:3,error_code:null,
+  }]}}).render()
+  assert.match(malformed,/Synthetic follow-up task/)
+  assert.match(malformed,/role="alert"/)
+  assert.doesNotMatch(malformed,/Nog geen uitvoeringen geregistreerd/)
   const empty=await fixture({user:roles.head,adminTool,slug:'automations'}).render()
   assert.match(empty,/Nog geen uitvoeringen geregistreerd/)
   assert.doesNotMatch(empty,/role="alert"/)
