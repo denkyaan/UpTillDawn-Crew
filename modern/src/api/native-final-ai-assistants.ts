@@ -1,3 +1,4 @@
+import {readBookingNotesPayload} from "../../../lib/administration/booking-notes-payload.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 // Source-identical read-only AI proposals, administration answers and
 // operational Admin AI. Every invocation is controlled by the signed SSR
@@ -17,7 +18,7 @@ const sensitiveOutput=/(?:\b[A-Z]{2}\d{2}[A-Z0-9 ]{11,30}\b|\b(?:iban|swift|bic|
 export async function nativeBookingNotesProposal(db:SupabaseClient,request:Request,ai:NativeTranslationAI|undefined){
  const origin=request.headers.get("origin")
  if(request.headers.get("sec-fetch-site")==="cross-site"||(origin&&origin!==new URL(request.url).origin))return Response.json({error:"Forbidden"},{status:403})
- const parsed=notesSchema.safeParse(await readStrictJson(request,8192).catch(()=>null))
+ const parsed=notesSchema.safeParse(await readBookingNotesPayload(request,"proposal").catch(()=>null))
  if(!parsed.success)return Response.json({error:"Invalid request"},{status:400})
  const readBooking=(id:string)=>withRequestDeadline(2500,signal=>db.from("admin_artist_bookings").select("id,status,internal_notes").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),request.signal).catch(()=>({data:null,error:true}))
  const {data:booking,error}=await readBooking(parsed.data.bookingId)

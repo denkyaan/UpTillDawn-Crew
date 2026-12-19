@@ -1,3 +1,4 @@
+import {readBookingNotesPayload} from "@/lib/administration/booking-notes-payload"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {getCloudflareContext} from "@opennextjs/cloudflare"
 import {z} from "zod"
@@ -15,7 +16,7 @@ export async function POST(request:Request){
  const user=await getCurrentUser()
  if(!user)return Response.json({error:"Unauthorized"},{status:401})
  if((!user.approved||user.account_blocked)&&!user.isOwner)return Response.json({error:"Forbidden"},{status:403})
- const parsed=schema.safeParse(await request.json().catch(()=>null))
+ const parsed=schema.safeParse(await readBookingNotesPayload(request,"proposal").catch(()=>null))
  if(!parsed.success)return Response.json({error:"Invalid request"},{status:400})
  const db=await createClient()
  if(!user.isAdmin&&!user.isOwner){

@@ -4,7 +4,7 @@
 import {z} from "zod"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
-import {readStrictJson} from "../../../lib/strict-json-body.ts"
+import {readBookingNotesPayload} from "../../../lib/administration/booking-notes-payload.ts"
 const schema=z.object({
  bookingId:z.string().uuid(),
  expectedNotes:z.string().max(5000).nullable(),
@@ -41,7 +41,7 @@ export async function nativeBookingNotesPost(db:SupabaseClient,request:Request){
  const origin=request.headers.get("origin")
  if(request.headers.get("sec-fetch-site")==="cross-site"||(origin&&origin!==new URL(request.url).origin))return Response.json({error:"Forbidden"},{status:403})
  let raw:unknown
- try{raw=await readStrictJson(request,8192)}catch{return Response.json({error:"Invalid request"},{status:400})}
+ try{raw=await readBookingNotesPayload(request,"save")}catch{return Response.json({error:"Invalid request"},{status:400})}
  const parsed=schema.safeParse(raw)
  if(!parsed.success)return Response.json({error:"Invalid request"},{status:400})
  const {bookingId,expectedNotes,notes}=parsed.data

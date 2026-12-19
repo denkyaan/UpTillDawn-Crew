@@ -113,6 +113,34 @@ for(const [runtime,readNote,saveNote,importCsv] of [
  ['Next',(_f,r)=>nextBooking.GET(r),(_f,r)=>nextBooking.POST(r),(_f,r)=>nextProvider.POST(r)],
  ['Main Worker',(f,r)=>nativeBookingNotesGet(f.db,r),(f,r)=>nativeBookingNotesPost(f.db,r),(f,r)=>nativeProviderTransactionsImport(f.db,r)],
 ]){
+ test(runtime+' confirms valid multilingual booking notes without a duplicate save',async t=>{
+  const notes='€'.repeat(2800)+' Processus de montage.'
+  const f=fixture(t)
+  const response=await saveNote(f,noteRequest({notes}))
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{saved:true,bookingId})
+  assert.equal(mutations(f.log).length,1)
+  assert.equal(mutations(f.log)[0].steps[0][1].internal_notes,notes+'\n'+auditLine)
+ })
+ test(runtime+' releases an unfinished booking save without attempting a write',async t=>{
+  const f=fixture(t), parent=new AbortController()
+  let started,close,cancelled=false,timer
+  const editing=new Promise(resolve=>{started=resolve})
+  const body=new ReadableStream({start(controller){close=()=>controller.close()},
+   pull(){started()},cancel(){cancelled=true}},{highWaterMark:0})
+  const pending=saveNote(f,new Request(origin+bookingPath,{
+   method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},signal:parent.signal,body,duplex:'half',
+  }))
+  await editing
+  parent.abort()
+  const res=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+  clearTimeout(timer)
+  if(!res){close();await pending}
+  assert.ok(res)
+  await error(res,400,'Invalid request')
+  assert.equal(cancelled,true)
+  assert.deepEqual(f.log,[])
+ })
  test(runtime+' paginates actual booking search and distinguishes a missing list from an empty result',async t=>{
   const list=Array.from({length:26},(_,n)=>({id:id(n+10),artist_name:'Mock artist '+n,status:'negotiating'}))
   const f=fixture(t,{list})

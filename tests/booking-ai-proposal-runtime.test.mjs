@@ -70,6 +70,36 @@ for(const [runtime,run] of [
  ['Next',(_f,r)=>POST(r)],
  ['Main Worker',(f,r)=>nativeBookingNotesProposal(f.db,r,f.ai)],
 ]){
+ test(runtime+' sends valid long multilingual notes to the proposal model',async t=>{
+  const notes='€'.repeat(2800)+' Accès à la scène.'
+  const selected={...booking,internal_notes:notes}
+  const f=fixture(t,{first:selected,latest:selected})
+  const response=await run(f,request({locale:'fr',expectedNotes:notes}))
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{notes:newNotes,unchanged:false,expectedNotes:notes,bookingId})
+  assert.equal(JSON.parse(f.prompts[0].at(-1).content).currentNotes,notes)
+  assert.deepEqual(f.reads,[bookingId,bookingId])
+ })
+ test(runtime+' releases an unfinished proposal input without reading a booking',async t=>{
+  const f=fixture(t), parent=new AbortController()
+  let started,close,cancelled=false,timer
+  const editing=new Promise(resolve=>{started=resolve})
+  const body=new ReadableStream({start(controller){close=()=>controller.close()},
+   pull(){started()},cancel(){cancelled=true}},{highWaterMark:0})
+  const pending=run(f,new Request(origin+'/api/administration/assistant/booking-notes/propose',{
+   method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},signal:parent.signal,body,duplex:'half',
+  }))
+  await editing
+  parent.abort()
+  const res=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+  clearTimeout(timer)
+  if(!res){close();await pending}
+  assert.ok(res)
+  await expectError(res,400,'Invalid request')
+  assert.equal(cancelled,true)
+  assert.deepEqual(f.reads,[])
+  assert.deepEqual(f.prompts,[])
+ })
  test(runtime+' aborts stalled booking reads without model calls or an unconfirmed proposal',async t=>{
   for(const scope of ['first','latest']){
    let reading

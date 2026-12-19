@@ -1,3 +1,4 @@
+import {readBookingNotesPayload} from "@/lib/administration/booking-notes-payload"
 import {z} from "zod"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {getCurrentUser} from "@/lib/actions/auth"
@@ -54,7 +55,7 @@ export async function POST(request:Request){
   const {data,error}=await db.rpc("upt_my_portal_assignments")
   if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))return Response.json({error:"Forbidden"},{status:403})
  }
- const parsed=schema.safeParse(await request.json().catch(()=>null))
+ const parsed=schema.safeParse(await readBookingNotesPayload(request,"save").catch(()=>null))
  if(!parsed.success)return Response.json({error:"Invalid request"},{status:400})
  const {bookingId,expectedNotes,notes}=parsed.data
  const {data:booking,error:readError}=await db.from("admin_artist_bookings").select("id,status,internal_notes").eq("id",bookingId).maybeSingle()
