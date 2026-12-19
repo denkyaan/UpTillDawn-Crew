@@ -115,3 +115,27 @@ test('Documenso health distinguishes confirmed readiness, missing certificate an
   fetch.mock.restore()
  }
 })
+
+test('Documenso signing status rejects an incomplete unencoded reply even if its JSON parses',async t=>{
+ configured(t)
+ const body=JSON.stringify({id:'fixture_123',status:'COMPLETED'})
+ const fetch=t.mock.method(globalThis,'fetch',async()=>new Response(body,{
+  headers:{'content-type':'application/json','content-length':String(Buffer.byteLength(body)+1)},
+ }))
+ await assert.rejects(getContractSigningStatus('fixture_123'),/response length/)
+ assert.equal(fetch.mock.callCount(),1)
+})
+
+test('Documenso status accepts exact-length and transparently decoded replies',async t=>{
+ configured(t)
+ const body=JSON.stringify({id:'fixture_123',status:'COMPLETED',name:'Équipe 🍺'})
+ const fetch=t.mock.method(globalThis,'fetch',async()=>new Response(body,{
+  headers:{'content-type':'application/json','content-length':String(Buffer.byteLength(body))},
+ }))
+ assert.deepEqual(await getContractSigningStatus('fixture_123'),{id:'fixture_123',status:'COMPLETED'})
+ fetch.mock.restore()
+ t.mock.method(globalThis,'fetch',async()=>new Response(body,{
+  headers:{'content-type':'application/json','content-length':'38','content-encoding':'gzip'},
+ }))
+ assert.deepEqual(await getContractSigningStatus('fixture_123'),{id:'fixture_123',status:'COMPLETED'})
+})

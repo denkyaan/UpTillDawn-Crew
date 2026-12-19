@@ -26,6 +26,9 @@ async function request(path:string,options:RequestInit={}):Promise<unknown>{
    discard()
    throw new Error("Documenso response length invalid")
   }
+  // Fetch exposes decoded bytes when the provider compresses the response.
+  const contentEncoding=response.headers.get("content-encoding")?.trim().toLowerCase()
+  const expectedSize=sizeHeader!==null&&(!contentEncoding||contentEncoding==="identity")?Number(sizeHeader):null
   const reader=response.body?.getReader()
   if(!reader)throw new Error("Documenso returned an empty response")
   const chunks:Uint8Array[]=[]
@@ -40,9 +43,11 @@ async function request(path:string,options:RequestInit={}):Promise<unknown>{
     if(done)break
     total+=value.byteLength
     if(total>65536){cancel();throw new Error("Documenso response too large")}
+    if(expectedSize!==null&&total>expectedSize){cancel();throw new Error("Documenso response length does not match")}
     chunks.push(value)
    }
   }finally{signal.removeEventListener("abort",cancel);reader.releaseLock()}
+  if(expectedSize!==null&&total!==expectedSize)throw new Error("Documenso response length does not match")
   const bytes=new Uint8Array(total)
   let offset=0
   for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
