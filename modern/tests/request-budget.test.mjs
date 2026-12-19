@@ -84,3 +84,26 @@ test('abort between scheduling and the transport microtask never invokes transpo
  assert.equal(calls,0)
  assert.deepEqual(readBudgetStatus(),{active:0,queued:0})
 })
+
+test('a late transport rejection frees the slot but does not replace the abort result',async()=>{
+ const held=deferred()
+ const controller=new AbortController()
+ const cancelled=withReadBudget(controller.signal,()=>held.promise)
+ const fillers=Array.from({length:2},()=>withReadBudget(new AbortController().signal,()=>held.promise))
+ const trailing=withReadBudget(new AbortController().signal,async()=>'next')
+ try{
+  await tick()
+  const abortResult=assert.rejects(cancelled,{name:'AbortError'})
+  controller.abort()
+  await abortResult
+  assert.deepEqual(readBudgetStatus(),{active:3,queued:1})
+  held.reject(new Error('late disconnect'))
+  assert.equal(await trailing,'next')
+  await assert.rejects(cancelled,{name:'AbortError'})
+ }finally{
+  held.resolve()
+  await Promise.allSettled([cancelled,...fillers,trailing])
+  await tick()
+ }
+ assert.deepEqual(readBudgetStatus(),{active:0,queued:0})
+})

@@ -21,7 +21,7 @@ const env={
  UPT_BILLIT_OAUTH_CLIENT_SECRET:"billit-secret-123456789"
 }
 const req=(path,cookie)=>new Request(origin+path,{headers:cookie?{Cookie:cookie}:{}})
-function fixture({permission=true,vault=null,session=null,selection={data:{id:event},error:null}}={}){
+function fixture({permission=true,vault=null,session=null,saveReply={data:{configured:true},error:null},selection={data:{id:event},error:null}}={}){
  const calls=[]
  const db={
   rpc:async(name,args)=>{
@@ -31,7 +31,7 @@ function fixture({permission=true,vault=null,session=null,selection={data:{id:ev
    if(name==="upt_integration_credentials"&&args.p_action==="read")
     return {data:vault||{configured:false},error:null}
    if(name==="upt_integration_credentials"&&args.p_action==="save")
-    return {data:{configured:true},error:null}
+    return saveReply
    throw Error("unexpected "+name)
   },
   from:()=>({select:()=>({eq:()=>({abortSignal:signal=>({maybeSingle:async()=>{
@@ -399,3 +399,94 @@ for(const provider of ["weeztix","sumup","peppol"])for(const phase of ["start","
   assert.equal(outbound,0)
   assert.ok(!f.calls.some(row=>row.args?.p_action==="save"))
  })
+
+test('Weeztix consent uses its saved registration and only reports a connection after confirmed storage',async t=>{
+ const eventPath="/api/administration/integrations/weeztix"
+ const registration={WEEZTIX_CLIENT_ID:"weeztix-fixture-registration",WEEZTIX_CLIENT_SECRET:"fixture-not-a-provider-credential"}
+ const ciphertext=await sealOAuthToken("weeztix",{
+  ...registration,WEEZTIX_ACTIVE_EVENT_ID:event,WEEZTIX_SCANNING_ENABLED:"false",WEEZTIX_ACCESS_TOKEN:"",
+ },key)
+ const vault={configured:true,ciphertext}
+ const grants={id:user,role:"admin",effective_role:"admin",approved:true,account_blocked:false,is_owner:false}
+ let eventReads=0
+ const providerReply={
+  token_type:"Bearer",access_token:"fixture-only-access",refresh_token:"fixture-only-refresh",expires_in:3600,
+ }
+ let exchanges=0
+ t.mock.method(globalThis,"fetch",async(url,settings)=>{
+  exchanges++
+  assert.equal(url,"https://auth.weeztix.com/tokens")
+  assert.equal(settings.method,"POST")
+  assert.equal(settings.redirect,"manual")
+  assert.equal(settings.cache,"no-store")
+  assert.ok(settings.signal instanceof AbortSignal)
+  assert.deepEqual(JSON.parse(settings.body),{
+   grant_type:"authorization_code",code:"fixture-only-code",
+   client_id:registration.WEEZTIX_CLIENT_ID,client_secret:registration.WEEZTIX_CLIENT_SECRET,
+   redirect_uri:origin+eventPath+"/callback",
+  })
+  return Response.json(providerReply)
+ })
+ for(const [workspace,confirmed] of [["admin",true],["office",true],["office",false]]){
+  const f=fixture({vault,session:grants,saveReply:{data:{configured:confirmed},error:null}})
+  const read=f.db.from
+  f.db.from=table=>{
+   assert.equal(table,"events")
+   const select=read().select
+   return {select:column=>{
+    assert.equal(column,"id")
+    const eq=select().eq
+    return {eq:(key,id)=>{
+     assert.equal(key,"id")
+     assert.equal(id,event)
+     eventReads++
+     return eq()
+    }}
+   }}
+  }
+  const start=await nativeOriginalWeeztixOAuth(f.db,user,req(eventPath+"/start?eventId="+event+
+   (workspace==="admin"?"&workspace=admin":"")),env,"start")
+  assert.equal(start.status,303)
+  const consent=new URL(start.headers.get("location"))
+  assert.equal(consent.searchParams.get("client_id"),registration.WEEZTIX_CLIENT_ID)
+  assert.equal(consent.searchParams.get("redirect_uri"),origin+eventPath+"/callback")
+  const cookie=start.headers.get("set-cookie").split(";")[0]
+  const state=consent.searchParams.get("state")
+  const returned=await nativeOriginalWeeztixOAuth(f.db,user,req(
+   eventPath+"/callback?state="+state+"&code=fixture-only-code",cookie),env,"callback")
+  assert.equal(returned.status,303)
+  const target=new URL(returned.headers.get("location"))
+  assert.equal(target.origin,origin)
+  assert.equal(target.pathname,workspace==="admin"?"/admin/management/ticketing":"/portals/administration/modules/ticketing")
+  assert.equal(target.searchParams.get("weeztix_oauth"),confirmed?"connected":"failed")
+  assert.match(returned.headers.get("set-cookie"),/Max-Age=0/)
+  const writes=f.calls.filter(row=>row.args?.p_action==="save")
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].args.p_provider,"weeztix")
+  const stored=await openOAuthToken("weeztix",writes[0].args.p_ciphertext,key)
+  assert.deepEqual({...stored,WEEZTIX_TOKEN_EXPIRES_AT:"<timestamp>"},{
+   ...registration,WEEZTIX_ACTIVE_EVENT_ID:event,WEEZTIX_SCANNING_ENABLED:"true",
+   WEEZTIX_ACCESS_TOKEN:providerReply.access_token,WEEZTIX_REFRESH_TOKEN:providerReply.refresh_token,
+   WEEZTIX_TOKEN_EXPIRES_AT:"<timestamp>",
+  })
+  assert.ok(Number(stored.WEEZTIX_TOKEN_EXPIRES_AT)>Math.floor(Date.now()/1000))
+ }
+ assert.equal(exchanges,3)
+ assert.equal(eventReads,6)
+ const bad={configured:true,ciphertext:await sealOAuthToken("weeztix",{unrelated:"irrelevant"},key)}
+ const invalid=fixture({vault:bad})
+ const rejected=await nativeOriginalWeeztixOAuth(invalid.db,user,req(eventPath+"/start?eventId="+event),env,"start")
+ assert.equal(rejected.status,503)
+ assert.equal(rejected.headers.get("location"),null)
+ assert.equal(exchanges,3)
+})
+
+test("Weeztix callback with unsupported origin stops before reading configuration or exchanging a code",async()=>{
+ const f=fixture()
+ const result=await nativeOriginalWeeztixOAuth(f.db,user,req(
+  "/api/administration/integrations/weeztix/callback?code=fixture-only-code",
+ ),{...env,UPT_WEEZTIX_OAUTH_ORIGIN:"https://fixture.invalid"},"callback")
+ assert.equal(result.status,303)
+ assert.equal(new URL(result.headers.get("location")).searchParams.get("weeztix_oauth"),"failed")
+ assert.deepEqual(f.calls.map(row=>row.name),["upt_can_manage_integrations"])
+})

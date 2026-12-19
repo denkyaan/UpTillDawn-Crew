@@ -63,3 +63,38 @@ test("main-only diagnostic never exposes provider key or accepts a user document
  assert.match(route,/redirectHost/)
  assert.doesNotMatch(flow,/echo.*ACTIONS_ID_TOKEN_REQUEST_TOKEN|console\.log\(body\.value\)/)
 })
+
+test('the isolated deployment diagnostic accepts a standard valid signature with its configured key set',async t=>{
+ const now=Math.floor(Date.now()/1000),kid="fixture-issuer-key"
+ const encoder=new TextEncoder()
+ const entry=value=>Buffer.from(JSON.stringify(value)).toString("base64url")
+ const {privateKey,publicKey}=await crypto.subtle.generateKey({
+  name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256",
+ },true,["sign","verify"])
+ const jwk={...await crypto.subtle.exportKey("jwk",publicKey),kid,alg:"RS256"}
+ const encodeClaims=entry({...good,iat:now-5,nbf:now-5,exp:now+60})
+ const encodeHeader=entry({kid,alg:"RS256"})
+ const signedBytes=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",privateKey,encoder.encode(encodeHeader+"."+encodeClaims))
+ const token=encodeHeader+"."+encodeClaims+"."+Buffer.from(signedBytes).toString("base64url")
+ let replies=[]
+ t.mock.method(globalThis,"fetch",async(url,settings)=>{
+  assert.equal(url,"https://token.actions.githubusercontent.com/.well-known/jwks")
+  assert.equal(settings.method,"GET")
+  assert.equal(settings.cache,"no-store")
+  assert.ok(settings.signal instanceof AbortSignal)
+  assert.ok(replies.length>0)
+  return replies.shift()
+ })
+ replies=[
+  new Response(null,{status:503}),
+  new Response("{}",{headers:{"Content-Length":"50000"}}),
+  new Response(" ".repeat(48001)),
+  new Response("not valid json"),
+  Response.json({keys:null}),
+  Response.json({keys:[]}),
+  Response.json({keys:[jwk]}),
+ ]
+ for(let i=0;i<6;i++)assert.equal(await verifyMainDeployOIDC(token),false)
+ assert.equal(await verifyMainDeployOIDC(token),true)
+ assert.deepEqual(replies,[])
+})
