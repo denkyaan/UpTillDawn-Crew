@@ -26,14 +26,23 @@ const overview={
  damagedValueCents:1200,estimatedStaffCostCents:3000,costEstimateOnly:true,
 }
 const form=()=>{const f=new FormData();f.set('event_id',event);f.set('recommendation_id',proposal);return f}
-function fixture(t,receipt){
- const revalidated=[],writes=[],transport=[],redirected=[]
+function fixture(t,receipt,gate={}){
+ const revalidated=[],writes=[],transport=[],redirected=[],checks=[]
  let started
  const sent=new Promise(resolve=>{started=resolve})
  globalThis.platformOperationsFixture={revalidated,redirected,db:{
-  auth:{getUser:async()=>ok({user:{id:other}})},
+  auth:{getUser:async()=>{checks.push({name:"user"});return gate.user?gate.user():ok({user:{id:other}})}},
   rpc(name,args){
-   if(name==='upt_is_approved'||name==='upt_is_admin')return Promise.resolve(ok(true))
+   if(name==='upt_is_approved'||name==='upt_is_admin'){
+    const check={name,args};checks.push(check)
+    const result=()=>Promise.resolve(gate[name]?gate[name]():ok(true))
+    const query={
+     retry(value){check.retry=value;return query},
+     abortSignal(signal){check.signal=signal;return query},
+     then(resolve,reject){return result().then(resolve,reject)},
+    }
+    return query
+   }
    writes.push([name,args])
    const state={signal:null,retry:null}
    transport.push(state)
@@ -49,7 +58,7 @@ function fixture(t,receipt){
   },
  }}
  t.after(()=>delete globalThis.platformOperationsFixture)
- return {revalidated,writes,transport,redirected,sent}
+ return {revalidated,writes,transport,redirected,sent,checks}
 }
 test('original Platform actions accept only their expected signed receipts, including explicit zero recommendations',async t=>{
  for(const [operation,rpc,payload,receipt] of [
@@ -131,4 +140,48 @@ test('successful templates retain the correct confirmed portal without altering 
  assert.equal(f.writes.length,3)
  assert.deepEqual(f.redirected,['/portals/administration/modules/events?view=management'])
  assert.equal(f.revalidated.length,15)
+})
+
+for(const held of ['user','upt_is_approved','upt_is_admin'])test('original Platform stops a held '+held+' check before any action can start',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const entered=Promise.withResolvers(), response=Promise.withResolvers()
+ const f=fixture(t,ok(overview),{[held]:()=>{entered.resolve();return response.promise}})
+ const pending=generateEventReport(form())
+ let outcome
+ const observed=pending.then(value=>{outcome=value},error=>{outcome=error.message})
+ try{
+  await entered.promise
+  t.mock.timers.tick(6_500)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(outcome,'Toegang kon niet worden gecontroleerd. Probeer opnieuw.')
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.revalidated,[])
+  assert.equal(f.checks.length,held==='user'?1:3)
+  for(const check of f.checks.slice(1)){
+   assert.equal(check.retry,false)
+   assert.equal(check.signal.aborted,true)
+  }
+ }finally{
+  response.resolve(held==='user'?ok({user:{id:other}}):ok(true))
+  await observed
+  t.mock.timers.reset()
+ }
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.redirected,[])
+ assert.deepEqual(f.revalidated,[])
+})
+
+test('original Platform distinguishes rejected permissions and missing identity from a successful zero report',async t=>{
+ for(const [gate,message] of [
+  [{user:()=>ok({user:null})},'Aanmelden vereist.'],
+  [{upt_is_approved:()=>ok(false)},'Geen toegang.'],
+  [{upt_is_admin:()=>ok(false)},'Geen toegang.'],
+  [{upt_is_approved:()=>ok(null)},'Toegang kon niet worden gecontroleerd. Probeer opnieuw.'],
+  [{upt_is_admin:()=>({data:true,error:{message:'unconfirmed'}})},'Toegang kon niet worden gecontroleerd. Probeer opnieuw.'],
+ ]){
+  const f=fixture(t,ok(0),gate)
+  await assert.rejects(generatePlanningRecommendations(form()),{message})
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.revalidated,[])
+ }
 })

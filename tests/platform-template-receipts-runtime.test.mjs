@@ -39,9 +39,9 @@ function setup({data=created,error=null,approved=true,admin=true,transport,inser
   }}),
   rpc:(name,args)=>{
    calls.push([name,args])
-   if(name==='upt_is_approved')return Promise.resolve({data:approved,error:null})
-   if(name==='upt_is_admin')return Promise.resolve({data:admin,error:null})
-   const pending=transport?transport():Promise.resolve({data,error})
+   const pending=name==='upt_is_approved'?Promise.resolve({data:approved,error:null}):
+    name==='upt_is_admin'?Promise.resolve({data:admin,error:null}):
+    transport?transport():Promise.resolve({data,error})
    return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
   },
  }

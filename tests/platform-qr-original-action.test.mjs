@@ -29,8 +29,10 @@ function fixture(t,{receipt=ok('a'.repeat(20)),admin=true}={}){
  globalThis.platformQrActionFixture={revalidated,db:{
   auth:{getUser:async()=>ok({user:{id:actor}})},
   rpc(name,args){
-   if(name==='upt_is_approved')return Promise.resolve(ok(true))
-   if(name==='upt_is_admin')return Promise.resolve(ok(admin))
+   if(name==='upt_is_approved'||name==='upt_is_admin')return {retry(enabled){
+    assert.equal(enabled,false)
+    return {abortSignal(signal){assert.equal(signal.aborted,false);return Promise.resolve(ok(name==='upt_is_approved'||admin))}}
+   }}
    writes.push([name,args])
    return {retry(enabled){
     assert.equal(enabled,false)

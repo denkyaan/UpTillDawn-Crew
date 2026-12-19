@@ -8,20 +8,30 @@ import { revalidatePath } from '@/lib/save-success'
 import {platformEventTemplateDestination} from '@/lib/events/event-command-navigation'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import { createClient } from '@/lib/supabase/crew-server'
 
 const uuid=z.string().uuid()
 
 async function adminClient(){
-  const s=await createClient()
-  const {data:{user},error:sessionError}=await s.auth.getUser()
-  if(sessionError||!user)throw new Error('Aanmelden vereist.')
-  const [{data:approved,error:approvalError},{data:isAdmin,error:adminError}]=await Promise.all([
-    s.rpc('upt_is_approved'),
-    s.rpc('upt_is_admin',{uid:user.id}),
-  ])
-  if(approvalError||adminError||approved!==true||isAdmin!==true)throw new Error('Geen toegang.')
-  return {s,user}
+  const access=await withRequestDeadline(6_500,async signal=>{
+    const s=await createClient()
+    signal.throwIfAborted()
+    const {data:{user},error:sessionError}=await s.auth.getUser()
+    signal.throwIfAborted()
+    if(sessionError||!user)return {status:'signed-out'} as const
+    const [{data:approved,error:approvalError},{data:isAdmin,error:adminError}]=await Promise.all([
+      s.rpc('upt_is_approved').retry(false).abortSignal(signal),
+      s.rpc('upt_is_admin',{uid:user.id}).retry(false).abortSignal(signal),
+    ])
+    if(approvalError||adminError||typeof approved!=='boolean'||typeof isAdmin!=='boolean')
+      return {status:'unavailable'} as const
+    return approved&&isAdmin?{status:'allowed',s,user} as const:{status:'denied'} as const
+  }).catch(()=>({status:'unavailable'} as const))
+  if(access.status==='signed-out')throw new Error('Aanmelden vereist.')
+  if(access.status==='denied')throw new Error('Geen toegang.')
+  if(access.status!=='allowed')throw new Error('Toegang kon niet worden gecontroleerd. Probeer opnieuw.')
+  return {s:access.s,user:access.user}
 }
 
 async function refresh(){
