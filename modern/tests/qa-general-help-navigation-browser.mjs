@@ -3,8 +3,10 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 
-const port=55427, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+let origin
+const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d', shiftId='22712aba-2273-4ad0-9c0f-d0e828eb86e2', workplaceId='20894b90-415e-4e06-9b9c-38405d9e2764'
@@ -20,7 +22,17 @@ const server=createServer(async(req,res)=>{
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
  catch{res.statusCode=404;res.end()}
 })
-await new Promise(r=>server.listen(port,'127.0.0.1',r))
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+origin='http://127.0.0.1:'+server.address().port
+const evidence=observedBrowserBundleEvidence({
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'general-help-navigable-routes',
+})
+const unavailableCopy={
+ nl:/Deze functie is verborgen voor jouw rol/,
+ fr:/Cette fonction est masquée pour votre rôle/,
+ en:/This feature is hidden for your role/,
+ de:/Diese Funktion ist für deine Rolle/,
+}
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -48,6 +60,7 @@ try{
     return r.fulfill({status:200,json,headers})
    })
    const page=await ctx.newPage()
+   await evidence?.start(page)
    page.setDefaultTimeout(7500)
    const open=()=>page.goto(origin+'/help',{waitUntil:'domcontentloaded'})
    const card=(dest)=>page.locator('section a[href="/'+dest+'"]')
@@ -57,6 +70,11 @@ try{
    await card('events').waitFor()
    assert.equal(await card('briefings').count(),0)
    assert.equal(await card('operations').count(),0)
+   const explanations=page.locator('article').filter({hasText:unavailableCopy[locale]})
+   await explanations.first().waitFor()
+   assert.equal(await explanations.count(),2)
+   assert.equal(await explanations.locator('a, button, [tabindex]').count(),0,
+    'an unavailable Help card must explain itself without a dead interactive control')
    await tapOrClick(card('events'))
    await page.waitForURL(origin+'/events')
    assert.equal(await page.locator('[data-feature-hidden="true"]').count(),0)
@@ -76,7 +94,9 @@ try{
    await tapOrClick(card('settings'))
    await page.waitForURL(origin+'/settings')
    assert.equal(writes,0)
+   await evidence?.finish(page)
    console.log('PASS Help offers links only to usable routes',locale,role,mobile?'mobile':'desktop')
   } finally {await ctx.close()}
  }
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

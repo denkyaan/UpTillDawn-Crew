@@ -137,3 +137,17 @@ test('the scanner releases an incomplete receipt at 12 seconds without replay',a
  assert.equal(response.body.locked,false)
  assert.equal(fetch.mock.callCount(),1)
 })
+
+test('declared oversize or malformed scanner receipts are cancelled before interpreting approval',async()=>{
+ for(const size of ['1201','unknown']){
+  let cancelled=false
+  const body=new ReadableStream({
+   start(controller){controller.enqueue(new TextEncoder().encode('{"ok":true,"code":"admitted"}'))},
+   cancel(){cancelled=true},
+  })
+  const response=new Response(body,{status:200,headers:{'Content-Length':size}})
+  await assert.rejects(readWeeztixScanReceipt(response),/invalid_provider_reply/)
+  assert.equal(cancelled,true)
+  assert.equal(response.body.locked,false)
+ }
+})

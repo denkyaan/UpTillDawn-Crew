@@ -131,3 +131,53 @@ test('verified external readiness makes only one bounded delayed retry; other re
   assert.equal(calls,1)
  }finally{t.mock.timers.reset()}
 })
+
+test('original readiness releases the previous body before its only retry and accepts false',async t=>{
+ let requests=0,cancels=0
+ t.mock.method(globalThis,'fetch',async()=>{
+  if(++requests===1)return new Response(new ReadableStream({cancel(){cancels++}}),{status:503})
+  return Response.json({value:false})
+ })
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=invokeOriginalRead('external-services-view',[])
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(requests,1)
+  t.mock.timers.tick(1800)
+  assert.equal(await result,false)
+  assert.equal(requests,2)
+  assert.equal(cancels,1,'an unused gateway body must not occupy an open transport after retry')
+ }finally{t.mock.timers.reset()}
+})
+
+test('original read discards denied bodies and cannot confirm a contradictory error receipt',async t=>{
+ let requests=0,cancels=0
+ t.mock.method(globalThis,'fetch',async()=>{
+  if(++requests===1)return new Response(new ReadableStream({cancel(){cancels++}}),{status:403})
+  if(requests===2)return Response.json({value:[],error:'view_data_unavailable'})
+  return Response.json({value:{data:null,error:{message:'God Mode-gegevens niet beschikbaar'}}})
+ })
+ await assert.rejects(invokeOriginalRead('external-services-view',[]),/gegevens konden niet worden geladen/)
+ assert.equal(requests,1)
+ await assert.rejects(invokeOriginalRead('external-services-view',[]),/gegevens konden niet worden geladen/)
+ assert.deepEqual(await invokeOriginalRead('god-view-rpc',[]),{data:null,error:{message:'God Mode-gegevens niet beschikbaar'}})
+ assert.equal(requests,3)
+ assert.equal(cancels,1)
+})
+
+test('original readiness releases a transport that ignores its deadline without replaying',async t=>{
+ const reply=Promise.withResolvers()
+ let cancels=0,requests=0
+ t.mock.method(globalThis,'fetch',()=>{requests++;return reply.promise})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const p=assert.rejects(invokeOriginalRead('external-services-view',[]),/gegevens konden niet worden geladen/)
+  await new Promise(resolve=>setImmediate(resolve))
+  t.mock.timers.tick(12000)
+  await p
+  reply.resolve(new Response(new ReadableStream({cancel(){cancels++}}),{status:503}))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(requests,1)
+  assert.equal(cancels,1)
+ }finally{t.mock.timers.reset()}
+})

@@ -51,11 +51,13 @@ export async function invokeOriginalRead(id:string,args:unknown[]):Promise<unkno
    while(!signal.aborted){
     const response=await fetch('/api/migration/view-data',{method:'POST',credentials:'same-origin',
      redirect:'error',headers:{'Content-Type':'application/json'},body,signal}).catch(()=>null)
+    if(signal.aborted||!response?.ok)void response?.body?.cancel().catch(()=>{})
     signal.throwIfAborted()
     if(response?.ok){
      const result:unknown=await response.json()
      signal.throwIfAborted()
-     if(result&&typeof result==='object'&&'value' in result)return result.value
+     if(result&&typeof result==='object'&&!Array.isArray(result)&&
+      'value' in result&&!('error' in result)&&!('code' in result))return result.value
      break
     }
     if(!retry||(response&&![502,503,504].includes(response.status)))break
