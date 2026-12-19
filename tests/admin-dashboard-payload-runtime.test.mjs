@@ -159,3 +159,17 @@ test('dashboard durations do not go negative on a wall clock correction',t=>{
  assert.ok(Number.isFinite(first)&&Number.isFinite(second))
  assert.ok(second>=first,'dashboard duration must use a monotonic clock')
 })
+
+test('dashboard flags missing check-ins only for shifts already due in both portals',async()=>{
+ const future={...shift(),id:'upcoming',event_id:'upcoming-event',scheduled_start:iso(900_000),scheduled_end:iso(1_800_000)}
+ for(const office of [false,true]){
+  const onlyFuture=await render({shifts:known([future]),approvedChecks:failure},office)
+  assert.ok(!onlyFuture.queries.includes('approvedChecks'),'future shifts must not trigger missing-check-in lookups')
+  assert.match(onlyFuture.html,/Ontbrekende inklokacties: 0/)
+  assert.doesNotMatch(onlyFuture.html,/INKLOKKEN ONTBREEKT/)
+  const mixed=await render({shifts:known([shift(),future]),approvedChecks:known([])},office)
+  assert.equal(mixed.queries.filter(name=>name==='approvedChecks').length,1)
+  assert.match(mixed.html,/Ontbrekende inklokacties: 1/)
+  assert.equal(mixed.html.match(/INKLOKKEN ONTBREEKT/g)?.length,1)
+ }
+})

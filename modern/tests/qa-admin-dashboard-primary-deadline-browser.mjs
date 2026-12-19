@@ -36,6 +36,8 @@ try{
  const operatorId='c907f923-6ba7-4e16-bd59-32b86c599677'
  const workplaceId='9aa97922-c3cc-4ff4-965e-b4576a402b85'
  const shiftId='03ca607f-0c28-42d3-90e1-584e3db189ac'
+ const upcomingId='ff7001ff-56e7-422d-a288-1caa381acc60'
+ const upcomingShiftId='aa82e92d-a268-4a56-8629-5bc16246261f'
  const instant=Date.now(), stamp=offset=>new Date(instant+offset).toISOString()
  const start=stamp(-7200000),end=stamp(7200000),pause=stamp(-300000)
  for(const locale of ['nl','fr','en','de'])for(const mobile of [false,true]){
@@ -67,6 +69,7 @@ try{
      writes++;return r.fulfill({status:405,json:{},headers})
     }
     const crew={id:operatorId,role:'staff',full_name:'Fictieve barcollega'}
+    const upcoming={id:upcomingId,role:'staff',full_name:'Fixture upcoming crew'}
     const operation={id:caseId,event_id:caseId,workplace_id:workplaceId,user_id:operatorId,requested_at:start}
     let json=({
      upt_current_session_context:[profile],user:actor,upt_is_admin:true,upt_can_manage_administration:true,
@@ -74,10 +77,11 @@ try{
      upt_chat_unread_total:0,upt_notification_badge_count:0,
      events:[{id:caseId,name:'Fictieve nachtplanning',start_at:start,end_at:end,status:'published'}],
      work_sessions:[{...operation,shift_id:shiftId,started_at:start}],
-     shifts:[{...operation,id:shiftId,scheduled_start:start,scheduled_end:end,role_name:'Bar',status:'published'}],
+     shifts:[{...operation,id:shiftId,scheduled_start:start,scheduled_end:end,role_name:'Bar',status:'published'},
+      {...operation,id:upcomingShiftId,user_id:upcomingId,scheduled_start:stamp(900000),scheduled_end:end,role_name:'Bar',status:'published'}],
      break_sessions:[{id:caseId,work_session_id:caseId,started_at:pause,ended_at:null}],
      workplaces:[{id:workplaceId,event_id:caseId,name:'Fictieve drankpost'}],
-     upt_admin_operational_profiles:[crew],
+     upt_admin_operational_profiles:[crew,upcoming],
      check_ins:[operation],
      incidents:[{...operation,message:'Fictieve open hulpvraag',status:'open',urgency:'urgent',created_at:start}],
     })[key]??[]
@@ -105,6 +109,7 @@ try{
     assert.ok([...target.searchParams.values()].includes(workplaceId))
     assert.ok([...target.searchParams.values()].includes('checkin'))
     assert.equal(await actions.locator('a[href^="/incidents"]').filter({hasText:'Fictieve open hulpvraag'}).count(),1)
+    assert.equal(await actions.getByText('Fixture upcoming crew',{exact:false}).count(),0,'upcoming shift is not overdue')
     return checkin
    }
    await evidence?.start(page)
