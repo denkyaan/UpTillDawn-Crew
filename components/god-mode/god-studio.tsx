@@ -629,7 +629,7 @@ export function GodStudio(){
       throw error
     }
 
-    const result=readGodTextProposal(payload)
+    const result=readGodTextProposal(payload,editablePath)
     if(!result){unconfirmedProposal();return}
     await loadTextAiProposal({result,reportId:selectedErrorReport})
   }

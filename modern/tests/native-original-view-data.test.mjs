@@ -192,14 +192,14 @@ test('Documenso readiness never treats unavailable or oversized certificate data
  const env={DOCUMENSO_BASE_URL:'https://signing.example.invalid',DOCUMENSO_API_KEY:'synthetic secret'}
  for(const [caseName,make,expected] of [
   ['negative status',()=>Response.json({status:'not_ready'}),{healthy:true,reason:'certificate_missing'}],
-  ['non-string status',()=>Response.json({status:['ok']}),{healthy:true,reason:'certificate_missing'}],
-  ['invalid UTF-8',()=>new Response(Uint8Array.from([0xc3,0x28])),{healthy:true,reason:'certificate_missing'}],
-  ['missing body',()=>new Response(null),{healthy:true,reason:'certificate_missing'}],
-  ['invalid JSON',()=>new Response('{'),{healthy:true,reason:'certificate_missing'}],
-  ['oversized body',()=>new Response('x'.repeat(8193)),{healthy:true,reason:'certificate_missing'}],
-  ['oversized content length',()=>new Response('ignored',{headers:{'content-length':'8193'}}),{healthy:true,reason:'certificate_missing'}],
-  ['HTTP outage',()=>new Response(null,{status:503}),{healthy:false,reason:'unreachable'}],
-  ['network outage',()=>{throw Error('fixture outage')},{healthy:false,reason:'unreachable'}],
+  ['non-string status',()=>Response.json({status:['ok']}),{healthy:true,reason:'certificate_unverified'}],
+  ['invalid UTF-8',()=>new Response(Uint8Array.from([0xc3,0x28])),{healthy:true,reason:'certificate_unverified'}],
+  ['missing body',()=>new Response(null),{healthy:true,reason:'certificate_unverified'}],
+  ['invalid JSON',()=>new Response('{'),{healthy:true,reason:'certificate_unverified'}],
+  ['oversized body',()=>new Response('x'.repeat(8193)),{healthy:true,reason:'certificate_unverified'}],
+  ['oversized content length',()=>new Response('ignored',{headers:{'content-length':'8193'}}),{healthy:true,reason:'certificate_unverified'}],
+  ['HTTP outage',()=>new Response(null,{status:503}),{healthy:true,reason:'certificate_unverified'}],
+  ['network outage',()=>{throw Error('fixture outage')},{healthy:true,reason:'certificate_unverified'}],
  ]){
   await t.test(caseName,async t=>{
    t.mock.method(globalThis,'fetch',async input=>{
@@ -214,14 +214,13 @@ test('Documenso readiness never treats unavailable or oversized certificate data
 
 test('leaving the signing view cancels both probes and never reads a late provider body',async t=>{
  const requestAbort=new AbortController()
- const urls=[],signals=[]
- let settle,bodyCancelled=false
+ const urls=[],signals=[],settle=[]
+ let bodiesCancelled=0
  t.mock.method(globalThis,'fetch',(input,init)=>{
   const url=new URL(input)
   assert.equal(url.origin,'https://signing.example.invalid')
   urls.push(url.pathname);signals.push(init.signal)
-  if(url.pathname==='/api/health')return Promise.resolve(Response.json({status:'ok'}))
-  return new Promise(resolve=>{settle=resolve})
+  return new Promise(resolve=>{settle.push(resolve)})
  })
  const pending=signingConnectionView({DOCUMENSO_BASE_URL:'https://signing.example.invalid',DOCUMENSO_API_KEY:'synthetic secret'},requestAbort.signal)
  await new Promise(setImmediate)
@@ -229,9 +228,9 @@ test('leaving the signing view cancels both probes and never reads a late provid
  assert.deepEqual(await pending,{configured:true,healthy:false,certificateReady:false,reason:'unreachable'})
  assert.deepEqual(urls,['/api/health','/api/certificate-status'])
  assert.ok(signals.every(signal=>signal.aborted))
- settle(new Response(new ReadableStream({cancel(){bodyCancelled=true}})))
+ for(const release of settle)release(new Response(new ReadableStream({cancel(){bodiesCancelled++}})))
  await new Promise(setImmediate)
- assert.equal(bodyCancelled,true)
+ assert.equal(bodiesCancelled,2)
 })
 
 test('a stalled signing status body is cancelled by the shared deadline',async t=>{
@@ -242,7 +241,7 @@ test('a stalled signing status body is cancelled by the shared deadline',async t
  const pending=signingConnectionView({DOCUMENSO_BASE_URL:'https://signing.example.invalid',DOCUMENSO_API_KEY:'synthetic secret'})
  await new Promise(setImmediate)
  t.mock.timers.tick(5001)
- assert.deepEqual(await pending,{configured:true,healthy:false,certificateReady:false,reason:'unreachable'})
+ assert.deepEqual(await pending,{configured:true,healthy:true,certificateReady:false,reason:'certificate_unverified'})
  await new Promise(setImmediate)
  assert.equal(bodyCancelled,true)
 })

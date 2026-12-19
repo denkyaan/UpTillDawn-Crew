@@ -50,7 +50,7 @@ export async function POST(request:Request){
    const ids:Set<string>=Array.isArray(body.args[0])?new Set(body.args[0].map(x=>typeof x==='object'&&x!==null&&'id'in x?String(x.id):'')):new Set<string>()
    if(!access.ok&&Array.from(ids).some(id=>!['sumup','eventpay'].includes(id)))return reject(403)
    value=await loadExternalServicesView(externalServicesReadiness(process.env).filter(x=>ids.has(x.id)),request.signal)
-  }else if(body.id==='signing-connection')value=await checkSigningConnection()
+  }else if(body.id==='signing-connection')value=await checkSigningConnection(request.signal)
   else if(body.id==='artist-signing-preflight'){
    const input=body.args[0] as {bookingId?:string;agreementVersionId?:string}|undefined
    if(!input||![input.bookingId,input.agreementVersionId].every(x=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x)))return reject(400)

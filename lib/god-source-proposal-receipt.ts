@@ -1,6 +1,3 @@
-import {editablePath,sourceChangeSchema,shaSchema} from "./god-studio.ts"
-import {z} from "zod"
-
 /** A successful HTTP status alone does not confirm the intended branch or PR. */
 function record(value:unknown){
  return value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:null
@@ -63,21 +60,34 @@ export function godPublicationReceipt(input:unknown){
  return {status:'confirmed',sha:receipt.sha} as const
 }
 
-const textProposalReceipt=z.object({
- base:shaSchema,
- title:z.string().trim().min(3).max(120),
- answer:z.string().max(8000),
- changes:z.array(sourceChangeSchema).min(1).max(15),
- selectedFiles:z.array(z.string().refine(editablePath)).min(1).max(8),
- sourceSelection:z.string().max(3000),
-})
-
-/** A received text result is not a usable draft until its exact wire shape is confirmed. */
-export function readGodTextProposal(input:unknown){
- const result=textProposalReceipt.safeParse(input)
- if(!result.success)return null
- const {changes,selectedFiles}=result.data
- if(new Set(changes.map(change=>change.path)).size!==changes.length||
-    new Set(selectedFiles).size!==selectedFiles.length)return null
- return result.data
+/** The standalone Worker imports this module too. Keep receipt validation
+ * dependency-free and let the editor supply its existing source-path policy. */
+export function readGodTextProposal(input:unknown,editablePath:(path:string)=>boolean){
+ const receipt=record(input)
+ if(!receipt)return null
+ const {base,title,answer,sourceSelection}=receipt
+ if(typeof base!=="string"||!/^[a-f0-9]{40}$/.test(base)||
+    typeof title!=="string"||title.trim().length<3||title.trim().length>120||
+    typeof answer!=="string"||answer.length>8000||
+    typeof sourceSelection!=="string"||sourceSelection.length>3000)return null
+ const {changes,selectedFiles}=receipt
+ if(!Array.isArray(changes)||changes.length<1||changes.length>15||
+    !Array.isArray(selectedFiles)||selectedFiles.length<1||selectedFiles.length>8)return null
+ const files=new Set<string>()
+ for(const path of selectedFiles){
+  if(typeof path!=="string"||!editablePath(path)||files.has(path))return null
+  files.add(path)
+ }
+ const seen=new Set<string>()
+ const verified:{path:string;content:string|null}[]=[]
+ for(const value of changes){
+  const change=record(value)
+  if(!change||Object.keys(change).length!==2)return null
+  const {path,content}=change
+  if(typeof path!=="string"||!editablePath(path)||seen.has(path)||
+     (content!==null&&(typeof content!=="string"||content.length>500_000)))return null
+  seen.add(path)
+  verified.push({path,content})
+ }
+ return {base,title:title.trim(),answer,sourceSelection,changes:verified,selectedFiles:[...files]}
 }

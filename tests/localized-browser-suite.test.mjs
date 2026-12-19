@@ -89,12 +89,13 @@ test('an actually hung child cannot block the browser test queue',async()=>{
  }finally{await rm(folder,{recursive:true,force:true})}
 })
 
-test('notification and Maker recovery are automatically checked with their exact fixture scope',async()=>{
+test('notification, Maker and signing recovery are checked with their exact fixture scope',async()=>{
  const byId=new Map(localizedBrowserSuites.map(suite=>[suite.id,suite]))
  const everyday=byId.get('qa-notification-inbox-recovery-browser.mjs')
  const staff=byId.get('notification-single-read-staff-and-promotion')
  const office=byId.get('notification-single-read-administration')
  const maker=byId.get('god-proposal-source-recovery')
+ const signing=byId.get('office-signing-readiness-recovery')
  assert.equal(staff.file,everyday.file)
  assert.equal(office.file,everyday.file)
  assert.equal(staff.portGroup,everyday.portGroup)
@@ -103,6 +104,9 @@ test('notification and Maker recovery are automatically checked with their exact
  assert.deepEqual(office.fixtureEnv,{UPT_INBOX_SINGLE_READ:'1',UPT_INBOX_ADMINISTRATION:'1'})
  assert.equal(maker.file,'modern/tests/qa-god-linked-proposal-recovery-browser.mjs')
  assert.equal(maker.fixtureEnv.UPT_GOD_PROPOSAL_SOURCE_RECOVERY,'1')
+ assert.equal(signing.file,'modern/tests/qa-office-signing-status-browser.mjs')
+ assert.equal(signing.portGroup,'55429')
+ assert.deepEqual(signing.fixtureEnv,{UPT_AGREEMENT_PROVIDER_CHECK_ONLY:'1'})
  const folder=await mkdtemp(join(tmpdir(),'upt-targeted-browser-proof-'))
  try{
   const file=join(folder,'fixture.mjs')

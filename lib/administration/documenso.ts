@@ -3,13 +3,9 @@
  * Sending envelopes remains disabled until a signing instance is configured.
  */
 import "server-only"
-import {readStrictJson} from "../strict-json-body.ts"
-import {withRequestDeadline} from "../request-deadline.ts"
-import {confirmedDocumensoStatus} from "./documenso-probe-status.ts"
+import {inspectDocumensoStatus,notConfiguredSigningConnection,type SigningConnectionStatus} from "./documenso-probe-status.ts"
 
-export type SigningConnectionStatus =
- | {configured:false;healthy:false;certificateReady:false;reason:"not_configured"}
- | {configured:true;healthy:boolean;certificateReady:boolean;reason:"ready"|"unreachable"|"certificate_missing"}
+export type {SigningConnectionStatus} from "./documenso-probe-status.ts"
 
 export function getDocumensoConfig(){
  const raw=process.env.DOCUMENSO_BASE_URL
@@ -22,26 +18,9 @@ export function getDocumensoConfig(){
  return {baseUrl:url.origin,apiKey:token}
 }
 
-export async function checkSigningConnection():Promise<SigningConnectionStatus>{
+export async function checkSigningConnection(signal?:AbortSignal):Promise<SigningConnectionStatus>{
  const config=getDocumensoConfig()
- if(!config)return {configured:false,healthy:false,certificateReady:false,reason:"not_configured"}
- try{
-  const probe=(path:string)=>withRequestDeadline(5000,async signal=>{
-   const response=await fetch(config.baseUrl+path,{cache:"no-store",redirect:"error",signal})
-   if(signal.aborted||!response.ok){
-    void response.body?.cancel().catch(()=>{})
-    throw new Error("Signing service unavailable")
-   }
-   return readStrictJson(response,64_000,{signal,timeoutMs:5000})
-  })
-  const results=await Promise.allSettled([probe("/api/health"),probe("/api/certificate-status")])
-  if(results[0].status!=="fulfilled"||results[1].status!=="fulfilled")
-   return {configured:true,healthy:false,certificateReady:false,reason:"unreachable"}
-  const healthData=results[0].value,certData=results[1].value
-  const healthy=confirmedDocumensoStatus(healthData)
-  const certificateReady=confirmedDocumensoStatus(certData)
-  return {configured:true,healthy,certificateReady,reason:healthy&&certificateReady?"ready":"certificate_missing"}
- }catch{return {configured:true,healthy:false,certificateReady:false,reason:"unreachable"}}
+ return config?inspectDocumensoStatus(config.baseUrl,signal):notConfiguredSigningConnection
 }
 
 /** Explicitly disabled until a validated document-upload and signing flow exists. */

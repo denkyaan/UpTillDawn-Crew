@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readGodProposalSaveReceipt,readGodTextProposal} from '../lib/god-source-proposal-receipt.ts'
+import {editablePath} from '../lib/god-studio.ts'
 
 const repository='denkyaan/UpTillDawn-Crew'
 const proposal={number:55,url:`https://github.com/${repository}/pull/55`,sha:'a'.repeat(40),branch:'god-mode/1780000000000-1234abcd'}
@@ -20,8 +21,8 @@ test('a Maker text proposal is accepted only with pinned, unique, readable sourc
  const change={path,content:'export const ready=true'}
  const valid={base:'a'.repeat(40),title:'Safe synthetic draft',answer:'No changes published',
   changes:[change],selectedFiles:[path],sourceSelection:'Exact context'}
- assert.deepEqual(readGodTextProposal(valid),valid)
- assert.deepEqual(readGodTextProposal({...valid,changes:[{path,content:null},{path:other,content:'new'}]})?.changes,
+ assert.deepEqual(readGodTextProposal(valid,editablePath),valid)
+ assert.deepEqual(readGodTextProposal({...valid,changes:[{path,content:null},{path:other,content:'new'}]},editablePath)?.changes,
   [{path,content:null},{path:other,content:'new'}])
  for(const incomplete of [null, undefined, [], {}, ...[
   {base:'pending'},{title:null},{answer:[]},{changes:[]},
@@ -29,6 +30,6 @@ test('a Maker text proposal is accepted only with pinned, unique, readable sourc
   {changes:[{path:'../outside.tsx',content:'no'}]},{selectedFiles:[]},{selectedFiles:[path,path]},
   {selectedFiles:[null]},{selectedFiles:['not-source.bin']},{sourceSelection:undefined},
  ].map(delta=>({...valid,...delta}))]){
-  assert.equal(readGodTextProposal(incomplete),null)
+  assert.equal(readGodTextProposal(incomplete,editablePath),null)
  }
 })

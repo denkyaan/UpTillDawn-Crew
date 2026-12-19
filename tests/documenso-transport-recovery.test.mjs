@@ -71,7 +71,7 @@ test('Documenso health stops on a stalled certificate response instead of report
  const pending=checkSigningConnection()
  await reply.reading
  assert.deepEqual(await resultWithin(pending,reply.finish),{
-  configured:true,healthy:false,certificateReady:false,reason:'unreachable',
+  configured:true,healthy:true,certificateReady:false,reason:'certificate_unverified',
  })
  assert.equal(calls.length,2)
  assert.equal(calls[1].signal.aborted,true)
@@ -103,8 +103,8 @@ test('Documenso health distinguishes confirmed readiness, missing certificate an
  for(const [certificate,expected] of [
   [{status:'ok'},{healthy:true,certificateReady:true,reason:'ready'}],
   [{status:'missing'},{healthy:true,certificateReady:false,reason:'certificate_missing'}],
-  [{status:['ok']},{healthy:true,certificateReady:false,reason:'certificate_missing'}],
-  [{status:'o'.repeat(65_000)},{healthy:false,certificateReady:false,reason:'unreachable'}],
+  [{status:['ok']},{healthy:true,certificateReady:false,reason:'certificate_unverified'}],
+  [{status:'o'.repeat(65_000)},{healthy:true,certificateReady:false,reason:'certificate_unverified'}],
  ]){
   const fetch=t.mock.method(globalThis,'fetch',async url=>{
    assert.match(url,/^https:\/\/sign\.fixture\.invalid\/api\/(?:health|certificate-status)$/)
@@ -138,4 +138,16 @@ test('Documenso status accepts exact-length and transparently decoded replies',a
   headers:{'content-type':'application/json','content-length':'38','content-encoding':'gzip'},
  }))
  assert.deepEqual(await getContractSigningStatus('fixture_123'),{id:'fixture_123',status:'COMPLETED'})
+})
+
+
+test("successful certificate receipt cannot make an unconfirmed server healthy",async t=>{
+ configured(t)
+ for(const make of [()=>Response.json({status:"unhealthy"}),()=>Response.json({status:["ok"]}),
+  ()=>new Response(null,{status:503}),()=>new Response("{")]){
+  const fetch=t.mock.method(globalThis,"fetch",async url=>url.endsWith("/api/health")?make():Response.json({status:"ok"}))
+  assert.deepEqual(await checkSigningConnection(),{configured:true,healthy:false,certificateReady:false,reason:"unreachable"})
+  assert.equal(fetch.mock.callCount(),2)
+  fetch.mock.restore()
+ }
 })

@@ -4,14 +4,13 @@
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {parseCookieHeader} from "@supabase/ssr"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
-import {readStrictJson} from "../../../lib/strict-json-body.ts"
 import {readCompleteRowPages} from "../../../lib/complete-row-pages.ts"
 import {boundedMigrationJson} from "../../../lib/migration/bounded-json.ts"
 import {canOpenPortal,PORTALS,type PortalAssignment} from "../../../lib/portal-access.ts"
 import {integrationServicesForWorkspace} from "../../../lib/administration/integration-placement.ts"
 import {externalServicesReadiness} from "../../../lib/administration/external-services-readiness.ts"
 import {isIntegrationProvider} from "../../../lib/administration/integration-credentials.ts"
-import {confirmedDocumensoStatus} from "../../../lib/administration/documenso-probe-status.ts"
+import {inspectDocumensoStatus,notConfiguredSigningConnection} from "../../../lib/administration/documenso-probe-status.ts"
 import {validMasterKey} from "./provider-oauth.ts"
 import {godSourceReadResponse} from "./native-maker-reads.ts"
 import type {VerifiedIdentity} from "../shared/identity.ts"
@@ -126,34 +125,9 @@ function documensoOrigin(env:Environment):string|null{
   return u.origin
  }catch{return null}
 }
-async function boundedStatus(response:Response,signal:AbortSignal){
- const length=response.headers.get("content-length")
- if(length!==null&&(!/^\d+$/.test(length)||Number(length)>8192)){
-  void response.body?.cancel().catch(()=>{})
-  return false
- }
- try{return confirmedDocumensoStatus(await readStrictJson(response,8192,{signal,timeoutMs:5000}))}
- catch(error){if(signal.aborted)throw error;return false}
-}
-export async function signingConnectionView(env:Environment,parent?:AbortSignal):Promise<unknown>{
+export async function signingConnectionView(env:Environment,parent?:AbortSignal){
  const origin=documensoOrigin(env)
- if(!origin)return {configured:false,healthy:false,certificateReady:false,reason:"not_configured"}
- try{
-  const [health,certificate]=await withRequestDeadline(5000,signal=>Promise.allSettled(
-   ["/api/health","/api/certificate-status"].map(async path=>{
-    const response=await fetch(origin+path,{cache:"no-store",redirect:"error",signal})
-    if(signal.aborted||!response.ok){
-     void response.body?.cancel().catch(()=>{})
-     throw new Error("Signing service unavailable")
-    }
-    return boundedStatus(response,signal)
-   }),
-  ),parent)
-  if(health.status!=="fulfilled"||certificate.status!=="fulfilled")throw new Error("Signing service unavailable")
-  const healthy=health.value,certificateReady=certificate.value
-  return {configured:true,healthy,certificateReady,
-   reason:healthy&&certificateReady?"ready":"certificate_missing"}
- }catch{return {configured:true,healthy:false,certificateReady:false,reason:"unreachable"}}
+ return origin?inspectDocumensoStatus(origin,parent):notConfiguredSigningConnection
 }
 /** Same original read-only signing preflight. RLS on the request ledger is
  * default-deny; never reinterpret a denied read as a missing signing request. */

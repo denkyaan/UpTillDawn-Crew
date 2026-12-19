@@ -29,6 +29,13 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(port,'127.0.0.1',r))
 const bookingDeadlineOnly=process.env.UPT_AGREEMENT_BOOKING_DEADLINE_ONLY==='1'
+const providerCheckOnly=process.env.UPT_AGREEMENT_PROVIDER_CHECK_ONLY==='1'
+const providerCopy={
+ nl:['De server is bereikbaar, maar het certificaat kon niet worden gecontroleerd.','Ondertekening niet beschikbaar: het certificaat is nog niet klaar.','Ondertekeningsserver bereikbaar','Ondertekenstatus opnieuw controleren'],
+ fr:['Le serveur répond, mais le certificat n’a pas pu être vérifié.','Signature indisponible : le certificat n’est pas encore prêt.','Serveur de signature disponible','Vérifier à nouveau le statut de signature'],
+ en:['The server responded, but the certificate could not be verified.','Signing is unavailable: the certificate is not ready.','Signing server reachable','Check signing readiness again'],
+ de:['Der Server antwortet, aber das Zertifikat konnte nicht geprüft werden.','Signieren ist nicht verfügbar: Das Zertifikat ist noch nicht bereit.','Signaturserver erreichbar','Signaturstatus erneut prüfen'],
+}
 const retryLabels={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
 const copies={
  nl:['Status vernieuwen','Status tijdelijk niet beschikbaar. Probeer opnieuw.','Status bij ondertekeningsdienst: Ondertekend.','Het dossier is niet gewijzigd.'],
@@ -55,13 +62,18 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let reads=0,writes=0,broken=true,holdBooking=bookingDeadlineOnly,held=0
+   let reads=0,writes=0,broken=!providerCheckOnly,holdBooking=bookingDeadlineOnly,held=0,providerChecks=0
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      const {id}=r.request().postDataJSON()
-     return r.fulfill({json:{value:id==='signing-connection'?{configured:true,healthy:true,certificateReady:true}:[]}})
+     if(id!=='signing-connection')return r.fulfill({json:{value:[]}})
+     providerChecks++
+     const reason=providerCheckOnly&&providerChecks<=2
+      ?providerChecks===1?'certificate_unverified':'certificate_missing'
+      :'ready'
+     return r.fulfill({json:{value:{configured:true,healthy:true,certificateReady:reason==='ready',reason}}})
     }
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
      assert.equal(r.request().headers()['x-uptilldawn-action-hint'],signingAction)
@@ -102,6 +114,28 @@ try{
    await evidence?.start(page)
    await page.goto(path,{waitUntil:'domcontentloaded'})
    const [heading,missing,history,newDraft,prepared,prepare]=draftCopies[locale]
+   if(providerCheckOnly){
+    const indicator=page.locator('[data-signing-connection-status]')
+    const [notVerified,missingCertificate,ready,check]=providerCopy[locale]
+    for(const text of [notVerified,missingCertificate]){
+     await indicator.filter({hasText:text}).waitFor()
+     await page.getByRole('heading',{name:heading,exact:true}).waitFor()
+     await page.getByRole('button',{name:newDraft,exact:true}).waitFor()
+     assert.equal(page.url(),path)
+     assert.equal(reads,0,'Readiness checks never refresh a saved signature')
+     const retry=page.getByRole('link',{name:check,exact:true})
+     assert.equal(new URL(await retry.getAttribute('href'),origin).href,path)
+     await Promise.all([page.waitForNavigation(),retry.click()])
+    }
+    await indicator.filter({hasText:ready}).waitFor()
+    assert.equal(await page.getByRole('link',{name:check,exact:true}).count(),0)
+    assert.equal(providerChecks,3,'Every explicit retry performs one scoped readiness read')
+    assert.equal(page.url(),path)
+    assert.equal(reads,0)
+    assert.equal(writes,0)
+    console.log('PASS signing readiness distinguishes unverified and missing certificate, then retries safely',locale,mobile?'mobile':'desktop')
+    continue
+   }
    if(bookingDeadlineOnly){
     const retry=page.getByRole('alert').getByRole('link',{name:retryLabels[locale],exact:true})
     await retry.waitFor()
