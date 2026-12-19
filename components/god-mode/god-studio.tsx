@@ -11,7 +11,7 @@ import {MakerOverview} from './maker-overview'
 import {MakerLogs} from './maker-logs'
 import {GOD_ENVIRONMENTS,currentGodEnvironment} from '@/lib/god-mode-environments'
 import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLocale} from '@/lib/locale-preferences'
-import {editablePath,summarizeChanges,STUDIO_REPOSITORY,type SourceChange,type SourceEntry,type SourceTarget} from '@/lib/god-studio'
+import {changeSetSchema,editablePath,summarizeChanges,STUDIO_REPOSITORY,type SourceChange,type SourceEntry,type SourceTarget} from '@/lib/god-studio'
 import {humanizeAppError} from '@/lib/client-error-message'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {confirmedGodGithubConnectionReply,GOD_GITHUB_CONNECTION_UNCONFIRMED} from '@/lib/god-github-connection-receipt'
@@ -84,10 +84,10 @@ const codeProposalUnavailable={
  de:'Kein bestätigter Codevorschlag empfangen. Dein Entwurf ist unverändert. Versuche es erneut, wenn du bereit bist.',
 } as const
 const sourceImportCopy={
- nl:{failed:'Concept niet geïmporteerd: de bronbestanden konden niet worden geladen.',retry:'Concept opnieuw importeren'},
- en:{failed:'Draft not imported: the source files could not be loaded.',retry:'Retry draft import'},
- fr:{failed:'Brouillon non importé : impossible de charger les fichiers source.',retry:'Réimporter le brouillon'},
- de:{failed:'Entwurf nicht importiert: Die Quelldateien konnten nicht geladen werden.',retry:'Entwurf erneut importieren'},
+ nl:{unreadable:"Conceptbestand kon niet worden gelezen. Selecteer het opnieuw.",invalid:"Geen geldig conceptbestand. Selecteer een JSON-bestand dat je uit App Studio hebt gedownload.",revision:"Dit concept hoort bij een andere bronversie. Vergelijk de code voordat je wijzigingen overneemt.",failed:'Concept niet geïmporteerd: de bronbestanden konden niet worden geladen.',retry:'Concept opnieuw importeren'},
+ en:{unreadable:"The draft file could not be read. Select it again.",invalid:"Invalid draft file. Select a JSON file exported from App Studio.",revision:"This draft belongs to a different source version. Compare the code before taking over changes.",failed:'Draft not imported: the source files could not be loaded.',retry:'Retry draft import'},
+ fr:{unreadable:"Le fichier de brouillon n’a pas pu être lu. Sélectionnez-le à nouveau.",invalid:"Fichier de brouillon non valide. Sélectionnez un fichier JSON exporté depuis App Studio.",revision:"Ce brouillon correspond à une autre version du code source. Comparez le code avant de reprendre les modifications.",failed:'Brouillon non importé : impossible de charger les fichiers source.',retry:'Réimporter le brouillon'},
+ de:{unreadable:"Die Entwurfsdatei konnte nicht gelesen werden. Wähle sie erneut aus.",invalid:"Ungültige Entwurfsdatei. Wähle eine aus App Studio exportierte JSON-Datei.",revision:"Dieser Entwurf gehört zu einer anderen Quellversion. Vergleiche den Code vor der Übernahme.",failed:'Entwurf nicht importiert: Die Quelldateien konnten nicht geladen werden.',retry:'Entwurf erneut importieren'},
 } as const
 const managedGitHubCopy={
  nl:{on:'De server leest GitHub zonder persoonlijk token. Schrijftoegang staat hier los van.',pending:'De beheerde verbinding is ingesteld, maar lezen is nog niet bevestigd.',invalid:'De GitHub-instelling op de server is onvolledig of hoort bij een andere omgeving.',absent:'Op deze server is geen beheerde GitHub-leestoegang ingesteld.',unavailable:'GitHub kon tijdelijk niet worden gelezen.',limited:'GitHub beperkt de aanvragen. Probeer het later opnieuw.',check:'GitHub-status opnieuw controleren'},
@@ -293,6 +293,7 @@ export function GodStudio(){
   const [saveNeedsReview,setSaveNeedsReview]=useState(false)
   const [saveHistoryChecked,setSaveHistoryChecked]=useState(false)
   const [failedImport,setFailedImport]=useState<File|null>(null)
+  const [localImportFailure,setLocalImportFailure]=useState<"unreadable"|"invalid"|"revision"|null>(null)
   const changes=Object.entries(drafts).filter(([file,content])=>content===null||!files.some(f=>f.path===file)||content!==originals[file]).map(([file,content])=>({path:file,content}))
   const fileReady=Object.hasOwn(originals,path)||Object.hasOwn(drafts,path)
   const value=drafts[path]===null?'':drafts[path]??originals[path]??''
@@ -502,10 +503,17 @@ export function GodStudio(){
     const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='god-mode-concept.json';link.click();URL.revokeObjectURL(url)
   }
   async function importDraft(file:File){
-    setFailedImport(null)
-    const {changeSetSchema}=await import('@/lib/god-studio')
-    const data=changeSetSchema.parse(JSON.parse(await file.text()))
-    if(data.base!==base)throw new Error('Dit concept hoort bij een andere bronversie. Vergelijk de code voordat je wijzigingen overneemt.')
+    setFailedImport(null);setLocalImportFailure(null)
+    let text:string
+    try{text=await withRequestDeadline(6_000,()=>file.text())}
+    catch{setLocalImportFailure('unreadable');return}
+    let decoded:unknown
+    try{decoded=JSON.parse(text)}
+    catch{setLocalImportFailure('invalid');return}
+    const parsed=changeSetSchema.safeParse(decoded)
+    if(!parsed.success){setLocalImportFailure('invalid');return}
+    const data=parsed.data
+    if(data.base!==base){setLocalImportFailure('revision');return}
     const missing=data.changes.filter(c=>originals[c.path]===undefined&&files.some(f=>f.path===c.path))
     let loaded:ReadonlyArray<readonly [string,string]>
     try{
@@ -519,7 +527,7 @@ export function GodStudio(){
         return item.value
       })
     }catch{setFailedImport(file);return}
-    if(!pinManualBase(data.base))throw new Error('Dit concept hoort bij een andere bronversie. Vergelijk de code voordat je wijzigingen overneemt.')
+    if(!pinManualBase(data.base)){setLocalImportFailure('revision');return}
     setOriginals(current=>({...current,...Object.fromEntries(loaded)}));setDrafts(current=>({...current,...Object.fromEntries(data.changes.map(c=>[c.path,c.content]))}));setTitle(data.title)
   }
   async function save(){
@@ -899,6 +907,7 @@ export function GodStudio(){
     {tab==='automations'&&<GodAutomationBuilder onPrepareAi={prepareAiFromBuilder}/>}
     {tab==='source'&&<div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-muted-foreground">Volledige broncode · {base.slice(0,8)||'laden…'} · {changes.length} conceptwijzigingen</p><div className="flex gap-2"><button onClick={exportDraft} disabled={!changes.length} className="rounded-xl border px-3 py-2 text-sm">Concept downloaden</button><button disabled={busy} onClick={()=>uploadRef.current?.click()} className="rounded-xl border px-3 py-2 text-sm">Concept importeren</button><input ref={uploadRef} type="file" accept="application/json" disabled={busy} hidden onChange={e=>{const file=e.target.files?.[0];if(file)void action(()=>importDraft(file));e.target.value=''}}/></div></div>
+      {localImportFailure&&<p role="status" data-no-translate>{sourceImportCopy[locale][localImportFailure]}</p>}
       {failedImport&&<div className="space-y-2 rounded-xl border p-4">
         <p role="status">{sourceImportCopy[locale].failed}</p>
         <button type="button" disabled={busy} onClick={()=>void action(()=>importDraft(failedImport))} className="rounded border px-3 py-2 text-sm">{sourceImportCopy[locale].retry}</button>

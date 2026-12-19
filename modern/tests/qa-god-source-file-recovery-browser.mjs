@@ -26,6 +26,18 @@ const words={
  fr:['Programmation','Chargement du fichier…','Le fichier n’a pas pu être chargé.','Recharger le fichier','Brouillon non importé : impossible de charger les fichiers source.','Réimporter le brouillon'],
  de:['Programmierung','Datei wird geladen…','Die Datei konnte nicht geladen werden.','Datei erneut laden','Entwurf nicht importiert: Die Quelldateien konnten nicht geladen werden.','Entwurf erneut importieren'],
 }
+const localDeadlineCopy={
+ nl:'Conceptbestand kon niet worden gelezen. Selecteer het opnieuw.',
+ en:'The draft file could not be read. Select it again.',
+ fr:'Le fichier de brouillon n’a pas pu être lu. Sélectionnez-le à nouveau.',
+ de:'Die Entwurfsdatei konnte nicht gelesen werden. Wähle sie erneut aus.',
+}
+const invalidDraftCopy={
+ nl:'Geen geldig conceptbestand. Selecteer een JSON-bestand dat je uit App Studio hebt gedownload.',
+ en:'Invalid draft file. Select a JSON file exported from App Studio.',
+ fr:'Fichier de brouillon non valide. Sélectionnez un fichier JSON exporté depuis App Studio.',
+ de:'Ungültige Entwurfsdatei. Wähle eine aus App Studio exportierte JSON-Datei.',
+}
 const elementTabs={nl:'Knoppen en onderdelen',en:'Buttons and components',fr:'Boutons et composants',de:'Schaltflächen und Komponenten'}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox','--disable-background-networking']})
 try{
@@ -36,7 +48,7 @@ try{
    let requested=0,importRequested=0,indexRequested=0,writes=0,unexpected=0,codeRequests=0
    await page.addInitScript(()=>{
     const timer=window.setTimeout.bind(window)
-    window.setTimeout=(fn,ms,...args)=>timer(fn,ms===12000?1800:ms===26000?1100:ms,...args)
+    window.setTimeout=(fn,ms,...args)=>timer(fn,ms===12000?1800:ms===26000?1100:ms===6000?400:ms,...args)
    })
    await page.route('**/*',r=>{
     const url=new URL(r.request().url()),action=url.searchParams.get('action')
@@ -119,6 +131,25 @@ try{
    await page.locator('.cm-content').getByText('7',{exact:true}).waitFor()
    assert.equal(codeRequests,3)
 
+   await page.evaluate(()=>{
+    const fileText=File.prototype.text
+    File.prototype.text=function(){
+     if(this.name!=='held-draft.json')return fileText.call(this)
+     return new Promise(resolve=>{window.finishHeldGodDraft=()=>fileText.call(this).then(resolve)})
+    }
+   })
+   const draftInput=page.locator('input[type=file]')
+   const selectDraft=page.getByRole('button',{name:'Concept importeren',exact:true})
+   await draftInput.setInputFiles({name:'held-draft.json',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify({base,title:'Late draft',changes:[{path:importFile,content:'export const staleValue = 15;'}]}))})
+   await page.getByText(localDeadlineCopy[locale],{exact:true}).waitFor()
+   assert.equal(await selectDraft.isEnabled(),true)
+   assert.equal(importRequested,0)
+   await draftInput.setInputFiles({name:'malformed-draft.json',mimeType:'application/json',buffer:Buffer.from('{')})
+   await page.getByText(invalidDraftCopy[locale],{exact:true}).waitFor()
+   await page.evaluate(async()=>{await window.finishHeldGodDraft();delete window.finishHeldGodDraft})
+   assert.equal(importRequested,0)
+   await page.locator('.cm-content').getByText('7',{exact:true}).waitFor()
    await page.locator('input[type=file]').setInputFiles({
     name:'fixture-draft.json',mimeType:'application/json',
     buffer:Buffer.from(JSON.stringify({base,title:'Fixture import',changes:[
