@@ -132,22 +132,26 @@ export async function nativeGuestlistXlsx(file:File):Promise<Entry[]>{
  const shared=[...sharedXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(x=>textNodes(x[1]))
  if(shared.length>40000)throw Error("Excelbestand bevat te veel waarden.")
  const matrix:string[][]=[]
- for(const found of sheet.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)){
+ // Empty Excel rows and cells use self-closing tags. Consume them
+ // individually, otherwise the next populated cell can be read under
+ // the empty cell's preceding column and silently drop a guest note.
+ for(const found of sheet.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)){
   if(matrix.length>1001)throw Error("Maximaal 1000 regels per import.")
   const cols:string[]=[]
-  for(const cell of found[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)){
+  for(const cell of (found[1]??"").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){
    const ref=attr(cell[1],"r"),kind=attr(cell[1],"t")
    const column=/^([A-Z]{1,3})\d+$/.exec(ref)
    let col=column?0:cols.length
    if(column)for(const ch of column[1])col=col*26+ch.charCodeAt(0)-64
    if(column)col--
    if(col<0||col>=80)throw Error("Excelbestand bevat te veel kolommen.")
-   const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(cell[2])
-   const displayed=kind==="inlineStr"?textNodes(cell[2]):kind==="s"?
+   const content=cell[2]??""
+   const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(content)
+   const displayed=kind==="inlineStr"?textNodes(content):kind==="s"?
     shared[Number(value?.[1]??"-1")]??"":xmlText(value?.[1]??"")
    cols[col]=displayed.slice(0,5000)
   }
-  matrix.push(cols.map(x=>x||""))
+  if(cols.some(value=>value.trim()!==""))matrix.push(cols.map(x=>x||""))
  }
  return matrixRows(matrix)
 }

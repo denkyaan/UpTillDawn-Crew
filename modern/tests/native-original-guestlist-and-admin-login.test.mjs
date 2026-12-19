@@ -223,3 +223,16 @@ test("guestlist file input rejects a mistaken file type or unreadable form witho
   assert.deepEqual(f.calls.map(x=>x.name),["upt_is_approved","upt_is_admin"])
  }
 })
+
+test('XLSX ignores blank named rows and keeps named guests and notes in their original columns',async()=>{
+ // Standard compressed workbook with a blank row before the title, blank A3 and D5 cells, and a blank row 4.
+ const bytes=Buffer.from(readFileSync(new URL('./fixtures/guestlist-office-empty-cells.base64',import.meta.url),'utf8'),'base64')
+ const f=db()
+ const file=new File([bytes],'guests.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+ const response=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+ assert.equal(response.status,200)
+ assert.deepEqual(await response.json(),{inserted:1,duplicates:0,supplemented:0})
+ assert.deepEqual(f.calls.at(-1).args.p_entries,[
+  {name:'Noémie & équipe',type:'guest',spots:'2',drinks:'',notes:'Ingang naast de trap',hospitality_notes:''},
+ ])
+})

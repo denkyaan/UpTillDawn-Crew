@@ -1,6 +1,7 @@
 /** Real guestlist upload form and Worker parser. Synthetic signed RPC boundary only. */
 import assert from "node:assert/strict"
 import {createServer} from "node:http"
+import {readFile} from "node:fs/promises"
 import {resolve} from "node:path"
 import {build} from "esbuild"
 import {chromium} from "playwright"
@@ -10,6 +11,10 @@ const root=resolve(import.meta.dirname,"../.."),event="370dbffb-de3c-47b6-a400-f
 const origin="http://127.0.0.1:39751"
 const plan=browserEvidencePlan({root,fixture:"guestlist-import-form",tracked:["components/crew/guestlist-import-form.tsx"],bundleUrl:origin+"/fixture.js"})
 const built=await build({...plan.buildOptions,stdin:{contents:`import React from "react";import {createRoot} from "react-dom/client";import {GuestlistImportForm} from "./components/crew/guestlist-import-form";createRoot(document.querySelector("#root")).render(React.createElement(GuestlistImportForm,{eventId:${JSON.stringify(event)},locale:document.documentElement.lang}))`,resolveDir:root,loader:"tsx"},alias:{"@":root},nodePaths:[resolve(root,"modern/node_modules")],jsx:"automatic",bundle:true,write:false,platform:"browser",logLevel:"silent"})
+const xlsxFile={name:"guestlist.xlsx",
+ mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+ buffer:Buffer.from(await readFile(new URL("./fixtures/guestlist-office-empty-cells.base64",import.meta.url),"utf8"),"base64"),
+}
 const submits=[],writes=[]
 let receiptMode="valid"
 const evidence=plan.track(built.outputFiles),bundle=built.outputFiles.find(file=>!file.path.endsWith(".map"))
@@ -133,7 +138,6 @@ try{
    assert.equal(writes.length,startWrites+1)
    assert.equal(submits.length,startSubmits+4)
    receiptMode="valid"
-   await evidence?.finish(page)
    await file.setInputFiles(validFile)
    const reload=page.waitForNavigation()
    await button.click()
@@ -143,7 +147,17 @@ try{
    const confirmed={p_event:event,p_source_document:"guestlist.csv",p_entries:[{
     name:"DJ; Duo",type:"guest",spots:"2",notes:"Quiet\r\nRoom",drinks:"",hospitality_notes:"",
    }]}
-   assert.deepEqual(writes.slice(startWrites),[confirmed,confirmed])
+   await file.setInputFiles(xlsxFile)
+   const confirmWorkbook=page.waitForNavigation()
+   if(mobile)await button.tap();else await button.click()
+   await confirmWorkbook
+   assert.equal(page.url(),view)
+   assert.equal(submits.length,startSubmits+6)
+   const workbook={p_event:event,p_source_document:"guestlist.xlsx",p_entries:[{
+    name:"Noémie & équipe",type:"guest",spots:"2",notes:"Ingang naast de trap",drinks:"",hospitality_notes:"",
+   }]}
+   assert.deepEqual(writes.slice(startWrites),[confirmed,confirmed,workbook])
+   await evidence?.finish(page)
    assert.deepEqual(errors,[])
    console.log("PASS Main guestlist import form",locale,mobile?"mobile":"desktop")
   }finally{await context.close()}
