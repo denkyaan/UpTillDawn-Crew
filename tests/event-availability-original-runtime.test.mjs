@@ -27,16 +27,16 @@ const form=(response,reason)=>{
  for(const [k,v] of Object.entries({event_id:event,response,setup_available:'no',breakdown_available:'yes',reason}))if(v!==undefined)fd.set(k,v)
  return fd
 }
-function fixture(t,{signed=true,approved=true,blocked=false,failure=null,admin=true,receipt=null,role='employee'}={}){
+function fixture(t,{signed=true,approved=true,blocked=false,failure=null,admin=true,receipt=null,role='employee',sessionCheck,profileCheck,roleCheck}={}){
  const effects=[],writes=[]
  globalThis.eventAvailabilityFixture={effects,db:{
-  auth:{getUser:async()=>ok({user:signed?{id:actor}:null})},
+  auth:{getUser:async()=>sessionCheck?sessionCheck():ok({user:signed?{id:actor}:null})},
   rpc(name,args){
    const pending=(async()=>{
    if(name==='upt_is_approved')return ok(approved)
    if(name==='upt_is_admin')return ok(admin)
-   if(name==='upt_current_profile')return ok([{approved,account_blocked:blocked,role}])
-   if(name==='upt_current_effective_role')return ok(role)
+   if(name==='upt_current_profile')return profileCheck?profileCheck():ok([{approved,account_blocked:blocked,role}])
+   if(name==='upt_current_effective_role')return roleCheck?roleCheck():ok(role)
    writes.push([name,args])
    return {data:receipt,error:failure}
    })()
@@ -125,4 +125,39 @@ test('cancelling material settlement refreshes only on a documented void receipt
   assert.deepEqual(writes,[['upt_cancel_inventory_settlement',{p_request:event}]])
   assert.deepEqual(effects,receipt===null?['/workplaces','/tasks','/operations']:[])
  }
+})
+
+test('availability does not submit while the signed effective role or active-profile receipt is unconfirmed',async t=>{
+ for(const checks of [
+  {sessionCheck:()=>({data:{user:{id:actor}},error:{status:503}})},
+  {profileCheck:()=>({data:null,error:{message:'outage'}})},
+  {profileCheck:()=>ok([{approved:true,account_blocked:false,role:'staff'},{approved:true,account_blocked:false,role:'admin'}])},
+  {roleCheck:()=>({data:null,error:{message:'outage'}})},
+  {roleCheck:()=>ok(null)}, {roleCheck:()=>ok({role:'admin'})},
+ ]){
+  const f=fixture(t,checks)
+  await assert.rejects(setEventAvailability(form('can')),/De aanvraag kon niet worden verwerkt/)
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.effects,[])
+ }
+})
+for(const field of ['sessionCheck','profileCheck','roleCheck'])test('availability stops a held '+field+' before an RSVP can be stored',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ const f=fixture(t,{[field](){entered.resolve();return reply.promise}})
+ let result
+ const observed=setEventAvailability(form('can')).then(value=>{result=value},error=>{result=error.message})
+ try{
+  await entered.promise
+  t.mock.timers.tick(6500)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(result,'De aanvraag kon niet worden verwerkt. Probeer opnieuw.')
+  assert.deepEqual(f.writes,[])
+ }finally{
+  reply.resolve(ok(field==='sessionCheck'?{user:{id:actor}}:field==='profileCheck'?[{approved:true,account_blocked:false,role:'staff'}]:'staff'))
+  await observed
+  t.mock.timers.reset()
+ }
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.effects,[])
 })

@@ -31,7 +31,7 @@ const base={event_id:uuid(1),workplace_id:uuid(2)}
 const routes=['/operations','/notifications']
 const inboxRoutes=['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications']
 const stockReceipts=new Set(['upt_create_inventory_item','upt_issue_inventory','upt_request_inventory_settlement','upt_cancel_inventory_settlement'])
-function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=null,error=null,from,profiles,inboxCount=0,confirmationData,shiftReceipt=[]}={}){
+function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=role,error=null,from,profiles,inboxCount=0,confirmationData,shiftReceipt=[]}={}){
  state.effects=[]
  const calls=[]
  state.db={
@@ -99,7 +99,7 @@ test('Next handover readiness requires the incoming colleague and bounds notes b
  assert.deepEqual(state.effects,routes)
 })
 test('Next handover acceptance requires a signed approved responsible; rejected writes do not refresh',async()=>{
- for(const account of [{actor:null},{approved:false},{blocked:true},{role:'staff'},{effective:'staff'}]){
+ for(const account of [{actor:null},{approved:false},{blocked:true},{role:'staff'},{effective:'staff'},{effective:null}]){
   const calls=setup(account)
   await assert.rejects(actions.acceptShiftHandover(form({handover_id:uuid(5)})))
   assert.deepEqual(calls,[])

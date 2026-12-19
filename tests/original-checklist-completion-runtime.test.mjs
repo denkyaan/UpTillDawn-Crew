@@ -111,13 +111,13 @@ test('Original checklist deadline leaves an unconfirmed photo alone and never su
 
 const photoPath=actor+'/checklist/'+item+'/'+other+'.png'
 const documentPath=actor+'/document/'+other+'.pdf'
-function maintenanceFixture(t,{role='responsible_lead',observed=item,write=ok(null),cleanup,document=false}={}){
+function maintenanceFixture(t,{role='responsible_lead',observed=item,write=ok(null),cleanup,document=false,readActiveRole}={}){
  const changes=[],refresh=[]
  globalThis.checklistCompletionFixture={effects:refresh,db:{
   auth:{getUser:async()=>ok({user:{id:actor}})},
   rpc:async(name,args)=>{
    if(name==='upt_current_profile')return ok([{approved:true,role}])
-   if(name==='upt_current_effective_role')return ok(role)
+   if(name==='upt_current_effective_role')return readActiveRole?readActiveRole():ok(role)
    assert.ok(['upt_remove_operational_checklist_item','upt_set_operational_checklist_item','upt_archive_event_document'].includes(name))
    changes.push(['write',name,args])
    return write
@@ -171,6 +171,25 @@ for(const {action,rpc,args} of maintenanceCases){
 test('removing a checklist item enforces the manager boundary before touching media or checklist rows',async t=>{
  const f=maintenanceFixture(t,{role:'employee'})
  await assert.rejects(removeOperationalChecklistItem(data(false)),/Geen toegang/)
+ assert.deepEqual(f.changes,[])
+ assert.deepEqual(f.refresh,[])
+})
+
+test('checklist maintenance performs no read, mutation or photo removal when the active role stalls',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ const f=maintenanceFixture(t,{readActiveRole(){entered.resolve();return reply.promise}})
+ const rejected=assert.rejects(removeOperationalChecklistItem(data(false)),/De aanvraag kon niet worden verwerkt/)
+ try{
+  await entered.promise
+  t.mock.timers.tick(6500)
+  await rejected
+  assert.deepEqual(f.changes,[])
+ }finally{
+  reply.resolve(ok('responsible_lead'))
+  await new Promise(resolve=>setImmediate(resolve))
+  t.mock.timers.reset()
+ }
  assert.deepEqual(f.changes,[])
  assert.deepEqual(f.refresh,[])
 })

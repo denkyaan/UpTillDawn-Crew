@@ -2,7 +2,6 @@
 
 import {EventCreateFormError,parseEventDuplicate} from '../../modern/src/shared/event-create-form.ts'
 import {confirmCrewAction,CrewConfirmationUnconfirmed} from '@/lib/crew/crew-confirmation-receipt'
-import {withRequestDeadline} from '@/lib/request-deadline'
 import {confirmHandoverWrite,handoverSaveCopy} from '@/lib/operations/handover-save-receipt'
 import {insertWorkplace,saveWorkplace} from '@/lib/crew/workplace-maintenance'
 import {parseWorkplaceCreation,parseWorkplaceUpdate} from '@/modern/src/shared/workplace-update-form'
@@ -28,6 +27,8 @@ import {ADMINISTRATION_PERSONNEL_PATH,confirmedPersonnelAccountWrite,isAdministr
 import {confirmedNotificationInboxCount,notificationInboxIntent,requestNotificationInboxUpdate} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
 import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
+import {qrSignedSession} from '../qr-entry-read.ts'
+import {requestQueryOnce,withRequestDeadline} from '../request-deadline.ts'
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
@@ -48,14 +49,28 @@ async function adminClient(){
 }
 
 async function approvedClient(){
- const s=await createClient()
- const {data:{user}}=await s.auth.getUser()
- if(!user) throw new Error('Aanmelden vereist.')
- const {data:profileRows,error:profileError}=await s.rpc('upt_current_profile')
- const profile=profileRows?.[0]??null
- if(profileError||!profile?.approved||profile.account_blocked) throw new Error('ACCOUNT NOG NIET GOEDGEKEURD')
- const {data:effectiveRole}=await s.rpc('upt_current_effective_role')
- return {s,user,profile:{...profile,role:effectiveRole||profile.role}}
+ const access=await withRequestDeadline(6500,async signal=>{
+  const s=await createClient()
+  signal.throwIfAborted()
+  const actor=qrSignedSession(await s.auth.getUser())
+  signal.throwIfAborted()
+  if(actor.status!=='ready')return {status:actor.status} as const
+  const {data:rows,error}=await requestQueryOnce(s.rpc('upt_current_profile'),signal)
+  signal.throwIfAborted()
+  if(error||!Array.isArray(rows)||rows.length>1)return {status:'unavailable'} as const
+  const profile=rows[0]
+  if(!profile||profile.approved===false||profile.account_blocked===true)return {status:'restricted'} as const
+  // Never borrow the permanent profile role when the selected role read fails.
+  if(profile.approved!==true)return {status:'unavailable'} as const
+  const {data:role,error:roleError}=await requestQueryOnce(s.rpc('upt_current_effective_role'),signal)
+  signal.throwIfAborted()
+  if(roleError||typeof role!=='string'||!role.trim())return {status:'unavailable'} as const
+  return {status:'ready',s,user:actor.user,profile:{...profile,role}} as const
+ }).catch(()=>({status:'unavailable'} as const))
+ if(access.status==='signIn')throw Error('Aanmelden vereist.')
+ if(access.status==='restricted')throw Error('ACCOUNT NOG NIET GOEDGEKEURD')
+ if(access.status!=='ready')throw Error('De aanvraag kon niet worden verwerkt. Probeer opnieuw.')
+ return {s:access.s,user:access.user,profile:access.profile}
 }
 function check(error:{code?:string}|null){if(error){console.error('[Crew mutation]',{code:error.code});throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')}}
 function requireManager(role:string){if(!['admin','responsible_lead'].includes(role))throw new Error('Geen toegang.')}
