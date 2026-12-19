@@ -25,7 +25,6 @@ function makeZip(files){
   entry.writeUInt16LE(20,4)
   entry.writeUInt16LE(20,6)
   entry.writeUInt16LE(8,10)
-  entry.writeUInt16LE(0,10)
   entry.writeUInt32LE(compressed.length,20)
   entry.writeUInt32LE(uncompressed.length,24)
   entry.writeUInt16LE(filename.length,28)
