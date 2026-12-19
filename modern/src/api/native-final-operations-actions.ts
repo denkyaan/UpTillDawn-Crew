@@ -118,7 +118,7 @@ export async function finalOperationsActionResponse(
  const name=selected.split("#")[1],prefix=selected.split("#")[0]
  const hasPhoto=name==="registerReference"||name==="submitPromotionEvidence"
  const noForm=name==="markAllAdministrationNotificationsRead"
- // The form's byte/time limit is independent of the shared signed access budget.
+ // Form parsing is separate from the shared signed access deadline.
  // Access retries are user-driven and cannot start a late database mutation.
  const scope=prefix.includes("portals/promotion/tasks")?"promotion":
   prefix.includes("admin/management/event-tasks")||prefix.includes("promotion-discipline")||

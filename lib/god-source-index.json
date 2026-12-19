@@ -3053,7 +3053,7 @@
 {"file":"lib/administration/contract-signing-ledger.ts","line":24,"kind":"functie","label":"advanceSigningLedger","handler":"advanceSigningLedger"},
 {"file":"lib/administration/contract-signing-observation.ts","line":9,"kind":"functie","label":"reconcileSigningState","handler":"reconcileSigningState"},
 {"file":"lib/administration/contract-signing-observation.ts","line":22,"kind":"functie","label":"matchesSigningObservation","handler":"matchesSigningObservation"},
-{"file":"lib/administration/contract-signing-operator-preflight.ts","line":13,"kind":"functie","label":"getArtistSigningDispatchPreflight","handler":"getArtistSigningDispatchPreflight"},
+{"file":"lib/administration/contract-signing-operator-preflight.ts","line":14,"kind":"functie","label":"getArtistSigningDispatchPreflight","handler":"getArtistSigningDispatchPreflight"},
 {"file":"lib/administration/contract-signing-recovery.ts","line":14,"kind":"functie","label":"recoverSignedContractArchive","handler":"recoverSignedContractArchive"},
 {"file":"lib/administration/contract-signing-refresh.ts","line":11,"kind":"functie","label":"refreshContractSigningStatus","handler":"refreshContractSigningStatus"},
 {"file":"lib/administration/contract-signing-retry.ts","line":10,"kind":"functie","label":"retryContractSigningSync","handler":"retryContractSigningSync"},

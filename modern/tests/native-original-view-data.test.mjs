@@ -7,11 +7,11 @@ const uuid="11111111-1111-4111-8111-111111111111"
 const other="22222222-2222-4222-8222-222222222222"
 const identity={id:uuid,role:"staff",approved:true,account_blocked:false,
  is_owner:false,effective_role:null,full_name:null}
-const request=(id,args=[],headers={})=>new Request(origin+"/api/migration/view-data",{
+const request=(id,args=[],headers={},signal)=>new Request(origin+"/api/migration/view-data",{
  method:"POST",headers:{Origin:origin,"Content-Type":"application/json",...headers},
- body:JSON.stringify({id,args})
+ body:JSON.stringify({id,args}),signal
 })
-function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}],eventFailure=false,signingRow=null,approvedAt=null,versionOverride={},list=async()=>({data:[{provider:"sumup",updated_at:"2026-01-01"}],error:null})}={}){
+function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}],eventFailure=false,signingRow=null,approvedAt=null,versionOverride={},signingRead,list=async()=>({data:[{provider:"sumup",updated_at:"2026-01-01"}],error:null})}={}){
  const calls=[]
  const db={rpc:async(name,args)=>{
   calls.push([name,args])
@@ -41,10 +41,14 @@ function fixture({portal=true,granted=true,eventOptions=[{id:other,name:"Rave"}]
    }}
   }}
   if(table==="admin_artist_agreement_versions"||table==="administration_contract_signing_requests"){
+   let active
    const q={select:()=>q,eq:()=>q,retry(value){assert.equal(value,false);return q},
-    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
-    maybeSingle:async()=>({data:table==="admin_artist_agreement_versions"?
-     {id:other,booking_id:uuid,version_number:2,approved_at:approvedAt,...versionOverride}:signingRow,error:null})}
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);active=signal;return q},
+    async maybeSingle(){
+     const confirmed={data:table==="admin_artist_agreement_versions"?
+      {id:other,booking_id:uuid,version_number:2,approved_at:approvedAt,...versionOverride}:signingRow,error:null}
+     return signingRead?signingRead(table,active,confirmed):confirmed
+    }}
    return q
   }
   throw Error("Unexpected table "+table)
@@ -362,3 +366,29 @@ test("leaving the integration view cancels both signed reads without inventing a
  assert.ok(signals.every(signal=>signal.aborted))
  assert.deepEqual(calls,["lookup","events"])
 })
+
+for(const table of ['admin_artist_agreement_versions','administration_contract_signing_requests'])
+ for(const stop of ['timeout','navigation'])test('signing preflight stops '+table+' on '+stop+' without publishing a late receipt',async t=>{
+  const entered=Promise.withResolvers(),reply=Promise.withResolvers(),parent=new AbortController()
+  let result
+  const f=fixture({signingRead(name,signal,confirmed){
+   if(name!==table)return confirmed
+   entered.resolve(signal)
+   return reply.promise.then(()=>confirmed)
+  }})
+  if(stop==='timeout')t.mock.timers.enable({apis:['setTimeout']})
+  const pending=nativeOriginalViewData(f.db,identity,request('artist-signing-preflight',
+   [{bookingId:uuid,agreementVersionId:other}],{},parent.signal),'',{})
+  const observed=pending.then(value=>{result=value})
+  try{
+   const signal=await entered.promise
+   if(stop==='timeout')t.mock.timers.tick(6_500)
+   else parent.abort()
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(result?.status,503)
+   assert.equal(result.headers.get('Cache-Control'),'private, no-store')
+   assert.equal(signal.aborted,true)
+  }finally{reply.resolve();await observed;t.mock.timers.reset()}
+  assert.deepEqual(f.calls.filter(([verb])=>verb==='from').map(([,name])=>name),
+   table==='admin_artist_agreement_versions'?[table]:['admin_artist_agreement_versions',table])
+ })

@@ -157,22 +157,25 @@ export async function signingConnectionView(env:Environment,parent?:AbortSignal)
 }
 /** Same original read-only signing preflight. RLS on the request ledger is
  * default-deny; never reinterpret a denied read as a missing signing request. */
-async function artistSigningPreflight(db:Db,input:unknown):Promise<unknown>{
+async function artistSigningPreflight(db:Db,input:unknown,signal:AbortSignal):Promise<unknown>{
  if(!input||typeof input!=="object"||Array.isArray(input))throw Error("input")
  const object=input as Record<string,unknown>
  const booking=object.bookingId,selectedVersion=object.agreementVersionId
  if(typeof booking!=="string"||typeof selectedVersion!=="string"||
     !uuid.test(booking)||!uuid.test(selectedVersion))throw Error("input")
  const bookingId=booking.toLowerCase(),versionId=selectedVersion.toLowerCase()
+ signal.throwIfAborted()
  const version=await db.from("admin_artist_agreement_versions")
   .select("id,booking_id,version_number,approved_at").eq("id",versionId)
-  .eq("booking_id",bookingId).retry(false).abortSignal(AbortSignal.timeout(4500)).maybeSingle()
+  .eq("booking_id",bookingId).retry(false).abortSignal(signal).maybeSingle()
+ signal.throwIfAborted()
  if(version.error||version.data?.id!==versionId||version.data.booking_id!==bookingId||
   !Number.isSafeInteger(version.data.version_number)||version.data.version_number<1)throw Error("version")
  const record=await db.from("administration_contract_signing_requests")
   .select("document_type,document_id,document_version,document_sha256,envelope_id,status,signed_pdf_path")
   .eq("document_type","artist").eq("document_id",version.data.id)
-  .eq("document_version",version.data.version_number).retry(false).abortSignal(AbortSignal.timeout(4500)).maybeSingle()
+  .eq("document_version",version.data.version_number).retry(false).abortSignal(signal).maybeSingle()
+ signal.throwIfAborted()
  if(record.error)throw Error("ledger")
  const row=record.data as Record<string,unknown>|null
  if(row&&(
@@ -244,7 +247,7 @@ export async function nativeOriginalViewData(
    if(!input||typeof input!=="object"||Array.isArray(input)||
       ![input.bookingId,input.agreementVersionId].every(
        value=>typeof value==="string"&&uuid.test(value)))return unavailable(400)
-   return reply(await artistSigningPreflight(db,input))
+   return reply(await withRequestDeadline(6500,signal=>artistSigningPreflight(db,input,signal),request.signal))
   }
   return unavailable(404)
  }catch{return unavailable(503)}

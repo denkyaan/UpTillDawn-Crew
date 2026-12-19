@@ -54,7 +54,7 @@ export async function POST(request:Request){
   else if(body.id==='artist-signing-preflight'){
    const input=body.args[0] as {bookingId?:string;agreementVersionId?:string}|undefined
    if(!input||![input.bookingId,input.agreementVersionId].every(x=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x)))return reject(400)
-   value=await getArtistSigningDispatchPreflight({bookingId:input.bookingId!,agreementVersionId:input.agreementVersionId!})
+   value=await getArtistSigningDispatchPreflight({bookingId:input.bookingId!,agreementVersionId:input.agreementVersionId!},request.signal)
   }else return reject(404)
   return NextResponse.json({value},{headers})
  }catch{return reject(503)}

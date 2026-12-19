@@ -19,28 +19,38 @@ const fixture='globalThis.artistSigningPreflightFixture'
 const {registerHooks}=await import('node:module')
 const stubs={
  'server-only':'export {}',
- '@/lib/actions/auth':'export const getCurrentUser=async()=>'+fixture+'.user',
+ '@/lib/actions/auth':'export const getCurrentUser=async()=>'+fixture+'.account()',
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+fixture+'.db',
- './contract-signing-supabase':'export const authorizedSigningLedger=async()=>({load:async input=>'+fixture+'.load(input)})',
+ './contract-signing-supabase':'export const authorizedSigningLedger=async signal=>({load:async input=>'+fixture+'.load(input,signal)})',
  './documenso':'export const signingDispatchEnabled=()=>'+fixture+'.enabled',
 }
 const hooks=registerHooks({resolve(id,ctx,next){
  if(Object.hasOwn(stubs,id))return {url:'data:text/javascript,'+encodeURIComponent(stubs[id]),shortCircuit:true}
+ if(id==='@/lib/request-deadline')return next(new URL('../lib/request-deadline.ts',import.meta.url).href,ctx)
  if(id==='@/lib/portal-access')return next(new URL('../lib/portal-access.ts',import.meta.url).href,ctx)
  return next(id,ctx)
 }})
 const {getArtistSigningDispatchPreflight}=await import('../lib/administration/contract-signing-operator-preflight.ts').finally(()=>hooks.deregister())
 const booking='53b30cb6-41d3-44a4-a645-e42297dbff23',version='55af0bc4-bb6f-469c-91b3-23e58329b677'
 const input={bookingId:booking,agreementVersionId:version}
-function scenario(t,{row={},error=null,record=null,user={isAdmin:true,approved:true},assignments=[],enabled=false}={}){
+function scenario(t,{row={},error=null,record=null,user={isAdmin:true,approved:true},assignments=[],enabled=false,read}={}){
  const calls=[]
- const current={user,enabled,load:async identity=>{calls.push(['ledger',identity]);return record},db:{
-  rpc:async key=>{calls.push(['rpc',key]);return {data:assignments,error:null}},
+ const deliver=(stage,signal,value)=>read?read(stage,signal,value):value
+ const current={account:async()=>deliver('identity',undefined,user),enabled,
+  load:async(identity,signal)=>{calls.push(['ledger',identity]);return deliver('ledger',signal,record)},db:{
+  rpc:key=>{
+   calls.push(['rpc',key])
+   let signal
+   const q={retry(value){assert.equal(value,false);return q},abortSignal(value){signal=value;return q},
+    then(resolve,reject){return Promise.resolve(deliver('assignment',signal,{data:assignments,error:null})).then(resolve,reject)}}
+   return q
+  },
   from(table){
    calls.push(['from',table])
+   let signal
    const q={select(){return q},eq(key,value){calls.push([key,value]);return q},
-    retry(value){assert.equal(value,false);return q},abortSignal(value){assert.ok(value instanceof AbortSignal);return q},
-    maybeSingle:async()=>({data:{id:version,booking_id:booking,version_number:2,approved_at:null,...row},error})}
+    retry(value){assert.equal(value,false);return q},abortSignal(value){assert.ok(value instanceof AbortSignal);signal=value;return q},
+    maybeSingle:async()=>deliver('version',signal,{data:{id:version,booking_id:booking,version_number:2,approved_at:null,...row},error})}
    return q
   }
  }}
@@ -72,4 +82,44 @@ test('office role can view a missing signing request but other accounts cannot u
  const calls=scenario(t,{user:{approved:true},assignments:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]})
  assert.deepEqual(await getArtistSigningDispatchPreflight(input),{ready:false,status:null,reasons:['approval_missing','signing_request_missing','dispatch_disabled','archive_verification_required']})
  assert.deepEqual(calls[0],['rpc','upt_my_portal_assignments'])
+})
+
+for(const [stage,names] of [['identity',[]],['assignment',['rpc']],['version',['from','id','booking_id']],['ledger',['from','id','booking_id','ledger']]])
+ test('original signing preflight bounds the '+stage+' check and ignores its late response',async t=>{
+  const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+  const assignments=[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]
+  const calls=scenario(t,{user:{isAdmin:stage!=='assignment',approved:true},assignments,read(name,signal,value){
+   if(name!==stage)return value
+   entered.resolve(signal)
+   return reply.promise.then(()=>value)
+  }})
+  t.mock.timers.enable({apis:['setTimeout']})
+  let error
+  const p=getArtistSigningDispatchPreflight(input).catch(reason=>{error=reason})
+  try{
+   const signal=await entered.promise
+   t.mock.timers.tick(6_500)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(error?.name,'TimeoutError')
+   if(stage!=='identity')assert.equal(signal.aborted,true)
+  }finally{reply.resolve();await p;t.mock.timers.reset()}
+  assert.deepEqual(calls.map(([name])=>name),names)
+ })
+
+test('original signing navigation stops between version and ledger with no dispatch',async t=>{
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers(),parent=new AbortController()
+ const calls=scenario(t,{read(stage,signal,value){
+  if(stage!=='version')return value
+  entered.resolve(signal);return reply.promise.then(()=>value)
+ }})
+ let error
+ const p=getArtistSigningDispatchPreflight(input,parent.signal).catch(reason=>{error=reason})
+ try{
+  const signal=await entered.promise
+  parent.abort()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(error?.name,'AbortError')
+  assert.equal(signal.aborted,true)
+ }finally{reply.resolve();await p}
+ assert.deepEqual(calls.map(([name])=>name),['from','id','booking_id'])
 })
