@@ -50,7 +50,8 @@ function post(name,values={},opts={}){
   method:"POST",headers:{
    Origin:opts.origin??origin,"Sec-Fetch-Site":opts.site??"same-origin",
    "X-UpTillDawn-Action-Hint":action,
-   ...(opts.cookie?{Cookie:opts.cookie}:{})
+   ...(opts.cookie?{Cookie:opts.cookie}:{}),
+   ...(opts.referer?{Referer:opts.referer}:{})
   },body,signal:opts.signal
  })
 }
@@ -578,5 +579,73 @@ test("assignment requires an actual new shift receipt rather than an empty succe
   if(status===409)assert.deepEqual(body,{code:"shift_plan_unconfirmed",error:"Modification non confirmée. Vérifiez le planning avant de réessayer."})
   else assert.equal(body.refresh,true)
   assert.deepEqual(calls,[{p_event:event,p_workplace:workplace,p_user:target,p_role_name:"Driver",p_start:start,p_end:end,p_overlap_allowed:false,p_shift_kind:"event"}])
+ }
+})
+
+test("Maker authorization outage is retryable without changing workspace or attempting a write",async()=>{
+ const name="auth.ts#enterNormalAppFromMakerSession",action=id(name)
+ for(const outcome of [{data:null,error:{message:"unavailable"}},{data:"true",error:null},new Error("unavailable")]){
+  const f=fixture({owner:true}),rpc=f.db.rpc
+  f.db.rpc=(fn,args)=>{
+   if(fn!=="upt_current_is_owner")return rpc(fn,args)
+   if(outcome instanceof Error)throw outcome
+   return outcome
+  }
+  const response=await megaMakerResponse(post(name,{portal:"administration"}),f.db,action)
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{redirect:"/maker-mode?portal=administration&error=role-mode"})
+  assert.equal(response.headers.has("Set-Cookie"),false)
+  assert.equal(f.calls.some(([,fn])=>fn==="upt_set_admin_role_mode"),false)
+ }
+})
+
+test("Maker authorization aborts a held signed owner read; late permission cannot open a mode",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const name="god-mode.ts#enterGodModeFromMakerSession",action=id(name)
+ const f=fixture({owner:true}),rpc=f.db.rpc
+ let release,signal
+ const retries=[]
+ f.db.rpc=(fn,args)=>{
+  if(fn!=="upt_current_is_owner")return rpc(fn,args)
+  const q={
+   retry(enabled){retries.push(enabled);return q},
+   abortSignal(value){signal=value;return q},
+   then(resolve,reject){return new Promise(done=>{release=done}).then(resolve,reject)}
+  }
+  return q
+ }
+ const pending=megaMakerResponse(post(name,{}, {referer:origin+"/maker-mode?portal=promotion"}),f.db,action)
+ await new Promise(setImmediate)
+ assert.ok(signal instanceof AbortSignal)
+ t.mock.timers.tick(6500)
+ const response=await pending
+ assert.deepEqual(await response.json(),{redirect:"/maker-mode?portal=promotion&error=god-mode"})
+ assert.equal(response.headers.has("Set-Cookie"),false)
+ assert.deepEqual(retries,[false])
+ assert.equal(signal.aborted,true)
+ release({data:true,error:null})
+ await new Promise(setImmediate)
+ assert.equal(f.calls.some(([,fn])=>fn==="upt_god_login_owner"),false)
+})
+
+test("Maker action still denies a confirmed negative owner read even with an owner context",async()=>{
+ const name="god-mode.ts#enterGodModeFromMakerSession",action=id(name)
+ const f=fixture({owner:true}),rpc=f.db.rpc
+ f.db.rpc=(fn,args)=>fn==="upt_current_is_owner"?{data:false,error:null}:rpc(fn,args)
+ const response=await megaMakerResponse(post(name),f.db,action)
+ assert.deepEqual(await response.json(),{redirect:"/unauthorized"})
+ assert.equal(response.headers.has("Set-Cookie"),false)
+ assert.equal(f.calls.some(([,fn])=>fn==="upt_god_login_owner"),false)
+})
+
+test("Maker retry remains local when the form referrer does not identify a valid chooser",async()=>{
+ const name="god-mode.ts#enterGodModeFromMakerSession",action=id(name)
+ for(const referer of [origin+"/maker-mode?portal=unknown","https://other.invalid/maker-mode?portal=staff",origin+"/not-maker?portal=staff"]){
+  const f=fixture({owner:true}),rpc=f.db.rpc
+  f.db.rpc=(fn,args)=>fn==="upt_current_is_owner"?{data:null,error:{message:"unavailable"}}:rpc(fn,args)
+  const response=await megaMakerResponse(post(name,{}, {referer}),f.db,action)
+  assert.deepEqual(await response.json(),{redirect:"/maker-mode?portal=admin&error=god-mode"})
+  assert.equal(response.headers.has("Set-Cookie"),false)
+  assert.equal(f.calls.some(([,fn])=>fn==="upt_god_login_owner"),false)
  }
 })

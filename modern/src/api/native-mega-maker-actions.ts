@@ -1,6 +1,6 @@
 // Owner workspace switching and God Mode: preserve existing server-managed
 // cookie semantics and the independent OWNER role. Public writes remain OFF.
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,redirect,failure} from "./native-mega-helpers.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode} from "../../../lib/migration/wire.ts"
@@ -56,22 +56,46 @@ export async function originalGodLogout(
  if(token&&db)try{await db.rpc("upt_god_logout",{p_token:token})}catch{}
  return go("/login/admin",[clearGod,clearWs])
 }
+function normalizedPortal(input:unknown){
+ const portal=String(input??"").toLowerCase()
+ return ["admin","staff","responsible","administration","promotion"].includes(portal)?portal:"admin"
+}
+function retryPortalFromRequest(req:Request){
+ try{
+  const referringPage=new URL(req.headers.get("referer")??"")
+  if(referringPage.origin===new URL(req.url).origin&&referringPage.pathname==="/maker-mode")
+   return normalizedPortal(referringPage.searchParams.get("portal"))
+ }catch{/* Referrer is optional; never navigate to it directly. */}
+ return "admin"
+}
 export async function megaMakerResponse(
  req:Request,db:NativeAdminActionDb,selected:MegaMakerId
 ):Promise<Response>{
  if(selected===godLogoutId)return originalGodLogout(req,db)
+ let ownerConfirmed=false
+ let recoveryPortal=retryPortalFromRequest(req)
+ const enteringNormal=selected==="lib/actions/auth.ts#enterNormalAppFromMakerSession"
  const parsed=await parseMegaRequest(req,db,selected,
-  selected==="lib/actions/auth.ts#enterNormalAppFromMakerSession"?0:-1)
- if(!parsed.ok)return parsed.response
+  enteringNormal?0:-1,64*1024,req.signal,async (client,actor,signal,fd)=>{
+   if(enteringNormal)recoveryPortal=normalizedPortal(fd.get("portal"))
+   if(!actor.is_owner)return true
+   const {data,error}=await platformRpcOnce(client,"upt_current_is_owner",undefined,signal)
+   signal.throwIfAborted()
+   if(error||typeof data!=="boolean")throw new Error("owner_check_unavailable")
+   ownerConfirmed=data
+   return true
+  })
+ if(!parsed.ok){
+  if(parsed.response.status!==503)return parsed.response
+  return go("/maker-mode?portal="+recoveryPortal+"&error="+
+   (selected==="lib/actions/god-mode.ts#enterGodModeFromMakerSession"?"god-mode":"role-mode"),[])
+ }
  const {actor,fd,db:client}=parsed
- if(!actor.is_owner)return go("/unauthorized",[])
+ if(!ownerConfirmed)return go("/unauthorized",[])
  try{
-  const {data:owner,error:ownerError}=await client.rpc("upt_current_is_owner")
-  if(ownerError||owner!==true)return go("/unauthorized",[])
   switch(selected){
    case "lib/actions/auth.ts#enterNormalAppFromMakerSession":{
-    const portalRaw=String(fd.get("portal")||"admin").toLowerCase()
-    const portal=["admin","staff","responsible","administration","promotion"].includes(portalRaw)?portalRaw:"admin"
+    const portal=normalizedPortal(fd.get("portal"))
     const assignedPortal=portal==="administration"||portal==="promotion"
     const role=(portal==="admin"||portal==="administration")?"admin":portal==="responsible"?"responsible_lead":"staff"
     const {data:activated,error}=await client.rpc("upt_set_admin_role_mode",{p_role:role})

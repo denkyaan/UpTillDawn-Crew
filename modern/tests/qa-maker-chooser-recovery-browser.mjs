@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
+import {megaMakerResponse} from '../src/api/native-mega-maker-actions.ts'
 
 const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -29,6 +30,13 @@ const copies={
  en:['Could not verify maker access.','Check again','Choose your mode'],
  de:['Die Maker-Berechtigung konnte nicht geprüft werden.','Erneut prüfen','Wähle deinen Modus'],
 }
+const formRecovery={
+ nl:'Het gekozen portaal kon niet worden geopend. Probeer opnieuw.',
+ fr:'Impossible d’ouvrir le portail sélectionné. Réessayez.',
+ en:'Could not open the selected portal. Try again.',
+ de:'Das gewählte Portal konnte nicht geöffnet werden. Versuche es erneut.',
+}
+const normalAction='lib/actions/auth.ts#enterNormalAppFromMakerSession'
 const evidence=observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist,origin,fixture:'maker-chooser-scoped-retry'})
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
@@ -37,19 +45,34 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(sess),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let owner='failed',ownerReads=0,writes=0
+   let owner='failed',ownerReads=0,writes=0,modeRequests=0
+   const profile={id,role:'admin',effective_role:'admin',full_name:'Fictieve maker',approved:true,account_blocked:false,is_owner:true,verified_email:signed.email}
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+    if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
+     modeRequests++
+     const incoming=r.request()
+     const db={
+      auth:{getUser:async()=>({data:{user:signed},error:null})},
+      rpc(name){
+       if(name==='upt_current_session_context')return {data:[profile],error:null}
+       if(name==='upt_current_is_owner')return {data:null,error:{message:'PRIVATE diagnostic'}}
+       writes++;return {data:null,error:{message:'The test must not write'}}
+      }
+     }
+     const response=await megaMakerResponse(new Request(loc,{method,headers:await incoming.allHeaders(),body:incoming.postDataBuffer()}),db,normalAction)
+     assert.equal(response.headers.has('set-cookie'),false)
+     return r.fulfill({status:response.status,body:await response.text(),headers:{'content-type':'application/json'}})
+    }
     if(loc.origin!==database){if(method!=='GET')writes++;return r.fulfill({status:404,json:{},headers})}
     if(key==='upt_current_is_owner'){
      ownerReads++
      if(owner==='failed')return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
      return r.fulfill({json:owner==='confirmed',headers})
     }
-    const profile={id,role:'admin',effective_role:'admin',full_name:'Fictieve maker',approved:true,account_blocked:false,is_owner:true,verified_email:signed.email}
     if(loc.pathname==='/auth/v1/user')return r.fulfill({json:signed,headers})
     if(key==='upt_current_session_context')return r.fulfill({json:[profile],headers})
     if(['upt_chat_unread_total','upt_notification_badge_count'].includes(key))return r.fulfill({json:0,headers})
@@ -72,14 +95,22 @@ try{
    assert.equal(p.url(),target)
    assert.equal(await p.locator('input[name="portal"]').getAttribute('value'),'administration')
    assert.equal(ownerReads,2)
+   const normal=p.locator('main form').filter({has:p.locator('input[name="portal"]')}).getByRole('button')
+   await (mobile?normal.tap():normal.click())
+   await p.waitForURL(target+'&error=role-mode')
+   await p.getByRole('alert').getByText(formRecovery[locale],{exact:true}).waitFor()
+   assert.equal(await p.locator('input[name="portal"]').getAttribute('value'),'administration')
+   assert.equal(modeRequests,1)
+   assert.equal(writes,0)
+   assert.equal(await p.getByText('PRIVATE diagnostic').count(),0)
    await evidence?.finish(p)
    owner='denied'
    await p.goto(target,{waitUntil:'domcontentloaded'})
    await p.waitForURL(origin+'/unauthorized')
    assert.equal(await p.locator('main form').count(),0)
-   assert.equal(ownerReads,3)
+   assert.equal(ownerReads,4)
    assert.equal(writes,0)
-   console.log('PASS Maker chooser retains scope on failed permission check',locale,mobile?'mobile':'desktop')
+   console.log('PASS Maker chooser retains scope on failed view and action permissions',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
  evidence?.write()
