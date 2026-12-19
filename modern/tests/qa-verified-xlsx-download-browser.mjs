@@ -10,11 +10,14 @@ const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39594',bundleUrl=origin+'/bundle.js'
 const plan=browserEvidencePlan({root,fixture:'verified-xlsx-retry',bundleUrl,tracked:[
  'components/administration/verified-csv-download.tsx','components/administration/verified-xlsx-download.tsx',
- 'lib/administration/export-download.ts',
+ 'lib/administration/export-download.ts','components/administration/payroll-download.tsx',
+ 'components/administration/finance-csv-download.tsx',
 ]})
 const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:false,bundle:true,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
+  import {PayrollDownload} from './components/administration/payroll-download'
+  import {FinanceCsvDownload} from './components/administration/finance-csv-download'
   import {VerifiedXlsxDownload} from './components/administration/verified-xlsx-download'
   import {salesExportFilename} from './lib/sales/sales-export-scope'
   import {useState} from 'react'
@@ -23,6 +26,9 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,write:f
   function App(){
     const hours=location.pathname==='/exports'
     const [event,setEvent]=useState(first)
+    const locale=document.documentElement.lang
+    if(location.pathname==='/fixture-payroll')return <PayrollDownload event={first} locale={locale} className="fixture-export">Fixture CSV</PayrollDownload>
+    if(location.pathname==='/fixture-finance')return <FinanceCsvDownload locale={locale} className="fixture-export">Fixture CSV</FinanceCsvDownload>
     const href=hours?'/api/uptilldawn/export':'/api/uptilldawn/sales-export?event='+event+'&workplace='+workplace
     const name=hours?'uptilldawn-uren.xlsx':salesExportFilename(event,workplace)
     return <>
@@ -49,6 +55,12 @@ const correctionMessages={
  fr:'Vérifiez les heures de travail et le fuseau horaire de l’événement avant de réexporter.',
  en:'Check work hours and the event time zone before exporting again.',
  de:'Prüfe die Arbeitsstunden und die Zeitzone der Veranstaltung vor dem nächsten Export.',
+}
+const csvCopy={
+ nl:['Dit evenement heeft geen goedgekeurde uren om te exporteren.','Dit overzicht bevat te veel records voor één export.','Loonexport tijdelijk niet beschikbaar.'],
+ fr:['Aucune heure approuvée à exporter pour cet événement.','Ce rapport contient trop de données pour un seul export.','Export de paie temporairement indisponible.'],
+ en:['This event has no approved hours to export.','This report contains too many records for one export.','Payroll export temporarily unavailable.'],
+ de:['Für diese Veranstaltung gibt es keine genehmigten Stunden zum Exportieren.','Dieser Bericht enthält zu viele Datensätze für einen einzigen Export.','Lohnexport vorübergehend nicht verfügbar.'],
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
@@ -127,8 +139,48 @@ try{
     page.off('download',downloadListener)
     await page.unrouteAll({behavior:'wait'})
    }
+   for(const kind of ['payroll','finance']){
+    const payroll=kind==='payroll'
+    const target=origin+'/fixture-'+kind
+    const event='ab123456-f32a-456a-af31-128748fa26f1'
+    const href=origin+(payroll?'/api/administration/payroll/export?event='+event:'/api/administration/finance/export')
+    const filename=payroll?'approved-payroll-'+event+'.csv':'administration-finance.csv'
+    const requests=[],downloads=[]
+    const listen=download=>downloads.push(download.suggestedFilename())
+    page.on('download',listen)
+    await page.route('**/*',route=>{
+     const url=route.request().url()
+     if(url===target)return route.fulfill({contentType:'text/html',body:
+      '<!doctype html><html lang="'+locale+'"><meta charset="utf-8"><main></main><script src="/bundle.js"></script></html>'})
+     if(url===bundleUrl)return route.fulfill({contentType:'text/javascript',body:Buffer.from(bundle.contents)})
+     if(url!==href)return route.abort()
+     const attempt=requests.push(url)
+     if(payroll&&attempt===1)return route.fulfill({status:422,json:{error:'fixture_unknown'}})
+     if(payroll&&attempt===2)return route.fulfill({status:422,json:{error:'no_approved_timesheets'}})
+     if(!payroll&&attempt===1)return route.fulfill({status:413})
+     return route.fulfill({contentType:'text/csv',headers:{'content-disposition':'attachment; filename="'+filename+'"'},body:'Fixture,1\n'})
+    })
+    await evidence?.start(page)
+    await page.goto(target)
+    const link=page.getByRole('link',{name:'Fixture CSV'})
+    const messages=payroll?[csvCopy[locale][2],csvCopy[locale][0]]:[csvCopy[locale][1]]
+    for(const text of messages){
+     await link.click()
+     await page.getByRole('alert').getByText(text,{exact:true}).waitFor()
+     assert.equal(page.url(),target)
+     assert.deepEqual(downloads,[])
+    }
+    const [download]=await Promise.all([page.waitForEvent('download'),link.click()])
+    assert.equal(download.suggestedFilename(),filename)
+    assert.deepEqual(requests,Array(messages.length+1).fill(href))
+    assert.equal(page.url(),target)
+    await page.getByRole('alert').waitFor({state:'detached'})
+    await evidence?.finish(page)
+    page.off('download',listen)
+    await page.unrouteAll({behavior:'wait'})
+   }
    assert.deepEqual(errors,[])
-   console.log('PASS workhours and sales XLSX failure, same-scope retry and real download',locale,mobile?'mobile':'desktop')
+   console.log('PASS payroll/finance CSV and workhours/sales XLSX with verified recovery',locale,mobile?'mobile':'desktop')
   }finally{await context.close()}
  }
  evidence?.write()

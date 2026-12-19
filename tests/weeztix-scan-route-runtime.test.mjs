@@ -68,7 +68,8 @@ async function scan(t,options={}){
    return configured
   },
   async resolveManagedWeeztixAccessToken(...args){
-   assert.deepEqual(args,[db,eventId,workplaceId,managed])
+   assert.deepEqual(args.slice(0,4),[db,eventId,workplaceId,managed])
+   assert.ok(args[4] instanceof AbortSignal)
    if(interruption==='refresh')throw Error('Local refresh interrupted')
    return resolution
   },

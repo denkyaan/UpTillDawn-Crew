@@ -41,14 +41,15 @@ const tokens={
  WEEZTIX_ACCESS_TOKEN:rotatedToken,WEEZTIX_REFRESH_TOKEN:'fixture-next-renewal',
  WEEZTIX_TOKEN_EXPIRES_AT:String(epoch+7200),
 }
-const resolveFor=(config={})=>resolve(db,event,workplace,{config:{...prior,...config},ciphertext:oldCipher})
+const resolveFor=(config={},signal)=>resolve(db,event,workplace,{config:{...prior,...config},ciphertext:oldCipher},signal)
 function fixture(t,opts={}){
  t.mock.method(Date,'now',()=>epoch*1000)
  t.mock.method(globalThis,'fetch',()=>assert.fail('provider network forbidden in fixture'))
  const operations=[]
  const capture=(key,value)=>async (...args)=>{
-  if(key==='release')assert.ok(args.at(-1) instanceof AbortSignal)
-  operations.push([key,...(key==='release'?args.slice(0,-1):args)])
+  const cancellable=key==='claim'||key==='release'
+  if(cancellable)assert.ok(args.at(-1) instanceof AbortSignal)
+  operations.push([key,...(cancellable?args.slice(0,-1):args)])
   if(value instanceof Error)throw value
   return typeof value==='function'?value(...args):value
  }
@@ -122,4 +123,30 @@ test('Original managed refresh keeps the confirmed token when optional lease rel
   assert.equal(transport.aborted,true)
   assert.deepEqual(ops.map(call=>call[0]),['claim','refresh','commit','release'])
  }finally{late.resolve();t.mock.timers.reset()}
+})
+
+test('Original entrance stops an aborted claim before requesting rotation',async t=>{
+ const started=Promise.withResolvers(),reply=Promise.withResolvers(),parent=new AbortController()
+ const ops=fixture(t,{lease:(_db,_event,_workplace,signal)=>{started.resolve(signal);return reply.promise}})
+ const answer=resolveFor({},parent.signal)
+ try{
+  const signal=await started.promise
+  parent.abort()
+  assert.deepEqual(await answer,{token:null,reason:'provider_unavailable'})
+  assert.equal(signal.aborted,true)
+ }finally{reply.resolve(claim)}
+ assert.deepEqual(ops.map(entry=>entry[0]),['claim'])
+})
+
+test('Original refresh still commits an exchange already underway when the scanner closes',async t=>{
+ const started=Promise.withResolvers(),reply=Promise.withResolvers(),parent=new AbortController()
+ const ops=fixture(t,{tokens:()=>{started.resolve();return reply.promise}})
+ const answer=resolveFor({},parent.signal)
+ try{
+  await started.promise
+  parent.abort()
+  reply.resolve(tokens)
+  assert.deepEqual(await answer,{token:rotatedToken,reason:null})
+ }finally{reply.resolve(tokens)}
+ assert.deepEqual(ops.map(entry=>entry[0]),['claim','refresh','commit','release'])
 })

@@ -23,7 +23,7 @@ const stillValid=(token:string|null,expires:number,margin=60)=>token!==null&&exp
  * Losers keep a still-valid token or fail closed until rotation is committed.
  */
 export async function resolveManagedWeeztixAccessToken(db:Db,eventId:string,workplaceId:string,
- connection:ScopedWeeztixConnection):Promise<TokenResolution>{
+ connection:ScopedWeeztixConnection,parent?:AbortSignal):Promise<TokenResolution>{
  const {config,ciphertext}=connection
  const current=usable(config.WEEZTIX_ACCESS_TOKEN)?config.WEEZTIX_ACCESS_TOKEN:null
  const expiryField=config.WEEZTIX_TOKEN_EXPIRES_AT
@@ -38,8 +38,8 @@ export async function resolveManagedWeeztixAccessToken(db:Db,eventId:string,work
  if(!canRefresh)return stillValid(current,expires)?{token:current,reason:null}:{token:null,reason:"provider_auth_expired"}
 
  let claimId:string|null=null
- try{claimId=await claimScopedWeeztixRefresh(db,eventId,workplaceId)}
- catch{return stillValid(current,expires,0)?{token:current,reason:null}:{token:null,reason:"provider_unavailable"}}
+ try{claimId=await withRequestDeadline(3500,signal=>claimScopedWeeztixRefresh(db,eventId,workplaceId,signal),parent)}
+ catch{return !parent?.aborted&&stillValid(current,expires,0)?{token:current,reason:null}:{token:null,reason:"provider_unavailable"}}
  if(!claimId){
   // A concurrent operator is already renewing. Never replay a refresh token.
   if(stillValid(current,expires))return {token:current,reason:null}
@@ -47,6 +47,8 @@ export async function resolveManagedWeeztixAccessToken(db:Db,eventId:string,work
  }
 
  try{
+  // Stop before provider rotation, but persist it if the rotation has started.
+  parent?.throwIfAborted()
   const tokens=await requestWeeztixOAuthTokens({
    grant_type:"refresh_token",refresh_token:config.WEEZTIX_REFRESH_TOKEN!,
    client_id:config.WEEZTIX_CLIENT_ID!,client_secret:config.WEEZTIX_CLIENT_SECRET!

@@ -68,7 +68,7 @@ async function scanForOperator(request:Request){
   if(managed.config.WEEZTIX_SCANNING_ENABLED!=="true"||
      managed.config.WEEZTIX_ACTIVE_EVENT_ID!==eventId)return fail("not_configured",503)
   try{
-   const resolved=await resolveManagedWeeztixAccessToken(db,eventId,workplaceId,managed)
+   const resolved=await resolveManagedWeeztixAccessToken(db,eventId,workplaceId,managed,request.signal)
    if(!resolved.token)return fail(resolved.reason||"provider_auth_expired",503)
    accessToken=resolved.token
   }catch{return fail("provider_unavailable",503)}

@@ -106,7 +106,9 @@ test("scoped AES credentials + vendor 204 admit; provider reject/404/429 fail cl
  }}
  const original=globalThis.fetch
  const statuses=[[204,200,"admitted",true],[400,409,"provider_rejected",false],
-  [404,404,"ticket_not_found",false],[429,503,"provider_busy",false]]
+  [403,403,"provider_denied",false],[404,404,"ticket_not_found",false],
+  [401,503,"provider_auth_expired",false],[429,503,"provider_busy",false],
+  [502,503,"provider_unavailable",false]]
  try{
   for(const [vendorStatus,status,code,ok] of statuses){
    globalThis.fetch=async(url,init)=>{
@@ -300,4 +302,104 @@ test("Worker entrance abandons a stalled provider response on operator cancellat
   late.resolve(new Response(null,{status:204}))
   assert.equal(mock.mock.callCount(),1)
  }finally{late.resolve(new Response(null,{status:204}))}
+})
+
+test("leaving the entrance screen before refresh is secured cannot start provider work",async t=>{
+ const config={WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",
+  WEEZTIX_ACCESS_TOKEN:"fixture-access-token",WEEZTIX_REFRESH_TOKEN:"fixture-refresh-token",
+  WEEZTIX_CLIENT_ID:"fixture-client",WEEZTIX_CLIENT_SECRET:"fixture-client-secret",
+  WEEZTIX_TOKEN_EXPIRES_AT:String(Math.floor(Date.now()/1000)+500)}
+ const ciphertext=await sealOAuthToken("weeztix",config,key)
+ const waiting=Promise.withResolvers(),reply=Promise.withResolvers(),parent=new AbortController(),calls=[]
+ const lease="33333333-3333-4333-8333-333333333333"
+ const db={rpc(name){
+  calls.push(name)
+  if(name==="upt_weeztix_scan_secrets")return Promise.resolve({data:{configured:true,ciphertext},error:null})
+  if(name==="upt_weeztix_release_refresh")return Promise.resolve({data:true,error:null})
+  assert.equal(name,"upt_weeztix_claim_refresh")
+  return {
+   then(ok,fail){waiting.resolve(undefined);return reply.promise.then(ok,fail)},
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(signal){waiting.resolve(signal);return reply.promise},
+  }
+ }}
+ const vendor=t.mock.method(globalThis,"fetch",async()=>new Response(null,{status:503}))
+ let returned=false
+ const answer=scanWeeztix(db,env,input,parent.signal).then(result=>{returned=true;return result})
+ const signal=await waiting.promise
+ parent.abort()
+ await new Promise(setImmediate)
+ const returnedBeforeLateReply=returned
+ reply.resolve({data:lease,error:null})
+ assert.deepEqual(await answer,{status:503,body:{ok:false,code:"provider_unavailable"}})
+ assert.equal(returnedBeforeLateReply,true)
+ assert.equal(signal?.aborted,true)
+ assert.equal(vendor.mock.callCount(),0)
+ assert.deepEqual(calls,["upt_weeztix_scan_secrets","upt_weeztix_claim_refresh"])
+})
+
+test("an already-started token rotation finishes once after closing scan without using the ticket",async t=>{
+ const cwd=Math.floor(Date.now()/1000)
+ const base={WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",
+  WEEZTIX_ACCESS_TOKEN:"fixture-access-token",WEEZTIX_REFRESH_TOKEN:"fixture-refresh-token",
+  WEEZTIX_CLIENT_ID:"fixture-client",WEEZTIX_CLIENT_SECRET:"fixture-client-secret",
+  WEEZTIX_TOKEN_EXPIRES_AT:String(cwd+500)}
+ const ciphertext=await sealOAuthToken("weeztix",base,key),lease="33333333-3333-4333-8333-333333333333"
+ const parent=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers(),calls=[]
+ const db={async rpc(name,args){
+  calls.push(name)
+  if(name==="upt_weeztix_scan_secrets")return {data:{configured:true,ciphertext},error:null}
+  if(name==="upt_weeztix_claim_refresh")return {data:lease,error:null}
+  assert.equal(args.p_claim_id,lease)
+  assert.equal(args.p_event_id,uid)
+  assert.equal(args.p_workplace_id,post)
+  if(name==="upt_weeztix_commit_refresh"){
+   assert.equal(args.p_previous_ciphertext,ciphertext)
+   assert.notEqual(args.p_new_ciphertext,ciphertext)
+  }else assert.equal(name,"upt_weeztix_release_refresh")
+  return {data:true,error:null}
+ }}
+ const vendor=t.mock.method(globalThis,"fetch",async url=>{
+  assert.equal(url,"https://auth.weeztix.com/tokens")
+  started.resolve()
+  return reply.promise
+ })
+ const result=scanWeeztix(db,env,input,parent.signal)
+ try{
+  await started.promise
+  parent.abort()
+  reply.resolve(Response.json({token_type:"Bearer",access_token:"fixture-next-access",refresh_token:"fixture-next-refresh",expires_in:3600}))
+  assert.deepEqual(await result,{status:503,body:{ok:false,code:"provider_unavailable"}})
+  assert.equal(vendor.mock.callCount(),1)
+  assert.deepEqual(calls,["upt_weeztix_scan_secrets","upt_weeztix_claim_refresh","upt_weeztix_commit_refresh","upt_weeztix_release_refresh"])
+ }finally{reply.resolve(new Response(null,{status:503}));await result}
+})
+
+test("expired entrance credentials, busy rotation and unconfirmed provider renewal are distinct",async t=>{
+ const now=Math.floor(Date.now()/1000),lease="33333333-3333-4333-8333-333333333333"
+ const base={WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",
+  WEEZTIX_ACCESS_TOKEN:"fixture-access-token",WEEZTIX_CLIENT_ID:"fixture-client",
+  WEEZTIX_CLIENT_SECRET:"fixture-client-secret",WEEZTIX_TOKEN_EXPIRES_AT:String(now-5)}
+ for(const [mode,code,expected] of [
+  ["missing","provider_auth_expired",[]],["busy","provider_auth_refreshing",["upt_weeztix_claim_refresh"]],
+  ["renewal-failed","provider_auth_expired",["upt_weeztix_claim_refresh","upt_weeztix_release_refresh"]],
+ ]){
+  const ciphertext=await sealOAuthToken("weeztix",mode==="missing"?base:{...base,WEEZTIX_REFRESH_TOKEN:"fixture-refresh-token"},key),calls=[]
+  const db={async rpc(name){
+   calls.push(name)
+   if(name==="upt_weeztix_scan_secrets")return {data:{configured:true,ciphertext},error:null}
+   if(name==="upt_weeztix_claim_refresh")return {data:mode==="busy"?null:lease,error:null}
+   assert.equal(name,"upt_weeztix_release_refresh")
+   return {data:true,error:null}
+  }}
+  const vendor=t.mock.method(globalThis,"fetch",async url=>{
+   assert.equal(url,"https://auth.weeztix.com/tokens")
+   return new Response(null,{status:503})
+  })
+  try{
+   assert.deepEqual(await scanWeeztix(db,env,input),{status:503,body:{ok:false,code}})
+   assert.deepEqual(calls,["upt_weeztix_scan_secrets",...expected])
+   assert.equal(vendor.mock.callCount(),+(mode==="renewal-failed"))
+  }finally{vendor.mock.restore()}
+ }
 })

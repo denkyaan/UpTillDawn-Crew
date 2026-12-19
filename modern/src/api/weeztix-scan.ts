@@ -137,7 +137,7 @@ const usable=(token:unknown):token is string=>
  typeof token==="string"&&token.length>=10&&token.length<=4096&&
  !/[\u0000-\u001f\u007f]/.test(token)
 const storedExpiry=(raw:string|undefined)=>typeof raw==="string"&&/^[0-9]{10,13}$/.test(raw)?Number(raw):null
-async function resolveToken(db:RpcDb,scope:Scoped,eventId:string,workplaceId:string,key:string):
+async function resolveToken(db:RpcDb,scope:Scoped,eventId:string,workplaceId:string,key:string,parent?:AbortSignal):
  Promise<{token:string|null;code:ScanResult["code"]}>{
  const c=scope.config,expiryField=c.WEEZTIX_TOKEN_EXPIRES_AT,expires=storedExpiry(expiryField)
  const now=Math.floor(Date.now()/1000)
@@ -151,11 +151,16 @@ async function resolveToken(db:RpcDb,scope:Scoped,eventId:string,workplaceId:str
   code:"provider_auth_expired"}
  let lease:string|null=null
  try{
-  const {data,error}=await db.rpc("upt_weeztix_claim_refresh",{
-   p_event_id:eventId,p_workplace_id:workplaceId
-  })
+  const {data,error}=await withRequestDeadline(3500,signal=>{
+   const query=db.rpc("upt_weeztix_claim_refresh",{p_event_id:eventId,p_workplace_id:workplaceId})
+   const once=query.retry?.(false)??query
+   return once.abortSignal?.(signal)??once
+  },parent)
   if(error)return {token:null,code:"provider_unavailable"}
   lease=typeof data==="string"&&uuid.test(data)?data:null
+  // Before starting rotation we can safely stop. Once it starts, finish
+  // committing the replacement: cancelling then can lose the usable token.
+  parent?.throwIfAborted()
   if(!lease)return {token:current&&expires>now+60?current:null,
    code:"provider_auth_refreshing"}
   const rotated=await fetchTokens(c)
@@ -203,7 +208,7 @@ export async function scanWeeztix(db:RpcDb,env:ScannerBindings,input:ScanRequest
  if(!scoped.value)return result("not_configured",503)
  if(!validScopedConfiguration(scoped.value.config,input.eventId))
   return result("not_configured",503)
- const access=await resolveToken(db,scoped.value,input.eventId,input.workplaceId,key)
+ const access=await resolveToken(db,scoped.value,input.eventId,input.workplaceId,key,signal)
  if(signal?.aborted)return result("provider_unavailable",503)
  if(!access.token)return result(access.code,503)
  let response:Response

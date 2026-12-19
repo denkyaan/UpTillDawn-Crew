@@ -124,9 +124,12 @@ export async function getScopedWeeztixConnection(db:Db,eventId:string,workplaceI
 export async function getScopedWeeztixScanConfig(db:Db,eventId:string,workplaceId:string):Promise<IntegrationConfiguration|null>{
  return (await getScopedWeeztixConnection(db,eventId,workplaceId))?.config??null
 }
-export async function claimScopedWeeztixRefresh(db:Db,eventId:string,workplaceId:string):Promise<string|null>{
- const invoke=db.rpc.bind(db) as unknown as (name:string,args:Record<string,string>)=>Promise<RpcResponse>
- const {data,error}=await invoke("upt_weeztix_claim_refresh",{p_event_id:eventId,p_workplace_id:workplaceId})
+export async function claimScopedWeeztixRefresh(db:Db,eventId:string,workplaceId:string,signal?:AbortSignal):Promise<string|null>{
+ signal?.throwIfAborted()
+ const invoke=db.rpc.bind(db) as unknown as (name:string,args:Record<string,string>)=>IntegrationQuery
+ const query=invoke("upt_weeztix_claim_refresh",{p_event_id:eventId,p_workplace_id:workplaceId})
+ const once=query.retry?.(false)??query
+ const {data,error}=await (signal?once.abortSignal?.(signal)??once:once)
  if(error)throw Error("weeztix_refresh_unavailable")
  return typeof data==="string"&&/^[0-9a-f-]{36}$/i.test(data)?data:null
 }

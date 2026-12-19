@@ -160,3 +160,19 @@ test('the scoped fixture refresh records a claim and replaces an exact prior enc
  await assert.rejects(store.commitScopedWeeztixRefresh(rpcFixture(err).db,event,post,claim,previous,rotated),/weeztix_refresh_unavailable/)
  await assert.rejects(store.commitScopedWeeztixRefresh(rpcFixture().db,event,post,claim,previous,{}),/weeztix_invalid_rotation/)
 })
+
+test('signed scanner lease uses one abortable, scoped database attempt',async()=>{
+ const signal=new AbortController().signal
+ const seen=[]
+ const db={rpc(name,args){
+  seen.push([name,args])
+  return {retry(enabled){seen.push(['retry',enabled]);return this},abortSignal(transport){
+   seen.push(['signal',transport])
+   return Promise.resolve(ok(claim))
+  }}
+ }}
+ assert.equal(await store.claimScopedWeeztixRefresh(db,event,post,signal),claim)
+ assert.deepEqual(seen,[['upt_weeztix_claim_refresh',{p_event_id:event,p_workplace_id:post}],['retry',false],['signal',signal]])
+ await assert.rejects(store.claimScopedWeeztixRefresh(db,event,post,AbortSignal.abort()),{name:'AbortError'})
+ assert.equal(seen.length,3)
+})
