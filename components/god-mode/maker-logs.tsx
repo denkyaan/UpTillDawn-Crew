@@ -5,7 +5,7 @@ import {LANGUAGE_APPLIED_EVENT,initialUiLocale,parseUiLocale,type SupportedUiLoc
 import {isActionableMakerStatus,makerIncidentPrompt} from '@/lib/god-mode-error-triage'
 import {godReportHref} from '@/lib/god-mode-environments'
 import {parseGodLogSections,type GodLogSections} from '@/lib/god-log-snapshot'
-import {withRequestDeadline} from '@/lib/request-deadline'
+import {readGodObservabilityReply} from '@/lib/god-observability-log-read'
 
 type PlatformLog={timestamp:string;source:string;message:string}
 const EMPTY_PLATFORM_LOGS:PlatformLog[]=[]
@@ -44,17 +44,13 @@ const rowsMatch=(value:unknown,keys:readonly string[],dateKey:string):value is R
 
 const validPlatformLogs=(value:unknown):value is PlatformLog[]=>rowsMatch(value,['timestamp','source','message'],'timestamp')
 
-async function logPayload(response:Response,environment:'main'|'production'){
- if(!response.ok)throw Error('Logs unavailable')
- const json:unknown=await response.json()
- if(!record(json)||json.environment!==environment)throw Error('Unconfirmed log environment')
+async function readLogs(url:string,environment:'main'|'production',cancel:AbortSignal){
+ const result=await readGodObservabilityReply(url,{method:'GET'},cancel,25_000)
+ if(result.kind!=='data')throw Error('Logs unavailable')
+ const json=result.data
+ if(!record(json)||json.environment!==environment||'error' in json||'code' in json)
+  throw Error('Unconfirmed log receipt')
  return json.logs
-}
-
-function readLogs(url:string,environment:'main'|'production',cancel:AbortSignal){
- return withRequestDeadline(25_000,async signal=>logPayload(
-  await fetch(url,{signal,cache:'no-store'}),environment
- ),cancel)
 }
 
 const openIncident={
