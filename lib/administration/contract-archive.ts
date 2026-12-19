@@ -53,10 +53,10 @@ export async function readContractArchiveObject(
   return await withRequestDeadline(20_000,async signal=>{
    const result=await download(signal)
    signal.throwIfAborted()
-   if(result.error){
-    const error=result.error as {status?:unknown;statusCode?:unknown}
-    if(error.status===401||error.status===403||error.status===404||
-     (error.status===400&&(error.statusCode==="NoSuchKey"||error.statusCode==="AccessDenied")))throw new ContractArchiveReadMissing()
+   if(result?.error!==null){
+    const error=result?.error as {status?:unknown;statusCode?:unknown}|undefined
+    if(error?.status===401||error?.status===403||error?.status===404||
+     (error?.status===400&&(error.statusCode==="NoSuchKey"||error.statusCode==="AccessDenied")))throw new ContractArchiveReadMissing()
     throw new ContractArchiveReadUnavailable()
    }
    if(!result.data)throw new ContractArchiveReadUnavailable()

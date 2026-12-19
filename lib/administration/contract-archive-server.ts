@@ -38,14 +38,14 @@ export async function uploadContractArchive(input:{
  const path=contractArchivePath({...input,sha256})
  // The pinned storage SDK has no upload AbortSignal. Bound the wait and
  // leave a late upload unconfirmed; never start read-back or another upload.
- const {error}=await withRequestDeadline(30_000,()=>client.storage.from(CONTRACT_ARCHIVE_BUCKET).upload(path,bytes,{
+ const receipt=await withRequestDeadline(30_000,()=>client.storage.from(CONTRACT_ARCHIVE_BUCKET).upload(path,bytes,{
   contentType:kind==="evidence"?"application/json":"application/pdf",
   upsert:false,
   cacheControl:"0"
  })).catch(()=>{throw new Error("Contract archive upload failed")})
- if(error){
-  // Content-addressed archives are immutable. A concurrent retry may have
-  // already uploaded these exact bytes; never overwrite or trust an error alone.
+ if(receipt?.error!==null){
+  // An incomplete receipt is not a successful upload. A concurrent retry or
+  // lost reply may still leave these exact bytes stored; verify without rewriting.
   try{
    const existing=await downloadContractArchive(path,client)
    if(existing.byteLength!==bytes.byteLength||await digestHex(existing)!==sha256){

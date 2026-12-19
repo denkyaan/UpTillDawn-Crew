@@ -271,6 +271,46 @@ test('artist archive entry never confirms an upload that cannot be read back',as
  assert.equal(uploads.length,2)
 })
 
+test('an incomplete draft-upload receipt blocks the evidence write unless the draft is verified',async()=>{
+ const document=buildContractDocument(input)
+ const draftPath=contractArchivePath({documentType:'artist',documentId:id,version:3,kind:'draft',sha256:hash(pdf)})
+ for(const draftReceipt of [{data:{path:draftPath}},{error:false},{error:0},{error:''},null]){
+  const operations=[],blobs=new Map()
+  const client={storage:{from(){return {
+   async upload(path,bytes){
+    operations.push(['upload',path])
+    if(path===draftPath)return draftReceipt
+    blobs.set(path,new Blob([bytes]))
+    return {error:null}
+   },
+   async download(path){operations.push(['download',path]);return {data:blobs.get(path)??null,error:null}},
+  }}}}
+  const generate=()=>generateAndArchiveContract({document,client,documentType:'artist',documentId:id,version:3,
+   renderer:async()=>pdf,assertApprovedVersion:async()=>true})
+  await assert.rejects(generate(),/Contract archive upload failed/)
+  assert.deepEqual(operations,[['upload',draftPath],['download',draftPath]])
+  operations.length=0
+  blobs.set(draftPath,new Blob([pdf]))
+  const archived=await generate()
+  assert.deepEqual(operations,[['upload',draftPath],['download',draftPath],['upload',archived.manifestPath],
+   ['download',draftPath],['download',archived.manifestPath]])
+ }
+})
+
+test('contract downloads require explicit confirmation before consuming the body',async()=>{
+ const path=contractArchivePath({documentType:'artist',documentId:id,version:3,kind:'draft',sha256:hash(pdf)})
+ let bodies=0
+ const data={size:pdf.byteLength,async arrayBuffer(){bodies++;return pdf.buffer}}
+ for(const receipt of [{data},{data,error:false},{data,error:0},{data,error:''}]){
+  const client={storage:{from(){return {async download(){return receipt}}}}}
+  await assert.rejects(downloadContractArchive(path,client),ContractArchiveReadUnavailable)
+ }
+ assert.equal(bodies,0)
+ const client={storage:{from(){return {async download(){return {data,error:null}}}}}}
+ assert.deepEqual(await downloadContractArchive(path,client),pdf)
+ assert.equal(bodies,1)
+})
+
 test('signed artist-version confirmation uses the provided cancellation signal without retry',async()=>{
  const documentId='00000000-0000-4000-8000-000000000221'
  const identity={documentId,documentType:'artist',version:2,approvedAt:'2026-03-02T11:00:00Z'}
