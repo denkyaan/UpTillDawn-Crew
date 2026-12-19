@@ -358,7 +358,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
     {!inDedicatedPortal&&<div className="print:hidden"><AppSidebar {...navProps}/></div>}
     <div className="flex flex-1 flex-col overflow-hidden print:block print:overflow-visible">
-      <div className="print:hidden"><Topbar notificationMissed={notificationMissed} adminAiAction={adminAiAction} locale={uiLocale}/><QueueStatus/>{isAdmin&&!inDedicatedPortal&&<AdminContextBar/>}</div>
+      <div className="print:hidden"><Topbar notificationMissed={notificationMissed} adminAiAction={adminAiAction} locale={uiLocale}/><QueueStatus/>{isAdmin&&!inDedicatedPortal&&<AdminContextBar locale={uiLocale}/>}</div>
       <div id="app-scroll" className="flex-1 overflow-y-auto bg-background scroll-smooth print:overflow-visible">
         <main className="min-h-[calc(100dvh-theme(spacing.16)-theme(spacing.12))] pb-20 lg:pb-0 print:min-h-0 print:pb-0">
           {(workplaceContextPending||!currentVisible)&&!previewAll
