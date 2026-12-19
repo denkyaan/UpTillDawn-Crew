@@ -77,6 +77,8 @@ const fixtureApprovals=kind=>[
 const earlyReview={id:'5456fe82-5d28-430b-a0a2-b9745c756ca9',status:'pending',user_id:staff,shift_id:ownShift,
  work_session_id:ownSession,reason:'Synthetic Early',requested_start:'2026-12-05T05:10:00Z',
  scheduled_start:'2026-12-05T06:00:00Z',created_at:'2026-12-05T05:10:00Z',adjusted_start:null}
+const earlyOnly=process.env.UPT_OPERATIONS_EARLY_ONLY==='1'
+const earlyBefore=process.env.UPT_OPERATIONS_EARLY_BEFORE==='1'
 const earlyNotice={
  nl:'Vroegstarts konden niet worden geladen.',
  en:'Early starts could not be loaded.',
@@ -106,7 +108,8 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const before=process.env.UPT_OPERATIONS_WORK_BEFORE==='1'
  for(const [locale,[failed,retry]] of Object.entries(labels)){
-  await Promise.all(((before||liveBefore||alertsBefore||directoryBefore||initialBefore)?[false]:[false,true]).map(async mobile=>{
+  if(earlyBefore&&locale!=='nl')continue
+  await Promise.all(((before||liveBefore||alertsBefore||directoryBefore||initialBefore||earlyBefore)?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
@@ -130,6 +133,11 @@ try{
      if(key==='time_review_requests'&&loc.searchParams.get('status')==='eq.pending'){
       earlyReads++
       if(outage==='early-hang')return
+      if(outage==='early-null')return r.fulfill({status:200,json:null,headers})
+      if(outage==='early-envelope')return r.fulfill({status:200,json:{unexpected:true},headers})
+      if(outage==='early-invalid')return r.fulfill({status:200,json:[{...earlyReview,requested_start:'invalid time'}],headers})
+      if(outage==='early-duplicate')return r.fulfill({status:200,json:[earlyReview,earlyReview],headers})
+      if(outage==='early-empty')return r.fulfill({status:200,json:[],headers})
       if(outage==='early-error')return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
       if(outage==='early-ready')return r.fulfill({status:200,json:[earlyReview],headers})
      }
@@ -225,6 +233,58 @@ try{
     const target=origin+'/operations'+query
     const office=origin+'/portals/administration/modules/operations'+query
     const start=async path=>{await evidence?.start(page);await goto(path)}
+    const checkEarly=async()=>{
+     await page.clock.install()
+     for(const [earlyFailure,path] of [['early-hang',target],['early-error',office],['early-null',target],['early-envelope',office],['early-invalid',target],['early-duplicate',office]]){
+      if(earlyBefore&&earlyFailure!=='early-null')continue
+      outage=earlyFailure
+      const previousReads=earlyReads
+      const initial=page.waitForRequest(req=>req.url().includes('/rest/v1/time_review_requests')&&req.method()==='GET')
+      await goto(path)
+      await initial
+      for(let i=0;i<30&&earlyReads===previousReads;i++)await new Promise(r=>setTimeout(r,25))
+      assert.equal(earlyReads,previousReads+1)
+      if(earlyFailure==='early-hang')await page.clock.fastForward(8000)
+      if(earlyBefore){
+       await page.locator('#tijdcorrecties').waitFor()
+       await page.locator('section').filter({has:page.getByRole('heading',{name:'Tijdcorrectie — vroegstartcontrole',exact:true})}).getByRole('paragraph').waitFor()
+       assert.equal(await page.locator('[data-operations-read-retry="early-reviews"]').count(),0)
+       assert.deepEqual(changes,[])
+       console.log('REPRO: early-start list presents unconfirmed null as a confirmed empty list')
+       return
+      }
+      const panel=page.locator('[data-operations-read-retry="early-reviews"]')
+      const retryEarly=panel.getByRole('link',{name:retry,exact:true})
+      await panel.getByRole('status').filter({hasText:earlyNotice[locale]}).waitFor()
+      await page.locator('#tijdcorrecties').waitFor()
+      await page.locator('#excel-export').waitFor()
+      assert.equal(await panel.getByText('PRIVATE diagnostic').count(),0)
+      assert.equal(await page.locator('article').filter({hasText:'Synthetic Early'}).count(),0)
+      assert.equal(page.url(),path)
+      outage='early-ready'
+      await touch(retryEarly)
+      await page.locator('article').filter({hasText:'Synthetic Early'}).waitFor()
+      assert.equal(page.url(),path)
+      assert.equal(await panel.count(),0)
+      assert.equal(earlyReads,previousReads+2)
+      assert.deepEqual(changes,[])
+      console.log('PASS isolated early-start list recovery leaves other Operations controls open',earlyFailure,locale,mobile?'mobile':'desktop')
+     }
+     outage='early-empty'
+     await goto(office)
+     await page.locator('#tijdcorrecties').waitFor()
+     await page.locator('[data-early-start-reviews]').getByRole('paragraph').waitFor()
+     assert.equal(await page.url(),office)
+     assert.equal(await page.locator('[data-operations-read-retry="early-reviews"]').count(),0)
+     assert.equal(await page.locator('article').filter({hasText:'Synthetic Early'}).count(),0)
+     assert.deepEqual(changes,[])
+    }
+    if(earlyOnly){
+     await evidence?.start(page)
+     await checkEarly()
+     await evidence?.finish(page)
+     return
+    }
     if(workReadsOnly){
      for(const [failure,kind,path,actorRole] of [
       ['initial-events','operations',office,'admin'],
@@ -562,35 +622,7 @@ try{
      role='admin'
      if(approvalsOnly)return
     }
-    if(!before){
-     await page.clock.install()
-     for(const [earlyFailure,path] of [['early-hang',target],['early-error',office]]){
-      outage=earlyFailure
-      const previousReads=earlyReads
-      const initial=page.waitForRequest(req=>req.url().includes('/rest/v1/time_review_requests')&&req.method()==='GET')
-      await goto(path)
-      await initial
-      for(let i=0;i<30&&earlyReads===previousReads;i++)await new Promise(r=>setTimeout(r,25))
-      assert.equal(earlyReads,previousReads+1)
-      if(earlyFailure==='early-hang')await page.clock.fastForward(8000)
-      const panel=page.locator('[data-operations-read-retry="early-reviews"]')
-      const retryEarly=panel.getByRole('link',{name:retry,exact:true})
-      await panel.getByRole('status').filter({hasText:earlyNotice[locale]}).waitFor()
-      await page.locator('#tijdcorrecties').waitFor()
-      await page.locator('#excel-export').waitFor()
-      assert.equal(await panel.getByText('PRIVATE diagnostic').count(),0)
-      assert.equal(await page.locator('article').filter({hasText:'Synthetic Early'}).count(),0)
-      assert.equal(page.url(),path)
-      outage='early-ready'
-      await touch(retryEarly)
-      await page.locator('article').filter({hasText:'Synthetic Early'}).waitFor()
-      assert.equal(page.url(),path)
-      assert.equal(await panel.count(),0)
-      assert.equal(earlyReads,previousReads+2)
-      assert.deepEqual(changes,[])
-      console.log('PASS isolated early-start list recovery leaves other Operations controls open',earlyFailure,locale,mobile?'mobile':'desktop')
-     }
-    }
+    if(!before)await checkEarly()
     outage='events'
     await start(target)
     if(before){

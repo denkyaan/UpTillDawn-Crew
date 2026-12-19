@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation'
 import OperationsClient from './operations-client'
 import {operationsDestination,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
 import {pendingShiftReviews} from '@/lib/operations/pending-shift-review'
+import {confirmedEarlyStartReviews} from '@/lib/operations/early-start-review-list'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
@@ -246,7 +247,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const [timeReviews,operationalAlerts]=await Promise.all([
     isAdmin
       ? withRequestDeadline(7500,signal=>s.from('time_review_requests').select('*').eq('status','pending')
-        .order('created_at').abortSignal(signal)).catch(()=>null)
+        .order('created_at').retry(false).abortSignal(signal)).catch(()=>null)
       : Promise.resolve({data:[],error:null}),
     manager
       ? withRequestDeadline(3400,signal=>s.rpc('upt_operational_alerts').abortSignal(signal)).catch(()=>null)
@@ -254,7 +255,8 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   ])
 
   const alertsUnavailable=manager&&(Boolean(operationalAlerts?.error)||!Array.isArray(operationalAlerts?.data))
-  const timeReviewsUnavailable=!timeReviews||Boolean(timeReviews.error)
+  const confirmedTimeReviews=timeReviews&&!timeReviews.error?confirmedEarlyStartReviews(timeReviews.data):null
+  const timeReviewsUnavailable=confirmedTimeReviews===null
   const timeReviewRetryNotice={
     nl:'Vroegstarts konden niet worden geladen. De andere werkgegevens zijn wel beschikbaar.',
     en:'Early starts could not be loaded. Other work data is still available.',
@@ -435,7 +437,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     liveBreaks={liveBreaks}
     crewDirectory={crewDirectory}
     crewDirectoryUnavailable={crewDirectoryUnavailable}
-    timeReviews={timeReviewsUnavailable?null:(timeReviews?.data||[])}
+    timeReviews={confirmedTimeReviews}
     operationalAlerts={visibleOperationsAlerts(alertsUnavailable?[]:operationalAlerts?.data||[],isAdmin&&params.event&&candidateEventIds.includes(params.event)?params.event:null)}
     focusUserId={params.user||null}
     focusWorkplaceId={params.workplace||null}
