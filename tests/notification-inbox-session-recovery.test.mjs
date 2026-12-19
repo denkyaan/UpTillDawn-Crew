@@ -10,7 +10,7 @@ const user={id:'8bf9ce34-a2c7-4a1f-bfff-76b309e31be4'}
 const named={
  'crew-confirmation-form':['CrewConfirmationForm'],'notification-dismiss-button':['NotificationDismissButton'],
  'pending-submit-button':['PendingSubmitButton'],'notification-badge-sync':['NotificationBadgeSync'],
- 'notification-open-link':['NotificationOpenLink'],
+ 'notification-open-link':['NotificationOpenLink'],'notification-write-form':['NotificationWriteForm'],
 }
 const fixture={name:'inbox-session-fixture',setup(b){
  b.onResolve({filter:/^(next\/link|@\/lib\/(supabase\/crew-server|server-locale|actions\/uptilldawn)|@\/components\/.*)$/},args=>({path:args.path,namespace:'inbox-fixture'}))

@@ -51,16 +51,15 @@ test('browser session is verified by RLS, never by local JWT metadata or admin q
 })
 
 test('RLS data access and local-only cache are bounded and secure',()=>{
- const queries=read('modern/src/lib/queries.ts')
+ const staffTasks=read('components/crew/staff-tasks-client.tsx')
+ const chat=read('app/(app)/chat/page.tsx')
  const cache=read('modern/src/lib/local-cache.ts')
  const pwa=read('modern/public/sw.js')
- // Guard the remaining query paths rather than requiring an unused event reader.
- assert.match(queries,/from\("task_assignments"\)[\s\S]*?\.eq\("user_id",uid\)[^\n]*\n\s*\.limit\(100\)\.abortSignal\(signal\)/)
- assert.match(queries,/from\("chat_channels"\)[^\n]*\n[^\n]*\n\s*\.limit\(60\)\.abortSignal\(signal\)/)
+ assert.match(staffTasks,/from\("task_assignments"\)[^\n]*\.eq\("user_id",userId\)[^\n]*\.abortSignal\(signal\)/)
+ assert.match(chat,/from\('chat_channels'\)[^\n]*\.in\('kind',[^\n]*\.abortSignal\(chatSignal\)/)
  const finance=read('app/(app)/portals/administration/finance/page.tsx')
  assert.match(finance,/withRequestDeadline\(7500,[\s\S]*?\.rpc\('upt_administration_finance_summary'\)\.abortSignal\(signal\)/)
  assert.match(finance,/readFinanceLedgerSummary\(ledgerSummary\.data\):null\s+if\(!ledger\)return <main/)
- assert.doesNotMatch(queries,/upt_administration_finance_summary/)
  assert.match(cache,/uid\+":"\+kind/)
  assert.match(cache,/purgeSnapshotUser/)
  assert.match(cache,/type CacheKey="events"\|"tasks"\|"chat-list"/)

@@ -1,6 +1,7 @@
 import {CrewConfirmationForm} from '@/components/crew/crew-confirmation-form'
 import {confirmedPushUnreadCount} from "@/lib/push-security"
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
+import {NotificationWriteForm} from "@/components/notification-write-form"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {listPage} from "@/lib/list-query"
 import {confirmedNotificationInboxPage,confirmedNotificationInboxSample} from "@/lib/notification-inbox-read"
@@ -103,9 +104,9 @@ export default async function Page({searchParams}:{searchParams?:Promise<{page?:
       <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{labels.retry}</a>
     </div>}
     {!error&&<div className="flex flex-wrap justify-end gap-2">
-    {canMarkAllRead&&<form action={markAllNotificationsRead}>
+    {canMarkAllRead&&<NotificationWriteForm action={markAllNotificationsRead} locale={locale}>
       <PendingSubmitButton pendingLabel={labels.clearing} className="rounded-lg border px-4 py-2 text-sm font-semibold">{labels.clearAll}</PendingSubmitButton>
-    </form>}
+    </NotificationWriteForm>}
     {inboxHasRows&&<NotificationDismissButton action={markAllNotificationsRead} locale={locale}/>}
     </div>}
     {error ? null : !visibleRows?.length ? <p>{page>1?labels.emptyPage:selectedView==='unread'?labels.empty:translateRuntimeUi("Geen meldingen.",locale)}</p> : visibleRows.map(n => {

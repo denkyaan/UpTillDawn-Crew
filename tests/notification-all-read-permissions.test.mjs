@@ -21,7 +21,7 @@ test('bulk-read uses one database statement on the signed caller and fixed snaps
 })
 test('all inboxes keep refresh and require a second click before dismissing',()=>{
  for(const href of ['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications'])assert.ok(actions.includes("revalidatePath('"+href+"')"))
- assert.match(notification,/form action=\{markAllNotificationsRead\}/)
+ assert.match(notification,/NotificationWriteForm action=\{markAllNotificationsRead\} locale=\{locale\}/)
  assert.match(notification,/NotificationDismissButton.*id=\{n\.id\}/)
  assert.match(notification,/PendingSubmitButton/)
  for(const text of ['alle pagina’s','toutes les pages','all pages','alle Seiten'])assert.ok(notification.includes(text),text)

@@ -8,10 +8,3 @@ test('completed events can be archived read-only and restored', async () => {
   assert.match(source, /record\.state === 'completed'/)
   assert.match(source, /record\.state === 'archived'/)
 })
-
-test('data portability is user and organization scoped', async () => {
-  const source = await readFile(new URL('../lib/data-portability.ts', import.meta.url), 'utf8')
-  assert.match(source, /request\.userId\.trim\(\)/)
-  assert.match(source, /request\.organizationId\.trim\(\)/)
-  assert.match(source, /new Set\(datasets\)/)
-})

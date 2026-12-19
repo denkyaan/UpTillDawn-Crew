@@ -3,6 +3,7 @@
 import {type RefObject,useEffect,useRef,useState} from "react"
 import {useFormStatus} from "react-dom"
 import {PendingSubmitButton} from "@/components/ui/pending-submit-button"
+import {NotificationWriteForm} from "@/components/notification-write-form"
 
 const confirmation={nl:["Verwijderen bevestigen","Annuleren"],fr:["Confirmer la suppression","Annuler"],en:["Confirm removal","Cancel"],de:["Entfernen bestätigen","Abbrechen"]} as const
 
@@ -34,13 +35,13 @@ export function NotificationDismissButton({action,locale,id}:{action:(form:FormD
   setArmed(false)
  }
  if(!armed)return <button type="button" ref={trigger} className="rounded-lg border px-3 py-2 text-sm text-red-400" onClick={openConfirmation}>{id?t.one:t.all}</button>
- return <form action={action} className="flex flex-wrap gap-2" aria-label={id?t.askOne:t.askAll}>
+ return <NotificationWriteForm action={action} locale={locale} className="flex flex-wrap gap-2" label={id?t.askOne:t.askAll}>
   <span className="basis-full text-sm">{id?t.askOne:t.askAll}</span>
   <input type="hidden" name="notification_action" value={id?"dismiss_one":"dismiss_all"}/>
   <input type="hidden" name="confirm" value="yes"/>
   {id&&<input type="hidden" name="notification_id" value={id}/>}
   <NotificationDismissControls locale={locale} cancel={cancel} onCancel={cancelConfirmation}/>
- </form>
+ </NotificationWriteForm>
 }
 
 function NotificationDismissControls({locale,cancel,onCancel}:{locale:keyof typeof labels;cancel:RefObject<HTMLButtonElement|null>;onCancel:()=>void}){

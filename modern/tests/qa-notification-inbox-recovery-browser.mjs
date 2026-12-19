@@ -7,7 +7,7 @@ import {megaOperationsResponse} from '../src/api/native-mega-operations-actions.
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const verifyPayload=process.env.UPT_INBOX_INVALID_PAYLOADS_ONLY==='1'
-const verifyAdminPayload=verifyPayload&&process.env.UPT_INBOX_ADMINISTRATION==='1'
+const verifyAdministration=process.env.UPT_INBOX_ADMINISTRATION==='1'
 const verifyBulkTimeout=process.env.UPT_INBOX_BULK_TIMEOUT==='1'
 const verifySessionRecovery=process.env.UPT_INBOX_SESSION_RECOVERY==='1'
 const verifyBadgeFreshness=process.env.UPT_INBOX_BADGE_FRESHNESS==='1'
@@ -15,7 +15,7 @@ const verifyShellStorage=process.env.UPT_INBOX_SHELL_STORAGE==='1'
 const verifyPromotionLinks=process.env.UPT_INBOX_PROMOTION_LINKS==='1'
 const verifyStall=process.env.UPT_INBOX_STALLED_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_INBOX_STALLED_READS_BEFORE==='1'
-const port=verifyBadgeFreshness?55446:verifyShellStorage?55445:verifyPromotionLinks?55444:verifyAdminPayload?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+const port=verifyBadgeFreshness?55446:verifyShellStorage?55445:verifyPromotionLinks?55444:verifyAdministration?55443:55441, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
@@ -74,7 +74,7 @@ try{
     }
    })
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   const assignments=verifyAdminPayload?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
+   const assignments=verifyAdministration?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
     [{portal:'promotion',role:'promoter',approved:true,revoked_at:null},{portal:'events',role:'event_staff',approved:true,revoked_at:null}]
    let stage='list-error',listReads=0,samples=0,writes=0
    const pending=[], bulkRequests=[]
@@ -154,7 +154,7 @@ try{
     }
     if(loc.pathname==='/auth/v1/user'&&stage==='session-outage')return r.fulfill({status:503,json:dbFailure,headers})
     const json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
-     key==='upt_is_admin'?false:key==='upt_can_manage_administration'?verifyAdminPayload:key==='upt_my_portal_assignments'?assignments:
+     key==='upt_is_admin'?false:key==='upt_can_manage_administration'?verifyAdministration:key==='upt_my_portal_assignments'?assignments:
      key==='upt_notification_badge_count'&&stage==='badge-missing'?null:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     return r.fulfill({status:200,json,headers})
@@ -231,9 +231,9 @@ try{
     console.log('PASS promotion inbox opens known destinations in the same portal',locale,mobile?'mobile':'desktop')
     continue
    }
-   const paths=verifyAdminPayload?['/portals/administration/modules/notifications']:['/notifications','/portals/promotion/notifications']
+   const paths=verifyAdministration?['/portals/administration/modules/notifications']:['/notifications','/portals/promotion/notifications']
    for(const path of paths){
-    const url=origin+path+'?view=unread'
+    const url=origin+path+'?view=unread'+(verifyBulkTimeout?'&page=2':'')
     if(verifyBulkTimeout){
      for(const action of ['read_all','dismiss_all']){
       stage='bulk-row';bulkReceipt=null
@@ -243,16 +243,23 @@ try{
       await title.waitFor()
       const readsBefore=listReads, requestsBefore=bulkRequests.length
       const result=page.waitForResponse(resp=>resp.url()===origin+'/api/migration/actions')
-      if(action==='read_all')await click(inbox.getByRole('button',{name:readAllCopy[locale],exact:true}))
+      const writeButton=inbox.getByRole('button',{name:action==='read_all'?readAllCopy[locale]:confirmCopy[locale],exact:true})
+      if(action==='read_all')await click(writeButton)
       else{
        await click(remove)
-       await click(inbox.getByRole('button',{name:confirmCopy[locale],exact:true}))
+       await click(writeButton)
       }
       const response=await result
       assert.equal(response.status(),503)
       assert.equal((await response.json()).code,'notification_inbox_write_unconfirmed')
-      const safeRetry=page.locator('[data-app-error]').getByRole('button',{name:retryLabel,exact:true})
-      await safeRetry.waitFor()
+      const safeRetry=inbox.getByRole('link',{name:retryLabel,exact:true})
+      await safeRetry.waitFor({timeout:2000})
+      await title.waitFor()
+      assert.equal(await page.locator('[data-app-error]').count(),0)
+      assert.equal(await safeRetry.getAttribute('href'),'')
+      assert.equal(await writeButton.isDisabled(),true)
+      assert.equal(await safeRetry.evaluate(link=>link===document.activeElement),true)
+      assert.equal(await inbox.getByRole('alert').count(),1)
       assert.equal(listReads,readsBefore)
       assert.deepEqual(bulkRequests.slice(requestsBefore),[{p_action:action}])
       const reread=page.waitForResponse(resp=>{
@@ -423,8 +430,10 @@ try{
      const failed=page.waitForResponse(r=>r.url()===origin+'/api/migration/actions')
      await submit()
      assert.equal((await failed).status(),422)
-     const retryAction=page.locator('[data-app-error]').getByRole('button',{name:retryLabel,exact:true})
+     const retryAction=inbox.getByRole('link',{name:retryLabel,exact:true})
      await retryAction.waitFor()
+     await title.waitFor()
+     assert.equal(await page.locator('[data-app-error]').count(),0)
      assert.equal(listReads,readsBefore,'Unconfirmed update must not refresh as success')
      assert.deepEqual(bulkRequests.slice(calls),[{p_action:action}])
      await click(retryAction)

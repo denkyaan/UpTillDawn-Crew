@@ -1,4 +1,3 @@
-import type {ChatRow} from "../lib/queries"
 import type {Locale} from "./i18n"
 
 // The standard room identifiers are stored in Dutch. Translate labels only;
@@ -13,7 +12,7 @@ export function channelTitle(name:string,locale:Locale):string{
   rooms[name as keyof typeof rooms][locale]:name
 }
 export type ChatScope="events"|"promotion"
-export function visibleChatChannels<T extends Pick<ChatRow,"name"|"kind">>(
+export function visibleChatChannels<T extends {name:string;kind:string}>(
  rows:readonly T[],scope:ChatScope
 ):T[]{
  // Server PostgREST RLS remains the authority for all rows, messages, reads

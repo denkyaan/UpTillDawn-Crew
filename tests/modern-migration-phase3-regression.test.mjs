@@ -9,7 +9,6 @@ test('retired task writes stay disabled by default; routed task writes use owner
  const tasks=read('components/crew/task-controls.tsx')
  const staff=read('components/crew/staff-tasks-client.tsx')
  const page=read('app/(app)/tasks/page.tsx')
- const queries=read('modern/src/lib/queries.ts')
  assert.ok(actions.includes('VITE_MIGRATION_ALLOW_WRITES==="true"'))
  assert.ok(actions.includes('rpc("upt_current_session_context")'))
  assert.ok(actions.includes('identity.id!==session.user.id'))
@@ -24,7 +23,7 @@ test('retired task writes stay disabled by default; routed task writes use owner
  assert.match(tasks,/operationalWriteOutcome\(response,id\)/)
  assert.match(tasks,/\.retry\(false\)\.abortSignal\(signal\)/)
  assert.doesNotMatch(tasks,/\.from\(['"]task_assignments/)
- assert.ok(queries.includes('select("id,status,confirmed_at,tasks(id,title,description,event_id)")'))
+ assert.ok(staff.includes('select("id,user_id,portal_scope,status,confirmed_at,tasks(id,title,description,event_id,workplace_id)")'))
 })
 
 test('routed chat uses signed channel-scoped bounded reads and scoped subscription cleanup',()=>{
