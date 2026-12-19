@@ -55,6 +55,7 @@ const files=[
   'modern/tests/qa-general-help-navigation-browser.mjs',
   'modern/tests/qa-timesheet-event-scope-browser.mjs',
   'modern/tests/qa-time-records-pagination-browser.mjs',
+  'modern/tests/qa-audit-log-recovery-browser.mjs',
   'modern/tests/qa-admin-rosters-timesheets-browser.mjs',
   'modern/tests/qa-admin-finance-workspace-browser.mjs',
   'modern/tests/qa-finance-local-ocr-timeout-browser.mjs',
