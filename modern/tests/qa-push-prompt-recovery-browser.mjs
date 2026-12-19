@@ -79,8 +79,8 @@ try{
    },scenario)
    await page.route('**/*',r=>{
     const href=r.request().url()
-    if(href===url+'fixture.js')return r.fulfill({contentType:'application/javascript',body:Buffer.from(bundle.contents)})
-    if(href===url)return r.fulfill({contentType:'text/html',body:`<!doctype html><html lang="${locale}"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>`})
+    if(href===url+'fixture.js')return r.fulfill({contentType:'application/javascript; charset=utf-8',body:Buffer.from(bundle.contents)})
+    if(href===url)return r.fulfill({contentType:'text/html; charset=utf-8',body:`<!doctype html><html lang="${locale}"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>`})
     if(href===url+'favicon.ico')return r.fulfill({status:204})
     unexpected.push(href)
     return r.abort()
