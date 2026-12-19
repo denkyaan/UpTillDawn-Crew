@@ -92,6 +92,8 @@ const ROWS:Record<string,Row>={
   "Makeractie is te groot.":{fr:"L’action du créateur est trop volumineuse.",en:"Maker action is too large.",de:"Maker-Aktion ist zu groß."},
   "Foutrapport niet beschikbaar voor verwerking.":{fr:"Le rapport d’erreur n’est pas disponible pour traitement.",en:"The error report is not available for processing.",de:"Der Fehlerbericht ist nicht zur Verarbeitung verfügbar."},
   "ACCOUNT GEBLOKKEERD":{fr:"COMPTE BLOQUÉ",en:"ACCOUNT BLOCKED",de:"KONTO GESPERRT"},
+  "Duid aan of dit account geblokkeerd moet zijn.":{fr:"Indiquez si ce compte doit être bloqué.",en:"Choose whether this account should be blocked.",de:"Wähle aus, ob dieses Konto gesperrt werden soll."},
+  "Blokkeerstatus niet opgeslagen.":{fr:"Le statut de blocage n’a pas été enregistré.",en:"The account block status was not saved.",de:"Der Sperrstatus des Kontos wurde nicht gespeichert."},
   "Je kunt je eigen account niet blokkeren.":{fr:"Vous ne pouvez pas bloquer votre propre compte.",en:"You cannot block your own account.",de:"Du kannst dein eigenes Konto nicht sperren."},
   "De maker van de app kan niet worden geblokkeerd.":{fr:"Le créateur de l’application ne peut pas être bloqué.",en:"The app maker cannot be blocked.",de:"Der App-Ersteller kann nicht gesperrt werden."},
   "Alleen admin kan standaardwerkplekken beheren.":{fr:"Seul un admin peut gérer les postes standard.",en:"Only an admin can manage standard workplaces.",de:"Nur ein Admin kann Standardarbeitsplätze verwalten."},

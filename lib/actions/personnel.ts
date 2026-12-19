@@ -3,6 +3,7 @@ import { revalidatePath } from '@/lib/save-success'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
 import { humanizeAppError } from '@/lib/client-error-message'
+import { confirmCrewAction } from '@/lib/crew/crew-confirmation-receipt'
 const uuid=z.string().uuid()
 async function verifiedPersonnelAdmin(){
  const s=await createClient()
@@ -37,10 +38,13 @@ export async function setPersonnelBlock(fd:FormData){
  const {s,user}=await verifiedPersonnelAdmin()
  const target=uuid.parse(fd.get('user_id')).toLowerCase()
  if(target===user.id)throw new Error('Je kunt je eigen account niet blokkeren.')
- const blocked=z.enum(['true','false']).parse(fd.get('blocked'))==='true'
+ const selection=fd.getAll('blocked')
+ if(selection.length!==1)throw new Error('Duid aan of dit account geblokkeerd moet zijn.')
+ const blocked=z.enum(['true','false']).parse(selection[0])==='true'
  const reason=String(fd.get('reason')||'').trim().slice(0,1000)||undefined
- const {error}=await s.rpc('upt_admin_set_personnel_block',{p_user:target,p_blocked:blocked,p_reason:reason})
- if(error)throw new Error(humanizeAppError(error))
+ const confirmed=await confirmCrewAction('upt_admin_set_personnel_block',signal=>
+  s.rpc('upt_admin_set_personnel_block',{p_user:target,p_blocked:blocked,p_reason:reason}).retry(false).abortSignal(signal))
+ if(!confirmed)throw new Error('Blokkeerstatus niet opgeslagen.')
  await revalidatePath('/personnel');await revalidatePath('/crew');await revalidatePath('/');await revalidatePath('/events');await revalidatePath('/shifts');await revalidatePath('/workplaces')
 }
 

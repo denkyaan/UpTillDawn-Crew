@@ -41,6 +41,14 @@ function fixture(t,opts={}){
      Promise.resolve(opts.onboarding??{data:null,error:null})
     return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
    }
+   if(name==='upt_admin_set_personnel_block'){
+    assert.equal(args.p_user,target)
+    const result=Object.hasOwn(opts,'block')?opts.block:{data:null,error:null}
+    return Object.assign(result instanceof Error?Promise.reject(result):Promise.resolve(result),{
+     retry(value){assert.equal(value,false);return this},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+    })
+   }
    if(name==='upt_admin_set_account'&&args.p_role==='__delete__')return Promise.resolve(opts.deletion??{data:null,error:null})
    return Promise.resolve({data:null,error:null})
   },
@@ -104,4 +112,18 @@ test('onboarding does not refresh or replay when the saved step is unconfirmed',
  const confirmed=fixture(t)
  await completeEventOnboardingStep(fd)
  assert.deepEqual(confirmed,[['rpc','upt_is_approved'],['rpc','upt_complete_event_onboarding_step'],['refresh','/onboarding'],['refresh','/events']])
+})
+
+test('a personnel block action with an unclear receipt never reports success or refreshes',async t=>{
+ for(const block of [{data:[],error:null},{data:null},{error:null},Error('connection closed')]){
+  const log=fixture(t,{block})
+  await assert.rejects(setPersonnelBlock(fd),{name:'CrewConfirmationUnconfirmed'})
+  assert.deepEqual(log,[['rpc','upt_is_admin'],['rpc','upt_admin_set_personnel_block']])
+ }
+ const refused=fixture(t,{block:{data:null,error:{code:'P0001',message:'fixture denied'}}})
+ await assert.rejects(setPersonnelBlock(fd),/niet opgeslagen/)
+ assert.deepEqual(refused,[['rpc','upt_is_admin'],['rpc','upt_admin_set_personnel_block']])
+ const confirmed=fixture(t)
+ await setPersonnelBlock(fd)
+ assert.ok(confirmed.some(x=>x[0]==='refresh'))
 })

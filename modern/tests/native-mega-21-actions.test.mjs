@@ -99,6 +99,13 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
      return {abortSignal(signal){roleSignals.push(signal);return new Promise(()=>{})}}
     }}
    }
+   if(name==="upt_admin_set_personnel_block"){
+    const reply=Object.hasOwn(rpcResults,name)?rpcResults[name]:{data:null,error}
+    return Object.assign(reply instanceof Error?Promise.reject(reply):Promise.resolve(reply),{
+     retry(value){assert.equal(value,false);return this},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+    })
+   }
    if(name==="upt_create_qr_resource"){
     const reply=Object.hasOwn(rpcResults,name)?rpcResults[name]:{data:"a".repeat(20),error}
     return {retry(enabled){
@@ -809,4 +816,25 @@ test("signed role-save disconnect yields an unconfirmed receipt and never repeat
  assert.equal(body.redirect,undefined)
  assert.equal(roleSignals[0].aborted,true)
  assert.equal(calls.filter(x=>x[0]==="rpc"&&x[1]===rpc).length,1)
+})
+
+test("personnel block honors only explicit UI choices and exactly confirmed receipts",async()=>{
+ const mutation="upt_admin_set_personnel_block", name="personnel.ts#setPersonnelBlock"
+ for(const fields of [{user_id:target},{user_id:target,blocked:"unknown"},{user_id:target,blocked:["true","false"]}]){
+  const synthetic=fixture()
+  const response=await megaPeopleResponse(request(name,fields),synthetic.db,id(name))
+  assert.equal(response.status,422)
+  assert.ok(!synthetic.calls.some(call=>call[1]===mutation))
+ }
+ for(const receipt of [{data:[],error:null},{error:null},Error("lost confirmation")]){
+  const synthetic=fixture({rpcResults:{[mutation]:receipt}})
+  const response=await megaPeopleResponse(request(name,{user_id:target,blocked:"true"}),synthetic.db,id(name))
+  assert.equal(response.status,409)
+  assert.equal((await response.json()).code,"crew_confirmation_unconfirmed")
+  assert.equal(synthetic.calls.filter(call=>call[1]===mutation).length,1)
+ }
+ const confirmed=fixture()
+ const response=await megaPeopleResponse(request(name,{user_id:target,blocked:"false"}),confirmed.db,id(name))
+ assert.equal(response.status,200)
+ assert.equal(confirmed.calls.find(call=>call[1]===mutation)[2].p_blocked,false)
 })

@@ -1,3 +1,4 @@
+import {confirmCrewAction,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from '../../../lib/crew/crew-confirmation-receipt.ts'
 import {withRequestDeadline} from '../../../lib/request-deadline.ts'
 import {portalRoleWriteReceipt} from '../../../lib/portal-role-write-receipt.ts'
 // Wave seven A: eleven exact original crew-account/promotion/receipt actions.
@@ -209,12 +210,22 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
    case "setPersonnelBlock":{
     const target=uuid(fd.get("user_id"))
     if(target===actor.id)throw Error("No self block")
+    const selection=fd.getAll("blocked")
+    if(selection.length!==1)return failure(422,"action_failed")
+    const blocked=z.enum(["true","false"]).parse(selection[0])==="true"
     if(!await approvedAdmin(client,actor))return failure(422,"action_failed")
-    const {error}=await client.rpc("upt_admin_set_personnel_block",{
-     p_user:target,p_blocked:fd.get("blocked")==="true",
-     p_reason:option(fd,"reason",1000)
-    })
-    if(error)throw Error("Block mutation denied")
+    const confirmed=await confirmCrewAction("upt_admin_set_personnel_block",signal=>{
+     const query=client.rpc("upt_admin_set_personnel_block",{
+      p_user:target,p_blocked:blocked,p_reason:option(fd,"reason",1000)
+     })
+     const transport=query as typeof query&{
+      retry?:(enabled:boolean)=>typeof query
+      abortSignal?:(abort:AbortSignal)=>typeof query
+     }
+     const once=(transport.retry?.(false)??transport) as typeof transport
+     return once.abortSignal?.(signal)??once
+    },req.signal)
+    if(!confirmed)throw Error("Block mutation denied")
     return done()
    }
    case "setPersonnelRole":{
@@ -261,7 +272,8 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
    }
   }
   return failure(404,"unknown_action")
- }catch{
+ }catch(error){
+  if(error instanceof CrewConfirmationUnconfirmed)return crewConfirmationUnconfirmedResponse(req)
   if(["createPromotionTask","assignGeneralPromotionTask","editPromotionTask","removeGeneralPromotionAssignment"].includes(id))
    return promotionReturn(fd,"invalid")
   return failure(422,"action_failed")
