@@ -64,16 +64,45 @@ export async function observeOwnWorkplaceAssignments<S,R>(
 }
 const uuid=(value:unknown):value is string=>typeof value==='string'&&
  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)&&value!=='00000000-0000-0000-0000-000000000000'
-/** Each workplace read has its own outcome: one unavailable member list
- * cannot discard verified planning or member lists for other workplaces. */
-export async function observeResponsibleWorkplaceMembers<T>(
+function observePlanningRows<T>(load:(signal:AbortSignal)=>PromiseLike<CandidateReply<T>>,
+ keyOf:(row:unknown)=>string|null,timeoutMs:number){
+ return withRequestDeadline(timeoutMs,load).then(r=>confirmedRows(r.data,r.error,keyOf)).catch(()=>null)
+}
+
+/** A workplace with an unavailable member list must not block other workplaces. */
+export function observeResponsibleWorkplaceMembers<T>(
  load:(signal:AbortSignal)=>PromiseLike<CandidateReply<T>>,timeoutMs=3500,
-):Promise<T[]|null>{
- try{
-  const {data,error}=await withRequestDeadline(timeoutMs,load)
-  return confirmedRows(data,error,row=>rowRecord(row)&&uuid(row.id)&&
-   (row.full_name===null||typeof row.full_name==='string')?row.id.toLowerCase():null)
- }catch{return null}
+){
+ return observePlanningRows(load,row=>rowRecord(row)&&uuid(row.id)&&
+  (row.full_name===null||typeof row.full_name==='string')?row.id.toLowerCase():null,timeoutMs)
+}
+
+const orderedInstants=(start:unknown,end:unknown)=>instant(start)&&instant(end)&&Date.parse(start)<Date.parse(end)
+const nullableText=(value:unknown)=>value==null||typeof value==='string'
+const nullableUuid=(value:unknown)=>value==null||uuid(value)
+export async function observeShiftChangeLists<R,S>(
+ requests:(signal:AbortSignal)=>PromiseLike<CandidateReply<R>>,
+ claims:(signal:AbortSignal)=>PromiseLike<CandidateReply<S>>,
+ timeoutMs=3500,
+){
+ const [requestRows,claimRows]=await Promise.all([
+  observePlanningRows(requests,row=>rowRecord(row)&&uuid(row.id)&&uuid(row.shift_id)&&uuid(row.requester_id)&&
+   (row.type==='replacement'||row.type==='swap'||row.type==='claim-open-shift')&&
+   (row.status==='pending'||row.status==='approved'||row.status==='rejected'||row.status==='cancelled')&&
+   (row.replacement_response==='pending'||row.replacement_response==='accepted'||row.replacement_response==='declined'||row.replacement_response==='not-required')&&
+   orderedInstants(row.source_scheduled_start,row.source_scheduled_end)&&
+   typeof row.source_role_name==='string'&&typeof row.source_workplace_name==='string'&&
+   typeof row.reason==='string'&&typeof row.is_stale==='boolean'&&nullableUuid(row.target_shift_id)&&nullableUuid(row.replacement_user_id)&&
+   nullableText(row.requester_name)&&nullableText(row.replacement_name)&&nullableText(row.decision_reason)&&
+   nullableText(row.target_role_name)&&nullableText(row.target_workplace_name)&&
+   (row.target_scheduled_start==null&&row.target_scheduled_end==null||orderedInstants(row.target_scheduled_start,row.target_scheduled_end))
+    ?row.id.toLowerCase():null,timeoutMs),
+  observePlanningRows(claims,row=>rowRecord(row)&&uuid(row.shift_id)&&identifier(row.event_name)&&
+   identifier(row.workplace_name)&&typeof row.role_name==='string'&&
+   (row.shift_kind==='setup'||row.shift_kind==='event'||row.shift_kind==='breakdown')&&
+   orderedInstants(row.scheduled_start,row.scheduled_end)?row.shift_id.toLowerCase():null,timeoutMs),
+ ])
+ return {requestRows,claimRows}
 }
 
 const byCandidate=(row:unknown,actor:string):row is Record<string,unknown>&{user_id:string}=>

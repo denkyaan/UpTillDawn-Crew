@@ -58,6 +58,10 @@ const decisionOnly=process.env.UPT_SHIFT_DECISION_ONLY==='1'
 const profileOnly=process.env.UPT_WORKPLACE_PROFILE_MISSING_ONLY==='1'
 const scopeOnly=profileOnly||process.env.UPT_WORKPLACE_OWN_SCOPE_ONLY==='1'
 const scopeBefore=scopeOnly&&process.env.UPT_WORKPLACE_OWN_SCOPE_BEFORE==='1'
+const changeListsOnly=process.env.UPT_SHIFT_CHANGE_LISTS_ONLY==='1'
+const changeListsBefore=process.env.UPT_SHIFT_CHANGE_LISTS_BEFORE==='1'
+const claimFixture={shift_id:'635fed14-00f9-4add-ae55-000000000022',event_id:event.id,event_name:event.name,workplace_id:work.id,workplace_name:work.name,
+ role_name:'Confirmed claim shift',shift_kind:'event',scheduled_start:shift.scheduled_start,scheduled_end:shift.scheduled_end}
 const candidatesOnly=process.env.UPT_SHIFT_CANDIDATES_ONLY==='1'
 const swapId='635fed14-00f9-4add-ae55-000000000010'
 const validSwap={target_shift_id:swapId,user_id:candidateId,full_name:'Future cover fixture',
@@ -72,7 +76,7 @@ const decisionLabels={
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,[title,retry,staffingWarning]] of Object.entries(copy))for(const mobile of [false,true]){
- if((scopeBefore||memberBefore)&&(locale!=='nl'||mobile))continue
+ if((scopeBefore||memberBefore||changeListsBefore)&&(locale!=='nl'||mobile))continue
  const ctx=await browser.newContext({locale,timezoneId:mobile?'America/New_York':'Pacific/Honolulu',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -156,6 +160,12 @@ try{
     if(stage==='malformed-members')return r.fulfill({status:200,json:[{id:actorId,full_name:'Unconfirmed member'},null],headers})
     if(stage==='empty-members')return r.fulfill({status:200,json:[],headers})
    }
+   if(changeListsOnly&&stage==='invalid-shift-requests'&&key==='upt_shift_change_requests')
+    return r.fulfill({status:200,json:[fixtureRequest,null],headers})
+   if(changeListsOnly&&stage==='stall-open-shifts'&&key==='upt_claimable_shifts'){
+    await new Promise(resolve=>releaseMember.add(resolve))
+    return r.fulfill({status:200,json:[claimFixture],headers}).catch(()=>{})
+   }
    const mode=isAdmin?'admin':isResponsible?'responsible_lead':'staff'
    let json=key==='upt_current_session_context'?[{...profile,role:mode,effective_role:mode}]:loc.pathname==='/auth/v1/user'?actor:
     key==='upt_is_admin'||key==='upt_can_manage_administration'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
@@ -163,6 +173,7 @@ try{
     key==='events'?[event]:key==='workplaces'?(memberOnly?[work,siblingWork]:[work]):key==='shifts'?(memberOnly?[shift,siblingShift]:[shift,historicalShift]):
     key==='responsible_assignments'&&healthyResponsible?(memberOnly?[responsible,{...responsible,workplace_id:siblingPost}]:[responsible]):
     key==='upt_visible_operational_profiles'||key==='upt_responsible_event_members'?[{id:actorId,full_name:profile.full_name,role:mode}]:key==='upt_shift_change_requests'?[fixtureRequest]:
+    key==='upt_claimable_shifts'&&changeListsOnly?[claimFixture]:
     key==='upt_swap_candidates'&&candidatesOnly?[validSwap]:
     key==='upt_shift_change_candidates'&&r.request().postDataJSON().p_shift===shiftId?[{user_id:candidateId,full_name:'Future cover fixture'}]:[]
    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
@@ -174,6 +185,51 @@ try{
   const shiftHours=async()=>{
    const rows=await page.locator('article').filter({hasText:'Fixture shift'}).allTextContents()
    return new Set(rows.flatMap(text=>[...text.matchAll(/\b(\d{2}):00:00\b/g)].map(([,hour])=>hour)))
+  }
+
+  if(changeListsOnly){
+   const warning=page.locator('[data-shift-change-load-failure]')
+   const reload=warning.getByRole('link',{name:retry,exact:true})
+   const ownCandidate=page.locator('select[name="replacement_user_id"] option[value="'+candidateId+'"]')
+   const claim=page.locator('input[name="shift_id"][value="'+claimFixture.shift_id+'"]')
+   const selected=page.locator('article').filter({has:page.locator('[data-workplace-name]').getByText(work.name,{exact:true})})
+   try{
+    stage='stall-open-shifts'
+    await evidence?.start(page)
+    await page.goto(url,{waitUntil:'domcontentloaded'})
+    if(changeListsBefore){
+     await page.waitForTimeout(4600)
+     assert.equal(releaseMember.size,1)
+     assert.equal(await selected.locator('[data-workplace-capacity]').count(),0)
+     assert.equal(await warning.count(),0)
+     console.log('REPRO held claimable shift list hides otherwise confirmed planning and requests')
+     continue
+    }
+    await warning.getByText(title,{exact:true}).waitFor()
+    await selected.locator('[data-workplace-capacity]').waitFor()
+    await verified.waitFor({state:'attached'})
+    assert.equal(await claim.count(),0)
+    for(const release of releaseMember)release()
+    stage='invalid-shift-requests'
+    const candidatesBefore=candidateReads.length
+    await(mobile?reload.tap():reload.click())
+    await reload.waitFor()
+    await claim.waitFor({state:'attached'})
+    assert.equal(await verified.count(),0)
+    assert.equal(await ownCandidate.count(),0)
+    assert.equal(candidateReads.length,candidatesBefore,'dependent candidate lookups need confirmed request history')
+    stage=''
+    await(mobile?reload.tap():reload.click())
+    await verified.waitFor({state:'attached'})
+    await ownCandidate.waitFor({state:'attached'})
+    await claim.waitFor({state:'attached'})
+    assert.equal(await warning.count(),0)
+    assert.equal(page.url(),url)
+    assert.equal(writes,0)
+    await evidence?.finish(page)
+    console.log('PASS shift change lists fail independently and recover on the same route',locale,mobile?'mobile':'desktop')
+   }finally{for(const release of releaseMember)release()}
+   continue
   }
 
   if(memberOnly){

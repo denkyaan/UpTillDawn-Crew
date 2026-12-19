@@ -1,4 +1,4 @@
-import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeResponsibleWorkplaceMembers,observeShiftCandidates} from '@/lib/crew/planning-staffing-read'
+import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeResponsibleWorkplaceMembers,observeShiftCandidates,observeShiftChangeLists} from '@/lib/crew/planning-staffing-read'
 import {ownWorkplaceRetryCopy} from '@/lib/crew/own-workplace-read-state'
 import {confirmedOperationalProfiles} from '@/lib/crew/operational-profile-read'
 import {confirmedInactiveWorkplaces} from '@/lib/crew/inactive-workplace-read'
@@ -402,14 +402,12 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     }
   }
 
-  const [{data:shiftChangeRows,error:shiftChangeRowsError},{data:claimableRows,error:claimableRowsError}]=await Promise.all([
-    s.rpc('upt_shift_change_requests'),
-    isAdmin?Promise.resolve({data:[],error:null}):s.rpc('upt_claimable_shifts'),
-  ])
-  const shiftRequestsLoaded=!shiftChangeRowsError&&Array.isArray(shiftChangeRows)
-  const claimableShiftsLoaded=!claimableRowsError&&Array.isArray(claimableRows)
-  shiftChangeError=!shiftRequestsLoaded||!claimableShiftsLoaded
-  shiftChangeRequests=(shiftRequestsLoaded?shiftChangeRows:[]).map(row=>({
+  const {requestRows:shiftChangeRows,claimRows:claimableRows}=await observeShiftChangeLists(
+    signal=>requestQueryOnce(s.rpc('upt_shift_change_requests'),signal),
+    signal=>isAdmin?Promise.resolve({data:[],error:null}):requestQueryOnce(s.rpc('upt_claimable_shifts'),signal),
+  )
+  shiftChangeError=shiftChangeRows===null||claimableRows===null
+  shiftChangeRequests=(shiftChangeRows||[]).map(row=>({
     id:row.id,
     type:row.type==='swap'?'swap':row.type==='claim-open-shift'?'claim-open-shift':'replacement',
     shiftId:row.shift_id,
@@ -432,7 +430,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     targetWorkplaceName:row.target_workplace_name||null,
     isStale:row.is_stale,
   }))
-  claimableShifts=(claimableShiftsLoaded?claimableRows:[]).map(row=>({
+  claimableShifts=(claimableRows||[]).map(row=>({
     shiftId:row.shift_id,
     eventName:row.event_name,
     workplaceName:row.workplace_name,
@@ -442,8 +440,9 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     scheduledEnd:row.scheduled_end,
   }))
 
-  if(!isAdmin){
-    // Both server reads accept future own shifts only. Keep the roster
+  if(!isAdmin&&shiftChangeRows!==null){
+    // A verified request list is required before offering a new request. Both
+    // server reads accept future own shifts only. Keep the roster
     // history, but don't fetch offers that the server would never return.
     const visibleWorkplaces=new Set(workplaces.map(workplace=>workplace.id))
     const now=Date.parse(requestNow)

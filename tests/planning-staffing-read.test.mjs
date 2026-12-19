@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeResponsibleWorkplaceMembers,observeShiftCandidates} from '../lib/crew/planning-staffing-read.ts'
+import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeResponsibleWorkplaceMembers,observeShiftCandidates,observeShiftChangeLists} from '../lib/crew/planning-staffing-read.ts'
 
 const shift={id:'shift',event_id:'event',workplace_id:'post',user_id:'person',role_name:'Bar',
  status:'scheduled',response_status:'accepted',scheduled_start:'2026-12-17T17:00:00Z',scheduled_end:'2026-12-18T02:00:00Z'}
@@ -128,6 +128,47 @@ test('a stalled member lookup is cancelled without rereading a confirmed sibling
  assert.equal(await pending,null)
  assert.equal(signal.aborted,true)
  release(reply([member]))
+ await new Promise(setImmediate)
+ assert.equal(attempts,1)
+})
+
+const knownShiftRequest={
+ id:'bfe90000-0000-4000-8000-000000000005',type:'replacement',shift_id:shiftCandidateId,requester_id:shiftCandidateActor,
+ requester_name:null,status:'pending',replacement_response:'pending',reason:'Fictieve aanvraag',
+ source_scheduled_start:swap.scheduled_start,source_scheduled_end:swap.scheduled_end,source_role_name:'Bar',
+ source_workplace_name:'Bar',is_stale:false,
+}
+const knownOpenShift={shift_id:swap.target_shift_id,event_name:'Test',workplace_name:'Bar',role_name:'Bar',
+ shift_kind:'event',scheduled_start:swap.scheduled_start,scheduled_end:swap.scheduled_end}
+
+test('shift request and claim lists independently keep confirmed rows, including authoritative empty lists',async()=>{
+ assert.deepEqual(await observeShiftChangeLists(async()=>reply([knownShiftRequest]),async()=>reply([knownOpenShift])),
+  {requestRows:[knownShiftRequest],claimRows:[knownOpenShift]})
+ assert.deepEqual(await observeShiftChangeLists(async()=>reply([]),async()=>reply([])),{requestRows:[],claimRows:[]})
+ for(const bad of [null,knownShiftRequest,{...knownShiftRequest,status:'unknown'},{...knownShiftRequest,is_stale:'false'},
+  {...knownShiftRequest,replacement_user_id:'invalid'}, {...knownShiftRequest,target_scheduled_start:swap.scheduled_start}]){
+  assert.deepEqual(await observeShiftChangeLists(async()=>reply([knownShiftRequest,bad]),async()=>reply([knownOpenShift])),
+   {requestRows:null,claimRows:[knownOpenShift]})
+ }
+ for(const bad of [null,knownOpenShift,{...knownOpenShift,shift_kind:null},{...knownOpenShift,scheduled_end:swap.scheduled_start}]){
+  assert.deepEqual(await observeShiftChangeLists(async()=>reply([knownShiftRequest]),async()=>reply([knownOpenShift,bad])),
+   {requestRows:[knownShiftRequest],claimRows:null})
+ }
+})
+
+test('a stalled shift workflow read aborts only itself and never retries or displaces its verified peer',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let signal,release,attempts=0
+ const pending=observeShiftChangeLists(async()=>reply([knownShiftRequest]),s=>{
+  signal=s
+  attempts++
+  return new Promise(resolve=>{release=resolve})
+ },250)
+ await new Promise(setImmediate)
+ t.mock.timers.tick(250)
+ assert.deepEqual(await pending,{requestRows:[knownShiftRequest],claimRows:null})
+ assert.equal(signal.aborted,true)
+ release(reply([knownOpenShift]))
  await new Promise(setImmediate)
  assert.equal(attempts,1)
 })
