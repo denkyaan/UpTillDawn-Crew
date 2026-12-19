@@ -24,6 +24,7 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,jsx:'au
   const [resolved,setResolved]=useState(false)
   window.refresh=()=>{
    window.refreshCount++
+   if(window.holdIncidentRefresh)return
    if(window.last==='upt_acknowledge_incident')setStatus('acknowledged')
    if(window.last==='upt_resolve_incident')setResolved(true)
   }
@@ -61,6 +62,7 @@ const labels={
  de:['AUFGABE BESTÄTIGEN','Die Aufgabe konnte nicht bestätigt werden.','IN ARBEIT','ABGESCHLOSSEN','Änderung konnte nicht gespeichert werden.','BESTÄTIGEN','ALS GELÖST MARKIEREN','Vorfall bestätigt.','Gelöst','Die Aktion konnte nicht bestätigt werden.'],
 }
 const taskReceiptOnly=process.env.UPT_TASK_RECEIPT_ONLY==='1'
+const incidentStaleOnly=process.env.UPT_INCIDENT_STALE_REFRESH_ONLY==='1'
 const receiptOnly=process.env.UPT_INCIDENT_RECEIPT_ONLY==='1'
 const priorIncidentDeadline=process.env.UPT_INCIDENT_DEADLINE_BEFORE==='1',onlyIncidentDeadline=process.env.UPT_INCIDENT_DEADLINE_ONLY==='1'||priorIncidentDeadline
 const incidentDeadlineCopy={
@@ -193,6 +195,34 @@ try{
      }
     }
     if(taskReceiptOnly){await checkTaskReceipt();continue}
+    const checkIncidentStaleRefresh=async()=>{
+     await page.goto(origin+'/fixture?locale='+locale)
+     await page.evaluate(()=>{window.holdIncidentRefresh=true})
+     await incidentButton.waitFor()
+     await stage('ok')
+     await tap(incidentButton)
+     await incident.getByRole('status').getByText(acknowledged,{exact:true}).waitFor()
+     assert.equal(await incidentButton.count(),0,'a confirmed acknowledgement stays applied even when refresh is delayed')
+     assert.equal(await resolveButton.isEnabled(),true)
+     await stage('error')
+     await tap(resolveButton)
+     await alert(incident,incidentError).waitFor()
+     assert.equal(await incidentButton.count(),0,'a rejected resolution must not restore acknowledgement')
+     await stage('ok')
+     await tap(resolveButton)
+     await incident.getByText(resolved,{exact:true}).waitFor()
+     assert.equal(await resolveButton.count(),0)
+     assert.deepEqual((await calls()).map(x=>x.name),[
+      'upt_acknowledge_incident','upt_resolve_incident','upt_resolve_incident',
+     ])
+     assert.equal(await page.evaluate(()=>window.refreshCount),2)
+     console.log('PASS incident confirmation is not replayable during stale refresh',locale,mobile?'mobile':'desktop')
+    }
+    if(incidentStaleOnly){
+     await checkIncidentStaleRefresh()
+     await evidence?.finish(page)
+     continue
+    }
     if(receiptOnly){await checkIncidentReceipt();continue}
     if(onlyIncidentDeadline){await checkIncidentDeadline();continue}
     await taskButton.waitFor()
@@ -247,6 +277,7 @@ try{
     await checkIncidentDeadline()
     await checkIncidentReceipt()
     await checkTaskReceipt()
+    await checkIncidentStaleRefresh()
     await evidence?.finish(page)
     console.log('PASS local task and incident action recovery',locale,mobile?'mobile':'desktop')
    }finally{await page.close()}
