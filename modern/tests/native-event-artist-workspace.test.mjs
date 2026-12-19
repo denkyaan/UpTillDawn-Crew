@@ -256,3 +256,45 @@ test('native artist follow-up acknowledges exactly one note and protects a remin
   ])
  })
 })
+
+for(const action of ['addCounterparty','updateCounterparty'])for(const cancel of [false,true]){
+ test('Worker '+action+' does not write after a '+(cancel?'cancelled':'timed-out')+' booking read',async t=>{
+  const started=Promise.withResolvers(),late=Promise.withResolvers(),parent=new AbortController()
+  const endpoint='app/(app)/portals/administration/counterparties/page.tsx#'+action
+  const tables=[]
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+   rpc:async name=>({data:name==='upt_current_session_context'?[{id:actor,approved:true,account_blocked:false,is_owner:false,role:'admin',effective_role:'admin'}]:true,error:null}),
+   from(table){
+    tables.push(table)
+    assert.equal(table,'admin_artist_bookings')
+    const filters={}
+    let signal
+    const q={select:()=>q,eq:(key,value)=>{filters[key]=value;return q},
+     retry:enabled=>{assert.equal(enabled,false);return q},
+     abortSignal:value=>{signal=value;return q},
+     maybeSingle:()=>{
+      assert.deepEqual(filters,{id:booking,event_id:event})
+      started.resolve(signal)
+      return late.promise
+     }}
+    return q
+   },
+  }
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({id:other,name:'QA contact',kind:'supplier',admin_artist_event:event,admin_artist_booking:booking}))fd.set(key,value)
+  const body=new FormData();body.set('_id',endpoint);body.set('_args',JSON.stringify(encode([fd],body)))
+  const req=new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body,signal:parent.signal})
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const result=finalAdminDetailsResponse(req,db,endpoint)
+   const transport=await started.promise
+   if(cancel)parent.abort();else t.mock.timers.tick(3500)
+   assert.equal((await result).status,422)
+   assert.equal(transport.aborted,true)
+   late.resolve({data:{id:booking,event_id:event},error:null})
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(tables,['admin_artist_bookings'])
+  }finally{late.resolve();t.mock.timers.reset()}
+ })
+}

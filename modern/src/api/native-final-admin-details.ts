@@ -102,7 +102,8 @@ export async function finalAdminDetailsResponse(
     }
     if(scope){
      await administrative(client,actor,true)
-     const {data,error}=await client.from("admin_artist_bookings").select("id,event_id").eq("id",scope.bookingId).eq("event_id",scope.eventId).maybeSingle()
+     const {data,error}=await withRequestDeadline(3500,signal=>client.from("admin_artist_bookings").select("id,event_id")
+      .eq("id",scope.bookingId).eq("event_id",scope.eventId).retry(false).abortSignal(signal).maybeSingle(),req.signal)
      if(error||data?.id!==scope.bookingId||data.event_id!==scope.eventId)throw Error("Booking not found in this event")
     }
     const fields=counterparty(fd)

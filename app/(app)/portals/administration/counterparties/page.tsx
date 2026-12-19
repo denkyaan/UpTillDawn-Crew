@@ -46,12 +46,14 @@ async function authorizedClient(scope:ReturnType<typeof eventArtistContactFormSc
   redirect(adminTool?(access.status===401?"/login":"/unauthorized"):(access.status===401?"/login/administration":"/portals"))
  }
  if(adminTool&&(access.user.role!=="admin"||access.user.account_blocked||(!access.user.isOwner&&(!access.user.realIsAdmin||!access.user.approved))))redirect("/unauthorized")
- if(scope){
-  if(!access.user.realIsAdmin&&!access.user.isOwner)throw new Error("Admin event workspace required")
-  const {data,error}=await access.db.from('admin_artist_bookings').select('id,event_id').eq('id',scope.bookingId).eq('event_id',scope.eventId).maybeSingle()
-  if(error||data?.id!==scope.bookingId||data.event_id!==scope.eventId)throw new Error("Booking not found in this event")
- }
+ if(scope&&!access.user.realIsAdmin&&!access.user.isOwner)throw new Error("Admin event workspace required")
  return access.db
+}
+async function confirmBookingScope(db:Awaited<ReturnType<typeof authorizedClient>>,scope:ReturnType<typeof eventArtistContactFormScope>){
+ if(!scope)return
+ const {data,error}=await withRequestDeadline(3500,signal=>db.from('admin_artist_bookings').select('id,event_id')
+  .eq('id',scope.bookingId).eq('event_id',scope.eventId).retry(false).abortSignal(signal).maybeSingle())
+ if(error||data?.id!==scope.bookingId||data.event_id!==scope.eventId)throw Error('Booking not found in this event')
 }
 
 function checkedBillingAddress(fd:FormData){
@@ -77,6 +79,7 @@ async function addCounterparty(formData:FormData) {
  if (!billing)redirect(onError)
  if (!name || name.length>200 || vat_number.length>40 || enterprise_number.length>40 || email.length>254 || !['customer','supplier','both'].includes(kind) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) redirect(onError)
  try{
+  await confirmBookingScope(db,scope)
   await confirmPlatformInsert((id,signal)=>db.from('admin_counterparties').insert({id,name,kind,vat_number:vat_number||null,enterprise_number:enterprise_number||null,email:email||null,...billing})
    .select('id').retry(false).abortSignal(signal).maybeSingle())
  }catch(error){redirect(error instanceof PlatformOperationFailure&&error.kind==='unknown'?onError.replace(/=1$/,'=unconfirmed'):onError)}
@@ -111,6 +114,7 @@ async function updateCounterparty(formData:FormData) {
  if (!billing)redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error=1')
  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !name || name.length>200 || !['customer','supplier','both'].includes(kind) || vat_number.length>40 || enterprise_number.length>40 || email.length>254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error=1')
  try{
+  await confirmBookingScope(db,scope)
   await confirmPlatformRow(id.toLowerCase(),(rowId,signal)=>db.from('admin_counterparties').update({name,kind,vat_number:vat_number||null,enterprise_number:enterprise_number||null,email:email||null,...billing}).eq('id',rowId)
    .select('id').retry(false).abortSignal(signal).maybeSingle())
  }catch(error){redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error='+(error instanceof PlatformOperationFailure&&error.kind==='unknown'?'unconfirmed':'1'))}
