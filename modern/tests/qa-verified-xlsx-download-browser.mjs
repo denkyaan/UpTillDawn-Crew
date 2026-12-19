@@ -44,6 +44,12 @@ const messages={
  en:'Excel file unavailable. Try again.',
  de:'Excel-Datei nicht verfügbar. Versuche es erneut.',
 }
+const correctionMessages={
+ nl:'Controleer de werkuren en de tijdzone van het evenement vóór je opnieuw exporteert.',
+ fr:'Vérifiez les heures de travail et le fuseau horaire de l’événement avant de réexporter.',
+ en:'Check work hours and the event time zone before exporting again.',
+ de:'Prüfe die Arbeitsstunden und die Zeitzone der Veranstaltung vor dem nächsten Export.',
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,message] of Object.entries(messages))for(const mobile of [false,true]){
@@ -68,6 +74,7 @@ try{
      const filename=hours?'uptilldawn-uren.xlsx':'uptilldawn-sales-'+url.searchParams.get('event')+'-workplace-'+url.searchParams.get('workplace')+'.xlsx'
      const n=requests.push(url.href)
      if(n===1)return route.fulfill({status:503,body:'Fixture temporarily unavailable'})
+     if(hours&&n===3)return route.fulfill({status:409,body:'Fixture time records need correction'})
      const respond=()=>route.fulfill({contentType:XLSX_CONTENT_TYPE,headers:{'content-disposition':'attachment; filename="'+filename+'"'},
       body:n===2?Buffer.from('<html>Unusable export payload</html>'):bytes})
      if(!hours&&n===4)return holdOld.then(respond).catch(()=>{}) // superseded by a new selected event
@@ -85,9 +92,16 @@ try{
      assert.equal(await page.getByRole('combobox').inputValue(),selected)
      assert.deepEqual(downloads,[])
     }
+    if(hours){
+     await link.click()
+     await page.getByRole('alert').getByText(correctionMessages[locale],{exact:true}).waitFor({timeout:1500})
+     assert.equal(requests.length,3)
+     assert.equal(page.url(),target)
+     assert.deepEqual(downloads,[])
+    }
     const [download]=await Promise.all([page.waitForEvent('download'),link.click()])
     assert.match(download.suggestedFilename(),hours?/^uptilldawn-uren\.xlsx$/:new RegExp('^uptilldawn-sales-'+selected+'-workplace-.*\\.xlsx$'))
-    assert.equal(requests.length,3)
+    assert.equal(requests.length,hours?4:3)
     assert.equal(new Set(requests).size,1)
     assert.equal(page.url(),target)
     await page.getByRole('alert').waitFor({state:'detached'})

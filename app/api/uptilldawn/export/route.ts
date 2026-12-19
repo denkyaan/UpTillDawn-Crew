@@ -83,36 +83,41 @@ async function exportHours(signal:AbortSignal){
   const headers = ['Datum','Evenement','Medewerker','Werkplek','Rol','Verantwoordelijke','Dienst start','Dienst einde','Brutoduur','Betaalde pauze','Onbetaalde pauze','Netto-uren','Overwerk','Instructies bevestigd','Taken bevestigd','Inklokstatus']
   ws.columns = headers.map(h => ({ header: h, key: h, width: 24 }))
 
-  for (const row of rows) {
-    const event = events.find(e => e.id === row.eventId)
-    const shift = exportShifts.forSegment(row)
-    const zone = event?.timezone || 'Europe/Brussels'
-    const date = (n: number) => new Intl.DateTimeFormat('nl-BE', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }).format(n)
-    const required = briefings.filter(b => b.event_id === row.eventId && b.required && (!b.workplace_id || b.workplace_id === row.workplaceId))
-    const own = assignments.filter(a => a.user_id === row.userId && tasks.some(t => t.id === a.task_id && t.event_id === row.eventId && (!t.workplace_id || t.workplace_id === row.workplaceId)))
-    const responsibleNames = leads
-      .filter(l => l.workplace_id === row.workplaceId)
-      .map(l => people.find(p => p.id === l.user_id)?.full_name || l.user_id)
-      .join(', ')
+  try {
+    for (const row of rows) {
+      const event = events.find(e => e.id === row.eventId)
+      const shift = exportShifts.forSegment(row)
+      const zone = event?.timezone || 'Europe/Brussels'
+      const date = new Intl.DateTimeFormat('nl-BE', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }).format
+      const required = briefings.filter(b => b.event_id === row.eventId && b.required && (!b.workplace_id || b.workplace_id === row.workplaceId))
+      const own = assignments.filter(a => a.user_id === row.userId && tasks.some(t => t.id === a.task_id && t.event_id === row.eventId && (!t.workplace_id || t.workplace_id === row.workplaceId)))
+      const responsibleNames = leads
+        .filter(l => l.workplace_id === row.workplaceId)
+        .map(l => people.find(p => p.id === l.user_id)?.full_name || l.user_id)
+        .join(', ')
 
-    ws.addRow({
-      'Datum': date(row.start),
-      'Evenement': safeSpreadsheetText(event?.name),
-      'Medewerker': safeSpreadsheetText(people.find(p => p.id === row.userId)?.full_name),
-      'Werkplek': safeSpreadsheetText(workplaces.find(w => w.id === row.workplaceId)?.name),
-      'Rol': safeSpreadsheetText(shift?.role_name),
-      'Verantwoordelijke': safeSpreadsheetText(responsibleNames),
-      'Dienst start': shift ? date(Date.parse(shift.scheduled_start)) : '',
-      'Dienst einde': shift ? date(Date.parse(shift.scheduled_end)) : '',
-      'Brutoduur': row.grossSeconds / 3600,
-      'Betaalde pauze': row.regularBreakSeconds / 3600,
-      'Onbetaalde pauze': row.excessBreakSeconds / 3600,
-      'Netto-uren': row.netSeconds / 3600,
-      'Overwerk': 'Niet vastgesteld',
-      'Instructies bevestigd': required.every(b => acks.some(a => a.briefing_id === b.id && a.user_id === row.userId && a.version === b.version)) ? 'Ja' : 'Nee',
-      'Taken bevestigd': own.length ? own.every(a => a.status === 'COMPLETED') ? 'Ja' : 'Nee' : 'N.v.t.',
-      'Inklokstatus': checkins.some(c => c.user_id === row.userId && c.event_id === row.eventId && c.status === 'approved') ? 'Goedgekeurd' : 'Niet goedgekeurd',
-    })
+      ws.addRow({
+        'Datum': date(row.start),
+        'Evenement': safeSpreadsheetText(event?.name),
+        'Medewerker': safeSpreadsheetText(people.find(p => p.id === row.userId)?.full_name),
+        'Werkplek': safeSpreadsheetText(workplaces.find(w => w.id === row.workplaceId)?.name),
+        'Rol': safeSpreadsheetText(shift?.role_name),
+        'Verantwoordelijke': safeSpreadsheetText(responsibleNames),
+        'Dienst start': shift ? date(Date.parse(shift.scheduled_start)) : '',
+        'Dienst einde': shift ? date(Date.parse(shift.scheduled_end)) : '',
+        'Brutoduur': row.grossSeconds / 3600,
+        'Betaalde pauze': row.regularBreakSeconds / 3600,
+        'Onbetaalde pauze': row.excessBreakSeconds / 3600,
+        'Netto-uren': row.netSeconds / 3600,
+        'Overwerk': 'Niet vastgesteld',
+        'Instructies bevestigd': required.every(b => acks.some(a => a.briefing_id === b.id && a.user_id === row.userId && a.version === b.version)) ? 'Ja' : 'Nee',
+        'Taken bevestigd': own.length ? own.every(a => a.status === 'COMPLETED') ? 'Ja' : 'Nee' : 'N.v.t.',
+        'Inklokstatus': checkins.some(c => c.user_id === row.userId && c.event_id === row.eventId && c.status === 'approved') ? 'Goedgekeurd' : 'Niet goedgekeurd',
+      })
+    }
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return fail('Tijdregistraties vereisen correctie voor export.', 409)
   }
 
   ws.getRow(1).font = { bold: true }

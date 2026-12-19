@@ -66,21 +66,21 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert,roleSignals}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert,roleSignals,leadScope}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
   let inserted
   const platform=["staff_pay_rates","knowledge_articles"].includes(table)
   const q={
-   select:()=>q,eq:(...args)=>{if(table==="events")calls.push(["event-eq",...args]);return q},neq:()=>q,is:()=>q,lte:()=>q,retry:value=>{if(platform)calls.push(["retry",value]);if(table==="events")calls.push(["event-retry",value]);return q},abortSignal:signal=>{if(platform)calls.push(["signal",signal]);if(table==="events")calls.push(["event-signal",signal]);return q},
+   select:()=>q,eq:(...args)=>{if(table==="events")calls.push(["event-eq",...args]);if(table==="responsible_assignments")calls.push(["lead-eq",...args]);return q},neq:()=>q,is:()=>q,lte:()=>q,retry:value=>{if(platform)calls.push(["retry",value]);if(table==="events")calls.push(["event-retry",value]);if(table==="responsible_assignments")calls.push(["lead-retry",value]);return q},abortSignal:signal=>{if(platform)calls.push(["signal",signal]);if(table==="events")calls.push(["event-signal",signal]);if(table==="responsible_assignments")calls.push(["lead-signal",signal]);return q},
    in:()=>q,order:()=>q,limit:()=>q,
    insert:(data)=>{inserted=data;calls.push(["insert",table,data]);return q},
    update:(data)=>{calls.push(["update",table,data]);return q},
    delete:()=>{calls.push(["delete",table]);return q},
    single:async()=>({data:table==="task_assignments"?
     (assignment===undefined?{id:task,tasks:{event_id:event,workplace_id:workplace}}:assignment):null,error}),
-   maybeSingle:async()=>platform?(platformInsert?platformInsert(inserted):{data:{id:inserted?.id},error}):({data:table==="task_assignments"?
+   maybeSingle:async()=>table==="responsible_assignments"?{data:leadScope,error}:platform?(platformInsert?platformInsert(inserted):{data:{id:inserted?.id},error}):({data:table==="task_assignments"?
     (assignment===undefined?{id:task,tasks:{promotion_only:true,event_id:null}}:assignment):
     table==="checklist_items"?(checklistRow===undefined?{id:task,photo_path:null}:checklistRow):table==="events"?eventReceipt:null,error:table==="events"?eventError:error}),
    then:(ok,no)=>Promise.resolve({
@@ -583,6 +583,27 @@ test("operational task removal distinguishes a malformed RPC receipt from confir
   assert.equal(response.status,status)
   assert.deepEqual(f.calls.filter(call=>call[0]==="rpc"&&call[1]==="upt_remove_task_assignment"),
    [["rpc","upt_remove_task_assignment",{p_assignment:task}]])
+ }
+})
+
+test("responsible task removal requires its exact event, workplace, actor and signed task permission",async()=>{
+ const name="uptilldawn.ts#removeTaskAssignment"
+ for(const [leadScope,feature,status] of [
+  [{workplace_id:workplace},true,200],
+  [{workplace_id:workplace},false,422],
+  [{workplace_id:task},true,422],
+ ]){
+  const f=fixture({role:"responsible_lead",leadScope,rpcResults:{upt_feature_allowed:{data:feature,error:null}}})
+  const result=await megaOperationsResponse(request(name,{assignment_id:task}),f.db,id(name))
+  assert.equal(result.status,status)
+  assert.deepEqual(f.calls.filter(call=>call[0]==="lead-eq"),
+   [["lead-eq","event_id",event],["lead-eq","workplace_id",workplace],["lead-eq","user_id",user]])
+  assert.deepEqual(f.calls.filter(call=>call[0]==="lead-retry"),[["lead-retry",false]])
+  assert.ok(f.calls.find(call=>call[0]==="lead-signal")?.[1] instanceof AbortSignal)
+  assert.deepEqual(f.calls.filter(call=>call[1]==="upt_feature_allowed"),leadScope.workplace_id===workplace?
+   [["rpc","upt_feature_allowed",{p_feature:"tasks",p_event:event,p_workplace:workplace}]]:[])
+  assert.deepEqual(f.calls.filter(call=>call[1]==="upt_remove_task_assignment"),status===200?
+   [["rpc","upt_remove_task_assignment",{p_assignment:task}]]:[])
  }
 })
 

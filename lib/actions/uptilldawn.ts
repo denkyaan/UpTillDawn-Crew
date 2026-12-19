@@ -973,30 +973,32 @@ export async function removeTaskAssignment(fd:FormData){
   .select('id,tasks(event_id,workplace_id)').eq('id',assignmentId).retry(false).abortSignal(signal).single())
  check(assignmentError)
  const task=assignment?.id===assignmentId?assignment.tasks:null
- if(!task?.event_id)throw new Error('Gebruik het promotiebeheer voor taken zonder evenement.')
+ const eventId=task?.event_id
+ const workplaceId=task?.workplace_id
+ if(!eventId)throw new Error('Gebruik het promotiebeheer voor taken zonder evenement.')
 
  if(profile.role==='responsible_lead'){
-  if(!task.workplace_id)throw new Error('Je kunt alleen taken beheren binnen je eigen toegewezen werkplek.')
+  if(!workplaceId)throw new Error('Je kunt alleen taken beheren binnen je eigen toegewezen werkplek.')
 
   const {data:responsibleAssignment,error:responsibleError}=await readTaskRemovalScope(signal=>s.from('responsible_assignments')
    .select('workplace_id')
-   .eq('event_id',task.event_id)
-   .eq('workplace_id',task.workplace_id)
+   .eq('event_id',eventId)
+   .eq('workplace_id',workplaceId)
    .eq('user_id',user.id)
    .retry(false).abortSignal(signal).maybeSingle())
 
   check(responsibleError)
 
-  if(responsibleAssignment?.workplace_id!==task.workplace_id){
+  if(responsibleAssignment?.workplace_id!==workplaceId){
    throw new Error('Je kunt alleen taken beheren binnen je eigen toegewezen werkplek.')
   }
  }else{
-  await requireEventManager(s,user.id,profile.role,task.event_id)
+  await requireEventManager(s,user.id,profile.role,eventId)
  }
 
  if(profile.role==='responsible_lead'){
   const {data:allowed,error}=await readTaskRemovalScope(signal=>s.rpc('upt_feature_allowed',{
-   p_feature:'tasks',p_event:task.event_id,p_workplace:task.workplace_id??undefined,
+   p_feature:'tasks',p_event:eventId,p_workplace:workplaceId??undefined,
   }).retry(false).abortSignal(signal))
   if(error||allowed!==true)throw new Error('Deze functie is voor jouw rol op dit moment niet beschikbaar.')
  }

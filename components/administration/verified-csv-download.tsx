@@ -3,14 +3,14 @@
 import {confirmedExportBlob} from '../../lib/administration/export-download'
 import {useEffect,useRef,useState,type MouseEvent,type ReactNode} from 'react'
 
-type Copy={unavailable:string;loading:string;empty?:string;tooLarge?:string}
+type Copy={unavailable:string;loading:string;empty?:string;tooLarge?:string;correction?:string}
 
 export function VerifiedFileDownload({href,filename,format='csv',emptyError,timeoutMs,className,copy,children,describedBy,salesExport}:{
  format?:'csv'|'xlsx';describedBy?:string;salesExport?:boolean
  href:string;filename:string;emptyError?:string;timeoutMs:number;className:string;copy:Copy;children:ReactNode
 }){
  const current=useRef<AbortController|null>(null)
- const [state,setState]=useState<'idle'|'loading'|'unavailable'|'empty'|'tooLarge'>('idle')
+ const [state,setState]=useState<'idle'|'loading'|'unavailable'|'empty'|'tooLarge'|'correction'>('idle')
  useEffect(()=>()=>{current.current?.abort();current.current=null},[])
 
  async function download(click:MouseEvent<HTMLAnchorElement>){
@@ -20,10 +20,12 @@ export function VerifiedFileDownload({href,filename,format='csv',emptyError,time
   current.current=controller
   const timer=window.setTimeout(()=>controller.abort(),timeoutMs)
   setState('loading')
-  let result:'idle'|'unavailable'|'empty'|'tooLarge'='unavailable'
+  let result:'idle'|'unavailable'|'empty'|'tooLarge'|'correction'='unavailable'
   try{
    const response=await fetch(href,{cache:'no-store',redirect:'error',signal:controller.signal})
-   if(response.status===413&&copy.tooLarge){
+   if(response.status===409&&copy.correction){
+    result='correction'
+   }else if(response.status===413&&copy.tooLarge){
     result='tooLarge'
    }else if(response.status===422&&copy.empty&&emptyError){
     if((await response.json())?.error===emptyError)result='empty'

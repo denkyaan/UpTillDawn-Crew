@@ -58,6 +58,8 @@ function fixture(mode){
   const rows=tables[name]??[]
   let values=rows.slice(offset,offset+limit),count=rows.length
   if(name==='work_sessions'&&mode==='short')values=[]
+  if(name==='work_sessions'&&mode==='inverted-shift')values=values.map(row=>({...row,ended_at:'2026-12-05T11:00:00Z'}))
+  if(name==='events'&&mode==='invalid-zone')values=values.map(row=>({...row,timezone:'Fixture/Invalid-zone'}))
   if(name==='briefings'&&offset>0){
    if(mode==='duplicate')values=[rows[4]]
    if(mode==='moved-count')count++
@@ -96,6 +98,20 @@ test('both hours export runtime paths refuse incomplete payroll source data and 
    }finally{delete globalThis.__hoursExportDB}
   }
  })
+})
+
+for(const runtime of ['Main','Next'])for(const [mode,description] of [['inverted-shift','an inverted work interval'],['invalid-zone','an invalid event timezone']])test(runtime+' hours export requires correction of '+description+' before download',async()=>{
+ const {db,calls}=fixture(mode)
+ globalThis.__hoursExportDB=db
+ try{
+  const response=runtime==='Main'?await main(db,user):await next()
+  assert.equal(response.status,409)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.equal(await response.text(),'Tijdregistraties vereisen correctie voor export.')
+  assert.equal(calls.filter(c=>c.name==='work_sessions').length,1)
+  assert.equal(calls.some(c=>c.name==='rpc/upt_audit_export'),false)
+ }finally{delete globalThis.__hoursExportDB}
 })
 
 test('Next hours export fails an uncertain session closed before any payroll reads or audit',async()=>{
