@@ -552,11 +552,11 @@ test('Maker gives a retryable result at the existing repository deadline without
  const f=fixture({repoSecret:'fictional-active-repository-key'})
  const entered=Promise.withResolvers()
  const durations=[]
+ t.mock.timers.enable({apis:['setTimeout']})
  const schedule=globalThis.setTimeout
  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
-  if(ms!==20_000)return schedule(fn,ms,...args)
-  durations.push(ms)
-  return schedule(fn,12,...args)
+  if(ms===20_000)durations.push(ms)
+  return schedule(fn,ms,...args)
  })
  let calls=0
  t.mock.method(globalThis,'fetch',async(input,init)=>{
@@ -568,8 +568,9 @@ test('Maker gives a retryable result at the existing repository deadline without
  })
  const pending=call(f,'/api/god/source?action=tree')
  const signal=await entered.promise
- const response=await pending
  assert.deepEqual(durations,[20_000])
+ t.mock.timers.tick(20_000)
+ const response=await pending
  assert.equal(signal.aborted,true)
  assert.equal(response.status,503)
  assert.equal(response.headers.get('cache-control'),'no-store')
