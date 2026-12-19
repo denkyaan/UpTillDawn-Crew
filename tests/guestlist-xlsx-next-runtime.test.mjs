@@ -96,6 +96,38 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   globalThis.__guestlistSpreadsheetDb.auth.getUser=actorRead
   assert.equal(validated,false)
   assert.deepEqual(writes,[])
+  for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+   const started=Promise.withResolvers(),requestAbort=new AbortController()
+   let bodyController,cancellations=0,observed
+   const body=new ReadableStream({
+    start(controller){bodyController=controller},
+    pull(){started.resolve();return new Promise(()=>{})},
+    cancel(){cancellations++},
+   },{highWaterMark:0})
+   const req=new Request(origin+'/api/guestlist/import',{method:'POST',
+    headers:{origin,'Content-Type':'multipart/form-data; boundary=fixture-read'},
+    body,duplex:'half',signal:requestAbort.signal})
+   const pending=submit(req).then(response=>{observed=response})
+   try{
+    await started.promise
+    requestAbort.abort()
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(observed?.status,503,label+' abandoned upload must stop immediately')
+    assert.equal((await observed.json()).code,'guestlist_file_unreadable')
+    assert.equal(cancellations,1)
+    assert.equal(validated,false)
+   }finally{
+    try{bodyController.close()}catch{}
+    await pending
+   }
+   assert.deepEqual(writes,[])
+  }
+  const wrongOrigin=new Request(origin+'/api/guestlist/import',{method:'POST',
+   headers:{origin:'https://another.fixture.invalid'},body:new FormData()})
+  assert.equal((await POST(wrongOrigin)).status,403)
+  assert.equal(wrongOrigin.bodyUsed,false)
+  assert.equal(validated,false)
+  assert.deepEqual(writes,[])
   accessFailure=true
   const unavailableRequest=request()
   const unavailable=await POST(unavailableRequest)

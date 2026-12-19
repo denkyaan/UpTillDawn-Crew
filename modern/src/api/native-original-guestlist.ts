@@ -5,8 +5,7 @@
 import {inflateRawSync} from "node:zlib"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
-import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
-import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
+import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
 import {hasGuestlistHeader,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../lib/events/guestlist-import-access.ts'
@@ -229,10 +228,13 @@ export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId
  if(access==="unavailable")return reply({error:GUESTLIST_ACCESS_UNAVAILABLE,code:"guestlist_access_unavailable"},503)
  if(access==="denied")return reply({error:"Geen toegang."},403)
  let form:FormData
- try{form=await readBoundedFormData(request,MAX_REQUEST)}
- catch(error){return error instanceof Error&&error.message==="too_large"
-  ?reply({error:"Bestand is groter dan 10 MB."},413)
-  :reply({error:"Ongeldig importbestand."},400)}
+ try{form=await readGuestlistUpload(request,MAX_REQUEST)}
+ catch(error){
+  if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:'guestlist_file_unreadable'},503)
+  return error instanceof Error&&error.message==="too_large"
+   ?reply({error:"Bestand is groter dan 10 MB."},413)
+   :reply({error:"Ongeldig importbestand."},400)
+ }
  const eventId=form.get("event_id"),file=form.get("file")
  if(typeof eventId!=="string"||!uuid.test(eventId)||!(file instanceof File))
   return reply({error:"Evenement en bestand zijn verplicht."},400)

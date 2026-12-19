@@ -4,8 +4,7 @@ import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
 import {hasGuestlistHeader,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from '@/lib/events/guestlist-import-receipt'
-import {readBoundedFormData} from '@/lib/bounded-form-data'
-import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
+import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
 import { validateUploadSecurity } from '@/lib/upload-security'
 import {withRequestDeadline} from '@/lib/request-deadline'
@@ -206,10 +205,13 @@ export async function POST(request:Request){
   if(access==='denied')return reply({error:'Geen toegang.'},403)
 
   let form:FormData
-  try{form=await readBoundedFormData(request,MAX_REQUEST)}
-  catch(error){return error instanceof Error&&error.message==='too_large'
+  try{form=await readGuestlistUpload(request,MAX_REQUEST)}
+  catch(error){
+   if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:'guestlist_file_unreadable'},503)
+   return error instanceof Error&&error.message==='too_large'
     ?reply({error:'Bestand is groter dan 10 MB.'},413)
-    :reply({error:'Ongeldig importbestand.'},400)}
+    :reply({error:'Ongeldig importbestand.'},400)
+  }
   const eventId=uuid.safeParse(form.get('event_id'))
   const file=form.get('file')
   if(!eventId.success||!(file instanceof File)){

@@ -1,4 +1,5 @@
 import {withRequestDeadline} from '../request-deadline.ts'
+import {readBoundedFormData} from '../bounded-form-data.ts'
 
 export const GUESTLIST_DOCUMENT_UNAVAILABLE='AI-documentimport is tijdelijk niet beschikbaar.'
 export const GUESTLIST_DOCUMENT_UNREADABLE='Document kon niet naar tekst worden omgezet.'
@@ -8,6 +9,16 @@ export class GuestlistDocumentUnavailable extends Error{
 
 export class GuestlistLocalReadUnavailable extends Error{
  constructor(){super('Het importbestand kon niet worden gelezen. Selecteer het bestand opnieuw.')}
+}
+
+/** Bound the upload stream before parsing or writing any rows. */
+export async function readGuestlistUpload(request:Request,maxBytes:number):Promise<FormData>{
+ try{
+  return await withRequestDeadline(14_000,signal=>readBoundedFormData(request,maxBytes,false,signal),request.signal)
+ }catch(error){
+  if(request.signal.aborted||error instanceof DOMException&&error.name==='TimeoutError')throw new GuestlistLocalReadUnavailable()
+  throw error
+ }
 }
 
 /** Bound local File reads without confusing these failures with the AI provider. */
