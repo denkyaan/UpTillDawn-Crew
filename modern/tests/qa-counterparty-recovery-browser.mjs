@@ -32,6 +32,8 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
 const paths=[adminAdministrationHref('admin-counterparties'),'/portals/administration/counterparties']
 const before=process.env.UPT_COUNTERPARTY_RECOVERY_BEFORE==='1'
 const malformedFieldsBefore=process.env.UPT_COUNTERPARTY_FIELDS_BEFORE==='1'
+const unconfirmedWriteBefore=process.env.UPT_COUNTERPARTY_WRITE_BEFORE==='1'
+const writeMode=process.env.UPT_COUNTERPARTY_WRITE==='1'
 const stalled=process.env.UPT_COUNTERPARTY_STALLED_READS==='1'
 const labels={
  nl:['Relaties konden niet worden geladen.','De gekozen relatie kon niet worden geladen.','Opnieuw proberen','Deze relatie is niet meer beschikbaar.','Terug naar de lijst'],
@@ -44,12 +46,12 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const [locale,[listError,recordError,retry,notFound,back]] of Object.entries(labels))for(const mobile of [false,true]){
-  if((before||malformedFieldsBefore)&&(locale!=='nl'||mobile))continue
+  if((before||malformedFieldsBefore||unconfirmedWriteBefore)&&(locale!=='nl'||mobile))continue
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
   const writes=[]
-  let outage='', malformed='', missing=false
+  let outage='', malformed='', missing=false, acceptWrite=false
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range'}
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -58,7 +60,13 @@ try{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
-     writes.push('action');return r.fulfill({status:403,json:{}})
+     writes.push(r.request().headers()['x-upt-original-action']??'action')
+     if(writeMode&&acceptWrite)return r.fulfill({json:{value:['object',[['saved',['value',true]]]],refresh:false}})
+     if(unconfirmedWriteBefore||writeMode){
+      // A mock response offers no receipt for the deliberate synthetic write.
+      return r.fulfill({status:503,json:{error:'platform_operation_unknown'}})
+     }
+     return r.fulfill({status:403,json:{}})
     }
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -94,6 +102,31 @@ try{
    for(const pathOf of before?paths.slice(0,1):paths){
     const target=origin+pathOf+'?q=Fixture&kind=supplier&page=2'
     const editUrl=target+'&edit='+contact
+    if(unconfirmedWriteBefore){
+     await goto(target)
+     const form=page.locator('form').filter({has:page.locator('input[name="name"]'),hasNot:page.locator('input[name="id"]')})
+     await form.locator('input[name="name"]').fill('Fictieve niet-bevestigde leverancier')
+     const submit=form.getByRole('button',{name:'Opslaan',exact:true})
+     const reply=page.waitForResponse(response=>response.url()===origin+'/api/migration/actions')
+     await tap(submit)
+     assert.equal((await reply).status(),503)
+     const variant=await Promise.race([
+      page.waitForURL(url=>url.href!==target,{timeout:3500}).then(()=> 'navigated'),
+      page.getByText('Fout melden',{exact:false}).first().waitFor({timeout:3500}).then(()=> 'error boundary'),
+     ]).catch(()=> 'stayed')
+     if(variant==='stayed'){
+      assert.equal(await submit.isEnabled(),true)
+      await tap(submit)
+      await page.waitForFunction(()=>document.querySelector('input[name="name"]')!==null)
+      assert.equal(writes.length,2,'synthetic write can be repeated without a confirmed first result')
+     }else{
+      assert.equal(writes.length,1)
+      assert.equal(await form.locator('input[name="name"]').count(),0,'the unconfirmed draft is no longer reachable')
+     }
+     console.log('Reproduced unconfirmed counterparty action',pathOf,variant,writes.length)
+     writes.length=0
+     continue
+    }
     if(malformedFieldsBefore){
      malformed='fields'
      await goto(editUrl)
@@ -101,6 +134,46 @@ try{
      assert.equal(await edit.locator('input[name="street_address"]').inputValue(),'[object Object]')
      assert.deepEqual(writes,[])
      console.log('Reproduced malformed address offered as editable counterparty data',pathOf)
+     continue
+    }
+    if(writeMode){
+     const [reload,saved]={
+      nl:['Controleer de lijst met relaties','Relatie opgeslagen.'],
+      fr:['Vérifier la liste des contacts','Contact enregistré.'],
+      en:['Check the counterparty list','Counterparty saved.'],
+      de:['Kontaktliste prüfen','Kontakt gespeichert.'],
+     }[locale]
+     for(const update of [false,true]){
+      const here=update?editUrl:target
+      const form=update?edit:page.locator('form').filter({has:page.locator('input[name="name"]'),hasNot:page.locator('input[name="id"]')})
+      const name=form.locator('input[name="name"]')
+      const submit=form.locator('button[type="submit"]')
+      acceptWrite=false
+      const start=writes.length
+      await goto(here)
+      await name.fill('Fictieve lokale invoer')
+      await tap(submit)
+      const review=form.getByRole('button',{name:reload,exact:true})
+      await review.waitFor()
+      assert.equal(page.url(),here)
+      assert.equal(await submit.isDisabled(),true)
+      assert.equal(await name.inputValue(),'Fictieve lokale invoer')
+      assert.equal(writes.length,start+1)
+      acceptWrite=true
+      await tap(review)
+      await name.waitFor()
+      await review.waitFor({state:'hidden'})
+      assert.equal(page.url(),here)
+      assert.equal(writes.length,start+1,'read-only review must not repeat the write')
+      await name.fill('Fictieve gecontroleerde invoer')
+      await tap(submit)
+      await form.getByText(saved,{exact:true}).waitFor()
+      assert.equal(page.url(),here)
+      assert.equal(writes.length,start+2)
+      assert.equal(await name.inputValue(),update?'Fictieve gecontroleerde invoer':'')
+     }
+     console.log('PASS counterparty create and edit need read-only review after an unconfirmed outcome',pathOf,locale,mobile?'mobile':'desktop')
+     writes.length=0
      continue
     }
     outage='list'

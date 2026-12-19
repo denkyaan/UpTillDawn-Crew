@@ -1,6 +1,6 @@
 // Generated from app/(app)/portals/administration/counterparties/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
-import { companionCounterpartyPath, counterpartyWorkspacePath, wantsAdminCounterparties } from "@/lib/administration/counterparty-workspace";
+import { companionCounterpartyPath, counterpartyWorkspacePath, wantsAdminCounterparties, wantsInlineCounterpartySave } from "@/lib/administration/counterparty-workspace";
 import { eventArtistContactFormScope, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
 import { confirmPlatformInsert, confirmPlatformRow, PlatformOperationFailure } from "@/lib/administration/platform-operation-receipts";
 import { administrationPageAccess } from "@/lib/administration/page-access";
@@ -44,6 +44,8 @@ export async function addCounterparty(formData: FormData) {
     const db = await authorizedClient(scope, wantsAdminCounterparties(formData));
     const target = scope ? eventArtistWorkspacePath(scope.eventId, { view: "contacts", bookingId: scope.bookingId }) : counterpartyWorkspacePath(wantsAdminCounterparties(formData));
     const onError = target + (scope ? "&" : "?") + "error=1";
+    const inline = wantsInlineCounterpartySave(formData);
+    const invalid = () => inline ? { code: "platform_operation_rejected" } : redirect(onError);
     const name = String(formData.get('name') ?? '').trim();
     const kind = String(formData.get('kind') ?? '');
     const vat_number = String(formData.get('vat_number') ?? '').trim();
@@ -51,19 +53,23 @@ export async function addCounterparty(formData: FormData) {
     const email = String(formData.get('email') ?? '').trim();
     const billing = checkedBillingAddress(formData);
     if (!billing)
-        redirect(onError);
+        return invalid();
     if (!name || name.length > 200 || vat_number.length > 40 || enterprise_number.length > 40 || email.length > 254 || !['customer', 'supplier', 'both'].includes(kind) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))
-        redirect(onError);
+        return invalid();
     try {
         await confirmBookingScope(db, scope);
         await confirmPlatformInsert((id, signal) => db.from('admin_counterparties').insert({ id, name, kind, vat_number: vat_number || null, enterprise_number: enterprise_number || null, email: email || null, ...billing })
             .select('id').retry(false).abortSignal(signal).maybeSingle());
     }
     catch (error) {
+        if (inline)
+            return { code: error instanceof PlatformOperationFailure && error.kind === 'rejected' ? 'platform_operation_rejected' : 'counterparty_unconfirmed' };
         redirect(error instanceof PlatformOperationFailure && error.kind === 'unknown' ? onError.replace(/=1$/, '=unconfirmed') : onError);
     }
     revalidatePath('/portals/administration/counterparties');
     revalidatePath(companionCounterpartyPath);
+    if (inline)
+        return { saved: true };
     redirect(target);
 }
 function counterpartyReturnPath(formData: FormData, scope: ReturnType<typeof eventArtistContactFormScope>) {
@@ -80,6 +86,8 @@ export async function updateCounterparty(formData: FormData) {
     const scope = eventArtistContactFormScope(formData);
     const db = await authorizedClient(scope, wantsAdminCounterparties(formData));
     const returnPath = counterpartyReturnPath(formData, scope);
+    const inline = wantsInlineCounterpartySave(formData);
+    const invalid = () => inline ? { code: "platform_operation_rejected" } : redirect(returnPath + (returnPath.includes('?') ? '&' : '?') + 'error=1');
     const id = String(formData.get('id') ?? '');
     const name = String(formData.get('name') ?? '').trim();
     const kind = String(formData.get('kind') ?? '');
@@ -88,18 +96,22 @@ export async function updateCounterparty(formData: FormData) {
     const email = String(formData.get('email') ?? '').trim();
     const billing = checkedBillingAddress(formData);
     if (!billing)
-        redirect(returnPath + (returnPath.includes('?') ? '&' : '?') + 'error=1');
+        return invalid();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !name || name.length > 200 || !['customer', 'supplier', 'both'].includes(kind) || vat_number.length > 40 || enterprise_number.length > 40 || email.length > 254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))
-        redirect(returnPath + (returnPath.includes('?') ? '&' : '?') + 'error=1');
+        return invalid();
     try {
         await confirmBookingScope(db, scope);
         await confirmPlatformRow(id.toLowerCase(), (rowId, signal) => db.from('admin_counterparties').update({ name, kind, vat_number: vat_number || null, enterprise_number: enterprise_number || null, email: email || null, ...billing }).eq('id', rowId)
             .select('id').retry(false).abortSignal(signal).maybeSingle());
     }
     catch (error) {
+        if (inline)
+            return { code: error instanceof PlatformOperationFailure && error.kind === 'rejected' ? 'platform_operation_rejected' : 'counterparty_unconfirmed' };
         redirect(returnPath + (returnPath.includes('?') ? '&' : '?') + 'error=' + (error instanceof PlatformOperationFailure && error.kind === 'unknown' ? 'unconfirmed' : '1'));
     }
     revalidatePath('/portals/administration/counterparties');
     revalidatePath(companionCounterpartyPath);
+    if (inline)
+        return { saved: true };
     redirect(returnPath);
 }

@@ -3,7 +3,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmBillingProfile,readBillingRevision} from "../../../lib/administration/billing-profile-receipt.ts"
 import {confirmPlatformInsert,confirmPlatformRow,PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
 import {billingWorkspacePath,financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
-import {counterpartyWorkspacePath,wantsAdminCounterparties} from "../../../lib/administration/counterparty-workspace.ts"
+import {counterpartyWorkspacePath,wantsAdminCounterparties,wantsInlineCounterpartySave} from "../../../lib/administration/counterparty-workspace.ts"
 import {adminArtistRegisterPath,eventArtistContactFormScope,eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath,wantsAdminArtistRegister} from "../../../lib/events/event-artist-workspace.ts"
 // Final native administrative inline actions — customer/supplier directory,
 // artist bookings, Peppol identity, billing approval, inventory and work queue.
@@ -114,6 +114,7 @@ export async function finalAdminDetailsResponse(
      await confirmPlatformRow(uuid(fd.get("id")).toLowerCase(),(rowId,signal)=>client.from("admin_counterparties").update(fields)
       .eq("id",rowId).select("id").retry(false).abortSignal(signal).maybeSingle())
     }
+    if(wantsInlineCounterpartySave(fd))return done({saved:true})
     return redirect(id==="addCounterparty"?(scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):counterpartyWorkspacePath(wantsAdminCounterparties(fd))):counterpartyReturn(fd,scope))
    }
    case "recordCommunication":{
@@ -350,6 +351,6 @@ export async function finalAdminDetailsResponse(
    default:return failure(404,"unknown_action")
   }
  }catch(error){
-  return error instanceof PlatformOperationFailure&&(error.kind==="unknown"||selected.endsWith("#receive"))?platformOperationFailure(req,error):failure(422,"action_failed")
+  return error instanceof PlatformOperationFailure&&(error.kind==="unknown"||selected.endsWith("#receive")||selected.includes("/counterparties/")&&wantsInlineCounterpartySave(fd))?platformOperationFailure(req,error):failure(422,"action_failed")
  }
 }

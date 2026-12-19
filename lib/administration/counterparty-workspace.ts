@@ -9,3 +9,8 @@ export function counterpartyWorkspacePath(adminTool:boolean){
 export function wantsAdminCounterparties(form:FormData){
  return form.get(counterpartyWorkspaceField)==='admin'
 }
+
+export const counterpartySaveModeField='counterparty_save_mode'
+export function wantsInlineCounterpartySave(form:FormData){
+ return form.get(counterpartySaveModeField)==='inline'
+}

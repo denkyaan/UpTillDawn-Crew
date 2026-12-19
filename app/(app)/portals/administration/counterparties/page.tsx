@@ -1,4 +1,4 @@
-import {companionCounterpartyPath,counterpartyWorkspaceField,counterpartyWorkspacePath,wantsAdminCounterparties} from "@/lib/administration/counterparty-workspace"
+import {companionCounterpartyPath,counterpartySaveModeField,counterpartyWorkspaceField,counterpartyWorkspacePath,wantsAdminCounterparties,wantsInlineCounterpartySave} from "@/lib/administration/counterparty-workspace"
 import {eventArtistContactFormScope,eventArtistId,eventArtistWorkspacePath,eventArtistContextField} from "@/lib/events/event-artist-workspace"
 import {confirmPlatformInsert,confirmPlatformRow,PlatformOperationFailure,platformOperationCopy} from "@/lib/administration/platform-operation-receipts"
 import {administrationPageAccess} from "@/lib/administration/page-access"
@@ -10,6 +10,7 @@ import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { requestUiLocale } from '@/lib/server-locale'
 import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
+import {ConfirmedWriteForm} from "@/components/crew/task-create-form"
 import {BillingAddressFields} from "@/components/administration/billing-address-fields"
 
 const translations = {
@@ -70,21 +71,27 @@ async function addCounterparty(formData:FormData) {
  const db = await authorizedClient(scope,wantsAdminCounterparties(formData))
  const target=scope?eventArtistWorkspacePath(scope.eventId,{view:"contacts",bookingId:scope.bookingId}):counterpartyWorkspacePath(wantsAdminCounterparties(formData))
  const onError=target+(scope?"&":"?")+"error=1"
+ const inline=wantsInlineCounterpartySave(formData)
+ const invalid=()=>inline?{code:"platform_operation_rejected"}:redirect(onError)
  const name = String(formData.get('name') ?? '').trim()
  const kind = String(formData.get('kind') ?? '')
  const vat_number = String(formData.get('vat_number') ?? '').trim()
  const enterprise_number = String(formData.get('enterprise_number') ?? '').trim()
  const email = String(formData.get('email') ?? '').trim()
  const billing=checkedBillingAddress(formData)
- if (!billing)redirect(onError)
- if (!name || name.length>200 || vat_number.length>40 || enterprise_number.length>40 || email.length>254 || !['customer','supplier','both'].includes(kind) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) redirect(onError)
+ if (!billing)return invalid()
+ if (!name || name.length>200 || vat_number.length>40 || enterprise_number.length>40 || email.length>254 || !['customer','supplier','both'].includes(kind) || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return invalid()
  try{
   await confirmBookingScope(db,scope)
   await confirmPlatformInsert((id,signal)=>db.from('admin_counterparties').insert({id,name,kind,vat_number:vat_number||null,enterprise_number:enterprise_number||null,email:email||null,...billing})
    .select('id').retry(false).abortSignal(signal).maybeSingle())
- }catch(error){redirect(error instanceof PlatformOperationFailure&&error.kind==='unknown'?onError.replace(/=1$/,'=unconfirmed'):onError)}
+ }catch(error){
+  if(inline)return {code:error instanceof PlatformOperationFailure&&error.kind==='rejected'?'platform_operation_rejected':'counterparty_unconfirmed'}
+  redirect(error instanceof PlatformOperationFailure&&error.kind==='unknown'?onError.replace(/=1$/,'=unconfirmed'):onError)
+ }
  revalidatePath('/portals/administration/counterparties')
  revalidatePath(companionCounterpartyPath)
+ if(inline)return {saved:true}
  redirect(target)
 }
 
@@ -104,6 +111,8 @@ async function updateCounterparty(formData:FormData) {
  const scope=eventArtistContactFormScope(formData)
  const db = await authorizedClient(scope,wantsAdminCounterparties(formData))
  const returnPath=counterpartyReturnPath(formData,scope)
+ const inline=wantsInlineCounterpartySave(formData)
+ const invalid=()=>inline?{code:"platform_operation_rejected"}:redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error=1')
  const id = String(formData.get('id') ?? '')
  const name = String(formData.get('name') ?? '').trim()
  const kind = String(formData.get('kind') ?? '')
@@ -111,15 +120,19 @@ async function updateCounterparty(formData:FormData) {
  const enterprise_number = String(formData.get('enterprise_number') ?? '').trim()
  const email = String(formData.get('email') ?? '').trim()
  const billing=checkedBillingAddress(formData)
- if (!billing)redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error=1')
- if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !name || name.length>200 || !['customer','supplier','both'].includes(kind) || vat_number.length>40 || enterprise_number.length>40 || email.length>254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error=1')
+ if (!billing)return invalid()
+ if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !name || name.length>200 || !['customer','supplier','both'].includes(kind) || vat_number.length>40 || enterprise_number.length>40 || email.length>254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return invalid()
  try{
   await confirmBookingScope(db,scope)
   await confirmPlatformRow(id.toLowerCase(),(rowId,signal)=>db.from('admin_counterparties').update({name,kind,vat_number:vat_number||null,enterprise_number:enterprise_number||null,email:email||null,...billing}).eq('id',rowId)
    .select('id').retry(false).abortSignal(signal).maybeSingle())
- }catch(error){redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error='+(error instanceof PlatformOperationFailure&&error.kind==='unknown'?'unconfirmed':'1'))}
+ }catch(error){
+  if(inline)return {code:error instanceof PlatformOperationFailure&&error.kind==='rejected'?'platform_operation_rejected':'counterparty_unconfirmed'}
+  redirect(returnPath+(returnPath.includes('?')?'&':'?')+'error='+(error instanceof PlatformOperationFailure&&error.kind==='unknown'?'unconfirmed':'1'))
+ }
  revalidatePath('/portals/administration/counterparties')
  revalidatePath(companionCounterpartyPath)
+ if(inline)return {saved:true}
  redirect(returnPath)
 }
 
@@ -140,6 +153,14 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
  const {db}=access
  const locale = await requestUiLocale()
  const t = translations[locale]
+ const writeCopy={
+  nl:['Relatie opgeslagen.','Controleer de lijst met relaties'],
+  fr:['Contact enregistré.','Vérifier la liste des contacts'],
+  en:['Counterparty saved.','Check the counterparty list'],
+  de:['Kontakt gespeichert.','Kontaktliste prüfen'],
+ }[locale]
+ const writeMessages={...platformOperationCopy(locale),saved:writeCopy[0],refresh:writeCopy[1]}
+ const submitClass='rounded-lg bg-violet-600 p-3 font-semibold text-white'
  const params = await searchParams
  const query=typeof params.q==='string'?params.q.trim().slice(0,100):''
  const kindFilter=['customer','supplier','both'].includes(params.kind??'')?params.kind:''
@@ -192,21 +213,22 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
   </form>
   <section className="rounded-2xl border bg-card p-5">
    <h2 className="mb-4 font-semibold">{t.new}</h2>
-   <form action={addCounterparty} className="grid gap-3 sm:grid-cols-2">
+   <ConfirmedWriteForm createAction={addCounterparty} className="grid gap-3 sm:grid-cols-2" submitLabel={t.save} submitClassName={submitClass} messages={writeMessages} timeoutMs={15_000}>
+    <input type="hidden" name={counterpartySaveModeField} value="inline"/>
     {context}
     <label className="text-sm">{t.name}<input required name="name" maxLength={200} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
     <label className="text-sm">{t.kind}<select name="kind" className="mt-1 block w-full rounded-lg border bg-background p-3"><option value="customer">{t.customer}</option><option value="supplier">{t.supplier}</option><option value="both">{t.both}</option></select></label>
     <CounterpartyNumberFields locale={locale} mode="create"/>
     <label className="text-sm sm:col-span-2">{t.email}<input type="email" name="email" maxLength={254} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
     <BillingAddressFields locale={locale}/>
-    <button className="rounded-lg bg-violet-600 p-3 font-semibold text-white">{t.save}</button>
-   </form>
+   </ConfirmedWriteForm>
    {(params.error==='1'||params.error==='unconfirmed') && <p role="alert" className="mt-3 text-red-400">{params.error==='unconfirmed'?platformOperationCopy(locale).unknown:t.error}</p>}
   </section>
   {selectedError?readState('record'):selectedId&&!selected?.data?readState('missing'):null}
   {!selectedError&&selected?.data&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="mb-4 font-semibold">{t.edit}: {selected.data.name}</h2>
-   <form key={selected.data.id} action={updateCounterparty} className="grid gap-3 sm:grid-cols-2">
+   <ConfirmedWriteForm key={selected.data.id} createAction={updateCounterparty} className="grid gap-3 sm:grid-cols-2" submitLabel={t.update} submitClassName={submitClass} messages={writeMessages} timeoutMs={15_000} keepValues>
+    <input type="hidden" name={counterpartySaveModeField} value="inline"/>
     {context}
     <input type="hidden" name="id" value={selected.data.id}/>
     <input type="hidden" name="return_q" value={query}/><input type="hidden" name="return_kind" value={kindFilter}/><input type="hidden" name="return_page" value={page}/>
@@ -215,8 +237,7 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
     <CounterpartyNumberFields locale={locale} mode="edit" values={selected.data}/>
     <label className="text-sm sm:col-span-2">{t.email}<input type="email" name="email" maxLength={254} defaultValue={selected.data.email??''} className="mt-1 block w-full rounded-lg border bg-background p-3"/></label>
     <BillingAddressFields locale={locale} defaults={{street_address:selected.data.street_address,postal_code:selected.data.postal_code,city:selected.data.city,country_code:selected.data.country_code}}/>
-    <button className="rounded-lg bg-violet-600 p-3 font-semibold text-white">{t.update}</button>
-   </form>
+   </ConfirmedWriteForm>
   </section>}
   <section className="rounded-2xl border bg-card p-5">
    {error ? readState('list') : !rows?.length ? <p className="text-muted-foreground">{t.empty}</p> : <div className="space-y-3">{rows.map(item=><article key={item.id} className="border-b pb-3"><div className="flex items-center justify-between gap-3"><p className="font-semibold">{item.name}</p><Link href={editHref(item.id)} className="rounded-lg border px-3 py-2 text-sm text-violet-400">{t.edit}</Link></div><p className="text-sm text-muted-foreground">{item.kind} · {[item.vat_number,item.enterprise_number,item.email].filter(Boolean).join(' · ')}</p></article>)}</div>}

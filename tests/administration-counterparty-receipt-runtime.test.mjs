@@ -47,14 +47,19 @@ function fixture(receipt){
  }
  return {db,user,calls,refresh,transport}
 }
-async function exercise(runtime,fixture,edit,expected,locale='en'){
+async function exercise(runtime,fixture,edit,expected,locale='en',inline=false){
  const name=edit?'updateCounterparty':'addCounterparty'
  const form=new FormData()
  for(const [k,v] of Object.entries({name:' Example partnership ',kind:'both',email:'info@example.invalid',street_address:' Example 42 ',postal_code:'1000',city:'Brussel',country_code:'be',...(edit?{id:row.toUpperCase(),return_q:'abc',return_kind:'both',return_page:'2'}:{})}))form.set(k,v)
+ if(inline)form.set('counterparty_save_mode','inline')
  const returnTo=directory+(edit?'?q=abc&kind=both&page=2':'')
  if(runtime==='Next'){
   globalThis.counterpartyTest=fixture
   try{
+   if(inline){
+    assert.deepEqual(await actions[name](form),expected===200?{saved:true}:{code:expected===409?'counterparty_unconfirmed':'platform_operation_rejected'})
+    return
+   }
    const suffix=expected===200?'':(edit?'&':'?')+'error='+(expected===409?'unconfirmed':'1')
    await assert.rejects(actions[name](form),{message:'REDIRECT:'+returnTo+suffix})
   }finally{delete globalThis.counterpartyTest}
@@ -68,7 +73,8 @@ async function exercise(runtime,fixture,edit,expected,locale='en'){
  assert.equal(response.status,expected)
  assert.equal(response.headers.get('cache-control'),'private, no-store')
  const json=await response.json()
- assert.equal(json.redirect,expected===200?returnTo:undefined)
+ assert.equal(json.redirect,expected===200&&!inline?returnTo:undefined)
+ if(inline&&expected===200)assert.deepEqual(json,{value:encode({saved:true},new FormData()),refresh:true})
  return json
 }
 for(const runtime of ['Next','Main']){
@@ -117,3 +123,17 @@ for(const runtime of ['Next','Main']){
   assert.deepEqual(f.refresh,[])
  })
 }
+
+for(const runtime of ['Next','Main'])test(runtime+' returns an inline receipt without navigation and does not repeat an uncertain contact save',async()=>{
+ for(const edit of [false,true])for(const [receipt,status] of [
+  [id=>({data:{id},error:null}),200],
+  [()=>({data:null,error:null}),409],
+  [()=>({data:null,error:{code:'42501'}}),422],
+ ]){
+  const f=fixture(receipt)
+  const json=await exercise(runtime,f,edit,status,'en',true)
+  assert.equal(f.calls.length,1)
+  if(runtime==='Main'&&status!==200)
+   assert.equal(json.code,status===409?'platform_operation_unknown':'platform_operation_rejected')
+ }
+})
