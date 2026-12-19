@@ -2,6 +2,7 @@ import {confirmPlatformInsert,confirmPlatformRow} from "@/lib/administration/pla
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {BookingCommunicationHistory} from "@/components/administration/booking-communication-history"
 import {bookingCommunicationPage} from "@/lib/administration/booking-communication-pages"
+import {readArtistBooking} from "@/lib/administration/artist-booking-read"
 import {readArtistBookingOptions} from "@/lib/administration/artist-booking-options"
 import {eventArtistFormEvent,eventArtistId,eventArtistContextField,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
 import {administrationPageAccess} from "@/lib/administration/page-access"
@@ -13,8 +14,11 @@ import { revalidatePath } from "next/cache"
 import { notFound, redirect } from "next/navigation"
 import { getCurrentUser } from "@/lib/actions/auth"
 import { requestUiLocale } from "@/lib/server-locale"
+import type {Database} from "@/types/crew-database"
 
 const base="/portals/administration/modules/artists"
+type ArtistDossier=Pick<Database["public"]["Tables"]["admin_artist_bookings"]["Row"],
+ "id"|"artist_name"|"status"|"rider_notes"|"internal_notes"|"event_id"|"agency_contact_id"|"performance_at"|"fee_amount"|"currency"|"follow_up_at"|"updated_at">
 async function access(adminEvent:string|null){
  const pageAccess=await administrationPageAccess("effective")
  if(!pageAccess.ok){
@@ -94,9 +98,9 @@ async function updateBooking(form:FormData){
 }
 export const dynamic="force-dynamic"
 export default async function BookingDetail({params,searchParams}:{params:Promise<{id:string;adminArtistEvent?:string}>;searchParams?:Promise<{historyPage?:string}>}){
- const {id,adminArtistEvent}=await params
- const adminEvent=eventArtistId(adminArtistEvent)
- if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))notFound()
+ const {id:requestedBookingId,adminArtistEvent}=await params
+ const id=eventArtistId(requestedBookingId),adminEvent=eventArtistId(adminArtistEvent)
+ if(!id)notFound()
  const pageAccess=await administrationPageAccess("effective")
  if(!pageAccess.ok){
   if(pageAccess.status===503)return <AdministrationUnavailable locale={await requestUiLocale()}/>
@@ -105,8 +109,11 @@ export default async function BookingDetail({params,searchParams}:{params:Promis
  const {db,user:operator}=pageAccess
  if(adminEvent&&!operator.realIsAdmin&&!operator.isOwner)notFound()
  const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,rider_notes,internal_notes,event_id,agency_contact_id,performance_at,fee_amount,currency,follow_up_at,updated_at").eq("id",id)
- const {data:booking,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).single()
- if(error||!booking)notFound()
+ const bookingRead=await readArtistBooking<ArtistDossier>(signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery)
+  .retry(false).abortSignal(signal).maybeSingle(),id,adminEvent)
+ if(bookingRead.kind==="unavailable")return <AdministrationUnavailable locale={await requestUiLocale()} inAdmin={Boolean(adminEvent)}/>
+ if(bookingRead.kind!=="ready")notFound()
+ const booking=bookingRead.booking
  const editableDetails=["enquiry","negotiating"].includes(booking.status)
  const agencyId=booking.agency_contact_id
  const unavailable={data:null,error:true} as const

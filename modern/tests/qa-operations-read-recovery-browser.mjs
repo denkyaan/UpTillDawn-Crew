@@ -103,6 +103,8 @@ const labels={
  en:['Work data could not be loaded. Try again.','Try again'],
  de:['Arbeitsdaten konnten nicht geladen werden. Versuche es erneut.','Erneut versuchen'],
 }
+const requestedLocale=process.env.UPT_OPERATIONS_LOCALE
+if(requestedLocale)assert.ok(Object.hasOwn(labels,requestedLocale),'choose one supported Operations language')
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
  const types={js:'application/javascript; charset=utf-8',css:'text/css',html:'text/html; charset=utf-8',json:'application/json'}
@@ -120,6 +122,7 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const before=process.env.UPT_OPERATIONS_WORK_BEFORE==='1'
  for(const [locale,[failed,retry]] of Object.entries(labels)){
+  if(requestedLocale&&locale!==requestedLocale)continue
   if(earlyBefore&&locale!=='nl')continue
   await Promise.all(((before||liveBefore||alertsBefore||directoryBefore||initialBefore||earlyBefore)?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})

@@ -1,5 +1,7 @@
 import Link from 'next/link'
 import {notFound,redirect} from 'next/navigation'
+import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
+import {readArtistBooking} from '@/lib/administration/artist-booking-read'
 import {EventCommand} from '@/components/events/event-command'
 import {adminArtistRegisterPath,adminContractRegisterPath,eventArtistId,eventArtistWorkspacePath,eventArtistWorkspaceSelection} from '@/lib/events/event-artist-workspace'
 import {getCurrentUser} from '@/lib/actions/auth'
@@ -37,8 +39,10 @@ export default async function EventCommandPage({params,searchParams}:{params:Pro
    return <ArtistSigningCheck params={Promise.resolve({...scope,versionId:selection.versionId})}/>
   }
   const [db,locale]=await Promise.all([createClient(),requestUiLocale()])
-  const {data,error}=await db.from('admin_artist_bookings').select('id,event_id').eq('id',selection.bookingId).eq('event_id',event).maybeSingle()
-  if(error||data?.id!==selection.bookingId||data.event_id!==event)notFound()
+  const bookingRead=await readArtistBooking(signal=>db.from('admin_artist_bookings').select('id,event_id')
+   .eq('id',selection.bookingId).eq('event_id',event).retry(false).abortSignal(signal).maybeSingle(),selection.bookingId,event)
+  if(bookingRead.kind==='unavailable')return <AdministrationUnavailable locale={locale} inAdmin/>
+  if(bookingRead.kind!=='ready')notFound()
   if(selection.view==='contacts'){
    const {default:ContactDirectory}=await import('@/app/(app)/portals/administration/counterparties/page')
    return <ContactDirectory params={Promise.resolve({adminArtistEvent:event,artistBooking:selection.bookingId})} searchParams={Promise.resolve({error:query?.error,edit:query?.edit,q:query?.q,kind:query?.kind,page:query?.page})}/>

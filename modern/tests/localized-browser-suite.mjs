@@ -154,6 +154,8 @@ const targeted=[
   fixtureEnv:{UPT_INVOICE_DETAIL_DEADLINE_ONLY:'1'}},
  {id:'office-invoice-peppol-read-deadline',file:'modern/tests/qa-office-invoice-page-scope-browser.mjs',portGroup:null,
   fixtureEnv:{UPT_PEPPOL_PAGE_READ_ONLY:'1'}},
+ {id:'artist-booking-read-recovery',file:'modern/tests/qa-admin-artist-workspace-browser.mjs',portGroup:'55431',
+  fixtureEnv:{UPT_ARTIST_BOOKING_READ_ONLY:'1'}},
  {id:'office-signing-readiness-recovery',file:'modern/tests/qa-office-signing-status-browser.mjs',portGroup:'55429',
   fixtureEnv:{UPT_AGREEMENT_PROVIDER_CHECK_ONLY:'1'}},
 ]
@@ -163,8 +165,9 @@ export const localizedBrowserSuites=Object.freeze([
 ].map(suite=>Object.freeze(suite)))
 const salesId='qa-sales-filter-retry-browser.mjs'
 const documentId='qa-office-document-scope-browser.mjs'
+const operationsId='qa-operations-read-recovery-browser.mjs'
 export const localizedSalesLocales=Object.freeze(['nl','en','fr','de'])
-const byLocale=new Map([[salesId,55326],[documentId,55620]])
+const byLocale=new Map([[salesId,55326],[documentId,55620],[operationsId,55790]])
 export function localizedBrowserShardLocales(id){return byLocale.has(id)?localizedSalesLocales:[]}
 const shardsFor=id=>localizedBrowserShardLocales(id).map((locale,index)=>({
  locale,portGroup:String(byLocale.get(id)+index),id:id+'/'+locale,parentId:id,
@@ -242,6 +245,8 @@ export function executeSuite(suite,timeoutMs=suiteTimeout(suite)){
    delete env.UPT_DOCUMENT_EVENT_CATALOGUE_ONLY
    env.UPT_DOCUMENT_SCOPE_BROWSER_LOCALE=suite.locale
    env.UPT_DOCUMENT_SCOPE_BROWSER_PORT=suite.portGroup
+  }else if(suite.parentId===operationsId){
+   env.UPT_OPERATIONS_LOCALE=suite.locale
   }
   const child=spawn(process.execPath,[suite.file],{env,stdio:['ignore',suite.locale?'pipe':'ignore','pipe']})
   const observed=new Set()
@@ -253,6 +258,15 @@ export function executeSuite(suite,timeoutMs=suiteTimeout(suite)){
    for(const line of lines){
     if(suite.parentId===documentId){
      const result=/^PASS Document denial, scoped read recovery and Admin inventory filters\/pagination: (nl|en|fr|de) (desktop|mobile)$/.exec(line)
+     if(result&&result[1]===suite.locale){
+      lastStage=result.slice(1).join(':')
+      observed.add(result[2])
+      console.log('LOCAL_BROWSER_STAGE',suite.id,lastStage)
+     }
+     continue
+    }
+    if(suite.parentId===operationsId){
+     const result=/^PASS work hours and shift handover recover on same route (nl|en|fr|de) (desktop|mobile)$/.exec(line)
      if(result&&result[1]===suite.locale){
       lastStage=result.slice(1).join(':')
       observed.add(result[2])
@@ -286,7 +300,7 @@ export function executeSuite(suite,timeoutMs=suiteTimeout(suite)){
     console.log('LOCAL_BROWSER_FAILURE',suite.id,reason,position?position[1]+':'+position[2]:'no-source-line',
      ...(suite.locale?[lastStage]:[]))
    }
-   const expected=suite.parentId===documentId?2:suite.parentId===salesId?4:0
+   const expected=suite.parentId===documentId||suite.parentId===operationsId?2:suite.parentId===salesId?4:0
    const complete=observed.size===expected
    if(code===0&&!complete)console.log('LOCAL_BROWSER_FAILURE',suite.id,'missing-shard-evidence',lastStage)
    resolve(timedOut?'timeout':code===0&&complete?'pass':'fail')

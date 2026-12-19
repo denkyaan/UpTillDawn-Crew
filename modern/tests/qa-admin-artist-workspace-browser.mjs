@@ -66,6 +66,13 @@ const registerWords={
  en:['Next','Previous','Try again'],
  de:['Weiter','Zurück','Erneut versuchen'],
 }
+const bookingReadOnly=process.env.UPT_ARTIST_BOOKING_READ_ONLY==='1'
+const bookingReadCopy={
+ nl:['Administratie tijdelijk niet beschikbaar','Opnieuw proberen'],
+ fr:['Administration temporairement indisponible','Réessayer'],
+ en:['Administration temporarily unavailable','Try again'],
+ de:['Verwaltung vorübergehend nicht verfügbar','Erneut versuchen'],
+}
 const contactOptionsOnly=process.env.UPT_ARTIST_CONTACT_OPTIONS_ONLY==='1'
 const contactOptionsCopy={
  nl:'De evenement- of contactgegevens konden niet worden geladen.',
@@ -149,6 +156,7 @@ try {
    let officeEventMode='ready',historyFailure=false,malformedHistory=false,registerActive=false,registerOutage=''
    const registerReads=[]
    const historyReads=[]
+   let bookingReadMode='',bookingReads=[]
    let catalogueHold='',catalogueReads=0,contactHold='',contactReads=0
    let noteMode='initial',noteReads=0,noteWrites=0,signingScopeOutage=signingOnly,signingMode='outage',signingReads=0
    let draftRequests=0,draftScope='',draftRelease,draftEntered,draftRows=[],signatureRows=[]
@@ -298,6 +306,12 @@ try {
     }
     if(key==='events'&&officeEventMode==='retry')return r.fulfill({status:400,json:{code:'PGRST100',message:'fixture read error'},headers})
     if(key==='admin_artist_bookings'||key==='events')protectedReads++
+    if(bookingReadOnly&&key==='admin_artist_bookings'&&method==='GET'&&id==='eq.'+bookingId){
+     bookingReads.push([event,selection])
+     if(bookingReadMode==='hold')return
+     if(bookingReadMode==='failed')return r.fulfill({status:503,headers,json:{message:'PRIVATE diagnostic'}})
+     if(bookingReadMode==='absent')return r.fulfill({status:200,headers,json:[]})
+    }
     if(signingScopeOutage&&key==='admin_artist_bookings'&&id==='eq.'+bookingId&&event==='eq.'+eventId)
      return r.fulfill({status:503,headers,json:{message:'fixture scope unavailable'}})
     if(key==='admin_artist_bookings'&&id==='eq.'+foreign){assert.equal(event,'eq.'+eventId);leadReads++}
@@ -326,6 +340,40 @@ try {
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
+   if(bookingReadOnly){
+    const [warning,retry]=bookingReadCopy[locale]
+    for(const [scope,target,heading,outage] of [
+     ['admin-detail',view('booking'),'QA Artist','hold'],
+     ['office-detail','/portals/administration/modules/artists/'+bookingId,'QA Artist','failed'],
+     ['admin-notes',view('notes'),words[3],'failed'],
+    ]){
+     const previousOutside=outsideNavigations
+     bookingReadMode=outage;bookingReads=[]
+     await page.goto(origin+target,{waitUntil:'domcontentloaded'})
+     const status=page.getByRole('alert').filter({hasText:warning})
+     await status.waitFor({timeout:6000})
+     assert.doesNotMatch(await status.textContent(),/PRIVATE/)
+     assert.equal(await page.getByRole('heading',{name:heading,exact:true}).count(),0)
+     assert.equal(page.url(),origin+target)
+     const scopedEvent=scope==='office-detail'?null:'eq.'+eventId
+     assert.equal(bookingReads.length,1)
+     assert.equal(bookingReads[0][0],scopedEvent)
+     bookingReadMode=''
+     await click(status.getByRole('link',{name:retry,exact:true}))
+     await page.getByRole('heading',{name:heading,exact:true}).waitFor()
+     await status.waitFor({state:'detached'})
+     assert.equal(page.url(),origin+target)
+     assert.equal(bookingReads.filter(row=>row[0]===scopedEvent).length,2)
+     assert.deepEqual([inserts,updates,noteWrites],[0,0,0])
+     if(scope!=='office-detail')assert.equal(outsideNavigations,previousOutside)
+     console.log('PASS booking read stays in selected portal and recovers',scope,locale,mobile?'mobile':'desktop')
+    }
+    bookingReadMode='absent'
+    await page.goto(origin+view('booking'),{waitUntil:'domcontentloaded'})
+    await page.locator('main').getByText(/404|niet gevonden|not found/i).first().waitFor()
+    assert.equal(await page.getByRole('heading',{name:'QA Artist',exact:true}).count(),0)
+    continue
+   }
    if(signatureOnly){
     const [prepare,cancel,warning,cancelled]=signatureCopy[locale]
     for(const [scope,target] of [['admin',view('agreement')],['office','/portals/administration/modules/artists/'+bookingId+'/agreement']]){

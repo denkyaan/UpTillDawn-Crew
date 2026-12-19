@@ -114,3 +114,19 @@ test('notification, Maker and signing recovery are checked with their exact fixt
   assert.equal(await executeSuite({...office,file},10_000),'pass')
  }finally{await rm(folder,{recursive:true,force:true})}
 })
+
+test('the Operations locale requires both device workflows and the matching language',async()=>{
+ const folder=await mkdtemp(join(tmpdir(),'upt-operations-localized-proof-'))
+ try{
+  const file=join(folder,'fixture.mjs')
+  const parentId='qa-operations-read-recovery-browser.mjs'
+  assert.deepEqual(localizedBrowserShardLocales(parentId),localizedSalesLocales)
+  const suite={id:parentId+'/fr',parentId,locale:'fr',portGroup:'55792',file}
+  const marker=(locale,device)=>"console.log('PASS work hours and shift handover recover on same route "+locale+' '+device+"');"
+  const scoped="if(process.env.UPT_OPERATIONS_LOCALE!=='fr')process.exit(1);"
+  await writeFile(file,scoped+marker('fr','desktop')+marker('nl','mobile'))
+  assert.equal(await executeSuite(suite,10_000),'fail')
+  await writeFile(file,scoped+marker('fr','desktop')+marker('fr','mobile'))
+  assert.equal(await executeSuite(suite,10_000),'pass')
+ }finally{await rm(folder,{recursive:true,force:true})}
+})
