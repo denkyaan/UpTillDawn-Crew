@@ -1,3 +1,4 @@
+import {isBookingNotesStatus} from "@/lib/administration/booking-notes-status"
 import {readBookingNotesPayload} from "@/lib/administration/booking-notes-payload"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {getCloudflareContext} from "@opennextjs/cloudflare"
@@ -13,12 +14,16 @@ const sensitiveOutput=/(?:\b[A-Z]{2}\d{2}[A-Z0-9 ]{11,30}\b|\b(?:iban|swift|bic|
 export async function POST(request:Request){
  const origin=request.headers.get("origin")
  if(request.headers.get("sec-fetch-site")==="cross-site"||(origin&&origin!==new URL(request.url).origin))return Response.json({error:"Forbidden"},{status:403})
- const user=await getCurrentUser()
+ const unavailable=()=>Response.json({error:"AI unavailable"},{status:503,headers:{"Cache-Control":"no-store"}})
+ const access=await withRequestDeadline(3500,()=>getCurrentUser(),request.signal).then(user=>({user}),()=>null)
+ if(!access)return unavailable()
+ const {user}=access
  if(!user)return Response.json({error:"Unauthorized"},{status:401})
  if((!user.approved||user.account_blocked)&&!user.isOwner)return Response.json({error:"Forbidden"},{status:403})
  const parsed=schema.safeParse(await readBookingNotesPayload(request,"proposal").catch(()=>null))
  if(!parsed.success)return Response.json({error:"Invalid request"},{status:400})
- const db=await createClient()
+ const db=await withRequestDeadline(1500,()=>createClient(),request.signal).catch(()=>null)
+ if(!db)return unavailable()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await withRequestDeadline(2000,signal=>db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal),request.signal).catch(()=>({data:null,error:true}))
   if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))return Response.json({error:"Forbidden"},{status:403})
@@ -27,7 +32,8 @@ export async function POST(request:Request){
  const {data:booking,error}=await readBooking(parsed.data.bookingId)
  if(error)return Response.json({error:"Read failed"},{status:500})
  if(!booking)return Response.json({error:"Not found"},{status:404})
- if(booking.id!==parsed.data.bookingId.toLowerCase())return Response.json({error:"Read failed"},{status:500})
+ if(booking.id!==parsed.data.bookingId.toLowerCase()||!isBookingNotesStatus(booking.status)||
+    (booking.internal_notes!==null&&typeof booking.internal_notes!=="string"))return Response.json({error:"Read failed"},{status:500})
  if(booking.status==="cancelled")return Response.json({error:"Cancelled booking is locked"},{status:409})
  if(booking.internal_notes!==parsed.data.expectedNotes)return Response.json({error:"Booking notes changed; reload before generating"},{status:409})
  const current=(booking.internal_notes??"").split("\n").filter(line=>!auditLine.test(line)).join("\n")
@@ -46,7 +52,8 @@ export async function POST(request:Request){
   const proposal=z.object({notes:z.string().max(5000)}).strict().safeParse(JSON.parse(extracted))
   if(!proposal.success||proposal.data.notes.split("\n").some(line=>auditLine.test(line))||(sensitiveOutput.test(proposal.data.notes)&&!sensitiveOutput.test(current)))return Response.json({error:"Invalid AI proposal"},{status:502})
   const {data:latest,error:latestError}=await readBooking(booking.id)
-  if(latestError)return Response.json({error:"Read failed"},{status:500})
+  if(latestError||(latest&&(!isBookingNotesStatus(latest.status)||
+     (latest.internal_notes!==null&&typeof latest.internal_notes!=="string"))))return Response.json({error:"Read failed"},{status:500})
   if(!latest||latest.id!==booking.id||latest.status==="cancelled"||latest.internal_notes!==parsed.data.expectedNotes)return Response.json({error:"Booking changed during AI generation"},{status:409})
   if(proposal.data.notes===current)return Response.json({notes:current,unchanged:true,expectedNotes:booking.internal_notes,bookingId:booking.id})
   return Response.json({notes:proposal.data.notes,unchanged:false,expectedNotes:booking.internal_notes,bookingId:booking.id})

@@ -54,6 +54,41 @@ test('booking proposal detects changes during generation without writing, and di
   assert.equal(f.reads(),reads)
  }
 })
+test('booking proposal never calls the model when booking status is unconfirmed',async()=>{
+ for(const status of [undefined,null,'awaiting_sync',true,'cancelled']){
+  const f=fixture({first:{status}})
+  const res=await nativeBookingNotesProposal(f.db,request(),{run:()=>assert.fail('Unconfirmed booking reached the model')})
+  assert.equal(res.status,status==='cancelled'?409:500)
+  assert.equal(f.reads(),1)
+ }
+})
+test('booking proposal discards the model result if the final status is unconfirmed',async()=>{
+ for(const status of [undefined,null,'awaiting_sync',true,'cancelled']){
+  const f=fixture({latest:{status}})
+  let modelCalls=0
+  const res=await nativeBookingNotesProposal(f.db,request(),{run:async()=>{
+   modelCalls++
+   return {response:JSON.stringify({notes:'Fixture updated draft'})}
+  }})
+  assert.equal(res.status,status==='cancelled'?409:500)
+  assert.equal(Object.hasOwn(await res.json(),'notes'),false)
+  assert.equal(modelCalls,1)
+  assert.equal(f.reads(),2)
+ }
+})
+test('booking proposal accepts every editable booking status and a confirmed empty note',async()=>{
+ for(const status of ['enquiry','negotiating','confirmed']){
+  const row={status,internal_notes:null}
+  const f=fixture({first:row,latest:row})
+  const res=await nativeBookingNotesProposal(f.db,request(null),{run:async(_model,input)=>{
+   assert.equal(JSON.parse(input.messages.at(-1).content).currentNotes,'')
+   return {response:JSON.stringify({notes:'Fixture draft'})}
+  }})
+  assert.equal(res.status,200)
+  assert.deepEqual(await res.json(),{notes:'Fixture draft',bookingId,expectedNotes:null,unchanged:false})
+ }
+})
+
 test('booking proposal rejects invalid or unconfirmed model output before re-reading the booking',async()=>{
  for(const [provider,wanted] of [
   [undefined,503],
