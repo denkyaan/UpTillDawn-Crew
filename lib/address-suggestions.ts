@@ -1,5 +1,6 @@
 import type {SupportedUiLocale} from './locale-preferences'
 import {withRequestDeadline} from './request-deadline.ts'
+import {readStrictJson} from './strict-json-body.ts'
 
 export const addressLookupProviderNotice={
  nl:'(zoektekst naar NGI/IGN of Geoapify)',
@@ -45,7 +46,7 @@ export async function fetchAddressSuggestions(query:string,lang:SupportedUiLocal
    const path='/api/geocode/autocomplete?'+new URLSearchParams({q:query,lang})
    const response=await fetch(path,{signal:requestSignal,cache:'no-store',headers:{Accept:'application/json'}})
    if(requestSignal.aborted)return {kind:'unavailable'}
-   const payload:unknown=await response.json()
+   const payload=await readStrictJson(response,64*1024,{signal:requestSignal,timeoutMs:10_000})
    if(response.status===503&&object(payload)&&payload.code==='lookup_unconfigured')return {kind:'unconfigured'}
    const suggestions=response.ok?validate(payload):null
    return suggestions?{kind:'found',suggestions}:{kind:'unavailable'}

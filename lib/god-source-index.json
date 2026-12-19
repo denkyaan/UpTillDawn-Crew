@@ -2975,7 +2975,7 @@
 {"file":"lib/actions/workplace-catalog.ts","line":94,"kind":"functie","label":"updateCatalogItem","handler":"updateCatalogItem"},
 {"file":"lib/actions/workplace-catalog.ts","line":107,"kind":"functie","label":"syncCatalogToEvent","handler":"syncCatalogToEvent"},
 {"file":"lib/address-lookup-deadline.ts","line":6,"kind":"functie","label":"readAddressLookup","handler":"readAddressLookup"},
-{"file":"lib/address-suggestions.ts","line":42,"kind":"functie","label":"fetchAddressSuggestions","handler":"fetchAddressSuggestions"},
+{"file":"lib/address-suggestions.ts","line":43,"kind":"functie","label":"fetchAddressSuggestions","handler":"fetchAddressSuggestions"},
 {"file":"lib/admin-administration-navigation.ts","line":44,"kind":"functie","label":"adminAdministrationLabel","handler":"adminAdministrationLabel"},
 {"file":"lib/admin-administration-navigation.ts","line":64,"kind":"functie","label":"adminAdministrationHref","handler":"adminAdministrationHref"},
 {"file":"lib/admin-dashboard-observations.ts","line":4,"kind":"functie","label":"confirmDashboardRows","handler":"confirmDashboardRows"},
