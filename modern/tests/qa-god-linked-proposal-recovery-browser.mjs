@@ -18,6 +18,8 @@ const {outputFiles:[bundle]}=await build({absWorkingDir:root,write:false,bundle:
  import {GodStudio} from './components/god-mode/god-studio'
  createRoot(document.querySelector('main')).render(<GodStudio/>)
  `},define:{'process.env.NODE_ENV':'"production"','process.env.NEXT_PUBLIC_SUPABASE_URL':'"https://npbjrtiolqperdgljnhi.supabase.co"'}})
+const sourceRecovery=process.env.UPT_GOD_PROPOSAL_SOURCE_RECOVERY==='1'
+const retrySourceCopy={nl:'Broncontext opnieuw ophalen',fr:'Recharger le contexte source',en:'Reload source context',de:'Quellkontext erneut laden'}
 const words={
  nl:['AI tekstuitvoering opdracht','AI OPDRACHT UITVOEREN','Vernieuwen','Het gekoppelde foutrapport kon niet worden gecontroleerd.'],
  fr:['Demande de modification pour l’IA','Exécuter la demande IA','Actualiser','Le signalement lié n’a pas pu être vérifié.'],
@@ -31,7 +33,12 @@ try{
   try{
    page.setDefaultTimeout(7500)
    let submits=0,detailReads=0,sourceReads=0
+   let heldSource
    const other=[]
+   if(sourceRecovery)await page.addInitScript(()=>{
+    const normal=window.setTimeout.bind(window)
+    window.setTimeout=(callback,delay,...args)=>normal(callback,delay===12000?850:delay,...args)
+   })
    const prompt='Fixture: adjust the event title'
    await page.route('**/*',r=>{
     const url=new URL(r.request().url()),method=r.request().method(),action=url.searchParams.get('action')
@@ -59,6 +66,8 @@ try{
        sourceReads++
        assert.equal(url.searchParams.get('ref'),base)
        if(action==='file'){
+        if(sourceRecovery&&sourceReads===1)return new Promise(resolve=>{heldSource=()=>r.abort().catch(()=>{}).finally(resolve)})
+        if(sourceRecovery&&sourceReads===2)return r.fulfill({json:{content:null}})
         assert.equal(url.searchParams.get('path'),file)
         return r.fulfill({json:{content:'export const title = "Old"'}})
        }
@@ -96,9 +105,26 @@ try{
    assert.equal(detailReads,3)
    assert.equal(submits,1,'Refresh is read-only')
    await tap(execute)
+   if(sourceRecovery){
+    const recover=page.getByRole('button',{name:retrySourceCopy[locale],exact:true})
+    await recover.waitFor()
+    assert.equal(submits,2)
+    assert.equal(sourceReads,1,'No source tree may start after the deadline')
+    assert.ok(heldSource)
+    await heldSource()
+    assert.equal(await execute.isDisabled(),true)
+    assert.equal(await editor.inputValue(),prompt)
+    assert.equal(await page.getByText('Confirmed synthetic draft',{exact:true}).count(),0)
+    await tap(recover)
+    await page.waitForFunction(label=>Array.from(document.querySelectorAll('button')).some(
+     button=>button.textContent===label&&!button.disabled),retrySourceCopy[locale])
+    assert.equal(sourceReads,2,'Invalid file contents may not promote the draft')
+    assert.equal(submits,2)
+    await tap(recover)
+   }
    await page.getByText('Confirmed synthetic draft',{exact:true}).waitFor()
    assert.equal(submits,2)
-   assert.equal(sourceReads,2)
+   assert.equal(sourceReads,sourceRecovery?4:2)
    assert.equal(detailReads,4)
    assert.equal(page.url(),href)
    assert.deepEqual(other,[])

@@ -11,14 +11,14 @@ const mocked={
  export const studioResponse=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}})
  export const studioFailure=error=>studioResponse({error:error instanceof StudioError?error.message:'generic'},error instanceof StudioError?error.status:500)
  export const studioManagedGitHubEnv=()=>({})
- export const studioPublicRepositoryReader=()=>({read:()=>{throw Error('Unexpected provider request')}})
+ export const studioPublicRepositoryReader=(...args)=>{if(!${context}.makeReader)throw Error('Unexpected provider request');return ${context}.makeReader(...args)}
  `,
  '@/lib/god-managed-github-read':"export async function godEvidenceReadCredential(fallback){return globalThis.godWorkingReportFixture.legacy?{managed:false,credential:await fallback()}:{managed:true,credential:undefined}}",
  '@/lib/god-mode-environments':"export function currentGodEnvironment(){return globalThis.godWorkingReportFixture.unknownEnvironment?null:'main'}",
  '@/lib/god-mode-resolution-evidence':`
  export class IncidentReleaseReadError extends Error{}
  export const evaluateReleaseEvidence=({sha})=>globalThis.godWorkingReportFixture.rejectedRelease??({ok:true,runId:123,environment:'main',sha})
- export const readIncidentDeploymentEvidence=()=>{globalThis.godWorkingReportFixture.onReleaseRead?.();return {}}
+ export const readIncidentDeploymentEvidence=async(environment,read)=>{const fixture=globalThis.godWorkingReportFixture;fixture.onReleaseRead?.();if(fixture.readEvidence)await fixture.readEvidence(environment,read);return {}}
  export const verifiedIncidentNote=note=>note
  `,
 }
@@ -223,4 +223,54 @@ test('Maker report readers do not turn a malformed signed result into an empty m
   if(body)assert.deepEqual(await response.json(),body)
   if(expectedRead==='upt_god_error_reports')assert.equal(calls[0][1].p_limit,Number(query.split('=')[1]))
  }
+})
+
+test('Original incident closure uses one scoped reader and never writes when the connection receipt is malformed',async t=>{
+ t.after(()=>delete globalThis.godWorkingReportFixture)
+ const make=()=>new Request('https://fixture.invalid/api/god/error-reports',{
+  method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({action:'resolve',reportId:id,note:'Synthetic documented verification note, no data changed.',sha:'a'.repeat(40)})
+ })
+ for(const credential of [17,'fixture-repo-read']){
+  const reads=[]
+  const calls=[]
+  let readers=0
+  globalThis.godWorkingReportFixture={legacy:true,
+   makeReader(secret,legacy,repositories,signal){
+    assert.deepEqual([secret,legacy,repositories],[credential,true,null])
+    assert.ok(signal instanceof AbortSignal)
+    readers++
+    return {read(path){reads.push(path);return {fixture:true}}}
+   },
+   async readEvidence(environment,read){
+    assert.equal(environment,'main')
+    const signal=new AbortController().signal
+    for(const path of ['/commits/fixture','/actions/runs/fixture'])assert.deepEqual(await read(path,signal),{fixture:true})
+   },
+   authorize:async()=>({token:'synthetic',client:{rpc(name,args){
+    calls.push(name)
+    if(name==='upt_god_open_error_report')return Promise.resolve({data:confirmed,error:null})
+    if(name==='upt_god_repository_secret')return Promise.resolve({data:credential,error:null})
+    assert.equal(name,'upt_god_error_report_resolve_verified')
+    assert.equal(args.p_expected_last_reported_at,confirmed.last_reported_at)
+    assert.equal(args.p_expected_reported_count,confirmed.reported_count)
+    return Promise.resolve({data:true,error:null})
+   }}}),
+  }
+  const reply=await POST(make())
+  const valid=typeof credential==='string'
+  assert.equal(reply.status,valid?200:503)
+  assert.equal(readers,valid?1:0)
+  assert.deepEqual(reads,valid?['/commits/fixture','/actions/runs/fixture']:[])
+  assert.deepEqual(calls,['upt_god_open_error_report','upt_god_repository_secret',...(valid?['upt_god_error_report_resolve_verified']:[])])
+ }
+})
+
+test('Original incident list with unavailable session reports a private failure without a list',async t=>{
+ t.after(()=>delete globalThis.godWorkingReportFixture)
+ globalThis.godWorkingReportFixture={authorize:async()=>{throw Error('synthetic private detail')}}
+ const response=await GET(new Request('https://fixture.invalid/api/god/error-reports'))
+ assert.equal(response.status,500)
+ assert.equal(response.headers.get('cache-control'),'no-store')
+ assert.deepEqual(await response.json(),{error:'generic'})
 })

@@ -113,6 +113,12 @@ const proposalReadCopy={
  en:['AI needs GitHub read access to create a draft. Check read status in Connections.','AI change request','Run AI request','AI is preparing a draft…','Describe the change. AI prepares a draft; nothing is published.'],
  de:['Die KI benötigt GitHub-Lesezugriff für einen Entwurf. Prüfe den Lesestatus unter Verbindungen.','KI-Änderungsauftrag','KI-Auftrag ausführen','Die KI erstellt einen Entwurf…','Beschreibe die Änderung. Die KI erstellt einen Entwurf; nichts wird veröffentlicht.'],
 } as const
+const proposalSourceRetry={
+ nl:['Het AI-voorstel is ontvangen, maar de broncontext is nog niet bevestigd.','Broncontext opnieuw ophalen','Voorstel negeren'],
+ fr:['La proposition IA a été reçue, mais le contexte source reste à vérifier.','Recharger le contexte source','Ignorer la proposition'],
+ en:['The AI proposal was received, but its source context could not be verified.','Reload source context','Discard proposal'],
+ de:['Der KI-Vorschlag wurde empfangen, aber der Quellkontext ist noch nicht bestätigt.','Quellkontext erneut laden','Vorschlag verwerfen'],
+} as const
 const incidentUi={
  nl:{linked:'Foutrapport gekoppeld:',detach:'Loskoppelen',heading:'AI foutherstel',intro:'Gebruikersrapporten worden op de achtergrond geanalyseerd. Alleen fouten waarvoor makeractie nodig is komen hier bovenaan.',loading:'Foutrapporten laden…',unavailable:'Foutrapporten zijn tijdelijk niet beschikbaar. Probeer opnieuw; dit betekent niet dat alle fouten zijn opgelost.',empty:'Geen open foutrapporten in de recente lijst.',error:'Fout',diagnosis:'AI-diagnose:',action:'Makeractie:',prepare:'AI OPLOSSEN',verify:'HERSTEL CONTROLEREN',explanation:'Een AI-diagnose is geen reparatie. Test de fout opnieuw en geef de SHA van een daarna geslaagde deployment op. Productie vereist een afzonderlijk bevestigde productierelease.',sha:'Gedeployde commit-SHA',note:'Reproductie- en herstelbewijs',hint:'Welke fout kwam voor, welke stappen zijn herhaald en wat is het geteste resultaat?',shaHint:'Geef de volledige SHA van de gecontroleerde, gedeployde versie in.',noteHint:'Beschrijf de herhaalde test en het resultaat in minimaal 30 tekens.',confirm:'BEVESTIG GECONTROLEERD HERSTEL',closed:'Herstel bevestigd met deploymentbewijs (#{run}). Het rapport is afgesloten.',status:['MAKERACTIE','IN BEHANDELING','AI ANALYSEERT','GERAPPORTEERD','OPGELOST','MISLUKT','AFGEWEZEN']},
  en:{linked:'Linked error report:',detach:'Unlink',heading:'AI error recovery',intro:'User reports are analysed in the background. Reports needing Maker attention appear first.',loading:'Loading error reports…',unavailable:'Error reports are temporarily unavailable. Try again; this does not mean all errors have been resolved.',empty:'No open error reports in the recent list.',error:'Error',diagnosis:'AI diagnosis:',action:'Maker action:',prepare:'PREPARE AI FIX',verify:'VERIFY THE FIX',explanation:'An AI diagnosis is not a fix. Retest the error and enter the SHA of a subsequent successful deployment. Production requires a separately verified release.',sha:'Deployed commit SHA',note:'Evidence of the error and the fix',hint:'What failed, which steps did you repeat, and what was the result?',shaHint:'Enter the full SHA of the verified deployed version.',noteHint:'Describe the repeated test and outcome in at least 30 characters.',confirm:'CONFIRM VERIFIED FIX',closed:'Fix confirmed by deployment evidence (#{run}). The report is closed.',status:['MAKER ACTION','IN PROGRESS','AI ANALYSING','REPORTED','RESOLVED','FAILED','DISMISSED']},
@@ -243,6 +249,7 @@ export function GodStudio(){
   const [aiReply,setAiReply]=useState<{answer:string;changes:SourceChange[]}|null>(null)
   const [textAiPrompt,setTextAiPrompt]=useState('')
   const [textAiResult,setTextAiResult]=useState<TextAiResult|null>(null)
+  const [pendingTextAiResult,setPendingTextAiResult]=useState<{result:TextAiResult;reportId:string|null}|null>(null)
   const [errorReports,setErrorReports]=useState<RecoveryReport[]>([])
   const [errorReportsStatus,setErrorReportsStatus]=useState<'loading'|'ready'|'error'>('loading')
   const [linkedReport,setLinkedReport]=useState<RecoveryReport|null>(null)
@@ -595,6 +602,7 @@ export function GodStudio(){
   }
 
   async function executeTextAi(){
+    if(pendingTextAiResult)return
     if(incidentUnverified)throw new Error(incidentLinkCopy[locale][incidentLinkStatus])
     const prompt=textAiPrompt.trim()
     if(!prompt)throw new Error('Beschrijf eerst wat de AI moet uitvoeren.')
@@ -615,17 +623,35 @@ export function GodStudio(){
       throw error
     }
 
-    if(!/^[a-f0-9]{40}$/.test(result.base))throw new Error('De bronversie van het concept is niet bevestigd.')
+    if(!/^[a-f0-9]{40}$/.test(result?.base)||!Array.isArray(result.changes)||!Array.isArray(result.selectedFiles))
+      throw new Error('De bronversie van het concept is niet bevestigd.')
+    await loadTextAiProposal({result,reportId:selectedErrorReport})
+  }
+
+  async function loadTextAiProposal(candidate:{result:TextAiResult;reportId:string|null}){
+    if(changes.length||incidentUnverified||candidate.reportId!==selectedErrorReport)return
+    const {result}=candidate
     const selected=new Set(result.selectedFiles)
     const existingChanges=result.changes.filter(change=>selected.has(change.path))
-    const loaded=await Promise.all(existingChanges.map(async change=>{
-      const data=await api<{content:string}>(`/api/god/source?action=file&purpose=proposal&path=${encodeURIComponent(change.path)}&ref=${result.base}`)
-      return [change.path,data.content] as const
-    }))
-
-    const tree=await api<SourceTree>('/api/god/source?purpose=proposal&ref='+result.base)
-    if(tree.head!==result.base||!Array.isArray(tree.files))throw new Error('De bronversie van het concept is niet bevestigd.')
-    const originalFiles=Object.fromEntries(loaded)
+    let source:{tree:SourceTree;originalFiles:Record<string,string>}
+    try{
+      source=await withRequestDeadline(12_000,async signal=>{
+        const loaded=await Promise.all(existingChanges.map(async change=>{
+          const data=await api<{content:string}>(`/api/god/source?action=file&purpose=proposal&path=${encodeURIComponent(change.path)}&ref=${result.base}`,undefined,'GET',signal)
+          if(typeof data?.content!=='string')throw new Error('Onbevestigde broninhoud.')
+          return [change.path,data.content] as const
+        }))
+        signal.throwIfAborted()
+        const tree=await api<SourceTree>('/api/god/source?purpose=proposal&ref='+result.base,undefined,'GET',signal)
+        if(tree?.head!==result.base||!Array.isArray(tree.files))throw new Error('De bronversie van het concept is niet bevestigd.')
+        return {tree,originalFiles:Object.fromEntries(loaded)}
+      })
+    }catch{
+      setPendingTextAiResult(candidate)
+      return
+    }
+    const {tree,originalFiles}=source
+    setPendingTextAiResult(null)
     if(result.changes.some(change=>change.content!==originalFiles[change.path]))proposalBase.current=result.base
     sourceRevision.current=result.base
     requestId.current++
@@ -636,7 +662,7 @@ export function GodStudio(){
     setTitle(result.title)
     setTextAiResult(result)
     if(result.changes[0])setPath(result.changes[0].path)
-    if(selectedErrorReport)await loadErrorReports().catch(()=>{})
+    if(candidate.reportId)await loadErrorReports().catch(()=>{})
     setMessage('AI tekstuitvoering is als concept klaargezet. Controleer de wijzigingen en publiceer pas na geslaagde tests.')
   }
 
@@ -721,7 +747,7 @@ export function GodStudio(){
   return <div className="space-y-4">
     <nav aria-label="God Mode gereedschappen" className="min-w-0 space-y-3 rounded-2xl border p-3">
       <div className="flex flex-wrap gap-2">
-        {(['main','production'] as const).map(target=><button key={target} type="button" aria-pressed={environment===target} onClick={()=>{setEnvironment(target);detachErrorReport(true);setTab('overview')}} className={'rounded-xl border px-4 py-2 text-sm font-black '+(environment===target?'border-amber-500 bg-amber-500/15':'hover:border-violet-500')}>{t[target]}</button>)}
+        {(['main','production'] as const).map(target=><button key={target} type="button" aria-pressed={environment===target} disabled={busy||!!pendingTextAiResult} onClick={()=>{setEnvironment(target);detachErrorReport(true);setTab('overview')}} className={'rounded-xl border px-4 py-2 text-sm font-black '+(environment===target?'border-amber-500 bg-amber-500/15':'hover:border-violet-500')}>{t[target]}</button>)}
         <a href={GOD_ENVIRONMENTS[environment].origin+'/god-mode'} target="_blank" rel="noopener noreferrer" className="ml-auto rounded-xl border border-violet-500/50 px-3 py-2 text-xs font-bold text-violet-400">{environmentLinks[locale]}</a>
       </div>
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap" aria-label={t.studio}>{(Object.keys(sections) as Section[]).map(section=><button key={section} type="button" aria-pressed={(sections[section] as readonly string[]).includes(tab)} onClick={()=>{const destination=sections[section][0] as Tab;setTab(destination);if(destination==='versions')void action(loadHistory)}} className={'min-w-0 rounded-xl px-3 py-3 text-sm font-bold leading-snug sm:px-4 '+((sections[section] as readonly string[]).includes(tab)?'bg-violet-600 text-white':'border hover:bg-muted')}>{t[section]}</button>)}</div>
@@ -747,7 +773,7 @@ export function GodStudio(){
     </section>:<>
     {tab==='overview'&&<MakerOverview key={environment} environment={environment} navigate={destination=>{setTab(destination);if(destination==='versions')void action(loadHistory)}}/>}
     {tab==='logs'&&<MakerLogs key={environment} environment={environment} onDiagnose={(reportId,prompt)=>{
-      if(environment===localEnvironment){
+      if(environment===localEnvironment&&!pendingTextAiResult&&!busy){
         if(reportId)selectErrorReport(reportId,prompt)
         else{detachErrorReport();setTextAiPrompt(prompt);setTextAiResult(null)}
       }
@@ -762,10 +788,11 @@ export function GodStudio(){
         </div>
         {selectedErrorReport&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 p-3 text-sm">
           <span>{incident.linked} {selectedErrorReport.slice(0,8)}</span>
-          <button type="button" disabled={busy} onClick={()=>detachErrorReport()} className="rounded-lg border px-3 py-2">{incident.detach}</button>
+          <button type="button" disabled={busy||!!pendingTextAiResult} onClick={()=>detachErrorReport()} className="rounded-lg border px-3 py-2">{incident.detach}</button>
         </div>}
         <textarea
           aria-label={proposalReadCopy[locale][1]}
+          disabled={busy||!!pendingTextAiResult}
           value={textAiPrompt}
           onChange={event=>{incidentIntent.current=true;if(!selectedErrorReport)setIncidentLinkStatus('idle');setTextAiPrompt(event.target.value)}}
           rows={7}
@@ -775,10 +802,17 @@ export function GodStudio(){
         />
         <button
           type="button"
-          disabled={busy||incidentUnverified||!textAiPrompt.trim()||changes.length>0||!proposalReadReady}
+          disabled={busy||!!pendingTextAiResult||incidentUnverified||!textAiPrompt.trim()||changes.length>0||!proposalReadReady}
           onClick={()=>void action(executeTextAi)}
           className="w-full rounded-xl bg-violet-600 p-3 font-black text-white disabled:opacity-50"
         >{busy?proposalReadCopy[locale][3]:proposalReadCopy[locale][2]}</button>
+        {pendingTextAiResult&&<div className="space-y-2 rounded-xl border p-3">
+          <p role="alert">{proposalSourceRetry[locale][0]}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy||incidentUnverified||changes.length>0} onClick={()=>void action(()=>loadTextAiProposal(pendingTextAiResult))} className="rounded border px-3 py-2">{proposalSourceRetry[locale][1]}</button>
+            <button type="button" disabled={busy} onClick={()=>setPendingTextAiResult(null)} className="rounded border px-3 py-2">{proposalSourceRetry[locale][2]}</button>
+          </div>
+        </div>}
         {!proposalReadReady&&<p className="text-sm text-muted-foreground">{proposalReadCopy[locale][0]}</p>}
         {changes.length>0&&<p className="text-sm text-amber-500">Er staan al conceptwijzigingen klaar. Rond die eerst af voordat je een nieuwe tekstuitvoering start.</p>}
         {textAiResult&&<div className="space-y-3 rounded-xl border bg-background p-4">
@@ -811,7 +845,7 @@ export function GodStudio(){
           {report.ai_summary&&<p className="text-sm"><b>{incident.diagnosis}</b> {report.ai_summary}</p>}
           {report.maker_action&&<p className="rounded-lg border border-amber-500/30 p-3 text-sm"><b>{incident.action}</b> {report.maker_action}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={busy||incidentUnverified&&selectedErrorReport===report.id} onClick={()=>{
+            <button type="button" disabled={busy||!!pendingTextAiResult||incidentUnverified&&selectedErrorReport===report.id} onClick={()=>{
               selectErrorReport(report.id,makerIncidentPrompt(report))
               window.scrollTo({top:0,behavior:'smooth'})
             }} className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-bold text-white">{incident.prepare}</button>
