@@ -32,8 +32,8 @@ function errorResponse(error:unknown){
 async function authorize(db:Db,signal:AbortSignal):Promise<Response|null>{
  try{
   const {data,error}=await singleIntegrationRead(db.rpc("upt_can_manage_integrations"),signal)
-  if(error)return response({error:"access_denied"},503)
-  if(data!==true)return response({error:"access_denied"},403)
+  if(error||typeof data!=="boolean")return response({error:"access_denied"},503)
+  if(!data)return response({error:"access_denied"},403)
   return null
  }catch{return response({error:"access_denied"},503)}
 }

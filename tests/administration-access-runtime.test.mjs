@@ -75,3 +75,11 @@ test('a Maker without the business integration grant stays denied',async t=>{
  assert.deepEqual(await integrationManagementAccess(),denied)
  assert.deepEqual(calls,['identity','client','upt_can_manage_integrations'])
 })
+
+test('an incomplete business-integration permission reply is not a confirmed refusal',async t=>{
+ for(const data of [null,{},[], 'true', 'false']){
+  const calls=fixture(t,{upt_my_portal_assignments:{data:[grant],error:null},upt_can_manage_integrations:{data,error:null}})
+  assert.deepEqual(await integrationManagementAccess(),unavailable)
+  assert.deepEqual(calls,['identity','client','upt_my_portal_assignments','upt_can_manage_integrations'])
+ }
+})

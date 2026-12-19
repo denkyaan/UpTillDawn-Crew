@@ -292,3 +292,39 @@ test('Ponto reports the exact audited import refusal without repeating the reque
   }finally{net.restore()}
  }
 })
+
+test('the routed bank import preserves refusal versus an unknown permission without contacting the bank',async t=>{
+ const fixtureActor='513a0800-0000-4000-8000-000000000022'
+ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url')
+ const exp=Math.floor(Date.now()/1000)+3600
+ const token=encode({alg:'HS256'})+'.'+encode({sub:fixtureActor,exp})+'.synthetic'
+ const session={access_token:token,refresh_token:'fixture-refresh',expires_at:exp,
+  user:{id:fixtureActor,app_metadata:{},user_metadata:{}}}
+ const localeRequest=(headers={})=>request({accountId:'not-an-account'},headers)
+ const cookie='sb-'+new URL(qa).hostname.split('.')[0]+'-auth-token=base64-'+encode(session)
+ const bindings={SUPABASE_URL:qa,SUPABASE_ANON_KEY:'sb_publishable_ponto_route_fixture',
+  UPT_MIGRATION_RUNTIME_TARGET:'main-qa',UPT_MIGRATION_NATIVE_AUTH_ENABLED:'true',UPT_MIGRATION_ALLOW_WRITES:'true'}
+ const calls=[]
+ let permission=false
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),path=new URL(req.url)
+  assert.equal(path.origin,qa,'the bank/provider cannot be contacted by this preflight')
+  const name=path.pathname.split('/').at(-1)
+  calls.push(name)
+  assert.equal(req.headers.get('authorization'),'Bearer '+token)
+  if(name==='upt_current_session_context')return Response.json([{id:fixtureActor,role:'staff',approved:true,account_blocked:false,is_owner:false}])
+  assert.equal(name,'upt_can_manage_integrations')
+  return Response.json(permission)
+ })
+ const blocked=await app.request(localeRequest(),{},bindings)
+ assert.equal(blocked.status,401)
+ assert.deepEqual(await blocked.json(),{error:'access_denied'})
+ assert.deepEqual(calls,[])
+ for(const [data,status] of [[false,403],[null,503],[[true],503],['false',503],[true,422]]){
+  calls.length=0;permission=data
+  const outcome=await app.request(localeRequest({Cookie:cookie}),{},bindings)
+  assert.equal(outcome.status,status)
+  assert.deepEqual(await outcome.json(),{error:status===422?'invalid_request':'access_denied'})
+  assert.deepEqual(calls,['upt_current_session_context','upt_can_manage_integrations'])
+ }
+})
