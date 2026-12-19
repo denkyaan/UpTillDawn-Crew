@@ -24,6 +24,12 @@ const copy={
  en:['Account requests could not be loaded.','Try again','DELETE PERMANENTLY','Permanently delete account?','Cancel'],
  de:['Kontoanträge konnten nicht geladen werden.','Erneut versuchen','ENDGÜLTIG LÖSCHEN','Konto endgültig löschen?','Abbrechen'],
 }
+const approvalNotices={
+ nl:['De goedkeuring kon niet worden bevestigd.','de verplichte profielstap kon niet worden bevestigd.'],
+ en:['Approval could not be confirmed.','the required profile step could not be confirmed.'],
+ fr:['L’approbation n’a pas pu être confirmée.','l’étape obligatoire de profil n’a pas pu être confirmée.'],
+ de:['Die Genehmigung konnte nicht bestätigt werden.','der erforderliche Profilschritt konnte nicht bestätigt werden.'],
+}
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://127.0.0.1').pathname
  const asset=path.startsWith('/assets/')||path.includes('.')?path:'/index.html'
@@ -79,6 +85,16 @@ try{
     assert.equal(p.url(),target)
     assert.equal(await p.locator('#approval-focus input[name="personnel_origin"]').inputValue(),path.startsWith('/personnel')?'admin':'administration')
    }
+   for(const base of ['/personnel?','/portals/administration/personnel?view=approvals&']){
+    for(const [index,feedback] of ['approval_unconfirmed','profile_gate_unconfirmed'].entries()){
+     mode=index===0?'ok':'malformed-row'
+     const destination=origin+base+'feedback='+feedback
+     await p.goto(destination,{waitUntil:'domcontentloaded'})
+     await p.getByRole('alert').filter({hasText:approvalNotices[locale][index]}).waitFor()
+     assert.equal(p.url(),destination)
+    }
+   }
+   mode='ok'
    const crew=origin+'/crew?user='+staffId
    await p.goto(crew,{waitUntil:'domcontentloaded'})
    const card=p.locator('#personnel-focus')

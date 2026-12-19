@@ -8,6 +8,7 @@ import {PersonnelTwoRoleEditor,type AssignableRole} from '@/components/admin/per
 import {loadPersonnelDirectoryPhotos,readPersonnelDirectory} from '@/lib/crew/personnel-directory-read'
 import {readPersonnelRolePages,readPersonnelRoleSnapshots} from '@/lib/crew/personnel-approval-role-read'
 import {personnelRoleRevision,personnelRoleRecoveryCopy} from '@/lib/personnel-role-revision'
+import {personnelApprovalRecoveryCopy} from '@/lib/personnel-workspace'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateQaBotName} from '@/lib/ui-translation-catalog-app'
 
@@ -32,6 +33,8 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
    ]))
   ])
   const copy=personnelRoleRecoveryCopy[locale]
+  const approvalIssue=params.feedback==='approval_unconfirmed'||params.feedback==='profile_gate_unconfirmed'
+   ? <p data-no-translate role="alert" className="rounded-xl border p-3">{personnelApprovalRecoveryCopy[locale][params.feedback]}</p>:null
   const roleUnavailable=<div data-no-translate className="space-y-2 rounded-xl border p-3">
     <p role="alert">{copy.unavailable}</p><a href="" className="underline">{copy.reload}</a>
   </div>
@@ -39,6 +42,7 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
    typeof person.approved!=='boolean'||(person.full_name!=null&&typeof person.full_name!=='string'))){
    return <main className="mx-auto max-w-6xl space-y-4 p-4 pb-28 md:p-8">
     <h1 className="text-3xl font-black">Goedkeuringen</h1>
+    {approvalIssue}
     <div role="alert" className="space-y-2 rounded-xl border p-4">
      <p>Accountaanvragen konden niet worden geladen.</p><a href="" className="underline">Opnieuw proberen</a>
     </div>
@@ -76,6 +80,7 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
       <span className="rounded-full border px-3 py-2 text-sm font-black">{pending.length} openstaand</span>
     </header>
 
+    {approvalIssue}
     {params.feedback==='roles_saved'&&<p role="status" className="rounded-xl border border-emerald-500/40 p-3 font-semibold text-emerald-600">Rol gewijzigd en bevoegdheden bijgewerkt.</p>}
     {params.feedback==='approved'&&<p role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 font-semibold text-emerald-600">Account goedgekeurd. De gebruiker heeft nu toegang en ontvangt hiervan een melding.</p>}
     {!pending.length&&<p className="rounded-2xl border p-5 text-muted-foreground">Er zijn geen openstaande accountaanvragen.</p>}

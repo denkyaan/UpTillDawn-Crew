@@ -44,6 +44,11 @@ function setup(t,results={}){
     }
     return q
    }
+   if(name===account||name===gate){
+    if(typeof out==='function')return {retry(enabled){assert.equal(enabled,false);return this},abortSignal:out}
+    const result=read()
+    return Object.assign(result,{retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
+   }
    return read()
   }
  }}
@@ -66,11 +71,11 @@ test('an unavailable, invalid or stale queue cannot invalidate the approval or r
 test('partial acknowledgements never unlock the next approval step or produce a saved message',async t=>{
  const incomplete={data:null}
  const first=setup(t,{[account]:incomplete})
- await assert.rejects(approvePersonnelAccount(form()),/Controleer de accountstatus/)
+ await assert.rejects(approvePersonnelAccount(form()),{message:'/personnel?feedback=approval_unconfirmed'})
  assert.deepEqual(first.calls.slice(2).map(([name])=>name),[account])
  assert.deepEqual(first.effects,[])
  const second=setup(t,{[gate]:incomplete})
- await assert.rejects(approvePersonnelAccount(form()),/verplichte profielstap/)
+ await assert.rejects(approvePersonnelAccount(form()),{message:'/personnel?feedback=profile_gate_unconfirmed'})
  assert.deepEqual(second.calls.slice(2).map(([name])=>name),[account,gate])
  assert.deepEqual(second.effects,[])
  const status=setup(t,{[account]:incomplete})
@@ -102,4 +107,26 @@ test('confirmed Administration approval completes when the optional queue is sta
   assert.deepEqual(f.calls.slice(2).map(([name])=>name),[account,gate,pending])
   assert.deepEqual(f.effects,['/personnel','/portals/administration/personnel','/crew','/notifications'])
  }finally{release.resolve();t.mock.timers.reset()}
+})
+
+test('a late approval or profile-gate receipt causes an explicit same-portal stop without replay',async t=>{
+ for(const [op,code,writes] of [[account,'approval_unconfirmed',[account]],[gate,'profile_gate_unconfirmed',[account,gate]]]){
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const f=setup(t,{[op]:signal=>{started.resolve(signal);return release.promise}})
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const result=assert.rejects(approvePersonnelAccount(form({personnel_origin:'administration'})),{
+    message:'/portals/administration/personnel?view=approvals&feedback='+code,
+   })
+   const signal=await Promise.race([started.promise,result.then(()=>null)])
+   assert.ok(signal instanceof AbortSignal)
+   t.mock.timers.tick(8000)
+   await result
+   assert.equal(signal.aborted,true)
+   release.resolve(ok())
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(f.calls.slice(2).map(([name])=>name),writes)
+   assert.deepEqual(f.effects,[])
+  }finally{release.resolve(ok());t.mock.timers.reset()}
+ }
 })

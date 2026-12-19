@@ -23,7 +23,7 @@ import {confirmedDriverTripShift} from '@/lib/operations/driver-trip-shift-obser
 import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
-import {ADMINISTRATION_PERSONNEL_PATH,confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from '@/lib/personnel-workspace'
+import {ADMINISTRATION_PERSONNEL_PATH,confirmedPersonnelAccountWrite,confirmPersonnelApproval,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from '@/lib/personnel-workspace'
 import {confirmedNotificationInboxCount,notificationInboxIntent,requestNotificationInboxUpdate} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
 import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
@@ -524,10 +524,11 @@ export async function approvePersonnelAccount(fd:FormData){
  const id=uuid.parse(fd.get('user_id'))
  const role=z.enum(['responsible_lead','staff']).parse(fd.get('role')||'staff')
  if(id===user.id)throw new Error('Je eigen beheeraccount is al goedgekeurd.')
- const approval=await s.rpc('upt_admin_set_account',{p_user:id,p_approved:true,p_role:role})
- if(!confirmedPersonnelAccountWrite(approval))throw new Error('Controleer de accountstatus in het personeelsoverzicht voordat je opnieuw opslaat.')
- const profileGate=await s.rpc('upt_require_first_profile',{p_user:id})
- if(!confirmedPersonnelAccountWrite(profileGate))throw new Error('Het account is goedgekeurd, maar de verplichte profielstap kon niet worden bevestigd. Controleer het personeelsoverzicht.')
+ const issue=await confirmPersonnelApproval(
+  signal=>s.rpc('upt_admin_set_account',{p_user:id,p_approved:true,p_role:role}).retry(false).abortSignal(signal),
+  signal=>s.rpc('upt_require_first_profile',{p_user:id}).retry(false).abortSignal(signal),
+ )
+ if(issue)redirect(personnelActionReturn(origin,issue))
  const next=await nextPendingPersonnelWithinDeadline(signal=>s.rpc('upt_admin_pending_profiles')
   .select('id').neq('id',id).order('updated_at').limit(1).retry(false).abortSignal(signal).maybeSingle(),id)
  await revalidatePath('/personnel')

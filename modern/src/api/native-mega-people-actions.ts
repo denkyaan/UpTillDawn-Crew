@@ -1,5 +1,5 @@
 import {confirmCrewAction,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from '../../../lib/crew/crew-confirmation-receipt.ts'
-import {withRequestDeadline} from '../../../lib/request-deadline.ts'
+import {requestQueryOnce,withRequestDeadline} from '../../../lib/request-deadline.ts'
 import {portalRoleWriteReceipt} from '../../../lib/portal-role-write-receipt.ts'
 // Wave seven A: eleven exact original crew-account/promotion/receipt actions.
 // No UI changes. The public Worker blocks all mutations before this module.
@@ -7,7 +7,7 @@ import {z} from "zod"
 import {confirmInventoryBatchPost,inspectInventoryBatch,singleInventoryProofRead,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
 import {encode} from "../../../lib/migration/wire.ts"
 import {promotionTaskRemovalFeedback,promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
-import {confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
+import {confirmedPersonnelAccountWrite,confirmPersonnelApproval,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
 import {confirmedPersonnelRolePair,expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
 import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
@@ -241,12 +241,12 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     const target=uuid(fd.get("user_id")),requested=z.enum(["responsible_lead","staff"]).parse(fd.get("role")||"staff")
     if(target===actor.id)throw Error("No self approval")
     if(!await approvedAdmin(client,actor))return failure(422,"action_failed")
-    const approval=await client.rpc("upt_admin_set_account",{
-     p_user:target,p_approved:true,p_role:requested
-    })
-    if(!confirmedPersonnelAccountWrite(approval))throw Error("Approval unconfirmed")
-    const profileGate=await client.rpc("upt_require_first_profile",{p_user:target})
-    if(!confirmedPersonnelAccountWrite(profileGate))throw Error("Profile gate unconfirmed")
+    const issue=await confirmPersonnelApproval(
+     signal=>platformRpcOnce(client,"upt_admin_set_account",{p_user:target,p_approved:true,p_role:requested},signal),
+     signal=>requestQueryOnce(client.rpc("upt_require_first_profile",{p_user:target}),signal),
+     req.signal,
+    )
+    if(issue)return redirect(personnelActionReturn(personnelOrigin,issue))
     const next=await nextPendingPersonnelWithinDeadline(signal=>{
      const query=client.rpc("upt_admin_pending_profiles")
      const transport=query as typeof query&{

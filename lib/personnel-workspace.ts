@@ -7,7 +7,7 @@ export function isAdministrationPersonnelAction(origin:FormDataEntryValue|null):
 }
 
 export function personnelActionReturn(
- origin:FormDataEntryValue|null,feedback:'approved'|'roles_saved',user?:string
+ origin:FormDataEntryValue|null,feedback:'approved'|'roles_saved'|PersonnelApprovalIssue,user?:string
 ):string{
  const office=isAdministrationPersonnelAction(origin)
  const query=new URLSearchParams(office?{view:'approvals',feedback}:{feedback})
@@ -39,3 +39,41 @@ export async function nextPendingPersonnelWithinDeadline(
  try{return nextPendingPersonnelId(await withRequestDeadline(3000,read,parent),current)}
  catch{return undefined}
 }
+
+type PersonnelApprovalIssue='approval_unconfirmed'|'profile_gate_unconfirmed'
+
+/** One shared deadline, one attempt per step, and no next write without a receipt. */
+export async function confirmPersonnelApproval(
+ approve:(signal:AbortSignal)=>PromiseLike<unknown>,
+ requireProfile:(signal:AbortSignal)=>PromiseLike<unknown>,
+ parent?:AbortSignal,
+):Promise<PersonnelApprovalIssue|null>{
+ let issue:PersonnelApprovalIssue='approval_unconfirmed'
+ try{
+  return await withRequestDeadline(8000,async signal=>{
+   if(!confirmedPersonnelAccountWrite(await approve(signal)))return issue
+   signal.throwIfAborted()
+   issue='profile_gate_unconfirmed'
+   return confirmedPersonnelAccountWrite(await requireProfile(signal))?null:issue
+  },parent)
+ }catch{return issue}
+}
+
+export const personnelApprovalRecoveryCopy={
+ nl:{
+  approval_unconfirmed:'De goedkeuring kon niet worden bevestigd. Controleer de huidige accountstatus voordat je opnieuw goedkeurt.',
+  profile_gate_unconfirmed:'Het account is goedgekeurd, maar de verplichte profielstap kon niet worden bevestigd. Keur het account niet opnieuw goed.',
+ },
+ en:{
+  approval_unconfirmed:'Approval could not be confirmed. Check the current account status before approving again.',
+  profile_gate_unconfirmed:'The account was approved, but the required profile step could not be confirmed. Do not approve the account again.',
+ },
+ fr:{
+  approval_unconfirmed:'L’approbation n’a pas pu être confirmée. Vérifiez le statut actuel du compte avant de l’approuver à nouveau.',
+  profile_gate_unconfirmed:'Le compte a été approuvé, mais l’étape obligatoire de profil n’a pas pu être confirmée. N’approuvez pas le compte à nouveau.',
+ },
+ de:{
+  approval_unconfirmed:'Die Genehmigung konnte nicht bestätigt werden. Prüfe den aktuellen Kontostatus, bevor du das Konto erneut genehmigst.',
+  profile_gate_unconfirmed:'Das Konto wurde genehmigt, aber der erforderliche Profilschritt konnte nicht bestätigt werden. Genehmige das Konto nicht erneut.',
+ },
+} as const

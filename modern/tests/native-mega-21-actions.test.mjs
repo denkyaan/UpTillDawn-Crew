@@ -106,7 +106,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
     })
    }
-   if((name==="upt_admin_pending_profiles"||name==="upt_admin_set_account")&&typeof rpcResults[name]==="function"){
+   if((["upt_admin_pending_profiles","upt_admin_set_account","upt_require_first_profile"].includes(name))&&typeof rpcResults[name]==="function"){
     const run=rpcResults[name]
     return {retry(enabled){assert.equal(enabled,false);return this},abortSignal:run}
    }
@@ -419,9 +419,8 @@ test("personnel account approval does not report success when the profile gate f
  const [name,fields,rpc]=people[9]
  for(const [step,expected] of [[rpc,["upt_is_admin",rpc]],["upt_require_first_profile",["upt_is_admin",rpc,"upt_require_first_profile"]]]){
   const {status,body,calls}=await peopleResult(name,fields,{rpcResults:{[step]:failed("P0001")}})
-  assert.equal(status,422)
-  assert.equal(body.code,"action_failed")
-  assert.equal(body.redirect,undefined)
+  assert.equal(status,200)
+  assert.deepEqual(body,{redirect:"/personnel?feedback="+(step===rpc?"approval_unconfirmed":"profile_gate_unconfirmed")})
   assert.deepEqual(calls.map(x=>x[1]),expected)
  }
 })
@@ -697,8 +696,8 @@ test("personnel account mutations require acknowledgement before proceeding",asy
  const [name,fields,rpc]=people[9]
  for(const [step,last] of [[rpc,rpc],["upt_require_first_profile","upt_require_first_profile"]]){
   const {status,body,calls}=await peopleResult(name,fields,{rpcResults:{[step]:{data:null}}})
-  assert.equal(status,422)
-  assert.equal(body.redirect,undefined)
+  assert.equal(status,200)
+  assert.deepEqual(body,{redirect:"/personnel?feedback="+(step===rpc?"approval_unconfirmed":"profile_gate_unconfirmed")})
   assert.equal(calls.at(-1)[1],last)
  }
  const [statusName,statusFields]=people[10]
@@ -983,4 +982,31 @@ test("Main stock receipt stops on loss of its confirmation without posting the b
  release({data:1,error:null})
  await new Promise(setImmediate)
  assert.equal(f.calls.filter(([,operation])=>operation===rpc).length,1)
+})
+
+test("personnel approval bounds both writes without replay and retains the exact portal",async t=>{
+ const [name,fields,account]=people.find(([candidate])=>candidate.endsWith("#approvePersonnelAccount"))
+ const gate="upt_require_first_profile"
+ for(const [personnel_origin,path] of [["admin","/personnel"],["administration","/portals/administration/personnel"]]){
+  for(const [op,code,writes] of [[account,"approval_unconfirmed",[account]],[gate,"profile_gate_unconfirmed",[account,gate]]]){
+   const started=Promise.withResolvers(),release=Promise.withResolvers()
+   const f=fixture({rpcResults:{[op]:signal=>{started.resolve(signal);return release.promise}}})
+   t.mock.timers.enable({apis:["setTimeout"]})
+   try{
+    const response=megaPeopleResponse(request(name,{...fields,personnel_origin}),f.db,id(name))
+    const signal=await Promise.race([started.promise,response.then(()=>null)])
+    assert.ok(signal instanceof AbortSignal)
+    t.mock.timers.tick(8000)
+    const result=await response
+    assert.equal(result.headers.get("cache-control"),"private, no-store")
+    const destination=new URL((await result.json()).redirect,origin)
+    assert.equal(destination.pathname,path)
+    assert.equal(destination.searchParams.get("feedback"),code)
+    assert.equal(signal.aborted,true)
+    release.resolve(success(null))
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.deepEqual(f.calls.filter(x=>[account,gate,"upt_admin_pending_profiles"].includes(x[1])).map(x=>x[1]),writes)
+   }finally{release.resolve(success(null));t.mock.timers.reset()}
+  }
+ }
 })
