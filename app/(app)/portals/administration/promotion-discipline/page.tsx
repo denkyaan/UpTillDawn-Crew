@@ -109,10 +109,14 @@ export default async function PromotionDisciplinePage({entry="administration",se
  type EvidenceRow={id:string;assignment_id:string;submitted_by:string;submitted_at:string;verification_status:string;verification_details:Record<string,unknown>;storage_path:string|null}
  type ReferenceRow={id:string;task_id:string;storage_path:string;created_at:string}
  type RestrictionRow={user_id:string;strikes:number;suspension_count:number;blocked_until:string|null;permanently_blocked:boolean}
- const result=await db.from("promotion_evidence" as never)
+ // The publisher catalogue and the moderation inbox recover independently.
+ const taskRequest=withRequestDeadline(4_500,signal=>readCompleteRowPages((from,to)=>db.from("tasks").select("id,title",{count:"exact"})
+  .order("created_at",{ascending:false}).order("id").range(from,to).retry(false).abortSignal(signal),
+  row=>row?.id,"promotion_task_catalogue_unavailable",signal)).catch(()=>null)
+ const result=await withRequestDeadline(4_500,signal=>db.from("promotion_evidence" as never)
   .select("id,assignment_id,submitted_by,submitted_at,verification_status,verification_details,storage_path")
   .in("verification_status",["pending","inconclusive"]).order("submitted_at",{ascending:false}).order("id",{ascending:false})
-  .range(first,first+reviewPageSize)
+  .range(first,first+reviewPageSize).retry(false).abortSignal(signal)).catch(()=>({data:null,error:true}))
  const observed=confirmPromotionReviewRows<EvidenceRow>(result.data,result.error,row=>typeof row.assignment_id==="string"&&typeof row.submitted_by==="string"&&
   typeof row.submitted_at==="string"&&(row.verification_status==="pending"||row.verification_status==="inconclusive")&&
   (row.storage_path===null||typeof row.storage_path==="string")?row.id:null)
@@ -126,14 +130,16 @@ export default async function PromotionDisciplinePage({entry="administration",se
  // This avoids losing an older campaign's reference to a global result limit.
  const evidenceAssignmentIds=[...new Set(pendingRows.map(e=>e.assignment_id))]
  const assignmentResult=evidenceAssignmentIds.length
-  ?await db.from("task_assignments").select("id,task_id").in("id",evidenceAssignmentIds)
+  ?await withRequestDeadline(3_500,signal=>db.from("task_assignments").select("id,task_id")
+   .in("id",evidenceAssignmentIds).retry(false).abortSignal(signal)).catch(()=>({data:null,error:true}))
   :{data:[],error:null}
  const assignmentIds=new Set(evidenceAssignmentIds)
  const referenceAssignments=confirmPromotionReviewRows<{id:string;task_id:string}>(assignmentResult.data,assignmentResult.error,
   row=>row.id&&assignmentIds.has(row.id)&&typeof row.task_id==="string"&&row.task_id?row.id:null)
  const referenceTaskIds=[...new Set((referenceAssignments??[]).map(a=>a.task_id))]
  const referenceResult=referenceTaskIds.length
-  ?await db.from("promotion_reference_media" as never).select("id,task_id,storage_path,created_at").in("task_id",referenceTaskIds).order("created_at",{ascending:false}).limit(500)
+  ?await withRequestDeadline(3_500,signal=>db.from("promotion_reference_media" as never).select("id,task_id,storage_path,created_at")
+   .in("task_id",referenceTaskIds).order("created_at",{ascending:false}).limit(500).retry(false).abortSignal(signal)).catch(()=>({data:null,error:true}))
   :{data:[],error:null}
  const referenceTasks=new Set(referenceTaskIds)
  const observedReferences=confirmPromotionReviewRows<ReferenceRow>(referenceResult.data,referenceResult.error,
@@ -143,14 +149,14 @@ export default async function PromotionDisciplinePage({entry="administration",se
  const referenceLinks=signedWorkMedia(references.map(row=>row.storage_path),sign)
  // A reference can be attached to a task regardless of its age. Do not
  // render a truncated or unverified list as a complete set of choices.
- const taskRows=await readCompleteRowPages((from,to)=>db.from("tasks").select("id,title",{count:"exact"})
-  .order("created_at",{ascending:false}).order("id").range(from,to), row=>row?.id).catch(()=>null)
+ const taskRows=await taskRequest
  const tasksAvailable=!!taskRows?.length
  const taskTitles=new Map(taskRows?.map(task=>[task.id,task.title]))
  const evidenceAssignments=referenceAssignments??[]
  const taskIds=referenceTaskIds
  const {data:evidenceTasks}=taskIds.length
-  ?await db.from("tasks").select("id,title").in("id",taskIds)
+  ?await withRequestDeadline(3_500,signal=>db.from("tasks").select("id,title").in("id",taskIds).retry(false).abortSignal(signal))
+   .catch(()=>({data:null}))
   :{data:[] as {id:string;title:string}[]}
  const evidenceTaskByAssignment=new Map(evidenceAssignments.map(a=>[a.id,(evidenceTasks??[]).find(t=>t.id===a.task_id)?.title??a.task_id]))
  const evidenceTaskIdByAssignment=new Map(evidenceAssignments.map(a=>[a.id,a.task_id]))
