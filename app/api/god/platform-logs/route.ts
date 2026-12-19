@@ -52,6 +52,8 @@ export async function GET(request:Request){
    const message=typeof row.event_message==='string'?row.event_message.slice(0,1800):''
    return [{timestamp:row.timestamp,source:row.source,message}]
   })
+  if(payload.result.length&&!logs.length)
+   throw new StudioError('De platformlogzoekopdracht gaf geen geldige gegevens terug.',502)
   return studioResponse({environment:input.environment,source:'supabase-management',readOnly:true,windowMinutes:60,logs})
  }catch(error){
   if(error instanceof z.ZodError)return studioResponse({error:'Ongeldige platformlogaanvraag.'},400)

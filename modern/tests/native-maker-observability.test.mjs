@@ -333,3 +333,18 @@ test('native cross-environment logs release all unfinished response bodies on na
   assert.equal(cancels,3,'each started response body must be released')
  }finally{if(cancels===0)for(const stream of streams)stream.close()}
 })
+
+for(const scope of ['platform','cloudflare'])test('Main '+scope+' logs reject a non-empty but unusable sample',async t=>{
+ const f=fixture({secret:'synthetic-management-token'}),path=scope==='platform'?'/api/god/platform-logs':'/api/god/cloudflare-logs'
+ const script='uptilldawn-main',other='unrelated-fixture'
+ const payload=scope==='platform'?{result:[null,{timestamp:7,source:'auth_logs'}]}:
+  {success:true,result:{events:{events:[{timestamp:null,$metadata:{service:script}},{timestamp:1700000000000,$metadata:{service:other}}]}}}
+ const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json(payload))
+ const response=await makerObservabilityResponse(f.db,request(path+'?environment=main'),cookie,
+  {...env,CLOUDFLARE_OBSERVABILITY_CONFIG:JSON.stringify({accountId:'a'.repeat(32),token:'b'.repeat(24)})},path)
+ assert.equal(response.status,502)
+ const reply=await response.json()
+ assert.equal(reply.logs,undefined)
+ assert.doesNotMatch(JSON.stringify(reply),/unrelated-fixture|synthetic-management-token/)
+ assert.equal(fetch.mock.callCount(),1)
+})

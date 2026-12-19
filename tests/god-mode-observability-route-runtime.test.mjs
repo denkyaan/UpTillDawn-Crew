@@ -208,3 +208,15 @@ test('Original platform logs distinguish a failed credential lookup from a confi
  assert.equal(absent.status,428)
  assert.equal(absent.requests.length,0)
 })
+
+test('Original log routes cannot present an entirely unusable provider sample as no logs',async()=>{
+ const platform=await read('platform',{body:()=>Response.json({result:[null,{timestamp:7,source:sourceName}]})})
+ const cloudflare=await read('cloudflare',{body:script=>Response.json({success:true,result:{events:{events:[
+  {...cfEvent(script),timestamp:null},cfEvent('different-worker')
+ ]}}})})
+ for(const {status,data,requests} of [platform,cloudflare]){
+  assert.equal(status,502)
+  assert.equal(data.logs,undefined)
+  assert.equal(requests.length,1)
+ }
+})

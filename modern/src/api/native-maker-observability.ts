@@ -129,6 +129,8 @@ async function platformLogs(db:Db,token:string,request:Request,env:MakerObservab
   return [{timestamp:row.timestamp,source:row.source,
    message:typeof row.event_message==="string"?row.event_message.slice(0,1800):""}]
  })
+ if(payload.result.length&&!result.length)
+  throw new StudioError("De platformlogzoekopdracht gaf geen geldige gegevens terug.",502)
  return studio({environment:input.environment,source:"supabase-management",readOnly:true,windowMinutes:60,logs:result})
 }
 async function cloudflareLogs(request:Request,env:MakerObservabilityEnv){
@@ -178,6 +180,8 @@ async function cloudflareLogs(request:Request,env:MakerObservabilityEnv){
    typeof meta.message==="string"?meta.message:source
   return [{timestamp:date.toISOString(),source:"Cloudflare · "+script,message:message.slice(0,1800)}]
  })
+ if(items.length&&!output.length)
+  throw new StudioError("Cloudflare gaf geen geldig Workers Logs-resultaat terug.",502)
  return studio({environment:input.environment,source:"cloudflare-workers",readOnly:true,
   windowMinutes:input.minutes,script,logs:output})
 }

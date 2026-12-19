@@ -69,6 +69,8 @@ export async function GET(request:Request){
    if(!date||Number.isNaN(date.getTime()))return []
    return [{timestamp:date.toISOString(),source:'Cloudflare · '+script,message:messageFromEvent(event,meta)}]
   })
+  if(items.length&&!logs.length)
+   throw new StudioError('Cloudflare gaf geen geldig Workers Logs-resultaat terug.',502)
   return studioResponse({environment:input.environment,source:'cloudflare-workers',readOnly:true,
    windowMinutes:input.minutes,script,logs})
  }catch(error){
