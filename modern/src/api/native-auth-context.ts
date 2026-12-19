@@ -39,7 +39,8 @@ export function redirect(target:string):never{throw new NativeRedirect(target)}
 export function isRedirectError(error:unknown){return error instanceof NativeRedirect}
 export class NextRequest extends Request{
  get nextUrl(){return new URL(this.url)}
- get cookies(){return new NativeCookies(this.headers.get('cookie')??'')}
+ private cookieJar?:NativeCookies
+ get cookies(){return this.cookieJar??=new NativeCookies(this.headers.get('cookie')??'')}
 }
 export class NextResponse extends Response{
  cookies=new NativeCookies()

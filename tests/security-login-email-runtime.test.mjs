@@ -82,15 +82,18 @@ for(const [latitude,longitude] of [['91','1'],['1','-181'],['Infinity','2'],['2'
  })
 
 test('mail service rejection and unreadable response are not reported as success',async t=>{
- const f=stub(t,()=>({ok:false,status:429,text:async()=>{throw Error('response body unavailable')}}))
+ let consumed=false,cancelled=false
+ const f=stub(t,()=>({ok:false,status:429,text:async()=>{consumed=true;throw Error('response body unavailable')},
+  body:{cancel:async()=>{cancelled=true}}}))
  assert.equal(await sendSecurityLoginEmail(event),false)
- assert.equal(f.errors[0][1].status,429)
- assert.equal(f.errors[0][1].detail,'')
+ assert.deepEqual(f.errors[0][1],{status:429})
+ assert.equal(consumed,false)
+ assert.equal(cancelled,true)
 })
 
 test('mail request failure returns false and does not retry',async t=>{
  const f=stub(t,()=>{throw new Error('test network outage')})
  assert.equal(await sendSecurityLoginEmail(event),false)
  assert.equal(f.events.length,1)
- assert.equal(f.errors[0][1],'test network outage')
+ assert.deepEqual(f.errors[0][1],{timedOut:false})
 })

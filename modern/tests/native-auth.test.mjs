@@ -231,3 +231,128 @@ test('native Administration and Promotion login cleanly recover from an unusable
   }
  }finally{globalThis.fetch=previous;console.error=originalError}
 })
+
+test('the native login alert omits blank map coordinates and does not read a rejected mail payload',async t=>{
+ const key='synthetic-resend-local-fixture'
+ const alertBinding={runtimeConfiguration:async()=>mainAuthRuntimeConfiguration({
+  RESEND_API_KEY:key,SECURITY_ALERT_EMAIL:'alert@example.invalid',SECURITY_FROM_EMAIL:'Test <sender@example.invalid>',
+ })}
+ const cases=[
+  {ua:'iPhone Safari/42',device:'iPhone',browser:'Safari',latitude:'50.85',longitude:'4.35',map:true},
+  {ua:'iPad Firefox/42',device:'iPad',browser:'Mozilla Firefox',latitude:'',longitude:'4.35',map:false},
+  {ua:'Android Mobile Chrome/42',device:'Android telefoon',browser:'Google Chrome',latitude:'91',longitude:'4.35',map:false},
+  {ua:'Android OPR/42 Chrome/42',device:'Android toestel',browser:'Opera',latitude:'unknown',longitude:'4.35',map:false},
+  {ua:'Windows NT Edg/42 Chrome/42',device:'Windows-pc',browser:'Microsoft Edge',latitude:'0',longitude:'0',map:true},
+  {ua:'Macintosh',device:'Mac',browser:'Onbekende browser',latitude:'50.85',longitude:'-181',map:false},
+  {ua:'Linux',device:'Linux-computer',browser:'Onbekende browser',latitude:'50.85',longitude:'4.35',map:true},
+ ]
+ const alerts=[],logs=[]
+ let responseBodyReads=0,mode='ok'
+ t.mock.method(console,'error',(...values)=>logs.push(values))
+ t.mock.method(console,'info',()=>{})
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(req.method,'POST')
+  if(url.origin===MAIN_QA_PROJECT){
+   assert.equal(url.pathname,'/auth/v1/token')
+   return Response.json({code:'invalid_credentials',msg:'Fixture invalid credentials'},{status:400})
+  }
+  assert.equal(url.href,'https://api.resend.com/emails')
+  assert.equal(req.headers.get('authorization'),'Bearer '+key)
+  alerts.push(await req.json())
+  if(mode==='reject')return {ok:false,status:429,text:async()=>{responseBodyReads++;return 'protected fixture response'}}
+  if(mode==='throw')throw Error('private fixture transport details')
+  return new Response(null,{status:202})
+ })
+ async function login(input){
+  const req=request('/api/auth/admin-login',{email:'fixture@example.invalid',password:'synthetic-password'})
+  for(const [name,value] of Object.entries({
+   'user-agent':input.ua,'cf-iplatitude':input.latitude,'cf-iplongitude':input.longitude,
+   'cf-ipcity':'Fixture <stad>',
+  }))req.headers.set(name,value)
+  const response=await nativeOriginalAuth(req,alertBinding,'sb_publishable_native-auth-fixture')
+  assert.ok([303,307].includes(response.status))
+  assert.match(response.headers.get('location'),/\/login\/admin|\/admin\/login|\/login\?/)
+  assert.equal(response.headers.getSetCookie().filter(cookie=>cookie.includes('synthetic-refresh')).length,0)
+ }
+ for(const entry of cases){
+  await login(entry)
+  const alert=alerts.at(-1)
+  assert.ok(alert)
+  assert.deepEqual(alert.to,['alert@example.invalid'])
+  assert.match(alert.subject,/MISLUKT/)
+  assert.ok(alert.text.includes('Toestel: '+entry.device))
+  assert.ok(alert.text.includes('Browser: '+entry.browser))
+  assert.equal(alert.html.includes('maps?q='),entry.map)
+  assert.ok(alert.html.includes('Fixture &lt;stad&gt;'))
+  assert.ok(!JSON.stringify(alert).includes('synthetic-password'))
+ }
+ mode='reject'
+ await login(cases[0])
+ assert.equal(responseBodyReads,0)
+ assert.ok(logs.some(([,context])=>context?.status===429))
+ mode='throw'
+ await login(cases[0])
+ assert.equal(alerts.length,cases.length+2)
+ assert.doesNotMatch(JSON.stringify(logs),/protected fixture response|private fixture transport details/)
+})
+
+test('native Admin login distinguishes a verified role, missing access and an unconfirmed role switch',async t=>{
+ const alertBinding={runtimeConfiguration:async()=>mainAuthRuntimeConfiguration({
+  RESEND_API_KEY:'synthetic-fixture',SECURITY_ALERT_EMAIL:'alert@example.invalid',
+ })}
+ const seen=[]
+ let outcome,alerts=[]
+ t.mock.method(console,'error',()=>{})
+ t.mock.method(console,'info',()=>{})
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(req.method,'POST')
+  if(url.origin==='https://api.resend.com'){
+   assert.equal(url.pathname,'/emails')
+   alerts.push(await req.json())
+   return new Response(null,{status:202})
+  }
+  assert.equal(url.origin,MAIN_QA_PROJECT)
+  seen.push(url.pathname)
+  if(url.pathname==='/auth/v1/token')return Response.json({
+   access_token:jwt,token_type:'bearer',refresh_token:'native-fixture-refresh',expires_in:3600,
+   user:{id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}},
+  })
+  assert.equal(req.headers.get('authorization'),'Bearer '+jwt)
+  if(url.pathname==='/auth/v1/logout')return new Response(null,{status:204})
+  if(url.pathname.endsWith('/upt_current_profile'))return Response.json([{
+   id:uid,approved:true,role:outcome==='denied'||outcome==='maker'?'staff':'admin',
+  }])
+  if(url.pathname.endsWith('/upt_current_is_owner'))return Response.json(outcome==='maker')
+  if(url.pathname.endsWith('/upt_set_admin_role_mode'))return Response.json(outcome==='unconfirmed'?'staff':'admin')
+  if(url.pathname.endsWith('/upt_admin_login_success'))return Response.json(true)
+  throw new Error('Unexpected mocked request '+url.pathname)
+ })
+ for(const [name,path,label,reason] of [
+  ['admin','/admin','GESLAAGD','login_success'],
+  ['maker','/maker-mode','GESLAAGD','login_success'],
+  ['denied','/login/admin','GEWEIGERD','wrong_portal'],
+  ['unconfirmed','/login/admin','GEWEIGERD','role_mode_error'],
+ ]){
+  outcome=name
+  seen.length=0
+  alerts=[]
+  const req=request('/api/auth/admin-login',{email:'fixture@example.invalid',password:'synthetic-password'})
+  const result=await nativeOriginalAuth(req,alertBinding,'sb_publishable_native-auth-fixture')
+  const destination=new URL(result.headers.get('location'))
+  assert.equal(destination.pathname,path,name)
+  if(name==='maker')assert.equal(destination.searchParams.get('portal'),'admin')
+  assert.equal(alerts.length,1)
+  assert.match(alerts[0].subject,new RegExp(label))
+  assert.ok(alerts[0].text.includes('Reden: '+reason))
+  assert.equal(seen.some(route=>route.endsWith('/upt_admin_login_success')),path!=='/login/admin')
+  assert.equal(seen.includes('/auth/v1/logout'),path==='/login/admin')
+  const cookies=result.headers.getSetCookie().filter(cookie=>cookie.startsWith('sb-'))
+  assert.ok(cookies.length>0)
+  assert.ok(cookies.every(cookie=>cookie.includes('Path=/')))
+  if(path==='/login/admin')assert.ok(cookies.every(cookie=>/^sb-[^=]+=;/.test(cookie)&&cookie.includes('Max-Age=0')))
+  else assert.ok(cookies.some(cookie=>cookie.includes('Max-Age=')&&!cookie.includes('Max-Age=0')))
+
+ }
+})

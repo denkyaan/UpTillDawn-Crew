@@ -61,7 +61,7 @@ async function attempt({input={email:'  Fixture@Example.invalid ',password:'isol
   const result=await POST(new NextRequest(origin+'/api/auth/admin-login',{method:'POST',headers:{Origin:origin,...headers},body}))
   assert.equal(result.status,303)
   assert.equal(result.headers.get('cache-control'),'private, no-store')
-  return {location:new URL(result.headers.get('location')),cookie:result.cookies.get('sb-qa-auth-token')?.value,calls}
+  return {location:new URL(result.headers.get('location')),cookie:result.cookies.get('sb-qa-auth-token'),calls}
  }finally{
   delete globalThis.adminLoginFixture
   console.info=previousInfo;console.error=previousError
@@ -74,7 +74,10 @@ test('Original admin login preserves the approved portal and Maker choice with t
   assert.equal(r.location.origin,origin)
   assert.equal(r.location.pathname,options.owner?'/maker-mode':'/admin')
   assert.equal(r.location.search,options.owner?'?portal=admin':'')
-  assert.equal(r.cookie,'fixture-session')
+  assert.equal(r.cookie?.value,'fixture-session')
+  assert.equal(r.cookie?.path,'/')
+  assert.equal(r.cookie?.secure,true)
+  assert.equal(r.cookie?.httpOnly,true)
   assert.deepEqual(r.calls[1],['login',{email:'fixture@example.invalid',password:'isolated-fixture'}])
   assert.deepEqual(r.calls.find(([key])=>key==='upt_set_admin_role_mode'),['upt_set_admin_role_mode',{p_role:'admin'}])
   assert.deepEqual(r.calls.at(-1),['notice','success','login_success'])
@@ -92,7 +95,8 @@ test('Original admin requests with bad credentials, wrong portal or unconfirmed 
   assert.ok(r.location.searchParams.has('error'))
   assert.deepEqual(r.calls.find(([key])=>key==='notice'),notice)
   assert.equal(r.calls.some(([key])=>key==='logout'),logout)
-  assert.equal(r.cookie,logout?'':undefined)
+  assert.equal(r.cookie?.value,logout?'':undefined)
+  if(logout)assert.equal(r.cookie?.maxAge,0)
   assert.ok(!r.calls.some(([key])=>key==='upt_admin_login_success'))
  }
 })

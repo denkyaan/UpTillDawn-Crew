@@ -138,17 +138,16 @@ export async function sendSecurityLoginEmail(event: SecurityLoginEmail): Promise
     })
 
     if (!response.ok) {
-      const detail = await response.text().catch(() => '')
-      console.error('[security-email] Resend weigerde de login-alert', {
-        status: response.status,
-        detail: detail.slice(0, 1000),
-      })
+      // Only a status is useful here. A provider response can contain private
+      // request details, and an unread body must not hold up the login result.
+      void response.body?.cancel().catch(() => {})
+      console.error('[security-email] Resend weigerde de login-alert', { status: response.status })
       return false
     }
 
     return true
-  } catch (error) {
-    console.error('[security-email] Login-alert kon niet worden verstuurd', error instanceof Error ? error.message : 'onbekende fout')
+  } catch {
+    console.error('[security-email] Login-alert kon niet worden verstuurd', { timedOut: controller.signal.aborted })
     return false
   } finally {
     clearTimeout(timeout)

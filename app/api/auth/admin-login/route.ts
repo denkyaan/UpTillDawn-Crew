@@ -1,6 +1,6 @@
 import {authRequestOrigin} from '@/lib/request-origin'
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient } from '@supabase/ssr'
+import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { createClient } from '@/lib/supabase/crew-server'
 import type { Database } from '@/types/crew-database'
 import { sendSecurityLoginEmail } from '@/lib/security-login-email'
@@ -14,11 +14,12 @@ function loginUrl(request: NextRequest, error?: string) {
 }
 
 export async function POST(request: NextRequest) {
-  // A native 303 redirect must explicitly forward the session cookie changes.
-  const sessionResponse = new NextResponse()
+  // Keep the full SDK cookie updates, including deletions and attributes,
+  // so both response implementations forward the same final session state.
+  const sessionCookies = new Map<string,{name:string;value:string;options:CookieOptions}>()
   const redirectWithSession = (url: URL) => {
     const response = NextResponse.redirect(url, 303)
-    for (const cookie of sessionResponse.cookies.getAll()) response.cookies.set(cookie)
+    for (const {name,value,options} of sessionCookies.values()) response.cookies.set(name,value,options)
     response.headers.set('Cache-Control', 'private, no-store')
     return response
   }
@@ -58,7 +59,7 @@ export async function POST(request: NextRequest) {
         setAll(updates) {
           for (const { name, value, options } of updates) {
             request.cookies.set(name, value)
-            sessionResponse.cookies.set(name, value, options)
+            sessionCookies.set(name+'|'+(options.domain??'')+'|'+(options.path??'/'),{name,value,options})
           }
         },
       },

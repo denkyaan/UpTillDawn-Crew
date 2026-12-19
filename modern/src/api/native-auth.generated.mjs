@@ -184,16 +184,14 @@ async function sendSecurityLoginEmail(event) {
       signal: controller.signal
     });
     if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      console.error("[security-email] Resend weigerde de login-alert", {
-        status: response.status,
-        detail: detail.slice(0, 1e3)
+      void response.body?.cancel().catch(() => {
       });
+      console.error("[security-email] Resend weigerde de login-alert", { status: response.status });
       return false;
     }
     return true;
-  } catch (error) {
-    console.error("[security-email] Login-alert kon niet worden verstuurd", error instanceof Error ? error.message : "onbekende fout");
+  } catch {
+    console.error("[security-email] Login-alert kon niet worden verstuurd", { timedOut: controller.signal.aborted });
     return false;
   } finally {
     clearTimeout(timeout);
@@ -276,11 +274,11 @@ function loginUrl(request, error) {
   return url;
 }
 async function POST(request) {
-  const sessionResponse = new NextResponse();
+  const sessionCookies = /* @__PURE__ */ new Map();
   const redirectWithSession = (url) => {
     const response = NextResponse.redirect(url, 303);
-    for (const cookie of sessionResponse.cookies.getAll())
-      response.cookies.set(cookie);
+    for (const { name, value, options } of sessionCookies.values())
+      response.cookies.set(name, value, options);
     response.headers.set("Cache-Control", "private, no-store");
     return response;
   };
@@ -318,7 +316,7 @@ async function POST(request) {
         setAll(updates) {
           for (const { name, value, options } of updates) {
             request.cookies.set(name, value);
-            sessionResponse.cookies.set(name, value, options);
+            sessionCookies.set(name + "|" + (options.domain ?? "") + "|" + (options.path ?? "/"), { name, value, options });
           }
         }
       }
