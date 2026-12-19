@@ -62,7 +62,7 @@ function request(name,fields={},opts={}){
  body.set("_id",opts.actualId??action)
  body.set("_args",opts.raw??JSON.stringify(encode(opts.args??args,body)))
  return new Request(origin+"/api/migration/actions",{
-  method:"POST",headers:{Origin:opts.origin??origin,
+  method:"POST",signal:opts.signal,headers:{Origin:opts.origin??origin,
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
@@ -462,6 +462,24 @@ test("administrative account status preserves pending, default role and error fe
  const unavailable=await peopleResult(name,fields,{rpcResults:{[rpc]:failed("P0001")}})
  assert.deepEqual(unavailable.body,{redirect:"/personnel?feedback=role_error"})
  assert.equal(unavailable.calls.filter(x=>x[1]===rpc).length,1)
+})
+
+test("interrupted account status receives no saved receipt and does not repeat the write",async()=>{
+ const [name,fields,rpc]=people[10]
+ const stop=new AbortController(),started=Promise.withResolvers(),release=Promise.withResolvers()
+ const {db,calls}=fixture({rpcResults:{[rpc]:signal=>{started.resolve(signal);return release.promise}}})
+ const response=megaPeopleResponse(request(name,fields,{signal:stop.signal}),db,id(name))
+ try{
+  const signal=await started.promise
+  assert.ok(signal instanceof AbortSignal)
+  stop.abort()
+  assert.deepEqual(await (await response).json(),{redirect:"/personnel?feedback=role_error"})
+  assert.equal(signal.aborted,true)
+ }finally{
+  release.resolve(success(null))
+  await response
+ }
+ assert.equal(calls.filter(action=>action[1]===rpc).length,1)
 })
 
 test("inventory receipt responses distinguish rejected, denied and ambiguous outcomes without retrying",async()=>{

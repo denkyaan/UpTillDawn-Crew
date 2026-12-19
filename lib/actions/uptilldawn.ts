@@ -24,7 +24,7 @@ import {confirmedDriverTripShift} from '@/lib/operations/driver-trip-shift-obser
 import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
-import {ADMINISTRATION_PERSONNEL_PATH,confirmedPersonnelAccountWrite,confirmPersonnelApproval,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from '@/lib/personnel-workspace'
+import {ADMINISTRATION_PERSONNEL_PATH,confirmPersonnelApproval,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from '@/lib/personnel-workspace'
 import {confirmedNotificationInboxCount,notificationInboxIntent,requestNotificationInboxUpdate} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
 import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
@@ -548,8 +548,9 @@ export async function setAccountStatus(fd:FormData){
   const approved=status==='approved'
   const role=z.enum(['admin','responsible_lead','staff']).parse(fd.get('role')||'staff')
   if(id===user.id && (!approved||role!=='admin'))throw new Error('Je kunt je eigen beheerderstoegang hier niet intrekken.')
-  const receipt=await s.rpc('upt_admin_set_account',{p_user:id,p_approved:approved,p_role:role})
-  if(!confirmedPersonnelAccountWrite(receipt))feedback='role_error'
+  const confirmed=await confirmCrewAction('upt_admin_set_account',signal=>
+   s.rpc('upt_admin_set_account',{p_user:id,p_approved:approved,p_role:role}).retry(false).abortSignal(signal))
+  if(!confirmed)feedback='role_error'
  }catch{
   feedback='role_error'
  }

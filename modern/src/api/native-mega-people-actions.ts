@@ -7,7 +7,7 @@ import {z} from "zod"
 import {confirmInventoryBatchPost,inspectInventoryBatch,singleInventoryProofRead,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
 import {encode} from "../../../lib/migration/wire.ts"
 import {promotionTaskRemovalFeedback,promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
-import {confirmedPersonnelAccountWrite,confirmPersonnelApproval,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
+import {confirmPersonnelApproval,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
 import {confirmedPersonnelRolePair,expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
 import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
@@ -267,10 +267,9 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
      const requested=role.parse(fd.get("role")||"staff")
      if(target===actor.id&&(status!=="approved"||requested!=="admin"))
       throw Error("No self demotion")
-     const receipt=await client.rpc("upt_admin_set_account",{
-      p_user:target,p_approved:status==="approved",p_role:requested
-     })
-     if(!confirmedPersonnelAccountWrite(receipt))feedback="role_error"
+     const confirmed=await confirmCrewAction("upt_admin_set_account",signal=>
+      platformRpcOnce(client,"upt_admin_set_account",{p_user:target,p_approved:status==="approved",p_role:requested},signal),req.signal)
+     if(!confirmed)feedback="role_error"
     }catch{feedback="role_error"}
     return redirect("/personnel?feedback="+feedback)
    }

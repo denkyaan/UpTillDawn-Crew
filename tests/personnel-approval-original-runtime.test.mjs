@@ -45,7 +45,7 @@ function setup(t,results={}){
     return q
    }
    if(name===account||name===gate){
-    if(typeof out==='function')return {retry(enabled){assert.equal(enabled,false);return this},abortSignal:out}
+    if(typeof out==='function')return {then(resolve,reject){return out(undefined).then(resolve,reject)},retry(enabled){assert.equal(enabled,false);return this},abortSignal:out}
     const result=read()
     return Object.assign(result,{retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
    }
@@ -129,4 +129,24 @@ test('a late approval or profile-gate receipt causes an explicit same-portal sto
    assert.deepEqual(f.effects,[])
   }finally{release.resolve(ok());t.mock.timers.reset()}
  }
+})
+
+test('legacy account status stops a stalled update and never reports late success or repeats the mutation',async t=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers()
+ const f=setup(t,{[account]:signal=>{started.resolve(signal);return release.promise}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ let outcome
+ const result=setAccountStatus(form({status:'pending'})).catch(error=>{outcome=error.message})
+ try{
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.calls.filter(([name])=>name===account).length,1)
+  t.mock.timers.tick(8000)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(outcome,'/personnel?feedback=role_error')
+  assert.equal((await started.promise).aborted,true)
+ }finally{
+  release.resolve(ok())
+  await result
+ }
+ assert.equal(f.calls.filter(([name])=>name===account).length,1)
 })
