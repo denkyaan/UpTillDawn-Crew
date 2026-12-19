@@ -166,3 +166,16 @@ for(const [runtime,check] of runtimes)test(runtime+' cancels an abandoned probe 
  assert.equal(calls,1)
  assert.equal(cancels,1)
 })
+
+for(const [runtime,check] of runtimes)test(runtime+' reports provider downtime without leaking the response or retrying',async t=>{
+ let discarded=0
+ const outage=status=>new Response(new ReadableStream({
+  pull(){assert.fail('provider outage body should not be read')},
+  cancel(){discarded++},
+ },{highWaterMark:0}),{status})
+ const calls=fixture(t,outage(503),outage(429))
+ const billit={BILLIT_SANDBOX_PARTY_ID:'2040',BILLIT_SANDBOX_API_KEY:'synthetic-sandbox-key'}
+ for(let i=0;i<2;i++)assert.equal(await check('peppol',billit),'unavailable')
+ assert.deepEqual(calls.map(x=>[x.method,x.url]),Array(2).fill(['GET','https://api.sandbox.billit.be/v1/orders']))
+ assert.equal(discarded,2)
+})

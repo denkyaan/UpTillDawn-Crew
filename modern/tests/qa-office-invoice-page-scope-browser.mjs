@@ -6,6 +6,7 @@ import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {peppolCopy} from '../../lib/administration/peppol-copy.ts'
 const peppolBefore=process.env.UPT_PEPPOL_PREPARATION_BEFORE==='1',peppolOnly=peppolBefore||process.env.UPT_PEPPOL_PREPARATION_ONLY==='1'
+const peppolPageBefore=process.env.UPT_PEPPOL_PAGE_READ_BEFORE==='1',peppolPageOnly=peppolPageBefore||process.env.UPT_PEPPOL_PAGE_READ_ONLY==='1'
 
 
 const importBefore=process.env.UPT_INVOICE_IMPORT_BEFORE==='1',importOnly=importBefore||process.env.UPT_INVOICE_IMPORT_ONLY==='1'
@@ -36,8 +37,8 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,resetOnNavigation:true,fixture:peppolOnly?'peppol-prepare-retry-routed':importOnly?'office-invoice-csv-recovery-routed':'office-invoice-detail-routed',
- tracked:[peppolOnly?'components/administration/peppol-preparation.tsx':importOnly?'components/administration/invoice-line-csv-import.tsx':'app/(app)/portals/administration/modules/invoices/[id]/page.tsx'],
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,resetOnNavigation:true,fixture:peppolPageOnly?'peppol-page-read-routed':peppolOnly?'peppol-prepare-retry-routed':importOnly?'office-invoice-csv-recovery-routed':'office-invoice-detail-routed',
+ tracked:[peppolPageOnly?'app/(app)/portals/administration/modules/invoices/[id]/peppol/page.tsx':peppolOnly?'components/administration/peppol-preparation.tsx':importOnly?'components/administration/invoice-line-csv-import.tsx':'app/(app)/portals/administration/modules/invoices/[id]/page.tsx'],
 }):null
 let browser
 try{
@@ -75,7 +76,7 @@ try{
  const paymentRows=Array.from({length:101},(_,i)=>({id:g(200+i),amount:i===0?0.02:0.01,paid_on:'2026-03-08',bank_reference:null,note:null}))
  const creditRows=Array.from({length:101},(_,i)=>({id:g(500+i),status:'issued',currency:'EUR',gross_amount:0.01,document_number:'CREDIT-'+i}))
  for(const [locale,[invoice,next]] of Object.entries(copies))for(const mobile of [false,true]){
-  if((detailBefore||partialBefore||deadlineBefore)&&(locale!=='nl'||mobile))continue
+  if((detailBefore||partialBefore||deadlineBefore||peppolPageBefore)&&(locale!=='nl'||mobile))continue
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -90,7 +91,7 @@ try{
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      const body=r.request().postDataJSON(); assert.equal(body.id,'external-services');return r.fulfill({status:200,json:{value:[]}})
     }
-    if(peppolOnly&&loc.origin===origin&&loc.pathname==='/api/administration/peppol/prepare'){
+    if((peppolOnly||peppolPageOnly)&&loc.origin===origin&&loc.pathname==='/api/administration/peppol/prepare'){
      if(method==='GET'){
       assert.equal(loc.searchParams.get('documentId'),first.id)
       peppolGets++
@@ -119,7 +120,7 @@ try{
     if(loc.origin!==database){console.error('UNMAPPED',loc.pathname,loc.search,r.request().postData());return r.fulfill({status:404,json:{}})}
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
-    if(detailCase&&['admin_financial_documents','admin_financial_payments','admin_payment_reminders'].includes(key)){
+    if(detailCase&&!peppolPageOnly&&['admin_financial_documents','admin_financial_payments','admin_payment_reminders'].includes(key)){
      const select=loc.searchParams.get('select')??'', range=Number(loc.searchParams.get('offset'))||0
      const counts=(start,end,count)=>({...headers,'content-range':count===0?'*/0':start+'-'+end+'/'+count,'access-control-expose-headers':'content-range'})
      const sourceRead=key==='admin_financial_documents'&&loc.searchParams.has('id')
@@ -163,6 +164,18 @@ try{
      return r.fulfill({status:200,json:balanceCase==='duplicate'?[first,first]:balanceCase==='wrong'?[first,{...second,id:g(999)}]:
       balanceCase==='malformed'?[first,{...second,outstanding_cents:'invalid'}]:balanceCase==='settled'?[first,{...second,paid_cents:'1000',outstanding_cents:'0'}]:[second,first],headers})
     }
+    if(peppolPageOnly&&['admin_financial_documents','admin_financial_lines'].includes(key)){
+     const isDocument=key==='admin_financial_documents'
+     assert.equal(loc.searchParams.get(isDocument?'id':'document_id'),'eq.'+first.id)
+     if(stalledRead&&(detailCase==='peppol-doc-held'&&isDocument||detailCase==='peppol-lines-held'&&!isDocument)){
+      const hold=stalledRead
+      stalledRequests++
+      hold.entered.resolve()
+      await hold.release.promise
+      return r.abort().catch(()=>{})
+     }
+     return r.fulfill({status:200,json:isDocument?data[0]:[],headers})
+    }
     if(peppolOnly&&key==='admin_financial_documents')return r.fulfill({json:data[0],headers})
     const balanceSet=finance&&['upt_administration_finance_summary','admin_financial_documents'].includes(key)
     let json=balanceSet?(key==='upt_administration_finance_summary'?summary:data):key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -176,6 +189,41 @@ try{
    })
    const page=await ctx.newPage(), invoices='/portals/administration/modules/invoices'
    page.setDefaultTimeout(7500)
+   if(peppolPageOnly){
+    const t=peppolCopy[locale], [retry]=detailLabels[locale]
+    await page.clock.install()
+    for(const portal of ['/admin/management/invoices','/portals/administration/modules/invoices']){
+     const url=origin+portal+'/'+first.id+'/peppol?source=accounting'
+     const panel=page.getByRole('region',{name:t.title,exact:true})
+     const retryLink=page.getByRole('link',{name:retry,exact:true})
+     for(const kind of ['peppol-doc-held','peppol-lines-held']){
+      const hold={entered:Promise.withResolvers(),release:Promise.withResolvers()}
+      detailCase=kind;stalledRead=hold;stalledRequests=0
+      try{
+       await evidence?.start(page)
+       await page.goto(url,{waitUntil:'domcontentloaded'})
+       await Promise.race([hold.entered.promise,page.waitForEvent('close',{timeout:10_000})])
+       await page.clock.runFor(5_700)
+       await retryLink.waitFor({timeout:3000})
+       if(kind==='peppol-doc-held')assert.equal(await panel.count(),0)
+       else {await panel.waitFor();assert.equal(await page.getByText(t.reference,{exact:true}).count(),0)}
+       assert.equal(stalledRequests,1)
+       detailCase='ok';hold.release.resolve()
+       await evidence?.finish(page)
+       await evidence?.start(page)
+       await (mobile?retryLink.tap():retryLink.click())
+       await panel.waitFor()
+       await page.getByText(t.reference,{exact:true}).waitFor()
+       assert.equal(await retryLink.count(),0)
+       assert.equal(writes+peppolGets+peppolDownloads,0)
+       assert.equal(page.url(),url)
+       await evidence?.finish(page)
+      }finally{hold.release.resolve();stalledRead=null}
+     }
+     console.log('PASS Peppol reads recover without a provider call or portal switch',portal,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(peppolOnly){
     const t=peppolCopy[locale]
     await page.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>timer(fn,ms===12000?850:ms,...args)})

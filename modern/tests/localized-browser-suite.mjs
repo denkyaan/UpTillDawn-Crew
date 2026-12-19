@@ -151,6 +151,8 @@ const targeted=[
   fixtureEnv:{UPT_FINANCE_INVALID_SETTLEMENT_ONLY:'1'}},
  {id:'office-invoice-detail-deadline',file:'modern/tests/qa-office-invoice-page-scope-browser.mjs',portGroup:null,
   fixtureEnv:{UPT_INVOICE_DETAIL_DEADLINE_ONLY:'1'}},
+ {id:'office-invoice-peppol-read-deadline',file:'modern/tests/qa-office-invoice-page-scope-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_PEPPOL_PAGE_READ_ONLY:'1'}},
  {id:'office-signing-readiness-recovery',file:'modern/tests/qa-office-signing-status-browser.mjs',portGroup:'55429',
   fixtureEnv:{UPT_AGREEMENT_PROVIDER_CHECK_ONLY:'1'}},
 ]
