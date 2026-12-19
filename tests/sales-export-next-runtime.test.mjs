@@ -44,6 +44,10 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
  new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
  const {GET}=mod.exports
  const calls=[],transactionPages=[]
+ const withSignal=target=>Object.assign(target,{
+  retry(value){assert.equal(value,false);return this},
+  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+ })
  const reconciliationRows=[rows[0],rows[1],rows.at(-1)]
  let activeRows=rows
  let personnelCalls=0,outage=false,approved=true,own=paperReport,patch=null,openingCash=500,reviewPage=null
@@ -53,28 +57,28 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
    if(name==='upt_admin_personnel_details_v2'){
     personnelCalls++
     return {select(columns){
-     assert.equal(columns,'id,full_name');return {async in(column,ids){
-      assert.equal(column,'id');assert.deepEqual(ids,[event]);return {data:[{id:event,full_name:'Verkoper A'}],error:null}
+     assert.equal(columns,'id,full_name');return {in(column,ids){
+      assert.equal(column,'id');assert.deepEqual(ids,[event]);return withSignal(Promise.resolve({data:[{id:event,full_name:'Verkoper A'}],error:null}))
      }}
     }}
    }
-   if(name==='upt_own_register_admin_review_page')return {abortSignal(signal){
+   if(name==='upt_own_register_admin_review_page')return {retry(value){assert.equal(value,false);return this},abortSignal(signal){
     assert.ok(signal instanceof AbortSignal)
     assert.deepEqual(args,{p_event:event,p_after_case:reviewPage.afterCase})
     return Promise.resolve({data:reviewPage,error:null})
    }}
-   return (async()=>{
+   return withSignal((async()=>{
    if(name==='upt_own_register_admin_report'){
     assert.deepEqual(args,{p_event:event})
     return own===null?{data:null,error:{code:'timeout'}}:{data:own,error:null}
    }
    return {error:null,data:approved}
-  })()},
+  })())},
   from(table){
    calls.push(table)
    const values=table==='sales_transactions'?activeRows:table==='events'?[{id:event,name:'Event',start_at:time,end_at:time}]:table==='sales_registers'&&openingCash!==null?[{event_id:event,workplace_id:'post',opening_cash_cents:openingCash}]:[]
    const ordering=[]
-   const query={
+   const query=withSignal({
     eq(key,value){assert.equal(value,event);assert.equal(key,table==='events'?'id':'event_id');return query},
     order(key){ordering.push(key);return query},
     single:async()=>({data:values[0],error:null}),
@@ -86,7 +90,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
       :{data:values.slice(from,to+1).map(row=>table==='sales_transactions'&&patch&&row.id==='1000'?{...row,...patch}:row),count:values.length,error:null}
     },
     then(resolve){resolve({data:values.slice(0,1000),error:null})},
-   }
+   })
    return {select:()=>query}
   },
  }

@@ -40,10 +40,14 @@ function fakeDb(overrides={}){
  return {
   calls,
   rpc:(name,args)=>{calls.push(name);
-   if(name==="upt_visible_operational_profiles")return {select:()=>({order:()=>({range:()=>exportQuery(Promise.resolve({data:[],count:0,error:null}))})})}
+   if(name==="upt_visible_operational_profiles"){
+    const query={select:()=>query,order:()=>query,retry(value){assert.equal(value,false);return query},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
+     range:()=>exportQuery(Promise.resolve({data:[],count:0,error:null}))}
+    return query
+   }
    if(name==="upt_admin_personnel_details_v2")return {select(columns){
     assert.equal(columns,"id,full_name");return {in(column,ids){
-     assert.equal(column,"id");assert.deepEqual(ids,[eventId]);return Promise.resolve({data:[{id:eventId,full_name:"Team"}],error:null})
+     assert.equal(column,"id");assert.deepEqual(ids,[eventId]);return exportQuery(Promise.resolve({data:[{id:eventId,full_name:"Team"}],error:null}))
     }}
    }}
    return exportQuery((async()=>{if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
@@ -58,7 +62,7 @@ function fakeDb(overrides={}){
    return {data:null,error:null}})())},
   from:(table)=>{calls.push("from:"+table)
    const ordered=[]
-   const query={eq:()=>query,order:(column)=>{ordered.push(column);return query},range:(from,to)=>exportQuery(Promise.resolve(table==="sales_registers"&&ordered.join()!=="workplace_id"?{data:null,error:{code:"42703"},count:null}:overrides.page?.(table,from,to,result(table))??({data:result(table).slice(from,to+1),count:result(table).length,error:null}))),
+   const query={eq:()=>query,retry(value){assert.equal(value,false);return query},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},order:(column)=>{ordered.push(column);return query},range:(from,to)=>exportQuery(Promise.resolve(table==="sales_registers"&&ordered.join()!=="workplace_id"?{data:null,error:{code:"42703"},count:null}:overrides.page?.(table,from,to,result(table))??({data:result(table).slice(from,to+1),count:result(table).length,error:null}))),
     single:async()=>({data:result(table)[0]??null,error:null})}
    return {select:()=>query}
   }

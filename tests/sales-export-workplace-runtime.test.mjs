@@ -30,8 +30,12 @@ const transactions=[tx('one',post,'sale',1400),tx('two',post,'refund',200),tx('t
 const registers=[{event_id:event,workplace_id:post,opening_cash_cents:500},{event_id:event,workplace_id:sibling,opening_cash_cents:800}]
 const state=(mode='normal')=>{
  const observations=[]
+ let release,started
+ const stalled=new Promise(resolve=>{started=resolve})
+ const hold=signal=>new Promise(resolve=>{release=resolve;started(signal)})
  const db={auth:{getUser:async()=>({data:{user:mode==='anonymous'?null:{id:actor}},error:mode==='session_failed'?{message:'fixture session unavailable'}:null})},
-  async rpc(name,input){
+  rpc(name,input){
+   const read=(async()=>{
    if(name==='upt_is_admin'&&mode==='access_error')throw new Error('Fixture interrupted')
    if(name==='upt_is_admin'&&mode==='access_malformed')return {data:{},error:null}
    if(name==='upt_is_approved'||name==='upt_is_admin')return {data:mode!=='denied',error:null}
@@ -53,16 +57,23 @@ const state=(mode='normal')=>{
    }
    if(mode==='not_active')data={status:'not_active'}
    return {data,error:null}
+   })()
+   return Object.assign(read,{
+    retry(value){assert.equal(value,false);return this},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+   })
   },
   from(table){
    let rows=table==='events'?[{id:event,name:'Scoped event',start_at:instant,end_at:instant}]:
     table==='workplaces'?places:table==='sales_transactions'?transactions:registers
    const clauses=[]
+   let readSignal
    const request={select:()=>request,eq(column,value){clauses.push([column,value]);rows=rows.filter(row=>row[column]===value);return request},
-    order:()=>request,async single(){return {data:rows[0]??null,error:null}},
-    async maybeSingle(){observations.push(['confirm',...clauses]);return mode==='place_down'?{data:null,error:{code:'timeout'}}:{data:rows[0]??null,error:null}},
+    order:()=>request,retry(value){assert.equal(value,false);return request},abortSignal(next){readSignal=next;return request},async single(){return {data:rows[0]??null,error:null}},
+    async maybeSingle(){observations.push(['confirm',...clauses]);if(mode==='stall-place')await hold(readSignal);return mode==='place_down'?{data:null,error:{code:'timeout'}}:{data:rows[0]??null,error:null}},
     async range(from,to){
      observations.push([table,...clauses])
+     if(mode==='stall-sales'&&table==='sales_transactions')await hold(readSignal)
      let result=rows
      if(mode==='bad_sales_scope'&&table==='sales_transactions')result=[transactions[2]]
      if(mode==='bad_cash_scope'&&table==='sales_registers')result=[registers[1]]
@@ -71,7 +82,7 @@ const state=(mode='normal')=>{
     }}
    return request
   }}
- return {db,observations}
+ return {db,observations,stalled,release:()=>release?.()}
 }
 
 const source=new URL('../app/api/uptilldawn/sales-export/route.ts',import.meta.url)
@@ -166,3 +177,26 @@ for(const [runtime,read] of Object.entries(readers))test(runtime+' sales export 
   assert.deepEqual(observations,[])
  }
 })
+
+for(const [runtime,read] of Object.entries(readers))for(const mode of ['stall-place','stall-sales']){
+ test(runtime+' sales workbook stops on '+mode+' without downloading or starting further work',async t=>{
+  const {db,observations,stalled,release}=state(mode)
+  const controller=new AbortController()
+  if(mode==='stall-sales')t.mock.timers.enable({apis:['setTimeout']})
+  let settled=false
+  const pending=read(db,new Request(mkRequest(),{signal:controller.signal})).then(x=>{settled=true;return x})
+  const signal=await stalled
+  if(mode==='stall-place')controller.abort()
+  else t.mock.timers.tick(27_000)
+  await new Promise(setImmediate)
+  const early=settled
+  release()
+  const response=await pending
+  assert.equal(early,true,'Do not wait for the pending literal')
+  assert.equal(signal?.aborted,true)
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('content-disposition'),null)
+  if(mode==='stall-place')assert.deepEqual(observations.map(row=>row[0]),['confirm'])
+  else assert.equal(observations.filter(row=>row[0]==='sales_transactions').length,1)
+ })
+}
