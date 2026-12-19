@@ -40,3 +40,16 @@ test('pagination does not return a partial event mapping if the next signed page
  assert.deepEqual(interrupted.ranges,complete.ranges)
  assert.equal(interrupted.signals[0],interrupted.signals[1])
 })
+
+test('mapping pagination handles the empty, exact limit and oversized receipts without extra queries',async()=>{
+ for(const size of [0,200,2000,2001]){
+  const expected=Array.from({length:Math.min(size,2000)},(_,i)=>({
+   ...rows[0],id:'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),
+   external_event_id:'fictional-'+(i+1),
+  }))
+  const fixture=snapshot(async from=>({data:expected.slice(from,from+200),count:size,error:null}))
+  assert.deepEqual(await readProviderMappingSnapshot(fixture.db),size>2000?null:expected)
+  const pages=size>2000?1:Math.max(1,Math.ceil(size/200))
+  assert.deepEqual(fixture.ranges,Array.from({length:pages},(_,i)=>[i*200,i*200+199]))
+ }
+})

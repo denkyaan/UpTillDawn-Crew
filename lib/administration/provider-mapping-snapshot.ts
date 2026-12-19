@@ -34,26 +34,25 @@ async function readSnapshot(db:MappingClient,signal:AbortSignal):Promise<Mapping
  const rows:MappingRow[]=[]
  const ids=new Set<string>()
  let expected:number|null=null
- try{
-  for(let offset=0;offset<limit;offset+=pageSize){
-   signal.throwIfAborted()
-   const query=db.from('admin_provider_event_mappings').select(fields,{count:'exact'})
-    .order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+pageSize-1)
-   const once=query.retry?.(false)??query
-   const {data,error,count}=await (once.abortSignal?.(signal)??once)
-   signal.throwIfAborted()
-   if(error||count===null||!Number.isSafeInteger(count)||count<0||count>limit)return null
-   const page=readProviderMappingRows(data)
-   expected??=count
-   if(page===null||count!==expected||page.length!==Math.min(pageSize,expected-offset))return null
-   for(const row of page){
-    const id=row.id.toLowerCase()
-    if(!hasRecordedTimestamp(row)||ids.has(id))return null
-    ids.add(id)
-    rows.push(row)
-   }
-   if(rows.length===expected)return rows
+ let offset=0
+ do{
+  signal.throwIfAborted()
+  const query=db.from('admin_provider_event_mappings').select(fields,{count:'exact'})
+   .order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+pageSize-1)
+  const once=query.retry?.(false)??query
+  const {data,error,count}=await (once.abortSignal?.(signal)??once)
+  signal.throwIfAborted()
+  if(error||count===null||!Number.isSafeInteger(count)||count<0||count>limit)return null
+  const page=readProviderMappingRows(data)
+  expected??=count
+  if(page===null||count!==expected||page.length!==Math.min(pageSize,expected-offset))return null
+  for(const row of page){
+   const id=row.id.toLowerCase()
+   if(!hasRecordedTimestamp(row)||ids.has(id))return null
+   ids.add(id)
+   rows.push(row)
   }
- }catch{return null}
- return null
+  offset+=pageSize
+ }while(offset<expected)
+ return rows
 }

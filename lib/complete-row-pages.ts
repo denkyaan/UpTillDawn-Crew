@@ -7,7 +7,8 @@ export async function readCompleteRowPages<T>(fetchPage:(from:number,to:number)=
  const rows:T[]=[]
  const ids=new Set<string>()
  let expected:number|null=null
- for(let from=0;from<maxRows;from+=pageSize){
+ let from=0
+ do{
   if(signal?.aborted)throw Error(unavailable)
   const {data,error,count}=await fetchPage(from,from+pageSize-1)
   if(signal?.aborted)throw Error(unavailable)
@@ -20,7 +21,7 @@ export async function readCompleteRowPages<T>(fetchPage:(from:number,to:number)=
    ids.add(id)
    rows.push(row)
   }
-  if(rows.length===expected)return rows
- }
- throw Error(unavailable)
+  from+=pageSize
+ }while(from<expected)
+ return rows
 }

@@ -50,3 +50,26 @@ test('the counted reader ignores even a valid late page and never schedules anot
  controller.abort()
  await assert.rejects(readCompleteRowPages(()=>{assert.fail('an already-aborted read must not start')},row=>row.id,'observation_unavailable',controller.signal),/observation_unavailable/)
 })
+
+test('counted reads make precisely the required number of calls at empty and limit boundaries',async()=>{
+ for(const size of [0,500,15000,15001]){
+  const calls=[]
+  const rows=Array.from({length:Math.min(size,15000)},(_,i)=>({id:String(i)}))
+  const run=readCompleteRowPages(async(from,to)=>{
+   calls.push([from,to])
+   return {data:rows.slice(from,to+1),count:size,error:null}
+  },row=>row.id)
+  if(size>15000)await assert.rejects(run,/rows_unavailable/)
+  else assert.deepEqual(await run,rows)
+  assert.deepEqual(calls,Array.from({length:size>15000?1:Math.max(1,Math.ceil(size/500))},(_,i)=>[i*500,i*500+499]))
+ }
+})
+
+test('counted reads reject a repeated identity across pages without returning a partial total',async()=>{
+ const offsets=[]
+ await assert.rejects(readCompleteRowPages(async from=>{
+  offsets.push(from)
+  return {data:Array.from({length:500},(_,i)=>({id:String(i)})),count:1500,error:null}
+ },row=>row.id),/rows_unavailable/)
+ assert.deepEqual(offsets,[0,500])
+})
