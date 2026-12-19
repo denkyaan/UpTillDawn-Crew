@@ -23,7 +23,7 @@ import {confirmedDriverTripShift} from '@/lib/operations/driver-trip-shift-obser
 import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
-import {ADMINISTRATION_PERSONNEL_PATH,confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelId,personnelActionReturn} from '@/lib/personnel-workspace'
+import {ADMINISTRATION_PERSONNEL_PATH,confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from '@/lib/personnel-workspace'
 import {confirmedNotificationInboxCount,notificationInboxIntent,requestNotificationInboxUpdate} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
@@ -514,10 +514,8 @@ export async function approvePersonnelAccount(fd:FormData){
  if(!confirmedPersonnelAccountWrite(approval))throw new Error('Controleer de accountstatus in het personeelsoverzicht voordat je opnieuw opslaat.')
  const profileGate=await s.rpc('upt_require_first_profile',{p_user:id})
  if(!confirmedPersonnelAccountWrite(profileGate))throw new Error('Het account is goedgekeurd, maar de verplichte profielstap kon niet worden bevestigd. Controleer het personeelsoverzicht.')
- let next:string|undefined
- try{
-  next=nextPendingPersonnelId(await s.rpc('upt_admin_pending_profiles').select('id').neq('id',id).order('updated_at').limit(1).maybeSingle(),id)
- }catch{/* Optional navigation must not undo a confirmed approval. */}
+ const next=await nextPendingPersonnelWithinDeadline(signal=>s.rpc('upt_admin_pending_profiles')
+  .select('id').neq('id',id).order('updated_at').limit(1).retry(false).abortSignal(signal).maybeSingle(),id)
  await revalidatePath('/personnel')
  await revalidatePath(ADMINISTRATION_PERSONNEL_PATH)
  await revalidatePath('/crew')

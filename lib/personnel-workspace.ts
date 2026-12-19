@@ -1,3 +1,5 @@
+import {withRequestDeadline} from './request-deadline.ts'
+
 export const ADMINISTRATION_PERSONNEL_PATH='/portals/administration/personnel'
 
 export function isAdministrationPersonnelAction(origin:FormDataEntryValue|null):boolean{
@@ -28,4 +30,12 @@ export function nextPendingPersonnelId(reply:unknown,current:string):string|unde
   if(!row||typeof row!=='object'||!('id' in row)||typeof row.id!=='string')continue
   if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.id)&&row.id.toLowerCase()!==current.toLowerCase())return row.id
  }
+}
+
+// A confirmed approval is independent of the optional next-person shortcut.
+export async function nextPendingPersonnelWithinDeadline(
+ read:(signal:AbortSignal)=>PromiseLike<unknown>,current:string,parent?:AbortSignal,
+){
+ try{return nextPendingPersonnelId(await withRequestDeadline(3000,read,parent),current)}
+ catch{return undefined}
 }

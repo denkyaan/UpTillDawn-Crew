@@ -177,3 +177,14 @@ test('stalled analysis times out and releases the known file without retrying in
  assert.equal(signal.aborted,true)
  assert.deepEqual(calls,[['/v1/files','POST'],['/v1/responses','POST'],['/v1/files/file-fixture','DELETE']])
 })
+
+test('briefing media distinguishes unreadable and oversized uploads without extracting a partial result',async t=>{
+ const provider=t.mock.method(globalThis,'fetch',async()=>{throw Error('Document extraction must stay local')})
+ const url='/api/briefing-extract-media'
+ const headers={'Content-Type':'multipart/form-data; boundary=briefingfixture'}
+ await hasResponse(await nativeBriefingMediaExtract(request(url,'incomplete local upload',headers)),
+  400,{error:'Ongeldig of te groot briefingbestand.'})
+ await hasResponse(await nativeBriefingMediaExtract(request(url,'incomplete local upload',
+  {...headers,'Content-Length':'22000000'})),413,{error:'Ongeldig of te groot briefingbestand.'})
+ assert.equal(provider.mock.callCount(),0)
+})

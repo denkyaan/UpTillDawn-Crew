@@ -106,6 +106,10 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
     })
    }
+   if(name==="upt_admin_pending_profiles"&&typeof rpcResults[name]==="function"){
+    const run=rpcResults[name]
+    return {retry(enabled){assert.equal(enabled,false);return this},abortSignal:run}
+   }
    if(name==="upt_create_qr_resource"){
     const reply=Object.hasOwn(rpcResults,name)?rpcResults[name]:{data:"a".repeat(20),error}
     return {retry(enabled){
@@ -837,4 +841,25 @@ test("personnel block honors only explicit UI choices and exactly confirmed rece
  const response=await megaPeopleResponse(request(name,{user_id:target,blocked:"false"}),confirmed.db,id(name))
  assert.equal(response.status,200)
  assert.equal(confirmed.calls.find(call=>call[1]===mutation)[2].p_blocked,false)
+})
+
+test("Worker confirms personnel approval in its portal when the optional queue never answers",async t=>{
+ const [name,fields,rpc]=people[9]
+ const started=Promise.withResolvers(),release=Promise.withResolvers()
+ const f=fixture({rpcResults:{upt_admin_pending_profiles:signal=>{
+  assert.ok(signal instanceof AbortSignal);started.resolve(signal);return release.promise
+ }}})
+ t.mock.timers.enable({apis:["setTimeout"]})
+ try{
+  const pending=megaPeopleResponse(request(name,{...fields,personnel_origin:"administration"}),f.db,id(name))
+  const signal=await started.promise
+  t.mock.timers.tick(3000)
+  const response=await pending
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{redirect:"/portals/administration/personnel?view=approvals&feedback=approved"})
+  assert.equal(signal.aborted,true)
+  release.resolve(success([{id:workplace}]))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(f.calls.map(x=>x[1]),["upt_current_session_context","upt_is_admin",rpc,"upt_require_first_profile","upt_admin_pending_profiles"])
+ }finally{release.resolve();t.mock.timers.reset()}
 })

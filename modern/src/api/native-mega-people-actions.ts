@@ -7,7 +7,7 @@ import {z} from "zod"
 import {batchWriteOutcome,inspectInventoryBatch,singleInventoryProofRead,type BulkReceiptState} from "../../../lib/administration/inventory-batch-outcome.ts"
 import {encode} from "../../../lib/migration/wire.ts"
 import {promotionTaskRemovalFeedback,promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
-import {confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelId,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
+import {confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
 import {confirmedPersonnelRolePair,expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
@@ -248,10 +248,15 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     if(!confirmedPersonnelAccountWrite(approval))throw Error("Approval unconfirmed")
     const profileGate=await client.rpc("upt_require_first_profile",{p_user:target})
     if(!confirmedPersonnelAccountWrite(profileGate))throw Error("Profile gate unconfirmed")
-    let next:string|undefined
-    try{next=nextPendingPersonnelId(await client.rpc("upt_admin_pending_profiles"),target)}catch{
-     // A temporary queue outage does not invalidate the confirmed approval.
-    }
+    const next=await nextPendingPersonnelWithinDeadline(signal=>{
+     const query=client.rpc("upt_admin_pending_profiles")
+     const transport=query as typeof query&{
+      retry?:(enabled:boolean)=>typeof query
+      abortSignal?:(abort:AbortSignal)=>typeof query
+     }
+     const once=(transport.retry?.(false)??transport) as typeof transport
+     return once.abortSignal?.(signal)??once
+    },target,req.signal)
     return redirect(personnelActionReturn(personnelOrigin,"approved",next))
    }
    case "setAccountStatus":{

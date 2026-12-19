@@ -36,8 +36,13 @@ function setup(t,results={}){
    const out=Object.hasOwn(results,name)?results[name]:ok()
    const read=async()=>{if(out instanceof Error)throw out;return out}
    if(name===pending){
-    let q
-    return q={select:()=>q,neq:()=>q,order:()=>q,limit:()=>q,maybeSingle:read}
+    let signal
+    const q={select:()=>q,neq:()=>q,order:()=>q,limit:()=>q,
+     retry:enabled=>{assert.equal(enabled,false);return q},
+     abortSignal:value=>{assert.ok(value instanceof AbortSignal);signal=value;return q},
+     maybeSingle:()=>typeof out==='function'?out(signal):read(),
+    }
+    return q
    }
    return read()
   }
@@ -79,4 +84,22 @@ test('legacy account status accepts explicit confirmation but never sends a self
  const self=setup(t)
  await assert.rejects(setAccountStatus(form({user_id:actor})),{message:'/personnel?feedback=role_error'})
  assert.equal(self.calls.length,2)
+})
+
+test('confirmed Administration approval completes when the optional queue is stalled',async t=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers()
+ const f=setup(t,{[pending]:signal=>{started.resolve(signal);return release.promise}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=assert.rejects(approvePersonnelAccount(form({personnel_origin:'administration'})),
+   {message:'/portals/administration/personnel?view=approvals&feedback=approved'})
+  const signal=await started.promise
+  t.mock.timers.tick(3000)
+  await result
+  assert.equal(signal.aborted,true)
+  release.resolve(ok({id:next}))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(f.calls.slice(2).map(([name])=>name),[account,gate,pending])
+  assert.deepEqual(f.effects,['/personnel','/portals/administration/personnel','/crew','/notifications'])
+ }finally{release.resolve();t.mock.timers.reset()}
 })

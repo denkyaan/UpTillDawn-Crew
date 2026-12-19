@@ -328,3 +328,18 @@ test('the routed bank import preserves refusal versus an unknown permission with
   assert.deepEqual(calls,['upt_current_session_context','upt_can_manage_integrations'])
  }
 })
+
+test("Ponto aborts an unreadable or oversized import request before opening credentials",async t=>{
+ const network=t.mock.method(globalThis,"fetch",async()=>{throw Error("Provider must not be called for a rejected request")})
+ for(const [body,status] of [["{",400],[JSON.stringify({accountId:account,after:"x".repeat(256)}),413]]){
+  const f=await makeFixture()
+  const result=await nativePontoPost(f.db,new Request(origin+"/api/administration/integrations/ponto",{
+   method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body,
+  }),env)
+  assert.equal(result.status,status)
+  assert.match(result.headers.get("cache-control"),/no-store/)
+  assert.deepEqual(await result.json(),{error:"invalid_request"})
+  assert.deepEqual(f.calls.map(x=>x.name),["upt_can_manage_integrations"])
+ }
+ assert.equal(network.mock.callCount(),0)
+})
