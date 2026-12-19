@@ -97,3 +97,29 @@ test('mail request failure returns false and does not retry',async t=>{
  assert.equal(f.events.length,1)
  assert.deepEqual(f.errors[0][1],{timedOut:false})
 })
+
+test('a late mail receipt cannot hold the login or be retried, and its body is released',async t=>{
+ let begin,release,cancelled=false
+ const started=new Promise(resolve=>{begin=resolve})
+ const f=stub(t,signal=>new Promise(resolve=>{release=resolve;begin(signal)}))
+ t.mock.timers.enable({apis:['setTimeout']})
+ const result=sendSecurityLoginEmail(event)
+ const signal=await started
+ t.mock.timers.tick(3500)
+ assert.equal(await result,false)
+ assert.equal(signal.aborted,true)
+ assert.deepEqual(f.errors[0][1],{timedOut:true})
+ release({ok:true,status:202,body:{cancel:async()=>{cancelled=true}}})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(cancelled,true)
+ assert.equal(f.events.length,1)
+})
+
+test('an accepted mail receipt releases the unused body without waiting for it',async t=>{
+ let cancelled=false
+ const f=stub(t,()=>({ok:true,status:202,body:{cancel:()=>{cancelled=true;return new Promise(()=>{})}}}))
+ assert.equal(await sendSecurityLoginEmail(event),true)
+ assert.equal(cancelled,true)
+ assert.equal(f.events.length,1)
+ assert.deepEqual(f.errors,[])
+})

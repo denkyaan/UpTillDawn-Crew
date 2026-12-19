@@ -1,3 +1,5 @@
+import {withRequestDeadline} from './request-deadline.ts'
+
 type SecurityLoginOutcome = 'success' | 'failure' | 'blocked' | 'denied'
 
 export type SecurityLoginEmail = {
@@ -117,39 +119,37 @@ export async function sendSecurityLoginEmail(event: SecurityLoginEmail): Promise
     </table>
   `
 
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 3500)
-
   try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from,
-        to: [recipient],
-        subject: `[UpTillDawn] Admin login ${status}`,
-        text,
-        html,
-      }),
-      signal: controller.signal,
+    const response = await withRequestDeadline(3500, async signal => {
+      const receipt = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [recipient],
+          subject: `[UpTillDawn] Admin login ${status}`,
+          text,
+          html,
+        }),
+        redirect: 'error',
+        signal,
+      })
+      // Neither a success nor a refusal needs the provider's private body.
+      void receipt.body?.cancel().catch(() => {})
+      return receipt
     })
-
     if (!response.ok) {
-      // Only a status is useful here. A provider response can contain private
-      // request details, and an unread body must not hold up the login result.
-      void response.body?.cancel().catch(() => {})
       console.error('[security-email] Resend weigerde de login-alert', { status: response.status })
       return false
     }
-
     return true
-  } catch {
-    console.error('[security-email] Login-alert kon niet worden verstuurd', { timedOut: controller.signal.aborted })
+  } catch (error) {
+    console.error('[security-email] Login-alert kon niet worden verstuurd', {
+      timedOut: error instanceof DOMException && error.name === 'TimeoutError',
+    })
     return false
-  } finally {
-    clearTimeout(timeout)
   }
 }

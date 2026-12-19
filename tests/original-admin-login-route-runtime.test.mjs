@@ -19,7 +19,7 @@ const {POST}=await import(source).finally(()=>hook.deregister())
 
 const origin='https://crew.fixture.invalid'
 async function attempt({input={email:'  Fixture@Example.invalid ',password:'isolated-fixture'},
- headers={},auth=true,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,crash=false,multipart=false}={}){
+ headers={},auth=true,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,crash=false,multipart=false,cookieHydration=false}={}){
  const previousInfo=console.info,previousError=console.error
  const errors=[]
  console.info=()=>{};console.error=(...args)=>errors.push(args)
@@ -27,6 +27,7 @@ async function attempt({input={email:'  Fixture@Example.invalid ',password:'isol
  globalThis.adminLoginFixture={
   createClient(cookies){
    calls.push(['client'])
+   if(cookieHydration)calls.push(['incoming-cookies',cookies.getAll()])
    return {
     auth:{
      async signInWithPassword(value){
@@ -89,6 +90,16 @@ test('Original admin login preserves the approved portal and Maker choice with t
   assert.deepEqual(r.calls.at(-1),['notice','success','login_success'])
  }
 })
+test('Original admin login reads current SDK cookies and returns only its updated session cookies',async()=>{
+ const r=await attempt({cookieHydration:true,headers:{Cookie:'sb-qa-auth-token=old-session; uptilldawn-language=fr'}})
+ assert.deepEqual(r.calls[1],['incoming-cookies',[
+  {name:'sb-qa-auth-token',value:'old-session'},{name:'uptilldawn-language',value:'fr'},
+ ]])
+ assert.equal(r.cookie.value,'fixture-session')
+ assert.equal(r.location.pathname,'/admin')
+ assert.deepEqual(r.errors,[])
+})
+
 test('Original admin login records a rejected success audit without exposing the backend reply or failing authentication',async()=>{
  const r=await attempt({auditError:{message:'private backend diagnostics'}})
  assert.equal(r.location.pathname,'/admin')

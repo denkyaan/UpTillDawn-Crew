@@ -160,10 +160,8 @@ export async function POST(request: NextRequest) {
   enterPhase('success_notification')
   try {
     await notify('success', 'login_success')
-  } catch (notifyError) {
-    console.error('[admin-login] success notification failed', {
-      message: notifyError instanceof Error ? notifyError.message : String(notifyError),
-    })
+  } catch {
+    console.error('[admin-login] success notification failed')
   }
 
   enterPhase('redirect')

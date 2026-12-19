@@ -58,6 +58,42 @@ import { createServerClient } from "@supabase/ssr";
 
 // lib/security-login-email.ts
 import { nativeEnvironment as __nativeEnvironment } from "./native-auth-context.ts";
+
+// lib/request-deadline.ts
+async function withRequestDeadline(timeoutMs, load, parent) {
+  const cancelled = () => parent?.reason ?? new DOMException("Request cancelled", "AbortError");
+  if (parent?.aborted)
+    throw cancelled();
+  const controller = new AbortController();
+  let rejectStopped;
+  const stopped = new Promise((_, reject3) => {
+    rejectStopped = reject3;
+  });
+  const stop = (reason) => {
+    if (controller.signal.aborted)
+      return;
+    rejectStopped(reason);
+    controller.abort(reason);
+  };
+  const cancel = () => stop(cancelled());
+  parent?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(() => stop(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => {
+        if (controller.signal.aborted)
+          throw cancelled();
+        return load(controller.signal);
+      }),
+      stopped
+    ]);
+  } finally {
+    clearTimeout(timer);
+    parent?.removeEventListener("abort", cancel);
+  }
+}
+
+// lib/security-login-email.ts
 function escapeHtml(value) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 }
@@ -165,36 +201,38 @@ async function sendSecurityLoginEmail(event) {
       <tr><td><strong>Reden</strong></td><td>${escapeHtml(reason)}</td></tr>
     </table>
   `;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3500);
   try {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        from,
-        to: [recipient],
-        subject: `[UpTillDawn] Admin login ${status}`,
-        text,
-        html
-      }),
-      signal: controller.signal
+    const response = await withRequestDeadline(3500, async (signal) => {
+      const receipt = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from,
+          to: [recipient],
+          subject: `[UpTillDawn] Admin login ${status}`,
+          text,
+          html
+        }),
+        redirect: "error",
+        signal
+      });
+      void receipt.body?.cancel().catch(() => {
+      });
+      return receipt;
     });
     if (!response.ok) {
-      void response.body?.cancel().catch(() => {
-      });
       console.error("[security-email] Resend weigerde de login-alert", { status: response.status });
       return false;
     }
     return true;
-  } catch {
-    console.error("[security-email] Login-alert kon niet worden verstuurd", { timedOut: controller.signal.aborted });
+  } catch (error) {
+    console.error("[security-email] Login-alert kon niet worden verstuurd", {
+      timedOut: error instanceof DOMException && error.name === "TimeoutError"
+    });
     return false;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -270,40 +308,6 @@ async function readBoundedFormData(request, maxBytes = 16384, allowUrlEncoded = 
     }).formData();
   } catch {
     throw new Error("invalid_form");
-  }
-}
-
-// lib/request-deadline.ts
-async function withRequestDeadline(timeoutMs, load, parent) {
-  const cancelled = () => parent?.reason ?? new DOMException("Request cancelled", "AbortError");
-  if (parent?.aborted)
-    throw cancelled();
-  const controller = new AbortController();
-  let rejectStopped;
-  const stopped = new Promise((_, reject3) => {
-    rejectStopped = reject3;
-  });
-  const stop = (reason) => {
-    if (controller.signal.aborted)
-      return;
-    rejectStopped(reason);
-    controller.abort(reason);
-  };
-  const cancel = () => stop(cancelled());
-  parent?.addEventListener("abort", cancel, { once: true });
-  const timer = setTimeout(() => stop(new DOMException("Request timed out", "TimeoutError")), timeoutMs);
-  try {
-    return await Promise.race([
-      Promise.resolve().then(() => {
-        if (controller.signal.aborted)
-          throw cancelled();
-        return load(controller.signal);
-      }),
-      stopped
-    ]);
-  } finally {
-    clearTimeout(timer);
-    parent?.removeEventListener("abort", cancel);
   }
 }
 
@@ -437,10 +441,8 @@ async function POST(request) {
     enterPhase("success_notification");
     try {
       await notify("success", "login_success");
-    } catch (notifyError) {
-      console.error("[admin-login] success notification failed", {
-        message: notifyError instanceof Error ? notifyError.message : String(notifyError)
-      });
+    } catch {
+      console.error("[admin-login] success notification failed");
     }
     enterPhase("redirect");
     const destination = isOwner === true ? new URL("/maker-mode?portal=admin", origin) : new URL("/admin", origin);
