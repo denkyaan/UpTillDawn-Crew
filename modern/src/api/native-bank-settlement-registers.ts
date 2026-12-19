@@ -6,6 +6,7 @@ import {readCompleteRowPages} from "../../../lib/complete-row-pages.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {financialAmountCents} from "../../../lib/administration/finance-reconciliation.ts"
+import {isBankLedgerDate} from "../../../lib/administration/bank-statement-import.ts"
 import {parseCents} from "../../../lib/administration/provider-bank-settlement.ts"
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const response=(body:unknown,status=200)=>Response.json(body,{status,headers:{
@@ -100,7 +101,7 @@ async function readBankStatementRegister(db:SupabaseClient,signal:AbortSignal){
     ||!Number.isSafeInteger(Number(raw))||Number(raw)>99_999_999_999
     ||typeof statement.id!=='string'||!uuid.test(statement.id)
     ||!['credit','debit'].includes(statement.direction)||statement.currency!=='EUR'
-    ||typeof statement.transaction_id!=='string'||typeof statement.booked_on!=='string')
+    ||typeof statement.transaction_id!=='string'||!isBankLedgerDate(statement.booked_on))
     throw Error('Invalid bank record')
    return {...statement,amount_cents:Number(raw),provider_settled:settledBankIds.has(statement.id)}
   })
@@ -110,7 +111,7 @@ async function readBankStatementRegister(db:SupabaseClient,signal:AbortSignal){
    if(!document||typeof payment.bank_reference!=='string'||!payment.bank_reference||
       payment.bank_reference.startsWith('BANKSTMT:'))return []
    if(typeof payment.id!=='string'||!uuid.test(payment.id)||
-      typeof payment.paid_on!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(payment.paid_on))
+      !isBankLedgerDate(payment.paid_on))
     throw Error('Invalid existing payment')
    return [{id:payment.id,documentId:payment.document_id,
     documentNumber:document.document_number??document.id,
@@ -151,7 +152,7 @@ async function readProviderSettlementRegister(db:SupabaseClient,signal:AbortSign
   const settledTransactions=new Set(links.map(row=>row.provider_transaction_id))
   const bankStatements=banks.filter(row=>!settledBanks.has(row.id)).map(row=>{
    const amount=parseCents(row.amount_cents)
-   if(amount===null||amount===0||!uuid.test(row.id)||row.currency!=='EUR')throw Error('Invalid bank row')
+   if(amount===null||amount===0||!uuid.test(row.id)||row.currency!=='EUR'||!isBankLedgerDate(row.booked_on))throw Error('Invalid bank row')
    return {id:row.id,booked_on:row.booked_on,transaction_id:row.transaction_id,
     amount_cents:amount,payment_reference:row.payment_reference}
   })
