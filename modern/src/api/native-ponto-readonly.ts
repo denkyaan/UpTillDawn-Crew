@@ -1,5 +1,6 @@
 // Native Worker reuse of the original read-only provider contract.
 // All calls are bounded, GET-only except the credential token probe.
+import {pontoApiOrigin as host,requestPontoJson as request} from "../../../lib/administration/ponto-transport.ts"
 import {normalizePontoTransactions,type PontoImportPage} from "../../../lib/administration/ponto-import.ts"
 
 function basicAuthentication(id:string,secret:string){
@@ -8,49 +9,8 @@ function basicAuthentication(id:string,secret:string){
  for(const byte of bytes)value+=String.fromCharCode(byte)
  return btoa(value)
 }
-const host="https://api.myponto.com"
-const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-const apiTimeout=8000
 
-async function boundedJson(response:Response,limit:number):Promise<unknown>{
- if(!response.ok)throw Error(response.status===401||response.status===403?"ponto_unauthorized":"ponto_unavailable")
- if(!/^(?:application\/json|application\/vnd\.api\+json)(?:\s*;|$)/i.test(response.headers.get("content-type")??""))
-  throw Error("ponto_invalid_content")
- const declared=response.headers.get("content-length")
- if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>limit))throw Error("ponto_response_too_large")
- const stream=response.body
- if(!stream)throw Error("ponto_invalid_content")
- const reader=stream.getReader(),chunks:Uint8Array[]=[]
- let length=0
- try{
-  while(true){
-   const {done,value}=await reader.read()
-   if(done)break
-   length+=value.byteLength
-   if(length>limit){await reader.cancel().catch(()=>{});throw Error("ponto_response_too_large")}
-   chunks.push(value)
-  }
- }finally{reader.releaseLock()}
- const bytes=new Uint8Array(length)
- let offset=0
- for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
- try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)) as unknown}
- catch{throw Error("ponto_invalid_content")}
-}
-async function request(url:URL,init:RequestInit,limit:number,parent?:AbortSignal):Promise<unknown>{
- // Restrict every provider request to preconstructed HTTPS Ponto API origins.
- if(url.origin!==host||url.username||url.password)throw Error("ponto_invalid_url")
- try{
-  const timeout=AbortSignal.timeout(apiTimeout)
-  const signal=parent?AbortSignal.any([parent,timeout]):timeout
-  signal.throwIfAborted()
-  const response=await fetch(url,{...init,redirect:"error",cache:"no-store",signal})
-  signal.throwIfAborted()
-  const result=await boundedJson(response,limit)
-  signal.throwIfAborted()
-  return result
- }catch(error){if(error instanceof Error&&error.message.startsWith("ponto_"))throw error;throw Error("ponto_unavailable")}
-}
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 export async function pontoAccessToken(config:Record<string,string|undefined>,signal?:AbortSignal):Promise<string>{
  const id=config.PONTO_CLIENT_ID,secret=config.PONTO_CLIENT_SECRET
  if(!id||!secret||id.length>256||secret.length>1024)throw Error("ponto_not_configured")

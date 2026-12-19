@@ -254,3 +254,41 @@ for(const phase of ['token','accounts'])for(const closed of [true,false])
    assert.deepEqual(f.calls.map(x=>x.name),['upt_can_manage_integrations','upt_integration_credentials'])
   }finally{release.resolve();t.mock.timers.reset()}
  })
+
+test('Main Ponto releases an interrupted booked page without attempting import',async t=>{
+ const fixture=await makeFixture(),net=network(),provider=globalThis.fetch
+ t.after(net.restore)
+ const client=new AbortController()
+ let finish,started,cancelled=false,timer
+ const body=new ReadableStream({start(c){finish=()=>c.close()},pull(){started()},cancel(){cancelled=true}},{highWaterMark:0})
+ const reading=new Promise(resolve=>{started=resolve})
+ globalThis.fetch=async (url,options)=>{
+  const response=await provider(url,options)
+  return String(url).includes('/transactions?')?new Response(body,{headers:{'content-type':'application/json'}}):response
+ }
+ const pending=nativePontoPost(fixture.db,new Request(request({accountId:account}),{signal:client.signal}),env)
+ await reading
+ client.abort()
+ const result=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+ clearTimeout(timer)
+ if(!result){finish();await pending}
+ assert.ok(result,'bank page must stop without an EOF from the transport')
+ assert.equal(result.status,503)
+ assert.equal(cancelled,true)
+ assert.equal(net.seen.length,3)
+ assert.deepEqual(fixture.calls.map(x=>x.name),['upt_can_manage_integrations','upt_integration_credentials'])
+})
+
+test('Ponto reports the exact audited import refusal without repeating the request',async()=>{
+ for(const [code,status,error] of [
+  ['23505',409,'conflicting_transaction'],['42501',403,'access_denied'],['OTHER',422,'import_rejected'],
+ ]){
+  const fixture=await makeFixture({writeError:{code}}),net=network()
+  try{
+   const response=await nativePontoPost(fixture.db,request({accountId:account}),env)
+   assert.equal(response.status,status)
+   assert.deepEqual(await response.json(),{error})
+   assert.equal(fixture.calls.filter(x=>x.name==='upt_admin_import_bank_statement_transactions').length,1)
+  }finally{net.restore()}
+ }
+})

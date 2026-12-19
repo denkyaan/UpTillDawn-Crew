@@ -37,7 +37,7 @@ test("Provider cursor never becomes an attacker-controlled URL",()=>{
  assert.equal(result.nextCursor,txid)
  const client=read("lib/administration/ponto-readonly.ts")
  assert.match(client,/page%5Bafter%5D=/)
- assert.match(client,/url\.origin!==host/)
+ assert.match(read("lib/administration/ponto-transport.ts"),/url\.origin!==host/)
  assert.match(client,/new URL\(path,host\)/)
  assert.doesNotMatch(client,/fetch\(.*links\.next/)
  assert.doesNotMatch(client,/synchronizations/)
