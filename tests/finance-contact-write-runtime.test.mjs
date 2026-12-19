@@ -170,6 +170,8 @@ test('original invoice editing uses the exact draft and exact one-write receipt 
    const response=()=>({data:table==='admin_counterparties'?{id,kind:'both',payment_terms_days:30}:
     {id,kind:'sales_invoice',status:'draft',issue_date:'2028-02-28',counterparty_id:other},error:null})
    const q={select:()=>q,eq:(key,v)=>{if(key==='id')id=v;return q},
+    retry:enabled=>{assert.equal(enabled,false);return q},
+    abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
     single:async()=>response(),maybeSingle:async()=>response(),
     insert:(row)=>{data=row;actionKind='insert';return q},
     update:(row)=>{data=row;actionKind='update';return q},

@@ -298,7 +298,7 @@ export async function updateDraftNotes(formData: FormData) {
     const notes = String(formData.get('notes') ?? '').trim();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || notes.length > 2000)
         redirect(location + '?error=1');
-    const result = await confirmFinanceWrite(id, () => supabase.from('admin_financial_documents').update({ notes: notes || null }).eq('id', id).eq('status', 'draft').select('id'));
+    const result = await confirmFinanceWrite(id, signal => supabase.from('admin_financial_documents').update({ notes: notes || null }).eq('id', id).eq('status', 'draft').select('id').retry(false).abortSignal(signal));
     if (result === 'rejected')
         redirect(location + '?error=1');
     if (result !== 'saved')
@@ -314,7 +314,7 @@ export async function updateDraftDocumentNumber(formData: FormData) {
     const documentNumber = String(formData.get('document_number') ?? '').trim();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || documentNumber.length > 100)
         redirect(location + '?error=1');
-    const result = await confirmFinanceWrite(id, () => supabase.from('admin_financial_documents').update({ document_number: documentNumber || null }).eq('id', id).eq('status', 'draft').select('id'));
+    const result = await confirmFinanceWrite(id, signal => supabase.from('admin_financial_documents').update({ document_number: documentNumber || null }).eq('id', id).eq('status', 'draft').select('id').retry(false).abortSignal(signal));
     if (result === 'rejected')
         redirect(location + '?error=1');
     if (result !== 'saved')

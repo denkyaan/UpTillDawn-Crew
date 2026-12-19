@@ -232,8 +232,9 @@ export async function finalFinanceResponse(
     const raw=name==="updateDraftNotes"?str(fd,"notes"):str(fd,"document_number")
     const key=name==="updateDraftNotes"?"notes":"document_number"
     if(raw.length>(key==="notes"?2000:100))return error()
-    return draftWriteResult(await confirmFinanceWrite(doc,()=>client.from("admin_financial_documents")
-     .update({[key]:raw||null}).eq("id",doc).eq("status","draft").select("id")))
+    return draftWriteResult(await confirmFinanceWrite(doc,signal=>client.from("admin_financial_documents")
+     .update({[key]:raw||null}).eq("id",doc).eq("status","draft").select("id")
+     .retry(false).abortSignal(signal),undefined,req.signal))
    }
    case "updateDraftCounterparty":{
     const doc=uuid(fd.get("document_id")),partyId=str(fd,"counterparty_id")

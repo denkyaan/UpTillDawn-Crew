@@ -17,13 +17,13 @@ function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowI
    assert.fail('Unexpected RPC: '+name)
   },
   from(table){
-   let action='read',payload,filters=[],select=''
+   let action='read',payload,filters=[],select='',writeSignal,retryEnabled
    const q={
     select(value){select=value;return q},
     eq(k,v){filters.push([k,v]);return q},
     in(k,v){filters.push([k,v]);return q},
-    limit:()=>q,order:()=>q,retry(value){assert.equal(value,false);return q},
-    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    limit:()=>q,order:()=>q,retry(value){assert.equal(value,false);retryEnabled=value;return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);writeSignal=signal;return q},
     update(value){action='update';payload=value;return q},
     insert(value){action='insert';payload=value;return q},
     delete(){action='delete';return q},
@@ -46,7 +46,7 @@ function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowI
     then(resolve,reject){
      if(action!=='read'){
       changes.push([action,table,payload,filters])
-      return Promise.resolve(typeof writeResult==='function'?writeResult({action,table,payload,filters}):writeResult).then(resolve,reject)
+      return Promise.resolve(typeof writeResult==='function'?writeResult({action,table,payload,filters,signal:writeSignal,retryEnabled}):writeResult).then(resolve,reject)
      }
      reads.push([table,filters])
      const data=table==='admin_payment_reminders'?reminderHistory:table==='admin_financial_payments'?payments:
@@ -418,5 +418,30 @@ test('leaving an invoice edit cancels the exact draft or counterparty lookup bef
   assert.ok(signal?.aborted,action)
   assert.equal(attempts,1,action)
   assert.deepEqual(f.changes,[],action)
+ }
+})
+
+test('invoice notes and numbers cancel an unconfirmed write without hiding it or replaying it',async()=>{
+ for(const [name,field,value] of [
+  ['updateDraftNotes','notes','Fixture notes'],['updateDraftDocumentNumber','document_number','TEST-01'],
+ ])for(const [workspace,location] of [['admin',base],['office','/portals/administration/finance']]){
+  const controller=new AbortController()
+  let observedSignal,observedRetry,entered
+  const started=new Promise(resolve=>{entered=resolve})
+  const fixtureData=fixture({writeResult:({signal,retryEnabled})=>{
+   observedSignal=signal
+   observedRetry=retryEnabled
+   entered()
+   return new Promise(()=>{})
+  }})
+  const request=run(fixtureData,name,{admin_finance_workspace:workspace,document_id:doc,[field]:value},200,controller.signal)
+  // Even the deliberately never-resolving fixture has a bounded wait on failure.
+  await Promise.race([started,request.then(()=>assert.fail('write never started'))])
+  controller.abort()
+  assert.ok(observedSignal instanceof AbortSignal,'write did not get a cancellation signal')
+  assert.equal(observedSignal.aborted,true)
+  assert.equal(observedRetry,false)
+  assert.deepEqual(await request,{redirect:location+'?draftUnconfirmed=1'})
+  assert.deepEqual(fixtureData.changes,[['update','admin_financial_documents',{[field]:value},[['id',doc],['status','draft']]]])
  }
 })
