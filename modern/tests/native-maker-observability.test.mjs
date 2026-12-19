@@ -156,7 +156,7 @@ test('Main platform logs use only the signed read-only source and bounded visibl
  assert.equal(url.pathname,'/v1/projects/npbjrtiolqperdgljnhi/analytics/endpoints/logs')
  assert.equal(url.searchParams.get('sql'),'select timestamp,source,event_message from logs order by timestamp desc limit 5')
  assert.equal(Date.parse(url.searchParams.get('iso_timestamp_end'))-Date.parse(url.searchParams.get('iso_timestamp_start')),3600000)
- assert.equal(options.method,undefined)
+ assert.equal(options.method??'GET','GET')
  assert.deepEqual(f.calls.map(x=>x[0]),['upt_god_session_valid','upt_god_database_secret'])
 })
 test('unavailable Main platform logs report unknown, not fake empty results or credential text',async t=>{
@@ -267,4 +267,49 @@ test('Main Cloudflare distinguishes a denied token and unavailable service witho
  }
  assert.equal(fetch.mock.callCount(),2)
  assert.equal(new Set(signals).size,2)
+})
+
+for(const phase of ['credential','body']){
+ test('Main platform logs release a cancelled '+phase+' without requesting a new key',async t=>{
+  const client=new AbortController(),f=fixture()
+  let started,finish,transport,cancelled=false,timer
+  const reading=new Promise(resolve=>{started=resolve})
+  const rpc=f.db.rpc,secret='synthetic-management-key'
+  f.db.rpc=(name,args)=>{
+   if(name!=='upt_god_database_secret')return rpc(name,args)
+   if(phase==='body')return Promise.resolve({data:secret,error:null})
+   return new Promise(resolve=>{finish=()=>resolve({data:secret,error:null});started()})
+  }
+  const fetch=t.mock.method(globalThis,'fetch',async(_url,options)=>{
+   if(phase==='credential')assert.fail('cancelled credential read must not start provider transport')
+   transport=options.signal
+   return new Response(new ReadableStream({start(c){finish=()=>c.close()},pull(){started()},cancel(){cancelled=true}},{highWaterMark:0}))
+  })
+  const req=new Request(request('/api/god/platform-logs?environment=main'),{signal:client.signal})
+  const pending=makerObservabilityResponse(f.db,req,cookie,env,'/api/god/platform-logs')
+  await reading
+  client.abort()
+  const result=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+  clearTimeout(timer)
+  if(!result){finish();await pending}
+  assert.ok(result)
+  assert.equal(result.status,503)
+  assert.equal((await result.json()).logs,undefined)
+  if(phase==='credential'){finish();await new Promise(setImmediate);assert.equal(fetch.mock.callCount(),0)}
+  else{assert.equal(fetch.mock.callCount(),1);assert.equal(transport.aborted,true);assert.equal(cancelled,true)}
+ })
+}
+
+test('Main platform logs distinguish a failed credential lookup from a confirmed absent credential',async t=>{
+ const f=fixture(),rpc=f.db.rpc
+ f.db.rpc=(name,args)=>name==='upt_god_database_secret'
+  ?Promise.resolve({data:null,error:{message:'private internal error'}}):rpc(name,args)
+ const fetch=t.mock.method(globalThis,'fetch',async()=>assert.fail('unconfirmed credentials must not reach network'))
+ const path='/api/god/platform-logs'
+ const failed=await makerObservabilityResponse(f.db,request(path+'?environment=main'),cookie,env,path)
+ assert.equal(failed.status,503)
+ assert.doesNotMatch((await failed.json()).error,/private internal/)
+ const absent=await makerObservabilityResponse(fixture().db,request(path+'?environment=main'),cookie,env,path)
+ assert.equal(absent.status,428)
+ assert.equal(fetch.mock.callCount(),0)
 })

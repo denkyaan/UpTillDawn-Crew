@@ -27,7 +27,7 @@ const cfToken='synthetic-observability-token'
 const cfConfig=JSON.stringify({accountId:cfAccount,token:cfToken})
 const cfEvent=script=>({timestamp:Date.parse(stamp),$metadata:{service:script,message:'synthetic only'}})
 
-async function read(kind,{environment='main',body,configured=true,secret=fixtureSecret,limit=15,cfSettings=cfConfig,signal}={}){
+async function read(kind,{environment='main',body,configured=true,secret=fixtureSecret,limit=15,cfSettings=cfConfig,signal,readSecret}={}){
  const previous={NEXT_PUBLIC_SUPABASE_URL:process.env.NEXT_PUBLIC_SUPABASE_URL,CLOUDFLARE_OBSERVABILITY_CONFIG:process.env.CLOUDFLARE_OBSERVABILITY_CONFIG}
  const previousFetch=globalThis.fetch,requests=[],calls=[]
  const script=environment==='main'?'uptilldawn-main':'uptilldawn-crew'
@@ -36,7 +36,7 @@ async function read(kind,{environment='main',body,configured=true,secret=fixture
  else process.env.CLOUDFLARE_OBSERVABILITY_CONFIG=cfSettings
  globalThis.logsRouteFixture={token:'synthetic-maker-session',client:{async rpc(name,args){
   calls.push([name,args])
-  return {data:secret,error:null}
+  return readSecret?readSecret():{data:secret,error:null}
  }}}
  globalThis.fetch=async (url,options)=>{
   const path=new URL(url)
@@ -170,4 +170,41 @@ test('Original Cloudflare logs time out a hung query and discard a delayed resul
   await new Promise(setImmediate)
   assert.equal(cancelled,true)
  }finally{t.mock.timers.reset()}
+})
+
+for(const phase of ['credential','body']){
+ test('Original platform logs release a cancelled '+phase+' without requesting a new key',async()=>{
+  const client=new AbortController()
+  let started,finish,transport,cancelled=false,timer
+  const startedRead=new Promise(resolve=>{started=resolve})
+  const options={signal:client.signal}
+  if(phase==='credential'){
+   options.readSecret=()=>new Promise(resolve=>{finish=()=>resolve({data:fixtureSecret,error:null});started()})
+  }else{
+   const stream=new ReadableStream({start(c){finish=()=>c.close()},pull(){started()},cancel(){cancelled=true}},{highWaterMark:0})
+   options.body=(_script,init)=>{transport=init.signal;return new Response(stream)}
+  }
+  const pending=read('platform',options)
+  await startedRead
+  client.abort()
+  const result=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+  clearTimeout(timer)
+  if(!result){finish();await pending}
+  assert.ok(result)
+  assert.equal(result.status,503)
+  assert.equal(result.data.logs,undefined)
+  assert.equal(result.requests.length,phase==='credential'?0:1)
+  if(phase==='credential'){finish();await new Promise(setImmediate);assert.equal(result.requests.length,0)}
+  else{assert.equal(transport.aborted,true);assert.equal(cancelled,true)}
+ })
+}
+
+test('Original platform logs distinguish a failed credential lookup from a confirmed absent credential',async()=>{
+ const failed=await read('platform',{readSecret:async()=>({data:null,error:{message:'private internal error'}})})
+ assert.equal(failed.status,503)
+ assert.equal(failed.requests.length,0)
+ assert.doesNotMatch(failed.data.error,/private internal/)
+ const absent=await read('platform',{secret:null})
+ assert.equal(absent.status,428)
+ assert.equal(absent.requests.length,0)
 })

@@ -6,7 +6,7 @@ import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
 import {godLogRpc,GodLogReadError,parseGodLogSections,requireGodLogCredential} from "../../../lib/god-log-snapshot.ts"
 import {GOD_SESSION_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
-import {readCloudflareLogReply} from "../../../lib/god-cloudflare-log-read.ts"
+import {readGodObservabilityReply} from "../../../lib/god-observability-log-read.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 
@@ -130,25 +130,28 @@ async function platformLogs(db:Db,token:string,request:Request,env:MakerObservab
  const input=platformInput.parse(Object.fromEntries(new URL(request.url).searchParams))
  if(env.SUPABASE_URL!=="https://"+projects.main+".supabase.co")
   throw new StudioError("De Maker-omgeving is niet herkend.",503)
- const {data:secret,error}=await db.rpc("upt_god_database_secret",{p_token:token})
- if(error||typeof secret!=="string"||!secret)
+ const {data:secret,error}=await godLogRpc(request.signal,
+  ()=>db.rpc("upt_god_database_secret",{p_token:token}))
+ if(error)throw new StudioError("De databasekoppeling kon niet worden gecontroleerd. Probeer opnieuw.",503)
+ if(typeof secret!=="string"||!secret.trim())
   throw new StudioError("Koppel een Supabase Management API-token met analytics:read onder Koppelingen om platformlogs te bekijken.",428)
  const now=new Date(),from=new Date(now.getTime()-60*60*1000)
  const query=new URLSearchParams({
   sql:"select timestamp,source,event_message from logs order by timestamp desc limit "+input.limit,
   iso_timestamp_start:from.toISOString(),iso_timestamp_end:now.toISOString()
  })
- const response=await fetch("https://api.supabase.com/v1/projects/"+targetProject(input.environment)+
+ const reply=await readGodObservabilityReply("https://api.supabase.com/v1/projects/"+targetProject(input.environment)+
   "/analytics/endpoints/logs?"+query,{
-  headers:{Authorization:"Bearer "+secret},cache:"no-store",redirect:"manual",
-  signal:AbortSignal.timeout(20_000)
- })
- if(!response.ok){
-  if(response.status===401||response.status===403)
+  method:"GET",headers:{Authorization:"Bearer "+secret},
+ },request.signal,20_000)
+ if(reply.kind==="unavailable")throw new StudioError("Supabase-platformlogs zijn momenteel niet beschikbaar.",503)
+ if(reply.kind==="invalid")throw new StudioError("De externe logs hebben een onverwacht formaat.",502)
+ if(reply.kind==="http"){
+  if(reply.status===401||reply.status===403)
    throw new StudioError("De Supabase Management API-token mist analytics:read of toegang tot dit project.",403)
-  throw new StudioError("Supabase-platformlogs zijn momenteel niet beschikbaar ("+response.status+").",503)
+  throw new StudioError("Supabase-platformlogs zijn momenteel niet beschikbaar ("+reply.status+").",503)
  }
- const payload=await jsonBounded(response) as {result?:unknown;error?:string}
+ const payload=reply.data as {result?:unknown;error?:string}|null
  if(payload?.error||!Array.isArray(payload?.result))
   throw new StudioError("De platformlogzoekopdracht gaf geen geldige gegevens terug.",502)
  const result=payload.result.slice(0,input.limit).flatMap((value:unknown)=>{
@@ -170,7 +173,7 @@ async function cloudflareLogs(request:Request,env:MakerObservabilityEnv){
  if(!parsed.success)throw new StudioError("Cloudflare-logging is niet correct geconfigureerd.",503)
  const script=input.environment==="main"?"uptilldawn-main":"uptilldawn-crew"
  const now=Date.now()
- const reply=await readCloudflareLogReply("https://api.cloudflare.com/client/v4/accounts/"+parsed.data.accountId+
+ const reply=await readGodObservabilityReply("https://api.cloudflare.com/client/v4/accounts/"+parsed.data.accountId+
   "/workers/observability/telemetry/query",{
   method:"POST",headers:{Authorization:"Bearer "+parsed.data.token,"Content-Type":"application/json"},
   body:JSON.stringify({
@@ -179,7 +182,7 @@ async function cloudflareLogs(request:Request,env:MakerObservabilityEnv){
    parameters:{datasets:["cloudflare-workers"],filterCombination:"and",
     filters:[{key:"$metadata.service",type:"string",operation:"eq",kind:"filter",value:script}]}
   })
- },request.signal)
+ },request.signal,15_000)
  if(reply.kind==="unavailable")throw new StudioError("Cloudflare Workers Logs zijn tijdelijk niet beschikbaar.",503)
  if(reply.kind==="invalid")throw new StudioError("De externe logs hebben een onverwacht formaat.",502)
  if(reply.kind==="http"){

@@ -10,7 +10,7 @@ const require=createRequire(import.meta.url)
 const source=readFileSync('app/api/god/cloudflare-logs/route.ts','utf8')
 const compile=input=>ts.transpileModule(input,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
 const code=compile(source)
-const logReadCode=compile(readFileSync('lib/god-cloudflare-log-read.ts','utf8'))
+const logReadCode=compile(readFileSync('lib/god-observability-log-read.ts','utf8'))
 class StudioError extends Error{constructor(message,status=400){super(message);this.status=status}}
 function runtime({authorized=true,config,upstream}={}){
  const calls=[]
@@ -18,13 +18,13 @@ function runtime({authorized=true,config,upstream}={}){
   exports:{},
   require(name){
    if(name==='zod')return require('zod')
-   if(name==='@/lib/god-cloudflare-log-read'){
+   if(name==='@/lib/god-observability-log-read'){
     const helperContext={...context,exports:{},DOMException,require(id){
      if(id==='./request-deadline.ts')return {withRequestDeadline}
      if(id==='./strict-json-body.ts')return {readStrictJson}
      throw Error('Unexpected log helper import: '+id)
     }}
-    vm.runInNewContext(logReadCode,helperContext,{filename:'god-cloudflare-log-read.ts'})
+    vm.runInNewContext(logReadCode,helperContext,{filename:'god-observability-log-read.ts'})
     return helperContext.exports
    }
    if(name==='@/lib/god-studio-server')return {

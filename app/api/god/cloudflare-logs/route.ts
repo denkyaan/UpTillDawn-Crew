@@ -1,4 +1,4 @@
-import {readCloudflareLogReply} from '@/lib/god-cloudflare-log-read'
+import {readGodObservabilityReply} from '@/lib/god-observability-log-read'
 import {z} from 'zod'
 import {authorizeStudio,StudioError,studioFailure,studioResponse} from '@/lib/god-studio-server'
 
@@ -37,7 +37,7 @@ export async function GET(request:Request){
   const script=input.environment==='main'?'uptilldawn-main':'uptilldawn-crew'
   const now=Date.now()
   const url='https://api.cloudflare.com/client/v4/accounts/'+parsed.data.accountId+'/workers/observability/telemetry/query'
-  const reply=await readCloudflareLogReply(url,{
+  const reply=await readGodObservabilityReply(url,{
    method:'POST',headers:{
     Authorization:'Bearer '+parsed.data.token,
     'Content-Type':'application/json',
@@ -49,7 +49,7 @@ export async function GET(request:Request){
     parameters:{datasets:['cloudflare-workers'],filterCombination:'and',
      filters:[{key:'$metadata.service',type:'string',operation:'eq',kind:'filter',value:script}]},
    }),
-  },request.signal)
+  },request.signal,15_000)
   if(reply.kind==='unavailable')throw new StudioError('Cloudflare Workers Logs zijn tijdelijk niet beschikbaar.',503)
   if(reply.kind==='invalid')throw new StudioError('De externe logs hebben een onverwacht formaat.',502)
   if(reply.kind==='http'){

@@ -4,15 +4,19 @@ import {readFile} from 'node:fs/promises'
 const read=path=>readFile(new URL('../'+path,import.meta.url),'utf8')
 
 test('Maker platform log endpoint is owner-only, read-only and environment-isolated',async()=>{
- const api=await read('app/api/god/platform-logs/route.ts')
+ const [api,transport]=await Promise.all([
+  read('app/api/god/platform-logs/route.ts'),read('lib/god-observability-log-read.ts'),
+ ])
  assert.match(api,/authorizeStudio\(request\)/)
  assert.match(api,/upt_god_database_secret/)
  assert.match(api,/GOD_ENVIRONMENTS\[input\.environment\]\.supabaseProject/)
  assert.match(api,/analytics\/endpoints\/logs/)
  assert.match(api,/iso_timestamp_start/)
  assert.match(api,/iso_timestamp_end/)
- assert.match(api,/redirect:'manual'/)
- assert.match(api,/cache:'no-store'/)
+ assert.match(api,/readGodObservabilityReply\(/)
+ assert.match(api,/method:'GET'/)
+ assert.match(transport,/redirect:"manual"/)
+ assert.match(transport,/cache:"no-store"/)
  assert.match(api,/sources\.has\(row\.source\)/)
  assert.doesNotMatch(api,/service_role|NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY/)
  assert.doesNotMatch(api,/method:'POST'|method:'PUT'|method:'PATCH'/)
