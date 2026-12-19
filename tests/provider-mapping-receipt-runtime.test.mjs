@@ -82,8 +82,8 @@ test('both runtimes bound streamed mapping payload bytes before accessing data',
 })
 
 test('Next reports unavailable instead of serving unreadable provider mappings',async()=>{
- const good={...created,created_at:'2026-11-22T11:00:00Z'}
- for(const rows of [[],[good],[null],[{...good,enabled:'false'}],[{...good,provider:'unknown'}]]){
+ const good={...created,created_at:'2026-11-22T11:00:00.123456+01:00'}
+ for(const rows of [[],[good],[null],[{...good,enabled:'false'}],[{...good,provider:'unknown'}],[{...good,created_at:'2026-02-30T11:00:00Z'}]]){
   let reads=0
   const chain={order:()=>chain,range:async()=>{reads++;return {data:rows,count:rows.length,error:null}}}
   globalThis.mappingFixture={ok:true,db:{from(table){assert.equal(table,'admin_provider_event_mappings');return {select:()=>chain}}}}

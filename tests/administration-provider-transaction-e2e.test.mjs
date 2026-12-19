@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {readProviderCsvUpload} from '../lib/administration/provider-upload-form.ts'
 import {validateProviderTransactionCsv} from '../lib/administration/provider-transaction-import.ts'
 import {decodeProviderTransactions,reportProviderTransactions} from '../lib/administration/provider-transaction-report.ts'
 import {salesReconciliationCsv,salesReconciliationExceptionsCsv} from '../lib/administration/sales-reconciliation-report.ts'
@@ -150,4 +151,17 @@ test('administration Banking integrates live register and downloadable exception
  assert.match(component,/export=net/)
  assert.match(component,/export=exceptions/)
  assert.match(component,/sale_reference/)
+})
+
+test('provider CSV upload distinguishes invalid multipart from a valid form or oversized file',async()=>{
+ const url='https://crew.example/api/administration/provider-transactions/import'
+ const plain=new Request(url,{method:'POST',body:'not a multipart upload'})
+ const truncated=new Request(url,{method:'POST',headers:{'Content-Type':'multipart/form-data; boundary=fixture'},body:'--fixture\r\n'})
+ const valid=new FormData()
+ valid.set('file',new File([header+row()],'report.csv',{type:'text/csv'}))
+ for(const request of [plain,truncated])assert.deepEqual(await readProviderCsvUpload(request),{status:400,error:'invalid_file'})
+ const upload=await readProviderCsvUpload(new Request(url,{method:'POST',body:valid}))
+ assert.equal(await upload.form.get('file').text(),header+row())
+ const oversized=new Request(url,{method:'POST',headers:{'Content-Type':'multipart/form-data; boundary=fixture','Content-Length':'1100001'},body:'fixture'})
+ assert.deepEqual(await readProviderCsvUpload(oversized),{status:413,error:'file_too_large'})
 })

@@ -1,4 +1,5 @@
 import {withRequestDeadline} from '../request-deadline.ts'
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 import {readProviderMappingRows,type ProviderMappingRow} from './provider-event-mapping.ts'
 
 const fields='id,provider,external_event_id,event_id,enabled,created_at'
@@ -7,7 +8,7 @@ const limit=2000
 type MappingRow=ProviderMappingRow&{created_at:string}
 function hasRecordedTimestamp(row:ProviderMappingRow):row is MappingRow{
  const timestamp=(row as {created_at?:unknown}).created_at
- return typeof timestamp==='string'&&Number.isFinite(Date.parse(timestamp))
+ return postgresJsonTimestamp(timestamp)!==null
 }
 type Page={data:unknown;error:unknown;count:number|null}
 type SnapshotRead<T>=PromiseLike<T>&{

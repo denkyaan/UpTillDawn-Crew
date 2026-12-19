@@ -33,7 +33,7 @@ export function exportedActions(file){
  if(!statements.some(s=>ts.isExpressionStatement(s)&&ts.isStringLiteral(s.expression)&&s.expression.text==='use server'))return []
  return exportedActionNames(statements)
 }
-const privateAuth=new Set(['signUp','signIn','signInAdmin','signOut','forgotPassword','updatePassword','resendVerificationEmail','verifyAdminSettingsCode'])
+const privateAuth=new Set(['signUp','signIn','signInAdmin','signOut','forgotPassword','updatePassword','resendVerificationEmail'])
 export function actionEntries(){
  const library=filesBelow('lib/actions').filter(f=>f.endsWith('.ts')).flatMap(file=>exportedActions(file).filter(name=>file!=='lib/actions/auth.ts'||!privateAuth.has(name)).map(name=>({id:file+'#'+name,file,name})))
  const inline=filesBelow('app/(app)').concat(filesBelow('components')).filter(f=>/\.tsx?$/.test(f)).flatMap(file=>actionStatements(file).filter(isAction).map(s=>({id:file+'#'+s.name.text,file,name:s.name.text,inline:true})))

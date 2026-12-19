@@ -184,3 +184,10 @@ test('both event forms have the correct availability confirmation and read-only 
   assert.notEqual(messages.unknown,messages.saved)
  }
 })
+
+test('availability rejected with a known database response never renews a panel or exposes the diagnostic',async t=>{
+ const f=fixture(t,{failure:{code:'42501',message:'fixture detail is not user copy'}})
+ await assert.rejects(setEventAvailability(form('can')),error=>error.message==='Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
+ assert.equal(f.writes.length,1)
+ assert.deepEqual(f.effects,[])
+})

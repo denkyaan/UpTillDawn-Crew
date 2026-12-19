@@ -83,7 +83,7 @@ test("provider mappings include older active entries and refuse incomplete or dr
  }
 })
 test("provider mappings never return malformed stored rows as available",async()=>{
- for(const patch of [{id:"invalid"},{provider:"unknown"},{external_event_id:null},{event_id:"invalid"},{enabled:"false"},{created_at:"invalid"}]){
+ for(const patch of [{id:"invalid"},{provider:"unknown"},{external_event_id:null},{event_id:"invalid"},{enabled:"false"},{created_at:"invalid"},{created_at:"2026-02-30T12:00:00Z"},{created_at:"2026-11-22T24:00:00Z"},{created_at:"2026-11-22"}]){
   const malformed=dbFixture({mappingsResult:[{...mappings[0],...patch}]})
   const response=await administrationReportResponse(malformed.db,"provider-mappings",origin)
   assert.equal(response.status,503,JSON.stringify(patch))

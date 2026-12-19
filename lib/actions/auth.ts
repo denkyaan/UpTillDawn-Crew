@@ -522,7 +522,3 @@ export const getCurrentUser = cache(async function getCurrentUser() {
         isEditMode: false,
     }
 })
-
-export async function verifyAdminSettingsCode() {
-    return { ok: false, error: 'De oude PIN-editor is verwijderd. Gebruik God Mode.' }
-}
