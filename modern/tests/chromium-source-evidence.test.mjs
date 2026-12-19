@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {builtBrowserChunkEvidence,exactMappedLocations,executedMappingPoint,markExecutedLocations} from '../tooling/chromium-source-evidence.mjs'
+import {browserEvidencePlan,builtBrowserChunkEvidence,exactMappedLocations,executedMappingPoint,markExecutedLocations} from '../tooling/chromium-source-evidence.mjs'
 
 test('inner zero-count ranges mask executed outer ranges using half-open offsets',()=>{
  const ranges=[{startOffset:0,endOffset:100,count:1},{startOffset:10,endOffset:20,count:0},
@@ -174,4 +174,39 @@ test('batched browser marking matches the exact narrowest-interval rule',()=>{
   markExecutedLocations(points,ranges)
   assert.deepEqual(points.map(point=>point.hit),wanted)
  }
+})
+
+test('a shared chunk preserves segment counts and groups original line hits across samples',()=>{
+ const root=mkdtempSync(join(tmpdir(),'upt-browser-shared-chunk-'))
+ try{
+  const tracked=['app/first.ts','app/second.ts']
+  mkdirSync(join(root,'app'))
+  for(const path of tracked)writeFileSync(join(root,path),'one\ntwo')
+  const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:'ignore'})
+  git('init','-q')
+  git('add','app')
+  git('-c','user.name=Coverage Test','-c','user.email=coverage@example.invalid','commit','-qm','Fixture')
+  const outputDirectory=join(root,'out'),bundlePath=join(root,'shared.js')
+  const bundleUrl='http://127.0.0.1:7777/shared.js'
+  const bundle='abcd',map=JSON.stringify({
+   version:3,sources:tracked,sourcesContent:['one\ntwo','one\ntwo'],names:[],mappings:'AAAA,CAAC,CCAD,CACA',
+  })
+  const plan=browserEvidencePlan({root,fixture:'unit-shared-chunk',tracked,bundleUrl,bundlePath,outputDirectory}).track([
+   {path:bundlePath,text:bundle},{path:bundlePath+'.map',text:map},
+  ])
+  const submit=ranges=>plan.prepare([{url:bundleUrl,source:bundle,functions:[{ranges}]}])()
+  submit([{startOffset:0,endOffset:4,count:0},{startOffset:1,endOffset:2,count:1}])
+  assert.throws(()=>plan.write(),/NO_EXECUTION/)
+  submit([{startOffset:0,endOffset:4,count:0},{startOffset:3,endOffset:4,count:1}])
+  plan.write()
+  const receipt=JSON.parse(readFileSync(join(outputDirectory,'unit-shared-chunk.json'),'utf8'))
+  assert.equal(receipt.browserSamplesRecorded,2)
+  assert.equal(receipt.sourceTreeMatchesCommit,true)
+  const {files}=receipt
+  assert.deepEqual(files.map(({path,mappedSegments,executedSegments,originalLinesWithExecution,mappedLinesWithoutExecution})=>
+   [path,mappedSegments,executedSegments,originalLinesWithExecution,mappedLinesWithoutExecution]),[
+    [tracked[0],2,1,[1],[]],
+    [tracked[1],2,1,[2],[1]],
+   ])
+ }finally{rmSync(root,{recursive:true,force:true})}
 })
