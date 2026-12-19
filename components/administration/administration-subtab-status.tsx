@@ -1,5 +1,5 @@
 "use client"
-import {browserTimeoutSignal} from '@/lib/browser-timeout-signal'
+import {collectSubtabMetrics} from '@/lib/administration/subtab-metric-reads'
 import {useEffect,useMemo,useState} from "react"
 import Link from "next/link"
 import {ChevronRight} from "lucide-react"
@@ -24,7 +24,7 @@ const copy={
 type Metric={value:string;detail:string;error?:boolean}
 type CountResult={count:number|null;error:unknown}
 function measured(result:CountResult,description:string,unavailable:string):Metric{
- if(result.error||result.count===null)return {value:"—",detail:unavailable,error:true}
+ if(result.error||!Number.isSafeInteger(result.count)||result.count===null||result.count<0)return {value:"—",detail:unavailable,error:true}
  return {value:String(result.count),detail:description}
 }
 function dated(value:string|undefined|null,locale:SupportedUiLocale):string{
@@ -34,77 +34,56 @@ function dated(value:string|undefined|null,locale:SupportedUiLocale):string{
  return new Intl.DateTimeFormat(locale==="nl"?"nl-BE":locale==="fr"?"fr-BE":locale==="de"?"de-DE":"en-GB",{dateStyle:"short",timeZone:"Europe/Brussels"}).format(d)
 }
 
-// Cap concurrent server-side PostgREST requests: a 20-query burst on the
-// Administration overview can exhaust a Cloudflare Worker isolate under load.
-// Each request keeps its RLS credentials and abort deadline. The existing
-// 10s hard stop still returns explicit unavailable status instead of zero.
-async function boundedQueries<const T extends readonly unknown[]>(queries:T,limit:number):Promise<{[K in keyof T]:Awaited<T[K]>}>{
- const result:unknown[]=new Array(queries.length)
- let cursor=0
- await Promise.all(Array.from({length:Math.min(limit,queries.length)},async()=>{
-  while(cursor<queries.length){
-   const i=cursor++
-   result[i]=await queries[i]
-  }
- }))
- return result as {[K in keyof T]:Awaited<T[K]>}
-}
+const recoveryCopy={
+ nl:{loading:"Status wordt opgehaald…",retry:"Status opnieuw ophalen"},
+ fr:{loading:"Chargement de l’état…",retry:"Actualiser l’état"},
+ en:{loading:"Loading status…",retry:"Retry status checks"},
+ de:{loading:"Status wird geladen…",retry:"Status erneut abrufen"}
+} as const
 
-/** Every extra indicator reads the same RLS-protected source as its owner subtab.
- * No service is treated as connected just because a settings page exists. */
-async function loadSubtabStatuses(db:ReturnType<typeof createClient>,admin:boolean){
+/** Every indicator has its own signed result and failure state. */
+function loadSubtabStatuses(db:ReturnType<typeof createClient>,admin:boolean,signal:AbortSignal){
  const raw=db as unknown as SupabaseClient
- const statusSignal=browserTimeoutSignal(8_000)
- // Unlike an AbortSignal alone, a hard stop also covers an adapter that never
- // settles after abort. Any unknown metrics remain explicitly unavailable.
- const hardStopSignal=browserTimeoutSignal(10_000)
- const timedOut=new Promise<null>(resolve=>{
-  if(hardStopSignal.aborted){resolve(null);return}
-  hardStopSignal.addEventListener("abort",()=>resolve(null),{once:true})
- })
- const statuses=await Promise.race([
-  boundedQueries([
-  db.from("admin_artist_bookings").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
-  db.from("tasks").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
-  db.from("timesheets").select("id",{count:"exact",head:true}).in("status",["approved","locked"]).abortSignal(statusSignal),
-  db.from("admin_financial_documents").select("id",{count:"exact",head:true}).in("kind",["sales_invoice","purchase_invoice"]).in("status",["review","approved","issued"]).abortSignal(statusSignal),
-  db.from("admin_financial_payments").select("id,paid_on",{count:"exact"}).order("paid_on",{ascending:false}).limit(1).abortSignal(statusSignal),
-  raw.rpc("upt_ticket_sales_summary").abortSignal(statusSignal),
-  db.from("timesheets").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
-  db.from("sales_transactions").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
-  raw.from("admin_operational_obligations").select("id",{count:"exact",head:true}).eq("kind","logistics").in("status",["open","submitted","rejected"]).abortSignal(statusSignal),
-  db.from("event_documents").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
-  raw.from("admin_operational_obligations").select("id",{count:"exact",head:true}).eq("kind","permits").in("status",["open","submitted","rejected"]).abortSignal(statusSignal),
-  db.rpc("upt_crew_directory").abortSignal(statusSignal),
-  db.from("chat_channels").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
-  db.from("admin_counterparties").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
-  raw.from("promotion_reference_media").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
-  db.from("tasks").select("id",{count:"exact",head:true}).eq("promotion_only",true).abortSignal(statusSignal),
-  admin?raw.from("promotion_evidence").select("id",{count:"exact",head:true}).in("verification_status",["pending","inconclusive"]).abortSignal(statusSignal):Promise.resolve({count:null,error:null}),
-  db.from("portal_role_assignments").select("id",{count:"exact",head:true}).eq("portal","administration").abortSignal(statusSignal),
-  db.rpc("upt_own_profile_details").abortSignal(statusSignal),
-  db.from("admin_financial_documents").select("id",{count:"exact",head:true}).eq("status","review").abortSignal(statusSignal)
-  ],4).catch(()=>null),
-  timedOut
- ])
- return statuses
+ return collectSubtabMetrics([
+  statusSignal=>db.from("admin_artist_bookings").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
+  statusSignal=>db.from("tasks").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
+  statusSignal=>db.from("timesheets").select("id",{count:"exact",head:true}).in("status",["approved","locked"]).abortSignal(statusSignal),
+  statusSignal=>db.from("admin_financial_documents").select("id",{count:"exact",head:true}).in("kind",["sales_invoice","purchase_invoice"]).in("status",["review","approved","issued"]).abortSignal(statusSignal),
+  statusSignal=>db.from("admin_financial_payments").select("id,paid_on",{count:"exact"}).order("paid_on",{ascending:false}).limit(1).abortSignal(statusSignal),
+  statusSignal=>raw.rpc("upt_ticket_sales_summary").abortSignal(statusSignal),
+  statusSignal=>db.from("timesheets").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
+  statusSignal=>db.from("sales_transactions").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
+  statusSignal=>raw.from("admin_operational_obligations").select("id",{count:"exact",head:true}).eq("kind","logistics").in("status",["open","submitted","rejected"]).abortSignal(statusSignal),
+  statusSignal=>db.from("event_documents").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
+  statusSignal=>raw.from("admin_operational_obligations").select("id",{count:"exact",head:true}).eq("kind","permits").in("status",["open","submitted","rejected"]).abortSignal(statusSignal),
+  statusSignal=>db.rpc("upt_crew_directory").abortSignal(statusSignal),
+  statusSignal=>db.from("chat_channels").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
+  statusSignal=>db.from("admin_counterparties").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
+  statusSignal=>raw.from("promotion_reference_media").select("id",{count:"exact",head:true}).abortSignal(statusSignal),
+  statusSignal=>db.from("tasks").select("id",{count:"exact",head:true}).eq("promotion_only",true).abortSignal(statusSignal),
+  statusSignal=>admin?raw.from("promotion_evidence").select("id",{count:"exact",head:true}).in("verification_status",["pending","inconclusive"]).abortSignal(statusSignal):Promise.resolve({count:null,error:null}),
+  statusSignal=>db.from("portal_role_assignments").select("id",{count:"exact",head:true}).eq("portal","administration").abortSignal(statusSignal),
+  statusSignal=>db.rpc("upt_own_profile_details").abortSignal(statusSignal),
+  statusSignal=>db.from("admin_financial_documents").select("id",{count:"exact",head:true}).eq("status","review").abortSignal(statusSignal)
+ ],signal)
 }
 export function AdministrationSubtabStatus({locale,admin}:{locale:SupportedUiLocale;admin:boolean}){
  const db=useMemo(()=>createClient(),[])
- const [statuses,setStatuses]=useState<Awaited<ReturnType<typeof loadSubtabStatuses>>|undefined>(undefined)
+ const [attempt,setAttempt]=useState(0)
+ const [loaded,setLoaded]=useState<{admin:boolean;attempt:number;statuses:Awaited<ReturnType<typeof loadSubtabStatuses>>}>()
  useEffect(()=>{
-  let active=true
-  void loadSubtabStatuses(db,admin).then(result=>{
-   if(active)setStatuses(result)
-  }).catch(()=>{if(active)setStatuses(null)})
-  return()=>{active=false}
- },[db,admin])
+  const controller=new AbortController()
+  void loadSubtabStatuses(db,admin,controller.signal).then(statuses=>{
+   if(!controller.signal.aborted)setLoaded({admin,attempt,statuses})
+  })
+  return()=>controller.abort()
+ },[db,admin,attempt])
  const t=copy[locale]
- if(statuses===undefined)return <section aria-label={t.headline} role="status" data-administration-status-loading="true" className="rounded-2xl border p-4 text-sm text-muted-foreground">
-  <h2 className="font-bold">{t.headline}</h2><p className="mt-1">{t.unavailable}</p>
- </section>
- if(!statuses)return <section aria-label={t.headline} role="status" data-administration-status-unavailable="true" className="rounded-2xl border border-amber-600/40 p-4 text-sm text-muted-foreground">
-  <h2 className="font-bold">{t.headline}</h2><p className="mt-1">{t.unavailable}</p>
+ const recovery=recoveryCopy[locale]
+ const statuses=loaded?.admin===admin?loaded.statuses:undefined
+ const loading=loaded?.attempt!==attempt||loaded.admin!==admin
+ if(!statuses)return <section aria-label={t.headline} role="status" data-administration-status-loading="true" className="rounded-2xl border p-4 text-sm text-muted-foreground">
+  <h2 className="font-bold">{t.headline}</h2><p className="mt-1">{recovery.loading}</p>
  </section>
  const [
   artists,tasks,payroll,invoices,payments,ticketing,reports,sales,
@@ -153,6 +132,9 @@ export function AdministrationSubtabStatus({locale,admin}:{locale:SupportedUiLoc
    <h2 className="text-lg font-bold">{t.headline}</h2>
    <p className="text-xs leading-5 text-muted-foreground">{t.intro}</p>
   </div>
+  {Object.values(metrics).some(metric=>metric.error)&&<button type="button" className="rounded-md border px-3 py-2 text-sm" disabled={loading} onClick={()=>setAttempt(n=>n+1)}>
+   {loading?recovery.loading:recovery.retry}
+  </button>}
   <div className="grid gap-3 lg:grid-cols-2">
    {groups.filter(group=>group.slugs.length>0).map(group=><section key={group.key} className="min-w-0 overflow-hidden rounded-2xl border bg-card">
     <h3 className="border-b px-4 py-3 text-sm font-bold">{group.title}</h3>
