@@ -1,3 +1,4 @@
+import {isPortalAssignment} from "../../../lib/portal-access.ts"
 import {promotionModerationCopy} from "../../../lib/promotion-moderation-feedback.ts"
 import {promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
 import {promotionPhotoFields,promotionPhotoReceipt,promotionPhotoUpload,promotionReceipt} from "../../../lib/promotion-action-receipt.ts"
@@ -51,7 +52,7 @@ async function operationAccess(db:MegaDb,a:AuthContext,which:"promotion"|"admini
  if(which==="admin")return false
  const {data,error}=await platformRpcOnce(db,"upt_my_portal_assignments",{},signal)
  signal.throwIfAborted()
- if(error||!Array.isArray(data))throw Error("Portal access unavailable")
+ if(error||!Array.isArray(data)||(which==="promotion"&&!data.every(isPortalAssignment)))throw Error("Portal access unavailable")
  const role=which==="promotion"?"promoter":"administrative_staff"
  return data.some(r=>r?.portal===which&&(r.role===role||r.role==="admin")&&r.approved===true&&r.revoked_at===null)
 }

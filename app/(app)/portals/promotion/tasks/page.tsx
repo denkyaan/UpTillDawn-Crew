@@ -13,7 +13,7 @@ import {createClient} from "@/lib/supabase/crew-server"
 import {getCurrentUser} from "@/lib/actions/auth"
 import {redirect} from "next/navigation"
 import {revalidatePath} from "next/cache"
-import {canOpenPortal,type PortalAssignment} from "@/lib/portal-access"
+import {canOpenPortal,isPortalAssignment} from "@/lib/portal-access"
 export const dynamic="force-dynamic"
 const unconfirmedTaskRead={data:null,error:{code:"promotion_task_read_unconfirmed"}}
 function boundedTaskRead<T>(build:(signal:AbortSignal)=>PromiseLike<T>){
@@ -32,9 +32,11 @@ async function requirePromotionAccess(){
  if((!user.approved||user.account_blocked)&&!user.isOwner)throw new Error("Promotion access denied")
  const db=await createClient()
  if(!user.isOwner&&!user.realIsAdmin){
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error)throw new PromotionAccessUnavailable("Promotion access temporarily unavailable")
-  if(!canOpenPortal("promotion",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:user.account_blocked===true}))throw new Error("Promotion access denied")
+  const access=await boundedTaskRead(signal=>db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal))
+  const grants:unknown=access?.data
+  if(access?.error!==null||!Array.isArray(grants)||!grants.every(isPortalAssignment))
+   throw new PromotionAccessUnavailable("Promotion access temporarily unavailable")
+  if(!canOpenPortal("promotion",grants,{approved:user.approved,blocked:user.account_blocked===true}))throw new Error("Promotion access denied")
  }
  return {user,db}
 }

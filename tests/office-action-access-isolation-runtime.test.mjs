@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
+import {encode} from '../lib/migration/wire.ts'
+import {finalOperationsActionResponse} from '../modern/src/api/native-final-operations-actions.ts'
 
 const load=name=>new URL('../lib/migration/generated/app___app___portals__'+name+'__page.ts',import.meta.url).href
 const urls={
@@ -33,10 +35,11 @@ function install(t){
  const access={ok:false,status:503}
  const f={calls,access,user:person,db:{
   from(table){assert.fail('unexpected data read/write '+table)},
-  async rpc(name){
+  rpc(name){
    assert.equal(name,'upt_my_portal_assignments')
    calls.push(name)
-   return f.assignment
+   const read={retry(enabled){assert.equal(enabled,false);return read},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve(f.assignment)}}
+   return read
   },
  }}
  globalThis[boundary]=f
@@ -91,16 +94,73 @@ test('artist booking and communication never log or edit when identity is unknow
  assert.deepEqual(f.calls,[])
 })
 
+function promotionChange(){
+ return promotion.changePromotionTaskStatus(form({assignment_id:id,status:'IN PROGRESS'}))
+}
+
 test('Promotion changes do not interpret an unavailable assignment service as lack of access',async t=>{
  const f=install(t)
- const run=()=>promotion.changePromotionTaskStatus(form({assignment_id:id,status:'IN PROGRESS'}))
- f.assignment={data:null,error:{code:'unavailable'}}
- await assert.rejects(run(),error=>error.message==='Promotion access temporarily unavailable'&&!('location' in error))
+ for(const unconfirmed of [null,{}, {data:null,error:{code:'unavailable'}},{data:null,error:null},
+  {data:[null],error:null},{data:[{portal:'promotion',role:'promoter',approved:'yes',revoked_at:null}],error:null}]){
+  f.assignment=unconfirmed
+  await assert.rejects(promotionChange(),error=>error.message==='Promotion access temporarily unavailable'&&!('location' in error))
+ }
  f.assignment={data:[],error:null}
- await assert.rejects(run(),{message:'Promotion access denied'})
+ await assert.rejects(promotionChange(),{message:'Promotion access denied'})
  f.user={...person,account_blocked:true}
- await assert.rejects(run(),{message:'Promotion access denied'})
+ await assert.rejects(promotionChange(),{message:'Promotion access denied'})
  f.user=null
- await assert.rejects(run(),login('/login'))
- assert.deepEqual(f.calls,['upt_my_portal_assignments','upt_my_portal_assignments'])
+ await assert.rejects(promotionChange(),login('/login'))
+ assert.equal(f.calls.length,7)
+ assert.ok(f.calls.every(name=>name==='upt_my_portal_assignments'))
+})
+
+test('Promotion identity transport is canceled after its read deadline without sending a task action',{timeout:2000},async t=>{
+ const f=install(t)
+ const started=Promise.withResolvers()
+ const schedule=globalThis.setTimeout
+ t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>schedule(fn,ms===3400?15:ms,...args))
+ let retries,calls=0
+ const query={retry(enabled){retries=enabled;return query},
+  abortSignal(signal){started.resolve(signal);return new Promise(()=>{})},then(){}}
+ f.db.rpc=name=>{
+  assert.equal(name,'upt_my_portal_assignments')
+  calls++
+  return query
+ }
+ const result=assert.rejects(promotionChange(),{message:'Promotion access temporarily unavailable'})
+ const signal=await started.promise
+ await result
+ assert.equal(retries,false)
+ assert.equal(signal.aborted,true)
+ assert.equal(calls,1)
+})
+
+test('Main returns unavailable rather than forbidden for a malformed Promotion assignment receipt',async t=>{
+ t.mock.method(globalThis,'fetch',()=>assert.fail('unexpected provider call'))
+ const action='app/(app)/portals/promotion/tasks/page.tsx#changePromotionTaskStatus'
+ const staff={id,role:'staff',approved:true,account_blocked:false,is_owner:false}
+ for(const [data,status,want] of [[[null],503,'action_unavailable'],[[{portal:'promotion',role:'promoter',approved:'true',revoked_at:null}],503,'action_unavailable'],
+  [null,503,'action_unavailable'],[[],422,'action_failed'],[[{portal:'events',role:'event_staff',approved:true,revoked_at:null}],422,'action_failed']]){
+  const calls=[]
+  const db={
+   auth:{getUser:async()=>({data:{user:{id}},error:null})},
+   rpc(name){
+    assert.ok(['upt_current_session_context','upt_my_portal_assignments'].includes(name))
+    calls.push(name)
+    const result={data:name==='upt_current_session_context'?[staff]:data,error:null}
+    const once={retry(value){assert.equal(value,false);return once},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve(result)}}
+    return once
+   },
+   from(){assert.fail('uncertain or missing access must not start a task read')},
+  }
+  const body=new FormData()
+  body.set('_id',action)
+  body.set('_args',JSON.stringify(encode([form({assignment_id:id,status:'IN PROGRESS'})],body)))
+  const req=new Request('https://fixture.invalid/api/migration/actions',{method:'POST',body,headers:{origin:'https://fixture.invalid'}})
+  const response=await finalOperationsActionResponse(req,db,action)
+  assert.equal(response.status,status)
+  assert.equal((await response.json()).code,want)
+  assert.deepEqual(calls,['upt_current_session_context','upt_my_portal_assignments'])
+ }
 })

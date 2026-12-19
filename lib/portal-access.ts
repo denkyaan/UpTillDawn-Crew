@@ -19,6 +19,15 @@ const allowedRoles: Readonly<Record<Portal, readonly PortalRole[]>> = {
   administration: ["administrative_staff", "admin"],
 }
 
+/** A missing or malformed signed record is not an authoritative empty grant list. */
+export function isPortalAssignment(value:unknown):value is PortalAssignment {
+  if(!value||typeof value!=="object"||Array.isArray(value))return false
+  const row=value as Partial<PortalAssignment>
+  return PORTALS.some(portal=>portal===row.portal)&&
+    Object.values(allowedRoles).some(roles=>roles.some(role=>role===row.role))&&
+    typeof row.approved==="boolean"&&(row.revoked_at===null||typeof row.revoked_at==="string")
+}
+
 export function accessiblePortals(
   assignments: readonly PortalAssignment[],
   account: { approved: boolean; blocked: boolean },
