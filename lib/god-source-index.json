@@ -3748,6 +3748,7 @@
 {"file":"lib/offline-sync-policy.ts","line":76,"kind":"functie","label":"ensureOfflineUploadPath","handler":"ensureOfflineUploadPath"},
 {"file":"lib/operations/active-shift-receipt.ts","line":4,"kind":"functie","label":"isExactActiveShift","handler":"isExactActiveShift"},
 {"file":"lib/operations/active-shift-receipt.ts","line":12,"kind":"functie","label":"findScheduledActiveShift","handler":"findScheduledActiveShift"},
+{"file":"lib/operations/active-shift-receipt.ts","line":18,"kind":"functie","label":"isOpenWorkSessionReceipt","handler":"isOpenWorkSessionReceipt"},
 {"file":"lib/operations/driver-mileage.ts","line":4,"kind":"functie","label":"driverDistanceKm","handler":"driverDistanceKm"},
 {"file":"lib/operations/driver-mileage.ts","line":18,"kind":"functie","label":"startDriverMileage","handler":"startDriverMileage"},
 {"file":"lib/operations/driver-mileage.ts","line":22,"kind":"functie","label":"addDriverFix","handler":"addDriverFix"},

@@ -7,7 +7,7 @@ import OperationsClient from './operations-client'
 import {operationsDestination,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
 import {pendingShiftReviewPair} from '@/lib/operations/pending-shift-review'
 import {confirmedEarlyStartReviews} from '@/lib/operations/early-start-review-list'
-import {findScheduledActiveShift,isExactActiveShift} from '@/lib/operations/active-shift-receipt'
+import {findScheduledActiveShift,isExactActiveShift,isOpenWorkSessionReceipt} from '@/lib/operations/active-shift-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {requestUiLocale} from '@/lib/server-locale'
 import {translateRuntimeUi} from '@/lib/ui-translation-runtime'
@@ -52,7 +52,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     readWork(signal=>s.from('work_sessions').select('*')
       .eq('user_id',current.id).is('ended_at',null).retry(false).abortSignal(signal).maybeSingle()),
   ])
-  if(!eventRead||eventRead.error||!Array.isArray(eventRead.data)||!session||session.error)
+  if(!eventRead||eventRead.error||!Array.isArray(eventRead.data)||!session||session.error!==null||!isOpenWorkSessionReceipt(session.data,current.id))
     return readRetry('operations',workReadFailure)
 
   const candidateEvents=eventRead.data

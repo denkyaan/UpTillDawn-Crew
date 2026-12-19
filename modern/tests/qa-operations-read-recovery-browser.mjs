@@ -163,6 +163,8 @@ try{
       if(directoryFixture)return r.fulfill({status:200,json:[{id:staff,full_name:'Synthetic Staff Name',phone_number:null,profile_photo_url:null}],headers})
      }
      if((key==='upt_manager_live_sessions'&&outage==='manager-hang')||(key==='upt_operational_alerts'&&outage==='alerts-hang'))return
+     if(outage==='invalid-session'&&key==='work_sessions'&&loc.searchParams.get('ended_at')==='is.null')
+      return r.fulfill({status:200,json:{id:ownSession,event_id:two,user_id:actorId,started_at:events[1].start_at,ended_at:events[1].end_at},headers})
      if(outage==='no-active-event'&&key==='events'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('start_at'))
       return r.fulfill({status:200,json:[],headers})
      if(key==='check_ins'&&loc.searchParams.get('status')==='eq.pending'){
@@ -378,7 +380,7 @@ try{
     }
     if(approvalRecoveryOnly){
      checkApprovals=true
-     for(const [failure,path,portalRole] of [['pending-hang',target,'responsible_lead'],['pending-incomplete',office,'admin']]){
+     for(const [failure,path,portalRole] of [['pending-hang',target,'responsible_lead'],['pending-incomplete',office,'admin'],['invalid-session',office,'admin']]){
       role=portalRole
       outage=failure
       await start(path)
@@ -389,12 +391,15 @@ try{
       assert.equal(await page.locator('#operations-approvals').count(),0)
       assert.equal(page.url(),path)
       outage=''
+      await evidence?.finish(page)
+      await evidence?.start(page)
       await touch(retryAction)
       await page.locator('#operations-approvals').waitFor()
       await banner.waitFor({state:'detached'})
       assert.equal(page.url(),path)
       assert.deepEqual(changes,[])
-      console.log('PASS pending approvals recover on the same route',failure,locale,mobile?'mobile':'desktop')
+      await evidence?.finish(page)
+      console.log('PASS operations reads recover on the same route',failure,locale,mobile?'mobile':'desktop')
      }
      role='admin'
      outage='no-active-event'
@@ -404,6 +409,7 @@ try{
      assert.equal(await page.locator('[data-operations-read-retry]').count(),0)
      assert.equal(page.url(),office)
      assert.deepEqual(changes,[])
+     await evidence?.finish(page)
      console.log('PASS confirmed empty operations localized in the same portal',locale,mobile?'mobile':'desktop')
      return
     }

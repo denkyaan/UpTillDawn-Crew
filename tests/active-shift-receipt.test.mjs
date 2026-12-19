@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {findScheduledActiveShift,isExactActiveShift} from '../lib/operations/active-shift-receipt.ts'
+import {findScheduledActiveShift,isExactActiveShift,isOpenWorkSessionReceipt} from '../lib/operations/active-shift-receipt.ts'
 
 const expected={id:'shift-a',userId:'actor-a',eventId:'event-a'}
 const row={id:expected.id,user_id:expected.userId,event_id:expected.eventId,workplace_id:'post-a'}
@@ -20,4 +20,15 @@ test('duplicate scheduled rows require the exact-shift fallback even with one va
  assert.equal(findScheduledActiveShift([row,{...row,event_id:'event-b'}],expected),null)
  assert.equal(findScheduledActiveShift([{...row,event_id:'event-b'}],expected),null)
  assert.equal(findScheduledActiveShift([row,row],expected),null)
+})
+
+test('only an exact active session or a confirmed empty row can drive the work screen',()=>{
+ const open={id:'a-signed-session',event_id:'event',user_id:'operator',shift_id:null,started_at:'2026-12-19T13:00:00+01:00',ended_at:null}
+ assert.equal(isOpenWorkSessionReceipt(null,'operator'),true)
+ assert.equal(isOpenWorkSessionReceipt(open,'operator'),true)
+ assert.equal(isOpenWorkSessionReceipt({...open,shift_id:'assigned-shift'},'operator'),true)
+ for(const corruption of [undefined,[],{}, {...open,id:' '},{...open,event_id:''},{...open,user_id:'other'},
+  {...open,shift_id:42},{...open,started_at:'not a date'},{...open,ended_at:open.started_at},{...open,ended_at:undefined}]){
+  assert.equal(isOpenWorkSessionReceipt(corruption,'operator'),false)
+ }
 })

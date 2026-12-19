@@ -13,3 +13,13 @@ export function findScheduledActiveShift<T extends {id:string}>(shifts:readonly 
  const matching=shifts.filter(row=>row?.id===expected.id)
  return matching.length===1&&isExactActiveShift(matching[0],expected)?matching[0]:null
 }
+
+/** Only a confirmed empty read or this operator's open session can drive work controls. */
+export function isOpenWorkSessionReceipt(value:unknown,userId:string):boolean{
+ if(value===null)return true
+ if(!value||typeof value!=='object'||Array.isArray(value))return false
+ const row=value as Record<string,unknown>
+ const nonempty=(part:unknown)=>typeof part==='string'&&Boolean(part.trim())
+ return row.user_id===userId&&row.ended_at===null&&nonempty(row.id)&&nonempty(row.event_id)&&
+  (row.shift_id===null||nonempty(row.shift_id))&&typeof row.started_at==='string'&&Number.isFinite(Date.parse(row.started_at))
+}
