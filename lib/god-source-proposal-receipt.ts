@@ -1,3 +1,6 @@
+import {editablePath,sourceChangeSchema,shaSchema} from "./god-studio.ts"
+import {z} from "zod"
+
 /** A successful HTTP status alone does not confirm the intended branch or PR. */
 function record(value:unknown){
  return value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:null
@@ -58,4 +61,23 @@ export function godPublicationReceipt(input:unknown){
  if(receipt?.merged!==true||typeof receipt.sha!=='string'||!/^[a-f0-9]{40}$/.test(receipt.sha))
   return {status:'unconfirmed'} as const
  return {status:'confirmed',sha:receipt.sha} as const
+}
+
+const textProposalReceipt=z.object({
+ base:shaSchema,
+ title:z.string().trim().min(3).max(120),
+ answer:z.string().max(8000),
+ changes:z.array(sourceChangeSchema).min(1).max(15),
+ selectedFiles:z.array(z.string().refine(editablePath)).min(1).max(8),
+ sourceSelection:z.string().max(3000),
+})
+
+/** A received text result is not a usable draft until its exact wire shape is confirmed. */
+export function readGodTextProposal(input:unknown){
+ const result=textProposalReceipt.safeParse(input)
+ if(!result.success)return null
+ const {changes,selectedFiles}=result.data
+ if(new Set(changes.map(change=>change.path)).size!==changes.length||
+    new Set(selectedFiles).size!==selectedFiles.length)return null
+ return result.data
 }

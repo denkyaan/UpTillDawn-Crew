@@ -17,7 +17,7 @@ import {withRequestDeadline} from '@/lib/request-deadline'
 import {confirmedGodGithubConnectionReply,GOD_GITHUB_CONNECTION_UNCONFIRMED} from '@/lib/god-github-connection-receipt'
 import {confirmedGodSqlCredentialReply} from '@/lib/god-managed-sql'
 import {readGodSourceWorkflowChecks,type GodSourceWorkflowRun} from '@/lib/god-studio-workflow-checks'
-import {readGodProposalSaveReceipt} from '@/lib/god-source-proposal-receipt'
+import {readGodProposalSaveReceipt,readGodTextProposal} from '@/lib/god-source-proposal-receipt'
 import {readGodStudioHistory,type GodHistoryCommit as Commit,type GodHistoryPull as Pull} from '@/lib/god-studio-history'
 import {translateGodUi} from '@/lib/ui-translation-catalog-god'
 import {makerIncidentPrompt,pendingMakerIncidents,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
@@ -113,6 +113,12 @@ const proposalReadCopy={
  en:['AI needs GitHub read access to create a draft. Check read status in Connections.','AI change request','Run AI request','AI is preparing a draft…','Describe the change. AI prepares a draft; nothing is published.'],
  de:['Die KI benötigt GitHub-Lesezugriff für einen Entwurf. Prüfe den Lesestatus unter Verbindungen.','KI-Änderungsauftrag','KI-Auftrag ausführen','Die KI erstellt einen Entwurf…','Beschreibe die Änderung. Die KI erstellt einen Entwurf; nichts wird veröffentlicht.'],
 } as const
+const proposalExecutionUnavailable={
+ nl:'De AI-opdracht is niet bevestigd. Je invoer blijft staan; er is geen concept geopend.',
+ fr:'La demande IA n’a pas été confirmée. Votre saisie est conservée ; aucun brouillon n’a été ouvert.',
+ en:'The AI request was not confirmed. Your input is intact; no draft was opened.',
+ de:'Der KI-Auftrag wurde nicht bestätigt. Deine Eingabe bleibt erhalten; es wurde kein Entwurf geöffnet.',
+} as const
 const proposalSourceRetry={
  nl:['Het AI-voorstel is ontvangen, maar de broncontext is nog niet bevestigd.','Broncontext opnieuw ophalen','Voorstel negeren'],
  fr:['La proposition IA a été reçue, mais le contexte source reste à vérifier.','Recharger le contexte source','Ignorer la proposition'],
@@ -183,14 +189,7 @@ type RecoveryReport={
   reported_count:number
   created_at:string
 }
-type TextAiResult={
-  base:string
-  title:string
-  answer:string
-  changes:SourceChange[]
-  selectedFiles:string[]
-  sourceSelection:string
-}
+type TextAiResult=NonNullable<ReturnType<typeof readGodTextProposal>>
 
 async function api<T>(url:string,body?:unknown,method=body?'POST':'GET',signal?:AbortSignal):Promise<T>{
   const response=await fetch(url,{method,cache:'no-store',signal,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})})
@@ -608,23 +607,30 @@ export function GodStudio(){
     if(!prompt)throw new Error('Beschrijf eerst wat de AI moet uitvoeren.')
     if(changes.length)throw new Error('Er staan al conceptwijzigingen klaar. Sla ze eerst op, exporteer ze of maak ze ongedaan voordat je een nieuwe AI-uitvoering start.')
 
-    let result:TextAiResult
+    function unconfirmedProposal(){
+      if(selectedErrorReport&&linkedReportId.current===selectedErrorReport)setIncidentLinkStatus('error')
+      setMessage(proposalExecutionUnavailable[locale])
+    }
+
+    let payload:unknown
     try{
-      result=await api<TextAiResult>('/api/god/text-execution',{
+      // This bounds the entire response, not just individual server steps.
+      // Never replay: a linked incident update might already have succeeded.
+      payload=await withRequestDeadline(120_000,signal=>api<unknown>('/api/god/text-execution',{
         message:prompt,
         ...(selectedErrorReport?{errorReportId:selectedErrorReport}:{}),
-      })
+      },'POST',signal))
     }catch(error){
-      if(selectedErrorReport&&linkedReportId.current===selectedErrorReport&&
-        error instanceof MakerRequestError&&error.code==='incident_status_unconfirmed'){
-        setIncidentLinkStatus('error')
+      if(!(error instanceof MakerRequestError)||error.code==='incident_status_unconfirmed'||
+         error.status===408||error.status>=500){
+        unconfirmedProposal()
         return
       }
       throw error
     }
 
-    if(!/^[a-f0-9]{40}$/.test(result?.base)||!Array.isArray(result.changes)||!Array.isArray(result.selectedFiles))
-      throw new Error('De bronversie van het concept is niet bevestigd.')
+    const result=readGodTextProposal(payload)
+    if(!result){unconfirmedProposal();return}
     await loadTextAiProposal({result,reportId:selectedErrorReport})
   }
 

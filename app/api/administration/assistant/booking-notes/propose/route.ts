@@ -5,9 +5,15 @@ import {getCloudflareContext} from "@opennextjs/cloudflare"
 import {z} from "zod"
 import {getCurrentUser} from "@/lib/actions/auth"
 import {createClient} from "@/lib/supabase/crew-server"
-import {canOpenPortal,type PortalAssignment} from "@/lib/portal-access"
+import {canOpenPortal,PORTALS} from "@/lib/portal-access"
 export const runtime="nodejs"
 const schema=z.object({bookingId:z.string().uuid(),expectedNotes:z.string().max(5000).nullable(),instruction:z.string().trim().min(5).max(1000),locale:z.enum(["nl","fr","en","de"])}).strict()
+const assignmentSnapshot=z.array(z.object({
+ portal:z.enum(PORTALS),
+ role:z.enum(["event_staff","event_responsible","promoter","administrative_staff","admin"]),
+ approved:z.boolean(),
+ revoked_at:z.string().nullable(),
+}))
 const auditLine=/^\[\d{4}-\d{2}-\d{2}T.*\] \[(email_sent|reply_received|follow_up)\] \[[0-9a-f-]{36}\] /
 const sensitiveRequest=/\b(?:iban|swift|bic|bank(?:rekening|account)?|rekeningnummer|account\s*number|payment|betaling|factuur|invoice|contract|overeenkomst|signature|handtekening|rijksregister|national\s*id|passport|paspoort|password|wachtwoord|token|api\s*key|credit\s*card|kredietkaart|salary|loon|salaris|prix|prijs|price|montant|betrag|zahlung|rechnung|vertrag|unterschrift|kennwort)\b/i
 const sensitiveOutput=/(?:\b[A-Z]{2}\d{2}[A-Z0-9 ]{11,30}\b|\b(?:iban|swift|bic|bankrekening|rekeningnummer|account number|password|wachtwoord|api key|rijksregister|national id|passport|paspoort)\s*[:=])/i
@@ -26,7 +32,10 @@ export async function POST(request:Request){
  if(!db)return unavailable()
  if(!user.isAdmin&&!user.isOwner){
   const {data,error}=await withRequestDeadline(2000,signal=>db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal),request.signal).catch(()=>({data:null,error:true}))
-  if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))return Response.json({error:"Forbidden"},{status:403})
+  if(error)return unavailable()
+  const assignments=assignmentSnapshot.safeParse(data)
+  if(!assignments.success)return unavailable()
+  if(!canOpenPortal("administration",assignments.data,{approved:user.approved,blocked:Boolean(user.account_blocked)}))return Response.json({error:"Forbidden"},{status:403})
  }
  const readBooking=(id:string)=>withRequestDeadline(2500,signal=>db.from("admin_artist_bookings").select("id,status,internal_notes").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),request.signal).catch(()=>({data:null,error:true}))
  const {data:booking,error}=await readBooking(parsed.data.bookingId)
