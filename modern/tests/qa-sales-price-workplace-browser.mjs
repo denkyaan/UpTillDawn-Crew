@@ -55,7 +55,7 @@ try{
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     const docs=[],writes=[],attempts=[]
-    let releaseSave
+    let releaseSave,failListCheck=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
     const messages={
@@ -80,7 +80,10 @@ try{
      if(url.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      if(!['GET','HEAD'].includes(method)&&!(method==='POST'&&url.pathname.startsWith('/rest/v1/rpc/upt_')&&!url.pathname.match(/create|save|archive|update|delete/)))writes.push([method,key])
-     if(key==='event_documents')docs.push([url.searchParams.get('event_id'),url.searchParams.get('workplace_id')])
+     if(key==='event_documents'){
+      docs.push([url.searchParams.get('event_id'),url.searchParams.get('workplace_id')])
+      if(failListCheck)return r.fulfill({status:503,json:{message:'unconfirmed fixture list'},headers})
+     }
      let data=key==='upt_current_session_context'?[profile]:url.pathname==='/auth/v1/user'?actor:
       ['upt_is_admin','upt_is_approved','upt_can_manage_administration'].includes(key)?true:
       key==='upt_my_portal_assignments'?authz:key==='event_members'?[{event_id:eventId}]:
@@ -113,6 +116,7 @@ try{
      const textField=panel.locator('[name=price_list_text]')
      const submit=panel.locator('form').filter({has:page.locator('[name=price_list_text]')}).getByRole('button')
      await textField.fill('Draft price 123')
+     const recheck=panel.locator('[data-price-list-files] button[type=button]')
      const fileField=panel.locator('[name=document]')
      const upload=panel.locator('form').filter({has:page.locator('[name=document]')}).locator('button')
      async function submitFixture(button,action){
@@ -137,6 +141,19 @@ try{
      if(!confirmOnly){
       await panel.getByRole('alert').filter({hasText:messages[locale]}).waitFor({timeout:2200})
       assert.equal(await textField.inputValue(),'Draft price 123')
+      assert.equal(await submit.isDisabled(),true)
+      const before=attempts.length
+      failListCheck=true
+      await recheck.waitFor()
+      await (mobile?recheck.tap():recheck.click())
+      await panel.locator('[data-price-list-files]').getByRole('status').waitFor()
+      assert.equal(await submit.isDisabled(),true,'a failed recheck cannot release the save')
+      failListCheck=false
+      await(mobile?recheck.tap():recheck.click())
+      await page.waitForFunction(()=>!document.querySelector('[data-tour="price-lists"] form')?.querySelector('fieldset')?.disabled)
+      assert.equal(await textField.inputValue(),'Draft price 123')
+      assert.equal(attempts.length,before,'recheck must be read-only and preserve the draft')
+      assert.equal(page.url(),base+'&workplace='+custom)
      }else{
       await page.waitForFunction(()=>document.querySelector('[name=price_list_text]')?.value==='')
       await textField.waitFor()
@@ -148,6 +165,12 @@ try{
      if(!confirmOnly){
       await panel.locator('form').filter({has:page.locator('[name=document]')}).getByRole('alert').filter({hasText:messages[locale]}).waitFor()
       assert.equal(await fileField.evaluate(input=>input.files[0]?.name),'price-fixture.txt')
+      assert.equal(await upload.isDisabled(),true)
+      const before=attempts.length
+      await (mobile?recheck.tap():recheck.click())
+      await page.waitForFunction(()=>!document.querySelector('[data-tour="price-lists"] [name=document]')?.closest('fieldset')?.disabled)
+      assert.equal(await fileField.evaluate(input=>input.files[0]?.name),'price-fixture.txt')
+      assert.equal(attempts.length,before,'examining the list never retries the upload')
      }else{
       await page.waitForFunction(()=>document.querySelector('[data-tour="price-lists"] [name=document]')?.files.length===0)
       assert.equal(await panel.getByRole('alert').filter({hasText:messages[locale]}).count(),0)

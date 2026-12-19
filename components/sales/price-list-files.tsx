@@ -1,6 +1,7 @@
 'use client'
 
 import {useRef,useState} from 'react'
+import {usePriceListRecovery} from '@/components/sales/price-list-save-form'
 import {archiveEventDocument} from '@/lib/actions/uptilldawn'
 import {createClient} from '@/lib/supabase/crew-client'
 import {readPriceListFiles,unavailablePriceListFiles,type PriceListFiles} from '@/lib/sales/price-list-files'
@@ -15,22 +16,25 @@ const copy={
 export function SalesPriceListFiles({event,workplace,initial,locale,openLabel,removeLabel}:{
  event:string;workplace:string;initial:PriceListFiles;locale:keyof typeof copy;openLabel:string;removeLabel:string
 }){
+ const recovery=usePriceListRecovery()
  const [reloaded,setReloaded]=useState<{base:PriceListFiles;result:PriceListFiles}|null>(null)
  const [busy,setBusy]=useState(false)
  const active=useRef(false)
  const snapshot=reloaded?.base===initial?reloaded.result:initial
  const [listError,fileError,reload]=copy[locale]
  // The temporary link may also expire while this page stays open.
- const canReload=!snapshot.complete||snapshot.files.length>0
+ const canReload=!snapshot.complete||snapshot.files.length>0||Boolean(recovery&&recovery.latest>recovery.checked)
  async function refresh(){
   if(active.current)return
   active.current=true
   setBusy(true)
+  const version=recovery?.beginCheck()
   let result:PriceListFiles
   try{result=await readPriceListFiles(createClient(),event,[workplace])}
   catch{result=unavailablePriceListFiles}
   finally{active.current=false;setBusy(false)}
   setReloaded({base:initial,result})
+  if(result.complete&&version!==undefined)recovery?.finishCheck(version)
  }
  return <div className="space-y-2" data-price-list-files aria-busy={busy}>
   {!snapshot.complete&&<p role="status" className="text-sm text-amber-600">{listError}</p>}

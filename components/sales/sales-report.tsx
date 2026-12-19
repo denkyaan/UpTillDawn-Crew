@@ -18,7 +18,7 @@ import {integrationManagementAccess} from '@/lib/administration/integration-mana
 import {externalServicesReadiness} from '@/lib/administration/external-services-readiness'
 import {integrationServicesForWorkspace} from '@/lib/administration/integration-placement'
 import {ExternalServicesReadiness} from '@/components/admin/external-services-readiness'
-import {PriceListSaveForm} from '@/components/sales/price-list-save-form'
+import {PriceListRecoveryScope,PriceListSaveForm} from '@/components/sales/price-list-save-form'
 import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
 import {VerifiedXlsxDownload} from '@/components/administration/verified-xlsx-download'
 import {boundedSalesScopeRead,confirmedSalesWorkplaces} from '@/lib/sales/sales-scope-read'
@@ -485,6 +485,7 @@ export async function SalesReport({
         const files=priceLists.files.filter(doc=>doc.workplaceId===workplace.id)
         return <article key={workplace.id} className="space-y-3 rounded-xl border p-3">
           <h3 className="font-black">{workplace.name}</h3>
+          <PriceListRecoveryScope key={selected.id+workplace.id}>
           <div className="grid gap-3">
             <PriceListSaveForm key={selected.id+workplace.id} locale={locale}>
               <input type="hidden" name="event_id" value={selected.id}/>
@@ -508,6 +509,7 @@ export async function SalesReport({
           </div>
           <SalesPriceListFiles key={selected.id+workplace.id} event={selected.id} workplace={workplace.id}
             initial={{complete:priceLists.complete,files}} locale={locale} openLabel={priceListCopy.open} removeLabel={priceListCopy.remove}/>
+          </PriceListRecoveryScope>
         </article>
       })}</div>
     </section>}
