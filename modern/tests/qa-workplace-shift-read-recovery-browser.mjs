@@ -49,6 +49,8 @@ const copy={
  de:['Hinweis zum Dienstplan','Erneut versuchen','Einige Besetzungsdaten konnten nicht geladen werden.'],
 }
 const decisionOnly=process.env.UPT_SHIFT_DECISION_ONLY==='1'
+const scopeOnly=process.env.UPT_WORKPLACE_OWN_SCOPE_ONLY==='1'
+const scopeBefore=scopeOnly&&process.env.UPT_WORKPLACE_OWN_SCOPE_BEFORE==='1'
 const candidatesOnly=process.env.UPT_SHIFT_CANDIDATES_ONLY==='1'
 const swapId='635fed14-00f9-4add-ae55-000000000010'
 const validSwap={target_shift_id:swapId,user_id:candidateId,full_name:'Future cover fixture',
@@ -63,11 +65,13 @@ const decisionLabels={
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,[title,retry,staffingWarning]] of Object.entries(copy))for(const mobile of [false,true]){
+ if(scopeBefore&&(locale!=='nl'||mobile))continue
  const ctx=await browser.newContext({locale,timezoneId:mobile?'America/New_York':'Pacific/Honolulu',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
   const candidateReads=[]
+  let dependentReads=0
   let stage='',isAdmin=decisionOnly,isResponsible=false,healthyResponsible=false,writes=0
   let observed=0,decisionScenario='stale',decisionMutation=null,releaseSwap
   const pauseSwap=new Promise(resolve=>{releaseSwap=resolve})
@@ -114,6 +118,14 @@ try{
     return r.fulfill({status:200,headers,json:[null]})
    const detailShift=key==='shifts'&&loc.searchParams.get('select')?.includes('shift_kind')
    const coverageAssignment=key==='responsible_assignments'&&!loc.searchParams.has('user_id')
+   if(scopeOnly&&(key==='events'&&loc.searchParams.get('select')==='id,name,start_at,end_at'||
+    key==='workplaces'&&loc.searchParams.get('select')?.includes('minimum_staff')||detailShift))dependentReads++
+   if(stage==='empty-own-scope-confirmed'&&((key==='shifts'&&!detailShift)||(key==='responsible_assignments'&&!coverageAssignment)))
+    return r.fulfill({status:200,json:[],headers})
+   if(stage==='null-own-scope'&&((key==='shifts'&&!detailShift)||(key==='responsible_assignments'&&!coverageAssignment)))
+    return r.fulfill({status:200,json:null,headers})
+   if(stage==='incomplete-own-scope'&&key==='shifts'&&!detailShift&&!loc.searchParams.get('select')?.includes('work_sessions'))
+    return r.fulfill({status:200,json:[{...shift,workplace_id:null}],headers})
    if(stage===key||stage==='shift-error'&&detailShift||stage==='assignment-error'&&coverageAssignment)
     return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
    if(stage==='null-shift-row'&&detailShift)return r.fulfill({status:200,json:[null],headers})
@@ -138,6 +150,47 @@ try{
   const shiftHours=async()=>{
    const rows=await page.locator('article').filter({hasText:'Fixture shift'}).allTextContents()
    return new Set(rows.flatMap(text=>[...text.matchAll(/\b(\d{2}):00:00\b/g)].map(([,hour])=>hour)))
+  }
+
+  if(scopeOnly){
+   stage='null-own-scope'
+   await evidence?.start(page)
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   if(scopeBefore){
+    await page.getByText('Deze functie is verborgen voor jouw rol of huidige context.',{exact:true}).waitFor()
+    assert.equal(await page.locator('[data-workplace-own-scope-recovery]').count(),0)
+    console.log('REPRO incomplete assignment results hide the workplace without an in-page retry')
+    continue
+   }
+   const warning=page.locator('[data-workplace-own-scope-recovery]')
+   const reload=warning.getByRole('link',{name:retry,exact:true})
+   await reload.waitFor()
+   assert.equal(page.url(),url)
+   assert.equal(dependentReads,0,'unconfirmed scope must not load workspaces')
+   assert.equal(await verified.count(),0)
+   stage='incomplete-own-scope'
+   isResponsible=true
+   await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),mobile?reload.tap():reload.click()])
+   await reload.waitFor()
+   assert.equal(page.url(),url)
+   assert.equal(dependentReads,0,'an incomplete lead assignment must not load any workspaces')
+   stage=''
+   healthyResponsible=true
+   await (mobile?reload.tap():reload.click())
+   await verified.waitFor({state:'attached'})
+   assert.equal(await warning.count(),0)
+   assert.equal(page.url(),url)
+   const confirmedReadCount=dependentReads
+   stage='empty-own-scope-confirmed'
+   await page.reload({waitUntil:'domcontentloaded'})
+   await page.locator('[data-feature-hidden="true"]').waitFor()
+   assert.equal(await warning.count(),0,'confirmed empty scope is not a temporary error')
+   assert.equal(dependentReads,confirmedReadCount)
+   assert.equal(page.url(),url)
+   assert.equal(writes,0)
+   await evidence?.finish(page)
+   console.log('PASS missing own assignment scope for staff and lead recovers in place',locale,mobile?'mobile':'desktop')
+   continue
   }
 
   if(candidatesOnly){

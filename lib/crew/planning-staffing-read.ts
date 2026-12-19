@@ -1,4 +1,5 @@
 import {withRequestDeadline} from '../request-deadline.ts'
+import {confirmedOwnWorkplaceRows} from './own-workplace-read-state.ts'
 
 const identifier=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0
 const instant=(value:unknown):value is string=>typeof value==='string'&&Number.isFinite(Date.parse(value))
@@ -36,6 +37,31 @@ export function confirmedPlanningResponsibilities<T>(data:T[]|null,error:unknown
 }
 
 type CandidateReply<T>={data:T[]|null;error:unknown}
+/** An unconfirmed scope is not an empty set of assignments. Abort the
+ * sibling read as soon as either independently authorized result cannot
+ * confirm its scope, and do not load any dependent roster data. */
+export async function observeOwnWorkplaceAssignments<S,R>(
+  shifts:(signal:AbortSignal)=>PromiseLike<CandidateReply<S>>,
+  responsibilities:(signal:AbortSignal)=>PromiseLike<CandidateReply<R>>,
+  timeoutMs=3500,
+){
+ const controller=new AbortController()
+ async function read<T>(signal:AbortSignal,load:(signal:AbortSignal)=>PromiseLike<CandidateReply<T>>,needsTimes:boolean){
+  try{
+   const reply=await load(signal)
+   signal.throwIfAborted()
+   const rows=confirmedOwnWorkplaceRows(reply,needsTimes)
+   if(!rows)throw Error('workplace_scope_unavailable')
+   return rows
+  }catch(error){controller.abort(error);throw error}
+ }
+ try{
+  return await withRequestDeadline(timeoutMs,signal=>Promise.all([
+   read(signal,shifts,true),
+   read(signal,responsibilities,false),
+  ]),controller.signal).then(([ownShifts,ownResponsible])=>({ownShifts,ownResponsible}))
+ }catch{return null}
+}
 const uuid=(value:unknown):value is string=>typeof value==='string'&&
  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)&&value!=='00000000-0000-0000-0000-000000000000'
 const byCandidate=(row:unknown,actor:string):row is Record<string,unknown>&{user_id:string}=>

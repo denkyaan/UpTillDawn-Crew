@@ -1,4 +1,5 @@
-import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeShiftCandidates} from '@/lib/crew/planning-staffing-read'
+import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeShiftCandidates} from '@/lib/crew/planning-staffing-read'
+import {ownWorkplaceRetryCopy} from '@/lib/crew/own-workplace-read-state'
 import {confirmedOperationalProfiles} from '@/lib/crew/operational-profile-read'
 import {confirmedInactiveWorkplaces} from '@/lib/crew/inactive-workplace-read'
 import {confirmedWorkplaceCatalog} from '@/lib/crew/workplace-catalog-read'
@@ -244,24 +245,21 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       }]
     })
   }else{
-    const loadOwnAssignments=async()=>{
-      const [shiftsResult,responsibleResult]=await Promise.all([
-        s.from('shifts').select('event_id,workplace_id,scheduled_start,scheduled_end').eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined'),
-        s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id),
-      ])
-      // A failed authorized read is not evidence of zero assignments. Never
-      // convert a transient PostgREST/RLS error into a misleading redirect.
-      if(shiftsResult.error||responsibleResult.error){
-        throw new Error('Werkplektoewijzingen konden niet worden geladen: '+(shiftsResult.error?.message||responsibleResult.error?.message))
-      }
-      return {ownShifts:shiftsResult.data||[],ownResponsible:responsibleResult.data||[]}
-    }
-    let {ownShifts,ownResponsible}=await loadOwnAssignments()
-    // A responsible lead's assignment is the source of truth for access.
-    // Recheck a suspicious empty read once before showing an unassigned state.
-    if(isResponsible&&!ownShifts.length&&!ownResponsible.length){
-      ({ownShifts,ownResponsible}=await loadOwnAssignments())
-    }
+    const loadOwnAssignments=()=>observeOwnWorkplaceAssignments(
+      signal=>s.from('shifts').select('event_id,workplace_id,scheduled_start,scheduled_end')
+        .eq('user_id',user.id).neq('status','cancelled').neq('response_status','declined').retry(false).abortSignal(signal),
+      signal=>s.from('responsible_assignments').select('event_id,workplace_id')
+        .eq('user_id',user.id).retry(false).abortSignal(signal),
+    )
+    let ownScope=await loadOwnAssignments()
+    // Recheck only a confirmed empty observation for a responsible lead.
+    if(isResponsible&&ownScope&&!ownScope.ownShifts.length&&!ownScope.ownResponsible.length)
+      ownScope=await loadOwnAssignments()
+    if(!ownScope)return <main className="space-y-3 p-4 md:p-8" data-workplace-own-scope-recovery>
+      <p role="status">{ownWorkplaceRetryCopy[locale][0]}</p>
+      <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{ownWorkplaceRetryCopy[locale][1]}</a>
+    </main>
+    const {ownShifts,ownResponsible}=ownScope
     const workplaceIds=[...new Set([
       ...(ownShifts||[]).map(row=>row.workplace_id),
       ...(ownResponsible||[]).map(row=>row.workplace_id),

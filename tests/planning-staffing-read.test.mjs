@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeShiftCandidates} from '../lib/crew/planning-staffing-read.ts'
+import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeShiftCandidates} from '../lib/crew/planning-staffing-read.ts'
 
 const shift={id:'shift',event_id:'event',workplace_id:'post',user_id:'person',role_name:'Bar',
  status:'scheduled',response_status:'accepted',scheduled_start:'2026-12-17T17:00:00Z',scheduled_end:'2026-12-18T02:00:00Z'}
@@ -32,6 +32,42 @@ const candidate={user_id:'bfe90000-0000-4000-8000-000000000003',full_name:'Ficti
 const swap={...candidate,target_shift_id:'bfe90000-0000-4000-8000-000000000004',workplace_name:'Bar',
  role_name:'Toog',scheduled_start:'2026-12-19T10:00:00Z',scheduled_end:'2026-12-19T12:00:00Z'}
 const reply=data=>({data,error:null})
+
+test('workplace scope keeps confirmed empty replies and validates every scoped row',async()=>{
+ const lead={event_id:'event',workplace_id:'post'}
+ assert.deepEqual(await observeOwnWorkplaceAssignments(async()=>reply([]),async()=>reply([])),
+  {ownShifts:[],ownResponsible:[]})
+ assert.deepEqual(await observeOwnWorkplaceAssignments(async()=>reply([shift]),async()=>reply([lead])),
+  {ownShifts:[shift],ownResponsible:[lead]})
+ for(const bad of [null,[null],{},[{event_id:'event'}],[{...lead,event_id:'  '}]])
+  assert.equal(await observeOwnWorkplaceAssignments(async()=>reply([shift]),async()=>reply(bad)),null)
+ for(const bad of [{...shift,scheduled_start:'unknown'},{...shift,scheduled_end:shift.scheduled_start},{...shift,workplace_id:null}])
+  assert.equal(await observeOwnWorkplaceAssignments(async()=>reply([bad]),async()=>reply([lead])),null)
+})
+
+test('incomplete workplace scope aborts a blocked sibling immediately and does not replay',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let signal,release,attempts=0
+ const pending=observeOwnWorkplaceAssignments(
+  s=>{signal=s;attempts++;return new Promise(resolve=>{release=resolve})},async()=>reply(null))
+ assert.equal(await pending,null)
+ assert.equal(signal.aborted,true)
+ release(reply([shift]))
+ await new Promise(setImmediate)
+ assert.equal(attempts,1)
+})
+
+test('workplace scope stops both stalled reads at its deadline',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const signals=[]
+ const stalled=signal=>{signals.push(signal);return new Promise(()=>{})}
+ const pending=observeOwnWorkplaceAssignments(stalled,stalled,250)
+ await new Promise(setImmediate)
+ t.mock.timers.tick(250)
+ assert.equal(await pending,null)
+ assert.equal(signals.length,2)
+ assert.equal(signals.every(signal=>signal.aborted),true)
+})
 
 test("shift candidate lists preserve authoritative empty and valid replies independently",async()=>{
  const out=await observeShiftCandidates(shiftCandidateId,shiftCandidateActor,async()=>reply([]),async()=>reply([swap]))

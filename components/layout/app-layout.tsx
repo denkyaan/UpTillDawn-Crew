@@ -12,6 +12,7 @@ import { Topbar } from "@/components/layout/topbar"
 import { MobileBottomNav } from "@/components/layout/mobile-nav"
 import { createClient } from "@/lib/supabase/crew-client"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
+import {confirmedOwnWorkplaceRows,ownWorkplaceRetryCopy} from "@/lib/crew/own-workplace-read-state"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {readRoleUiRuleSnapshot} from "@/lib/role-ui-rule-snapshot"
 import { useAuth } from "@/lib/providers"
@@ -52,7 +53,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const notificationMissed=ownBadges?.total??0
   const notificationFeatureCounts=ownBadges?.features??{}
   const [context,setContext]=useState<RoleUiContext>(emptyContext)
-  const [verifiedWorkplaceContext,setVerifiedWorkplaceContext]=useState<{key:string;assigned:boolean}|null>(null)
+  const [verifiedWorkplaceContext,setVerifiedWorkplaceContext]=useState<{key:string;assigned:boolean|null;event:boolean|null}|null>(null)
   const [rules,setRules]=useState<{key:string;rows:RoleUiRule[]}|null>(null)
   const [adminAiOpen,setAdminAiOpen]=useState(false)
  const [navigationExpanded,setNavigationExpanded]=useState(false)
@@ -112,13 +113,15 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   // must wait for signed context before displaying a denial. Explicit hidden
   // rules and all server-side scope checks still apply.
   const workplaceContextKey=user?.id&&activeUiRole?user.id+":"+activeUiRole:null
+  const workplaceUsesEvent=currentFeature==="workplaces"&&currentRule?.condition_key==="assigned_event"
   const workplaceRouteNeedsContext=Boolean(workplaceContextKey&&(roleKey==="staff"||roleKey==="responsible_lead")&&
-    currentRule?.visible===true&&currentRule.condition_key==="assigned_workplace_role")
+    currentRule?.visible===true&&(workplaceUsesEvent||currentRule.condition_key==="assigned_workplace_role"))
   const verifiedWorkplaceAssignment=verifiedWorkplaceContext?.key===workplaceContextKey
-    ? verifiedWorkplaceContext?.assigned : undefined
+    ? (workplaceUsesEvent?verifiedWorkplaceContext?.event:verifiedWorkplaceContext?.assigned) : undefined
   const workplaceContextPending=workplaceRouteNeedsContext&&verifiedWorkplaceAssignment===undefined
-  const currentRouteContext=workplaceRouteNeedsContext&&verifiedWorkplaceAssignment!==undefined
-    ? {...effectiveContext,assignedWorkplaceRole:verifiedWorkplaceAssignment}:effectiveContext
+  const workplaceContextUnavailable=workplaceRouteNeedsContext&&verifiedWorkplaceAssignment===null
+  const currentRouteContext=workplaceRouteNeedsContext&&typeof verifiedWorkplaceAssignment==="boolean"
+    ? {...effectiveContext,[workplaceUsesEvent?"assignedEvent":"assignedWorkplaceRole"]:verifiedWorkplaceAssignment}:effectiveContext
   const rulesReady=!roleKey||effectiveRules.length>0
   const adminAlwaysRoute=Boolean(isAdmin&&(
     pathname.startsWith("/operations")
@@ -150,6 +153,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     refreshInFlight.current=true
     const badgeController=new AbortController()
     const badgeTimer=setTimeout(()=>badgeController.abort(),9_000)
+    let scopeObserved=false
     try{
     const now=new Date()
     const nowIso=now.toISOString()
@@ -200,10 +204,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       return
     }
     const [
-      {data:events},
+      {data:events,error:eventsError},
       {data:memberships,error:membershipsError},
-      {data:shifts,error:shiftsError},
-      {data:responsibleAssignments,error:responsibleAssignmentsError},
+      shiftRead,
+      responsibilityRead,
       chatRead,
       notificationRead,
     ]=await boundedQueries([
@@ -215,10 +219,14 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     ],3)
     applyBadgeReads(chatRead,notificationRead)
 
-    const eventRows=events||[]
+    const ownShifts=confirmedOwnWorkplaceRows(shiftRead,true)
+    const ownResponsibilities=confirmedOwnWorkplaceRows(responsibilityRead,false)
+    const shifts=ownShifts||[],responsibleAssignments=ownResponsibilities||[]
+    const eventRows=Array.isArray(events)?events:[]
     // An unconfirmed membership list must not block an independently confirmed shift.
-    const memberRows=!membershipsError&&Array.isArray(memberships)&&
-      memberships.every(row=>typeof row?.event_id==="string"&&row.event_id.length>0)?memberships:[]
+    const membershipsConfirmed=!membershipsError&&Array.isArray(memberships)&&
+      memberships.every(row=>typeof row?.event_id==="string"&&row.event_id.length>0)
+    const memberRows=membershipsConfirmed?memberships:[]
     const assignedIds=new Set([...memberRows,...(shifts||[]),...(responsibleAssignments||[])].map(row=>row.event_id))
     const nowMs=now.getTime()
     const assignedEvent=eventRows.some(e=>assignedIds.has(e.id))||
@@ -230,8 +238,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       hasActiveResponsibleAssignment(eventRows,responsibleAssignments||[],nowMs)
     setContext({assignedEvent,assignedWorkplaceRole,eventActive,shiftActive,activeResponsibleAssignment,
       activeWorkSession:shifts?.some(shift=>shift.work_sessions?.length)})
-    if(workplaceContextKey&&!shiftsError&&!responsibleAssignmentsError){
-      setVerifiedWorkplaceContext({key:workplaceContextKey,assigned:assignedWorkplaceRole})
+    if(workplaceContextKey){
+      setVerifiedWorkplaceContext({key:workplaceContextKey,assigned:ownShifts&&ownResponsibilities?assignedWorkplaceRole:null,
+        event:assignedEvent||(!eventsError&&Array.isArray(events)&&membershipsConfirmed&&ownShifts&&ownResponsibilities)?assignedEvent:null})
+      scopeObserved=true
     }
 
     const activeShiftRows=(shifts||[]).filter(shift=>
@@ -286,6 +296,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         .gt("created_at",incidentSince)
       setIncidentMissed(count??0)
     }else setIncidentMissed(0)
+    }catch{
+      if(workplaceContextKey&&!scopeObserved)setVerifiedWorkplaceContext({key:workplaceContextKey,assigned:null,event:null})
     }finally{clearTimeout(badgeTimer);refreshInFlight.current=false}
   },[activeUiRole,navigationSeen,pathname,supabase,user,workplaceContextKey])
 
@@ -361,7 +373,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="print:hidden"><Topbar notificationMissed={notificationMissed} adminAiAction={adminAiAction} locale={uiLocale}/><QueueStatus/>{isAdmin&&!inDedicatedPortal&&<AdminContextBar locale={uiLocale}/>}</div>
       <div id="app-scroll" className="flex-1 overflow-y-auto bg-background scroll-smooth print:overflow-visible">
         <main className="min-h-[calc(100dvh-theme(spacing.16)-theme(spacing.12))] pb-20 lg:pb-0 print:min-h-0 print:pb-0">
-          {(workplaceContextPending||!currentVisible)&&!previewAll
+          {workplaceContextUnavailable&&!previewAll
+            ? <div data-workplace-own-scope-recovery className="m-4 rounded-2xl border p-6 text-muted-foreground"><p role="status">{ownWorkplaceRetryCopy[uiLocale][0]}</p><a href="" className="mt-2 inline-block rounded-lg border px-3 py-2">{ownWorkplaceRetryCopy[uiLocale][1]}</a></div>
+            : (workplaceContextPending||!currentVisible)&&!previewAll
             ? <div role={workplaceContextPending?"status":undefined} data-feature-hidden={!workplaceContextPending||undefined} className="m-4 rounded-2xl border p-6 text-muted-foreground">{workplaceContextPending?"LADEN…":"Deze functie is verborgen voor jouw rol of huidige context."}</div>
             : <>
                 {!currentUsable&&!previewAll&&<p className="m-3 rounded-xl border p-3 text-sm text-muted-foreground">Alleen-lezen: deze functie is zichtbaar, maar momenteel niet bruikbaar voor jouw rol.</p>}
