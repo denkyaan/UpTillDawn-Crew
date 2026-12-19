@@ -2,7 +2,8 @@ import {redirect} from 'next/navigation'
 import {getCurrentUser} from '@/lib/actions/auth'
 import {createClient} from '@/lib/supabase/crew-server'
 import {setBackstageWorkplace} from '@/lib/actions/guestlist'
-import {GuestlistEntranceClient,type GuestlistEntry} from '@/components/crew/guestlist-entrance-client'
+import {GuestlistEntranceClient} from '@/components/crew/guestlist-entrance-client'
+import {guestlistEntryList} from '@/lib/guestlist-entry-observation'
 import {BackstageArtistChecklist,type ArtistChecklistRow} from '@/components/crew/backstage-artist-checklist'
 import {GuestlistImportForm} from '@/components/crew/guestlist-import-form'
 import {GuestlistCreateForm} from '@/components/crew/guestlist-create-form'
@@ -113,11 +114,11 @@ export default async function GuestlistPage({
     settingsReads,
   ])
 
-  const guestlistLoadError=!!entriesResult?.error||!Array.isArray(entriesResult?.data)||
-    entriesResult.data.some(row=>!row||row.event_id!==selected.id)
+  const verifiedEntries=entriesResult?.error?null:guestlistEntryList(entriesResult?.data,selected.id)
+  const guestlistLoadError=verifiedEntries===null
   const backstageLoadError=!!checklistResult?.error||!Array.isArray(checklistResult?.data)||
     checklistResult.data.some(row=>!row||row.event_id!==selected.id)
-  const entries=(guestlistLoadError?[]:entriesResult!.data) as GuestlistEntry[]
+  const entries=verifiedEntries??[]
   const checklist=(backstageLoadError?[]:checklistResult!.data) as ArtistChecklistRow[]
   const artists=entries.filter(entry=>entry.entry_type==='artist').map(entry=>({
     id:entry.id,

@@ -14,6 +14,7 @@ const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),ex=Math.flo
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:ex,expires_in:3600,user:actor}
 const unavailable=(r,headers)=>r.fulfill({status:503,headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'},json:{message:'unavailable'}})
+const malformedGuestBefore=process.env.UPT_GUESTLIST_MALFORMED_ROW_BEFORE==='1'
 const workplace='ae2331f8-a3ff-4072-9805-75289af461f6'
 let site, evidence, writes=0, checks=0
 const server=createServer(async(req,res)=>{
@@ -56,6 +57,10 @@ try{
      checks++
      if(readMode==='entries-hang')return
      if(readMode==='entries-error')return unavailable(r,headers)
+     if(readMode==='entries-partial')return r.fulfill({json:[
+      {id:'693ee24d-b568-4733-adc1-abdc6488adac',event_id:event,name:'Fixture new guest',entry_type:'guest',spots_total:1,spots_checked_in:0,notes:null,source:'manual',source_document_name:null,last_checked_in_at:null,arrival_notified_at:null},
+      {id:'693ee24d-b568-4733-adc1-abdc6488adad',event_id:event,entry_type:'guest',spots_total:1,spots_checked_in:0},
+     ],headers})
     }
     if(readMode==='backstage-error'&&key==='artist_backstage_checklists')return unavailable(r,headers)
     if(readMode==='settings-error'&&key==='event_guestlist_settings')return unavailable(r,headers)
@@ -76,6 +81,14 @@ try{
    const warning=part=>page.locator('[data-guestlist-read-retry="'+part+'"]')
    const guest=page.locator('#artist-693ee24d-b568-4733-adc1-abdc6488adac')
    const zeros=page.getByText('0/0',{exact:true})
+   if(malformedGuestBefore){
+    readMode='entries-partial'
+    await page.goto(target,{waitUntil:'domcontentloaded'})
+    await page.locator('[data-app-error=true]').waitFor()
+    assert.equal(await warning('entries').count(),0)
+    console.log('REPRO incomplete same-event guest row makes entrance route unavailable',locale,mobile)
+    continue
+   }
    await page.goto(target,{waitUntil:'domcontentloaded'})
    await warning('entries').getByRole('status').waitFor()
    assert.equal(await zeros.count(),0)
@@ -89,6 +102,18 @@ try{
    assert.equal(await warning('entries').count(),0)
    assert.equal(writes,0)
    console.log('PASS unavailable guestlist is not empty and recovers on the same event',locale,mobile?'mobile':'desktop')
+
+   readMode='entries-partial'
+   await page.goto(target,{waitUntil:'domcontentloaded'})
+   await warning('entries').getByRole('status').waitFor()
+   assert.equal(await guest.count(),0)
+   assert.equal(await zeros.count(),0)
+   readMode='ok'
+   await warning('entries').getByRole('link',{name:retry,exact:true}).click()
+   await guest.waitFor()
+   assert.equal(page.url(),target)
+   assert.equal(writes,0)
+   console.log('PASS incomplete same-event rows recover without a false entrance count',locale,mobile?'mobile':'desktop')
 
    readMode='empty'
    await page.goto(target,{waitUntil:'domcontentloaded'})

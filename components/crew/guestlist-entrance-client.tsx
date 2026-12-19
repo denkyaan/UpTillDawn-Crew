@@ -7,21 +7,8 @@ import { activeUiLocale, LANGUAGE_APPLIED_EVENT, type SupportedUiLocale } from '
 import { requestTimeoutMs, type RequestClass } from '@/lib/request-timeout-policy'
 import { removeGuestlistEntry,updateGuestlistEntry } from '@/lib/actions/guestlist'
 
-export type GuestlistEntry={
-  id:string
-  event_id:string
-  name:string
-  entry_type:'artist'|'guest'
-  spots_total:number
-  spots_checked_in:number
-  notes:string|null
-  source:string
-  source_document_name:string|null
-  last_checked_in_at:string|null
-  arrival_notified_at:string|null
-}
+import {guestlistCounts as validCounts,guestlistEntryObservation,type GuestlistEntry} from '@/lib/guestlist-entry-observation'
 
-type Count = { checked: number; total: number }
 type Unconfirmed = { previous: number; expected: number; state: 'unknown' | 'unavailable' | 'same' | 'concurrent'; verified?:number }
 
 const recoveryCopy = {
@@ -42,11 +29,6 @@ const fields={
  en:['Guest name','Guest type','Number of places','Note (optional)','Search the guest list'],
  de:['Gastname','Gasttyp','Anzahl der Plätze','Notiz (optional)','Gästeliste durchsuchen'],
 } as const
-
-function validCounts(checked:unknown,total:unknown):Count|null {
-  return typeof checked==='number'&&typeof total==='number'&&Number.isInteger(checked)&&Number.isInteger(total)&&
-    total>=1&&total<=100&&checked>=0&&checked<=total ? {checked,total} : null
-}
 
 async function bounded<T>(kind:RequestClass,start:(signal:AbortSignal)=>PromiseLike<T>):Promise<T>{
   const controller=new AbortController()
@@ -107,17 +89,19 @@ export function GuestlistEntranceClient({
         }
         if(payload.eventType==='DELETE'){
           const old=payload.old as {id?:string}
-          if(old.id){track(old.id);setEntries(current=>current.filter(entry=>entry.id!==old.id))}
+          if(typeof old?.id==='string'){track(old.id);setEntries(current=>current.filter(entry=>entry.id!==old.id))}
           return
         }
-        const next=payload.new as GuestlistEntry & {is_active?:boolean}
-        if(next.event_id!==eventId||typeof next.id!=='string')return
-        if(next.is_active===false){
-          track(next.id)
-          setEntries(current=>current.filter(entry=>entry.id!==next.id))
+        const incoming=payload.new as Partial<GuestlistEntry>&{is_active?:boolean}
+        if(incoming?.event_id!==eventId||typeof incoming.id!=='string')return
+        const id=incoming.id
+        if(incoming.is_active===false){
+          track(id)
+          setEntries(current=>current.filter(entry=>entry.id!==id))
           return
         }
-        if(!validCounts(next.spots_checked_in,next.spots_total))return
+        const next=guestlistEntryObservation(incoming,eventId)
+        if(!next)return
         track(next.id)
         setEntries(current=>{
           const index=current.findIndex(entry=>entry.id===next.id)
