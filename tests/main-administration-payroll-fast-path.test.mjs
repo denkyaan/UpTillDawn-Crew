@@ -56,6 +56,7 @@ function fixture({user=roles.right,canOpen=true,locale='nl',events=[{id:eventId(
   '@/lib/administration/invoice-register-observation':{confirmInvoiceRegisterPage},
   '@/lib/administration/invoice-filter-validation':{invoiceDateRange:()=>{if(slug==='staff')throw Error('INVOICE_INITIALIZED_ON_STAFF_ROUTE');return {from:null,to:null}}},
   '@/lib/administration/inventory-discrepancy-summary':{readAdministrationInventorySummary:()=>null},
+  '@/lib/administration/inventory-material-page':{confirmInventoryMaterialPage:()=>null},
   '@/lib/administration/payroll-event-page':{confirmedPayrollEventPage},
   '@/lib/administration/artist-register-observation':{confirmedArtistRegister},
   '@/lib/list-query':{listPage},

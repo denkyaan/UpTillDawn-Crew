@@ -16,6 +16,7 @@ import {EventChoiceReadFailure} from '@/components/administration/event-choice-r
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
 import {NotificationWriteForm} from "@/components/notification-write-form"
 import {withRequestDeadline} from "@/lib/request-deadline"
+import {confirmInventoryMaterialPage} from "@/lib/administration/inventory-material-page"
 import {readAdministrationInventorySummary} from "@/lib/administration/inventory-discrepancy-summary"
 import {listPage} from "@/lib/list-query"
 import {readCompleteRowPages} from "@/lib/complete-row-pages"
@@ -407,13 +408,17 @@ export default async function AdministrationModulePage({params,searchParams,admi
   return (adminTool?adminArtistRegisterPath:'/portals/administration/modules/artists')+(search?'?'+search:'')
  }
  const artistNow=new Date().getTime()
-  const liveRecords = slug==="inventory"&&!inventoryScopeUnavailable
-    ? await (selectedEvent?supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id").eq("event_id",selectedEvent):supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id")).order("id").range(inventoryStart,inventoryStart+inventoryPageSize)
+ const liveRecords = slug==="inventory"&&!inventoryScopeUnavailable
+    ? await withRequestDeadline(6_000,signal=>(selectedEvent?supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id").eq("event_id",selectedEvent):supabase.from("inventory_items").select("id,name,missing_quantity,damaged_quantity,event_id"))
+     .order("id").range(inventoryStart,inventoryStart+inventoryPageSize).retry(false).abortSignal(signal)).catch(()=>({data:null,error:true}))
     : null
- const visibleInventoryRows=liveRecords?.data?.slice(0,inventoryPageSize)??[]
+ const confirmedInventoryRows=liveRecords&&!liveRecords.error
+  ?confirmInventoryMaterialPage(liveRecords.data,selectedEvent,inventoryPageSize+1):null
+ const visibleInventoryRows=confirmedInventoryRows?.slice(0,inventoryPageSize)??[]
  const inventoryEventIds=[...new Set(visibleInventoryRows.flatMap(record=>record.event_id?[record.event_id]:[]))]
  const inventoryEvents=inventoryEventIds.length
-  ? await supabase.from("events").select("id,name").in("id",inventoryEventIds)
+  ? await withRequestDeadline(2_500,signal=>supabase.from("events").select("id,name").in("id",inventoryEventIds).retry(false).abortSignal(signal))
+   .catch(()=>({data:null,error:true}))
   : null
  const inventoryEventNames=new Map([...inventoryEventChoices,...(inventoryEvents?.data??[])].map(event=>[event.id,event.name]))
  const inventorySummaryResponse=await inventorySummaryRequest
@@ -670,7 +675,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
     {inventoryEventChoices.map(event=><Link prefetch={false} key={event.id} href={`${inventoryPath}?event=${encodeURIComponent(event.id)}`} aria-current={selectedEvent===event.id?"page":undefined} className={`rounded-lg border px-3 py-2 text-sm ${selectedEvent===event.id?"border-violet-500 font-semibold":"hover:border-violet-400"}`}>{event.name}</Link>)}
    </div>
   </section>}
-  {slug==="inventory"&&!inventoryScopeUnavailable&&!inventorySummary&&!liveRecords?.error&&<div data-inventory-summary-unavailable data-no-translate className="space-y-2 rounded-xl border p-3 text-sm text-muted-foreground"><p role="status">{({nl:"Afwijkingstotalen zijn tijdelijk niet beschikbaar. De materialenlijst blijft bruikbaar.",fr:"Les totaux des écarts sont temporairement indisponibles. La liste reste accessible.",en:"Discrepancy totals are temporarily unavailable. The item list remains available.",de:"Abweichungssummen sind vorübergehend nicht verfügbar. Die Artikelliste bleibt verfügbar."} as const)[locale]}</p><a href="" className="font-semibold underline">{({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]}</a></div>}
+  {slug==="inventory"&&!inventoryScopeUnavailable&&!inventorySummary&&confirmedInventoryRows!==null&&<div data-inventory-summary-unavailable data-no-translate className="space-y-2 rounded-xl border p-3 text-sm text-muted-foreground"><p role="status">{({nl:"Afwijkingstotalen zijn tijdelijk niet beschikbaar. De materialenlijst blijft bruikbaar.",fr:"Les totaux des écarts sont temporairement indisponibles. La liste reste accessible.",en:"Discrepancy totals are temporarily unavailable. The item list remains available.",de:"Abweichungssummen sind vorübergehend nicht verfügbar. Die Artikelliste bleibt verfügbar."} as const)[locale]}</p><a href="" className="font-semibold underline">{({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]}</a></div>}
   {slug==="inventory"&&!!inventorySummary?.groups.length&&<section className="rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Afwijkingen per evenement",fr:"Écarts par événement",en:"Discrepancies by event",de:"Abweichungen pro Veranstaltung"} as const)[locale]}</h2>
    <div className="mt-3 space-y-2">{inventorySummary.groups.map(group=><div key={group.eventId??"__unassigned__"} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
@@ -680,15 +685,17 @@ export default async function AdministrationModulePage({params,searchParams,admi
   </section>}
   {liveRecords&&<section id="administration-live-records" className="scroll-mt-24 rounded-2xl border bg-card p-5">
    <h2 className="text-lg font-semibold">{({nl:"Actuele gegevens",fr:"Données actuelles",en:"Live records",de:"Aktuelle Daten"} as const)[locale]}</h2>
-   {liveRecords.error?<p className="mt-3 text-sm text-muted-foreground">{({nl:"Gegevens niet beschikbaar voor deze gebruiker.",fr:"Données indisponibles pour cet utilisateur.",en:"Records unavailable for this user.",de:"Daten für diesen Benutzer nicht verfügbar."} as const)[locale]}</p>
-    :!liveRecords.data?.length?<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen records gevonden.",fr:"Aucun enregistrement trouvé.",en:"No records found.",de:"Keine Einträge gefunden."} as const)[locale]}</p>
-    :<div className="mt-3 space-y-2">{visibleInventoryRows.map((record,index)=><div key={String(record.id??index)} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"><span className="min-w-0 truncate font-medium">{String(record.name ?? record.id)}{slug==="inventory"&&"event_id" in record&&record.event_id&&<span className="block text-xs font-normal text-muted-foreground">{({nl:"Evenement",fr:"Événement",en:"Event",de:"Veranstaltung"} as const)[locale]}: {inventoryEvents?.error ? ({nl:"Evenementgegevens niet beschikbaar",fr:"Données événement indisponibles",en:"Event details unavailable",de:"Veranstaltungsdaten nicht verfügbar"} as const)[locale] : inventoryEventNames.get(record.event_id)??({nl:"Onbekend evenement",fr:"Événement inconnu",en:"Unknown event",de:"Unbekannte Veranstaltung"} as const)[locale]}</span>}</span><span className="shrink-0 text-xs text-muted-foreground">{slug==="inventory" ? `${({nl:"Ontbreekt",fr:"Manquant",en:"Missing",de:"Fehlt"} as const)[locale]}: ${"missing_quantity" in record ? record.missing_quantity ?? 0 : 0} · ${({nl:"Beschadigd",fr:"Endommagé",en:"Damaged",de:"Beschädigt"} as const)[locale]}: ${"damaged_quantity" in record ? record.damaged_quantity ?? 0 : 0}` : String("status" in record ? record.status ?? "—" : "—")}</span></div>)}</div>}
+   {confirmedInventoryRows===null?<div className="mt-3 space-y-2 text-sm text-muted-foreground" data-no-translate data-inventory-records-unavailable>
+    <p role="alert">{ui[locale].notAvailable}</p><a href="" className="font-semibold underline">{({nl:"Opnieuw proberen",fr:"Réessayer",en:"Try again",de:"Erneut versuchen"} as const)[locale]}</a>
+   </div>
+    :!confirmedInventoryRows.length?<p className="mt-3 text-sm text-muted-foreground">{({nl:"Geen records gevonden.",fr:"Aucun enregistrement trouvé.",en:"No records found.",de:"Keine Einträge gefunden."} as const)[locale]}</p>
+    :<div className="mt-3 space-y-2">{visibleInventoryRows.map((record,index)=><div key={String(record.id??index)} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"><span className="min-w-0 truncate font-medium">{String(record.name ?? record.id)}{slug==="inventory"&&"event_id" in record&&record.event_id&&<span className="block text-xs font-normal text-muted-foreground">{({nl:"Evenement",fr:"Événement",en:"Event",de:"Veranstaltung"} as const)[locale]}: {inventoryEventNames.get(record.event_id)??(inventoryEvents?.error?({nl:"Evenementgegevens niet beschikbaar",fr:"Données événement indisponibles",en:"Event details unavailable",de:"Veranstaltungsdaten nicht verfügbar"} as const)[locale]:({nl:"Onbekend evenement",fr:"Événement inconnu",en:"Unknown event",de:"Unbekannte Veranstaltung"} as const)[locale])}</span>}</span><span className="shrink-0 text-xs text-muted-foreground">{slug==="inventory" ? `${({nl:"Ontbreekt",fr:"Manquant",en:"Missing",de:"Fehlt"} as const)[locale]}: ${"missing_quantity" in record ? record.missing_quantity ?? 0 : 0} · ${({nl:"Beschadigd",fr:"Endommagé",en:"Damaged",de:"Beschädigt"} as const)[locale]}: ${"damaged_quantity" in record ? record.damaged_quantity ?? 0 : 0}` : String("status" in record ? record.status ?? "—" : "—")}</span></div>)}</div>}
   </section>}
-  {slug==="inventory"&&liveRecords&&!liveRecords.error&&<nav data-no-translate aria-label={({nl:"Inventarispagina's",fr:"Pages d’inventaire",en:"Inventory pages",de:"Inventarseiten"} as const)[locale]} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm">
+  {slug==="inventory"&&confirmedInventoryRows!==null&&<nav data-no-translate aria-label={({nl:"Inventarispagina's",fr:"Pages d’inventaire",en:"Inventory pages",de:"Inventarseiten"} as const)[locale]} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm">
    <span>{({nl:"Pagina",fr:"Page",en:"Page",de:"Seite"} as const)[locale]} {inventoryPage}{inventorySummary?` · ${inventorySummary.totalItems} ${({nl:"materialen",fr:"articles",en:"items",de:"Artikel"} as const)[locale]}`:""}</span>
    <div className="flex gap-2">
     {inventoryPage>1&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage-1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Vorige",fr:"Précédente",en:"Previous",de:"Zurück"} as const)[locale]}</Link>}
-    {(inventorySummary?BigInt(inventoryPage*inventoryPageSize)<BigInt(inventorySummary.totalItems):(liveRecords.data?.length??0)>inventoryPageSize)&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Volgende",fr:"Suivante",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
+    {(inventorySummary?BigInt(inventoryPage*inventoryPageSize)<BigInt(inventorySummary.totalItems):confirmedInventoryRows.length>inventoryPageSize)&&<Link prefetch={false} className="rounded-lg border px-3 py-2" href={`${inventoryPath}?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:""}`}>{({nl:"Volgende",fr:"Suivante",en:"Next",de:"Weiter"} as const)[locale]}</Link>}
    </div>
   </nav>}
  </main>
