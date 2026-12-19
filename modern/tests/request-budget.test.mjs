@@ -107,3 +107,26 @@ test('a late transport rejection frees the slot but does not replace the abort r
  }
  assert.deepEqual(readBudgetStatus(),{active:0,queued:0})
 })
+
+test('a synchronous loader failure frees exactly one slot and preserves the queued read order',async()=>{
+ const holding=deferred()
+ const hold=[0,1,2].map(()=>withReadBudget(new AbortController().signal,()=>holding.promise))
+ const starts=[]
+ const read=(n,load)=>withReadBudget(new AbortController().signal,()=>{
+  starts.push(n)
+  return load()
+ })
+ const failure=read(0,()=>{throw new Error('invalid local loader input')})
+ const recovered=read(1,()=>Promise.resolve('confirmed'))
+ try{
+  const rejected=assert.rejects(failure,{message:'invalid local loader input'})
+  await tick()
+  assert.deepEqual(readBudgetStatus(),{active:3,queued:2})
+  assert.deepEqual(starts,[])
+  holding.resolve('transport finished')
+  await rejected
+  assert.equal(await recovered,'confirmed')
+  assert.deepEqual(starts,[0,1])
+ }finally{holding.resolve();await Promise.allSettled([...hold,failure,recovered]);await tick()}
+ assert.deepEqual(readBudgetStatus(),{active:0,queued:0})
+})

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {loadPersonnelDirectoryPhotos,readPersonnelDirectory} from '../lib/crew/personnel-directory-read.ts'
+import {loadPersonnelDirectoryPhotos,readPersonnelDirectory,readPersonnelDirectoryPages} from '../lib/crew/personnel-directory-read.ts'
 import {readPersonnelRolePages,readPersonnelRoleSnapshots} from '../lib/crew/personnel-approval-role-read.ts'
 
 test('one stalled personnel read is unavailable while completed reads remain usable',async t=>{
@@ -76,4 +76,35 @@ test('approvals abort a sibling read after a failed role lookup and ignore a lat
   new Promise(()=>{sibling=signal}),
  ])),null)
  assert.equal(sibling.aborted,true)
+})
+
+test('directory returns complete counted pages, never a partial or unowned result',async()=>{
+ const rows=Array.from({length:501},(_,i)=>({id:String(i),user_id:'fixture-user'}))
+ const calls=[]
+ const complete=await readPersonnelDirectoryPages(async(from,to,signal)=>{
+  calls.push([from,to]);assert.equal(signal.aborted,false)
+  return {data:rows.slice(from,to+1),count:501,error:null}
+ })
+ assert.deepEqual(complete,{data:rows,error:null})
+ assert.deepEqual(calls,[[0,499],[500,999]])
+ for(const last of [[],[{id:'500',user_id:''}],[rows[0]]]){
+  const rejected=await readPersonnelDirectoryPages(async from=>({data:from===0?rows.slice(0,500):last,count:501,error:null}))
+  assert.deepEqual(rejected,{data:null,error:true})
+ }
+})
+
+test('directory deadline discards late first page without requesting a second page',async t=>{
+ const set=globalThis.setTimeout
+ t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>set(fn,ms===6500?12:ms,...args))
+ let late,stop,calls=0
+ const pending=readPersonnelDirectoryPages((from,to,signal)=>{
+  calls++;stop=signal;assert.deepEqual([from,to],[0,499])
+  return new Promise(resolve=>{late=resolve})
+ })
+ assert.deepEqual(await pending,{data:null,error:true})
+ assert.equal(stop.aborted,true)
+ late({data:Array.from({length:500},(_,id)=>({id:String(id),user_id:'fixture-user'})),count:501,error:null})
+ await Promise.resolve()
+ await Promise.resolve()
+ assert.equal(calls,1)
 })

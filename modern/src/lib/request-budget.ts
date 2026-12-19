@@ -46,12 +46,7 @@ export function withReadBudget<T>(signal:AbortSignal,execute:()=>Promise<T>):Pro
   }
   const item:Waiter={
    signal,cancel,run:()=>{
-    if(signal.aborted){
-     active--
-     cancel()
-     drain()
-     return
-    }
+    // drain checks the signal immediately before reserving this slot.
     started=true
     void Promise.resolve().then(()=>{
      if(signal.aborted)throw aborted()

@@ -1,6 +1,6 @@
 
 import {operationalClock} from '@/lib/events/operational-clock'
-import {loadPersonnelDirectoryPhotos,readPersonnelDirectory} from '@/lib/crew/personnel-directory-read'
+import {loadPersonnelDirectoryPhotos,readPersonnelDirectory,readPersonnelDirectoryPages} from '@/lib/crew/personnel-directory-read'
 import Image from 'next/image'
 import { createClient } from '@/lib/supabase/crew-server'
 import { redirect } from 'next/navigation'
@@ -43,16 +43,19 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
     </main>
   }
 
+  const directoryNow=new Date().toISOString()
   const [{data,error},{data:shiftRows,error:shiftError},{data:taskRows,error:taskError},{data:portalAssignments,error:portalError}]=await Promise.all([
     readPersonnelDirectory(signal=>s.rpc('upt_admin_personnel_details_v2').retry(false).abortSignal(signal)),
-    readPersonnelDirectory(signal=>s.from('shifts')
-      .select('id,user_id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status,response_status,events(name),workplaces(name)')
+    readPersonnelDirectoryPages((from,to,signal)=>s.from('shifts')
+      .select('id,user_id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status,response_status,events(name),workplaces(name)',{count:'exact'})
       .neq('status','cancelled')
-      .gte('scheduled_end',new Date().toISOString())
-      .order('scheduled_start')
-      .limit(1000).retry(false).abortSignal(signal)),
-    readPersonnelDirectory(signal=>s.from('task_assignments').select('id,user_id,status').neq('status','COMPLETED').limit(2000).retry(false).abortSignal(signal)),
-    readPersonnelDirectory(signal=>s.from('portal_role_assignments').select('user_id,portal,role,approved,revoked_at').limit(5000).retry(false).abortSignal(signal)),
+      .gte('scheduled_end',directoryNow)
+      .order('scheduled_start').order('id').range(from,to).retry(false).abortSignal(signal)),
+    readPersonnelDirectoryPages((from,to,signal)=>s.from('task_assignments').select('id,user_id,status',{count:'exact'})
+      .neq('status','COMPLETED').order('id').range(from,to).retry(false).abortSignal(signal)),
+    readPersonnelDirectoryPages((from,to,signal)=>s.from('portal_role_assignments')
+      .select('id,user_id,portal,role,approved,revoked_at',{count:'exact'})
+      .order('id').range(from,to).retry(false).abortSignal(signal)),
   ])
   if(error||!Array.isArray(data))return <main className="mx-auto max-w-7xl space-y-4 p-4 md:p-8" data-no-translate><h1 className="text-3xl font-black">{t.heading}</h1><div className="space-y-2 rounded-xl border p-4"><p role="alert">{t.adminError}</p>{retryLink}</div></main>
   const shiftsLoaded=!shiftError&&Array.isArray(shiftRows)

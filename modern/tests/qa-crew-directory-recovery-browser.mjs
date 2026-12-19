@@ -6,7 +6,8 @@ import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const approvalsOnly=process.env.UPT_PERSONNEL_APPROVALS_ONLY==='1'
-const port=approvalsOnly?0:55446, database='http://127.0.0.1:54321'
+const beforePages=process.env.UPT_CREW_PAGES_BEFORE==='1',pagesOnly=beforePages||process.env.UPT_CREW_PAGES_ONLY==='1'
+const port=approvalsOnly||pagesOnly?0:55446, database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4'
@@ -47,13 +48,13 @@ const copy={
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,words] of Object.entries(copy))for(const mobile of [false,true]){
+ for(const [locale,words] of (beforePages?Object.entries(copy).slice(0,1):Object.entries(copy)))for(const mobile of (beforePages?[false]:[false,true])){
  const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
   let stage='',isAdmin=false,writes=0,localActionAttempts=0
-  const requests=[]
+  const requests=[],directoryOffsets=[]
   if(deadlineOnly||approvalsOnly)await ctx.addInitScript(()=>{
    const original=globalThis.setTimeout
    globalThis.setTimeout=(fn,ms,...args)=>original(fn,ms===6500||ms===1200||ms===8000?220:ms,...args)
@@ -81,6 +82,17 @@ try{
     key==='upt_is_admin'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null},...(approvalsOnly?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:[]) ]:
     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
     key==='upt_admin_personnel_details_v2'?[stage==='stall:photo'?{...colleague,profile_photo_url:'fixture.png'}:colleague,blockedColleague,stage==='stall:photo'?{...pendingColleague,profile_photo_url:'pending-fixture.png'}:pendingColleague]:key==='upt_crew_directory'?[colleague]:[]
+   if(['shifts','task_assignments','portal_role_assignments'].includes(key)&&!approvalsOnly){
+    const from=Number(loc.searchParams.get('offset')||0),limit=Math.min(500,Number(loc.searchParams.get('limit')||500))
+    directoryOffsets.push([key,from])
+    const full=stage==='full-pages'||stage==='partial-task-page'
+    const rows=full?Array.from({length:501},(_,n)=>({id:String(n),user_id:key==='portal_role_assignments'&&n<500?'other-fixture-'+n:colleague.id,
+     role:'administrative_staff',portal:'administration',approved:true,revoked_at:null,status:'PENDING',role_name:'Fixture shift',
+     scheduled_start:'2034-01-02T10:00:00Z',scheduled_end:'2034-01-02T12:00:00Z',events:{name:'Fixture event'},workplaces:{name:'Fixture workplace'}})):[]
+    const data=stage==='partial-task-page'&&key==='task_assignments'&&from>0?[]:rows.slice(from,from+limit)
+    return r.fulfill({status:200,json:data,headers:{...headers,'content-range':(data.length?`${from}-${from+data.length-1}`:'*')+'/'+rows.length,
+     'access-control-expose-headers':'Content-Range, Retry-After'}})
+   }
    if(approvalsOnly&&['portal_role_assignments','upt_organization_leadership','upt_personnel_role_slots'].includes(key)){
     return r.fulfill({status:200,json,headers:{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range, Retry-After'}})
    }
@@ -91,6 +103,35 @@ try{
   const [staffError,adminError,retryLabel,active,shiftsUnknown,tasksUnknown,portalsUnknown,shifts,tasks,reason]=words
   const retry=page.getByRole('link',{name:retryLabel,exact:true})
   const card=page.locator('article').filter({has:page.getByRole('heading',{name:colleague.full_name,exact:true})})
+  if(pagesOnly||(!approvalsOnly&&!deadlineOnly&&locale==='nl'&&!mobile)){
+   isAdmin=true;stage='full-pages';directoryOffsets.length=0
+   await evidence?.start(page)
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   if(beforePages){
+    await card.getByText('500 '+tasks,{exact:true}).waitFor()
+    assert.equal(await card.getByText('501 '+tasks,{exact:true}).count(),0)
+    console.log('Reproduced capped task list appearing as the complete personnel count')
+    continue
+   }
+   await card.getByText('501 '+tasks,{exact:true}).waitFor()
+   await card.getByText('501 '+shifts,{exact:true}).waitFor()
+   for(const table of ['shifts','task_assignments','portal_role_assignments'])
+    assert.deepEqual(directoryOffsets.filter(([name])=>name===table).map(([,from])=>from),[0,500])
+   stage='partial-task-page'
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   await card.getByText(tasksUnknown,{exact:true}).waitFor()
+   await card.getByText('501 '+shifts,{exact:true}).waitFor()
+   assert.equal(await card.getByText('500 '+tasks,{exact:true}).count(),0)
+   stage='full-pages'
+   await (mobile?retry.tap():retry.click())
+   await card.getByText('501 '+tasks,{exact:true}).waitFor()
+   assert.equal(page.url(),url)
+   assert.equal(writes,0)
+   console.log('PASS personnel shifts, tasks and roles use complete paginated data',locale,mobile?'mobile':'desktop')
+   if(pagesOnly){await evidence?.finish(page);continue}
+   await evidence?.finish(page)
+   stage=''
+  }
   if(approvalsOnly){
    const approvalError={nl:'Accountaanvragen konden niet worden geladen.',fr:'Les demandes de compte n’ont pas pu être chargées.',en:'Account requests could not be loaded.',de:'Kontoanträge konnten nicht geladen werden.'}[locale]
    const directoryError={nl:'De personeelslijst kon niet worden geladen.',fr:'Impossible de charger le personnel.',en:'Could not load staff directory.',de:'Das Personalverzeichnis konnte nicht geladen werden.'}[locale]
