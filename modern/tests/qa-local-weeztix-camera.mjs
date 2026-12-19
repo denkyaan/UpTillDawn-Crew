@@ -73,6 +73,8 @@ const matrices={
   "00000000000000000000000000000"
  ]
 }
+// Encoded static fixture: DEMO? is a QR code but not an entrance ticket.
+const invalidMatrix=["00000000000000000000000000000", "00000000000000000000000000000", "00000000000000000000000000000", "00000000000000000000000000000", "00001111111001011011111110000", "00001000001001110010000010000", "00001011101011011010111010000", "00001011101001010010111010000", "00001011101000101010111010000", "00001000001000001010000010000", "00001111111010101011111110000", "00000000000011011000000000000", "00001110111111110110001000000", "00000011000001100010000100000", "00000101011101001000111110000", "00000011100001000010000100000", "00000011001001101010101110000", "00000000000011110101001100000", "00001111111011010111011110000", "00001000001011011101100000000", "00001011101010110111001110000", "00001011101000100011001100000", "00001011101011101000110010000", "00001000001010000010110100000", "00001111111010001011010110000", "00000000000000000000000000000", "00000000000000000000000000000", "00000000000000000000000000000", "00000000000000000000000000000"]
 const nativeManual=process.env.UPT_WEEZTIX_MANUAL_ONLY==='native'
 const scanPath=nativeManual?"/api/v1/tickets/weeztix/scan":"/api/weeztix/scan"
 let bundle
@@ -126,7 +128,9 @@ try{
   import React from "react"
   import {createRoot} from "react-dom/client"
   ${nativeManual?'import Scanner from "./modern/src/components/weeztix-scanner"':'import {WeeztixScannerPanel as Scanner} from "./components/crew/weeztix-scanner-panel"'}
-  createRoot(document.querySelector("#root")).render(React.createElement(Scanner,${JSON.stringify({eventName:"Synthetic entrance",eventId,workplaceId})}))
+  const ui=createRoot(document.querySelector("#root"))
+  window.qaUnmount=()=>ui.unmount()
+  ui.render(React.createElement(Scanner,${JSON.stringify({eventName:"Synthetic entrance",eventId,workplaceId})}))
  `,resolveDir:root,loader:"tsx"},alias:{"@":root,...(nativeManual?{react:resolve(root,"node_modules/react"),"react-dom":resolve(root,"node_modules/react-dom")}: {})},nodePaths:[resolve(root,"modern/node_modules")],
   define:nativeManual?Object.fromEntries(Object.entries({VITE_MIGRATION_ALLOW_WRITES:"true",VITE_MIGRATION_SCANNING_ENABLED:"true",
    VITE_SUPABASE_URL:"http://127.0.0.1:54321",VITE_SUPABASE_ANON_KEY:"sb_publishable_loopback_only"}).map(([k,v])=>["import.meta.env."+k,JSON.stringify(v)])):undefined,
@@ -174,6 +178,15 @@ try{
   })
   await page.addInitScript(({matrices,first})=>{
    window.qaCode=first
+   const read=CanvasRenderingContext2D.prototype.getImageData
+   CanvasRenderingContext2D.prototype.getImageData=function(...args){
+    if(window.qaDropFrame){
+     window.qaDropFrame=false
+     window.qaDropped=(window.qaDropped||0)+1
+     throw new DOMException("Synthetic unavailable frame","InvalidStateError")
+    }
+    return read.apply(this,args)
+   }
    Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async()=>{
     if(window.qaDenyCamera)throw new DOMException("Test permission denied","NotAllowedError")
     const canvas=document.createElement("canvas")
@@ -191,7 +204,7 @@ try{
     }
     paint();return stream
    }})
-  },{matrices,first})
+  },{matrices:{...matrices,invalid:invalidMatrix},first})
   await page.goto(origin+"/?locale="+locale)
   if(!manualOnly){
   if(!before){
@@ -230,6 +243,10 @@ try{
    continue
   }
   await page.getByText(accepted,{exact:true}).waitFor({state:"hidden"})
+  await page.evaluate(()=>{window.qaCode="invalid";window.qaDropFrame=true})
+  await page.getByText(invalid,{exact:true}).waitFor()
+  assert.equal(await page.evaluate(()=>window.qaDropped),1)
+  assert.equal(posted.length,1,"an unrelated QR or a missing frame must not submit a ticket")
   await page.evaluate(code=>{window.qaCode=code},first)
   await page.waitForTimeout(350)
   assert.equal(await page.getByText(accepted,{exact:true}).count(),0)
@@ -294,6 +311,15 @@ try{
   await textbox.fill(manualThird)
   await page.getByText(accepted,{exact:true}).waitFor({state:"hidden"})
   assert.equal(await textbox.inputValue(),manualThird)
+  if(!manualOnly){
+   await page.evaluate(()=>{window.qaCode=""})
+   await page.getByRole("button",{name:start,exact:true}).click()
+   await page.getByRole("button",{name:stop,exact:true}).waitFor()
+   assert.equal(await page.evaluate(()=>window.qaTrack.readyState),"live")
+   await page.evaluate(()=>window.qaUnmount())
+   assert.equal(await page.evaluate(()=>window.qaTrack.readyState),"ended","leaving an active scanner must release the camera")
+   assert.deepEqual(posted.map(row=>row.barcode),[manualFirst,manualNext])
+  }
   assert.deepEqual(pageErrors,[])
   await coverage?.finish(page)
   await context.close()

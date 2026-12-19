@@ -1074,27 +1074,22 @@ var EMAIL_OTP_TYPES = /* @__PURE__ */ new Set([
 ]);
 async function GET(request) {
   const params = request.nextUrl.searchParams;
-  const supabase = await createClient();
   const code = params.get("code");
   const tokenHash = params.get("token_hash");
   const rawType = params.get("type");
   const type = rawType && EMAIL_OTP_TYPES.has(rawType) ? rawType : null;
-  let error = params.get("error");
-  if (!error && code) {
-    ;
-    ({ error } = await supabase.auth.exchangeCodeForSession(code));
-  } else if (!error && tokenHash && type) {
-    ;
-    ({ error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type }));
-  } else {
-    error = true;
-  }
   const requested = safeAuthReturnPath(params.get("next"), request.nextUrl.origin);
   const isRecovery = type === "recovery" || params.get("next") === "/auth/reset-password";
-  if (error) {
+  const invalidLink = () => {
     const target = isRecovery ? "/forgot-password?error=invalid_or_expired" : "/verify-email?error=De%20link%20is%20ongeldig%20of%20verlopen.";
     return NextResponse4.redirect(new URL(target, request.nextUrl.origin));
-  }
+  };
+  if (params.has("error") || !code && !(tokenHash && type))
+    return invalidLink();
+  const supabase = await createClient();
+  const result = code ? await supabase.auth.exchangeCodeForSession(code) : tokenHash && type ? await supabase.auth.verifyOtp({ token_hash: tokenHash, type }) : null;
+  if (result?.error !== null)
+    return invalidLink();
   if (isRecovery) {
     return NextResponse4.redirect(new URL("/auth/reset-password", request.nextUrl.origin));
   }

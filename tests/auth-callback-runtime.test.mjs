@@ -6,7 +6,7 @@ const source=new URL('../app/auth/callback/route.ts',import.meta.url).href
 const hook=registerHooks({resolve(id,ctx,next){
  if(ctx.parentURL===source){
   if(id==='next/server')return next('next/server.js',ctx)
-  if(id==='@/lib/supabase/crew-server')return {url:'data:text/javascript,export const createClient=async()=>globalThis.__callbackFixture',shortCircuit:true}
+  if(id==='@/lib/supabase/crew-server')return {url:'data:text/javascript,export const createClient=async()=>{if(globalThis.__callbackOffline)throw Error("fixture server client unavailable"); return globalThis.__callbackFixture}',shortCircuit:true}
   if(id.startsWith('@/lib/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
  }
  return next(id,ctx)
@@ -85,4 +85,21 @@ test('an incomplete profile response does not break the post-confirmation screen
   assert.equal(target.pathname,'/pending-approval')
   assert.deepEqual(calls.map(c=>c[0]),['verify','user','upt_current_profile'])
  }
+})
+
+test('invalid or incomplete email links give a usable retry destination even when authentication is unavailable',async()=>{
+ globalThis.__callbackOffline=true
+ try{
+  for(const [query,path] of [
+   ['','/verify-email'],
+   ['token_hash=fixture&type=unknown','/verify-email'],
+   ['error=access_denied&type=recovery','/forgot-password'],
+   ['error=&code=fictional-recovery-code&next=%2Fauth%2Freset-password','/forgot-password'],
+  ]){
+   const {target,calls}=await request(query)
+   assert.equal(target.pathname,path)
+   assert.ok(target.searchParams.get('error'))
+   assert.deepEqual(calls,[])
+  }
+ }finally{delete globalThis.__callbackOffline}
 })

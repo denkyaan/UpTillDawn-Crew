@@ -14,7 +14,6 @@ const EMAIL_OTP_TYPES = new Set<EmailOtpType>([
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams
-  const supabase = await createClient()
   const code = params.get('code')
   const tokenHash = params.get('token_hash')
   const rawType = params.get('type')
@@ -22,25 +21,23 @@ export async function GET(request: NextRequest) {
     ? rawType as EmailOtpType
     : null
 
-  let error: unknown = params.get('error')
-
-  if (!error && code) {
-    ;({ error } = await supabase.auth.exchangeCodeForSession(code))
-  } else if (!error && tokenHash && type) {
-    ;({ error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type }))
-  } else {
-    error = true
-  }
-
   const requested = safeAuthReturnPath(params.get('next'), request.nextUrl.origin)
   const isRecovery = type === 'recovery' || params.get('next') === '/auth/reset-password'
-
-  if (error) {
+  const invalidLink = () => {
     const target = isRecovery
       ? '/forgot-password?error=invalid_or_expired'
       : '/verify-email?error=De%20link%20is%20ongeldig%20of%20verlopen.'
     return NextResponse.redirect(new URL(target, request.nextUrl.origin))
   }
+  // An incomplete link cannot be used; its retry screen does not depend on
+  // creating a session client or contacting the authentication service.
+  if (params.has('error') || (!code && !(tokenHash && type))) return invalidLink()
+
+  const supabase = await createClient()
+  const result = code
+    ? await supabase.auth.exchangeCodeForSession(code)
+    : tokenHash && type ? await supabase.auth.verifyOtp({ token_hash: tokenHash, type }) : null
+  if (result?.error !== null) return invalidLink()
 
   if (isRecovery) {
     return NextResponse.redirect(new URL('/auth/reset-password', request.nextUrl.origin))

@@ -49,6 +49,25 @@ test('native authentication compiles the original bounded routes without a Next 
  const callback=await nativeOriginalAuth(new Request(origin+'/auth/callback?error=denied'),binding,key)
  assert.equal(callback.status,307);assert.match(callback.headers.get('location'),/\/verify-email\?/)
 })
+test('native invalid email links remain on the matching recovery flow without a network or cookie write',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('an incomplete link needs no authentication request'))
+ for(const [suffix,pathname] of [
+  ['', '/verify-email'],
+  ['?token_hash=fixture&type=unknown', '/verify-email'],
+  ['?error=denied&type=recovery', '/forgot-password'],
+  ['?error=&code=fictional-recovery-code&next=%2Fauth%2Freset-password', '/forgot-password'],
+ ]){
+  const result=await nativeOriginalAuth(new Request(origin+'/auth/callback'+suffix),binding,key)
+  assert.equal(result.status,307)
+  const target=new URL(result.headers.get('location'))
+  assert.equal(target.origin,origin)
+  assert.equal(target.pathname,pathname)
+  assert.ok(target.searchParams.get('error'))
+  assert.equal(result.headers.get('set-cookie'),null)
+ }
+ assert.equal(network.mock.callCount(),0)
+})
+
 test('private auth configuration excludes DB/production/provider/deployment authority and rejects the wrong project',()=>{
  const config=mainAuthRuntimeConfiguration({RESEND_API_KEY:'synthetic-private-mail-value',SUPABASE_SERVICE_ROLE_KEY:'not-allowed',CLOUDFLARE_API_TOKEN:'not-allowed',UPT_INTEGRATION_ENCRYPTION_KEY:'not-allowed'})
  assert.deepEqual(Object.keys(config.values),['RESEND_API_KEY'])
