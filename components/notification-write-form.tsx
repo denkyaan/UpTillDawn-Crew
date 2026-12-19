@@ -19,11 +19,20 @@ export function NotificationWriteForm({action,locale,children,className,label}:{
  label?:string
 }){
  const [unconfirmed,setUnconfirmed]=useState(false)
+ const submission=useRef<'ready'|'pending'|'unconfirmed'>('ready')
  const retryLink=useRef<HTMLAnchorElement>(null)
  useEffect(()=>{if(unconfirmed)retryLink.current?.focus()},[unconfirmed])
  async function apply(data:FormData){
-  if(unconfirmed)return
-  try{await action(data)}catch{setUnconfirmed(true)}
+  // React's pending fieldset is visual feedback, not a synchronous submit guard.
+  if(submission.current!=='ready')return
+  submission.current='pending'
+  try{
+   await action(data)
+   submission.current='ready'
+  }catch{
+   submission.current='unconfirmed'
+   setUnconfirmed(true)
+  }
  }
 
  return <form action={apply} className={className} aria-label={label}>
