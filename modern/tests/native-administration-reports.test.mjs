@@ -108,6 +108,17 @@ test("provider reconciliation report and BOTH CSV variants retain source outputs
   }else assert.deepEqual(await response.json(),{report:expected,transactionCount:1,eventPayRecordedCoverage:[]})
  }
 })
+test("provider reports never export malformed enum or calendar receipts",async()=>{
+ for(const patch of [{category:["tickets"]},{status:["paid"]},{occurred_at:"2026-02-31T12:00:00Z"}]){
+  for(const query of ["","?export=net","?export=exceptions"]){
+   const f=dbFixture({paymentsResult:[{...payments[0],...patch}]})
+   const response=await administrationReportResponse(f.db,"provider-transactions",origin+query)
+   assert.equal(response.status,503,JSON.stringify(patch)+query)
+   assert.equal(response.headers.get("content-disposition"),null)
+   assert.deepEqual(await response.json(),{error:"invalid_reconciliation_data"})
+  }
+ }
+})
 test("EventPay import freshness respects signed report scope; no extra or live provider read",async()=>{
  const one={...payments[0],provider:"eventpay",category:"topups",imported_at:"2026-11-23T12:34:56.123456+00:00"}
  const f=dbFixture({paymentsResult:[one]})

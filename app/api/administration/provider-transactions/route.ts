@@ -12,7 +12,7 @@ const dbClient=(db:unknown)=>db as SupabaseClient
 
 /** Only authenticated Administration reads may see transaction references and exceptions. */
 export async function GET(request:Request){
- const access=await administrationAccess()
+ const access=await administrationAccess(request.signal)
  if(!access.ok)return reply({error:'access_denied'},access.status)
  const format=new URL(request.url).searchParams.get('export')
  if(format!==null&&!['net','exceptions'].includes(format))return reply({error:'invalid_export'},400)
@@ -35,7 +35,7 @@ export async function GET(request:Request){
 /** All-or-nothing import. No invoice, payout, cash or inventory mutation is performed. */
 export async function POST(request:Request){
  if(!sameOrigin(request))return reply({error:'forbidden'},403)
- const access=await administrationAccess()
+ const access=await administrationAccess(request.signal)
  if(!access.ok)return reply({error:'access_denied'},access.status)
  const result=await confirmedProviderTransactionImport(access.db as unknown as ImportClient,request)
  return reply(result.body,result.status)

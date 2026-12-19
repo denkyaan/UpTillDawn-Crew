@@ -84,6 +84,33 @@ test('an incomplete business-integration permission reply is not a confirmed ref
  }
 })
 
+test('Administration API distinguishes confirmed denial from an unavailable permission receipt',async t=>{
+ for(const [data,expected] of [[false,denied],[null,unavailable],['false',unavailable],[[],unavailable]]){
+  const calls=fixture(t,{upt_can_manage_administration:{data,error:null}})
+  assert.deepEqual(await administrationAccess(),expected)
+  assert.deepEqual(calls,['identity','client','upt_can_manage_administration'])
+ }
+})
+for(const field of ['identity','client'])for(const end of ['deadline','disconnect']){
+ test('Administration API abandons a held '+field+' read on '+end+' before authorizing any action',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const entered=Promise.withResolvers(),reply=Promise.withResolvers(),controller=new AbortController(),calls=[]
+  const database={rpc:async name=>{calls.push(name);return {data:true,error:null}}}
+  const read=(name,value)=>{calls.push(name);if(name!==field)return Promise.resolve(value);entered.resolve();return reply.promise}
+  globalThis[key]={identity:()=>read('identity',office),client:()=>read('client',database)}
+  t.after(()=>delete globalThis[key])
+  const pending=administrationAccess(controller.signal)
+  await entered.promise
+  if(end==='deadline')t.mock.timers.tick(6500)
+  else controller.abort()
+  const response=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  reply.resolve(field==='identity'?office:database)
+  await pending
+  assert.deepEqual(response,unavailable)
+  assert.deepEqual(calls,field==='identity'?['identity']:['identity','client'])
+ })
+}
+
 for(const held of ['identity','client','upt_my_portal_assignments','upt_can_manage_integrations']){
  test('Original provider access responds without following a late '+held+' result',async t=>{
   const calls=[]

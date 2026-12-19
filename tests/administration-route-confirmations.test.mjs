@@ -102,7 +102,7 @@ function fixture(t,opts={}){
  }
  globalThis[slot]={
   getCurrentUser:async()=>value('user',admin),createClient:async()=>db,
-  administrationAccess:async()=>value('access',{ok:true,db}),
+  administrationAccess:async signal=>{opts.onProviderAccess?.(signal);return value('access',{ok:true,db})},
   sameOrigin:request=>request.headers.get('origin')===origin,
   readProviderTransactionSnapshot:async client=>{
    assert.equal(client,db);log.push({snapshot:true});return value('snapshot',[])
@@ -361,4 +361,28 @@ test('Next provider reports distinguish valid empty snapshots, temporary failure
  await error(await nextProvider.GET(get(providerPath)),503,'reconciliation_unavailable_or_too_large')
  fixture(t,{snapshot:[{id:'unconfirmed'}]})
  await error(await nextProvider.GET(get(providerPath)),503,'invalid_reconciliation_data')
+})
+
+test('original provider report and import forward their exact request lifetime before reading or writing',async t=>{
+ const checks=[]
+ const f=fixture(t,{access:{ok:false,status:503},onProviderAccess:signal=>checks.push(signal)})
+ const incoming=[
+  get(providerPath,'?export=net'),
+  csvRequest(csv,mappingId,'report.csv',new AbortController().signal),
+ ]
+ await error(await nextProvider.GET(incoming[0]),503,'access_denied')
+ await error(await nextProvider.POST(incoming[1]),503,'access_denied')
+ assert.deepEqual(checks,incoming.map(request=>request.signal))
+ assert.deepEqual(f.log,[])
+})
+
+test('original provider report never serializes a malformed transaction status with or without CSV',async t=>{
+ const row={id:otherId,event_id:eventId,provider:'eventpay',transaction_id:'FIXTURE-01',
+  category:'bar',sale_reference:null,status:['paid'],amount_cents:500,currency:'EUR',occurred_at:'2035-02-01T10:00:00Z'}
+ fixture(t,{snapshot:[row]})
+ for(const search of ['', '?export=net', '?export=exceptions']){
+  const response=await nextProvider.GET(get(providerPath,search))
+  assert.equal(response.headers.get('content-disposition'),null)
+  await error(response,503,'invalid_reconciliation_data')
+ }
 })

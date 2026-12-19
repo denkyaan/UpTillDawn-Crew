@@ -89,12 +89,25 @@ test('fail closed on duplicate snapshots and malformed database financial record
  }
  assert.throws(()=>decodeProviderTransactions(null))
 })
+test('provider reports reject array enums, impossible dates and repeated database row identities',()=>{
+ for(const bad of [
+  {category:['tickets']}, {status:['paid']}, {occurred_at:'2026-02-31T12:00:00Z'},
+  {occurred_at:'2026-11-22'}, {occurred_at:'2026-11-22T24:00:00Z'},
+ ]){
+  assert.throws(()=>reportProviderTransactions([stored(bad)]),/Invalid provider transaction shape/)
+ }
+ const first=stored()
+ assert.throws(()=>reportProviderTransactions([first,
+  stored({id:first.id.toUpperCase(),transaction_id:'OTHER-VALID-TRANSACTION'}),
+ ]),/Duplicate provider transaction snapshot/)
+})
+
 test('provider API enforces administration access, origin, bounded upload, active mapping and report completeness',()=>{
  const api=read('../app/api/administration/provider-transactions/route.ts')
  assert.match(api,/sameOrigin\(request\)/)
- assert.match(api,/administrationAccess\(\)/)
+ assert.match(api,/administrationAccess\(request\.signal\)/)
  const signedImport=api.slice(api.indexOf('export async function POST'))
- assert.match(signedImport,/const access=await administrationAccess\(\)[\s\S]*if\(!access\.ok\)return reply\([\s\S]*confirmedProviderTransactionImport\(access\.db as unknown as ImportClient,request\)/)
+ assert.match(signedImport,/const access=await administrationAccess\(request\.signal\)[\s\S]*if\(!access\.ok\)return reply\([\s\S]*confirmedProviderTransactionImport\(access\.db as unknown as ImportClient,request\)/)
  const importer=read('../lib/administration/provider-transaction-import.ts')
  assert.match(importer,/await readProviderCsvUpload\(request\)/)
  const upload=read('../lib/administration/provider-upload-form.ts')
