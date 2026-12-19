@@ -8,7 +8,15 @@ import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence
 
 const approvalOnly=process.env.UPT_AGREEMENT_APPROVAL_RECOVERY_ONLY==='1'
 const signatureOnly=process.env.UPT_AGREEMENT_SIGNATURE_RECOVERY_ONLY==='1'
-const draftOnly=approvalOnly||signatureOnly||process.env.UPT_AGREEMENT_DRAFT_RECOVERY_ONLY==='1'
+const termsOnly=process.env.UPT_AGREEMENT_TERMS_RECOVERY_ONLY==='1'
+const termsCopy={
+ nl:['Voorwaarden opslaan','Opslaan niet bevestigd. Controleer de opgeslagen voorwaarden voordat je opnieuw opslaat.','Voorwaarden herladen'],
+ fr:['Enregistrer les conditions','Enregistrement non confirmé. Vérifiez les conditions enregistrées avant de réessayer.','Recharger les conditions'],
+ en:['Save conditions','Save not confirmed. Check the saved conditions before trying again.','Reload conditions'],
+ de:['Bedingungen speichern','Speichern nicht bestätigt. Prüfe die gespeicherten Bedingungen vor einem neuen Versuch.','Bedingungen neu laden'],
+}
+const enteredTerms='Synthetic verified payment terms'
+const draftOnly=approvalOnly||signatureOnly||termsOnly||process.env.UPT_AGREEMENT_DRAFT_RECOVERY_ONLY==='1'
 const approvalCopy={
  nl:['Intern goedkeuren','Goedkeuring niet bevestigd. Herlaad de contractversies om de status te controleren.','Intern goedgekeurd'],
  fr:['Approuver en interne','Approbation non confirmée. Rechargez les versions du contrat pour vérifier le statut.','Approuvé en interne'],
@@ -84,7 +92,7 @@ const port=clockOnly?55433:55431, origin='http://127.0.0.1:'+port, database='htt
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=(draftOnly||signingOnly||registerOnly)&&!malformedRegisterBefore?observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,
- fixture:signatureOnly?'artist-agreement-signature-recovery':approvalOnly?'artist-agreement-approval-recovery':draftOnly?'artist-agreement-draft-recovery':signingOnly?'event-signing-preflight-recovery':'artist-register-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
+ fixture:termsOnly?'artist-agreement-terms-recovery':signatureOnly?'artist-agreement-signature-recovery':approvalOnly?'artist-agreement-approval-recovery':draftOnly?'artist-agreement-draft-recovery':signingOnly?'event-signing-preflight-recovery':'artist-register-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
  outputDirectory:process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}):null
 
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
@@ -143,7 +151,7 @@ try {
    let catalogueHold='',catalogueReads=0,contactHold='',contactReads=0
    let noteMode='initial',noteReads=0,noteWrites=0,signingScopeOutage=signingOnly,signingMode='outage',signingReads=0
    let draftRequests=0,draftScope='',draftRelease,draftEntered,draftRows=[],signatureRows=[]
-   let draftAction=fixtureAgreementAction(approvalOnly?'approveAgreement':'snapshotAgreement')
+   let draftAction=fixtureAgreementAction(termsOnly?'saveTerms':approvalOnly?'approveAgreement':'snapshotAgreement')
    const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:contactOptionsOnly?version:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z',
     ...(draftOnly?{agency_contact_id:version,fee_amount:75,performance_at:record.startAt,status:'negotiating',rider_notes:'Fixture rider',agreement_payment_terms:'After show',agreement_cancellation_terms:'Two weeks',agreement_liability_terms:'Applies',agreement_governing_law:'BE'}:{})}
    const fakeDb={
@@ -197,17 +205,19 @@ try {
       const [form]=decode(JSON.parse(body.get('_args')),body)
       assert.equal(form.get('id'),bookingId)
       assert.equal(form.get('version_id'),approvalOnly||action.endsWith('#prepareSignature')?version:null)
+      if(termsOnly)assert.equal(form.get('agreement_payment_terms'),enteredTerms)
       if(signatureOnly&&action.endsWith('#prepareSignature'))assert.equal(form.get('recipient_email'),fixtureRequest.recipient_email)
       if(signatureOnly&&action.endsWith('#cancelSignaturePreparation'))assert.equal(form.get('request_id'),fixtureRequest.id)
       assert.equal(form.get('admin_artist_event'),draftScope==='admin'?eventId:null)
       if(draftRequests===1){
        draftEntered.resolve()
        await draftRelease.promise
-       return r.fulfill({status:503,json:{error:'fixture confirmation lost',code:signatureOnly?'signature_preparation_unavailable':approvalOnly?'agreement_approval_unavailable':'agreement_snapshot_unavailable'}})
+       return r.fulfill({status:503,json:{error:'fixture confirmation lost',code:termsOnly?'agreement_terms_unavailable':signatureOnly?'signature_preparation_unavailable':approvalOnly?'agreement_approval_unavailable':'agreement_snapshot_unavailable'}})
       }
       if(signatureOnly){
        signatureRows=[action.endsWith('#prepareSignature')?fixtureRequest:{...fixtureRequest,status:'cancelled'}]
-      }else draftRows=[approvalOnly?approvedDraft:pendingDraft]
+      }else if(termsOnly)book.agreement_payment_terms=enteredTerms
+      else draftRows=[approvalOnly?approvedDraft:pendingDraft]
       const redirect=draftScope==='admin'?view('agreement'):'/portals/administration/modules/artists/'+bookingId+'/agreement'
       return r.fulfill({json:{redirect}})
      }
@@ -355,14 +365,17 @@ try {
     continue
    }
    if(draftOnly){
-    const [label,warning]=approvalOnly?approvalCopy[locale]:draftCopy[locale]
-    const reload=draftCopy[locale][2]
+    const [label,warning]=termsOnly?termsCopy[locale]:approvalOnly?approvalCopy[locale]:draftCopy[locale]
+    const reload=(termsOnly?termsCopy:draftCopy)[locale][2]
     for(const [scope,target] of [['admin',view('agreement')],['office','/portals/administration/modules/artists/'+bookingId+'/agreement']]){
+     if(termsOnly)book.agreement_payment_terms='After show'
      draftScope=scope;draftRequests=0;draftRows=approvalOnly?[pendingDraft]:[];draftRelease=Promise.withResolvers();draftEntered=Promise.withResolvers()
      await evidence?.start(page)
      await page.goto(origin+target,{waitUntil:'domcontentloaded'})
      await page.getByRole('heading',{name:words[2],exact:true}).waitFor()
      const button=page.getByRole('button',{name:label,exact:true})
+     const input=page.locator('textarea[name="agreement_payment_terms"]')
+     if(termsOnly){assert.equal(await input.inputValue(),'After show');await input.fill(enteredTerms)}
      await click(button)
      await draftEntered.promise
      assert.equal(await button.isDisabled(),true)
@@ -373,6 +386,7 @@ try {
      const alert=page.getByRole('alert').filter({hasText:warning})
      await alert.waitFor()
      assert.equal(await button.isDisabled(),true)
+     if(termsOnly){assert.equal(await input.inputValue(),enteredTerms);assert.equal(await input.isDisabled(),true)}
      assert.equal(draftRequests,1)
      assert.equal(page.url(),origin+target)
      const link=page.getByRole('link',{name:reload,exact:true})
@@ -381,8 +395,10 @@ try {
      await button.waitFor()
      assert.equal(await button.isEnabled(),true)
      assert.equal(draftRequests,1)
+     if(termsOnly){assert.equal(await input.inputValue(),'After show');await input.fill(enteredTerms)}
      await click(button)
-     if(approvalOnly){
+     if(termsOnly){await page.waitForFunction(value=>document.querySelector('textarea[name=agreement_payment_terms]')?.value===value&&!document.querySelector('textarea[name=agreement_payment_terms]')?.disabled,enteredTerms)}
+     else if(approvalOnly){
       await page.getByText(approvalCopy[locale][2],{exact:true}).waitFor()
       assert.equal(await button.count(),0)
      }else await page.locator('li strong').getByText('7',{exact:true}).waitFor()

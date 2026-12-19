@@ -1,10 +1,11 @@
+import {isPortalAssignment} from "../../../lib/portal-access.ts"
 import {isBookingNotesStatus} from "../../../lib/administration/booking-notes-status.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {reconcileSigningState} from "../../../lib/administration/contract-signing-observation.ts"
 import {eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
 // Native artist-agreement actions. Server-side identity and RLS remain
 // authoritative, and remote signing status is read-only, never auto-approved.
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,approvedAdmin,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 const source="app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#"
@@ -19,15 +20,17 @@ export const finalAgreementsAllowed=(id:string|null):id is FinalAgreementsAction
 const str=(f:FormData,k:string)=>String(f.get(k)??"").trim()
 const path="/portals/administration/modules/artists/"
 const email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/
-async function administration(db:MegaDb,actor:AuthContext,adminOnly=false,signal?:AbortSignal){
+async function administration(db:MegaDb,actor:AuthContext,adminOnly=false,signal?:AbortSignal,strictGrants=false){
  if((!actor.approved||actor.account_blocked)&&!actor.is_owner)throw Error("Account disabled")
  if(actor.is_owner)return
  const isAdmin=await approvedAdmin(db,actor)
  signal?.throwIfAborted()
  if(adminOnly){if(!isAdmin)throw Error("Admin required");return}
  if(isAdmin)return
- const {data,error}=await db.rpc("upt_my_portal_assignments")
+ const {data,error}=await (strictGrants&&signal
+  ?platformRpcOnce(db,"upt_my_portal_assignments",undefined,signal):db.rpc("upt_my_portal_assignments"))
  signal?.throwIfAborted()
+ if(strictGrants&&(error||!Array.isArray(data)||!data.every(isPortalAssignment)))return false
  if(error||!Array.isArray(data)||!data.some((r:any)=>r.portal==="administration"&&
    ["administrative_staff","admin"].includes(r.role)&&r.approved===true&&r.revoked_at===null))
   throw Error("Missing Administration assignment")
@@ -36,12 +39,13 @@ export async function finalAgreementsResponse(
  req:Request,db:NativeAdminActionDb,selected:FinalAgreementsActionId,
  config:{DOCUMENSO_API_KEY?:string;DOCUMENSO_BASE_URL?:string}={}
 ):Promise<Response>{
+ const terms=selected===source+"saveTerms"
  const snapshot=selected===source+"snapshotAgreement"
  const status=selected===source+"refreshSigning"
  const approval=selected===source+"approveAgreement"
  const preparation=selected===source+"prepareSignature"||selected===source+"cancelSignaturePreparation"
- const unavailable=preparation?"signature_preparation_unavailable":snapshot?"agreement_snapshot_unavailable":approval?"agreement_approval_unavailable":"signing_status_unavailable"
- const action=snapshot||status||approval||preparation
+ const unavailable=terms?"agreement_terms_unavailable":preparation?"signature_preparation_unavailable":snapshot?"agreement_snapshot_unavailable":approval?"agreement_approval_unavailable":"signing_status_unavailable"
+ const action=terms||snapshot||status||approval||preparation
   ? await withRequestDeadline(7000,signal=>finalAgreementsAction(req,db,selected,config,signal),req.signal)
    .catch(()=>failure(503,unavailable))
   : await finalAgreementsAction(req,db,selected,config)
@@ -59,7 +63,8 @@ async function finalAgreementsAction(
  const {fd,actor,db:client}=parsed
  const name=selected.slice(source.length)
  try{
-  await administration(client,actor,false,signal)
+  if(await administration(client,actor,false,signal,name==="saveTerms")===false)
+   return failure(503,"agreement_terms_unavailable")
   signal?.throwIfAborted()
   const adminEvent=eventArtistFormEvent(fd)
   if(adminEvent){
@@ -78,10 +83,16 @@ async function finalAgreementsAction(
     "agreement_liability_terms","agreement_governing_law"] as const
    const values=Object.fromEntries(fields.map(k=>[k,str(fd,k)||null])) as Record<string,string|null>
    if(Object.values(values).some(v=>v!==null&&v.length>3000))throw Error("Terms too long")
-   const update=client.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",booking).in("status",["enquiry","negotiating"])
-   const {data,error}=await (adminEvent?update.eq("event_id",adminEvent):update).select("id").maybeSingle()
-   if(error||data?.id!==booking)throw Error("Agreement not editable")
-   return updated(booking)
+   return async()=>{
+    try{
+     const {data,error}=await withRequestDeadline(6000,writeSignal=>{
+      const update=client.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",booking).in("status",["enquiry","negotiating"])
+      return (adminEvent?update.eq("event_id",adminEvent):update).select("id").retry(false).abortSignal(writeSignal).maybeSingle()
+     },req.signal)
+     if(error||data?.id!==booking)return failure(422,"action_failed")
+     return updated(booking)
+    }catch{return failure(503,"agreement_terms_unavailable")}
+   }
   }
   if(name==="snapshotAgreement"){
    if(!signal)throw Error("Read deadline required")

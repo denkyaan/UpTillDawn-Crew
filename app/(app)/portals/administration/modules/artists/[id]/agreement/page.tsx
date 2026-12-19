@@ -9,7 +9,7 @@ import { revalidatePath } from "next/cache"
 import { notFound, redirect } from "next/navigation"
 import { getCurrentUser } from "@/lib/actions/auth"
 import { createClient } from "@/lib/supabase/crew-server"
-import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access"
+import { canOpenPortal, isPortalAssignment, type PortalAssignment } from "@/lib/portal-access"
 import { requestUiLocale } from "@/lib/server-locale"
 import { checkSigningConnection, signingDispatchEnabled } from "@/lib/administration/documenso"
 import { refreshContractSigningStatus } from "@/lib/administration/contract-signing-refresh"
@@ -30,21 +30,30 @@ async function saveTerms(form:FormData){
  "use server"
  const id=String(form.get("id")??"")
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))notFound()
- const user=await getCurrentUser()
- if(!user)redirect("/login")
- if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
- const db=await createClient()
- if(!user.isAdmin&&!user.isOwner){
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error)throw Error("Administration access temporarily unavailable")
-  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
- }
- const adminEvent=await verifiedAdminEvent(form,db,user,id)
+ const {db,adminEvent}=await withRequestDeadline(7000,async signal=>{
+  const user=await getCurrentUser()
+  signal.throwIfAborted()
+  if(!user)redirect("/login")
+  if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
+  const db=await createClient()
+  signal.throwIfAborted()
+  if(!user.isAdmin&&!user.isOwner){
+   const {data,error}=await db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal)
+   signal.throwIfAborted()
+   const grants:unknown=data
+   if(error||!Array.isArray(grants)||!grants.every(isPortalAssignment))
+    throw Error("Administration access temporarily unavailable")
+   if(!canOpenPortal("administration",grants,{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  }
+  return {db,adminEvent:await verifiedAdminEvent(form,db,user,id,signal)}
+ })
  const fields=["agreement_payment_terms","agreement_cancellation_terms","agreement_liability_terms","agreement_governing_law"] as const
  const values=Object.fromEntries(fields.map(field=>[field,String(form.get(field)??"").trim()||null]))
  if(Object.values(values).some(value=>value!==null&&value.length>3000))throw new Error("Agreement condition is too long")
- const update=db.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",id).in("status",["enquiry","negotiating"])
- const {data,error}=await (adminEvent?update.eq("event_id",adminEvent):update).select("id").maybeSingle()
+ const {data,error}=await withRequestDeadline(6000,signal=>{
+  const update=db.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",id).in("status",["enquiry","negotiating"])
+  return (adminEvent?update.eq("event_id",adminEvent):update).select("id").retry(false).abortSignal(signal).maybeSingle()
+ })
  if(error||data?.id!==id)throw new Error("Agreement terms cannot be changed for this booking")
  revalidatePath(base+"/"+id+"/agreement")
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
@@ -355,7 +364,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
    <p className="text-sm text-muted-foreground">{({nl:"Leg vóór verzending schriftelijk vast: betaaltermijn, annuleringsregeling, technische rider, aansprakelijkheid en toepasselijk recht. Laat beide partijen de definitieve versie goedkeuren.",fr:"Avant tout envoi, précisez par écrit les délais de paiement, l’annulation, le rider technique, la responsabilité et le droit applicable. Faites approuver la version finale par les deux parties.",en:"Before sending, document payment terms, cancellation, technical rider, liability and governing law in writing. Obtain both parties’ approval of the final version.",de:"Vor dem Versand Zahlungsfristen, Stornierung, technischen Rider, Haftung und anwendbares Recht schriftlich festhalten. Die endgültige Fassung von beiden Parteien genehmigen lassen."} as const)[locale]}</p>
    <Link href={backPath} className="inline-flex rounded-xl border px-4 py-3 text-sm font-semibold">{copy.back}</Link>
   </section>
-  <form action={saveTerms} className="grid gap-3 rounded-2xl border p-5">
+  <ArtistAgreementSnapshotForm mode="terms" action={saveTerms} locale={locale} reloadHref={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):base+"/"+booking.id+"/agreement"} className="grid gap-3 rounded-2xl border p-5">
    <input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}
    <h2 className="font-semibold">{copy.terms}</h2>
    {([
@@ -365,7 +374,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
     ["agreement_governing_law",{nl:"Toepasselijk recht",fr:"Droit applicable",en:"Governing law",de:"Anwendbares Recht"}[locale],booking.agreement_governing_law]
    ] as [string,string,string|null][]).map(([name,label,value])=><label key={name} className="text-sm font-semibold">{label}<textarea name={name} maxLength={3000} rows={3} defaultValue={value??""} disabled={!editableBooking} className="mt-1 w-full rounded-lg border bg-background p-3 font-normal"/></label>)}
    {editableBooking&&<button className="rounded-xl bg-violet-600 px-4 py-3 font-semibold text-white">{({nl:"Voorwaarden opslaan",fr:"Enregistrer les conditions",en:"Save conditions",de:"Bedingungen speichern"} as const)[locale]}</button>}
-  </form>
+  </ArtistAgreementSnapshotForm>
   <section className="space-y-3 rounded-2xl border p-5">
    <h2 className="font-semibold">{({nl:"Contractversies",fr:"Versions du contrat",en:"Agreement versions",de:"Vertragsversionen"} as const)[locale]}</h2>
    {missingFields.length===0&&activeBooking&&<ArtistAgreementSnapshotForm action={snapshotAgreement} locale={locale} reloadHref={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):base+"/"+booking.id+"/agreement"}><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<button className="rounded-xl border px-4 py-3 text-sm font-semibold">{({nl:"Nieuwe conceptversie vastleggen",fr:"Enregistrer une version du projet",en:"Save new draft version",de:"Neue Entwurfsversion speichern"} as const)[locale]}</button></ArtistAgreementSnapshotForm>}

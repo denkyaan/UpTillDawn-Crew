@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/actions/auth";
 import { createClient } from "@/lib/supabase/crew-server";
-import { canOpenPortal, type PortalAssignment } from "@/lib/portal-access";
+import { canOpenPortal, isPortalAssignment, type PortalAssignment } from "@/lib/portal-access";
 import { refreshContractSigningStatus } from "@/lib/administration/contract-signing-refresh";
 import { createApprovedArtistVersionVerifier, type ApprovedArtistVersionReader } from "@/lib/administration/contract-approval-verifier";
 async function verifiedAdminEvent(form: FormData, db: Awaited<ReturnType<typeof createClient>>, user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>, bookingId: string, signal?: AbortSignal) {
@@ -28,26 +28,34 @@ export async function saveTerms(form: FormData) {
     const id = String(form.get("id") ?? "");
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
         notFound();
-    const user = await getCurrentUser();
-    if (!user)
-        redirect("/login");
-    if ((!user.approved || user.account_blocked) && !user.isOwner)
-        redirect("/portals");
-    const db = await createClient();
-    if (!user.isAdmin && !user.isOwner) {
-        const { data, error } = await db.rpc("upt_my_portal_assignments");
-        if (error)
-            throw Error("Administration access temporarily unavailable");
-        if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
+    const { db, adminEvent } = await withRequestDeadline(7000, async (signal) => {
+        const user = await getCurrentUser();
+        signal.throwIfAborted();
+        if (!user)
+            redirect("/login");
+        if ((!user.approved || user.account_blocked) && !user.isOwner)
             redirect("/portals");
-    }
-    const adminEvent = await verifiedAdminEvent(form, db, user, id);
+        const db = await createClient();
+        signal.throwIfAborted();
+        if (!user.isAdmin && !user.isOwner) {
+            const { data, error } = await db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal);
+            signal.throwIfAborted();
+            const grants: unknown = data;
+            if (error || !Array.isArray(grants) || !grants.every(isPortalAssignment))
+                throw Error("Administration access temporarily unavailable");
+            if (!canOpenPortal("administration", grants, { approved: user.approved, blocked: Boolean(user.account_blocked) }))
+                redirect("/portals");
+        }
+        return { db, adminEvent: await verifiedAdminEvent(form, db, user, id, signal) };
+    });
     const fields = ["agreement_payment_terms", "agreement_cancellation_terms", "agreement_liability_terms", "agreement_governing_law"] as const;
     const values = Object.fromEntries(fields.map(field => [field, String(form.get(field) ?? "").trim() || null]));
     if (Object.values(values).some(value => value !== null && value.length > 3000))
         throw new Error("Agreement condition is too long");
-    const update = db.from("admin_artist_bookings").update({ ...values, updated_at: new Date().toISOString() }).eq("id", id).in("status", ["enquiry", "negotiating"]);
-    const { data, error } = await (adminEvent ? update.eq("event_id", adminEvent) : update).select("id").maybeSingle();
+    const { data, error } = await withRequestDeadline(6000, signal => {
+        const update = db.from("admin_artist_bookings").update({ ...values, updated_at: new Date().toISOString() }).eq("id", id).in("status", ["enquiry", "negotiating"]);
+        return (adminEvent ? update.eq("event_id", adminEvent) : update).select("id").retry(false).abortSignal(signal).maybeSingle();
+    });
     if (error || data?.id !== id)
         throw new Error("Agreement terms cannot be changed for this booking");
     revalidatePath(base + "/" + id + "/agreement");

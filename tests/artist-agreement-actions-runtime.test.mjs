@@ -99,7 +99,7 @@ async function execute(runtime,name,fixture,fd=form(),expected=null,unavailable=
   assert.deepEqual(fixture.fixtureErrors,[])
   assert.equal(r.status,unavailable?503:expected?200:422)
   if(expected)assert.deepEqual(await r.json(),{redirect:expected})
-  else assert.equal((await r.json()).code,unavailable?'agreement_snapshot_unavailable':'action_failed')
+  else assert.equal((await r.json()).code,unavailable?(name==='saveTerms'?'agreement_terms_unavailable':'agreement_snapshot_unavailable'):'action_failed')
  }finally{delete globalThis.artistAgreementFixture}
 }
 
@@ -350,9 +350,15 @@ test('Original artist agreements keep approved Administration access, without tr
  const f=fixture([row(bookingTable,{id:booking},[['id',booking]])])
  f.user.isAdmin=false
  f.user.realIsAdmin=false
- f.db.rpc=async name=>{
+ f.db.rpc=name=>{
   assert.equal(name,'upt_my_portal_assignments')
-  return response([{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}])
+  return {retry(flag){
+   assert.equal(flag,false)
+   return {abortSignal(signal){
+    assert.equal(signal.aborted,false)
+    return Promise.resolve(response([{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]))
+   }}
+  }}
  }
  await execute('original','saveTerms',f,form(),redirect)
  assert.equal(f.seen.length,1)
@@ -387,4 +393,79 @@ test('an Administration assignment alone cannot approve an artist agreement',asy
   assert.equal(f.queries(),0)
   assert.deepEqual(f.seen,[])
  }finally{delete globalThis.artistAgreementFixture}
+})
+
+for(const runtime of ['original','Main']){
+ test(runtime+' agreement terms stop before saving when the event scope cannot be confirmed',{timeout:1500},async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const scope={...selection,resolve(signal){started.resolve(signal);return release.promise}}
+  const f=fixture([scope])
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const result=execute(runtime,'saveTerms',f,form({admin_artist_event:event}),null,true)
+   const outcome=Promise.allSettled([result])
+   const signal=await started.promise
+   assert.ok(signal instanceof AbortSignal,'The existing event scope read must be cancellable')
+   t.mock.timers.tick(7000)
+   assert.equal(signal.aborted,true)
+   const [settled]=await outcome
+   assert.equal(settled.status,'fulfilled',settled.reason?.stack)
+   assert.deepEqual(f.seen,[])
+   assert.deepEqual(f.refresh,[])
+  }finally{release.resolve(response(null));t.mock.timers.reset()}
+ })
+}
+
+for(const runtime of ['original','Main']){
+ test(runtime+' agreement terms stop waiting for an unconfirmed save without replay',{timeout:1500},async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const pending={...row(bookingTable,{id:booking},[['id',booking]]),
+   resolve(signal){started.resolve(signal);return release.promise}}
+  const f=fixture([pending])
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const result=execute(runtime,'saveTerms',f,form(),null,true)
+   const outcome=Promise.allSettled([result])
+   const signal=await started.promise
+   assert.equal(signal.aborted,false)
+   t.mock.timers.tick(6000)
+   assert.equal(signal.aborted,true)
+   const [settled]=await outcome
+   assert.equal(settled.status,'fulfilled',settled.reason?.stack)
+   release.resolve(response({id:booking}))
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(f.seen.length,1)
+   assert.deepEqual(f.refresh,[])
+  }finally{release.resolve(response(null));t.mock.timers.reset()}
+ })
+}
+
+test('agreement terms treat an invalid signed Administration grant as unavailable in both runtimes',async()=>{
+ for(const data of [null,[null],[{portal:'administration',role:'administrative_staff',approved:'yes',revoked_at:null}]]){
+  const f=fixture([])
+  f.user.isAdmin=false
+  f.user.realIsAdmin=false
+  const rpc=f.db.rpc
+  f.db.rpc=(name,args)=>{
+   if(name==='upt_current_session_context')return Promise.resolve(response([{...f.user,role:'staff',is_owner:false}]))
+   if(name!=='upt_my_portal_assignments')return rpc(name,args)
+   const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(signal){
+    assert.equal(signal.aborted,false)
+    return Promise.resolve(response(data))
+   }}
+   return query
+  }
+  globalThis.artistAgreementFixture=f
+  try{
+   await assert.rejects(actions.saveTerms(form()),{message:'Administration access temporarily unavailable'})
+  }finally{delete globalThis.artistAgreementFixture}
+  const action=source+'#saveTerms',wire=new FormData()
+  wire.set('_id',action)
+  wire.set('_args',JSON.stringify(encode([form()],wire)))
+  const result=await finalAgreementsResponse(new Request(endpoint,{method:'POST',headers:{origin:'https://fixture.invalid'},body:wire}),f.db,action)
+  assert.equal(result.status,503)
+  assert.equal((await result.json()).code,'agreement_terms_unavailable')
+  assert.equal(f.queries(),0)
+  assert.deepEqual(f.seen,[])
+ }
 })
