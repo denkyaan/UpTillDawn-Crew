@@ -62,22 +62,27 @@ try{
    })
    const page=await context.newPage()
    await evidence?.start(page)
-   await page.goto(origin+'/login/staff?next=%2Fpersonnel')
+   await page.goto(origin+'/login/staff')
    const form=page.locator('form[data-login-hydrated=true]')
    await form.waitFor()
+   await page.evaluate(()=>sessionStorage.setItem('uptilldawn-return-after-login','/stale-fixture'))
    const email=form.locator('[name=email]'),password=form.locator('[name=password]')
    await email.fill('fixture@example.invalid')
    await password.fill('synthetic-password')
    const submit=form.locator('button[type=submit]')
    const activate=()=>mobile?submit.tap():submit.click()
    for(let attempt=1;attempt<=3;attempt++){
-    if(attempt===3)await page.evaluate(()=>{window.loginStorageBlocked=true})
+    if(attempt===3)await page.evaluate(()=>{
+     history.replaceState(null,'','/login/staff?next=%2Fpersonnel')
+     window.loginStorageBlocked=true
+    })
     await Promise.all([
      page.waitForRequest(req=>req.url()===origin+'/api/auth/portal-login',{timeout:3000}),
      activate(),
     ])
     await page.getByRole('alert').getByText(copy,{exact:true}).waitFor({timeout:4000})
     assert.equal(posts.length,attempt)
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem('uptilldawn-return-after-login')),null,'stale return target cleared when no next path was selected')
     assert.equal(await page.evaluate(()=>window.loginDeadlinesFired),attempt===3?1:0)
     assert.equal(new URL(page.url()).pathname,'/login/staff')
     assert.equal(await email.inputValue(),'fixture@example.invalid')
