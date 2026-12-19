@@ -1,7 +1,7 @@
 import {withRequestDeadline} from '../request-deadline.ts'
 import {readProviderMappingRows} from './provider-event-mapping.ts'
 import {readProviderCsvUpload} from './provider-upload-form.ts'
-import {parseCsv} from './ticket-import.ts'
+import {normalizeSalesCsvTimestamp,parseCsv} from './ticket-import.ts'
 import type {ExternalPayment} from './sales-channel-reconciliation.ts'
 
 export type ProviderTransaction=Omit<ExternalPayment,'provider'> & {occurredAt:string}
@@ -11,7 +11,6 @@ export type ProviderTransactionBatch={
 }
 const externalId=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/
 const expectedHeader='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at'
-const timestamp=/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|[+-](\d{2}):(\d{2}))$/
 const money=/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/
 
 export function validateProviderTransactionCsv(
@@ -53,16 +52,8 @@ export function validateProviderTransactionCsv(
   if(!Number.isSafeInteger(amountCents)||amountCents<=0||amountCents>99_999_999_999){
    result.errors.push({line,message:'Invalid amount bounds'});continue
   }
-  const parts=timestamp.exec(rawDate)
-  const parsed=Date.parse(rawDate)
-  const calendar=parts?Date.parse(parts[1]+'T00:00:00Z'):NaN
-  if(!parts||!Number.isFinite(parsed)||!Number.isFinite(calendar)
-   ||new Date(calendar).toISOString().slice(0,10)!==parts[1]
-   ||Number(parts[2])>23||Number(parts[3])>59||Number(parts[4])>59
-   ||(parts[6]!==undefined&&(Number(parts[6])>14||Number(parts[7])>59
-      ||(Number(parts[6])===14&&Number(parts[7])!==0)))){
-   result.errors.push({line,message:'Invalid timestamp'});continue
-  }
+  const occurredAt=normalizeSalesCsvTimestamp(rawDate)
+  if(!occurredAt){result.errors.push({line,message:'Invalid timestamp'});continue}
   seen.add(key)
   if(status==='paid')result.paidCents+=amountCents
   if(status==='refunded')result.refundedCents+=amountCents
@@ -73,7 +64,7 @@ export function validateProviderTransactionCsv(
   result.rows.push({
    transactionId,eventId,category:category as ProviderTransaction['category'],
    saleReference:reference||null,status:status as ProviderTransaction['status'],
-   amountCents,currency:'EUR',occurredAt:new Date(parsed).toISOString()
+   amountCents,currency:'EUR',occurredAt
   })
  }
  if(result.errors.length)return {...empty(),errors:result.errors}

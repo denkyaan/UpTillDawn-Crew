@@ -48,6 +48,18 @@ export function parseCsv(input:string,{delimiter=',',maxRows=Infinity,maxColumns
  endRow()
  return rows
 }
+const csvTimestamp=/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/
+
+/** Keep CSV dates within the same supported year range before and after converting to UTC. */
+export function normalizeSalesCsvTimestamp(value:string):string|null {
+ const parts=csvTimestamp.exec(value)
+ if(!parts||parts[1].startsWith('0000-'))return null
+ const instant=new Date(value)
+ const year=instant.getUTCFullYear()
+ if(!(year>=1&&year<=9999)||!new Date(parts[1]).toISOString().startsWith(parts[1]))return null
+ return instant.toISOString()
+}
+
 function moneyToCents(value:string):number|null {
  if(!/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(value))return null
  const [whole,fraction='']=value.split('.');const result=Number(whole)*100+Number(fraction.padEnd(2,'0'))
@@ -78,12 +90,10 @@ export function validateTicketSalesCsv(csv:string,expectedEventId:string,maxRows
   if(!/^[1-9]\d*$/.test(rawQuantity)||!Number.isSafeInteger(quantity)||quantity<1||quantity>100000||!Number.isSafeInteger(result.quantity+quantity)){result.errors.push({line,message:'Invalid quantity'});continue}
   if(grossCents===null||!Number.isSafeInteger(result.grossCents+grossCents)){result.errors.push({line,message:'Invalid gross amount'});continue}
   if(rawCurrency!=='EUR'){result.errors.push({line,message:'Unsupported currency'});continue}
-  const timestamp=Date.parse(rawDate)
-  const parts=/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|[+-](\d{2}):(\d{2}))$/.exec(rawDate)
-  const calendar=parts?Date.parse(parts[1]+'T00:00:00Z'):NaN
-  if(!parts||!Number.isFinite(timestamp)||!Number.isFinite(calendar)||new Date(calendar).toISOString().slice(0,10)!==parts[1]||Number(parts[2])>23||Number(parts[3])>59||Number(parts[4])>59||(parts[6]!==undefined&&(Number(parts[6])>14||Number(parts[7])>59||(Number(parts[6])===14&&Number(parts[7])!==0)))){result.errors.push({line,message:'Invalid timestamp'});continue}
+  const soldAt=normalizeSalesCsvTimestamp(rawDate)
+  if(!soldAt){result.errors.push({line,message:'Invalid timestamp'});continue}
   ids.add(externalId)
-  result.rows.push({externalId,eventId:expectedEventId,quantity,grossCents,currency:rawCurrency,soldAt:new Date(timestamp).toISOString()})
+  result.rows.push({externalId,eventId:expectedEventId,quantity,grossCents,currency:rawCurrency,soldAt})
   result.grossCents+=grossCents;result.quantity+=quantity
  }
  // All-or-nothing: callers must never persist a partial, invalid batch.
