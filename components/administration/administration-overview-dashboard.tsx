@@ -33,15 +33,15 @@ function overviewQueries(db:ReturnType<typeof createClient>,currentUserId:string
  const now=new Date().toISOString()
  const read=<T,>(query:PromiseLike<T>)=>boundedOverviewRead(query,signal,deadline)
  return {
-  hours:read(db.from("timesheets").select("id,event_id,user_id,submitted_at",{count:"exact"}).eq("status","submitted").order("submitted_at",{ascending:false}).limit(5).abortSignal(signal)),
-  inventory:read(db.from("inventory_items").select("id,name,missing_quantity,damaged_quantity",{count:"exact"}).or("missing_quantity.gt.0,damaged_quantity.gt.0").order("name").limit(5).abortSignal(signal)),
-  contracts:read(db.from("admin_artist_bookings").select("id,artist_name,status,follow_up_at",{count:"exact"}).in("status",["enquiry","negotiating"]).order("created_at",{ascending:false}).limit(5).abortSignal(signal)),
-  financial:read(db.from("admin_financial_documents").select("id,kind,status,document_number,gross_amount,currency",{count:"exact"}).in("status",["review","issued","approved"]).order("created_at",{ascending:false}).limit(5).abortSignal(signal)),
-  rosters:read(db.from("admin_roster_proposals").select("id,status",{count:"exact"}).eq("status","submitted").limit(1).abortSignal(signal)),
-  notifications:read(db.from("crew_notifications").select("id",{count:"exact",head:true}).eq("user_id",currentUserId??"00000000-0000-0000-0000-000000000000").is("read_at",null).abortSignal(signal)),
-  events:read(db.from("events").select("id,name,start_at,status").neq("status","archived").gte("end_at",now).order("start_at").limit(5).abortSignal(signal)),
-  draftDocuments:read(db.from("admin_financial_documents").select("id",{count:"exact",head:true}).eq("status","draft").abortSignal(signal)),
-  automationRuns:read((db as unknown as SupabaseClient).from("admin_automation_runs").select("completed_at,error_code,delivered").order("completed_at",{ascending:false}).limit(1).abortSignal(signal))
+  hours:read(db.from("timesheets").select("id,event_id,user_id,submitted_at",{count:"exact"}).eq("status","submitted").order("submitted_at",{ascending:false}).limit(5).retry(false).abortSignal(signal)),
+  inventory:read(db.from("inventory_items").select("id,name,missing_quantity,damaged_quantity",{count:"exact"}).or("missing_quantity.gt.0,damaged_quantity.gt.0").order("name").limit(5).retry(false).abortSignal(signal)),
+  contracts:read(db.from("admin_artist_bookings").select("id,artist_name,status,follow_up_at",{count:"exact"}).in("status",["enquiry","negotiating"]).order("created_at",{ascending:false}).limit(5).retry(false).abortSignal(signal)),
+  financial:read(db.from("admin_financial_documents").select("id,kind,status,document_number,gross_amount,currency",{count:"exact"}).in("status",["review","issued","approved"]).order("created_at",{ascending:false}).limit(5).retry(false).abortSignal(signal)),
+  rosters:read(db.from("admin_roster_proposals").select("id,status",{count:"exact"}).eq("status","submitted").limit(1).retry(false).abortSignal(signal)),
+  notifications:read(db.from("crew_notifications").select("id",{count:"exact",head:true}).eq("user_id",currentUserId??"00000000-0000-0000-0000-000000000000").is("read_at",null).retry(false).abortSignal(signal)),
+  events:read(db.from("events").select("id,name,start_at,status").neq("status","archived").gte("end_at",now).order("start_at").limit(5).retry(false).abortSignal(signal)),
+  draftDocuments:read(db.from("admin_financial_documents").select("id",{count:"exact",head:true}).eq("status","draft").retry(false).abortSignal(signal)),
+  automationRuns:read((db as unknown as SupabaseClient).from("admin_automation_runs").select("completed_at,error_code,delivered").order("completed_at",{ascending:false}).limit(1).retry(false).abortSignal(signal))
  }
 }
 type OverviewSnapshot={[K in keyof ReturnType<typeof overviewQueries>]:Awaited<ReturnType<typeof overviewQueries>[K]>}
@@ -51,18 +51,23 @@ const priorityReads={timesheets:"hours",finance:"financial",automations:"automat
  contracts:"contracts",inventory:"inventory",notifications:"notifications"} as const satisfies Record<string,OverviewKey>
 
 /** Each read remains scoped to the signed-in user's existing Administration rights. */
-async function loadOverviewData(db:ReturnType<typeof createClient>,currentUserId:string,publish:(progress:OverviewProgress)=>void){
- const signal=browserTimeoutSignal(12_000)
+async function loadOverviewData(db:ReturnType<typeof createClient>,currentUserId:string,publish:(progress:OverviewProgress)=>void,parent:AbortSignal){
+ const scope=new AbortController(),signal=scope.signal
+ const cancel=()=>scope.abort(parent.reason)
+ const timer=setTimeout(()=>scope.abort(new DOMException('Overview deadline expired','TimeoutError')),12_000)
+ if(parent.aborted)cancel()
+ else parent.addEventListener("abort",cancel,{once:true})
  let expire:()=>void=()=>{}
  const deadline=new Promise<typeof overviewUnavailable>(resolve=>{
   expire=()=>resolve(overviewUnavailable)
-  signal.addEventListener("abort",expire,{once:true})
+  if(signal.aborted)expire()
+  else signal.addEventListener("abort",expire,{once:true})
  })
  try{
   const snapshot=await readOverviewProgressively(overviewQueries(db,currentUserId,signal,deadline),3,(settled,pending)=>{
    // A slow count must not hide the cards that already have a result. Failed
    // and still-pending reads never contribute zero to a combined count.
-   if(!Object.values(settled).some(result=>!result.error))return
+   if(signal.aborted||!Object.values(settled).some(result=>!result.error))return
    publish({snapshot:{
     hours:settled.hours??overviewUnavailable,inventory:settled.inventory??overviewUnavailable,
     contracts:settled.contracts??overviewUnavailable,financial:settled.financial??overviewUnavailable,
@@ -72,11 +77,15 @@ async function loadOverviewData(db:ReturnType<typeof createClient>,currentUserId
    },pending})
   })
   return Object.values(snapshot).some(result=>!result.error)?snapshot:null
- }finally{signal.removeEventListener("abort",expire)}
+ }finally{
+  clearTimeout(timer)
+  parent.removeEventListener("abort",cancel)
+  signal.removeEventListener("abort",expire)
+ }
 }
 
 function readOverviewLabels(db:ReturnType<typeof createClient>,ids:string[],signal:AbortSignal){
- return db.rpc("upt_administration_timesheet_labels",{p_timesheet_ids:ids}).abortSignal(signal)
+ return db.rpc("upt_administration_timesheet_labels",{p_timesheet_ids:ids}).retry(false).abortSignal(signal)
 }
 type OverviewLabels=Awaited<ReturnType<typeof readOverviewLabels>>|typeof overviewUnavailable|null
 
@@ -103,7 +112,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
  const retryButton=<button type="button" className="rounded-lg border px-3 py-2 text-sm" disabled={refreshing} onClick={reload}>{retryLabel}</button>
  useEffect(()=>{
   let active=true,settled=false
-  const labelRequest=new AbortController()
+  const viewRequest=new AbortController()
   // The PostgREST abort signal alone is not a guaranteed UI deadline when
   // Supabase Auth or the network stalls. Settle into a truthful unavailable
   // state rather than displaying the skeleton forever.
@@ -111,7 +120,7 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
   const hardStop=new Promise<null>(resolve=>{
    stop.addEventListener("abort",()=>resolve(null),{once:true})
   })
-  void Promise.race([loadOverviewData(db,currentUserId,progress=>{if(active&&!settled)setPartial(progress)}).catch(()=>null),hardStop]).then(result=>{
+  void Promise.race([loadOverviewData(db,currentUserId,progress=>{if(active&&!settled)setPartial(progress)},viewRequest.signal).catch(()=>null),hardStop]).then(result=>{
    if(!active)return
    settled=true
    setPartial(null)
@@ -120,12 +129,12 @@ export function AdministrationOverviewDashboard({locale,currentUserId,admin}:{lo
     setSnapshot(result);setLoadFailed(false)
     // Current counts and links do not depend on these secondary display names.
     const ids=result.hours.error?[]:(result.hours.data??[]).map(row=>row.id)
-    if(ids.length)void withRequestDeadline(6000,signal=>readOverviewLabels(db,ids,signal),labelRequest.signal)
+    if(ids.length)void withRequestDeadline(6000,signal=>readOverviewLabels(db,ids,signal),viewRequest.signal)
      .then(labels=>{if(active)setLabels(labels)},()=>{if(active)setLabels(overviewUnavailable)})
    }else {setSnapshot(null);setLoadFailed(true)}
    setRefreshing(false)
   })
-  return()=>{active=false;labelRequest.abort()}
+  return()=>{active=false;viewRequest.abort()}
  },[db,currentUserId,attempt])
  // Even during a slow RLS read, give users their existing seven real workflow
  // destinations. Never invent zero counts or claim fresh data while loading.

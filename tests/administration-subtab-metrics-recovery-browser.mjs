@@ -21,18 +21,27 @@ const server=createServer((req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 const origin='http://127.0.0.1:'+server.address().port
 const plan=browserEvidencePlan({root,fixture:'administration-subtab-metric-recovery',bundleUrl:origin+'/fixture.js',
- tracked:['components/administration/administration-subtab-status.tsx','lib/administration/subtab-metric-reads.ts','lib/administration/ticket-sales-summary.ts']})
+ tracked:['components/administration/administration-subtab-status.tsx','components/administration/administration-overview-dashboard.tsx','lib/administration/subtab-metric-reads.ts','lib/administration/ticket-sales-summary.ts']})
 let browser
 try{
  const {outputFiles}=await build({
   bundle:true,jsx:'automatic',write:false,outfile:'fixture.js',
   stdin:{sourcefile:'administration-subtab-browser-fixture.tsx',resolveDir:root,loader:'tsx',contents:`
    import {createRoot} from 'react-dom/client'
-   import {BrowserRouter} from 'react-router-dom'
+   import {BrowserRouter,useLocation} from 'react-router-dom'
    import {AdministrationSubtabStatus} from './components/administration/administration-subtab-status'
-   const locale=new URL(location.href).searchParams.get('locale')
+   import {AdministrationOverviewDashboard} from './components/administration/administration-overview-dashboard'
+   const url=new URL(location.href)
+   const locale=url.searchParams.get('locale')
+   function App(){
+    const {pathname}=useLocation()
+    if(pathname!=='/portals/administration')return <h1>{pathname}</h1>
+    return url.searchParams.get('mode')==='dashboard'
+     ?<AdministrationOverviewDashboard locale={locale} admin={false} currentUserId="123e4567-e89b-42d3-a456-426614174000"/>
+     :<AdministrationSubtabStatus locale={locale} admin={false}/>
+   }
    document.documentElement.lang=locale
-   createRoot(document.querySelector('main')).render(<BrowserRouter><AdministrationSubtabStatus locale={locale} admin={false}/></BrowserRouter>)
+   createRoot(document.querySelector('main')).render(<BrowserRouter><App/></BrowserRouter>)
   `},
   alias:{'@':root,'next/link':resolve(root,'modern/src/compat/link.tsx'),'react-router-dom':resolve(root,'modern/node_modules/react-router-dom'),react:resolve(root,'node_modules/react'),'react-dom':resolve(root,'node_modules/react-dom')},
   define:{'process.env.NODE_ENV':'"production"'},
@@ -41,6 +50,25 @@ try{
    plugin.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`
     export const createClient=()=>{
      window.subtabFixture={count:{},recover:false}
+     if(new URL(location.href).searchParams.get('mode')==='dashboard'){
+      const audit=window.overviewAudit={started:[],aborted:[],release:[]}
+      const query=table=>{
+       let scope,once=null
+       const q={
+        select(){return q},in(){return q},order(){return q},limit(){return q},eq(){return q},neq(){return q},gte(){return q},or(){return q},is(){return q},
+        retry(value){once=value;return q},
+        abortSignal(value){scope=value;return q},
+        then(ok,fail){
+         audit.started.push({table,once})
+         return new Promise(resolve=>{
+          audit.release.push(()=>resolve({count:0,data:[],error:null}))
+          scope.addEventListener('abort',()=>audit.aborted.push(table),{once:true})
+         }).then(ok,fail)
+        }
+       };return q
+      }
+      return {from:query,rpc:query}
+     }
      const query=table=>{
       const result={
        select(){return result},in(){return result},order(){return result},limit(){return result},eq(){return result},
@@ -64,7 +92,7 @@ try{
    `}))
   }}],...plan.buildOptions,
  })
- bundle=outputFiles.find(f=>f.path.endsWith('fixture.js')).contents
+ bundle=outputFiles.find(f=>f.path.endsWith('.js')).contents
  const evidence=plan.track(outputFiles)
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const cases=Object.keys(labels).flatMap(locale=>[false,true].map(mobile=>[locale,mobile]))
@@ -96,7 +124,21 @@ try{
    assert.equal(new URL(page.url()).pathname,'/portals/administration')
    assert.equal(await page.evaluate(()=>window.subtabFixture.count.admin_artist_bookings),2)
    await evidence?.finish(page)
-   console.log('PASS Administration rejects duplicate ticket groups and recovers without losing confirmed siblings',locale,mobile?'mobile':'desktop')
+   await evidence?.start(page)
+   const overview='/portals/administration'
+   await page.goto(origin+overview+'?mode=dashboard&locale='+locale)
+   await page.waitForFunction(()=>window.overviewAudit?.started.length===3)
+   const goToFinance=page.locator('[data-administration-priority="finance"]')
+   if(mobile)await goToFinance.tap();else await goToFinance.click()
+   await page.getByRole('heading',{name:overview+'/finance',exact:true}).waitFor()
+   await page.waitForFunction(()=>window.overviewAudit.aborted.length===3,{},{timeout:2000})
+   await page.evaluate(()=>window.overviewAudit.release.forEach(release=>release()))
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+   const started=await page.evaluate(()=>window.overviewAudit.started)
+   assert.equal(started.length,3,'no queued reads may start after local navigation')
+   assert.ok(started.every(entry=>entry.once===false),'the SDK must not retry a cancelled dashboard request')
+   await evidence?.finish(page)
+   console.log('PASS Administration rejects duplicate ticket groups, recovers in place and cancels dashboard reads on navigation',locale,mobile?'mobile':'desktop')
   }finally{await page.close()}
  }))
  evidence?.write()
