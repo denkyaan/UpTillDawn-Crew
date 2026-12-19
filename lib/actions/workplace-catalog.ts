@@ -9,20 +9,13 @@ import { tryEventWorkplaceSetup } from '@/lib/events/workplace-setup'
 import { syncFutureWorkplaceCatalog } from '@/lib/events/workplace-catalog-sync'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
+import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
 
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
 
 async function adminClient(){
-  const s=await createClient()
-  const {data:{user},error:sessionError}=await s.auth.getUser()
-  if(sessionError||!user)throw new Error('Aanmelden vereist.')
-  const [{data:approved,error:approvalError},{data:isAdmin,error:adminError}]=await Promise.all([
-    s.rpc('upt_is_approved'),
-    s.rpc('upt_is_admin',{uid:user.id}),
-  ])
-  if(approvalError||adminError||approved!==true||isAdmin!==true)throw new Error('Geen toegang.')
-  return s
+  return (await requireConfirmedAdminAction(createClient)).s
 }
 
 function capacity(fd:FormData){

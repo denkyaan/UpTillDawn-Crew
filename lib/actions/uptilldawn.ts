@@ -27,6 +27,7 @@ import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
 import {ADMINISTRATION_PERSONNEL_PATH,confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from '@/lib/personnel-workspace'
 import {confirmedNotificationInboxCount,notificationInboxIntent,requestNotificationInboxUpdate} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
+import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
@@ -43,16 +44,9 @@ import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachm
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
 async function adminClient(){
- const s=await createClient()
- const {data:{user}}=await s.auth.getUser()
- if(!user) throw new Error('Aanmelden vereist.')
- const [{data:isApproved},{data:hasAdminPrivilege}]=await Promise.all([
-  s.rpc('upt_is_approved'),
-  s.rpc('upt_is_admin',{uid:user.id}),
- ])
- if(!isApproved||!hasAdminPrivilege) throw new Error('Geen toegang.')
- return {s,user}
+  return requireConfirmedAdminAction(createClient)
 }
+
 async function approvedClient(){
  const s=await createClient()
  const {data:{user}}=await s.auth.getUser()

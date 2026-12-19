@@ -9,15 +9,11 @@ import {confirmEventConfiguration,confirmEventLifecycle,EventConfigurationUnconf
 import {EventCreateFormError,eventRowReceipt,parseEventCreate} from '@/modern/src/shared/event-create-form'
 import {EventTemplateFormError,parseTemplateApply,parseTemplateCapture} from '@/modern/src/shared/event-template-form'
 import { createClient } from '@/lib/supabase/crew-server'
+import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
 import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 
 async function adminClient(){
- const s=await createClient()
- const {data:{user},error:sessionError}=await s.auth.getUser()
- if(sessionError||!user)throw new Error('Aanmelden vereist.')
- const [{data:approved,error:approvalError},{data:isAdmin,error:adminError}]=await Promise.all([s.rpc('upt_is_approved'),s.rpc('upt_is_admin',{uid:user.id})])
- if(approvalError||adminError||approved!==true||isAdmin!==true)throw new Error('Geen toegang.')
- return {s,user}
+  return requireConfirmedAdminAction(createClient)
 }
 
 export async function createEvent(fd:FormData){

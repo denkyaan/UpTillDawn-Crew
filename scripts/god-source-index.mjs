@@ -8,19 +8,25 @@ const ts=createRequire(join(root,process.argv.includes('--modern')?'modern/packa
 export const sourceIndexPath=join(root,'lib/god-source-index.json')
 
 export async function collectGodSourceTargets(directory=root){
- const targets=[]
+ const targets=[],files=[]
  async function walk(dir){
   const entries=await readdir(join(directory,dir),{withFileTypes:true})
   entries.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)
   for(const item of entries){
    // Always use repository-relative POSIX paths, including on Windows.
    const file=dir+'/'+item.name
-   if(item.isDirectory()){
-    await walk(file)
-    continue
-   }
-   if(!item.isFile()||!/\.(ts|tsx)$/.test(file))continue
-   const text=(await readFile(join(directory,file),'utf8')).replaceAll('\r\n','\n')
+   if(item.isDirectory())await walk(file)
+   else if(item.isFile()&&/\.(ts|tsx)$/.test(file))files.push(file)
+  }
+ }
+ for(const dir of ['app','components','lib'])await walk(dir)
+ // Batch file reads, then parse in exact traversal order. Do not retain all
+ // source files or enqueue an unbounded number of open descriptors.
+ for(let start=0;start<files.length;start+=24){
+  const batch=files.slice(start,start+24)
+  const texts=await Promise.all(batch.map(file=>readFile(join(directory,file),'utf8')))
+  for(const [index,file] of batch.entries()){
+   const text=texts[index].replaceAll('\r\n','\n')
    const source=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true,file.endsWith('tsx')?ts.ScriptKind.TSX:ts.ScriptKind.TS)
    const lineOf=node=>source.getLineAndCharacterOfPosition(node.getStart(source)).line+1
    function visit(node){
@@ -52,7 +58,6 @@ export async function collectGodSourceTargets(directory=root){
    visit(source)
   }
  }
- for(const dir of ['app','components','lib'])await walk(dir)
  return targets
 }
 

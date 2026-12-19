@@ -84,14 +84,63 @@ for(const [label,opts,status] of [
     if(guestlistAccessUnavailable)assert.equal((await response.json()).code,'guestlist_access_unavailable')
    }
    else{
-    const planningAccessUnavailable=command==='planning'&&(Boolean(opts.approved?.error)||typeof (opts.admin??confirmed).data!=='boolean')
-    await assert.rejects(invoke(),status===401?/Aanmelden vereist/:planningAccessUnavailable?/De aanvraag kon niet worden verwerkt/:/Geen toegang/,command)
+    const retry=Boolean(opts.auth?.error||opts.approved?.error)||typeof (opts.admin??confirmed).data!=='boolean'
+    await assert.rejects(invoke(),retry?/De aanvraag kon niet worden verwerkt/:status===401?/Aanmelden vereist/:/Geen toegang/,command)
    }
   }
   assert.deepEqual(result.writes,[])
   assert.deepEqual(result.reads,[])
  })
 }
+
+for(const [command,invoke] of commands.filter(([, ,api])=>!api))test(command+' stops a held identity check without starting business operations',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const entered=Promise.withResolvers(),pendingIdentity=Promise.withResolvers()
+ const f=fixture(t,{loadAuth(){entered.resolve();return pendingIdentity.promise}})
+ let result
+ const observed=invoke().then(value=>{result=value},error=>{result=error.message})
+ try{
+  await entered.promise
+  t.mock.timers.tick(6_500)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(result,'De aanvraag kon niet worden verwerkt. Probeer opnieuw.')
+  assert.deepEqual(f.writes,[])
+ }finally{
+  pendingIdentity.resolve({data:{user:{id}},error:null})
+  await observed
+  t.mock.timers.reset()
+ }
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.reads,[])
+})
+
+for(const [command,invoke] of commands.filter(([, ,api])=>!api))test(command+' cancels both signed permission reads and never treats the outage as a definitive refusal',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const entered=Promise.withResolvers(),pendingPermission=Promise.withResolvers(),checks=[]
+ const f=fixture(t,{readPermission(name,args,signal){
+  checks.push({name,args,signal})
+  if(checks.length===2)entered.resolve()
+  return pendingPermission.promise
+ }})
+ let result
+ const observed=invoke().then(value=>{result=value},error=>{result=error.message})
+ try{
+  await entered.promise
+  t.mock.timers.tick(6_500)
+  await observed
+  assert.equal(result,'De aanvraag kon niet worden verwerkt. Probeer opnieuw.')
+  assert.deepEqual(checks.map(check=>check.name),['upt_is_approved','upt_is_admin'])
+  assert.deepEqual(checks[1].args,{uid:id})
+  assert.ok(checks.every(check=>check.signal?.aborted))
+  assert.deepEqual(f.writes,[])
+ }finally{
+  pendingPermission.resolve(confirmed)
+  await observed
+  t.mock.timers.reset()
+ }
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.reads,[])
+})
 
 test('with confirmed approval existing planning scope is preserved without retrying a refused operation',async t=>{
  const result=fixture(t,{})
