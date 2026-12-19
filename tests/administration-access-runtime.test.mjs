@@ -15,7 +15,7 @@ const hooks=registerHooks({resolve(id,context,next){
  if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',lib).href,context)
  return next(id,context)
 }})
-const [{administrationAccess},{administrationPageAccess},{integrationManagementAccess}]
+const [{administrationAccess,sameOrigin},{administrationPageAccess},{integrationManagementAccess}]
  =await Promise.all(targets.map(url=>import(url))).finally(()=>hooks.deregister())
 
 const office={id:'fixture-user',approved:true,realIsAdmin:false,isAdmin:false,isOwner:false,account_blocked:false}
@@ -149,3 +149,14 @@ for(const held of ['identity','client','upt_my_portal_assignments','upt_can_mana
   }
  })
 }
+
+test('administration browser forms work through the legitimate Next internal URL but not without a verified origin',()=>{
+ const browser='https://crew.example.test'
+ const publicRequest=headers=>new Request(browser+'/api/administration/bank-statements',{method:'POST',headers})
+ const viaNext=headers=>new Request('https://localhost/api/administration/bank-statements',{method:'POST',headers})
+ assert.equal(sameOrigin(publicRequest({Origin:browser})),true)
+ assert.equal(sameOrigin(viaNext({Origin:browser,Host:'crew.example.test'})),true)
+ assert.equal(sameOrigin(viaNext({Origin:browser,'X-Forwarded-Host':'crew.example.test'})),false)
+ assert.equal(sameOrigin(publicRequest({})),false)
+ assert.equal(sameOrigin(publicRequest({Origin:'https://other.example.test'})),false)
+})

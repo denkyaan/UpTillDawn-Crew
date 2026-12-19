@@ -179,3 +179,11 @@ for(const [runtime,check] of runtimes)test(runtime+' reports provider downtime w
  assert.deepEqual(calls.map(x=>[x.method,x.url]),Array(2).fill(['GET','https://api.sandbox.billit.be/v1/orders']))
  assert.equal(discarded,2)
 })
+
+test('signing health stays unconfigured for a local development address or an unavailable connector',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('Unconfigured services must not make a network request'))
+ const local={DOCUMENSO_BASE_URL:'https://192.168.10.11',DOCUMENSO_API_KEY:'synthetic-fixture-key'}
+ assert.equal(await checkProviderConnection('documenso',local),'not_configured')
+ assert.equal(await checkProviderConnection('unlisted-fixture-service',local),'not_configured')
+ assert.equal(network.mock.callCount(),0)
+})

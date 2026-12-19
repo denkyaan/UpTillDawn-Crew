@@ -217,3 +217,20 @@ test('Maker stops on an absent session before creating a database client',async 
  assert.equal(result.status,401)
  assert.equal(openings,0)
 })
+
+test('original Maker refuses another portal origin before opening its session and keeps unexpected failures private',async t=>{
+ let cookieReads=0
+ globalThis.studioSessionFixture={readCookies(){cookieReads++;assert.fail('Unrelated origin must not reach the Maker session')}}
+ t.after(()=>delete globalThis.studioSessionFixture)
+ for(const headers of [{Origin:'https://another.fixture.invalid'},{'Sec-Fetch-Site':'cross-site'}]){
+  const response=await authorizeStudio(new Request('https://fixture.invalid/source',{headers})).catch(studioFailure)
+  assert.equal(response.status,403)
+  assert.equal(response.headers.get('Cache-Control'),'no-store')
+  assert.deepEqual(await response.json(),{error:'Ongeldige oorsprong.'})
+ }
+ assert.equal(cookieReads,0)
+ const unknown=studioFailure(new Error('PRIVATE fixture diagnostic'))
+ assert.equal(unknown.status,500)
+ assert.equal(unknown.headers.get('Cache-Control'),'no-store')
+ assert.doesNotMatch(await unknown.text(),/PRIVATE fixture diagnostic/)
+})
