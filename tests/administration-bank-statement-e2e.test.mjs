@@ -110,3 +110,15 @@ test('Banking module exposes import, invoice matching, reviewer and localized ac
  assert.match(ui,/invoice\.outstandingCents>=entry\.amount_cents/)
  assert.match(ui,/setPage/)
 })
+
+test('embedded control characters and oversized refs reject the full bank statement',()=>{
+ for(const bad of [
+  row('TX-002','debit','30.01','reference\u0000fragment'),
+  row('TX-002','debit','30.01','R'.repeat(201)),
+  row('TX-002','debit','30.01','SUP-2','D'.repeat(401)),
+ ]){
+  assert.deepEqual(validateBankStatementCsv(header+row()+bad),{
+   rows:[],creditCents:0,debitCents:0,errors:[{line:3,message:'Invalid reference or description'}],
+  })
+ }
+})
