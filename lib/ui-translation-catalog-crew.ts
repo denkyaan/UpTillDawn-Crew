@@ -183,7 +183,7 @@ export const CREW_TRANSLATIONS: Record<string,Row> = {
   "Wend je tot de verantwoordelijke": { fr:"Adressez-vous au responsable", en:"Contact the responsible person", de:"Wende dich an den Verantwortlichen" },
   "Vraag de verantwoordelijke om je": { fr:"Demandez au responsable de traiter votre", en:"Ask the responsible person to handle your", de:"Bitte den Verantwortlichen, deine" },
   "stopuren": { fr:"heure de fin", en:"stop time", de:"Endzeit" },
-  "starturen": { fr:"heure de début", en:"start time", de:"Startzeit" },
+  "starturen": { fr:"heures de début", en:"start times", de:"Startzeiten" },
   "te behandelen.": { fr:"demande.", en:"request.", de:"zu bearbeiten." },
   "Heb je je kunnen wenden tot de verantwoordelijke?": { fr:"Avez-vous pu vous adresser au responsable ?", en:"Were you able to contact the responsible person?", de:"Konntest du dich an den Verantwortlichen wenden?" },
   "Remote aanvraag": { fr:"Demande à distance", en:"Remote request", de:"Remote-Anfrage" },

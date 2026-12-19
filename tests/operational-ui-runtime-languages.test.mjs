@@ -187,3 +187,26 @@ test('a compound shift action translates the label without altering the attached
  for(const [index,locale] of locales.entries())
   assert.equal(runtime(labels[0]+' · Fixture Élodie',locale),labels[index]+' · Fixture Élodie')
 })
+
+test('switching languages preserves singular and plural start-time labels',()=>{
+ const labels=[
+  ['Startuur','Heure de début','Start time','Startzeit'],
+  ['starturen','heures de début','start times','Startzeiten'],
+ ]
+ for(const row of labels)for(const source of row)for(const [i,locale] of locales.entries()){
+  const translated=runtime(source,locale)
+  // German capitalizes nouns, so its plural label cannot retain source casing.
+  const expected=source==='Startzeiten'&&locale!=='de'
+   ?row[i][0].toUpperCase()+row[i].slice(1) : row[i]
+  assert.equal(translated,expected,source+' → '+locale)
+ }
+})
+
+test('unrecognised labels retain their text, including inside composite UI copy',()=>{
+ for(const literal of ['constructor','toString','__proto__','hasOwnProperty','Fixture custom label']){
+  for(const locale of locales){
+   assert.equal(runtime(literal,locale),literal)
+   assert.equal(runtime('Fixture label · '+literal,locale),'Fixture label · '+literal)
+  }
+ }
+})
