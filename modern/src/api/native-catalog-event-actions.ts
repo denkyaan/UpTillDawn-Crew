@@ -12,7 +12,8 @@ import {confirmWorkplaceCatalogCreation,confirmWorkplaceCatalogUpdate,WorkplaceC
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
-import {requestQueryOnce,type CancellableQuery} from "../../../lib/request-deadline.ts"
+import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from "../../../lib/request-deadline.ts"
+import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
 
 export const nativeCatalogAdminActionIds=[
@@ -45,6 +46,20 @@ const noStore={"Cache-Control":"private, no-store"}
 const fail=(status:number,code:string)=>Response.json({
  error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code
 },{status,headers:noStore})
+
+
+const catalogAccessCopy={
+ nl:"Je toegang kon niet worden gecontroleerd. Er is niets opgeslagen. Probeer opnieuw.",
+ fr:"Impossible de vérifier votre accès. Rien n’a été enregistré. Réessayez.",
+ en:"Your access could not be checked. Nothing was saved. Try again.",
+ de:"Dein Zugang konnte nicht geprüft werden. Es wurde nichts gespeichert. Versuche es erneut.",
+} as const
+function catalogAccessUnavailable(request:Request){
+ const cookie=request.headers.get("cookie")?.split(";").map(value=>value.trim())
+  .find(value=>value.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
+ const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
+ return Response.json({code:"catalog_access_unavailable",error:catalogAccessCopy[locale]},{status:503,headers:noStore})
+}
 
 function capacity(fd:FormData){
  const minimum=nonnegative.parse(fd.get("minimum_staff")||0)
@@ -150,24 +165,36 @@ export async function nativeCatalogActionResponse(
  catch{return fail(400,"invalid_arguments")}
  if(!Array.isArray(args)||args.length!==1||!(args[0] instanceof FormData))
   return fail(400,"invalid_arguments")
- try{
+ const access=await withRequestDeadline(3500,async signal=>{
   const {data:{user},error:authError}=await db.auth.getUser()
-  if(authError||!user)return fail(401,"authentication_required")
+  signal.throwIfAborted()
+  if(authError||!user)return "unauthenticated" as const
+  const read=(name:string,args?:Record<string,unknown>)=>
+   requestQueryOnce(db.rpc(name,args) as CancellableQuery<{data:unknown;error:unknown}>,signal)
   if(adminIds.has(selected)){
-   const {data:approved,error:approvedError}=await db.rpc("upt_is_approved")
-   if(approvedError||approved!==true)return fail(422,"action_failed")
-   const {data:isAdmin,error:adminError}=await db.rpc("upt_is_admin",{uid:user.id})
-   if(adminError||isAdmin!==true)return fail(422,"action_failed")
+   const {data:approved,error:approvedError}=await read("upt_is_approved")
+   signal.throwIfAborted()
+   if(approvedError||approved!==true)return "denied" as const
+   const {data:isAdmin,error:adminError}=await read("upt_is_admin",{uid:user.id})
+   if(adminError||isAdmin!==true)return "denied" as const
   }else{
-   const {data:rows,error:profileError}=await db.rpc("upt_current_profile")
+   const {data:rows,error:profileError}=await read("upt_current_profile")
+   signal.throwIfAborted()
    const profile=Array.isArray(rows)?rows[0]:null
    if(profileError||profile?.approved!==true||profile?.account_blocked===true)
-    return fail(422,"action_failed")
-   const {data:role,error:roleError}=await db.rpc("upt_current_effective_role")
+    return "denied" as const
+   const {data:role,error:roleError}=await read("upt_current_effective_role")
    if(roleError||!["admin","responsible_lead"].includes(
     typeof role==="string"&&role?role:String(profile.role||"")
-   ))return fail(422,"action_failed")
+   ))return "denied" as const
   }
+  signal.throwIfAborted()
+  return "ready" as const
+ },request.signal).catch(()=>"unavailable" as const)
+ if(access==="unavailable"||request.signal.aborted)return catalogAccessUnavailable(request)
+ if(access==="unauthenticated")return fail(401,"authentication_required")
+ if(access==="denied")return fail(422,"action_failed")
+ try{
   const command=originalCatalogCommand(selected,args[0])
   if(command.post==="read-workplace")
    command.args.p_event=await workplaceEvent(db,command.args.p_workplace as string,request.signal)

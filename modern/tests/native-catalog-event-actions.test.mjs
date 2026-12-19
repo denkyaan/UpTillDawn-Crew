@@ -497,3 +497,80 @@ test('catalog updates start no event synchronization until the exact RPC receipt
   }
  }
 })
+
+test('a stalled catalog access check returns a retry without starting a write or later reads',async t=>{
+ const stages=[
+  ['auth','nl',/niets opgeslagen/],['upt_is_approved','fr',/Rien n’a été enregistré/],
+  ['upt_is_admin','en',/Nothing was saved/],['upt_current_profile','de',/nichts gespeichert/],
+  ['upt_current_effective_role','nl',/niets opgeslagen/],
+ ]
+ const timer=globalThis.setTimeout
+ t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>timer(fn,ms===3500?30:ms,...args))
+ for(const [stage,locale,copy] of stages){
+  const [name,fields,rpc]=cases[stage.includes('profile')||stage.includes('effective_role')?9:0]
+  const key=id(name),f=fixture(),entered=Promise.withResolvers(),reply=Promise.withResolvers()
+  let signal,calls=0
+  const getUser=f.db.auth.getUser,ordinaryRpc=f.db.rpc
+  if(stage==='auth'){
+   f.db.auth.getUser=()=>{calls++;entered.resolve();return reply.promise}
+  }else{
+   f.db.rpc=(action,args)=>{
+    const ordinary=ordinaryRpc(action,args)
+    if(action!==stage)return ordinary
+    calls++;return {
+     retry(enabled){assert.equal(enabled,false);return this},
+     abortSignal(value){signal=value;return this},
+     then(resolve,reject){entered.resolve();return reply.promise.then(resolve,reject)},
+    }
+   }
+  }
+  const pending=nativeCatalogActionResponse(post(key,fields,{locale}),f.db,key)
+  await entered.promise
+  let safety
+  const response=await Promise.race([pending,new Promise(resolve=>{safety=timer(()=>resolve(null),300)})])
+  clearTimeout(safety)
+  const before=f.calls.slice()
+  reply.resolve(await(stage==='auth'?getUser():ordinaryRpc(stage,stage==='upt_is_admin'?{uid:person}:undefined)))
+  await pending
+  assert.ok(response,stage+' did not release a waiting event action')
+  assert.equal(response.status,503,stage)
+  const body=await response.json()
+  assert.equal(body.code,'catalog_access_unavailable')
+  assert.match(body.error,copy)
+  assert.equal(response.headers.get('Cache-Control'),'private, no-store')
+  assert.equal(calls,1,stage)
+  if(stage!=='auth')assert.equal(signal?.aborted,true,stage)
+  assert.equal(f.calls.some(x=>x[0]===rpc||x[0]==='workplace-lookup'&&rpc==='upt_create_operational_checklist'),false,stage)
+  assert.ok(before.every(x=>x[0]!==rpc))
+ }
+})
+
+test('leaving the catalog before an access check completes cancels any follow-up even if access is later confirmed',async()=>{
+ const [name,fields,rpc]=cases[0],key=id(name),f=fixture()
+ const controller=new AbortController(),entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ let checkSignal
+ const prior=f.db.rpc
+ f.db.rpc=(name,args)=>{
+  const ordinary=prior(name,args)
+  if(name!=='upt_is_approved')return ordinary
+  return {
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(signal){checkSignal=signal;return this},
+   then(resolve,reject){entered.resolve();return reply.promise.then(resolve,reject)},
+  }
+ }
+ const pending=nativeCatalogActionResponse(post(key,fields,{signal:controller.signal}),f.db,key)
+ try{
+  await entered.promise
+  controller.abort()
+  const response=await pending
+  assert.equal(response.status,503)
+  assert.equal(checkSignal.aborted,true)
+ }finally{
+  reply.resolve({data:true,error:null})
+  await pending
+ }
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(f.calls,[['upt_is_approved',undefined]])
+ assert.equal(f.calls.some(([name])=>name===rpc),false)
+})
