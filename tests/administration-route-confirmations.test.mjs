@@ -37,19 +37,19 @@ const booking={id:bookingId,artist_name:'Synthetic artist',status:'negotiating',
 const admin={id:actorId,approved:true,isAdmin:true}
 const assignment={portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}
 const get=(path,search='')=>new Request(origin+path+search)
-const post=(path,body,json=true)=>new Request(origin+path,{
+const post=(path,body,json=true,signal)=>new Request(origin+path,{
  method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin',...(json?{'Content-Type':'application/json'}:{})},
- body:json?JSON.stringify(body):body,
+ body:json?JSON.stringify(body):body,signal,
 })
 function noteRequest(params={}){
  return post(bookingPath,{bookingId,expectedNotes:booking.internal_notes,notes:'New note',confirmed:true,...params})
 }
 const csvHeader='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at\n'
 const csv=csvHeader+'TX-01,FIXTURE-EVENT,bar,SALE-01,paid,8.35,EUR,2035-02-01T10:00:00Z\n'
-function csvRequest(contents=csv,mapping=mappingId,filename='report.csv'){
+function csvRequest(contents=csv,mapping=mappingId,filename='report.csv',signal){
  const form=new FormData()
  form.set('mappingId',mapping);form.set('file',new File([contents],filename,{type:'text/csv'}))
- return post(providerPath,form,false)
+ return post(providerPath,form,false,signal)
 }
 function fixture(t,opts={}){
  const log=[]
@@ -60,6 +60,12 @@ function fixture(t,opts={}){
    log.push({name,input})
    if(name==='upt_my_portal_assignments')return result('assignments',[assignment])
    assert.equal(name,'upt_import_admin_provider_transactions')
+   if(opts.receiptRead){
+    const read={retry:undefined,signal:undefined}
+    const q={retry(enabled){read.retry=enabled;return q},abortSignal(signal){read.signal=signal;return q},
+     then(resolve,reject){return Promise.resolve(opts.receiptRead(read,result('receipt',{inserted:1,skipped:0}))).then(resolve,reject)}}
+    return q
+   }
    return result('receipt',{inserted:1,skipped:0})
   },
   from(table){
@@ -82,9 +88,11 @@ function fixture(t,opts={}){
     return q
    }
    q.maybeSingle=()=>{
-    if(table==='admin_provider_event_mappings')return complete('maybeSingle',[],result('mapping',{
-     id:mappingId,event_id:eventId,external_event_id:'FIXTURE-EVENT',provider:'eventpay',enabled:true,
-    }))
+    if(table==='admin_provider_event_mappings'){
+     const row=result('mapping',{id:mappingId,event_id:eventId,external_event_id:'FIXTURE-EVENT',provider:'eventpay',enabled:true})
+     const reply=complete('maybeSingle',[],row)
+     return opts.mappingRead?reply.then(value=>opts.mappingRead(info.signal,value)):reply
+    }
     assert.equal(table,'admin_artist_bookings')
     const change=info.steps.some(([method])=>method==='update')
     return complete('maybeSingle',[],change?result('updated',{id:bookingId}):result('booking',booking))
@@ -280,6 +288,47 @@ for(const [runtime,readNote,saveNote,importCsv] of [
    assert.deepEqual(mutations(f.log),[])
   }
  })
+ test(runtime+' CSV import requires the exact selected active mapping before submitting any rows',async t=>{
+  const confirmed={id:mappingId,event_id:eventId,external_event_id:'FIXTURE-EVENT',provider:'eventpay',enabled:true}
+  for(const field of [{id:otherId},{enabled:false},{event_id:'unconfirmed'},{external_event_id:null}]){
+   const f=fixture(t,{mapping:{...confirmed,...field}})
+   await error(await importCsv(f,csvRequest()),503,'mapping_unavailable')
+   assert.deepEqual(mutations(f.log),[])
+  }
+ })
+ test(runtime+' CSV import refuses two mapping choices or two files before accessing the ledger',async t=>{
+  for(const field of ['mappingId','file']){
+   const f=fixture(t),form=new FormData()
+   form.set('mappingId',mappingId)
+   form.set('file',new File([csv],'report.csv',{type:'text/csv'}))
+   form.append(field,field==='mappingId'?otherId:new File([csv],'another.csv',{type:'text/csv'}))
+   await error(await importCsv(f,post(providerPath,form,false)),422,'invalid_import')
+   assert.deepEqual(f.log,[])
+  }
+ })
+ for(const [stage,statusCode] of [['mapping','mapping_unavailable'],['receipt','unexpected_import_result']])
+  for(const stop of ['timeout','navigation'])
+   test(runtime+' CSV import stops a '+stage+' on '+stop+' and never replays it',async t=>{
+    const entered=Promise.withResolvers(),reply=Promise.withResolvers(),parent=new AbortController()
+    const f=fixture(t,stage==='mapping'?{mappingRead(signal,value){entered.resolve({signal});return reply.promise.then(()=>value)}}:
+     {receiptRead(read,value){entered.resolve(read);return reply.promise.then(()=>value)}})
+    if(stop==='timeout')t.mock.timers.enable({apis:['setTimeout']})
+    const p=importCsv(f,csvRequest(csv,mappingId,'report.csv',parent.signal))
+    let result
+    const observed=p.then(response=>{result=response})
+    try{
+     const read=await entered.promise
+     if(stop==='timeout')t.mock.timers.tick(8_000)
+     else parent.abort()
+     await new Promise(resolve=>setImmediate(resolve))
+     assert.ok(result,'request must complete before the transport settles')
+     await error(result,503,statusCode)
+     assert.equal(read.signal.aborted,true)
+     if(stage==='receipt')assert.equal(read.retry,false)
+    }finally{reply.resolve();await observed;t.mock.timers.reset()}
+    assert.equal(mutations(f.log).length,stage==='receipt'?1:0)
+   })
+
 }
 test('Next Administration routes exercise authenticated delegation and ordinary denied access',async t=>{
  const allowed=fixture(t,{user:{...admin,isAdmin:false}})

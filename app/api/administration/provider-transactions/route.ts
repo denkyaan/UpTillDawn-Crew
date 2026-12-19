@@ -1,15 +1,13 @@
-import {readProviderCsvUpload} from '@/lib/administration/provider-upload-form'
 import {NextResponse} from 'next/server'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess,sameOrigin} from '@/lib/administration/access'
-import {validateProviderTransactionCsv} from '@/lib/administration/provider-transaction-import'
+import {confirmedProviderTransactionImport} from '@/lib/administration/provider-transaction-import'
 import {eventPayRecordedCoverage,reportProviderTransactions} from '@/lib/administration/provider-transaction-report'
 import {readProviderTransactionSnapshot} from '@/lib/administration/provider-transaction-snapshot'
 import {salesReconciliationCsv,salesReconciliationExceptionsCsv} from '@/lib/administration/sales-reconciliation-report'
 
 export const dynamic='force-dynamic'
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
-const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const dbClient=(db:unknown)=>db as SupabaseClient
 
 /** Only authenticated Administration reads may see transaction references and exceptions. */
@@ -39,30 +37,6 @@ export async function POST(request:Request){
  if(!sameOrigin(request))return reply({error:'forbidden'},403)
  const access=await administrationAccess()
  if(!access.ok)return reply({error:'access_denied'},access.status)
- const upload=await readProviderCsvUpload(request)
- if(!upload.form)return reply({error:upload.error},upload.status)
- const form=upload.form
- const file=form.get('file'),mappingId=String(form.get('mappingId')??'')
- if(!uuid.test(mappingId)||!(file instanceof File)||!file.name.toLowerCase().endsWith('.csv')||file.size===0)
-  return reply({error:'invalid_import'},422)
- if(file.size>1_000_000)return reply({error:'file_too_large'},413)
- const {data:mapping,error:mappingError}=await access.db.from('admin_provider_event_mappings')
-  .select('id,event_id,external_event_id,provider,enabled').eq('id',mappingId).eq('enabled',true).maybeSingle()
- if(mappingError)return reply({error:'mapping_unavailable'},503)
- if(!mapping||!['eventix','sumup','eventpay'].includes(mapping.provider))return reply({error:'mapping_inactive'},409)
- const parsed=validateProviderTransactionCsv(await file.text(),mapping.event_id,mapping.external_event_id,500,mapping.provider as 'eventix'|'sumup'|'eventpay')
- if(parsed.errors.length)return reply({error:'invalid_rows',errors:parsed.errors.slice(0,20)},422)
- // SQL derives event/provider from the locked mapping, even if a caller bypasses this API.
- const {data,error}=await dbClient(access.db).rpc('upt_import_admin_provider_transactions',{
-  p_mapping:mapping.id,
-  p_rows:parsed.rows.map(row=>({
-   transactionId:row.transactionId,category:row.category,saleReference:row.saleReference,
-   status:row.status,amountCents:row.amountCents,occurredAt:row.occurredAt
-  }))
- })
- if(error)return reply({error:error.code==='23505'?'conflicting_transaction':error.code==='42501'?'mapping_inactive':'import_rejected'},
-  error.code==='23505'?409:error.code==='42501'?403:422)
- if(!data||!Number.isSafeInteger(data.inserted)||!Number.isSafeInteger(data.skipped)
-  ||data.inserted<0||data.skipped<0||data.inserted+data.skipped!==parsed.rows.length)return reply({error:'unexpected_import_result'},503)
- return reply({result:data,preview:{paidCents:parsed.paidCents,refundedCents:parsed.refundedCents,pendingCount:parsed.pendingCount}})
+ const result=await confirmedProviderTransactionImport(dbClient(access.db),request)
+ return reply(result.body,result.status)
 }
