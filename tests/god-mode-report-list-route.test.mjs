@@ -68,6 +68,18 @@ for(const runtime of ['Next','Main']){
   }finally{delete globalThis.makerReportListFixture}
  }
 
+ test(runtime+' rejects an impossible created date and reversed microsecond order without a refresh',async()=>{
+  for(const [query,data] of [
+   ['?limit=3',[{...report,created_at:'2026-02-30T00:00:00Z'}]],
+   ['?id='+detail.id,{...detail,created_at:'2026-03-16T18:00:00.001671Z',last_reported_at:'2026-03-16T19:00:00.001670+01:00'}],
+  ]){
+   const response=await route({rpc(name){
+    return Promise.resolve({data:name==='upt_god_session_valid'?true:data,error:null})
+   }},query)
+   assert.equal(response.status,503)
+   assert.match(response.headers.get('cache-control')??'',/no-store/)
+  }
+ })
  for(const [query,name] of [['?limit=3','upt_god_error_reports'],['?id='+detail.id,'upt_god_open_error_report']]){
   test(runtime+' times out '+name+' rather than returning false data or retrying',async t=>{
    t.mock.timers.enable({apis:['setTimeout']})

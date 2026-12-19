@@ -30,7 +30,7 @@ const unrelated='docs/fixture-notes.md'
 const version='a'.repeat(40)
 const report='10000000-0000-4000-8000-000000000001'
 const reportRow={id:report,status:'maker_working',route:'/admin',error_message:'Fixture error',
- created_at:'2026-01-01',last_reported_at:'2026-01-01',reported_count:1}
+ created_at:'2026-01-01T00:00:00Z',last_reported_at:'2026-01-01T00:00:00Z',reported_count:1}
 const draft={path:file,content:'export const label = "Updated layout"'}
 const route='https://fixture.invalid/api/god/text-execution'
 const input=(body,signal)=>new Request(route,{method:'POST',headers:{'Content-Type':'application/json'},

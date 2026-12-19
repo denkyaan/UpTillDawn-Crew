@@ -27,7 +27,7 @@ const makeDb=({valid=true,credential="secure-github-test-token",credentialError=
   }
   if(name==="upt_god_error_report_mark_working")return {data:null,error:markError}
   if(name==="upt_god_open_error_report")return {data:{id:args.p_report,status:"maker_working",route:"/admin",
-   error_message:"Fixture",created_at:"2026-01-01",last_reported_at:"2026-01-01",reported_count:1},error:null}
+   error_message:"Fixture",created_at:"2026-01-01T00:00:00Z",last_reported_at:"2026-01-01T00:00:00Z",reported_count:1},error:null}
   throw Error("Unexpected RPC "+name)
  }}
  return {db,calls}
