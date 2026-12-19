@@ -23,6 +23,7 @@ const badgeOnly=process.env.UPT_PLATFORM_AUTOMATION_BADGE_ONLY==='1'
 const formsOnly=process.env.UPT_PLATFORM_SAVE_FORMS_ONLY==='1'
 const reportOnly=process.env.UPT_PLATFORM_REPORT_RECEIPTS_ONLY==='1'
 const liveOnly=process.env.UPT_PLATFORM_COMMAND_CENTER_ONLY==='1'
+const overviewOnly=process.env.UPT_PLATFORM_OVERVIEW_READ_ONLY==='1'
 const badgeCopy={
  nl:'1/1 actief · 1 controle(s) nakijken',
  en:'1/1 active · 1 check(s) to review',
@@ -47,14 +48,19 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 
- for(const locale of locales){
-  await Promise.all([false,true].map(async mobile=>{
+ for(const locale of process.env.UPT_PLATFORM_OVERVIEW_BEFORE==='1'?['nl']:locales){
+  await Promise.all((process.env.UPT_PLATFORM_OVERVIEW_BEFORE==='1'?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,timezoneId:mobile?'America/New_York':'UTC',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    const unexpectedWrites=[],reads=[]
+    if(overviewOnly)await ctx.addInitScript(()=>{
+     const set=globalThis.setTimeout
+     globalThis.setTimeout=(fn,ms,...args)=>set(fn,ms===6500?260:ms,...args)
+    })
+    const unexpectedWrites=[],reads=[],overviewReads=[]
+    let overviewStage='blocked'
     let failPage=false,healthyRule=false,reportUnavailable=reportOnly,failedCenter=liveOnly
     const centerReads=[]
     const reportWrites=[],formWrites=[]
@@ -85,6 +91,20 @@ try{
      if(key==='inventory_items'){
       reads.push({offset,limit,order:loc.searchParams.get('order')})
       if(failPage&&offset===20)return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
+     }
+     if(overviewOnly&&key==='upt_recovery_readiness')return r.fulfill({status:200,json:{objectives:{},physicalRestoreProof:'pending',physicalRestoreProofRequired:true},headers})
+     if(overviewOnly&&['feature_rollouts','upt_admin_release_readiness_snapshot','events','automation_rules'].includes(key)){
+      overviewReads.push(key)
+      if((overviewStage==='blocked'&&key==='feature_rollouts')||
+        (overviewStage==='missing-events'&&key==='events')||
+        (overviewStage==='missing-automation'&&key==='automation_rules'))return
+      if(key==='upt_admin_release_readiness_snapshot'){
+       const release={checked_at:new Date().toISOString(),latest_migration_version:'20260927124905',
+        active_sessions:0,active_breaks:0,open_incidents:0,pending_checkins:0,pending_checkouts:0,
+        offline_pending:0,offline_failed:0,offline_stale:0}
+       if(overviewStage==='blocked')delete release.offline_failed
+       return r.fulfill({status:200,json:[release],headers})
+      }
      }
      if(reportUnavailable&&['planning_recommendations','event_report_snapshots'].includes(key))
       return r.fulfill({status:503,json:{code:'fixture',message:'PRIVATE diagnostic'},headers})
@@ -117,6 +137,46 @@ try{
     const page=await ctx.newPage()
     page.setDefaultTimeout(7500)
     await evidence?.start(page)
+    if(overviewOnly){
+     const copy={
+      nl:['Niet alle platformgegevens konden worden geladen.','Overzicht opnieuw laden'],
+      en:['Some platform data could not be loaded.','Reload overview'],
+      fr:['Certaines données de la plateforme n’ont pas pu être chargées.','Recharger le tableau'],
+      de:['Einige Plattformdaten konnten nicht geladen werden.','Übersicht neu laden'],
+     }[locale]
+     for(const path of ['/admin/platform?assetsPage=1','/portals/administration/modules/settings?platform=1&assetsPage=1']){
+      const href=origin+path
+      const diagnostic=page.getByRole('alert').getByText(copy[0],{exact:true})
+      const reload=page.locator('[data-platform-read-status]').getByRole('button',{name:copy[1],exact:true})
+      const select=page.locator('#platform-planning select[name=event_id]')
+      for(const stage of ['blocked','missing-events','missing-automation']){
+       overviewStage=stage
+       overviewReads.splice(0)
+       await page.goto(href,{waitUntil:'domcontentloaded'})
+       await diagnostic.waitFor({timeout:2600})
+       assert.equal(await page.locator('#platform-assets summary').filter({hasText:'Synthetic Asset 01'}).count(),1)
+       assert.equal(await page.locator('[data-release-known]').count(),stage==='blocked'?0:1)
+       assert.equal(await select.locator('option[value="'+one+'"]').count(),stage==='missing-events'?0:1)
+       if(stage==='missing-events'){
+        assert.equal(await page.locator('[data-platform-no-events]').count(),0)
+        const qr=page.locator('form').filter({has:page.locator('select[name=resource_type]')})
+        const knowledge=page.locator('form').filter({has:page.locator('textarea[name=body]')})
+        assert.equal(await qr.locator('button[type=submit]').isDisabled(),true)
+        assert.equal(await knowledge.locator('button[type=submit]').isDisabled(),true)
+       }
+       if(stage==='missing-automation')assert.equal(await page.locator('#automatiseringen').count(),0)
+       assert.equal(overviewReads.filter(key=>key===({blocked:'feature_rollouts','missing-events':'events','missing-automation':'automation_rules'}[stage])).length,1)
+       overviewStage='healthy'
+       await (mobile?reload.tap():reload.click())
+       await select.locator('option[value="'+one+'"]').waitFor({state:'attached'})
+       await diagnostic.waitFor({state:'detached'})
+       assert.equal(page.url(),href)
+      }
+      console.log('PASS Platform partial reads and release snapshot recover in place',locale,mobile?'mobile':'desktop',path)
+     }
+     assert.deepEqual(unexpectedWrites,[])
+     return
+    }
     if(formsOnly){
      const copy={
       nl:['De wijziging is niet bevestigd.','De instelling is geweigerd.'],

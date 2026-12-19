@@ -19,10 +19,10 @@ const copy={
  de:['Änderung bestätigt.','Die Änderung ist nicht bestätigt. Prüfe zuerst die Übersicht.','Übersicht neu laden','Die Änderung wurde abgelehnt. Prüfe, ob das Event oder der Vorschlag noch verfügbar ist.'],
 } as const
 export const platformOverviewReadCopy={
- nl:{planning:'Planningvoorstellen konden niet worden geladen.',reports:'Evenementrapporten konden niet worden geladen.'},
- fr:{planning:'Impossible de charger les propositions de planning.',reports:'Impossible de charger les rapports d’événement.'},
- en:{planning:'Could not load planning recommendations.',reports:'Could not load event reports.'},
- de:{planning:'Planungsvorschläge konnten nicht geladen werden.',reports:'Eventberichte konnten nicht geladen werden.'},
+ nl:{panels:["evenementen", "planning", "feature rollouts", "kennisbank", "QR-resources", "eventtemplates", "configuratieversies", "personeel", "werkplekken", "rapportage", "herstelstatus", "releasecontrole", "automatiseringen"],partial:'Niet alle platformgegevens konden worden geladen.',recovery:'Herstelstatus niet beschikbaar.',planning:'Planningvoorstellen konden niet worden geladen.',reports:'Evenementrapporten konden niet worden geladen.'},
+ fr:{panels:["événements", "planning", "déploiement des fonctionnalités", "base de connaissances", "ressources QR", "modèles d’événement", "versions de configuration", "personnel", "postes de travail", "rapports", "état de récupération", "contrôles de publication", "automatisations"],partial:'Certaines données de la plateforme n’ont pas pu être chargées.',recovery:'État de récupération indisponible.',planning:'Impossible de charger les propositions de planning.',reports:'Impossible de charger les rapports d’événement.'},
+ en:{panels:["events", "planning", "feature rollouts", "knowledge base", "QR resources", "event templates", "configuration versions", "staff", "workplaces", "reports", "recovery status", "release checks", "automations"],partial:'Some platform data could not be loaded.',recovery:'Recovery status unavailable.',planning:'Could not load planning recommendations.',reports:'Could not load event reports.'},
+ de:{panels:["Events", "Planung", "Funktions-Rollouts", "Wissensdatenbank", "QR-Ressourcen", "Eventvorlagen", "Konfigurationsversionen", "Personal", "Arbeitsplätze", "Berichte", "Wiederherstellungsstatus", "Freigabeprüfungen", "Automatisierungen"],partial:'Einige Plattformdaten konnten nicht geladen werden.',recovery:'Wiederherstellungsstatus nicht verfügbar.',planning:'Planungsvorschläge konnten nicht geladen werden.',reports:'Eventberichte konnten nicht geladen werden.'},
 } as const
 export function platformOperationCopy(locale:SupportedUiLocale){
  const [saved,unknown,refresh,rejected]=copy[locale]

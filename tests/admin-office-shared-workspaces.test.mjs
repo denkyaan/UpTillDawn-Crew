@@ -72,7 +72,7 @@ test('Office Admin dashboard and platform keep priority, approvals and template 
  assert.match(dashboard,/eventCommandPath\(office\?'administration':'crew',event.id\)/)
  assert.match(settings,/params.platform==="1"\)return <OfficeAdminOperation back="settings"/)
  assert.match(platform,/<input type="hidden" name="platform_origin" value="administration"/)
- assert.match(platform,/\{!office&&<AutomationManager/)
+ assert.match(platform,/\{!office&&!automationResult\.error&&<AutomationManager/)
  assert.match(read('modern/src/api/native-platform-actions.ts'),/redirectOnData:platformEventTemplateDestination\(fd.get\("platform_origin"\)\)/)
 })
 

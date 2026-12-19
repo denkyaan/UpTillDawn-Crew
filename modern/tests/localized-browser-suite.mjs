@@ -14,6 +14,7 @@ const files=[
   'modern/tests/qa-role-navigation-languages-browser.mjs',
   'modern/tests/qa-topbar-localization-browser.mjs',
   'modern/tests/qa-platform-automation-badge-browser.mjs',
+  'modern/tests/qa-platform-overview-recovery-browser.mjs',
   'modern/tests/qa-protected-route-timeout-browser.mjs',
   'modern/tests/qa-main-route-recovery-browser.mjs',
   'modern/tests/qa-startup-recovery-browser.mjs',
