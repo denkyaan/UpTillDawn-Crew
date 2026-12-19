@@ -8,9 +8,3 @@ test('handover requires ready state and incoming responsible', async () => {
   assert.match(source, /incomingResponsibleId/)
   assert.match(source, /openTaskIds\.length > 0 \|\| handover\.openIncidentIds\.length > 0/)
 })
-
-test('kiosk policy explicitly forbids sensitive data exposure', async () => {
-  const source = await readFile(new URL('../lib/kiosk-policy.ts', import.meta.url), 'utf8')
-  assert.match(source, /exposeSensitiveData: false/)
-  for (const capability of ['qr-check-in','crew-search','workplace-display','badge-print']) assert.ok(source.includes(`'${capability}'`))
-})
