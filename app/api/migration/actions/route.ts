@@ -10,6 +10,7 @@ import {encode,decode} from '@/lib/migration/wire'
 import {EventDocumentArchiveUnconfirmed,eventDocumentArchiveUnconfirmedResponse,EventDocumentUnconfirmed,eventDocumentUnconfirmedResponse} from '@/lib/crew/event-document-write-confirmation'
 export const dynamic='force-dynamic'
 const headers={'Cache-Control':'private, no-store'}
+const mainOrigin='https://uptilldawn-main.uptilldawn.workers.dev'
 const reject=(status:number,code:string)=>NextResponse.json({error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.',code},{status,headers})
 
 /** Execute the unchanged, statically selected Main action. Its own validation,
@@ -41,8 +42,12 @@ export async function POST(request:Request){
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(request)
   if(isRedirectError(error)){
    const target=error.digest.split(';').slice(2,-2).join(';')
-   const url=new URL(target,'https://uptilldawn-main.uptilldawn.workers.dev')
-   if(url.origin==='https://uptilldawn-main.uptilldawn.workers.dev')return NextResponse.json({redirect:url.pathname+url.search+url.hash},{headers})
+   if(target.trim()){
+    try{
+     const url=new URL(target,mainOrigin)
+     if(url.origin===mainOrigin)return NextResponse.json({redirect:url.pathname+url.search+url.hash},{headers})
+    }catch{/* An invalid framework destination is an action error, not a second exception. */}
+   }
   }
   return reject(422,'action_failed')
  }

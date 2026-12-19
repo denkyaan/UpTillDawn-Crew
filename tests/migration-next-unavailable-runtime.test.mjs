@@ -2,10 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {encode} from '../lib/migration/wire.ts'
+import {getRedirectError} from 'next/dist/client/components/redirect.js'
+import {ChecklistItemMutationUnconfirmed} from '../lib/crew/checklist-item-mutation.ts'
+import {TaskRemovalUnconfirmed} from '../lib/crew/task-assignment-confirmation.ts'
+import {EventDocumentArchiveUnconfirmed,EventDocumentUnconfirmed} from '../lib/crew/event-document-write-confirmation.ts'
 
 const path=name=>new URL('../app/api/migration/'+name+'/route.ts',import.meta.url).href
 const calls=[]
-let blocked=false,failure=null,user={isOwner:true},hasMakerSession=true,pageAccess={ok:true}
+let actionFailure=null,blocked=false,failure=null,user={isOwner:true},hasMakerSession=true,pageAccess={ok:true}
 function contacted(name,result){
  calls.push(name)
  if(failure===name)throw Error('Local service interruption')
@@ -22,7 +26,7 @@ globalThis.__migrationReadFixture={
  loadExternalServicesView:async services=>contacted('integrations',{services}),
  checkSigningConnection:async()=>contacted('signing',{status:'disconnected'}),
  getArtistSigningDispatchPreflight:async input=>contacted('preflight',{ready:false,...input}),
- fixtureAction:async()=>contacted('action',{ok:true}),
+ fixtureAction:async()=>{const result=contacted('action',{ok:true});if(actionFailure)throw actionFailure;return result},
 }
 const mocked={
  '@/lib/migration/main-qa-boundary':['migrationRequestAllowed'],'@/lib/actions/auth':['getCurrentUser'],
@@ -46,19 +50,26 @@ const hook=registerHooks({resolve(id,ctx,next){
 }})
 const {POST:read}=await import(path('view-data'))
 const {POST:action}=await import(path('actions')).finally(()=>hook.deregister())
+const boundaryPath=new URL('../lib/migration/main-qa-boundary.ts',import.meta.url).href
+const boundaryHook=registerHooks({resolve(id,ctx,next){
+ if(id==='server-only'&&ctx.parentURL===boundaryPath)return {url:'data:text/javascript,export{}',shortCircuit:true}
+ return next(id,ctx)
+}})
+const {migrationMainQa,migrationRequestAllowed}=await import(boundaryPath).finally(()=>boundaryHook.deregister())
 
 const url='https://fixture.invalid/api/migration'
 function lookup(id,args=[]){
  return new Request(url+'/view-data',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,args})})
 }
-function command(){
+function command(headers){
  const form=new FormData()
  form.set('_id','fixture')
  form.set('_args',JSON.stringify(encode([],form)))
- return new Request(url+'/actions',{method:'POST',body:form})
+ return new Request(url+'/actions',{method:'POST',body:form,headers})
 }
 function reset(){
  calls.length=0
+ actionFailure=null
  blocked=false
  failure=null
  user={isOwner:true}
@@ -139,4 +150,65 @@ test('Next integration and signing panels retain their allowed scope and recover
  await expectStatus(await read(lookup('artist-signing-preflight',[{bookingId:dossier.bookingId}])),400)
  assert.deepEqual(calls,['gate','session','page'])
  assert.deepEqual(await expectStatus(await read(lookup('artist-signing-preflight',[dossier])),200),{value:{ready:false,...dossier}})
+})
+
+
+test('Next action handoff reports uncertain document and checklist writes in the active language, without replay',async()=>{
+ for(const [fixtureError,status,code,lang,copy] of [
+  [new ChecklistItemMutationUnconfirmed('read'),503,'checklist_item_read_unconfirmed','de',/Checklistenpunkt/],
+  [new ChecklistItemMutationUnconfirmed('cleanup'),409,'checklist_item_cleanup_unconfirmed','en',/Do not repeat/],
+  [new TaskRemovalUnconfirmed(),409,'task_removal_unconfirmed','fr',/Vérifiez les tâches/],
+  [new EventDocumentArchiveUnconfirmed('cleanup'),409,'document_cleanup_unconfirmed','nl',/Archiveer het niet opnieuw/],
+  [new EventDocumentUnconfirmed(),409,'document_unconfirmed','en',/Reload the documents/],
+ ]){
+  reset();actionFailure=fixtureError
+  const body=await expectStatus(await action(command({cookie:'uptilldawn-language='+lang,'accept-language':'nl'})),status)
+  assert.equal(body.code,code)
+  assert.match(body.error,copy)
+  assert.equal(body.refresh,undefined)
+  assert.equal(body.redirect,undefined)
+  assert.deepEqual(calls,['gate','session','action'])
+ }
+})
+
+test('Next action handoff preserves valid same-origin navigation and reports invalid destinations as JSON',async()=>{
+ for(const [target,expected] of [
+  ['/administration/events?view=active#upcoming','/administration/events?view=active#upcoming'],
+  ['https://uptilldawn-main.uptilldawn.workers.dev/administration/contracts?tab=overview','/administration/contracts?tab=overview'],
+  ['https://service.invalid/finish',null],
+  ['https://',null],
+  ['',null],
+ ]){
+  reset();actionFailure=getRedirectError(target,'replace')
+  const result=await expectStatus(await action(command()),expected===null?422:200)
+  if(expected===null){assert.equal(result.code,'action_failed');assert.equal(result.redirect,undefined)}
+  else assert.deepEqual(result,{redirect:expected})
+  assert.deepEqual(calls,['gate','session','action'])
+ }
+})
+
+
+test('Next migration boundary recognizes only the exact existing Main and database pairing with a same-origin request',t=>{
+ for(const key of ['NEXT_PUBLIC_APP_URL','NEXT_PUBLIC_SUPABASE_URL']){
+  const prior=process.env[key]
+  t.after(()=>{if(prior===undefined)delete process.env[key];else process.env[key]=prior})
+ }
+ const main='https://uptilldawn-main.uptilldawn.workers.dev'
+ const database='https://npbjrtiolqperdgljnhi.supabase.co'
+ const endpoint='/api/migration/actions'
+ const call=(target,headers)=>migrationRequestAllowed(new Request(target,{method:'POST',headers}))
+ process.env.NEXT_PUBLIC_APP_URL=main
+ process.env.NEXT_PUBLIC_SUPABASE_URL=database
+ assert.equal(migrationMainQa(),true)
+ assert.equal(call(main+endpoint,{origin:main,'sec-fetch-site':'same-origin'}),true)
+ assert.equal(call(main+endpoint,{origin:main}),true)
+ assert.equal(call(main+endpoint,{origin:main,'sec-fetch-site':'same-site'}),false)
+ assert.equal(call(main+endpoint,{'sec-fetch-site':'same-origin'}),false)
+ assert.equal(call('https://fixture.invalid'+endpoint,{origin:main}),false)
+ process.env.NEXT_PUBLIC_SUPABASE_URL='https://database.fixture.invalid'
+ assert.equal(migrationMainQa(),false)
+ assert.equal(call(main+endpoint,{origin:main}),false)
+ process.env.NEXT_PUBLIC_SUPABASE_URL=database
+ process.env.NEXT_PUBLIC_APP_URL='https://fixture.invalid'
+ assert.equal(migrationMainQa(),false)
 })
