@@ -83,3 +83,38 @@ test('financial registers distinguish read-only access from unknown approval per
   }
  }
 })
+
+test('an incomplete finance register aborts sibling reads and cannot schedule another page after responding',async()=>{
+ for(const [register,sibling] of [[nativeBankStatementRegister,'admin_financial_documents'],[nativeProviderSettlementRegister,'admin_provider_transactions']]){
+  for(const firstFailure of ['page','permission']){
+   const pending=Promise.withResolvers(),calls=[]
+   const malfunction=firstFailure==='page'
+   const db={from(name){
+    let signal,from
+    const q={select:()=>q,order:()=>q,eq:()=>q,is:()=>q,in:()=>q,range(start){from=start;return q},
+     retry(value){assert.equal(value,false);return q},abortSignal(next){signal=next;return q},
+     then(resolve,reject){
+      calls.push({name,from,signal})
+      if(name===sibling&&from===0)return pending.promise.then(resolve,reject)
+      const error=malfunction&&name==='admin_bank_statement_transactions'
+      return Promise.resolve({data:error?null:[],count:error?null:0,error:error?{code:'FETCH_ERROR'}:null}).then(resolve,reject)
+     }}
+    return q
+   },rpc(name){assert.equal(name,'upt_is_admin');return {retry(){return this},abortSignal(){return Promise.resolve(malfunction?{data:true,error:null}:{data:null,error:{code:'FETCH_ERROR'}})}}}}
+   let response
+   const run=register(db).then(result=>{response=result})
+   try{
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(response?.status,503,'incomplete register must not wait for a sibling')
+    const waiting=calls.filter(call=>call.name===sibling)
+    assert.equal(waiting.length,1)
+    assert.equal(waiting[0].signal.aborted,true)
+   }finally{
+    pending.resolve({data:Array.from({length:500},(_,index)=>({id:key(index+5000)})),count:501,error:null})
+    await run
+   }
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(calls.filter(call=>call.name===sibling).map(call=>call.from),[0])
+  }
+ }
+})
