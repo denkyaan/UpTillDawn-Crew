@@ -786,17 +786,19 @@ app.post("/api/v1/integrations/oauth/complete",async c=>{
   !(await verifyOAuthState(provider,actor.identity.id,c.env.UPT_INTEGRATION_ENCRYPTION_KEY!,
    c.req.header("Cookie")||"",body.state)))
   return c.json({error:"oauth_state_denied"},403)
+ const signal=c.req.raw.signal
+ if(signal.aborted)return c.json({error:"provider_token_unavailable"},502)
  const token=await exchangeOAuthCode(c.env,provider,body.code,origin)
- if(!token)return c.json({error:"provider_token_unavailable"},502)
+ if(!token||signal.aborted)return c.json({error:"provider_token_unavailable"},502)
  const ciphertext=await sealOAuthToken(provider,tokenConfiguration(provider,token,c.env),
   c.env.UPT_INTEGRATION_ENCRYPTION_KEY!)
- // The existing SECURITY DEFINER RPC checks current admin/administration role,
- // audits every change and stores ciphertext in its private table. Never
- // store provider tokens in browser cookies, logs or service-worker cache.
- const {data,error}=await actor.db.rpc("upt_integration_credentials",{
+ // The scoped RPC remains the only writer. A missing receipt is not a
+ // failure confirmation, and must never cause a second save attempt.
+ const receipt=await withRequestDeadline(5_000,writeSignal=>actor.db.rpc("upt_integration_credentials",{
   p_action:"save",p_provider:provider,p_ciphertext:ciphertext
- })
- if(error||!data||typeof data!=="object"||(data as Record<string,unknown>).configured!==true)
+ }).retry(false).abortSignal(writeSignal),signal).catch(()=>null)
+ const data=receipt?.data
+ if(!receipt||receipt.error||!data||typeof data!=="object"||Array.isArray(data)||(data as Record<string,unknown>).configured!==true)
   return c.json({error:"integration_save_unconfirmed"},503)
  return c.json({connected:true})
 })
