@@ -80,7 +80,7 @@ function AuthenticatedRoutes(){
  if(auth.loading)return <Loading/>
  // A failed permission read is not a verified denial. Keep the requested
  // route and reveal no protected content until the profile can be confirmed.
- if(auth.user&&auth.profileUnavailable)return <div data-app-error="true" data-session-profile-recovery>
+ if(auth.profileUnavailable)return <div data-app-error="true" data-session-profile-recovery>
   <ProtectedStartupRecovery/>
  </div>
  // The QR location is only a return preference; the original page still

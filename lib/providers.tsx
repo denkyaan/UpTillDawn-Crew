@@ -27,12 +27,11 @@ interface AuthContextType {
   realIsAdmin: boolean
   isOwner: boolean
   roleMode: UiRole | null
-  setRoleMode: (role: UiRole) => Promise<void>
   loading: boolean
   refreshProfile: () => Promise<void>
 }
 
-const AuthContext = createContext<AuthContextType>({user:null,session:null,profile:null,profileUnavailable:false,roles:[],isAdmin:false,realIsAdmin:false,isOwner:false,roleMode:null,setRoleMode:async()=>{},loading:true,refreshProfile:async()=>{}})
+const AuthContext = createContext<AuthContextType>({user:null,session:null,profile:null,profileUnavailable:false,roles:[],isAdmin:false,realIsAdmin:false,isOwner:false,roleMode:null,loading:true,refreshProfile:async()=>{}})
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const supabase=useMemo(()=>createClient(),[])
@@ -125,11 +124,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(()=>{
     let alive=true,sawAuthEvent=false
     const refreshAuth=async()=>{
-      const result=await supabase.auth.getSession().catch(()=>null)
-      if(!alive||sawAuthEvent||!result||result.error)return
+      const result=await withRequestDeadline(8_000,()=>supabase.auth.getSession()).catch(()=>null)
+      if(!alive||sawAuthEvent)return
+      if(!result||result.error){setProfileUnavailable(true);setLoading(false);return}
       const currentUser=applySession(result.data.session)
       if(currentUser)await loadProfile(currentUser.id,true)
-      else await clearOfflineIdentity().catch(()=>{})
+      else{setProfileUnavailable(false);await clearOfflineIdentity().catch(()=>{})}
       if(alive&&!sawAuthEvent)setLoading(false)
     }
     void refreshAuth()
@@ -166,7 +166,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if(alive&&userRef.current?.id===nextUser.id)setLoading(false)
         },0)
       }else{
-        setLoading(false);void clearOfflineIdentity().catch(()=>{})
+        setProfileUnavailable(false);setLoading(false);void clearOfflineIdentity().catch(()=>{})
       }
     })
 
@@ -185,15 +185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const effectiveRoles:UiRole[]=roles
   const effectiveIsAdmin=effectiveRoles.includes("admin")
 
-  const setRoleMode=async(role:UiRole)=>{
-    if(!realIsAdmin)return
-    const dbRole=role==="employee"?"staff":role
-    const {data,error}=await supabase.rpc("upt_set_admin_role_mode",{p_role:dbRole})
-    if(error||data!==dbRole)throw new Error("Rolmodus kon niet worden gewijzigd.")
-    await loadProfile(user!.id,true)
-  }
-
-  return <AuthContext.Provider value={{user,session,profile,profileUnavailable,roles:effectiveRoles,isAdmin:effectiveIsAdmin,realIsAdmin:Boolean(realIsAdmin),isOwner,roleMode,setRoleMode,loading,refreshProfile:async()=>{if(user)await loadProfile(user.id,true)}}}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{user,session,profile,profileUnavailable,roles:effectiveRoles,isAdmin:effectiveIsAdmin,realIsAdmin:Boolean(realIsAdmin),isOwner,roleMode,loading,refreshProfile:async()=>{if(user)await loadProfile(user.id,true)}}}>{children}</AuthContext.Provider>
 }
 
 export function useAuth(){return useContext(AuthContext)}
