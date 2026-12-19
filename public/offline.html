@@ -81,7 +81,12 @@ const retiredClock=new Set(['start_work','stop_work'])
 let snapshot=null,userId='',ops=[],uploads=[]
 
 function req(request){return new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)})}
-function txDone(tx){return new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}
+function txDone(tx){return new Promise((resolve,reject)=>{
+  // Cancel the actual queued write. A timeout alone would let it commit after retry.
+  const timer=setTimeout(()=>{try{tx.abort()}catch{/* Already committing: wait for its receipt. */}},3500)
+  tx.oncomplete=()=>{clearTimeout(timer);resolve()}
+  tx.onabort=()=>{clearTimeout(timer);reject(tx.error??new Error('Offline write aborted'))}
+ })}
 function openLocalDatabase(name,version,upgrade){
  return new Promise((resolve,reject)=>{
   const request=indexedDB.open(name,version)

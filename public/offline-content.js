@@ -21,10 +21,29 @@
   de:{"noEvents":"Keine gespeicherten Veranstaltungen.","noWorkplaces":"Keine gespeicherten Arbeitsplätze.","noShifts":"Keine gespeicherten Schichten.","noEmergency":"Keine gespeicherten Notfallinformationen.","noInstructions":"Keine gespeicherten Anweisungen.","noTasks":"Keine gespeicherten Aufgaben.","noHelp":"Keine gespeicherten Hilfeanfragen.","noInventory":"Kein gespeicherter Materialstatus.","noDocuments":"Keine wichtigen Dokumente offline gespeichert.","noChecklists":"Keine gespeicherten Betriebschecklisten.","noGuestlist":"Keine gespeicherte Gästeliste.","noSales":"Keine Verkaufsartikel offline verfügbar.","openFile":"OFFLINE-DATEI ÖFFNEN","firstAid":"Erste Hilfe","security":"Sicherheitsdienst","assembly":"Sammelstelle","personal":"Persönlich","escalated":"ESKALIERT","available":"verfügbar","issued":"ausgegeben","damaged":"beschädigt","missing":"fehlend","outstanding":"ausstehend","checkedIn":"eingecheckt"}
  }[locale]
  function req(r){return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
- function txDone(tx){return new Promise((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}
+ function txDone(tx){return new Promise((resolve,reject)=>{
+  // Cancel the actual queued write. A timeout alone would let it commit after retry.
+  const timer=setTimeout(()=>{try{tx.abort()}catch{/* Already committing: wait for its receipt. */}},3500)
+  tx.oncomplete=()=>{clearTimeout(timer);resolve()}
+  tx.onabort=()=>{clearTimeout(timer);reject(tx.error??new Error('Offline write aborted'))}
+ })}
  function shellDb(){return new Promise((resolve,reject)=>{const r=indexedDB.open('uptilldawn-offline-shell',1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
  function contentDb(){return new Promise((resolve,reject)=>{const r=indexedDB.open('uptilldawn-offline-content',2);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('content'))r.result.createObjectStore('content',{keyPath:'userId'});if(!r.result.objectStoreNames.contains('documents'))r.result.createObjectStore('documents',{keyPath:'key'})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
- function queueDb(){return new Promise((resolve,reject)=>{const r=indexedDB.open('uptilldawn-operations',2);r.onupgradeneeded=()=>{const db=r.result;if(!db.objectStoreNames.contains('operations'))db.createObjectStore('operations',{keyPath:'id'});if(!db.objectStoreNames.contains('uploads'))db.createObjectStore('uploads',{keyPath:'id'})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+ function queueDb(){return new Promise((resolve,reject)=>{
+  const r=indexedDB.open('uptilldawn-operations',2)
+  let abandoned=false
+  const stop=error=>{if(abandoned)return;abandoned=true;clearTimeout(timer);reject(error)}
+  const timer=setTimeout(()=>stop(new Error('Offline queue open timed out')),2500)
+  r.onblocked=()=>stop(new Error('Offline queue open blocked'))
+  r.onupgradeneeded=()=>{
+   if(abandoned){r.transaction.abort();return}
+   const db=r.result
+   if(!db.objectStoreNames.contains('operations'))db.createObjectStore('operations',{keyPath:'id'})
+   if(!db.objectStoreNames.contains('uploads'))db.createObjectStore('uploads',{keyPath:'id'})
+  }
+  r.onsuccess=()=>{clearTimeout(timer);if(abandoned)r.result.close();else resolve(r.result)}
+  r.onerror=()=>stop(r.error)
+ })}
  function escape(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
  function empty(key){return '<p class="empty">'+escape(C[key])+'</p>'}
  function section(title,html){const el=document.createElement('section');el.className='card';el.innerHTML='<h2>'+escape(title)+'</h2>'+html;return el}

@@ -21,7 +21,8 @@ function offlineFixture({locale='nl-BE',activeUser=actor,content,documents=[],qu
  const main=new Element('main'),queue=queuePanel?new Element('section'):null
  const status=new Element('p'),opened=[],closed=[],writes=[],events=[],documentBlobs=[],contentKeys=[]
  if(queue)main.append(queue)
- let rejectNextWrite=false,serial=0
+ let rejectNextWrite=false,serial=0,heldOpen=null,holdNextOpen=false,heldWrite=null,holdNextWrite=false
+ const timers=new Map()
  const resultAsync=result=>{const request={result};queueMicrotask(()=>request.onsuccess());return request}
  const stores={
   'uptilldawn-offline-shell':{
@@ -50,11 +51,22 @@ function offlineFixture({locale='nl-BE',activeUser=actor,content,documents=[],qu
        })
       }}
      }}
-     return tx
+     if(holdNextWrite){
+     holdNextWrite=false
+     tx.objectStore=()=>({put(){}})
+     tx.abort=()=>queueMicrotask(()=>tx.onabort())
+     heldWrite=tx
+    }
+    return tx
     }
     assert.ok(Object.hasOwn(stores[name],store),store)
     return {objectStore:key=>{assert.equal(key,store);return stores[name][store]}}
    },
+  }
+  if(name==='uptilldawn-operations'&&holdNextOpen){
+   holdNextOpen=false
+   heldOpen={result:db}
+   return heldOpen
   }
   return resultAsync(db)
  }}
@@ -65,13 +77,15 @@ function offlineFixture({locale='nl-BE',activeUser=actor,content,documents=[],qu
    createElement:tag=>new Element(tag)},
   crypto:{randomUUID:()=>`fixture-op-${++serial}`},
   URL:{createObjectURL:blob=>{documentBlobs.push(blob);return 'blob:http://127.0.0.1/fixture'}},
-  Event,window:{dispatchEvent:event=>events.push(event.type)},
+  Event,setTimeout:(fn,delay)=>{timers.set(delay,fn);return delay},clearTimeout:id=>timers.delete(id),
+  window:{dispatchEvent:event=>events.push(event.type)},
  }))
  const flush=()=>new Promise(resolve=>setImmediate(resolve))
  const action=(name,which=0)=>[...main.walk()].filter(el=>el.dataset.offlineAction===name)[which]
  const markup=()=>[...main.walk()].map(el=>el.innerHTML||el.textContent).join('\n')
  return {main,status,opened,closed,writes,events,documentBlobs,contentKeys,flush,action,markup,
-  failNextWrite:()=>{rejectNextWrite=true}}
+  failNextWrite:()=>{rejectNextWrite=true},holdOpen:()=>{holdNextOpen=true},heldOpen:()=>heldOpen,
+  holdWrite:()=>{holdNextWrite=true},heldWrite:()=>heldWrite,expire:delay=>timers.get(delay)()}
 }
 
 test('standalone offline page never loads a personal snapshot without an active local user',async()=>{
@@ -184,4 +198,81 @@ test('the legacy offline sale buttons record only a local request, not a confirm
   {userId:actor,type:'sale',payload:{item_id:'sku',quantity:1,payment_method:'card'}},
  ])
  assert.deepEqual(f.events,['crew-queue-change','crew-queue-change'])
+})
+
+
+const oneChecklist={checklists:[{title:'Fixture',items:[{id:'one',label:'One'}]}]}
+test('offline operations ignore an abandoned schema upgrade and close an abandoned successful connection',async()=>{
+ const f=offlineFixture({content:oneChecklist})
+ await f.flush()
+ const action=f.action('Afvinken'),button=action.children[0]
+ for(const reason of ['blocked','timeout']){
+  f.holdOpen()
+  const pending=button.onclick(),open=f.heldOpen()
+  if(reason==='blocked')open.onblocked();else f.expire(2500)
+  await pending
+  assert.equal(button.disabled,false)
+  assert.match(action.children[1].textContent,/Probeer opnieuw/)
+  let aborted=0
+  open.transaction={abort(){aborted++}}
+  open.onupgradeneeded()
+  assert.equal(aborted,1)
+  open.onsuccess()
+ }
+ assert.equal(f.closed.filter(name=>name==='uptilldawn-operations').length,2)
+ assert.deepEqual(f.writes,[])
+ await button.onclick()
+ assert.equal(f.writes.length,1)
+ assert.deepEqual(f.events,['crew-queue-change'])
+})
+
+test('offline actions stay disabled once a timed-out transaction is committing, until the real result arrives',async()=>{
+ const f=offlineFixture({content:oneChecklist})
+ await f.flush()
+ const action=f.action('Afvinken'),button=action.children[0]
+ f.holdWrite()
+ const aborted=button.onclick()
+ await f.flush()
+ f.expire(3500)
+ await aborted
+ assert.equal(button.disabled,false)
+ assert.deepEqual(f.events,[])
+ f.holdWrite()
+ const committing=button.onclick()
+ await f.flush()
+ const tx=f.heldWrite()
+ tx.abort=()=>{throw new Error('Already committing')}
+ f.expire(3500)
+ await f.flush()
+ assert.equal(button.disabled,true)
+ assert.equal(action.children[1].textContent,'')
+ assert.deepEqual(f.events,[])
+ tx.oncomplete()
+ await committing
+ assert.equal(button.textContent,'WACHT OP SYNC')
+ assert.deepEqual(f.events,['crew-queue-change'])
+})
+
+test('first offline save prepares both stores and an upgrade preserves the existing operations store',async()=>{
+ for(const startingNames of [[],['operations']]){
+  const f=offlineFixture({content:oneChecklist})
+  await f.flush()
+  const button=f.action('Afvinken').children[0]
+  f.holdOpen()
+  const pending=button.onclick(),open=f.heldOpen()
+  const names=new Set(startingNames),created=[]
+  open.result.objectStoreNames={contains:name=>names.has(name)}
+  open.result.createObjectStore=(name,options)=>{
+   assert.equal(names.has(name),false)
+   assert.equal(options.keyPath,'id')
+   names.add(name);created.push(name)
+  }
+  open.onupgradeneeded()
+  assert.deepEqual(created,startingNames.length?['uploads']:['operations','uploads'])
+  assert.deepEqual(f.writes,[])
+  open.onsuccess()
+  await pending
+  assert.equal(f.writes.length,1)
+  assert.deepEqual(f.events,['crew-queue-change'])
+ }
 })

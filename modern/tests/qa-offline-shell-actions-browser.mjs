@@ -29,8 +29,9 @@ const copy={
 const queuedCopy={nl:'WACHT OP SYNC',fr:'EN ATTENTE DE SYNC',en:'WAITING FOR SYNC',de:'WARTET AUF SYNC'}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- for(const [locale,labels] of Object.entries(copy))for(const mobile of [false,true]){
-  if(before&&(locale!=='nl'||mobile))continue
+ for(const [locale,labels] of Object.entries(copy)){
+  if(before&&locale!=='nl')break
+  await Promise.all((before?[false]:[false,true]).map(async mobile=>{
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    const external=[]
@@ -125,6 +126,29 @@ try{
      await card.getByRole('status').getByText(failed,{exact:true}).waitFor()
      assert.equal(await button.isEnabled(),true)
      assert.equal((await readQueue()).length,index)
+     if(index===0){
+      const lock=await ctx.newPage()
+      try{
+       await lock.goto(origin+'/setup')
+       await lock.evaluate(async()=>{
+        const db=await new Promise((ok,no)=>{
+         const r=indexedDB.open('uptilldawn-operations',2)
+         r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)
+        })
+        const tx=db.transaction('operations','readwrite'),store=tx.objectStore('operations')
+        window.releaseQueue=()=>{tx.abort();db.close()}
+        await new Promise(ok=>{
+         const keep=()=>{const r=store.get('fixture-lock');r.onsuccess=()=>{keep();ok()}}
+         keep()
+        })
+       })
+       await (mobile?button.tap():button.click())
+       await card.getByRole('status').getByText(failed,{exact:true}).waitFor({timeout:5500})
+       assert.equal(await button.isEnabled(),true)
+       await lock.evaluate(()=>window.releaseQueue())
+       assert.equal((await readQueue()).length,0,'The abandoned write must not run when storage becomes available')
+      }finally{await lock.close()}
+     }
      await button.evaluate(el=>{el.click();el.click()})
      const queued=card.getByRole('button',{name:queuedCopy[locale],exact:true})
      await queued.waitFor()
@@ -153,6 +177,7 @@ try{
     }))
    }
   }finally{await ctx.close()}
+  }))
  }
  evidence?.write()
 }finally{await browser.close()}
