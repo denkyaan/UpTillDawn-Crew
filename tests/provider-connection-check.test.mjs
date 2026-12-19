@@ -33,7 +33,7 @@ test("provider credential diagnostics grant both Head Admin and active Administr
  assert.match(permission,/canOpenPortal\('administration'/)
  assert.match(permission,/user\.realIsAdmin\|\|user\.isOwner/)
  assert.match(route,/value!=="sumup"&&value!=="documenso"&&value!=="banking"/)
- assert.match(route,/size>256/)
+ assert.match(route,/readStrictJson\(request,256,\{signal:request.signal,timeoutMs:4000\}\)/)
  assert.match(route,/"Cache-Control":"no-store"/)
  assert.match(route,/checkProviderConnection\(/)
  assert.doesNotMatch(route,/res\.json\(provider|secret|apiKey|accessToken|PONTO_CLIENT_SECRET/)

@@ -34,14 +34,21 @@ const severityRank:Record<ErrorAiSeverity,number>={low:0,medium:1,high:2,critica
 const maxSeverity=(left:ErrorAiSeverity,right:ErrorAiSeverity):ErrorAiSeverity=>
   severityRank[left]>=severityRank[right]?left:right
 
+export function knownErrorAiCategory(text:string):'permission'|'client_state'|'network'|null{
+  const message=text.toLowerCase()
+  if(/permission denied|not authori[sz]ed|unauthorized|forbidden|geen toegang|access denied|row.level security|\brls\b/.test(message))return 'permission'
+  if(/react error #418|hydration mismatch|hydration failed|hydration error/.test(message))return 'client_state'
+  if(/network|fetch failed|failed to fetch/.test(message))return 'network'
+  return null
+}
+
 export function calibrateErrorDecision(evidence:ErrorAiEvidence,assessment:ModelErrorAssessment):CalibratedErrorDecision{
-  const message=(evidence.error_message||'').toLowerCase()
-  const permission=/permission denied|not authori[sz]ed|unauthorized|forbidden|geen toegang|access denied|row.level security|\brls\b/.test(message)
-  const hydration=/react error #418|hydration mismatch|hydration failed|hydration error/.test(message)
+  const known=knownErrorAiCategory(evidence.error_message)
+  const permission=known==='permission'
   // The classifier may suggest a retry for a failed POST, payment or ticket scan.
   // Without action-specific idempotency evidence, no automatic retry is safe.
-  const action:'none'|'reload'=hydration&&evidence.source==='boundary'?'reload':'none'
-  const category=permission?'permission':hydration?'client_state':assessment.category
+  const action:'none'|'reload'=known==='client_state'&&evidence.source==='boundary'?'reload':'none'
+  const category=known??assessment.category
   let severity=assessment.severity
   if(permission)severity=maxSeverity(severity,'high')
   if((evidence.reported_count??1)>=5)severity=maxSeverity(severity,'high')

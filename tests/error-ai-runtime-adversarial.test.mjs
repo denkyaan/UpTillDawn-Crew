@@ -360,3 +360,29 @@ test('known React boundary recovery and ordinary runtime errors never trigger au
   }
  }
 })
+
+for(const [runtime,pipeline] of [['Original',processErrorReport],['Main Worker',nativeProcessErrorReport]]){
+ test(runtime+' keeps confirmed permissions incidents from suggesting a reload',async()=>{
+  for(const exception of ['Hydration mismatch after permission denied','Unauthorized: workspace is read-only']){
+   const f=fixture(exception,{source:'boundary'})
+   let runs=0
+   await pipeline(f.client,f.report.id,{run:async()=>{runs++;return model()}})
+   const report=finalized(f.calls)
+   assert.equal(report.p_category,'permission')
+   assert.equal(report.p_severity,'high')
+   assert.equal(report.p_auto_action,'none')
+   assert.doesNotMatch(report.p_summary,/hydration mismatch/i)
+   assert.equal(runs,0,'a known permissions error does not wait on a remote model')
+  }
+ })
+ test(runtime+' ignores oversized textual diagnostics without reporting them as accepted',async()=>{
+  const f=fixture('Unexpected rendering failure')
+  const good=model({category:'configuration'}).response
+  const wrapper={response:' '.repeat(24_580)+JSON.stringify(good)}
+  let runs=0
+  await pipeline(f.client,f.report.id,{run:async()=>{runs++;return wrapper}})
+  assert.equal(runs,2)
+  assert.equal(finalized(f.calls)?.p_category,'unknown')
+  assert.equal(finalized(f.calls)?.p_auto_action,'none')
+ })
+}

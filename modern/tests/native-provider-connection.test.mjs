@@ -166,3 +166,62 @@ test("expired Billit environment remains pinned to its original sandbox/producti
   ])
  }finally{globalThis.fetch=old}
 })
+
+test("Worker stops reading an interrupted diagnostic form before loading saved configuration",async()=>{
+ const f=await fixture()
+ const controller=new AbortController()
+ let cancelled=0,reading
+ const started=new Promise(resolve=>{reading=resolve})
+ const body=new ReadableStream({
+  start(stream){stream.enqueue(new TextEncoder().encode('{"provider":'))},
+  pull(){reading()},
+  cancel(){cancelled++},
+ },{highWaterMark:0})
+ const incomplete=new Request(origin+"/api/admin/provider-connection-check",{
+  method:"POST",headers:{Origin:origin,"Content-Type":"Application/JSON; charset=UTF-8"},
+  body,duplex:"half",signal:controller.signal,
+ })
+ const pending=nativeProviderConnectionCheck(f.db,incomplete,options)
+ await started
+ controller.abort()
+ const response=await pending
+ assert.equal(response.status,400)
+ assert.deepEqual(await response.json(),{status:"unavailable",error:"invalid_request"})
+ assert.equal(cancelled,1)
+ assert.equal(incomplete.body.locked,false)
+ assert.deepEqual(f.calls.map(x=>x.name),["upt_can_manage_integrations"])
+})
+
+test("Worker rejects an unsupported media type without looking up configuration",async()=>{
+ const f=await fixture()
+ const response=await nativeProviderConnectionCheck(f.db,request("documenso",{"Content-Type":"application/json-other"}),options)
+ assert.equal(response.status,415)
+ assert.deepEqual(await response.json(),{status:"unavailable",error:"unsupported"})
+ assert.deepEqual(f.calls.map(x=>x.name),["upt_can_manage_integrations"])
+})
+
+test('Worker releases an unfinished form at the four-second deadline',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let cancelled=0,reading
+ const started=new Promise(resolve=>{reading=resolve})
+ const body=new ReadableStream({
+  start(stream){stream.enqueue(new TextEncoder().encode('{"provider":'))},
+  pull(){reading()},
+  cancel(){cancelled++},
+ },{highWaterMark:0})
+ const f=await fixture()
+ const incomplete=new Request(origin+"/api/admin/provider-connection-check",{
+  method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body,duplex:"half",
+ })
+ const pending=nativeProviderConnectionCheck(f.db,incomplete,options)
+ await started
+ t.mock.timers.tick(3999)
+ assert.equal(cancelled,0)
+ t.mock.timers.tick(1)
+ const response=await pending
+ assert.equal(response.status,408)
+ assert.deepEqual(await response.json(),{status:"unavailable",error:"invalid_request"})
+ assert.equal(incomplete.body.locked,false)
+ assert.deepEqual(f.calls.map(x=>x.name),["upt_can_manage_integrations"])
+ assert.equal(cancelled,1)
+})

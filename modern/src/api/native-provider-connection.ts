@@ -143,10 +143,11 @@ export async function nativeProviderConnectionCheck(
   if(error)return fail("authorization_unavailable",503)
   if(allowed!==true)return fail("forbidden",403)
  }catch{return fail("authorization_unavailable",503)}
- if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
+ if(request.headers.get("content-type")?.split(";",1)[0].trim().toLowerCase()!=="application/json")
   return fail("unsupported",415)
  let value:unknown
- try{value=await readStrictJson(request,256)}catch(error){
+ try{value=await readStrictJson(request,256,{signal:request.signal,timeoutMs:4000})}catch(error){
+  if(error instanceof Error&&error.name==="TimeoutError")return fail("invalid_request",408)
   return fail("invalid_request",error instanceof Error&&error.message==="too_large"?413:400)
  }
  if(!value||typeof value!=="object"||Array.isArray(value))

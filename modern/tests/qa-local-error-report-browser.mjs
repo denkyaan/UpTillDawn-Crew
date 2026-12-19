@@ -14,8 +14,9 @@ const root=resolve(import.meta.dirname,'../..')
 const id='40f46f8d-fa4f-4cab-bd35-ddc611a1d942',attempt='085269d9-ea47-4be6-a27b-980501b70d32'
 const secret='fixture-must-not-reach-model'
 let actor='staff',report=null,posts=0,aiCalls=0,modelInput,throwOnAnalysisRead=false,finishCalls=0
-let releaseAI
+let releaseAI,notifyModelStart
 const modelWait=new Promise(r=>{releaseAI=r})
+const modelStarted=new Promise(r=>{notifyModelStart=r})
 const jobs=[]
 let schedulingRejected=0
 const approvalOutage=process.env.UPT_REPORT_APPROVAL_UNAVAILABLE==='1'
@@ -44,7 +45,7 @@ const db=who=>({
    default:throw Error('Unexpected fixture RPC: '+name)
   }
   })()
-  return Object.assign(result,{abortSignal:()=>result})
+  return Object.assign(result,{retry(enabled){assert.equal(enabled,false);return this},abortSignal:()=>result})
  },
  from(table){
   assert.equal(table,'user_error_reports')
@@ -53,6 +54,7 @@ const db=who=>({
   return {
    select(columns){fields=columns;return this},
    eq(key,value){assert.equal(key,'id');assert.equal(value,id);return this},
+   retry(enabled){assert.equal(enabled,false);return this},
    abortSignal(){return this},
    async single(){
     if(throwOnAnalysisRead&&fields?.includes('error_message'))throw Error('fixture report transport interrupted')
@@ -64,7 +66,7 @@ const db=who=>({
  },
 })
 const ai={async run(_model,input){
- aiCalls++;modelInput=input
+ aiCalls++;modelInput=input;notifyModelStart()
  await modelWait
  return {response:{
   category:'code',severity:'medium',summary:'Successfully repaired by the model',
@@ -277,6 +279,8 @@ try{
  await page.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).waitFor()
  assert.equal(await page.getByRole('button',{name:'OPVOLGING LADEN…',exact:true}).isEnabled(),false)
  assert.equal(report.status,'reported')
+ const modelStartDeadline=AbortSignal.timeout(6000)
+ await Promise.race([modelStarted,new Promise((_,reject)=>modelStartDeadline.addEventListener('abort',()=>reject(modelStartDeadline.reason),{once:true}))])
  assert.equal(aiCalls,1)
  assert.equal(schedulingRejected,1)
  assert.doesNotMatch(JSON.stringify(modelInput),new RegExp(secret))

@@ -1,7 +1,7 @@
 import {boundedErrorAiCall,boundedErrorAiStore,errorAiClaimedReport,errorAiDiagnosticContext,validErrorAiId,type ErrorAiReport} from '../../../lib/error-ai-diagnostic-context.ts'
 // Exact source error-AI diagnosis/calibration engine, independently bundled.
 import { z } from 'zod'
-import {calibrateErrorDecision} from '../../../lib/error-ai-calibration.ts'
+import {calibrateErrorDecision,knownErrorAiCategory} from '../../../lib/error-ai-calibration.ts'
 import type {SupabaseClient} from '@supabase/supabase-js'
 
 export type ErrorAiBinding={
@@ -24,6 +24,7 @@ const aiResultSchema=z.object({
 type AiResult=z.infer<typeof aiResultSchema>
 
 function parseJsonLike(value:string){
+  if(value.length>24_576)return null // A 1400-token diagnostic never needs this much textual framing.
   const trimmed=value.trim()
   try{return JSON.parse(trimmed)}catch{}
   const fenced=trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]
@@ -55,12 +56,8 @@ function parseAiResult(raw:unknown):AiResult|null{
   return parsed.success?parsed.data:null
 }
 
-function deterministicFallback(report:{error_message:string;error_name:string|null;route:string}):AiResult{
-  const message=(report.error_message||'').toLowerCase()
-  const hydration=message.includes('react error #418')||message.includes('hydration')
-  const network=message.includes('network')||message.includes('fetch failed')||message.includes('failed to fetch')
-  const permission=message.includes('permission denied')||message.includes('not authorized')||message.includes('geen toegang')
-  if(hydration){
+function deterministicFallback(report:Pick<ErrorAiReport,'error_message'>,known=knownErrorAiCategory(report.error_message)):AiResult{
+  if(known==='client_state'){
     return {
       category:'client_state',
       severity:'medium',
@@ -72,7 +69,7 @@ function deterministicFallback(report:{error_message:string;error_name:string|nu
       godPrompt:null,
     }
   }
-  if(network){
+  if(known==='network'){
     return {
       category:'network',
       severity:'low',
@@ -84,7 +81,7 @@ function deterministicFallback(report:{error_message:string;error_name:string|nu
       godPrompt:null,
     }
   }
-  if(permission){
+  if(known==='permission'){
     return {
       category:'permission',
       severity:'high',
@@ -93,7 +90,7 @@ function deterministicFallback(report:{error_message:string;error_name:string|nu
       autoAction:'none',
       makerActionRequired:false,
       makerAction:null,
-      godPrompt:`Onderzoek en herstel autonoom het autorisatieprobleem op ${report.route}: ${report.error_message}`,
+      godPrompt:null,
     }
   }
   return {
@@ -104,7 +101,7 @@ function deterministicFallback(report:{error_message:string;error_name:string|nu
     autoAction:'none',
     makerActionRequired:false,
     makerAction:null,
-    godPrompt:`Onderzoek en herstel autonoom deze productiefout op ${report.route}: ${report.error_message}`,
+    godPrompt:null,
   }
 }
 
@@ -127,14 +124,9 @@ async function finalizeFailure(client:CrewClient,reportId:string,attempt:string)
 }
 
 // Classify known transient failures immediately; no model roundtrip is needed.
-function fastClassification(report:{error_message:string;error_name:string|null;route:string}):AiResult|null{
-  const message=(report.error_message||'').toLowerCase()
-  if(message.includes('react error #418')||message.includes('hydration')||
-     message.includes('network')||message.includes('fetch failed')||message.includes('failed to fetch')||
-     message.includes('permission denied')||message.includes('not authorized')||message.includes('geen toegang')){
-    return deterministicFallback(report)
-  }
-  return null
+function fastClassification(report:Pick<ErrorAiReport,'error_message'>):AiResult|null{
+  const known=knownErrorAiCategory(report.error_message)
+  return known?deterministicFallback(report,known):null
 }
 
 async function analyzeWithRetry(ai:ErrorAiBinding,report:ErrorAiReport):Promise<AiResult|null>{

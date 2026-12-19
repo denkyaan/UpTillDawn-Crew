@@ -1,5 +1,6 @@
 import {NextResponse} from "next/server"
 import {integrationManagementAccess} from "@/lib/administration/integration-management-access"
+import {readStrictJson} from "@/lib/strict-json-body"
 import {requestHasSameOrigin} from "@/lib/request-origin"
 import {checkProviderConnection,type ConnectionState} from "@/lib/administration/provider-connection-check"
 import {getManagedIntegrationConfig} from "@/lib/administration/integration-store"
@@ -17,22 +18,11 @@ export async function POST(request:Request){
  if(!access.ok)return fail(access.status===401?"unauthorized":access.status===403?"forbidden":"authorization_unavailable",access.status)
  if(request.headers.get("content-type")?.split(";",1)[0].trim().toLowerCase()!=="application/json")return fail("unsupported",415)
  // Only accept a tiny allowlisted request body, never raw credentials or URLs.
- const reader=request.body?.getReader()
- if(!reader)return fail("invalid_request",400)
- let size=0;const chunks:Uint8Array[]=[]
- try{
-  while(true){
-   const part=await reader.read();if(part.done)break
-   size+=part.value.byteLength
-   if(size>256){await reader.cancel().catch(()=>{});return fail("invalid_request",413)}
-   chunks.push(part.value)
-  }
- }catch{return fail("invalid_request",400)}
- finally{reader.releaseLock()}
- const buffer=new Uint8Array(size);let off=0
- for(const chunk of chunks){buffer.set(chunk,off);off+=chunk.byteLength}
  let input:unknown
- try{input=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(buffer))}catch{return fail("invalid_request",400)}
+ try{input=await readStrictJson(request,256,{signal:request.signal,timeoutMs:4000})}catch(error){
+  if(error instanceof Error&&error.name==="TimeoutError")return fail("invalid_request",408)
+  return fail("invalid_request",error instanceof Error&&error.message==="too_large"?413:400)
+ }
  if(!input||typeof input!=="object"||Array.isArray(input))return fail("invalid_request",400)
  const value=(input as {provider?:unknown}).provider
  if((value!=="sumup"&&value!=="documenso"&&value!=="banking"&&value!=="peppol")||Object.keys(input).some(key=>key!=="provider"))return fail("invalid_provider",422)

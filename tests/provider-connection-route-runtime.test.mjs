@@ -21,7 +21,7 @@ const {POST}=await import(endpoint).finally(()=>hooks.deregister())
 const origin='https://up-fixture.invalid'
 const database={name:'mock signed connector'}
 const missing=Symbol('missing request body')
-async function run({input={provider:'sumup'},body,content='application/json',site=origin,access={ok:true,db:database},managed=null,
+async function run({input={provider:'sumup'},body,signal,content='application/json',site=origin,access={ok:true,db:database},managed=null,
  refresh={SUMUP_OAUTH_ACCESS_TOKEN:'refreshed-fixture'},diagnostic='connected'}={}){
  const calls=[]
  const value=x=>{if(x instanceof Error)throw x;return x}
@@ -36,7 +36,7 @@ async function run({input={provider:'sumup'},body,content='application/json',sit
  }
  const payload=body===missing?null:body??JSON.stringify(input)
  const request=new Request(origin+'/api/admin/provider-connection-check',{
-  method:'POST',headers:{Origin:site,...(content?{'Content-Type':content}:{})},body:payload,
+  method:'POST',headers:{Origin:site,...(content?{'Content-Type':content}:{})},body:payload,signal,
   ...(payload instanceof ReadableStream?{duplex:'half'}:{}),
  })
  try{
@@ -108,4 +108,40 @@ test('an original OAuth refresh failure is not displayed as working credentials'
  const unknown=await run({diagnostic:Error('internal diagnostic')})
  assert.equal(unknown.status,503)
  assert.deepEqual(unknown.data,{status:'unavailable',error:'provider_unavailable'})
+})
+
+test('Original stops reading an interrupted diagnostic form before loading saved configuration',async()=>{
+ const controller=new AbortController()
+ let cancelled=0,reading
+ const started=new Promise(resolve=>{reading=resolve})
+ const body=new ReadableStream({
+  start(stream){stream.enqueue(new TextEncoder().encode('{"provider":'))},
+  pull(){reading()},
+  cancel(){cancelled++},
+ },{highWaterMark:0})
+ const pending=run({body,signal:controller.signal})
+ await started
+ controller.abort()
+ const response=await pending
+ assert.deepEqual(response,{status:400,data:{status:'unavailable',error:'invalid_request'},calls:[['auth']],locked:false})
+ assert.equal(cancelled,1)
+})
+
+test('Original releases an unfinished form at the four-second deadline',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let cancelled=0,reading
+ const started=new Promise(resolve=>{reading=resolve})
+ const body=new ReadableStream({
+  start(stream){stream.enqueue(new TextEncoder().encode('{"provider":'))},
+  pull(){reading()},
+  cancel(){cancelled++},
+ },{highWaterMark:0})
+ const pending=run({body})
+ await started
+ t.mock.timers.tick(3999)
+ assert.equal(cancelled,0)
+ t.mock.timers.tick(1)
+ const response=await pending
+ assert.deepEqual(response,{status:408,data:{status:'unavailable',error:'invalid_request'},calls:[['auth']],locked:false})
+ assert.equal(cancelled,1)
 })
