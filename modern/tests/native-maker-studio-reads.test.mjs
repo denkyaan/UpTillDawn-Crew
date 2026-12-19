@@ -486,7 +486,7 @@ test("closing the source view cancels credential transport without starting GitH
  assert.equal(absent.status,428,"only authoritative absence prompts for setup")
 })
 
-test('Maker source gives a retryable result for an interrupted permission body, without an anonymous retry',async t=>{
+test('Maker source gives a retryable result for an interrupted permission body, without an anonymous retry',{timeout:2000},async t=>{
  const f=fixture({repoSecret:'fictional-active-repository-key'})
  const controller=new AbortController()
  const entered=Promise.withResolvers()
@@ -513,6 +513,67 @@ test('Maker source gives a retryable result for an interrupted permission body, 
  assert.match((await response.json()).error,/tijdelijk/)
  assert.equal(bodyCancelled,true)
  assert.deepEqual(calls,['Bearer fictional-active-repository-key'])
+})
+
+test('Maker source stops an interrupted headers read even if the transport ignores cancellation',{timeout:2000},async t=>{
+ const f=fixture({repoSecret:'fictional-active-repository-key'})
+ const request=new AbortController()
+ const reached=Promise.withResolvers()
+ const late=Promise.withResolvers()
+ let calls=0
+ let cancelled=false
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  assert.equal(new URL(input).origin,'https://api.github.com')
+  assert.equal(init?.method??'GET','GET')
+  calls++
+  reached.resolve(init.signal)
+  return late.promise
+ })
+ const path='/api/god/source?action=tree'
+ const pending=nativeMakerStudioReadResponse(f.db,new Request(origin+path,{signal:request.signal}),cookie,{SUPABASE_URL:qa},'/api/god/source')
+ try{
+  const signal=await reached.promise
+  request.abort()
+  const response=await pending
+  assert.equal(signal.aborted,true)
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.match((await response.json()).error,/tijdelijk/)
+  assert.equal(calls,1)
+ }finally{
+  late.resolve(new Response(new ReadableStream({cancel(){cancelled=true}})))
+ }
+ await new Promise(setImmediate)
+ assert.equal(cancelled,true)
+ assert.equal(calls,1)
+})
+
+test('Maker gives a retryable result at the existing repository deadline without reopening the request',{timeout:2000},async t=>{
+ const f=fixture({repoSecret:'fictional-active-repository-key'})
+ const entered=Promise.withResolvers()
+ const durations=[]
+ const schedule=globalThis.setTimeout
+ t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
+  if(ms!==20_000)return schedule(fn,ms,...args)
+  durations.push(ms)
+  return schedule(fn,12,...args)
+ })
+ let calls=0
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  assert.equal(new URL(input).origin,'https://api.github.com')
+  assert.equal(init?.method??'GET','GET')
+  calls++
+  entered.resolve(init.signal)
+  return new Promise(()=>{})
+ })
+ const pending=call(f,'/api/god/source?action=tree')
+ const signal=await entered.promise
+ const response=await pending
+ assert.deepEqual(durations,[20_000])
+ assert.equal(signal.aborted,true)
+ assert.equal(response.status,503)
+ assert.equal(response.headers.get('cache-control'),'no-store')
+ assert.equal(calls,1)
 })
 
 test('Main does not fall back to public GitHub on incomplete vault receipts',async()=>{

@@ -80,20 +80,35 @@ export async function makerBoundedJson(response:Response,limit=6_000_000):Promis
  try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes))}
  catch{throw new StudioError("GitHub gaf geen bruikbaar antwoord.",502)}
 }
-export async function makerGithubRead(path:string,credential?:string,signal=AbortSignal.timeout(20_000)){
+export async function makerGithubRead(path:string,credential?:string,parent?:AbortSignal){
  // The endpoint is a literal repository allowlist, never a user-supplied URL.
  if(!validGodGitHubPath(path))
   throw new StudioError("Ongeldig repositorypad.")
- const response=await godGitHubRequest(credential,()=>fetch("https://api.github.com/repos/"+STUDIO_REPOSITORY+path,{
-  headers:{
-   Accept:"application/vnd.github+json",
-   "X-GitHub-Api-Version":"2022-11-28",
-   "User-Agent":"UpTillDawn-GodMode",
-   ...(credential?{Authorization:"Bearer "+credential}:{})
-  },
-  cache:"no-store",redirect:"manual",signal
- }),signal)
- return godBoundedJson(response,undefined,signal)
+ try{
+  return await withRequestDeadline(20_000,async signal=>{
+   const response=await godGitHubRequest(credential,async()=>{
+    const received=await fetch("https://api.github.com/repos/"+STUDIO_REPOSITORY+path,{
+     headers:{
+      Accept:"application/vnd.github+json",
+      "X-GitHub-Api-Version":"2022-11-28",
+      "User-Agent":"UpTillDawn-GodMode",
+      ...(credential?{Authorization:"Bearer "+credential}:{})
+     },
+     cache:"no-store",redirect:"manual",signal
+    })
+    if(signal.aborted){
+     void received.body?.cancel().catch(()=>{})
+     throw signal.reason
+    }
+    return received
+   },signal)
+   return godBoundedJson(response,undefined,signal)
+  },parent)
+ }catch(error){
+  if(parent?.aborted||(error instanceof Error&&error.name==="TimeoutError"))
+   throw new GodGitHubError("GitHub is tijdelijk niet beschikbaar.",503,0)
+  throw error
+ }
 }
 /**
  * Optional public reads only, on the one configured public repository.
@@ -101,7 +116,6 @@ export async function makerGithubRead(path:string,credential?:string,signal=Abor
  */
 export function makerPublicRepositoryReader(credential?:string,allowFallback=true,failure:unknown=null,signal?:AbortSignal){
  return publicGodRepositoryReader(credential,async (path,key)=>{
-  signal?.throwIfAborted()
   if(failure)throw failure
   return makerGithubRead(path,key,signal)
  },
@@ -136,7 +150,7 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
    if(!ownerKey)throw new StudioError("Koppel eerst GitHub in God Mode.",428)
    return ownerKey
   },env,env.SUPABASE_URL):await godEvidenceReadCredential(personalKey,env,env.SUPABASE_URL)
-  return {github:makerPublicRepositoryReader(resolved.credential,!proposalRead&&!resolved.managed),...resolved}
+  return {github:makerPublicRepositoryReader(resolved.credential,!proposalRead&&!resolved.managed,null,request.signal),...resolved}
  }
  if(action==="tree"){
   let pinned:string|null=null
