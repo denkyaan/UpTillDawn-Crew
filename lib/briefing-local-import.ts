@@ -212,9 +212,19 @@ export function briefingDraftFromText(raw:string,filename:string):Pick<BriefingI
  const title=first.length>3&&first.length<=120?first:(fallback||"Crewbriefing")
  return {title,instructions:text}
 }
+const localTypesByExtension:Record<string,string>=Object.assign(
+ Object.fromEntries(Object.entries(officeTypes).map(([type,{extension}])=>[extension,type])),
+ {txt:"text/plain",csv:"text/csv",pdf:"application/pdf",png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp"},
+)
 export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de",signal?:AbortSignal):Promise<BriefingImportResult>{
  signal?.throwIfAborted()
  if(!file||file.size<1||file.size>MAX_FILE)throw Error("Briefing must be 20 MB or smaller")
+ // Mobile pickers may not know the MIME type. Keep bytes unchanged and still
+ // require the existing signature, format and size checks for the chosen reader.
+ if(!file.type||file.type==="application/octet-stream"){
+  const extension=/\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase()??""
+  if(Object.hasOwn(localTypesByExtension,extension))file=new File([file],file.name,{type:localTypesByExtension[extension],lastModified:file.lastModified})
+ }
  let text=""
  let images:File[]=[]
  if(officeTypes[file.type]){

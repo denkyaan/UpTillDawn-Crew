@@ -570,6 +570,7 @@ try{
       assert.equal(await panel.count(),0)
       assert.equal(page.url(),dst)
       assert.deepEqual(changes,[])
+      await evidence?.finish(page)
       console.log('PASS directory outage keeps work usable and holds unidentified approvals',failure,locale,mobile?'mobile':'desktop')
      }
      return
@@ -604,6 +605,7 @@ try{
       await recovery.waitFor({state:'detached'})
       assert.equal(page.url(),dst)
       assert.deepEqual(changes,[])
+      await evidence?.finish(page)
       console.log('PASS isolated driver dashboard recovery preserves verified sections',failure,locale,mobile?'mobile':'desktop')
      }
     }

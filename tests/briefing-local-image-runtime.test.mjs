@@ -98,6 +98,19 @@ test('invalid file signatures stop before decode while a PDF goes straight to th
  assert.equal(calls[0][2],'deu')
 })
 
+test('a mobile file picker may omit MIME metadata but may not bypass format verification',async t=>{
+ const {calls}=browserFixture(t)
+ assert.equal((await importBriefingLocally(file('crew.PNG','',png),'nl')).title,'Fixture briefing')
+ assert.equal(calls.find(c=>c[0]==='decode')[1].type,'image/png')
+ assert.equal((await importBriefingLocally(file('crew.webp','application/octet-stream',webp),'de')).title,'Fixture briefing')
+ assert.equal((await importBriefingLocally(new File(['A local briefing'],'crew.txt'),'en')).title,'A local briefing')
+ const previous=calls.length
+ await assert.rejects(importBriefingLocally(file('crew.png','',jpeg),'en'),/Invalid image signature/)
+ await assert.rejects(importBriefingLocally(file('crew.exe','',png),'en'),/Unsupported briefing document/)
+ await assert.rejects(importBriefingLocally(file('crew.png','image/jpeg',png),'en'),/Invalid image signature/)
+ assert.equal(calls.length,previous)
+})
+
 test('a late bitmap after timeout is closed without reaching canvas or OCR',async t=>{
  const {calls,bitmap}=browserFixture(t)
  const schedule=globalThis.setTimeout

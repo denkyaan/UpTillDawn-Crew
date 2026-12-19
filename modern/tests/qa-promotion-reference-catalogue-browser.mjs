@@ -40,7 +40,9 @@ const labels={
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,[retry,noTask]] of Object.entries(labels).filter(([locale])=>!catalogueBefore||locale==='nl'))for(const mobile of catalogueBefore?[false]:[false,true]){
+ const profiles=Object.entries(labels).filter(([locale])=>!catalogueBefore||locale==='nl')
+  .flatMap(([locale,[retry,noTask]])=>(catalogueBefore?[false]:[false,true]).map(mobile=>({locale,retry,noTask,mobile})))
+ const runProfile=async({locale,retry,noTask,mobile})=>{
   const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await ctx.newPage()
   try{
@@ -131,5 +133,10 @@ try{
    }
   }finally{await ctx.close()}
  }
+ // Each profile owns its browser context and synthetic REST interception.
+ // Keep at most two contexts active; every assertion still runs before evidence is written.
+ const width=process.env.UPT_SERIAL_PROMOTION_PROFILES==='1'?1:2
+ for(let from=0;from<profiles.length;from+=width)
+  await Promise.all(profiles.slice(from,from+width).map(runProfile))
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

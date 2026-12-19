@@ -180,7 +180,7 @@ try{
     }
    })
    for(const source of [
-    {name:'offline.txt',mimeType:'text/plain',buffer:Buffer.from('Offline briefing')},
+    {name:'offline.txt',mimeType:'',buffer:Buffer.from('Offline briefing')},
     docx,
    ]){
     await input.setInputFiles(source)
@@ -193,7 +193,7 @@ try{
    }
    await page.evaluate(()=>{Blob.prototype.arrayBuffer=window.fixtureFileRead})
    const browserPng=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/png').split(',')[1])
-   const scan={...manual,buffer:Buffer.from(browserPng,'base64')}
+   const scan={...manual,mimeType:'application/octet-stream',buffer:Buffer.from(browserPng,'base64')}
    await page.evaluate(()=>{
     const schedule=window.setTimeout.bind(window)
     window.fixtureSchedule=schedule
