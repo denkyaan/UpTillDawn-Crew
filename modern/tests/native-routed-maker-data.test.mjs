@@ -162,3 +162,49 @@ for(const disconnected of [false,true])test('Main Data bounds an unconfirmed sav
   assert.deepEqual(f.calls,[identity,validate,mutate,identity,validate,rows])
  }finally{f.release.resolve();t.mock.timers.reset()}
 })
+
+test('Main Maker dispatcher distinguishes request validation, expiration and an unconfirmed connection change',async t=>{
+ const seen=[]
+ let makerSession=true
+ let disconnected=null
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init)
+  const url=new URL(req.url)
+  assert.equal(url.origin,database.origin)
+  assert.equal(req.method,'POST')
+  assert.equal(req.headers.get('authorization'),'Bearer '+token)
+  const name=url.pathname.split('/').at(-1)
+  seen.push(name)
+  if(name===identity)return Response.json([{id,role:'staff',approved:true,account_blocked:false,is_owner:true}])
+  assert.deepEqual(await req.json(),{p_token:makerToken})
+  if(name===validate)return Response.json(makerSession)
+  assert.equal(name,'upt_god_repository_disconnect')
+  return Response.json(disconnected)
+ })
+ const privateEnv={...env,UPT_MIGRATION_ALLOW_WRITES:'true'}
+ const request=(path,method,body)=>app.request(new Request(MAIN_ORIGIN+path,{
+  method,headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Content-Type':'application/json'},
+  body:body===undefined?undefined:JSON.stringify(body),
+ }),{},privateEnv)
+ const check=async(response,status,error,expected)=>{
+  assert.equal(response.status,status)
+  assert.match(response.headers.get('cache-control')||'',/no-store/)
+  assert.equal(response.headers.get('location'),null)
+  const body=await response.json()
+  if(error)assert.equal(body.error,error)
+  else assert.deepEqual(body,{ok:true})
+  assert.deepEqual(seen.splice(0),expected)
+  return body
+ }
+ for(const [path,error] of [['source','Ongeldige wijziging.'],['sql','Ongeldige SQL-aanvraag.']]){
+  await check(await request('/api/god/'+path,'POST',{action:'unsupported_fixture'}),400,error,[identity,validate])
+ }
+ const connection='/api/god/connection',disconnect='upt_god_repository_disconnect'
+ makerSession=false
+ await check(await request(connection,'DELETE'),401,'God Mode sessie verlopen.',[identity,validate])
+ makerSession=true
+ disconnected={unexpected:true}
+ await check(await request(connection,'DELETE'),503,'De GitHub-wijziging is niet bevestigd. Vernieuw eerst de status.',[identity,validate,disconnect])
+ disconnected=null
+ await check(await request(connection,'DELETE'),200,null,[identity,validate,disconnect])
+})
