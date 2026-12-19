@@ -33,7 +33,7 @@ function financePage(db,deadline=withRequestDeadline){
   ...actions,exports:exported,require,readFinanceLedgerSummary,boundedQueries,requestQueryOnce,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
   creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
-  Link:()=>null,FinanceDraftCreateForm:DraftCreateFixture,FinanceCsvDownload:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
+  Link:()=>null,randomUUID:()=> "87654321-0000-4000-8000-000000000001",FinanceDraftCreateForm:DraftCreateFixture,FinanceCsvDownload:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
  })
  return exported.default
 }
@@ -267,5 +267,39 @@ test('finance keeps confirmed totals when balances or invoice lines never reply'
   const tree=JSON.stringify(output)
   assert.match(tree,/Export finance CSV report/)
   assert.match(tree,source==='admin_financial_lines'?/data-finance-lines-unavailable/:/data-finance-document-balance-unavailable/)
+ }
+})
+
+test('finance still renders when a related payment list or counterparty catalogue never replies',async()=>{
+ const id='10000000-0000-4000-8000-000000000001'
+ const document={id,kind:'sales_invoice',status:'issued',gross_amount:10,currency:'EUR',document_number:'FIXTURE'}
+ for(const source of ['admin_financial_payments','admin_counterparties']){
+  const signals=[],calls=[],release=Promise.withResolvers(),entered=Promise.withResolvers()
+  function load(name,result){
+   calls.push(name)
+   return name===source?query(result,resolve=>{
+    entered.resolve();release.promise.then(()=>resolve(result))
+   },(key,args)=>{if(key==='abortSignal')signals.push(args[0]);if(key==='retry')assert.equal(args[0],false)}):query(result)
+  }
+  const db={
+   from:name=>load(name,{data:name==='admin_financial_documents'?[document]:[],error:null,count:0}),
+   rpc:name=>load(name,{data:name==='upt_administration_finance_summary'?{...summary,documents:'1'}:
+    [{id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}],error:null}),
+  }
+  const render=financePage(db,(_,load)=>withRequestDeadline(35,load))
+  const pending=render({searchParams:Promise.resolve({conflict:'1'})})
+  await entered.promise
+  let safety
+  const output=await Promise.race([pending,new Promise(resolve=>{safety=setTimeout(()=>resolve(null),300)})])
+  clearTimeout(safety)
+  release.resolve()
+  await pending
+  assert.ok(output,'a stalled '+source+' must not hold or re-run the register')
+  assert.equal(signals.length,1)
+  assert.equal(signals[0].aborted,true)
+  assert.equal(calls.filter(name=>name===source).length,1)
+  const tree=JSON.stringify(output)
+  assert.match(tree,/Export finance CSV report/)
+  assert.match(tree,source==='admin_financial_payments'?/data-finance-related-unavailable":"payments"/:/data-finance-catalogue-unavailable/)
  }
 })

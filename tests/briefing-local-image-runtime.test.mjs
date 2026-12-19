@@ -148,3 +148,30 @@ test('a stalled local briefing file read releases the import without returning l
   }
  }
 })
+
+test('a late image header cannot start image decoding or OCR after a cancelled briefing import',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const {calls}=browserFixture(t)
+ const held=Promise.withResolvers(),entered=Promise.withResolvers()
+ const source=file('crew.png','image/png',png)
+ source.slice=(start,end)=>{
+  assert.deepEqual([start,end],[0,12])
+  return {arrayBuffer(){entered.resolve();return held.promise}}
+ }
+ const read=importBriefingLocally(source,'nl')
+ const expired=assert.rejects(read,{name:'TimeoutError'})
+ try{
+  await entered.promise
+  t.mock.timers.tick(15_000)
+  await expired
+  assert.deepEqual(calls,[])
+ }finally{
+  held.resolve(new Uint8Array(png).buffer)
+  await read.catch(()=>{})
+ }
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(calls,[])
+ const retry=file('crew.png','image/png',png)
+ assert.equal((await importBriefingLocally(retry,'nl')).title,'Fixture briefing')
+ assert.deepEqual(calls.filter(([kind])=>kind==='decode'),[['decode',retry]])
+})

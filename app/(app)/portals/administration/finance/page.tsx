@@ -23,7 +23,7 @@ import { financialAttachmentPayload } from '@/lib/administration/financial-attac
 import Link from 'next/link'
 import {parseDocumentBalanceEvidence} from '@/lib/administration/document-balance-evidence'
 import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId} from '@/lib/administration/credit-note-source'
-import {requestQueryOnce,withRequestDeadline} from '@/lib/request-deadline'
+import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from '@/lib/request-deadline'
 import {readFinanceDraftLinks} from '@/lib/administration/finance-draft-links'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
@@ -651,20 +651,24 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  // choice that can look like an intentional blank. Keep them within the
  // same concurrent read budget as the other lazy query builders.
  const deferred=<T,>(read:()=>Promise<T>):PromiseLike<T>=>({then:(resolve,reject)=>read().then(resolve,reject)})
+ const listWithinDeadline=<T,>(read:(from:number,to:number)=>CancellableQuery<{data:T[]|null;error:unknown;count:number|null}>,id:(row:T)=>unknown)=>
+  withRequestDeadline(7500,signal=>readCompleteRowPages((from,to)=>requestQueryOnce(read(from,to),signal),id,'finance_register_pages_unavailable',signal))
+   .catch(()=>null)
  const [{data:documents,error},counterparties,financeEvents,originalInvoices]=await boundedQueries([
-  noFinancialDocuments?Promise.resolve({data:[],error:null}):supabase.from('admin_financial_documents')
-   .select('id,kind,document_number,net_amount,tax_amount,gross_amount,currency,status,created_at,original_invoice_id,due_date,issue_date,counterparty_id,notes,buyer_reference,order_reference,delivery_date,delivery_country')
-   .order('created_at',{ascending:false}).limit(100),
-  deferred(()=>readCompleteRowPages((from,to)=>(supabase as unknown as SupabaseClient).from('admin_counterparties')
+  noFinancialDocuments?Promise.resolve({data:[],error:null}):deferred(()=>withRequestDeadline(7500,signal=>
+   requestQueryOnce(supabase.from('admin_financial_documents')
+    .select('id,kind,document_number,net_amount,tax_amount,gross_amount,currency,status,created_at,original_invoice_id,due_date,issue_date,counterparty_id,notes,buyer_reference,order_reference,delivery_date,delivery_country')
+    .order('created_at',{ascending:false}).limit(100),signal)).catch(()=>({data:null,error:true}))),
+  deferred(()=>listWithinDeadline((from,to)=>(supabase as unknown as SupabaseClient).from('admin_counterparties')
    .select('id,name,kind,email,vat_number,enterprise_number,street_address,postal_code,city,country_code,iban,bic,payment_terms_days,peppol_endpoint',{count:'exact'})
-   .order('name').order('id').range(from,to),party=>party?.id).catch(()=>null)),
-  deferred(()=>readCompleteRowPages((from,to)=>supabase.from('events').select('id,name',{count:'exact'})
-   .order('start_at',{ascending:false}).order('id').range(from,to),event=>event?.id).catch(()=>null)),
+   .order('name').order('id').range(from,to),party=>party?.id)),
+  deferred(()=>listWithinDeadline((from,to)=>supabase.from('events').select('id,name',{count:'exact'})
+   .order('start_at',{ascending:false}).order('id').range(from,to),event=>event?.id)),
   // The recent documents panel is not the list of eligible credit-note sources.
-  noFinancialDocuments?Promise.resolve([]):deferred(()=>readCompleteRowPages((from,to)=>
+  noFinancialDocuments?Promise.resolve([]):deferred(()=>listWithinDeadline((from,to)=>
    supabase.from('admin_financial_documents').select('id,kind,status,document_number,gross_amount,currency',{count:'exact'})
     .in('kind',creditNoteSourceKinds).in('status',creditNoteSourceStatuses).eq('currency',creditNoteDraftCurrency).order('created_at',{ascending:false}).order('id').range(from,to),
-   creditNoteSourceOptionId).catch(()=>null)),
+   creditNoteSourceOptionId)),
  ],3)
  const db=supabase as unknown as SupabaseClient
  const documentScope=(documents??[]).map(doc=>doc.id)
@@ -674,9 +678,9 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
  const readRelated=<T extends {id:string;document_id:string}>(table:string,columns:string,valid:(row:T)=>boolean=()=>true)=>deferred(async()=>{
   if(error||!Array.isArray(documents))return null
   if(!documentScope.length)return []
-  return readCompleteRowPages<T>((from,to)=>db.from(table).select(columns,{count:'exact'})
+  return listWithinDeadline<T>((from,to)=>db.from(table).select(columns,{count:'exact'})
    .in('document_id',documentScope).order('created_at',{ascending:false}).order('id').range(from,to).overrideTypes<T[],{merge:false}>(),
-   row=>row&&documentIds.has(row.document_id)&&valid(row)?row.id:null).catch(()=>null)
+   row=>row&&documentIds.has(row.document_id)&&valid(row)?row.id:null)
  })
  type Payment={id:string;document_id:string;amount:number;paid_on:string;bank_reference:string|null}
  type Reminder={id:string;document_id:string;reminder_number:number;status:string;recipient_email:string;subject:string;body:string;created_at:string;revision:number}
@@ -716,7 +720,7 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   en:['Original invoices could not all be loaded.','Reload invoices','There are no eligible EUR invoices for a credit note.'],
   de:['Ursprüngliche Rechnungen konnten nicht vollständig geladen werden.','Rechnungen neu laden','Keine geeigneten EUR-Rechnungen für eine Gutschrift.'],
  }[locale]
- const documentBalances=noFinancialDocuments?{data:[],error:null}:await withRequestDeadline(7500,signal=>
+ const documentBalances=noFinancialDocuments?{data:[],error:null}:error||!Array.isArray(documents)?null:await withRequestDeadline(7500,signal=>
   requestQueryOnce((supabase as unknown as SupabaseClient).rpc('upt_administration_document_balances',{p_ids:(documents??[]).map(d=>d.id)}),signal)
  ).catch(()=>null)
  const balances=error||!Array.isArray(documents)||!documentBalances||documentBalances.error?null:parseDocumentBalanceEvidence(documents.map(d=>d.id),documentBalances.data)

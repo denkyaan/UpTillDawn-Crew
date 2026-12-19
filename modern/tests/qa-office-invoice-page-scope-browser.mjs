@@ -159,8 +159,14 @@ try{
      return r.fulfill({status:200,json:page,headers:counts(range,range+page.length-1,101)})
     }
     if(financeDeadlineOnly&&stalledRead&&(detailCase==='finance-lines'&&key==='admin_financial_lines'||
-       detailCase==='finance-balances'&&key==='upt_administration_document_balances')){
+       detailCase==='finance-balances'&&key==='upt_administration_document_balances'||
+       detailCase==='finance-payment-list'&&key==='admin_financial_payments'||
+       detailCase==='finance-counterparties'&&key==='admin_counterparties')){
      stalledRequests++;stalledRead.entered.resolve();await stalledRead.release.promise
+    }
+    if(financeDeadlineOnly&&(['admin_counterparties','events','admin_financial_payments','admin_payment_reminders','admin_financial_attachments'].includes(key)||
+       key==='admin_financial_documents'&&loc.searchParams.get('kind')?.startsWith('in.'))){
+     return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range'}})
     }
     if(finance&&key==='admin_financial_lines')return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range'}})
     if(finance&&key==='upt_administration_document_balances'){
@@ -344,7 +350,7 @@ try{
     await page.clock.install()
     for(const portal of ['/admin/management/finance',balancePath]){
      const url=origin+portal+'?conflict=1'
-     for(const kind of ['finance-balances','finance-lines']){
+     for(const kind of ['finance-balances','finance-lines','finance-payment-list','finance-counterparties']){
       detailCase=kind;balanceCase='ok';stalledRequests=0
       const hold={entered:Promise.withResolvers(),release:Promise.withResolvers()}
       stalledRead=hold
@@ -352,7 +358,12 @@ try{
        await page.goto(url,{waitUntil:'domcontentloaded'})
        await Promise.race([hold.entered.promise,page.waitForEvent('close',{timeout:10_000})])
        await page.clock.runFor(7_750)
-       const fallback=page.locator(kind==='finance-balances'?'[data-finance-document-balance-unavailable]':'[data-finance-lines-unavailable]')
+       const fallback=page.locator({
+        'finance-balances':'[data-finance-document-balance-unavailable]',
+        'finance-lines':'[data-finance-lines-unavailable]',
+        'finance-payment-list':'[data-finance-related-unavailable="payments"]',
+        'finance-counterparties':'[data-finance-catalogue-unavailable]',
+       }[kind]).first()
        const retryLink=fallback.getByRole('link')
        await retryLink.waitFor({timeout:4000})
        assert.equal(stalledRequests,1)
