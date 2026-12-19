@@ -37,9 +37,12 @@ function setup(t){
   const result=async()=>{
    const value=state.replies[name]??okay
    if(value instanceof Error)throw value
-   return value
+   return typeof value==='function'?value(call.signal):value
   }
-  return {then:(resolve,reject)=>result().then(resolve,reject),abortSignal:signal=>{call.signal=signal;return result()}}
+  const query={then:(resolve,reject)=>result().then(resolve,reject),
+   retry:enabled=>{assert.equal(name,completion);assert.equal(enabled,false);return query},
+   abortSignal:signal=>{call.signal=signal;return result()}}
+  return query
  }
  globalThis.__crewProfileFixture={
   verify:async()=>{calls.push({name:'verify'});return state.owner},
@@ -107,6 +110,10 @@ for(const failure of [Error('connection interrupted'),{data:null,error:{message:
 for(const [stage,status,expected] of [
  [preference,{error:{message:'readiness lost'}},['verify','upload',update,preference]],
  [completion,{data:[],error:null},['verify','upload',update,preference,completion]],
+ [completion,{data:[null],error:null},['verify','upload',update,preference,completion]],
+ [completion,{data:[{}],error:null},['verify','upload',update,preference,completion]],
+ [completion,{data:[{required:true,completed:'false'}],error:null},['verify','upload',update,preference,completion]],
+ [completion,{data:[{required:false,completed:false}],error:null},['verify','upload',update,preference,completion]],
  [completion,{data:[{required:true,completed:false}],error:{message:'service failed'}},['verify','upload',update,preference,completion]],
  [mark,{data:false,error:null},['verify','upload',update,preference,completion,mark]],
  [mark,{data:true,error:{message:'unconfirmed'}},['verify','upload',update,preference,completion,mark]],
@@ -145,4 +152,20 @@ test('photo link is short-lived; a signing error or absent photo is not shown as
  assert.equal(await profile.signedOwnPhoto(path),null)
  x.state.photo=okay
  assert.equal(await profile.signedOwnPhoto(path),null)
+})
+
+test('profile save reports partial success when the completion check stalls, with no repeat write or photo removal',async t=>{
+ const x=setup(t),started=Promise.withResolvers(),late=Promise.withResolvers()
+ x.state.replies[completion]=signal=>{started.resolve(signal);return late.promise}
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=profile.saveOwnProfile(uid,staff,png,false)
+  const signal=await started.promise
+  t.mock.timers.tick(5000)
+  await assert.rejects(result,{message:'profile_partially_saved'})
+  assert.equal(signal.aborted,true)
+  late.resolve({data:[{required:true,completed:false}],error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(x.names(),['verify','upload',update,preference,completion])
+ }finally{late.resolve();t.mock.timers.reset()}
 })

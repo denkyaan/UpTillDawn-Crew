@@ -24,6 +24,7 @@ const readRetry={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut
 const stallBefore=process.env.UPT_PROFILE_STALL_BEFORE==='1'
 const stallOnly=stallBefore||process.env.UPT_PROFILE_STALL_ONLY==='1'
 const readOnly=process.env.UPT_PROFILE_READ_ONLY==='1'
+const completionOnly=process.env.UPT_PROFILE_COMPLETION_ONLY==='1'
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABDQottAAAAABJRU5ErkJggg==','base64')
 const original=actorId+'/old.png', concurrent=actorId+'/from-another-device.png'
 let origin
@@ -114,7 +115,7 @@ try{
       key==='upt_own_profile_details'?[profile]:
       key==='upt_own_workplace_preference'?workplace:
       key==='upt_profile_workplace_options'?[{id:workplace,name:'Fixture post'}]:
-      key==='upt_current_profile_completion'?[{required:true,completed:true}]:
+      key==='upt_current_profile_completion'?(mode==='completion-invalid'?[{required:false,completed:false}]:[{required:true,completed:true}]):
       key==='upt_set_own_workplace_preference'?null:[]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return respond(200,json)
@@ -187,6 +188,28 @@ try{
      assert.equal(storedPhoto,priorPhoto)
      assert.deepEqual(deleted,[])
      if(!stallBefore)await evidence?.finish(page)
+     return
+    }
+    if(completionOnly){
+     for(const path of profilePaths){
+      mode='completion-invalid'
+      const before=updates.length
+      await goto(path+'?source=profile')
+      await loadPhoto()
+      await touch(save)
+      await notice.getByRole('alert').filter({hasText:partial}).waitFor()
+      assert.equal(await notice.getAttribute('data-profile-save-recovery'),'partial')
+      assert.equal(await save.isDisabled(),true)
+      assert.equal(updates.length,before+1)
+      assert.ok(media.has(storedPhoto))
+      assert.deepEqual(deleted,[])
+      mode='success'
+      await touch(notice.getByRole('button',{name:reload,exact:true}))
+      await photo.waitFor()
+      assert.equal(updates.length,before+1)
+      assert.equal(page.url(),origin+path+'?source=profile')
+      console.log('PASS inconsistent profile completion requires recovery',path,locale,mobile?'mobile':'desktop')
+     }
      return
     }
     if(!old){
@@ -312,5 +335,5 @@ try{
   }))
   if(old)break
  }
- if(stallOnly){if(!stallBefore)profileEvidence?.get('/settings')?.write()}else for(const evidence of profileEvidence?.values()??[])evidence?.write()
+ if(stallOnly){if(!stallBefore)profileEvidence?.get('/settings')?.write()}else if(!completionOnly)for(const evidence of profileEvidence?.values()??[])evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

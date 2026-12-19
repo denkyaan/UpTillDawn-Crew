@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {supabase} from "./supabase"
 import {verifyOwnSession,MIGRATION_WRITES_ENABLED} from "./operational-writes"
 import {validateProfileInput,validPhotoSignature,type ProfileInput} from "../shared/profile-validation"
@@ -79,10 +80,12 @@ export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:
    })
    if(preferenceError)throw new Error("profile_preference_rejected")
   }
-  const {data:completion,error:completionError}=await db.rpc("upt_current_profile_completion")
-  if(completionError||!Array.isArray(completion)||completion.length!==1)
+  const {data:completion,error:completionError}=await withRequestDeadline(5000,signal=>
+   db.rpc("upt_current_profile_completion").retry(false).abortSignal(signal))
+  const state=Array.isArray(completion)&&completion.length===1?completion[0]:null
+  if(completionError||!state||typeof state.required!=="boolean"||typeof state.completed!=="boolean"||(!state.required&&!state.completed))
    throw new Error("profile_completion_unavailable")
-  if(completion[0].required===true&&completion[0].completed===false){
+  if(state.required&&!state.completed){
    const {data:ok,error:markError}=await db.rpc("upt_mark_own_profile_complete")
    if(markError||ok!==true)throw new Error("profile_completion_rejected")
   }
