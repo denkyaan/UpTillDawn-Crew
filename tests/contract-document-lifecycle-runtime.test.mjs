@@ -16,7 +16,7 @@ const {buildContractPdfManifest,encodeContractPdfManifest}=await import('../lib/
 const {contractArchivePath,isContractArchivePath}=await import('../lib/administration/contract-archive.ts')
 const {checkContractDispatchReadiness}=await import('../lib/administration/contract-dispatch-readiness.ts')
 const {generateAndArchiveContract}=await import('../lib/administration/contract-generation-pipeline.ts')
-const {generateAndArchiveApprovedArtistContract}=await import('../lib/administration/contract-approval-verifier.ts')
+const {createApprovedArtistVersionVerifier,generateAndArchiveApprovedArtistContract}=await import('../lib/administration/contract-approval-verifier.ts')
 const {verifyArchivedContractPdf}=await import('../lib/administration/contract-archive-verify.ts')
 tsImports.deregister()
 
@@ -256,4 +256,32 @@ test('artist archive entry never confirms an upload that cannot be read back',as
   approvalClient:fixtureArtistApproval([],[approval,approval]),
  }),/Contract archive download failed/)
  assert.equal(uploads.length,2)
+})
+
+test('signed artist-version confirmation uses the provided cancellation signal without retry',async()=>{
+ const documentId='00000000-0000-4000-8000-000000000221'
+ const identity={documentId,documentType:'artist',version:2,approvedAt:'2026-03-02T11:00:00Z'}
+ const signal=new AbortController()
+ const started=Promise.withResolvers(),receipt=Promise.withResolvers()
+ let fallback=0
+ const client={from(table){
+  assert.equal(table,'admin_artist_agreement_versions')
+  const q={select:()=>q,eq:()=>q,maybeSingle(){fallback++;assert.fail('Unbounded read used')},retry(enabled){
+   assert.equal(enabled,false)
+   return {abortSignal:actual=>{
+    assert.equal(actual,signal.signal)
+    return {maybeSingle(){started.resolve();return receipt.promise}}
+   }}
+  }}
+  return q
+ }}
+ const work=createApprovedArtistVersionVerifier(client,signal.signal)(identity)
+ const observation=assert.rejects(work,{name:'AbortError'})
+ await started.promise
+ signal.abort()
+ receipt.resolve({data:{id:documentId,version_number:identity.version,approved_at:identity.approvedAt},error:null})
+ await observation
+ assert.equal(fallback,0)
+ const unknown={from:()=>({select:()=>({eq:()=>({eq:()=>({maybeSingle:()=>assert.fail('Unexpected fallback')})})})})}
+ assert.equal(await createApprovedArtistVersionVerifier(unknown,new AbortController().signal)(identity),false)
 })

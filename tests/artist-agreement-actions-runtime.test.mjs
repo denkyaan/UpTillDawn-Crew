@@ -268,6 +268,39 @@ for(const runtime of ['original','Main']){
   assert.equal(f.queries(),2)
   assert.deepEqual(f.seen,[])
  })
+ test(runtime+' signature preparation and cancellation never write after timed-out preflight',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const name of ['prepareSignature','cancelSignaturePreparation']){
+   const started=Promise.withResolvers(),release=Promise.withResolvers()
+   const prepare=name==='prepareSignature'
+   const prepared={id:request,agreement_version_id:version,recipient_email:recipient,status:'prepared'}
+   const heldRow=prepare?row(counterparty,{id:agency,email:recipient}):row(versions,{id:version})
+   const held={...heldRow,resolve(signal){started.resolve(signal);return release.promise}}
+   const steps=prepare?[row(versions,approved),...(runtime==='Main'?[row(versions,approved)]:[]),row(bookingTable,bookingRow),held,row(requests,prepared)]:
+    [row(requests,prepared),held]
+   const f=fixture(steps,true)
+   globalThis.artistAgreementFixture=f
+   try{
+    const action=source+'#'+name
+    const wire=new FormData()
+    wire.set('_id',action)
+    wire.set('_args',JSON.stringify(encode([form()],wire)))
+    const result=(runtime==='original'?actions[name](form()):finalAgreementsResponse(new Request(endpoint,{
+     method:'POST',headers:{origin:'https://fixture.invalid'},body:wire,
+    }),f.db,action)).then(async value=>({status:value?.status,code:(await value?.json())?.code}),error=>({name:error.name}))
+    const signal=await started.promise
+    t.mock.timers.tick(7000)
+    const early=await Promise.race([result,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+    release.resolve(response(heldRow.data))
+    await result
+    assert.deepEqual(f.seen,[])
+    assert.equal(signal?.aborted,true)
+    assert.deepEqual(early,runtime==='original'?{name:'TimeoutError'}:
+     {status:503,code:'signature_preparation_unavailable'})
+    assert.deepEqual(f.refresh,[])
+   }finally{delete globalThis.artistAgreementFixture}
+  }
+ })
  test(runtime+' signature cancellation requires matching records and an actual boolean receipt',async()=>{
   for(const [record,belonging,receipt,expectedCancel] of [
    [other,version,true,false],[request,other,true,false],[request,version,'false',true],
@@ -282,12 +315,12 @@ for(const runtime of ['original','Main']){
 }
 
 test('Original artist agreements keep approved Administration access, without treating unavailable assignments as revoked',async()=>{
- const operations=['saveTerms','snapshotAgreement','prepareSignature','cancelSignaturePreparation','refreshSigning']
+ const operations=['saveTerms','snapshotAgreement','approveAgreement','prepareSignature','cancelSignaturePreparation','refreshSigning']
  for(const name of operations){
   for(const mode of ['unavailable','revoked']){
    const f=fixture([])
    f.user.isAdmin=false
-   f.user.realIsAdmin=false
+   f.user.realIsAdmin=name==='approveAgreement'
    let lookups=0
    f.db.rpc=(rpc)=>{
     assert.equal(rpc,'upt_my_portal_assignments')
@@ -323,6 +356,24 @@ test('Original artist agreements keep approved Administration access, without tr
  }
  await execute('original','saveTerms',f,form(),redirect)
  assert.equal(f.seen.length,1)
+})
+
+test('Original permanent admin in a preview role must confirm current Administration access before approving',async()=>{
+ const f=fixture([row(versions,{id:version,created_by:creator,approved_at:null},[['id',version],['booking_id',booking]]),
+  row(versions,{id:version},[['id',version],['booking_id',booking]])])
+ f.user.isAdmin=false
+ f.db.rpc=name=>{
+  assert.equal(name,'upt_my_portal_assignments')
+  return {retry:(flag)=>{
+   assert.equal(flag,false)
+   return {abortSignal:signal=>{assert.equal(signal.aborted,false)
+    return Promise.resolve(response([{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]))
+   }}
+  }}
+ }
+ await execute('original','approveAgreement',f,form(),redirect)
+ assert.equal(f.seen.length,1)
+ assert.equal(f.refresh.length,1)
 })
 
 test('an Administration assignment alone cannot approve an artist agreement',async()=>{

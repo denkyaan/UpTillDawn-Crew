@@ -7,7 +7,8 @@ import {decode} from '../../lib/migration/wire.ts'
 import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const approvalOnly=process.env.UPT_AGREEMENT_APPROVAL_RECOVERY_ONLY==='1'
-const draftOnly=approvalOnly||process.env.UPT_AGREEMENT_DRAFT_RECOVERY_ONLY==='1'
+const signatureOnly=process.env.UPT_AGREEMENT_SIGNATURE_RECOVERY_ONLY==='1'
+const draftOnly=approvalOnly||signatureOnly||process.env.UPT_AGREEMENT_DRAFT_RECOVERY_ONLY==='1'
 const approvalCopy={
  nl:['Intern goedkeuren','Goedkeuring niet bevestigd. Herlaad de contractversies om de status te controleren.','Intern goedgekeurd'],
  fr:['Approuver en interne','Approbation non confirmée. Rechargez les versions du contrat pour vérifier le statut.','Approuvé en interne'],
@@ -19,6 +20,12 @@ const draftCopy={
  fr:['Enregistrer une version du projet','Enregistrement non confirmé. Vérifiez d’abord si le projet figure dans la liste.','Recharger les versions du contrat'],
  en:['Save new draft version','Save not confirmed. First check whether the draft version appears in the list.','Reload agreement versions'],
  de:['Neue Entwurfsversion speichern','Speichern nicht bestätigt. Prüfe zuerst, ob der Entwurf in der Liste steht.','Vertragsversionen neu laden'],
+}
+const signatureCopy={
+ nl:['Voorbereiden','Voorbereiding annuleren','Wijziging niet bevestigd. Herlaad de contractversies om de ondertekenvoorbereiding te controleren.','Geannuleerd'],
+ fr:['Préparer','Annuler la préparation','Modification non confirmée. Rechargez les versions du contrat pour vérifier la préparation de la signature.','Annulé'],
+ en:['Prepare','Cancel preparation','Change not confirmed. Reload the agreement versions to check signing preparation.','Cancelled'],
+ de:['Vorbereiten','Vorbereitung stornieren','Änderung nicht bestätigt. Lade die Vertragsversionen neu, um die Signaturvorbereitung zu prüfen.','Storniert'],
 }
 const signingOnly=process.env.UPT_SIGNING_RECOVERY_ONLY==='1'
 const signingCopy={
@@ -77,7 +84,7 @@ const port=clockOnly?55433:55431, origin='http://127.0.0.1:'+port, database='htt
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=(draftOnly||signingOnly||registerOnly)&&!malformedRegisterBefore?observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,
- fixture:approvalOnly?'artist-agreement-approval-recovery':draftOnly?'artist-agreement-draft-recovery':signingOnly?'event-signing-preflight-recovery':'artist-register-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
+ fixture:signatureOnly?'artist-agreement-signature-recovery':approvalOnly?'artist-agreement-approval-recovery':draftOnly?'artist-agreement-draft-recovery':signingOnly?'event-signing-preflight-recovery':'artist-register-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
  outputDirectory:process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}):null
 
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
@@ -108,8 +115,10 @@ try {
  let bookingId=existingBookingId
  const foreign='e7253bbc-eedc-4c62-9cd9-a4ca2cee8a08', version='d23526bc-fd6a-4b6c-b703-210227d243eb'
  const create='app/(app)/portals/administration/modules/artists/new/page.tsx#createBooking'
- const fixtureAgreementAction='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#'+(approvalOnly?'approveAgreement':'snapshotAgreement')
+ const fixtureAgreementAction=name=>'app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#'+name
  const pendingDraft={id:version,version_number:7,created_at:'2026-12-05T10:00:00Z',approved_at:null,created_by:approvalOnly?foreign:actorId,snapshot:{}}
+ const approvedDraft={...pendingDraft,approved_at:'2026-12-05T11:00:00Z'}
+ const fixtureRequest={id:foreign,agreement_version_id:version,recipient_email:'agency@example.invalid',status:'prepared',created_at:'2026-12-05T11:00:00Z'}
  const terms='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#saveTerms'
  const path='/events/'+eventId+'/command'
  const view=(stage,id=bookingId)=>path+'?artists='+stage+(['booking','agreement','notes','contacts','signing'].includes(stage)?'&booking='+id:'')+(stage==='signing'?'&version='+version:'')
@@ -133,7 +142,8 @@ try {
    const historyReads=[]
    let catalogueHold='',catalogueReads=0,contactHold='',contactReads=0
    let noteMode='initial',noteReads=0,noteWrites=0,signingScopeOutage=signingOnly,signingMode='outage',signingReads=0
-   let draftRequests=0,draftScope='',draftRelease,draftEntered,draftRows=[]
+   let draftRequests=0,draftScope='',draftRelease,draftEntered,draftRows=[],signatureRows=[]
+   let draftAction=fixtureAgreementAction(approvalOnly?'approveAgreement':'snapshotAgreement')
    const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:contactOptionsOnly?version:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z',
     ...(draftOnly?{agency_contact_id:version,fee_amount:75,performance_at:record.startAt,status:'negotiating',rider_notes:'Fixture rider',agreement_payment_terms:'After show',agreement_cancellation_terms:'Two weeks',agreement_liability_terms:'Applies',agreement_governing_law:'BE'}:{})}
    const fakeDb={
@@ -179,21 +189,25 @@ try {
     }
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
-     if(draftOnly&&action===fixtureAgreementAction){
+     if(draftOnly&&action===draftAction){
       draftRequests++
       const req=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
       const body=await req.formData()
-      assert.equal(body.get('_id'),fixtureAgreementAction)
+      assert.equal(body.get('_id'),draftAction)
       const [form]=decode(JSON.parse(body.get('_args')),body)
       assert.equal(form.get('id'),bookingId)
-      assert.equal(form.get('version_id'),approvalOnly?version:null)
+      assert.equal(form.get('version_id'),approvalOnly||action.endsWith('#prepareSignature')?version:null)
+      if(signatureOnly&&action.endsWith('#prepareSignature'))assert.equal(form.get('recipient_email'),fixtureRequest.recipient_email)
+      if(signatureOnly&&action.endsWith('#cancelSignaturePreparation'))assert.equal(form.get('request_id'),fixtureRequest.id)
       assert.equal(form.get('admin_artist_event'),draftScope==='admin'?eventId:null)
       if(draftRequests===1){
        draftEntered.resolve()
        await draftRelease.promise
-       return r.fulfill({status:503,json:{error:'fixture confirmation lost',code:approvalOnly?'agreement_approval_unavailable':'agreement_snapshot_unavailable'}})
+       return r.fulfill({status:503,json:{error:'fixture confirmation lost',code:signatureOnly?'signature_preparation_unavailable':approvalOnly?'agreement_approval_unavailable':'agreement_snapshot_unavailable'}})
       }
-      draftRows=[{...pendingDraft,approved_at:approvalOnly?'2026-12-05T11:00:00Z':null}]
+      if(signatureOnly){
+       signatureRows=[action.endsWith('#prepareSignature')?fixtureRequest:{...fixtureRequest,status:'cancelled'}]
+      }else draftRows=[approvalOnly?approvedDraft:pendingDraft]
       const redirect=draftScope==='admin'?view('agreement'):'/portals/administration/modules/artists/'+bookingId+'/agreement'
       return r.fulfill({json:{redirect}})
      }
@@ -285,6 +299,7 @@ try {
      key==='events'?(officeEventMode==='no-events'?[]:(clockOnly?[record,summerRecord,archivedRecord].filter(row=>!(row.status==='archived'&&loc.searchParams.get('status')==='neq.archived')):[record]).map(eventRow)):
      key==='admin_artist_bookings'&&id!=='eq.'+foreign?[book]:
      key==='admin_counterparties'&&draftOnly?[{name:'Fixture agency',email:'agency@example.invalid'}]:
+     key==='admin_artist_agreement_signature_requests'&&signatureOnly?signatureRows:
      key==='admin_artist_agreement_versions'?(draftOnly?draftRows:[{id:version,version_number:1,created_at:'2026-12-05T10:00:00Z',approved_at:'2026-12-05T11:00:00Z',created_by:actorId,snapshot:{}}]):[]
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json)){
      if(!json.length)return r.fulfill({status:406,json:{code:'PGRST116',details:'The result contains 0 rows'},headers})
@@ -299,6 +314,46 @@ try {
    })
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
+   if(signatureOnly){
+    const [prepare,cancel,warning,cancelled]=signatureCopy[locale]
+    for(const [scope,target] of [['admin',view('agreement')],['office','/portals/administration/modules/artists/'+bookingId+'/agreement']]){
+     draftScope=scope;draftRows=[approvedDraft];signatureRows=[]
+     await evidence?.start(page)
+     await page.goto(origin+target,{waitUntil:'domcontentloaded'})
+     for(const [name,label] of [['prepareSignature',prepare],['cancelSignaturePreparation',cancel]]){
+      draftAction=fixtureAgreementAction(name);draftRequests=0
+      draftRelease=Promise.withResolvers();draftEntered=Promise.withResolvers()
+      const button=page.getByRole('button',{name:label,exact:true})
+      await click(button)
+      await draftEntered.promise
+      assert.equal(await button.isDisabled(),true)
+      await button.locator('xpath=ancestor::form').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+      draftRelease.resolve()
+      const alert=page.getByRole('alert').filter({hasText:warning})
+      await alert.waitFor()
+      assert.equal(await button.isDisabled(),true)
+      assert.equal(draftRequests,1)
+      assert.equal(page.url(),origin+target)
+      const reload=alert.locator('..').getByRole('link',{name:draftCopy[locale][2],exact:true})
+      assert.equal(await reload.getAttribute('href'),target)
+      await click(reload)
+      await button.waitFor()
+      assert.equal(await button.isEnabled(),true)
+      assert.equal(draftRequests,1)
+      await click(button)
+      if(name==='prepareSignature')await page.getByRole('button',{name:cancel,exact:true}).waitFor()
+      else{
+       await page.locator('li').filter({hasText:fixtureRequest.recipient_email}).filter({hasText:cancelled}).waitFor()
+       assert.equal(await button.count(),0)
+      }
+      assert.equal(page.url(),origin+target)
+      assert.equal(draftRequests,2)
+      console.log(JSON.stringify({locale,mobile,scope,action:name,duplicatePendingBlocked:true,unconfirmedReadBack:true,explicitRetryVerified:true}))
+     }
+     await evidence?.finish(page)
+    }
+    continue
+   }
    if(draftOnly){
     const [label,warning]=approvalOnly?approvalCopy[locale]:draftCopy[locale]
     const reload=draftCopy[locale][2]

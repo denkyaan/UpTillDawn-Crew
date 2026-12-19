@@ -17,8 +17,15 @@ const approvalCopy={
  de:'Freigabe nicht bestätigt. Lade die Vertragsversionen neu, um den Status zu prüfen.',
 } as const
 
-export function ArtistAgreementSnapshotForm({action,locale,reloadHref,children,mode='snapshot'}:{
- action:(form:FormData)=>Promise<void>;locale:SupportedUiLocale;reloadHref:string;children:ReactNode;mode?:'snapshot'|'approval'
+const signingCopy={
+ nl:'Wijziging niet bevestigd. Herlaad de contractversies om de ondertekenvoorbereiding te controleren.',
+ fr:'Modification non confirmée. Rechargez les versions du contrat pour vérifier la préparation de la signature.',
+ en:'Change not confirmed. Reload the agreement versions to check signing preparation.',
+ de:'Änderung nicht bestätigt. Lade die Vertragsversionen neu, um die Signaturvorbereitung zu prüfen.',
+} as const
+
+export function ArtistAgreementSnapshotForm({action,locale,reloadHref,children,mode='snapshot',className}:{
+ action:(form:FormData)=>Promise<void>;locale:SupportedUiLocale;reloadHref:string;children:ReactNode;mode?:'snapshot'|'approval'|'signature';className?:string
 }){
  const busy=useRef(false)
  const unconfirmed=useRef(false)
@@ -33,10 +40,10 @@ export function ArtistAgreementSnapshotForm({action,locale,reloadHref,children,m
   catch{unconfirmed.current=true;setState('unconfirmed')}
   finally{busy.current=false}
  }
- return <form action={action} onSubmit={submit} className={mode==='approval'?'mt-2':undefined} aria-busy={state==='busy'}>
+ return <form action={action} onSubmit={submit} className={className??(mode==='approval'?'mt-2':undefined)} aria-busy={state==='busy'}>
   <fieldset className="contents" disabled={state!=='ready'}>{children}</fieldset>
   {state==='unconfirmed'&&<div data-no-translate className="mt-2 text-sm text-amber-600">
-   <p role="alert">{mode==='approval'?approvalCopy[locale]:copy[locale][0]}</p>
+   <p role="alert">{mode==='approval'?approvalCopy[locale]:mode==='signature'?signingCopy[locale]:copy[locale][0]}</p>
    <a className="font-semibold underline" href={reloadHref}>{copy[locale][1]}</a>
   </div>}
  </form>

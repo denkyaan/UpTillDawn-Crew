@@ -39,8 +39,9 @@ export async function finalAgreementsResponse(
  const snapshot=selected===source+"snapshotAgreement"
  const status=selected===source+"refreshSigning"
  const approval=selected===source+"approveAgreement"
- const unavailable=snapshot?"agreement_snapshot_unavailable":approval?"agreement_approval_unavailable":"signing_status_unavailable"
- const action=snapshot||status||approval
+ const preparation=selected===source+"prepareSignature"||selected===source+"cancelSignaturePreparation"
+ const unavailable=preparation?"signature_preparation_unavailable":snapshot?"agreement_snapshot_unavailable":approval?"agreement_approval_unavailable":"signing_status_unavailable"
+ const action=snapshot||status||approval||preparation
   ? await withRequestDeadline(7000,signal=>finalAgreementsAction(req,db,selected,config,signal),req.signal)
    .catch(()=>failure(503,unavailable))
   : await finalAgreementsAction(req,db,selected,config)
@@ -148,12 +149,14 @@ async function finalAgreementsAction(
    }
   }
   if(name==="prepareSignature"){
+   if(!signal)throw Error("Read deadline required")
    const booking=uuid(fd.get("id")),version=uuid(fd.get("version_id"))
    const recipient=str(fd,"recipient_email").toLowerCase()
    if(recipient.length>320||!email.test(recipient))throw Error("Invalid signer")
    const {data:approved,error:aError}=await client.from("admin_artist_agreement_versions")
     .select("id,version_number,approved_at").eq("id",version)
-    .eq("booking_id",booking).maybeSingle()
+    .eq("booking_id",booking).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
    if(aError||approved?.id!==version||!approved.approved_at||
       !Number.isSafeInteger(approved.version_number)||approved.version_number<1)
     throw Error("Approved agreement version required")
@@ -162,38 +165,52 @@ async function finalAgreementsAction(
     throw Error("Unverifiable agreement approval")
    const {data:trusted,error:tError}=await client.from("admin_artist_agreement_versions")
     .select("id,version_number,approved_at").eq("id",version)
-    .eq("version_number",approved.version_number).maybeSingle()
+    .eq("version_number",approved.version_number).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
    if(tError||trusted?.id!==version||trusted.version_number!==approved.version_number||
       trusted.approved_at!==approved.approved_at)
     throw Error("Agreement approval changed")
    const bookingQuery=client.from("admin_artist_bookings").select("id,event_id,agency_contact_id,status").eq("id",booking)
-   const {data:target,error:bookingError}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).maybeSingle()
+   const {data:target,error:bookingError}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
    if(bookingError||target?.id!==booking||(adminEvent&&target.event_id!==adminEvent)||!eventArtistId(target.agency_contact_id)||
      !["enquiry","negotiating","confirmed"].includes(target.status))throw Error("Booking unavailable")
    const {data:agency,error:agencyError}=await client.from("admin_counterparties")
-    .select("id,email").eq("id",target.agency_contact_id).maybeSingle()
+    .select("id,email").eq("id",target.agency_contact_id).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
    if(agencyError||agency?.id!==target.agency_contact_id||typeof agency.email!=="string"||agency.email.trim().toLowerCase()!==recipient)
     throw Error("Signer mismatch")
-   const {data:created,error:insertError}=await client.from("admin_artist_agreement_signature_requests")
-    .insert({agreement_version_id:version,recipient_email:recipient})
-    .select("id,agreement_version_id,recipient_email,status").maybeSingle()
-   if(insertError||!eventArtistId(created?.id)||created?.agreement_version_id!==version||created.recipient_email!==recipient||created.status!=="prepared")
-    throw Error("Signature preparation failed")
-   return updated(booking)
+   return async()=>{
+    try{
+     const {data:created,error:insertError}=await client.from("admin_artist_agreement_signature_requests")
+      .insert({agreement_version_id:version,recipient_email:recipient})
+      .select("id,agreement_version_id,recipient_email,status").maybeSingle()
+     if(insertError||!eventArtistId(created?.id)||created?.agreement_version_id!==version||created.recipient_email!==recipient||created.status!=="prepared")
+      throw Error("Signature preparation failed")
+     return updated(booking)
+    }catch{return failure(422,"action_failed")}
+   }
   }
   if(name==="cancelSignaturePreparation"){
+   if(!signal)throw Error("Read deadline required")
    const booking=uuid(fd.get("id")),request=uuid(fd.get("request_id"))
    const {data:signature,error:sError}=await client.from("admin_artist_agreement_signature_requests")
-    .select("id,agreement_version_id,status").eq("id",request).maybeSingle()
+    .select("id,agreement_version_id,status").eq("id",request).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
    if(sError||signature?.id!==request||signature.status!=="prepared")
     throw Error("Signature not in prepared state")
    const {data:version,error:vError}=await client.from("admin_artist_agreement_versions")
     .select("id").eq("id",signature.agreement_version_id)
-    .eq("booking_id",booking).maybeSingle()
+    .eq("booking_id",booking).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
    if(vError||version?.id!==signature.agreement_version_id)throw Error("Signature belongs to a different booking")
-   const {data,error}=await client.rpc("upt_cancel_artist_signature_preparation",{p_request_id:request})
-   if(error||data!==true)throw Error("Cancellation failed")
-   return updated(booking)
+   return async()=>{
+    try{
+     const {data,error}=await client.rpc("upt_cancel_artist_signature_preparation",{p_request_id:request})
+     if(error||data!==true)throw Error("Cancellation failed")
+     return updated(booking)
+    }catch{return failure(422,"action_failed")}
+   }
   }
   if(name==="refreshSigning"&&signal){
    const booking=uuid(fd.get("booking_id")),version=uuid(fd.get("version_id"))

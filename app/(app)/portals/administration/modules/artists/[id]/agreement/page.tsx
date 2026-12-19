@@ -132,28 +132,38 @@ async function prepareSignature(form:FormData){
  const email=String(form.get("recipient_email")??"").trim().toLowerCase()
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(versionId))notFound()
  if(email.length>320||!email.match(/^[^\s@]+@[^\s@]+\.[^\s@]+$/))throw new Error("Invalid recipient email")
- const user=await getCurrentUser()
- if(!user)redirect("/login")
- if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
- const db=await createClient()
- if(!user.isAdmin&&!user.isOwner){
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error)throw Error("Administration access temporarily unavailable")
-  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
- }
- const adminEvent=await verifiedAdminEvent(form,db,user,id)
- const {data:version,error:versionError}=await db.from("admin_artist_agreement_versions").select("id,version_number,approved_at").eq("id",versionId).eq("booking_id",id).maybeSingle()
- if(versionError||version?.id!==versionId||!version.approved_at||!Number.isSafeInteger(version.version_number)||version.version_number<1)throw new Error("Approved agreement version required")
- const approvalVerified=await createApprovedArtistVersionVerifier(db as unknown as ApprovedArtistVersionReader)({documentType:"artist",documentId:versionId,version:version.version_number,approvedAt:version.approved_at})
- if(!approvalVerified)throw new Error("Approved agreement version verification failed")
- const bookingQuery=db.from("admin_artist_bookings").select("id,event_id,agency_contact_id,status").eq("id",id)
- const {data:booking,error:bookingError}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).maybeSingle()
- const agencyId=eventArtistId(booking?.agency_contact_id)
- if(bookingError||booking?.id!==id||(adminEvent&&booking.event_id!==adminEvent)||!agencyId||
-  !["enquiry","negotiating","confirmed"].includes(booking.status))throw new Error("Booking unavailable")
- const {data:agency,error:agencyError}=await db.from("admin_counterparties").select("id,email").eq("id",agencyId).maybeSingle()
- if(agencyError)throw new Error("Agency contact lookup failed")
- if(agency?.id!==agencyId||typeof agency.email!=="string"||agency.email.trim().toLowerCase()!==email)throw new Error("Agency email mismatch")
+ const {db,adminEvent}=await withRequestDeadline(7000,async signal=>{
+  const user=await getCurrentUser()
+  signal.throwIfAborted()
+  if(!user)redirect("/login")
+  if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
+  const db=await createClient()
+  signal.throwIfAborted()
+  if(!user.isAdmin&&!user.isOwner){
+   const {data,error}=await db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal)
+   signal.throwIfAborted()
+   if(error)throw Error("Administration access temporarily unavailable")
+   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  }
+  const adminEvent=await verifiedAdminEvent(form,db,user,id,signal)
+  const {data:version,error:versionError}=await db.from("admin_artist_agreement_versions").select("id,version_number,approved_at").eq("id",versionId).eq("booking_id",id).retry(false).abortSignal(signal).maybeSingle()
+  signal.throwIfAborted()
+  if(versionError||version?.id!==versionId||!version.approved_at||!Number.isSafeInteger(version.version_number)||version.version_number<1)throw new Error("Approved agreement version required")
+  const approvalVerified=await createApprovedArtistVersionVerifier(db as unknown as ApprovedArtistVersionReader,signal)({documentType:"artist",documentId:versionId,version:version.version_number,approvedAt:version.approved_at})
+  signal.throwIfAborted()
+  if(!approvalVerified)throw new Error("Approved agreement version verification failed")
+  const bookingQuery=db.from("admin_artist_bookings").select("id,event_id,agency_contact_id,status").eq("id",id)
+  const {data:booking,error:bookingError}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).maybeSingle()
+  signal.throwIfAborted()
+  const agencyId=eventArtistId(booking?.agency_contact_id)
+  if(bookingError||booking?.id!==id||(adminEvent&&booking.event_id!==adminEvent)||!agencyId||
+   !["enquiry","negotiating","confirmed"].includes(booking.status))throw new Error("Booking unavailable")
+  const {data:agency,error:agencyError}=await db.from("admin_counterparties").select("id,email").eq("id",agencyId).retry(false).abortSignal(signal).maybeSingle()
+  signal.throwIfAborted()
+  if(agencyError)throw new Error("Agency contact lookup failed")
+  if(agency?.id!==agencyId||typeof agency.email!=="string"||agency.email.trim().toLowerCase()!==email)throw new Error("Agency email mismatch")
+  return {db,adminEvent}
+ })
  const {data:created,error}=await db.from("admin_artist_agreement_signature_requests")
   .insert({agreement_version_id:versionId,recipient_email:email})
   .select("id,agreement_version_id,recipient_email,status").maybeSingle()
@@ -167,20 +177,28 @@ async function cancelSignaturePreparation(form:FormData){
  const id=String(form.get("id")??"")
  const requestId=String(form.get("request_id")??"")
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId))notFound()
- const user=await getCurrentUser()
- if(!user)redirect("/login")
- if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
- const db=await createClient()
- if(!user.isAdmin&&!user.isOwner){
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error)throw Error("Administration access temporarily unavailable")
-  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
- }
- const adminEvent=await verifiedAdminEvent(form,db,user,id)
- const {data:request,error:requestError}=await db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,status").eq("id",requestId).maybeSingle()
- if(requestError||request?.id!==requestId||request.status!=="prepared")throw new Error("Preparation unavailable")
- const {data:version,error:versionError}=await db.from("admin_artist_agreement_versions").select("id").eq("id",request.agreement_version_id).eq("booking_id",id).maybeSingle()
- if(versionError||version?.id!==request.agreement_version_id)notFound()
+ const {db,adminEvent}=await withRequestDeadline(7000,async signal=>{
+  const user=await getCurrentUser()
+  signal.throwIfAborted()
+  if(!user)redirect("/login")
+  if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
+  const db=await createClient()
+  signal.throwIfAborted()
+  if(!user.isAdmin&&!user.isOwner){
+   const {data,error}=await db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal)
+   signal.throwIfAborted()
+   if(error)throw Error("Administration access temporarily unavailable")
+   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  }
+  const adminEvent=await verifiedAdminEvent(form,db,user,id,signal)
+  const {data:request,error:requestError}=await db.from("admin_artist_agreement_signature_requests").select("id,agreement_version_id,status").eq("id",requestId).retry(false).abortSignal(signal).maybeSingle()
+  signal.throwIfAborted()
+  if(requestError||request?.id!==requestId||request.status!=="prepared")throw new Error("Preparation unavailable")
+  const {data:version,error:versionError}=await db.from("admin_artist_agreement_versions").select("id").eq("id",request.agreement_version_id).eq("booking_id",id).retry(false).abortSignal(signal).maybeSingle()
+  signal.throwIfAborted()
+  if(versionError||version?.id!==request.agreement_version_id)notFound()
+  return {db,adminEvent}
+ })
  const {data,error}=await db.rpc("upt_cancel_artist_signature_preparation",{p_request_id:requestId})
  if(error||data!==true)throw new Error("Preparation could not be cancelled")
  revalidatePath(base+"/"+id+"/agreement")
@@ -349,7 +367,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
 
    <p className="text-sm">{({nl:"Enkel intern goedgekeurde versies. Dit registreert een voorbereiding en verstuurt nog geen uitnodiging.",fr:"Versions approuvées uniquement. Cette étape prépare une demande sans envoyer d’invitation.",en:"Approved versions only. This records a preparation and does not send an invitation.",de:"Nur genehmigte Versionen. Dies erfasst eine Vorbereitung und versendet keine Einladung."} as const)[locale]}</p>
    {activeBooking&&!agencyEmail&&approvedById.size>0&&<p role="status" className="text-sm">{({nl:"Vul eerst een geldig e-mailadres voor het agentschap in bij de boeking.",fr:"Renseignez d’abord une adresse e-mail valide pour l’agence dans la réservation.",en:"First add a valid agency email address to the booking.",de:"Zuerst eine gültige E-Mail-Adresse der Agentur in der Buchung hinterlegen."} as const)[locale]}</p>}
-   {activeBooking&&agencyEmail&&versions.filter(version=>approvedById.has(version.id)).map(version=><form key={version.id} action={prepareSignature} className="flex flex-wrap items-end gap-2 rounded-lg border p-3"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><label className="flex-1 text-sm">{({nl:"Ontvanger",fr:"Destinataire",en:"Recipient",de:"Empfänger"} as const)[locale]} · {version.version_number}<input type="email" name="recipient_email" required maxLength={320} value={agencyEmail} readOnly className="mt-1 w-full rounded-lg border bg-background p-2"/></label><button className="rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:"Voorbereiden",fr:"Préparer",en:"Prepare",de:"Vorbereiten"} as const)[locale]}</button></form>)}
+   {activeBooking&&agencyEmail&&versions.filter(version=>approvedById.has(version.id)).map(version=><ArtistAgreementSnapshotForm mode="signature" locale={locale} reloadHref={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):base+"/"+booking.id+"/agreement"} key={version.id} action={prepareSignature} className="flex flex-wrap items-end gap-2 rounded-lg border p-3"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><label className="flex-1 text-sm">{({nl:"Ontvanger",fr:"Destinataire",en:"Recipient",de:"Empfänger"} as const)[locale]} · {version.version_number}<input type="email" name="recipient_email" required maxLength={320} value={agencyEmail} readOnly className="mt-1 w-full rounded-lg border bg-background p-2"/></label><button className="rounded-lg border px-3 py-2 text-sm font-semibold">{({nl:"Voorbereiden",fr:"Préparer",en:"Prepare",de:"Vorbereiten"} as const)[locale]}</button></ArtistAgreementSnapshotForm>)}
    {signingHistoryIncomplete&&<p role="status" className="text-sm">{({nl:"De ondertekenhistoriek is onvolledig. Herlaad deze pagina om opnieuw te controleren.",fr:"L’historique des signatures est incomplet. Rechargez cette page pour vérifier à nouveau.",en:"The signing history is incomplete. Reload this page to check again.",de:"Der Signaturverlauf ist unvollständig. Diese Seite neu laden, um erneut zu prüfen."} as const)[locale]}</p>}
    <div className="space-y-2 text-sm" aria-label={({nl:"Ondertekenstatus Documenso",fr:"Statut de signature Documenso",en:"Documenso signing status",de:"Documenso-Signaturstatus"} as const)[locale]}>
     {signingRows.map(record=><div key={record.document_id} className="rounded-lg border p-3">
@@ -359,7 +377,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
       bookingId={booking.id} versionId={record.document_id} version={record.document_version} adminEvent={adminEvent}/> }
     </div>)}
    </div>
-   <ul className="space-y-1 text-sm">{(signatureRequests??[]).map(request=><li key={request.id} className="rounded-lg border p-2">{request.recipient_email} · {new Date(request.created_at).toLocaleDateString(locale,{timeZone:"Europe/Brussels"})} · {request.status==="cancelled"?({nl:"Geannuleerd",fr:"Annulé",en:"Cancelled",de:"Storniert"} as const)[locale]:({nl:"Voorbereid",fr:"Préparé",en:"Prepared",de:"Vorbereitet"} as const)[locale]}{request.status==="prepared"&&<form action={cancelSignaturePreparation} className="mt-2"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="request_id" value={request.id}/><button className="rounded-lg border px-3 py-2">{({nl:"Voorbereiding annuleren",fr:"Annuler la préparation",en:"Cancel preparation",de:"Vorbereitung stornieren"} as const)[locale]}</button></form>}</li>)}</ul>
+   <ul className="space-y-1 text-sm">{(signatureRequests??[]).map(request=><li key={request.id} className="rounded-lg border p-2">{request.recipient_email} · {new Date(request.created_at).toLocaleDateString(locale,{timeZone:"Europe/Brussels"})} · {request.status==="cancelled"?({nl:"Geannuleerd",fr:"Annulé",en:"Cancelled",de:"Storniert"} as const)[locale]:({nl:"Voorbereid",fr:"Préparé",en:"Prepared",de:"Vorbereitet"} as const)[locale]}{request.status==="prepared"&&<ArtistAgreementSnapshotForm mode="signature" locale={locale} reloadHref={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):base+"/"+booking.id+"/agreement"} action={cancelSignaturePreparation} className="mt-2"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="request_id" value={request.id}/><button className="rounded-lg border px-3 py-2">{({nl:"Voorbereiding annuleren",fr:"Annuler la préparation",en:"Cancel preparation",de:"Vorbereitung stornieren"} as const)[locale]}</button></ArtistAgreementSnapshotForm>}</li>)}</ul>
   </section>
   <p className="text-sm text-muted-foreground">{copy.noSend}</p>
  </main>
