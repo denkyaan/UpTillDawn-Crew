@@ -162,12 +162,18 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       return query.order('requested_at').order('id').retry(false).abortSignal(signal).range(from,to)
     },
   ):[noReviews,noReviews]
-  if(pendingIns.unavailable||pendingOuts.unavailable)return readRetry('operations',workReadFailure)
+  const pendingApprovalsUnavailable=pendingIns.unavailable||pendingOuts.unavailable
+  const pendingApprovalsNotice={
+    nl:'Goedkeuringsaanvragen konden niet worden geladen. Probeer opnieuw.',
+    en:'Approval requests could not be loaded. Try again.',
+    fr:'Impossible de charger les demandes d’approbation. Réessayez.',
+    de:'Anfragen zur Genehmigung konnten nicht geladen werden. Versuche es erneut.',
+  }[locale]
   const visibleReview=(row:{event_id:string;user_id:string;workplace_id:string|null;status:string;reviewer_kind:string|null})=>
     row.status==='pending'&&row.user_id!==current.id&&operationalEventIds.includes(row.event_id)&&
     (isAdmin||(row.workplace_id!==null&&scopedWorkplaceIds.has(row.workplace_id)&&row.reviewer_kind!=='admin'))
-  const scopedCheckins=[...(ownCheckins.data||[]),...pendingIns.data.filter(visibleReview)]
-  const scopedCheckouts=[...(ownCheckouts.data||[]),...pendingOuts.data.filter(visibleReview)]
+  const scopedCheckins=[...(ownCheckins.data||[]),...(pendingApprovalsUnavailable?[]:pendingIns.data.filter(visibleReview))]
+  const scopedCheckouts=[...(ownCheckouts.data||[]),...(pendingApprovalsUnavailable?[]:pendingOuts.data.filter(visibleReview))]
   const boundedReviews={nl:'Niet alle aanvragen staan op dit scherm. Handel de zichtbare aanvragen af en laad opnieuw.',
     fr:'Toutes les demandes ne sont pas affichées. Traitez les demandes visibles, puis actualisez.',
     en:'Not all requests are shown. Review the visible requests, then reload.',
@@ -415,7 +421,9 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     {alertsUnavailable&&readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.',true)}
     {summariesUnavailable&&readRetry('time-summary',summaryReadFailure,true)}
     {(driverLoadFailed||assignmentsUnavailable)&&readRetry('driver-trip',driverTripRetryNotice,true)}
-    {(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
+    {pendingApprovalsUnavailable
+      ?readRetry('pending-approvals',pendingApprovalsNotice,true)
+      :(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
     {isAdmin&&timeReviewsUnavailable&&readRetry('early-reviews',timeReviewRetryNotice,true)}
     {manager&&(liveSessions===null
       ?readRetry('manager','Live personeelstatus kon niet worden geladen. Probeer opnieuw.',true)
@@ -433,6 +441,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     checkins={scopedCheckins}
     checkouts={scopedCheckouts}
     manager={manager}
+    pendingApprovalsUnavailable={pendingApprovalsUnavailable}
     isAdmin={isAdmin}
     personalWork={personalWork}
     summary={summary?.error?null:summary?.data?.[0]||null}

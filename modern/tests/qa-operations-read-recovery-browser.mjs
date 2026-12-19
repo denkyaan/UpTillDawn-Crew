@@ -61,6 +61,12 @@ const crewLiveNotice={
 }
 const approvalsOnly=process.env.UPT_OPERATIONS_PENDING_ONLY==='1'
 const approvalRecoveryOnly=process.env.UPT_OPERATIONS_PENDING_RECOVERY_ONLY==='1'
+const approvalQueueNotice={
+ nl:'Goedkeuringsaanvragen konden niet worden geladen. Probeer opnieuw.',
+ en:'Approval requests could not be loaded. Try again.',
+ fr:'Impossible de charger les demandes d’approbation. Réessayez.',
+ de:'Anfragen zur Genehmigung konnten nicht geladen werden. Versuche es erneut.',
+}
 const emptyOperations={
  nl:'Er is momenteel geen actieve evenement-, opbouw- of afbouwshift.',
  fr:'Aucun service d’événement, de montage ou de démontage n’est en cours.',
@@ -249,9 +255,10 @@ try{
       if(earlyBefore&&earlyFailure!=='early-null')continue
       outage=earlyFailure
       const previousReads=earlyReads
-      const initial=page.waitForRequest(req=>req.url().includes('/rest/v1/time_review_requests')&&req.method()==='GET')
-      await goto(path)
-      await initial
+      await Promise.all([
+       page.waitForRequest(req=>req.url().includes('/rest/v1/time_review_requests')&&req.method()==='GET'),
+       goto(path),
+      ])
       for(let i=0;i<30&&earlyReads===previousReads;i++)await new Promise(r=>setTimeout(r,25))
       assert.equal(earlyReads,previousReads+1)
       if(earlyFailure==='early-hang')await page.clock.fastForward(8000)
@@ -383,13 +390,20 @@ try{
      for(const [failure,path,portalRole] of [['pending-hang',target,'responsible_lead'],['pending-incomplete',office,'admin'],['invalid-session',office,'admin']]){
       role=portalRole
       outage=failure
+      liveFixture=failure==='pending-hang'
       await start(path)
-      const banner=page.locator('[data-operations-read-retry="operations"]')
+      const queueUnavailable=failure!=='invalid-session'
+      const banner=page.locator('[data-operations-read-retry="'+(queueUnavailable?'pending-approvals':'operations')+'"]')
       const retryAction=banner.getByRole('link',{name:retry,exact:true})
       await retryAction.waitFor({timeout:9500})
-      await banner.getByRole('status').getByText(failed,{exact:true}).waitFor()
+      await banner.getByRole('status').getByText(queueUnavailable?approvalQueueNotice[locale]:failed,{exact:true}).waitFor()
       assert.equal(await page.locator('#operations-approvals').count(),0)
-      assert.equal(page.url(),path)
+      if(failure==='pending-hang'){
+       await page.locator('button[data-action="break-start"]:enabled').waitFor()
+       await page.locator('#handover-'+unavailable+' form:has(input[name="handover_id"]) button:enabled').waitFor()
+      }else if(queueUnavailable)await page.locator('#excel-export').waitFor()
+      else assert.equal(await page.locator('#excel-export').count(),0)
+      assert.equal(await page.url(),path)
       outage=''
       await evidence?.finish(page)
       await evidence?.start(page)
@@ -402,6 +416,7 @@ try{
       console.log('PASS operations reads recover on the same route',failure,locale,mobile?'mobile':'desktop')
      }
      role='admin'
+     liveFixture=false
      outage='no-active-event'
      await start(office)
      await page.getByRole('status').getByText(emptyOperations[locale],{exact:true}).waitFor()
@@ -429,14 +444,15 @@ try{
      }
      for(const [failure,kind] of (liveBefore?[['manager','manager'],['live-breaks','breaks']]:[['manager-hang','manager'],['live-breaks','breaks']])){
       outage=failure
-      const request=page.waitForRequest(req=>{
-       const url=new URL(req.url())
-       return url.origin===database&&(kind==='manager'
-        ?url.pathname.endsWith('/upt_manager_live_sessions')
-        :url.pathname.endsWith('/break_sessions')&&url.searchParams.has('work_session_id'))
-      },{timeout:45000})
-      await start(target)
-      await request
+      await Promise.all([
+       page.waitForRequest(req=>{
+        const url=new URL(req.url())
+        return url.origin===database&&(kind==='manager'
+         ?url.pathname.endsWith('/upt_manager_live_sessions')
+         :url.pathname.endsWith('/break_sessions')&&url.searchParams.has('work_session_id'))
+       },{timeout:45000}),
+       start(target),
+      ])
       const panel=page.locator('[data-operations-read-retry="'+kind+'"]')
       await panel.waitFor({timeout:16000})
       if(liveBefore){
@@ -475,9 +491,10 @@ try{
      const list=page.locator('[data-operations-alerts]')
      for(const failure of (alertsBefore?['alerts']:['alerts','alerts-hang'])){
       outage=failure
-      const request=page.waitForRequest(req=>req.url().endsWith('/rpc/upt_operational_alerts'),{timeout:45000})
-      await start(target)
-      await request
+      await Promise.all([
+       page.waitForRequest(req=>req.url().endsWith('/rpc/upt_operational_alerts'),{timeout:45000}),
+       start(target),
+      ])
       await panel.waitFor({timeout:17000})
       if(alertsBefore){
        assert.equal(await accept.count(),0)
@@ -518,9 +535,10 @@ try{
       role=nextRole
       outage=failure
       directoryCalls.length=0
-      const request=page.waitForRequest(req=>/\/rpc\/upt_(?:responsible_crew_directory|visible_operational_profiles)(\?|$)/.test(req.url()),{timeout:45000})
-      await start(dst)
-      await request
+      await Promise.all([
+       page.waitForRequest(req=>/\/rpc\/upt_(?:responsible_crew_directory|visible_operational_profiles)(\?|$)/.test(req.url()),{timeout:45000}),
+       start(dst),
+      ])
       const approvals=page.locator('#operations-approvals')
       if(directoryBefore){
        await approvals.waitFor({timeout:5600}).then(()=>assert.fail('expected a directory hang to block work before the fix'),()=>{})
@@ -682,7 +700,7 @@ try{
     await start(office)
     await recover(office,'operations')
     role='responsible_lead'
-    for(const [failure,kind] of [['scope','scope'],['handover','handover'],['manager','manager'],['alerts','alerts'],['pause','operations'],['review','operations']]){
+    for(const [failure,kind] of [['scope','scope'],['handover','handover'],['manager','manager'],['alerts','alerts'],['pause','operations'],['review','pending-approvals']]){
      outage=failure
      await start(target)
      await recover(target,kind)
