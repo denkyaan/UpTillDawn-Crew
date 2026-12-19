@@ -37,7 +37,7 @@ import { declineRequiresReason } from '@/lib/crew-self-service'
 import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
-import {archiveEventDocumentAndCleanup,confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
+import {archiveEventDocumentAndCleanup,confirmedDocumentWorkplace,confirmUploadedEventDocument,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
 import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
@@ -1106,9 +1106,8 @@ export async function createInventoryTextEntry(fd:FormData){
  const workplaceId=uuid.parse(fd.get('workplace_id'))
  const title=text.parse(fd.get('title'))
  const content=z.string().trim().min(1).max(12000).parse(fd.get('content'))
- const {data:workplace,error:workplaceError}=await s.from('workplaces').select('event_id,is_active').eq('id',workplaceId).single()
- check(workplaceError)
- if(!workplace?.is_active||workplace.event_id!==eventId)throw new Error('Werkplek niet gevonden.')
+ if(!await confirmedDocumentWorkplace(eventId,signal=>s.from('workplaces').select('event_id,is_active').eq('id',workplaceId)
+  .retry(false).abortSignal(signal).single()))throw new Error('Werkplek niet gevonden.')
  const storagePath=`${user.id}/document/${crypto.randomUUID()}.txt`
  const body=new Blob([content],{type:'text/plain'})
  const args={
@@ -1136,9 +1135,8 @@ export async function createPriceListTextEntry(fd:FormData){
  const workplaceId=uuid.parse(fd.get('workplace_id'))
  const workplaceName=z.string().trim().min(1).max(200).parse(fd.get('workplace_name'))
  const content=z.string().trim().min(1).max(12000).parse(fd.get('price_list_text'))
- const {data:workplace,error:workplaceError}=await s.from('workplaces').select('event_id,is_active').eq('id',workplaceId).single()
- check(workplaceError)
- if(!workplace?.is_active||workplace.event_id!==eventId)throw new Error('Werkplek niet gevonden.')
+ if(!await confirmedDocumentWorkplace(eventId,signal=>s.from('workplaces').select('event_id,is_active').eq('id',workplaceId)
+  .retry(false).abortSignal(signal).single()))throw new Error('Werkplek niet gevonden.')
  const storagePath=`${user.id}/document/${crypto.randomUUID()}.txt`
  const body=new Blob([content],{type:'text/plain'})
  const title=text.parse(priceListDocumentTitle(workplaceName))

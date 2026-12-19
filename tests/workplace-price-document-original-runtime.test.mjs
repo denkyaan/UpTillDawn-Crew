@@ -31,7 +31,7 @@ const form=(fields={})=>{
   if(value!==null)input.set(key,value)
  return input
 }
-function setup(t,{mode='ok',post=event,role='admin'}={}){
+function setup(t,{mode='ok',post=event,role='admin',lookup}={}){
  const writes=[],uploads=[],reads=[],refresh=[]
  globalThis.workspacePriceDocFixture={refresh,db:{
   auth:{getUser:async()=>ok({user:{id:owner}})},
@@ -44,9 +44,10 @@ function setup(t,{mode='ok',post=event,role='admin'}={}){
    return ok(mode==='ok'?doc:null)
   },
   from(table){
+   let active
    const q={
     select:()=>q,eq:(column,value)=>{reads.push([table,column,value]);return q},is:()=>q,
-    retry:()=>q,abortSignal:()=>q,single:async()=>ok({event_id:post,is_active:true}),
+    retry:enabled=>{assert.equal(enabled,false);return q},abortSignal:signal=>{active=signal;return q},single:async()=>lookup?lookup(active):ok({event_id:post,is_active:true}),
     async maybeSingle(){
      assert.equal(table,'event_documents')
      const a=writes[0]
@@ -105,4 +106,37 @@ test('original inventory and price lists neither upload to another event nor rep
  const f=setup(t,{role:'responsible_lead'})
  await assert.rejects(api.createEventDocument(form({workplace_id:null})),/toegewezen werkplek/)
  assert.deepEqual(f.uploads,[])
+})
+
+test('a confirmed inventory note refreshes only the relevant screens and preserves exact euro text',async t=>{
+ const f=setup(t)
+ await api.createInventoryTextEntry(form())
+ const [write]=f.writes
+ assert.equal(f.writes.length,1)
+ assert.equal(write.p_event,event)
+ assert.equal(write.p_workplace,workplace)
+ assert.equal(write.p_storage_path,f.uploads[0][0])
+ assert.equal(f.uploads[0][1],word)
+ assert.deepEqual(f.refresh,['/inventory','/workplaces'])
+})
+
+test('an unfinished Original workplace lookup never uploads or registers after the deadline',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const action of [api.createInventoryTextEntry,api.createPriceListTextEntry]){
+  let release,observed
+  const started=new Promise(resolve=>{observed=resolve})
+  const f=setup(t,{lookup:signal=>new Promise(resolve=>{release=resolve;observed(signal)})})
+  const submission=assert.rejects(action(form()),/Werkplek niet gevonden/)
+  const signal=await started
+  t.mock.timers.tick(3499)
+  assert.equal(signal.aborted,false)
+  t.mock.timers.tick(1)
+  await submission
+  assert.equal(signal.aborted,true)
+  release(ok({event_id:event,is_active:true}))
+  await Promise.resolve()
+  assert.deepEqual(f.uploads,[])
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.refresh,[])
+ }
 })

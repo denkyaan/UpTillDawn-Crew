@@ -1,7 +1,7 @@
 
 import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
 import {confirmChecklistCompletion,ChecklistCompletionFailure,checklistCompletionFailure} from "../../../lib/crew/checklist-completion-result.ts"
-import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
+import {confirmedDocumentWorkplace,confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Ninth guarded extraction: original text documents, checklist photo and
 // personnel cleanup. Main UI and production are unchanged; public writes off.
 import {z} from "zod"
@@ -22,13 +22,12 @@ export const nativeWaveNineAllowed=(id:string|null):id is NativeWaveNineActionId
 const title=z.string().trim().min(1).max(200)
 const text=z.string().trim().min(1).max(12000)
 function check(result:{error?:unknown}){if(result.error)throw Error("Source operation denied")}
-async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:boolean){
+async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:boolean,signal:AbortSignal){
  const event=uuid(fd.get("event_id")),workplace=uuid(fd.get("workplace_id"))
  const name=priceList?title.parse(fd.get("workplace_name")):title.parse(fd.get("title"))
  const body=text.parse(fd.get(priceList?"price_list_text":"content"))
- const {data:post,error:postError}=await db.from("workplaces")
-  .select("event_id,is_active").eq("id",workplace).single()
- if(postError||!post?.is_active||post.event_id!==event)
+ if(!await confirmedDocumentWorkplace(event,active=>db.from("workplaces")
+  .select("event_id,is_active").eq("id",workplace).retry(false).abortSignal(active).single(),signal))
   throw Error("Source workplace validation denied")
  const heading=title.parse(priceList?priceListDocumentTitle(name):name)
  const safe=name.replace(/[^a-z0-9-_]+/gi,"-").slice(0,priceList?60:80)||
@@ -111,9 +110,9 @@ export async function nativeWaveNineResponse(
  try{
   switch(action){
    case "createInventoryTextEntry":
-    await writeTextDocument(fd,client,actor.id,false);break
+    await writeTextDocument(fd,client,actor.id,false,req.signal);break
    case "createPriceListTextEntry":
-    await writeTextDocument(fd,client,actor.id,true);break
+    await writeTextDocument(fd,client,actor.id,true,req.signal);break
    case "completeOperationalChecklistItem":
     await finishChecklistItem(fd,client,actor.id);return done({saved:true})
    case "deletePersonnel":

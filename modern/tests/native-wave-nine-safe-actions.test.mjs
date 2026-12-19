@@ -26,16 +26,17 @@ function post(name,fields={},opts={}){
  form.set("_args",JSON.stringify(encode([fd],form)))
  return new Request(origin+"/api/migration/actions",{
   method:"POST",headers:{Origin:opts.origin??origin,"Sec-Fetch-Site":"same-origin",
-   "X-UpTillDawn-Action-Hint":original},body:form
+   "X-UpTillDawn-Action-Hint":original},body:form,signal:opts.signal
  })
 }
-function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadError=null,checklistRow}={}){
+function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadError=null,checklistRow,workplaceRead}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:false,is_owner:false,effective_role:role}
  const table=name=>{
+  let signal
   const q={
-   select:()=>q,eq:()=>q,in:()=>q,retry:()=>q,abortSignal:()=>q,is:()=>q,
-   single:async()=>({data:{event_id:event,is_active:true},error:null}),
+   select:()=>q,eq:()=>q,in:()=>q,retry:()=>q,abortSignal:active=>{signal=active;return q},is:()=>q,
+   single:async()=>workplaceRead?workplaceRead(signal):({data:{event_id:event,is_active:true},error:null}),
    maybeSingle:async()=>{
     if(name==="checklist_items"){
      const path=calls.find(entry=>entry[0]==="upload")?.[2]
@@ -198,4 +199,32 @@ test('a typed price list also saves when its valid workplace label uses all 200 
  assert.ok(args.p_title.startsWith("Prijslijst · "))
  assert.ok(args.p_title.length<=200&&args.p_title.isWellFormed())
  assert.equal(args.p_workplace,workplace)
+})
+
+test("closing the Worker text form stops the signed workplace check without a late upload",async()=>{
+ for(const [name,fields] of cases.slice(0,2)){
+  const controller=new AbortController()
+  let release,observed
+  const started=new Promise(resolve=>{observed=resolve})
+  const f=fixture({workplaceRead:signal=>new Promise(resolve=>{release=resolve;observed(signal)})})
+  const pending=nativeWaveNineResponse(post(name,fields,{signal:controller.signal}),f.db,"lib/actions/"+name)
+  const signal=await started
+  assert.equal(signal.aborted,false)
+  controller.abort()
+  const response=await pending
+  assert.equal(response.status,422)
+  assert.equal(signal.aborted,true)
+  release({data:{event_id:event,is_active:true},error:null})
+  await Promise.resolve()
+  assert.equal(f.calls.some(c=>c[0]==="upload"||c[1]==="upt_create_event_document"),false)
+ }
+})
+test("a Worker price list requires an exactly active signed workplace",async()=>{
+ for(const data of [{event_id:event,is_active:"true"},{event_id:target,is_active:true},{event_id:event,is_active:false},null]){
+  const [name,fields]=cases[1]
+  const f=fixture({workplaceRead:()=>({data,error:null})})
+  const response=await nativeWaveNineResponse(post(name,fields),f.db,"lib/actions/"+name)
+  assert.equal(response.status,422)
+  assert.equal(f.calls.some(c=>c[0]==="upload"||c[1]==="upt_create_event_document"),false)
+ }
 })

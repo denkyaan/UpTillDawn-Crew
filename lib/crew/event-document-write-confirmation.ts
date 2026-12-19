@@ -37,6 +37,18 @@ type ScopedLookup={
 }
 export type DocumentDb={from(relation:'event_documents'):{select(columns:string):ScopedLookup}}
 
+/** An interrupted or malformed workplace read cannot disclose or upload a file. */
+export async function confirmedDocumentWorkplace(
+ event:string,read:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>,signal?:AbortSignal,
+){
+ try{
+  const result=await withRequestDeadline(3500,read,signal)
+  const row=result?.data
+  return result?.error===null&&!!row&&typeof row==='object'&&!Array.isArray(row)&&
+   'event_id' in row&&row.event_id===event&&'is_active' in row&&row.is_active===true
+ }catch{return false}
+}
+
 /** Once metadata may have been committed, never remove its uploaded object
  * based on a timeout, network failure or an empty follow-up read. */
 export async function confirmUploadedEventDocument(
