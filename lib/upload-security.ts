@@ -1,3 +1,5 @@
+import {withRequestDeadline} from './request-deadline.ts'
+
 export const UPLOAD_LIMITS={image:10*1024*1024,video:50*1024*1024,document:20*1024*1024} as const
 
 const allowed=new Map<string,{ext:string;kind:'image'|'video'|'document'}>([
@@ -40,7 +42,11 @@ export async function validateUploadSecurity(file:File,{allowDocuments=true}:{al
  if(executableExtensions.test(name)||doubleExtension.test(name))throw new Error('Dit bestand is om veiligheidsredenen geblokkeerd.')
  if(!allowDocuments&&entry.kind==='document')throw new Error('Gebruik hier alleen foto of video.')
  if(file.size<=0||file.size>UPLOAD_LIMITS[entry.kind])throw new Error(entry.kind==='video'?'De video mag maximaal 50 MB zijn.':entry.kind==='image'?'De afbeelding mag maximaal 10 MB zijn.':'Het document mag maximaal 20 MB zijn.')
- const head=new Uint8Array(await file.slice(0,4096).arrayBuffer())
+ // Blob.arrayBuffer cannot be cancelled. Stop waiting on an unavailable local
+ // file without running validation or starting an upload if its read ends late.
+ const buffer=await withRequestDeadline(4000,()=>file.slice(0,4096).arrayBuffer())
+  .catch(()=>{throw new Error('Het bestand kon niet worden gelezen. Selecteer het opnieuw.')})
+ const head=new Uint8Array(buffer)
  if(!signatureMatches(file.type,head))throw new Error('De inhoud van het bestand komt niet overeen met het bestandstype.')
  return {mime:file.type,extension:entry.ext,kind:entry.kind,size:file.size}
 }

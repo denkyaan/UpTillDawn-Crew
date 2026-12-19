@@ -145,3 +145,14 @@ test('leaving Next notification settings stops both signed subscription actions 
   assert.deepEqual(lookups,[])
  }
 })
+
+test('both runtimes decline an oversized notification form without signing any subscription',async()=>{
+ for(const runtime of ['Main','Next']){
+  for(const method of ['POST','DELETE']){
+   const {res,calls}=await request(runtime,{method,body:{...fixture,description:'a'.repeat(8200)}})
+   assert.equal(res.status,413)
+   assert.deepEqual(await res.json(),{error:'Ongeldige push-subscriptie.'})
+   assert.deepEqual(calls,[])
+  }
+ }
+})
