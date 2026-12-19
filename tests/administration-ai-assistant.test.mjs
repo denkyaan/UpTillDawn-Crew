@@ -28,7 +28,7 @@ test('cross-portal AI keeps separate endpoints, permissions and compact mobile c
  assert.match(adminPage,/return !error&&data===true/)
  assert.match(adminPage,/withRequestDeadline\(5_000/)
  assert.match(adminApi,/if\(isAdmin!==true\)return Response\.json/)
- assert.match(adminApi,/await getCurrentUser\(\)/)
+ assert.match(adminApi,/await withRequestDeadline\(3500,\(\)=>getCurrentUser\(\),request\.signal\)/)
  assert.match(adminApi,/readStrictJson\(request,32_768,\{signal:request\.signal,timeoutMs:3500\}\)/)
  assert.match(api,/canOpenPortal\("administration"/)
 })

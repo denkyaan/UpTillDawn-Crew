@@ -36,7 +36,7 @@ function fixture(t,opts={}){
     assert.equal(enabled,false)
     return {async abortSignal(signal){
      assert.ok(signal instanceof AbortSignal)
-     return {data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
+     return Object.hasOwn(opts,'assignments')?opts.assignments:{data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
     }}
    }}
   },
@@ -180,3 +180,30 @@ for(const [runtime,run] of [
   assert.equal(f.prompts.length,0)
  })
 }
+
+
+test('Next Administration assistant keeps interrupted identity and unconfirmed portal assignments out of the model',async t=>{
+ const f=fixture(t)
+ globalThis[slot].getCurrentUser=async()=>{throw Error('offline session service')}
+ const response=await POST(make())
+ assert.equal(response.status,503)
+ assert.equal(response.headers.get('cache-control'),'no-store')
+ globalThis[slot].getCurrentUser=async()=>null
+ assert.equal((await POST(make())).status,401)
+ assert.deepEqual(f.reads,[])
+ assert.deepEqual(f.prompts,[])
+ globalThis[slot].getCurrentUser=async()=>({id:actor,approved:true,isAdmin:true,account_blocked:false})
+ globalThis[slot].createClient=async()=>{throw Error('offline client service')}
+ const clientUnavailable=await POST(make())
+ assert.equal(clientUnavailable.status,503)
+ assert.equal(clientUnavailable.headers.get('cache-control'),'no-store')
+ assert.deepEqual(f.prompts,[])
+ for(const [data,status] of [[null,503],[{portal:'administration'},503],[[null],503],[[],403]]){
+  const access=fixture(t,{admin:false,assignments:{data,error:null}})
+  const denied=await POST(make())
+  assert.equal(denied.status,status)
+  assert.equal(denied.headers.get('cache-control'),'no-store')
+  assert.deepEqual(access.reads,[])
+  assert.deepEqual(access.prompts,[])
+ }
+})

@@ -44,12 +44,12 @@ test('resource-heavy AI APIs must parse bounded JSON before database fan-out or 
 })
 
 test('Admin and Administration AI maintain independent verified privilege requirements',()=>{
- assert.match(admin,/await getCurrentUser\(\)/)
+ assert.match(admin,/await withRequestDeadline\(3500,\(\)=>getCurrentUser\(\),request\.signal\)/)
  assert.match(admin,/upt_is_admin/)
- assert.match(admin,/if\(adminError\)return Response\.json/)
+ assert.match(admin,/if\(adminError\)return sessionUnavailable\(\)/)
  assert.match(admin,/if\(isAdmin!==true\)return Response\.json/)
  assert.doesNotMatch(admin,/auth\.getUser\(\)/)
- assert.match(administration,/await getCurrentUser\(\)/)
+ assert.match(administration,/await withRequestDeadline\(3500,\(\)=>getCurrentUser\(\),request\.signal\)/)
  assert.match(administration,/canOpenPortal\("administration"/)
  assert.match(editor,/upt_god_session_valid/)
  assert.match(editor,/upt_current_is_owner/)

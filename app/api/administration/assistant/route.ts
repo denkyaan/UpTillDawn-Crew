@@ -11,15 +11,20 @@ export const dynamic="force-dynamic"
 const schema=z.object({message:z.string().trim().min(1).max(4000),locale:z.enum(["nl","fr","en","de"]),history:z.array(z.object({role:z.enum(["user","assistant"]),content:z.string().trim().min(1).max(4000)})).max(8).default([])})
 export async function POST(request:Request){
  const origin=request.headers.get("origin")
- if(request.headers.get("sec-fetch-site")==="cross-site"||(origin&&origin!==new URL(request.url).origin))return Response.json({error:"Forbidden"},{status:403})
- const user=await getCurrentUser()
+ if(request.headers.get("sec-fetch-site")==="cross-site"||(origin&&origin!==new URL(request.url).origin))return Response.json({error:"Forbidden"},{status:403,headers:{"Cache-Control":"no-store"}})
+ const unavailable=()=>Response.json({error:"AI unavailable"},{status:503,headers:{"Cache-Control":"no-store"}})
+ const user=await withRequestDeadline(3500,()=>getCurrentUser(),request.signal).catch(()=>undefined)
+ if(user===undefined)return unavailable()
  if(!user)return Response.json({error:"Unauthorized"},{status:401})
- if((!user.approved||user.account_blocked)&&!user.isOwner)return Response.json({error:"Forbidden"},{status:403})
- const db=await createClient()
+ if((!user.approved||user.account_blocked)&&!user.isOwner)return Response.json({error:"Forbidden"},{status:403,headers:{"Cache-Control":"no-store"}})
+ const db=await withRequestDeadline(3500,()=>createClient(),request.signal).catch(()=>null)
+ if(!db)return unavailable()
  if(!user.isAdmin&&!user.isOwner){
   const access=await withRequestDeadline(1500,signal=>db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal),request.signal).catch(()=>null)
-  if(!access||access.error)return Response.json({error:"AI unavailable"},{status:503,headers:{"Cache-Control":"no-store"}})
-  if(!canOpenPortal("administration",(access.data??[]) as PortalAssignment[],{approved:user.approved,blocked:user.account_blocked===true}))return Response.json({error:"Forbidden"},{status:403})
+  if(access?.error!==null||!Array.isArray(access.data)||access.data.some(row=>!row||
+   typeof row.portal!=="string"||typeof row.role!=="string"||typeof row.approved!=="boolean"||
+   (row.revoked_at!==null&&typeof row.revoked_at!=="string")))return unavailable()
+  if(!canOpenPortal("administration",access.data as PortalAssignment[],{approved:user.approved,blocked:user.account_blocked===true}))return Response.json({error:"Forbidden"},{status:403,headers:{"Cache-Control":"no-store"}})
  }
  let body:unknown
  try{body=await readStrictJson(request,256_000,{signal:request.signal,timeoutMs:3500})}

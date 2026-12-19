@@ -13,8 +13,8 @@ const lib=new URL('../lib/',import.meta.url)
 const bridge=source=>({url:'data:text/javascript,'+encodeURIComponent(source),shortCircuit:true})
 const hooks=registerHooks({resolve(id,context,next){
  if(context.parentURL!==nextUrl.href)return next(id,context)
- if(id==='@/lib/actions/auth')return bridge('export const getCurrentUser=async()=>({id:"local-admin"})')
- if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>globalThis.__operationsFixture.db')
+ if(id==='@/lib/actions/auth')return bridge('export const getCurrentUser=async()=>globalThis.__operationsFixture.identity?globalThis.__operationsFixture.identity():({id:"local-admin"})')
+ if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>globalThis.__operationsFixture.setup?globalThis.__operationsFixture.setup():globalThis.__operationsFixture.db')
  if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>({env:{AI:globalThis.__operationsFixture.ai}})')
  if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',lib).href,context)
  return next(id,context)
@@ -295,4 +295,30 @@ test('Admin AI settles an unavailable source and keeps confirmed operational dat
    assert.equal(modelCalls,2,'no model call should use completely unavailable operational data')
   }finally{delete globalThis.__operationsFixture}
  })
+})
+
+
+test('Next Admin assistant returns a retryable result for interrupted session setup and stops before model submission',async t=>{
+ const request=()=>new Request('https://crew.example.test/api/admin-assistant',{method:'POST',
+  headers:{origin:'https://crew.example.test','content-type':'application/json'},
+  body:JSON.stringify({eventId:current,message:'Inventory?',locale:'en'})})
+ let reads=0,modelCalls=0
+ globalThis.__operationsFixture={
+  identity:async()=>{throw new Error('offline session service')},
+  db:{rpc(){reads++;throw new Error('should not start database work')}},
+  ai:{run(){modelCalls++;throw new Error('should not start the model')}},
+ }
+ t.after(()=>delete globalThis.__operationsFixture)
+ const stopped=await next(request())
+ assert.equal(stopped.status,503)
+ assert.equal(stopped.headers.get('cache-control'),'no-store')
+ globalThis.__operationsFixture.identity=async()=>null
+ assert.equal((await next(request())).status,401)
+ globalThis.__operationsFixture.identity=async()=>({id:'local-admin'})
+ globalThis.__operationsFixture.setup=async()=>{throw Error('offline client service')}
+ const clientUnavailable=await next(request())
+ assert.equal(clientUnavailable.status,503)
+ assert.equal(clientUnavailable.headers.get('cache-control'),'no-store')
+ assert.equal(reads,0)
+ assert.equal(modelCalls,0)
 })

@@ -22,11 +22,14 @@ function crossSite(request:Request){
 export async function POST(request:Request){
   if(crossSite(request))return Response.json({error:'Ongeldige oorsprong.'},{status:403})
   // Resolve approval, blocking and identity via one verified RLS-backed session.
-  const current=await getCurrentUser()
+  const sessionUnavailable=()=>Response.json({error:'Toegangscontrole tijdelijk niet beschikbaar.'},{status:503,headers:{'Cache-Control':'no-store'}})
+  const current=await withRequestDeadline(3500,()=>getCurrentUser(),request.signal).catch(()=>undefined)
+  if(current===undefined)return sessionUnavailable()
   if(!current)return Response.json({error:'Aanmelden vereist.'},{status:401})
-  const s=await createClient()
+  const s=await withRequestDeadline(3500,()=>createClient(),request.signal).catch(()=>null)
+  if(!s)return sessionUnavailable()
   const {data:isAdmin,error:adminError}=await readAssistantDatabaseQuery(s.rpc('upt_is_admin',{uid:current.id}),request.signal).catch(()=>({data:null,error:true}))
-  if(adminError)return Response.json({error:'Toegangscontrole tijdelijk niet beschikbaar.'},{status:503})
+  if(adminError)return sessionUnavailable()
   if(isAdmin!==true)return Response.json({error:'Geen toegang.'},{status:403})
   let body:unknown
   try{body=await readStrictJson(request,32_768,{signal:request.signal,timeoutMs:3500})}
