@@ -58,10 +58,13 @@ export async function nativeAdministrationAssistant(db:SupabaseClient,request:Re
  const origin=request.headers.get("origin")
  if(request.headers.get("sec-fetch-site")==="cross-site"||(origin&&origin!==new URL(request.url).origin))return Response.json({error:"Forbidden"},{status:403})
  let body:unknown
- try{body=await readStrictJson(request,256_000)}
- catch(error){return Response.json({error:"Invalid request"},{
-  status:error instanceof Error&&error.message==='too_large'?413:400,
- })}
+ try{body=await readStrictJson(request,256_000,{signal:request.signal,timeoutMs:3500})}
+ catch(error){
+  if(request.signal.aborted)return Response.json({error:"AI unavailable"},{status:503,headers:{"Cache-Control":"no-store"}})
+  return Response.json({error:"Invalid request"},{
+   status:error instanceof Error&&error.message==='too_large'?413:400,
+  })
+ }
  const parsed=administrationSchema.safeParse(body)
  if(!parsed.success)return Response.json({error:"Invalid request"},{status:400})
  if(!ai)return Response.json({error:"AI unavailable"},{status:503})

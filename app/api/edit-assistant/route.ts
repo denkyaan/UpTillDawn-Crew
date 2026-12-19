@@ -127,7 +127,7 @@ export async function POST(request:Request){
   if(!authorized)return Response.json({error:"God Mode sessie vereist."},{status:403})
 
   let body:unknown
-  try{body=await readStrictJson(request,128_000)}
+  try{body=await readStrictJson(request,128_000,{signal:request.signal,timeoutMs:3500})}
   catch(error){return Response.json({error:"Ongeldige AI-aanvraag."},{
     status:error instanceof Error&&error.message==='too_large'?413:400,
   })}

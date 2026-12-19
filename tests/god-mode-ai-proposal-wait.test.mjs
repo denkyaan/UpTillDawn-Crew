@@ -134,3 +134,24 @@ for(const prerequisite of ['signed identity','owner status','God Mode session'])
   }
  })
 }
+
+test('editor releases an unfinished JSON proposal on disconnect without starting the model',async t=>{
+ let begin,end,cancelled=false,timer
+ const reading=new Promise(resolve=>{begin=resolve})
+ const client=new AbortController()
+ const stream=new ReadableStream({start(controller){end=()=>controller.close()},
+  pull(){begin()},cancel(){cancelled=true}},{highWaterMark:0})
+ const calls=setup({run:()=>assert.fail('an unfinished editor draft must not trigger the model')})
+ t.after(()=>delete globalThis.proposalFixture)
+ const pending=routes[1].POST(new Request(origin+path[1],{method:'POST',
+  headers:{Origin:origin,'Content-Type':'application/json'},body:stream,duplex:'half',signal:client.signal}))
+ await reading
+ client.abort()
+ const response=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+ clearTimeout(timer)
+ if(!response){end();await pending}
+ assert.ok(response)
+ assert.equal(response.status,400)
+ assert.equal(cancelled,true)
+ assert.deepEqual(calls,['upt_current_is_owner'])
+})

@@ -111,3 +111,27 @@ test('Next distinguishes denied Office access from an unfinished permissions rea
   assert.equal(f.prompts.length,status===200?1:0)
  }
 })
+
+for(const [runtime,run] of [['Next',(_f,r)=>POST(r)],['Main Worker',(f,r)=>nativeAdministrationAssistant(f.db,r,f.ai)]]){
+ test(runtime+' releases an unfinished assistant message before fetching dashboard sources',async t=>{
+  let begin,end,cancelled=false,timer
+  const reading=new Promise(resolve=>{begin=resolve})
+  const client=new AbortController(),f=fixture(t)
+  const stream=new ReadableStream({start(controller){end=()=>controller.close()},
+   pull(){begin()},cancel(){cancelled=true}},{highWaterMark:0})
+  const request=new Request(origin+'/api/administration/assistant',{method:'POST',
+   headers:{Origin:origin,'Content-Type':'application/json'},body:stream,duplex:'half',signal:client.signal})
+  const pending=run(f,request)
+  await reading
+  client.abort()
+  const response=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+  clearTimeout(timer)
+  if(!response){end();await pending}
+  assert.ok(response)
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.equal(cancelled,true)
+  assert.deepEqual(f.reads,[])
+  assert.deepEqual(f.prompts,[])
+ })
+}

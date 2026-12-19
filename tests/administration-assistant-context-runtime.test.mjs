@@ -175,6 +175,8 @@ for(const [runtime,run] of [
   controller.abort()
   const response=await run(f,request)
   assert.equal(response.status,503)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.deepEqual(f.reads,[])
   assert.equal(f.prompts.length,0)
  })
 }
