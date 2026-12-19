@@ -1,10 +1,13 @@
 import {SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from '@/lib/god-session-check'
 import {boundedErrorReportBody,confirmedErrorReportWrite,startErrorReportAnalysis} from '../../../lib/error-report-ingest-receipt.ts'
+import {errorReportStatusReceipt} from '../../../lib/error-report-status-receipt.ts'
 import {confirmedErrorReportRead,ERROR_REPORT_READ_UNAVAILABLE} from '../../../lib/error-report-storage-read.ts'
 import {errorReportPath} from '@/lib/error-ai-diagnostic-context'
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { z } from 'zod'
-import { createClient } from '@/lib/supabase/crew-server'
+import { createConfirmedRequestClient } from '@/lib/supabase/crew-server'
+import { qrSignedSession } from '@/lib/qr-entry-read'
+import { withRequestDeadline } from '@/lib/request-deadline'
 import { processErrorReport, type ErrorAiBinding } from '@/lib/error-report-ai'
 import type { Json } from '@/types/crew-database'
 
@@ -26,20 +29,24 @@ function crossSite(request:Request){
   return site==='cross-site'||Boolean(origin&&origin!==new URL(request.url).origin)
 }
 
-async function signedAccount(){
-  const s=await createClient()
-  const {data:{user},error}=await s.auth.getUser()
-  return {s,user,error}
+function signedAccount(parent:AbortSignal){
+  return withRequestDeadline(4500,async signal=>{
+    const {supabase:s,confirm}=await createConfirmedRequestClient(signal)
+    const account=qrSignedSession(await s.auth.getUser())
+    signal.throwIfAborted()
+    if(account.status==='ready')confirm()
+    return {s,status:account.status}
+  },parent).catch(()=>null)
 }
 
 const privateStatus=(error:string,status:number)=>Response.json({error},{status,headers:{'Cache-Control':'no-store'}})
 
 export async function GET(request:Request){
   if(crossSite(request))return Response.json({error:'Ongeldige oorsprong.'},{status:403})
-  const session=await signedAccount().catch(()=>null)
-  if(!session)return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
-  const {s,user,error:sessionError}=session
-  if(sessionError||!user)return privateStatus('Aanmelden vereist.',401)
+  const session=await signedAccount(request.signal)
+  if(!session||session.status==='unavailable')return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
+  if(session.status!=='ready')return privateStatus('Aanmelden vereist.',401)
+  const {s}=session
   const approved=await signedReadAccess(()=>s.rpc('upt_is_approved'),request.signal)
   if(approved==='unavailable')return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
   if(approved!=='active')return privateStatus('Aanmelden vereist.',401)
@@ -55,17 +62,17 @@ export async function GET(request:Request){
   },request.signal)
   if(!lookup)return privateStatus(ERROR_REPORT_READ_UNAVAILABLE,503)
   const {data}=lookup
-  if(!data||typeof data.id!=='string'||data.id.toLowerCase()!==id.toLowerCase())
-    return Response.json({error:'Foutrapport niet gevonden.'},{status:404})
+  if(data===null)return privateStatus('Foutrapport niet gevonden.',404)
+  if(!errorReportStatusReceipt(data,id.toLowerCase()))return privateStatus(ERROR_REPORT_READ_UNAVAILABLE,503)
   return Response.json({report:data},{headers:{'Cache-Control':'no-store'}})
 }
 
 export async function POST(request:Request){
   if(crossSite(request))return Response.json({error:'Ongeldige oorsprong.'},{status:403})
-  const session=await signedAccount().catch(()=>null)
-  if(!session)return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
-  const {s,user,error}=session
-  if(error||!user)return privateStatus('Aanmelden vereist.',401)
+  const session=await signedAccount(request.signal)
+  if(!session||session.status==='unavailable')return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
+  if(session.status!=='ready')return privateStatus('Aanmelden vereist.',401)
+  const {s}=session
   const approval=await signedReadAccess(()=>s.rpc('upt_is_approved'),request.signal)
   if(approval==='unavailable')return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
   if(approval!=='active')return privateStatus('Aanmelden vereist.',401)

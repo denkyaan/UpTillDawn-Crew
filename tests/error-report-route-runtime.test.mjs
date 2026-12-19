@@ -9,9 +9,9 @@ const bridge=(script)=>({url:'data:text/javascript,'+encodeURIComponent(script),
 const imports=registerHooks({resolve(id,context,next){
  if(context.parentURL===source){
   if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>'+state+'.context()')
-  if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>'+state+'.db')
+  if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>'+state+'.db;export const createConfirmedRequestClient=async signal=>{'+state+'.onSessionSignal?.(signal);return {supabase:'+state+'.db,confirm:()=>'+state+'.confirmed()}}')
   if(id==='@/lib/error-report-ai')return bridge('export const processErrorReport=(...args)=>'+state+'.process(...args)')
-  if(id==='@/lib/strict-json-body'||id==='@/lib/error-ai-diagnostic-context'||id==='@/lib/god-session-check')return next(new URL('../../../lib/'+id.split('/').at(-1)+'.ts',source).href,context)
+  if(['@/lib/strict-json-body','@/lib/error-ai-diagnostic-context','@/lib/god-session-check','@/lib/qr-entry-read','@/lib/request-deadline'].includes(id))return next(new URL('../../../lib/'+id.split('/').at(-1)+'.ts',source).href,context)
  }
  return next(id,context)
 }})
@@ -25,11 +25,11 @@ const valid={route:'/personnel?private=fixture',errorMessage:'Synthetic report e
 function request(method,body,options={}){
  return new Request(origin+'/api/error-reports'+(options.query??''),{
   method,headers:{origin:options.origin??origin,'content-type':'application/json'},
-  ...(method==='POST'?{body:typeof body==='string'?body:JSON.stringify(body)}:{}),
+  signal:options.signal,...(method==='POST'?{body:typeof body==='string'?body:JSON.stringify(body)}:{}),
  })
 }
 function fixture(t,opts={}){
- const calls=[],jobs=[],scheduled=[]
+ const calls=[],jobs=[],scheduled=[],sessionReceipts=[]
  const db={
   auth:{getUser:async()=>{
    if(opts.auth instanceof Error)throw opts.auth
@@ -45,21 +45,23 @@ function fixture(t,opts={}){
    return {select:()=>({eq:(key,id)=>{calls.push(['filter',key,id]);return {
     retry(value){assert.equal(value,false);return this},
     abortSignal(signal){opts.onReadSignal?.(signal);return this},
-    maybeSingle:async()=>opts.read??{data:{id:report,status:'reported'},error:null},
+    maybeSingle:async()=>opts.read??{data:{id:report,status:'reported',updated_at:'2026-03-16T18:00:00Z'},error:null},
    }}})}
   },
  }
  const ai={fixture:true}
- globalThis[slot]={db,context:()=>{
+ globalThis[slot]={db,onSessionSignal:opts.onSessionSignal,confirmed:()=>sessionReceipts.push('confirmed'),context:()=>{
   if(opts.noContext)throw Error('Local runtime')
   return {env:{AI:ai},ctx:{waitUntil:promise=>{scheduled.push(promise);if(opts.scheduleFailure)throw Error('fixture scheduler offline')}}}
  },process:async (...args)=>{jobs.push(args)}}
  t.after(()=>delete globalThis[slot])
- return {calls,jobs,scheduled,db,ai}
+ return {calls,jobs,scheduled,db,ai,sessionReceipts}
 }
 for(const [title,options,status,calls] of [
  ['a missing signed account',{auth:{data:{user:null},error:null}},401,0],
- ['a failed session check',{auth:{data:{user:actor},error:{message:'unavailable'}}},401,0],
+ ['a failed session check',{auth:{data:{user:actor},error:{message:'unavailable'}}},503,0],
+ ['a definitive absent session',{auth:{data:{user:null},error:{name:'AuthSessionMissingError'}}},401,0],
+ ['an unavailable auth server',{auth:{data:{user:null},error:{status:503}}},503,0],
  ['a failed approval check',{approval:{data:true,error:{message:'fixture outage'}}},503,1],
  ['a missing approval receipt',{approval:{data:null,error:null}},503,1],
  ['a thrown account read',{auth:new Error('fixture outage')},503,0],
@@ -77,6 +79,30 @@ for(const [title,options,status,calls] of [
   }
   assert.equal(f.calls.length,calls)
   assert.deepEqual(f.jobs,[])
+ })
+}
+
+for(const method of ['GET','POST'])for(const end of ['deadline','disconnect']){
+ test(method+' error reports recover safely from a held session lookup on '+end,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const controller=new AbortController()
+  let signal,release,started
+  const ready=new Promise(resolve=>started=resolve)
+  const held=new Promise(resolve=>release=resolve)
+  const f=fixture(t,{auth:held,onSessionSignal:value=>{signal=value;started()}})
+  const pending=(method==='GET'?GET:POST)(request(method,valid,{query:'?id='+report,signal:controller.signal}))
+  await Promise.race([ready,new Promise(resolve=>setImmediate(resolve))])
+  if(end==='deadline')t.mock.timers.tick(4500)
+  else controller.abort()
+  const response=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  release({data:{user:actor},error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.ok(response,'the handler did not return after the session check stopped')
+  assert.equal(response.status,503)
+  assert.equal(signal?.aborted,true)
+  assert.deepEqual(f.calls,[])
+  assert.deepEqual(f.jobs,[])
+  assert.deepEqual(f.sessionReceipts,[])
  })
 }
 
@@ -109,6 +135,7 @@ test('a valid report is scoped, strips query details and schedules once after ex
  }])
  assert.equal((await response.json()).id,report)
  assert.deepEqual(f.jobs,[[f.db,report,f.ai]])
+ assert.deepEqual(f.sessionReceipts,['confirmed'])
  assert.equal(f.scheduled.length,1)
  await f.scheduled[0]
 })
@@ -156,7 +183,9 @@ for(const [title,options,query,status] of [
  ['invalid ID',{},'?id=wrong',400],
  ['an unavailable read',{read:{data:null,error:{message:'fixture error'}}},'?id='+report,503],
  ['a missing record',{read:{data:null,error:null}},'?id='+report,404],
- ['a different record',{read:{data:{id:unsought,status:'reported'},error:null}},'?id='+report,404],
+ ['a different record',{read:{data:{id:unsought,status:'reported',updated_at:'2026-03-16T18:00:00Z'},error:null}},'?id='+report,503],
+ ['a resolved record without closure evidence',{read:{data:{id:report,status:'resolved',updated_at:'2026-03-16T18:00:00Z'},error:null}},'?id='+report,503],
+ ['an array instead of a status record',{read:{data:[],error:null}},'?id='+report,503],
  ['the requested record',{},'?id='+report,200],
 ]){
  test('the status lookup handles '+title+' without another write or analysis',async t=>{
@@ -258,5 +287,5 @@ test('error report status lookup stops when the request is cancelled; never clai
   assert.match((await result.json()).error,/tijdelijk/)
   assert.deepEqual(f.calls,[['upt_is_approved',undefined],['from','user_error_reports'],['filter','id',report]])
   assert.deepEqual(f.jobs,[])
- }finally{clearTimeout(guard);release({data:{id:report,status:'reported'},error:null});await pending.catch(()=>{})}
+ }finally{clearTimeout(guard);release({data:{id:report,status:'reported',updated_at:'2026-03-16T18:00:00Z'},error:null});await pending.catch(()=>{})}
 })

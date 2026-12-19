@@ -36,9 +36,8 @@ export async function createClient() {
     return createRequestClient()
 }
 
-// A one-time email link can be consumed even if the response is lost. Stage
-// cookie changes until the callback has confirmed the exchange, and never
-// apply changes from a request that has already timed out or disconnected.
+// Stage cookie changes until the sign-in exchange or identity check has
+// been confirmed. A timed-out or disconnected request may not apply them.
 export async function createCallbackClient(signal:AbortSignal) {
     const cookieStore = await cookies()
     signal.throwIfAborted()
@@ -63,6 +62,8 @@ export async function createCallbackClient(signal:AbortSignal) {
         pending.clear()
     }}
 }
+
+export {createCallbackClient as createConfirmedRequestClient}
 
 // Logout owns cookie removal. Keep its isolated client from restoring cookies
 // if a refresh finishes after the local logout deadline.

@@ -11,7 +11,7 @@ const validId="aaaabbbb-cccc-4ddd-8eee-000000000001"
 const cookie="uptilldawn-god-session=maker-token"
 const rule={automation_key:"fixture",enabled:true}
 const roleRule=role=>({role,feature_key:"chat",label:"Fixture chat",group_key:"work",visible:true,enabled:true,condition_key:"always",sort_order:10,settings:{}})
-const errors=[{id:validId,status:"reported",route:"/fixture",error_message:"Synthetic report",created_at:"2026-03-16T18:00:00Z",reported_count:1}]
+const errors=[{id:validId,status:"reported",route:"/fixture",error_message:"Synthetic report",created_at:"2026-03-16T18:00:00Z",updated_at:"2026-03-16T18:00:00Z",reported_count:1}]
 function fixture({valid=true,owner=true,approved=true,role="staff",report=errors,roleRules=args=>({data:[roleRule(args.p_role)],error:null})}={}){
  const calls=[]
  const db={
@@ -219,10 +219,14 @@ test("error report GET preserves original approval, UUID and private RLS result"
  assert.equal(cross.status,403)
  const empty=await userErrorReportReadResponse(fixture({report:[]}).db,get("/api/error-reports?id="+validId))
  assert.equal(empty.status,404)
- const different=await userErrorReportReadResponse(
-  fixture({report:[{...errors[0],id:"aaaabbbb-cccc-4ddd-8eee-000000000002"}]}).db,get("/api/error-reports?id="+validId))
- assert.equal(different.status,404)
- assert.deepEqual(await different.json(),{error:"Foutrapport niet gevonden."})
+ for(const row of [{...errors[0],id:"aaaabbbb-cccc-4ddd-8eee-000000000002"},
+  {...errors[0],status:"resolved"}, {...errors[0],updated_at:"unknown"},[]]){
+  const rejected=await userErrorReportReadResponse(
+   fixture({report:[row]}).db,get("/api/error-reports?id="+validId))
+  assert.equal(rejected.status,503)
+  assert.equal(rejected.headers.get("cache-control"),"no-store")
+  assert.match((await rejected.json()).error,/tijdelijk/)
+ }
 })
 test("the seven newly native GET and read DTO endpoints deny anonymous calls without touching legacy backend",async()=>{
  let legacy=0

@@ -308,7 +308,18 @@ try{
   assert.equal(new URL(resumedReply.url()).searchParams.get('id'),id)
   await page.getByRole('status').filter({hasText:'oplossing is nog niet bevestigd'}).waitFor()
   assert.equal(posts,2)
-  console.log('PASS stored Error AI report remains visible after a temporary read failure without resubmitting')
+  const confirmed=report
+  report={...report,status:'resolved',resolved_at:null}
+  const unconfirmed=statusRequest(503)
+  await recheck.click()
+  assert.equal(new URL((await unconfirmed).url()).searchParams.get('id'),id)
+  assert.equal(await page.getByRole('status').filter({hasText:'oplossing is bevestigd'}).count(),0)
+  assert.equal(posts,2)
+  report=confirmed
+  const corrected=statusRequest(200)
+  await corrected
+  await page.getByRole('status').filter({hasText:'oplossing is nog niet bevestigd'}).waitFor()
+  console.log('PASS Error AI keeps confirmed history after unavailable or contradictory status without resubmitting')
  }
  for(const [language,label,status] of [
   ['fr',errorReportStatusCopy.fr.recheck,'Aucune correction n’a encore été confirmée.'],

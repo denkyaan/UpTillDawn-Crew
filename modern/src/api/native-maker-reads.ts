@@ -1,4 +1,5 @@
 import {automationReadUnavailable,godAutomationRequest} from "../../../lib/god-automation-rule-update.ts"
+import {errorReportStatusReceipt} from '../../../lib/error-report-status-receipt.ts'
 import {confirmedErrorReportRead,ERROR_REPORT_READ_UNAVAILABLE} from '../../../lib/error-report-storage-read.ts'
 import {GOD_SESSION_UNAVAILABLE,godSessionState,SIGNED_ACCESS_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
 import {readGodRoleRules} from "../../../lib/god-role-rule-receipt.ts"
@@ -153,8 +154,8 @@ export async function userErrorReportReadResponse(db:ReadDb,request:Request):Pro
   },request.signal)
   if(!lookup)return studioMessage(ERROR_REPORT_READ_UNAVAILABLE,503)
   const {data}=lookup
-  if(!data||typeof data.id!=="string"||data.id.toLowerCase()!==id.toLowerCase())
-   return Response.json({error:"Foutrapport niet gevonden."},{status:404})
+  if(data===null)return studioMessage("Foutrapport niet gevonden.",404)
+  if(!errorReportStatusReceipt(data,id.toLowerCase()))return studioMessage(ERROR_REPORT_READ_UNAVAILABLE,503)
   return Response.json({report:data},{headers:{"Cache-Control":"no-store"}})
  }catch{return studioMessage(ERROR_REPORT_READ_UNAVAILABLE,503)}
 }

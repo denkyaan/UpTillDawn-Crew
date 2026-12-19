@@ -16,6 +16,7 @@ const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(
  access_token:token,refresh_token:'fixture-refresh',expires_at:exp,
  user:{id:actor,app_metadata:{},user_metadata:{}}})
 const path='/api/error-reports'
+const updatedAt='2026-03-16T18:00:00Z'
 function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck,reportLookup}={}){
  const previous=globalThis.fetch
  const jobs=[], calls=[]
@@ -51,7 +52,7 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailur
   const row={id,route:'/events',error_name:'TypeError',error_message:'Synthetic event form failure',
    source:'manual',reported_count:1}
   if(url.searchParams.get('select').includes('reported_count'))return Response.json(row)
-  return reportLookup?.(req)??Response.json(saved?[{id,status:finish?.p_status??'pending',resolved_at:null}]:[])
+  return reportLookup?.(req)??Response.json(saved?[{id,status:finish?.p_status??'reported',updated_at:updatedAt,resolved_at:null}]:[])
  }
  t.after(()=>{globalThis.fetch=previous})
  const ctx={waitUntil(job){jobs.push(job);if(scheduleFailure)throw Error("fixture scheduler offline")}}
@@ -73,8 +74,29 @@ test('signed Main Error AI routes acknowledge a valid receipt and classify witho
  assert.notEqual(f.finish().p_status,'resolved')
  const status=await f.call('GET')
  assert.equal(status.status,200)
- assert.deepEqual((await status.json()).report,{id,status:f.finish().p_status,resolved_at:null})
+ assert.deepEqual((await status.json()).report,{id,status:f.finish().p_status,updated_at:updatedAt,resolved_at:null})
 })
+test('Main only treats confirmed absence as missing and sends no other report or unconfirmed resolution',async t=>{
+ let row
+ const f=fixture(t,{reportLookup:()=>Response.json(row)})
+ for(const [fixtureRow,expected] of [
+  [[],404],
+  [[{id:key(4),status:'reported',updated_at:updatedAt}],503],
+  [[{id,status:'auto_resolved',updated_at:updatedAt,resolved_at:'2026-03-16T18:01:00Z'}],503],
+  [[{id,status:'needs_maker',updated_at:updatedAt}],200],
+ ]){
+  row=fixtureRow
+  const response=await f.call('GET')
+  assert.equal(response.status,expected)
+  assert.match(response.headers.get('cache-control'),/no-store/)
+  const body=await response.json()
+  if(expected===200)assert.deepEqual(body.report,row[0])
+  else assert.equal(body.report,undefined)
+ }
+ assert.deepEqual(f.calls,Array.from({length:4},()=>['upt_current_session_context','upt_is_approved','user_error_reports']).flat())
+ assert.deepEqual(f.jobs,[])
+})
+
 test('a report already claimed by another job is not classified or finished again',async t=>{
  const f=fixture(t,{alreadyClaimed:true})
  const response=await f.call('POST')
