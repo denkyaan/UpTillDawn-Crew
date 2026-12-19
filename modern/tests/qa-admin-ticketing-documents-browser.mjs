@@ -62,7 +62,8 @@ try{
  }
  const listedId='2398592a-cb8d-4c43-b2b7-bb070754d5cf', forbiddenId='39b5abdd-744e-44cf-afb5-027a14cabf7e'
  const path=origin+'/admin/management/documents'
- for(const [locale,[title,unavailable]] of Object.entries(copies))for(const mobile of [false,true]){
+ const profiles=Object.entries(copies).flatMap(([locale,[title,unavailable]])=>[false,true].map(mobile=>({locale,title,unavailable,mobile})))
+ const runProfile=async({locale,title,unavailable,mobile})=>{
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -197,7 +198,7 @@ try{
      assert.equal(writes,0)
      console.log('PASS ticket CSV same-portal retry',target,locale,mobile?'mobile':'desktop')
     }
-    continue
+    return
    }
    if(salesOnly){
     const [unknown,retry,saved]=salesCopy[locale]
@@ -224,7 +225,7 @@ try{
       assert.equal(await file.isDisabled(),true)
       assert.equal(await section.getByRole('alert').count(),0)
       console.log('Reproduced ticket import frozen after response loss',target,locale,mobile?'mobile':'desktop')
-      continue
+      return
      }
      const warning=section.getByRole('alert').filter({hasText:unknown})
      await warning.waitFor()
@@ -248,9 +249,9 @@ try{
      console.log('PASS ticket import deadline and exact manual retry',target,locale,mobile?'mobile':'desktop')
     }
     await salesEvidence?.finish(page)
-    continue
+    return
    }
-   if(catalogueOnly)continue
+   if(catalogueOnly)return
    const opened=path+'?event='+eventId.toUpperCase()
    await page.goto(opened,{waitUntil:'domcontentloaded'})
    await panel.waitFor()
@@ -302,5 +303,12 @@ try{
    console.log('PASS Admin exact and denied document events, event selector and ticket CSV preview:',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
+ // Each profile owns its browser context, cookies, routes and request log.
+ // Keep shared diagnostic evidence in one lane for deterministic receipts.
+ const workerCount=salesEvidence||process.env.UPT_TICKET_FIXTURE_SERIAL==='1'?1:2
+ let next=0
+ await Promise.all(Array.from({length:workerCount},async()=>{
+  while(next<profiles.length)await runProfile(profiles[next++])
+ }))
  salesEvidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
