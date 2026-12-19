@@ -161,6 +161,8 @@ const targeted=[
   fixtureEnv:{UPT_ARTIST_OPTIONS_ONLY:'1'}},
  {id:'invoice-register-stalled-read',file:'modern/tests/qa-invoice-register-recovery-browser.mjs',portGroup:null,
   fixtureEnv:{UPT_INVOICE_REGISTER_STALL_ONLY:'1'}},
+ {id:'office-payment-summary-recovery',file:'modern/tests/qa-banking-provider-report-recovery-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_BANK_PAYMENT_SUMMARY_ONLY:'1'}},
  {id:'office-admin-ai-access-recovery',file:'modern/tests/qa-booking-proposal-recovery-browser.mjs',portGroup:null,
   fixtureEnv:{UPT_OFFICE_ADMIN_AI_ACCESS_ONLY:'1'}},
  {id:'office-work-queue-stalled-reads',file:'modern/tests/qa-office-work-queue-browser.mjs',portGroup:'55414',

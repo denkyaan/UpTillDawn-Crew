@@ -43,6 +43,7 @@ const labelCopy={
  de:['Eventnamen sind nicht verfügbar.','Eventnamen neu laden'],
 }
 const oldMappedName='Fixture older mapped event'
+const paymentSummaryOnly=process.env.UPT_BANK_PAYMENT_SUMMARY_ONLY==='1'
 const bankCsvOnly=process.env.UPT_BANK_CSV_RECOVERY_ONLY==='1'
 const bankCsvCopy={
  nl:['Bankafschriften en factuurafstemming','Banktransacties importeren','Het CSV-bestand kon niet worden gelezen. Selecteer het opnieuw.','Opslaan niet bevestigd. Vernieuw de gegevens voor je opnieuw probeert.','Gegevens vernieuwen'],
@@ -89,6 +90,10 @@ try{
      return new Promise(resolve=>{window.finishHeldBankCsv=()=>fileText.call(this).then(resolve)})
     }
    })
+   if(paymentSummaryOnly)await page.addInitScript(()=>{
+    const real=window.setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...args)=>real(fn,ms===3250?650:ms,...args)
+   })
    if(pontoOnly)await page.addInitScript(()=>{
     const real=window.setTimeout.bind(window)
     window.setTimeout=(fn,ms,...args)=>real(fn,ms===12000?1250:ms,...args)
@@ -96,6 +101,7 @@ try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let changes=0,mode='ready',reportReads=0,settlementReads=0,eventLabelReads=0,labelFailure=false
+   let paymentFault='', paymentReads={payments:0,reminders:0}
    let pontoMode='held',pontoReads=0,bankWrites=0,bankReads=0
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
@@ -145,6 +151,15 @@ try{
      if(labelFailure)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
      return r.fulfill({status:200,json:[{id:previousEventId,name:oldMappedName}],headers})
     }
+    const paymentSource=key==='admin_financial_payments'?'payments':key==='admin_payment_reminders'?'reminders':null
+    if(paymentSummaryOnly&&paymentSource){
+     paymentReads[paymentSource]++
+     if(paymentFault==='stalled-'+paymentSource)return
+     if(paymentFault==='malformed-'+paymentSource)return r.fulfill({headers,json:[{id:bankId}]})
+     const sample=paymentSource==='payments'?{id:bankId,document_id:eventId,amount:42.17,paid_on:'2026-03-01'}:
+      {id:bankId,document_id:eventId,status:'draft',reminder_number:1,subject:'Synthetic reminder',recipient_email:'fixture@example.invalid',created_at:'2026-03-01T10:00:00Z'}
+     return r.fulfill({headers,json:paymentFault==='empty'?[]:[sample]})
+    }
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'||key==='upt_can_manage_administration'||pontoOnly&&key==='upt_can_manage_integrations'?true:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
@@ -161,6 +176,34 @@ try{
     const before=reportReads
     const target=origin+path+'?fixture=finance'
     await evidence?.start(page)
+    if(paymentSummaryOnly){
+     const retryText={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}[locale]
+     const panel=page.locator('[data-qa-control="office-payment-summary"]')
+     const recovery=panel.locator('[data-qa-control="work-queue-summary-retry"]')
+     const alert=recovery.getByRole('alert')
+     const value=name=>panel.locator('[data-payment-summary-count="'+name+'"]')
+     for(const source of ['payments','reminders'])for(const defect of ['stalled','malformed']){
+      const other=source==='payments'?'reminders':'payments'
+      paymentFault=defect+'-'+source
+      paymentReads={payments:0,reminders:0}
+      await page.goto(target,{waitUntil:'domcontentloaded'})
+      await alert.waitFor({timeout:5000})
+      assert.equal(await value(source).textContent(),'—')
+      assert.equal(await value(other).textContent(),'1')
+      assert.deepEqual(paymentReads,{payments:1,reminders:1})
+      const link=recovery.getByRole('link',{name:retryText,exact:true})
+      paymentFault='empty'
+      await (mobile?link.tap():link.click())
+      await value(source).filter({hasText:/^0$/}).waitFor()
+      assert.equal(await value(other).textContent(),'0')
+      assert.equal(await alert.count(),0)
+      assert.equal(page.url(),target)
+      assert.equal(changes,0)
+      console.log('PASS payment register preserves independent results',defect,source,path,locale,mobile?'mobile':'desktop')
+     }
+     await evidence?.finish(page)
+     continue
+    }
     if(bankCsvOnly){
      const [title,save,readAgain,needsRefresh,refresh]=bankCsvCopy[locale]
      const panel=page.getByRole('region',{name:title,exact:true})
