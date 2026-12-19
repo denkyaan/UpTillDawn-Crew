@@ -264,13 +264,17 @@ export default async function AdministrationModulePage({params,searchParams,admi
  const inventoryPage=typeof requestedPage==="string"&&/^[1-9][0-9]{0,3}$/.test(requestedPage)&&Number.isSafeInteger(parsedPage)?parsedPage:1
  const inventoryPageSize=100
  const inventoryStart=(inventoryPage-1)*inventoryPageSize
- const inventoryFilterEvents=slug==="inventory"?await readCompleteRowPages((from,to)=>
-  supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to),
-  event=>event?.id).catch(()=>null):null
+ const inventoryFilterEvents=slug==="inventory"?await withRequestDeadline(4_000,signal=>readCompleteRowPages((from,to)=>
+  supabase.from("events").select("id,name",{count:"exact"}).order("start_at",{ascending:false,nullsFirst:false}).order("id").range(from,to).retry(false).abortSignal(signal),
+  event=>typeof event?.name==="string"?event.id:null,"inventory_events_unavailable",signal)).catch(()=>null):null
  const candidateEvent=slug==="inventory"&&typeof requestedEvent==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEvent)?requestedEvent.toLowerCase():null
  const listedEvent=candidateEvent?inventoryFilterEvents?.find(event=>event.id===candidateEvent):null
- const olderEvent=candidateEvent&&!listedEvent?await supabase.from("events").select("id,name").eq("id",candidateEvent).maybeSingle():null
- const confirmedInventoryEvent=listedEvent??(!olderEvent?.error&&olderEvent?.data?.id===candidateEvent?olderEvent.data:null)
+ const olderEvent=candidateEvent&&!listedEvent?await withRequestDeadline(2_500,signal=>
+  supabase.from("events").select("id,name").eq("id",candidateEvent).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null):null
+ const olderEventUnavailable=Boolean(candidateEvent&&!listedEvent&&(
+  !olderEvent||olderEvent.error||olderEvent.data!==null&&(olderEvent.data.id!==candidateEvent||typeof olderEvent.data.name!=="string")
+ ))
+ const confirmedInventoryEvent=listedEvent??(!olderEventUnavailable&&olderEvent?.data?.id===candidateEvent?olderEvent.data:null)
  const selectedEvent=confirmedInventoryEvent?.id??null
  const inventoryPath=adminTool?"/admin/management/inventory":"/portals/administration/modules/inventory"
  const inventoryScopeUnavailable=slug==="inventory"&&Boolean(requestedEvent)&&!selectedEvent
@@ -280,7 +284,7 @@ export default async function AdministrationModulePage({params,searchParams,admi
  // The discrepancy totals are supplemental; start the bounded request
  // before the items read so a failed summary cannot prevent that read.
  const inventorySummaryRequest=slug==="inventory"&&!inventoryScopeUnavailable
-  ? withRequestDeadline(7000,signal=>supabase.rpc("upt_administration_inventory_discrepancy_summary",selectedEvent?{p_event:selectedEvent}:{},{get:true}).abortSignal(signal)).catch(()=>null)
+  ? withRequestDeadline(7000,signal=>supabase.rpc("upt_administration_inventory_discrepancy_summary",selectedEvent?{p_event:selectedEvent}:{},{get:true}).retry(false).abortSignal(signal)).catch(()=>null)
   : null
  // Both registers are scoped to this signed request, but financial data
  // does not decide which event paperwork the operator can open.
@@ -646,12 +650,12 @@ export default async function AdministrationModulePage({params,searchParams,admi
     {(current.realIsAdmin||current.isOwner)&&<Link prefetch={false} href={adminTool?"/admin/management/promotion-discipline":"/portals/administration/promotion-discipline"} className="rounded-lg border px-4 py-2 text-sm font-semibold hover:border-violet-400">{({nl:"Strikes en blokkeringen",fr:"Avertissements et blocages",en:"Strikes and restrictions",de:"Verwarnungen und Sperren"} as const)[locale]}</Link>}
    </div>
   </section>}
-  {inventoryScopeUnavailable&&!olderEvent?.error&&<p role="status" data-inventory-scope-unavailable="true" className="rounded-xl border p-4 text-sm">
+  {inventoryScopeUnavailable&&!olderEventUnavailable&&<p role="status" data-inventory-scope-unavailable="true" className="rounded-xl border p-4 text-sm">
    {({nl:"Dit evenement is niet beschikbaar. Kies een ander evenement of open alle materialen.",fr:"Cet événement n’est pas disponible. Choisissez un autre événement ou ouvrez tous les articles.",en:"This event is unavailable. Choose another event or open all items.",de:"Diese Veranstaltung ist nicht verfügbar. Wähle eine andere Veranstaltung oder öffne alle Artikel."} as const)[locale]}
   </p>}
   {slug==="inventory"&&<section className="rounded-2xl border bg-card p-5" data-no-translate>
    <h2 className="text-lg font-semibold">{({nl:"Filter op evenement",fr:"Filtrer par événement",en:"Filter by event",de:"Nach Veranstaltung filtern"} as const)[locale]}</h2>
-   {(inventoryFilterEvents===null||olderEvent?.error)&&<EventChoiceReadFailure locale={locale}/>}
+   {(inventoryFilterEvents===null||olderEventUnavailable)&&<EventChoiceReadFailure locale={locale}/>}
    {useInventoryPicker&&inventoryFilterEvents&&<form method="get" action={inventoryPath} data-inventory-event-picker className="mt-3 flex flex-wrap items-end gap-3">
     <label className="grid flex-1 gap-1 text-sm">{inventoryPickerCopy[0]}
      <select name="event" defaultValue={selectedEvent??""} required className="rounded-lg border bg-background p-2">
