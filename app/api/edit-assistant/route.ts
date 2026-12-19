@@ -138,10 +138,8 @@ export async function POST(request:Request){
   try{
     const {env}=getCloudflareContext()
     ai=(env as {AI?:WorkersAiBinding}).AI
-  }catch(error){
-    console.error("[Edit assistant] Cloudflare context unavailable",{
-      message:error instanceof Error?error.message:"unknown",
-    })
+  }catch{
+    console.error("[Edit assistant] Cloudflare context unavailable")
   }
 
   if(!ai){
@@ -200,8 +198,9 @@ export async function POST(request:Request){
   }catch(error){
     if(error instanceof MakerProposalWaitError)return Response.json({error:error.message},{status:error.status,headers:{"Cache-Control":"no-store"}})
     const message=error instanceof Error?error.message:"unknown"
-    console.error("[Edit assistant] Workers AI request failed",{message})
     const quota=/neuron|quota|limit|capacity|429|3040/i.test(message)
+    // Provider errors can echo the proposal or upstream configuration.
+    console.error("[Edit assistant] Workers AI request failed",{reason:quota?"capacity":"unavailable"})
     return Response.json({
       error:quota
         ?"De gratis AI-daglimiet of capaciteit is tijdelijk bereikt. Probeer later opnieuw; de gratis limiet wordt dagelijks vernieuwd."

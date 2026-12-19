@@ -103,3 +103,36 @@ test('cooldown honors both provider timers without affecting a different credent
  assert.equal(requests.length,1)
  assert.equal((await godGitHubRequest('fixture-independent-key',async()=>Response.json({ok:true}))).status,200)
 })
+
+for(const [description,limit,advertised,abort,status] of [
+ ['oversized declared body',32,'33',false,413],
+ ['already cancelled read with a valid size',32,'32',true,503],
+])test('Maker stops reading an '+description+' even if stream disposal never settles',async()=>{
+ const stopped=new AbortController()
+ if(abort)stopped.abort()
+ let pulled=0,discarded=0
+ const stream=new ReadableStream({
+  pull(){pulled++},
+  cancel(){discarded++;return new Promise(()=>{})},
+ },{highWaterMark:0})
+ const response=new Response(stream,{status:200,headers:{'content-length':advertised}})
+ let timer
+ try{
+  await assert.rejects(Promise.race([
+   godBoundedJson(response,limit,stopped.signal),
+   new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Body disposal blocked the UI')),100)}),
+  ]),{status,providerStatus:200})
+  assert.equal(pulled,0)
+  assert.equal(discarded,1)
+ }finally{clearTimeout(timer)}
+})
+
+test('Maker validates streamed GitHub JSON even when no length is available',async()=>{
+ const body='{"ok":true}',encoded=new TextEncoder().encode(body)
+ const read=items=>new Response(new ReadableStream({
+  start(stream){for(const value of items)stream.enqueue(value);stream.close()},
+ }))
+ assert.deepEqual(await godBoundedJson(read([encoded.subarray(0,5),encoded.subarray(5)]),encoded.length),{ok:true})
+ await assert.rejects(godBoundedJson(read([encoded.subarray(0,5),encoded.subarray(5)]),encoded.length-1),{status:413})
+ await assert.rejects(godBoundedJson(read([Uint8Array.of(0xff)]),64),{status:502})
+})

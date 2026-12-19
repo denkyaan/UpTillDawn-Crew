@@ -6,7 +6,7 @@ import {awaitMakerProposal,MakerProposalWaitError} from '../lib/maker-proposal-w
 const files=['../app/api/god/code-assistant/route.ts','../app/api/edit-assistant/route.ts']
  .map(path=>new URL(path,import.meta.url).href)
 const stubs={
- '@opennextjs/cloudflare':'export const getCloudflareContext=()=>({env:{AI:globalThis.proposalFixture.ai}})',
+ '@opennextjs/cloudflare':'export const getCloudflareContext=()=>{if(globalThis.proposalFixture.contextError)throw globalThis.proposalFixture.contextError;return {env:{AI:globalThis.proposalFixture.ai}}}',
  'next/headers':'export const cookies=async()=>({get:()=>globalThis.proposalFixture.session?{value:globalThis.proposalFixture.session}:undefined})',
  '@/lib/supabase/crew-server':'export const createClient=async()=>globalThis.proposalFixture.client',
  '@/lib/god-studio-server':`
@@ -154,4 +154,22 @@ test('editor releases an unfinished JSON proposal on disconnect without starting
  assert.equal(response.status,400)
  assert.equal(cancelled,true)
  assert.deepEqual(calls,['upt_current_is_owner'])
+})
+
+for(const [kind,cause,status] of [
+ ['provider boot',new Error('synthetic-private-marker Cloudflare context unavailable'),503],
+ ['provider quota',new Error('synthetic-private-marker quota'),429],
+ ['non-error provider rejection',{details:'synthetic-private-marker'},502],
+])test('Original editor returns a safe '+kind+' status without logging private provider messages',async t=>{
+ const logs=[]
+ t.mock.method(console,'error',(...args)=>logs.push(args))
+ setup({run:async()=>{throw cause}})
+ t.after(()=>delete globalThis.proposalFixture)
+ if(status===503)globalThis.proposalFixture.contextError=cause
+ const response=await routes[1].POST(request(1))
+ assert.equal(response.status,status)
+ assert.equal(logs.length,1)
+ assert.match(JSON.stringify(logs),/Edit assistant/)
+ assert.doesNotMatch(JSON.stringify(logs),/synthetic-private-marker/)
+ assert.doesNotMatch(await response.text(),/synthetic-private-marker/)
 })
