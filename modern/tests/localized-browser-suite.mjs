@@ -132,11 +132,24 @@ const portGroups={
   'qa-register-event-scope-browser.mjs':'55320',
   'qa-office-overview-retry-browser.mjs':'55415',
   'qa-office-document-scope-browser.mjs':'55415',
+  'qa-notification-inbox-recovery-browser.mjs':'55441',
   'qa-admin-artist-workspace-browser.mjs':'55431',
   'qa-administration-older-draft-browser.mjs':'55431',
 }
 const key=file=>file.split('/').at(-1)
-export const localizedBrowserSuites=Object.freeze(files.map(file=>Object.freeze({id:key(file),file,portGroup:portGroups[key(file)]??null})))
+const notificationFixture='modern/tests/qa-notification-inbox-recovery-browser.mjs'
+const targeted=[
+ {id:'notification-single-read-staff-and-promotion',file:notificationFixture,portGroup:'55441',
+  fixtureEnv:{UPT_INBOX_SINGLE_READ:'1',UPT_INBOX_ADMINISTRATION:'0'}},
+ {id:'notification-single-read-administration',file:notificationFixture,portGroup:'55443',
+  fixtureEnv:{UPT_INBOX_SINGLE_READ:'1',UPT_INBOX_ADMINISTRATION:'1'}},
+ {id:'god-proposal-source-recovery',file:'modern/tests/qa-god-linked-proposal-recovery-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_GOD_PROPOSAL_SOURCE_RECOVERY:'1'}},
+]
+export const localizedBrowserSuites=Object.freeze([
+ ...files.map(file=>({id:key(file),file,portGroup:portGroups[key(file)]??null})),
+ ...targeted.map(suite=>({...suite,fixtureEnv:Object.freeze(suite.fixtureEnv)})),
+].map(suite=>Object.freeze(suite)))
 const salesId='qa-sales-filter-retry-browser.mjs'
 const documentId='qa-office-document-scope-browser.mjs'
 export const localizedSalesLocales=Object.freeze(['nl','en','fr','de'])
@@ -209,7 +222,7 @@ const suiteTimeout=suite=>suite.id==='qa-office-event-dossier-browser.mjs'?660_0
 export function executeSuite(suite,timeoutMs=suiteTimeout(suite)){
  return new Promise(resolve=>{
   let stderr='',stdout='',timedOut=false,forceStop
-  const env={...process.env}
+  const env={...process.env,...suite.fixtureEnv}
   if(suite.parentId===salesId){
    delete env.UPT_SALES_EXPORT_BROWSER_ONLY
    env.UPT_SALES_SCOPE_BROWSER_LOCALE=suite.locale

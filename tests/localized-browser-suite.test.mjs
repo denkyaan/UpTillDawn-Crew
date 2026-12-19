@@ -88,3 +88,25 @@ test('an actually hung child cannot block the browser test queue',async()=>{
   assert.deepEqual(result.map(({id,status})=>[id,status]),[['next','pass'],['wait','timeout']])
  }finally{await rm(folder,{recursive:true,force:true})}
 })
+
+test('notification and Maker recovery are automatically checked with their exact fixture scope',async()=>{
+ const byId=new Map(localizedBrowserSuites.map(suite=>[suite.id,suite]))
+ const everyday=byId.get('qa-notification-inbox-recovery-browser.mjs')
+ const staff=byId.get('notification-single-read-staff-and-promotion')
+ const office=byId.get('notification-single-read-administration')
+ const maker=byId.get('god-proposal-source-recovery')
+ assert.equal(staff.file,everyday.file)
+ assert.equal(office.file,everyday.file)
+ assert.equal(staff.portGroup,everyday.portGroup)
+ assert.notEqual(staff.portGroup,office.portGroup)
+ assert.deepEqual(staff.fixtureEnv,{UPT_INBOX_SINGLE_READ:'1',UPT_INBOX_ADMINISTRATION:'0'})
+ assert.deepEqual(office.fixtureEnv,{UPT_INBOX_SINGLE_READ:'1',UPT_INBOX_ADMINISTRATION:'1'})
+ assert.equal(maker.file,'modern/tests/qa-god-linked-proposal-recovery-browser.mjs')
+ assert.equal(maker.fixtureEnv.UPT_GOD_PROPOSAL_SOURCE_RECOVERY,'1')
+ const folder=await mkdtemp(join(tmpdir(),'upt-targeted-browser-proof-'))
+ try{
+  const file=join(folder,'fixture.mjs')
+  await writeFile(file,"if(process.env.UPT_INBOX_SINGLE_READ!=='1'||process.env.UPT_INBOX_ADMINISTRATION!=='1')process.exit(1);")
+  assert.equal(await executeSuite({...office,file},10_000),'pass')
+ }finally{await rm(folder,{recursive:true,force:true})}
+})
