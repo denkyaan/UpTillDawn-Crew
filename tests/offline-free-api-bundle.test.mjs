@@ -87,7 +87,7 @@ test("briefing import is browser-local and legacy paid fallback is explicitly di
  const client=read("components/crew/briefing-analysis-fields.tsx")
  const engine=read("lib/briefing-local-import.ts")
  const legacy=read("app/api/briefing-analyze/route.ts")
- assert.match(client,/importBriefingLocally\(file,locale\)/)
+ assert.match(client,/importBriefingLocally\(file,locale,current\.signal\)/)
  assert.doesNotMatch(client,/fetch\(['"]\/api\/briefing-(?:analyze|extract-media)/)
  assert.doesNotMatch(engine,/fetch\(|api\.openai\.com|api\.cloudmersive\.com/)
  assert.match(legacy,/UPT_ENABLE_EXTERNAL_BRIEFING_AI!=="true"/)

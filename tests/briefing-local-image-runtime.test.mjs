@@ -63,7 +63,7 @@ test('image briefing imports downsize recognized formats and send the PNG to the
    assert.equal(source.name,encodedName)
    assert.notEqual(source,original)
    assert.equal(selected,language)
-   assert.deepEqual(limits,{maxBytes:20*1024*1024})
+   assert.deepEqual(limits,{maxBytes:20*1024*1024,signal:undefined})
    assert.deepEqual([canvas.width,canvas.height],[0,0])
   })
  }
@@ -174,4 +174,18 @@ test('a late image header cannot start image decoding or OCR after a cancelled b
  const retry=file('crew.png','image/png',png)
  assert.equal((await importBriefingLocally(retry,'nl')).title,'Fixture briefing')
  assert.deepEqual(calls.filter(([kind])=>kind==='decode'),[['decode',retry]])
+})
+
+test('cancelling an image import releases a late decoder result without starting OCR',async t=>{
+ const {calls,bitmap}=browserFixture(t)
+ const started=Promise.withResolvers(),pending=Promise.withResolvers()
+ t.mock.method(globalThis,'createImageBitmap',()=>{started.resolve();return pending.promise})
+ const controller=new AbortController()
+ const run=importBriefingLocally(file('crew.jpg','image/jpeg',jpeg),'en',controller.signal)
+ await started.promise
+ controller.abort()
+ await assert.rejects(run,{name:'AbortError'})
+ pending.resolve(bitmap)
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(calls,[['close']])
 })

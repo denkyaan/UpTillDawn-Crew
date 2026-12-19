@@ -55,6 +55,7 @@ const copy={
  de:['Diese Datei erneut lesen','Text zu lang','Importierte Anhänge entfernen (Text behalten)','Zu viele Anhänge'],
 }
 const timeouts={nl:"Het lezen duurt te lang",fr:"La lecture prend trop de temps",en:"Reading is taking too long",de:"Das Lesen dauert zu lange"}
+const cancelCopy={nl:'Import annuleren',fr:'Annuler l’importation',en:'Cancel import',de:'Import abbrechen'}
 const preserveCopy={
  nl:'Je wijzigingen zijn behouden.',
  fr:'Vos modifications ont été conservées.',
@@ -87,8 +88,12 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
   b.onResolve({filter:/^\.\/administration\/local-document-ocr\.ts$/},()=>({path:'ocr-fixture',namespace:'stub'}))
   b.onLoad({filter:/.*/,namespace:'stub'},()=>({loader:'js',contents:`
    export function isSupportedLocalOcrLanguage(){return true}
-   export async function recognizeLocally(file){
+   export async function recognizeLocally(file,_language,_progress,_isCancelled,options){
     window.ocr.push(file.name)
+    if(file.name==='cancel-briefing.pdf')return await new Promise(resolve=>{
+     window.cancelSignal=options.signal
+     window.finishCancelled=()=>resolve({text:'Cancelled title\\nCancelled draft'})
+    })
     if(file.name==='slow-briefing.pdf')return await new Promise(resolve=>{window.finishBriefing=()=>resolve({text:'Stale title\\nStale draft'})})
     if(window.ocr.length===1)throw new Error('Temporary OCR error')
     return {text:'Imported title\\n'+('Instructions. '.repeat(1550))}
@@ -191,6 +196,7 @@ try{
    const scan={...manual,buffer:Buffer.from(browserPng,'base64')}
    await page.evaluate(()=>{
     const schedule=window.setTimeout.bind(window)
+    window.fixtureSchedule=schedule
     window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===15_000?50:ms,...args)
     window.fixtureDecoder=window.createImageBitmap
     window.fixtureEncoder=HTMLCanvasElement.prototype.toBlob
@@ -209,7 +215,10 @@ try{
     assert.equal(await body.inputValue(),'Office title')
     assert.deepEqual(await page.evaluate(()=>window.ocr),['original.pdf','original.pdf'])
    }
-   await page.evaluate(()=>{HTMLCanvasElement.prototype.toBlob=window.fixtureEncoder})
+   await page.evaluate(()=>{
+    HTMLCanvasElement.prototype.toBlob=window.fixtureEncoder
+    window.setTimeout=window.fixtureSchedule
+   })
    await (mobile?button.tap():button.click())
    await page.waitForFunction(()=>window.ocr.length===3)
    await alert.waitFor()
@@ -240,6 +249,17 @@ try{
    await page.evaluate(()=>window.finishBriefing())
    await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Stale title')
    assert.equal(await body.inputValue(),'Stale title\nStale draft','explicit retry can apply an unchanged draft')
+   await input.setInputFiles({name:'cancel-briefing.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7')})
+   await page.waitForFunction(()=>typeof window.finishCancelled==='function')
+   const cancel=page.getByRole('button',{name:cancelCopy[locale],exact:true})
+   await (mobile?cancel.tap():cancel.click())
+   assert.equal(await page.evaluate(()=>window.cancelSignal.aborted),true)
+   assert.equal(await input.isEnabled(),true)
+   assert.equal(await input.inputValue(),'')
+   await input.setInputFiles({name:'replacement.txt',mimeType:'text/plain',buffer:Buffer.from('New operations title\nNew briefing')})
+   await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='New operations title')
+   await page.evaluate(()=>window.finishCancelled())
+   assert.equal(await body.inputValue(),'New operations title\nNew briefing')
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,decoderAndEncoderTimeoutRetry:true,externalRequests:0}))

@@ -167,7 +167,7 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
  }
  return {text,images}
 }
-function imageAsBoundedPng(file:File){return withRequestDeadline(15_000,signal=>convertBriefingImage(file,signal))}
+function imageAsBoundedPng(file:File,parent?:AbortSignal){return withRequestDeadline(15_000,signal=>convertBriefingImage(file,signal),parent)}
 async function convertBriefingImage(file:File,signal:AbortSignal){
  const head=new Uint8Array(await file.slice(0,12).arrayBuffer())
  const ext=file.name.toLowerCase().split(".").pop()
@@ -212,27 +212,29 @@ export function briefingDraftFromText(raw:string,filename:string):Pick<BriefingI
  const title=first.length>3&&first.length<=120?first:(fallback||"Crewbriefing")
  return {title,instructions:text}
 }
-export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de"):Promise<BriefingImportResult>{
+export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de",signal?:AbortSignal):Promise<BriefingImportResult>{
+ signal?.throwIfAborted()
  if(!file||file.size<1||file.size>MAX_FILE)throw Error("Briefing must be 20 MB or smaller")
  let text=""
  let images:File[]=[]
  if(officeTypes[file.type]){
-  const result=await withRequestDeadline(15_000,signal=>officeTextAndImages(file,signal))
+  const result=await withRequestDeadline(15_000,deadline=>officeTextAndImages(file,deadline),signal)
   text=result.text;images=result.images
  }else if(file.type==="text/plain"||file.type==="text/csv"){
   if(!/\.(txt|csv)$/i.test(file.name))throw Error("Invalid text extension")
-  text=await withRequestDeadline(15_000,async signal=>{
+  text=await withRequestDeadline(15_000,async deadline=>{
    const bytes=new Uint8Array(await file.arrayBuffer())
-   signal.throwIfAborted()
+   deadline.throwIfAborted()
    if(bytes.subarray(0,512).includes(0))throw Error("Invalid text file")
    return validUtf8(bytes)
-  })
+  },signal)
  }else if(["application/pdf","image/png","image/jpeg","image/webp"].includes(file.type)){
   // Cap decoded image memory on mobile for JPEG/PNG/WebP, not just upload bytes.
-  const source=file.type==="application/pdf"?file:await imageAsBoundedPng(file)
-  const result=await recognizeLocally(source,langs[locale],undefined,undefined,{maxBytes:MAX_FILE})
+  const source=file.type==="application/pdf"?file:await imageAsBoundedPng(file,signal)
+  const result=await recognizeLocally(source,langs[locale],undefined,undefined,{maxBytes:MAX_FILE,signal})
   text=result.text
  }else throw Error("Unsupported briefing document")
+ signal?.throwIfAborted()
  const draft=briefingDraftFromText(text,file.name)
  if(!draft.instructions)throw Error("No readable briefing text found")
  return {...draft,images}
