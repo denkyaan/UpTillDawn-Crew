@@ -6,7 +6,9 @@ type Result={data:unknown;error:unknown}
 export async function exportSellerNames(
  transactions:readonly Record<string,unknown>[],
  read:(ids:string[])=>PromiseLike<Result>,
+ signal:AbortSignal,
 ):Promise<Map<string,string>>{
+ signal.throwIfAborted()
  const ids=[...new Set(transactions.flatMap(({seller_id:id})=>{
   if(id==null)return []
   if(typeof id!=='string'||!uuid.test(id))throw Error('sales_sellers_unavailable')
@@ -21,6 +23,7 @@ export async function exportSellerNames(
    const requested=next.slice(index*size,(index+1)*size)
    return {allowed:new Set(requested),...await read(requested)}
   }))
+  signal.throwIfAborted()
   for(const {data,error,allowed} of batches){
    if(error||!Array.isArray(data))throw Error('sales_sellers_unavailable')
    for(const row of data){

@@ -53,9 +53,11 @@ function fixture(mode){
   if(name.endsWith('upt_audit_export')){calls.push({name});if(mode==='stall-audit')await hold(options);return send(mode==='audit-error'?{message:'Unconfirmed'}:null,mode==='audit-error'?403:200)}
   const offset=Number(url.searchParams.get('offset')??0),limit=Number(url.searchParams.get('limit')??1000)
   calls.push({name,offset,order:url.searchParams.get('order'),select:url.searchParams.get('select'),count:h.get('prefer')})
-  if(name==='work_sessions'&&mode==='stall-read')await hold(options)
+  if(name==='work_sessions'&&mode==='stall-read'&&offset===0)await hold(options)
   if(name==='profiles'&&mode==='good')return send({message:'profiles closed',code:'42501'},403)
-  const rows=tables[name]??[]
+  const rows=name==='work_sessions'&&mode==='stall-read'
+   ?Array.from({length:501},(_,index)=>({...tables.work_sessions[0],id:'fixture-'+index}))
+   :tables[name]??[]
   let values=rows.slice(offset,offset+limit),count=rows.length
   if(name==='work_sessions'&&mode==='short')values=[]
   if(name==='work_sessions'&&mode==='inverted-shift')values=values.map(row=>({...row,ended_at:'2026-12-05T11:00:00Z'}))
@@ -142,12 +144,14 @@ for(const runtime of ['Main','Next'])for(const [mode,trigger] of [['stall-read',
   const endedWithoutNetwork=settled
   release()
   const response=await pending
+  await new Promise(setImmediate)
   assert.equal(endedWithoutNetwork,true)
   assert.equal(querySignal?.aborted,true)
   assert.equal(response.status,503)
   assert.equal(response.headers.get('content-disposition'),null)
   assert.equal(response.headers.get('cache-control'),'private, no-store')
   assert.equal(calls.filter(c=>c.name==='rpc/upt_audit_export').length,mode==='stall-audit'?1:0)
+  if(mode==='stall-read')assert.deepEqual(calls.filter(c=>c.name==='work_sessions').map(c=>c.offset),[0])
   assert.equal(calls.filter(c=>c.name==='work_sessions').length,1)
   if(runtime==='Main'&&mode==='stall-read')assert.equal(calls.some(c=>c.name==='events'),false)
  })

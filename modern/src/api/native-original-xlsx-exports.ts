@@ -89,7 +89,7 @@ async function salesXlsx(db:SupabaseClient,request:Request,userId:string,signal:
   const calculated=legacySalesCloseout(transactions,cash,eventId,workplaceId)
   if(evt.data.id!==eventId||!calculated)throw Error("data_unavailable")
   signal.throwIfAborted()
-  staff=await exportSellerNames(transactions,ids=>db.rpc("upt_admin_personnel_details_v2").select("id,full_name").in("id",ids).retry(false).abortSignal(signal))
+  staff=await exportSellerNames(transactions,ids=>db.rpc("upt_admin_personnel_details_v2").select("id,full_name").in("id",ids).retry(false).abortSignal(signal),signal)
   closeout=calculated;event=evt.data as Row;tx=transactions;workplaces=posts
  }catch{return fail("Salesexport kon niet volledig worden geladen.",503)}
  const names=new Map(workplaces.map(row=>[str(row.id),str(row.name)]))
@@ -166,7 +166,7 @@ export async function nativeWorkSessionsXlsx(db:SupabaseClient,userId:string,par
 async function workSessionsXlsx(db:SupabaseClient,userId:string,signal:AbortSignal){
  const accessFailure=await exportAccessFailure(db,userId,signal)
  if(accessFailure)return accessFailure
- const read=hoursExportReader(),tables=new Map<string,Row[]>()
+ const read=hoursExportReader(signal),tables=new Map<string,Row[]>()
  try{
   // Three source reads concurrently: avoid launching 13 full-table
   // pagination chains at once on Cloudflare Free/Supabase shared resources.

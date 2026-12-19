@@ -78,7 +78,7 @@ async function exportSales(request:Request,signal:AbortSignal){
     return fail('Salesexport kon niet volledig worden geladen.',503)
   }
   signal.throwIfAborted()
-  const personName=await exportSellerNames(transactions,ids=>s.rpc('upt_admin_personnel_details_v2').select('id,full_name').in('id',ids).retry(false).abortSignal(signal)).catch(()=>null)
+  const personName=await exportSellerNames(transactions,ids=>s.rpc('upt_admin_personnel_details_v2').select('id,full_name').in('id',ids).retry(false).abortSignal(signal),signal).catch(()=>null)
   if(!personName)return fail('Salesexport kon niet volledig worden geladen.',503)
   const workplaceName=new Map(workplaces.map(row=>[row.id,row.name]))
   const sign=(tx:{transaction_type:string})=>tx.transaction_type==='refund'?-1:1

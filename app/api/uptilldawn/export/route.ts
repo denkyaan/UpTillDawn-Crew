@@ -48,7 +48,7 @@ async function exportHours(signal:AbortSignal){
   let tasks: Tables<'tasks'>[]
   let assignments: Tables<'task_assignments'>[]
 
-  const allPages = hoursExportReader()
+  const allPages = hoursExportReader(signal)
   try {
     ;[sessions, breaks, transitions, events, people, shifts, workplaces, leads, checkins, briefings, acks, tasks, assignments] = await Promise.all([
       allPages<Tables<'work_sessions'>>((from, to) => s.from('work_sessions').select('*',{count:'exact'}).order('started_at').order('id').range(from, to).retry(false).abortSignal(signal)),
