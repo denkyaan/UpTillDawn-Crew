@@ -125,9 +125,13 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   ])
   if(!scopedAssignments||scopedAssignments.error||!Array.isArray(scopedAssignments.data))
     return readRetry('scope',workReadFailure)
-  if(needsVerifiedShift&&(!verifiedSessionShift||verifiedSessionShift.error))
-    return readRetry('operations',workReadFailure)
-  const activeShift=sessionShift??verifiedSessionShift?.data
+  const verifiedShift=verifiedSessionShift?.data
+  if(needsVerifiedShift&&(!verifiedSessionShift||verifiedSessionShift.error!==null||
+    (verifiedShift!==null&&(verifiedShift?.id!==sessionShiftId||
+      verifiedShift?.event_id!==openSession?.event_id||verifiedShift?.user_id!==current.id||
+      typeof verifiedShift?.workplace_id!=='string'||!verifiedShift.workplace_id))))
+    return readRetry('driver-shift',workReadFailure)
+  const activeShift=sessionShift??verifiedShift
 
   const responsibleScope=scopedAssignments.data||[]
   const scopedWorkplaceIds=new Set([
@@ -404,7 +408,6 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     </div>}
     {alertsUnavailable&&readRetry('alerts','Operationele controles konden niet worden geladen. Probeer opnieuw.',true)}
     {summariesUnavailable&&readRetry('time-summary',summaryReadFailure,true)}
-    {verifiedSessionShift?.error&&readRetry('driver-shift',workReadFailure,true)}
     {(driverLoadFailed||assignmentsUnavailable)&&readRetry('driver-trip',driverTripRetryNotice,true)}
     {(pendingIns.hasMore||pendingOuts.hasMore)&&readRetry('review-limit',boundedReviews,true)}
     {isAdmin&&timeReviewsUnavailable&&readRetry('early-reviews',timeReviewRetryNotice,true)}

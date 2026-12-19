@@ -125,7 +125,8 @@ try{
       const q=loc.searchParams
       if(q.get('id')!=='eq.'+shift||q.get('user_id')!=='eq.'+uid||q.get('event_id')!=='eq.'+event)badScope++
       if(mode==='outage')return r.fulfill({status:503,json:{code:'PGRST000',message:'fixture unavailable'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
-      data=mode==='missing'?[]:[pastShift]
+      data=mode==='missing'?[]:mode==='foreign'?[{...pastShift,event_id:post}]:
+       mode==='malformed'?[{...pastShift,workplace_id:null}]:[pastShift]
      }
      return r.fulfill({status:200,json:data,headers:{...headers,'access-control-expose-headers':'Content-Range','content-range':Array.isArray(data)&&data.length?'0-'+(data.length-1)+'/'+data.length:'*/0'}})
     })
@@ -274,14 +275,17 @@ try{
     assert.equal(exactShiftQueries.length,1)
     assert.equal(badScope,0)
     assert.ok(driverReads>0)
-    mode='outage'
-    await page.reload()
     const warning=page.locator('[data-operations-read-retry="driver-shift"]')
-    await warning.waitFor()
-    assert.equal(await stopButton.count(),0)
-    mode='known'
-    await warning.getByRole('link',{name:retry[locale],exact:true}).click()
-    await stopButton.waitFor()
+    for(const observed of ['outage','foreign','malformed']){
+     mode=observed
+     await page.reload()
+     await warning.waitFor()
+     assert.equal(await stopButton.count(),0)
+     mode='known'
+     await warning.getByRole('link',{name:retry[locale],exact:true})[mobile?'tap':'click']()
+     await stopButton.waitFor()
+     assert.equal(page.url(),origin+'/operations')
+    }
     mode='missing'
     await page.reload()
     await page.getByRole('main').waitFor()
