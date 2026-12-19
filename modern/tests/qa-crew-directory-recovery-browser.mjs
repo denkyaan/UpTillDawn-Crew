@@ -27,6 +27,7 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(port,'127.0.0.1',r))
 const colleague={id:'f2ce260f-a0de-46ab-a168-ddc9ed585b53',full_name:'Crew fixture',approved:true,role:'staff',account_blocked:false,profile_photo_url:null}
+const deadlineOnly=process.env.UPT_CREW_READ_DEADLINE_ONLY==='1'
 const blockedColleague={...colleague,id:'f2ce260f-a0de-46ab-a168-ddc9ed585b54',full_name:'Blocked fixture',approved:false,account_blocked:true}
 const pendingColleague={...colleague,id:'f2ce260f-a0de-46ab-a168-ddc9ed585b55',full_name:'Pending fixture',approved:false,account_blocked:false}
 const blockLabels={
@@ -50,10 +51,16 @@ try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
   let stage='',isAdmin=false,writes=0,localActionAttempts=0
+  const requests=[]
+  if(deadlineOnly)await ctx.addInitScript(()=>{
+   const original=globalThis.setTimeout
+   globalThis.setTimeout=(fn,ms,...args)=>original(fn,ms===6500||ms===1200?220:ms,...args)
+  })
   await ctx.route('**/*',async r=>{
    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
-   if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')))writes++
+   const photoRequest=loc.pathname.includes('/storage/v1/object/sign/profile-photos')
+   if(!photoRequest&&!['GET','HEAD','OPTIONS'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')))writes++
    if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&stage==='receipt'){
     localActionAttempts++
     assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/personnel.ts#setPersonnelBlock')
@@ -62,11 +69,15 @@ try{
    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Retry-After','retry-after':'0'}
    if(method==='OPTIONS')return r.fulfill({status:204,headers})
+   if(stage==='stall:'+key||(stage==='stall:photo'&&photoRequest)){
+    requests.push(key)
+    return
+   }
    if(stage===key)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
    const json=key==='upt_current_session_context'?[isAdmin?{...profile,role:'admin',effective_role:'admin'}:profile]:loc.pathname==='/auth/v1/user'?actor:
     key==='upt_is_admin'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
-    key==='upt_admin_personnel_details_v2'?[colleague,blockedColleague,pendingColleague]:key==='upt_crew_directory'?[colleague]:[]
+    key==='upt_admin_personnel_details_v2'?[stage==='stall:photo'?{...colleague,profile_photo_url:'fixture.png'}:colleague,blockedColleague,pendingColleague]:key==='upt_crew_directory'?[colleague]:[]
    return r.fulfill({status:200,json,headers})
   })
   const page=await ctx.newPage();page.setDefaultTimeout(7500)
@@ -74,6 +85,38 @@ try{
   const [staffError,adminError,retryLabel,active,shiftsUnknown,tasksUnknown,portalsUnknown,shifts,tasks,reason]=words
   const retry=page.getByRole('link',{name:retryLabel,exact:true})
   const card=page.locator('article').filter({has:page.getByRole('heading',{name:colleague.full_name,exact:true})})
+  if(deadlineOnly){
+   for(const [key,text] of [['upt_crew_directory',staffError],['upt_admin_personnel_details_v2',adminError]]){
+    isAdmin=key==='upt_admin_personnel_details_v2'
+    stage='stall:'+key
+    await page.goto(url,{waitUntil:'domcontentloaded'})
+    await page.getByRole('alert').getByText(text,{exact:true}).waitFor({timeout:2600})
+    assert.equal(requests.filter(value=>value===key).length,1)
+    assert.equal(await card.count(),0)
+    stage=''
+    await (mobile?retry.tap():retry.click())
+    await card.waitFor()
+    assert.equal(page.url(),url)
+   }
+   for(const [key,text] of [['shifts',shiftsUnknown],['task_assignments',tasksUnknown],['portal_role_assignments',portalsUnknown]]){
+    stage='stall:'+key
+    await page.goto(url,{waitUntil:'domcontentloaded'})
+    await card.waitFor({timeout:2600})
+    await page.getByRole('status').getByText(text,{exact:true}).waitFor()
+    assert.equal(requests.filter(value=>value===key).length,1)
+    assert.equal(await page.getByText('1 '+active,{exact:true}).count(),1)
+   }
+   stage='stall:photo'
+   const photosBefore=requests.length
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   await card.waitFor({timeout:2600})
+   assert.equal(requests.length,photosBefore+1)
+   assert.equal(await card.locator('img').count(),0)
+   assert.equal(page.url(),url)
+   assert.equal(writes,0)
+   console.log('PASS Six personnel reads stay bounded; denied media never blocks or replays',locale,mobile?'mobile':'desktop')
+   continue
+  }
   for(const [failed,text] of [['upt_crew_directory',staffError],['upt_admin_personnel_details_v2',adminError]]){
    isAdmin=failed==='upt_admin_personnel_details_v2'
    stage=failed

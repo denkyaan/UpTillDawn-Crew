@@ -1,5 +1,6 @@
 
 import {operationalClock} from '@/lib/events/operational-clock'
+import {loadPersonnelDirectoryPhotos,readPersonnelDirectory} from '@/lib/crew/personnel-directory-read'
 import Image from 'next/image'
 import { createClient } from '@/lib/supabase/crew-server'
 import { redirect } from 'next/navigation'
@@ -29,33 +30,29 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
   const retryLink=<a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold" data-no-translate>{t.retry}</a>
 
   if(!isAdmin){
-    const {data:crew,error}=await s.rpc('upt_crew_directory')
+    const {data:crew,error}=await readPersonnelDirectory(signal=>s.rpc('upt_crew_directory').retry(false).abortSignal(signal))
     if(error||!Array.isArray(crew))return <main className="mx-auto max-w-4xl space-y-4 p-4 md:p-8" data-no-translate><h1 className="text-3xl font-black">{t.heading}</h1><div className="space-y-2 rounded-xl border p-4"><p role="alert">{t.staffError}</p>{retryLink}</div></main>
-    const photos=new Map<string,string>()
-    await Promise.all((crew||[]).filter(member=>member.profile_photo_url).map(async member=>{
-      const {data}=await s.storage.from('profile-photos').createSignedUrl(member.profile_photo_url!,300)
-      if(data?.signedUrl)photos.set(member.id,data.signedUrl)
-    }))
+    const photos=await loadPersonnelDirectoryPhotos(crew,(paths,expiresIn)=>s.storage.from('profile-photos').createSignedUrls(paths,expiresIn))
     return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-28 md:p-8">
       <div><h1 className="text-3xl font-black">Personeel</h1><p className="text-sm text-muted-foreground">Contactgegevens van personeel waarmee je operationeel kunt samenwerken.</p></div>
       {crew.length===0&&<p data-no-translate>{t.noColleagues}</p>}
       <div className="grid gap-3 sm:grid-cols-2">{(crew||[]).map(member=><article key={member.id} className="flex items-center gap-4 rounded-2xl border p-4">
-        <div className="relative grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-xl border bg-muted text-xl font-black">{photos.get(member.id)?<Image src={photos.get(member.id)!} alt="" fill sizes="64px" unoptimized className="object-cover"/>:(member.full_name||'?').trim().charAt(0).toUpperCase()}</div>
+        <div className="relative grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-xl border bg-muted text-xl font-black">{photos[member.id]?<Image src={photos[member.id]!} alt="" fill sizes="64px" unoptimized className="object-cover"/>:(member.full_name||'?').trim().charAt(0).toUpperCase()}</div>
         <div className="min-w-0"><h2 className="truncate font-bold">{member.full_name||'Naam ontbreekt'}</h2>{member.phone_number?<a href={`tel:${member.phone_number}`} className="break-all text-sm underline">{member.phone_number}</a>:<p className="text-sm text-muted-foreground">Geen telefoonnummer</p>}</div>
       </article>)}</div>
     </main>
   }
 
   const [{data,error},{data:shiftRows,error:shiftError},{data:taskRows,error:taskError},{data:portalAssignments,error:portalError}]=await Promise.all([
-    s.rpc('upt_admin_personnel_details_v2'),
-    s.from('shifts')
+    readPersonnelDirectory(signal=>s.rpc('upt_admin_personnel_details_v2').retry(false).abortSignal(signal)),
+    readPersonnelDirectory(signal=>s.from('shifts')
       .select('id,user_id,event_id,workplace_id,role_name,scheduled_start,scheduled_end,status,response_status,events(name),workplaces(name)')
       .neq('status','cancelled')
       .gte('scheduled_end',new Date().toISOString())
       .order('scheduled_start')
-      .limit(1000),
-    s.from('task_assignments').select('id,user_id,status').neq('status','COMPLETED').limit(2000),
-    s.from('portal_role_assignments').select('user_id,portal,role,approved,revoked_at').limit(5000),
+      .limit(1000).retry(false).abortSignal(signal)),
+    readPersonnelDirectory(signal=>s.from('task_assignments').select('id,user_id,status').neq('status','COMPLETED').limit(2000).retry(false).abortSignal(signal)),
+    readPersonnelDirectory(signal=>s.from('portal_role_assignments').select('user_id,portal,role,approved,revoked_at').limit(5000).retry(false).abortSignal(signal)),
   ])
   if(error||!Array.isArray(data))return <main className="mx-auto max-w-7xl space-y-4 p-4 md:p-8" data-no-translate><h1 className="text-3xl font-black">{t.heading}</h1><div className="space-y-2 rounded-xl border p-4"><p role="alert">{t.adminError}</p>{retryLink}</div></main>
   const shiftsLoaded=!shiftError&&Array.isArray(shiftRows)
@@ -64,11 +61,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
   const partialDirectory=!shiftsLoaded||!tasksLoaded||!portalsLoaded
   const active=data.filter(person=>person.approved===true&&person.account_blocked!==true).length
   const crew=data.filter(person=>person.approved===true||person.account_blocked===true).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
-  const photos=new Map<string,string>()
-  await Promise.all(crew.filter(person=>person.profile_photo_url).map(async person=>{
-    const {data:signed}=await s.storage.from('profile-photos').createSignedUrl(person.profile_photo_url!,300)
-    if(signed?.signedUrl)photos.set(person.id,signed.signedUrl)
-  }))
+  const photos=await loadPersonnelDirectoryPhotos(crew,(paths,expiresIn)=>s.storage.from('profile-photos').createSignedUrls(paths,expiresIn))
   const shiftsByUser=new Map<string,typeof shiftRows>()
   for(const shift of shiftsLoaded?shiftRows:[]){
     const currentRows=shiftsByUser.get(shift.user_id)||[]
@@ -100,7 +93,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
       const assignedPortals=portalsLoaded?portalAssignments.filter(a=>a.user_id===person.id&&a.approved&&!a.revoked_at):[]
       return <article id={focused?'personnel-focus':undefined} key={person.id} className={'rounded-2xl border p-4 '+(focused?'border-violet-500/70 ring-1 ring-violet-500/20':'')}>
         <div className="flex gap-4">
-          <div className="relative grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-xl border bg-muted text-xl font-black">{photos.get(person.id)?<Image src={photos.get(person.id)!} alt="" fill sizes="80px" unoptimized className="object-cover"/>:(person.full_name||'?').trim().charAt(0).toUpperCase()}</div>
+          <div className="relative grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-xl border bg-muted text-xl font-black">{photos[person.id]?<Image src={photos[person.id]!} alt="" fill sizes="80px" unoptimized className="object-cover"/>:(person.full_name||'?').trim().charAt(0).toUpperCase()}</div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-black">{person.full_name||'Naam ontbreekt'}</h2>{person.account_blocked&&<span className="rounded-full border border-red-500/50 px-2 py-1 text-xs font-black text-red-500">GEBLOKKEERD</span>}</div>
             <p className="break-all text-sm text-muted-foreground">{person.email||'Geen e-mail'}</p>
