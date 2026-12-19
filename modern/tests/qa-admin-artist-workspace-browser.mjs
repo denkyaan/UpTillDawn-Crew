@@ -80,7 +80,8 @@ const optionsCopy={
  en:['Agencies could not be loaded. Reload to edit the booking details.','Booking details could not be loaded.','Try again'],
  de:['Die Agenturen konnten nicht geladen werden. Lade die Seite neu, um die Buchung zu bearbeiten.','Die Buchungsdaten konnten nicht geladen werden.','Erneut versuchen'],
 }
-const historyOnly=process.env.UPT_ARTIST_HISTORY_ONLY==='1'
+const malformedHistoryBefore=process.env.UPT_MALFORMED_BOOKING_HISTORY_BEFORE==='1'
+const historyOnly=malformedHistoryBefore||process.env.UPT_ARTIST_HISTORY_ONLY==='1'
 const historyCopy={
  nl:['Communicatiegeschiedenis kon niet worden geladen.','Geschiedenis opnieuw laden','Oudere berichten','Nieuwere berichten'],
  fr:['Impossible de charger l’historique des communications.','Recharger l’historique','Messages plus anciens','Messages plus récents'],
@@ -145,7 +146,7 @@ try {
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    let inserts=0,updates=0,leadReads=0,outsideNavigations=0,protectedReads=0,allowed=true
-   let officeEventMode='ready',historyFailure=false,registerActive=false,registerOutage=''
+   let officeEventMode='ready',historyFailure=false,malformedHistory=false,registerActive=false,registerOutage=''
    const registerReads=[]
    const historyReads=[]
    let catalogueHold='',catalogueReads=0,contactHold='',contactReads=0
@@ -289,9 +290,10 @@ try {
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||100)
      historyReads.push([offset,limit,loc.searchParams.get('order')])
      if(historyFailure)return r.fulfill({status:400,json:{code:'PGRST100',message:'fixture communication read failure'},headers})
+     if(malformedHistory)return r.fulfill({status:200,json:[null],headers})
      return r.fulfill({status:200,json:Array.from({length:53},(_,index)=>({
       id:'99000000-0000-4000-8000-'+String(index+1).padStart(12,'0'),
-      kind:'reply_received',actor_id:actorId,details:'Fixture communication '+(index+1),created_at:'2035-07-12T13:00:00Z',
+      booking_id:bookingId,kind:'reply_received',actor_id:actorId,details:'Fixture communication '+(index+1),created_at:'2035-07-12T13:00:00Z',
      })).slice(offset,offset+limit),headers})
     }
     if(key==='events'&&officeEventMode==='retry')return r.fulfill({status:400,json:{code:'PGRST100',message:'fixture read error'},headers})
@@ -664,6 +666,21 @@ try {
      await rider.fill('Fixture unsaved rider')
      assert.equal(await history.locator('li').count(),0)
      historyFailure=false
+     malformedHistory=true
+     if(malformedHistoryBefore){
+      await click(history.getByRole('button',{name:retry,exact:true}))
+      await rider.waitFor({state:'hidden'}).catch(async error=>{
+       console.log('Reproduction route state:',(await page.locator('body').innerText()).slice(0,350))
+       throw error
+      })
+      console.log('REPRO malformed booking history takes down the editable route',target,locale,mobile)
+      malformedHistory=false
+      continue
+     }
+     await click(history.getByRole('button',{name:retry,exact:true}))
+     await history.getByRole('alert').getByText(warn,{exact:true}).waitFor()
+     assert.equal(await rider.inputValue(),'Fixture unsaved rider')
+     malformedHistory=false
      await click(history.getByRole('button',{name:retry,exact:true}))
      await history.getByText('Fixture communication 50',{exact:true}).waitFor()
      assert.equal(await rider.inputValue(),'Fixture unsaved rider')

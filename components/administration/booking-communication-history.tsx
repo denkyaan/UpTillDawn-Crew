@@ -4,7 +4,7 @@ import Link from 'next/link'
 import {useEffect,useState} from 'react'
 import {createClient} from '@/lib/supabase/crew-client'
 import {withRequestDeadline} from '@/lib/request-deadline'
-import {bookingCommunicationMaxPage,bookingCommunicationPageLink,bookingCommunicationPageSize} from '@/lib/administration/booking-communication-pages'
+import {bookingCommunicationMaxPage,bookingCommunicationPageLink,bookingCommunicationPageSize,readBookingCommunicationPage} from '@/lib/administration/booking-communication-pages'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
 const copy={
@@ -14,11 +14,10 @@ const copy={
  de:['Der Kommunikationsverlauf konnte nicht geladen werden.','Verlauf neu laden','Ältere Nachrichten','Neuere Nachrichten','Verlauf wird geladen…','Noch keine Kommunikation erfasst.','Kommunikationsverlauf'],
 } as const
 const locales={nl:'nl-BE',fr:'fr-BE',en:'en-GB',de:'de-DE'} as const
-type Row={id:string;kind:string;details:string;actor_id:string;created_at:string}
 export function BookingCommunicationHistory({id,locale,page,root,legacy,kinds}:{
  id:string;locale:SupportedUiLocale;page:number;root:string;legacy:string[];kinds:Record<string,string>
 }){
- const [rows,setRows]=useState<Row[]|null>(null)
+ const [rows,setRows]=useState<ReturnType<typeof readBookingCommunicationPage>>(null)
  const [unavailable,setUnavailable]=useState(false)
  const [attempt,setAttempt]=useState(0)
  const [warn,retry,older,newer,loading,empty,title]=copy[locale]
@@ -28,13 +27,14 @@ export function BookingCommunicationHistory({id,locale,page,root,legacy,kinds}:{
   const controller=new AbortController()
   const db=createClient()
   void withRequestDeadline(7500,signal=>db.from('admin_artist_booking_communications')
-   .select('id,kind,details,actor_id,created_at').eq('booking_id',id)
+   .select('id,booking_id,kind,details,actor_id,created_at').eq('booking_id',id)
    .order('created_at',{ascending:false}).order('id',{ascending:false})
    .range(offset,offset+bookingCommunicationPageSize).retry(false).abortSignal(signal),controller.signal)
    .then(({data,error})=>{
     if(controller.signal.aborted)return
-    if(error||!Array.isArray(data)||data.length>bookingCommunicationPageSize+1){setUnavailable(true);return}
-    setRows(data)
+    const confirmed=error?null:readBookingCommunicationPage(data,id)
+    if(!confirmed){setUnavailable(true);return}
+    setRows(confirmed)
    },()=>{if(!controller.signal.aborted)setUnavailable(true)})
   return ()=>controller.abort()
  },[attempt,id,offset])
