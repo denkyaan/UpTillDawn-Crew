@@ -352,3 +352,34 @@ test('native error intake stops an interrupted body and never queues a partial r
   assert.deepEqual(calls,['upt_is_approved'])
  }finally{clearTimeout(late)}
 })
+
+test('Main artist archive distinguishes held Storage reads from confirmed absence',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const pdf=new TextEncoder().encode('%PDF-1.7\nSynthetic delayed archive\n%%EOF\n')
+ const path='artist/'+uuid+'/v1/signed-'+createHash('sha256').update(pdf).digest('hex')+'.pdf'
+ const pending=Promise.withResolvers(),started=Promise.withResolvers()
+ let downloads=0
+ const db={from:()=>({select:()=>({eq:()=>({eq:()=>({
+  maybeSingle:async()=>({data:{id:uuid,version_number:1,approved_at:'2026-11-20T12:00:00Z'},error:null})
+ })})})}),storage:{from:()=>({download(selected,_options,parameters){
+  assert.equal(selected,path)
+  const signal=parameters?.signal
+  downloads++
+  if(downloads===1){started.resolve(signal);return pending.promise}
+  return Promise.resolve({data:null,error:{status:404}})
+ }})}}
+ const request=()=>makeRequest('/portals/administration/modules/artists/'+uuid+'/agreement/archive/'+uuid+'?path='+encodeURIComponent(path),'GET')
+ const result=nativeArtistContractArchive(db,request(),uuid,uuid)
+ const signal=await started.promise
+ t.mock.timers.tick(20_000)
+ const blocked=await result
+ assert.equal(blocked.status,503)
+ assert.equal(blocked.headers.get('Cache-Control'),'private, no-store')
+ assert.equal(signal.aborted,true)
+ pending.resolve({data:new Blob([pdf]),error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(downloads,1)
+ const missing=await nativeArtistContractArchive(db,request(),uuid,uuid)
+ assert.equal(missing.status,404)
+ assert.equal(downloads,2)
+})

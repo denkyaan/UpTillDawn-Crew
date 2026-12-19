@@ -18,6 +18,8 @@ const {checkContractDispatchReadiness}=await import('../lib/administration/contr
 const {generateAndArchiveContract}=await import('../lib/administration/contract-generation-pipeline.ts')
 const {createApprovedArtistVersionVerifier,generateAndArchiveApprovedArtistContract}=await import('../lib/administration/contract-approval-verifier.ts')
 const {verifyArchivedContractPdf}=await import('../lib/administration/contract-archive-verify.ts')
+const {downloadContractArchive,uploadContractArchive}=await import('../lib/administration/contract-archive-server.ts')
+const {ContractArchiveReadUnavailable}=await import('../lib/administration/contract-archive.ts')
 tsImports.deregister()
 
 const id='11111111-2222-4333-8444-555555555555'
@@ -307,4 +309,65 @@ test('artist approval comparison preserves PostgreSQL microseconds and normalize
  for(const value of ['2026-02-31T12:15:00Z','2026-01-01T24:00:00Z','2026-01-03']){
   assert.equal(await createApprovedArtistVersionVerifier(fixture(value))({...input,approvedAt:value}),false)
  }
+})
+
+test('archive verification stops after a stalled download and never starts the evidence read',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const document=buildContractDocument(input)
+ const proof=await buildContractPdfManifest(document,pdf)
+ const manifest=encodeContractPdfManifest(proof)
+ const scope={documentType:'artist',documentId:id,version:3}
+ const pdfPath=contractArchivePath({...scope,kind:'draft',sha256:hash(pdf)})
+ const manifestPath=contractArchivePath({...scope,kind:'evidence',sha256:hash(manifest)})
+ const wait=Promise.withResolvers(),started=Promise.withResolvers(),reads=[]
+ const client={storage:{from(){return {download(path,_options,parameters){
+  reads.push(path);started.resolve(parameters?.signal);return wait.promise
+ }}}}}
+ const verification=verifyArchivedContractPdf({document,pdfPath,manifestPath,client})
+ const outcome=verification.then(()=>null,error=>error)
+ const signal=await started.promise
+ t.mock.timers.tick(20_000)
+ const result=await Promise.race([outcome,new Promise(resolve=>setImmediate(()=>resolve('still waiting')))])
+ assert.ok(result instanceof ContractArchiveReadUnavailable)
+ assert.equal(signal.aborted,true)
+ wait.resolve({data:new Blob([pdf]),error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(reads,[pdfPath])
+})
+
+test('leaving the contract archive cancels its pending body read and does not report a corrupt document',async()=>{
+ const path=contractArchivePath({documentType:'artist',documentId:id,version:3,kind:'draft',sha256:hash(pdf)})
+ const parent=new AbortController()
+ const started=Promise.withResolvers(),body=Promise.withResolvers()
+ let signal
+ const client={storage:{from(){return {download(_path,_options,parameters){
+  signal=parameters?.signal
+  return Promise.resolve({data:{size:pdf.byteLength,arrayBuffer(){started.resolve();return body.promise}},error:null})
+ }}}}}
+ const download=downloadContractArchive(path,client,parent.signal)
+ const outcome=download.then(()=>null,error=>error)
+ await started.promise
+ parent.abort()
+ const result=await Promise.race([outcome,new Promise(resolve=>setImmediate(()=>resolve('still waiting')))])
+ assert.ok(result instanceof ContractArchiveReadUnavailable)
+ assert.equal(signal.aborted,true)
+ body.resolve(pdf.buffer)
+})
+
+test('an unconfirmed archive upload stops waiting without overwriting or attempting a late read-back',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const held=Promise.withResolvers(),started=Promise.withResolvers(),calls=[]
+ const client={storage:{from(){return {
+  upload(path,_bytes,options){calls.push(['upload',path,options.upsert]);started.resolve();return held.promise},
+  download(path){calls.push(['download',path]);return Promise.resolve({data:new Blob([pdf]),error:null})},
+ }}}}
+ const upload=uploadContractArchive({documentType:'artist',documentId:id,version:3,kind:'draft',bytes:pdf,client})
+ const outcome=upload.then(()=>null,error=>error)
+ await started.promise
+ t.mock.timers.tick(30_000)
+ const result=await Promise.race([outcome,new Promise(resolve=>setImmediate(()=>resolve('still waiting')))])
+ assert.match(result.message??String(result),/archive upload failed/)
+ held.resolve({error:{message:'unconfirmed fixture'}})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(calls,[['upload',contractArchivePath({documentType:'artist',documentId:id,version:3,kind:'draft',sha256:hash(pdf)}),false]])
 })

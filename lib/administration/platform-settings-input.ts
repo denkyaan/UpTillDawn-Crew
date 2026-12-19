@@ -1,4 +1,7 @@
-import {z} from 'zod'
-
 // An omitted or cleared percentage is not an explicit decision to use 0%.
-export const featureRolloutPercentage=z.string().trim().min(1).transform(Number).pipe(z.number().int().min(0).max(100))
+export function parseFeatureRolloutPercentage(raw:unknown):number{
+ if(typeof raw!=='string'||!raw.trim())throw Error('Invalid rollout percentage')
+ const percentage=Number(raw)
+ if(!Number.isInteger(percentage)||percentage<0||percentage>100)throw Error('Invalid rollout percentage')
+ return percentage
+}

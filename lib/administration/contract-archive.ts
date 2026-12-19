@@ -1,3 +1,5 @@
+import {withRequestDeadline} from "../request-deadline.ts"
+
 /**
  * Private contract archive object naming.
  *
@@ -36,21 +38,32 @@ export function isContractArchivePath(path:string):boolean{
 export class ContractArchiveReadUnavailable extends Error {
  constructor(){super("Contract archive download failed")}
 }
+class ContractArchiveReadMissing extends Error {
+ constructor(){super("Contract archive download failed")}
+}
 export async function readContractArchiveObject(
- download:()=>Promise<{data:Blob|null;error:unknown}>
+ download:(signal:AbortSignal)=>Promise<{data:Blob|null;error:unknown}>,
+ parent?:AbortSignal
 ){
- let result:Awaited<ReturnType<typeof download>>
- try{result=await download()}catch{throw new ContractArchiveReadUnavailable()}
- if(result.error){
-  const error=result.error as {status?:unknown;statusCode?:unknown}
-  if(error.status===401||error.status===403||error.status===404||
-   (error.status===400&&(error.statusCode==="NoSuchKey"||error.statusCode==="AccessDenied"))){
-   throw new Error("Contract archive download failed")
-  }
+ try{
+  return await withRequestDeadline(20_000,async signal=>{
+   const result=await download(signal)
+   signal.throwIfAborted()
+   if(result.error){
+    const error=result.error as {status?:unknown;statusCode?:unknown}
+    if(error.status===401||error.status===403||error.status===404||
+     (error.status===400&&(error.statusCode==="NoSuchKey"||error.statusCode==="AccessDenied")))throw new ContractArchiveReadMissing()
+    throw new ContractArchiveReadUnavailable()
+   }
+   if(!result.data)throw new ContractArchiveReadUnavailable()
+   const bytes=new Uint8Array(await result.data.arrayBuffer())
+   signal.throwIfAborted()
+   return bytes
+  },parent)
+ }catch(error){
+  if(error instanceof ContractArchiveReadMissing||error instanceof ContractArchiveReadUnavailable)throw error
   throw new ContractArchiveReadUnavailable()
  }
- if(!result.data)throw new ContractArchiveReadUnavailable()
- try{return new Uint8Array(await result.data.arrayBuffer())}catch{throw new ContractArchiveReadUnavailable()}
 }
 export function contractArchiveDownloadError(error:unknown):Response{
  const unavailable=error instanceof ContractArchiveReadUnavailable

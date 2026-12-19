@@ -35,7 +35,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const missing=()=>new Response("Not found",{status:404,headers:{"Cache-Control":"private, no-store"}})
 async function readArchiveBytes(db:SupabaseClient,path:string,signal?:AbortSignal):Promise<Uint8Array>{
  if(!isContractArchivePath(path))throw Error("Invalid contract archive path")
- const bytes=await readContractArchiveObject(()=>db.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path,{},signal?{signal}:undefined))
+ const bytes=await readContractArchiveObject(deadline=>db.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path,{},{signal:deadline}),signal)
  if(bytes.byteLength===0||bytes.byteLength>15*1024*1024)
   throw Error("Contract archive file size invalid")
  const body=new TextDecoder("latin1").decode(bytes.slice(-1024))

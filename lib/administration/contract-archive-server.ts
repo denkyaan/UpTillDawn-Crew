@@ -1,4 +1,5 @@
 import "server-only"
+import {withRequestDeadline} from "../request-deadline.ts"
 import {CONTRACT_ARCHIVE_BUCKET,contractArchivePath,isContractArchivePath,readContractArchiveObject,type ContractArchiveDocumentType,type ContractArchiveKind} from "./contract-archive"
 
 /** Privileged storage operations: call only after independent administration authorization. */
@@ -35,11 +36,13 @@ export async function uploadContractArchive(input:{
  }
  const sha256=await digestHex(bytes)
  const path=contractArchivePath({...input,sha256})
- const {error}=await client.storage.from(CONTRACT_ARCHIVE_BUCKET).upload(path,bytes,{
+ // The pinned storage SDK has no upload AbortSignal. Bound the wait and
+ // leave a late upload unconfirmed; never start read-back or another upload.
+ const {error}=await withRequestDeadline(30_000,()=>client.storage.from(CONTRACT_ARCHIVE_BUCKET).upload(path,bytes,{
   contentType:kind==="evidence"?"application/json":"application/pdf",
   upsert:false,
   cacheControl:"0"
- })
+ })).catch(()=>{throw new Error("Contract archive upload failed")})
  if(error){
   // Content-addressed archives are immutable. A concurrent retry may have
   // already uploaded these exact bytes; never overwrite or trust an error alone.
@@ -54,10 +57,8 @@ export async function uploadContractArchive(input:{
 }
 export async function downloadContractArchive(path:string,client:ArchiveStorageClient,signal?:AbortSignal):Promise<Uint8Array>{
  if(!isContractArchivePath(path))throw new Error("Invalid contract archive path")
- const bytes=await readContractArchiveObject(()=>{
-  const bucket=client.storage.from(CONTRACT_ARCHIVE_BUCKET)
-  return signal?bucket.download(path,{}, {signal}):bucket.download(path)
- })
+ const bytes=await readContractArchiveObject(deadline=>
+  client.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path,{}, {signal:deadline}),signal)
  if(bytes.byteLength===0||bytes.byteLength>15*1024*1024)throw new Error("Contract archive file size invalid")
  const kind=path.split("/").at(-1)?.startsWith("evidence-")?"evidence":"pdf"
  if(kind==="pdf"&&!validPdf(bytes))throw new Error("Contract archive PDF invalid or incomplete")
