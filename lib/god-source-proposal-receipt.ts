@@ -33,3 +33,29 @@ export function readGodProposalSaveReceipt(input:unknown,repository:string){
   typeof branch!=='string'||!/^god-mode\/\d{13}-[a-f0-9]{8}$/.test(branch))return null
  return {number,url,sha,branch}
 }
+
+
+export const godPublicationUnconfirmed='GitHub heeft het samenvoegen niet bevestigd. Controleer de pull request voordat je opnieuw publiceert.'
+
+export function godPublicationBranch(input:unknown,repository:string,number:number,sha:string){
+ const pull=record(input)
+ if(pull?.number!==number)return {status:'unavailable'} as const
+ const head=record(pull.head),base=record(pull.base),branch=head?.ref
+ if(pull.state!=='open'||head?.sha!==sha||typeof branch!=='string'||!branch.startsWith('god-mode/')||
+  record(head.repo)?.full_name!==repository||base?.ref!=='main'||record(base.repo)?.full_name!==repository)
+  return {status:'changed'} as const
+ return {status:'confirmed',branch} as const
+}
+
+export function godPublicationMainDistance(input:unknown){
+ const distance=record(input)?.behind_by
+ return typeof distance==='number'&&Number.isSafeInteger(distance)&&distance>=0?distance:null
+}
+
+export function godPublicationReceipt(input:unknown){
+ const receipt=record(input)
+ if(receipt?.merged===false)return {status:'refused'} as const
+ if(receipt?.merged!==true||typeof receipt.sha!=='string'||!/^[a-f0-9]{40}$/.test(receipt.sha))
+  return {status:'unconfirmed'} as const
+ return {status:'confirmed',sha:receipt.sha} as const
+}

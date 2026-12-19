@@ -31,6 +31,8 @@ const {POST}=await import(route).finally(()=>hook.deregister())
 const repository='denkyaan/UpTillDawn-Crew',main='a'.repeat(40),tree='b'.repeat(40),commit='c'.repeat(40),target='d'.repeat(40)
 const save={action:'save',base:main,title:'Fixture change',changes:[{path:'app/page.tsx',content:'synthetic'}]}
 const restore={action:'restore',base:main,target}
+const publish={action:'publish',number:449,sha:commit}
+const publicationBranch='god-mode/local-rehearsal'
 
 function fixture(t,{failure='',session=true}={}){
  const reads=[],writes=[]
@@ -39,7 +41,7 @@ function fixture(t,{failure='',session=true}={}){
   assert.equal(key,'synthetic-inert-github-key-not-valid')
   if(method==='GET')reads.push(path)
   else {
-   assert.equal(method,'POST','fixture allows no actual mutation transport')
+   assert.ok(method==='POST'||method==='PUT','fixture is memory-only')
    writes.push(path)
   }
   if(path==='/git/ref/heads/main')return {object:{sha:failure==='base-changed'?target:main}}
@@ -68,6 +70,27 @@ function fixture(t,{failure='',session=true}={}){
     head:{ref:branch,sha:failure==='head-sha'?target:commit,repo:{full_name:repository}},
     base:{ref:failure==='wrong-base'?'other':'main',repo:{full_name:repository}},
    }
+  }
+  if(path==='/pulls/449')return {
+   number:failure==='wrong-number'?448:449,state:failure==='already-closed'?'closed':'open',
+   head:{ref:publicationBranch,sha:failure==='newer-head'?target:commit,repo:{full_name:repository}},
+   base:{ref:'main',repo:{full_name:failure==='wrong-base-repo'?'rehearsal/other':repository}},
+  }
+  if(path==='/actions/workflows/fast-change-validation.yml/runs?head_sha='+commit+'&per_page=100'){
+   const ok={id:81,head_sha:commit,head_branch:publicationBranch,event:'pull_request',status:'completed',conclusion:'success'}
+   return {workflow_runs:[
+    ok,
+    {...ok,id:83,head_sha:target,conclusion:'failure'},
+    {...ok,id:84,event:'push',conclusion:'failure'},
+    ...(failure==='latest-failed'?[{...ok,id:82,conclusion:'failure'}]:[]),
+    ...(failure==='latest-pending'?[{...ok,id:82,status:'in_progress',conclusion:null}]:[]),
+   ]}
+  }
+  if(path==='/compare/main...'+commit)return failure==='unknown-comparison'?{}:{behind_by:failure==='behind'?1:0}
+  if(path==='/pulls/449/merge'){
+   assert.equal(method,'PUT')
+   assert.deepEqual(body,{sha:commit,merge_method:'squash'})
+   return {merged:true,sha:failure==='unknown-merge'?null:target}
   }
   throw Error('Unexpected mocked route '+path)
  }}
@@ -120,4 +143,38 @@ test('Next source restore rejects a missing source tree without writing',async t
  const f=fixture(t,{failure:'restore-tree'})
  assert.equal((await f.post(restore)).status,409)
  assert.deepEqual(f.writes,[])
+})
+
+
+for(const [failure,status,readCount] of [
+ ['wrong-number',503,1],['wrong-base-repo',409,1],['already-closed',409,1],['newer-head',409,1],
+ ['latest-failed',409,2],['latest-pending',409,2],['behind',409,3],['unknown-comparison',503,3],
+]){
+ test('Next source publication stops when '+failure,async t=>{
+  const f=fixture(t,{failure})
+  const result=await f.post(publish)
+  assert.equal(result.status,status)
+  assert.equal((await result.json()).ok,undefined)
+  assert.equal(f.reads.length,readCount)
+  assert.deepEqual(f.writes,[])
+ })
+}
+
+test('Next source publication reports an unconfirmed receipt without retrying the write',async t=>{
+ const f=fixture(t,{failure:'unknown-merge'})
+ const result=await f.post(publish)
+ assert.equal(result.status,503)
+ assert.equal((await result.json()).ok,undefined)
+ assert.deepEqual(f.writes,['/pulls/449/merge'])
+})
+
+test('Next source publication accepts only matching proposal, latest exact CI and confirmed receipt',async t=>{
+ const anonymous=fixture(t,{session:false})
+ assert.equal((await anonymous.post(publish)).status,401)
+ assert.deepEqual(anonymous.writes,[])
+ globalThis.__studioSourceProposalFixture.session=true
+ const result=await anonymous.post(publish)
+ assert.equal(result.status,200)
+ assert.equal((await result.json()).sha,target)
+ assert.deepEqual(anonymous.writes,['/pulls/449/merge'])
 })

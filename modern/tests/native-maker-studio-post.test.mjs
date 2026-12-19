@@ -246,7 +246,7 @@ test("source publishing refuses unapproved or mismatched PR and can never merge 
   const name=String(url);seen.push({name,method:opts.method||"GET"})
   if(name.endsWith("/pulls/449"))return Response.json({
    number:449,state:"open",head:{ref:"god-mode/preview",sha:a,repo:{full_name:"denkyaan/UpTillDawn-Crew"}},
-   base:{ref:"main"}
+   base:{ref:"main",repo:{full_name:"denkyaan/UpTillDawn-Crew"}}
   })
   if(name.includes("/fast-change-validation.yml/runs"))
    return Response.json({workflow_runs:[]})
@@ -284,8 +284,8 @@ test("publish requires exact comparison evidence, and write-side token failure n
     const path=new URL(String(url)).pathname
     seen.push(options)
     if(path.endsWith("/pulls/449"))return Response.json({
-     state:"open",head:{ref:"god-mode/preview",sha:a,repo:{full_name:"denkyaan/UpTillDawn-Crew"}},
-     base:{ref:"main"}
+     number:449,state:"open",head:{ref:"god-mode/preview",sha:a,repo:{full_name:"denkyaan/UpTillDawn-Crew"}},
+     base:{ref:"main",repo:{full_name:"denkyaan/UpTillDawn-Crew"}}
     })
     if(path.endsWith("/fast-change-validation.yml/runs"))return Response.json({
      workflow_runs:[{id:1,head_branch:"god-mode/preview",head_sha:a,event:"pull_request",status:"completed",conclusion:"success"}]
@@ -293,7 +293,7 @@ test("publish requires exact comparison evidence, and write-side token failure n
     if(path.includes("/compare/"))return Response.json({behind_by})
     throw Error("Unexpected request")
    }
-   assert.equal((await source(fake,{action:"publish",number:449,sha:a})).status,409)
+   assert.equal((await source(fake,{action:"publish",number:449,sha:a})).status,behind_by===1?409:503)
    assert.equal(seen.length,3)
    assert.ok(seen.every(call=>!call.method||call.method==="GET"))
   }
@@ -318,8 +318,8 @@ test("validated Maker Main publish reaches the exact synthetic merge only for th
   const path=new URL(String(url)).pathname
   seen.push([path,options])
   if(path.endsWith("/pulls/449"))return Response.json({
-   state:"open",head:{ref:"god-mode/preview",sha:a,repo:{full_name:"denkyaan/UpTillDawn-Crew"}},
-   base:{ref:"main"}
+   number:449,state:"open",head:{ref:"god-mode/preview",sha:a,repo:{full_name:"denkyaan/UpTillDawn-Crew"}},
+   base:{ref:"main",repo:{full_name:"denkyaan/UpTillDawn-Crew"}}
   })
   if(path.endsWith("/fast-change-validation.yml/runs"))return Response.json({
    workflow_runs:[{id:1,head_branch:"god-mode/preview",head_sha:a,event:"pull_request",status:"completed",conclusion:"success"}]
@@ -339,6 +339,35 @@ test("validated Maker Main publish reaches the exact synthetic merge only for th
  }finally{globalThis.fetch=original}
 })
 
+
+test("Maker publication stops on wrong target and tells the user to verify an incomplete merge receipt",async t=>{
+ let state="different-repo"
+ const seen=[]
+ t.mock.method(globalThis,"fetch",async (url,options)=>{
+  const path=new URL(String(url)).pathname
+  seen.push(options.method)
+  if(path.endsWith("/pulls/449"))return Response.json({
+   number:449,state:"open",head:{ref:"god-mode/preview",sha:a,repo:{full_name:"denkyaan/UpTillDawn-Crew"}},
+   base:{ref:"main",repo:{full_name:state==="different-repo"?"rehearsal/other":"denkyaan/UpTillDawn-Crew"}}
+  })
+  if(path.endsWith("/fast-change-validation.yml/runs"))return Response.json({
+   workflow_runs:[{id:1,head_branch:"god-mode/preview",head_sha:a,event:"pull_request",status:"completed",conclusion:"success"}]
+  })
+  if(path.endsWith("/compare/main..."+a))return Response.json({behind_by:0})
+  if(path.endsWith("/pulls/449/merge"))return Response.json(state==="refused"?{merged:false}:{merged:true})
+  throw Error("Unexpected fixture request")
+ })
+ for(const [fixtureState,status,puts] of [["different-repo",409,0],["unconfirmed",503,1],["refused",409,1]]){
+  seen.length=0
+  state=fixtureState
+  const result=await source(fixture(),{action:"publish",number:449,sha:a})
+  assert.equal(result.status,status)
+  const data=await result.json()
+  assert.equal(data.ok,undefined)
+  if(state==="unconfirmed")assert.match(data.error,/Controleer de pull request/)
+  assert.equal(seen.filter(method=>method==="PUT").length,puts)
+ }
+})
 
 test('source changes distinguish unavailable GitHub credentials from absent credentials before fetching', async()=>{
  const original=globalThis.fetch

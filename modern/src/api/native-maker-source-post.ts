@@ -1,4 +1,4 @@
-import {confirmedGodProposalPull,confirmedGodProposalRef,godProposalUnconfirmed} from "../../../lib/god-source-proposal-receipt.ts"
+import {confirmedGodProposalPull,confirmedGodProposalRef,godProposalUnconfirmed,godPublicationBranch,godPublicationMainDistance,godPublicationReceipt,godPublicationUnconfirmed} from "../../../lib/god-source-proposal-receipt.ts"
 import {godRepositoryCredential} from "../../../lib/god-repository-credential.ts"
 import {godGitHubRequest,godBoundedJson} from "../../../lib/god-github-read.ts"
 // Original Maker source change proposals, history restore and CI-gated Main
@@ -28,8 +28,6 @@ type Commit={sha:string;tree:{sha:string};message?:string}
 type Tree={sha:string;truncated?:boolean;tree:Array<{
  path:string;type:string;mode:string;sha:string;size?:number
 }>}
-type Pull={number:number;html_url:string;state:string;merged:boolean;
- head:{sha:string;ref:string;repo?:{full_name?:string}};base:{ref:string}}
 type Run={id:number;event:string;head_branch:string;head_sha:string;
  status:string;conclusion:string|null}
 async function githubMutation(url:string,credential:string,method:"POST"|"PUT",payload:unknown){
@@ -120,28 +118,28 @@ async function restore(key:string,target:string,base:string){
  })
 }
 async function publish(key:string,number:number,headSha:string){
- const pull=await makerGithubRead("/pulls/"+number,key) as Pull
- if(pull.head?.repo?.full_name!==repository||
-  !pull.head.ref.startsWith("god-mode/")||
-  pull.base?.ref!=="main"||pull.head.sha!==headSha||pull.state!=="open")
+ const pull=godPublicationBranch(await makerGithubRead("/pulls/"+number,key),repository,number,headSha)
+ if(pull.status==="unavailable")throw new MakerExecutionError("GitHub heeft het voorstelnummer niet bevestigd.",503)
+ if(pull.status!=="confirmed")
   throw new MakerExecutionError("Het voorstel is gewijzigd of al gesloten.",409)
  const x=await makerGithubRead("/actions/workflows/fast-change-validation.yml/runs?head_sha="+headSha+"&per_page=100",key) as
   {workflow_runs?:Run[]}
  if(!Array.isArray(x.workflow_runs))throw new MakerExecutionError("CI-bewijs ontbreekt.",409)
  const latest=x.workflow_runs.filter(run=>run.head_sha===headSha&&
-  run.head_branch===pull.head.ref&&run.event==="pull_request").sort((a,b)=>b.id-a.id)[0]
+  run.head_branch===pull.branch&&run.event==="pull_request").sort((a,b)=>b.id-a.id)[0]
  if(!latest||latest.status!=="completed"||latest.conclusion!=="success")
   throw new MakerExecutionError("Publiceren kan pas nadat CI main voor precies deze voorstelversie is geslaagd.",409)
- const compare=await makerGithubRead("/compare/main..."+headSha,key) as {behind_by?:number}
- if(compare.behind_by!==0)
+ const compare=godPublicationMainDistance(await makerGithubRead("/compare/main..."+headSha,key))
+ if(compare===null)throw new MakerExecutionError("GitHub heeft de vergelijking met Main niet bevestigd.",503)
+ if(compare!==0)
   throw new MakerExecutionError("Main is intussen gewijzigd. Werk het voorstel bij op GitHub en laat de tests opnieuw lopen.",409)
  // The original source merges only into Main. Production workflows and
  // Production tags are never touched here.
- const merged=await githubMutation("/pulls/"+number+"/merge",key,"PUT",{
+ const merged=godPublicationReceipt(await githubMutation("/pulls/"+number+"/merge",key,"PUT",{
   sha:headSha,merge_method:"squash"
- }) as {merged?:boolean;sha?:unknown}
- if(merged.merged!==true||!sha.safeParse(merged.sha).success)
-  throw new MakerExecutionError("GitHub heeft de wijziging niet samengevoegd.",409)
+ }))
+ if(merged.status==="refused")throw new MakerExecutionError("GitHub heeft de wijziging niet samengevoegd.",409)
+ if(merged.status!=="confirmed")throw new MakerExecutionError(godPublicationUnconfirmed,503)
  return makerJson({ok:true,sha:merged.sha,
   notice:"Code is samengevoegd naar main-test. Eerst CI main en daarna Deploy main; productie blijft onaangeroerd."})
 }

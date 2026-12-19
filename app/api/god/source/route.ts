@@ -1,4 +1,4 @@
-import {confirmedGodProposalPull,confirmedGodProposalRef,godProposalUnconfirmed} from '@/lib/god-source-proposal-receipt'
+import {confirmedGodProposalPull,confirmedGodProposalRef,godProposalUnconfirmed,godPublicationBranch,godPublicationMainDistance,godPublicationReceipt,godPublicationUnconfirmed} from '@/lib/god-source-proposal-receipt'
 import {readGodProviderHistory} from '@/lib/god-studio-history'
 import {readGodSourceWorkflowChecks} from '@/lib/god-studio-workflow-checks'
 import {godEvidenceReadCredential,godPersonalWriteStatus,godOverviewSavedGitHubRead,godProposalReadCredential,godGitHubConnectionStatus} from '@/lib/god-managed-github-read'
@@ -9,7 +9,6 @@ import { changeSetSchema, editablePath, MAX_SOURCE_BYTES, shaSchema, sourcePath,
 
 type GitTree = {sha: string; truncated?: boolean; tree: {path: string; type: string; mode: string; sha: string; size?: number}[]}
 type GitCommit = {sha: string; tree: {sha: string}; message: string}
-type Pull = {number: number; html_url: string; state: string; merged: boolean; head: {sha: string; ref: string; repo: {full_name: string}}; base: {ref: string}}
 type Run = {id: number; name: string; path: string; head_sha: string; status: string; conclusion: string | null; html_url: string; run_attempt: number}
 
 async function currentHead(credential?: string) {
@@ -131,17 +130,20 @@ export async function POST(request: Request) {
       return studioResponse({ok: true, proposal, notice: 'Herstelt broncode; bestaande databasegegevens worden niet teruggedraaid.'})
     }
     const body = z.object({action: z.literal('publish'), number: z.number().int().positive(), sha: shaSchema}).strict().parse(raw)
-    const pull = await github<Pull>(`/pulls/${body.number}`, key)
-    if (pull.head.repo?.full_name !== STUDIO_REPOSITORY || !pull.head.ref.startsWith('god-mode/') || pull.base.ref !== 'main' || pull.head.sha !== body.sha || pull.state !== 'open') throw new StudioError('Het voorstel is gewijzigd of al gesloten.', 409)
+    const pull = godPublicationBranch(await github<unknown>(`/pulls/${body.number}`, key), STUDIO_REPOSITORY, body.number, body.sha)
+    if (pull.status === 'unavailable') throw new StudioError('GitHub heeft het voorstelnummer niet bevestigd.', 503)
+    if (pull.status !== 'confirmed') throw new StudioError('Het voorstel is gewijzigd of al gesloten.', 409)
     const runs = await github<{workflow_runs: (Run & {event: string; head_branch: string})[]}>(`/actions/workflows/fast-change-validation.yml/runs?head_sha=${body.sha}&per_page=100`, key)
     const latest = runs.workflow_runs
-      .filter(run => run.head_sha === body.sha && run.head_branch === pull.head.ref && run.event === 'pull_request')
+      .filter(run => run.head_sha === body.sha && run.head_branch === pull.branch && run.event === 'pull_request')
       .sort((a,b) => b.id - a.id)[0]
     if (!latest || latest.status !== 'completed' || latest.conclusion !== 'success') throw new StudioError('Publiceren kan pas nadat CI main voor precies deze voorstelversie is geslaagd.', 409)
-    const comparison = await github<{behind_by: number}>(`/compare/main...${body.sha}`, key)
-    if (comparison.behind_by !== 0) throw new StudioError('Main is intussen gewijzigd. Werk het voorstel bij op GitHub en laat de tests opnieuw lopen.', 409)
-    const merge = await github<{merged: boolean; sha: string}>(`/pulls/${body.number}/merge`, key, 'PUT', {sha: body.sha, merge_method: 'squash'})
-    if (merge.merged !== true || !shaSchema.safeParse(merge.sha).success) throw new StudioError('GitHub heeft de wijziging niet samengevoegd.', 409)
+    const comparison = godPublicationMainDistance(await github<unknown>(`/compare/main...${body.sha}`, key))
+    if (comparison === null) throw new StudioError('GitHub heeft de vergelijking met Main niet bevestigd.', 503)
+    if (comparison !== 0) throw new StudioError('Main is intussen gewijzigd. Werk het voorstel bij op GitHub en laat de tests opnieuw lopen.', 409)
+    const merge = godPublicationReceipt(await github<unknown>(`/pulls/${body.number}/merge`, key, 'PUT', {sha: body.sha, merge_method: 'squash'}))
+    if (merge.status === 'refused') throw new StudioError('GitHub heeft de wijziging niet samengevoegd.', 409)
+    if (merge.status !== 'confirmed') throw new StudioError(godPublicationUnconfirmed, 503)
     return studioResponse({ok: true, sha: merge.sha, notice: 'Code is samengevoegd naar main-test. Eerst CI main en daarna Deploy main; productie blijft onaangeroerd.'})
   } catch (error) {
     if (error instanceof z.ZodError) return studioResponse({error: error.issues[0]?.message || 'Ongeldige wijziging.'}, 400)
