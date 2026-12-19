@@ -23,3 +23,16 @@ export function confirmInventoryMaterialPage(value:unknown,eventId:string|null,l
  }
  return rows
 }
+
+/** Supplemental names cannot replace confirmed labels with malformed or unrelated rows. */
+export function confirmInventoryEventLabels(value:unknown,ids:readonly string[]):Array<{id:string;name:string}>|null{
+ if(!Array.isArray(value)||value.length>ids.length)return null
+ const expected=new Set(ids),rows:Array<{id:string;name:string}>=[]
+ for(const item of value as unknown[]){
+  if(!item||typeof item!=="object"||Array.isArray(item))return null
+  const {id,name}=item as Record<string,unknown>
+  if(typeof id!=="string"||!expected.delete(id)||typeof name!=="string"||!name.trim())return null
+  rows.push({id,name})
+ }
+ return rows
+}

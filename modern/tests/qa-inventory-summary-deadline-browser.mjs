@@ -6,7 +6,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
-const origin='http://127.0.0.1:'+(process.env.UPT_INVENTORY_DETAILS_ONLY==='1'?'55323':process.env.UPT_INVENTORY_SCOPE_ONLY==='1'?'55322':'55320')
+const origin='http://127.0.0.1:'+(process.env.UPT_INVENTORY_LABELS_ONLY==='1'?'55324':process.env.UPT_INVENTORY_DETAILS_ONLY==='1'?'55323':process.env.UPT_INVENTORY_SCOPE_ONLY==='1'?'55322':'55320')
 const database=process.env.UPT_UI_FIXTURE_DB_ORIGIN||'http://127.0.0.1:55321'
 assert.ok(['http://127.0.0.1:55321','http://127.0.0.1:54321'].includes(database),'ISOLATED_UI_FIXTURE_DATABASE_ONLY')
 if(database.endsWith(':54321'))assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -31,6 +31,7 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
 const baseline=process.env.UPT_INVENTORY_SUMMARY_BEFORE==='1'
 const scopeOnly=process.env.UPT_INVENTORY_SCOPE_ONLY==='1'
 const detailsOnly=process.env.UPT_INVENTORY_DETAILS_ONLY==='1'
+const labelsOnly=process.env.UPT_INVENTORY_LABELS_ONLY==='1'
 const words={
  nl:['Afwijkingstotalen zijn tijdelijk niet beschikbaar.','Opnieuw proberen','Volgende'],
  fr:['Les totaux des écarts sont temporairement indisponibles.','Réessayer','Suivante'],
@@ -63,6 +64,7 @@ try{
       if(url.searchParams.get('id')?.startsWith('in.')){
        labelsReads++
        if(mode==='details-labels-stalled')return
+       if(mode==='details-labels-invalid')return r.fulfill({json:[null,{id:eventId,name:'Unconfirmed fixture event'}],headers})
       }
       if(url.searchParams.get('id')==='eq.'+eventId&&url.searchParams.get('select')==='id,name'){
        scopedReads++
@@ -102,6 +104,21 @@ try{
     const touch=l=>mobile?l.tap():l.click()
     for(const path of ['/admin/management/inventory','/portals/administration/modules/inventory']){
      const url=origin+path+'?event='+eventId
+     if(labelsOnly){
+      mode='details-labels-invalid';details=0;labelsReads=0
+      await evidence?.start(page)
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      const records=page.locator('#administration-live-records')
+      await records.getByText('Fixture material 1',{exact:false}).first().waitFor({timeout:5_000})
+      assert.equal(labelsReads,1)
+      assert.ok(await records.getByText('Fixture active event',{exact:false}).count()>0)
+      assert.equal(await records.getByText('Unconfirmed fixture event',{exact:false}).count(),0)
+      assert.equal(page.url(),url)
+      assert.equal(writes,0)
+      await evidence?.finish(page)
+      console.log('PASS invalid supplemental event labels do not erase the confirmed material list',path,locale,mobile?'mobile':'desktop')
+      continue
+     }
      if(detailsOnly){
       const records=page.locator('#administration-live-records')
       const first=records.getByText('Fixture material 1',{exact:false}).first()
