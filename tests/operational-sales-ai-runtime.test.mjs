@@ -44,12 +44,12 @@ test('Admin AI scopes operations and validates legacy financial samples before m
   let adminReceipt={data:true,error:null}
   const ai={run:async(_model,input)=>{posted=JSON.parse(input.messages[1].content);if(rejectModel)throw Error('local provider failure');return {response:modelAnswer}}}
   const db={
-   rpc:async(name)=>name==='upt_is_admin'?adminReceipt:failedSource===name?{error:{code:'unavailable'},data:failedWithRows?[{name:'unconfirmed'}]:null}:{error:null,data:[]},
+   rpc:name=>({retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal);return Promise.resolve(name==='upt_is_admin'?adminReceipt:failedSource===name?{error:{code:'unavailable'},data:failedWithRows?[{name:'unconfirmed'}]:null}:{error:null,data:name==='upt_recovery_readiness'?{physicalRestoreProof:'pending'}:[]})}}),
    from(table){
     let event,limit=Infinity,fields,scopeKey,entryType
     const orders=[]
     const qb={select(value){fields=value;return qb},eq(key,value){if(key==='event_id'||key==='id'){event=value;scopeKey=key}if(key==='entry_type')entryType=value;return qb},neq(){return qb},is(){return qb},order(key){orders.push(key);return qb},
-     limit(n){limit=n;return qb},
+     limit(n){limit=n;return qb},retry(value){assert.equal(value,false);return qb},abortSignal(signal){assert.ok(signal);return qb},
      then(done){
       const selling=table==='sales_transactions',register=table==='sales_registers'
       const error=failedSource===table||(failedSource==='artist-only'&&entryType==='artist')||(selling&&saleError)||(register&&registerError)
@@ -232,6 +232,67 @@ test('Admin AI scopes operations and validates legacy financial samples before m
     assert.equal('answer' in await response.json(),false)
     assert.equal(invocations,1)
    }
+  }finally{delete globalThis.__operationsFixture}
+ })
+})
+
+test('Admin AI settles an unavailable source and keeps confirmed operational data',async t=>{
+ for(const runtime of ['Next','Main'])await t.test(runtime,async localTest=>{
+  localTest.mock.timers.enable({apis:['setTimeout']})
+  let modelContext, ready, reads=0, callbacks=0, shape='normal', modelCalls=0
+  const started=new Promise(resolve=>{ready=resolve})
+  const makeQuery=(data,held=false)=>{
+   let signal
+   return {
+    select(){return this},eq(){return this},neq(){return this},is(){return this},
+    order(){return this},limit(){return this},retry(value){assert.equal(value,false);return this},
+    abortSignal(value){signal=value;return this},
+    then(resolve,reject){
+     if(!held)return Promise.resolve({data,error:null}).then(resolve,reject)
+     reads++
+     ready(signal)
+     if(!signal)return new Promise(()=>{})
+     return new Promise((_,fail)=>signal.addEventListener('abort',()=>{callbacks++;fail(signal.reason)},{once:true})).then(resolve,reject)
+    }
+   }
+  }
+  const db={
+   rpc(name){return makeQuery(name==='upt_is_admin'?true:shape==='none'?null:name==='upt_recovery_readiness'?{physicalRestoreProof:'pending'}:[])},
+   from(name){return makeQuery(shape==='none'||(shape==='partial'&&name==='inventory_items')?[null]:name==='events'?[{id:current,name:'Fixture event'}]:[],shape==='normal'&&name==='inventory_items')},
+  }
+  const ai={run:async(_model,input)=>{modelCalls++;modelContext=JSON.parse(input.messages[1].content).context;return {response:'Unconfirmed inventory'}}}
+  globalThis.__operationsFixture={db,ai}
+  try{
+   const begin=()=> {
+    const req=new Request('https://crew.example.test/api/admin-assistant',{method:'POST',
+     headers:{origin:'https://crew.example.test','content-type':'application/json'},
+     body:JSON.stringify({eventId:current,message:'Inventory?',locale:'en'})})
+    return runtime==='Next'?next(req):native(db,req,ai)
+   }
+   const pending=begin()
+   const readSignal=await started
+   assert.ok(readSignal,'each source must have a deadline and cancellation signal')
+   await new Promise(setImmediate)
+   localTest.mock.timers.tick(4000)
+   const res=await pending
+   assert.equal(res.status,200)
+   assert.equal(readSignal.aborted,true)
+   assert.equal(reads,1)
+   assert.equal(callbacks,1)
+   assert.deepEqual(modelContext.events,[{id:current,name:'Fixture event'}])
+   assert.deepEqual(modelContext.unavailableSources,['inventory'])
+   assert.deepEqual(modelContext.inventoryExceptions,[])
+   shape='partial'
+   const partial=await begin()
+   assert.equal(partial.status,200)
+   assert.deepEqual(modelContext.unavailableSources,['inventory'])
+   assert.deepEqual(modelContext.inventoryExceptions,[])
+   assert.equal(modelCalls,2)
+   shape='none'
+   const none=await begin()
+   assert.equal(none.status,503)
+   assert.equal(none.headers.get('cache-control'),'no-store')
+   assert.equal(modelCalls,2,'no model call should use completely unavailable operational data')
   }finally{delete globalThis.__operationsFixture}
  })
 })

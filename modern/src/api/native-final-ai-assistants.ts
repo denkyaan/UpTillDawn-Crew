@@ -5,7 +5,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {z} from "zod"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
-import {assistantExactCount,assistantSample,hasAssistantEvidence,readAssistantDatabaseQuery} from "../../../lib/administration/assistant-evidence.ts"
+import {assistantExactCount,assistantSample,hasAssistantEvidence,readAssistantDatabaseQuery,readOperationalSource} from "../../../lib/administration/assistant-evidence.ts"
 import {operationalSalesFields,operationalRegisterFields,operationalSalesLimit,operationalRegisterLimit,
   operationalSalesSample,operationalRegisterSample,operationalSalesClassification} from '../../../lib/sales/operational-ai-sample.ts'
 import type {NativeTranslationAI} from "./native-push-translation.ts"
@@ -131,7 +131,7 @@ function crossSite(request:Request){
 export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:Request,ai:NativeTranslationAI|undefined){
   if(crossSite(request))return Response.json({error:'Ongeldige oorsprong.'},{status:403})
   let body:unknown
-  try{body=await readStrictJson(request,32_768)}
+  try{body=await readStrictJson(request,32_768,{signal:request.signal,timeoutMs:3500})}
   catch(error){return Response.json({error:'Ongeldige AI-aanvraag.'},{
     status:error instanceof Error&&error.message==='too_large'?413:400,
   })}
@@ -149,19 +149,21 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
   const salesQuery=db.from('sales_transactions').select(operationalSalesFields)
   const registersQuery=db.from('sales_registers').select(operationalRegisterFields)
   const [{data:events,error:eventsError},{data:alerts,error:alertsError},{data:incidents,error:incidentsError},{data:inventory,error:inventoryError},{data:recovery,error:recoveryError},{data:guestlist,error:guestlistError},{data:artists,error:artistsError},{data:backstage,error:backstageError},{data:sales,error:salesError},{data:registers,error:registersError}]=await Promise.all([
-    (eventId?eventsQuery.eq('id',eventId):eventsQuery).order('start_at').order('id').limit(20),
-    db.rpc('upt_operational_alerts'),
-    (eventId?incidentsQuery.eq('event_id',eventId):incidentsQuery).order('created_at',{ascending:false}).order('id').limit(50),
-    (eventId?inventoryQuery.eq('event_id',eventId):inventoryQuery).order('event_id').order('id').limit(100),
-    db.rpc('upt_recovery_readiness'),
-    (eventId?guestlistQuery.eq('event_id',eventId):guestlistQuery).order('event_id').order('id').limit(500),
-    (eventId?artistQuery.eq('event_id',eventId):artistQuery).order('event_id').order('id').limit(101),
-    (eventId?backstageQuery.eq('event_id',eventId):backstageQuery).order('event_id').order('guestlist_entry_id').limit(500),
-    (eventId?salesQuery.eq('event_id',eventId):salesQuery).order('created_at',{ascending:false}).order('id').limit(operationalSalesLimit),
-    (eventId?registersQuery.eq('event_id',eventId):registersQuery).order('event_id').order('workplace_id').limit(operationalRegisterLimit),
+    readOperationalSource((eventId?eventsQuery.eq('id',eventId):eventsQuery).order('start_at').order('id').limit(20),request.signal),
+    readOperationalSource(db.rpc('upt_operational_alerts'),request.signal),
+    readOperationalSource((eventId?incidentsQuery.eq('event_id',eventId):incidentsQuery).order('created_at',{ascending:false}).order('id').limit(50),request.signal),
+    readOperationalSource((eventId?inventoryQuery.eq('event_id',eventId):inventoryQuery).order('event_id').order('id').limit(100),request.signal),
+    readOperationalSource(db.rpc('upt_recovery_readiness'),request.signal,'object'),
+    readOperationalSource((eventId?guestlistQuery.eq('event_id',eventId):guestlistQuery).order('event_id').order('id').limit(500),request.signal),
+    readOperationalSource((eventId?artistQuery.eq('event_id',eventId):artistQuery).order('event_id').order('id').limit(101),request.signal),
+    readOperationalSource((eventId?backstageQuery.eq('event_id',eventId):backstageQuery).order('event_id').order('guestlist_entry_id').limit(500),request.signal),
+    readOperationalSource((eventId?salesQuery.eq('event_id',eventId):salesQuery).order('created_at',{ascending:false}).order('id').limit(operationalSalesLimit),request.signal),
+    readOperationalSource((eventId?registersQuery.eq('event_id',eventId):registersQuery).order('event_id').order('workplace_id').limit(operationalRegisterLimit),request.signal),
   ])
 
   if(!ai)return Response.json({error:'AI is niet beschikbaar op deze omgeving.'},{status:503})
+  if(request.signal.aborted||[eventsError,alertsError,incidentsError,inventoryError,recoveryError,guestlistError,artistsError,backstageError,salesError,registersError].every(Boolean))
+    return Response.json({error:'AI-assistent is tijdelijk niet beschikbaar.'},{status:503,headers:{'Cache-Control':'no-store'}})
 
   const confirmedRows=<T,>(rows:T[]|null,error:unknown):T[]=>!error&&Array.isArray(rows)?rows:[]
   const artistPresence=(artistsError?[]:artists||[])

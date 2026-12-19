@@ -95,14 +95,18 @@ test('operational AI scopes reads before sample caps and distinguishes unavailab
   body:JSON.stringify({eventId,contextKey:'artists',message:'Which artists have arrived?',locale:'en'}),
  })
  const db={
-  rpc:async(name)=>{
+  rpc(name){
    assert.ok(['upt_operational_alerts','upt_recovery_readiness'].includes(name))
-   return name==='upt_operational_alerts'?{data:[{event_id:second,summary:'Other event'},{event_id:eventId,summary:'Here'}]}:{data:null,error:{message:'unavailable'}}
+   return {retry(value){assert.equal(value,false);return this},async abortSignal(signal){
+    assert.ok(signal)
+    return name==='upt_operational_alerts'?{data:[{event_id:second,summary:'Other event'},{event_id:eventId,summary:'Here'}]}:{data:null,error:{message:'unavailable'}}
+   }}
   },
   from(table){
    const filters=[]
    const q={select:()=>q,neq:(...args)=>{filters.push(args);return q},is:(...args)=>{filters.push(args);return q},
-    eq:(...args)=>{filters.push(args);return q},order:()=>q,limit:async cap=>{
+    eq:(...args)=>{filters.push(args);return q},order:()=>q,limit:cap=>({retry(value){assert.equal(value,false);return this},async abortSignal(signal){
+     assert.ok(signal)
      reads.push([table,filters,cap])
      if(table==='inventory_items')return {data:null,error:{message:'unavailable'}}
      if(table==='events')return {data:[{id:eventId,name:'Fixture event'}],error:null}
@@ -112,7 +116,7 @@ test('operational AI scopes reads before sample caps and distinguishes unavailab
      ],error:null}
      if(table==='artist_backstage_checklists')return {data:[{event_id:eventId,guestlist_entry_id:bookingId,artist_received:true}],error:null}
      return {data:[],error:null}
-    }}
+    }})}
    return q
   }
  }

@@ -1,3 +1,4 @@
+import {readOperationalSource,readAssistantDatabaseQuery} from "@/lib/administration/assistant-evidence"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { z } from 'zod'
@@ -24,11 +25,11 @@ export async function POST(request:Request){
   const current=await getCurrentUser()
   if(!current)return Response.json({error:'Aanmelden vereist.'},{status:401})
   const s=await createClient()
-  const {data:isAdmin,error:adminError}=await s.rpc('upt_is_admin',{uid:current.id})
+  const {data:isAdmin,error:adminError}=await readAssistantDatabaseQuery(s.rpc('upt_is_admin',{uid:current.id}),request.signal).catch(()=>({data:null,error:true}))
   if(adminError)return Response.json({error:'Toegangscontrole tijdelijk niet beschikbaar.'},{status:503})
   if(isAdmin!==true)return Response.json({error:'Geen toegang.'},{status:403})
   let body:unknown
-  try{body=await readStrictJson(request,32_768)}
+  try{body=await readStrictJson(request,32_768,{signal:request.signal,timeoutMs:3500})}
   catch(error){return Response.json({error:'Ongeldige AI-aanvraag.'},{
     status:error instanceof Error&&error.message==='too_large'?413:400,
   })}
@@ -46,21 +47,23 @@ export async function POST(request:Request){
   const salesQuery=s.from('sales_transactions').select(operationalSalesFields)
   const registersQuery=s.from('sales_registers').select(operationalRegisterFields)
   const [{data:events,error:eventsError},{data:alerts,error:alertsError},{data:incidents,error:incidentsError},{data:inventory,error:inventoryError},{data:recovery,error:recoveryError},{data:guestlist,error:guestlistError},{data:artists,error:artistsError},{data:backstage,error:backstageError},{data:sales,error:salesError},{data:registers,error:registersError}]=await Promise.all([
-    (eventId?eventsQuery.eq('id',eventId):eventsQuery).order('start_at').order('id').limit(20),
-    s.rpc('upt_operational_alerts'),
-    (eventId?incidentsQuery.eq('event_id',eventId):incidentsQuery).order('created_at',{ascending:false}).order('id').limit(50),
-    (eventId?inventoryQuery.eq('event_id',eventId):inventoryQuery).order('event_id').order('id').limit(100),
-    s.rpc('upt_recovery_readiness'),
-    (eventId?guestlistQuery.eq('event_id',eventId):guestlistQuery).order('event_id').order('id').limit(500),
-    (eventId?artistQuery.eq('event_id',eventId):artistQuery).order('event_id').order('id').limit(101),
-    (eventId?backstageQuery.eq('event_id',eventId):backstageQuery).order('event_id').order('guestlist_entry_id').limit(500),
-    (eventId?salesQuery.eq('event_id',eventId):salesQuery).order('created_at',{ascending:false}).order('id').limit(operationalSalesLimit),
-    (eventId?registersQuery.eq('event_id',eventId):registersQuery).order('event_id').order('workplace_id').limit(operationalRegisterLimit),
+    readOperationalSource((eventId?eventsQuery.eq('id',eventId):eventsQuery).order('start_at').order('id').limit(20),request.signal),
+    readOperationalSource(s.rpc('upt_operational_alerts'),request.signal),
+    readOperationalSource((eventId?incidentsQuery.eq('event_id',eventId):incidentsQuery).order('created_at',{ascending:false}).order('id').limit(50),request.signal),
+    readOperationalSource((eventId?inventoryQuery.eq('event_id',eventId):inventoryQuery).order('event_id').order('id').limit(100),request.signal),
+    readOperationalSource(s.rpc('upt_recovery_readiness'),request.signal,'object'),
+    readOperationalSource((eventId?guestlistQuery.eq('event_id',eventId):guestlistQuery).order('event_id').order('id').limit(500),request.signal),
+    readOperationalSource((eventId?artistQuery.eq('event_id',eventId):artistQuery).order('event_id').order('id').limit(101),request.signal),
+    readOperationalSource((eventId?backstageQuery.eq('event_id',eventId):backstageQuery).order('event_id').order('guestlist_entry_id').limit(500),request.signal),
+    readOperationalSource((eventId?salesQuery.eq('event_id',eventId):salesQuery).order('created_at',{ascending:false}).order('id').limit(operationalSalesLimit),request.signal),
+    readOperationalSource((eventId?registersQuery.eq('event_id',eventId):registersQuery).order('event_id').order('workplace_id').limit(operationalRegisterLimit),request.signal),
   ])
 
   let ai:{run:(model:string,input:Record<string,unknown>)=>Promise<unknown>}|undefined
   try{ai=(getCloudflareContext().env as {AI?:typeof ai}).AI}catch{}
   if(!ai)return Response.json({error:'AI is niet beschikbaar op deze omgeving.'},{status:503})
+  if(request.signal.aborted||[eventsError,alertsError,incidentsError,inventoryError,recoveryError,guestlistError,artistsError,backstageError,salesError,registersError].every(Boolean))
+    return Response.json({error:'AI-assistent is tijdelijk niet beschikbaar.'},{status:503,headers:{'Cache-Control':'no-store'}})
 
   const confirmedRows=<T,>(rows:T[]|null,error:unknown):T[]=>!error&&Array.isArray(rows)?rows:[]
   const artistPresence=(artistsError?[]:artists||[])

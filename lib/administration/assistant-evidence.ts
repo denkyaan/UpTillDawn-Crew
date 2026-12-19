@@ -30,3 +30,18 @@ export function hasAssistantEvidence(results:readonly AssistantRead[]):boolean{
  return results.some(result=>assistantSample(result)!==unavailable||
   assistantExactCount(result)!==unavailable)
 }
+
+/** Operational AI gets only confirmed response shapes, without holding other reads open. */
+export async function readOperationalSource<T>(
+ query:{retry(enabled:boolean):{abortSignal(signal:AbortSignal):PromiseLike<{data:T;error:unknown}>}},
+ signal:AbortSignal,
+ kind:'list'|'object'='list',
+){
+ const unavailableResult={data:null,error:'unavailable'} as const
+ const result=await readAssistantDatabaseQuery(query,signal).catch(()=>null)
+ if(!result||result.error)return unavailableResult
+ const data=result.data
+ const valid=kind==='list'?Array.isArray(data)&&data.every(row=>row&&typeof row==='object'&&!Array.isArray(row)):
+  Boolean(data&&typeof data==='object'&&!Array.isArray(data))
+ return valid?result:unavailableResult
+}
