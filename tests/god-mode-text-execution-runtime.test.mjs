@@ -27,6 +27,7 @@ const {POST}=await import('../app/api/god/text-execution/route.ts').finally(()=>
 
 const file='app/layout.tsx'
 const unrelated='docs/fixture-notes.md'
+const historical='supabase/migrations/20260101010101_example.sql'
 const version='a'.repeat(40)
 const report='10000000-0000-4000-8000-000000000001'
 const reportRow={id:report,status:'maker_working',route:'/admin',error_message:'Fixture error',
@@ -58,8 +59,8 @@ function fixture(t,{
    assert.equal(signal.aborted,false)
    reads.push(path)
    if(path==='/git/ref/heads/main')return {object:{sha}}
-   if(path==='/git/trees/'+version+'?recursive=1')return {truncated:treeTruncated,tree:[file,unrelated,'supabase/migrations/20260101010101_example.sql'].map(path=>({path,type:'blob'}))}
-   if(path==='/contents/app/layout.tsx?ref='+version)
+   if(path==='/git/trees/'+version+'?recursive=1')return {truncated:treeTruncated,tree:[file,unrelated,historical].map(path=>({path,type:'blob'}))}
+   if(path==='/contents/app/layout.tsx?ref='+version||path==='/contents/'+historical+'?ref='+version)
     return {encoding:sourceEncoding,size:encodedSize??Buffer.byteLength(source),content:Buffer.from(source).toString('base64')}
    assert.fail('Unexpected signed source read '+path)
   },
@@ -113,6 +114,16 @@ test('Next rejects duplicate, unread, unknown deleted and historical source chan
   assert.deepEqual(f.writes,[])
  }
 })
+test('an existing migration stays immutable even if it is in the reviewed context',async t=>{
+ const f=fixture(t,{paths:[file,historical],changes:[{path:historical,content:'-- fixture change that must not apply'}]})
+ const response=await POST(input({message:'Controleer '+historical}))
+ assert.equal(response.status,409)
+ assert.match((await response.json()).error,/historische migraties niet wijzigen/)
+ assert.ok(f.reads.includes('/contents/'+historical+'?ref='+version))
+ assert.equal(f.prompts.length,2)
+ assert.deepEqual(f.writes,[])
+})
+
 test('Next yields a safe result on user cancellation instead of accepting a late valid AI reply',async t=>{
  const abortOnSecond=new AbortController()
  const f=fixture(t,{abortOnSecond})

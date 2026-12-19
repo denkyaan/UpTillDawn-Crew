@@ -173,3 +173,18 @@ test('God SQL passes an ordinary read to the selected local environment as read-
  assert.deepEqual(await r.json(),{environment:'main',data:[{total:1}]})
  assert.deepEqual(f.requests.map(request=>request.body),[{query:'select 1 as total',read_only:true}])
 })
+
+test('God SQL read with a revoked credential reports permission loss without showing the private reply',async t=>{
+ const fixtureError='synthetic confidential provider diagnostic'
+ const f=fixture(t,{
+  rpc:{upt_god_database_secret:{data:key,error:null}},
+  provider:()=>Response.json({message:fixtureError,credential:key},{status:403}),
+ })
+ const r=await f.post({action:'query',query:'select 1 as total',write:false})
+ assert.equal(r.status,400)
+ const body=await r.json()
+ assert.match(body.error,/geen databasebevoegdheid/)
+ assert.doesNotMatch(JSON.stringify(body),/synthetic confidential|fixture-provider-credential/)
+ assert.deepEqual(f.calls.map(call=>call.name),['upt_god_database_secret'])
+ assert.deepEqual(f.requests.map(({body})=>body),[{query:'select 1 as total',read_only:true}])
+})

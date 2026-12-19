@@ -107,6 +107,29 @@ test("SQL connect probes its real QA project read-only before storing management
   assert.ok(disconnected.calls.some(x=>x.name==="upt_god_database_disconnect"))
  }finally{globalThis.fetch=old}
 })
+test("SQL connection probe never saves a key after provider refusal or an outage",async t=>{
+ const credential="synthetic-probe-credential-only"
+ let providerStatus,calls=0
+ t.mock.method(globalThis,"fetch",async(url,init)=>{
+  calls++
+  assert.equal(new URL(url).origin,"https://api.supabase.com")
+  assert.equal(init.redirect,"manual")
+  assert.deepEqual(JSON.parse(init.body),{query:"select current_database() as database",read_only:true})
+  return Response.json({message:"private fixture provider explanation",credential},{status:providerStatus})
+ })
+ for(const [status,expected] of [[401,400],[403,400],[503,503]]){
+  providerStatus=status
+  const f=fixture()
+  const response=await sql(f,{action:"connect",credential})
+  assert.equal(response.status,expected)
+  const result=await response.json()
+  assert.match(result.error,status===503?/beheer-API/:/geen databasebevoegdheid/)
+  assert.doesNotMatch(JSON.stringify(result),/synthetic-probe-credential|private fixture/)
+  assert.deepEqual(f.calls.map(x=>x.name),["upt_god_session_valid"])
+ }
+ assert.equal(calls,3)
+})
+
 test("SQL token writes require a confirmed read-only probe and actual storage receipt",async()=>{
  const original=globalThis.fetch,credential="fixture-sql-credential-not-real"
  let next
