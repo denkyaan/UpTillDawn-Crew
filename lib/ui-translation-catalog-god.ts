@@ -80,6 +80,7 @@ export const GOD_TRANSLATIONS:Record<string,Row>={
   "Tijdens actieve shift":{fr:"Pendant un service actif",en:"During active shift",de:"Während aktiver Schicht"},
   "Nooit":{fr:"Jamais",en:"Never",de:"Nie"},
   "Ongeldige editorgegevens.":{fr:"Données de l’éditeur non valides.",en:"Invalid editor data.",de:"Ungültige Editordaten."},
+  "De rolregels zijn gewijzigd. Vraag opnieuw aan AI.":{fr:"Les règles du rôle ont changé. Relancez la demande à l’IA.",en:"The role rules changed. Ask the AI again.",de:"Die Rollenregeln wurden geändert. Frage die KI erneut."},
   "Opslaan kon niet worden bevestigd. Vernieuw de status voordat je opnieuw opslaat.":{fr:"L’enregistrement n’a pas pu être confirmé. Actualisez le statut avant de réessayer.",en:"Saving could not be confirmed. Refresh the status before trying to save again.",de:"Das Speichern konnte nicht bestätigt werden. Aktualisiere den Status, bevor du es erneut versuchst."},
   "De opgeslagen rolregels wijken af. Je wijzigingen staan nog in de editor.":{fr:"Les règles de rôle enregistrées sont différentes. Vos modifications restent dans l’éditeur.",en:"The saved role rules differ. Your changes are still in the editor.",de:"Die gespeicherten Rollenregeln weichen ab. Deine Änderungen stehen noch im Editor."},
   "Rolregels konden niet worden geladen.":{fr:"Les règles de rôle n’ont pas pu être chargées.",en:"Role rules could not be loaded.",de:"Rollenregeln konnten nicht geladen werden."},

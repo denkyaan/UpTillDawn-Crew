@@ -39,6 +39,7 @@ type AiPatch={
   sort_order:number|null
 }
 type AiReply={answer:string;patches:AiPatch[]}
+const staleAiProposal="De rolregels zijn gewijzigd. Vraag opnieuw aan AI."
 
 export function GodModeEditor(){
   const [role,setRole]=useState<RoleRuleRole>("admin")
@@ -49,12 +50,13 @@ export function GodModeEditor(){
   const [loading,setLoading]=useState(true)
   const [loadAttempt,setLoadAttempt]=useState(0)
   const saving=useRef(false)
+  const draftRevision=useRef(0)
   const ready=loadedRole===role&&!loading
   const [message,setMessage]=useState("")
   const [dragKey,setDragKey]=useState<string|null>(null)
   const [aiPrompt,setAiPrompt]=useState("")
   const [aiBusy,setAiBusy]=useState(false)
-  const [aiReply,setAiReply]=useState<AiReply|null>(null)
+  const [aiReply,setAiReply]=useState<(AiReply&{revision:number})|null>(null)
   const [aiError,setAiError]=useState("")
 
   useEffect(()=>{
@@ -90,12 +92,19 @@ export function GodModeEditor(){
     setRole(nextRole)
   }
 
+  function invalidateAiProposal(){
+    draftRevision.current++
+    if(aiReply?.patches.length){setAiReply(null);setAiError(staleAiProposal)}
+  }
+
   function patch(key:string,changes:Partial<RoleUiRule>){
+    invalidateAiProposal()
     setRules(current=>current.map(item=>item.feature_key===key?{...item,...changes}:item))
   }
 
   function dropOn(target:string){
     if(!dragKey||dragKey===target)return
+    invalidateAiProposal()
     setRules(current=>{
       const next=[...current]
       const from=next.findIndex(item=>item.feature_key===dragKey)
@@ -109,6 +118,7 @@ export function GodModeEditor(){
   }
 
   function saveConfirmed(confirmed:RoleUiRule[]){
+    invalidateAiProposal()
     setUnconfirmed(null)
     setRules(confirmed)
     setMessage("God Mode wijzigingen opgeslagen.")
@@ -168,6 +178,7 @@ export function GodModeEditor(){
   async function askAi(){
     const prompt=aiPrompt.trim()
     if(!ready||!prompt||aiBusy||saving.current||unconfirmed)return
+    const revision=draftRevision.current
     setAiBusy(true);setAiError("");setAiReply(null)
     try{
       const {ok,payload}=await withRequestDeadline(22_000,async signal=>{
@@ -179,14 +190,17 @@ export function GodModeEditor(){
         })
         return {ok:response.ok,payload:await response.json().catch(()=>null) as (AiReply&{error?:string})|null}
       })
+      if(revision!==draftRevision.current){setAiError(staleAiProposal);return}
       if(!ok||typeof payload?.answer!=="string"){setAiError(humanizeAppError(payload?.error||"AI kon niet antwoorden."));return}
-      setAiReply({answer:payload.answer,patches:Array.isArray(payload.patches)?payload.patches:[]})
+      setAiReply({answer:payload.answer,revision,patches:Array.isArray(payload.patches)?payload.patches:[]})
     }catch(error){setAiError(humanizeAppError(error))}
     finally{setAiBusy(false)}
   }
 
   function applyAi(){
     if(!aiReply?.patches.length)return
+    if(aiReply.revision!==draftRevision.current){setAiReply(null);setAiError(staleAiProposal);return}
+    draftRevision.current++
     const byKey=new Map(aiReply.patches.map(item=>[item.feature_key,item]))
     setRules(current=>current.map(item=>{
       const change=byKey.get(item.feature_key)
@@ -252,7 +266,7 @@ export function GodModeEditor(){
     <section className="space-y-3 rounded-2xl border p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h2 className="text-lg font-black">Layout & rolrechten</h2><p className="text-sm text-muted-foreground">Sleep om de volgorde te wijzigen. Dit is de enige editor die rolregels kan opslaan.</p></div>
-        <button type="button" disabled={editingDisabled||!ready} onClick={()=>setRules(getDefaultRoleUiRules(role))} className="rounded-xl border px-4 py-2 font-bold">Standaard laden</button>
+        <button type="button" disabled={editingDisabled||!ready} onClick={()=>{invalidateAiProposal();setRules(getDefaultRoleUiRules(role))}} className="rounded-xl border px-4 py-2 font-bold">Standaard laden</button>
       </div>
       {loading&&<p className="text-muted-foreground">Rolregels laden…</p>}
       {!loading&&!ready&&<button type="button" onClick={()=>{setLoading(true);setLoadAttempt(current=>current+1)}} className="rounded-xl border px-4 py-2 font-bold">Status vernieuwen</button>}
