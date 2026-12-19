@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeShiftCandidates} from '../lib/crew/planning-staffing-read.ts'
+import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeResponsibleWorkplaceMembers,observeShiftCandidates} from '../lib/crew/planning-staffing-read.ts'
 
 const shift={id:'shift',event_id:'event',workplace_id:'post',user_id:'person',role_name:'Bar',
  status:'scheduled',response_status:'accepted',scheduled_start:'2026-12-17T17:00:00Z',scheduled_end:'2026-12-18T02:00:00Z'}
@@ -99,4 +99,35 @@ test("one stalled or unavailable candidate list does not discard the other or re
  const failed=await observeShiftCandidates(shiftCandidateId,shiftCandidateActor,
   async()=>{throw new Error('Temporary service outage')},async()=>reply([swap]))
  assert.deepEqual(failed,{replacementRows:null,swapRows:[swap]})
+})
+
+test('responsible workplace names require a confirmed complete list or a confirmed empty list',async()=>{
+ const member={id:shiftCandidateActor,full_name:null}
+ assert.deepEqual(await observeResponsibleWorkplaceMembers(async()=>reply([member])),[member])
+ assert.deepEqual(await observeResponsibleWorkplaceMembers(async()=>reply([])),[])
+ for(const malformed of [null,{},[null],[member,null],[{...member,id:'invalid'}],[{...member,full_name:7}],
+  [member,{...member,id:member.id.toUpperCase()}]]){
+  assert.equal(await observeResponsibleWorkplaceMembers(async()=>reply(malformed)),null)
+ }
+ assert.equal(await observeResponsibleWorkplaceMembers(async()=>({data:[member],error:Error('unavailable')})),null)
+ assert.equal(await observeResponsibleWorkplaceMembers(async()=>{throw Error('interrupted')}),null)
+})
+
+test('a stalled member lookup is cancelled without rereading a confirmed sibling or accepting the late list',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const member={id:shiftCandidateActor,full_name:'Fictieve medewerker'}
+ let signal,release,attempts=0
+ const pending=observeResponsibleWorkplaceMembers(s=>{
+  signal=s
+  attempts++
+  return new Promise(resolve=>{release=resolve})
+ },250)
+ const sibling=observeResponsibleWorkplaceMembers(async()=>reply([member]),250)
+ assert.deepEqual(await sibling,[member])
+ t.mock.timers.tick(250)
+ assert.equal(await pending,null)
+ assert.equal(signal.aborted,true)
+ release(reply([member]))
+ await new Promise(setImmediate)
+ assert.equal(attempts,1)
 })

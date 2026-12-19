@@ -64,6 +64,18 @@ export async function observeOwnWorkplaceAssignments<S,R>(
 }
 const uuid=(value:unknown):value is string=>typeof value==='string'&&
  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)&&value!=='00000000-0000-0000-0000-000000000000'
+/** Each workplace read has its own outcome: one unavailable member list
+ * cannot discard verified planning or member lists for other workplaces. */
+export async function observeResponsibleWorkplaceMembers<T>(
+ load:(signal:AbortSignal)=>PromiseLike<CandidateReply<T>>,timeoutMs=3500,
+):Promise<T[]|null>{
+ try{
+  const {data,error}=await withRequestDeadline(timeoutMs,load)
+  return confirmedRows(data,error,row=>rowRecord(row)&&uuid(row.id)&&
+   (row.full_name===null||typeof row.full_name==='string')?row.id.toLowerCase():null)
+ }catch{return null}
+}
+
 const byCandidate=(row:unknown,actor:string):row is Record<string,unknown>&{user_id:string}=>
  rowRecord(row)&&uuid(row.user_id)&&row.user_id!==actor&&(row.full_name===null||typeof row.full_name==='string')
 

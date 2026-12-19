@@ -1,10 +1,10 @@
-import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeShiftCandidates} from '@/lib/crew/planning-staffing-read'
+import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeResponsibleWorkplaceMembers,observeShiftCandidates} from '@/lib/crew/planning-staffing-read'
 import {ownWorkplaceRetryCopy} from '@/lib/crew/own-workplace-read-state'
 import {confirmedOperationalProfiles} from '@/lib/crew/operational-profile-read'
 import {confirmedInactiveWorkplaces} from '@/lib/crew/inactive-workplace-read'
 import {confirmedWorkplaceCatalog} from '@/lib/crew/workplace-catalog-read'
 import {confirmedPlanningAvailability} from '@/lib/crew/planning-availability'
-import {withRequestDeadline} from '@/lib/request-deadline'
+import {requestQueryOnce,withRequestDeadline} from '@/lib/request-deadline'
 import {workplaceMaintenanceCopy} from '@/lib/crew/workplace-maintenance'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
 import {responsibleAssignmentFormCopy} from '@/lib/crew/responsible-assignment-result'
@@ -317,15 +317,20 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       responsibleLoaded=verifiedResponsible!==null
       const memberResults=await Promise.all(workplaces.map(async workplace=>({
         workplaceId:workplace.id,
-        ...await s.rpc('upt_responsible_event_members',{p_event:workplace.event_id,p_workplace:workplace.id}),
+        data:await observeResponsibleWorkplaceMembers(signal=>requestQueryOnce(
+          s.rpc('upt_responsible_event_members',{p_event:workplace.event_id,p_workplace:workplace.id}),signal,
+        )),
       })))
       const people=new Map<string,Person>()
       for(const result of memberResults){
-        if(result.error||!Array.isArray(result.data)){
+        if(!result.data){
           memberReadFailures.add(result.workplaceId)
           continue
         }
-        for(const person of result.data)people.set(person.id,{id:person.id,full_name:person.full_name,role:null})
+        for(const person of result.data){
+          const id=person.id.toLowerCase()
+          people.set(id,{id,full_name:person.full_name,role:null})
+        }
       }
       peopleById=people
       responsibleAssignments=(verifiedResponsible||[]).map(row=>({workplace_id:row.workplace_id,user_id:row.user_id}))

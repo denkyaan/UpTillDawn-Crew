@@ -48,6 +48,12 @@ const copy={
  en:['Scheduling warning','Try again','Some staffing information could not be loaded.'],
  de:['Hinweis zum Dienstplan','Erneut versuchen','Einige Besetzungsdaten konnten nicht geladen werden.'],
 }
+const memberOnly=process.env.UPT_WORKPLACE_MEMBER_READ_ONLY==='1'
+const memberBefore=process.env.UPT_WORKPLACE_MEMBER_READ_BEFORE==='1'
+const siblingPost='635fed14-00f9-4add-ae55-000000000011'
+const siblingId='635fed14-00f9-4add-ae55-000000000012'
+const siblingWork={...work,id:siblingPost,name:'Confirmed sibling workplace',sort_order:2}
+const siblingShift={...shift,id:'635fed14-00f9-4add-ae55-000000000013',workplace_id:siblingPost,user_id:siblingId,role_name:'Confirmed sibling shift'}
 const decisionOnly=process.env.UPT_SHIFT_DECISION_ONLY==='1'
 const profileOnly=process.env.UPT_WORKPLACE_PROFILE_MISSING_ONLY==='1'
 const scopeOnly=profileOnly||process.env.UPT_WORKPLACE_OWN_SCOPE_ONLY==='1'
@@ -66,7 +72,7 @@ const decisionLabels={
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,[title,retry,staffingWarning]] of Object.entries(copy))for(const mobile of [false,true]){
- if(scopeBefore&&(locale!=='nl'||mobile))continue
+ if((scopeBefore||memberBefore)&&(locale!=='nl'||mobile))continue
  const ctx=await browser.newContext({locale,timezoneId:mobile?'America/New_York':'Pacific/Honolulu',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -74,7 +80,9 @@ try{
   const candidateReads=[]
   let dependentReads=0, contextReads=0
   let stage='',isAdmin=decisionOnly,isResponsible=false,healthyResponsible=false,writes=0
-  let observed=0,decisionScenario='stale',decisionMutation=null,releaseSwap
+  const memberReads=[]
+ const releaseMember=new Set()
+ let observed=0,decisionScenario='stale',decisionMutation=null,releaseSwap
   const pauseSwap=new Promise(resolve=>{releaseSwap=resolve})
   const fixtureRequest=decisionOnly?{...knownRequest,replacement_response:'accepted'}:knownRequest
   await ctx.route('**/*',async r=>{
@@ -135,12 +143,25 @@ try{
    if(stage==='null-assignment-row'&&coverageAssignment)return r.fulfill({status:200,json:[null],headers})
    if(stage==='malformed-shifts'&&detailShift)return r.fulfill({status:200,json:{unexpected:true},headers})
    if(stage==='empty-shifts'&&detailShift)return r.fulfill({status:200,json:[],headers})
+   if(memberOnly&&key==='upt_responsible_event_members'){
+    const {p_event,p_workplace}=r.request().postDataJSON()
+    assert.equal(p_event,eventId)
+    memberReads.push(p_workplace)
+    if(p_workplace===siblingPost)return r.fulfill({status:200,json:[{id:siblingId,full_name:'Confirmed sibling member'}],headers})
+    assert.equal(p_workplace,postId)
+    if(stage==='stall-members'){
+     await new Promise(resolve=>releaseMember.add(resolve))
+     return r.fulfill({status:200,json:[{id:actorId,full_name:'Stale member response'}],headers}).catch(()=>{})
+    }
+    if(stage==='malformed-members')return r.fulfill({status:200,json:[{id:actorId,full_name:'Unconfirmed member'},null],headers})
+    if(stage==='empty-members')return r.fulfill({status:200,json:[],headers})
+   }
    const mode=isAdmin?'admin':isResponsible?'responsible_lead':'staff'
    let json=key==='upt_current_session_context'?[{...profile,role:mode,effective_role:mode}]:loc.pathname==='/auth/v1/user'?actor:
     key==='upt_is_admin'||key==='upt_can_manage_administration'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
-    key==='events'?[event]:key==='workplaces'?[work]:key==='shifts'?[shift,historicalShift]:
-    key==='responsible_assignments'&&healthyResponsible?[responsible]:
+    key==='events'?[event]:key==='workplaces'?(memberOnly?[work,siblingWork]:[work]):key==='shifts'?(memberOnly?[shift,siblingShift]:[shift,historicalShift]):
+    key==='responsible_assignments'&&healthyResponsible?(memberOnly?[responsible,{...responsible,workplace_id:siblingPost}]:[responsible]):
     key==='upt_visible_operational_profiles'||key==='upt_responsible_event_members'?[{id:actorId,full_name:profile.full_name,role:mode}]:key==='upt_shift_change_requests'?[fixtureRequest]:
     key==='upt_swap_candidates'&&candidatesOnly?[validSwap]:
     key==='upt_shift_change_candidates'&&r.request().postDataJSON().p_shift===shiftId?[{user_id:candidateId,full_name:'Future cover fixture'}]:[]
@@ -153,6 +174,55 @@ try{
   const shiftHours=async()=>{
    const rows=await page.locator('article').filter({hasText:'Fixture shift'}).allTextContents()
    return new Set(rows.flatMap(text=>[...text.matchAll(/\b(\d{2}):00:00\b/g)].map(([,hour])=>hour)))
+  }
+
+  if(memberOnly){
+   isResponsible=true
+   healthyResponsible=true
+   const warning=page.locator('[data-workplace-staffing-load-failure]')
+   const reload=warning.getByRole('link',{name:retry,exact:true})
+   const selected=page.locator('article').filter({has:page.locator('[data-workplace-name]').getByText(work.name,{exact:true})})
+   const sibling=page.locator('article').filter({has:page.locator('[data-workplace-name]').getByText(siblingWork.name,{exact:true})})
+   try{
+    stage='stall-members'
+    await evidence?.start(page)
+    await page.goto(url,{waitUntil:'domcontentloaded'})
+    if(memberBefore){
+     await page.waitForTimeout(4600)
+     assert.equal(memberReads.length,2)
+     assert.equal(await selected.locator('[data-workplace-capacity]').count(),0)
+     assert.equal(await warning.count(),0)
+     console.log('REPRO held member lookup prevents confirmed workplace planning from rendering')
+     continue
+    }
+    await warning.getByRole('status').getByText(staffingWarning,{exact:true}).waitFor()
+    await selected.locator('[data-workplace-capacity]').waitFor()
+    await sibling.getByText('Confirmed sibling member',{exact:true}).last().waitFor()
+    assert.equal(await selected.locator('[data-workplace-no-crew]').count(),0)
+    assert.equal(await selected.locator('[data-workplace-no-responsible]').count(),0)
+    assert.deepEqual(memberReads.sort(),[postId,siblingPost].sort(),'no automatic reread or query beyond the two workplace scopes')
+    for(const release of releaseMember)release()
+    assert.equal(await page.getByText('Stale member response',{exact:false}).count(),0)
+    stage='malformed-members'
+    await(mobile?reload.tap():reload.click())
+    await reload.waitFor()
+    await sibling.getByText('Confirmed sibling member',{exact:true}).last().waitFor()
+    assert.equal(await selected.getByText('Unconfirmed member',{exact:false}).count(),0)
+    assert.equal(await selected.locator('[data-workplace-no-crew]').count(),0)
+    stage=''
+    await(mobile?reload.tap():reload.click())
+    await selected.locator('p.truncate.font-medium').filter({hasText:profile.full_name}).waitFor()
+    assert.equal(await warning.count(),0)
+    stage='empty-members'
+    await page.reload({waitUntil:'domcontentloaded'})
+    await selected.locator('[data-workplace-no-crew]').waitFor()
+    assert.equal(await warning.count(),0,'confirmed empty is distinct from an unavailable read')
+    assert.equal(page.url(),url)
+    assert.equal(writes,0)
+    await evidence?.finish(page)
+    console.log('PASS member lookup timeout, malformed reply, retry and confirmed empty',locale,mobile?'mobile':'desktop')
+   }finally{for(const release of releaseMember)release()}
+   continue
   }
 
   if(profileOnly){
