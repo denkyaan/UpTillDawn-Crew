@@ -106,7 +106,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
     })
    }
-   if(name==="upt_admin_pending_profiles"&&typeof rpcResults[name]==="function"){
+   if((name==="upt_admin_pending_profiles"||name==="upt_admin_set_account")&&typeof rpcResults[name]==="function"){
     const run=rpcResults[name]
     return {retry(enabled){assert.equal(enabled,false);return this},abortSignal:run}
    }
@@ -896,4 +896,45 @@ test("Worker confirms personnel approval in its portal when the optional queue n
   await new Promise(resolve=>setImmediate(resolve))
   assert.deepEqual(f.calls.map(x=>x[1]),["upt_current_session_context","upt_is_admin",rpc,"upt_require_first_profile","upt_admin_pending_profiles"])
  }finally{release.resolve();t.mock.timers.reset()}
+})
+
+test('the legacy role action requires an exact void confirmation before updating the view',async()=>{
+ const mutation='upt_admin_set_account',name='personnel.ts#setPersonnelRole'
+ const fields={user_id:target,role:'staff'}
+ for(const receipt of [{data:[],error:null},{error:null},Error('lost confirmation'),{data:null,error:null}]){
+  const synthetic=fixture({rpcResults:{[mutation]:receipt}})
+  const result=await megaPeopleResponse(request(name,fields),synthetic.db,id(name))
+  const out=await result.json()
+  const confirmed=receipt.data===null
+  assert.equal(result.status,confirmed?200:409)
+  assert.equal(out.refresh===true,confirmed)
+  if(!confirmed)assert.equal(out.code,'crew_confirmation_unconfirmed')
+  assert.deepEqual(synthetic.calls.filter(call=>call[1]===mutation),[
+   ['rpc',mutation,{p_user:target,p_approved:true,p_role:'staff'}],
+  ])
+ }
+})
+
+
+test('an interrupted legacy role save is reported once, without retry or refreshing the portal',{timeout:1500},async t=>{
+ const name='personnel.ts#setPersonnelRole',mutation='upt_admin_set_account'
+ const started=Promise.withResolvers(),release=Promise.withResolvers()
+ const f=fixture({rpcResults:{[mutation]:signal=>{started.resolve(signal);return release.promise}}})
+ const ctrl=new AbortController()
+ const req=new Request(request(name,{user_id:target,role:'staff'}),{signal:ctrl.signal})
+ const pending=megaPeopleResponse(req,f.db,id(name))
+ try{
+  const signal=await started.promise
+  ctrl.abort()
+  const result=await pending
+  assert.equal(signal.aborted,true)
+  assert.equal(result.status,409)
+  assert.equal(result.headers.get('cache-control'),'private, no-store')
+  const body=await result.json()
+  assert.equal(body.code,'crew_confirmation_unconfirmed')
+  assert.equal(body.refresh,undefined)
+  release.resolve({data:null,error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.calls.filter(call=>call[1]===mutation).length,1)
+ }finally{release.resolve({data:null,error:null})}
 })

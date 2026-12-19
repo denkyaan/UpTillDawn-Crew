@@ -54,7 +54,8 @@ export async function setPersonnelRole(fd:FormData){
  const target=uuid.parse(fd.get('user_id')).toLowerCase()
  const role=z.enum(['admin','responsible_lead','staff']).parse(fd.get('role')||'staff')
  if(target===user.id&&role!=='admin')throw new Error('Je kunt je eigen beheerderstoegang hier niet intrekken.')
- const {error}=await s.rpc('upt_admin_set_account',{p_user:target,p_approved:true,p_role:role})
- if(error)throw new Error(humanizeAppError(error))
+ const confirmed=await confirmCrewAction('upt_admin_set_account',signal=>
+  s.rpc('upt_admin_set_account',{p_user:target,p_approved:true,p_role:role}).retry(false).abortSignal(signal))
+ if(!confirmed)throw new Error('Rolwijziging niet uitgevoerd.')
  await revalidatePath('/crew');await revalidatePath('/personnel');await revalidatePath('/workplaces');await revalidatePath('/events');await revalidatePath('/')
 }

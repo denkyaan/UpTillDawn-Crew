@@ -50,6 +50,17 @@ function fixture(t,opts={}){
     })
    }
    if(name==='upt_admin_set_account'&&args.p_role==='__delete__')return Promise.resolve(opts.deletion??{data:null,error:null})
+   if(name==='upt_admin_set_account'){
+    assert.deepEqual(args,{p_user:target,p_approved:true,p_role:'staff'})
+    const reply=Object.hasOwn(opts,'role')?opts.role:{data:null,error:null}
+    return {retry(value){assert.equal(value,false);return this},abortSignal(signal){
+     assert.ok(signal instanceof AbortSignal)
+     if(typeof reply==='function')return reply(signal)
+     return reply instanceof Error?Promise.reject(reply):Promise.resolve(reply)
+    },then(resolve,reject){
+     return (reply instanceof Error?Promise.reject(reply):Promise.resolve(reply)).then(resolve,reject)
+    }}
+   }
    return Promise.resolve({data:null,error:null})
   },
   from(table){log.push(['lookup',table]);return {select:()=>({eq:async()=>({data:opts.missingAttachments?null:[{storage_path:'fixture-item'}],error:null})})}},
@@ -126,4 +137,33 @@ test('a personnel block action with an unclear receipt never reports success or 
  const confirmed=fixture(t)
  await setPersonnelBlock(fd)
  assert.ok(confirmed.some(x=>x[0]==='refresh'))
+})
+
+
+test('the legacy role action never refreshes without an exact void confirmation',async t=>{
+ for(const role of [{error:null},{data:[],error:null},Error('connection closed')]){
+  const log=fixture(t,{role})
+  await assert.rejects(setPersonnelRole(fd),{name:'CrewConfirmationUnconfirmed'})
+  assert.deepEqual(log,[['rpc','upt_is_admin'],['rpc','upt_admin_set_account']])
+ }
+ const log=fixture(t)
+ await setPersonnelRole(fd)
+ assert.equal(log.filter(row=>row[1]==='upt_admin_set_account').length,1)
+ assert.deepEqual(log.filter(row=>row[0]==='refresh').map(row=>row[1]),['/crew','/personnel','/workplaces','/events','/'])
+})
+
+test('the legacy role action bounds a stalled confirmation and never refreshes afterward',{timeout:1500},async t=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers()
+ const log=fixture(t,{role(signal){started.resolve(signal);return release.promise}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const pending=assert.rejects(setPersonnelRole(fd),{name:'CrewConfirmationUnconfirmed'})
+  const signal=await started.promise
+  t.mock.timers.tick(8000)
+  await pending
+  assert.equal(signal.aborted,true)
+  release.resolve({data:null,error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(log,[['rpc','upt_is_admin'],['rpc','upt_admin_set_account']])
+ }finally{release.resolve({data:null,error:null});t.mock.timers.reset()}
 })

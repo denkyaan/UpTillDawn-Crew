@@ -9,7 +9,7 @@ import {encode} from "../../../lib/migration/wire.ts"
 import {promotionTaskRemovalFeedback,promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
 import {confirmedPersonnelAccountWrite,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from "../../../lib/personnel-workspace.ts"
 import {confirmedPersonnelRolePair,expectedPersonnelRoleRevision} from "../../../lib/personnel-role-revision.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseMegaRequest,hasAdminRole,approvedAdmin,uuid,option,done,redirect,failure} from "./native-mega-helpers.ts"
 
 export const megaPeopleActionIds=[
@@ -232,10 +232,11 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
     const target=uuid(fd.get("user_id")),requested=role.parse(fd.get("role")||"staff")
     if(target===actor.id&&requested!=="admin")throw Error("No self demotion")
     if(!await approvedAdmin(client,actor))return failure(422,"action_failed")
-    const {error}=await client.rpc("upt_admin_set_account",{
-     p_user:target,p_approved:true,p_role:requested
-    })
-    if(error)throw Error("Role mutation denied")
+    const confirmed=await confirmCrewAction("upt_admin_set_account",signal=>
+     platformRpcOnce(client,"upt_admin_set_account",{
+      p_user:target,p_approved:true,p_role:requested,
+     },signal),req.signal)
+    if(!confirmed)throw Error("Role mutation denied")
     return done()
    }
    case "approvePersonnelAccount":{

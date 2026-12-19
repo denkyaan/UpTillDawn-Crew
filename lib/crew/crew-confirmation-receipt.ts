@@ -16,7 +16,7 @@ export class CrewConfirmationUnconfirmed extends Error{
  constructor(){super(copy.nl);this.name='CrewConfirmationUnconfirmed'}
 }
 export async function confirmCrewAction(
- name:CrewConfirmationRpc|'upt_admin_set_personnel_block',write:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>,signal?:AbortSignal,
+ name:CrewConfirmationRpc|'upt_admin_set_personnel_block'|'upt_admin_set_account',write:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>,signal?:AbortSignal,
 ){
  try{
   const result=await withRequestDeadline(8000,write,signal)

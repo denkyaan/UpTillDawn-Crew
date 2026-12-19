@@ -175,3 +175,27 @@ test('catalog create with lost response is bounded and never retries',async()=>{
  assert.equal(calls,1)
  assert.equal(captured.aborted,true)
 })
+
+test('original catalog item sync only follows a confirmed saved item, never a definitive refusal',async t=>{
+ const form=catalog()
+ form.set('workplace_id',id(5))
+ form.set('quantity','3')
+ form.set('category','Fixture stock')
+ const rejected=fixture(t,{primaryError:true})
+ await assert.rejects(actions.createCatalogItem(form),/Opslaan mislukt/)
+ assert.deepEqual(rejected.calls.map(([name])=>name),['upt_is_approved','upt_is_admin','upt_create_workplace_catalog_item'])
+ assert.deepEqual(rejected.notices,[])
+ assert.deepEqual(rejected.paths,[])
+ const confirmed=fixture(t,{receipt:id(6)})
+ await actions.createCatalogItem(form)
+ assert.deepEqual(confirmed.calls.map(([name])=>name),[
+  'upt_is_approved','upt_is_admin','upt_create_workplace_catalog_item',
+  'upt_sync_workplace_catalog_to_event','upt_sync_workplace_catalog_to_event',
+ ])
+ const [,payload]=confirmed.calls[2]
+ assert.equal(payload.p_quantity,3)
+ assert.equal(payload.p_workplace,id(5))
+ assert.equal(payload.p_category,'Fixture stock')
+ assert.deepEqual(confirmed.notices,[])
+ assert.ok(confirmed.paths.includes('/portals/administration/modules/inventory'))
+})
