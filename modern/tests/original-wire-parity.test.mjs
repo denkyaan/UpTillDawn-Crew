@@ -7,9 +7,12 @@ import {registerHooks} from "node:module"
 // Exercise the real transport source, resolving its Vite extensionless import.
 const hook=registerHooks({resolve(id,context,next){
  if(id==='../../../lib/migration/wire'&&context.parentURL?.endsWith('/src/original/transport.ts'))return next(id+'.ts',context)
+ if(id==='../original/transport'&&context.parentURL?.endsWith('/src/compat/headers.ts'))return next(id+'.ts',context)
  return next(id,context)
 }})
-const {invokeOriginalAction,invokeOriginalRead}=await import('../src/original/transport.ts').finally(()=>hook.deregister())
+const [{invokeOriginalAction,invokeOriginalRead},{cookies}]=await Promise.all([
+ import('../src/original/transport.ts'),import('../src/compat/headers.ts'),
+]).finally(()=>hook.deregister())
 
 test("original source action wire round-trips exact user input, nested values, duplicate fields, dates, and binary attachments",async()=>{
  const form=new FormData()
@@ -106,7 +109,9 @@ test("a hung view-data request or body cannot leave the page in an endless loadi
   const check=assert.rejects(checking,/gegevens konden niet worden geladen/)
   assert.equal(signal.length,1)
   assert.ok(signal[0] instanceof AbortSignal)
-  t.mock.timers.tick(12_000)
+  t.mock.timers.tick(1799)
+  assert.equal(signal[0].aborted,false)
+  t.mock.timers.tick(1)
   await check
   assert.equal(signal[0].aborted,true)
   fetch.mock.restore()
@@ -176,5 +181,30 @@ test("a second failed integration read is final; ordinary and non-transient read
   await check
   assert.equal(fetch.mock.callCount(),count,id+" / "+status)
   fetch.mock.restore()
+ }
+})
+
+test('the portal chooser only uses a confirmed last-used badge; no valid menu depends on that read',async t=>{
+ const fixture='uptilldawn-last-portal=administration; invalid; ui=de'
+ const ordinary=await cookies(false,fixture)
+ assert.equal(ordinary.get('ui')?.value,'de')
+ assert.equal(ordinary.get('invalid'),undefined)
+ assert.deepEqual(ordinary.getAll().map(x=>x.name),['uptilldawn-last-portal','ui'])
+ assert.throws(()=>ordinary.set(),/Server cookies require/)
+ for(const [response,expected] of [
+  [Response.json({value:{lastPortal:'promotion'}}),'promotion'],
+  [Response.json({value:{lastPortal:'events'}}),'events'],
+  [Response.json({value:{lastPortal:'administration'}}),'administration'],
+  [Response.json({value:null}),undefined],
+  [Response.json({value:{lastPortal:[]}}),undefined],
+  [Response.json({error:'private fixture'},{status:503}),undefined],
+ ]){
+  const read=t.mock.method(globalThis,'fetch',async()=>response)
+  try{
+   const selected=await cookies(true,fixture)
+   assert.equal(selected.get('uptilldawn-last-portal')?.value,expected)
+   assert.equal(selected.get('ui')?.value,'de')
+   assert.equal(read.mock.callCount(),1)
+  }finally{read.mock.restore()}
  }
 })

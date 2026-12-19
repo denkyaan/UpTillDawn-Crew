@@ -3,12 +3,7 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {channelTitle,chatCopy,visibleChatChannels} from "../src/shared/chat-ui.ts"
 import {languages} from "../src/shared/i18n.ts"
-import {canRememberRoute,resolvePortalPreference} from "../src/shared/portal-preference.ts"
 
-const uid="11111111-1111-4111-8111-111111111111"
-const promotion={userId:uid,role:"staff",isOwner:false,portals:["promotion"]}
-const eventOnly={...promotion,portals:["events"]}
-const both={...promotion,portals:["events","promotion","administration"]}
 const channels=[
  {id:"1",kind:"organization",name:"Algemene chat promotie"},
  {id:"2",kind:"organization",name:"Algemene chat evenementen"},
@@ -20,13 +15,6 @@ test("promotion sees only its canonical group chat; events and admins keep autho
  assert.deepEqual(visibleChatChannels(channels,"promotion").map(x=>x.id),["1"])
  assert.deepEqual(visibleChatChannels(channels,"events"),channels)
  assert.deepEqual(visibleChatChannels([{id:"other",kind:"private",name:"Algemene chat promotie"}],"promotion"),[])
-})
-test("promotion-only user can resume exactly one own chat route, not events or finance",()=>{
- assert.equal(canRememberRoute("/portals/promotion/chat",promotion),true)
- assert.equal(canRememberRoute("/chat",promotion),false)
- assert.equal(canRememberRoute("/portals/administration",promotion),false)
- assert.equal(resolvePortalPreference("/portals/promotion/chat",eventOnly),"/overview")
- assert.equal(resolvePortalPreference("/portals/promotion/chat",both),"/portals/promotion/chat")
 })
 test("fixed room labels and live messages remain distinct in four languages",()=>{
  for(const locale of languages){

@@ -3707,8 +3707,6 @@
 {"file":"lib/migration/wire.ts","line":15,"kind":"functie","label":"decode","handler":"decode"},
 {"file":"lib/migration-safety.ts","line":12,"kind":"functie","label":"migrationRequiresBackup","handler":"migrationRequiresBackup"},
 {"file":"lib/migration-safety.ts","line":16,"kind":"functie","label":"migrationCanApply","handler":"migrationCanApply"},
-{"file":"lib/mobile-navigation-policy.ts","line":4,"kind":"functie","label":"mobileNavItems","handler":"mobileNavItems"},
-{"file":"lib/mobile-navigation-policy.ts","line":10,"kind":"functie","label":"mobileNavIsContextual","handler":"mobileNavIsContextual"},
 {"file":"lib/navigation-seen-storage.ts","line":2,"kind":"functie","label":"navigationSeenStorage","handler":"navigationSeenStorage"},
 {"file":"lib/no-show-policy.ts","line":7,"kind":"functie","label":"noShowGraceMinutes","handler":"noShowGraceMinutes"},
 {"file":"lib/no-show-policy.ts","line":11,"kind":"functie","label":"shiftIsLate","handler":"shiftIsLate"},

@@ -9,7 +9,7 @@ test('candidate retries only the original integration READ DTO once, with coolin
  assert.match(reads,/invokeOriginalRead\(id:string,args:unknown\[\]\)/)
  assert.match(reads,/fetch\('\/api\/migration\/view-data',\{method:'POST',credentials:'same-origin'/)
  assert.match(reads,/redirect:'error'/)
- assert.match(reads,/setTimeout\(\(\)=>controller\.abort\(\),12_000\)/)
+ assert.match(reads,/setTimeout\(\(\)=>controller\.abort\(\),id==='portal-preference'\?1800:12_000\)/)
  assert.match(reads,/signal\.aborted/)
  assert.match(reads,/finally\{clearTimeout\(timer\)\}/)
  const actions=source.slice(source.indexOf('export async function invokeOriginalAction'),source.indexOf('export async function invokeOriginalRead'))

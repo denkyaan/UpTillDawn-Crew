@@ -47,7 +47,7 @@ export default async function PortalSelector() {
  })
  // Never skip the chooser when a user has multiple portal roles.
  if(portals.length===1&&!error)redirect('/portals/switch/'+portals[0])
- const last=(await cookies()).get('uptilldawn-last-portal')?.value
+ const last=await cookies().then(store=>store.get('uptilldawn-last-portal')?.value).catch(()=>undefined)
 
  return <main className="mx-auto max-w-4xl space-y-6 p-4 pb-28 md:p-8">
   <header>

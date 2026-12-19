@@ -24,7 +24,7 @@ export async function invokeOriginalRead(id:string,args:unknown[]):Promise<unkno
  // an immediate retry storm against the Free-plan legacy Main Worker.
  const body=JSON.stringify({id,args})
  const controller=new AbortController(),{signal}=controller
- const timer=setTimeout(()=>controller.abort(),12_000)
+ const timer=setTimeout(()=>controller.abort(),id==='portal-preference'?1800:12_000)
  let retry=id==='external-services-view'
  try{
   while(!signal.aborted){
@@ -32,6 +32,7 @@ export async function invokeOriginalRead(id:string,args:unknown[]):Promise<unkno
     redirect:'error',headers:{'Content-Type':'application/json'},body,signal}).catch(()=>null)
    if(response?.ok){
     const result:unknown=await response.json()
+    signal.throwIfAborted()
     if(result&&typeof result==='object'&&'value' in result)return result.value
     break
    }
