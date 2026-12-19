@@ -100,6 +100,9 @@ export async function enqueue(userId:string,type:string,payload:Record<string,Js
  if(type==='start_work'||type==='stop_work')throw new Error('Start- en stopuren kunnen niet offline worden gestart. Gebruik de QR-workflow.')
  const op:QueuedOperation={id:crypto.randomUUID(),userId,type,payload,createdAt:Date.now(),attempts:0}
  await writeOperation(op)
+ // A running pass may already have read its snapshot. Pick this up only
+ // after that pass succeeds and only for the same signed-in account.
+ if(runningUserId===userId)operationAppended=true
  window.dispatchEvent(new Event('crew-queue-change'))
  if(type==='incident')startIncidentSync(userId)
  else if(navigator.onLine)await synchronize(userId)
@@ -109,6 +112,7 @@ export async function enqueueIncidentPhoto(userId:string,payload:Record<string,J
  const validated=await validateUploadSecurity(file,{allowDocuments:false}),mimeType=validated.mime as SupportedUploadMime,id=crypto.randomUUID()
  const upload:QueuedUpload={id,userId,kind:'incident_photo',payload:{incident_operation_id:crypto.randomUUID(),incident_payload:payload},storagePath:`${userId}/${id}.${extension(mimeType)}`,mimeType,blob:file,createdAt:Date.now(),attempts:0}
  await writeUpload(upload)
+ if(uploadRunningUserId===userId)uploadAppended=true
  window.dispatchEvent(new Event('crew-queue-change'))
  startIncidentSync(userId,true)
  return id

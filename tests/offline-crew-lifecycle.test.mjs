@@ -545,3 +545,45 @@ test('a queued database open with no event expires and cannot continue a late wr
  assert.equal(transactions,0)
  assert.deepEqual(x.notifications,[])
 })
+
+for(const kind of ['incident','photo']){
+ for(const firstSucceeds of [true,false]){
+  test(`new ${kind} queued during sync ${firstSucceeds?'is picked up after confirmation':'does not retrigger an unconfirmed pass'}`,async t=>{
+   const x=setup(t)
+   const photo=new File(['synthetic image content'],'incident.png',{type:'image/png'})
+   const queueIncident=message=>kind==='photo'
+    ?queue.enqueueIncidentPhoto(a,{message},photo)
+    :queue.enqueue(a,'incident',{message})
+   const sync=()=>kind==='photo'?queue.synchronizeUploads(a):queue.synchronize(a)
+   const list=()=>kind==='photo'?queue.queuedUploads(a):queue.queued(a)
+   const first=await queueIncident('first')
+   const reached=Promise.withResolvers()
+   const reply=Promise.withResolvers()
+   const incidentCalls=[]
+   client.rpc=async(name,args)=>{
+    if(name==='upt_attach_incident_photo')return {...x.ok,data:receipt}
+    assert.equal(name,'upt_sync_operation')
+    assert.equal(args.p_type,'incident')
+    incidentCalls.push(args.p_payload.message)
+    if(incidentCalls.length===1){reached.resolve();return reply.promise}
+    return {...x.ok,data:{id:receipt}}
+   }
+   x.net.onLine=true
+   const syncing=sync()
+   const completed=kind==='photo'&&!firstSucceeds?assert.rejects(syncing,/UPLOAD_SYNC_FAILED/):syncing
+   await reached.promise
+   let second
+   try{
+    second=await queueIncident('second')
+    assert.notEqual(first,second)
+    assert.deepEqual(new Set((await list()).map(entry=>entry.id)),new Set([first,second]))
+    assert.deepEqual(incidentCalls,['first'])
+   }finally{
+    reply.resolve({...x.ok,data:firstSucceeds?{id:receipt}:null})
+   }
+   await completed
+   assert.deepEqual(incidentCalls,firstSucceeds?['first','second']:['first'])
+   assert.deepEqual((await list()).map(entry=>[entry.id,entry.attempts]),firstSucceeds?[]:[[first,1],[second,0]])
+  })
+ }
+}

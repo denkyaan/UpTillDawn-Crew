@@ -192,3 +192,19 @@ test('chooser skips lookup for permanent Admin, retains multiple portals and red
  await assert.rejects(PortalSelector(),/^Error: redirect:\/portals\/switch\/promotion$/)
  assert.equal(source.length,1)
 })
+
+test('portal recovery uses the exact language cookie and safely falls back to the device preference',async()=>{
+ const {portalSwitchUnavailable}=await import('../lib/portal-switch-recovery.ts')
+ const cases=[
+  ['other-uptilldawn-language=nl; uptilldawn-language=%66r','de','fr'],
+  ['uptilldawn-language-source=en; uptilldawn-language=%E0%A4%A','de;q=0.9, nl;q=0.7','de'],
+  ['uptilldawn-language=es; other-uptilldawn-language=en','es;q=1, fr;q=0','nl'],
+ ]
+ for(const [cookie,language,expected] of cases){
+  const request=new Request('https://fixture.invalid/portals/switch/administration',{headers:{cookie,'accept-language':language}})
+  const response=portalSwitchUnavailable(request,'administration')
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('set-cookie'),null)
+  assert.match(await response.text(),new RegExp('<html lang="'+expected+'"'))
+ }
+})

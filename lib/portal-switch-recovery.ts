@@ -1,4 +1,3 @@
-import {parseCookieHeader} from "@supabase/ssr"
 import {PORTALS} from "./portal-access.ts"
 import {LANGUAGE_STORAGE_KEY,parseAcceptLanguage,parseUiLocale} from "./locale-preferences.ts"
 
@@ -11,9 +10,12 @@ const switchUnavailableCopy={
 export function portalSwitchUnavailable(request:Request,portal:string):Response{
  if(request.signal.aborted||!PORTALS.some(known=>known===portal))
   return new Response(null,{status:307,headers:{Location:"/portals","Cache-Control":"private, no-store"}})
- const stored=parseCookieHeader(request.headers.get("cookie")??"")
-  .find(item=>item.name===LANGUAGE_STORAGE_KEY)?.value
- const locale=parseUiLocale(stored)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
+ const prefix=LANGUAGE_STORAGE_KEY+"="
+ const stored=request.headers.get("cookie")?.split(";").map(item=>item.trim())
+  .find(item=>item.startsWith(prefix))?.slice(prefix.length)
+ let decoded=stored
+ try{if(stored!==undefined)decoded=decodeURIComponent(stored)}catch{}
+ const locale=parseUiLocale(decoded)??parseAcceptLanguage(request.headers.get("accept-language"))??"nl"
  const [title,message,retry]=switchUnavailableCopy[locale]
  // Only fixed translations and known portal names enter this document.
  return new Response(`<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title}</title><style>body{font:1rem/1.5 system-ui;margin:0}main{max-width:34rem;margin:10vh auto;padding:1.5rem}a{display:inline-block;padding:.65rem .9rem;border:1px solid;border-radius:.5rem}</style></head><body><main><h1>${title}</h1><p>${message}</p><a href="/portals/switch/${portal}">${retry}</a></main></body></html>`,{

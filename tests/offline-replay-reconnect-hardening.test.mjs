@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {planOfflineMutations,ensureOfflineReplayOwner} from '../lib/offline-sync-policy.ts'
+import {planOfflineMutations,ensureOfflineReplayOwner,retryDelayMs} from '../lib/offline-sync-policy.ts'
 import {readFile} from 'node:fs/promises'
 import {reconnectDelayMs,shouldReconnect,realtimeConnectionIsStale} from '../lib/realtime-reconnect.ts'
 import {requestTimeoutMs,requestTimedOut} from '../lib/request-timeout-policy.ts'
@@ -48,4 +48,18 @@ test('live queue guards both replay locks and rechecks identities for every oper
  assert.match(source,/for\(const op of pending\)[\s\S]*?ensureOfflineReplayOwner\(userId,activeError\?null:activeUser\?\.id,'operations'\)/)
  assert.match(source,/uploadRunning=null;uploadRunningUserId=null/)
  assert.match(source,/running=null;runningUserId=null/)
+})
+
+test('retry delays stay bounded during extended offline and realtime outages',()=>{
+ assert.deepEqual([0,1,2,3,4,5,6,7,Number.MAX_SAFE_INTEGER].map(retryDelayMs),
+  [1000,2000,4000,8000,16000,32000,60000,60000,60000])
+ assert.deepEqual([0,1,2,3,4,5,6,7,8,Number.MAX_SAFE_INTEGER].map(reconnectDelayMs),
+  [500,1000,2000,4000,8000,16000,30000,30000,30000,30000])
+ for(const attempts of [-1,0.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1]){
+  assert.throws(()=>retryDelayMs(attempts),/Invalid offline retry count/)
+  assert.throws(()=>reconnectDelayMs(attempts),/Invalid reconnect attempt count/)
+ }
+ assert.equal(shouldReconnect({connected:true,attempts:0}),false)
+ assert.equal(shouldReconnect({connected:false,attempts:19}),true)
+ assert.equal(shouldReconnect({connected:false,attempts:20}),false)
 })
