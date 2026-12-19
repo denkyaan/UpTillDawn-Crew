@@ -1,6 +1,6 @@
 "use client"
 import {verifiedImportReceipt} from '@/lib/administration/import-receipt'
-import {readTicketCsvFile,unreadableTicketCsv} from "@/lib/administration/ticket-csv-file"
+import {readLocalCsvFile,unreadableLocalCsv} from "@/lib/administration/local-csv-file"
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {useEffect,useRef,useState,type ChangeEvent} from "react"
 import {useRouter} from "next/navigation"
@@ -42,10 +42,10 @@ export default function TicketImportPreview({events,locale}:{events:{id:string;n
   const controller=new AbortController()
   reading.current=controller
   try{
-   const text=await readTicketCsvFile(chosen,controller.signal)
+   const text=await readLocalCsvFile(chosen,controller.signal)
    if(version===revision.current&&!controller.signal.aborted){setCsv(text);setFile(chosen)}
   }catch{
-   if(version===revision.current&&!controller.signal.aborted){input.value="";setFeedback(unreadableTicketCsv[locale])}
+   if(version===revision.current&&!controller.signal.aborted){input.value="";setFeedback(unreadableLocalCsv[locale])}
   }finally{if(reading.current===controller)reading.current=null}
  }
  async function save(retry=false){

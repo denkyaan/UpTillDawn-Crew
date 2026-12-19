@@ -44,6 +44,20 @@ const labelCopy={
 }
 const oldMappedName='Fixture older mapped event'
 const paymentSummaryOnly=process.env.UPT_BANK_PAYMENT_SUMMARY_ONLY==='1'
+const unreadableFile={
+ nl:'Het CSV-bestand kon niet gelezen worden. Selecteer het opnieuw.',
+ fr:'Le fichier CSV n’a pas pu être lu. Sélectionnez-le à nouveau.',
+ en:'The CSV file could not be read. Select it again.',
+ de:'Die CSV-Datei konnte nicht gelesen werden. Wähle sie erneut aus.',
+}
+const stallSelectedCsv=()=>{
+ const original=File.prototype.text
+ File.prototype.text=function(){
+  if(!this.name.startsWith('retry-file-')||window.releaseStalledCsv)return original.call(this)
+  return new Promise(resolve=>{window.releaseStalledCsv=()=>original.call(this).then(resolve)})
+ }
+}
+const providerFileOnly=process.env.UPT_PROVIDER_CSV_FILE_READ_ONLY==='1'
 const bankCsvOnly=process.env.UPT_BANK_CSV_RECOVERY_ONLY==='1'
 const bankCsvCopy={
  nl:['Bankafschriften en factuurafstemming','Banktransacties importeren','Het CSV-bestand kon niet worden gelezen. Selecteer het opnieuw.','Opslaan niet bevestigd. Vernieuw de gegevens voor je opnieuw probeert.','Gegevens vernieuwen'],
@@ -81,7 +95,8 @@ try{
   const page=await ctx.newPage()
   let releaseSettlement=()=>{}
   try{
-   if(settlementOnly||bankCsvOnly)await page.clock.install()
+   if(settlementOnly||bankCsvOnly||providerFileOnly)await page.clock.install()
+   if(providerFileOnly)await page.addInitScript(stallSelectedCsv)
    if(bankCsvOnly)await page.addInitScript(()=>{
     const fileText=File.prototype.text
     File.prototype.text=function(){
@@ -388,6 +403,25 @@ try{
     const file=workspace.locator('input[type="file"]')
     const tap=target=>mobile?target.tap({timeout:15000}):target.click({timeout:15000})
     await link.waitFor({timeout:15000})
+    if(providerFileOnly){
+     const select=contents=>file.setInputFiles({name:'retry-file-provider.csv',mimeType:'text/csv',buffer:Buffer.from(contents)})
+     const save=workspace.getByRole('button',{name:({nl:'Transacties registreren',fr:'Enregistrer les transactions',en:'Record transactions',de:'Transaktionen erfassen'})[locale],exact:true})
+     const name={nl:'Import gecontroleerd',fr:'Import vérifié',en:'Import validated',de:'Import geprüft'}[locale]
+     await select('invalid late data')
+     await page.waitForFunction(()=>typeof window.releaseStalledCsv==='function')
+     assert.equal(await save.isDisabled(),true)
+     await page.clock.fastForward(6500)
+     await workspace.getByText(unreadableFile[locale],{exact:true}).waitFor({timeout:1500})
+     assert.equal(await file.inputValue(),'')
+     await select(source)
+     await workspace.getByText(name+":",{exact:false}).waitFor()
+     await page.evaluate(()=>window.releaseStalledCsv())
+     assert.equal(await save.isDisabled(),false)
+     assert.equal(changes,0)
+     await evidence?.finish(page)
+     console.log('PASS stalled local provider CSV can be selected again',path,locale,mobile?'mobile':'desktop')
+     continue
+    }
     await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
     if(labelsOnly){
      const [labelWarn,labelRetry]=labelCopy[locale]

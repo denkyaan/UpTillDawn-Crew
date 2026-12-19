@@ -35,23 +35,23 @@ export function PriceListSaveForm({file=false,locale,children}:{file?:boolean;lo
  const recovery=usePriceListRecovery()
  const blockUntil=useRef(0)
  const [busy,setBusy]=useState(false)
- const [failed,setFailed]=useState(false)
- const isBlocked=()=>blockUntil.current>(recovery?.checked??0)
- const blocked=isBlocked()
+ const [unconfirmedVersion,setUnconfirmedVersion]=useState(0)
+ const checked=recovery?.checked??0
+ const blocked=unconfirmedVersion>checked
  async function submit(event:FormEvent<HTMLFormElement>){
   event.preventDefault()
-  if(active.current||isBlocked())return
+  if(active.current||blockUntil.current>checked)return
   const form=event.currentTarget
   const payload=new FormData(form)
   active.current=true
   setBusy(true)
-  setFailed(false)
+  setUnconfirmedVersion(0)
   try{await save(payload);form.reset()}
-  catch{blockUntil.current=recovery?.markUnconfirmed()??1;setFailed(true)}
+  catch{const version=recovery?.markUnconfirmed()??1;blockUntil.current=version;setUnconfirmedVersion(version)}
   finally{active.current=false;setBusy(false)}
  }
  return <form action={save} onSubmit={submit} className="grid gap-2" aria-busy={busy}>
   <fieldset disabled={busy||blocked} className="contents">{children}</fieldset>
-  {failed&&<p role="alert" data-no-translate className="text-sm text-amber-600">{unconfirmed[locale]}</p>}
+  {unconfirmedVersion>0&&<p role="alert" data-no-translate className="text-sm text-amber-600">{unconfirmed[locale]}</p>}
  </form>
 }

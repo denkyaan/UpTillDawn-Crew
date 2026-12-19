@@ -5,6 +5,7 @@ import {readProviderMappingRows,type ProviderMappingRow as Mapping} from "@/lib/
 import type {readProviderTransactionOverview} from "@/lib/administration/provider-transaction-overview"
 import type {SupportedUiLocale} from "@/lib/locale-preferences"
 import {translateAppExtraUi} from "@/lib/ui-translation-catalog-app-extra"
+import {readLocalCsvFile,unreadableLocalCsv} from "@/lib/administration/local-csv-file"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {createClient} from "@/lib/supabase/crew-client"
 import {providerEventNameKey,readProviderEventNames} from "@/lib/administration/provider-event-names"
@@ -69,8 +70,12 @@ export default function ProviderTransactionWorkspace({locale}:{locale:SupportedU
  const [reportVersion,setReportVersion]=useState(0),[mappingVersion,setMappingVersion]=useState(0)
  const [loading,setLoading]=useState(true),[failure,setFailure]=useState(false),[busy,setBusy]=useState(false)
  const [file,setFile]=useState<File|null>(null),[csv,setCsv]=useState<string|null>(null),[feedback,setFeedback]=useState("")
+ const fileRead=useRef<AbortController|null>(null)
+ const [readingFile,setReadingFile]=useState(false)
+ useEffect(()=>()=>fileRead.current?.abort(),[])
+ const fileReadingCopy={nl:"Bestand lezen…",fr:"Lecture du fichier…",en:"Reading file…",de:"Datei wird gelesen…"}[locale]
  const mappingBeforeRefresh=useRef<Mapping|null>(null)
- const resetFile=useCallback(()=>{revision.current++;setFile(null);setCsv(null);setFeedback("")},[])
+ const resetFile=useCallback(()=>{revision.current++;fileRead.current?.abort();fileRead.current=null;setReadingFile(false);setFile(null);setCsv(null);setFeedback("")},[])
  function reloadReport(){
   setReport({status:"loading"})
   setReportVersion(version=>version+1)
@@ -120,14 +125,19 @@ export default function ProviderTransactionWorkspace({locale}:{locale:SupportedU
  const dateTime=(value:string)=>new Intl.DateTimeFormat(locale,{dateStyle:"short",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(value))
  const eventName=(id:string)=>labels?.get(id)??id
  async function chooseFile(event:ChangeEvent<HTMLInputElement>){
-  const next=event.target.files?.[0],version=++revision.current
-  setFile(null);setCsv(null);setFeedback("")
+  const input=event.currentTarget,next=input.files?.[0]
+  resetFile()
+  const version=revision.current
   if(!next)return
   if(next.size===0||next.size>1_000_000||!next.name.toLowerCase().endsWith(".csv")){setFeedback(t.invalid);return}
+  const controller=new AbortController()
+  fileRead.current=controller;setReadingFile(true)
   try{
-   const content=await next.text()
-   if(version===revision.current){setFile(next);setCsv(content)}
-  }catch{if(version===revision.current)setFeedback(t.invalid)}
+   const content=await readLocalCsvFile(next,controller.signal)
+   if(version===revision.current&&!controller.signal.aborted){setFile(next);setCsv(content)}
+  }catch{
+   if(version===revision.current&&!controller.signal.aborted){input.value="";setFeedback(unreadableLocalCsv[locale])}
+  }finally{if(fileRead.current===controller&&!controller.signal.aborted){fileRead.current=null;setReadingFile(false)}}
  }
  async function save(){
   if(loading||failure||busy||importLock.current||!selected||!file||!preview||preview.errors.length||!preview.rows.length)return
@@ -196,6 +206,7 @@ export default function ProviderTransactionWorkspace({locale}:{locale:SupportedU
     <input key={JSON.stringify([selected.id,selected.provider,selected.event_id,selected.external_event_id])} type="file" accept=".csv,text/csv" disabled={busy||loading||failure} onChange={chooseFile} className="max-w-full rounded-lg border p-2"/>
    </label>
    <a href={"data:text/csv;charset=utf-8,"+encodeURIComponent(example)} download="provider-transactions-example.csv" className="inline-block text-sm text-violet-400 underline">{t.template}</a>
+   {readingFile&&<p role="status" className="text-sm">{fileReadingCopy}</p>}
    {preview&&<div role="status" className="text-sm">{preview.errors.length
     ?<p>{t.invalid} ({preview.errors.slice(0,20).map(e=>e.line).join(", ")})</p>
     :<p>{t.valid}: {t.rows} {preview.rows.length} · {t.paid}: {money(preview.paidCents)} · {t.refund}: {money(preview.refundedCents)} · {t.pending}: {preview.pendingCount}</p>}</div>}

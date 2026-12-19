@@ -11,7 +11,21 @@ const peppolPageBefore=process.env.UPT_PEPPOL_PAGE_READ_BEFORE==='1',peppolPageO
 
 const financeScanOnly=process.env.UPT_FINANCE_REGISTER_SCAN_ONLY==='1'
 const financeDeadlineOnly=financeScanOnly||process.env.UPT_FINANCE_REGISTER_DEADLINE_ONLY==='1'
-const importBefore=process.env.UPT_INVOICE_IMPORT_BEFORE==='1',importOnly=importBefore||process.env.UPT_INVOICE_IMPORT_ONLY==='1'
+const unreadableFile={
+ nl:'Het CSV-bestand kon niet gelezen worden. Selecteer het opnieuw.',
+ fr:'Le fichier CSV n’a pas pu être lu. Sélectionnez-le à nouveau.',
+ en:'The CSV file could not be read. Select it again.',
+ de:'Die CSV-Datei konnte nicht gelesen werden. Wähle sie erneut aus.',
+}
+const stallSelectedCsv=()=>{
+ const original=File.prototype.text
+ File.prototype.text=function(){
+  if(!this.name.startsWith('retry-file-')||window.releaseStalledCsv)return original.call(this)
+  return new Promise(resolve=>{window.releaseStalledCsv=()=>original.call(this).then(resolve)})
+ }
+}
+const fileReadOnly=process.env.UPT_INVOICE_CSV_FILE_READ_ONLY==='1'
+const importBefore=process.env.UPT_INVOICE_IMPORT_BEFORE==='1',importOnly=fileReadOnly||importBefore||process.env.UPT_INVOICE_IMPORT_ONLY==='1'
 const importCopy={
  nl:['Factuurregels in één keer importeren','Regels toevoegen aan concept','Resultaat van de import niet bevestigd','Opnieuw proberen met hetzelfde bestand','Identiek bestand eerder geïmporteerd'],
  en:['Import invoice lines in bulk','Add lines to draft','Import outcome not confirmed','Retry with the same file','Identical file already imported'],
@@ -312,9 +326,36 @@ try{
     const until=async count=>{for(let i=0;i<80&&imports.length<count;i++)await page.waitForTimeout(25);assert.equal(imports.length,count)}
     page.on('dialog',dialog=>dialog.accept())
     await page.clock.install()
+    if(fileReadOnly)await page.addInitScript(stallSelectedCsv)
     await evidence?.start(page)
     await page.goto(origin+path,{waitUntil:'domcontentloaded'})
     await chooser.selectOption(first.id)
+    if(fileReadOnly){
+     const select=contents=>fileInput.setInputFiles({name:'retry-file-invoice.csv',mimeType:'text/csv',buffer:Buffer.from(contents)})
+     for(const target of [path,'/admin/management/finance?source=csv']){
+      if(target!==path){
+       await evidence?.finish(page)
+       await evidence?.start(page)
+       await page.goto(origin+target,{waitUntil:'domcontentloaded'})
+       await chooser.selectOption(first.id)
+      }
+     await select(csv.replace('Fixture line','Late invoice line'))
+     await page.waitForFunction(()=>typeof window.releaseStalledCsv==='function')
+     assert.equal(await submitButton.isDisabled(),true)
+     await page.clock.fastForward(6500)
+     await panel.getByText(unreadableFile[locale],{exact:true}).waitFor({timeout:1500})
+     assert.equal(await fileInput.inputValue(),'')
+     await select(csv)
+     await submitButton.and(page.locator('button:not([disabled])')).waitFor()
+     await page.evaluate(()=>window.releaseStalledCsv())
+     assert.equal(await panel.getByText('Late invoice line').count(),0)
+     assert.equal(await panel.getByText('Fixture line',{exact:true}).count(),1)
+     assert.equal(imports.length,0)
+     console.log('PASS stalled local invoice CSV can be selected again',target,locale,mobile?'mobile':'desktop')
+     }
+     await evidence?.finish(page)
+     continue
+    }
     await fileInput.setInputFiles({name:'fixture-lines.csv',mimeType:'text/csv',buffer:Buffer.from(csv)})
     await submitButton.and(page.locator('button:not([disabled])')).waitFor()
     await tap(submitButton)
