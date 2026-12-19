@@ -99,8 +99,9 @@ const mutations=[
   accepted:{...row,status:'completed'},wrong:{...row,status:'sent'},error:/transition denied/,
   scope:[['eq','envelope_id',envelopeId],['eq','status','sent'],['is','signed_pdf_path',null]]},
  {name:'record PDF',call:ledger=>ledger.recordSignedPdf({envelopeId,path}),expected:true,
-  accepted:{...row,status:'completed',signed_pdf_path:path},wrong:{...row,status:'completed',signed_pdf_path:null},error:/update denied/,
-  scope:[['eq','envelope_id',envelopeId],['eq','status','completed'],['is','signed_pdf_path',null]]},
+  accepted:{...row,status:'completed',signed_pdf_path:path},wrong:{...row,status:'completed',signed_pdf_path:path,document_version:4},error:/update denied/,
+  scope:[['eq','envelope_id',envelopeId],['eq','status','completed'],['is','signed_pdf_path',null],
+   ['eq','document_type','artist'],['eq','document_id',id],['eq','document_version',3]]},
 ]
 for(const operation of mutations){
  test(operation.name+' confirms exact receipt and keeps conditional filters',async t=>{
@@ -126,3 +127,12 @@ for(const operation of mutations){
   else assert.equal(await result,false)
  })
 }
+
+test('a signed archive pointer must have an exact document UUID and safe version before a ledger write',async t=>{
+ const calls=setup(t)
+ const ledger=await authorizedSigningLedger()
+ for(const invalid of [path.replace(id,'a'.repeat(36)),path.replace('/v3/','/v9007199254740992/'),path.replace('/signed-','/draft-')]){
+  await assert.rejects(ledger.recordSignedPdf({envelopeId,path:invalid}),/Invalid signed contract archive path/)
+ }
+ assert.deepEqual(calls,[['authorize'],['session']])
+})

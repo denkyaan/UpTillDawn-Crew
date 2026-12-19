@@ -145,3 +145,14 @@ test('admin has one global contextual AI dock in the authenticated shell', async
   assert.match(layout,/contextKey=\{currentFeature\|\|undefined\}/)
   assert.match(assistant,/compact=false/)
 })
+
+test('source proposal checks combined UTF-8 bytes before accepting a multi-file edit',()=>{
+ const base='a'.repeat(40)
+ const part='é'.repeat(250000)
+ const changes=['a','b','c'].map(name=>({path:'docs/'+name+'.md',content:part}))
+ assert.equal(changeSetSchema.safeParse({base,title:'Voorstel',changes}).success,true)
+ changes[2].content+='x'
+ const larger=changeSetSchema.safeParse({base,title:'Voorstel',changes})
+ assert.equal(larger.success,false)
+ assert.match(larger.error.issues[0].message,/te groot/)
+})

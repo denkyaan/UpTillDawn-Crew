@@ -100,12 +100,17 @@ export async function authorizedSigningLedger(signal?:AbortSignal){
    return confirmedMutation(data,{envelope_id:input.envelopeId,status:input.nextState,signed_pdf_path:null})
   },
   async saveSignedPdf(envelopeId,path){
+   // The adapter validated the archive path. Bind the ledger write to the
+   // document and version in that path, not only to the envelope.
+   const [documentType,documentId,version]=path.split("/")
+   const scope={document_type:documentType,document_id:documentId.toLowerCase(),document_version:Number(version.slice(1))}
    const {data,error}=await table().update({
     signed_pdf_path:path,updated_at:new Date().toISOString()
    }).eq("envelope_id",envelopeId).eq("status","completed")
-    .is("signed_pdf_path",null).select("id,envelope_id,status,signed_pdf_path")
+    .eq("document_type",scope.document_type).eq("document_id",scope.document_id).eq("document_version",scope.document_version)
+    .is("signed_pdf_path",null).select("id,envelope_id,status,signed_pdf_path,document_type,document_id,document_version")
    if(error)throw new Error("Signed PDF ledger update denied")
-   return confirmedMutation(data,{envelope_id:envelopeId,status:"completed",signed_pdf_path:path})
+   return confirmedMutation(data,{...scope,envelope_id:envelopeId,status:"completed",signed_pdf_path:path})
   }
  }
  return createSigningLedger(store)
