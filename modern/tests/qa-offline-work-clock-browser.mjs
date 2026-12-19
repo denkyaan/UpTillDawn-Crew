@@ -57,8 +57,9 @@ try{
     await write(shell,['meta','snapshots'],tx=>{
      tx.objectStore('meta').put({key:'activeUserId',value:userId})
      tx.objectStore('snapshots').put({userId,savedAt:'2026-01-02T13:14:00Z',events:[{id:event_id,name:'Fixture event'}],workplaces:[{id:workplace_id,event_id,name:'Fixture workplace'}],
-      shifts:[{id:shift_id,event_id,workplace_id,scheduled_start:'2026-01-02T12:00:00Z',scheduled_end:'2026-01-02T16:00:00Z'}],checkins:[{event_id,workplace_id,status:'approved'}],
-      activeSession:['confirmed','legacy-stop','server-break'].includes(mode)?{id:'confirmed-session',event_id,shift_id}:null,
+      shifts:[{id:shift_id,event_id,workplace_id,scheduled_start:'2026-01-02T12:00:00Z',scheduled_end:'2026-01-02T16:00:00Z'},
+       ...(mode==='transition'?[{id:'other-shift',event_id,workplace_id:'other-workplace',scheduled_start:'2026-01-02T12:00:00Z',scheduled_end:'2026-01-02T16:00:00Z'}]:[])],checkins:[{event_id,workplace_id,status:'approved'}],
+      activeSession:['confirmed','legacy-stop','server-break','transition'].includes(mode)?{id:'confirmed-session',event_id,shift_id}:null,
       activeBreak:mode==='server-break'?{id:'confirmed-break',work_session_id:'confirmed-session'}:null})
     })
     shell.close()
@@ -157,9 +158,38 @@ try{
    const [serverStop]=await readQueue()
    assert.deepEqual(serverStop.payload,{break_id:'confirmed-break'})
    assert.equal(await page.locator('#statusBody').getByRole('alert').count(),0)
+   await evidence?.finish(page)
+   await seed('transition');await visit()
+   await otherPage.goto(origin+'/operations')
+   const transition=page.locator('#shiftBody button'),staleTransition=otherPage.locator('#shiftBody button')
+   await staleTransition.waitFor()
+   const errors=[];page.on('pageerror',err=>errors.push(err.message))
+   await page.evaluate(()=>{
+    const put=IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put=function(...args){
+     const result=put.apply(this,args)
+     if(this.name==='operations'&&args[0]?.type==='transition'){
+      IDBObjectStore.prototype.put=put
+      this.transaction.abort()
+     }
+     return result
+    }
+   })
+   await activate(transition)
+   await page.locator('#shiftBody').getByRole('alert').waitFor({timeout:2000})
+   assert.equal(await transition.isEnabled(),true)
+   assert.deepEqual(await readQueue(),[])
+   await transition.evaluate(control=>{control.click();control.click()})
+   await page.locator('#queueBody').getByText('transition',{exact:false}).waitFor()
+   await (mobile?staleTransition.tap():staleTransition.click())
+   await otherPage.locator('#queueBody').getByText('transition',{exact:false}).first().waitFor()
+   const changed=await readQueue()
+   assert.equal(changed.length,1)
+   assert.deepEqual(changed[0].payload,{session_id:'confirmed-session',workplace_id:'other-workplace'})
+   assert.deepEqual(errors,[])
    assert.deepEqual(external,[])
    await evidence?.finish(page)
-   console.log('PASS offline clock queues each pause once, rejects stale controls, and allows a new pause',locale,mobile?'mobile':'desktop')
+   console.log('PASS offline clock deduplicates pauses and workplace changes, and recovers failed writes',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }
  evidence?.write()

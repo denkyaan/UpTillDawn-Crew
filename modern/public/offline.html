@@ -129,22 +129,25 @@ async function loadQueue(){
   uploads=(u||[]).filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt)
  }finally{db.close()}
 }
-async function putOperation(type,payload,pauseState){
+async function putOperation(type,payload,expectedState){
  const op={id:crypto.randomUUID(),userId,type,payload,createdAt:Date.now(),attempts:0}
  const db=await queueDb();try{
   const tx=db.transaction('operations','readwrite'), store=tx.objectStore('operations')
-  if(!pauseState)store.put(op)
+  if(!expectedState)store.put(op)
   else{
-   // Use the same write transaction for the check and insert, including
-   // when another offline tab still shows the previous pause button.
+   // Recheck local state inside the same transaction so stale tabs and
+   // repeated taps cannot queue the same clock change twice.
    const request=store.getAll()
    request.onsuccess=()=>{
     const current=request.result.filter(row=>row.userId===userId).sort((a,b)=>a.createdAt-b.createdAt)
     const actual=derive(current)
-    if(timeQueueBlocked(current)||actual.active?.serverId!==pauseState.active.serverId||
-       actual.pauseRevision!==pauseState.pauseRevision||
-       actual.brk?.serverId!==pauseState.brk?.serverId||
-       actual.brk?.operationId!==pauseState.brk?.operationId)return
+    if(timeQueueBlocked(current)||actual.active?.serverId!==expectedState.active.serverId)return
+    if(type==='transition'){
+     if(actual.workplace!==expectedState.workplace||actual.workplaceRevision!==expectedState.workplaceRevision||
+        actual.workplace===payload.workplace_id)return
+    }else if(actual.pauseRevision!==expectedState.pauseRevision||
+       actual.brk?.serverId!==expectedState.brk?.serverId||
+       actual.brk?.operationId!==expectedState.brk?.operationId)return
     op.createdAt=Math.max(op.createdAt,(current.at(-1)?.createdAt??0)+1)
     store.put(op)
    }
@@ -182,14 +185,17 @@ async function gps(){
 function derive(operations=ops){
  const active=snapshot?.activeSession?.id?{serverId:snapshot.activeSession.id,eventId:snapshot.activeSession.event_id,shiftId:snapshot.activeSession.shift_id}:null
  let brk=active&&snapshot.activeBreak?.work_session_id===active.serverId?{serverId:snapshot.activeBreak.id,operationId:null}:null
- let workplace=active?shiftById(active.shiftId)?.workplace_id:null,pauseRevision=null
+ let workplace=active?shiftById(active.shiftId)?.workplace_id:null,pauseRevision=null,workplaceRevision=null
  if(active)for(const op of operations.filter(x=>TIME_TYPES.has(x.type))){
   if(op.type==='start_break'&&op.payload?.session_id===active.serverId){brk={serverId:null,operationId:op.id};pauseRevision=op.id}
   if(op.type==='stop_break'&&brk&&
    ((brk.serverId&&op.payload?.break_id===brk.serverId)||(brk.operationId&&op.payload?.break_operation_id===brk.operationId))){brk=null;pauseRevision=op.id}
-  if(op.type==='transition'&&op.payload?.session_id===active.serverId)workplace=op.payload.workplace_id||workplace
+  if(op.type==='transition'&&op.payload?.session_id===active.serverId){
+   workplace=op.payload.workplace_id||workplace
+   workplaceRevision=op.id
+  }
  }
- return {active,brk,workplace,pauseRevision}
+ return {active,brk,workplace,pauseRevision,workplaceRevision}
 }
 function shiftById(id){return snapshot?.shifts?.find(x=>x.id===id)}
 function eventName(id){return snapshot?.events?.find(x=>x.id===id)?.name||od.eventName}
@@ -203,14 +209,21 @@ async function queuePause(state){
  try{
   if(!b)await putOperation('start_break',{session_id:state.active.serverId},state)
   else await putOperation('stop_break',b.serverId?{break_id:b.serverId}:{break_operation_id:b.operationId},state)
- }catch{
-  const status=document.getElementById('statusBody')
-  if(status.querySelector('[role="alert"]'))return
-  const notice=document.createElement('p');notice.className='bad';notice.setAttribute('role','alert');notice.textContent=od.failed;status.append(notice)
- }
+ }catch{showOfflineWriteFailure(document.getElementById('statusBody'))}
 }
-async function queueTransition(state,shift){
- await putOperation('transition',{session_id:state.active.serverId,workplace_id:shift.workplace_id})
+function showOfflineWriteFailure(host){
+ if(host.querySelector('[role="alert"]'))return
+ const notice=document.createElement('p');notice.className='bad';notice.setAttribute('role','alert');notice.textContent=od.failed;host.append(notice)
+}
+async function queueTransition(state,shift,control){
+ if(control.disabled)return
+ control.disabled=true
+ try{
+  await putOperation('transition',{session_id:state.active.serverId,workplace_id:shift.workplace_id},state)
+ }catch{
+  control.disabled=false
+  showOfflineWriteFailure(control.closest('.row')||document.getElementById('shiftBody'))
+ }
 }
 function renderStatus(state,blocked){
  const el=document.getElementById('statusBody');el.innerHTML=''
@@ -233,7 +246,7 @@ function renderShifts(state,blocked){
   const actions=document.createElement('div')
   if(!state.active&&approved(s)){const hint=document.createElement('small');hint.textContent=od.qrStart;actions.append(hint)}
   else if(!state.active&&!approved(s)){const sm=document.createElement('small');sm.textContent=od.notApproved;actions.append(sm)}
-  else if(state.active&&state.active.eventId===s.event_id&&state.workplace!==s.workplace_id)actions.append(button(od.transition,'secondary',()=>queueTransition(state,s),blocked))
+  else if(state.active&&state.active.eventId===s.event_id&&state.workplace!==s.workplace_id)actions.append(button(od.transition,'secondary',event=>queueTransition(state,s,event.currentTarget),blocked))
   row.append(left,actions);el.append(row)
  }
 }
