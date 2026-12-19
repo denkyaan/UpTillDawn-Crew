@@ -39,41 +39,36 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const windowStart=new Date(nowDate.getTime()-3*24*60*60*1000).toISOString()
   const windowEnd=new Date(nowDate.getTime()+3*24*60*60*1000).toISOString()
 
-  const {data:candidateEvents,error:eventError}=await s.from('events')
-    .select('*')
-    .lte('start_at',windowEnd)
-    .gte('end_at',windowStart)
-    .neq('status','archived')
-    .order('start_at')
-
-  if(eventError)return readRetry('operations',workReadFailure)
-
-  const candidateEventIds=(candidateEvents||[]).map(event=>event.id)
-  const shifts=candidateEventIds.length
-    ? await s.from('shifts')
-        .select('*')
-        .eq('user_id',current.id)
-        .in('event_id',candidateEventIds)
-        .neq('status','cancelled')
-        .lte('scheduled_start',startWindowEnd)
-        .gte('scheduled_end',now)
-        .order('scheduled_start')
-    : {data:[],error:null}
-
-  const session=await s.from('work_sessions')
-    .select('*')
-    .eq('user_id',current.id)
-    .is('ended_at',null)
-    .maybeSingle()
-
-  if(shifts.error||session.error){
+  const readWork=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>
+    withRequestDeadline(3400,load).catch(()=>null)
+  // Start the independent reads together. An unconfirmed event or session
+  // must not present an empty work screen or cause a portal redirect.
+  const [eventRead,session]=await Promise.all([
+    readWork(signal=>s.from('events').select('*')
+      .lte('start_at',windowEnd).gte('end_at',windowStart)
+      .neq('status','archived').order('start_at').retry(false).abortSignal(signal)),
+    readWork(signal=>s.from('work_sessions').select('*')
+      .eq('user_id',current.id).is('ended_at',null).retry(false).abortSignal(signal).maybeSingle()),
+  ])
+  if(!eventRead||eventRead.error||!Array.isArray(eventRead.data)||!session||session.error)
     return readRetry('operations',workReadFailure)
-  }
 
-  const responsibility=isResponsible&&candidateEventIds.length
-    ? await s.from('responsible_assignments').select('event_id').eq('user_id',current.id).in('event_id',candidateEventIds)
-    : {data:[],error:null}
-  if(responsibility.error)return readRetry('scope',workReadFailure)
+  const candidateEvents=eventRead.data
+  const candidateEventIds=candidateEvents.map(event=>event.id)
+  const [shifts,responsibility]=await Promise.all([
+    candidateEventIds.length
+      ?readWork(signal=>s.from('shifts').select('*').eq('user_id',current.id)
+        .in('event_id',candidateEventIds).neq('status','cancelled')
+        .lte('scheduled_start',startWindowEnd).gte('scheduled_end',now)
+        .order('scheduled_start').retry(false).abortSignal(signal))
+      :{data:[],error:null},
+    isResponsible&&candidateEventIds.length
+      ?readWork(signal=>s.from('responsible_assignments').select('event_id')
+        .eq('user_id',current.id).in('event_id',candidateEventIds).retry(false).abortSignal(signal))
+      :{data:[],error:null},
+  ])
+  if(!shifts||shifts.error||!Array.isArray(shifts.data))return readRetry('operations',workReadFailure)
+  if(!responsibility||responsibility.error||!Array.isArray(responsibility.data))return readRetry('scope',workReadFailure)
   const responsibleEventRows=responsibility.data||[]
   let operationalEventIds=isAdmin
     ? candidateEventIds
@@ -92,17 +87,20 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
   const operationalEvents=(candidateEvents||[]).filter(event=>operationalEventIds.includes(event.id))
   const personalWork=!isAdmin&&Boolean(shifts.data?.length||session.data)
   const [workplaces,pause,ownCheckins,ownCheckouts]=await Promise.all([
-    s.from('workplaces').select('*').in('event_id',operationalEventIds),
-    s.from('break_sessions').select('*').eq('user_id',current.id).is('ended_at',null).maybeSingle(),
-    s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('user_id',current.id)
-      .order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100),
-    session.data&&!isAdmin?s.from('check_outs').select('*').eq('event_id',session.data.event_id).eq('user_id',current.id)
-      .eq('status','pending').order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100):{data:[],error:null},
+    readWork(signal=>s.from('workplaces').select('*').in('event_id',operationalEventIds).retry(false).abortSignal(signal)),
+    readWork(signal=>s.from('break_sessions').select('*').eq('user_id',current.id).is('ended_at',null)
+      .retry(false).abortSignal(signal).maybeSingle()),
+    readWork(signal=>s.from('check_ins').select('*').in('event_id',operationalEventIds).eq('user_id',current.id)
+      .order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100).retry(false).abortSignal(signal)),
+    session.data&&!isAdmin?readWork(signal=>s.from('check_outs').select('*').eq('event_id',session.data!.event_id).eq('user_id',current.id)
+      .eq('status','pending').order('requested_at',{ascending:false}).order('id',{ascending:false}).limit(100)
+      .retry(false).abortSignal(signal)):{data:[],error:null},
   ])
 
-  if([workplaces,pause,ownCheckins,ownCheckouts].some(query=>query.error)){
+  if(!workplaces||workplaces.error||!Array.isArray(workplaces.data)||!pause||pause.error||
+    !ownCheckins||ownCheckins.error||!Array.isArray(ownCheckins.data)||
+    !ownCheckouts||ownCheckouts.error||!Array.isArray(ownCheckouts.data))
     return readRetry('operations',workReadFailure)
-  }
 
   // An assigned responsible lead may monitor their workplace without being
   // booked on a personal shift. Keep staff without a shift on /events.
@@ -111,17 +109,26 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
 
   const sessionShift=session.data?.shift_id?(shifts.data||[]).find(row=>row.id===session.data?.shift_id):null
   // The scheduled chooser omits elapsed shifts. An open work session may outlive that schedule.
-  const verifiedSessionShift=!sessionShift&&session.data?.shift_id
-    ?await s.from('shifts').select('id,user_id,event_id,workplace_id')
-      .eq('id',session.data.shift_id).eq('user_id',current.id).eq('event_id',session.data.event_id)
-      .neq('status','cancelled').maybeSingle()
-    :null
+  const openSession=session.data
+  const sessionShiftId=openSession?.shift_id
+  const needsVerifiedShift=Boolean(!sessionShift&&sessionShiftId)
+  const [verifiedSessionShift,scopedAssignments]=await Promise.all([
+    !sessionShift&&openSession&&sessionShiftId
+      ?readWork(signal=>s.from('shifts').select('id,user_id,event_id,workplace_id')
+        .eq('id',sessionShiftId).eq('user_id',current.id).eq('event_id',openSession.event_id)
+        .neq('status','cancelled').retry(false).abortSignal(signal).maybeSingle())
+      :{data:null,error:null},
+    !isAdmin&&manager
+      ?readWork(signal=>s.from('responsible_assignments').select('event_id,workplace_id')
+        .eq('user_id',current.id).in('event_id',operationalEventIds).retry(false).abortSignal(signal))
+      :{data:[],error:null},
+  ])
+  if(!scopedAssignments||scopedAssignments.error||!Array.isArray(scopedAssignments.data))
+    return readRetry('scope',workReadFailure)
+  if(needsVerifiedShift&&(!verifiedSessionShift||verifiedSessionShift.error))
+    return readRetry('operations',workReadFailure)
   const activeShift=sessionShift??verifiedSessionShift?.data
 
-  const scopedAssignments=!isAdmin&&manager
-    ? await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',current.id).in('event_id',operationalEventIds)
-    : {data:[],error:null}
-  if(scopedAssignments.error)return readRetry('scope',workReadFailure)
   const responsibleScope=scopedAssignments.data||[]
   const scopedWorkplaceIds=new Set([
     ...(shifts.data||[]).map(shift=>shift.workplace_id),

@@ -29,6 +29,9 @@ const alertNotice={
  fr:'Les contrôles opérationnels n’ont pas pu être chargés. Réessayez.',
  de:'Operative Kontrollen konnten nicht geladen werden. Versuche es erneut.',
 }
+const workReadsOnly=process.env.UPT_OPERATIONS_INITIAL_ONLY
+if(workReadsOnly)assert.ok(['events','scope','pauses'].includes(workReadsOnly),'choose one initial read fixture')
+const initialBefore=process.env.UPT_OPERATIONS_INITIAL_BEFORE==='1'
 const dashboardOnly=process.env.UPT_OPERATIONS_DASHBOARD_ONLY==='1'
 const dashboardNotice={
  nl:'Niet alle ritgegevens konden worden geladen. De getoonde ritgegevens zijn wel beschikbaar.',
@@ -103,7 +106,7 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const before=process.env.UPT_OPERATIONS_WORK_BEFORE==='1'
  for(const [locale,[failed,retry]] of Object.entries(labels)){
-  await Promise.all(((before||liveBefore||alertsBefore||directoryBefore)?[false]:[false,true]).map(async mobile=>{
+  await Promise.all(((before||liveBefore||alertsBefore||directoryBefore||initialBefore)?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
@@ -111,13 +114,19 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let role='admin', outage='',checkApprovals=false,earlyReads=0,liveFixture=liveOnly,directoryFixture=false,dashboardFixture=false
     const changes=[],reviewReads=[],directoryCalls=[],dashboardCalls=[],decisions=[],decisionReads=[]
-    let decisionMode='', decisionRead=''
+    let decisionMode='', decisionRead='', initialReads=0
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(workReadsOnly&&(
+      (outage==='initial-events'&&key==='events'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('start_at'))||
+      (outage==='initial-scope'&&key==='responsible_assignments'&&loc.searchParams.get('select')==='event_id'&&loc.searchParams.has('event_id'))||
+      (outage==='initial-pauses'&&key==='break_sessions'&&loc.searchParams.get('select')==='*'&&loc.searchParams.has('user_id'))
+     )){initialReads++;return}
+
      if(key==='time_review_requests'&&loc.searchParams.get('status')==='eq.pending'){
       earlyReads++
       if(outage==='early-hang')return
@@ -216,6 +225,38 @@ try{
     const target=origin+'/operations'+query
     const office=origin+'/portals/administration/modules/operations'+query
     const start=async path=>{await evidence?.start(page);await goto(path)}
+    if(workReadsOnly){
+     for(const [failure,kind,path,actorRole] of [
+      ['initial-events','operations',office,'admin'],
+      ['initial-scope','scope',target,'responsible_lead'],
+      ['initial-pauses','operations',target,'responsible_lead'],
+     ]){
+      if(failure!=='initial-'+workReadsOnly)continue
+      outage=failure;role=actorRole;initialReads=0
+      await start(path)
+      const block=page.locator('[data-operations-read-retry="'+kind+'"]')
+      if(initialBefore){
+       await assert.rejects(block.waitFor({timeout:5000}),/Timeout/)
+       assert.ok(initialReads>0,'must reach the deliberately stalled read')
+       assert.equal(page.url(),path)
+       console.log('REPRO initial operational read waits without same-page recovery',failure)
+       return
+      }
+      await block.getByText(failed,{exact:true}).waitFor({timeout:6500}).catch(async error=>{
+       throw new Error(failure+' '+initialReads+' stalled reads '+page.url()+' '+(await page.locator('main').allTextContents()).join(' ').slice(0,200),{cause:error})
+      })
+      assert.equal(initialReads,1)
+      assert.equal(page.url(),path)
+      outage=''
+      await touch(block.getByRole('link',{name:retry,exact:true}))
+      await page.locator('main h1').first().waitFor()
+      assert.equal(page.url(),path)
+      assert.deepEqual(changes,[])
+      await evidence?.finish(page)
+      console.log('PASS initial work read recovers in the same portal',failure,locale,mobile?'mobile':'desktop')
+     }
+     return
+    }
     if(decisionOnly){
      checkApprovals=true
      for(const [roleName,dst] of [['responsible_lead',target],['admin',office]]){
@@ -599,7 +640,7 @@ try{
     console.log('PASS work hours and shift handover recover on same route',locale,mobile?'mobile':'desktop')
    }finally{await ctx.close()}
   }))
-  if(before||liveBefore||alertsBefore||directoryBefore)break
+  if(before||liveBefore||alertsBefore||directoryBefore||initialBefore)break
  }
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
