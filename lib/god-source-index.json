@@ -3942,6 +3942,7 @@
 {"file":"lib/sales/sales-export-scope.ts","line":9,"kind":"functie","label":"confirmedSalesExportDesk","handler":"confirmedSalesExportDesk"},
 {"file":"lib/sales/sales-export-scope.ts","line":19,"kind":"functie","label":"salesExportFilename","handler":"salesExportFilename"},
 {"file":"lib/sales/sales-scope-read.ts","line":10,"kind":"functie","label":"boundedSalesScopeRead","handler":"boundedSalesScopeRead"},
+{"file":"lib/sales/sales-scope-read.ts","line":24,"kind":"functie","label":"confirmedSalesWorkplaces","handler":"confirmedSalesWorkplaces"},
 {"file":"lib/save-success.ts","line":9,"kind":"functie","label":"markSaveSuccess","handler":"markSaveSuccess"},
 {"file":"lib/save-success.ts","line":35,"kind":"functie","label":"revalidatePath","handler":"revalidatePath"},
 {"file":"lib/security-login-email.ts","line":62,"kind":"functie","label":"sendSecurityLoginEmail","handler":"sendSecurityLoginEmail"},

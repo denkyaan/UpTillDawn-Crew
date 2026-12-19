@@ -11,6 +11,8 @@ import {disposableMainRegisterProfile} from '../scripts/main-writable-release-pr
 
 const port=Number(process.env.UPT_SALES_SCOPE_BROWSER_PORT||55324)
 assert.ok(Number.isInteger(port)&&port>=55324&&port<=55339)
+const malformedScopeOnly=process.env.UPT_SALES_MALFORMED_SCOPE_ONLY==='1'
+const malformedScopeBefore=process.env.UPT_SALES_MALFORMED_SCOPE_BEFORE==='1'
 const verifyStall=process.env.UPT_SALES_STALLED_READS_ONLY==='1'
 const verifyLedgerStall=process.env.UPT_SALES_LEDGER_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_SALES_STALLED_READS_BEFORE==='1'
@@ -141,8 +143,9 @@ try{
  const only=process.env.UPT_SALES_SCOPE_BROWSER_LOCALE
  if(only)assert.ok(Object.hasOwn(words,only))
  for(const [locale,[badScope,scopeError,retry,allEvent,salesError,empty,textLabel,textHelp,fileLabel,fileHelp]] of Object.entries(words)){
-  if(only&&only!==locale)continue
+  if(only&&only!==locale||malformedScopeBefore&&locale!=='nl')continue
   for(const mobile of [false,true]){
+   if(malformedScopeBefore&&mobile)continue
    const ctx=await browser.newContext({locale:locale==='en'?'en-IE':locale+'-BE',serviceWorkers:'block',timezoneId:mobile?'Asia/Tokyo':'America/New_York',
     viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
@@ -257,6 +260,11 @@ try{
       return r.fulfill({status:200,json:priceMode==='empty'?[]:[doc],headers:{...headers,'content-range':priceMode==='empty'?'*/0':'0-0/1'}})
      }
      if(key==='sales_transactions')salesReads.push([url.searchParams.get('event_id'),url.searchParams.get('workplace_id')])
+     if(malformedScopeOnly&&key==='workplaces'&&url.searchParams.get('event_id')==='eq.'+eventId){
+      if(outage==='null-workplace-scope')return r.fulfill({status:200,json:null,headers})
+      if(outage==='malformed-workplace-scope')return r.fulfill({status:200,json:[{id:workplace,name:'Merch',is_active:true},null],headers})
+      if(outage==='empty-workplace-scope')return r.fulfill({status:200,json:[],headers})
+     }
      if(verifyLedgerStall&&outage==='held-'+key&&['sales_transactions','workplaces'].includes(key)&&url.searchParams.get('event_id')==='eq.'+eventId)return stall(r)
      if(verifyLedgerStall&&key==='sales_transactions'&&['held-later-ledger','complete-later-ledger'].includes(outage)){
       assert.equal(url.searchParams.get('event_id'),'eq.'+eventId)
@@ -301,6 +309,41 @@ try{
      const blocked=base+'&workplace='+archived
      const scoped=base+'&workplace='+workplace
      salesReads=[];documentReads=0;outage=''
+     if(malformedScopeOnly){
+      if(malformedScopeBefore){
+       outage='null-workplace-scope'
+       await go(scoped)
+       await page.getByText(badScope,{exact:false}).waitFor()
+       assert.equal(await page.getByText(scopeError,{exact:false}).count(),0)
+       console.log('REPRO a missing workplace response is falsely presented as a verified scope rejection')
+       break
+      }
+      for(const check of ['null-workplace-scope','malformed-workplace-scope']){
+       outage=check
+       const ledgerBefore=salesReads.length,docsBefore=documentReads
+       await go(scoped)
+       await page.getByRole('alert').getByText(scopeError,{exact:false}).waitFor()
+       assert.equal(await page.getByText(badScope,{exact:true}).count(),0)
+       assert.equal(await page.locator('[data-sales-transaction-count]').count(),0)
+       assert.equal(salesReads.length,ledgerBefore)
+       assert.equal(documentReads,docsBefore)
+       outage=''
+       await click(page.getByRole('link',{name:retry,exact:true}))
+       await page.getByText(empty,{exact:true}).waitFor()
+       assert.equal(page.url(),scoped)
+       assert.deepEqual(salesReads.at(-1),['eq.'+eventId,'eq.'+workplace])
+      }
+      outage='empty-workplace-scope'
+      const ledgerBefore=salesReads.length
+      await go(scoped)
+      await page.getByText(badScope,{exact:false}).waitFor()
+      assert.equal(await page.getByText(scopeError,{exact:true}).count(),0)
+      assert.equal(salesReads.length,ledgerBefore)
+      assert.deepEqual(writes,[])
+      console.log('PASS unavailable vs confirmed empty sales workplace and scoped retry',portal,locale,mobile?'mobile':'desktop')
+      checked++
+      continue
+     }
      if(verifyLedgerStall){
       for(const check of ['workplaces','sales_transactions']){
        outage='held-'+check
@@ -813,7 +856,7 @@ try{
    }finally{await ctx.close()}
   }
  }
- assert.equal(checked,only?4:16)
+ if(!malformedScopeBefore)assert.equal(checked,only?4:16)
  sourceEvidence?.write()
  console.log(`${exportOnly?'Workplace Excel downloads':'Sales explicit scope, exact retry, linked help, own register report and cash count'}: ${checked}/${only?4:16} passed.`)
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

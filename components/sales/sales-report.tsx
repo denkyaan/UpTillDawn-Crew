@@ -21,7 +21,7 @@ import {ExternalServicesReadiness} from '@/components/admin/external-services-re
 import {PriceListSaveForm} from '@/components/sales/price-list-save-form'
 import {OwnRegisterTotals} from '@/components/sales/own-register-totals'
 import {VerifiedXlsxDownload} from '@/components/administration/verified-xlsx-download'
-import {boundedSalesScopeRead} from '@/lib/sales/sales-scope-read'
+import {boundedSalesScopeRead,confirmedSalesWorkplaces} from '@/lib/sales/sales-scope-read'
 import {salesExportFilename} from '@/lib/sales/sales-export-scope'
 import {ReloadRegisterReport} from '@/components/sales/reload-register-report'
 import {parseOwnRegisterReceiptEvidence} from '@/lib/sales/own-register-receipt-evidence'
@@ -256,11 +256,11 @@ export async function SalesReport({
   if(selected&&!eventLoadError){
     // Resolve the workplace against the selected event BEFORE querying sales.
     // A stale workplace ID from another event must never produce a false €0 overview.
-    const workplaceResult=await withRequestDeadline(3400,signal=>s.from('workplaces')
-      .select('id,name,is_active')
-      .eq('event_id',selected.id).abortSignal(signal)).catch(()=>({data:null,error:true}))
-    workplaceLoadError=Boolean(workplaceResult.error)
-    const workplaces=workplaceResult.data||[]
+    const workplaceResult=await boundedSalesScopeRead(()=>s.from('workplaces')
+      .select('id,name,is_active').eq('event_id',selected.id))
+    const verifiedWorkplaces=confirmedSalesWorkplaces(workplaceResult)
+    workplaceLoadError=verifiedWorkplaces===null
+    const workplaces=verifiedWorkplaces??[]
     selectedWorkplaceId=workplaces.find(row=>row.id===requestedWorkplace)?.id??null
     workplaceUnavailable=workplaceRequested&&!workplaceLoadError&&!selectedWorkplaceId
     // In the event summary show recognized sales workplaces. An explicitly
