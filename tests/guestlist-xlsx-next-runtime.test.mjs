@@ -21,7 +21,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
  const hooks=registerHooks({resolve(id,context,nextResolve){
   if(context.parentURL!==next.href&&context.parentURL!==worker.href)return nextResolve(id,context)
   if(id==='@/lib/supabase/crew-server')return bridge('export const createClient=async()=>globalThis.__guestlistSpreadsheetDb')
-  if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>({env:{AI:globalThis.__guestlistSpreadsheetAI}})')
+  if(id==='@opennextjs/cloudflare')return bridge('export const getCloudflareContext=()=>{if(globalThis.__guestlistSpreadsheetContextUnavailable)throw Error("private fixture context");return {env:{AI:globalThis.__guestlistSpreadsheetAI}}}')
   if(id==='@/lib/upload-security'||id.endsWith('/lib/upload-security.ts'))
    return bridge('export const validateUploadSecurity=async(file)=>globalThis.__guestlistSpreadsheetScan(file)')
   if(id.startsWith('@/lib/'))return nextResolve(new URL(id.slice(6)+'.ts',lib).href,context)
@@ -228,6 +228,32 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
       p_entries:[{name:'Fictieve artiest',type:'artist',spots:'4',notes:'',drinks:'',hospitality_notes:''}]})
    }
   }
+  const confirmedWrites=writes.length
+  globalThis.__guestlistSpreadsheetAI=undefined
+  globalThis.__guestlistSpreadsheetContextUnavailable=true
+  for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+   const unconfigured=await submit(request('%PDF-fake-local-only'))
+   assert.equal(unconfigured.status,503,label)
+   assert.doesNotMatch(await unconfigured.text(),/private fixture context/)
+   assert.equal(unconfigured.headers.get('cache-control'),'private, no-store')
+   for(const [file,selectedEvent] of [[undefined,event],['dummy.txt',undefined]]){
+    const body=new FormData()
+    if(file)body.set('file',new File(['fixture'],file,{type:'text/plain'}))
+    if(selectedEvent)body.set('event_id',selectedEvent)
+    validated=false
+    const invalid=await submit(new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body}))
+    assert.equal(invalid.status,400,label)
+    assert.match((await invalid.json()).error,/Evenement en bestand zijn verplicht/)
+    assert.equal(validated,false,label)
+   }
+   expectedFileName='fixture.unsupported';expectedMime='application/octet-stream'
+   const unsupported=await submit(request('fixture only'))
+   assert.equal(unsupported.status,400,label)
+   assert.match((await unsupported.json()).error,/Gebruik PDF.*XLSX.*CSV/)
+   assert.equal(validated,false,label)
+   expectedFileName='fixture.pdf';expectedMime='application/pdf'
+   assert.equal(writes.length,confirmedWrites,label)
+  }
   const knownWrites=writes.length
   approved=false;validated=false
   assert.equal((await POST(request())).status,403)
@@ -237,5 +263,6 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   delete globalThis.__guestlistSpreadsheetDb
   delete globalThis.__guestlistSpreadsheetScan
   delete globalThis.__guestlistSpreadsheetAI
+  delete globalThis.__guestlistSpreadsheetContextUnavailable
  }
 })

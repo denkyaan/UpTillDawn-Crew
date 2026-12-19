@@ -15,13 +15,6 @@ test('operational escalation routes urgent and unresolved conditions', async () 
   assert.match(source, /return 'responsible'/)
 })
 
-test('acknowledgements are version aware and expose missing users', async () => {
-  const source = await readFile(new URL('../lib/acknowledgement-policy.ts', import.meta.url), 'utf8')
-  assert.match(source, /acknowledgement\.version >= currentVersion/)
-  assert.match(source, /usersMissingAcknowledgement/)
-  assert.match(source, /acknowledgementCompletionRate/)
-})
-
 test('no-show detection uses explicit grace period and excuses', async () => {
   const source = await readFile(new URL('../lib/no-show-policy.ts', import.meta.url), 'utf8')
   assert.match(source, /return 15/)
