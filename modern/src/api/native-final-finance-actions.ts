@@ -320,7 +320,7 @@ export async function finalFinanceResponse(
     const key={id:payment,documentId:doc,cents,paidOn,reference:reference||null}
     const unconfirmed=()=>redirect(location+"?paymentUnconfirmed=1")
     const read=(signal:AbortSignal)=>client.from("admin_financial_payments").select(financePaymentReceiptFields)
-     .eq("id",payment).abortSignal(signal).maybeSingle()
+     .eq("id",payment).retry(false).abortSignal(signal).maybeSingle()
     const previous=await financePaymentReceipt(key,read,req.signal)
     if(previous==="saved")return save()
     if(previous==="conflict")return error()

@@ -197,23 +197,25 @@ test('original invoice editing uses the exact draft and exact one-write receipt 
  }
 })
 
-test('original ledger action does not show success when no matching payment receipt exists',async()=>{
+for(const [code,status] of [[null,'?paymentUnconfirmed=1'],['23514','?error=1']])test('original ledger does not replay a payment without a matching receipt after '+(code??'a lost confirmation'),async()=>{
  const writes=[],reads=[]
  globalThis.__financeContactFixture={from(table){
-  let fields,lookup,inserted=false,countRequested=false
+  let fields,lookup,inserted=false,countRequested=false,retryEnabled
   const q={
    select(columns,options){fields=columns;countRequested=options?.count==='exact';return q},
    eq(key,id){if(key==='id')lookup=id;return q},
-   in(){return q},limit(){return q},retry(value){assert.equal(value,false);return q},
+   in(){return q},limit(){return q},retry(value){assert.equal(value,false);retryEnabled=value;return q},
    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
    insert(payload){inserted=true;writes.push(payload);return q},
    maybeSingle:async()=>{
     reads.push([table,lookup])
     if(table==='admin_financial_documents')return {data:{id:party,kind:'sales_invoice',status:'issued',gross_amount:'20.00'},error:null}
+    assert.equal(retryEnabled,false,'exact receipt reads must not retry in the transport')
     return {data:null,error:null}
    },
    then(resolve,reject){
-    const value=inserted?{data:null,error:null}:countRequested?{data:[],count:0,error:null}:null
+    if(inserted)assert.equal(retryEnabled,false)
+    const value=inserted?{data:null,error:code===null?null:{code}}:countRequested?{data:[],count:0,error:null}:null
     assert.ok(fields||inserted)
     return Promise.resolve(value).then(resolve,reject)
    },
@@ -223,7 +225,7 @@ test('original ledger action does not show success when no matching payment rece
  const fd=new FormData()
  for(const [key,value] of Object.entries({admin_finance_workspace:'office',document_id:party,payment_id:other,amount:'12.00',paid_on:'2026-12-01'}))fd.set(key,value)
  try{
-  await assert.rejects(handlers.recordFinancialPayment(fd),{location:office+'?paymentUnconfirmed=1'})
+  await assert.rejects(handlers.recordFinancialPayment(fd),{location:office+status})
   assert.equal(writes.length,1,'never replay a write without knowing what happened')
   assert.deepEqual(reads.filter(row=>row[0]==='admin_financial_payments'),[
    ['admin_financial_payments',other],['admin_financial_payments',other],

@@ -47,6 +47,7 @@ test('repeated payment submissions reuse the rendered ledger ID, including witho
   const query={
    select:()=>query,
    eq:(_key,value)=>{id=value;return query},
+   retry(value){assert.equal(value,false);return query},
    abortSignal:()=>query,
    maybeSingle:async()=>({data:rows.get(id)??null,error:null}),
    insert:row=>({retry(value){assert.equal(value,false);return this},async abortSignal(){
@@ -83,6 +84,7 @@ test('a full-payment replay succeeds when another request settles the invoice du
   const query={
    select:()=>query,
    eq:()=>query,
+   retry(value){assert.equal(value,false);return query},
    abortSignal:()=>query,
    maybeSingle:async()=>({data:++lookups===1?null:{id:paymentId,document_id:invoiceId,amount:'100.00',paid_on:'2026-11-07',bank_reference:null},error:null}),
    insert:()=>assert.fail('A replay must not insert another payment'),
@@ -96,7 +98,7 @@ test('a full-payment replay succeeds when another request settles the invoice du
 
 test('an unrelated payment insert failure cannot be reported as a successful replay',async()=>{
  const db={from:()=>{
-  const query={select:()=>query,eq:()=>query,abortSignal:()=>query,maybeSingle:async()=>({data:null,error:null}),insert:()=>({retry:()=>({abortSignal:async()=>({error:{code:'23505'}})})})}
+  const query={select:()=>query,eq:()=>query,retry(value){assert.equal(value,false);return query},abortSignal:()=>query,maybeSingle:async()=>({data:null,error:null}),insert:()=>({retry:()=>({abortSignal:async()=>({error:{code:'23505'}})})})}
   return query
  }}
  const record=action('recordFinancialPayment','updateFinancialStatus',db)

@@ -31,6 +31,7 @@ function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowI
      reads.push([table,filters])
      if(table==='events'&&failEventRead)return {data:null,error:{code:'fixture_read_unavailable'}}
      if(table==='admin_financial_payments'){
+      assert.equal(retryEnabled,false,'exact receipt reads must not retry in the transport')
       assert.deepEqual(filters,[['id',payment]])
       return {data:pendingPayments.shift()??null,error:null}
      }
@@ -174,6 +175,18 @@ test('recorded payment is acknowledged once after an uncertain response, but a d
   assert.equal(missing.changes.length,1)
   assert.equal(missing.reads.filter(r=>r[0]==='admin_financial_payments'&&r[1][0]?.[0]==='id').length,2)
  }
+})
+
+test('a definitively rejected payment is not replayed or shown as saved',async()=>{
+ const fields={document_id:doc,payment_id:payment,amount:'50.00',paid_on:'2028-02-29'}
+ const rejected=fixture({status:'issued',paymentReads:[null,null],writeResult:details=>{
+  assert.equal(details.retryEnabled,false)
+  assert.ok(details.signal instanceof AbortSignal)
+  return {data:null,error:{code:'23514'}}
+ }})
+ assert.deepEqual(await run(rejected,'recordFinancialPayment',fields),{redirect:base+'?error=1'})
+ assert.equal(rejected.changes.length,1)
+ assert.equal(rejected.reads.filter(r=>r[0]==='admin_financial_payments'&&r[1][0]?.[0]==='id').length,2)
 })
 
 test('invoice status becomes paid only when payments and credits exactly settle it',async()=>{

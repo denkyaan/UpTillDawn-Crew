@@ -521,7 +521,7 @@ export async function recordFinancialPayment(formData: FormData) {
     const db = supabase as unknown as SupabaseClient;
     const key = { id: paymentId, documentId, cents: amountCents, paidOn, reference: bankReference || null };
     const read = (signal: AbortSignal) => db.from('admin_financial_payments').select(financePaymentReceiptFields)
-        .eq('id', paymentId).abortSignal(signal).maybeSingle();
+        .eq('id', paymentId).retry(false).abortSignal(signal).maybeSingle();
     const previous = await financePaymentReceipt(key, read);
     if (previous === 'conflict')
         redirect(location + '?error=1');
