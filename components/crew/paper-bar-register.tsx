@@ -85,6 +85,10 @@ function Tile({product,count,disabled,change,soldOut,price,helpId,quantityLabel}
   onPointerMove={event=>{
    press.current=moveBarTilePress(press.current,event.pointerId,event.clientX,event.clientY)
   }}
+  onPointerLeave={event=>{
+   const active=press.current
+   if(active?.id===event.pointerId)press.current={...active,moved:true}
+  }}
   onPointerCancel={event=>{
    if(press.current?.id===event.pointerId){press.current=null;skipClick.current=true}
   }}

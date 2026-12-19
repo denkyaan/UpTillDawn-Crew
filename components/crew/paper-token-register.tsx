@@ -27,6 +27,10 @@ export function TokenAmountTile({amount,count,quantity,helpId,change}:{
    press.current={id:event.pointerId,time:performance.now(),x:event.clientX,y:event.clientY,moved:false}
   }}
   onPointerMove={event=>{press.current=moveBarTilePress(press.current,event.pointerId,event.clientX,event.clientY)}}
+  onPointerLeave={event=>{
+   const active=press.current
+   if(active?.id===event.pointerId)press.current={...active,moved:true}
+  }}
   onPointerCancel={event=>{if(press.current?.id===event.pointerId){press.current=null;suppressed.current=true}}}
   onPointerUp={event=>{
    const box=event.currentTarget.getBoundingClientRect()
