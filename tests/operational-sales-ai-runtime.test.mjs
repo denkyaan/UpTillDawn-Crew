@@ -322,3 +322,32 @@ test('Next Admin assistant returns a retryable result for interrupted session se
  assert.equal(reads,0)
  assert.equal(modelCalls,0)
 })
+
+test('Admin AI rejects unreadable and oversized drafts before event reads or model access',async t=>{
+ let permissionChecks=0
+ const db={
+  rpc(name){
+   permissionChecks++
+   assert.equal(name,'upt_is_admin')
+   const q={retry(){return q},abortSignal(){return Promise.resolve({data:true,error:null})}}
+   return q
+  },
+  from(){throw Error('An unusable draft must not load operational data')},
+ }
+ const ai={run(){assert.fail('An unusable draft must not invoke a model')}}
+ globalThis.__operationsFixture={db,ai}
+ t.after(()=>delete globalThis.__operationsFixture)
+ for(const [text,expected] of [['{"message":',400],[' '.repeat(32_769),413]]){
+  const make=()=>new Request('https://crew.example.test/api/admin-assistant',{
+   method:'POST',headers:{origin:'https://crew.example.test','content-type':'application/json'},body:text,
+  })
+  for(const respond of [next,request=>native(db,request,ai)]){
+   const response=await respond(make())
+   assert.equal(response.status,expected)
+   const result=await response.json()
+   assert.equal(typeof result.error,'string')
+   assert.equal(Object.hasOwn(result,'answer'),false)
+  }
+ }
+ assert.equal(permissionChecks,2,"only the original route performs the membership check before parsing")
+})

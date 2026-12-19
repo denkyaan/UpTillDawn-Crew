@@ -600,3 +600,32 @@ test('Main does not fall back to public GitHub on incomplete vault receipts',asy
   assert.equal(providerCalls,0)
  }finally{globalThis.fetch=original}
 })
+
+test('Maker proposal tree stays on its reviewed revision after Main advances',async t=>{
+ const route='/api/god/source?action=tree&purpose=proposal'
+ const pinned='b'.repeat(40)
+ const root='https://api.github.com/repos/denkyaan/UpTillDawn-Crew'
+ const credential='fixture-pinned-proposal-credential'
+ const item={path:'app/page.tsx',type:'blob',mode:'100644',sha,size:100}
+ const requests=[]
+ t.mock.method(globalThis,'fetch',async(url,settings)=>{
+  requests.push(url)
+  assert.equal(url,root+'/git/trees/'+pinned+'?recursive=1')
+  assert.equal(settings.headers.Authorization,'Bearer '+credential)
+  return Response.json({tree:[item]})
+ })
+ const invalid=fixture({repoSecret:credential})
+ const invalidReply=await call(invalid,route+'&ref=unavailable')
+ assert.equal(invalidReply.status,400)
+ assert.deepEqual(invalid.calls.map(call=>call[0]),['upt_god_session_valid'])
+ assert.deepEqual(requests,[])
+ const selected=fixture({repoSecret:credential})
+ const tree=await call(selected,route+'&ref='+pinned)
+ assert.equal(tree.status,200)
+ const dto=await tree.json()
+ assert.equal(dto.head,pinned)
+ assert.equal(dto.connected,false,'preview does not silently grant writing')
+ assert.deepEqual(dto.files,[item])
+ assert.deepEqual(requests,[root+'/git/trees/'+pinned+'?recursive=1'])
+ assert.deepEqual(selected.calls.map(call=>call[0]),['upt_god_session_valid','upt_god_repository_secret'])
+})

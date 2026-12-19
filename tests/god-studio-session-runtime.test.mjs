@@ -6,7 +6,10 @@ import {godSessionState} from '../lib/god-session-check.ts'
 const context='globalThis.studioSessionFixture'
 const stubs={
  'next/headers':'export const cookies=async()=>globalThis.studioSessionFixture?.readCookies?globalThis.studioSessionFixture.readCookies():({get:()=>({value:"studio-fixture-only"})})',
- '@opennextjs/cloudflare':'export const getCloudflareContext=()=>({env:{}})',
+ '@opennextjs/cloudflare':`export const getCloudflareContext=()=>{
+  const read=${context}?.readCloudflareContext
+  return read?read():{env:{}}
+ }`,
  '@/lib/god-studio':'export const STUDIO_REPOSITORY="fixture/repository"',
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+context+'.createClient?'+context+'.createClient():'+context+'.db',
 }
@@ -183,3 +186,34 @@ for(const stage of ['session cookie','database client']){
   assert.equal(rpcs,0)
  })
 }
+
+test('Maker runtime uses the configured local server bindings only if Cloudflare context is unavailable',t=>{
+ const keys=['MAKER_GITHUB_APP_ID','MAKER_GITHUB_INSTALLATION_ID','MAKER_GITHUB_PRIVATE_KEY','MAKER_GITHUB_ENVIRONMENT']
+ const original=Object.fromEntries(keys.map(key=>[key,process.env[key]]))
+ const local={
+  MAKER_GITHUB_APP_ID:'123',MAKER_GITHUB_INSTALLATION_ID:'456',
+  MAKER_GITHUB_PRIVATE_KEY:'fixture-placeholder-not-a-key',MAKER_GITHUB_ENVIRONMENT:'main',
+ }
+ t.after(()=>{
+  delete globalThis.studioSessionFixture
+  for(const key of keys)if(original[key]===undefined)delete process.env[key];else process.env[key]=original[key]
+ })
+ Object.assign(process.env,local)
+ const cloud={MAKER_GITHUB_APP_ID:'999',MAKER_GITHUB_ENVIRONMENT:'main'}
+ globalThis.studioSessionFixture={readCloudflareContext:()=>({env:cloud})}
+ assert.equal(studioManagedGitHubEnv(),cloud,'do not merge restricted local settings into an available Worker context')
+ globalThis.studioSessionFixture={readCloudflareContext:()=>{throw new Error('No available Cloudflare context')}}
+ assert.deepEqual(studioManagedGitHubEnv(),local)
+})
+
+test('Maker stops on an absent session before creating a database client',async t=>{
+ let openings=0
+ t.after(()=>delete globalThis.studioSessionFixture)
+ globalThis.studioSessionFixture={
+  readCookies:()=>({get:()=>undefined}),
+  createClient:()=>{openings++;throw Error('must not open an unavailable session')},
+ }
+ const result=await authorizeStudio(new Request('https://fixture.invalid/source')).catch(studioFailure)
+ assert.equal(result.status,401)
+ assert.equal(openings,0)
+})

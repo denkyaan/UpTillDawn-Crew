@@ -36,7 +36,7 @@ const index=[{file,line:8,kind:"functie",label:"Admin",handler:"Page"}]
 const toBase64=text=>Buffer.from(text,"utf8").toString("base64")
 const githubFile=text=>({content:toBase64(text),encoding:"base64",
  size:Buffer.byteLength(text)})
-function network({tree=[file,OTHER,MIGRATION],indexValue=index}={}){
+function network({tree=[file,OTHER,MIGRATION],indexValue=index,fileReply=githubFile("export default function Page(){return null}")}={}){
  const seen=[]
  const original=globalThis.fetch
  globalThis.fetch=async(url,init)=>{
@@ -48,7 +48,7 @@ function network({tree=[file,OTHER,MIGRATION],indexValue=index}={}){
   if(u.includes("/contents/lib/god-source-index.json?ref="+SHA))
    return Response.json(githubFile(JSON.stringify(indexValue)))
   if(u.includes("/contents/"+file.split("/").map(encodeURIComponent).join("/")+"?ref="+SHA))
-   return Response.json(githubFile("export default function Page(){return null}"))
+   return Response.json(fileReply)
   if(u.includes("/contents/"+MIGRATION+"?ref="+SHA))
    return Response.json(githubFile("-- approved original sql"))
   if(u.includes("/contents/"+OTHER+"?ref="+SHA))
@@ -311,4 +311,16 @@ test('signed Worker text draft verifies the exact incident after a void status w
   assert.deepEqual(calls,['upt_current_session_context','upt_god_session_valid','upt_god_repository_secret',mark,
    ...(phase.lost?[]:[detail])],phase.name+': '+JSON.stringify(body))
  }
+})
+
+test("Maker does not draft from a selected source when GitHub returns undecodable UTF-8",async()=>{
+ const f=makeDb(),n=network({fileReply:{content:Buffer.from([0xc3,0x28]).toString("base64"),encoding:"base64",size:2}}),seen=[]
+ try{
+  const result=await call(f,{message:"Wijzig Admin layout"},aiEngine({seen}))
+  assert.equal(result.status,422)
+  assert.match((await result.json()).error,/kon niet veilig worden gedecodeerd/)
+  assert.equal(seen.length,1,"do not invoke the drafting step when the selected source is unreadable")
+  assert.equal(n.seen.filter(entry=>entry.url.includes("/contents/app/")).length,1)
+  assert.deepEqual(f.calls.map(row=>row.name),["upt_god_session_valid","upt_god_repository_secret"])
+ }finally{n.restore()}
 })

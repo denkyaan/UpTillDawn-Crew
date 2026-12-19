@@ -235,11 +235,19 @@ test("Malformed incident snapshots preserve other confirmed Maker checks without
  }finally{globalThis.fetch=original}
 })
 
-test("a stalled SQL connection or app-report read cannot hide verified GitHub status",{timeout:2000},async t=>{
+test("a stalled SQL connection or app-report read cannot hide verified GitHub status",{timeout:10000},async t=>{
  t.mock.timers.enable({apis:["setTimeout"]})
  const {seen,fake}=fakeGithubCalls(),original=globalThis.fetch
- globalThis.fetch=fake
+ const started=Promise.withResolvers(),requestController=new AbortController()
+ const stopWaiting=()=>started.reject(t.signal.reason)
+ t.signal.addEventListener("abort",stopWaiting,{once:true})
  const signalByRpc=new Map(),githubStartedBeforeAbort=[]
+ let heldReads=0,headRequests=0
+ const observe=()=>{if(heldReads===3&&headRequests===2)started.resolve()}
+ globalThis.fetch=(path,init)=>{
+  if(String(path).includes("/git/ref/heads/main")){headRequests++;observe()}
+  return fake(path,init)
+ }
  const f=fixture({ghKey:"private-gh-key"})
  const rpc=f.db.rpc
  f.db.rpc=(name,args)=>{
@@ -247,15 +255,20 @@ test("a stalled SQL connection or app-report read cannot hide verified GitHub st
    const pending=new Promise(()=>{})
    return Object.assign(pending,{abortSignal(signal){
     signalByRpc.set(name,signal)
+    heldReads++
+    observe()
     signal.addEventListener("abort",()=>githubStartedBeforeAbort.push(seen.some(call=>call.path.includes("/git/ref/heads/main"))),{once:true})
     return pending
    }})
   }
   return rpc(name,args)
  }
+ const launch=path=>nativeMakerStudioReadResponse(f.db,new Request(origin+path,{
+  signal:requestController.signal,
+ }),cookie,{SUPABASE_URL:qa},"/api/god/overview")
+ const pending=Promise.all([launch("/api/god/overview"),launch("/api/god/overview?environment=production")])
  try{
-  const pending=Promise.all([get(f),get(f,"/api/god/overview?environment=production")])
-  for(let i=0;i<100&&seen.filter(call=>call.path.includes("/git/ref/heads/main")).length!==2;i++)await new Promise(setImmediate)
+  await started.promise
   assert.equal(seen.filter(call=>call.path.includes("/git/ref/heads/main")).length,2)
   t.mock.timers.tick(4499)
   assert.equal(signalByRpc.get("upt_god_database_secret")?.aborted,false)
@@ -278,7 +291,12 @@ test("a stalled SQL connection or app-report read cannot hide verified GitHub st
   assert.equal(signalByRpc.get("upt_god_error_reports")?.aborted,true)
   assert.deepEqual(githubStartedBeforeAbort,[true,true,true])
   assert.ok(seen.every(call=>!call.path.includes("api.supabase.com")))
- }finally{globalThis.fetch=original}
+ }finally{
+  t.signal.removeEventListener("abort",stopWaiting)
+  requestController.abort()
+  await pending.catch(()=>{})
+  globalThis.fetch=original
+ }
 })
 
 test("leaving Maker overview cancels report, SQL and GitHub reads without a second request",{timeout:2000},async t=>{

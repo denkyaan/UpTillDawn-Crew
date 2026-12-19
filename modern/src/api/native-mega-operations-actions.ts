@@ -119,7 +119,7 @@ export async function megaOperationsResponse(
      ()=>id==="removeOperationalChecklistItem"
       ?client.rpc("upt_remove_operational_checklist_item",{p_item:item})
       :client.rpc("upt_set_operational_checklist_item",{p_item:item,p_complete:false}),
-     path=>client.storage.from("work-media").remove([path]))
+     path=>client.storage.from("work-media").remove([path]),req.signal)
     if(!changed)throw Error("Checklist RPC rejected")
     return done()
    }

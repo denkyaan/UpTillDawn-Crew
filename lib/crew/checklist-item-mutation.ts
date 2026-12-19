@@ -2,6 +2,10 @@ import {parseAcceptLanguage,parseUiLocale} from '../locale-preferences.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 
 type Result={data?:unknown;error?:unknown}
+type ChecklistWrite=PromiseLike<Result>&{
+ retry?:(enabled:boolean)=>ChecklistWrite
+ abortSignal?:(signal:AbortSignal)=>ChecklistWrite
+}
 type Phase='read'|'write'|'cleanup'
 const copy={
  nl:['Het checklistpunt kon niet worden gecontroleerd. Vernieuw de checklist.','De wijziging is niet bevestigd. Controleer de checklist vóór je opnieuw probeert.','Het checklistpunt is gewijzigd, maar het opruimen van de foto is niet bevestigd. Voer de wijziging niet opnieuw uit.'],
@@ -32,15 +36,22 @@ function ownsPhotoPath(path:string,id:string){
  return !extra.length&&uuid.test(owner)&&kind==='checklist'&&item===id&&!!ext&&uuid.test(file.slice(0,-ext[0].length))
 }
 export async function mutateChecklistItem(
- item:string,read:(signal:AbortSignal)=>PromiseLike<Result>,write:()=>PromiseLike<Result>,remove:(path:string)=>PromiseLike<Result>,
+ item:string,read:(signal:AbortSignal)=>PromiseLike<Result>,write:()=>ChecklistWrite,remove:(path:string)=>PromiseLike<Result>,
+ parent?:AbortSignal,
 ){
  let before:Result
- try{before=await withRequestDeadline(6000,read)}
+ try{before=await withRequestDeadline(6000,read,parent)}
  catch{throw new ChecklistItemMutationUnconfirmed('read')}
  const row=before?.data as {id?:unknown;photo_path?:unknown}|null
  if(before?.error!==null||row?.id!==item)throw new ChecklistItemMutationUnconfirmed('read')
  let result:Result
- try{result=await withRequestDeadline(8000,write)}
+ try{
+  result=await withRequestDeadline(8000,signal=>{
+   const request=write()
+   const once=request.retry?.(false)??request
+   return once.abortSignal?.(signal)??once
+  },parent)
+ }
  catch{throw new ChecklistItemMutationUnconfirmed('write')}
  const code=(result?.error as {code?:unknown}|null)?.code
  if(code==='P0001'||code==='42501'||code==='23503'||code==='23514')return false

@@ -123,6 +123,7 @@ function fixture(mode,hold){
    const reopen=path.endsWith('/upt_set_operational_checklist_item')
    assert.deepEqual(JSON.parse(options.body),reopen?{p_item:receipt,p_complete:false}:{p_item:receipt})
    calls.push(['checklist-write'])
+   if(mode==='checklist-held')await hold(options.signal)
    if(mode==='checklist-rejected')return Response.json({code:'P0001',message:'fixture rejection'},{status:400})
    return Response.json(mode==='checklist-unknown'?{unexpected:true}:null)
   }
@@ -426,6 +427,42 @@ test('briefing edits only upload with a confirmed attachment count that has room
     else await handlers[action](data)
     assert.deepEqual(local.calls.map(x=>x[0]),expected,mode)
    }finally{delete globalThis.__documentFixtureClient}
+  }
+ }
+})
+
+test('Checklist maintenance cancels the real SDK transport and does not clean up an unconfirmed photo',async t=>{
+ const h=await loadHandlers()
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const operation of ['removeOperationalChecklistItem','reopenOperationalChecklistItem']){
+  const fd=new FormData()
+  fd.set('item_id',receipt)
+  for(const runtime of ['original','worker']){
+   const entered=Promise.withResolvers(),release=Promise.withResolvers()
+   const {db,calls}=fixture('checklist-held',signal=>{entered.resolve(signal);return release.promise})
+   const parent=new AbortController()
+   const [req,id]=request(operation,fd,'fr',parent.signal)
+   globalThis.__documentFixtureClient=db
+   try{
+    const pending=runtime==='worker'?h.nativeArchive(req,db,id):h[operation](fd)
+    const result=pending.then(value=>({value}),error=>({error}))
+    const signal=await entered.promise
+    if(runtime==='worker')parent.abort()
+    else t.mock.timers.tick(8000)
+    await new Promise(setImmediate)
+    const aborted=signal?.aborted
+    release.resolve()
+    const {value,error}=await result
+    assert.equal(aborted,true,runtime+' must stop the in-flight transport')
+    if(runtime==='worker'){
+     assert.equal(value.status,409)
+     assert.equal((await value.json()).code,'checklist_item_write_unconfirmed')
+    }else assert.equal(error?.phase,'write')
+    assert.deepEqual(calls,[['checklist-write']])
+   }finally{
+    release.resolve()
+    delete globalThis.__documentFixtureClient
+   }
   }
  }
 })
