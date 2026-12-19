@@ -23,26 +23,26 @@ export default async function InventoryBulkReceipts({locale}:{locale:SupportedUi
   const invoices=await db.from('admin_financial_documents')
    .select('id,document_number,event_id')
    .eq('kind','purchase_invoice').in('status',['approved','issued','paid'])
-   .not('event_id','is',null).order('created_at',{ascending:false}).limit(100).abortSignal(signal)
-  if(invoices.error||!Array.isArray(invoices.data))return null
+   .not('event_id','is',null).order('created_at',{ascending:false}).limit(100).retry(false).abortSignal(signal)
+  if(signal.aborted||invoices.error||!Array.isArray(invoices.data))return null
   const ids=invoices.data.map(row=>row.id)
   if(!ids.length)return undefined
   const eventIds=[...new Set((invoices.data??[]).map(row=>row.event_id))]
   const [lines,items]=await Promise.all([
    db.from('admin_financial_lines')
-    .select('id,document_id,description,quantity',{count:'exact'}).in('document_id',ids).order('id').limit(500).abortSignal(signal),
+    .select('id,document_id,description,quantity',{count:'exact'}).in('document_id',ids).order('id').limit(500).retry(false).abortSignal(signal),
    readCompleteRowPages((from,to)=>db.from('inventory_items').select('id,event_id,name',{count:'exact'})
-    .in('event_id',eventIds).eq('is_active',true).order('id').range(from,to).abortSignal(signal), row=>row?.id),
+    .in('event_id',eventIds).eq('is_active',true).order('id').range(from,to).retry(false).abortSignal(signal), row=>row?.id,'inventory_catalogue_unavailable',signal),
   ])
-  const lineIds=(lines.data??[]).map(row=>row.id)
+  if(signal.aborted||!inventoryReceiptRowsComplete(lines)||!lines.data?.every(row=>row&&ids.includes(row.document_id))||
+   !items.every(row=>eventIds.includes(row.event_id)&&typeof row.name==='string'))return null
+  const lineIds=lines.data.map(row=>row.id)
   const receipts=lineIds.length?await db.from('admin_inventory_receipts')
-   .select('line_id,quantity',{count:'exact'}).in('line_id',lineIds).limit(1000).abortSignal(signal):
+   .select('line_id,quantity',{count:'exact'}).in('line_id',lineIds).limit(1000).retry(false).abortSignal(signal):
    {data:[],error:null,count:0}
   // PostgREST may cap rows below our requested limit. Never propose a
   // receipt unless the filtered inventory and its full history agree.
-  const complete=[lines,receipts].every(inventoryReceiptRowsComplete)&&items!==null&&
-   items.every(row=>eventIds.includes(row.event_id)&&typeof row.name==='string')
-  if(!complete)return null
+  if(signal.aborted||!inventoryReceiptRowsComplete(receipts))return null
   const completeReceipts=(receipts.data??[]).map(row=>({...row,quantity:Number(row.quantity)}))
   return invoices.data.flatMap(invoice=>{
    const proposals=proposeExactInventoryReceipts(

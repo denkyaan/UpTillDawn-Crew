@@ -34,14 +34,14 @@ export default async function InventoryReceipts({locale}:{locale:SupportedUiLoca
  const t=copy[locale],db=access.db as unknown as SupabaseClient
  // The dossier must remain reachable even if purchase data or its stock catalogue stalls.
  const inputs=await withRequestDeadline(3400,async signal=>{
-  const invoices=await db.from('admin_financial_documents').select('id,document_number,event_id').eq('kind','purchase_invoice').in('status',['approved','issued','paid']).not('event_id','is',null).order('created_at',{ascending:false}).limit(100).abortSignal(signal)
-  if(invoices.error||!Array.isArray(invoices.data))return null
+  const invoices=await db.from('admin_financial_documents').select('id,document_number,event_id').eq('kind','purchase_invoice').in('status',['approved','issued','paid']).not('event_id','is',null).order('created_at',{ascending:false}).limit(100).retry(false).abortSignal(signal)
+  if(signal.aborted||invoices.error||!Array.isArray(invoices.data))return null
   const invoiceRows=invoices.data
   const ids=invoiceRows.map(row=>row.id), events=[...new Set(invoiceRows.map(row=>row.event_id))]
   const [lines,items]=ids.length?await Promise.all([
-   db.from('admin_financial_lines').select('id,document_id,description,quantity').in('document_id',ids).order('id').limit(500).abortSignal(signal),
+   db.from('admin_financial_lines').select('id,document_id,description,quantity').in('document_id',ids).order('id').limit(500).retry(false).abortSignal(signal),
    readCompleteRowPages((start,end)=>db.from('inventory_items').select('id,event_id,name',{count:'exact'})
-    .in('event_id',events).eq('is_active',true).order('id').range(start,end).abortSignal(signal),row=>row?.id),
+    .in('event_id',events).eq('is_active',true).order('id').range(start,end).retry(false).abortSignal(signal),row=>row?.id,'inventory_catalogue_unavailable',signal),
   ]):[{data:[],error:null},[]]
   if(lines.error||!Array.isArray(lines.data)||lines.data.some(row=>!ids.includes(row.document_id))||
     !items.every(row=>events.includes(row.event_id)&&typeof row.name==='string'))return null
@@ -63,7 +63,7 @@ export default async function InventoryReceipts({locale}:{locale:SupportedUiLoca
    for(let from=0;from<lineIds.length;from+=100){
     const chunk=lineIds.slice(from,from+100)
     const pageRows=await readCompleteRowPages((start,end)=>db.from('admin_inventory_receipts')
-     .select('request_id,line_id,quantity',{count:'exact'}).in('line_id',chunk).order('request_id').range(start,end).abortSignal(signal),row=>row?.request_id)
+     .select('request_id,line_id,quantity',{count:'exact'}).in('line_id',chunk).order('request_id').range(start,end).retry(false).abortSignal(signal),row=>row?.request_id,'inventory_receipt_history_unavailable',signal)
     if(pageRows.some(row=>!chunk.includes(row.line_id)))return null
     ledger.push(...pageRows)
    }
