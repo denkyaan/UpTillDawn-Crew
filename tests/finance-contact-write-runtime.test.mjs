@@ -635,3 +635,35 @@ test('Original finance independently bounds renewed identity and uploaded-file a
   }finally{delete globalThis.__financeContactFixture;late.resolve();t.mock.timers.reset()}
  })
 })
+
+test('finance keeps invalid and unreadable attachments in their own workspace with no upload or link',async t=>{
+ const bytes='%PDF-1.7\nSynthetic finance attachment.\n%%EOF'
+ for(const [workspace,base] of [['admin',admin],['office',office]])for(const variant of ['bad-header','file-became-unreadable']){
+  const seen=[]
+  const file=variant==='bad-header'
+   ?new File(['This is not a PDF.'],'fixture.pdf',{type:'application/pdf'})
+   :new File([bytes],'fixture.pdf',{type:'application/pdf'})
+  if(variant==='file-became-unreadable')t.mock.method(file,'arrayBuffer',async()=>{seen.push('read-bytes');throw Error('Local file is no longer available')})
+  const fd=new FormData()
+  fd.set('admin_finance_workspace',workspace)
+  fd.set('document_id',party)
+  fd.set('file',file)
+  const client={auth:{getUser:async()=>{seen.push('session');return {data:{user:{id:other}},error:null}}},
+   from(table){
+    seen.push(table)
+    assert.equal(table,'admin_financial_documents')
+    const q={select:()=>q,eq:(key,id)=>{assert.deepEqual([key,id],['id',party]);return q},
+     retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     maybeSingle:async()=>({data:{id:party,status:'draft'},error:null})}
+    return q
+   },
+   get storage(){seen.push('storage');assert.fail('Unusable bytes must not reach storage')},
+  }
+  globalThis.__financeContactFixture=client
+  try{
+   await assert.rejects(handlers.uploadFinancialAttachment(fd),{location:base+'?error=1'})
+   assert.deepEqual(seen,variant==='bad-header'?['admin_financial_documents']:['admin_financial_documents','session','read-bytes'])
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
