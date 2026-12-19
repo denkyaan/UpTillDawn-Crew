@@ -24,6 +24,7 @@ function database():Promise<IDBDatabase>{
   const deadline=setTimeout(()=>stop(new Error('OFFLINE_QUEUE_DATABASE_TIMEOUT')),2_500)
   request.onblocked=()=>stop(new Error('OFFLINE_QUEUE_DATABASE_BLOCKED'))
   request.onupgradeneeded=()=>{
+   if(abandoned){request.transaction?.abort();return}
    const db=request.result
    if(!db.objectStoreNames.contains('operations'))db.createObjectStore('operations',{keyPath:'id'})
    if(!db.objectStoreNames.contains('uploads'))db.createObjectStore('uploads',{keyPath:'id'})
@@ -34,8 +35,36 @@ function database():Promise<IDBDatabase>{
   request.onerror=()=>stop(request.error??new Error('OFFLINE_QUEUE_DATABASE_UNAVAILABLE'))
  })
 }
-async function writeOperation(operation:QueuedOperation,remove=false){const db=await database();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction('operations','readwrite'),store=tx.objectStore('operations');if(remove)store.delete(operation.id);else store.put(operation);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
-async function writeUpload(upload:QueuedUpload,remove=false){const db=await database();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction('uploads','readwrite'),store=tx.objectStore('uploads');if(remove)store.delete(upload.id);else store.put(upload);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
+async function writeQueueRow(storeName:'operations'|'uploads',row:QueuedOperation|QueuedUpload,remove:boolean){
+ const db=await database()
+ try{
+  await new Promise<void>((resolve,reject)=>{
+   const tx=db.transaction(storeName,'readwrite')
+   let expired=false
+   const timeout=setTimeout(()=>{
+    // This transaction may be waiting for another tab. Cancel the actual
+    // write, not just its promise; a retry must not leave the old write behind.
+    expired=true
+    try{tx.abort()}catch{
+     // If already committing, wait for the real outcome instead of inviting
+     // a duplicate submission. oncomplete/onabort still own the result.
+    }
+   },3500)
+   tx.oncomplete=()=>{clearTimeout(timeout);resolve()}
+   tx.onabort=()=>{clearTimeout(timeout);reject(tx.error??new Error(expired?'OFFLINE_QUEUE_WRITE_TIMEOUT':'OFFLINE_QUEUE_WRITE_ABORTED'))}
+   try{
+    const store=tx.objectStore(storeName)
+    if(remove)store.delete(row.id);else store.put(row)
+   }catch(error){
+    clearTimeout(timeout)
+    try{tx.abort()}catch{/* A synchronous enqueue failure did not submit a write. */}
+    reject(error)
+   }
+  })
+ }finally{db.close()}
+}
+const writeOperation=(operation:QueuedOperation,remove=false)=>writeQueueRow('operations',operation,remove)
+const writeUpload=(upload:QueuedUpload,remove=false)=>writeQueueRow('uploads',upload,remove)
 export async function queued(userId:string):Promise<QueuedOperation[]>{const db=await database();try{return await new Promise((resolve,reject)=>{const q=db.transaction('operations').objectStore('operations').getAll();q.onsuccess=()=>resolve((q.result as QueuedOperation[]).filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt));q.onerror=()=>reject(q.error)})}finally{db.close()}}
 export async function queuedUploads(userId:string):Promise<QueuedUpload[]>{const db=await database();try{return await new Promise((resolve,reject)=>{const q=db.transaction('uploads').objectStore('uploads').getAll();q.onsuccess=()=>resolve((q.result as QueuedUpload[]).filter(x=>x.userId===userId).sort((a,b)=>a.createdAt-b.createdAt));q.onerror=()=>reject(q.error)})}finally{db.close()}}
 export async function discardQueuedOperation(userId:string,id:string){const operation=(await queued(userId)).find(x=>x.id===id);if(!operation)return false;await writeOperation(operation,true);window.dispatchEvent(new Event('crew-queue-change'));return true}

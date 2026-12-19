@@ -75,6 +75,7 @@ const files=[
   'modern/tests/qa-incident-dossier-browser.mjs',
   'modern/tests/qa-incident-read-recovery-browser.mjs',
   'modern/tests/qa-incident-location-recovery-browser.mjs',
+  'modern/tests/qa-incident-queue-write-recovery-browser.mjs',
   'modern/tests/qa-emergency-number-browser.mjs',
   'modern/tests/qa-register-event-scope-browser.mjs',
   'modern/tests/qa-register-catalogue-cancel-browser.mjs',

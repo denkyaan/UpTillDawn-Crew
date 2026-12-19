@@ -534,15 +534,16 @@ test('a queued database open with no event expires and cannot continue a late wr
  t.mock.timers.enable({apis:['setTimeout']})
  let request
  x.db.open=()=>request={}
- let closed=0,transactions=0
  const pending=queue.enqueueChatText(a,{channel_id:'general',body:'Offline draft'})
  const rejected=assert.rejects(pending,/OFFLINE_QUEUE_DATABASE_TIMEOUT/)
  t.mock.timers.tick(2_500)
  await rejected
- request.result={close(){closed++},transaction(){transactions++;throw new Error('an abandoned request must not write')}}
- request.onsuccess()
- assert.equal(closed,1)
- assert.equal(transactions,0)
+ let upgradeAborted=0
+ request.transaction={abort(){upgradeAborted++}}
+ request.result={get objectStoreNames(){throw Error('abandoned upgrade must not inspect or change stores')}}
+ request.onupgradeneeded()
+ assert.equal(upgradeAborted,1)
+ request.onerror()
  assert.deepEqual(x.notifications,[])
 })
 
@@ -587,3 +588,60 @@ for(const kind of ['incident','photo']){
   })
  }
 }
+
+function queueWriteFixture(t,mode){
+ const actions=[]
+ let row,expire,tx
+ let closed=0,abortCount=0
+ const naturalTimeout=globalThis.setTimeout
+ t.mock.method(globalThis,'setTimeout',(fn,delay,...args)=>{
+  if(delay===3500){expire=()=>fn(...args);return naturalTimeout(()=>{},60_000)}
+  return naturalTimeout(fn,delay,...args)
+ })
+ Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(){
+  const request={result:{close(){closed++},transaction(store,mode){
+   assert.equal(store,'operations');assert.equal(mode,'readwrite')
+   tx={error:null,objectStore(){return {put(value){if(actions.includes('put-error'))throw Error('fixture write rejected');row=value}}},abort(){
+    abortCount++
+    if(actions.includes('committing'))throw new DOMException('Already committing','InvalidStateError')
+    row=undefined
+    queueMicrotask(()=>tx.onabort())
+   }}
+   return tx
+  }}}
+  queueMicrotask(()=>request.onsuccess())
+  return request
+ }}})
+ if(mode)actions.push(mode)
+ return {ready:async()=>{await new Promise(r=>setImmediate(r));assert.equal(typeof expire,'function')},
+  expire:()=>expire(),complete:()=>tx.oncomplete(),row:()=>row,closed:()=>closed,abortCount:()=>abortCount}
+}
+
+test('a held local incident write is only failed after IndexedDB confirms its abort',async t=>{
+ const x=setup(t),f=queueWriteFixture(t)
+ const result=queue.enqueue(a,'incident',{message:'Fictional incident'})
+ await f.ready();assert.equal(f.row().payload.message,'Fictional incident')
+ f.expire()
+ await assert.rejects(result,/OFFLINE_QUEUE_WRITE_TIMEOUT/)
+ assert.equal(f.abortCount(),1);assert.equal(f.row(),undefined);assert.equal(f.closed(),1)
+ assert.deepEqual(x.calls,[]);assert.deepEqual(x.notifications,[])
+})
+
+test('a local incident write already committing must wait for its real receipt',async t=>{
+ const x=setup(t),f=queueWriteFixture(t,'committing')
+ let settled=false
+ const result=queue.enqueue(a,'incident',{message:'Fictional incident'}).finally(()=>{settled=true})
+ await f.ready();f.expire();await new Promise(r=>setImmediate(r))
+ assert.equal(f.abortCount(),1);assert.equal(settled,false);assert.equal(f.closed(),0)
+ assert.deepEqual(x.notifications,[])
+ f.complete()
+ assert.equal(await result,f.row().id);assert.equal(f.closed(),1)
+ assert.deepEqual(x.calls,[]);assert.deepEqual(x.notifications,['changed'])
+})
+
+test('a synchronous local put failure never reports an incident stored',async t=>{
+ const x=setup(t),f=queueWriteFixture(t,'put-error')
+ await assert.rejects(queue.enqueue(a,'incident',{message:'Fictional incident'}),/fixture write rejected/)
+ assert.equal(f.abortCount(),1);assert.equal(f.row(),undefined);assert.equal(f.closed(),1)
+ assert.deepEqual(x.calls,[]);assert.deepEqual(x.notifications,[])
+})
