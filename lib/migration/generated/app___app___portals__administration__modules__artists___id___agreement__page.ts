@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { isBookingNotesStatus } from "@/lib/administration/booking-notes-status";
 import { withRequestDeadline } from "@/lib/request-deadline";
 import { eventArtistFormEvent, eventArtistId, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
 import { revalidatePath } from "next/cache";
@@ -78,7 +79,7 @@ export async function snapshotAgreement(form: FormData) {
         const bookingQuery = db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id", id);
         const { data: booking, error } = await (adminEvent ? bookingQuery.eq("event_id", adminEvent) : bookingQuery).retry(false).abortSignal(signal).single();
         signal.throwIfAborted();
-        if (error || booking?.id !== id || (adminEvent && booking.event_id !== adminEvent) || booking.status === "cancelled")
+        if (error || booking?.id !== id || (adminEvent && booking.event_id !== adminEvent) || !isBookingNotesStatus(booking.status) || booking.status === "cancelled")
             throw new Error("Agreement unavailable");
         if (!booking.artist_name?.trim() || !booking.agency_contact_id || !booking.performance_at || booking.fee_amount === null || !Number.isFinite(booking.fee_amount) || booking.fee_amount < 0 || !booking.currency || !booking.rider_notes?.trim() || !booking.agreement_payment_terms || !booking.agreement_cancellation_terms || !booking.agreement_liability_terms || !booking.agreement_governing_law)
             throw new Error("Complete agreement terms first");
@@ -116,25 +117,32 @@ export async function approveAgreement(form: FormData) {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(id) || !uuid.test(versionId))
         notFound();
-    const user = await getCurrentUser();
-    if (!user)
-        redirect("/login");
-    if (!user.realIsAdmin && !user.isOwner)
-        redirect("/portals");
-    if ((!user.approved || user.account_blocked) && !user.isOwner)
-        redirect("/portals");
-    const db = await createClient();
-    if (!user.isAdmin && !user.isOwner) {
-        const { data, error } = await db.rpc("upt_my_portal_assignments");
-        if (error)
-            throw Error("Administration access temporarily unavailable");
-        if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
+    const { db, user, adminEvent } = await withRequestDeadline(7000, async (signal) => {
+        const user = await getCurrentUser();
+        signal.throwIfAborted();
+        if (!user)
+            redirect("/login");
+        if (!user.realIsAdmin && !user.isOwner)
             redirect("/portals");
-    }
-    const adminEvent = await verifiedAdminEvent(form, db, user, id);
-    const { data: version, error: readError } = await db.from("admin_artist_agreement_versions").select("id,created_by,approved_at").eq("id", versionId).eq("booking_id", id).maybeSingle();
-    if (readError || version?.id !== versionId || !version.created_by || version.approved_at || version.created_by === user.id)
-        throw new Error("Approval requires a different authorized user");
+        if ((!user.approved || user.account_blocked) && !user.isOwner)
+            redirect("/portals");
+        const db = await createClient();
+        signal.throwIfAborted();
+        if (!user.isAdmin && !user.isOwner) {
+            const { data, error } = await db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal);
+            signal.throwIfAborted();
+            if (error)
+                throw Error("Administration access temporarily unavailable");
+            if (!canOpenPortal("administration", (data ?? []) as PortalAssignment[], { approved: user.approved, blocked: Boolean(user.account_blocked) }))
+                redirect("/portals");
+        }
+        const adminEvent = await verifiedAdminEvent(form, db, user, id, signal);
+        const { data: version, error: readError } = await db.from("admin_artist_agreement_versions").select("id,created_by,approved_at").eq("id", versionId).eq("booking_id", id).retry(false).abortSignal(signal).maybeSingle();
+        signal.throwIfAborted();
+        if (readError || version?.id !== versionId || !version.created_by || version.approved_at || version.created_by === user.id)
+            throw new Error("Approval requires a different authorized user");
+        return { db, user, adminEvent };
+    });
     const { data, error } = await db.from("admin_artist_agreement_versions").update({ approved_by: user.id, approved_at: new Date().toISOString() }).eq("id", versionId).eq("booking_id", id).is("approved_at", null).select("id").maybeSingle();
     if (error || data?.id !== versionId)
         throw new Error("Agreement approval was not saved");

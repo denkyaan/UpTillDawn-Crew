@@ -133,7 +133,7 @@ for(const runtime of ['original','Main']){
    assert.equal(f.seen.length,1)
    assert.deepEqual(f.refresh,[])
   }
-  for(const bad of [{...bookingRow,id:other},{...bookingRow,rider_notes:''},{...bookingRow,fee_amount:-1}]){
+  for(const bad of [{...bookingRow,id:other},{...bookingRow,rider_notes:''},{...bookingRow,fee_amount:-1},{...bookingRow,status:undefined},{...bookingRow,status:'awaiting_sync'}]){
    const f=fixture([row(bookingTable,bad)])
    await execute(runtime,'snapshotAgreement',f)
    assert.equal(f.queries(),1)
@@ -188,6 +188,32 @@ for(const runtime of ['original','Main']){
    assert.deepEqual(f.seen,[])
    assert.deepEqual(f.fixtureErrors,[])
   }
+ })
+ test(runtime+' agreement approval never writes after a timed-out reviewer preflight',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const f=fixture([{...row(versions,null),resolve(signal){started.resolve(signal);return release.promise}},
+   row(versions,{id:version},[['id',version],['booking_id',booking]])])
+  globalThis.artistAgreementFixture=f
+  try{
+   const action=source+'#approveAgreement'
+   const wire=new FormData()
+   wire.set('_id',action)
+   wire.set('_args',JSON.stringify(encode([form()],wire)))
+   const result=(runtime==='original'?actions.approveAgreement(form()):finalAgreementsResponse(new Request(endpoint,{
+    method:'POST',headers:{origin:'https://fixture.invalid'},body:wire,
+   }),f.db,action)).then(async value=>({status:value?.status,body:await value?.json()}),error=>({name:error.name}))
+   const signal=await started.promise
+   t.mock.timers.tick(7000)
+   const early=await Promise.race([result,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+   release.resolve(response({id:version,created_by:creator,approved_at:null}))
+   await result
+   assert.equal(signal?.aborted,true)
+   assert.deepEqual(early,runtime==='original'?{name:'TimeoutError'}:
+    {status:503,body:{error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.',code:'agreement_approval_unavailable'}})
+   assert.deepEqual(f.seen,[])
+   assert.deepEqual(f.refresh,[])
+  }finally{delete globalThis.artistAgreementFixture}
  })
  test(runtime+' separate reviewer and exact approval receipt are both required',async()=>{
   for(const [record,receipt,expectUpdate] of [

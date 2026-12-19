@@ -1,4 +1,5 @@
 import {ArtistAgreementSnapshotForm} from "@/components/administration/artist-agreement-snapshot-form"
+import {isBookingNotesStatus} from "@/lib/administration/booking-notes-status"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {eventArtistFormEvent,eventArtistId,eventArtistContextField,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
@@ -69,7 +70,7 @@ async function snapshotAgreement(form:FormData){
   const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id",id)
   const {data:booking,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).single()
   signal.throwIfAborted()
-  if(error||booking?.id!==id||(adminEvent&&booking.event_id!==adminEvent)||booking.status==="cancelled")throw new Error("Agreement unavailable")
+  if(error||booking?.id!==id||(adminEvent&&booking.event_id!==adminEvent)||!isBookingNotesStatus(booking.status)||booking.status==="cancelled")throw new Error("Agreement unavailable")
   if(!booking.artist_name?.trim()||!booking.agency_contact_id||!booking.performance_at||booking.fee_amount===null||!Number.isFinite(booking.fee_amount)||booking.fee_amount<0||!booking.currency||!booking.rider_notes?.trim()||!booking.agreement_payment_terms||!booking.agreement_cancellation_terms||!booking.agreement_liability_terms||!booking.agreement_governing_law)throw new Error("Complete agreement terms first")
   const [{data:agency,error:agencyError},{data:event,error:eventError},{data:latest,error:latestError}]=await Promise.all([
    db.from("admin_counterparties").select("name,email").eq("id",booking.agency_contact_id).retry(false).abortSignal(signal).maybeSingle(),
@@ -99,19 +100,26 @@ async function approveAgreement(form:FormData){
  const versionId=String(form.get("version_id")??"")
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(id)||!uuid.test(versionId))notFound()
- const user=await getCurrentUser()
- if(!user)redirect("/login")
- if(!user.realIsAdmin&&!user.isOwner)redirect("/portals")
- if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
- const db=await createClient()
- if(!user.isAdmin&&!user.isOwner){
-  const {data,error}=await db.rpc("upt_my_portal_assignments")
-  if(error)throw Error("Administration access temporarily unavailable")
-  if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
- }
- const adminEvent=await verifiedAdminEvent(form,db,user,id)
- const {data:version,error:readError}=await db.from("admin_artist_agreement_versions").select("id,created_by,approved_at").eq("id",versionId).eq("booking_id",id).maybeSingle()
- if(readError||version?.id!==versionId||!version.created_by||version.approved_at||version.created_by===user.id)throw new Error("Approval requires a different authorized user")
+ const {db,user,adminEvent}=await withRequestDeadline(7000,async signal=>{
+  const user=await getCurrentUser()
+  signal.throwIfAborted()
+  if(!user)redirect("/login")
+  if(!user.realIsAdmin&&!user.isOwner)redirect("/portals")
+  if((!user.approved||user.account_blocked)&&!user.isOwner)redirect("/portals")
+  const db=await createClient()
+  signal.throwIfAborted()
+  if(!user.isAdmin&&!user.isOwner){
+   const {data,error}=await db.rpc("upt_my_portal_assignments").retry(false).abortSignal(signal)
+   signal.throwIfAborted()
+   if(error)throw Error("Administration access temporarily unavailable")
+   if(!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
+  }
+  const adminEvent=await verifiedAdminEvent(form,db,user,id,signal)
+  const {data:version,error:readError}=await db.from("admin_artist_agreement_versions").select("id,created_by,approved_at").eq("id",versionId).eq("booking_id",id).retry(false).abortSignal(signal).maybeSingle()
+  signal.throwIfAborted()
+  if(readError||version?.id!==versionId||!version.created_by||version.approved_at||version.created_by===user.id)throw new Error("Approval requires a different authorized user")
+  return {db,user,adminEvent}
+ })
  const {data,error}=await db.from("admin_artist_agreement_versions").update({approved_by:user.id,approved_at:new Date().toISOString()}).eq("id",versionId).eq("booking_id",id).is("approved_at",null).select("id").maybeSingle()
  if(error||data?.id!==versionId)throw new Error("Agreement approval was not saved")
  revalidatePath(base+"/"+id+"/agreement")
@@ -331,7 +339,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
   <section className="space-y-3 rounded-2xl border p-5">
    <h2 className="font-semibold">{({nl:"Contractversies",fr:"Versions du contrat",en:"Agreement versions",de:"Vertragsversionen"} as const)[locale]}</h2>
    {missingFields.length===0&&activeBooking&&<ArtistAgreementSnapshotForm action={snapshotAgreement} locale={locale} reloadHref={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):base+"/"+booking.id+"/agreement"}><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<button className="rounded-xl border px-4 py-3 text-sm font-semibold">{({nl:"Nieuwe conceptversie vastleggen",fr:"Enregistrer une version du projet",en:"Save new draft version",de:"Neue Entwurfsversion speichern"} as const)[locale]}</button></ArtistAgreementSnapshotForm>}
-   <ol className="space-y-2 text-sm">{(versions??[]).map(version=><li key={version.id} className="rounded-lg border p-3"><strong>{version.version_number}</strong> · {isDate(version.created_at)?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(version.created_at)):copy.missing}{approvedById.has(version.id)?<span className="ml-2">{({nl:"Intern goedgekeurd",fr:"Approuvé en interne",en:"Internally approved",de:"Intern genehmigt"} as const)[locale]}</span>:version.approved_at===null&&eventArtistId(version.created_by)&&version.created_by!==user.id&&(user.realIsAdmin||user.isOwner)?<form action={approveAgreement} className="mt-2"><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><button className="rounded-lg border px-3 py-2 font-semibold">{({nl:"Intern goedkeuren",fr:"Approuver en interne",en:"Approve internally",de:"Intern genehmigen"} as const)[locale]}</button></form>:<span className="ml-2">{({nl:"Wacht op tweede goedkeurder",fr:"En attente d'un autre approbateur",en:"Awaiting another approver",de:"Wartet auf zweite Freigabe"} as const)[locale]}</span>}{approvedById.has(version.id)&&<Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"signing",bookingId:booking.id,versionId:version.id}):base+"/"+booking.id+"/agreement/signing-check/"+version.id} className="mt-2 mr-2 inline-block rounded-lg border px-3 py-2">{({nl:"Ondertekencontrole",fr:"Contrôle de signature",en:"Signing checks",de:"Signaturprüfung"} as const)[locale]}</Link>}
+   <ol className="space-y-2 text-sm">{(versions??[]).map(version=><li key={version.id} className="rounded-lg border p-3"><strong>{version.version_number}</strong> · {isDate(version.created_at)?new Intl.DateTimeFormat(({nl:"nl-BE",fr:"fr-BE",en:"en-GB",de:"de-DE"} as const)[locale],{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Brussels"}).format(new Date(version.created_at)):copy.missing}{approvedById.has(version.id)?<span className="ml-2">{({nl:"Intern goedgekeurd",fr:"Approuvé en interne",en:"Internally approved",de:"Intern genehmigt"} as const)[locale]}</span>:version.approved_at===null&&eventArtistId(version.created_by)&&version.created_by!==user.id&&(user.realIsAdmin||user.isOwner)?<ArtistAgreementSnapshotForm mode="approval" action={approveAgreement} locale={locale} reloadHref={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):base+"/"+booking.id+"/agreement"}><input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}<input type="hidden" name="version_id" value={version.id}/><button className="rounded-lg border px-3 py-2 font-semibold">{({nl:"Intern goedkeuren",fr:"Approuver en interne",en:"Approve internally",de:"Intern genehmigen"} as const)[locale]}</button></ArtistAgreementSnapshotForm>:<span className="ml-2">{({nl:"Wacht op tweede goedkeurder",fr:"En attente d'un autre approbateur",en:"Awaiting another approver",de:"Wartet auf zweite Freigabe"} as const)[locale]}</span>}{approvedById.has(version.id)&&<Link href={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"signing",bookingId:booking.id,versionId:version.id}):base+"/"+booking.id+"/agreement/signing-check/"+version.id} className="mt-2 mr-2 inline-block rounded-lg border px-3 py-2">{({nl:"Ondertekencontrole",fr:"Contrôle de signature",en:"Signing checks",de:"Signaturprüfung"} as const)[locale]}</Link>}
    {approvedById.has(version.id)&&<a className="mt-2 inline-block rounded-lg border px-3 py-2" href={base+"/"+booking.id+"/agreement/print/"+version.id} target="_blank" rel="noopener noreferrer">{({nl:"Afdrukvoorbeeld",fr:"Aperçu imprimable",en:"Print preview",de:"Druckvorschau"} as const)[locale]}</a>}<details className="mt-2"><summary className="cursor-pointer">{({nl:"Opgeslagen inhoud bekijken",fr:"Voir le contenu enregistré",en:"View saved content",de:"Gespeicherten Inhalt ansehen"} as const)[locale]}</summary><pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(version.snapshot,null,2)}</pre></details></li>)}</ol>
   </section>
   <section className="space-y-3 rounded-2xl border p-5">

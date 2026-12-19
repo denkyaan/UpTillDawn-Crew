@@ -6,7 +6,14 @@ import {chromium} from 'playwright'
 import {decode} from '../../lib/migration/wire.ts'
 import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 
-const draftOnly=process.env.UPT_AGREEMENT_DRAFT_RECOVERY_ONLY==='1'
+const approvalOnly=process.env.UPT_AGREEMENT_APPROVAL_RECOVERY_ONLY==='1'
+const draftOnly=approvalOnly||process.env.UPT_AGREEMENT_DRAFT_RECOVERY_ONLY==='1'
+const approvalCopy={
+ nl:['Intern goedkeuren','Goedkeuring niet bevestigd. Herlaad de contractversies om de status te controleren.','Intern goedgekeurd'],
+ fr:['Approuver en interne','Approbation non confirmée. Rechargez les versions du contrat pour vérifier le statut.','Approuvé en interne'],
+ en:['Approve internally','Approval not confirmed. Reload the agreement versions to check the status.','Internally approved'],
+ de:['Intern genehmigen','Freigabe nicht bestätigt. Lade die Vertragsversionen neu, um den Status zu prüfen.','Intern genehmigt'],
+}
 const draftCopy={
  nl:['Nieuwe conceptversie vastleggen','Opslaan niet bevestigd. Controleer eerst of de conceptversie in de lijst staat.','Contractversies herladen'],
  fr:['Enregistrer une version du projet','Enregistrement non confirmé. Vérifiez d’abord si le projet figure dans la liste.','Recharger les versions du contrat'],
@@ -70,7 +77,7 @@ const port=clockOnly?55433:55431, origin='http://127.0.0.1:'+port, database='htt
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=(draftOnly||signingOnly||registerOnly)&&!malformedRegisterBefore?observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,
- fixture:draftOnly?'artist-agreement-draft-recovery':signingOnly?'event-signing-preflight-recovery':'artist-register-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
+ fixture:approvalOnly?'artist-agreement-approval-recovery':draftOnly?'artist-agreement-draft-recovery':signingOnly?'event-signing-preflight-recovery':'artist-register-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
  outputDirectory:process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}):null
 
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
@@ -101,7 +108,8 @@ try {
  let bookingId=existingBookingId
  const foreign='e7253bbc-eedc-4c62-9cd9-a4ca2cee8a08', version='d23526bc-fd6a-4b6c-b703-210227d243eb'
  const create='app/(app)/portals/administration/modules/artists/new/page.tsx#createBooking'
- const snapshotAction='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#snapshotAgreement'
+ const fixtureAgreementAction='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#'+(approvalOnly?'approveAgreement':'snapshotAgreement')
+ const pendingDraft={id:version,version_number:7,created_at:'2026-12-05T10:00:00Z',approved_at:null,created_by:approvalOnly?foreign:actorId,snapshot:{}}
  const terms='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#saveTerms'
  const path='/events/'+eventId+'/command'
  const view=(stage,id=bookingId)=>path+'?artists='+stage+(['booking','agreement','notes','contacts','signing'].includes(stage)?'&booking='+id:'')+(stage==='signing'?'&version='+version:'')
@@ -171,20 +179,21 @@ try {
     }
     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&method==='POST'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
-     if(draftOnly&&action===snapshotAction){
+     if(draftOnly&&action===fixtureAgreementAction){
       draftRequests++
       const req=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
       const body=await req.formData()
-      assert.equal(body.get('_id'),snapshotAction)
+      assert.equal(body.get('_id'),fixtureAgreementAction)
       const [form]=decode(JSON.parse(body.get('_args')),body)
       assert.equal(form.get('id'),bookingId)
+      assert.equal(form.get('version_id'),approvalOnly?version:null)
       assert.equal(form.get('admin_artist_event'),draftScope==='admin'?eventId:null)
       if(draftRequests===1){
        draftEntered.resolve()
        await draftRelease.promise
-       return r.fulfill({status:503,json:{error:'fixture confirmation lost',code:'agreement_snapshot_unavailable'}})
+       return r.fulfill({status:503,json:{error:'fixture confirmation lost',code:approvalOnly?'agreement_approval_unavailable':'agreement_snapshot_unavailable'}})
       }
-      draftRows=[{id:version,version_number:7,created_at:'2026-12-05T10:00:00Z',approved_at:null,created_by:actorId,snapshot:{}}]
+      draftRows=[{...pendingDraft,approved_at:approvalOnly?'2026-12-05T11:00:00Z':null}]
       const redirect=draftScope==='admin'?view('agreement'):'/portals/administration/modules/artists/'+bookingId+'/agreement'
       return r.fulfill({json:{redirect}})
      }
@@ -291,9 +300,10 @@ try {
    const page=await ctx.newPage();page.setDefaultTimeout(7500)
    const click=locator=>mobile?locator.tap():locator.click()
    if(draftOnly){
-    const [label,warning,reload]=draftCopy[locale]
+    const [label,warning]=approvalOnly?approvalCopy[locale]:draftCopy[locale]
+    const reload=draftCopy[locale][2]
     for(const [scope,target] of [['admin',view('agreement')],['office','/portals/administration/modules/artists/'+bookingId+'/agreement']]){
-     draftScope=scope;draftRequests=0;draftRows=[];draftRelease=Promise.withResolvers();draftEntered=Promise.withResolvers()
+     draftScope=scope;draftRequests=0;draftRows=approvalOnly?[pendingDraft]:[];draftRelease=Promise.withResolvers();draftEntered=Promise.withResolvers()
      await evidence?.start(page)
      await page.goto(origin+target,{waitUntil:'domcontentloaded'})
      await page.getByRole('heading',{name:words[2],exact:true}).waitFor()
@@ -317,7 +327,10 @@ try {
      assert.equal(await button.isEnabled(),true)
      assert.equal(draftRequests,1)
      await click(button)
-     await page.locator('li strong').getByText('7',{exact:true}).waitFor()
+     if(approvalOnly){
+      await page.getByText(approvalCopy[locale][2],{exact:true}).waitFor()
+      assert.equal(await button.count(),0)
+     }else await page.locator('li strong').getByText('7',{exact:true}).waitFor()
      assert.equal(page.url(),origin+target)
      assert.equal(draftRequests,2)
      await evidence?.finish(page)

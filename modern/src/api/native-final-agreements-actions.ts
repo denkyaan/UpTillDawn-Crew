@@ -1,3 +1,4 @@
+import {isBookingNotesStatus} from "../../../lib/administration/booking-notes-status.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {reconcileSigningState} from "../../../lib/administration/contract-signing-observation.ts"
 import {eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
@@ -37,12 +38,14 @@ export async function finalAgreementsResponse(
 ):Promise<Response>{
  const snapshot=selected===source+"snapshotAgreement"
  const status=selected===source+"refreshSigning"
- const action=snapshot||status
+ const approval=selected===source+"approveAgreement"
+ const unavailable=snapshot?"agreement_snapshot_unavailable":approval?"agreement_approval_unavailable":"signing_status_unavailable"
+ const action=snapshot||status||approval
   ? await withRequestDeadline(7000,signal=>finalAgreementsAction(req,db,selected,config,signal),req.signal)
-   .catch(()=>failure(503,snapshot?"agreement_snapshot_unavailable":"signing_status_unavailable"))
+   .catch(()=>failure(503,unavailable))
   : await finalAgreementsAction(req,db,selected,config)
  if(typeof action!=="function")return action
- if(req.signal.aborted)return failure(503,"agreement_snapshot_unavailable")
+ if(req.signal.aborted)return failure(503,unavailable)
  // The deadline applies only before the write; never race or replay the insert.
  return action()
 }
@@ -87,7 +90,7 @@ async function finalAgreementsAction(
     .eq("id",booking)
    const {data,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).single()
    signal.throwIfAborted()
-   if(error||data?.id!==booking||(adminEvent&&data.event_id!==adminEvent)||data.status==="cancelled"||!data.artist_name?.trim()||
+   if(error||data?.id!==booking||(adminEvent&&data.event_id!==adminEvent)||!isBookingNotesStatus(data.status)||data.status==="cancelled"||!data.artist_name?.trim()||
       !data.agency_contact_id||!data.performance_at||data.fee_amount===null||
       !Number.isFinite(Number(data.fee_amount))||Number(data.fee_amount)<0||
       !data.currency||!data.rider_notes?.trim()||!data.agreement_payment_terms||
@@ -123,20 +126,26 @@ async function finalAgreementsAction(
    }
   }
   if(name==="approveAgreement"){
+   if(!signal)throw Error("Read deadline required")
    await administration(client,actor,true,signal)
    signal?.throwIfAborted()
    const booking=uuid(fd.get("id")),version=uuid(fd.get("version_id"))
    const {data,error}=await client.from("admin_artist_agreement_versions")
     .select("id,created_by,approved_at").eq("id",version)
-    .eq("booking_id",booking).maybeSingle()
+    .eq("booking_id",booking).retry(false).abortSignal(signal).maybeSingle()
+   signal.throwIfAborted()
    if(error||data?.id!==version||!data.created_by||data.approved_at||data.created_by===actor.id)
     throw Error("Separate reviewer required")
-   const r=await client.from("admin_artist_agreement_versions")
-    .update({approved_by:actor.id,approved_at:new Date().toISOString()})
-    .eq("id",version).eq("booking_id",booking).is("approved_at",null)
-    .select("id").maybeSingle()
-   if(r.error||r.data?.id!==version)throw Error("Approval conflict")
-   return updated(booking)
+   return async()=>{
+    try{
+     const r=await client.from("admin_artist_agreement_versions")
+      .update({approved_by:actor.id,approved_at:new Date().toISOString()})
+      .eq("id",version).eq("booking_id",booking).is("approved_at",null)
+      .select("id").maybeSingle()
+     if(r.error||r.data?.id!==version)throw Error("Approval conflict")
+     return updated(booking)
+    }catch{return failure(422,"action_failed")}
+   }
   }
   if(name==="prepareSignature"){
    const booking=uuid(fd.get("id")),version=uuid(fd.get("version_id"))
