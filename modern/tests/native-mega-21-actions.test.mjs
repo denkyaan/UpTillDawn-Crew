@@ -707,6 +707,40 @@ test('native portal role uses the signed assignment receipt and does not refresh
  }
 })
 
+test('native QR workplace confirmation rejects malformed reads without minting a code',async()=>{
+ const action='platform.ts#createQrResource'
+ const fields={event_id:event,workplace_id:workplace,resource_type:'workplace',title:'Crew QR',route:'/workplaces'}
+ for(const [reply,status,code] of [
+  [null,409,'qr_registration_unknown'],
+  [{data:{id:target,event_id:event},error:null},409,'qr_registration_unknown'],
+  [{data:null,error:null},422,'qr_registration_rejected'],
+  [{data:{id:workplace,event_id:target},error:null},422,'qr_registration_rejected'],
+ ]){
+  const base=fixture()
+  const db={...base.db,from(table){
+   if(table!=='workplaces')return base.db.from(table)
+   const query={
+    select(value){assert.equal(value,'id,event_id');return query},
+    eq(key,value){assert.deepEqual([key,value],['id',workplace]);return query},
+    retry(value){assert.equal(value,false);return query},
+    abortSignal(signal){assert.equal(signal.aborted,false);return query},
+    async maybeSingle(){return reply},
+   }
+   return query
+  }}
+  const req=request(action,fields)
+  req.headers.set('accept-language','de-DE')
+  const res=await megaOperationsResponse(req,db,id(action))
+  assert.equal(res.status,status)
+  assert.equal(res.headers.get('cache-control'),'private, no-store')
+  const payload=await res.json()
+  assert.equal(payload.code,code)
+  assert.match(payload.error,status===409?/QR-Liste/:/Arbeitsplatz/)
+  assert.equal(payload.refresh,undefined)
+  assert.ok(base.calls.every(call=>call[1]!=='upt_create_qr_resource'))
+ }
+})
+
 test('native QR action aborts the signed write once and returns the localized unconfirmed receipt',async()=>{
  const action='platform.ts#createQrResource', base=fixture()
  const end=new AbortController()

@@ -34,6 +34,12 @@ test('QR registration rejects a different event or a failed workload read withou
  }
  assert.equal(writes,0)
 })
+test('malformed workplace replies keep QR creation unconfirmed and never write',async()=>{
+ for(const reply of [null,undefined,{error:null},ok([]),ok({id:other,event_id:event}),ok({id:workplace}),ok({id:workplace,event_id:'invalid'})]){
+  await assert.rejects(registerOperationalQr(form({event_id:event,workplace_id:workplace}),async()=>reply,async()=>assert.fail('never write with unconfirmed scope')),
+   error=>error instanceof QrRegistrationFailure&&error.kind==='unknown')
+ }
+})
 test('QR registration makes only one write and never confirms a malformed or absent code',async()=>{
  for(const [result,kind] of [[ok('unexpected'),'unknown'],[ok(null),'unknown'],[{error:{code:'P0001'}},'rejected'],[Error('fixture connection lost'),'unknown']]){
   let writes=0

@@ -121,7 +121,7 @@ const catalogueCopy={
  de:['Auswahllisten neu laden','Aktueller Geschäftspartner nicht verfügbar'],
 }
 const financeEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,resetOnNavigation:draftAttemptOnly,fixture:draftAttemptOnly?'finance-draft-attempt-routed':shellAiOnly?'finance-lazy-ai-chrome-routed':'finance-lines-routed',
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,resetOnNavigation:draftAttemptOnly||attachmentConfirmationOnly,fixture:attachmentConfirmationOnly?'finance-attachment-confirmation-routed':draftAttemptOnly?'finance-draft-attempt-routed':shellAiOnly?'finance-lazy-ai-chrome-routed':'finance-lines-routed',
  tracked:draftAttemptOnly?['components/administration/finance-draft-create-form.tsx']:shellAiOnly?['components/layout/admin-ai-panel.tsx']:['app/(app)/portals/administration/finance/page.tsx'],
 }):null
 const fullLine={id:'ab82a3fe-203a-420f-9f67-9d26a0939814',document_id:id,description:'Fixture visible invoice line',quantity:1,unit_price:5,vat_rate:0,created_at:'2026-03-08T10:00:00Z'}
@@ -648,10 +648,12 @@ try{
    if(attachmentConfirmationOnly){
     for(const target of [finance,'/portals/administration/finance']){
      const url=origin+target+'?attachmentUnconfirmed=1'
+     await financeEvidence?.start(page)
      await page.goto(url,{waitUntil:'domcontentloaded'})
      await page.getByRole('alert').filter({hasText:attachmentConfirmation[locale]}).waitFor()
      assert.equal(page.url(),url,'stay in the exact workspace when confirming an attachment')
      assert.equal(draftSaves+unexpectedWrites,0)
+     await financeEvidence?.finish(page)
      console.log('PASS attachment confirmation warning in the same workspace',target,locale,mobile?'mobile':'desktop')
     }
     continue

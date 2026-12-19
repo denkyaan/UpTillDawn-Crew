@@ -63,10 +63,12 @@ export async function registerOperationalQr(
   let reply:Result
   try{reply=await withRequestDeadline(5000,signal=>workplaceRead(workplace,signal),parent)}
   catch{throw new QrRegistrationFailure('unknown')}
-  if(reply.error!==null)throw new QrRegistrationFailure('unknown')
-  const row=reply.data as {id?:unknown;event_id?:unknown}|null
-  if(row?.id!==workplace||typeof row.event_id!=='string'||!key.test(row.event_id)||(event&&event!==row.event_id))
-   throw new QrRegistrationFailure('rejected')
+  if(reply?.error!==null)throw new QrRegistrationFailure('unknown')
+  if(reply.data===null)throw new QrRegistrationFailure('rejected')
+  const row=reply.data as {id?:unknown;event_id?:unknown}|undefined
+  if(row?.id!==workplace||typeof row.event_id!=='string'||!key.test(row.event_id))
+   throw new QrRegistrationFailure('unknown')
+  if(event&&event!==row.event_id)throw new QrRegistrationFailure('rejected')
   eventId=row.event_id
  }
  let result:Result
