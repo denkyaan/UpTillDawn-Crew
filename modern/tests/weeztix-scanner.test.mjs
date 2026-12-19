@@ -138,7 +138,7 @@ test("missing, wrong event and denied scoped secret cannot reach vendor",async()
   assert.equal(fetched,0)
  }finally{globalThis.fetch=orig}
 })
-test("refresh lease deduplicates rotation and never exposes provider token",async()=>{
+test("refresh lease deduplicates rotation and never exposes provider token, even with a stalled release",async t=>{
  const soon=String(Math.floor(Date.now()/1000)+500)
  const ciphertext=await sealOAuthToken("weeztix",{
   WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",
@@ -147,11 +147,12 @@ test("refresh lease deduplicates rotation and never exposes provider token",asyn
   WEEZTIX_TOKEN_EXPIRES_AT:soon
  },key)
  let claims=0,commits=0,releases=0,providerRequests=0
+ const releaseStarted=Promise.withResolvers(),pendingRelease=Promise.withResolvers()
  const db={rpc:async(name,params)=>{
   if(name==="upt_weeztix_scan_secrets")return {data:{configured:true,ciphertext},error:null}
   if(name==="upt_weeztix_claim_refresh"){claims++;return {data:"33333333-3333-4333-8333-333333333333",error:null}}
   if(name==="upt_weeztix_commit_refresh"){commits++;assert.equal(params.p_previous_ciphertext,ciphertext);return {data:true,error:null}}
-  if(name==="upt_weeztix_release_refresh"){releases++;return {data:true,error:null}}
+  if(name==="upt_weeztix_release_refresh"){releases++;releaseStarted.resolve();return pendingRelease.promise}
   throw Error("unexpected_rpc "+name)
  }}
  const original=globalThis.fetch
@@ -167,10 +168,13 @@ test("refresh lease deduplicates rotation and never exposes provider token",asyn
    assert.equal(init.headers.Authorization,"Bearer new_token_abcdefghijkl")
    return new Response(null,{status:204})
   }
-  const answer=await scanWeeztix(db,env,input)
-  assert.deepEqual(answer,{status:200,body:{ok:true,code:"admitted"}})
+  t.mock.timers.enable({apis:["setTimeout"]})
+  const answer=scanWeeztix(db,env,input)
+  await releaseStarted.promise
+  t.mock.timers.tick(1250)
+  assert.deepEqual(await answer,{status:200,body:{ok:true,code:"admitted"}})
   assert.deepEqual([claims,commits,releases,providerRequests],[1,1,1,1])
- }finally{globalThis.fetch=original}
+ }finally{pendingRelease.resolve({data:true,error:null});t.mock.timers.reset();globalThis.fetch=original}
 })
 test("candidate scanner is scoped to one operational tab and local-only QR decoding",()=>{
  const scanner=src("components/weeztix-scanner.tsx"),ops=src("screens/operations.tsx")
@@ -260,4 +264,40 @@ test("native managed scanner checks replacement expiry at the time it is read ba
  assert.deepEqual(await scanWeeztix(db,env,input),{status:503,body:{ok:false,code:"provider_auth_refreshing"}})
  assert.deepEqual(provider,["https://auth.weeztix.com/tokens"])
  assert.deepEqual([reads,releases],[2,1])
+})
+
+test("Worker entrance uses the confirmed absence status even when cancelling the unused provider body stalls",async t=>{
+ const ciphertext=await sealOAuthToken("weeztix",{
+  WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",WEEZTIX_ACCESS_TOKEN:"t".repeat(35)
+ },key)
+ const db={rpc:async()=>({data:{configured:true,ciphertext},error:null})}
+ const settled=Promise.withResolvers()
+ let cancelled=0
+ const mock=t.mock.method(globalThis,"fetch",async()=>new Response(new ReadableStream({
+  cancel(){cancelled++;return settled.promise},
+ }),{status:404}))
+ try{
+  const outcome=await scanWeeztix(db,env,input)
+  assert.deepEqual(outcome,{status:404,body:{ok:false,code:"ticket_not_found"}})
+  assert.equal(cancelled,1)
+  assert.equal(mock.mock.callCount(),1)
+ }finally{settled.resolve()}
+})
+
+test("Worker entrance abandons a stalled provider response on operator cancellation without resubmitting",async t=>{
+ const ciphertext=await sealOAuthToken("weeztix",{
+  WEEZTIX_ACTIVE_EVENT_ID:uid,WEEZTIX_SCANNING_ENABLED:"true",WEEZTIX_ACCESS_TOKEN:"t".repeat(35)
+ },key)
+ const db={rpc:async()=>({data:{configured:true,ciphertext},error:null})}
+ const controller=new AbortController(),started=Promise.withResolvers(),late=Promise.withResolvers()
+ const mock=t.mock.method(globalThis,"fetch",async(_url,{signal})=>{started.resolve(signal);return late.promise})
+ try{
+  const answer=scanWeeztix(db,env,input,controller.signal)
+  const transport=await started.promise
+  controller.abort()
+  assert.deepEqual(await answer,{status:503,body:{ok:false,code:"provider_unavailable"}})
+  assert.equal(transport.aborted,true)
+  late.resolve(new Response(null,{status:204}))
+  assert.equal(mock.mock.callCount(),1)
+ }finally{late.resolve(new Response(null,{status:204}))}
 })

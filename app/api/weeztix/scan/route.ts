@@ -1,6 +1,7 @@
 import {NextResponse} from "next/server"
 import {getCurrentUser} from "@/lib/actions/auth"
 import {createClient} from "@/lib/supabase/crew-server"
+import {withRequestDeadline} from "@/lib/request-deadline"
 import {readStrictJson} from "@/lib/strict-json-body"
 import {requestHasSameOrigin} from "@/lib/request-origin"
 import {isEntranceWorkplace,validWeeztixBarcode} from "@/lib/weeztix-scanner"
@@ -81,11 +82,16 @@ async function scanForOperator(request:Request){
  }
  let response:Response
  try{
-  response=await fetch("https://api.weeztix.com/order/scanbarcode/"+encodeURIComponent(barcode),{
-   method:"POST",
-   headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},
-   redirect:"error",cache:"no-store",signal:AbortSignal.timeout(8500),
-  })
+  response=await withRequestDeadline(8500,async signal=>{
+   const receipt=await fetch("https://api.weeztix.com/order/scanbarcode/"+encodeURIComponent(barcode),{
+    method:"POST",
+    headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},
+    redirect:"error",cache:"no-store",signal,
+   })
+   // The HTTP status is the receipt; the body is never used.
+   void receipt.body?.cancel().catch(()=>{})
+   return receipt
+  },request.signal)
  }catch{return fail("provider_unavailable",503)}
  if(response.status===204)return NextResponse.json({ok:true,code:"admitted"},{headers:{"Cache-Control":"no-store"}})
  if(response.status===400)return fail("provider_rejected",409)

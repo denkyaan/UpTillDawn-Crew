@@ -1,4 +1,5 @@
 import "server-only"
+import {withRequestDeadline} from "../request-deadline.ts"
 import type {createClient} from "@/lib/supabase/crew-server"
 import {
  claimScopedWeeztixRefresh,commitScopedWeeztixRefresh,
@@ -71,6 +72,6 @@ export async function resolveManagedWeeztixAccessToken(db:Db,eventId:string,work
  }catch{
   return {token:null,reason:"provider_unavailable"}
  }finally{
-  await releaseScopedWeeztixRefresh(db,eventId,workplaceId,claimId).catch(()=>{})
+  await withRequestDeadline(1250,signal=>releaseScopedWeeztixRefresh(db,eventId,workplaceId,claimId,signal)).catch(()=>{})
  }
 }

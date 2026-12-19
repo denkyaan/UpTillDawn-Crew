@@ -142,9 +142,12 @@ export async function commitScopedWeeztixRefresh(db:Db,eventId:string,workplaceI
  if(error)throw Error("weeztix_refresh_unavailable")
  return data===true
 }
-export async function releaseScopedWeeztixRefresh(db:Db,eventId:string,workplaceId:string,claimId:string):Promise<void>{
- const invoke=db.rpc.bind(db) as unknown as (name:string,args:Record<string,string>)=>Promise<RpcResponse>
- await invoke("upt_weeztix_release_refresh",{p_event_id:eventId,p_workplace_id:workplaceId,p_claim_id:claimId})
+export async function releaseScopedWeeztixRefresh(db:Db,eventId:string,workplaceId:string,claimId:string,signal?:AbortSignal):Promise<void>{
+ signal?.throwIfAborted()
+ const invoke=db.rpc.bind(db) as unknown as (name:string,args:Record<string,string>)=>IntegrationQuery
+ const query=invoke("upt_weeztix_release_refresh",{p_event_id:eventId,p_workplace_id:workplaceId,p_claim_id:claimId})
+ const once=query.retry?.(false)??query
+ await (signal?once.abortSignal?.(signal)??once:once)
 }
 
 

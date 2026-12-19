@@ -35,7 +35,7 @@ async function scan(t,options={}){
  const {
   user=normalUser,status=204,interruption=null,offline=null,configured=managed,
   resolution={token:managedToken},rows={},body=JSON.stringify({eventId,workplaceId,barcode}),
-  contentType='application/json',environment=legacyConfig,signal,
+  contentType='application/json',environment=legacyConfig,signal,provider,
  }=options
  const calls=[],upstream=[]
  const defaults={
@@ -77,6 +77,7 @@ async function scan(t,options={}){
   upstream.push({url,init})
   assert.equal(url,'https://api.weeztix.com/order/scanbarcode/'+barcode)
   if(interruption==='provider')throw new DOMException('Local network interrupted','TimeoutError')
+  if(provider)return provider(init.signal)
   return new Response(status===204?null:'fixture response ignored',{status})
  })
  const original=Object.fromEntries(Object.keys(legacyConfig).map(k=>[k,process.env[k]]))
@@ -184,4 +185,17 @@ test('Next entrance closes an interrupted QR upload before querying or scanning'
  outcome(result,400,'invalid_request')
  assert.deepEqual(result.calls,[])
  assert.equal(cancelled,true)
+})
+
+test('Next entrance returns an unknown result after a stalled vendor response and does not resubmit',async t=>{
+ const started=Promise.withResolvers(),late=Promise.withResolvers()
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=scan(t,{provider:signal=>{started.resolve(signal);return late.promise}})
+  const upstream=await started.promise
+  t.mock.timers.tick(8500)
+  outcome(await result,503,'provider_unavailable',1)
+  assert.equal(upstream.aborted,true)
+  late.resolve(new Response(null,{status:204}))
+ }finally{late.resolve(new Response(null,{status:204}));t.mock.timers.reset()}
 })

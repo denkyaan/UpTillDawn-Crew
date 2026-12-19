@@ -179,8 +179,12 @@ async function resolveToken(db:RpcDb,scope:Scoped,eventId:string,workplaceId:str
   return {token:null,code:"provider_auth_refreshing"}
  }catch{return {token:null,code:"provider_unavailable"}}
  finally{
-  if(lease)try{await db.rpc("upt_weeztix_release_refresh",{
-   p_event_id:eventId,p_workplace_id:workplaceId,p_claim_id:lease
+  if(lease)try{await withRequestDeadline(1250,signal=>{
+   const query=db.rpc("upt_weeztix_release_refresh",{
+    p_event_id:eventId,p_workplace_id:workplaceId,p_claim_id:lease
+   })
+   const once=query.retry?.(false)??query
+   return once.abortSignal?.(signal)??once
   })}catch{/* The lease has an automatic 22-second expiration. */}
  }
 }
@@ -204,13 +208,17 @@ export async function scanWeeztix(db:RpcDb,env:ScannerBindings,input:ScanRequest
  if(!access.token)return result(access.code,503)
  let response:Response
  try{
-  response=await fetch(scanEndpoint+encodeURIComponent(input.barcode),{
-   method:"POST",headers:{Authorization:"Bearer "+access.token,Accept:"application/json"},
-   redirect:"error",cache:"no-store",signal:AbortSignal.timeout(8500)
-  })
+  response=await withRequestDeadline(8500,async transport=>{
+   const receipt=await fetch(scanEndpoint+encodeURIComponent(input.barcode),{
+    method:"POST",headers:{Authorization:"Bearer "+access.token,Accept:"application/json"},
+    redirect:"error",cache:"no-store",signal:transport
+   })
+   // The HTTP status is the receipt; do not let an unreadable body delay it.
+   void receipt.body?.cancel().catch(()=>{})
+   return receipt
+  },signal)
  }catch{return result("provider_unavailable",503)}
  // Never log/return a ticket barcode, provider token or full vendor response.
- try{await response.body?.cancel()}catch{}
  if(response.status===204)return result("admitted",200)
  if(response.status===400)return result("provider_rejected",409)
  if(response.status===403)return result("provider_denied",403)

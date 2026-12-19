@@ -47,9 +47,10 @@ function fixture(t,opts={}){
  t.mock.method(globalThis,'fetch',()=>assert.fail('provider network forbidden in fixture'))
  const operations=[]
  const capture=(key,value)=>async (...args)=>{
-  operations.push([key,...args])
+  if(key==='release')assert.ok(args.at(-1) instanceof AbortSignal)
+  operations.push([key,...(key==='release'?args.slice(0,-1):args)])
   if(value instanceof Error)throw value
-  return value
+  return typeof value==='function'?value(...args):value
  }
  globalThis[slot]={
   claimScopedWeeztixRefresh:capture('claim',Object.hasOwn(opts,'lease')?opts.lease:claim),
@@ -107,4 +108,18 @@ for(const [title,options,config,wanted,steps] of [
  assert.deepEqual(await resolveFor(config),wanted)
  assert.deepEqual(operations.map(([action])=>action),steps)
  assert.equal(fetch.mock.callCount(),0)
+})
+
+test('Original managed refresh keeps the confirmed token when optional lease release stalls',async t=>{
+ const started=Promise.withResolvers(),late=Promise.withResolvers()
+ const ops=fixture(t,{release:(_db,_event,_workplace,_claim,signal)=>{started.resolve(signal);return late.promise}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=resolveFor()
+  const transport=await started.promise
+  t.mock.timers.tick(1250)
+  assert.deepEqual(await result,{token:rotatedToken,reason:null})
+  assert.equal(transport.aborted,true)
+  assert.deepEqual(ops.map(call=>call[0]),['claim','refresh','commit','release'])
+ }finally{late.resolve();t.mock.timers.reset()}
 })
