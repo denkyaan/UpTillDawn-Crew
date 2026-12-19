@@ -3,7 +3,7 @@ import type {SigningLedger,SigningRecord} from "./contract-signing-ledger"
 import {retrieveAndArchiveSignedContract} from "./contract-signed-retrieve"
 import {downloadContractArchive} from "./contract-archive-server"
 import {getContractSigningStatus} from "./documenso-envelope"
-import {contractArchivePath} from "./contract-archive"
+import {contractArchivePath,isContractArchivePath} from "./contract-archive"
 import type {ArchiveStorageClient} from "./contract-archive-server"
 
 /**
@@ -26,7 +26,7 @@ export async function recoverSignedContractArchive(input:{
  }
  if(record.signedPdfPath){
   const prefix=record.documentType+"/"+record.documentId+"/v"+record.version+"/"
-  if(!record.signedPdfPath.startsWith(prefix+"signed-"))throw new Error("Signed PDF path does not match approved version")
+  if(!isContractArchivePath(record.signedPdfPath)||!record.signedPdfPath.startsWith(prefix+"signed-"))throw new Error("Signed PDF path does not match approved version")
   const remote=await getContractSigningStatus(record.envelopeId)
   if(remote.id!==record.envelopeId||remote.status!=="COMPLETED")throw new Error("Remote signature completion not verified")
   const bytes=await downloadContractArchive(record.signedPdfPath,client)

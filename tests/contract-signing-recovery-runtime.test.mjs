@@ -310,3 +310,16 @@ test('decoded signed PDF uses its declared encoded length correctly and archives
  assert.equal(receipt.path,pdfPath)
  assert.deepEqual(archive.uploads,[pdfPath])
 })
+
+test('signed archive recovery refuses a malformed stored path before checking provider status',async t=>{
+ const reads=[]
+ mockProvider(t,{onRead:path=>reads.push(path)})
+ const client={storage:{from(){assert.fail('an invalid archive path must not access the archive')}}}
+ for(const path of [pdfPath.replace(/\.pdf$/,'.json'),pdfPath.replace('signed-','signed-unknown-'),pdfPath.replace('/v3/','/v4/'),pdfPath.replace('/signed-','/signed-/')]){
+  const stored={...completed,signedPdfPath:path}
+  const fixture=ledger([stored])
+  await assert.rejects(recoverSignedContractArchive({record:stored,ledger:fixture,client,approvedVersionVerified:true}),/Signed PDF path does not match approved version/)
+  assert.deepEqual(fixture.files,[])
+ }
+ assert.deepEqual(reads,[])
+})
