@@ -10,7 +10,9 @@ export type ProviderTransactionBatch={
  paidCents:number;refundedCents:number;pendingCount:number
 }
 const externalId=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/
-const expectedHeader='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at'
+const expectedHeader=['transaction_id','external_event_id','category','sale_reference','status','amount','currency','occurred_at']
+const maxTransactionRows=500
+const maxTransactionAmountCents=99_999_999_999
 const money=/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/
 
 export function validateProviderTransactionCsv(
@@ -23,14 +25,18 @@ export function validateProviderTransactionCsv(
  if(!['eventix','sumup','eventpay'].includes(provider))return {...result,errors:[{line:1,message:'Invalid provider'}]}
  if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(eventId)||!externalId.test(externalEventId))
   return {...result,errors:[{line:1,message:'Invalid event mapping'}]}
- if(!Number.isSafeInteger(maxRows)||maxRows<1||maxRows>500)
+ if(!Number.isSafeInteger(maxRows)||maxRows<1||maxRows>maxTransactionRows)
   return {...result,errors:[{line:1,message:'Invalid row limit'}]}
  let records:string[][]
- try{records=parseCsv(csv)}catch(error){return {...result,errors:[{line:1,message:(error as Error).message}]}}
- if(!records.length||records[0].map(value=>value.trim().toLowerCase()).join(',')!==expectedHeader)
+ try{records=parseCsv(csv,{maxRows:maxRows+1,maxColumns:32})}
+ catch(error){
+  const message=(error as Error).message
+  return {...result,errors:[{line:1,message:message==='Too many rows'?'Too many transactions':message}]}
+ }
+ const header=records[0]
+ if(header?.length!==expectedHeader.length||expectedHeader.some((column,i)=>header[i].trim().toLowerCase()!==column))
   return {...result,errors:[{line:1,message:'Invalid transaction header'}]}
  if(records.length<2)return {...result,errors:[{line:1,message:'No transactions'}]}
- if(records.length-1>maxRows)return {...result,errors:[{line:1,message:'Too many transactions'}]}
  const seen=new Set<string>()
  for(let i=1;i<records.length;i++){
   const line=i+1
@@ -49,18 +55,16 @@ export function validateProviderTransactionCsv(
   }
   const [whole,fraction='']=rawAmount.split('.')
   const amountCents=Number(whole)*100+Number(fraction.padEnd(2,'0'))
-  if(!Number.isSafeInteger(amountCents)||amountCents<=0||amountCents>99_999_999_999){
+  if(!Number.isSafeInteger(amountCents)||amountCents<=0||amountCents>maxTransactionAmountCents){
    result.errors.push({line,message:'Invalid amount bounds'});continue
   }
   const occurredAt=normalizeSalesCsvTimestamp(rawDate)
   if(!occurredAt){result.errors.push({line,message:'Invalid timestamp'});continue}
   seen.add(key)
+  // At most 500 validated rows × 99,999,999,999 cents; totals stay exact JS integers.
   if(status==='paid')result.paidCents+=amountCents
   if(status==='refunded')result.refundedCents+=amountCents
   if(status==='pending')result.pendingCount++
-  if(!Number.isSafeInteger(result.paidCents)||!Number.isSafeInteger(result.refundedCents)){
-   result.errors.push({line,message:'Unsafe batch total'});continue
-  }
   result.rows.push({
    transactionId,eventId,category:category as ProviderTransaction['category'],
    saleReference:reference||null,status:status as ProviderTransaction['status'],

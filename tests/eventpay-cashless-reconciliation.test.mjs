@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {validateProviderEventMappings,resolveProviderEvent} from '../lib/administration/provider-event-mapping.ts'
-import {validateProviderTransactionCsv} from '../lib/administration/provider-transaction-import.ts'
+import {confirmedProviderTransactionImport,validateProviderTransactionCsv} from '../lib/administration/provider-transaction-import.ts'
 import {reconcileExternalSales} from '../lib/administration/sales-channel-reconciliation.ts'
 import {buildSalesReconciliationReport,salesReconciliationCsv} from '../lib/administration/sales-reconciliation-report.ts'
 import {decodeProviderTransactions,eventPayRecordedCoverage} from '../lib/administration/provider-transaction-report.ts'
@@ -140,4 +140,44 @@ test('missing import metadata does not invent a recent terminal or import timest
  assert.match(workspace,/loading\|\|failure\|\|busy/)
  assert.match(workspace,/lastTransactionAt/)
  assert.match(workspace,/lastRecordedAt/)
+})
+test('a provider import must have eight distinct column names, not one quoted field with two names',()=>{
+ const valid=row('PAY-1','bar','sale-1','3.50')
+ const fused=header.replace('transaction_id,external_event_id','"transaction_id,external_event_id"')
+ const observed=validateProviderTransactionCsv(fused+valid,eventId,external,500,'eventpay')
+ assert.deepEqual(observed,{rows:[],paidCents:0,refundedCents:0,pendingCount:0,errors:[{line:1,message:'Invalid transaction header'}]})
+ const quoted=header.trimEnd().split(',').map(col=>'"'+col+'"').join(',')+'\r\n'
+ assert.equal(validateProviderTransactionCsv(quoted+valid,eventId,external,500,'eventpay').paidCents,350)
+})
+test('the maximum supported EventPay batch totals exactly and an extra transaction rejects the whole batch',()=>{
+ const maximum=Array.from({length:500},(_,index)=>row('MAX-'+index,'bar','same-sale','999999999.99')).join('')
+ const result=validateProviderTransactionCsv(header+maximum,eventId,external,500,'eventpay')
+ assert.deepEqual(result.errors,[])
+ assert.equal(result.rows.length,500)
+ assert.equal(result.paidCents,49_999_999_999_500)
+ const rejected=validateProviderTransactionCsv(header+maximum+row('EXTRA','bar','sale','1.00'),eventId,external,500,'eventpay')
+ assert.deepEqual(rejected,{rows:[],paidCents:0,refundedCents:0,pendingCount:0,errors:[{line:1,message:'Too many transactions'}]})
+ const wide=validateProviderTransactionCsv(header+'too-many'+','.repeat(32)+String.fromCharCode(10),eventId,external,500,'eventpay')
+ assert.deepEqual(wide,{rows:[],paidCents:0,refundedCents:0,pendingCount:0,errors:[{line:1,message:'Too many columns'}]})
+})
+test('the signed import never records a transaction from a malformed header',async()=>{
+ const mapping='223e4567-e89b-42d3-a456-426614174000'
+ let reads=0,writes=0
+ const query={
+  eq(){return query},
+  async maybeSingle(){reads++;return {data:{id:mapping,event_id:eventId,external_event_id:external,provider:'eventpay',enabled:true},error:null}}
+ }
+ const db={
+  from(){return {select(){return query}}},
+  rpc(){writes++;throw new Error('Malformed CSV must not be written')},
+ }
+ const form=new FormData()
+ form.set('mappingId',mapping)
+ form.set('file',new File([header.replace('transaction_id,external_event_id','"transaction_id,external_event_id"')
+  +row('PAY-1','bar','sale-1','3.50')],'eventpay.csv',{type:'text/csv'}))
+ const result=await confirmedProviderTransactionImport(db,new Request('http://127.0.0.1/api/import',{method:'POST',body:form}))
+ assert.equal(result.status,422)
+ assert.equal(result.body.error,'invalid_rows')
+ assert.equal(reads,1)
+ assert.equal(writes,0)
 })
