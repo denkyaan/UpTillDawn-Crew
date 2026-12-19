@@ -84,7 +84,7 @@ test("client never sees or stores operator OAuth secrets, start/complete need JW
  const client=readFileSync(new URL("../src/components/integration-status.tsx",import.meta.url),"utf8")
  assert.ok(worker.includes('app.post("/api/v1/integrations/oauth/start"'))
  assert.ok(worker.includes('app.post("/api/v1/integrations/oauth/complete"'))
- assert.ok(worker.includes('const actor=await managedOauthActor(c)'))
+ assert.ok(worker.includes('const actor=await managedOauthActor(c,c.req.raw.signal)'))
  assert.ok(worker.includes('c.req.header("Origin")!==origin'))
  assert.ok(worker.includes('rpc("upt_integration_credentials",{'))
  assert.ok(!client.includes("CLIENT_SECRET"))

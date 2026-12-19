@@ -1,5 +1,6 @@
 import {GOD_SESSION_UNAVAILABLE,SIGNED_ACCESS_UNAVAILABLE} from '../../../lib/god-session-check.ts'
 import {withRequestDeadline} from '../../../lib/request-deadline.ts'
+import {readStrictJson} from '../../../lib/strict-json-body.ts'
 import type {ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {briefingAccessUnavailable,readBriefingAccess} from '../../../lib/briefing-session.ts'
 import {Hono} from "hono"
@@ -727,36 +728,21 @@ app.get("/api/v1/integrations/status",async c=>{
 })
 
 
-// Bounded JSON input; do not buffer attacker-controlled request bodies.
+// A closed camera or connection form must release its unfinished upload.
 async function boundedJson(request:Request,limit=4096):Promise<Record<string,unknown>|null>{
- if(!request.body)return null
  const length=request.headers.get("content-length")
  if(length&&(!/^\d+$/.test(length)||Number(length)>limit))return null
- const chunks:Uint8Array[]=[];let bytes=0
- const reader=request.body.getReader()
- try{
-  while(true){
-   const {done,value}=await reader.read()
-   if(done)break
-   bytes+=value.byteLength
-   if(bytes>limit){await reader.cancel().catch(()=>{});return null}
-   chunks.push(value)
-  }
- }catch{return null}
- finally{reader.releaseLock()}
- const merged=new Uint8Array(bytes);let offset=0
- for(const chunk of chunks){merged.set(chunk,offset);offset+=chunk.byteLength}
- try{
-  const result:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(merged))
-  return result&&typeof result==="object"&&!Array.isArray(result)?result as Record<string,unknown>:null
- }catch{return null}
+ const result=await readStrictJson(request,limit,{signal:request.signal,timeoutMs:3500}).catch(()=>null)
+ return result&&typeof result==="object"&&!Array.isArray(result)?result as Record<string,unknown>:null
 }
-async function managedOauthActor(c:Parameters<typeof scopedActor>[0]){
- const actor=await scopedActor(c)
+async function managedOauthActor(c:Parameters<typeof scopedActor>[0],signal:AbortSignal){
+ const actor=await withRequestDeadline(3500,readSignal=>scopedActor(c,readSignal),signal).catch(()=>null)
+ if(!actor)return {error:"identity_unavailable" as const,status:503 as const}
  if("error" in actor)return actor
- const {data:allowed,error}=await actor.db.rpc("upt_can_manage_integrations")
- if(error)return {error:"integration_permission_unavailable" as const,status:503 as const}
- if(allowed!==true)return {error:"access_denied" as const,status:403 as const}
+ const permission=await withRequestDeadline(2500,readSignal=>actor.db.rpc("upt_can_manage_integrations")
+  .retry(false).abortSignal(readSignal),signal).catch(()=>null)
+ if(!permission||permission.error)return {error:"integration_permission_unavailable" as const,status:503 as const}
+ if(permission.data!==true)return {error:"access_denied" as const,status:403 as const}
  return actor
 }
 // POST only: Authorization bearer + Origin must match the operator-configured
@@ -766,7 +752,7 @@ app.post("/api/v1/integrations/oauth/start",async c=>{
   return c.json({error:"authentication_required"},401)
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true"||c.env.UPT_MIGRATION_OAUTH_ENABLED!=="true")
   return c.json({error:"migration_writes_disabled"},503)
- const actor=await managedOauthActor(c)
+ const actor=await managedOauthActor(c,c.req.raw.signal)
  if("error" in actor)return c.json({error:actor.error},actor.status)
  const body=await boundedJson(c.req.raw)
  if(!body||!isOAuthProvider(body.provider))return c.json({error:"invalid_provider"},422)
@@ -786,7 +772,7 @@ app.post("/api/v1/integrations/oauth/complete",async c=>{
   return c.json({error:"authentication_required"},401)
  if(c.env.UPT_MIGRATION_ALLOW_WRITES!=="true"||c.env.UPT_MIGRATION_OAUTH_ENABLED!=="true")
   return c.json({error:"migration_writes_disabled"},503)
- const actor=await managedOauthActor(c)
+ const actor=await managedOauthActor(c,c.req.raw.signal)
  if("error" in actor)return c.json({error:actor.error},actor.status)
  const body=await boundedJson(c.req.raw)
  if(!body||!isOAuthProvider(body.provider))return c.json({error:"invalid_provider"},422)

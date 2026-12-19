@@ -48,11 +48,11 @@ test("Business integration metadata is accessible only after separate organizati
   worker.indexOf('app.post("/api/v1/integrations/oauth/complete"'))
  const callback=worker.slice(worker.indexOf('app.post("/api/v1/integrations/oauth/complete"'),
   worker.indexOf('app.get("/api/v1/god/diagnostics"'))
- assert.ok(start.includes("managedOauthActor(c)"))
+ assert.ok(start.includes("managedOauthActor(c,c.req.raw.signal)"))
  assert.ok(start.includes("oauthReady(c.env,provider,c.req.url)"))
  assert.ok(start.includes('c.req.header("Origin")!==origin'))
  assert.ok(!start.includes('p_action:"save"'))
- assert.ok(callback.includes("managedOauthActor(c)"))
+ assert.ok(callback.includes("managedOauthActor(c,c.req.raw.signal)"))
  assert.ok(callback.includes("verifyOAuthState(provider,actor.identity.id"))
  assert.ok(callback.includes("exchangeOAuthCode(c.env,provider"))
  assert.ok(callback.includes("sealOAuthToken(provider,tokenConfiguration"))
