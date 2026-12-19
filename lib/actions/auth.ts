@@ -390,7 +390,10 @@ export async function updatePassword(formData: FormData) {
     // The password update is already confirmed. A failed sign-out must not
     // turn it into a generic failure that encourages resetting it again.
     const confirmSignOut=async(scope:'global'|'local')=>{
-        try { const result=await supabase.auth.signOut({scope}); return result?.error===null }
+        try {
+            const result=await withRequestDeadline(2500,()=>supabase.auth.signOut({scope}))
+            return result?.error===null
+        }
         catch { return false }
     }
     const globalConfirmed=await confirmSignOut('global')

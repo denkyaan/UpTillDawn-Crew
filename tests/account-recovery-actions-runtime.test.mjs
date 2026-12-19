@@ -153,6 +153,30 @@ test('confirmed password update keeps the existing global then local sign-out fa
  assert.deepEqual(log,[['create'],['getUser'],['update',{password}],['signOut',{scope:'global'}],
   ['signOut',{scope:'local'}],['cookies'],['delete','uptilldawn-admin-edit-mode'],['delete','uptilldawn-admin-edit-role']])
 })
+test('a confirmed password change remains successful when session cleanup never acknowledges',async t=>{
+ const reached={global:Promise.withResolvers(),local:Promise.withResolvers()}
+ const release={global:Promise.withResolvers(),local:Promise.withResolvers()}
+ const log=fixture(t,{signOut:({scope})=>{reached[scope].resolve();return release[scope].promise}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ let result
+ const request=updatePassword(passwordForm()).then(value=>{result=value})
+ try{
+  await reached.global.promise
+  t.mock.timers.tick(2500)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(log.some(([step,opts])=>step==='signOut'&&opts.scope==='local'),true,'local cleanup starts after the global deadline')
+  await reached.local.promise
+  t.mock.timers.tick(2500)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(result,{success:true,sessionWarning:'this_device'})
+  assert.equal(log.filter(([step])=>step==='update').length,1)
+  assert.equal(log.filter(([step])=>step==='signOut').length,2)
+ }finally{
+  for(const scope of ['global','local'])release[scope].resolve({error:{code:'unavailable'}})
+  await request
+  t.mock.timers.reset()
+ }
+})
 test('signup uses trusted callback and keeps ordinary email verification flow intact',async t=>{
  const log=fixture(t)
  assert.deepEqual(await signUp(emailForm({password,confirm_password:password})),{success:true,redirectTo:'/verify-email',userId:user.id})

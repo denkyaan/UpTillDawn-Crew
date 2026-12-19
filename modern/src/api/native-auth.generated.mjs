@@ -925,7 +925,7 @@ async function updatePassword(formData) {
   }
   const confirmSignOut = async (scope) => {
     try {
-      const result = await supabase.auth.signOut({ scope });
+      const result = await withRequestDeadline(2500, () => supabase.auth.signOut({ scope }));
       return result?.error === null;
     } catch {
       return false;
