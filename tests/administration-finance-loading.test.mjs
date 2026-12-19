@@ -9,7 +9,7 @@ import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
 import {peppolFieldLabels,localeIndex} from '../lib/administration/peppol-copy.ts'
 import {parseDocumentBalanceEvidence} from '../lib/administration/document-balance-evidence.ts'
-import {withRequestDeadline} from '../lib/request-deadline.ts'
+import {requestQueryOnce,withRequestDeadline} from '../lib/request-deadline.ts'
 import {boundedQueries} from '../lib/administration/bounded-queries.ts'
 import {readCompleteRowPages} from '../lib/complete-row-pages.ts'
 import {eligiblePaymentReminder} from '../lib/administration/payment-reminder-draft.ts'
@@ -30,7 +30,7 @@ function financePage(db,deadline=withRequestDeadline){
  const exported={}
  const actions=Object.fromEntries([...source.matchAll(/async function (\w+)\(/g)].map(match=>[match[1],()=>null]))
  runInNewContext(compiled,{
-  ...actions,exports:exported,require,readFinanceLedgerSummary,boundedQueries,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
+  ...actions,exports:exported,require,readFinanceLedgerSummary,boundedQueries,requestQueryOnce,withRequestDeadline:deadline,readCompleteRowPages,eligiblePaymentReminder,financeWorkspaceField,financeWorkspacePath,parseDocumentBalanceEvidence,URLSearchParams,
   creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId,
   financeAccess:async()=>({supabase:db,isAdmin:true}),requestUiLocale:async()=> 'en',
   Link:()=>null,FinanceDraftCreateForm:DraftCreateFixture,FinanceCsvDownload:()=>null,PeppolDocumentFields:()=>null,InvoiceLineCsvImport:()=>null,LocalDocumentOcrPreview:()=>null,BillingAddressFields:()=>null,peppolFieldLabels,localeIndex,
@@ -234,4 +234,38 @@ test('credit-note invoice choices use their own eligible, complete catalogue',as
  assert.ok(!short.includes(archive.id))
  assert.match(short,/"value":"credit_note","disabled":true/)
  assert.match(short,/"value":"sales_invoice","disabled":false/)
+})
+
+test('finance keeps confirmed totals when balances or invoice lines never reply',async()=>{
+ const id='10000000-0000-4000-8000-000000000001'
+ const document={id,kind:'sales_invoice',status:'void',gross_amount:10,currency:'EUR',document_number:'FIXTURE'}
+ for(const source of ['upt_administration_document_balances','admin_financial_lines']){
+  const signals=[],calls=[],release=Promise.withResolvers(),entered=Promise.withResolvers()
+  function load(name,result){
+   calls.push(name)
+   return name===source?query(result,resolve=>{
+    entered.resolve();release.promise.then(()=>resolve(result))
+   },(key,args)=>{if(key==='abortSignal')signals.push(args[0]);if(key==='retry')assert.equal(args[0],false)}):query(result)
+  }
+  const db={
+   from:name=>load(name,{data:name==='admin_financial_documents'?[document]:[],error:null,count:0}),
+   rpc:name=>load(name,{data:name==='upt_administration_finance_summary'?{...summary,documents:'1'}:
+    [{id,paid_cents:'0',credited_cents:'0',outstanding_cents:'1000'}],error:null}),
+  }
+  const render=financePage(db,(ms,load)=>{assert.equal(ms,7500);return withRequestDeadline(30,load)})
+  const pending=render({searchParams:Promise.resolve({})})
+  await entered.promise
+  let safety
+  const output=await Promise.race([pending,new Promise(resolve=>{safety=setTimeout(()=>resolve(null),500)})])
+  clearTimeout(safety)
+  release.resolve()
+  await pending
+  assert.ok(output,'a stalled '+source+' must not hold or re-run the register')
+  assert.equal(signals.length,1)
+  assert.equal(signals[0].aborted,true)
+  assert.equal(calls.filter(name=>name===source).length,1)
+  const tree=JSON.stringify(output)
+  assert.match(tree,/Export finance CSV report/)
+  assert.match(tree,source==='admin_financial_lines'?/data-finance-lines-unavailable/:/data-finance-document-balance-unavailable/)
+ }
 })

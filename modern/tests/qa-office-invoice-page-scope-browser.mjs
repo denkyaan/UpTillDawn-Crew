@@ -9,6 +9,7 @@ const peppolBefore=process.env.UPT_PEPPOL_PREPARATION_BEFORE==='1',peppolOnly=pe
 const peppolPageBefore=process.env.UPT_PEPPOL_PAGE_READ_BEFORE==='1',peppolPageOnly=peppolPageBefore||process.env.UPT_PEPPOL_PAGE_READ_ONLY==='1'
 
 
+const financeDeadlineOnly=process.env.UPT_FINANCE_REGISTER_DEADLINE_ONLY==='1'
 const importBefore=process.env.UPT_INVOICE_IMPORT_BEFORE==='1',importOnly=importBefore||process.env.UPT_INVOICE_IMPORT_ONLY==='1'
 const importCopy={
  nl:['Factuurregels in één keer importeren','Regels toevoegen aan concept','Resultaat van de import niet bevestigd','Opnieuw proberen met hetzelfde bestand','Identiek bestand eerder geïmporteerd'],
@@ -81,7 +82,7 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let writes=0, finance=importOnly, balanceCase=importOnly?'ready':'duplicate',detailCase=null,importMode='stall'
+   let writes=0, finance=importOnly||financeDeadlineOnly, balanceCase=importOnly?'ready':'duplicate',detailCase=null,importMode='stall'
    const imports=[]
    let stalledRead, stalledRequests=0
    let peppolState='ready',peppolGets=0,peppolDownloads=0
@@ -120,7 +121,7 @@ try{
     if(loc.origin!==database){console.error('UNMAPPED',loc.pathname,loc.search,r.request().postData());return r.fulfill({status:404,json:{}})}
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
-    if(detailCase&&!peppolPageOnly&&['admin_financial_documents','admin_financial_payments','admin_payment_reminders'].includes(key)){
+    if(detailCase&&!peppolPageOnly&&!financeDeadlineOnly&&['admin_financial_documents','admin_financial_payments','admin_payment_reminders'].includes(key)){
      const select=loc.searchParams.get('select')??'', range=Number(loc.searchParams.get('offset'))||0
      const counts=(start,end,count)=>({...headers,'content-range':count===0?'*/0':start+'-'+end+'/'+count,'access-control-expose-headers':'content-range'})
      const sourceRead=key==='admin_financial_documents'&&loc.searchParams.has('id')
@@ -156,6 +157,10 @@ try{
       detailCase==='fraction-credit'?[{...creditRows[100],gross_amount:0.015}]:creditRows.slice(100)):creditRows.slice(0,100)
      assert.ok(select.includes('gross_amount'))
      return r.fulfill({status:200,json:page,headers:counts(range,range+page.length-1,101)})
+    }
+    if(financeDeadlineOnly&&stalledRead&&(detailCase==='finance-lines'&&key==='admin_financial_lines'||
+       detailCase==='finance-balances'&&key==='upt_administration_document_balances')){
+     stalledRequests++;stalledRead.entered.resolve();await stalledRead.release.promise
     }
     if(finance&&key==='admin_financial_lines')return r.fulfill({status:200,json:[],headers:{...headers,'content-range':'*/0','access-control-expose-headers':'Content-Range'}})
     if(finance&&key==='upt_administration_document_balances'){
@@ -333,6 +338,37 @@ try{
     assert.equal(writes,0)
     await evidence?.finish(page)
     console.log('PASS CSV import retains the exact draft/file and retries only on request',locale,mobile?'mobile':'desktop')
+    continue
+   }
+   if(financeDeadlineOnly){
+    await page.clock.install()
+    for(const portal of ['/admin/management/finance',balancePath]){
+     const url=origin+portal+'?conflict=1'
+     for(const kind of ['finance-balances','finance-lines']){
+      detailCase=kind;balanceCase='ok';stalledRequests=0
+      const hold={entered:Promise.withResolvers(),release:Promise.withResolvers()}
+      stalledRead=hold
+      try{
+       await page.goto(url,{waitUntil:'domcontentloaded'})
+       await Promise.race([hold.entered.promise,page.waitForEvent('close',{timeout:10_000})])
+       await page.clock.runFor(7_750)
+       const fallback=page.locator(kind==='finance-balances'?'[data-finance-document-balance-unavailable]':'[data-finance-lines-unavailable]')
+       const retryLink=fallback.getByRole('link')
+       await retryLink.waitFor({timeout:4000})
+       assert.equal(stalledRequests,1)
+       assert.equal(new URL(page.url()).pathname,portal)
+       assert.equal(writes,0)
+       detailCase=null
+       hold.release.resolve()
+       await (mobile?retryLink.tap():retryLink.click())
+       await page.locator('#finance-document-'+second.id).waitFor()
+       await fallback.waitFor({state:'hidden'})
+       assert.equal(page.url(),url)
+       assert.equal(writes,0)
+      }finally{hold.release.resolve();stalledRead=null}
+     }
+     console.log('PASS finance register scoped deadline and same-portal retries',portal,locale,mobile?'mobile':'desktop')
+    }
     continue
    }
    if(deadlineOnly||deadlineBefore){

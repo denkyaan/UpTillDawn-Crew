@@ -23,7 +23,7 @@ import { financialAttachmentPayload } from '@/lib/administration/financial-attac
 import Link from 'next/link'
 import {parseDocumentBalanceEvidence} from '@/lib/administration/document-balance-evidence'
 import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId} from '@/lib/administration/credit-note-source'
-import {withRequestDeadline} from '@/lib/request-deadline'
+import {requestQueryOnce,withRequestDeadline} from '@/lib/request-deadline'
 import {readFinanceDraftLinks} from '@/lib/administration/finance-draft-links'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
@@ -716,13 +716,17 @@ export default async function FinancePage({searchParams,adminTool=false}:{search
   en:['Original invoices could not all be loaded.','Reload invoices','There are no eligible EUR invoices for a credit note.'],
   de:['Ursprüngliche Rechnungen konnten nicht vollständig geladen werden.','Rechnungen neu laden','Keine geeigneten EUR-Rechnungen für eine Gutschrift.'],
  }[locale]
- const documentBalances=noFinancialDocuments?{data:[],error:null}:await (supabase as unknown as SupabaseClient).rpc('upt_administration_document_balances',{p_ids:(documents??[]).map(d=>d.id)})
- const balances=error||!Array.isArray(documents)||documentBalances.error?null:parseDocumentBalanceEvidence(documents.map(d=>d.id),documentBalances.data)
+ const documentBalances=noFinancialDocuments?{data:[],error:null}:await withRequestDeadline(7500,signal=>
+  requestQueryOnce((supabase as unknown as SupabaseClient).rpc('upt_administration_document_balances',{p_ids:(documents??[]).map(d=>d.id)}),signal)
+ ).catch(()=>null)
+ const balances=error||!Array.isArray(documents)||!documentBalances||documentBalances.error?null:parseDocumentBalanceEvidence(documents.map(d=>d.id),documentBalances.data)
  // Only request invoice lines for the exact document set rendered here. An
  // organization-wide cap could otherwise hide recent invoices behind old lines.
- const lines=balances&&documentScope.length?await readCompleteRowPages((from,to)=>supabase.from('admin_financial_lines')
-  .select('id,document_id,description,quantity,unit_price,vat_rate,unit_code,vat_category,vat_exemption_reason,created_at',{count:'exact'})
-  .in('document_id',documentScope).order('id').range(from,to),row=>row?.id).catch(()=>null):[]
+ const lines=balances&&documentScope.length?await withRequestDeadline(7500,signal=>readCompleteRowPages((from,to)=>
+  requestQueryOnce(supabase.from('admin_financial_lines')
+   .select('id,document_id,description,quantity,unit_price,vat_rate,unit_code,vat_category,vat_exemption_reason,created_at',{count:'exact'})
+   .in('document_id',documentScope).order('id').range(from,to),signal),row=>row?.id,'finance_lines_unavailable',signal)
+ ).catch(()=>null):[]
  const lineList=lines?.every(line=>documentIds.has(line.document_id)&&typeof line.created_at==='string')?lines.sort((a,b)=>a.created_at.localeCompare(b.created_at)):null
  const lineCopy={
   nl:['Factuurregels konden niet volledig worden geladen.','Factuurregels opnieuw laden'],
