@@ -6,7 +6,7 @@ import type { Database } from '@/types/crew-database'
 import { sendSecurityLoginEmail } from '@/lib/security-login-email'
 import { resolveLoginEmail } from '@/lib/maker-login'
 import { readBoundedFormData } from '@/lib/bounded-form-data'
-import { withRequestDeadline } from '@/lib/request-deadline'
+import { requestQueryOnce, withRequestDeadline } from '@/lib/request-deadline'
 
 function loginUrl(request: NextRequest, error?: string) {
   const url = new URL('/login/admin', authRequestOrigin(request,process.env.NEXT_PUBLIC_APP_URL) ?? request.url)
@@ -108,7 +108,7 @@ export async function POST(request: NextRequest) {
   }
 
   enterPhase('password_auth')
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password })
+  const { data, error } = await withRequestDeadline(8_000, () => supabase.auth.signInWithPassword({ email, password }), request.signal)
   if (error || !data.user) {
     enterPhase('failure_notification')
     await notify('failure', 'invalid_credentials')
@@ -116,10 +116,10 @@ export async function POST(request: NextRequest) {
   }
 
   enterPhase('admin_access')
-  const [{ data: profileRows, error: profileError }, { data: isOwner }] = await Promise.all([
-    supabase.rpc('upt_current_profile'),
-    supabase.rpc('upt_current_is_owner'),
-  ])
+  const [{ data: profileRows, error: profileError }, { data: isOwner }] = await withRequestDeadline(4_500, signal => Promise.all([
+    requestQueryOnce(supabase.rpc('upt_current_profile'), signal),
+    requestQueryOnce(supabase.rpc('upt_current_is_owner'), signal),
+  ]), request.signal)
   const profile = profileRows?.[0] ?? null
 
   const hasAdminAccess = Boolean(
@@ -134,9 +134,8 @@ export async function POST(request: NextRequest) {
   }
 
   enterPhase('role_mode')
-  const { data: roleMode, error: roleModeError } = await supabase.rpc('upt_set_admin_role_mode', {
-    p_role: 'admin',
-  })
+  const { data: roleMode, error: roleModeError } = await withRequestDeadline(4_500, signal =>
+    requestQueryOnce(supabase.rpc('upt_set_admin_role_mode', { p_role: 'admin' }), signal), request.signal)
 
   if (roleModeError || roleMode !== 'admin') {
     enterPhase('role_mode_notification')

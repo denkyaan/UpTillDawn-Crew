@@ -19,7 +19,7 @@ const {POST}=await import(source).finally(()=>hook.deregister())
 
 const origin='https://crew.fixture.invalid'
 async function attempt({input={email:'  Fixture@Example.invalid ',password:'isolated-fixture'},
- headers={},auth=true,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,crash=false,multipart=false,cookieHydration=false,body:providedBody,signal}={}){
+ headers={},auth=true,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,crash=false,multipart=false,cookieHydration=false,body:providedBody,signal,holdAt,hold}={}){
  const previousInfo=console.info,previousError=console.error
  const errors=[]
  console.info=()=>{};console.error=(...args)=>errors.push(args)
@@ -33,6 +33,7 @@ async function attempt({input={email:'  Fixture@Example.invalid ',password:'isol
      async signInWithPassword(value){
       calls.push(['login',value])
       if(crash===true)throw Error('private fixture error')
+      if(holdAt==='login')await hold()
       if(auth)cookies.setAll([{name:'sb-qa-auth-token',value:'fixture-session',options:{path:'/',httpOnly:true,secure:true}}])
       return {data:{user:auth?{id:'fixture-user'}:null},error:auth?null:{message:'fixture denied'}}
      },
@@ -47,6 +48,13 @@ async function attempt({input={email:'  Fixture@Example.invalid ',password:'isol
      if(name==='upt_admin_login_success')return {
       retry(enabled){assert.equal(enabled,false);return this},
       abortSignal(signal){assert.ok(signal instanceof AbortSignal);return auditResponse?.(signal)??Promise.resolve({data:null,error:auditError})},
+     }
+     if(name===holdAt){
+      const answer=signal=>hold(signal).then(()=>name==='upt_current_profile'?{data:[{approved,role}],error:null}:{data:roleMode,error:null})
+      let retry=false
+      return {then(resolve,reject){return answer(undefined).then(resolve,reject)},
+       retry(enabled){assert.equal(enabled,false);retry=true;return this},
+       abortSignal(signal){assert.ok(retry);return answer(signal)}}
      }
      return (async()=>{
      if(name==='upt_current_profile'){
@@ -215,5 +223,33 @@ test('interrupted login form stops before authentication and returns to a retrya
    await request
    t.mock.timers.reset()
   }
+ }
+})
+
+test('abandoned admin authentication and stalled confirmations return no session or subsequent writes',async t=>{
+ for(const [operation,phase,timeout] of [
+  ['login','password_auth',8_000],
+  ['upt_current_profile','admin_access',4_500],
+  ['upt_set_admin_role_mode','role_mode',4_500],
+ ]){
+  t.mock.timers.enable({apis:['setTimeout']})
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  let observed
+  const result=attempt({holdAt:operation,hold:signal=>{started.resolve(signal);return release.promise}})
+   .then(value=>{observed=value;return value})
+  try{
+   const transport=await started.promise
+   t.mock.timers.tick(timeout)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.ok(observed,operation+' must not leave the login waiting')
+   if(operation!=='login')assert.equal(transport?.aborted,true)
+   assert.equal(observed.location.pathname,'/login/admin')
+   assert.equal(observed.cookie,undefined)
+   assert.equal(observed.errors[0][1].phase,phase)
+   release.resolve()
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.ok(!observed.calls.some(([name])=>name==='upt_admin_login_success'||name==='notice'))
+   assert.equal(observed.calls.filter(([name])=>name===operation).length,1)
+  }finally{release.resolve();await result;t.mock.timers.reset()}
  }
 })

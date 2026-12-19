@@ -402,17 +402,17 @@ async function POST(request) {
       });
     };
     enterPhase("password_auth");
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    const { data, error } = await withRequestDeadline(8e3, () => supabase.auth.signInWithPassword({ email, password }), request.signal);
     if (error || !data.user) {
       enterPhase("failure_notification");
       await notify("failure", "invalid_credentials");
       return redirectWithSession(loginUrl(request, "Foute logingegevens of u heeft geen toegang tot deze rol."));
     }
     enterPhase("admin_access");
-    const [{ data: profileRows, error: profileError }, { data: isOwner }] = await Promise.all([
-      supabase.rpc("upt_current_profile"),
-      supabase.rpc("upt_current_is_owner")
-    ]);
+    const [{ data: profileRows, error: profileError }, { data: isOwner }] = await withRequestDeadline(4500, (signal) => Promise.all([
+      requestQueryOnce(supabase.rpc("upt_current_profile"), signal),
+      requestQueryOnce(supabase.rpc("upt_current_is_owner"), signal)
+    ]), request.signal);
     const profile = profileRows?.[0] ?? null;
     const hasAdminAccess = Boolean(isOwner === true || !profileError && profile?.approved === true && profile.role === "admin");
     if (!hasAdminAccess) {
@@ -422,9 +422,7 @@ async function POST(request) {
       return redirectWithSession(loginUrl(request, "Foute logingegevens of u heeft geen toegang tot deze rol."));
     }
     enterPhase("role_mode");
-    const { data: roleMode, error: roleModeError } = await supabase.rpc("upt_set_admin_role_mode", {
-      p_role: "admin"
-    });
+    const { data: roleMode, error: roleModeError } = await withRequestDeadline(4500, (signal) => requestQueryOnce(supabase.rpc("upt_set_admin_role_mode", { p_role: "admin" }), signal), request.signal);
     if (roleModeError || roleMode !== "admin") {
       enterPhase("role_mode_notification");
       await notify("denied", "role_mode_error");
