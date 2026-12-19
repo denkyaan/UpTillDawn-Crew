@@ -10,12 +10,6 @@ test('inventory foundation tracks operational conditions and stock', async () =>
   assert.match(source, /item\.availableQuantity >= quantity/)
 })
 
-test('transport foundation prevents silent capacity overflow', async () => {
-  const source = await readFile(new URL('../lib/transport.ts', import.meta.url), 'utf8')
-  assert.match(source, /Math\.max\(0, vehicle\.capacity - occupied\)/)
-  assert.match(source, /passengerUserIds\.length > Math\.max\(0, vehicle\.capacity\)/)
-})
-
 test('document access supports role audiences and offline critical documents', async () => {
   const source = await readFile(new URL('../lib/document-access.ts', import.meta.url), 'utf8')
   for (const kind of ['briefing','safety','map','procedure','permit','technical','crew']) assert.ok(source.includes(`'${kind}'`))

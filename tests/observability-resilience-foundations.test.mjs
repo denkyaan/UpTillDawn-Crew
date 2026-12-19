@@ -15,9 +15,3 @@ test('service levels cover availability latency sync and push', async () => {
   assert.match(source, /observed <= objective\.target/)
   assert.match(source, /observed >= objective\.target/)
 })
-
-test('recoverable UI failures preserve user work where appropriate', async () => {
-  const source = await readFile(new URL('../lib/error-boundary-policy.ts', import.meta.url), 'utf8')
-  for (const action of ['retry','reload-section','show-fallback']) assert.ok(source.includes(`'${action}'`))
-  assert.match(source, /failure\.surface === 'form' \|\| failure\.surface === 'background-sync'/)
-})

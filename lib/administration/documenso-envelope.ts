@@ -16,16 +16,16 @@ async function request(path:string,options:RequestInit={}):Promise<unknown>{
    headers:{Authorization:token,...options.headers},
    cache:"no-store",redirect:"error",signal
   })
-  if(signal.aborted){
-   void response.body?.cancel().catch(()=>{})
-   signal.throwIfAborted()
-  }
-  if(!response.ok)throw new Error("Documenso request failed ("+response.status+")")
-  const contentType=response.headers.get("content-type")??""
-  if(!contentType.toLowerCase().includes("application/json"))throw new Error("Documenso returned a non-JSON response")
+  const discard=()=>{void response.body?.cancel().catch(()=>{})}
+  if(signal.aborted){discard();signal.throwIfAborted()}
+  if(!response.ok){discard();throw new Error("Documenso request failed ("+response.status+")")}
+  const contentType=response.headers.get("content-type")?.split(";",1)[0].trim().toLowerCase()
+  if(contentType!=="application/json"){discard();throw new Error("Documenso returned a non-JSON response")}
   const sizeHeader=response.headers.get("content-length")
-  const size=sizeHeader===null?null:Number(sizeHeader)
-  if(size!==null&&(!Number.isSafeInteger(size)||size<0||size>65536))throw new Error("Documenso response length invalid")
+  if(sizeHeader!==null&&(!/^\d+$/.test(sizeHeader)||Number(sizeHeader)>65536)){
+   discard()
+   throw new Error("Documenso response length invalid")
+  }
   const reader=response.body?.getReader()
   if(!reader)throw new Error("Documenso returned an empty response")
   const chunks:Uint8Array[]=[]

@@ -213,3 +213,86 @@ test('existing signed archive still needs remote completion and an intact stored
  assert.equal(localReads,2)
  assert.deepEqual(providerReads,Array(4).fill('/api/v2/envelope/'+envelopeId))
 })
+
+test('a refused signature status closes the unused provider response body',async t=>{
+ let provide
+ mockProvider(t,{httpStatus:()=>provide()})
+ for(const [status,headers,pattern] of [
+  [503,{'content-type':'application/json'},/request failed/],
+  [200,{'content-type':'application/json-not-json'},/non-JSON/],
+  [200,{'content-type':'text/html'},/non-JSON/],
+  [200,{'content-type':'APPLICATION/JSON; charset=utf-8','content-length':'unknown'},/length invalid/],
+ ]){
+  let cancelled=0,reads=0
+  provide=()=>new Response(new ReadableStream({
+   pull(){reads++},
+   cancel(){cancelled++},
+  },{highWaterMark:0}),{status,headers})
+  await assert.rejects(getContractSigningStatus(envelopeId),pattern)
+  assert.equal(cancelled,1)
+  assert.equal(reads,0)
+ }
+ provide=()=>json({id:envelopeId,status:'PENDING'},{headers:{'content-type':'Application/JSON; charset=UTF-8'}})
+ assert.deepEqual(await getContractSigningStatus(envelopeId),{id:envelopeId,status:'PENDING'})
+})
+
+test('service readiness identifies only a configured safe renderer without authorizing signing dispatch',async t=>{
+ mockProvider(t)
+ const old=[process.env.CONTRACT_PDF_RENDER_URL,process.env.CONTRACT_PDF_RENDER_TOKEN]
+ process.env.CONTRACT_PDF_RENDER_TOKEN='synthetic-renderer-token'
+ t.after(()=>['CONTRACT_PDF_RENDER_URL','CONTRACT_PDF_RENDER_TOKEN'].forEach((key,i)=>old[i]===undefined?delete process.env[key]:process.env[key]=old[i]))
+ for(const [url,safe] of [['https://renderer.example.test/pdf',true],['not a URL',false],['http://renderer.example.test/pdf',false],['https://renderer.example.test/pdf?mode=1',false]]){
+  process.env.CONTRACT_PDF_RENDER_URL=url
+  const report=await inspectContractServiceReadiness()
+  assert.equal(report.ready,false)
+  assert.equal(report.checks.find(c=>c.id==='pdf_renderer_configured').ok,safe)
+  assert.equal(report.checks.find(c=>c.id==='dispatch_enabled').ok,false)
+  assert.doesNotMatch(JSON.stringify(report),/synthetic-renderer-token|renderer\.example/)
+ }
+})
+
+test('signed PDF download stops waiting for partial bytes and never archives an incomplete body',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let reading,stopped=0,stream,providerSignal
+ const started=new Promise(resolve=>{reading=resolve})
+ mockProvider(t,{onRead:(path,init)=>{if(path.includes('/download/'))providerSignal=init.signal},
+  pdfResult:()=>pdfResponse(new ReadableStream({
+   start(controller){stream=controller;controller.enqueue(pdf.slice(0,8))},
+   pull(){reading()},
+   cancel(){stopped++},
+  },{highWaterMark:0}))})
+ const archive=storage()
+ const pending=retrieveAndArchiveSignedContract({...identity,persistedEnvelopeId:envelopeId,approvedVersionVerified:true,client:archive.client})
+ await started
+ t.mock.timers.tick(29_999)
+ assert.equal(providerSignal.aborted,false)
+ t.mock.timers.tick(1)
+ await assert.rejects(pending,{name:'TimeoutError'})
+ assert.equal(providerSignal.aborted,true)
+ assert.equal(stopped,1)
+ assert.throws(()=>stream.enqueue(pdf))
+ assert.deepEqual(archive.uploads,[])
+})
+
+test('inaccurate signed PDF size is refused before archive and does not continue reading',async t=>{
+ let provide
+ mockProvider(t,{pdfResult:()=>provide()})
+ const archive=storage()
+ const input={...identity,persistedEnvelopeId:envelopeId,approvedVersionVerified:true,client:archive.client}
+ let cancelled=0,reads=0
+ provide=()=>pdfResponse(new ReadableStream({pull(){reads++},cancel(){cancelled++}},{highWaterMark:0}),{'content-length':'unknown'})
+ await assert.rejects(retrieveAndArchiveSignedContract(input),/Invalid signed PDF content length/)
+ assert.deepEqual({cancelled,reads},{cancelled:1,reads:0})
+ provide=()=>pdfResponse(pdf,{'content-length':String(pdf.length+1)})
+ await assert.rejects(retrieveAndArchiveSignedContract(input),/Invalid signed PDF content length/)
+ assert.deepEqual(archive.uploads,[])
+})
+
+test('decoded signed PDF uses its declared encoded length correctly and archives only after validation',async t=>{
+ mockProvider(t,{pdfResult:()=>pdfResponse(pdf,{'content-type':'Application/PDF; charset=binary',
+  'content-length':String(pdf.length+10),'content-encoding':'gzip'})})
+ const archive=storage()
+ const receipt=await retrieveAndArchiveSignedContract({...identity,persistedEnvelopeId:envelopeId,approvedVersionVerified:true,client:archive.client})
+ assert.equal(receipt.path,pdfPath)
+ assert.deepEqual(archive.uploads,[pdfPath])
+})
