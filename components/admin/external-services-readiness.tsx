@@ -19,9 +19,23 @@ const oauthProvider=(id:IntegrationId):id is "sumup"|"peppol"=>id==="sumup"||id=
  */
 export async function ExternalServicesReadiness({locale,services,adminTool=false}:{locale:SupportedUiLocale;services:readonly IntegrationReadiness[];adminTool?:boolean}){
  if(!services.length)return null
- const {access,lookup,events,oauthStorageReady,weeztixReady,oauthReady}=await loadExternalServicesView(services)
- const configured=new Set<string>(lookup.rows.map(row=>row.provider))
  const t=externalServicesCopy[locale],labels=copy[locale]
+ const view=await loadExternalServicesView(services).catch(()=>null)
+ if(!view||typeof view.access?.ok!=="boolean"||typeof view.lookup?.available!=="boolean"||
+   !Array.isArray(view.lookup.rows)||view.lookup.rows.some(row=>typeof row?.provider!=="string")||
+   typeof view.oauthStorageReady!=="boolean"||typeof view.weeztixReady!=="boolean"||
+   typeof view.oauthReady?.sumup!=="boolean"||typeof view.oauthReady.peppol!=="boolean"||
+   (view.events!==null&&(!view.events||
+    (!view.events.error&&(!Array.isArray(view.events.data)||
+     view.events.data.some(event=>typeof event?.id!=="string"||typeof event.name!=="string")))))){
+  return <section aria-label={t.title} className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
+   <h3 className="font-semibold">{t.title}</h3>
+   <p role="status" className="text-xs font-medium text-amber-600">{labels.statusUnavailable}</p>
+   <a href="" className="inline-flex min-h-11 items-center text-sm underline">{labels.retry}</a>
+  </section>
+ }
+ const {access,lookup,events,oauthStorageReady,weeztixReady,oauthReady}=view
+ const configured=new Set<string>(lookup.rows.map(row=>row.provider))
  return <section aria-label={t.title} className="space-y-3 rounded-2xl border bg-card p-4 sm:p-5">
   <h3 className="font-semibold">{t.title}</h3>
   {access.ok&&!lookup.available&&<p role="status" className="text-xs font-medium text-amber-600">{labels.statusUnavailable}</p>}
