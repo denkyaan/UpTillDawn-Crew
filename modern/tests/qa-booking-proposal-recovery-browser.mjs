@@ -17,6 +17,7 @@ const draft='Fixture: caller has confirmed access'
 const verifyBookingId=process.env.UPT_BOOKING_CHOICE_ID_ONLY==='1'
 const beforeBookingId=process.env.UPT_BOOKING_CHOICE_ID_BEFORE==='1'
 const manualCopy={nl:['Boeking-ID','Boeking ophalen'],fr:['Identifiant de réservation','Charger la réservation'],en:['Booking ID','Load booking'],de:['Buchungs-ID','Buchung laden']}
+const verifyAdminAccess=process.env.UPT_OFFICE_ADMIN_AI_ACCESS_ONLY==='1'
 const verifyChat=process.env.UPT_ADMINISTRATION_AI_CHAT_ONLY==='1'
 const beforeChat=process.env.UPT_ADMINISTRATION_AI_CHAT_BEFORE==='1'
 const chatSend={nl:'Vraag stellen',fr:'Envoyer',en:'Ask AI',de:'KI fragen'}
@@ -49,7 +50,7 @@ try{
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(sess),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let proposals=0,writes=0,listReads=0,listMode='valid',release,chats=[]
+   let proposals=0,writes=0,listReads=0,listMode='valid',release,chats=[],adminAccess='stalled',adminReads=0
    const permit=new Promise(resolve=>{release=resolve})
    await ctx.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
@@ -85,7 +86,12 @@ try{
     if(loc.origin!==dbOrigin)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
-    const json=key==='upt_current_session_context'?[{...profile,role:'staff',effective_role:'staff'}]:loc.pathname==='/auth/v1/user'?actor:
+    if(verifyAdminAccess&&key==='upt_is_admin'&&(loc.searchParams.has('uid')||r.request().postDataJSON()?.uid===actor.id)){
+     adminReads++
+     if(adminAccess==='stalled')return
+     return r.fulfill({headers,json:adminAccess==='allowed'})
+    }
+    const json=key==='upt_current_session_context'?[{...profile,role:verifyAdminAccess?'admin':'staff',effective_role:verifyAdminAccess?'admin':'staff',real_is_admin:verifyAdminAccess}]:loc.pathname==='/auth/v1/user'?actor:
      key==='upt_is_admin'?false:key==='upt_can_manage_administration'?true:key==='upt_current_profile_completion'?[{required:false,completed:true}]:
      key==='upt_my_portal_assignments'?[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]:
      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:[]
@@ -94,7 +100,36 @@ try{
    const p=await ctx.newPage();p.setDefaultTimeout(13_000)
    p.on('dialog',dialog=>dialog.accept())
    const target=origin+'/portals/administration/modules/ai?bookingId='+(verifyBookingId?bookingId.toUpperCase():bookingId)
+   if(verifyAdminAccess)await p.addInitScript(()=>{const timer=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...a)=>timer(fn,[3200,5000].includes(ms)?650:ms,...a)})
    await p.goto(target,{waitUntil:'domcontentloaded'})
+   if(verifyAdminAccess){
+    const labels={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
+    const recovery=p.locator('[data-qa-control="office-admin-ai-retry"]')
+    const admin=p.locator('main > details > summary')
+    const core=p.getByRole('button',{name:chatSend[locale],exact:true})
+    await recovery.getByRole('alert').waitFor({timeout:6000})
+    await core.waitFor()
+    assert.equal(await admin.count(),0)
+    assert.equal(adminReads,1)
+    adminAccess='allowed'
+    const retry=recovery.getByRole('link',{name:labels[locale],exact:true})
+    await (mobile?retry.tap():retry.click())
+    await admin.waitFor()
+    await core.waitFor()
+    assert.equal(p.url(),target)
+    assert.equal(adminReads,2)
+    assert.equal(await recovery.count(),0)
+    adminAccess='denied'
+    await p.reload({waitUntil:'domcontentloaded'})
+    await core.waitFor()
+    assert.equal(adminReads,3)
+    assert.equal(await recovery.count(),0)
+    assert.equal(await admin.count(),0)
+    assert.equal(p.url(),target)
+    assert.equal(writes,0)
+    console.log('PASS office Admin AI access recovers without redirect or losing the Office assistant',locale,mobile?'mobile':'desktop')
+    return
+   }
    if(verifyChat){
     const send=p.getByRole('button',{name:chatSend[locale],exact:true})
     const input=p.locator('textarea[rows="5"]').first()

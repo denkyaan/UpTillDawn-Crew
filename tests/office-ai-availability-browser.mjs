@@ -13,7 +13,7 @@ const plan=browserEvidencePlan({root,fixture:'office-assistant-bounded-recovery'
 const stubs={
  '@/lib/administration/page-access':`
  export const administrationPageAccess=async()=>({ok:true,user:{id:'fixture-person'},db:{
-  rpc:(name,args)=>({abortSignal:signal=>globalThis.checkOptionalAdmin(name,args,signal)})
+  rpc:(name,args)=>({retry:enabled=>{if(enabled!==false)throw Error('Unexpected permission retry');return {abortSignal:signal=>globalThis.checkOptionalAdmin(name,args,signal)}}})
  }})`,
  '@/lib/server-locale':`export const requestUiLocale=async()=>document.documentElement.lang`,
  '@/components/admin/platform-ai-assistant':`export const PlatformAiAssistant=()=>null`,
@@ -66,7 +66,7 @@ try{
   try{
    await context.addInitScript(()=>{
     const schedule=window.setTimeout.bind(window)
-    window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===5000||ms===25000?125:ms,...args)
+    window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===3200||ms===25000?125:ms,...args)
     const real=window.fetch.bind(window)
     window.fetch=(url,options)=>{
      if(url==='/api/administration/assistant'&&!window.allowReply){
