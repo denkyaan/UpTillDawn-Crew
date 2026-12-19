@@ -4,9 +4,8 @@ import {encode,decode} from "../../lib/migration/wire.ts"
 import {boundedMigrationForm} from "../../lib/migration/bounded-form.ts"
 import {registerHooks} from "node:module"
 
-// Exercise the real transport source, resolving its Vite extensionless import.
+// Resolve the Vite alias of the Original bridge used by the cookie adapter.
 const hook=registerHooks({resolve(id,context,next){
- if(id==='../../../lib/migration/wire'&&context.parentURL?.endsWith('/src/original/transport.ts'))return next(id+'.ts',context)
  if(id==='../original/transport'&&context.parentURL?.endsWith('/src/compat/headers.ts'))return next(id+'.ts',context)
  return next(id,context)
 }})
@@ -105,7 +104,7 @@ test("a hung view-data request or body cannot leave the page in an endless loadi
    return pending==="request"?awaitAbort():Promise.resolve({ok:true,json:awaitAbort})
   })
   const checking=invokeOriginalRead("portal-preference",[])
-  for(let i=0;i<5;i++)await Promise.resolve()
+  await new Promise(resolve=>setImmediate(resolve))
   const check=assert.rejects(checking,/gegevens konden niet worden geladen/)
   assert.equal(signal.length,1)
   assert.ok(signal[0] instanceof AbortSignal)
@@ -133,7 +132,7 @@ test("only external-service read failures get one delayed retry with the same de
  for(failingMethod=0;failingMethod<2;failingMethod++){
   calls.length=0
   const result=invokeOriginalRead("external-services-view",[])
-  for(let i=0;i<5;i++)await Promise.resolve()
+  await new Promise(resolve=>setImmediate(resolve))
   assert.equal(calls.length,1)
   t.mock.timers.tick(1799)
   assert.equal(calls.length,1)
@@ -157,10 +156,10 @@ test("external-service retry does not start when the first response used the rem
  })
  const checking=invokeOriginalRead("external-services-view",[])
  const check=assert.rejects(checking,/gegevens konden niet worden geladen/)
- await Promise.resolve()
+ await new Promise(resolve=>setImmediate(resolve))
  t.mock.timers.tick(11_999)
  response({ok:false,status:503})
- for(let i=0;i<5;i++)await Promise.resolve()
+ await new Promise(resolve=>setImmediate(resolve))
  t.mock.timers.tick(1)
  await check
  t.mock.timers.tick(1800)
@@ -176,7 +175,7 @@ test("a second failed integration read is final; ordinary and non-transient read
  ]){
   const fetch=t.mock.method(globalThis,"fetch",async()=>({ok:false,status}))
   const check=assert.rejects(invokeOriginalRead(id,[]),/gegevens konden niet worden geladen/)
-  for(let i=0;i<5;i++)await Promise.resolve()
+  await new Promise(resolve=>setImmediate(resolve))
   t.mock.timers.tick(1800)
   await check
   assert.equal(fetch.mock.callCount(),count,id+" / "+status)

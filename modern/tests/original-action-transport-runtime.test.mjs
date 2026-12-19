@@ -1,14 +1,10 @@
-import {registerHooks} from 'node:module'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {encode} from '../../lib/migration/wire.ts'
+import {crewConfirmationCopy} from '../../lib/crew/crew-confirmation-copy.ts'
+import {activeUiLocale} from '../../lib/locale-preferences.ts'
 
-const moduleUrl=new URL('../src/original/transport.ts',import.meta.url).href
-const hook=registerHooks({resolve(id,context,next){
- if(context.parentURL===moduleUrl&&id==='../../../lib/migration/wire')return next(id+'.ts',context)
- return next(id,context)
-}})
-const {invokeOriginalAction}=await import(moduleUrl).finally(()=>hook.deregister())
+import {invokeOriginalAction,invokeOriginalRead} from '../src/original/transport.ts'
 
 test('original action refreshes only after it decodes a returned receipt and never resends',async t=>{
  const events=new EventTarget()
@@ -71,4 +67,67 @@ test('interrupted or inconsistent action replies never navigate, refresh or repl
   assert.deepEqual(seen,[])
   assert.equal(n,i+1)
  }
+})
+
+for(const [stage,action,limit] of [
+ ['transport',true,45000],['receipt',true,45000],['attachment',true,120000],
+ ['transport',false,12000],['receipt',false,12000],
+])test('original '+(action?'action':'view')+' handles a held '+stage+' without accepting a late receipt',async t=>{
+ const events=new EventTarget(),previousWindow=Object.getOwnPropertyDescriptor(globalThis,'window')
+ Object.defineProperty(globalThis,'window',{value:events,configurable:true})
+ t.after(()=>previousWindow?Object.defineProperty(globalThis,'window',previousWindow):Reflect.deleteProperty(globalThis,'window'))
+ const seen=[],entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ events.addEventListener('upt-source-refresh',()=>seen.push('refresh'))
+ events.addEventListener('upt-source-navigate',()=>seen.push('navigate'))
+ const receipt={value:encode({saved:true},new FormData()),refresh:true}
+ let calls=0
+ t.mock.method(globalThis,'fetch',async(_path,options)=>{
+  calls++
+  if(stage==='receipt')return {ok:true,json:()=>{entered.resolve(options.signal);return reply.promise.then(()=>receipt)}}
+  entered.resolve(options.signal)
+  return reply.promise.then(()=>Response.json(receipt))
+ })
+ t.mock.timers.enable({apis:['setTimeout']})
+ const args=stage==='attachment'?[new File(['fixture'],'sample.txt')]:[]
+ let outcome
+ const pending=action?invokeOriginalAction('fixture#save',args):invokeOriginalRead('artist-signing-preflight',args)
+ const completed=pending.then(()=>{outcome='unexpected success'},error=>{outcome=error})
+ try{
+  const signal=await entered.promise
+  t.mock.timers.tick(limit-1)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(outcome,undefined)
+  t.mock.timers.tick(1)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(outcome?.message,action?crewConfirmationCopy[activeUiLocale()]:'De gegevens konden niet worden geladen.')
+  if(action)assert.equal(outcome.cause,'crew_confirmation_unconfirmed')
+  assert.equal(signal.aborted,true)
+ }finally{reply.resolve();await completed;t.mock.timers.reset()}
+ assert.equal(calls,1)
+ assert.deepEqual(seen,[])
+})
+
+test('verified external readiness makes only one bounded delayed retry; other reads never replay',async t=>{
+ const deadline=[]
+ let calls=0
+ t.mock.method(globalThis,'fetch',async(_route,options)=>{
+  deadline.push(options.signal)
+  calls++
+  return calls===1?Response.json({}, {status:503}):Response.json({value:{available:true}})
+ })
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const p=invokeOriginalRead('external-services-view',[])
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls,1)
+  t.mock.timers.tick(1799)
+  assert.equal(calls,1)
+  t.mock.timers.tick(1)
+  assert.deepEqual(await p,{available:true})
+  assert.equal(calls,2)
+  assert.equal(deadline[0],deadline[1])
+  calls=0
+  await assert.rejects(invokeOriginalRead('signing-connection',[]),/gegevens konden niet worden geladen/)
+  assert.equal(calls,1)
+ }finally{t.mock.timers.reset()}
 })

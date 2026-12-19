@@ -55,7 +55,7 @@ export async function POST(request:Request){
   return fail("integration_storage_unavailable",503)
  }
  let status:ConnectionState
- try{status=await checkProviderConnection(value,environment)}catch{return fail("provider_unavailable",503)}
+ try{status=await checkProviderConnection(value,environment,request.signal)}catch{return fail("provider_unavailable",503)}
  // Even a successful credential check is not a completed integration.
  return NextResponse.json({status,scope:value==="banking"?"bank_accounts_read_only":"credentials_only"},{headers})
 }

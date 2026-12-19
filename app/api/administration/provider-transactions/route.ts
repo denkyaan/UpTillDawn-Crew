@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationAccess,sameOrigin} from '@/lib/administration/access'
-import {confirmedProviderTransactionImport} from '@/lib/administration/provider-transaction-import'
+import {confirmedProviderTransactionImport,type ImportClient} from '@/lib/administration/provider-transaction-import'
 import {eventPayRecordedCoverage,reportProviderTransactions} from '@/lib/administration/provider-transaction-report'
 import {readProviderTransactionSnapshot} from '@/lib/administration/provider-transaction-snapshot'
 import {salesReconciliationCsv,salesReconciliationExceptionsCsv} from '@/lib/administration/sales-reconciliation-report'
@@ -37,6 +37,6 @@ export async function POST(request:Request){
  if(!sameOrigin(request))return reply({error:'forbidden'},403)
  const access=await administrationAccess()
  if(!access.ok)return reply({error:'access_denied'},access.status)
- const result=await confirmedProviderTransactionImport(dbClient(access.db),request)
+ const result=await confirmedProviderTransactionImport(access.db as unknown as ImportClient,request)
  return reply(result.body,result.status)
 }

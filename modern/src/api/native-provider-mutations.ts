@@ -3,7 +3,7 @@
 // and upt_can_manage_administration are verified by Worker first.
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {confirmsProviderMappingCreation,confirmsProviderMappingUpdate,validateProviderEventMappings} from "../../../lib/administration/provider-event-mapping.ts"
-import {confirmedProviderTransactionImport} from "../../../lib/administration/provider-transaction-import.ts"
+import {confirmedProviderTransactionImport,type ImportClient} from "../../../lib/administration/provider-transaction-import.ts"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
 import {sameOriginMutation} from "./native-admin-document-routes.ts"
 const respond=(body:unknown,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store"}})
@@ -44,6 +44,6 @@ export async function nativeProviderMappingUpdate(db:SupabaseClient,id:string,re
 
 export async function nativeProviderTransactionsImport(db:SupabaseClient,request:Request){
  if(!sameOriginMutation(request))return reply({error:'forbidden'},403)
- const result=await confirmedProviderTransactionImport(db,request)
+ const result=await confirmedProviderTransactionImport(db as unknown as ImportClient,request)
  return reply(result.body,result.status)
 }

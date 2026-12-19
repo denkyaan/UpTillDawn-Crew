@@ -4,14 +4,14 @@ import {readFileSync} from 'node:fs'
 const file=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8')
 
 test('candidate retries only the original integration READ DTO once, with cooling and no extra writes',()=>{
- const source=file('modern/src/original/transport.ts')
+ const source=file('modern/src/original/transport-runtime.ts')
  const reads=source.slice(source.indexOf('export async function invokeOriginalRead'))
  assert.match(reads,/invokeOriginalRead\(id:string,args:unknown\[\]\)/)
  assert.match(reads,/fetch\('\/api\/migration\/view-data',\{method:'POST',credentials:'same-origin'/)
  assert.match(reads,/redirect:'error'/)
- assert.match(reads,/setTimeout\(\(\)=>controller\.abort\(\),id==='portal-preference'\?1800:12_000\)/)
+ assert.match(reads,/withRequestDeadline\(id==='portal-preference'\?1800:12_000/)
  assert.match(reads,/signal\.aborted/)
- assert.match(reads,/finally\{clearTimeout\(timer\)\}/)
+ assert.match(reads,/clearTimeout\(timer\);signal\.removeEventListener\('abort',done\)/)
  const actions=source.slice(source.indexOf('export async function invokeOriginalAction'),source.indexOf('export async function invokeOriginalRead'))
  assert.doesNotMatch(actions,/setTimeout|attempt\+\+|retry/)
 })

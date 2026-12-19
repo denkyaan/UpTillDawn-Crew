@@ -1,4 +1,3 @@
-import type {SupabaseClient} from '@supabase/supabase-js'
 import {withRequestDeadline} from '../request-deadline.ts'
 import {readProviderMappingRows} from './provider-event-mapping.ts'
 import {readProviderCsvUpload} from './provider-upload-form.ts'
@@ -81,12 +80,33 @@ export function validateProviderTransactionCsv(
  return result
 }
 
+type ImportDbResult={data:unknown;error:{code:string}|null}
+type ImportLookup={
+ eq(column:'id'|'enabled',value:string|boolean):ImportLookup
+ retry?(enabled:false):ImportLookup
+ abortSignal?(signal:AbortSignal):ImportLookup
+ maybeSingle():PromiseLike<ImportDbResult>
+}
+type ImportWrite=PromiseLike<ImportDbResult>&{
+ retry?(enabled:false):ImportWrite
+ abortSignal?(signal:AbortSignal):PromiseLike<ImportDbResult>
+}
+// Shared source must typecheck with either runtime's dependency tree on its own.
+export type ImportClient={
+ from(table:'admin_provider_event_mappings'):{
+  select(selection:'id,event_id,external_event_id,provider,enabled'):ImportLookup
+ }
+ rpc(name:'upt_import_admin_provider_transactions',args:{
+  p_mapping:string
+  p_rows:Omit<ProviderTransaction,'eventId'|'currency'>[]
+ }):ImportWrite
+}
 type ImportDecision={status:number;body:unknown}
 const rejected=(status:number,error:string):ImportDecision=>({status,body:{error}})
 
 /** Shared signed import for both runtimes. Confirm the selected active mapping
  * before writing. A missing write receipt remains uncertain; do not replay. */
-export async function confirmedProviderTransactionImport(db:SupabaseClient,request:Request):Promise<ImportDecision>{
+export async function confirmedProviderTransactionImport(db:ImportClient,request:Request):Promise<ImportDecision>{
  const upload=await readProviderCsvUpload(request)
  if(!upload.form)return rejected(upload.status,upload.error)
  const file=upload.form.get('file'),mappingId=String(upload.form.get('mappingId')??'').toLowerCase()
@@ -123,8 +143,9 @@ export async function confirmedProviderTransactionImport(db:SupabaseClient,reque
    signal.throwIfAborted()
    if(error)return error.code==='23505'?rejected(409,'conflicting_transaction'):
     error.code==='42501'?rejected(403,'mapping_inactive'):rejected(422,'import_rejected')
-   const inserted=data?.inserted,skipped=data?.skipped
-   if(!Number.isSafeInteger(inserted)||!Number.isSafeInteger(skipped)||
+   const receipt=data&&typeof data==='object'&&!Array.isArray(data)?data as Record<string,unknown>:null
+   const inserted=receipt?.inserted,skipped=receipt?.skipped
+   if(typeof inserted!=='number'||typeof skipped!=='number'||!Number.isSafeInteger(inserted)||!Number.isSafeInteger(skipped)||
     inserted<0||skipped<0||inserted+skipped!==parsed.rows.length)return rejected(503,'unexpected_import_result')
    const {paidCents,refundedCents,pendingCount}=parsed
    return {status:200,body:{result:{inserted,skipped},preview:{paidCents,refundedCents,pendingCount}}}

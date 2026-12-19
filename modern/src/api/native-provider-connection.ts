@@ -166,7 +166,7 @@ export async function nativeProviderConnectionCheck(
    return fail("provider_reauthorization_required",409)
   return fail("integration_storage_unavailable",503)
  }
- const result=await checkProviderConnection(provider,managed||{})
+ const result=await checkProviderConnection(provider,managed||{},request.signal)
  return Response.json({status:result,
   scope:provider==="banking"?"bank_accounts_read_only":"credentials_only"
  },{headers:noStore})
