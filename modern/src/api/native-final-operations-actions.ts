@@ -13,8 +13,8 @@ import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInbo
 // write-disable gate and the original signed database subject before dispatch.
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
-import type {NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,approvedAdmin,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
+import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
+import {parseMegaRequest,hasAdminRole,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
 export const finalOperationsActionIds=[
  "app/(app)/admin/management/event-tasks/page.tsx#updateAssignment",
@@ -40,19 +40,20 @@ export const finalOperationsActionAllowed=(id:string|null):id is FinalOperations
  typeof id==="string"&&registered.has(id)
 function chk(r:{error?:unknown}){if(r.error)throw Error("Mutation rejected by RLS/RPC")}
 const str=(fd:FormData,key:string)=>String(fd.get(key)??"").trim()
-function ownAccount(a:AuthContext){if((!a.approved||a.account_blocked)&&!a.is_owner)throw Error("Account denied")}
-async function admin(db:MegaDb,a:AuthContext){
- ownAccount(a)
- if(!a.is_owner&&!await approvedAdmin(db,a))throw Error("Admin permission required")
-}
-async function portal(db:MegaDb,a:AuthContext,which:"promotion"|"administration"){
- ownAccount(a)
- if(a.is_owner||await approvedAdmin(db,a))return
- const {data,error}=await db.rpc("upt_my_portal_assignments")
+async function operationAccess(db:MegaDb,a:AuthContext,which:"promotion"|"administration"|"admin",signal:AbortSignal){
+ if(a.is_owner)return true
+ if(hasAdminRole(a)){
+  const {data,error}=await platformRpcOnce(db,"upt_is_admin",{uid:a.id},signal)
+  signal.throwIfAborted()
+  if(error||typeof data!=="boolean")throw Error("Admin permission unavailable")
+  if(data)return true
+ }
+ if(which==="admin")return false
+ const {data,error}=await platformRpcOnce(db,"upt_my_portal_assignments",{},signal)
+ signal.throwIfAborted()
+ if(error||!Array.isArray(data))throw Error("Portal access unavailable")
  const role=which==="promotion"?"promoter":"administrative_staff"
- if(error||!Array.isArray(data)||!data.some((r:any)=>r.portal===which&&
-  (r.role===role||r.role==="admin")&&r.approved===true&&r.revoked_at===null))
-  throw Error("Portal access denied")
+ return data.some(r=>r?.portal===which&&(r.role===role||r.role==="admin")&&r.approved===true&&r.revoked_at===null)
 }
 async function photo(db:MegaDb,actor:string,file:File,type:"promotion"|"promotion-reference"){
  const security=await validateUploadSecurity(file,{allowDocuments:false})
@@ -117,18 +118,22 @@ export async function finalOperationsActionResponse(
  const name=selected.split("#")[1],prefix=selected.split("#")[0]
  const hasPhoto=name==="registerReference"||name==="submitPromotionEvidence"
  const noForm=name==="markAllAdministrationNotificationsRead"
- const parsed=await parseMegaRequest(req,db,selected,noForm?-2:0,hasPhoto?12*1024*1024:64*1024)
+ // The form's byte/time limit is independent of the shared signed access budget.
+ // Access retries are user-driven and cannot start a late database mutation.
+ const scope=prefix.includes("portals/promotion/tasks")?"promotion":
+  prefix.includes("admin/management/event-tasks")||prefix.includes("promotion-discipline")||
+   prefix.includes("administration/promotion-tasks")?"admin":"administration"
+ const parsed=await parseMegaRequest(req,db,selected,noForm?-2:0,hasPhoto?12*1024*1024:64*1024,
+  req.signal,(client,actor,signal,fd)=>{
+   const intent=str(fd,"action")
+   const requiresRosterAdmin=(name==="shiftAction"&&intent==="apply")||
+    (name==="changeStatus"&&(intent==="approve"||intent==="reject"))
+   return operationAccess(client,actor,requiresRosterAdmin?"admin":scope,signal)
+  })
  if(!parsed.ok)return parsed.response
+ if(req.signal.aborted)return failure(503,"action_unavailable")
  const {fd,actor,db:client}=parsed
  try{
-  // Every original administrative inline action checks signed real Admin or
-  // active, approved Administration assignment; source SQL/RLS also checks.
-  if(prefix.includes("portals/promotion/tasks"))await portal(client,actor,"promotion")
-  else if(prefix.includes("admin/management/event-tasks")||
-          prefix.includes("promotion-discipline")||
-          prefix.includes("administration/promotion-tasks"))
-   await admin(client,actor)
-  else await portal(client,actor,"administration")
   switch(name){
    case "updateAssignment":{
     const remove=fd.get("operation")==="remove"
@@ -255,8 +260,6 @@ export async function finalOperationsActionResponse(
    case "shiftAction":{
     const id=uuid(fd.get("id")),action=str(fd,"action")
     if(!["target","apply"].includes(action))throw Error("Invalid shift change")
-    if(action==="apply"&&!actor.is_owner&&!await approvedAdmin(client,actor))
-     throw Error("Admin approval required")
     if(action==="target"){
      const shift=uuid(fd.get("shift"))
      await confirmRosterAction(()=>client.rpc("upt_admin_roster_target",{p_id:id,p_shift:shift}),"transition","Roster transition rejected",req.signal)
@@ -281,7 +284,6 @@ export async function finalOperationsActionResponse(
     if(!["submit","approve","reject"].includes(action)||note.length>2000||
       action==="reject"&&!note)throw Error("Invalid roster status")
     if(action!=="submit"){
-     if(!actor.is_owner&&!await approvedAdmin(client,actor))throw Error("Admin review only")
      const {data,error}=await client.from("admin_roster_proposals").select("id,created_by,status")
       .eq("id",id).maybeSingle()
      if(error||data?.id!==id||!data.created_by||data.status!=="submitted"||data.created_by===actor.id)

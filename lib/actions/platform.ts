@@ -30,7 +30,7 @@ async function adminClient(){
   }).catch(()=>({status:'unavailable'} as const))
   if(access.status==='signed-out')throw new Error('Aanmelden vereist.')
   if(access.status==='denied')throw new Error('Geen toegang.')
-  if(access.status!=='allowed')throw new Error('Toegang kon niet worden gecontroleerd. Probeer opnieuw.')
+  if(access.status!=='allowed')throw new Error('De aanvraag kon niet worden verwerkt. Probeer opnieuw.')
   return {s:access.s,user:access.user}
 }
 

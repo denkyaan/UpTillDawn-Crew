@@ -83,7 +83,10 @@ for(const [label,opts,status] of [
     assert.equal(response.status,guestlistAccessUnavailable||eventAccessUnavailable?503:status,command)
     if(guestlistAccessUnavailable)assert.equal((await response.json()).code,'guestlist_access_unavailable')
    }
-   else await assert.rejects(invoke(),status===401?/Aanmelden vereist/:/Geen toegang/,command)
+   else{
+    const planningAccessUnavailable=command==='planning'&&(Boolean(opts.approved?.error)||typeof (opts.admin??confirmed).data!=='boolean')
+    await assert.rejects(invoke(),status===401?/Aanmelden vereist/:planningAccessUnavailable?/De aanvraag kon niet worden verwerkt/:/Geen toegang/,command)
+   }
   }
   assert.deepEqual(result.writes,[])
   assert.deepEqual(result.reads,[])

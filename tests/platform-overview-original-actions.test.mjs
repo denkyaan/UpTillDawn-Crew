@@ -153,7 +153,7 @@ for(const held of ['user','upt_is_approved','upt_is_admin'])test('original Platf
   await entered.promise
   t.mock.timers.tick(6_500)
   await new Promise(resolve=>setImmediate(resolve))
-  assert.equal(outcome,'Toegang kon niet worden gecontroleerd. Probeer opnieuw.')
+  assert.equal(outcome,'De aanvraag kon niet worden verwerkt. Probeer opnieuw.')
   assert.deepEqual(f.writes,[])
   assert.deepEqual(f.revalidated,[])
   assert.equal(f.checks.length,held==='user'?1:3)
@@ -176,8 +176,8 @@ test('original Platform distinguishes rejected permissions and missing identity 
   [{user:()=>ok({user:null})},'Aanmelden vereist.'],
   [{upt_is_approved:()=>ok(false)},'Geen toegang.'],
   [{upt_is_admin:()=>ok(false)},'Geen toegang.'],
-  [{upt_is_approved:()=>ok(null)},'Toegang kon niet worden gecontroleerd. Probeer opnieuw.'],
-  [{upt_is_admin:()=>({data:true,error:{message:'unconfirmed'}})},'Toegang kon niet worden gecontroleerd. Probeer opnieuw.'],
+  [{upt_is_approved:()=>ok(null)},'De aanvraag kon niet worden verwerkt. Probeer opnieuw.'],
+  [{upt_is_admin:()=>({data:true,error:{message:'unconfirmed'}})},'De aanvraag kon niet worden verwerkt. Probeer opnieuw.'],
  ]){
   const f=fixture(t,ok(0),gate)
   await assert.rejects(generatePlanningRecommendations(form()),{message})
