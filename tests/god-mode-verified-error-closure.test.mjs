@@ -212,3 +212,32 @@ test('a later attempted Main publication blocks older evidence, but an audit-onl
   assert.equal(check(evidence).ok,allowed)
  }
 })
+
+for(const environment of ['main','production']){
+ test(environment+' incident evidence stops an interrupted lookup without a follow-up read',async t=>{
+  const controller=new AbortController()
+  if(environment==='main')t.mock.timers.enable({apis:['setTimeout']})
+  const paths=[]
+  let giveReply,signal
+  let settled=false
+  const listing={workflow_runs:[{...run(SHA_A,environment),head_branch:'main'}]}
+  const result=readIncidentDeploymentEvidence(environment,(path,attempt)=>{
+   paths.push(path)
+   if(environment==='production'&&paths.length===1)return Promise.resolve(listing)
+   signal=attempt
+   return new Promise(resolve=>{giveReply=resolve})
+  },controller.signal).catch(error=>error).then(value=>{settled=true;return value})
+  await new Promise(setImmediate)
+  assert.equal(typeof giveReply,'function')
+  if(environment==='main')t.mock.timers.tick(10_000)
+  else controller.abort()
+  await new Promise(setImmediate)
+  const endedWithoutNetwork=settled
+  giveReply(environment==='main'?{workflow_runs:[]}:{object:{sha:SHA_A}})
+  await new Promise(setImmediate)
+  assert.equal(endedWithoutNetwork,true)
+  assert.equal(signal?.aborted,true)
+  assert.match((await result).message,/foutrapport blijft open/)
+  assert.equal(paths.length,environment==='main'?1:2)
+ })
+}

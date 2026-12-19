@@ -115,8 +115,11 @@ async function errorReport(db:SupabaseClient,token:string,request:Request,env:Bu
   if(secret!==null&&typeof secret!=="string")throw new IncidentReleaseReadError()
   return typeof secret==="string"&&secret?secret:undefined
  },env,env.SUPABASE_URL)
- const reader=makerPublicRepositoryReader(resolved.credential,!resolved.managed)
- const release=await readIncidentDeploymentEvidence("main",path=>reader.read(path))
+ let reader:ReturnType<typeof makerPublicRepositoryReader>|undefined
+ const release=await readIncidentDeploymentEvidence("main",(path,signal)=>{
+  reader??=makerPublicRepositoryReader(resolved.credential,!resolved.managed,null,signal)
+  return reader.read(path)
+ },request.signal)
  const evidence=evaluateReleaseEvidence({
   environment:"main",sha:input.sha,report,...release
  })

@@ -99,8 +99,12 @@ export async function makerGithubRead(path:string,credential?:string,signal=Abor
  * Optional public reads only, on the one configured public repository.
  * Never use this wrapper from mutation or connection-validation code.
  */
-export function makerPublicRepositoryReader(credential?:string,allowFallback=true,failure:unknown=null){
- return publicGodRepositoryReader(credential,async (path,key)=>{if(failure)throw failure;return makerGithubRead(path,key)},
+export function makerPublicRepositoryReader(credential?:string,allowFallback=true,failure:unknown=null,signal?:AbortSignal){
+ return publicGodRepositoryReader(credential,async (path,key)=>{
+  signal?.throwIfAborted()
+  if(failure)throw failure
+  return makerGithubRead(path,key,signal)
+ },
   error=>allowFallback&&canReadPublicRepository(error))
 }
 type Tree={sha:string;truncated?:boolean;tree:Array<{path:string;type:string;mode:string;sha:string;size?:number}>}

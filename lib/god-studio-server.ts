@@ -69,8 +69,12 @@ export function studioManagedGitHubEnv():ManagedGodGitHubBindings {
   }
 }
 
-export function studioPublicRepositoryReader(credential?: string,allowFallback=true,failure:unknown=null) {
-  const reader = publicGodRepositoryReader(credential, async (path, key) => {if(failure)throw failure;return github<unknown>(path,key)},
+export function studioPublicRepositoryReader(credential?: string,allowFallback=true,failure:unknown=null,signal?:AbortSignal) {
+  const reader = publicGodRepositoryReader(credential, async (path, key) => {
+    signal?.throwIfAborted()
+    if(failure)throw failure
+    return github<unknown>(path,key,'GET',undefined,signal)
+  },
     error=>allowFallback&&canReadPublicRepository(error))
   return {
     get degraded() { return reader.degraded },

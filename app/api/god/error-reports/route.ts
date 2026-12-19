@@ -57,8 +57,11 @@ export async function POST(request:Request){
       if(secret!==null&&typeof secret!=='string')throw new IncidentReleaseReadError()
       return typeof secret==='string'&&secret?secret:undefined
     },studioManagedGitHubEnv(),process.env.NEXT_PUBLIC_SUPABASE_URL)
-    const reader=studioPublicRepositoryReader(resolved.credential,!resolved.managed)
-    const release=await readIncidentDeploymentEvidence(environment,path=>reader.read(path))
+    let reader:ReturnType<typeof studioPublicRepositoryReader>|undefined
+    const release=await readIncidentDeploymentEvidence(environment,(path,signal)=>{
+      reader??=studioPublicRepositoryReader(resolved.credential,!resolved.managed,null,signal)
+      return reader.read(path)
+    },request.signal)
     const evidence=evaluateReleaseEvidence({environment,sha:body.sha,report,...release})
     if(!evidence.ok)throw new StudioError(evidence.reason,409)
     const closure=await confirmMakerClosure(request.signal,()=>context.client.rpc('upt_god_error_report_resolve_verified',{
