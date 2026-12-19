@@ -7,7 +7,6 @@ import {z} from "zod"
 import {godLogRpc,GodLogReadError,parseGodLogSections,requireGodLogCredential} from "../../../lib/god-log-snapshot.ts"
 import {GOD_SESSION_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
 import {readGodObservabilityReply} from "../../../lib/god-observability-log-read.ts"
-import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 
 export type MakerObservabilityPath="/api/god/logs"|"/api/god/platform-logs"|"/api/god/cloudflare-logs"
@@ -55,46 +54,15 @@ async function auth(db:Db,request:Request,cookies:string):Promise<string>{
  return token
 }
 // Fixed URLs only, no browser-chosen project names, service keys or SQL.
-async function jsonBounded(response:Response,max=1_000_000):Promise<unknown>{
- if(response.headers.get("content-length")&&
-    Number(response.headers.get("content-length"))>max)
-  throw new StudioError("De externe logs hebben een onverwacht formaat.",502)
- const reader=response.body?.getReader()
- if(!reader)throw new StudioError("De externe logs hebben een onverwacht formaat.",502)
- let bytes=0
- const chunks:Uint8Array[]=[]
- try{
-  for(;;){
-   const {done,value}=await reader.read()
-   if(done)break
-   bytes+=value.byteLength
-   if(bytes>max){
-    await reader.cancel().catch(()=>{})
-    throw new StudioError("De externe logs hebben een onverwacht formaat.",502)
-   }
-   chunks.push(value)
-  }
- }finally{reader.releaseLock()}
- const merged=new Uint8Array(bytes)
- let at=0
- for(const chunk of chunks){merged.set(chunk,at);at+=chunk.byteLength}
- try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(merged))}
- catch{throw new StudioError("De externe logs hebben een onverwacht formaat.",502)}
-}
 async function managementQuery(secret:string,project:string,query:string,parent:AbortSignal){
- return withRequestDeadline(10_000,async signal=>{
-  const response=await fetch("https://api.supabase.com/v1/projects/"+project+"/database/query",{
-   method:"POST",headers:{Authorization:"Bearer "+secret,"Content-Type":"application/json"},
-   body:JSON.stringify({query,read_only:true}),cache:"no-store",redirect:"manual",signal
-  })
-  if(!response.ok)throw new StudioError("De geselecteerde omgeving kan haar logs niet delen. Controleer de Supabase Management-koppeling.",503)
-  const rows=await jsonBounded(response)
-  if(!Array.isArray(rows))throw new StudioError("De externe logs hebben een onverwacht formaat.",502)
-  return rows
- },parent).catch(error=>{
-  if(error instanceof StudioError)throw error
-  throw new GodLogReadError("De logfunctie van deze omgeving is nog niet beschikbaar.",503)
- })
+ const reply=await readGodObservabilityReply("https://api.supabase.com/v1/projects/"+project+"/database/query",{
+  method:"POST",headers:{Authorization:"Bearer "+secret,"Content-Type":"application/json"},
+  body:JSON.stringify({query,read_only:true}),
+ },parent,10_000)
+ if(reply.kind==="unavailable")throw new GodLogReadError("De logfunctie van deze omgeving is nog niet beschikbaar.",503)
+ if(reply.kind==="http")throw new StudioError("De geselecteerde omgeving kan haar logs niet delen. Controleer de Supabase Management-koppeling.",503)
+ if(reply.kind!=="data"||!Array.isArray(reply.data))throw new StudioError("De externe logs hebben een onverwacht formaat.",502)
+ return reply.data
 }
 async function logs(db:Db,token:string,request:Request,env:MakerObservabilityEnv){
  const input=logsInput.parse(Object.fromEntries(new URL(request.url).searchParams))

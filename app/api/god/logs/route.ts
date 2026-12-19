@@ -1,7 +1,7 @@
 import {z} from 'zod'
 import {godLogRpc,GodLogReadError,parseGodLogSections,requireGodLogCredential} from '@/lib/god-log-snapshot'
 import {authorizeStudio,StudioError,studioFailure,studioResponse} from '@/lib/god-studio-server'
-import {godBoundedJson} from '@/lib/god-github-read'
+import {readGodObservabilityReply} from '@/lib/god-observability-log-read'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {GOD_ENVIRONMENTS,currentGodEnvironment} from '@/lib/god-mode-environments'
 
@@ -12,21 +12,15 @@ const schema=z.object({
 })
 
 async function queryManagement(credential:string,project:string,query:string,request:AbortSignal):Promise<unknown[]>{
- return withRequestDeadline(10000,async signal=>{
-  const response=await fetch('https://api.supabase.com/v1/projects/'+project+'/database/query',{
-   method:'POST',
-   headers:{'Authorization':'Bearer '+credential,'Content-Type':'application/json'},
-   body:JSON.stringify({query,read_only:true}),
-   cache:'no-store',redirect:'manual',signal,
-  })
-  if(!response.ok)throw new StudioError('De geselecteerde omgeving kan haar logs niet delen. Controleer de Supabase Management-koppeling.',503)
-  const payload=await godBoundedJson(response,1_000_000).catch(()=>null)
-  if(!Array.isArray(payload))throw new StudioError('De externe logs hebben een onverwacht formaat.',502)
-  return payload
- },request).catch(error=>{
-  if(error instanceof StudioError)throw error
-  throw new GodLogReadError('De logfunctie van deze omgeving is nog niet beschikbaar.',503)
- })
+ const reply=await readGodObservabilityReply('https://api.supabase.com/v1/projects/'+project+'/database/query',{
+  method:'POST',
+  headers:{'Authorization':'Bearer '+credential,'Content-Type':'application/json'},
+  body:JSON.stringify({query,read_only:true}),
+ },request,10_000)
+ if(reply.kind==='unavailable')throw new GodLogReadError('De logfunctie van deze omgeving is nog niet beschikbaar.',503)
+ if(reply.kind==='http')throw new StudioError('De geselecteerde omgeving kan haar logs niet delen. Controleer de Supabase Management-koppeling.',503)
+ if(reply.kind!=='data'||!Array.isArray(reply.data))throw new StudioError('De externe logs hebben een onverwacht formaat.',502)
+ return reply.data
 }
 
 export async function GET(request:Request){

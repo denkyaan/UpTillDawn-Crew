@@ -313,3 +313,23 @@ test('Main platform logs distinguish a failed credential lookup from a confirmed
  assert.equal(absent.status,428)
  assert.equal(fetch.mock.callCount(),0)
 })
+
+test('native cross-environment logs release all unfinished response bodies on navigation',async t=>{
+ const parent=new AbortController(),start=Promise.withResolvers(),streams=[]
+ let reads=0,cancels=0
+ const f=fixture({secret:'fixture-management-key'})
+ const provider=t.mock.method(globalThis,'fetch',async()=>new Response(new ReadableStream({
+  start(controller){streams.push(controller)},pull(){if(++reads===3)start.resolve()},cancel(){cancels++},
+ },{highWaterMark:0})))
+ const req=new Request(request('/api/god/logs?environment=production'),{signal:parent.signal})
+ const pending=makerObservabilityResponse(f.db,req,cookie,env,'/api/god/logs')
+ await start.promise
+ parent.abort()
+ const result=await pending
+ try{
+  assert.equal(result.status,503)
+  assert.equal((await result.json()).logs,undefined)
+  assert.equal(provider.mock.callCount(),3)
+  assert.equal(cancels,3,'each started response body must be released')
+ }finally{if(cancels===0)for(const stream of streams)stream.close()}
+})

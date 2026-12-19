@@ -123,3 +123,21 @@ test('read-only signalled log requests stop on deadline or cancellation with no 
  await assert.rejects(godLogRpc(controller.signal,()=>assert.fail('read after cancellation')),GodLogReadError)
  assert.throws(()=>requireGodLogCredential(ok(' ')),error=>error.status===428)
 })
+
+test('original cross-environment logs release all unfinished response bodies on navigation',async t=>{
+ const parent=new AbortController(),start=Promise.withResolvers(),streams=[]
+ let reads=0,cancels=0
+ const f=fixture(t,{rows:()=>new Response(new ReadableStream({
+  start(controller){streams.push(controller)},pull(){if(++reads===3)start.resolve()},cancel(){cancels++},
+ },{highWaterMark:0}))})
+ const pending=GET(new Request(base+'?environment=production&limit=2',{signal:parent.signal}))
+ await start.promise
+ parent.abort()
+ const result=await pending
+ try{
+  assert.equal(result.status,503)
+  assert.equal((await result.json()).logs,undefined)
+  assert.equal(f.upstream.length,3)
+  assert.equal(cancels,3,'each started response body must be released')
+ }finally{if(cancels===0)for(const stream of streams)stream.close()}
+})
