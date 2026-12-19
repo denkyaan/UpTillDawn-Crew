@@ -18,6 +18,12 @@ export async function POST(request: NextRequest) {
   // Keep the full SDK cookie updates, including deletions and attributes,
   // so both response implementations forward the same final session state.
   const sessionCookies = new Map<string,{name:string;value:string;options:CookieOptions}>()
+  const discardNewSession = () => {
+    // Keep only explicit SDK deletions, never a newly staged session.
+    for (const [key,cookie] of sessionCookies) {
+      if (cookie.value!==''||cookie.options.maxAge!==0) sessionCookies.delete(key)
+    }
+  }
   const redirectWithSession = (url: URL) => {
     const response = NextResponse.redirect(url, 303)
     for (const {name,value,options} of sessionCookies.values()) response.cookies.set(name,value,options)
@@ -70,6 +76,12 @@ export async function POST(request: NextRequest) {
       },
     },
   ) as Awaited<ReturnType<typeof createClient>>
+  async function signOutDeniedSession(){
+    // The pinned SDK cannot take a signal for sign-out. Do not retain a
+    // session on timeout or on a resolved response without cookie deletion.
+    try { await withRequestDeadline(2500, () => supabase.auth.signOut(), request.signal) }
+    finally { discardNewSession() }
+  }
   const ip = request.headers.get('cf-connecting-ip')
     || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
     || request.headers.get('x-real-ip')
@@ -110,6 +122,7 @@ export async function POST(request: NextRequest) {
   enterPhase('password_auth')
   const { data, error } = await withRequestDeadline(8_000, () => supabase.auth.signInWithPassword({ email, password }), request.signal)
   if (error || !data.user) {
+    discardNewSession()
     enterPhase('failure_notification')
     await notify('failure', 'invalid_credentials')
     return redirectWithSession(loginUrl(request, 'Foute logingegevens of u heeft geen toegang tot deze rol.'))
@@ -129,7 +142,7 @@ export async function POST(request: NextRequest) {
   if (!hasAdminAccess) {
     enterPhase('denied_notification')
     await notify('denied', 'wrong_portal')
-    await supabase.auth.signOut()
+    await signOutDeniedSession()
     return redirectWithSession(loginUrl(request, 'Foute logingegevens of u heeft geen toegang tot deze rol.'))
   }
 
@@ -140,7 +153,7 @@ export async function POST(request: NextRequest) {
   if (roleModeError || roleMode !== 'admin') {
     enterPhase('role_mode_notification')
     await notify('denied', 'role_mode_error')
-    await supabase.auth.signOut()
+    await signOutDeniedSession()
     return redirectWithSession(loginUrl(request, 'De beheerdermodus kon niet worden geactiveerd.'))
   }
 
@@ -175,11 +188,7 @@ export async function POST(request: NextRequest) {
   console.info('[admin-login] completed', { durationMs: Date.now() - startedAt, destination: isOwner === true ? 'maker' : 'admin' })
   return redirectWithSession(destination)
   } catch {
-    // Never return a newly staged session after the admin flow failed.
-    // Preserve explicit SDK logout deletions, if any were already staged.
-    for(const [key,cookie] of sessionCookies){
-      if(cookie.value!==''||cookie.options.maxAge!==0)sessionCookies.delete(key)
-    }
+    discardNewSession()
     // Transport errors may contain credentials, identifiers or raw service replies.
     console.error('[admin-login] unhandled failure', {
       phase,

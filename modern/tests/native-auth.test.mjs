@@ -370,9 +370,12 @@ test('native Admin login distinguishes a verified role, missing access and an un
    user:{id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}},
   })
   assert.equal(req.headers.get('authorization'),'Bearer '+jwt)
-  if(url.pathname==='/auth/v1/logout')return new Response(null,{status:204})
+  if(url.pathname==='/auth/v1/logout'){
+   if(outcome==='denied-logout-unavailable')return Response.json({message:'fixture logout refused'},{status:422})
+   return new Response(null,{status:204})
+  }
   if(url.pathname.endsWith('/upt_current_profile'))return Response.json([{
-   id:uid,approved:true,role:outcome==='denied'||outcome==='maker'?'staff':'admin',
+   id:uid,approved:true,role:outcome.startsWith('denied')||outcome==='maker'?'staff':'admin',
   }])
   if(url.pathname.endsWith('/upt_current_is_owner'))return Response.json(outcome==='maker')
   if(url.pathname.endsWith('/upt_set_admin_role_mode'))return Response.json(outcome==='unconfirmed'?'staff':'admin')
@@ -383,6 +386,7 @@ test('native Admin login distinguishes a verified role, missing access and an un
   ['admin','/admin','GESLAAGD','login_success'],
   ['maker','/maker-mode','GESLAAGD','login_success'],
   ['denied','/login/admin','GEWEIGERD','wrong_portal'],
+  ['denied-logout-unavailable','/login/admin','GEWEIGERD','wrong_portal'],
   ['unconfirmed','/login/admin','GEWEIGERD','role_mode_error'],
  ]){
   outcome=name
@@ -399,7 +403,8 @@ test('native Admin login distinguishes a verified role, missing access and an un
   assert.equal(seen.some(route=>route.endsWith('/upt_admin_login_success')),path!=='/login/admin')
   assert.equal(seen.includes('/auth/v1/logout'),path==='/login/admin')
   const cookies=result.headers.getSetCookie().filter(cookie=>cookie.startsWith('sb-'))
-  assert.ok(cookies.length>0)
+  if(name==='denied-logout-unavailable')assert.ok(cookies.every(cookie=>/^sb-[^=]+=;/.test(cookie)&&cookie.includes('Max-Age=0')))
+  else assert.ok(cookies.length>0)
   assert.ok(cookies.every(cookie=>cookie.includes('Path=/')))
   if(path==='/login/admin')assert.ok(cookies.every(cookie=>/^sb-[^=]+=;/.test(cookie)&&cookie.includes('Max-Age=0')))
   else assert.ok(cookies.some(cookie=>cookie.includes('Max-Age=')&&!cookie.includes('Max-Age=0')))

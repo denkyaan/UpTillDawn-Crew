@@ -19,7 +19,7 @@ const {POST}=await import(source).finally(()=>hook.deregister())
 
 const origin='https://crew.fixture.invalid'
 async function attempt({input={email:'  Fixture@Example.invalid ',password:'isolated-fixture'},
- headers={},auth=true,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,crash=false,multipart=false,cookieHydration=false,body:providedBody,signal,holdAt,hold}={}){
+ headers={},auth=true,authError=false,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,crash=false,multipart=false,cookieHydration=false,body:providedBody,signal,holdAt,hold,logoutResponse}={}){
  const previousInfo=console.info,previousError=console.error
  const errors=[]
  console.info=()=>{};console.error=(...args)=>errors.push(args)
@@ -35,10 +35,11 @@ async function attempt({input={email:'  Fixture@Example.invalid ',password:'isol
       if(crash===true)throw Error('private fixture error')
       if(holdAt==='login')await hold()
       if(auth)cookies.setAll([{name:'sb-qa-auth-token',value:'fixture-session',options:{path:'/',httpOnly:true,secure:true}}])
-      return {data:{user:auth?{id:'fixture-user'}:null},error:auth?null:{message:'fixture denied'}}
+      return {data:{user:auth?{id:'fixture-user'}:null},error:auth&&!authError?null:{message:'fixture denied'}}
      },
      async signOut(){
       calls.push(['logout'])
+      if(logoutResponse&&await logoutResponse()==='denied')return {error:Error('fixture logout not confirmed')}
       cookies.setAll([{name:'sb-qa-auth-token',value:'',options:{path:'/',maxAge:0}}])
       if(crash==='logout')throw Error('private logout transport detail')
      }
@@ -172,6 +173,43 @@ test('an interrupted logout preserves an already-staged cookie deletion',async()
  assert.equal(outage.cookie?.maxAge,0)
  assert.equal(outage.errors[0][1].phase,'denied_notification')
  assert.doesNotMatch(JSON.stringify(outage.errors),/private logout transport detail/)
+})
+
+test('a stalled logout after denied Admin access releases the login without returning a staged session',async t=>{
+ for(const refusal of [{role:'staff'},{roleMode:'staff'}]){
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  t.mock.timers.enable({apis:['setTimeout']})
+  let result
+  const request=attempt({...refusal,logoutResponse:()=>{started.resolve();return release.promise}})
+   .then(value=>{result=value})
+  try{
+   await started.promise
+   t.mock.timers.tick(2500)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.ok(result,'login must settle before the delayed logout returns')
+   assert.equal(result.location.pathname,'/login/admin')
+   assert.equal(result.cookie,undefined)
+   assert.equal(result.calls.filter(([key])=>key==='logout').length,1)
+   assert.equal(result.calls.filter(([key])=>key==='notice').length,1)
+  }finally{release.resolve();await request;t.mock.timers.reset()}
+ }
+})
+
+test('a refused logout receipt cannot retain a newly staged session after denied Admin access',async()=>{
+ for(const refusal of [{role:'staff'},{roleMode:'staff'}]){
+  const result=await attempt({...refusal,logoutResponse:async()=>'denied'})
+  assert.equal(result.location.pathname,'/login/admin')
+  assert.equal(result.cookie,undefined)
+  assert.equal(result.calls.filter(([key])=>key==='logout').length,1)
+  assert.equal(result.calls.some(([key])=>key==='upt_admin_login_success'),false)
+ }
+})
+
+test('an inconsistent failed password receipt forwards no staged session and checks no roles',async()=>{
+ const result=await attempt({authError:true})
+ assert.equal(result.location.pathname,'/login/admin')
+ assert.equal(result.cookie,undefined)
+ assert.deepEqual(result.calls.map(([key])=>key),['client','login','notice'])
 })
 
 test('Original admin login still returns to God Mode when the success audit does not answer',async t=>{

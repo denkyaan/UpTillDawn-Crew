@@ -324,6 +324,12 @@ function loginUrl(request, error) {
 }
 async function POST(request) {
   const sessionCookies = /* @__PURE__ */ new Map();
+  const discardNewSession = () => {
+    for (const [key, cookie] of sessionCookies) {
+      if (cookie.value !== "" || cookie.options.maxAge !== 0)
+        sessionCookies.delete(key);
+    }
+  };
   const redirectWithSession = (url) => {
     const response = NextResponse.redirect(url, 303);
     for (const { name, value, options } of sessionCookies.values())
@@ -372,6 +378,13 @@ async function POST(request) {
         }
       }
     });
+    async function signOutDeniedSession() {
+      try {
+        await withRequestDeadline(2500, () => supabase.auth.signOut(), request.signal);
+      } finally {
+        discardNewSession();
+      }
+    }
     const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || null;
     const approximateLocation = [
       request.headers.get("cf-ipcity"),
@@ -404,6 +417,7 @@ async function POST(request) {
     enterPhase("password_auth");
     const { data, error } = await withRequestDeadline(8e3, () => supabase.auth.signInWithPassword({ email, password }), request.signal);
     if (error || !data.user) {
+      discardNewSession();
       enterPhase("failure_notification");
       await notify("failure", "invalid_credentials");
       return redirectWithSession(loginUrl(request, "Foute logingegevens of u heeft geen toegang tot deze rol."));
@@ -418,7 +432,7 @@ async function POST(request) {
     if (!hasAdminAccess) {
       enterPhase("denied_notification");
       await notify("denied", "wrong_portal");
-      await supabase.auth.signOut();
+      await signOutDeniedSession();
       return redirectWithSession(loginUrl(request, "Foute logingegevens of u heeft geen toegang tot deze rol."));
     }
     enterPhase("role_mode");
@@ -426,7 +440,7 @@ async function POST(request) {
     if (roleModeError || roleMode !== "admin") {
       enterPhase("role_mode_notification");
       await notify("denied", "role_mode_error");
-      await supabase.auth.signOut();
+      await signOutDeniedSession();
       return redirectWithSession(loginUrl(request, "De beheerdermodus kon niet worden geactiveerd."));
     }
     enterPhase("success_audit");
@@ -453,10 +467,7 @@ async function POST(request) {
     console.info("[admin-login] completed", { durationMs: Date.now() - startedAt, destination: isOwner === true ? "maker" : "admin" });
     return redirectWithSession(destination);
   } catch {
-    for (const [key, cookie] of sessionCookies) {
-      if (cookie.value !== "" || cookie.options.maxAge !== 0)
-        sessionCookies.delete(key);
-    }
+    discardNewSession();
     console.error("[admin-login] unhandled failure", {
       phase,
       durationMs: Date.now() - startedAt
