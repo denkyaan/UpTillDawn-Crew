@@ -23,6 +23,14 @@ const saveErrorCopy={
  de:'Die Kassenänderung konnte nicht gespeichert werden.',
 } as const
 
+const saveUnconfirmedCopy={
+ nl:['De wijziging is niet bevestigd. Controleer eerst of ze al is opgeslagen.','Kassa opnieuw controleren'],
+ en:['The change was not confirmed. Check whether it was already saved.','Check register again'],
+ fr:['La modification n’est pas confirmée. Vérifiez si elle a déjà été enregistrée.','Vérifier de nouveau la caisse'],
+ de:['Die Änderung wurde nicht bestätigt. Prüfe zuerst, ob sie bereits gespeichert wurde.','Kasse erneut prüfen'],
+} as const
+const registerWriteDeadline=15000
+
 const checkoutCopy={
  nl:['Tokens','Verkopen inschakelen','Verkopen uitschakelen','Verkopen staan aan. Personeel gebruikt de kassa tijdens een actieve dienst.','Verkopen staan uit.','Sla eerst het tarief voor de bonnetjes op.','Voeg eerst minstens één tegel toe.'],
  en:['Tokens','Enable sales','Disable sales','Sales are enabled. Staff use the register during an active shift.','Sales are disabled.','Save the paper voucher tariff first.','Add at least one tile first.'],
@@ -38,7 +46,7 @@ type RpcName='upt_own_register_admin_snapshot'|'upt_own_register_admin_photos'|'
  'upt_register_layout_library_list'|'upt_register_layout_event_assign'|'upt_register_layout_event_change_pending'|'upt_register_layout_event_status'|'upt_register_layout_event_recheck'
 type RpcArgs=Record<string,string|string[]|number|boolean|null>
 
-type RpcResponse={data:unknown;error:unknown}
+type RpcResponse={data:unknown;error:unknown;status?:number}
 async function rpc(name:RpcName,args:RpcArgs,signal?:AbortSignal):Promise<RpcResponse>{
  // These narrow RPCs ship together with the private register migrations.
  const request=(createClient().rpc as unknown as (name:RpcName,args:RpcArgs)=>
@@ -251,13 +259,15 @@ export function LiveRegisterCatalog(props:CatalogProps){
 
 function EventRegisterCatalog({event,initialWorkplace,locale,workspace='administration'}:CatalogProps){
  const [workplace,setWorkplace]=useState(initialWorkplace??'')
- const [state,setState]=useState<{workplace:string;result?:Awaited<ReturnType<typeof load>>;failed?:boolean}|null>(null)
+ const [state,setState]=useState<{workplace:string;result?:Awaited<ReturnType<typeof load>>;failed?:boolean;unconfirmed?:boolean}|null>(null)
  const [choices,setChoices]=useState<{event:string;workplaces:Snapshot['workplaces']}|null>(null)
  const [refresh,setRefresh]=useState(0)
  const [pending,setPending]=useState(false)
  const [saveError,setSaveError]=useState(false)
  const [photoRetrying,setPhotoRetrying]=useState(false)
  const busy=useRef(false)
+ const writeScope=useRef<AbortController|null>(null)
+ useEffect(()=>{const scope=new AbortController();writeScope.current=scope;return()=>scope.abort()},[])
  const photoRetry=useRef(false)
  const refreshCopied=useCallback(()=>setRefresh(i=>i+1),[])
  const [title,stationLabel,choose,loading,failed,retry,unconfigured,eventpay,bar,merch,setup,dormant]=messages[locale]
@@ -277,6 +287,7 @@ function EventRegisterCatalog({event,initialWorkplace,locale,workspace='administ
  // A failed catalogue read says nothing about the known workplace choices.
  const options=choices?.event===event?choices.workplaces:[]
  const loadFailed=Boolean(state?.workplace===workplace&&state.failed)
+ const unconfirmed=Boolean(state?.workplace===workplace&&state.unconfirmed)
  const current=Boolean(workplace&&result)
  const station=result?.snapshot.station
  const scope={p_event:event,p_workplace:workplace}
@@ -300,19 +311,29 @@ function EventRegisterCatalog({event,initialWorkplace,locale,workspace='administ
  }
 
  async function mutate(name:RpcName,args:RpcArgs){
-  if(busy.current||loadFailed||!result)return false
+  const parent=writeScope.current?.signal
+  if(!parent||parent.aborted||busy.current||loadFailed||!result)return false
   busy.current=true;setPending(true);setSaveError(false)
+  const requireCheck=()=>{
+   if(!parent.aborted)setState({workplace,result,failed:true,unconfirmed:true})
+   return false
+  }
   try{
-   const response=await rpc(name,args)
-   if(response.error){setSaveError(true);return false}
+   const response=await withRequestDeadline(registerWriteDeadline,signal=>rpc(name,args,signal),parent)
+   parent.throwIfAborted()
+   if(response.error){
+    if(response.status===0||(typeof response.status==='number'&&response.status>=500))return requireCheck()
+    setSaveError(true);return false
+   }
    try{
-    const next=await load(event,workplace)
+    const next=await load(event,workplace,parent)
+    parent.throwIfAborted()
     setChoices({event,workplaces:next.snapshot.workplaces})
     setState({workplace,result:next})
-   }catch{setState(previous=>previous?.workplace===workplace?{...previous,failed:true}:{workplace,failed:true})}
-   return true
-  }catch{setSaveError(true);return false}
-  finally{busy.current=false;setPending(false)}
+   }catch{if(!parent.aborted)setState({workplace,result,failed:true})}
+   return !parent.aborted
+  }catch{return requireCheck()}
+  finally{busy.current=false;if(!parent.aborted)setPending(false)}
  }
 
  return <section className="space-y-3 rounded-2xl border p-4" aria-label={title} data-live-register-catalog>
@@ -322,7 +343,8 @@ function EventRegisterCatalog({event,initialWorkplace,locale,workspace='administ
     {options.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
    </select></label>
    {loadFailed?
-    <div role="alert">{failed} <button type="button" onClick={()=>setRefresh(i=>i+1)}>{retry}</button></div>:
+    <div role="alert">{unconfirmed?saveUnconfirmedCopy[locale][0]:failed}{' '}
+     <button type="button" onClick={()=>setRefresh(i=>i+1)}>{unconfirmed?saveUnconfirmedCopy[locale][1]:retry}</button></div>:
     !result&&<p role="status">{loading}</p>}
    {saveError&&<p role="alert">{saveErrorCopy[locale]}</p>}
    {!loadFailed&&result?.snapshot.mode==='eventpay'&&<p>{eventpay}</p>}

@@ -285,5 +285,46 @@ try{
    console.log('PASS event layout timeout and read-only recovery',locale,isMobile?'mobile':'desktop')
   }finally{await page.close()}
  }
+ for(const [locale,saveLabel,fieldLabel,checkLabel] of [
+  ['nl','Opslaan','Naam','Kassa opnieuw controleren'],
+  ['en','Save','Name','Check register again'],
+  ['fr','Enregistrer','Nom','Vérifier de nouveau la caisse'],
+  ['de','Speichern','Name','Kasse erneut prüfen'],
+ ])for(const isMobile of [false,true]){
+  const uncertain=await browser.newPage({viewport:{width:isMobile?390:1280,height:850},isMobile,hasTouch:isMobile})
+  try{
+   await uncertain.clock.install()
+   await uncertain.goto(url+'?locale='+locale+'&workspace='+(isMobile?'admin':'administration'))
+   const grid=uncertain.locator('[data-admin-register-grid]')
+   const edit=grid.getByRole('button',{name:rows.bar.find(t=>t.id==='cola').name,exact:true})
+   const click=button=>isMobile?button.tap():button.click()
+   await click(edit)
+   const name=uncertain.getByLabel(fieldLabel,{exact:true})
+   const savedName='Cola '+locale+' '+(isMobile?'mobile':'desktop')
+   await name.fill(savedName)
+   const save='**/rpc/upt_own_register_admin_save_tile'
+   const previous=writes.length
+   let received
+   const accepted=new Promise(resolve=>{received=resolve})
+   await uncertain.route(save,async route=>{
+    const response=await route.fetch()
+    assert.equal((await response.json()).error,null)
+    await response.dispose()
+    received()
+   })
+   await click(uncertain.getByRole('button',{name:saveLabel,exact:true}))
+   await accepted
+   await uncertain.clock.fastForward(16000)
+   const check=uncertain.getByRole('button',{name:checkLabel,exact:true})
+   await check.waitFor({timeout:3000})
+   assert.equal(await grid.isVisible(),false)
+   await uncertain.unroute(save)
+   await click(check)
+   await grid.getByRole('button',{name:savedName,exact:true}).waitFor()
+   assert.equal(await name.inputValue(),savedName)
+   assert.equal(writes.length,previous+1,'checking the catalogue must not replay the saved tile')
+   console.log('PASS live tile save timeout and read-only recovery',locale,isMobile?'mobile':'desktop')
+  }finally{await uncertain.close()}
+ }
  console.log('Actual Administration editor component: desktop edit/photo/colour and Bar/Merch add; mobile long-press reorder, pending-to-copied named layout with focus refresh preserving active tile draft; no checkout, signed RPC fixture only.')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
