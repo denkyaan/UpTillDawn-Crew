@@ -54,23 +54,33 @@ export async function nativeMakerOverviewResponse(
  db:Db,token:string,request:Request,env:ManagedGodGitHubBindings&{SUPABASE_URL:string}
 ):Promise<Response>{
  const target:Target=new URL(request.url).searchParams.get("environment")==="production"?"production":"main"
- const database=godOverviewOptionalRead(()=>db.rpc("upt_god_database_secret",{p_token:token})).then(godOverviewDatabaseCredential)
+ const cancelled=()=>Response.json({error:"Overzicht tijdelijk niet beschikbaar."},{status:503,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}})
+ const signal=request.signal
+ const database=godOverviewOptionalRead(()=>{
+  const query=db.rpc("upt_god_database_secret",{p_token:token})
+  return query.retry?.(false)??query
+ },4500,signal).then(godOverviewDatabaseCredential)
  const reportsRead=target==="main"
-  ?godOverviewOptionalRead(()=>db.rpc("upt_god_error_reports",{p_token:token,p_limit:GOD_OVERVIEW_REPORT_LIMIT}))
+  ?godOverviewOptionalRead(()=>{
+   const query=db.rpc("upt_god_error_reports",{p_token:token,p_limit:GOD_OVERVIEW_REPORT_LIMIT})
+   return query.retry?.(false)??query
+  },4500,signal)
   :database.then(credential=>credential?prodErrors(credential):null).catch(()=>null)
  const schemaRead=target==="production"
   ?database.then(credential=>credential?prodSchema(credential):null).catch(()=>null):null
  const resolved=await godOverviewReadCredential(()=>godOverviewSavedGitHubRead(
   ()=>db.rpc("upt_god_repository_secret",{p_token:token}),request.signal
  ),env,env.SUPABASE_URL)
+ if(signal.aborted)return cancelled()
  const config=workflows[target]
- const github=makerPublicRepositoryReader(resolved.credential,!resolved.managed,resolved.failure)
+ const github=makerPublicRepositoryReader(resolved.credential,!resolved.managed,resolved.failure,signal)
  const [headResult,ciResult,deployResult,reportResult,schemaResult,databaseResult]=await Promise.allSettled([
   github.read("/git/ref/heads/main"),
   loadRuns(config.ci,github),
   loadRuns(config.deploy,github),
   reportsRead,schemaRead,database,
  ])
+ if(signal.aborted)return cancelled()
  const dbCredential=databaseResult.status==="fulfilled"?databaseResult.value:undefined
  const candidate=headResult.status==="fulfilled"?headResult.value as {object?:{sha?:string}}:null
  const mainHead=typeof candidate?.object?.sha==="string"&&/^[0-9a-f]{40}$/.test(candidate.object.sha)?candidate.object.sha:null
@@ -78,6 +88,7 @@ export async function nativeMakerOverviewResponse(
  const deployRuns=deployResult.status==="fulfilled"?deployResult.value:null
  const latestCi=newest(ciRuns,config.ciEvent)
  const actualMain=target==="main"?await inspectMainPublications(deployRuns,path=>github.read(path)):null
+ if(signal.aborted)return cancelled()
  const latestDeploy=actualMain?actualMain.latest:newest(deployRuns,config.deployEvent)
  const lastSuccessfulDeploy=actualMain?actualMain.successful[0]??null:deployRuns?.filter(run=>run.event===config.deployEvent&&run.head_branch==='main'&&run.conclusion==='success').sort((a,b)=>b.id-a.id)[0]??null
  const relevantHead=target==="main"?mainHead:latestCi?.head_sha||lastSuccessfulDeploy?.head_sha||null

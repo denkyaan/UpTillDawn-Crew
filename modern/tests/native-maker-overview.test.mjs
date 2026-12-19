@@ -235,7 +235,8 @@ test("Malformed incident snapshots preserve other confirmed Maker checks without
  }finally{globalThis.fetch=original}
 })
 
-test("a stalled SQL connection or app-report read cannot hide verified GitHub status",async()=>{
+test("a stalled SQL connection or app-report read cannot hide verified GitHub status",{timeout:2000},async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
  const {seen,fake}=fakeGithubCalls(),original=globalThis.fetch
  globalThis.fetch=fake
  const signalByRpc=new Map(),githubStartedBeforeAbort=[]
@@ -252,12 +253,15 @@ test("a stalled SQL connection or app-report read cannot hide verified GitHub st
   }
   return rpc(name,args)
  }
- let timer
  try{
-  const result=await Promise.race([
-   Promise.all([get(f),get(f,"/api/god/overview?environment=production")]),
-   new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("optional reads blocked the Maker overview")),7000)}),
-  ])
+  const pending=Promise.all([get(f),get(f,"/api/god/overview?environment=production")])
+  for(let i=0;i<100&&seen.filter(call=>call.path.includes("/git/ref/heads/main")).length!==2;i++)await new Promise(setImmediate)
+  assert.equal(seen.filter(call=>call.path.includes("/git/ref/heads/main")).length,2)
+  t.mock.timers.tick(4499)
+  assert.equal(signalByRpc.get("upt_god_database_secret")?.aborted,false)
+  assert.equal(signalByRpc.get("upt_god_error_reports")?.aborted,false)
+  t.mock.timers.tick(1)
+  const result=await pending
   const [main,production]=await Promise.all(result.map(r=>r.json()))
   for(const body of [main,production]){
    assert.equal(body.mainHead,head)
@@ -274,7 +278,80 @@ test("a stalled SQL connection or app-report read cannot hide verified GitHub st
   assert.equal(signalByRpc.get("upt_god_error_reports")?.aborted,true)
   assert.deepEqual(githubStartedBeforeAbort,[true,true,true])
   assert.ok(seen.every(call=>!call.path.includes("api.supabase.com")))
- }finally{clearTimeout(timer);globalThis.fetch=original}
+ }finally{globalThis.fetch=original}
+})
+
+test("leaving Maker overview cancels report, SQL and GitHub reads without a second request",{timeout:2000},async t=>{
+ const f=fixture({ghKey:"private-gh-key"}),original=f.db.rpc
+ const expected=new Set(["upt_god_database_secret","upt_god_error_reports"])
+ const rpcSignals=[],githubSignals=[],ready=Promise.withResolvers()
+ const note=()=>{if(rpcSignals.length===2&&githubSignals.length===3)ready.resolve()}
+ f.db.rpc=(name,args)=>{
+  if(!expected.has(name))return original(name,args)
+  const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(signal){
+   rpcSignals.push(signal);note();return new Promise(()=>{})
+  }}
+  return query
+ }
+ t.mock.method(globalThis,"fetch",async(path,init)=>{
+  assert.equal(new URL(path).origin,"https://api.github.com")
+  assert.equal(init?.method??"GET","GET")
+  githubSignals.push(init.signal);note()
+  return new Promise(()=>{})
+ })
+ const ask=new AbortController()
+ const pending=nativeMakerStudioReadResponse(f.db,new Request(origin+"/api/god/overview",{signal:ask.signal}),cookie,{SUPABASE_URL:qa},"/api/god/overview")
+ await ready.promise
+ ask.abort()
+ const response=await pending
+ assert.equal(response.status,503)
+ assert.equal(response.headers.get("cache-control"),"no-store")
+ assert.equal(rpcSignals.length,2)
+ assert.equal(githubSignals.length,3)
+ assert.ok([...rpcSignals,...githubSignals].every(signal=>signal.aborted))
+})
+
+test("an abandoned overview cannot continue from a pending deployment verification",{timeout:2000},async t=>{
+ const f=fixture({ghKey:"private-gh-key"})
+ const {fake}=fakeGithubCalls(),started=Promise.withResolvers(),paths=[]
+ t.mock.method(globalThis,"fetch",async(path,init)=>{
+  const url=new URL(path)
+  assert.equal(url.origin,"https://api.github.com")
+  paths.push(url.pathname)
+  if(url.pathname.endsWith("/actions/runs/900/jobs")){
+   started.resolve(init.signal)
+   return new Promise(()=>{})
+  }
+  return fake(path,init)
+ })
+ const abort=new AbortController()
+ const pending=nativeMakerStudioReadResponse(f.db,new Request(origin+"/api/god/overview",{signal:abort.signal}),cookie,{SUPABASE_URL:qa},"/api/god/overview")
+ const signal=await started.promise
+ abort.abort()
+ const response=await pending
+ assert.equal(response.status,503)
+ assert.equal(signal.aborted,true)
+ assert.equal(paths.filter(path=>path.endsWith("/jobs")).length,1)
+})
+
+test("closing the overview during the saved credential read makes no GitHub request",{timeout:2000},async t=>{
+ const f=fixture(),rpc=f.db.rpc,started=Promise.withResolvers()
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_god_repository_secret")return rpc(name,args)
+  const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(signal){
+   started.resolve(signal);return new Promise(()=>{})
+  }}
+  return query
+ }
+ const fetch=t.mock.method(globalThis,"fetch",()=>{throw Error("unexpected provider read")})
+ const abort=new AbortController()
+ const pending=nativeMakerStudioReadResponse(f.db,new Request(origin+"/api/god/overview",{signal:abort.signal}),cookie,{SUPABASE_URL:qa},"/api/god/overview")
+ const signal=await started.promise
+ abort.abort()
+ const response=await pending
+ assert.equal(response.status,503)
+ assert.equal(signal.aborted,true)
+ assert.equal(fetch.mock.callCount(),0)
 })
 
 test("the overview preserves Error AI counts when the saved GitHub connection stalls",async t=>{
