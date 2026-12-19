@@ -655,9 +655,12 @@ app.get("/api/v1/session",async c=>{
  // No identity, token or response is shared across requests.
  const db=createClient(url,key,{global:{headers:{Authorization:"Bearer "+match[1]}},
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})
- const {data:rows,error,status}=await db.rpc("upt_current_session_context")
+ const receipt=await withRequestDeadline(3500,signal=>db.rpc("upt_current_session_context")
+  .retry(false).abortSignal(signal),c.req.raw.signal).catch(()=>null)
+ if(!receipt)return c.json({error:"identity_unavailable"},503)
+ const {data:rows,error,status}=receipt
  if(status===401)return c.json({error:"authentication_required"},401)
- if(error)return c.json({error:"identity_unavailable"},503)
+ if(error!==null)return c.json({error:"identity_unavailable"},503)
  const identity=parseIdentity(Array.isArray(rows)&&rows.length===1?rows[0]:null)
  if(!identity||!isActive(identity))return c.json({error:"access_denied"},403)
  return c.json({id:identity.id,role:identity.role,effectiveRole:identity.effective_role,owner:identity.is_owner})
@@ -680,10 +683,13 @@ async function scopedActor(c:{req:{header:(key:string)=>string|undefined};env:Bi
  if(claimsError||!claims?.claims?.sub)return {error:"authentication_required" as const,status:401 as const}
  const contextQuery=db.rpc("upt_current_session_context")
  const {data:context,error}=await (signal?contextQuery.retry(false).abortSignal(signal):contextQuery)
- if(error)return {error:"identity_unavailable" as const,status:503 as const}
- const identity=parseIdentity(Array.isArray(context)?context[0]:null)
- if(!identity||identity.id!==claims.claims.sub||!isActive(identity))
-  return {error:"access_denied" as const,status:403 as const}
+ if(error!==null||!Array.isArray(context)||context.length>1)
+  return {error:"identity_unavailable" as const,status:503 as const}
+ if(context.length===0)return {error:"access_denied" as const,status:403 as const}
+ const identity=parseIdentity(context[0])
+ if(!identity||identity.id!==claims.claims.sub)
+  return {error:"identity_unavailable" as const,status:503 as const}
+ if(!isActive(identity))return {error:"access_denied" as const,status:403 as const}
  return {db,identity}
 }
 const safeText=(value:unknown,max=180)=>typeof value==="string"?value.slice(0,max):null

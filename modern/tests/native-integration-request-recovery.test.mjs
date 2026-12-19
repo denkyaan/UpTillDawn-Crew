@@ -159,3 +159,36 @@ test('a configured scanner distinguishes real workplace refusal, unset configura
   assert.deepEqual(calls,['user','upt_current_session_context','upt_weeztix_scan_secrets'])
  }
 })
+
+test('entrance does not treat an inconsistent identity response as valid or an explicit refusal',async t=>{
+ let responseBody,calls=[]
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const request=new Request(input,init)
+  const url=new URL(request.url)
+  assert.equal(url.origin,database)
+  const name=url.pathname.split('/').at(-1)
+  calls.push(name)
+  if(name==='user')return Response.json({id:actor,app_metadata:{},user_metadata:{}})
+  if(name==='upt_current_session_context')return Response.json(responseBody)
+  if(name==='upt_weeztix_scan_secrets')return Response.json({configured:false})
+  throw Error('Unexpected non-fixture request')
+ })
+ const identity={id:actor,role:'staff',approved:true,account_blocked:false,is_owner:false}
+ for(const [sample,status,code] of [
+  [[identity,identity],503,'authorization_unavailable'],
+  [{single:identity},503,'authorization_unavailable'],
+  [[{...identity,approved:null}],503,'authorization_unavailable'],
+  [[],403,'forbidden'],
+  [[{...identity,account_blocked:true}],403,'forbidden'],
+ ]){
+  responseBody=sample
+  calls=[]
+  const result=await app.request(origin+'/api/v1/tickets/weeztix/scan',{method:'POST',headers:{
+   Authorization:'Bearer '+token,'Content-Type':'application/json',Origin:origin,
+  },body:JSON.stringify({eventId:'11111111-1111-4111-8111-111111111111',
+   workplaceId:'22222222-2222-4222-8222-222222222222',barcode:'FIXTURE_123456'})},env)
+  assert.equal(result.status,status)
+  assert.deepEqual(await result.json(),{ok:false,code})
+  assert.deepEqual(calls,['user','upt_current_session_context'])
+ }
+})

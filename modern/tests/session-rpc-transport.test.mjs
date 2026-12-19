@@ -47,3 +47,35 @@ test('session GET uses one bearer-authenticated PostgREST request and fails clos
   globalThis.fetch=originalFetch
  }
 })
+
+test('closing a signed session view cancels its single read rather than waiting or retrying',async t=>{
+ const database='https://session-storage.fixture.invalid'
+ const actor='0850a530-9d99-4311-8078-1a2c71db3e84'
+ const controller=new AbortController()
+ let ready,finish,calls=0
+ const started=new Promise(resolve=>{ready=resolve})
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const request=new Request(input,init)
+  assert.equal(request.url,database+'/rest/v1/rpc/upt_current_session_context')
+  assert.equal(request.headers.get('authorization'),'Bearer '+('session-fixture-'.repeat(4)))
+  calls++
+  return new Promise(resolve=>{finish=resolve;ready(request.signal)})
+ })
+ const pending=app.request('http://127.0.0.1:8787/api/v1/session',{
+  headers:{Authorization:'Bearer '+('session-fixture-'.repeat(4))},signal:controller.signal,
+ },{SUPABASE_URL:database,SUPABASE_ANON_KEY:'synthetic'})
+ const readSignal=await started
+ controller.abort()
+ const response=await Promise.race([pending,new Promise(resolve=>setTimeout(()=>resolve(null),300))])
+ try{
+  assert.ok(response,'closing the view must release the unresolved session read')
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{error:'identity_unavailable'})
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.equal(readSignal.aborted,true)
+ }finally{
+  finish(Response.json([{id:actor,role:'staff',approved:true,account_blocked:false,is_owner:false}]))
+  await pending
+ }
+ assert.equal(calls,1)
+})
