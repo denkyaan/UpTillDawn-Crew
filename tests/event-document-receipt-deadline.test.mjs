@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {confirmUploadedEventDocument} from '../lib/crew/event-document-write-confirmation.ts'
+import {confirmUploadedEventDocument,uploadEventDocumentOnce} from '../lib/crew/event-document-write-confirmation.ts'
 
 const id='30000000-0000-4000-8000-000000000001'
 const event='30000000-0000-4000-8000-000000000002'
@@ -43,4 +43,20 @@ test('an upload awaiting fallback parsing stops at its deadline without replay o
  await finished
  assert.equal(fixture.signal().aborted,true)
  assert.equal(writes,1)
+})
+
+test('a disconnected upload is attempted once and a late storage receipt never appears confirmed',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const receipt=Promise.withResolvers(),entered=Promise.withResolvers()
+ let uploads=0
+ const result=assert.rejects(uploadEventDocumentOnce(()=>{
+  uploads++;entered.resolve();return receipt.promise
+ }),{name:'EventDocumentUnconfirmed'})
+ await entered.promise
+ t.mock.timers.tick(25000)
+ await result
+ receipt.resolve({error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(uploads,1)
+ await assert.rejects(uploadEventDocumentOnce(async()=>({error:{message:'unconfirmed'}})),{name:'EventDocumentUnconfirmed'})
 })
