@@ -31,6 +31,8 @@ const timesheetReadOnly=process.env.UPT_TIMESHEET_READ_ONLY==='1'
 const rosterOnly=process.env.UPT_ROSTER_CATALOGUE_ONLY==='1'
 const recoveryOnly=process.env.UPT_ROSTER_RECOVERY_ONLY==='1'
 const recoveryPart=process.env.UPT_ROSTER_RECOVERY_PART
+const stalledBefore=process.env.UPT_ROSTER_STALLED_BEFORE==='1'
+const stalledOnly=stalledBefore||process.env.UPT_ROSTER_STALLED_ONLY==='1'
 const pagingOnly=process.env.UPT_ROSTER_PAGING_ONLY==='1'
 const rosterEvidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'administration-roster-routed',
@@ -61,7 +63,7 @@ const pagingCopy={
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const locale of ['nl','fr','en','de'])for(const mobile of [false,true]){
+ for(const locale of (stalledBefore?['nl']:['nl','fr','en','de']))for(const mobile of (stalledBefore?[false]:[false,true])){
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile})
   const page=await context.newPage()
   page.setDefaultTimeout(12_000)
@@ -70,6 +72,23 @@ try{
   try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await context.routeWebSocket('**/*',ws=>ws.close())
+   if(stalledOnly)await context.addInitScript(()=>{
+    const fetchOriginal=fetch.bind(window),schedule=setTimeout.bind(window)
+    window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===6200&&window.rosterFixture.key?850:ms,...args)
+    const key=sessionStorage.getItem('fixture-roster-resume')===location.pathname+location.search?null:new URL(location.href).searchParams.get('stalled')
+    window.rosterFixture={calls:0,aborts:0,key}
+    window.fetch=(input,init)=>{
+     const url=new URL(input instanceof Request?input.url:String(input),location.href)
+     const state=window.rosterFixture
+     if(state.key&&url.pathname.endsWith('/'+state.key)&&(state.key!=='events'||url.searchParams.get('select')==='id,name')){
+      state.calls++
+      const signal=init?.signal||(input instanceof Request?input.signal:null)
+      signal?.addEventListener('abort',()=>{state.aborts++},{once:true})
+      return new Promise(()=>{})
+     }
+     return fetchOriginal(input,init)
+    }
+   })
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -128,6 +147,47 @@ try{
     return r.fulfill({status:200,json,headers:{...headers,'content-range':key==='timesheets'&&!loc.searchParams.get('select')?.includes('updated_at')?'0-0/26':Array.isArray(json)?(json.length?`0-${json.length-1}/${json.length}`:'*/0'):'0-0/1'}})
    })
    const tap=target=>mobile?target.tap({timeout:15_000}):target.click({timeout:15_000})
+   if(stalledOnly){
+    await rosterEvidence?.start(page)
+    existingShiftFixture=true
+    catalogueFixture=true
+    restoreStaff=true
+    const [proposalError,shiftError,candidateError,retry]=recoveryCopy[locale]
+    const reads=[['events',catalogueCopy[locale][0]],['admin_roster_proposals',proposalError],['upt_admin_roster_shift_options',shiftError],
+     ['upt_admin_roster_staff_options',candidateError],['upt_admin_roster_workplace_options',candidateError]]
+    for(const route of [rosterPath,'/portals/administration/rosters']){
+     for(const [table,message] of reads){
+      const url=origin+route+'?fixture=reads&stalled='+table+'#keep'
+      await page.goto(url,{waitUntil:'domcontentloaded'})
+      await page.waitForFunction(()=>window.rosterFixture.calls>0)
+      const alert=page.getByRole('alert').filter({hasText:message})
+      if(stalledBefore){
+       await page.waitForTimeout(1000)
+       assert.equal(await alert.count(),0)
+       assert.equal(await page.locator('select[name="event"]').count(),0)
+       console.log('REPRO: stalled event read holds the entire roster screen')
+       break
+      }
+      await alert.waitFor({timeout:4600})
+      assert.equal(page.url(),url)
+      assert.equal(await page.evaluate(()=>window.rosterFixture.calls),1)
+      assert.equal(await page.evaluate(()=>window.rosterFixture.aborts),1)
+      const draft=page.locator('article').filter({hasText:'Fixture existing shift proposal'})
+      assert.equal(await draft.count(),table==='admin_roster_proposals'?0:1)
+      assert.equal(await page.locator('select[name="event"]').isDisabled(),table==='events')
+      await page.evaluate(()=>{window.sessionStorage.setItem('fixture-roster-resume',location.pathname+location.search)})
+      await tap(page.getByRole('link',{name:retry,exact:true}).first())
+      await page.getByText('Fixture existing shift proposal',{exact:true}).waitFor()
+      assert.equal(page.url().split('#')[0],url.split('#')[0])
+      assert.equal(await alert.count(),0)
+      assert.equal(rosterWrites,0)
+     }
+     if(stalledBefore)break
+     console.log('PASS five independent roster read timeouts recover in the same portal',route,locale,mobile?'mobile':'desktop')
+    }
+    await rosterEvidence?.finish(page)
+    continue
+   }
    const path=target=>page.waitForURL(u=>u.pathname===target,{timeout:12_000})
    const nav=mobile?page.locator('nav').filter({has:page.locator('#role-navigation-subtabs')}):page.locator('aside nav')
    const group=key=>page.locator(`nav [data-role-category="${key}"]:visible`)

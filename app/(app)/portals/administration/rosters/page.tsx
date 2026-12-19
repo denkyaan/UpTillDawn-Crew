@@ -9,6 +9,7 @@ import Link from "next/link"
 import { requestUiLocale } from "@/lib/server-locale"
 import { parseBrusselsRosterTime } from "@/lib/administration/roster-local-time"
 import {readCompleteRowPages} from "@/lib/complete-row-pages"
+import {withRequestDeadline} from "@/lib/request-deadline"
 const route="/portals/administration/rosters"
 const adminRoute="/admin/management/rosters"
 const proposalPageSize=100
@@ -132,14 +133,21 @@ export default async function RostersPage({workspace="administration",searchPara
   de:['Dienstplanvorschläge durchblättern','Zurück','Weiter','Seite','Keine Vorschläge auf dieser Seite.'],
  }[locale]
  const timeLabel=(iso:string)=>new Intl.DateTimeFormat(locale,{timeZone:"Europe/Brussels",dateStyle:"short",timeStyle:"short"}).format(new Date(iso))
+ const rosterDb=db as unknown as SupabaseClient
+ const read=<T,>(load:(signal:AbortSignal)=>PromiseLike<T>)=>withRequestDeadline(6200,load)
+ const unavailable={data:null,error:true,count:null} as const
  const [events,proposals,shifts,staff,workplaces]=await Promise.all([
-  readCompleteRowPages((from,to)=>db.from("events").select("id,name",{count:"exact"}).order("id").range(from,to),row=>row?.id).catch(()=>null),
-  (db as unknown as SupabaseClient).from("admin_roster_proposals")
+  read(signal=>readCompleteRowPages((from,to)=>{
+   signal.throwIfAborted()
+   return db.from("events").select("id,name",{count:"exact"}).order("id").range(from,to).retry(false).abortSignal(signal)
+  },row=>row?.id)).catch(()=>null),
+  read(signal=>rosterDb.from("admin_roster_proposals")
    .select("id,title,details,status,proposed_start,proposed_end,created_by,review_note,event_id,target_shift_id,applied_at,plan_kind,planned_user_id,planned_workplace_id,planned_role_name,planned_shift_kind,planned_overlap_allowed,created_shift_id",{count:"exact"})
-   .order("created_at",{ascending:false}).order("id",{ascending:false}).range(first,first+proposalPageSize-1),
-  (db as unknown as SupabaseClient).rpc("upt_admin_roster_shift_options"),
-  (db as unknown as SupabaseClient).rpc("upt_admin_roster_staff_options"),
-  (db as unknown as SupabaseClient).rpc("upt_admin_roster_workplace_options")
+   .order("created_at",{ascending:false}).order("id",{ascending:false}).range(first,first+proposalPageSize-1)
+   .retry(false).abortSignal(signal)).catch(()=>unavailable),
+  read(signal=>rosterDb.rpc("upt_admin_roster_shift_options").retry(false).abortSignal(signal)).catch(()=>unavailable),
+  read(signal=>rosterDb.rpc("upt_admin_roster_staff_options").retry(false).abortSignal(signal)).catch(()=>unavailable),
+  read(signal=>rosterDb.rpc("upt_admin_roster_workplace_options").retry(false).abortSignal(signal)).catch(()=>unavailable),
  ])
  const eventNameOrder=new Intl.Collator(locale)
  const availableEvents=events?.every(event=>typeof event.name==='string')?events.sort((a,b)=>eventNameOrder.compare(a.name,b.name)):null
