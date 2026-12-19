@@ -16,9 +16,9 @@ export async function confirmBillingProfile(write:(signal:AbortSignal)=>PromiseL
 }
 
 /** Only an authoritative null is a new profile; an incomplete read must not open a blank form. */
-export async function readBillingProfile(load:(signal:AbortSignal)=>PromiseLike<Result>,timeoutMs=8000){
+export async function readBillingProfile(load:(signal:AbortSignal)=>PromiseLike<Result>,timeoutMs=8000,parent?:AbortSignal){
  try{
-  const result=await withRequestDeadline(timeoutMs,load)
+  const result=await withRequestDeadline(timeoutMs,load,parent)
   if(result?.error!==null)return {available:false} as const
   const row=result.data
   if(row===null)return {available:true,profile:null} as const
@@ -26,4 +26,14 @@ export async function readBillingProfile(load:(signal:AbortSignal)=>PromiseLike<
    return {available:false} as const
   return {available:true,profile:row as Record<string,unknown>} as const
  }catch{return {available:false} as const}
+}
+
+/** A missing or malformed revision is not a blank organisation profile. */
+export async function readBillingRevision(load:(signal:AbortSignal)=>PromiseLike<Result>,parent?:AbortSignal){
+ const result=await readBillingProfile(load,6000,parent)
+ if(!result.available)throw new PlatformOperationFailure('unknown',true)
+ if(!result.profile)return null
+ const revision=result.profile.updated_at
+ if(typeof revision!=='string'||!revision.trim())throw new PlatformOperationFailure('unknown',true)
+ return {...result.profile,updated_at:revision}
 }

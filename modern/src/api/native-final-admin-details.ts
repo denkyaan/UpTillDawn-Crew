@@ -1,6 +1,6 @@
 import {confirmInventoryPurchase,type InventoryPurchaseQuery} from "../../../lib/administration/inventory-purchase-receipt.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
-import {confirmBillingProfile} from "../../../lib/administration/billing-profile-receipt.ts"
+import {confirmBillingProfile,readBillingRevision} from "../../../lib/administration/billing-profile-receipt.ts"
 import {confirmPlatformInsert,confirmPlatformRow,PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
 import {billingWorkspacePath,financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {counterpartyWorkspacePath,wantsAdminCounterparties} from "../../../lib/administration/counterparty-workspace.ts"
@@ -224,9 +224,9 @@ export async function finalAdminDetailsResponse(
     values.enterprise_number=normalizeEnterprise(values.enterprise_number,values.country_code)
     values.vat_number=values.vat_number.replace(/[.\s-]/g,"").toUpperCase()
     values.iban=values.iban.replace(/\s/g,"").toUpperCase()
-    const {data:existing,error}=await client.from("admin_billing_profile")
-     .select("updated_at").eq("singleton",true).maybeSingle()
-    if(error||String(existing?.updated_at??"")!==str(fd,"version"))
+    const existing=await readBillingRevision(signal=>client.from("admin_billing_profile")
+     .select("singleton,updated_at").eq("singleton",true).retry(false).abortSignal(signal).maybeSingle(),req.signal)
+    if((existing?.updated_at??"")!==str(fd,"version"))
      return redirect(settings+"?billing=error")
     try{
      await confirmBillingProfile(signal=>(existing?
@@ -240,9 +240,9 @@ export async function finalAdminDetailsResponse(
     return done()
    }
    case "approve":{
-    const {data:profile,error}=await client.from("admin_billing_profile")
-     .select("*").eq("singleton",true).maybeSingle()
-    if(error||!profile||profile.updated_at!==fd.get("version")||
+    const profile=await readBillingRevision(signal=>client.from("admin_billing_profile")
+     .select("*").eq("singleton",true).retry(false).abortSignal(signal).maybeSingle(),req.signal)
+    if(!profile||profile.updated_at!==fd.get("version")||
      peppolPartyIssues(billingParty(profile) as any,"seller").length)
      return redirect(settings+"?billing=error")
     try{

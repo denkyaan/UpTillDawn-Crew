@@ -23,23 +23,25 @@ const actor='635fed14-00f9-4add-ae55-000000000211'
 const revision='2030-06-01T12:34:56.123456+00:00'
 const enterprise='01234567'+String(97-1234567%97).padStart(2,'0')
 const fields={name:'Testvereniging',street_address:'Voorbeeld 42',postal_code:'1000',city:'Brussel',country_code:'BE',enterprise_number:enterprise,vat_number:'BE'+enterprise,peppol_endpoint:'0208:'+enterprise}
-const profile={...fields,updated_at:revision}
+const profile={...fields,singleton:true,updated_at:revision}
 function fixture(data,options={}){
  const refresh=[],writes=[],transport=[]
  const user={id:actor,role:options.staff?'staff':'admin',realIsAdmin:!options.staff,isAdmin:!options.staff,approved:true,account_blocked:false}
  const db={from(table){
   assert.equal(table,'admin_billing_profile')
   const filters=[]
-  let write
+  let write,requestSignal,single=false
   const q={
    select(selection){if(write)assert.equal(selection,'singleton');return q},
    eq(k,v){filters.push([k,v]);return q},
-   async maybeSingle(){return {data:options.missing?null:profile,error:null}},
+   maybeSingle(){single=true;return q},
    insert(values){write=values;return q},
    update(values){write=values;return q},
    retry(on){transport.push(on);return q},
-   abortSignal(signal){transport.push(signal);return q},
-   then(ok,fail){writes.push({write,filters});return Promise.resolve({data,error:options.error??null}).then(ok,fail)},
+   abortSignal(signal){requestSignal=signal;transport.push(signal);return q},
+   then(ok,fail){
+    if(single)return Promise.resolve(options.read?options.read(requestSignal):{data:options.missing?null:profile,error:null}).then(ok,fail)
+    writes.push({write,filters});return Promise.resolve({data,error:options.error??null}).then(ok,fail)},
   }
   return q
  }}
@@ -62,8 +64,11 @@ test('billing create, edit and approval require one confirmed organisation row b
   if(options.missing){assert.equal(write.singleton,true);assert.deepEqual(filters,[])}
   else assert.deepEqual(filters,[['singleton',true],['updated_at',revision]])
   if(action===approve)assert.equal(write.approved_by,actor)
-  assert.deepEqual(f.transport,[false,f.transport[1]])
-  assert.ok(f.transport[1] instanceof AbortSignal)
+  assert.equal(f.transport.length,4)
+  assert.ok(f.transport[0] instanceof AbortSignal)
+  assert.equal(f.transport[1],false)
+  assert.equal(f.transport[2],false)
+  assert.ok(f.transport[3] instanceof AbortSignal)
   assert.equal(f.refresh.length,verified?2:0)
  }
 })
@@ -73,5 +78,28 @@ test('billing approval remains Admin only, stale revisions and explicit SQL deni
   await assert.rejects(f.run(approve,form),{message:'REDIRECT:/portals/administration/modules/settings?billing=error'})
   assert.equal(f.writes.length,writes)
   assert.deepEqual(f.refresh,[])
+ }
+})
+
+test('billing save and approval do not mutate a profile if its revision is unavailable or malformed',async t=>{
+ for(const action of [save,approve]){
+  const malformed=fixture(null,{read:()=>({data:{singleton:true},error:null})})
+  await assert.rejects(malformed.run(action),{cause:'platform_operation_unknown'})
+  assert.deepEqual(malformed.writes,[])
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const interrupted=fixture(null,{read:signal=>{started.resolve(signal);return release.promise}})
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const actionResult=interrupted.run(action)
+   const check=assert.rejects(actionResult,{cause:'platform_operation_unknown'})
+   const transport=await started.promise
+   t.mock.timers.tick(6000)
+   await check
+   assert.equal(transport.aborted,true)
+   release.resolve({data:profile,error:null})
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(interrupted.writes,[])
+   assert.deepEqual(interrupted.refresh,[])
+  }finally{release.resolve();t.mock.timers.reset()}
  }
 })

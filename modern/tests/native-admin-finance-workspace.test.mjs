@@ -31,7 +31,7 @@ for(const mode of ['admin','office','office-forged','staff-mode','blocked'])for(
     const q={eq:()=>q,update:()=>q,insert:()=>q,select:()=>q,
      retry:enabled=>{assert.equal(enabled,false);return q},
      abortSignal:signal=>{assert.ok(signal instanceof AbortSignal);return q},
-     maybeSingle:async()=>({data:table==='admin_billing_profile'?{updated_at:'latest'}:{id,status:'void'},error:null}),
+     maybeSingle:async()=>({data:table==='admin_billing_profile'?{singleton:true,updated_at:'latest'}:{id,status:'void'},error:null}),
      then:(ok,bad)=>Promise.resolve({data:[{id}],error:null}).then(ok,bad)}
     return q
    }
@@ -200,7 +200,7 @@ test('invalid, expired and unwritable billing profiles do not appear approved in
    const fields={version,...(admin?{admin_finance_workspace:'admin'}:{})}
    const res=await finalAdminDetailsResponse(request(approveBilling,fields),f.db,approveBilling)
    const explicitRejection=options.writeError?.code==='42501'
-   if(expectsWrite&&!explicitRejection){
+   if(options.readError||expectsWrite&&!explicitRejection){
     assert.equal(res.status,409)
     assert.equal((await res.json()).code,'platform_operation_unknown')
    }else{

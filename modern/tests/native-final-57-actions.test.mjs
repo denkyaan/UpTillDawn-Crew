@@ -33,12 +33,12 @@ function post(id,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":id},body
  })
 }
-function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,driverCleanup,taskWrite,taskRead,taskCreate,taskRecipients=[]}={}){
+function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,driverCleanup,taskWrite,taskRead,taskCreate,taskRecipients=[],billingRead}={}){
  const calls=[]
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
  const query=table=>{
-  let changedBriefing,financeLineId,briefingId,attachmentCount
+  let changedBriefing,financeLineId,briefingId,attachmentCount,billingSignal,billingRetries
   const q={
    select:(fields,options)=>{attachmentCount=table==="work_attachments"&&fields==="id"&&options?.head===true&&options?.count==="exact";return q},eq:(key,value)=>{if(table==="task_assignments")calls.push(["eq",key,value]);if(table==="admin_financial_lines"&&key==="id")financeLineId=value;return q},in:()=>q,is:()=>q,not:()=>q,
    lte:()=>q,neq:()=>q,order:()=>q,limit:()=>q,
@@ -46,15 +46,20 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    insert:value=>{calls.push(["insert",table,value]);if(table==="admin_financial_lines")financeLineId=value.id;if(["briefings","personal_instructions"].includes(table))briefingId=value.id;return q},
    delete:()=>{calls.push(["delete",table]);return q},
    single:async()=>({data:table==="shifts"&&driverShift?driverShift:{id:briefingId??subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
-   retry:()=>q,abortSignal:()=>q,
+   retry:value=>{billingRetries=value;return q},abortSignal:signal=>{billingSignal=signal;return q},
    maybeSingle:async()=>{
     if(changedBriefing)return {data:{id:subject,...changedBriefing},error:null}
     if(table==="task_assignments"&&taskRead)return taskRead()
     if(table==="tasks"&&driverCleanup)return driverCleanup()
+    if(table==="admin_billing_profile"&&billingRead){
+     assert.equal(billingRetries,false)
+     assert.ok(billingSignal instanceof AbortSignal)
+     calls.push(["read",table]);return billingRead(billingSignal)
+    }
     if(table==="driver_task_details"){calls.push(["read",table]);return driverDetailsRead?.()??{data:null,error:null}}
     return {data:table==="admin_roster_proposals"&&roster?roster:{id:subject,event_id:event,workplace_id:null,status:"draft"},error:null}
    },
-   then:(resolve,reject)=>Promise.resolve(attachmentCount?{count:0,error:null}:{data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):[{id:financeLineId??subject}],error:null}).then(resolve,reject)
+   then:(resolve,reject)=>Promise.resolve(attachmentCount?{count:0,error:null}:{data:taskRecipients.length&&["event_members","event_availability"].includes(table)?taskRecipients.map(user_id=>({user_id})):table==="admin_billing_profile"&&billingRead?[{singleton:true}]:[{id:financeLineId??subject}],error:null}).then(resolve,reject)
   }
   return q
  }
@@ -422,3 +427,46 @@ test("interrupted driver task creation is unconfirmed and never replayed",async 
   })
  }
 })
+
+const billingRevision="2030-06-01T12:34:56.123456+00:00"
+const billingEnterprise="01234567"+String(97-1234567%97).padStart(2,"0")
+const billingProfile={singleton:true,updated_at:billingRevision,name:"Testvereniging",
+ street_address:"Voorbeeld 42",postal_code:"1000",city:"Brussel",country_code:"BE",
+ enterprise_number:billingEnterprise,vat_number:"BE"+billingEnterprise,peppol_endpoint:"0208:"+billingEnterprise}
+for(const [action,result,operation] of [
+ ["save",null,"insert"],["save",billingProfile,"update"],["approve",billingProfile,"update"],
+]){
+ test("native billing "+action+" writes only after a confirmed organisation revision",async()=>{
+  const selected="components/administration/billing-profile.tsx#"+action
+  const f=fixture({billingRead:()=>({data:result,error:null})})
+  const response=await finalAdminDetailsResponse(post(selected,{name:"Testvereniging",version:result?billingRevision:""}),f.db,selected)
+  assert.equal(response.status,200)
+  const writes=f.calls.filter(x=>x[0]==="insert"||x[0]==="update")
+  assert.equal(writes.length,1)
+  assert.deepEqual(writes[0].slice(0,2),[operation,"admin_billing_profile"])
+  if(action==="approve")assert.equal(writes[0][2].approved_by,actorId)
+  if(operation==="insert")assert.equal(writes[0][2].singleton,true)
+ })
+}
+for(const action of ["save","approve"]){
+ test("native billing "+action+" aborts a stalled revision read without a late write",async t=>{
+  const selected="components/administration/billing-profile.tsx#"+action
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  const f=fixture({billingRead:signal=>{started.resolve(signal);return release.promise}})
+  t.mock.timers.enable({apis:["setTimeout"]})
+  try{
+   const pending=finalAdminDetailsResponse(post(selected,{name:"Testvereniging",version:billingRevision}),f.db,selected)
+   const transport=await started.promise
+   t.mock.timers.tick(6000)
+   const response=await pending
+   assert.equal(response.status,409)
+   assert.equal(response.headers.get("location"),null)
+   assert.equal((await response.json()).code,"platform_operation_unknown")
+   assert.equal(transport.aborted,true)
+   release.resolve({data:billingProfile,error:null})
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(f.calls.filter(x=>x[0]==="read"&&x[1]==="admin_billing_profile").length,1)
+   assert.equal(f.calls.some(x=>x[0]==="insert"||x[0]==="update"),false)
+  }finally{release.resolve();t.mock.timers.reset()}
+ })
+}
