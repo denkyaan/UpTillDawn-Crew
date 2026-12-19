@@ -135,3 +135,19 @@ test('Next no longer reads chat text or starts translation after the signed sess
  assert.equal(request.bodyUsed,false)
  assert.equal(providers,0)
 })
+
+test('browser translation preserves the originating app context before taking any request body',async t=>{
+ const ai={run(){assert.fail('never call a translator for another origin')}}
+ globalThis.__translationFixture={ai,get user(){assert.fail('no session lookup for a different origin')}}
+ t.after(()=>delete globalThis.__translationFixture)
+ for(const makeResponse of [POST,request=>nativeTranslateChat(request,ai)]){
+  const request=new Request(origin+'/api/translate-chat',{
+   method:'POST',headers:{Origin:'https://another.fixture.invalid','Content-Type':'application/json'},
+   body:JSON.stringify({targetLanguage:'nl',text:'Fictieve tekst'}),
+  })
+  const result=await makeResponse(request)
+  assert.equal(result.status,403)
+  assert.equal(request.bodyUsed,false)
+  assert.deepEqual(await result.json(),{error:'Ongeldige oorsprong.'})
+ }
+})

@@ -23,6 +23,13 @@ const accessUnavailable={
  de:'Der Zugriff konnte nicht geprüft werden. Deine Datei bleibt ausgewählt. Versuche es erneut.',
 } as const
 
+const fileUnavailable={
+ nl:'Het importbestand kon niet worden gelezen. Selecteer het bestand opnieuw.',
+ fr:'Le fichier d’importation n’a pas pu être lu. Sélectionnez-le à nouveau.',
+ en:'The import file could not be read. Select the file again.',
+ de:'Die Importdatei konnte nicht gelesen werden. Wähle die Datei erneut aus.',
+} as const
+
 export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale?:SupportedUiLocale}){
   const fields=guestlistFieldCopy[locale],helpId=useId()
   const [busy,setBusy]=useState(false)
@@ -51,6 +58,10 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
       })
       if(response.status===503&&payload?.code==='guestlist_access_unavailable'){
         setMessage(accessUnavailable[locale])
+        return
+      }
+      if(response.status===503&&payload?.code==='guestlist_file_unreadable'){
+        setMessage(fileUnavailable[locale])
         return
       }
       const notStarted=response.status===503&&

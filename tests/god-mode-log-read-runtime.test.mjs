@@ -141,3 +141,13 @@ test('original cross-environment logs release all unfinished response bodies on 
   assert.equal(cancels,3,'each started response body must be released')
  }finally{if(cancels===0)for(const stream of streams)stream.close()}
 })
+
+test('a Maker session lookup outage does not read logs or a saved cross-environment key',async t=>{
+ const f=fixture(t,{authFailure:true})
+ const result=await GET(new Request(base+'?environment=production&limit=2'))
+ assert.equal(result.status,503)
+ assert.equal(result.headers.get('cache-control'),'no-store')
+ assert.deepEqual(await result.json(),{error:'De logfunctie van deze omgeving is nog niet beschikbaar.'})
+ assert.deepEqual(f.calls,[])
+ assert.deepEqual(f.upstream,[])
+})

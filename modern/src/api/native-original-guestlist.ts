@@ -5,7 +5,7 @@
 import {inflateRawSync} from "node:zlib"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
-import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
+import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
 import {readBoundedFormData} from "../../../lib/bounded-form-data.ts"
 import {hasGuestlistHeader,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
@@ -123,9 +123,11 @@ function firstWorksheet(bytes:Buffer,parts:Map<string,Part>){
  }
  return extract(bytes,parts.get(name))??null
 }
-export async function nativeGuestlistXlsx(file:File):Promise<Entry[]>{
+export async function nativeGuestlistXlsx(file:File,signal?:AbortSignal):Promise<Entry[]>{
  if(file.size>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
- const bytes=Buffer.from(await file.arrayBuffer()),parts=zipFiles(bytes)
+ const bytes=Buffer.from(await readGuestlistLocal(()=>file.arrayBuffer(),signal))
+ signal?.throwIfAborted()
+ const parts=zipFiles(bytes)
  const sheet=firstWorksheet(bytes,parts)
  if(!sheet)throw Error("Excelbestand bevat geen werkblad.")
  const sharedXml=extract(bytes,parts.get("xl/sharedStrings.xml"))||""
@@ -213,8 +215,8 @@ async function richDocument(file:File,ai:GuestlistAI,signal:AbortSignal):Promise
 async function uploadRows(file:File,ai:GuestlistAI|undefined,signal:AbortSignal):Promise<Entry[]>{
  const ext=file.name.toLowerCase()
  if(file.size>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
- if(ext.endsWith(".xlsx"))return nativeGuestlistXlsx(file)
- if(ext.endsWith(".csv")||ext.endsWith(".txt"))return matrixRows(parseGuestlistDelimited(await file.text()))
+ if(ext.endsWith(".xlsx"))return nativeGuestlistXlsx(file,signal)
+ if(ext.endsWith(".csv")||ext.endsWith(".txt"))return matrixRows(parseGuestlistDelimited(await readGuestlistLocal(()=>file.text(),signal)))
  if(richExt.some(extension=>ext.endsWith(extension))){
   if(!ai)throw new GuestlistDocumentUnavailable()
   return withGuestlistDocumentDeadline(deadline=>richDocument(file,ai,deadline),signal)
@@ -248,6 +250,7 @@ export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId
   if(result.kind==="rejected")return reply({error:"Guestlist kon niet worden geïmporteerd."},400)
   return result.kind==="confirmed"?reply(result.receipt):reply({error:missingGuestlistImportReceipt},502)
  }catch(error){
+  if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:"guestlist_file_unreadable"},503)
   return reply({error:error instanceof Error?error.message:"Guestlist kon niet worden geïmporteerd."},error instanceof GuestlistDocumentUnavailable?503:400)
  }
 }

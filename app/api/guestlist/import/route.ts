@@ -5,7 +5,7 @@ import {createClient} from '@/lib/supabase/crew-server'
 import {hasGuestlistHeader,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from '@/lib/events/guestlist-import-receipt'
 import {readBoundedFormData} from '@/lib/bounded-form-data'
-import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
+import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
 import { validateUploadSecurity } from '@/lib/upload-security'
 import {withRequestDeadline} from '@/lib/request-deadline'
@@ -153,8 +153,9 @@ async function parseUpload(file:File,signal:AbortSignal){
 
   if(name.endsWith('.xlsx')){
     const wb=new ExcelJS.Workbook()
-    const bytes=await file.arrayBuffer()
+    const bytes=await readGuestlistLocal(()=>file.arrayBuffer(),signal)
     await wb.xlsx.load(bytes)
+    signal.throwIfAborted()
     const ws=wb.worksheets[0]
     if(!ws)throw new Error('Excelbestand bevat geen werkblad.')
     const matrix:string[][]=[]
@@ -170,7 +171,7 @@ async function parseUpload(file:File,signal:AbortSignal){
   }
 
   if(name.endsWith('.csv')||name.endsWith('.txt')){
-    return rowsFromMatrix(parseGuestlistDelimited(await file.text()))
+    return rowsFromMatrix(parseGuestlistDelimited(await readGuestlistLocal(()=>file.text(),signal)))
   }
 
   const richExtensions=['.pdf','.docx','.xls','.xlsm','.xlsb','.ods','.odt','.numbers','.jpg','.jpeg','.png','.webp']
@@ -229,6 +230,7 @@ export async function POST(request:Request){
     if(result.kind==='rejected')return reply({error:'Guestlist kon niet worden geïmporteerd.'},400)
     return result.kind==='confirmed'?reply(result.receipt):reply({error:missingGuestlistImportReceipt},502)
   }catch(error){
+    if(error instanceof GuestlistLocalReadUnavailable)return reply({error:error.message,code:'guestlist_file_unreadable'},503)
     return reply({error:error instanceof Error?error.message:'Guestlist kon niet worden geïmporteerd.'},error instanceof GuestlistDocumentUnavailable?503:400)
   }
 }

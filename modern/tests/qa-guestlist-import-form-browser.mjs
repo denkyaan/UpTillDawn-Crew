@@ -59,7 +59,7 @@ try{
  for(const [locale,feedback] of Object.entries(labels))for(const mobile of [false,true]){
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
-   let breakTransport=true,malformSuccess=false
+   let breakTransport=true,malformSuccess=false,fileUnavailable=false
    await context.route("**/*",route=>{
     const url=new URL(route.request().url())
     if(url.origin!==origin)return route.abort("blockedbyclient")
@@ -67,6 +67,8 @@ try{
      breakTransport=false
      return route.abort("internetdisconnected")
     }
+    if(fileUnavailable&&url.pathname==="/api/guestlist/import")
+     return route.fulfill({status:503,json:{code:"guestlist_file_unreadable"}})
     if(malformSuccess&&url.pathname==="/api/guestlist/import")return route.fulfill({json:{inserted:1}})
     return route.continue()
    })
@@ -109,6 +111,24 @@ try{
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits+2)
    const validFile={name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name;spots;notes\r\n"DJ; Duo";2;"Quiet\r\nRoom"')}
+
+   const fileFeedback={
+    nl:"Het importbestand kon niet worden gelezen. Selecteer het bestand opnieuw.",
+    fr:"Le fichier d’importation n’a pas pu être lu. Sélectionnez-le à nouveau.",
+    en:"The import file could not be read. Select the file again.",
+    de:"Die Importdatei konnte nicht gelesen werden. Wähle die Datei erneut aus.",
+   }[locale]
+   fileUnavailable=true
+   await file.setInputFiles(validFile)
+   await button.click()
+   await page.getByRole("status").filter({hasText:fileFeedback}).waitFor()
+   assert.equal(await file.isEnabled(),true)
+   assert.equal(await button.isEnabled(),true)
+   assert.equal(await page.getByRole("button",{name:check,exact:true}).count(),0)
+   assert.equal(page.url(),view)
+   assert.equal(writes.length,startWrites)
+   assert.equal(submits.length,startSubmits+2)
+   fileUnavailable=false
 
    const accessFeedback={
     nl:"De toegang kon tijdelijk niet worden gecontroleerd. Je bestand blijft geselecteerd. Probeer opnieuw.",

@@ -254,6 +254,40 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
    expectedFileName='fixture.pdf';expectedMime='application/pdf'
    assert.equal(writes.length,confirmedWrites,label)
   }
+  // Ordinary fixture spreadsheets whose local reads stall. A late read
+  // must never result in a write once the operator left the screen.
+  const scan=globalThis.__guestlistSpreadsheetScan
+  for(const [fixtureFile,fixtureMime,method,data,answer] of [
+   ['fixture.csv','text/csv','text','Naam,Type,Plaatsen\nTest gast,gast,1','Naam,Type,Plaatsen\nTest gast,gast,1'],
+   [fileName,mime,'arrayBuffer',bytes,Uint8Array.from(bytes).buffer],
+  ]){
+   expectedFileName=fixtureFile;expectedMime=fixtureMime
+   for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+    const started=Promise.withResolvers(),release=Promise.withResolvers()
+    globalThis.__guestlistSpreadsheetScan=async file=>{
+     await scan(file)
+     file[method]=()=>{started.resolve();return release.promise}
+    }
+    const navigation=new AbortController(),baseline=writes.length
+    let response
+    const pending=submit(request(data,navigation.signal)).then(result=>{response=result;return result})
+    try{
+     await started.promise
+     navigation.abort()
+     await new Promise(resolve=>setImmediate(resolve))
+     assert.equal(response?.status,503,label+', a local '+method+' read must not hold the import open')
+     const body=await response.json()
+     assert.equal(body.code,'guestlist_file_unreadable')
+     assert.match(body.error,/Selecteer het bestand opnieuw/)
+     assert.equal(writes.length,baseline,label)
+    }finally{
+     release.resolve(answer)
+     await pending
+     globalThis.__guestlistSpreadsheetScan=scan
+    }
+    assert.equal(writes.length,baseline,label+', no write after a late read')
+   }
+  }
   const knownWrites=writes.length
   approved=false;validated=false
   assert.equal((await POST(request())).status,403)

@@ -6,6 +6,16 @@ export class GuestlistDocumentUnavailable extends Error{
  constructor(){super(GUESTLIST_DOCUMENT_UNAVAILABLE)}
 }
 
+export class GuestlistLocalReadUnavailable extends Error{
+ constructor(){super('Het importbestand kon niet worden gelezen. Selecteer het bestand opnieuw.')}
+}
+
+/** Bound local File reads without confusing these failures with the AI provider. */
+export async function readGuestlistLocal<T>(read:()=>Promise<T>,parent?:AbortSignal):Promise<T>{
+ try{return await withRequestDeadline(6000,read,parent)}
+ catch{throw new GuestlistLocalReadUnavailable()}
+}
+
 export async function withGuestlistDocumentDeadline<T>(
  run:(signal:AbortSignal)=>Promise<T>,signal?:AbortSignal,budget=12_000,
 ):Promise<T>{
