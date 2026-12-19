@@ -186,7 +186,7 @@ test("candidate scanner is scoped to one operational tab and local-only QR decod
  const route=src("api/worker.ts")
  assert.ok(route.includes('app.post("/api/v1/tickets/weeztix/scan"'))
  assert.ok(route.includes("Origin"))
- assert.ok(route.includes("scopedActor(c)"))
+ assert.match(route,/withRequestDeadline\(3500,signal=>scopedActor\(c,signal\),c\.req\.raw\.signal\)/)
  const server=src("api/weeztix-scan.ts")
  assert.ok(server.includes('rpc("upt_weeztix_scan_secrets"'))
  assert.ok(server.includes('rpc("upt_weeztix_claim_refresh"'))

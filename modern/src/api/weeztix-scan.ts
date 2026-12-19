@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {openOAuthToken,sealOAuthToken,validMasterKey} from "./provider-oauth.ts"
 import {validWeeztixBarcode,type ScanResult} from "../shared/weeztix-scan.ts"
 import {nativeRuntimeScope,type RuntimeEnvironment} from "./runtime-scope.ts"
@@ -7,8 +8,13 @@ export type ScannerBindings={
  UPT_SCANNER_ORIGIN?:string
  UPT_INTEGRATION_ENCRYPTION_KEY?:string
 }&Partial<RuntimeEnvironment>
+type ScanRpcResult={data:unknown;error:unknown}
+type ScanRpcCall=PromiseLike<ScanRpcResult>&{
+ retry?:(enabled:boolean)=>ScanRpcCall
+ abortSignal?:(signal:AbortSignal)=>PromiseLike<ScanRpcResult>
+}
 export type RpcDb={
- rpc:(name:string,args:Record<string,unknown>)=>Promise<{data:unknown;error:unknown}>
+ rpc:(name:string,args:Record<string,unknown>)=>ScanRpcCall
 }
 export type ScanRequest={eventId:string;workplaceId:string;barcode:string}
 type Configuration=Record<string,string>
@@ -71,16 +77,18 @@ export function validScopedConfiguration(c:Configuration,eventId:string):boolean
 function result(code:ScanResult["code"],status:number):{status:number;body:ScanResult}{
  return {status,body:{ok:code==="admitted",code}}
 }
-async function readScoped(db:RpcDb,eventId:string,workplaceId:string,key:string):
+async function readScoped(db:RpcDb,eventId:string,workplaceId:string,key:string,parent?:AbortSignal):
  Promise<{value:Scoped|null;status:403|503|null}>{
- let reply:Awaited<ReturnType<RpcDb["rpc"]>>
- try{reply=await db.rpc("upt_weeztix_scan_secrets",{
-  p_event_id:eventId,p_workplace_id:workplaceId
- })}catch{return {value:null,status:503}}
+ let reply:ScanRpcResult
+ try{reply=await withRequestDeadline(3500,signal=>{
+  const query=db.rpc("upt_weeztix_scan_secrets",{p_event_id:eventId,p_workplace_id:workplaceId})
+  const once=query.retry?.(false)??query
+  return once.abortSignal?.(signal)??once
+ },parent)}catch{return {value:null,status:503}}
  const {data,error}=reply
  // Only the database's permission denial means the operator was refused.
  // A lost connection cannot confirm permissions or trigger a provider scan.
- if(error)return {value:null,status:typeof error==="object"&&"code" in error&&error.code==="42501"?403:503}
+ if(error!==null)return {value:null,status:error&&typeof error==="object"&&"code" in error&&error.code==="42501"?403:503}
  if(!data||typeof data!=="object"||Array.isArray(data))return {value:null,status:503}
  const row=data as Record<string,unknown>
  if(row.configured===false)return {value:null,status:null}
@@ -176,7 +184,7 @@ async function resolveToken(db:RpcDb,scope:Scoped,eventId:string,workplaceId:str
   })}catch{/* The lease has an automatic 22-second expiration. */}
  }
 }
-export async function scanWeeztix(db:RpcDb,env:ScannerBindings,input:ScanRequest):
+export async function scanWeeztix(db:RpcDb,env:ScannerBindings,input:ScanRequest,signal?:AbortSignal):
  Promise<{status:number;body:ScanResult}>{
  if(!validScanRequest(input))return result("invalid_request",422)
  const key=env.UPT_INTEGRATION_ENCRYPTION_KEY
@@ -184,13 +192,15 @@ export async function scanWeeztix(db:RpcDb,env:ScannerBindings,input:ScanRequest
  // The SECURITY DEFINER RPC alone enforces approved live user, entrance-post
  // label, matching non-archived event, staff shift / responsible or admin scope.
  // No service key; client event/workplace identifiers are never authoritative.
- const scoped=await readScoped(db,input.eventId,input.workplaceId,key)
+ const scoped=await readScoped(db,input.eventId,input.workplaceId,key,signal)
+ if(signal?.aborted)return result("authorization_unavailable",503)
  if(scoped.status===403)return result("forbidden",403)
  if(scoped.status===503)return result("authorization_unavailable",503)
  if(!scoped.value)return result("not_configured",503)
  if(!validScopedConfiguration(scoped.value.config,input.eventId))
   return result("not_configured",503)
  const access=await resolveToken(db,scoped.value,input.eventId,input.workplaceId,key)
+ if(signal?.aborted)return result("provider_unavailable",503)
  if(!access.token)return result(access.code,503)
  let response:Response
  try{

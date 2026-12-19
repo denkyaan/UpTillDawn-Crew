@@ -27,7 +27,7 @@ export async function nativeWeeztixSourceScan(
  // The RPC itself validates current event, entrance workplace, non-archived
  // status, role assignments and signed staff approval (including explicit
  // administrative override). Never trust browser claims or workplace labels.
- const result=await scanWeeztix(db as unknown as RpcDb,env,body)
+ const result=await scanWeeztix(db as unknown as RpcDb,env,body,request.signal)
  return Response.json(result.body,{status:result.status,headers:{
   "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"
  }})

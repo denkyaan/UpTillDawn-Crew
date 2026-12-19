@@ -89,5 +89,73 @@ test('the camera input distinguishes incomplete scans from a complete scan with 
  const response=await scan(JSON.stringify({eventId:'11111111-1111-4111-8111-111111111111',
   workplaceId:'22222222-2222-4222-8222-222222222222',barcode:'FIXTURE_123456'}))
  assert.equal(response.status,503)
+ assert.deepEqual(await response.json(),{ok:false,code:'authorization_unavailable'})
  assert.equal(calls,0)
+})
+
+test('closing a complete entrance scan stops the pending identity lookup without checking in a ticket',async t=>{
+ const prior=globalThis.fetch,calls=[]
+ t.after(()=>{globalThis.fetch=prior})
+ let ready,finish
+ const started=new Promise(resolve=>{ready=resolve})
+ globalThis.fetch=async (input,init)=>{
+  const request=new Request(input,init)
+  const url=new URL(request.url)
+  assert.equal(url.origin,database)
+  const name=url.pathname.split('/').at(-1)
+  calls.push(name)
+  if(name==='user')return Response.json({id:actor,app_metadata:{},user_metadata:{}})
+  assert.equal(name,'upt_current_session_context')
+  return new Promise(resolve=>{finish=resolve;ready(request.signal)})
+ }
+ const client=new AbortController()
+ const posted=app.request(origin+'/api/v1/tickets/weeztix/scan',{method:'POST',headers:{
+  Authorization:'Bearer '+token,'Content-Type':'application/json',Origin:origin,
+ },signal:client.signal,body:JSON.stringify({eventId:'11111111-1111-4111-8111-111111111111',
+  workplaceId:'22222222-2222-4222-8222-222222222222',barcode:'FIXTURE_123456'})},env)
+ const identitySignal=await started
+ client.abort()
+ const response=await Promise.race([posted,new Promise(resolve=>setTimeout(()=>resolve(null),300))])
+ try{
+  assert.ok(response,'closing the scanner must release the identity wait')
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{ok:false,code:'authorization_unavailable'})
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.equal(identitySignal.aborted,true)
+ }finally{finish(Response.json([{id:actor,role:'staff',approved:true,account_blocked:false,is_owner:false}]));await posted}
+ assert.deepEqual(calls,['user','upt_current_session_context'])
+})
+
+test('a configured scanner distinguishes real workplace refusal, unset configuration and unavailable vault',async t=>{
+ const prior=globalThis.fetch
+ t.after(()=>{globalThis.fetch=prior})
+ let calls=[],vaultResult
+ globalThis.fetch=async (input,init)=>{
+  const request=new Request(input,init)
+  const url=new URL(request.url)
+  assert.equal(url.origin,database)
+  const name=url.pathname.split('/').at(-1)
+  calls.push(name)
+  if(name==='user')return Response.json({id:actor,app_metadata:{},user_metadata:{}})
+  if(name==='upt_current_session_context')return Response.json([{id:actor,role:'staff',approved:true,account_blocked:false,is_owner:false}])
+  assert.equal(name,'upt_weeztix_scan_secrets')
+  assert.deepEqual(await request.json(),{p_event_id:'11111111-1111-4111-8111-111111111111',p_workplace_id:'22222222-2222-4222-8222-222222222222'})
+  return vaultResult()
+ }
+ for(const [vault,status,code] of [
+  [()=>Response.json({code:'42501',message:'fixture refused'},{status:403}),403,'forbidden'],
+  [()=>Response.json({configured:false}),503,'not_configured'],
+  [()=>Response.json(null),503,'authorization_unavailable'],
+ ]){
+  calls=[]
+  vaultResult=vault
+  const response=await app.request(origin+'/api/v1/tickets/weeztix/scan',{method:'POST',headers:{
+   Authorization:'Bearer '+token,'Content-Type':'application/json',Origin:origin,
+  },body:JSON.stringify({eventId:'11111111-1111-4111-8111-111111111111',
+   workplaceId:'22222222-2222-4222-8222-222222222222',barcode:'FIXTURE_123456'})},env)
+  assert.equal(response.status,status)
+  assert.deepEqual(await response.json(),{ok:false,code})
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(calls,['user','upt_current_session_context','upt_weeztix_scan_secrets'])
+ }
 })

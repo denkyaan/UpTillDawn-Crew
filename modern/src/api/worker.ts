@@ -858,6 +858,7 @@ app.get("/api/v1/god/diagnostics",async c=>{
 // the exact Main HTTPS origin; the user must be authenticated and assigned to
 // an entrance workplace, independently verified by Postgres.
 app.post("/api/v1/tickets/weeztix/scan",async c=>{
+ c.header("Cache-Control","private, no-store")
  const header=c.req.header("Authorization")||""
  if(!/^Bearer [A-Za-z0-9._~+-]{30,8192}$/.test(header))
   return c.json({ok:false,code:"unauthorized"},401)
@@ -870,9 +871,11 @@ app.post("/api/v1/tickets/weeztix/scan",async c=>{
   return c.json({ok:false,code:"invalid_request"},415)
  const body=await boundedJson(c.req.raw,1024)
  if(!validScanRequest(body))return c.json({ok:false,code:"invalid_request"},422)
- const actor=await scopedActor(c)
- if("error" in actor)return c.json({ok:false,code:actor.error==="authentication_required"?"unauthorized":"forbidden"},actor.status)
- const out=await scanWeeztix(actor.db as unknown as RpcDb,c.env,body)
+ const actor=await withRequestDeadline(3500,signal=>scopedActor(c,signal),c.req.raw.signal).catch(()=>null)
+ if(!actor||c.req.raw.signal.aborted)return c.json({ok:false,code:"authorization_unavailable"},503)
+ if("error" in actor)return c.json({ok:false,code:actor.status===503?"authorization_unavailable":
+  actor.status===401?"unauthorized":"forbidden"},actor.status)
+ const out=await scanWeeztix(actor.db as unknown as RpcDb,c.env,body,c.req.raw.signal)
  return c.json(out.body,out.status as 200|403|404|409|422|503)
 })
 

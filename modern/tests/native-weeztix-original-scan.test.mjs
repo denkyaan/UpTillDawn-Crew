@@ -200,3 +200,34 @@ test("original Worker entrance releases an interrupted upload before scoped SQL"
  assert.deepEqual(await r.json(),{ok:false,code:"invalid_request"})
  assert.equal(cancelled,true)
 })
+
+test("closing the original entrance scanner stops the vault lookup before any provider scan",async t=>{
+ const provider=t.mock.method(globalThis,"fetch",async()=>{throw new Error("no provider request is expected")})
+ const controller=new AbortController()
+ let ready,finish,observedSignal,retry,reads=0
+ const started=new Promise(resolve=>{ready=resolve})
+ const db={rpc(name){
+  assert.equal(name,"upt_weeztix_scan_secrets")
+  reads++
+  const held=new Promise(resolve=>{finish=resolve})
+  const query={
+   retry(enabled){retry=enabled;return query},
+   abortSignal(signal){observedSignal=signal;ready();return held},
+   then(resolve,reject){ready();return held.then(resolve,reject)},
+  }
+  return query
+ }}
+ const pending=nativeWeeztixSourceScan(db,identity,new Request(request(payload),{signal:controller.signal}),env)
+ await started
+ controller.abort()
+ const response=await Promise.race([pending,new Promise(resolve=>setTimeout(()=>resolve(null),300))])
+ try{
+  assert.ok(response,"closing the original entrance scanner must release the vault wait")
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{ok:false,code:"authorization_unavailable"})
+  assert.equal(retry,false)
+  assert.equal(observedSignal?.aborted,true)
+ }finally{finish({data:{configured:false},error:null});await pending}
+ assert.equal(reads,1)
+ assert.equal(provider.mock.callCount(),0)
+})
