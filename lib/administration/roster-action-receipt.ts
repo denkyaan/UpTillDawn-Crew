@@ -10,6 +10,27 @@ const copy={
 const recognizedRejection=new Set(['P0001','42501','22023','23503','23514'])
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
+const reviewCopy={
+ nl:'Het roostervoorstel kon niet worden gecontroleerd. Er is niets gewijzigd. Laad het rooster opnieuw.',
+ fr:'Impossible de vérifier le projet de planning. Rien n’a été modifié. Rechargez le planning.',
+ en:'The roster proposal could not be checked. Nothing changed. Reload the roster.',
+ de:'Der Dienstplanvorschlag konnte nicht geprüft werden. Es wurde nichts geändert. Lade den Dienstplan neu.',
+} as const
+
+export class RosterReviewUnavailable extends Error{
+ constructor(){super(reviewCopy.nl);this.name='RosterReviewUnavailable'}
+}
+type RosterReviewReceipt={data:{id?:unknown;created_by?:unknown;status?:unknown}|null;error:unknown}
+export async function readRosterReview(
+ load:(signal:AbortSignal)=>PromiseLike<RosterReviewReceipt>,parent?:AbortSignal,
+):Promise<RosterReviewReceipt>{
+ try{
+  const result=await withRequestDeadline(6500,load,parent)
+  if(result?.error===null)return result
+ }catch{}
+ throw new RosterReviewUnavailable()
+}
+
 export class RosterActionUnconfirmed extends Error{
  constructor(){super(copy.nl);this.name='RosterActionUnconfirmed'}
 }
@@ -39,10 +60,18 @@ export async function confirmRosterAction(
  throw new RosterActionUnconfirmed()
 }
 
-export function rosterActionUnconfirmedResponse(request:Request){
+function rosterResponseLocale(request:Request){
  const language=request.headers.get('cookie')?.split(';').map(value=>value.trim())
   .find(value=>value.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
- const locale=parseUiLocale(language)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
- return Response.json({code:'roster_action_unconfirmed',error:copy[locale]},
+ return parseUiLocale(language)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
+}
+
+export function rosterActionUnconfirmedResponse(request:Request){
+ return Response.json({code:'roster_action_unconfirmed',error:copy[rosterResponseLocale(request)]},
   {status:409,headers:{'Cache-Control':'private, no-store'}})
+}
+
+export function rosterReviewUnavailableResponse(request:Request){
+ return Response.json({code:'roster_review_unavailable',error:reviewCopy[rosterResponseLocale(request)]},
+  {status:503,headers:{'Cache-Control':'private, no-store'}})
 }

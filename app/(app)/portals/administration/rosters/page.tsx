@@ -1,4 +1,4 @@
-import {confirmRosterAction} from "@/lib/administration/roster-action-receipt"
+import {confirmRosterAction,readRosterReview} from "@/lib/administration/roster-action-receipt"
 import {administrationPageAccess} from "@/lib/administration/page-access"
 import {canOpenAdminWorkflow,type WorkflowWorkspace} from "@/lib/administration/admin-workflow-scope"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
@@ -85,8 +85,9 @@ async function changeStatus(form:FormData){
  if(note.length>2000||(action==="reject"&&!note))throw new Error("Rejection requires a reason")
  if(action!=="submit"&&!user.realIsAdmin&&!user.isOwner)throw new Error("Admin required for roster review")
  if(action!=="submit"){
-  const {data:proposal,error:lookupError}=await (db as unknown as SupabaseClient).from("admin_roster_proposals").select("id,created_by,status").eq("id",id).maybeSingle()
-  if(lookupError||proposal?.id!==id||!proposal.created_by||proposal.status!=="submitted")throw new Error("Roster is not awaiting review")
+  const {data:proposal}=await readRosterReview(signal=>(db as unknown as SupabaseClient)
+   .from("admin_roster_proposals").select("id,created_by,status").eq("id",id).retry(false).abortSignal(signal).maybeSingle())
+  if(proposal?.id!==id||typeof proposal.created_by!=="string"||!proposal.created_by||proposal.status!=="submitted")throw new Error("Roster is not awaiting review")
   if(proposal.created_by===user.id)throw new Error("Roster creator cannot review their own proposal")
  }
  await confirmRosterAction(()=>action==="submit"?(db as unknown as SupabaseClient).rpc("upt_admin_roster_submit",{p_id:id}):(db as unknown as SupabaseClient).rpc("upt_admin_roster_review",{p_id:id,p_approve:action==="approve",p_note:note}),"transition","Roster transition failed")

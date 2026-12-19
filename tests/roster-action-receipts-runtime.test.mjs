@@ -54,12 +54,17 @@ function fixture(result,options={}){
    assert.equal(table,'admin_roster_proposals')
    return {select(value){assert.equal(value,'id,created_by,status');return this},
     eq(key,value){assert.deepEqual([key,value],['id',proposal]);return this},
-    async maybeSingle(){return ok(options.review??{id:proposal,created_by:creator,status:'submitted'})}}
+    retry(value){transport.push(['review-retry',value]);return this},
+    abortSignal(signal){transport.push(['review-signal',signal]);return this},
+    async maybeSingle(){
+     options.reviewReady?.()
+     return options.reviewWait??ok(options.review??{id:proposal,created_by:creator,status:'submitted'})
+    }}
   },
  }
  return {db,user,calls,refresh,transport}
 }
-async function execute(runtime,name,fields,f,{status=200,locale='en',match}={}){
+async function execute(runtime,name,fields,f,{status=200,locale='en',match,signal}={}){
  const form=new FormData()
  for(const [key,value] of Object.entries(fields))form.set(key,value)
  globalThis.rosterReceiptFixture=f
@@ -72,11 +77,12 @@ async function execute(runtime,name,fields,f,{status=200,locale='en',match}={}){
   const key=source+'#'+name, body=new FormData()
   body.set('_id',key);body.set('_args',JSON.stringify(encode([form],body)))
   const r=await finalOperationsActionResponse(new Request(endpoint,{
-   method:'POST',body,headers:{origin:'https://fixture.invalid','accept-language':locale}}),f.db,key)
+   method:'POST',body,signal,headers:{origin:'https://fixture.invalid','accept-language':locale}}),f.db,key)
   assert.equal(r.status,status)
   const value=await r.json()
   if(status===200)assert.equal(value.refresh,true)
   if(status===409){assert.equal(value.code,'roster_action_unconfirmed');assert.match(value.error,match??/Check the proposal/)}
+  if(status===503){assert.equal(value.code,'roster_review_unavailable');assert.match(value.error,match??/Nothing changed/);assert.equal(r.headers.get('cache-control'),'private, no-store')}
   if(status!==200)assert.equal(value.refresh,undefined)
  }finally{delete globalThis.rosterReceiptFixture}
 }
@@ -93,8 +99,9 @@ for(const runtime of ['original','Main']){
     const f=fixture(result)
     await execute(runtime,action,fields,f,{status,match})
     assert.deepEqual(f.calls,[['upt_admin_roster_'+suffix,args]])
-    assert.deepEqual(f.transport[0],['retry',false])
-    assert.ok(f.transport[1][1] instanceof AbortSignal)
+    const writeTransport=f.transport.filter(([name])=>name==='retry'||name==='signal')
+    assert.deepEqual(writeTransport[0],['retry',false])
+    assert.ok(writeTransport[1][1] instanceof AbortSignal)
     assert.deepEqual(f.refresh,runtime==='original'&&status===200?['/portals/administration/rosters','/admin/management/rosters']:[])
    }
   })
@@ -106,6 +113,7 @@ for(const runtime of ['original','Main']){
    ['changeStatus',{id:proposal,action:'reject',note:' '},{}],
    ['changeStatus',{id:proposal,action:'approve'},{review:{id:proposal,created_by:actor,status:'submitted'}}],
    ['changeStatus',{id:proposal,action:'approve'},{review:{id:shift,created_by:creator,status:'submitted'}}],
+   ['changeStatus',{id:proposal,action:'approve'},{review:{id:proposal,created_by:{id:creator},status:'submitted'}}],
    ['createProposal',{event,title:'Fixture',start:'2027-10-31T02:30',end:'2027-10-31T04:00'},{}],
   ]){
    const f=fixture(ok(null),options)
@@ -132,5 +140,59 @@ for(const runtime of ['original','Main']){
 test('Main uncertain roster status tells the operator what to check in all four languages',async()=>{
  for(const [locale,match] of [['nl',/Controleer het voorstel/],['fr',/Vérifiez la proposition/],['en',/Check the proposal/],['de',/Prüfe den Vorschlag/]]){
   await execute('Main','createProposal',tests[0][1],fixture(ok('not an ID')),{status:409,locale,match})
+ }
+})
+
+for(const runtime of ['original','Main']){
+ test(runtime+' roster review always finishes an incomplete preflight without writing',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let ready,finish
+  const started=new Promise(resolve=>{ready=resolve})
+  const reviewWait=new Promise(resolve=>{finish=resolve})
+  const f=fixture(ok(null),{reviewReady:ready,reviewWait})
+  let settled=false
+  const pending=execute(runtime,'changeStatus',{id:proposal,action:'approve'},f,{status:503})
+   .finally(()=>{settled=true})
+  pending.catch(()=>{})
+  await started
+  t.mock.timers.tick(6500)
+  await new Promise(resolve=>setImmediate(resolve))
+  const finishedBeforeRead=settled
+  const transport=f.transport.slice()
+  finish(ok({id:proposal,created_by:creator,status:'submitted'}))
+  await pending
+  assert.ok(finishedBeforeRead)
+  assert.deepEqual(transport[0],['review-retry',false])
+  assert.equal(transport[1][0],'review-signal')
+  assert.ok(transport[1][1].aborted)
+  assert.deepEqual(f.calls,[])
+  assert.deepEqual(f.refresh,[])
+ })
+}
+
+test('closing Main during roster review cancels the scoped read and never sends the review',async()=>{
+ const controller=new AbortController()
+ let ready,finish
+ const started=new Promise(resolve=>{ready=resolve})
+ const reviewWait=new Promise(resolve=>{finish=resolve})
+ const f=fixture(ok(null),{reviewReady:ready,reviewWait})
+ const pending=execute('Main','changeStatus',{id:proposal,action:'reject',note:'Newer roster'},f,
+  {status:503,locale:'fr',match:/Rien n’a été modifié/,signal:controller.signal})
+ await started
+ controller.abort()
+ await pending
+ finish(ok({id:proposal,created_by:creator,status:'submitted'}))
+ await Promise.resolve()
+ assert.equal(f.transport[1][1].aborted,true)
+ assert.deepEqual(f.calls,[])
+})
+
+test('failed roster review lookup reports no change in every language and does not send the rejection',async()=>{
+ for(const [locale,match] of [['nl',/Er is niets gewijzigd/],['en',/Nothing changed/],['fr',/Rien n’a été modifié/],['de',/Es wurde nichts geändert/]]){
+  const reviewWait=Promise.resolve({data:null,error:{message:'do not expose this database detail'}})
+  const f=fixture(ok(null),{reviewWait})
+  await execute('Main','changeStatus',{id:proposal,action:'reject',note:'Newer roster'},f,{status:503,locale,match})
+  assert.deepEqual(f.calls,[])
+  assert.deepEqual(f.refresh,[])
  }
 })

@@ -1,7 +1,7 @@
 import {promotionModerationCopy} from "../../../lib/promotion-moderation-feedback.ts"
 import {promotionTaskWriteFeedback} from "../../../lib/administration/promotion-task-receipt.ts"
 import {promotionPhotoFields,promotionPhotoReceipt,promotionPhotoUpload,promotionReceipt} from "../../../lib/promotion-action-receipt.ts"
-import {confirmRosterAction,RosterActionUnconfirmed,rosterActionUnconfirmedResponse} from "../../../lib/administration/roster-action-receipt.ts"
+import {confirmRosterAction,readRosterReview,RosterActionUnconfirmed,rosterActionUnconfirmedResponse,RosterReviewUnavailable,rosterReviewUnavailableResponse} from "../../../lib/administration/roster-action-receipt.ts"
 import {confirmAdditionalTaskAssignment,confirmEventTaskEdit,confirmTaskAssignmentRemoval,TaskRemovalUnconfirmed,taskRemovalUnconfirmed,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
@@ -286,9 +286,9 @@ export async function finalOperationsActionResponse(
     if(!["submit","approve","reject"].includes(action)||note.length>2000||
       action==="reject"&&!note)throw Error("Invalid roster status")
     if(action!=="submit"){
-     const {data,error}=await client.from("admin_roster_proposals").select("id,created_by,status")
-      .eq("id",id).maybeSingle()
-     if(error||data?.id!==id||!data.created_by||data.status!=="submitted"||data.created_by===actor.id)
+     const {data}=await readRosterReview(signal=>client.from("admin_roster_proposals").select("id,created_by,status")
+      .eq("id",id).retry(false).abortSignal(signal).maybeSingle(),req.signal)
+     if(data?.id!==id||typeof data.created_by!=="string"||!data.created_by||data.status!=="submitted"||data.created_by===actor.id)
       throw Error("Self-approval or invalid status")
     }
     if(action==="submit")await confirmRosterAction(()=>client.rpc("upt_admin_roster_submit",{p_id:id}),"transition","Roster transition rejected",req.signal)
@@ -331,6 +331,7 @@ export async function finalOperationsActionResponse(
   if(error instanceof NotificationInboxWriteUnconfirmed)return notificationInboxUnconfirmedResponse(req)
   if(error instanceof DraftSaveUnconfirmed)return draftSaveUnconfirmedResponse(req)
   if(error instanceof RosterActionUnconfirmed)return rosterActionUnconfirmedResponse(req)
+  if(error instanceof RosterReviewUnavailable)return rosterReviewUnavailableResponse(req)
   if(error instanceof PromotionPhotoUnconfirmed)return promotionPhotoResponse(req)
   if(error instanceof TaskRemovalUnconfirmed)return taskRemovalUnconfirmed(req)
   if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req)

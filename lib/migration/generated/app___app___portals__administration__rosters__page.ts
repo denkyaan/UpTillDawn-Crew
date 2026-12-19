@@ -1,6 +1,6 @@
 // Generated from app/(app)/portals/administration/rosters/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
-import { confirmRosterAction } from "@/lib/administration/roster-action-receipt";
+import { confirmRosterAction, readRosterReview } from "@/lib/administration/roster-action-receipt";
 import { administrationPageAccess } from "@/lib/administration/page-access";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
@@ -91,8 +91,9 @@ export async function changeStatus(form: FormData) {
     if (action !== "submit" && !user.realIsAdmin && !user.isOwner)
         throw new Error("Admin required for roster review");
     if (action !== "submit") {
-        const { data: proposal, error: lookupError } = await (db as unknown as SupabaseClient).from("admin_roster_proposals").select("id,created_by,status").eq("id", id).maybeSingle();
-        if (lookupError || proposal?.id !== id || !proposal.created_by || proposal.status !== "submitted")
+        const { data: proposal } = await readRosterReview(signal => (db as unknown as SupabaseClient)
+            .from("admin_roster_proposals").select("id,created_by,status").eq("id", id).retry(false).abortSignal(signal).maybeSingle());
+        if (proposal?.id !== id || typeof proposal.created_by !== "string" || !proposal.created_by || proposal.status !== "submitted")
             throw new Error("Roster is not awaiting review");
         if (proposal.created_by === user.id)
             throw new Error("Roster creator cannot review their own proposal");

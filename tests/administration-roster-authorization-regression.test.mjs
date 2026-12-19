@@ -18,7 +18,7 @@ test('roster owner permissions and review errors remain explicit',()=>{
 })
 
 test('roster review enforces separation of duties server-side',()=>{
- assert.match(source,/\.from\("admin_roster_proposals"\)\.select\("id,created_by,status"\)\.eq\("id",id\)\.maybeSingle\(\)/)
+ assert.match(source,/\.from\("admin_roster_proposals"\)\.select\("id,created_by,status"\)\.eq\("id",id\)\.retry\(false\)\.abortSignal\(signal\)\.maybeSingle\(\)/)
  assert.match(source,/proposal\?\.id!==id/)
  assert.match(source,/proposal\.status!=="submitted"/)
  assert.match(source,/proposal\.created_by===user\.id/)
