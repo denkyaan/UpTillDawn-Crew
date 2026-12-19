@@ -17,7 +17,7 @@ export async function GET(request: Request) {
         :client.rpc('upt_god_data_catalog',{p_token:token})
       return query.retry(false).abortSignal(abortSignal)
     },signal).catch(()=>null)
-    if(!result||result.error||!Array.isArray(result.data))return studioResponse({error:'Gegevens konden niet worden geladen.'},503)
+    if(result?.error!==null||!Array.isArray(result.data))return studioResponse({error:'Gegevens konden niet worden geladen.'},503)
     return studioResponse({data:result.data})
   } catch (error) { return studioFailure(error) }
 }

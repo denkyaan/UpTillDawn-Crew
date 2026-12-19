@@ -104,7 +104,7 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
     const once=query.retry?.(false)??query
     return once.abortSignal?.(signal)??once
    },request.signal).catch(()=>null)
-   if(!result||result.error||!Array.isArray(result.data))
+   if(result?.error!==null||!Array.isArray(result.data))
     return studioMessage("Gegevens konden niet worden geladen.",503)
    return studio({data:result.data})
   }

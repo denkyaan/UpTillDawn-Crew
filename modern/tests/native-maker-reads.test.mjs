@@ -303,3 +303,22 @@ test("stalled Maker ownership read times out, requests no retry and never loads 
  assert.deepEqual(retries,[false])
  assert.deepEqual(f.calls,[["upt_god_session_valid",{p_token:"maker-token"}]])
 })
+test("God Data does not report empty or populated results after an incomplete read receipt",async()=>{
+ for(const error of [undefined,false,0,""]){
+  const f=fixture()
+  const lookup=f.db.rpc
+  let reads=0
+  f.db.rpc=(name,args)=>{
+   if(name!=="upt_god_data_catalog"&&name!=="upt_god_data_rows")return lookup(name,args)
+   reads++
+   const data=name==="upt_god_data_rows"?[{id:validId}]:[]
+   return Promise.resolve(error===undefined?{data}:{data,error})
+  }
+  for(const path of ["/api/god/data","/api/god/data?table=events&offset=0"]){
+   const response=await makerReadResponse(f.db,get(path),cookie,"/api/god/data")
+   assert.equal(response.status,503)
+   assert.deepEqual(await response.json(),{error:"Gegevens konden niet worden geladen."})
+  }
+  assert.equal(reads,2)
+ }
+})

@@ -110,3 +110,10 @@ for(const [name,path,value,code,rpc] of [
  assert.deepEqual(calls.map(([name])=>name),rpc?[rpc]:[])
  if(rpc==='upt_god_data_rows')assert.equal(calls[0][1].p_offset,50)
 })
+test('God Data does not report an empty catalogue if the response omits its status',async t=>{
+ const calls=fixture(t,{data:[]})
+ const res=await route.GET(new Request(url))
+ assert.equal(res.status,503)
+ assert.deepEqual(await res.json(),{error:'Gegevens konden niet worden geladen.'})
+ assert.deepEqual(calls.map(([name])=>name),['upt_god_data_catalog'])
+})
