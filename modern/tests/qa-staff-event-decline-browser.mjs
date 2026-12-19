@@ -11,8 +11,10 @@ const stubs={
  'next/navigation':'export const useRouter=()=>({refresh(){}})',
   '@/lib/actions/uptilldawn':`export async function setEventAvailability(form){
   window.fixture.calls.push(Object.fromEntries(form))
+  if(window.fixture.mode==="ambiguous")return {code:"availability_unconfirmed"}
   if(window.fixture.mode==="slow")return new Promise(resolve=>{ window.fixture.finishSave=resolve })
   if(window.fixture.calls.length===1)throw new Error("Temporary fixture error")
+  return {saved:true}
  }`,
  '@/lib/locale-preferences':'export const activeUiLocale=()=>document.documentElement.lang; export const LANGUAGE_APPLIED_EVENT="fixture-language"',
  '@/components/crew/emergency-information-panel':'export function EmergencyInformationPanel(){return null}',
@@ -133,9 +135,21 @@ try{
   await verify.click()
   await verify.waitFor({state:'hidden'})
   assert.equal(await page.evaluate(()=>window.fixture.calls.length),1,'Status verification cannot send another write')
+  await page.goto('http://127.0.0.1:39582/events?mode=ambiguous')
+  const ambiguous=page.locator('details[open] form')
+  await ambiguous.locator('[name=response][value=can]').check()
+  await ambiguous.locator('[name=setup_available][value=yes]').check()
+  await ambiguous.locator('[name=breakdown_available][value=no]').check()
+  await ambiguous.getByRole('button').click()
+  await verify.waitFor({timeout:5000})
+  assert.equal(await ambiguous.getByRole('button').isDisabled(),true)
+  assert.equal(await ambiguous.locator('[name=response][value=can]').isChecked(),true)
+  await verify.click()
+  await verify.waitFor({state:'hidden'})
+  assert.equal(await page.evaluate(()=>window.fixture.calls.length),1,'An incomplete server receipt must not resend availability')
   await evidence?.finish(page)
   await page.close()
  })))
  evidence?.write()
- console.log('PASS: 40 availability and decline cases in four languages, on mobile and desktop')
+ console.log('PASS: 48 availability and decline cases in four languages, on mobile and desktop')
 }finally{await browser.close()}

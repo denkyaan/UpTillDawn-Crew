@@ -2,6 +2,7 @@
 import {operationalClock} from '@/lib/events/operational-clock'
 import Link from 'next/link'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
+import {availabilityFormCopy} from '@/lib/crew/event-availability-copy'
 import {shiftPlanCopy} from '@/lib/crew/shift-plan-copy'
 import {workplaceMaintenanceCopy} from '@/lib/crew/workplace-maintenance'
 import {eventCreateCopy,eventTemplateCopy,eventUpdateCopy} from '@/lib/events/event-update-copy'
@@ -355,7 +356,8 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
 
           {!user.isAdmin&&availabilityKnown&&registrationOpen&&<section className="space-y-3">
             <p className="font-semibold">Beschikbaarheid bevestigen</p>
-            <form action={setEventAvailability} className="grid gap-3 rounded-xl border p-3 md:grid-cols-3">
+            <ConfirmedWriteForm createAction={setEventAvailability} messages={availabilityFormCopy(locale)} timeoutMs={11_000} keepValues
+              submitLabel="BESCHIKBAARHEID OPSLAAN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white md:col-span-3" className="grid gap-3 rounded-xl border p-3 md:grid-cols-3">
               <input type="hidden" name="event_id" value={event.id}/>
               <fieldset className="space-y-2">
                 <legend className="text-sm font-semibold">Evenement</legend>
@@ -372,11 +374,11 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
                 <label className="flex items-center gap-2"><input required type="radio" name="breakdown_available" value="yes" defaultChecked={myAvailability?.breakdown_available===true}/> Ja</label>
                 <label className="flex items-center gap-2"><input required type="radio" name="breakdown_available" value="no" defaultChecked={myAvailability?.breakdown_available===false}/> Nee</label>
               </fieldset>
-              <button className="rounded-xl bg-violet-600 p-3 font-bold text-white md:col-span-3">BESCHIKBAARHEID OPSLAAN</button>
-            </form>
+            </ConfirmedWriteForm>
           </section>}
 
-          {!user.isAdmin&&availabilityKnown&&!registrationOpen&&!ended&&(assigned||myResponse==='can')&&<form action={setEventAvailability} className="rounded-xl border border-amber-500/40 p-3">
+          {!user.isAdmin&&availabilityKnown&&!registrationOpen&&!ended&&(assigned||myResponse==='can')&&<ConfirmedWriteForm createAction={setEventAvailability} messages={availabilityFormCopy(locale)} timeoutMs={11_000} keepValues
+            submitLabel="IK KAN TOCH NIET" submitClassName="rounded-lg border border-red-500/50 px-3 py-2 text-sm font-bold text-red-500" className="rounded-xl border border-amber-500/40 p-3">
             <input type="hidden" name="event_id" value={event.id}/>
             <input type="hidden" name="response" value="cannot"/>
             <input type="hidden" name="setup_available" value="no"/>
@@ -385,8 +387,7 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
             <label className="mb-3 grid gap-1 text-sm font-semibold">Reden van afmelding
               <textarea name="reason" required minLength={3} maxLength={1000} placeholder="Geef kort aan waarom je niet meer kunt deelnemen." className={input}/>
             </label>
-            <button className="rounded-lg border border-red-500/50 px-3 py-2 text-sm font-bold text-red-500">IK KAN TOCH NIET</button>
-          </form>}
+          </ConfirmedWriteForm>}
 
           {!user.isAdmin&&started&&assigned&&<div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-3 text-sm">
             <p className="text-muted-foreground">Na afloop blijft de eventchat beschikbaar tot {operationalClock(chatUntil,locale)}.</p>

@@ -11,6 +11,7 @@ import Link from "next/link"
 import {useRouter} from "next/navigation"
 import {createClient} from "@/lib/supabase/crew-client"
 import {boundedQueries} from "@/lib/administration/bounded-queries"
+import {availabilityUnconfirmedCopy} from '@/lib/crew/event-availability-copy'
 import {setEventAvailability} from "@/lib/actions/uptilldawn"
 import {EmergencyInformationPanel} from "@/components/crew/emergency-information-panel"
 import {activeUiLocale,LANGUAGE_APPLIED_EVENT,type SupportedUiLocale} from "@/lib/locale-preferences"
@@ -31,13 +32,6 @@ const emergencyReadCopy={
  fr:['Chargement des informations d’urgence…','Impossible de charger les informations d’urgence.'],
  en:['Loading emergency information…','Emergency information could not be loaded.'],
  de:['Notfallinformationen werden geladen…','Notfallinformationen konnten nicht geladen werden.'],
-} as const
-
-const availabilityUnconfirmedCopy={
- nl:['Opslaan kon niet worden bevestigd. Controleer je beschikbaarheid voordat je opnieuw opslaat.','Beschikbaarheid controleren'],
- fr:['L’enregistrement n’a pas pu être confirmé. Vérifiez votre disponibilité avant de réessayer.','Vérifier la disponibilité'],
- en:['Saving could not be confirmed. Check your availability before trying again.','Check availability'],
- de:['Das Speichern konnte nicht bestätigt werden. Prüfe deine Verfügbarkeit vor einem erneuten Versuch.','Verfügbarkeit prüfen'],
 } as const
 
 const documentLinkTtlSeconds=600
@@ -166,8 +160,9 @@ function AvailabilityForm({event,previous,member,locale,onSaved,nowMs,ready}:{ev
   inFlight.current=true
   setSaving(true);setFailure(false)
   try{
-   await withRequestDeadline(11_000,async()=>{await setEventAvailability(fd)})
-   onSaved()
+   const result=await withRequestDeadline(11_000,()=>setEventAvailability(fd))
+   if(result&&"saved" in result&&result.saved===true)onSaved()
+   else setUnconfirmed(true)
   }catch(error){
    if(error instanceof DOMException&&error.name==="TimeoutError")setUnconfirmed(true)
    else{inFlight.current=false;setFailure(true)}

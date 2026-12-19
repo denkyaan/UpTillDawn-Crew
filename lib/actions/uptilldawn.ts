@@ -27,6 +27,7 @@ import {ADMINISTRATION_PERSONNEL_PATH,confirmedPersonnelAccountWrite,isAdministr
 import {confirmedNotificationInboxCount,notificationInboxIntent,requestNotificationInboxUpdate} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
 import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
+import {availabilityUnconfirmed,confirmEventAvailability} from '../crew/event-availability-receipt.ts'
 import {qrSignedSession} from '../qr-entry-read.ts'
 import {requestQueryOnce,withRequestDeadline} from '../request-deadline.ts'
 import { markSaveSuccess, revalidatePath } from '@/lib/save-success'
@@ -278,18 +279,21 @@ export async function setEventAvailability(fd:FormData){
  const setup=z.enum(['yes','no']).parse(fd.get('setup_available'))==='yes'
  const breakdown=z.enum(['yes','no']).parse(fd.get('breakdown_available'))==='yes'
  const reason=String(fd.get('reason')||'').trim().slice(0,1000)||undefined
- const {error}=await s.rpc('upt_set_event_availability_with_reason',{
+ const saved=await confirmEventAvailability(signal=>requestQueryOnce(s.rpc('upt_set_event_availability_with_reason',{
   p_event:eventId,
   p_response:response,
   p_setup:setup,
   p_breakdown:breakdown,
   p_reason:reason,
- })
- if(error?.message?.includes('Geef een reden')||error?.message?.includes('Afmeldreden')){
-  throw new Error('Geef een reden waarom je niet meer kunt deelnemen.')
+ }),signal))
+ if(saved.state==='unconfirmed')return availabilityUnconfirmed
+ if(saved.state==='rejected'){
+  if(saved.message?.includes('Geef een reden')||saved.message?.includes('Afmeldreden'))
+   throw Error('Geef een reden waarom je niet meer kunt deelnemen.')
+  check({code:saved.code})
  }
- check(error)
  await revalidatePath('/events')
+ return {saved:true} as const
 }
 export async function addEventMember(fd:FormData){
  const {s}=await adminClient()

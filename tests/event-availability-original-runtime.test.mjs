@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
+import {availabilityFormCopy} from '../lib/crew/event-availability-copy.ts'
 
 const context='globalThis.eventAvailabilityFixture'
 const stubs={
@@ -49,7 +50,7 @@ function fixture(t,{signed=true,approved=true,blocked=false,failure=null,admin=t
 test('availability sends an optional trimmed explanation for the selected event and refreshes only after acknowledgement',async t=>{
  for(const [response,reason,sent] of [['cannot',' Reason ','Reason'],['cannot',undefined,undefined],['can','  ',undefined]]){
   const {effects,writes}=fixture(t)
-  await setEventAvailability(form(response,reason))
+  assert.deepEqual(await setEventAvailability(form(response,reason)),{saved:true})
   assert.deepEqual(writes,[['upt_set_event_availability_with_reason',{
    p_event:event,p_response:response,p_setup:false,p_breakdown:true,p_reason:sent,
   }]])
@@ -160,4 +161,26 @@ for(const field of ['sessionCheck','profileCheck','roleCheck'])test('availabilit
  }
  assert.deepEqual(f.writes,[])
  assert.deepEqual(f.effects,[])
+})
+
+test('availability without a complete save receipt stays unconfirmed instead of refreshing or retrying',async t=>{
+ for(const options of [{receipt:[]},{receipt:false},{failure:{code:'PGRST000'}}]){
+  const f=fixture(t,options)
+  assert.deepEqual(await setEventAvailability(form('can')),{code:'availability_unconfirmed'})
+  assert.equal(f.writes.length,1)
+  assert.deepEqual(f.effects,[])
+ }
+})
+
+test('both event forms have the correct availability confirmation and read-only retry in four languages',()=>{
+ for(const [locale,expected] of [
+  ['nl',['Beschikbaarheid opgeslagen.','Beschikbaarheid controleren']],
+  ['fr',['Disponibilité enregistrée.','Vérifier la disponibilité']],
+  ['en',['Availability saved.','Check availability']],
+  ['de',['Verfügbarkeit gespeichert.','Verfügbarkeit prüfen']],
+ ]){
+  const messages=availabilityFormCopy(locale)
+  assert.deepEqual([messages.saved,messages.refresh],expected)
+  assert.notEqual(messages.unknown,messages.saved)
+ }
 })

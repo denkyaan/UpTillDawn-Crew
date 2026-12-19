@@ -8,6 +8,9 @@ import {emergencyDialNumber} from "../../../lib/emergency-mode.ts"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
 import type {NativeAdminActionDb} from "./native-admin-actions.ts"
+import {availabilityUnconfirmed,confirmEventAvailability} from "../../../lib/crew/event-availability-receipt.ts"
+import {qrSignedSession} from "../../../lib/qr-entry-read.ts"
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {capacityActionFailure} from "./native-mega-helpers.ts"
 
 export const nativeRosterAdminActionIds=[
@@ -142,24 +145,37 @@ export async function nativeRosterActionResponse(
  if(!Array.isArray(args)||args.length!==1||!(args[0] instanceof FormData))
   return fail(400,"invalid_arguments")
  try{
-  const {data:{user},error:authError}=await db.auth.getUser()
-  if(authError||!user)return fail(401,"authentication_required")
-  if(adminIds.has(selected)){
-   const {data:approved,error:approvalError}=await db.rpc("upt_is_approved")
-   if(approvalError||approved!==true)return fail(422,"action_failed")
-   const {data:admin,error:adminError}=await db.rpc("upt_is_admin",{uid:user.id})
-   if(adminError||admin!==true)return fail(422,"action_failed")
-  }else{
-   const {data:rows,error:profileError}=await db.rpc("upt_current_profile")
-   const profile=Array.isArray(rows)?rows[0]:null
-   if(profileError||profile?.approved!==true||profile?.account_blocked===true)
-    return fail(422,"action_failed")
-   if(responsibleIds.has(selected)){
-    const {data:effective}=await db.rpc("upt_current_effective_role")
-    const role=typeof effective==="string"&&effective?effective:profile.role
-    if(role!=="responsible_lead")return fail(422,"action_failed")
+  const access=await withRequestDeadline(4500,async signal=>{
+   const actor=qrSignedSession(await db.auth.getUser())
+   signal.throwIfAborted()
+   if(actor.status!=="ready")return actor.status
+   if(adminIds.has(selected)){
+    const {data:approved,error:approvalError}=await requestQueryOnce(db.rpc("upt_is_approved"),signal)
+    signal.throwIfAborted()
+    if(approvalError||typeof approved!=="boolean")return "unavailable"
+    if(!approved)return "restricted"
+    const {data:admin,error:adminError}=await requestQueryOnce(db.rpc("upt_is_admin",{uid:actor.user.id}),signal)
+    signal.throwIfAborted()
+    if(adminError||typeof admin!=="boolean")return "unavailable"
+    return admin?"ready":"restricted"
    }
-  }
+   const {data:rows,error:profileError}=await requestQueryOnce(db.rpc("upt_current_profile"),signal)
+   signal.throwIfAborted()
+   if(profileError||!Array.isArray(rows)||rows.length>1)return "unavailable"
+   const profile=rows[0]
+   if(!profile||profile.approved===false||profile.account_blocked===true)return "restricted"
+   if(profile.approved!==true)return "unavailable"
+   if(responsibleIds.has(selected)){
+    const {data:role,error:roleError}=await requestQueryOnce(db.rpc("upt_current_effective_role"),signal)
+    signal.throwIfAborted()
+    if(roleError||typeof role!=="string"||!role.trim())return "unavailable"
+    if(role!=="responsible_lead")return "restricted"
+   }
+   return "ready"
+  },request.signal).catch(()=>"unavailable" as const)
+  if(access==="signIn")return fail(401,"authentication_required")
+  if(access==="restricted")return fail(422,"action_failed")
+  if(access!=="ready"||request.signal.aborted)return fail(503,"action_unavailable")
   const cmd=originalRosterCommand(selected,args[0])
   const once=(signal:AbortSignal)=>{
    const pending=db.rpc(cmd.rpc,cmd.args)
@@ -173,6 +189,11 @@ export async function nativeRosterActionResponse(
   }
   if(cmd.rpc==="upt_upsert_event_emergency_information"){
    if(!await confirmEmergencySave(once,{signal:request.signal}))return fail(422,"emergency_save_rejected")
+  }else if(cmd.rpc==="upt_set_event_availability_with_reason"){
+   const receipt=await confirmEventAvailability(once,request.signal)
+   if(receipt.state==="unconfirmed")return Response.json({value:encode(availabilityUnconfirmed,new FormData()),refresh:false},{headers:noStore})
+   if(receipt.state==="rejected")return fail(422,"action_failed")
+   return Response.json({value:encode({saved:true},new FormData()),refresh:true},{headers:noStore})
   }else if(cmd.rpc==="upt_save_shift_handover"||cmd.rpc==="upt_accept_shift_handover"){
    const result=await confirmHandoverWrite(cmd.rpc==="upt_save_shift_handover"?"save":"accept",once,{signal:request.signal})
    if(result==="unconfirmed")return handoverUnconfirmedResponse(request)
