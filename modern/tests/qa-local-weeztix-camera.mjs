@@ -80,6 +80,14 @@ const decoder=readFileSync(resolve(root,"public/vendor/jsqr-1.4.0.js"))
 const server=createServer((req,res)=>{
  if(req.url==="/fixture.js"){res.setHeader("Content-Type","text/javascript");res.end(bundle.contents)}
  else if(req.url==="/vendor/jsqr-1.4.0.js"){res.setHeader("Content-Type","text/javascript");res.end(decoder)}
+ else if(req.method==="POST"&&req.url===scanPath){
+  req.resume()
+  req.on("end",()=>{
+   res.writeHead(200,{"Content-Type":"application/json"})
+   res.write('{"ok":true,"code":"admitted"}')
+   // Deliberately leave the transport open; a complete stream is required.
+  })
+ }
  else if(req.url==="/"||req.url.startsWith("/?locale=")){const locale=new URL(req.url,"http://127.0.0.1").searchParams.get("locale")||"en";res.setHeader("Content-Type","text/html");res.end('<!doctype html><html lang="'+locale+'"><meta name="viewport" content="width=device-width, initial-scale=1"><style>.hidden{display:none}video{width:100%;max-width:640px}</style><div id="root"></div><script src="/fixture.js"></script>')}
  else{res.statusCode=404;res.end()}
 })
@@ -159,6 +167,7 @@ try{
    if(nativeManual&&route.request().headers().authorization!=="Bearer "+bearer)return route.fulfill({status:403,json:{ok:false,code:"forbidden"}})
    const row=route.request().postDataJSON();posted.push(row)
    if(row.barcode==="WEEZTIX_TIMEOUT")return
+   if(row.barcode==="WEEZTIX_PARTIAL")return route.continue()
    if(hold&&row.barcode===first){pendingAccepted=true;await deferred}
    if(row.barcode===manualFirst)await deferredManual
    return route.fulfill([first,manualFirst,manualNext].includes(row.barcode)?{status:200,json:{ok:true,code:"admitted"}}:{status:409,json:{ok:false,code:"provider_rejected"}})
@@ -252,6 +261,17 @@ try{
   await page.getByText(waiting,{exact:true}).waitFor()
   await page.clock.fastForward(12500)
   await page.getByText(offline,{exact:true}).waitFor()
+  }
+  if(!nativeManual&&!manualOnly){
+   const response=page.waitForResponse(resp=>resp.url()===origin+scanPath&&resp.request().postDataJSON().barcode==="WEEZTIX_PARTIAL")
+   await page.getByRole("textbox",{name:manual}).fill("WEEZTIX_PARTIAL")
+   await page.getByRole("button",{name:verify}).click()
+   await response
+   assert.equal(await page.getByText(accepted,{exact:true}).count(),0)
+   await page.clock.fastForward(12500)
+   await page.getByText(offline,{exact:true}).waitFor()
+   assert.equal(await page.getByRole("textbox",{name:manual}).inputValue(),"WEEZTIX_PARTIAL")
+   assert.equal(posted.filter(row=>row.barcode==="WEEZTIX_PARTIAL").length,1)
   }
   posted.length=0
   const textbox=page.getByRole("textbox",{name:manual})

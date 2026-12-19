@@ -14,7 +14,7 @@ test("native in-app scanner decodes local JS QR and never approves without autho
  const ui=read("components/crew/weeztix-scanner-panel.tsx")
  const page=read("components/crew/workplace-workspace.tsx")
  for(const token of ['getUserMedia','jsqr-1.4.0.js','/api/weeztix/scan','playsInline','video.current.srcObject','cameraActive','result.ok','cache:"no-store"'])assert.ok(ui.includes(token),token)
- assert.match(ui,/await readWeeztixScanReceipt\(res\)/)
+ assert.match(ui,/await readWeeztixScanReceipt\(res,signal\)/)
  assert.match(read("lib/weeztix-scan-receipt.ts"),/response.status===200&&row.ok&&row.code==='admitted'/)
  assert.match(ui,/fetch\("\/api\/weeztix\/scan"/)
  assert.match(ui,/provider_unavailable/)

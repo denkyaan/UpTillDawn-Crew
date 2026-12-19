@@ -8,7 +8,7 @@ const resultCodes=[
 type KnownCode=typeof resultCodes[number]
 const knownCodes=new Set<string>(resultCodes)
 
-export async function readWeeztixScanReceipt(response:Response):Promise<{ok:boolean;code:KnownCode|'unknown'}>{
+export async function readWeeztixScanReceipt(response:Response,signal?:AbortSignal):Promise<{ok:boolean;code:KnownCode|'unknown'}>{
  const declared=response.headers.get('content-length')
  const body=response.body
  if(!body)throw Error('invalid_provider_reply')
@@ -17,10 +17,14 @@ export async function readWeeztixScanReceipt(response:Response):Promise<{ok:bool
   throw Error('invalid_provider_reply')
  }
  const reader=body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true})
+ const cancel=()=>{void reader.cancel().catch(()=>{})}
+ signal?.addEventListener('abort',cancel,{once:true})
  let length=0,text=''
  try{
+  signal?.throwIfAborted()
   for(;;){
    const part=await reader.read()
+   signal?.throwIfAborted()
    if(part.done)break
    length+=part.value.byteLength
    if(length>replyLimit)throw Error('invalid_provider_reply')
@@ -33,7 +37,10 @@ export async function readWeeztixScanReceipt(response:Response):Promise<{ok:bool
   const ok=response.status===200&&row.ok&&row.code==='admitted'
   return {ok,code:(row.code==='admitted'&&!ok)||(!ok&&row.ok)?'unknown':row.code as KnownCode}
  }catch{
-  void reader.cancel().catch(()=>{})
+  cancel()
   throw Error('invalid_provider_reply')
- }finally{reader.releaseLock()}
+ }finally{
+  signal?.removeEventListener('abort',cancel)
+  reader.releaseLock()
+ }
 }

@@ -115,11 +115,11 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
   lastAttempt.current={barcode:code,at:Date.now()}
   const revision=inputRevision.current
   busy.current=true;setSending(true);setResult(null)
-  const controller=new AbortController()
-  const deadline=setTimeout(()=>controller.abort(),12000)
   try{
-   const res=await fetch("/api/weeztix/scan",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({eventId,workplaceId,barcode:code}),cache:"no-store",signal:controller.signal})
-   const data=await readWeeztixScanReceipt(res)
+   const data=await withRequestDeadline(12000,async signal=>{
+    const res=await fetch("/api/weeztix/scan",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({eventId,workplaceId,barcode:code}),cache:"no-store",signal})
+    return await readWeeztixScanReceipt(res,signal)
+   })
    if(!mounted.current)return
    if(revision!==inputRevision.current){setResult({ok:false,code:"input_changed"});return}
    const admitted=data.ok
@@ -133,7 +133,7 @@ export function WeeztixScannerPanel({eventName,eventId,workplaceId,canManage=fal
    // A camera result belongs to the scanned code, not to the manual draft.
    if(!camera)setBarcode("")
   }catch{if(mounted.current)setResult({ok:false,code:revision===inputRevision.current?"provider_unavailable":"input_changed"})}
-  finally{clearTimeout(deadline);busy.current=false;if(mounted.current)setSending(false)}
+  finally{busy.current=false;if(mounted.current)setSending(false)}
  },[eventId,workplaceId])
  const tick=useCallback(()=>{
   livePicture.current={position:-1,lastAt:performance.now()}

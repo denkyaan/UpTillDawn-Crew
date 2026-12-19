@@ -116,3 +116,24 @@ test('every supported locale distinguishes unknown approval from an admitted tic
   assert.notEqual(scanNotice({ok:false,code:'unknown'},locale),scanCopy[locale].accepted)
  }
 })
+
+test('the scanner releases an incomplete receipt at 12 seconds without replay',async t=>{
+ let begin,cancelled=false
+ const started=new Promise(resolve=>{begin=resolve})
+ const stream=new ReadableStream({
+  start(controller){controller.enqueue(new TextEncoder().encode('{"ok":true,"code":"admitted"}'))},
+  pull(){begin();return new Promise(()=>{})},
+  cancel(){cancelled=true},
+ })
+ const response=new Response(stream)
+ fixture(t,()=>response)
+ t.mock.timers.enable({apis:['setTimeout']})
+ const scan=scanOwnWeeztixTicket(input)
+ await started
+ await new Promise(resolve=>setImmediate(resolve))
+ t.mock.timers.tick(12000)
+ await assert.rejects(scan,{name:'TimeoutError'})
+ assert.equal(cancelled,true)
+ assert.equal(response.body.locked,false)
+ assert.equal(fetch.mock.callCount(),1)
+})

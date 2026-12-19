@@ -2,6 +2,7 @@ import {supabase} from "./supabase"
 import {MIGRATION_WRITES_ENABLED} from "./operational-writes"
 import {validWeeztixBarcode,type ScanResult} from "../shared/weeztix-scan"
 
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {readWeeztixScanReceipt} from "../../../lib/weeztix-scan-receipt.ts"
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -18,16 +19,14 @@ export async function scanOwnWeeztixTicket(input:{
    !validWeeztixBarcode(input.barcode))throw Error("invalid_ticket")
  const {data:{session},error}=await supabase().auth.getSession()
  if(error||!session?.access_token)throw Error("authentication_required")
- const controller=new AbortController()
- const timer=setTimeout(()=>controller.abort(),12000)
- try{
+ return withRequestDeadline(12000,async signal=>{
   const response=await fetch("/api/v1/tickets/weeztix/scan",{
    method:"POST",mode:"same-origin",credentials:"omit",
    headers:{Authorization:"Bearer "+session.access_token,
     Accept:"application/json","Content-Type":"application/json"},
    body:JSON.stringify(input),cache:"no-store",redirect:"error",
-   referrerPolicy:"no-referrer",signal:controller.signal
+   referrerPolicy:"no-referrer",signal
   })
-  return await readWeeztixScanReceipt(response)
- }finally{clearTimeout(timer)}
+  return await readWeeztixScanReceipt(response,signal)
+ })
 }
