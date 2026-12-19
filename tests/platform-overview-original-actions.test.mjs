@@ -13,7 +13,7 @@ const hook=registerHooks({resolve(id,s,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,s)
  return next(id,s)
 }})
-const {generatePlanningRecommendations,applyPlanningRecommendation,dismissPlanningRecommendation,generateEventReport,snapshotPlatformConfiguration,captureEventTemplate,applyEventTemplate}=await import('../lib/actions/platform.ts').finally(()=>hook.deregister())
+const {savePayRate,createKnowledgeArticle,generatePlanningRecommendations,applyPlanningRecommendation,dismissPlanningRecommendation,generateEventReport,snapshotPlatformConfiguration,captureEventTemplate,applyEventTemplate}=await import('../lib/actions/platform.ts').finally(()=>hook.deregister())
 
 const event='10000000-0000-4000-8000-000000000001'
 const proposal='10000000-0000-4000-8000-000000000002'
@@ -185,3 +185,49 @@ test('original Platform distinguishes rejected permissions and missing identity 
   assert.deepEqual(f.revalidated,[])
  }
 })
+
+for(const [action,table,payload,expected] of [
+ [savePayRate,"staff_pay_rates",{user_id:event,hourly_rate:"20.35",employer_multiplier:"1.25",effective_from:"2032-02-29",notes:" shift "},
+  {user_id:event,hourly_rate_cents:2035,employer_cost_multiplier_bps:12500,currency:"EUR",effective_from:"2032-02-29",notes:"shift",created_by:other}],
+ [createKnowledgeArticle,"knowledge_articles",{event_id:event,workplace_id:proposal,title:" Start ",body:" Checklist ",category:" Site ",offline_critical:"on"},
+  {event_id:event,workplace_id:proposal,title:"Start",body:"Checklist",category:"Site",offline_critical:true,is_published:true,created_by:other}],
+]){
+ test("original Platform "+table+" refreshes only after the exact created row",async t=>{
+  const fd=new FormData()
+  for(const [key,value] of Object.entries(payload))fd.set(key,value)
+  for(const kind of ["confirmed","rejected","unknown","timeout"]){
+   const f=fixture(t,ok(null)),calls=[],ready=Promise.withResolvers(),pending=Promise.withResolvers()
+   globalThis.platformOperationsFixture.db.from=name=>{
+    assert.equal(name,table)
+    return {insert(row){
+     const record={row};calls.push(record)
+     return {select(fields){record.fields=fields;return this},retry(value){record.retry=value;return this},
+      abortSignal(signal){record.signal=signal;return this},maybeSingle(){
+       ready.resolve()
+       if(kind==="timeout")return pending.promise
+       if(kind==="rejected")return Promise.resolve({error:{code:"23505"},data:null})
+       return Promise.resolve(ok({id:kind==="confirmed"?row.id:other}))
+      }}
+    }}
+   }
+   if(kind==="timeout")t.mock.timers.enable({apis:["setTimeout"]})
+   try{
+    const result=action(fd)
+    await ready.promise
+    if(kind==="timeout")t.mock.timers.tick(8_000)
+    assert.deepEqual(await result,kind==="confirmed"?{saved:true}:{code:"platform_operation_"+(kind==="rejected"?"rejected":"unknown")})
+    const [{row,fields,retry,signal}]=calls
+    assert.match(row.id,/^[0-9a-f-]{36}$/)
+    assert.deepEqual(row,{id:row.id,...expected})
+    assert.equal(fields,"id")
+    assert.equal(retry,false)
+    assert.equal(signal.aborted,kind==="timeout")
+    pending.resolve(ok({id:row.id}))
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(calls.length,1)
+    assert.equal(f.revalidated.length,kind==="confirmed"?5:0)
+    assert.deepEqual(f.redirected,[])
+   }finally{if(kind==="timeout")t.mock.timers.reset()}
+  }
+ })
+}

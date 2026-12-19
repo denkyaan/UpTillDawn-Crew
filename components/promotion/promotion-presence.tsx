@@ -10,7 +10,7 @@ export function PromotionPresence({userId}:{userId:string}){
   if(!userId)return
   const db=createClient()
   return watchPromotionPresence(browserPromotionPresenceEnvironment(),async signal=>{
-   await db.rpc("upt_promotion_presence_ping").abortSignal(signal)
+   await db.rpc("upt_promotion_presence_ping").retry(false).abortSignal(signal)
   })
  },[userId])
  return null
