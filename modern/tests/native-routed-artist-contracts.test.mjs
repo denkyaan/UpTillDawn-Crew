@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
+import {encode as wireEncode,decode as wireDecode} from '../../lib/migration/wire.ts'
 import app from '../src/api/worker.ts'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 
@@ -115,4 +116,67 @@ test('Main artist archive never offers an empty or mismatched storage object as 
   assert.deepEqual(f.calls,[identity,access,record,'pdf'])
   t.mock.restoreAll()
  }
+})
+
+
+const refreshAction='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#refreshSigning'
+const signingLedger='administration_contract_signing_requests'
+const envelope='fixture-approved-envelope'
+function refreshSignedVersion(config){
+ const fields=new FormData()
+ for(const [name,value] of Object.entries({booking_id:booking,version_id:version,version:'4'}))fields.set(name,value)
+ const body=new FormData()
+ body.set('_id',refreshAction)
+ body.set('_args',JSON.stringify(wireEncode([fields],body)))
+ return app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{
+  method:'POST',headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':refreshAction},body,
+ }),{},{...env,UPT_MIGRATION_ALLOW_WRITES:'true',...config})
+}
+for(const connected of [false,true])test('Main signed artist status '+(connected?'reports simulated provider status without writing':'keeps a disconnected provider idle'),async t=>{
+ const seen=[]
+ const provider='https://app.documenso.com'
+ const providerPath='/api/v2/envelope/'+envelope
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.ok(url.origin===database.origin||url.origin===provider,'all traffic is intercepted in-process')
+  if(url.origin===provider){
+   assert.equal(connected,true)
+   assert.equal(url.pathname,providerPath)
+   assert.equal(req.method,'GET')
+   assert.equal(req.headers.get('authorization'),'synthetic-connection-only')
+   seen.push('provider-read')
+   return Response.json({id:envelope,status:'COMPLETED'})
+  }
+  assert.equal(req.headers.get('authorization'),'Bearer '+token)
+  const name=url.pathname.split('/').at(-1)
+  seen.push(name)
+  if(name==='user'){
+   assert.equal(req.method,'GET')
+   return Response.json({id:actor,app_metadata:{},user_metadata:{}})
+  }
+  if(name===identity||name==='upt_is_admin'){
+   assert.equal(req.method,'POST')
+   return Response.json(name===identity?[{id:actor,role:'admin',approved:true,account_blocked:false,is_owner:false}]:true)
+  }
+  assert.equal(req.method,'GET','contract state must never be written')
+  if(name===record){
+   assert.equal(url.searchParams.get('id'),'eq.'+version)
+   assert.equal(url.searchParams.get('booking_id'),'eq.'+booking)
+   assert.equal(url.searchParams.get('version_number'),'eq.4')
+   return Response.json({id:version})
+  }
+  assert.equal(name,signingLedger)
+  assert.equal(url.searchParams.get('document_id'),'eq.'+version)
+  assert.equal(url.searchParams.get('document_version'),'eq.4')
+  return Response.json({document_id:version,document_version:4,envelope_id:envelope,status:'sent'})
+ })
+ const response=await refreshSignedVersion(connected?{DOCUMENSO_BASE_URL:provider,DOCUMENSO_API_KEY:'synthetic-connection-only'}:{})
+ assert.equal(response.status,connected?200:422)
+ assert.equal(response.headers.get('cache-control'),'private, no-store')
+ const result=await response.json()
+ if(connected){
+  assert.deepEqual(wireDecode(result.value,new FormData()),{bookingId:booking,versionId:version,version:4,state:'sent',remoteState:'completed',requiresReconciliation:true})
+  assert.equal(result.refresh,false)
+ }else assert.equal(result.code,'action_failed')
+ assert.deepEqual(seen,[identity,'user',identity,'upt_is_admin',record,signingLedger,...(connected?['provider-read']:[])])
 })
