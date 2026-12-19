@@ -592,7 +592,7 @@
 {"file":"app/(app)/portals/administration/modules/[slug]/page.tsx","line":686,"kind":"Link","label":"{({nl:\"Vorige\",fr:\"Précédente\",en:\"Previous\",de:\"Zurück\"} as const)[locale]}","handler":"href={`${inventoryPath}?page=${inventoryPage-1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:\"\"}`}"},
 {"file":"app/(app)/portals/administration/modules/[slug]/page.tsx","line":687,"kind":"Link","label":"{({nl:\"Volgende\",fr:\"Suivante\",en:\"Next\",de:\"Weiter\"} as const)[locale]}","handler":"href={`${inventoryPath}?page=${inventoryPage+1}${selectedEvent?`&event=${encodeURIComponent(selectedEvent)}`:\"\"}`}"},
 {"file":"app/(app)/portals/administration/modules/ai/page.tsx","line":10,"kind":"functie","label":"AdministrationAiPage","handler":"AdministrationAiPage"},
-{"file":"app/(app)/portals/administration/modules/artists/[id]/agreement/archive/[versionId]/route.ts","line":11,"kind":"functie","label":"GET","handler":"GET"},
+{"file":"app/(app)/portals/administration/modules/artists/[id]/agreement/archive/[versionId]/route.ts","line":13,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx","line":212,"kind":"functie","label":"AgreementDraft","handler":"AgreementDraft"},
 {"file":"app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx","line":300,"kind":"Link","label":"← {copy.back}","handler":"href={backPath}"},
 {"file":"app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx","line":301,"kind":"h1","label":"{copy.title}","handler":""},

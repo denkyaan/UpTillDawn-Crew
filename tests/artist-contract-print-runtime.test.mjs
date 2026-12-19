@@ -50,7 +50,8 @@ function fixture(t,opts={}){
  const db={
   storage:{from(bucket){
    assert.equal(bucket,'administration-contracts')
-   return {async download(path){
+   return {async download(path,options,requestOptions){
+    if(requestOptions){assert.deepEqual(options,{});assert.ok(requestOptions.signal instanceof AbortSignal)}
     log.push(['download',path])
     if(opts.storageThrow)throw opts.storageThrow
     return opts.storageResult??{data:new Blob([pdf]),error:null}
@@ -67,6 +68,8 @@ function fixture(t,opts={}){
    const query={select(fields){
     assert.ok(['id,version_number,snapshot,approved_at','id,version_number,approved_at'].includes(fields));return query
    },eq(key,value){filters.push([key,value]);return query},
+   retry(enabled){assert.equal(enabled,false);return query},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
    async maybeSingle(){
     log.push(filters)
     return {data:Object.hasOwn(opts,'row')?opts.row:record,error:opts.error??null}

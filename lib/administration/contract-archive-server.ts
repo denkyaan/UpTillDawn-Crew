@@ -5,7 +5,7 @@ import {CONTRACT_ARCHIVE_BUCKET,contractArchivePath,isContractArchivePath,readCo
 export type ArchiveStorageClient={
  storage:{from(bucket:string):{
   upload(path:string,bytes:Uint8Array,options:{contentType:string;upsert:boolean;cacheControl:string}):Promise<{error:unknown}>
-  download(path:string):Promise<{data:Blob|null;error:unknown}>
+  download(path:string,options?:object,parameters?:{signal:AbortSignal}):Promise<{data:Blob|null;error:unknown}>
  }}
 }
 /** Inject an authorized server-side storage client; never embed privileged keys here. */
@@ -52,9 +52,12 @@ export async function uploadContractArchive(input:{
  }
  return {path,sha256}
 }
-export async function downloadContractArchive(path:string,client:ArchiveStorageClient):Promise<Uint8Array>{
+export async function downloadContractArchive(path:string,client:ArchiveStorageClient,signal?:AbortSignal):Promise<Uint8Array>{
  if(!isContractArchivePath(path))throw new Error("Invalid contract archive path")
- const bytes=await readContractArchiveObject(()=>client.storage.from(CONTRACT_ARCHIVE_BUCKET).download(path))
+ const bytes=await readContractArchiveObject(()=>{
+  const bucket=client.storage.from(CONTRACT_ARCHIVE_BUCKET)
+  return signal?bucket.download(path,{}, {signal}):bucket.download(path)
+ })
  if(bytes.byteLength===0||bytes.byteLength>15*1024*1024)throw new Error("Contract archive file size invalid")
  const kind=path.split("/").at(-1)?.startsWith("evidence-")?"evidence":"pdf"
  if(kind==="pdf"&&!validPdf(bytes))throw new Error("Contract archive PDF invalid or incomplete")
