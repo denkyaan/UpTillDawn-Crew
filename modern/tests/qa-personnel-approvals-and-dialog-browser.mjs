@@ -55,7 +55,12 @@ try{
     if(method==='OPTIONS')return request.fulfill({status:204,headers})
     if(loc.origin===origin&&loc.pathname==='/api/migration/view-data')return request.fulfill({json:{value:[]},headers})
     if(loc.origin!==database){if(method!=='GET')writes++;return request.fulfill({status:404,json:{},headers})}
-    if(key==='upt_admin_personnel_details_v2'){reads++;return request.fulfill({json:mode==='malformed'?{partial:true}:mode==='malformed-row'?[null]:people,headers})}
+    if(key==='upt_admin_personnel_details_v2'){
+     reads++
+     const rows=mode==='malformed'?{partial:true}:mode==='malformed-row'?[null]:people
+     const bounds=Array.isArray(rows)?{'content-range':rows.length?`0-${rows.length-1}/${rows.length}`:'*/0','access-control-expose-headers':'Content-Range'}:{}
+     return request.fulfill({json:rows,headers:{...headers,...bounds}})
+    }
     if(loc.pathname==='/auth/v1/user')return request.fulfill({json:actor,headers})
     if(['PUT','PATCH','DELETE'].includes(method)||(method==='POST'&&!loc.pathname.includes('/rpc/')))writes++
     let json=['upt_current_session_context','upt_current_profile'].includes(key)?[profile]:

@@ -43,7 +43,8 @@ try{
   en:['Ticket import was not confirmed','Retry with the same details','Saved'],
   de:['Der Ticketimport ist nicht bestätigt','Mit denselben Angaben erneut versuchen','Gespeichert'],
  }
- const catalogueOnly=process.env.UPT_TICKETING_EVENT_CATALOGUE_ONLY==='1'
+ const catalogueBefore=process.env.UPT_TICKETING_EVENT_CATALOGUE_BEFORE==='1'
+ const catalogueOnly=catalogueBefore||process.env.UPT_TICKETING_EVENT_CATALOGUE_ONLY==='1'
  const fileRecovery=process.env.UPT_TICKET_FILE_RECOVERY_ONLY==='1'
  const fileBefore=fileRecovery&&process.env.UPT_TICKET_FILE_RECOVERY_BEFORE==='1'
  const fileCopy={
@@ -71,7 +72,7 @@ try{
  }
  const listedId='2398592a-cb8d-4c43-b2b7-bb070754d5cf', forbiddenId='39b5abdd-744e-44cf-afb5-027a14cabf7e'
  const path=origin+'/admin/management/documents'
- const profiles=Object.entries(copies).filter(([locale])=>!fileBefore||locale==='nl').flatMap(([locale,[title,unavailable]])=>[false,true].map(mobile=>({locale,title,unavailable,mobile})))
+ const profiles=Object.entries(copies).filter(([locale])=>!(fileBefore||catalogueBefore)||locale==='nl').flatMap(([locale,[title,unavailable]])=>[false,true].map(mobile=>({locale,title,unavailable,mobile})))
  const runProfile=async({locale,title,unavailable,mobile})=>{
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
@@ -80,7 +81,7 @@ try{
    const exactReads=[],docReads=[],workplaceReads=[]
    const ticketPath=origin+'/admin/management/ticketing'
    const seenPortals=[]
-   let writes=0,ticketCatalogue=false,brokenTail=false,salesMode='stall'
+   let writes=0,ticketCatalogue=false,brokenTail=false,heldTail=false,salesMode='stall'
    const sales=[]
    let exportFailure=true
    const exports=[]
@@ -116,6 +117,7 @@ try{
      const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||50)
      const list=ticketCatalogue?catalogue:[{id:listedId,name:'Fictief recent',status:'draft',start_at:'2034-01-02T10:00:00Z'}]
      const rows=list.slice(offset,offset+limit)
+     if(heldTail&&offset>0)return
      if(brokenTail&&offset>0)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
       headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      return r.fulfill({status:200,json:rows,headers:{...headers,'access-control-expose-headers':'Content-Range',
@@ -171,6 +173,16 @@ try{
      assert.equal(await options.count(),2)
      assert.equal(page.url(),location)
      assert.equal(writes,0)
+     heldTail=true
+     await page.reload({waitUntil:'domcontentloaded'})
+     await page.getByRole('alert').filter({hasText:warn}).waitFor({timeout:7500})
+     assert.equal(await eventSelect.count(),0,'incomplete event pages must not remain selectable')
+     assert.equal(writes,0)
+     heldTail=false
+     await (mobile?retryLink.tap():retryLink.click())
+     await eventSelect.waitFor()
+     assert.equal(await options.count(),2)
+     assert.equal(page.url(),location)
      console.log('PASS ticket event catalogue and same-portal retry',target,locale,mobile?'mobile':'desktop')
     }
     seenPortals.length=0
