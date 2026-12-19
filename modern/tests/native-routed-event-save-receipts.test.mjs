@@ -65,3 +65,52 @@ for(const [action,table,target,fields] of routes){
   }
  })
 }
+
+test('Main event template routing preserves a healthy action and a safe retry when authorization stalls',async t=>{
+ const schedule=globalThis.setTimeout
+ t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>schedule(fn,ms===3500?35:ms,...args))
+ const template=key(5),id='lib/actions/events.ts#captureEventTemplate'
+ for(const [mode,status] of [['healthy',200],['denied',422],['stalled',503]]){
+  const calls=[]
+  let cancelled
+  t.mock.method(globalThis,'fetch',async(input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin,'Every outbound read or write is a synthetic fixture')
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   calls.push(url.pathname)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(url.pathname==='/rest/v1/rpc/upt_current_session_context')return Response.json([
+    {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+   ])
+   if(url.pathname==='/rest/v1/rpc/upt_is_approved')return Response.json(true)
+   if(url.pathname==='/rest/v1/rpc/upt_is_admin'){
+    if(mode!=='stalled')return Response.json(mode==='healthy')
+    cancelled=req.signal
+    return new Promise((resolve,reject)=>{
+     if(req.signal.aborted)reject(req.signal.reason)
+     else req.signal.addEventListener('abort',()=>reject(req.signal.reason),{once:true})
+    })
+   }
+   assert.equal(url.pathname,'/rest/v1/rpc/upt_capture_event_template')
+   assert.equal(mode,'healthy')
+   assert.deepEqual(await req.json(),{p_event:event,p_name:'Fixture preparation',p_sections:['workplaces']})
+   return Response.json(template)
+  })
+  const fd=new FormData(),body=new FormData()
+  for(const [k,v] of Object.entries({event_id:event,template_name:'Fixture preparation',section_workplaces:'on'}))fd.set(k,v)
+  body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+  const result=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+  assert.equal(result.status,status,mode)
+  const value=await result.json()
+  assert.equal(calls.filter(path=>path.endsWith('/upt_is_admin')).length,1)
+  assert.equal(calls.filter(path=>path.endsWith('/upt_capture_event_template')).length,mode==='healthy'?1:0)
+  if(mode==='healthy')assert.equal(value.refresh,true)
+  else assert.notEqual(value.refresh,true)
+  if(mode==='stalled'){
+   assert.equal(cancelled?.aborted,true)
+   assert.equal(value.code,'catalog_access_unavailable')
+   assert.match(value.error,/Nothing was saved/)
+  }
+ }
+})
