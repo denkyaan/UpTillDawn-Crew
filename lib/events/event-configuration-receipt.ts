@@ -19,7 +19,7 @@ export async function confirmEventConfiguration(
 ):Promise<string|null>{
  try{
   const {data,error}=await withRequestDeadline(budget,write,signal)
-  if(!error&&typeof data==='string'&&uuid.test(data)&&data!=='00000000-0000-0000-0000-000000000000'&&
+  if(error===null&&typeof data==='string'&&uuid.test(data)&&data!=='00000000-0000-0000-0000-000000000000'&&
     data.toLowerCase()!==sourceId?.toLowerCase())return data
   if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejected.has(error.code))return null
  }catch{/* A transport interruption never confirms the write or its rejection. */}

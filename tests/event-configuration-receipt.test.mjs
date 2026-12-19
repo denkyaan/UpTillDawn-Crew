@@ -24,3 +24,13 @@ test('known SQL rejection differs from transport errors, timeouts and cancellati
  await assert.rejects(confirmEventConfiguration(async()=>{calls++;return {data:id,error:null}},{signal:prior}),EventConfigurationUnconfirmed)
  assert.equal(calls,1)
 })
+test('a UUID without an explicit successful response does not trigger event setup or repeat a write',async()=>{
+ for(const error of [undefined,false,0,'']){
+  let calls=0
+  await assert.rejects(confirmEventConfiguration(async()=>{
+   calls++
+   return error===undefined?{data:id}:{data:id,error}
+  }),EventConfigurationUnconfirmed)
+  assert.equal(calls,1)
+ }
+})
