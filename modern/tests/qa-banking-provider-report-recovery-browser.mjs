@@ -109,7 +109,7 @@ try{
      reportReads++
      const exceptions={conflicts:mode==='partial'?null:[],unmatched:[],duplicates:[],pending:[]}
      const report={events:[{eventId:labelsOnly?previousEventId:eventId,netCents:totals,paidCents:totals,refundedCents:{...totals,bar:0},acceptedTransactions:1}],exceptions,totals,acceptedCount:1}
-     return r.fulfill({json:{report,transactionCount:1,eventPayRecordedCoverage:[]}})
+     return r.fulfill({json:{report,transactionCount:mode==='contradictory-empty'?0:1,eventPayRecordedCoverage:[]}})
     }
     if((loc.origin===origin&&method==='POST')||(loc.origin===database&&(method==='PATCH'||method==='DELETE'||method==='PUT'||method==='POST'&&!loc.pathname.startsWith('/rest/v1/rpc/')))){changes++}
     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
@@ -301,16 +301,22 @@ try{
     assert.equal(await report.getAttribute('data-provider-report-state'),'failed')
     assert.equal(await link.count(),0)
     assert.match(await file.inputValue(),/fixture\.csv$/)
+    mode='contradictory-empty'
+    await tap(retryReport)
+    await report.getByRole('alert').waitFor({timeout:15000})
+    assert.equal(await report.getAttribute('data-provider-report-state'),'failed','a contradictory count is not an empty register')
+    assert.equal(await link.count(),0)
+    assert.match(await file.inputValue(),/fixture\.csv$/)
     mode='ready'
     await tap(retryReport)
     await link.waitFor({timeout:15000})
     assert.equal(await report.getAttribute('data-provider-report-state'),'ready')
     assert.match(await file.inputValue(),/fixture\.csv$/)
-    assert.equal(reportReads,before+3)
+    assert.equal(reportReads,before+4)
     assert.equal(page.url(),target)
     assert.equal(changes,0,'Read-only report retries must not import or register transactions')
     await evidence?.finish(page)
-    console.log('PASS provider report partial response recovery',path,locale,mobile?'mobile':'desktop')
+    console.log('PASS partial or contradictory provider report recovery',path,locale,mobile?'mobile':'desktop')
    }
   }finally{releaseSettlement();await ctx.close()}
  }

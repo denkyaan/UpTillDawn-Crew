@@ -88,8 +88,9 @@ try{
      reportReads++
      if(reportStalled)return route.fulfill({json:{},headers:{'x-fixture-stall':'fetch'}})
      if(!reportUp)return route.fulfill({status:503,json:{error:'reconciliation_unavailable_or_too_large'}})
+     const totals={bar:800,merch:0,tokens:0,tickets:0,topups:0}
      return route.fulfill({json:{transactionCount:1,
-      report:{events:[],totals:{bar:800,merch:0,tokens:0,tickets:0,topups:0},exceptions:{conflicts:[],unmatched:[],duplicates:[],pending:[]}},
+      report:{events:[{eventId:event,netCents:totals,paidCents:totals,refundedCents:{...totals,bar:0},acceptedTransactions:1}],totals,acceptedCount:1,exceptions:{conflicts:[],unmatched:[],duplicates:[],pending:[]}},
       eventPayRecordedCoverage:[{eventId:event,count:1,lastTransactionAt:'2026-12-05T12:00:00Z',lastRecordedAt:null}]}})
     })
     await page.goto(origin+'/?locale='+locale)

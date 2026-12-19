@@ -10,7 +10,7 @@ const row={id:'00000000-0000-4000-8000-000000000002',event_id:eventId,provider:'
 const actual=rows=>({transactionCount:rows.length,report:reportProviderTransactions(rows),eventPayRecordedCoverage:eventPayRecordedCoverage(rows)})
 test('provider overview accepts the actual report contract for empty and populated results',()=>{
  const cancelled={...row,imported_at:undefined}
- for(const payload of [actual([]),actual([row]),actual([cancelled])]){
+ for(const payload of [actual([]),actual([row]),actual([cancelled]),actual([{...row,status:'pending'}])]){
   assert.equal(readProviderTransactionOverview(payload),payload)
  }
 })
@@ -26,9 +26,22 @@ test('provider overview rejects partial reports before any financial figure is r
   value=>{value.eventPayRecordedCoverage[0].lastTransactionAt=null},
   value=>{value.eventPayRecordedCoverage[0].lastRecordedAt='not a date'},
   value=>{value.eventPayRecordedCoverage.push(value.eventPayRecordedCoverage[0])},
+  value=>{value.transactionCount=0},
+  value=>{value.report.acceptedCount=0},
+  value=>{value.report.events[0].acceptedTransactions=2},
+  value=>{value.report.events[0].netCents.bar=801},
+  value=>{value.report.totals.bar=0},
+  value=>{value.eventPayRecordedCoverage[0].count=2},
  ]){
   const payload=actual([row])
   failure(payload)
   assert.throws(()=>readProviderTransactionOverview(payload),/Invalid/)
  }
+})
+
+test('a report cannot claim to be empty while carrying unresolved transaction records',()=>{
+ const pending=actual([{...row,status:'pending',provider:'sumup',category:'merch'}])
+ assert.equal(readProviderTransactionOverview(pending),pending)
+ pending.transactionCount=0
+ assert.throws(()=>readProviderTransactionOverview(pending),/Invalid/)
 })
