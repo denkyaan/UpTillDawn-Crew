@@ -120,6 +120,7 @@ try{
       continue
      }
      if(detailsOnly){
+      await evidence?.start(page)
       const records=page.locator('#administration-live-records')
       const first=records.getByText('Fixture material 1',{exact:false}).first()
       const warning=records.locator('[data-inventory-records-unavailable]')
@@ -148,6 +149,7 @@ try{
        assert.equal(page.url(),url)
        assert.equal(writes,0)
       }
+      await evidence?.finish(page)
       console.log('PASS stalled or invalid material lists and optional labels recover safely',path,locale,mobile?'mobile':'desktop')
       continue
      }

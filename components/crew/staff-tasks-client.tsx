@@ -1,6 +1,6 @@
 "use client"
 
-import {StaffMaterialWriteForm} from './staff-material-write-form'
+import {StaffStatusWriteForm} from './staff-material-write-form'
 import {ConfirmedWriteForm} from './task-create-form'
 import {readChecklistItemPages} from "@/lib/crew/checklist-item-pages"
 import {validOperationalChecklistItems} from "@/lib/crew/checklist-read-shapes"
@@ -47,10 +47,10 @@ const attachmentCopy={
  de:['Aufgabenanhänge sind nicht verfügbar.','Aufgabenanhänge neu laden'],
 } as const
 const translations={
- nl:{title:"Taken",loading:"Taken en werkmateriaal laden…",failed:"Taken konden niet worden geladen.",retry:"Opnieuw proberen",wait:"Taken zijn beschikbaar vanaf de start van je toegewezen shift.",noTasks:"Geen toegewezen taken.",confirm:"Wacht op bevestiging",check:"Operationele checklists",noCheck:"Geen checklists beschikbaar.",done:"KLAAR",open:"OPEN",complete:"PUNT VOLTOOIEN",reopen:"PUNT HEROPENEN",required:"VERPLICHT",photo:"FOTO VERPLICHT",proof:"Bekijk bewijsfoto",material:"Mijn materiaal",noMaterial:"Er staat momenteel geen materiaal op jouw naam.",outstanding:"Uitstaand",pending:"Melding wacht op controle",cancel:"MELDING ANNULEREN",note:"Notitie (optioneel)",quantity:"Aantal verwerken",returned:"RETOUR MELDEN",damaged:"BESCHADIGD MELDEN",missing:"VERMIST MELDEN",history:"Recente materiaalmeldingen",movements:"Recente materiaalmutaties",submitError:"Wijziging kon niet worden opgeslagen.",stateError:"Huidige status is tijdelijk niet beschikbaar.",attachments:"Bijlagen",openFile:"OPENEN",waiting:"Wacht op bevestiging",confirmed:"Bevestigd",event:"Evenement",workplace:"Werkplek",reload:"Vernieuwen"},
- fr:{title:"Tâches",loading:"Chargement des tâches et du matériel…",failed:"Impossible de charger les tâches.",retry:"Réessayer",wait:"Les tâches sont disponibles à partir du début de votre service.",noTasks:"Aucune tâche assignée.",confirm:"En attente de confirmation",check:"Checklists opérationnelles",noCheck:"Aucune checklist disponible.",done:"TERMINÉ",open:"OUVERT",complete:"TERMINER LE POINT",reopen:"ROUVRIR LE POINT",required:"OBLIGATOIRE",photo:"PHOTO OBLIGATOIRE",proof:"Voir la photo",material:"Mon matériel",noMaterial:"Aucun matériel à votre nom.",outstanding:"En attente",pending:"Déclaration en attente de validation",cancel:"ANNULER LA DÉCLARATION",note:"Note (facultatif)",quantity:"Quantité à traiter",returned:"SIGNALER UN RETOUR",damaged:"SIGNALER UN DOMMAGE",missing:"SIGNALER UNE PERTE",history:"Déclarations récentes",movements:"Mouvements récents",submitError:"Impossible d'enregistrer la modification.",stateError:"État temporairement indisponible.",attachments:"Pièces jointes",openFile:"OUVRIR",waiting:"En attente de confirmation",confirmed:"Confirmé",event:"Événement",workplace:"Poste",reload:"Actualiser"},
- en:{title:"Tasks",loading:"Loading tasks and equipment…",failed:"Could not load tasks.",retry:"Try again",wait:"Tasks are available once your assigned shift starts.",noTasks:"No assigned tasks.",confirm:"Awaiting confirmation",check:"Operational checklists",noCheck:"No checklists available.",done:"DONE",open:"OPEN",complete:"COMPLETE ITEM",reopen:"REOPEN ITEM",required:"REQUIRED",photo:"PHOTO REQUIRED",proof:"View evidence photo",material:"My equipment",noMaterial:"No equipment assigned to you.",outstanding:"Outstanding",pending:"Report waiting for review",cancel:"CANCEL REPORT",note:"Note (optional)",quantity:"Quantity",returned:"REPORT RETURN",damaged:"REPORT DAMAGE",missing:"REPORT MISSING",history:"Recent equipment reports",movements:"Recent equipment movements",submitError:"Could not save change.",stateError:"Current status unavailable.",attachments:"Attachments",openFile:"OPEN",waiting:"Awaiting confirmation",confirmed:"Confirmed",event:"Event",workplace:"Workplace",reload:"Refresh"},
- de:{title:"Aufgaben",loading:"Aufgaben und Material werden geladen…",failed:"Aufgaben konnten nicht geladen werden.",retry:"Erneut versuchen",wait:"Aufgaben sind ab Beginn deiner Schicht verfügbar.",noTasks:"Keine Aufgaben zugeteilt.",confirm:"Bestätigung ausstehend",check:"Betriebliche Checklisten",noCheck:"Keine Checklisten verfügbar.",done:"ERLEDIGT",open:"OFFEN",complete:"PUNKT ABSCHLIESSEN",reopen:"PUNKT WIEDER ÖFFNEN",required:"PFLICHT",photo:"FOTO ERFORDERLICH",proof:"Beweisfoto ansehen",material:"Mein Material",noMaterial:"Dir ist aktuell kein Material zugeteilt.",outstanding:"Ausstehend",pending:"Meldung wartet auf Prüfung",cancel:"MELDUNG STORNIEREN",note:"Notiz (optional)",quantity:"Menge bearbeiten",returned:"RÜCKGABE MELDEN",damaged:"SCHADEN MELDEN",missing:"VERLUST MELDEN",history:"Letzte Materialmeldungen",movements:"Letzte Materialbewegungen",submitError:"Änderung konnte nicht gespeichert werden.",stateError:"Status derzeit nicht verfügbar.",attachments:"Anhänge",openFile:"ÖFFNEN",waiting:"Bestätigung ausstehend",confirmed:"Bestätigt",event:"Event",workplace:"Arbeitsplatz",reload:"Aktualisieren"},
+ nl:{title:"Taken",loading:"Taken en werkmateriaal laden…",failed:"Taken konden niet worden geladen.",retry:"Opnieuw proberen",wait:"Taken zijn beschikbaar vanaf de start van je toegewezen shift.",noTasks:"Geen toegewezen taken.",confirm:"Wacht op bevestiging",check:"Operationele checklists",noCheck:"Geen checklists beschikbaar.",done:"KLAAR",open:"OPEN",complete:"PUNT VOLTOOIEN",reopen:"PUNT HEROPENEN",required:"VERPLICHT",photo:"FOTO VERPLICHT",proof:"Bekijk bewijsfoto",material:"Mijn materiaal",noMaterial:"Er staat momenteel geen materiaal op jouw naam.",outstanding:"Uitstaand",pending:"Melding wacht op controle",cancel:"MELDING ANNULEREN",note:"Notitie (optioneel)",quantity:"Aantal verwerken",returned:"RETOUR MELDEN",damaged:"BESCHADIGD MELDEN",missing:"VERMIST MELDEN",history:"Recente materiaalmeldingen",movements:"Recente materiaalmutaties",stateError:"Huidige status is tijdelijk niet beschikbaar.",attachments:"Bijlagen",openFile:"OPENEN",waiting:"Wacht op bevestiging",confirmed:"Bevestigd",event:"Evenement",workplace:"Werkplek",reload:"Vernieuwen"},
+ fr:{title:"Tâches",loading:"Chargement des tâches et du matériel…",failed:"Impossible de charger les tâches.",retry:"Réessayer",wait:"Les tâches sont disponibles à partir du début de votre service.",noTasks:"Aucune tâche assignée.",confirm:"En attente de confirmation",check:"Checklists opérationnelles",noCheck:"Aucune checklist disponible.",done:"TERMINÉ",open:"OUVERT",complete:"TERMINER LE POINT",reopen:"ROUVRIR LE POINT",required:"OBLIGATOIRE",photo:"PHOTO OBLIGATOIRE",proof:"Voir la photo",material:"Mon matériel",noMaterial:"Aucun matériel à votre nom.",outstanding:"En attente",pending:"Déclaration en attente de validation",cancel:"ANNULER LA DÉCLARATION",note:"Note (facultatif)",quantity:"Quantité à traiter",returned:"SIGNALER UN RETOUR",damaged:"SIGNALER UN DOMMAGE",missing:"SIGNALER UNE PERTE",history:"Déclarations récentes",movements:"Mouvements récents",stateError:"État temporairement indisponible.",attachments:"Pièces jointes",openFile:"OUVRIR",waiting:"En attente de confirmation",confirmed:"Confirmé",event:"Événement",workplace:"Poste",reload:"Actualiser"},
+ en:{title:"Tasks",loading:"Loading tasks and equipment…",failed:"Could not load tasks.",retry:"Try again",wait:"Tasks are available once your assigned shift starts.",noTasks:"No assigned tasks.",confirm:"Awaiting confirmation",check:"Operational checklists",noCheck:"No checklists available.",done:"DONE",open:"OPEN",complete:"COMPLETE ITEM",reopen:"REOPEN ITEM",required:"REQUIRED",photo:"PHOTO REQUIRED",proof:"View evidence photo",material:"My equipment",noMaterial:"No equipment assigned to you.",outstanding:"Outstanding",pending:"Report waiting for review",cancel:"CANCEL REPORT",note:"Note (optional)",quantity:"Quantity",returned:"REPORT RETURN",damaged:"REPORT DAMAGE",missing:"REPORT MISSING",history:"Recent equipment reports",movements:"Recent equipment movements",stateError:"Current status unavailable.",attachments:"Attachments",openFile:"OPEN",waiting:"Awaiting confirmation",confirmed:"Confirmed",event:"Event",workplace:"Workplace",reload:"Refresh"},
+ de:{title:"Aufgaben",loading:"Aufgaben und Material werden geladen…",failed:"Aufgaben konnten nicht geladen werden.",retry:"Erneut versuchen",wait:"Aufgaben sind ab Beginn deiner Schicht verfügbar.",noTasks:"Keine Aufgaben zugeteilt.",confirm:"Bestätigung ausstehend",check:"Betriebliche Checklisten",noCheck:"Keine Checklisten verfügbar.",done:"ERLEDIGT",open:"OFFEN",complete:"PUNKT ABSCHLIESSEN",reopen:"PUNKT WIEDER ÖFFNEN",required:"PFLICHT",photo:"FOTO ERFORDERLICH",proof:"Beweisfoto ansehen",material:"Mein Material",noMaterial:"Dir ist aktuell kein Material zugeteilt.",outstanding:"Ausstehend",pending:"Meldung wartet auf Prüfung",cancel:"MELDUNG STORNIEREN",note:"Notiz (optional)",quantity:"Menge bearbeiten",returned:"RÜCKGABE MELDEN",damaged:"SCHADEN MELDEN",missing:"VERLUST MELDEN",history:"Letzte Materialmeldungen",movements:"Letzte Materialbewegungen",stateError:"Status derzeit nicht verfügbar.",attachments:"Anhänge",openFile:"ÖFFNEN",waiting:"Bestätigung ausstehend",confirmed:"Bestätigt",event:"Event",workplace:"Arbeitsplatz",reload:"Aktualisieren"},
 } as const
 
 const mediaCopy={
@@ -119,7 +119,6 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  ].filter(Boolean))],[attachments,checklistItems])
  const currentMedia=activeTaskKey===taskKey&&signedMedia?.scope===taskKey?signedMedia:null
  const urls=currentMedia?.urls??noMedia
- const [actionError,setActionError]=useState(false)
  useEffect(()=>{const f=()=>setLocale(activeUiLocale());f();window.addEventListener(LANGUAGE_APPLIED_EVENT,f);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,f)},[])
  useEffect(()=>{
   let alive=true
@@ -256,16 +255,13 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
  const refresh=()=>{setReload(x=>x+1);router.refresh()}
  const complete=async(fd:FormData)=>{const result=await completeOperationalChecklistItem(fd);if(result&&'saved' in result&&result.saved===true)refresh();return result}
  const completionCopy=checklistCompletionMessages(locale)
- const submit=async(action:(fd:FormData)=>Promise<unknown>,fd:FormData)=>{
-  setActionError(false)
-  try{await action(fd);refresh()}catch{setActionError(true)}
- }
  // Notification context can only select a row from the signed, currently visible set.
  const requested=notificationTargetId(context?.task)
  const exact=!loading&&!error&&active&&context&&(context.user===undefined||notificationTargetId(context.user)===userId)
   ?findResponsibleNotificationTarget(assignments,requested,context,row=>row.tasks):undefined
  const anchor=exact&&requested?"task-"+requested:null
  const liveTasks=exact?[exact,...assignments.filter(row=>row!==exact)]:assignments
+ const recheckChecklist=()=>setChecklistRetry(n=>n+1)
  const recheckSettlement=()=>setSettlementRetry(n=>n+1)
  const pending=new Map(requests.filter(x=>x.status==="pending").map(x=>[x.issue_id,x]))
  const inventoryById=new Map(inventory.map(x=>[x.id,x.name]))
@@ -310,10 +306,10 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
        <input type="hidden" name="item_id" value={item.id}/>
        {item.requires_photo?<input type="file" name="photo" required aria-label={t.photo} accept="image/jpeg,image/png,image/webp" className="rounded border p-2"/>:null}
       </ConfirmedWriteForm>:null}
-      {check.status!=="completed"&&item.completed_at&&item.completed_by===userId?<form action={fd=>submit(reopenOperationalChecklistItem,fd)}>
+      {check.status!=="completed"&&item.completed_at&&item.completed_by===userId?<StaffStatusWriteForm kind="checklist" locale={locale} action={reopenOperationalChecklistItem} onSaved={recheckChecklist} onCheck={recheckChecklist}>
        <input type="hidden" name="item_id" value={item.id}/>
        <button className="rounded-lg border px-3 py-2 text-sm">{t.reopen}</button>
-      </form>:null}
+      </StaffStatusWriteForm>:null}
      </div>)}
     </article>)}
    </section>
@@ -330,11 +326,11 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
      <p className="text-sm">{t.outstanding}: {issue.outstanding_quantity}/{issue.quantity}</p>
      {issue.notes?<p className="text-sm text-muted-foreground">{issue.notes}</p>:null}
      {pending.has(issue.id)?<div><p className="text-sm">{t.pending}: {staffEquipmentLabel(locale,pending.get(issue.id)?.condition??"")} · {pending.get(issue.id)?.quantity}</p>
-      <StaffMaterialWriteForm locale={locale} action={cancelInventorySettlement} onSaved={recheckSettlement} onCheck={recheckSettlement}>
+      <StaffStatusWriteForm locale={locale} action={cancelInventorySettlement} onSaved={recheckSettlement} onCheck={recheckSettlement}>
        <input type="hidden" name="request_id" value={pending.get(issue.id)!.id}/>
        <button className="rounded-lg border px-3 py-2">{t.cancel}</button>
-      </StaffMaterialWriteForm>
-     </div>:<StaffMaterialWriteForm locale={locale} action={requestInventorySettlement} onSaved={recheckSettlement} onCheck={recheckSettlement} className="space-y-2">
+      </StaffStatusWriteForm>
+     </div>:<StaffStatusWriteForm locale={locale} action={requestInventorySettlement} onSaved={recheckSettlement} onCheck={recheckSettlement} className="space-y-2">
       <input type="hidden" name="issue_id" value={issue.id}/>
       <div className="flex gap-2">
        <label className="grid gap-1 text-sm"><span>{t.quantity}</span><input name="quantity" type="number" min="1" max={issue.outstanding_quantity} defaultValue={issue.outstanding_quantity} required className="w-28 rounded border bg-background p-2"/></label>
@@ -345,7 +341,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
        <button name="condition" value="damaged" className="rounded-lg border p-2 text-amber-500">{t.damaged}</button>
        <button name="condition" value="missing" className="rounded-lg border p-2 text-red-500">{t.missing}</button>
       </div>
-     </StaffMaterialWriteForm>}
+     </StaffStatusWriteForm>}
     </article>)}
     {requests.some(x=>x.status!=="pending")?<details className="rounded-lg border p-3"><summary>{t.history}</summary>
      {requests.filter(x=>x.status!=="pending").slice(0,5).map(req=><p key={req.id} className="text-sm">{inventoryById.get(issues.find(i=>i.id===req.issue_id)?.item_id||"")||t.material} · {staffEquipmentLabel(locale,req.condition)} · {req.quantity} · {staffEquipmentLabel(locale,req.status)}</p>)}
@@ -355,7 +351,6 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
     </details>:null}
     </>}
    </section>
-   {actionError?<p role="alert" className="text-red-500">{t.submitError}</p>:null}
   </div>:null}
  </main>
 }

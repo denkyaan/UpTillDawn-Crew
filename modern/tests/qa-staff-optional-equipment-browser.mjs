@@ -73,12 +73,20 @@ const settlementWriteCopy={
  en:['REPORT DAMAGE','CANCEL REPORT','Note (optional)','Check equipment status'],
  de:['SCHADEN MELDEN','MELDUNG STORNIEREN','Notiz (optional)','Materialstatus prüfen'],
 }
+const checklistReopenOnly=process.env.UPT_STAFF_CHECKLIST_REOPEN_ONLY==='1'
+const checklistReopenBefore=process.env.UPT_STAFF_CHECKLIST_REOPEN_BEFORE==='1'
+const reopenCopy={
+ nl:['PUNT HEROPENEN','Checkliststatus controleren','PUNT VOLTOOIEN','Wijziging kon niet worden opgeslagen.'],
+ fr:['ROUVRIR LE POINT','Vérifier le statut de la checklist','TERMINER LE POINT',"Impossible d'enregistrer la modification."],
+ en:['REOPEN ITEM','Check checklist status','COMPLETE ITEM','Could not save change.'],
+ de:['PUNKT WIEDER ÖFFNEN','Checklistenstatus prüfen','PUNKT ABSCHLIESSEN','Änderung konnte nicht gespeichert werden.'],
+}
 const optionalShapeOnly=process.env.UPT_STAFF_EQUIPMENT_SHAPE_ONLY==='1'
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  for(const locale of Object.keys(equipmentCopy)){
-  await Promise.all((attachmentBefore||checklistBefore||settlementWriteBefore?[false]:[false,true]).map(async mobile=>{
+  await Promise.all((attachmentBefore||checklistBefore||settlementWriteBefore||checklistReopenBefore?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
@@ -86,7 +94,7 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let materialMode='unavailable',settlementMode='healthy',mediaMode=attachmentOnly||checklistOnly?'healthy':'stalled'
     let attachmentsMode=attachmentOnly?'unavailable':'healthy'
-    let writtenReport=false,writeMode='report'
+    let writtenReport=false,writeMode='report',itemReopened=false,itemRace='none'
     let checklistMode=checklistOnly?'malformed':'healthy'
     const checklistOffsets=[]
     const mediaReads=[],openedMedia=[]
@@ -97,6 +105,17 @@ try{
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(checklistReopenOnly&&loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
+      const input=await new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()}).formData()
+      const action=String(input.get('_id')).split('#').at(-1)
+      if(action!=='reopenOperationalChecklistItem')return r.fulfill({status:404,json:{}})
+      const [fd]=decode(JSON.parse(input.get('_args')),input)
+      assert.deepEqual(Object.fromEntries(fd),{item_id:id(75)})
+      actions.push(action)
+      if(itemRace==='unavailable')return r.fulfill({status:409,json:{code:'checklist_item_write_unconfirmed',error:'fixture receipt lost'}})
+      itemReopened=true
+      return r.fulfill({status:409,json:{code:'checklist_item_write_unconfirmed',error:'fixture receipt lost'}})
+     }
      if(settlementWriteOnly&&loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
       const input=await new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()}).formData()
       const action=String(input.get('_id')).split('#').at(-1)
@@ -120,7 +139,10 @@ try{
      if(loc.pathname==='/storage/v1/object/sign/work-media'&&method==='POST'){
       const input=r.request().postDataJSON()
       assert.equal(input.expiresIn,300)
-      assert.deepEqual(input.paths,checklistOnly?[attachmentPath]:attachmentOnly&&attachmentsMode!=='healthy'?[photoPath]:[attachmentPath,photoPath])
+      if(checklistReopenOnly&&!itemReopened){
+       assert.ok(input.paths.includes(attachmentPath))
+       assert.ok(input.paths.length===1||(input.paths.length===2&&input.paths[1]===photoPath))
+      }else assert.deepEqual(input.paths,(checklistOnly||itemReopened)?[attachmentPath]:attachmentOnly&&attachmentsMode!=='healthy'?[photoPath]:[attachmentPath,photoPath])
       mediaReads.push(mediaMode)
       if(mediaMode==='stalled')return
       return r.fulfill({status:200,headers,json:input.paths.map(path=>mediaMode==='partial'&&path===photoPath
@@ -145,6 +167,8 @@ try{
        label:'Fixture item '+(from+i+1),required:true,requires_photo:false,completed_at:null,completed_by:null,photo_path:null}))
       return r.fulfill({status:200,headers,json:offset===0?list(0,100):list(100,1)})
      }
+     if(key==='checklist_items'&&checklistReopenOnly&&itemRace==='offline')
+      return r.fulfill({status:503,headers,json:{message:'fixture unavailable'}})
      if(key==='work_attachments'&&attachmentsMode!=='healthy'){
       assert.ok(loc.searchParams.get('task_id')?.includes(target))
       assert.ok(!loc.searchParams.get('task_id')?.includes(foreign))
@@ -181,7 +205,7 @@ try{
       key==='shifts'?[shift(event),shift(other)]:
       key==='task_assignments'?tasks:
       key==='work_attachments'?[{id:id(74),task_id:target,storage_path:attachmentPath,mime_type:'text/html'}]:
-      key==='checklist_items'?[{id:id(75),checklist_id:check,label:'Fixture completed item',required:true,requires_photo:true,completed_at:locTime(-1000),completed_by:actorId,photo_path:photoPath}]:
+      key==='checklist_items'?[{id:id(75),checklist_id:check,label:'Fixture completed item',required:true,requires_photo:true,completed_at:itemReopened?null:locTime(-1000),completed_by:itemReopened?null:actorId,photo_path:itemReopened?null:photoPath}]:
       key==='inventory_settlement_requests'&&writtenReport?[{id:id(76),issue_id:issue,user_id:actorId,quantity:2,
        condition:'damaged',status:'pending',notes:'Fixture draft note',decision_note:null}]:
       key==='inventory_issues'?[{id:issue,item_id:stock,user_id:actorId,quantity:4,outstanding_quantity:3,notes:null}]:
@@ -197,6 +221,47 @@ try{
     const goto=url=>page.goto(origin+url,{waitUntil:'domcontentloaded'}),touch=link=>mobile?link.tap():link.click()
     const [warn,retryMaterial,quantity,issued]=equipmentCopy[locale]
     await goto(path())
+    if(checklistReopenOnly){
+     const [label,checkLabel,completeLabel,oldFailure]=reopenCopy[locale]
+     const task=page.getByText('Fixture notified task',{exact:true})
+     const reopen=page.getByRole('button',{name:label,exact:true})
+     const recheck=page.getByRole('button',{name:checkLabel,exact:true})
+     const complete=page.getByRole('button',{name:completeLabel,exact:true})
+     await task.waitFor()
+     itemRace='unavailable'
+     await touch(reopen)
+     if(checklistReopenBefore){
+      await page.getByText(oldFailure,{exact:true}).waitFor()
+      assert.equal(await reopen.isEnabled(),true)
+      console.log('Reproduced: lost checklist receipt enables immediate resubmission without a status read')
+      return
+     }
+     await recheck.waitFor()
+     assert.equal(await reopen.isEnabled(),false)
+     assert.equal(await complete.count(),0)
+     itemRace='offline'
+     await touch(recheck)
+     const offline=page.locator('[data-staff-checklist-items-retry]')
+     await offline.waitFor()
+     assert.equal(await reopen.count(),0)
+     assert.equal(await complete.count(),0)
+     assert.ok(await task.isVisible())
+     itemRace='lost'
+     await touch(offline.getByRole('button',{name:checklistRetry[locale],exact:true}))
+     await reopen.waitFor()
+     assert.equal(await reopen.isEnabled(),true)
+     await touch(reopen)
+     await recheck.waitFor()
+     assert.equal(await reopen.isEnabled(),false)
+     await touch(recheck)
+     await complete.waitFor()
+     assert.equal(await reopen.count(),0)
+     assert.deepEqual(actions,['reopenOperationalChecklistItem','reopenOperationalChecklistItem'])
+     assert.equal(page.url(),origin+path())
+     await evidence?.finish(page)
+     console.log('PASS uncertain checklist reopening reconciles without replay',locale,mobile?'mobile':'desktop')
+     return
+    }
     if(settlementWriteOnly){
      const [reportLabel,cancelLabel,noteLabel,recheckLabel]=settlementWriteCopy[locale]
      const report=page.getByRole('button',{name:reportLabel,exact:true})
