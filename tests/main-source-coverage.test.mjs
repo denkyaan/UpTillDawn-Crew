@@ -126,3 +126,16 @@ test('parallel coverage balances both complete suites only where nine worker pro
  assert.deepEqual(coverageSuiteWorkers(true,8),{original:4,worker:4})
  assert.deepEqual(coverageSuiteWorkers(false,9),{original:4,worker:4})
 })
+
+test('one missed measured line or branch never displays as 100 percent',()=>{
+ const path='app/page.tsx'
+ const sourceInput={name:'original',cwd:rootPath,
+  lcov:lcov(path,Array.from({length:20001},(_,i)=>[i+1,i<20000?1:0]))}
+ const lineReport=read([path],[sourceInput])
+ assert.deepEqual(lineReport.summary.lines,{covered:20000,reported:20001,percentage:99.99})
+ assert.deepEqual(lineReport.files[0].lines,lineReport.summary.lines)
+ const branchInput={...sourceInput,lcov:'SF:'+path+'\n'+
+  Array.from({length:20001},(_,i)=>'BRDA:'+(i+1)+',0,0,'+(i<20000?1:0)).join('\n')+'\nend_of_record\n'}
+ const [branchReport]=summarizeSuiteBranches({rootPath,files:[path],inputs:[branchInput]})
+ assert.deepEqual(branchReport.branches,{covered:20000,reported:20001,percentage:99.99})
+})

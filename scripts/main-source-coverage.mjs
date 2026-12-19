@@ -11,7 +11,8 @@ const asGitPath=(rootPath,cwd,path)=>{
  const resolved=path.startsWith('file:')?fileURLToPath(path):isAbsolute(path)?path:resolve(cwd,path)
  return relative(rootPath,resolved).split(sep).join('/')
 }
-const ratio=(n,d)=>d?Math.round(n/d*10000)/100:null
+// A rounded percentage must not say 100 while a recorded item is still missed.
+const ratio=(n,d)=>!d?null:n===d?100:Math.min(99.99,Math.round(n/d*10000)/100)
 
 export function summarizeSourceLines({rootPath,files,inputs}){
  const source=[...new Set(files.filter(sourceFile))].sort()

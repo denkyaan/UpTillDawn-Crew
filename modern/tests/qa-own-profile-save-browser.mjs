@@ -19,6 +19,11 @@ const translations={
  en:['Your profile details were saved','It was not possible to confirm','Reload profile'],
  de:['Deine Profildaten wurden gespeichert','Es konnte nicht bestätigt werden','Profil neu laden'],
 }
+// Shard long deliberate deadlines across locales without dropping any
+// checks from the default run or overwriting another shard's receipts.
+const requestedLocale=process.env.UPT_PROFILE_LOCALE
+assert.ok(requestedLocale===undefined||Object.hasOwn(translations,requestedLocale),'UNKNOWN_PROFILE_FIXTURE_LOCALE')
+const testLocales=Object.entries(translations).filter(([locale])=>requestedLocale===undefined||locale===requestedLocale)
 const uploadUnconfirmed={nl:'De foto-upload is niet bevestigd',en:'The photo upload was not confirmed',fr:'L’envoi de la photo n’a pas été confirmé',de:'Das Hochladen des Fotos wurde nicht bestätigt'}
 const readRetry={nl:'Opnieuw proberen',fr:'Réessayer',en:'Try again',de:'Erneut versuchen'}
 const stallBefore=process.env.UPT_PROFILE_STALL_BEFORE==='1'
@@ -38,14 +43,14 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 const profilePaths=['/settings','/portals/promotion/profile','/portals/administration/profile']
 const profileEvidence=['1','all'].includes(process.env.UPT_LOCAL_ROUTE_SOURCE_MAP)?new Map(profilePaths.map((path,i)=>[path,builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'profile-routed-read-recovery-'+(i+1),
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'profile-routed-read-recovery-'+(i+1)+(requestedLocale?'-'+requestedLocale:''),
  tracked:['app/(app)'+path+'/page.tsx'],
 })])):null
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const old=process.env.UPT_PROFILE_SAVE_BEFORE==='1'
- for(const [locale,[partial,uncertain,reload]] of Object.entries(translations)){
+ for(const [locale,[partial,uncertain,reload]] of testLocales){
   await Promise.all((old?[false]:[false,true]).map(async mobile=>{
    const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
    try{
