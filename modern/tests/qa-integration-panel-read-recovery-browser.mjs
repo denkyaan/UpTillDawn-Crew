@@ -3,7 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
-import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -33,7 +33,7 @@ const copies={
  de:['Verbindungsstatus momentan nicht verfügbar. Bitte später erneut versuchen.','Erneut versuchen'],
 }
 const connected={access:{ok:false},lookup:{available:false,rows:[]},events:null,oauthStorageReady:false,weeztixReady:false,oauthReady:{sumup:false,peppol:false}}
-const evidence=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR?builtBrowserChunkEvidence({
+const evidence=process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR?observedBrowserBundleEvidence({
  root:resolve(import.meta.dirname,'../..'),dist:root,fixture:'integration-panel-read-recovery',origin
 }):null
 let browser
@@ -98,10 +98,10 @@ try{
     assert.equal(await message.count(),0)
     assert.equal(attempts,before+expectedReads+1)
     assert.equal(writes,0)
-    await evidence?.collect()
+    await evidence?.finish(page)
     console.log('PASS integration panel recovers without portal or provider change',path,failureMode,locale,mobile?'mobile':'desktop')
    }
   }finally{await ctx.close()}
  }))
- await evidence?.finish()
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

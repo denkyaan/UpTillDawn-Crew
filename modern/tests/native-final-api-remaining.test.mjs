@@ -87,11 +87,10 @@ test("artist booking AI protects immutable communications and excludes financial
   bookingId:uuid,expectedNotes:"Previous notes",instruction,locale:"nl"
  }))
  let aiCalls=0
- const db={from:()=>({
-  select:()=>({eq:()=>({maybeSingle:async()=>({data:{
-   id:uuid,status:"confirmed",internal_notes:"Previous notes"
-  },error:null})})})
- })}
+ const q={select:()=>q,eq:()=>q,retry:()=>q,abortSignal:()=>q,maybeSingle:async()=>({data:{
+  id:uuid,status:"confirmed",internal_notes:"Previous notes"
+ },error:null})}
+ const db={from:()=>q}
  const blocked=await nativeBookingNotesProposal(db,request("Change the IBAN bank account for payment"),{
   run:async()=>{aiCalls++;throw Error("sensitive request must not touch AI")}
  })

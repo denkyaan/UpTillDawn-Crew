@@ -279,6 +279,7 @@ try{
     if(verifySessionRecovery){
      const firstRead=listReads,firstWrite=writes
      stage='session-outage'
+     await evidence?.start(page)
      await page.goto(url,{waitUntil:'domcontentloaded'})
      await retry.waitFor()
      assert.equal(await inbox.getByRole('alert').count(),1)
@@ -290,6 +291,7 @@ try{
      await inbox.getByText(emptyLabel,{exact:true}).waitFor()
      assert.equal(page.url(),url)
      assert.equal(writes,firstWrite)
+     await evidence?.finish(page)
      console.log('PASS inbox recovers locally after identity outage',path,locale,mobile?'mobile':'desktop')
      continue
     }

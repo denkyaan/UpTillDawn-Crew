@@ -97,6 +97,7 @@ try{
      await list.waitFor()
      assert.equal(await edit.count(),0)
      assert.equal(await page.getByRole('alert').count(),0)
+     await evidence?.finish(page)
      console.log('Reproduced absent selected record silently leaving the editing path')
      continue
     }
@@ -128,10 +129,12 @@ try{
     await goto(editUrl)
     await panel('record').waitFor()
     assert.equal(await edit.count(),0)
+    await evidence?.finish(page)
     malformed='list'
     await goto(target)
     await panel('list').waitFor()
     assert.equal(await list.count(),0)
+    await evidence?.finish(page)
     malformed=''
     missing=true
     await goto(editUrl)

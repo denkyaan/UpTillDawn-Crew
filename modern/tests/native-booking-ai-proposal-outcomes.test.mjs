@@ -17,6 +17,8 @@ const fixture=({first={},latest={},firstError=null,latestError=null}={})=>{
  const db={from(table){
   assert.equal(table,'admin_artist_bookings')
   const q={select:()=>q,eq:(key,v)=>{assert.deepEqual([key,v],['id',bookingId]);return q},
+   retry:(value)=>{assert.equal(value,false);return q},
+   abortSignal:(signal)=>{assert.ok(signal instanceof AbortSignal);return q},
    maybeSingle:async()=>{
     if(++reads===1)return {data:first===null?null:{id:bookingId,status:'confirmed',internal_notes:expectedNotes,...first},error:firstError}
     return {data:latest===null?null:{id:bookingId,status:'confirmed',internal_notes:expectedNotes,...latest},error:latestError}
@@ -65,6 +67,23 @@ test('booking proposal rejects invalid or unconfirmed model output before re-rea
   assert.equal((await nativeBookingNotesProposal(f.db,request(),provider)).status,wanted)
   assert.equal(f.reads(),1)
  }
+})
+
+test('leaving the booking stops the proposal before a late model result can re-read the booking',async()=>{
+ const f=fixture(),controller=new AbortController()
+ let startModel,resolveModel
+ const modelStarted=new Promise(resolve=>{startModel=resolve})
+ const modelResponse=new Promise(resolve=>{resolveModel=resolve})
+ const response=nativeBookingNotesProposal(f.db,new Request(request(),{signal:controller.signal}),{
+  run(){startModel();return modelResponse},
+ })
+ await modelStarted
+ controller.abort()
+ const result=await Promise.race([response,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+ resolveModel({response:JSON.stringify({notes:current})})
+ await response
+ assert.equal(f.reads(),1)
+ assert.equal(result?.status,503)
 })
 
 test('operational AI scopes reads before sample caps and distinguishes unavailable data from an empty list',async()=>{

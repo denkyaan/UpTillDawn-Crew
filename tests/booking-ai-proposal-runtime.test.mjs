@@ -33,19 +33,23 @@ const request=(changes={})=>new Request(origin+'/api/administration/assistant/bo
  body:JSON.stringify({bookingId,expectedNotes,instruction:'Summarize the access instructions.',locale:'en',...changes}),
 })
 function fixture(t,opts={}){
- const reads=[],prompts=[]
+ const reads=[],prompts=[],signals=[]
  const db={from(table){
   assert.equal(table,'admin_artist_bookings')
   const q={select(fields){assert.match(fields,/status,internal_notes$/);return q},
    eq(k,v){assert.equal(k,'id');reads.push(v);return q},
+   retry:(value)=>{assert.equal(value,false);return q},
+   abortSignal:(signal)=>{assert.ok(signal instanceof AbortSignal);signals.push(signal);return q},
    async maybeSingle(){
     const scope=reads.length===1?'first':'latest'
+    if(opts.waitOn===scope)await opts.waitForRead(signals.at(-1))
     return {data:Object.hasOwn(opts,scope)?opts[scope]:booking,error:opts[scope+'Error']??null}
    }}
   return q
  }}
  const ai={run:async(_model,input)=>{
   prompts.push(input.messages)
+  if(opts.work)await opts.work()
   if(opts.issue)throw opts.issue
   return {response:Object.hasOwn(opts,'output')?opts.output:JSON.stringify({notes:opts.text??newNotes})}
  }}
@@ -56,7 +60,7 @@ function fixture(t,opts={}){
   getCloudflareContext:()=>({env:{AI:effective}}),
  }
  t.after(()=>delete globalThis[slot])
- return {db,ai:effective,reads,prompts}
+ return {db,ai:effective,reads,prompts,signals}
 }
 const expectError=async(response,status,error)=>{
  assert.equal(response.status,status)
@@ -66,6 +70,36 @@ for(const [runtime,run] of [
  ['Next',(_f,r)=>POST(r)],
  ['Main Worker',(f,r)=>nativeBookingNotesProposal(f.db,r,f.ai)],
 ]){
+ test(runtime+' aborts stalled booking reads without model calls or an unconfirmed proposal',async t=>{
+  for(const scope of ['first','latest']){
+   let reading
+   const started=new Promise(resolve=>{reading=resolve})
+   const parent=new AbortController()
+   const f=fixture(t,{waitOn:scope,waitForRead:(signal)=>{reading(signal);return new Promise(()=>{})}})
+   const result=run(f,new Request(request(),{signal:parent.signal}))
+   const readSignal=await started
+   parent.abort()
+   await expectError(await result,500,'Read failed')
+   assert.equal(readSignal.aborted,true)
+   assert.equal(f.reads.length,scope==='first'?1:2)
+   assert.equal(f.prompts.length,scope==='first'?0:1)
+  }
+ })
+ test(runtime+' drops late AI output after the request is cancelled',async t=>{
+  let started,complete
+  const working=new Promise(resolve=>{started=resolve})
+  const pending=new Promise(resolve=>{complete=resolve})
+  const parent=new AbortController()
+  const f=fixture(t,{work:()=>{started();return pending}})
+  const result=run(f,new Request(request(),{signal:parent.signal}))
+  await working
+  parent.abort()
+  await expectError(await result,503,'AI unavailable')
+  complete()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.prompts.length,1)
+  assert.deepEqual(f.reads,[bookingId])
+ })
  test(runtime+' only requests a proposal from the exact selected booking, never an unrelated result',async t=>{
   const wrong=fixture(t,{first:{...booking,id:otherId}})
   await expectError(await run(wrong,request()),500,'Read failed')
