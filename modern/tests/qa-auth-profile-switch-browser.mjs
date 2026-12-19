@@ -23,7 +23,7 @@ try{
    import {createRoot} from 'react-dom/client'
    import {AuthProvider,useAuth} from './lib/providers'
    function Profile(){const x=useAuth()
-    return <output>{[x.user?.id??'signed-out',x.profile?.id??'none',x.roleMode??'none',x.isOwner?'owner':'ordinary'].join(':')}</output>
+    return <output data-loading={String(x.loading)}>{[x.user?.id??'signed-out',x.profile?.id??'none',x.roleMode??'none',x.isOwner?'owner':'ordinary'].join(':')}</output>
    }
    createRoot(document.querySelector('main')).render(<AuthProvider><Profile/></AuthProvider>)
   `},define:{'process.env.NODE_ENV':'"production"'},
@@ -109,9 +109,29 @@ try{
  assert.equal(await shown().innerText(),'replacement:replacement:employee:ordinary')
  assert.deepEqual(await page.evaluate(()=>window.profileFixture.reads),['replacement'])
  await coverage?.finish(page)
+ // A hung initial role read must not leave the UI loading indefinitely.
+ await coverage?.start(page)
+ await page.clock.install()
+ await page.goto(origin)
+ await page.waitForFunction(()=>window.profileFixture?.reads.length===1)
+ assert.equal(await shown().getAttribute('data-loading'),'true')
+ await page.clock.fastForward(8001)
+ await page.waitForFunction(()=>document.querySelector('output')?.dataset.loading==='false',undefined,{timeout:2500})
+ await expectState('first:none:none:ordinary')
+ assert.equal(await page.evaluate(()=>window.profileFixture.signals[0].aborted),true)
+ await page.evaluate(()=>window.profileFixture.finish(0,'admin'))
+ await page.clock.fastForward(100)
+ assert.equal(await shown().innerText(),'first:none:none:ordinary')
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+ await page.waitForFunction(()=>window.profileFixture.reads.length===2,undefined,{timeout:2500})
+ await page.evaluate(()=>window.profileFixture.finish(1,'staff'))
+ await expectState('first:first:employee:ordinary')
+ assert.deepEqual(runtimeErrors,[])
+ await coverage?.finish(page)
  coverage?.write()
  console.log('PASS profile transitions ignore earlier replies, even when the transport outlives the session')
  console.log('PASS a late startup snapshot cannot undo a more recent signed account selection')
+ console.log('PASS a stalled initial role read ends loading without granting access and recovers when online')
 }finally{
  await browser?.close()
  await new Promise(resolve=>server.close(resolve))

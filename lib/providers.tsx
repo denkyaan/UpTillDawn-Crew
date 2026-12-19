@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import type { Session, User } from "@supabase/supabase-js"
 import { createClient } from "@/lib/supabase/crew-client"
 import { clearOfflineIdentity } from "@/lib/crew-offline-snapshot"
+import { withRequestDeadline } from "./request-deadline.ts"
 
 export type UiRole = "employee" | "responsible_lead" | "admin"
 
@@ -83,7 +84,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const readContext=supabase.rpc.bind(supabase) as unknown as
         (name:'upt_current_session_context')=>{abortSignal(signal:AbortSignal):PromiseLike<ProfileReply>}
       let result:ProfileReply|null
-      try{result=await readContext('upt_current_session_context').abortSignal(controller.signal)}
+      try{
+        result=await withRequestDeadline(7500,
+          signal=>readContext('upt_current_session_context').abortSignal(signal),controller.signal)
+      }
       catch{result=null}
       if(profileRequestRef.current?.controller!==controller||userRef.current?.id!==userId)return
       const data=Array.isArray(result?.data)&&result.data.length===1?result.data[0]:null
