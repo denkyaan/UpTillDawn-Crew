@@ -649,3 +649,90 @@ test("Maker retry remains local when the form referrer does not identify a valid
   assert.equal(f.calls.some(([,fn])=>fn==="upt_god_login_owner"),false)
  }
 })
+
+test("Maker mode transitions stop waiting on a missing write receipt without replay or cookies",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ for(const [name,fn,portal,path] of [
+  ["auth.ts#enterNormalAppFromMakerSession","upt_set_admin_role_mode","administration","/maker-mode?portal=administration&error=role-mode"],
+  ["god-mode.ts#enterGodModeFromMakerSession","upt_god_login_owner","promotion","/maker-mode?portal=promotion&error=god-mode"],
+  ["god-mode.ts#returnToNormalAppFromGodMode","upt_set_admin_role_mode","admin","/maker-mode?portal=admin&error=role-mode"],
+ ]){
+  const f=fixture({owner:true}),rpc=f.db.rpc
+  let release,signal,callCount=0
+  f.db.rpc=(name,args)=>{
+   if(name!==fn)return rpc(name,args)
+   callCount++
+   const q={retry(enabled){assert.equal(enabled,false);return q},abortSignal(value){signal=value;return q},
+    then(resolve,reject){return new Promise(done=>{release=done}).then(resolve,reject)}}
+   return q
+  }
+  const fields=name.startsWith("auth.ts")?{portal}:{}
+  const pending=megaMakerResponse(post(name,fields,{referer:origin+"/maker-mode?portal="+portal,cookie:"uptilldawn-god-session=fixture"}),f.db,id(name))
+  await new Promise(setImmediate)
+  assert.ok(signal instanceof AbortSignal)
+  t.mock.timers.tick(4500)
+  const response=await pending
+  assert.deepEqual(await response.json(),{redirect:path})
+  assert.equal(response.headers.has("Set-Cookie"),false)
+  assert.equal(signal.aborted,true)
+  release({data:fn==="upt_god_login_owner"?"unused-fixture-token":"admin",error:null})
+  await new Promise(setImmediate)
+  assert.equal(callCount,1)
+  assert.equal(f.calls.some(([,operation])=>operation==="upt_god_logout"),false)
+ }
+})
+
+test("God Mode can clear local access when the remote logout acknowledgement stalls",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const name="god-mode.ts#godModeLogout",f=fixture({owner:true})
+ const rpc=f.db.rpc
+ let release,signal,calls=0
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_god_logout")return rpc(name,args)
+  calls++
+  const q={retry(enabled){assert.equal(enabled,false);return q},abortSignal(value){signal=value;return q},
+   then(resolve,reject){return new Promise(done=>{release=done}).then(resolve,reject)}}
+  return q
+ }
+ const result=originalGodLogout(post(name,{}, {cookie:"uptilldawn-god-session=fixture"}),f.db)
+ await new Promise(setImmediate)
+ assert.ok(signal instanceof AbortSignal)
+ t.mock.timers.tick(4500)
+ const response=await result
+ assert.deepEqual(await response.json(),{redirect:"/login/admin"})
+ const cookies=response.headers.getSetCookie()
+ assert.equal(cookies.length,2)
+ assert.ok(cookies.every(value=>value.includes("Max-Age=0")))
+ assert.equal(signal.aborted,true)
+ release({data:null,error:null})
+ await new Promise(setImmediate)
+ assert.equal(calls,1)
+})
+
+test("returning from God Mode does not wait forever for cleanup after a confirmed Admin transition",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const name="god-mode.ts#returnToNormalAppFromGodMode",f=fixture({owner:true}),rpc=f.db.rpc
+ let release,signal
+ f.db.rpc=(name,args)=>{
+  if(name!=="upt_god_logout")return rpc(name,args)
+  f.calls.push(["rpc",name,args])
+  const q={retry(enabled){assert.equal(enabled,false);return q},abortSignal(value){signal=value;return q},
+   then(resolve,reject){return new Promise(done=>{release=done}).then(resolve,reject)}}
+  return q
+ }
+ const result=megaMakerResponse(post(name,{}, {cookie:"uptilldawn-god-session=fixture"}),f.db,id(name))
+ await new Promise(setImmediate)
+ assert.ok(signal instanceof AbortSignal)
+ t.mock.timers.tick(4500)
+ const response=await result
+ assert.deepEqual(await response.json(),{redirect:"/admin"})
+ const cookies=response.headers.getSetCookie()
+ assert.equal(cookies.length,2)
+ assert.ok(cookies.some(value=>value.startsWith("uptilldawn-god-session=;")&&value.includes("Max-Age=0")))
+ assert.ok(cookies.some(value=>value.startsWith("uptilldawn-last-workspace=")&&!value.includes("Max-Age=0")))
+ assert.equal(signal.aborted,true)
+ release({data:null,error:null})
+ await new Promise(setImmediate)
+ assert.equal(f.calls.filter(([,operation])=>operation==="upt_set_admin_role_mode").length,1)
+ assert.equal(f.calls.filter(([,operation])=>operation==="upt_god_logout").length,1)
+})
