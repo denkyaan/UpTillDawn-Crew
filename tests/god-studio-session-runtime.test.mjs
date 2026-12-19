@@ -5,10 +5,10 @@ import {godSessionState} from '../lib/god-session-check.ts'
 
 const context='globalThis.studioSessionFixture'
 const stubs={
- 'next/headers':'export const cookies=async()=>({get:()=>({value:"studio-fixture-only"})})',
+ 'next/headers':'export const cookies=async()=>globalThis.studioSessionFixture?.readCookies?globalThis.studioSessionFixture.readCookies():({get:()=>({value:"studio-fixture-only"})})',
  '@opennextjs/cloudflare':'export const getCloudflareContext=()=>({env:{}})',
  '@/lib/god-studio':'export const STUDIO_REPOSITORY="fixture/repository"',
- '@/lib/supabase/crew-server':'export const createClient=async()=>'+context+'.db',
+ '@/lib/supabase/crew-server':'export const createClient=async()=>'+context+'.createClient?'+context+'.createClient():'+context+'.db',
 }
 const hook=registerHooks({resolve(id,s,next){
  if(stubs[id])return {url:'data:text/javascript,'+encodeURIComponent(stubs[id]),shortCircuit:true}
@@ -152,3 +152,34 @@ test('original God Studio reads the intended repository and never treats throttl
  assert.equal(calls.length,callsAfterLimit)
  assert.deepEqual(calls,[['ok',false],['empty',true],['permission',true],['permission',false],['limit',true]])
 })
+
+for(const stage of ['session cookie','database client']){
+ test('original God Studio stops before the session RPC when the '+stage+' stalls',async t=>{
+  t.after(()=>delete globalThis.studioSessionFixture)
+  t.mock.timers.enable({apis:['setTimeout']})
+  const controller=new AbortController()
+  let release,created=0,rpcs=0
+  const deferred=new Promise(resolve=>{release=resolve})
+  const db={rpc(){rpcs++;throw Error('A stopped request must not query a session')}}
+  globalThis.studioSessionFixture={
+   readCookies:()=>stage==='session cookie'?deferred:{get:()=>({value:'studio-fixture-only'})},
+   createClient:()=>{created++;return stage==='database client'?deferred:db},
+  }
+  let settled=false
+  const pending=authorizeStudio(new Request('https://fixture.invalid/source',{signal:controller.signal})).catch(studioFailure)
+   .then(response=>{settled=true;return response})
+  await new Promise(setImmediate)
+  assert.equal(created,stage==='database client'?1:0)
+  if(stage==='session cookie')t.mock.timers.tick(3500)
+  else controller.abort()
+  await new Promise(setImmediate)
+  const stoppedBeforeRelease=settled
+  release(stage==='session cookie'?{get:()=>({value:'studio-fixture-only'})}:db)
+  const response=await pending
+  assert.equal(stoppedBeforeRelease,true,'the route must stop without waiting for the pending dependency')
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.equal(created,stage==='database client'?1:0)
+  assert.equal(rpcs,0)
+ })
+}

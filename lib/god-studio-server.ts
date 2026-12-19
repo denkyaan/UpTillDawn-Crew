@@ -1,3 +1,4 @@
+import {withRequestDeadline} from './request-deadline.ts'
 import {godRequestJsonFailure,readGodRequestJson} from './god-request-json.ts'
 import {godRepositoryCredential} from '@/lib/god-repository-credential'
 import {GOD_SESSION_UNAVAILABLE,godSessionState} from '@/lib/god-session-check'
@@ -19,9 +20,13 @@ export async function authorizeStudio(request: Request) {
   if (request.headers.get('sec-fetch-site') === 'cross-site' || (origin && origin !== new URL(request.url).origin)) {
     throw new StudioError('Ongeldige oorsprong.', 403)
   }
-  const token = (await cookies()).get('uptilldawn-god-session')?.value
-  if (!token) throw new StudioError('Meld opnieuw aan bij God Mode.', 401)
-  const client = await createClient()
+  const context=await withRequestDeadline(3500,async signal=>{
+    const token=(await cookies()).get('uptilldawn-god-session')?.value
+    signal.throwIfAborted()
+    return token?{token,client:await createClient()}:null
+  },request.signal).catch(()=>{throw new StudioError(GOD_SESSION_UNAVAILABLE,503)})
+  if(!context)throw new StudioError('Meld opnieuw aan bij God Mode.',401)
+  const {client,token}=context
   const state=await godSessionState(signal=>client.rpc('upt_god_session_valid',{p_token:token}).retry(false).abortSignal(signal),request.signal)
   if(state==='unavailable')throw new StudioError(GOD_SESSION_UNAVAILABLE,503)
   if(state==='expired')throw new StudioError('God Mode sessie verlopen.',401)
