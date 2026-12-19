@@ -285,3 +285,15 @@ test('signed artist-version confirmation uses the provided cancellation signal w
  const unknown={from:()=>({select:()=>({eq:()=>({eq:()=>({maybeSingle:()=>assert.fail('Unexpected fallback')})})})})}
  assert.equal(await createApprovedArtistVersionVerifier(unknown,new AbortController().signal)(identity),false)
 })
+
+test('artist approval comparison preserves PostgreSQL microseconds and normalizes equivalent time zones',async()=>{
+ const input={documentId:id,documentType:'artist',version:3,approvedAt:'2026-01-01T10:00:00.123456Z'}
+ const fixture=stored=>({from:()=>({select:()=>({eq:()=>({eq:()=>({
+  maybeSingle:async()=>({data:{id,version_number:3,approved_at:stored},error:null}),
+ })})})})})
+ assert.equal(await createApprovedArtistVersionVerifier(fixture('2026-01-01T11:00:00.123456+01:00'))(input),true)
+ assert.equal(await createApprovedArtistVersionVerifier(fixture('2026-01-01T11:00:00.123457+01:00'))(input),false)
+ for(const value of ['2026-02-31T12:15:00Z','2026-01-01T24:00:00Z','2026-01-03']){
+  assert.equal(await createApprovedArtistVersionVerifier(fixture(value))({...input,approvedAt:value}),false)
+ }
+})

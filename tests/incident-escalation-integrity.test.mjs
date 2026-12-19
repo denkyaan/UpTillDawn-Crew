@@ -29,3 +29,12 @@ test('operational escalation respects urgency, resolution and timestamp integrit
  }
  assert.equal(escalationIsDue(base,Infinity),false)
 })
+
+test('an unfilled shift escalates at exactly thirty minutes, without waiting for an unavailable lead',()=>{
+ const open={type:'unfilled-shift',createdAt:1000,responsibleAvailable:false}
+ assert.equal(escalationDelayMs(open.type),1_800_000)
+ assert.equal(escalationIsDue(open,1_800_999),false)
+ assert.equal(escalationIsDue(open,1_801_000),true)
+ assert.equal(escalationTarget(open),'admin')
+ assert.equal(escalationIsDue({...open,resolvedAt:1_800_500},1_801_000),false)
+})

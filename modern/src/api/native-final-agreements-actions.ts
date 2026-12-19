@@ -1,3 +1,4 @@
+import {postgresJsonTimestamp} from "../../../lib/postgres-json-timestamp.ts"
 import {isPortalAssignment} from "../../../lib/portal-access.ts"
 import {isBookingNotesStatus} from "../../../lib/administration/booking-notes-status.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
@@ -118,12 +119,13 @@ async function finalAgreementsAction(
    signal.throwIfAborted()
    if(a.error||e.error||!a.data?.name?.trim()||!a.data?.email?.trim()||
       !e.data?.name?.trim()||!e.data?.start_at||
-      !email.test(a.data.email.trim())||!Number.isFinite(Date.parse(e.data.start_at))||
-      !Number.isFinite(Date.parse(data.performance_at)))
+      !email.test(a.data.email.trim())||!postgresJsonTimestamp(e.data.start_at)||
+      !postgresJsonTimestamp(data.performance_at))
     throw Error("Invalid agreement parties")
    const snapshot={...data,agency_name:a.data.name,agency_email:a.data.email,
     event_name:e.data.name,event_start_at:e.data.start_at}
-   if(previous.error)throw Error("Cannot determine agreement version")
+   if(previous.error||previous.data!==null&&(!Number.isSafeInteger(previous.data?.version_number)||previous.data.version_number<1))
+    throw Error("Cannot determine agreement version")
    const version=(previous.data?.version_number??0)+1
    if(!Number.isSafeInteger(version)||version<1)throw Error("Agreement version overflow")
    return async()=>{
@@ -171,8 +173,8 @@ async function finalAgreementsAction(
    if(aError||approved?.id!==version||!approved.approved_at||
       !Number.isSafeInteger(approved.version_number)||approved.version_number<1)
     throw Error("Approved agreement version required")
-   const approvedWhen=Date.parse(approved.approved_at)
-   if(!Number.isFinite(approvedWhen)||approvedWhen>Date.now()+60000)
+   const approvedWhen=postgresJsonTimestamp(approved.approved_at)
+   if(!approvedWhen||approvedWhen.instant>Date.now()+60000)
     throw Error("Unverifiable agreement approval")
    const {data:trusted,error:tError}=await client.from("admin_artist_agreement_versions")
     .select("id,version_number,approved_at").eq("id",version)

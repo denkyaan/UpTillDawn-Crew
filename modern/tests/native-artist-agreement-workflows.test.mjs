@@ -111,6 +111,21 @@ test('incomplete rider and missing event details do not produce a partial agreem
  assert.deepEqual(missingEvent.changes,[])
 })
 
+test('agreement creation does not treat an impossible time or incomplete prior revision as confirmed',async()=>{
+ for(const [bookingRow,eventRow,previous] of [
+  [{...agreement,performance_at:'2028-07-14T24:00:00Z'},eventData,null],
+  [agreement,{...eventData,start_at:'2028-02-31T18:00:00Z'},null],
+  [agreement,eventData,{version_number:null}],
+ ]){
+  const f=fixture({reads:[
+   ['admin_artist_bookings',bookingColumns,bookingRow],['admin_counterparties','name,email',agencyData],
+   ['events','name,start_at',eventRow],['admin_artist_agreement_versions','version_number',previous],
+  ]})
+  assert.equal((await run(f,'snapshotAgreement',{id:booking},422)).code,'action_failed')
+  assert.deepEqual(f.changes,[])
+ }
+})
+
 test('another admin can approve a pending revision; ordinary stale approvals do not overwrite it',async()=>{
  const pending=['admin_artist_agreement_versions','id,created_by,approved_at',{id:versionId,created_by:author,approved_at:null},
   [['eq','id',versionId],['eq','booking_id',booking]]]
@@ -144,6 +159,16 @@ test('signature preparation stores a draft for the approved version and current 
  const changed=fixture({reads:[reads[0],[reads[1][0],reads[1][1],{...verified,approved_at:'2020-06-12T12:00:00Z'},reads[1][3]]]})
  assert.equal((await run(changed,'prepareSignature',{id:booking,version_id:versionId,recipient_email:email},422)).code,'action_failed')
  assert.deepEqual(changed.changes,[])
+})
+
+test('an invalid confirmed-time field is rejected before drafting a signature or reading the agency',async()=>{
+ for(const approved_at of ['2020-06-11','2020-02-31T12:00:00Z','2020-06-11T24:00:00Z']){
+  const f=fixture({reads:[['admin_artist_agreement_versions','id,version_number,approved_at',{
+   id:versionId,version_number:3,approved_at,
+  }]]})
+  assert.equal((await run(f,'prepareSignature',{id:booking,version_id:versionId,recipient_email:email},422)).code,'action_failed')
+  assert.deepEqual(f.changes,[])
+ }
 })
 
 test('cancellation calls the prepared-request operation for the matching booking only',async()=>{
