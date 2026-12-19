@@ -1,4 +1,4 @@
-import {readStrictJson} from '@/lib/strict-json-body'
+import {readCloudflareLogReply} from '@/lib/god-cloudflare-log-read'
 import {z} from 'zod'
 import {authorizeStudio,StudioError,studioFailure,studioResponse} from '@/lib/god-studio-server'
 
@@ -37,7 +37,7 @@ export async function GET(request:Request){
   const script=input.environment==='main'?'uptilldawn-main':'uptilldawn-crew'
   const now=Date.now()
   const url='https://api.cloudflare.com/client/v4/accounts/'+parsed.data.accountId+'/workers/observability/telemetry/query'
-  const response=await fetch(url,{
+  const reply=await readCloudflareLogReply(url,{
    method:'POST',headers:{
     Authorization:'Bearer '+parsed.data.token,
     'Content-Type':'application/json',
@@ -49,13 +49,14 @@ export async function GET(request:Request){
     parameters:{datasets:['cloudflare-workers'],filterCombination:'and',
      filters:[{key:'$metadata.service',type:'string',operation:'eq',kind:'filter',value:script}]},
    }),
-   cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000),
-  })
-  if(response.status===401||response.status===403)throw new StudioError('Cloudflare-token heeft geen Workers Observability-queryrechten.',403)
-  if(!response.ok)throw new StudioError('Cloudflare Workers Logs zijn tijdelijk niet beschikbaar ('+response.status+').',503)
-  const payload=await readStrictJson(response,1_000_000).catch(()=>{
-   throw new StudioError('De externe logs hebben een onverwacht formaat.',502)
-  }) as CFResult|null
+  },request.signal)
+  if(reply.kind==='unavailable')throw new StudioError('Cloudflare Workers Logs zijn tijdelijk niet beschikbaar.',503)
+  if(reply.kind==='invalid')throw new StudioError('De externe logs hebben een onverwacht formaat.',502)
+  if(reply.kind==='http'){
+   if(reply.status===401||reply.status===403)throw new StudioError('Cloudflare-token heeft geen Workers Observability-queryrechten.',403)
+   throw new StudioError('Cloudflare Workers Logs zijn tijdelijk niet beschikbaar ('+reply.status+').',503)
+  }
+  const payload=reply.data as CFResult|null
   const items=payload?.result?.events?.events
   if(payload?.success!==true||!Array.isArray(items))throw new StudioError('Cloudflare gaf geen geldig Workers Logs-resultaat terug.',502)
   const logs=items.slice(0,input.limit).flatMap(value=>{

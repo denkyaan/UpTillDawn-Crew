@@ -6,6 +6,7 @@ import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
 import {godLogRpc,GodLogReadError,parseGodLogSections,requireGodLogCredential} from "../../../lib/god-log-snapshot.ts"
 import {GOD_SESSION_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
+import {readCloudflareLogReply} from "../../../lib/god-cloudflare-log-read.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 
@@ -169,7 +170,7 @@ async function cloudflareLogs(request:Request,env:MakerObservabilityEnv){
  if(!parsed.success)throw new StudioError("Cloudflare-logging is niet correct geconfigureerd.",503)
  const script=input.environment==="main"?"uptilldawn-main":"uptilldawn-crew"
  const now=Date.now()
- const response=await fetch("https://api.cloudflare.com/client/v4/accounts/"+parsed.data.accountId+
+ const reply=await readCloudflareLogReply("https://api.cloudflare.com/client/v4/accounts/"+parsed.data.accountId+
   "/workers/observability/telemetry/query",{
   method:"POST",headers:{Authorization:"Bearer "+parsed.data.token,"Content-Type":"application/json"},
   body:JSON.stringify({
@@ -177,14 +178,18 @@ async function cloudflareLogs(request:Request,env:MakerObservabilityEnv){
    timeframe:{from:now-input.minutes*60000,to:now},
    parameters:{datasets:["cloudflare-workers"],filterCombination:"and",
     filters:[{key:"$metadata.service",type:"string",operation:"eq",kind:"filter",value:script}]}
-  }),cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(15_000)
- })
- if(response.status===401||response.status===403)
-  throw new StudioError("Cloudflare-token heeft geen Workers Observability-queryrechten.",403)
- if(!response.ok)throw new StudioError("Cloudflare Workers Logs zijn tijdelijk niet beschikbaar ("+response.status+").",503)
- const payload=await jsonBounded(response) as {
-  success?:boolean;result?:{events?:{events?:unknown[]}};errors?:unknown[]
+  })
+ },request.signal)
+ if(reply.kind==="unavailable")throw new StudioError("Cloudflare Workers Logs zijn tijdelijk niet beschikbaar.",503)
+ if(reply.kind==="invalid")throw new StudioError("De externe logs hebben een onverwacht formaat.",502)
+ if(reply.kind==="http"){
+  if(reply.status===401||reply.status===403)
+   throw new StudioError("Cloudflare-token heeft geen Workers Observability-queryrechten.",403)
+  throw new StudioError("Cloudflare Workers Logs zijn tijdelijk niet beschikbaar ("+reply.status+").",503)
  }
+ const payload=reply.data as {
+  success?:boolean;result?:{events?:{events?:unknown[]}};errors?:unknown[]
+ }|null
  const items=payload?.result?.events?.events
  if(payload?.success!==true||!Array.isArray(items))
   throw new StudioError("Cloudflare gaf geen geldig Workers Logs-resultaat terug.",502)

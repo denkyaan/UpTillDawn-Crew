@@ -221,3 +221,50 @@ test('Maker logs distinguish a cancelled credential read from a missing key',asy
  assert.equal(result.status,503)
  assert.doesNotMatch((await result.json()).error,/Koppel/)
 })
+
+test('Main Cloudflare logs release an interrupted stream without returning an empty snapshot',async t=>{
+ const client=new AbortController(),f=fixture()
+ let ready,finish,cancelled=false,transport,timer
+ const reading=new Promise(resolve=>{ready=resolve})
+ const stream=new ReadableStream({start(c){finish=()=>c.close()},pull(){ready()},cancel(){cancelled=true}},{highWaterMark:0})
+ const fetch=t.mock.method(globalThis,'fetch',async(_url,options)=>{
+  transport=options.signal
+  return new Response(stream)
+ })
+ const req=new Request(request('/api/god/cloudflare-logs?environment=main'),{signal:client.signal})
+ const pending=makerObservabilityResponse(f.db,req,cookie,
+  {...env,CLOUDFLARE_OBSERVABILITY_CONFIG:JSON.stringify({accountId:'a'.repeat(32),token:'b'.repeat(24)})},
+  '/api/god/cloudflare-logs')
+ await reading
+ client.abort()
+ const result=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+ clearTimeout(timer)
+ if(!result){finish();await pending}
+ assert.ok(result,'operator navigation must release the log stream')
+ assert.equal(result.status,503)
+ assert.equal((await result.json()).logs,undefined)
+ assert.equal(fetch.mock.callCount(),1)
+ assert.equal(transport.aborted,true)
+ assert.equal(cancelled,true)
+})
+
+test('Main Cloudflare distinguishes a denied token and unavailable service without reading either response body',async t=>{
+ const f=fixture(),statuses=[403,503],signals=[]
+ const fetch=t.mock.method(globalThis,'fetch',async(_url,options)=>{
+  signals.push(options.signal)
+  const status=statuses.shift()
+  return new Response('synthetic private upstream detail',{status})
+ })
+ const path='/api/god/cloudflare-logs'
+ for(const status of [403,503]){
+  const res=await makerObservabilityResponse(f.db,request(path+'?environment=main'),cookie,
+   {...env,CLOUDFLARE_OBSERVABILITY_CONFIG:JSON.stringify({accountId:'a'.repeat(32),token:'b'.repeat(24)})},path)
+  assert.equal(res.status,status)
+  const body=await res.json()
+  assert.equal(body.logs,undefined)
+  assert.doesNotMatch(body.error,/synthetic private/)
+  assert.match(body.error,status===403?/queryrechten/:/tijdelijk niet beschikbaar/)
+ }
+ assert.equal(fetch.mock.callCount(),2)
+ assert.equal(new Set(signals).size,2)
+})

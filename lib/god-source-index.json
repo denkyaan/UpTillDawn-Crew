@@ -3533,6 +3533,7 @@
 {"file":"lib/god-automation-rule-update.ts","line":41,"kind":"functie","label":"parseGodAutomationRuleUpdate","handler":"parseGodAutomationRuleUpdate"},
 {"file":"lib/god-automation-rule-update.ts","line":51,"kind":"functie","label":"godAutomationRuleArgs","handler":"godAutomationRuleArgs"},
 {"file":"lib/god-automation-rule-update.ts","line":65,"kind":"functie","label":"observedGodAutomationSave","handler":"observedGodAutomationSave"},
+{"file":"lib/god-cloudflare-log-read.ts","line":10,"kind":"functie","label":"readCloudflareLogReply","handler":"readCloudflareLogReply"},
 {"file":"lib/god-credential-write.ts","line":4,"kind":"functie","label":"confirmGodCredentialWrite","handler":"confirmGodCredentialWrite"},
 {"file":"lib/god-data-mutation-receipt.ts","line":10,"kind":"functie","label":"confirmedGodDataMutation","handler":"confirmedGodDataMutation"},
 {"file":"lib/god-github-connection-receipt.ts","line":7,"kind":"functie","label":"confirmedGodGithubConnectionReply","handler":"confirmedGodGithubConnectionReply"},

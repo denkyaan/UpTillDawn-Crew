@@ -5,9 +5,12 @@ import {createRequire} from 'node:module'
 import vm from 'node:vm'
 import ts from 'typescript'
 import {readStrictJson} from '../lib/strict-json-body.ts'
+import {withRequestDeadline} from '../lib/request-deadline.ts'
 const require=createRequire(import.meta.url)
 const source=readFileSync('app/api/god/cloudflare-logs/route.ts','utf8')
-const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
+const compile=input=>ts.transpileModule(input,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
+const code=compile(source)
+const logReadCode=compile(readFileSync('lib/god-cloudflare-log-read.ts','utf8'))
 class StudioError extends Error{constructor(message,status=400){super(message);this.status=status}}
 function runtime({authorized=true,config,upstream}={}){
  const calls=[]
@@ -15,7 +18,15 @@ function runtime({authorized=true,config,upstream}={}){
   exports:{},
   require(name){
    if(name==='zod')return require('zod')
-   if(name==='@/lib/strict-json-body')return {readStrictJson}
+   if(name==='@/lib/god-cloudflare-log-read'){
+    const helperContext={...context,exports:{},DOMException,require(id){
+     if(id==='./request-deadline.ts')return {withRequestDeadline}
+     if(id==='./strict-json-body.ts')return {readStrictJson}
+     throw Error('Unexpected log helper import: '+id)
+    }}
+    vm.runInNewContext(logReadCode,helperContext,{filename:'god-cloudflare-log-read.ts'})
+    return helperContext.exports
+   }
    if(name==='@/lib/god-studio-server')return {
     authorizeStudio:async()=>{if(!authorized)throw new StudioError('Not authorized',401);return {}},
     StudioError,studioResponse:(json,status=200)=>({status,json}),

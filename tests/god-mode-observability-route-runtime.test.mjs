@@ -27,7 +27,7 @@ const cfToken='synthetic-observability-token'
 const cfConfig=JSON.stringify({accountId:cfAccount,token:cfToken})
 const cfEvent=script=>({timestamp:Date.parse(stamp),$metadata:{service:script,message:'synthetic only'}})
 
-async function read(kind,{environment='main',body,configured=true,secret=fixtureSecret,limit=15,cfSettings=cfConfig}={}){
+async function read(kind,{environment='main',body,configured=true,secret=fixtureSecret,limit=15,cfSettings=cfConfig,signal}={}){
  const previous={NEXT_PUBLIC_SUPABASE_URL:process.env.NEXT_PUBLIC_SUPABASE_URL,CLOUDFLARE_OBSERVABILITY_CONFIG:process.env.CLOUDFLARE_OBSERVABILITY_CONFIG}
  const previousFetch=globalThis.fetch,requests=[],calls=[]
  const script=environment==='main'?'uptilldawn-main':'uptilldawn-crew'
@@ -61,11 +61,11 @@ async function read(kind,{environment='main',body,configured=true,secret=fixture
    assert.deepEqual(query.parameters.filters,[{key:'$metadata.service',type:'string',operation:'eq',kind:'filter',value:script}])
   }
   requests.push(path)
-  return body?body(script):kind==='platform'?Response.json({result:[row]}):
+  return body?body(script,options):kind==='platform'?Response.json({result:[row]}):
    Response.json({success:true,result:{events:{events:[cfEvent(script)]}}})
  }
  try{
-  const request=new Request('https://fixture.invalid/logs?environment='+environment+'&limit='+limit)
+  const request=new Request('https://fixture.invalid/logs?environment='+environment+'&limit='+limit,{signal})
   const result=await routes[kind==='platform'?0:1].GET(request)
   assert.equal(result.headers.get('cache-control'),'no-store')
   return {status:result.status,data:await result.json(),requests,calls}
@@ -127,3 +127,47 @@ for(const kind of ['platform','cloudflare']){
   }
  })
 }
+
+test('Original Cloudflare logs release an interrupted stream without returning an empty snapshot',async()=>{
+ const client=new AbortController()
+ let ready,finish,cancelled=false,transport,timer
+ const reading=new Promise(resolve=>{ready=resolve})
+ const stream=new ReadableStream({start(c){finish=()=>c.close()},pull(){ready()},cancel(){cancelled=true}},{highWaterMark:0})
+ const pending=read('cloudflare',{signal:client.signal,body:(_script,options)=>{
+  transport=options.signal
+  return new Response(stream)
+ }})
+ await reading
+ client.abort()
+ const result=await Promise.race([pending,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),300)})])
+ clearTimeout(timer)
+ if(!result){finish();await pending}
+ assert.ok(result,'operator navigation must release the log stream')
+ assert.equal(result.status,503)
+ assert.equal(result.data.logs,undefined)
+ assert.equal(result.requests.length,1)
+ assert.equal(transport.aborted,true)
+ assert.equal(cancelled,true)
+})
+
+test('Original Cloudflare logs time out a hung query and discard a delayed result',async t=>{
+ let ready,finish,transport,cancelled=false
+ const reading=new Promise(resolve=>{ready=resolve})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const pending=read('cloudflare',{body:(_script,options)=>{
+   transport=options.signal
+   return new Promise(resolve=>{finish=resolve;ready()})
+  }})
+  await reading
+  t.mock.timers.tick(15_000)
+  const result=await pending
+  assert.equal(result.status,503)
+  assert.equal(result.data.logs,undefined)
+  assert.equal(result.requests.length,1)
+  assert.equal(transport.reason.name,'TimeoutError')
+  finish(new Response(new ReadableStream({cancel(){cancelled=true}})))
+  await new Promise(setImmediate)
+  assert.equal(cancelled,true)
+ }finally{t.mock.timers.reset()}
+})
