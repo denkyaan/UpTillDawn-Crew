@@ -99,6 +99,14 @@ function WorkplaceEditor({workplace,messages}:{workplace:WorkplaceRecord;message
 }
 
 
+
+function workplaceScopeUnavailable(locale:keyof typeof ownWorkplaceRetryCopy){
+ return <main className="space-y-3 p-4 md:p-8" data-workplace-own-scope-recovery>
+  <p role="status">{ownWorkplaceRetryCopy[locale][0]}</p>
+  <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{ownWorkplaceRetryCopy[locale][1]}</a>
+ </main>
+}
+
 export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{searchParams?:Promise<{event?:string;workplace?:string;register?:string}>;workspace?:"crew"|"administration"}){
   const params=searchParams?await searchParams:{}
   const contextHref=(slug:string)=>workspace==="administration"?administrationRoute(slug):"/"+slug
@@ -106,8 +114,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
   const maintenanceCopy=workplaceMaintenanceCopy(locale)
   const responsibilityCopy=responsibleAssignmentFormCopy(locale)
   const s=await createClient()
-  const current=await getCurrentUser()
-  if(!current)return null
+  const current=await getCurrentUser().catch(()=>null)
+  if(!current)return workplaceScopeUnavailable(locale)
   const user={id:current.id}
   const requestNow=new Date().toISOString()
 
@@ -255,10 +263,7 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     // Recheck only a confirmed empty observation for a responsible lead.
     if(isResponsible&&ownScope&&!ownScope.ownShifts.length&&!ownScope.ownResponsible.length)
       ownScope=await loadOwnAssignments()
-    if(!ownScope)return <main className="space-y-3 p-4 md:p-8" data-workplace-own-scope-recovery>
-      <p role="status">{ownWorkplaceRetryCopy[locale][0]}</p>
-      <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{ownWorkplaceRetryCopy[locale][1]}</a>
-    </main>
+    if(!ownScope)return workplaceScopeUnavailable(locale)
     const {ownShifts,ownResponsible}=ownScope
     const workplaceIds=[...new Set([
       ...(ownShifts||[]).map(row=>row.workplace_id),

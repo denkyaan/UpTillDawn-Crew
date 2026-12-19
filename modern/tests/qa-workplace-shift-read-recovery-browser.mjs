@@ -49,7 +49,8 @@ const copy={
  de:['Hinweis zum Dienstplan','Erneut versuchen','Einige Besetzungsdaten konnten nicht geladen werden.'],
 }
 const decisionOnly=process.env.UPT_SHIFT_DECISION_ONLY==='1'
-const scopeOnly=process.env.UPT_WORKPLACE_OWN_SCOPE_ONLY==='1'
+const profileOnly=process.env.UPT_WORKPLACE_PROFILE_MISSING_ONLY==='1'
+const scopeOnly=profileOnly||process.env.UPT_WORKPLACE_OWN_SCOPE_ONLY==='1'
 const scopeBefore=scopeOnly&&process.env.UPT_WORKPLACE_OWN_SCOPE_BEFORE==='1'
 const candidatesOnly=process.env.UPT_SHIFT_CANDIDATES_ONLY==='1'
 const swapId='635fed14-00f9-4add-ae55-000000000010'
@@ -71,7 +72,7 @@ try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
   const candidateReads=[]
-  let dependentReads=0
+  let dependentReads=0, contextReads=0
   let stage='',isAdmin=decisionOnly,isResponsible=false,healthyResponsible=false,writes=0
   let observed=0,decisionScenario='stale',decisionMutation=null,releaseSwap
   const pauseSwap=new Promise(resolve=>{releaseSwap=resolve})
@@ -109,6 +110,8 @@ try{
    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Retry-After','retry-after':'0'}
    if(method==='OPTIONS')return r.fulfill({status:204,headers})
+   if(profileOnly&&key==='upt_current_session_context'&&stage==='profile-response-missing'&&++contextReads>=3)
+    return r.fulfill({status:200,json:[],headers})
    if(key==='upt_shift_change_candidates'||key==='upt_swap_candidates')candidateReads.push([key,r.request().postDataJSON().p_shift])
    if(stage==='stall-swap'&&key==='upt_swap_candidates'){
     await pauseSwap
@@ -150,6 +153,28 @@ try{
   const shiftHours=async()=>{
    const rows=await page.locator('article').filter({hasText:'Fixture shift'}).allTextContents()
    return new Set(rows.flatMap(text=>[...text.matchAll(/\b(\d{2}):00:00\b/g)].map(([,hour])=>hour)))
+  }
+
+  if(profileOnly){
+   stage='profile-response-missing'
+   await evidence?.start(page)
+   await page.goto(url,{waitUntil:'domcontentloaded'})
+   const warning=page.locator('[data-workplace-own-scope-recovery]')
+   const reload=warning.getByRole('link',{name:retry,exact:true})
+   await reload.waitFor()
+   assert.equal(await page.locator('[data-workplace-context-ready=true]').count(),1)
+   assert.equal(dependentReads,0,'an unconfirmed rendering context cannot load a register')
+   assert.equal(page.url(),url)
+   assert.equal(await verified.count(),0)
+   stage=''
+   await (mobile?reload.tap():reload.click())
+   await verified.waitFor({state:'attached'})
+   assert.equal(await warning.count(),0)
+   assert.equal(page.url(),url)
+   assert.equal(writes,0)
+   await evidence?.finish(page)
+   console.log('PASS missing rendering profile keeps workplace recoverable',locale,mobile?'mobile':'desktop')
+   continue
   }
 
   if(scopeOnly){
