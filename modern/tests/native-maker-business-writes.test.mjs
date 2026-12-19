@@ -304,6 +304,19 @@ test("native Maker writes once and requires a complete void receipt for GitHub c
   }
  }finally{globalThis.fetch=original}
 })
+test("GitHub transport failure does not store a connection or surface provider diagnostics",async t=>{
+ const fixtureError="synthetic provider diagnostic"
+ const send=t.mock.method(globalThis,"fetch",async()=>{throw new Error(fixtureError)})
+ const f=fixture()
+ const result=await run(f,"connect",request("/api/god/connection","POST",{credential:"q".repeat(32)}))
+ assert.equal(result.status,500)
+ const payload=await result.json()
+ assert.deepEqual(Object.keys(payload),["error"])
+ assert.equal(typeof payload.error,"string")
+ assert.ok(!payload.error.includes(fixtureError))
+ assert.equal(send.mock.callCount(),1)
+ assert.ok(!f.calls.some(c=>c.name==="upt_god_repository_connect"))
+})
 test("wrong GitHub repo or no push permission refuses to store any credential",async()=>{
  const original=globalThis.fetch
  try{

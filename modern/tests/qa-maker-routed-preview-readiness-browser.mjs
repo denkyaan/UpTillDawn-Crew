@@ -4,7 +4,11 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 let origin
+// Use Main's recognized build origin, but fulfill its synthetic requests
+// inside Playwright. No configured database or provider is ever contacted.
 const database="https://npbjrtiolqperdgljnhi.supabase.co"
+const runDataConflict=process.env.UPT_GOD_DATA_CONFLICT_ROUTED==='1'
+const authCookie='sb-'+new URL(database).hostname.split('.')[0]+'-auth-token'
 const id='41c1d478-d738-4648-8824-f9ccf21ca701', expires_at=Math.floor(Date.now()/1000)+3600
 const actor={id,email:'head@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const profile={id,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve beheerder',email:actor.email,verified_email:actor.email}
@@ -22,7 +26,7 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
-const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox','--disable-background-networking']})
 
 const words={
  nl:['Opnieuw verbinden','Voorbeeldpagina','De gekozen voorbeeldpagina is niet beschikbaar.','Voorbeeldpagina opnieuw laden'],
@@ -35,10 +39,13 @@ try{
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   let releaseFrame
   try{
-   await ctx.addCookies([{name:'sb-npbjrtiolqperdgljnhi-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+   await ctx.addCookies([{name:authCookie,value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
    await ctx.routeWebSocket('**/*',ws=>ws.close())
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
    let unexpectedWrites=0,askedRole=0,roleAvailable=false,eventsAvailable=false
+   const dataTable={name:'fixture_events',primaryKey:['id'],columns:[{name:'id',type:'text',required:true,generated:true},{name:'label',type:'text',required:true,generated:false}]}
+   const dataWrites=[]
+   let dataReads=0,dataLabel='Before'
    const frameReady=new Promise(r=>{releaseFrame=r})
    await ctx.route('**/*',async r=>{
     const url=new URL(r.request().url()),method=r.request().method(),key=url.pathname.split('/').at(-1)
@@ -53,6 +60,23 @@ try{
      const body=r.request().postDataJSON()
      if(body.id==='god-session-rpc')return r.fulfill({json:{value:{data:body.args[0]==='upt_god_session_valid'?true:[],error:null}}})
     }
+    if(runDataConflict&&url.origin===origin&&url.pathname==='/api/god/data'){
+     if(method==='GET'&&!url.searchParams.has('table'))return r.fulfill({json:{data:[dataTable]}})
+     if(method==='GET'&&url.searchParams.get('table')===dataTable.name){
+      dataReads++
+      return r.fulfill({json:{data:[{id:'synthetic-1',label:dataLabel}]}})
+     }
+     if(method==='POST'){
+      const asked=r.request().postDataJSON()
+      dataWrites.push(asked)
+      if(dataWrites.length===1){
+       dataLabel='Changed by the fixture'
+       return r.fulfill({status:409,json:{error:'Concurrent edit'}})
+      }
+      dataLabel=asked.values.label
+      return r.fulfill({json:{ok:true,row:{id:'synthetic-1',label:asked.values.label}}})
+     }
+    }
     if(url.origin===origin&&url.pathname==='/api/god/preview-role'&&method==='GET'){
      askedRole++
      return r.fulfill({status:roleAvailable?200:503,json:roleAvailable?{role:'admin'}:{}})
@@ -60,7 +84,7 @@ try{
     if(url.origin===database&&key==='upt_current_session_context')return r.fulfill({headers,json:[{...profile,is_owner:true}]})
     if(url.origin===database&&url.pathname==='/auth/v1/user')return r.fulfill({headers,json:actor})
     if(method==='POST'&&!url.pathname.includes('/rpc/'))unexpectedWrites++
-    return r.fulfill({status:404,json:{},headers})
+    return url.origin===origin||url.origin===database?r.fulfill({status:404,json:{},headers}):r.abort('blockedbyclient')
    })
    const page=await ctx.newPage()
    const studio=locale==='fr'?'Studio App':'App Studio'
@@ -68,6 +92,49 @@ try{
    await page.goto(origin+'/god-mode',{waitUntil:'domcontentloaded'})
    await page.getByRole('heading',{name:studio,exact:true}).waitFor()
    const tap=target=>mobile?target.tap():target.click()
+   if(runDataConflict){
+    const [advanced,data,warning]={
+     nl:['Geavanceerd','Gegevens','Dit record is ondertussen gewijzigd'],
+     fr:['Avancé','Données','Cet enregistrement a été modifié'],
+     en:['Advanced','Data','This record changed in the meantime'],
+     de:['Erweitert','Daten','Dieser Datensatz wurde inzwischen geändert'],
+    }[locale]
+    await tap(page.getByRole('button',{name:advanced,exact:true}))
+    if(mobile)await page.getByRole('combobox',{name:advanced,exact:true}).selectOption('data')
+    else await tap(page.getByRole('button',{name:data,exact:true}))
+    const scope=page.locator('[data-god-data-editor]')
+    await scope.locator('select').selectOption(dataTable.name)
+    const record=scope.locator('tbody button')
+    await tap(record)
+    const draft=scope.locator('textarea')
+    const save=scope.locator('textarea + div').getByRole('button').first()
+    const close=scope.locator('textarea + div').getByRole('button').nth(1)
+    const typed=JSON.stringify({label:'My local draft'})
+    await draft.fill(typed)
+    await tap(save)
+    await scope.getByText(warning,{exact:false}).waitFor()
+    assert.equal(await draft.inputValue(),typed)
+    assert.equal(await save.isDisabled(),true)
+    await tap(scope.locator('select + button + button'))
+    await scope.getByText('Changed by the fixture',{exact:true}).waitFor()
+    assert.equal(await draft.inputValue(),typed)
+    assert.equal(await save.isDisabled(),true)
+    assert.equal(dataReads,2)
+    assert.equal(dataWrites.length,1)
+    assert.equal(dataWrites[0].before.label,'Before')
+    await tap(close)
+    await tap(record)
+    assert.equal(JSON.parse(await draft.inputValue()).label,'Changed by the fixture')
+    await draft.fill(JSON.stringify({label:'Reviewed edit'}))
+    await tap(save)
+    await scope.getByText('Reviewed edit',{exact:true}).waitFor()
+    assert.equal(dataWrites.length,2)
+    assert.equal(dataWrites[1].before.label,'Changed by the fixture')
+    assert.equal(page.url(),origin+'/god-mode')
+    assert.equal(unexpectedWrites,0)
+    console.log('PASS routed God data optimistic conflict and explicit review',locale,mobile?'mobile':'desktop')
+    continue
+   }
    await tap(page.getByRole('button',{name:studio,exact:true}))
    // Identify the local preview actions by their position inside the labeled editor panels,
    // so every locale exercises the same semantics rather than relying on a Dutch label.
