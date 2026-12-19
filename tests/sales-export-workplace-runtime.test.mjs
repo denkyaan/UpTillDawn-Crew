@@ -73,8 +73,9 @@ const state=(mode='normal')=>{
     async maybeSingle(){observations.push(['confirm',...clauses]);if(mode==='stall-place')await hold(readSignal);return mode==='place_down'?{data:null,error:{code:'timeout'}}:{data:rows[0]??null,error:null}},
     async range(from,to){
      observations.push([table,...clauses])
-     if(mode==='stall-sales'&&table==='sales_transactions')await hold(readSignal)
+     if(mode==='stall-sales'&&table==='sales_transactions'&&from===0)await hold(readSignal)
      let result=rows
+     if(mode==='stall-sales'&&table==='sales_transactions')result=Array.from({length:501},(_,index)=>({...transactions[0],id:'fixture-'+index}))
      if(mode==='bad_sales_scope'&&table==='sales_transactions')result=[transactions[2]]
      if(mode==='bad_cash_scope'&&table==='sales_registers')result=[registers[1]]
      if(mode==='bad_calendar_date'&&table==='sales_transactions')result=rows.map((row,index)=>index===0?{...row,created_at:'2026-02-29T12:00:00+01:00'}:row)
@@ -192,6 +193,7 @@ for(const [runtime,read] of Object.entries(readers))for(const mode of ['stall-pl
   const early=settled
   release()
   const response=await pending
+  await new Promise(setImmediate)
   assert.equal(early,true,'Do not wait for the pending literal')
   assert.equal(signal?.aborted,true)
   assert.equal(response.status,503)

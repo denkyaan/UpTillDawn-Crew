@@ -64,7 +64,7 @@ async function salesXlsx(db:SupabaseClient,request:Request,userId:string,signal:
   const scoped=db.from(table).select(selection,{count:"exact"}).eq("event_id",eventId)
   const query=(workplaceId?scoped.eq("workplace_id",workplaceId):scoped).order(order)
   return (order==="created_at"?query.order("id"):query).retry(false).abortSignal(signal).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
- },row=>row?.[order==="workplace_id"?"workplace_id":"id"])
+ },row=>row?.[order==="workplace_id"?"workplace_id":"id"],signal)
  let event:Row,tx:Row[],workplaces:Row[],staff:Map<string,string>,own:Cell[][],corrections:Cell[][],byWorkplace:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
  try{
   const results=await Promise.all([

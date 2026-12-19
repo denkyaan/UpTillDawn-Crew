@@ -56,12 +56,12 @@ async function exportSales(request:Request,signal:AbortSignal){
     readSalesExportPages((from,to)=>{
       const query=s.from('sales_transactions').select('*',{count:'exact'}).eq('event_id',eventId)
       return (workplaceId?query.eq('workplace_id',workplaceId):query).order('created_at').order('id').retry(false).abortSignal(signal).range(from,to)
-    },row=>row?.id),
+    },row=>row?.id,signal),
     readSalesExportPages((from,to)=>{
       const query=s.from('sales_registers').select('*',{count:'exact'}).eq('event_id',eventId)
       return (workplaceId?query.eq('workplace_id',workplaceId):query).order('workplace_id').retry(false).abortSignal(signal).range(from,to)
-    },row=>row?.workplace_id),
-    desk?Promise.resolve([desk]):readSalesExportPages((from,to)=>s.from('workplaces').select('id,name',{count:'exact'}).eq('event_id',eventId).order('id').retry(false).abortSignal(signal).range(from,to),row=>row?.id),
+    },row=>row?.workplace_id,signal),
+    desk?Promise.resolve([desk]):readSalesExportPages((from,to)=>s.from('workplaces').select('id,name',{count:'exact'}).eq('event_id',eventId).order('id').retry(false).abortSignal(signal).range(from,to),row=>row?.id,signal),
     s.rpc('upt_own_register_admin_report',{p_event:eventId,...deskArgs}).retry(false).abortSignal(signal),
   ]).catch(()=>null)
   signal.throwIfAborted()
