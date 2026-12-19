@@ -1,20 +1,36 @@
 import {encode,decode} from '../../../lib/migration/wire'
+import {activeUiLocale} from '../../../lib/locale-preferences.ts'
+import {crewConfirmationCopy} from '../../../lib/crew/crew-confirmation-copy.ts'
+const unknownActionOutcome=()=>Error(crewConfirmationCopy[activeUiLocale()],{cause:'crew_confirmation_unconfirmed'})
 export async function invokeOriginalAction(id:string,args:unknown[]):Promise<unknown>{
  const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode(args,body)))
  // Routing hint permits bounded native parsing without buffering every original upload.
  // It is NEVER an authorization: the server checks the signed _id inside the
  // multipart body and the original admin/RLS grants before any write.
- const response=await fetch('/api/migration/actions',{method:'POST',body,headers:{'X-UpTillDawn-Action-Hint':id},credentials:'same-origin',redirect:'error'})
- const result=await response.json()
- if(!response.ok)throw Error(result.error||'De actie kon niet worden uitgevoerd.',{cause:result.code})
- if(typeof result.redirect==='string'){
-  if(!result.redirect.startsWith('/')||result.redirect.startsWith('//')||result.redirect.includes('\\'))throw Error('Invalid action redirect')
-  if(id.startsWith('lib/actions/auth.ts#')||id.startsWith('lib/actions/god-mode.ts#'))window.location.assign(result.redirect)
-  else window.dispatchEvent(new CustomEvent('upt-source-navigate',{detail:result.redirect}))
+ let response:Response,result:unknown
+ try{
+  response=await fetch('/api/migration/actions',{method:'POST',body,headers:{'X-UpTillDawn-Action-Hint':id},credentials:'same-origin',redirect:'error'})
+  result=await response.json()
+ }catch{throw unknownActionOutcome()}
+ if(!result||typeof result!=='object'||Array.isArray(result))throw unknownActionOutcome()
+ const receipt=result as Record<string,unknown>
+ if(!response.ok){
+  if(typeof receipt.error!=='string'||!receipt.error.trim())throw unknownActionOutcome()
+  throw Error(receipt.error,{cause:typeof receipt.code==='string'?receipt.code:undefined})
+ }
+ if('error' in receipt||'code' in receipt)throw unknownActionOutcome()
+ if('redirect' in receipt){
+  const to=receipt.redirect
+  if('value' in receipt||'refresh' in receipt||typeof to!=='string'||
+   !to.startsWith('/')||to.startsWith('//')||to.includes('\\'))throw unknownActionOutcome()
+  if(id.startsWith('lib/actions/auth.ts#')||id.startsWith('lib/actions/god-mode.ts#'))window.location.assign(to)
+  else window.dispatchEvent(new CustomEvent('upt-source-navigate',{detail:to}))
   return
  }
- const value=decode(result.value,new FormData())
- if(result.refresh===true)window.dispatchEvent(new Event('upt-source-refresh'))
+ if(!('value' in receipt)||('refresh' in receipt&&typeof receipt.refresh!=='boolean'))throw unknownActionOutcome()
+ let value:unknown
+ try{value=decode(receipt.value,new FormData())}catch{throw unknownActionOutcome()}
+ if(receipt.refresh===true)window.dispatchEvent(new Event('upt-source-refresh'))
  return value
 }
 export async function invokeOriginalRead(id:string,args:unknown[]):Promise<unknown>{

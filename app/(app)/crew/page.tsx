@@ -6,7 +6,7 @@ import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
 import { setPersonnelBlock } from '@/lib/actions/personnel'
 import { nlRole } from '@/lib/ui-nl'
-import { PendingSubmitButton } from '@/components/ui/pending-submit-button'
+import { PersonnelBlockForm } from '@/components/admin/personnel-block-form'
 import { requestUiLocale } from '@/lib/server-locale'
 import { PersonnelDeleteButton } from '@/components/admin/personnel-delete-button'
 
@@ -62,7 +62,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
   const tasksLoaded=!taskError&&Array.isArray(taskRows)
   const portalsLoaded=!portalError&&Array.isArray(portalAssignments)
   const partialDirectory=!shiftsLoaded||!tasksLoaded||!portalsLoaded
-  const crew=data.filter(person=>person.approved).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
+  const active=data.filter(person=>person.approved===true&&person.account_blocked!==true).length
+  const crew=data.filter(person=>person.approved===true||person.account_blocked===true).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
   const photos=new Map<string,string>()
   await Promise.all(crew.filter(person=>person.profile_photo_url).map(async person=>{
     const {data:signed}=await s.storage.from('profile-photos').createSignedUrl(person.profile_photo_url!,300)
@@ -84,7 +85,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
         <h1 className="text-3xl font-black">Personeel</h1>
         <p className="mt-1 text-sm text-muted-foreground">Beheer goedgekeurde medewerkers, rollen, toegang, contactgegevens en komende planning. Nieuwe accounts staan onder Goedkeuringen.</p>
       </div>
-      <span className="rounded-full border px-3 py-2 text-sm font-black"><span data-no-translate>{t.active(crew.length)}</span></span>
+      <span className="rounded-full border px-3 py-2 text-sm font-black"><span data-no-translate>{t.active(active)}</span></span>
     </header>
 
     {partialDirectory&&<div className="space-y-2 rounded-xl border border-amber-500 p-4" data-no-translate>
@@ -128,9 +129,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{user?:
         <div className="mt-4 grid gap-3">
 
           <div className="space-y-2 rounded-xl border p-3">
-            {own?<p className="text-xs text-muted-foreground">Je eigen beheeraccount kan hier niet worden geblokkeerd, gedegradeerd of verwijderd.</p>:person.account_blocked
-              ? <form action={setPersonnelBlock}><input type="hidden" name="user_id" value={person.id}/><input type="hidden" name="blocked" value="false"/><PendingSubmitButton pendingLabel="DEBLOKKEREN…" className="rounded-lg border border-emerald-500/50 px-4 py-2 font-semibold text-emerald-600">DEBLOKKEREN</PendingSubmitButton></form>
-              : <form action={setPersonnelBlock} className="grid gap-2"><input type="hidden" name="user_id" value={person.id}/><input type="hidden" name="blocked" value="true"/><div className="grid gap-1 text-sm" data-no-translate><label htmlFor={`crew-block-reason-${person.id}`}>{t.reason}</label><input id={`crew-block-reason-${person.id}`} name="reason" maxLength={1000} aria-describedby={`crew-block-help-${person.id}`} className="rounded-lg border bg-background p-2"/><p id={`crew-block-help-${person.id}`} className="text-xs text-muted-foreground">{t.reasonHelp}</p></div><PendingSubmitButton pendingLabel="BLOKKEREN…" className="rounded-lg border border-amber-500/60 px-4 py-2 font-semibold text-amber-600">BLOKKEREN</PendingSubmitButton></form>}
+            {own?<p className="text-xs text-muted-foreground">Je eigen beheeraccount kan hier niet worden geblokkeerd, gedegradeerd of verwijderd.</p>:<PersonnelBlockForm userId={person.id} blocked={person.account_blocked===true} locale={locale}
+                reasonLabel={t.reason} reasonHelp={t.reasonHelp} save={setPersonnelBlock}/>}
             {!own&&<div><PersonnelDeleteButton userId={person.id} name={person.full_name||'Naam ontbreekt'}/><p className="mt-1 text-xs text-muted-foreground">Alleen gebruiken wanneer het account echt moet verdwijnen. Operationele auditgegevens blijven waar vereist behouden.</p></div>}
           </div>
         </div>

@@ -27,6 +27,14 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(port,'127.0.0.1',r))
 const colleague={id:'f2ce260f-a0de-46ab-a168-ddc9ed585b53',full_name:'Crew fixture',approved:true,role:'staff',account_blocked:false,profile_photo_url:null}
+const blockedColleague={...colleague,id:'f2ce260f-a0de-46ab-a168-ddc9ed585b54',full_name:'Blocked fixture',approved:false,account_blocked:true}
+const pendingColleague={...colleague,id:'f2ce260f-a0de-46ab-a168-ddc9ed585b55',full_name:'Pending fixture',approved:false,account_blocked:false}
+const blockLabels={
+ nl:['Blokkeren','Deblokkeren','Status controleren','Wijziging niet bevestigd. Controleer de status voordat je het opnieuw probeert.'],
+ fr:['Bloquer','Débloquer','Vérifier le statut','La modification n’est pas confirmée. Vérifiez son statut avant de réessayer.'],
+ en:['Block','Unblock','Check status','The change was not confirmed. Check its status before trying again.'],
+ de:['Sperren','Entsperren','Status prüfen','Die Änderung ist nicht bestätigt. Prüfe den Status, bevor du es erneut versuchst.'],
+}
 const copy={
  nl:['Personeelslijst kon niet worden geladen.','Personeelsgegevens konden niet worden geladen.','Opnieuw proberen','actief','Komende shifts niet beschikbaar','Openstaande toewijzingen niet beschikbaar','Portaalrollen niet beschikbaar','komende shifts','openstaande toewijzingen','Reden voor blokkering (optioneel)'],
  fr:['Impossible de charger la liste du personnel.','Impossible de charger les données du personnel.','Réessayer','en service','Services à venir indisponibles','Missions ouvertes indisponibles','Rôles des portails indisponibles','services à venir','missions ouvertes','Motif du blocage (facultatif)'],
@@ -41,11 +49,16 @@ try{
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
   await ctx.routeWebSocket('**/*',ws=>ws.close())
-  let stage='',isAdmin=false,writes=0
+  let stage='',isAdmin=false,writes=0,localActionAttempts=0
   await ctx.route('**/*',async r=>{
    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
    if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')))writes++
+   if(loc.origin===origin&&loc.pathname==='/api/migration/actions'&&stage==='receipt'){
+    localActionAttempts++
+    assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/personnel.ts#setPersonnelBlock')
+    return r.fulfill({status:409,json:{code:'crew_confirmation_unconfirmed',error:blockLabels[locale][3]}})
+   }
    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Retry-After','retry-after':'0'}
    if(method==='OPTIONS')return r.fulfill({status:204,headers})
@@ -53,7 +66,7 @@ try{
    const json=key==='upt_current_session_context'?[isAdmin?{...profile,role:'admin',effective_role:'admin'}:profile]:loc.pathname==='/auth/v1/user'?actor:
     key==='upt_is_admin'?isAdmin:key==='upt_my_portal_assignments'?[{portal:'events',role:'event_staff',approved:true,revoked_at:null}]:
     key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:
-    ['upt_crew_directory','upt_admin_personnel_details_v2'].includes(key)?[colleague]:[]
+    key==='upt_admin_personnel_details_v2'?[colleague,blockedColleague,pendingColleague]:key==='upt_crew_directory'?[colleague]:[]
    return r.fulfill({status:200,json,headers})
   })
   const page=await ctx.newPage();page.setDefaultTimeout(7500)
@@ -103,6 +116,34 @@ try{
    assert.equal(await page.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
   }
   assert.equal(writes,0)
+  const [block,unblock,check,unknown]=blockLabels[locale]
+  const blockedCard=page.locator('article').filter({has:page.getByRole('heading',{name:blockedColleague.full_name,exact:true})})
+  await blockedCard.getByRole('button',{name:unblock,exact:true}).waitFor()
+  assert.equal(await page.getByRole('heading',{name:pendingColleague.full_name,exact:true}).count(),0)
+  assert.equal(await page.getByText('1 '+active,{exact:true}).count(),1)
+  stage='receipt'
+  const reasonField=card.getByRole('textbox',{name:reason,exact:true})
+  const submit=card.getByRole('button',{name:block,exact:true})
+  await reasonField.fill('Fictieve notitie')
+  await (mobile?submit.tap():submit.click())
+  await card.getByRole('alert').getByText(unknown,{exact:true}).waitFor()
+  assert.equal(await reasonField.inputValue(),'Fictieve notitie')
+  assert.equal(await submit.isDisabled(),true)
+  const readOnly=card.getByRole('link',{name:check,exact:true})
+  stage=''
+  await (mobile?readOnly.tap():readOnly.click())
+  await card.waitFor()
+  assert.equal(page.url(),url)
+  assert.equal(localActionAttempts,1)
+  assert.equal(writes,1)
+  const approvalsUrl=origin+'/personnel?user='+pendingColleague.id
+  await page.goto(approvalsUrl,{waitUntil:'domcontentloaded'})
+  await page.getByRole('heading',{name:pendingColleague.full_name,exact:true}).waitFor()
+  assert.equal(await page.getByRole('heading',{name:blockedColleague.full_name,exact:true}).count(),0)
+  assert.equal(page.url(),approvalsUrl)
+  assert.equal(writes,1)
+
+
   console.log('PASS Actual Crew directory failure, Admin partial data recovery, correct active count and optional reason',locale,mobile?'mobile':'desktop')
  }finally{await ctx.close()}
  }

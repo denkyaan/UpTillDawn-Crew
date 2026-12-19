@@ -44,7 +44,7 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
     </div>
    </main>
   }
-  const approved=data.filter(person=>person.approved)
+  const approved=data.filter(person=>person.approved===true&&person.account_blocked!==true)
   const rolePair=(person:(typeof approved)[number]):{one:AssignableRole;two:AssignableRole|null;revision:string}|null=>{
     if(!roleReads)return null
     const [activeAssignments,positions,savedRoles]=roleReads
@@ -61,7 +61,7 @@ export async function PersonnelApprovals({params,origin='admin'}:{params:Personn
       :slot?null:matches.some(row=>row.portal==='administration'&&row.role==='administrative_staff')?'administration':null
     return {one,two,revision:'none'}
   }
-  const pending=data.filter(person=>!person.approved).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
+  const pending=data.filter(person=>person.approved===false&&person.account_blocked!==true).sort((a,b)=>Number(b.id===params.user)-Number(a.id===params.user))
 
   const photos=new Map<string,string>()
   await Promise.all(pending.filter(person=>person.profile_photo_url).map(async person=>{

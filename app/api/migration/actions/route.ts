@@ -1,3 +1,4 @@
+import {CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from '@/lib/crew/crew-confirmation-receipt'
 import {ChecklistItemMutationUnconfirmed,checklistItemMutationUnconfirmed} from "@/lib/crew/checklist-item-mutation"
 import {TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "@/lib/crew/task-assignment-confirmation"
 import {NextResponse} from 'next/server'
@@ -36,6 +37,7 @@ export async function POST(request:Request){
   if(Array.from(files.keys()).length)return reject(500,'unsupported_response')
   return NextResponse.json({value,refresh:true},{headers})
  }catch(error){
+  if(error instanceof CrewConfirmationUnconfirmed)return crewConfirmationUnconfirmedResponse(request)
   if(error instanceof ChecklistItemMutationUnconfirmed)return checklistItemMutationUnconfirmed(request,error)
   if(error instanceof TaskRemovalUnconfirmed)return taskRemovalUnconfirmed(request)
   if(error instanceof EventDocumentArchiveUnconfirmed)return eventDocumentArchiveUnconfirmedResponse(request,error)
