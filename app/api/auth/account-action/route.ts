@@ -2,6 +2,7 @@ import {authRequestOrigin} from '@/lib/request-origin'
 import {NextRequest,NextResponse} from 'next/server'
 import {isRedirectError} from 'next/dist/client/components/redirect-error'
 import {signUp,forgotPassword,updatePassword,resendVerificationEmail,signOut} from '@/lib/actions/auth'
+import {withRequestDeadline} from '@/lib/request-deadline'
 import {readBoundedFormData} from '@/lib/bounded-form-data'
 
 export const dynamic='force-dynamic'
@@ -15,8 +16,11 @@ export async function POST(request:NextRequest){
  if(!authRequestOrigin(request,process.env.NEXT_PUBLIC_APP_URL))return reject(403,'invalid_origin')
  if(!(request.headers.get('content-type')||'').toLowerCase().startsWith('multipart/form-data;'))return reject(415,'invalid_content_type')
  let form:FormData
- try{form=await readBoundedFormData(request,16_384)}
- catch(error){return reject(error instanceof Error&&error.message==='too_large'?413:400,'invalid_form')}
+ try{form=await withRequestDeadline(8_000,signal=>readBoundedFormData(request,16_384,false,signal),request.signal)}
+ catch(error){
+  if(request.signal.aborted||error instanceof DOMException&&error.name==='TimeoutError')return reject(503,'auth_temporarily_unavailable')
+  return reject(error instanceof Error&&error.message==='too_large'?413:400,'invalid_form')
+ }
  const action=String(form.get('_action')||'')
  if(action!=='signOut'&&!Object.hasOwn(actions,action))return reject(400,'invalid_action')
  for(const [,value] of form)if(typeof value!=='string'||value.length>2048)return reject(413,'invalid_form')

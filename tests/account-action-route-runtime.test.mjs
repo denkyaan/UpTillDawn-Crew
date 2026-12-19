@@ -16,7 +16,7 @@ const hook=registerHooks({resolve(id,context,next){
 const {POST}=await import(source).finally(()=>hook.deregister())
 const origin='https://crew.fixture.invalid'
 const callback='https://uptilldawn-modern-main.uptilldawn.workers.dev'
-async function attempt({action='forgotPassword',headers={},body,fields={},response={success:true},error,ready=false}={}){
+async function attempt({action='forgotPassword',headers={},body,fields={},response={success:true},error,ready=false,signal}={}){
  const previous=process.env.UPT_MIGRATION_EMAIL_CALLBACK_READY
  process.env.UPT_MIGRATION_EMAIL_CALLBACK_READY=ready?'true':'false'
  const calls=[]
@@ -30,7 +30,7 @@ async function attempt({action='forgotPassword',headers={},body,fields={},respon
   for(const [key,value] of Object.entries({_action:action,email:'fixture@example.invalid',...fields}))body.set(key,value)
  }
  try{
-  const result=await POST(new Request(origin+'/api/auth/account-action',{method:'POST',headers:{Origin:origin,...headers},body}))
+  const result=await POST(new Request(origin+'/api/auth/account-action',{method:'POST',headers:{Origin:origin,...headers},body,signal,...(body instanceof ReadableStream?{duplex:'half'}:{})}))
   assert.equal(result.headers.get('cache-control'),'private, no-store')
   return {status:result.status,data:await result.json(),calls}
  }finally{
@@ -90,5 +90,24 @@ test('Original sign-out distinguishes an expected app redirect from an unverifie
   assert.equal(r.data.code,'auth_temporarily_unavailable')
   assert.equal(r.calls.length,1)
   assert.doesNotMatch(JSON.stringify(r.data),/private/)
+ }
+})
+
+test('Original account actions cancel interrupted submission before account or mail operations',{timeout:3000},async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const disconnect of [false,true]){
+  const started=Promise.withResolvers()
+  const controller=new AbortController()
+  let cancelled=0
+  const body=new ReadableStream({pull(){started.resolve();return new Promise(()=>{})},cancel(){cancelled++}},{highWaterMark:0})
+  const pending=attempt({headers:{'Content-Type':'multipart/form-data; boundary=fixture'},body,signal:controller.signal})
+  await started.promise
+  if(disconnect)controller.abort()
+  else t.mock.timers.tick(8_000)
+  const result=await pending
+  assert.equal(cancelled,1)
+  assert.equal(result.status,503)
+  assert.equal(result.data.code,'auth_temporarily_unavailable')
+  assert.deepEqual(result.calls,[])
  }
 })

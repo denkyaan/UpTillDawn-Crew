@@ -19,7 +19,7 @@ const {POST}=await import(source).finally(()=>hook.deregister())
 
 const origin='https://crew.fixture.invalid'
 async function attempt({input={email:'  Fixture@Example.invalid ',password:'isolated-fixture'},
- headers={},auth=true,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,crash=false,multipart=false,cookieHydration=false}={}){
+ headers={},auth=true,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,crash=false,multipart=false,cookieHydration=false,body:providedBody,signal}={}){
  const previousInfo=console.info,previousError=console.error
  const errors=[]
  console.info=()=>{};console.error=(...args)=>errors.push(args)
@@ -62,10 +62,10 @@ async function attempt({input={email:'  Fixture@Example.invalid ',password:'isol
    return true
   }
  }
- const body=multipart?new FormData():new URLSearchParams()
- for(const [k,v] of Object.entries(input))body.set(k,v)
+ const body=providedBody??(multipart?new FormData():new URLSearchParams())
+ if(!providedBody)for(const [k,v] of Object.entries(input))body.set(k,v)
  try{
-  const result=await POST(new NextRequest(origin+'/api/auth/admin-login',{method:'POST',headers:{Origin:origin,...headers},body}))
+  const result=await POST(new NextRequest(origin+'/api/auth/admin-login',{method:'POST',headers:{Origin:origin,...headers},body,signal,...(providedBody?{duplex:'half'}:{})}))
   assert.equal(result.status,303)
   assert.equal(result.headers.get('cache-control'),'private, no-store')
   return {location:new URL(result.headers.get('location')),cookie:result.cookies.get('sb-qa-auth-token'),calls,errors}
@@ -158,4 +158,35 @@ test('Original admin login still returns to God Mode when the success audit does
   assert.equal(r.calls.filter(([key])=>key==='upt_admin_login_success').length,1)
   assert.equal(r.calls.filter(([key])=>key==='notice').length,1)
  }finally{release.resolve();t.mock.timers.reset()}
+})
+
+test('interrupted login form stops before authentication and returns to a retryable login',async t=>{
+ for(const failure of ['disconnect','deadline']){
+  t.mock.timers.enable({apis:['setTimeout']})
+  const signal=new AbortController(),started=Promise.withResolvers()
+  let controller,cancelled=0,result
+  const body=new ReadableStream({
+   start(value){controller=value},
+   pull(){started.resolve();return new Promise(()=>{})},
+   cancel(){cancelled++},
+  },{highWaterMark:0})
+  const request=attempt({body,signal:signal.signal,headers:{'Content-Type':'multipart/form-data; boundary=fixture'}})
+   .then(value=>{result=value})
+  try{
+   await started.promise
+   if(failure==='disconnect')signal.abort()
+   else t.mock.timers.tick(8_000)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.ok(result,failure+' must not leave the login form waiting')
+   assert.equal(cancelled,1)
+   assert.deepEqual(result.calls,[])
+   assert.equal(result.location.pathname,'/login/admin')
+   assert.equal(result.cookie,undefined)
+   assert.match(result.location.searchParams.get('error'),/opnieuw/)
+  }finally{
+   try{controller.close()}catch{}
+   await request
+   t.mock.timers.reset()
+  }
+ }
 })

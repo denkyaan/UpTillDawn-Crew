@@ -37,8 +37,12 @@ export async function POST(request: NextRequest) {
   if(!origin)
     return redirectWithSession(loginUrl(request,'Ongeldige aanvraag.'))
   let formData:FormData
-  try{formData=await readBoundedFormData(request,16_384,true)}
-  catch(error){return redirectWithSession(loginUrl(request,error instanceof Error&&error.message==='too_large'?'Aanvraag te groot.':'Ongeldig formulier.'))}
+  try{formData=await withRequestDeadline(8_000,signal=>readBoundedFormData(request,16_384,true,signal),request.signal)}
+  catch(error){
+    if(request.signal.aborted||error instanceof DOMException&&error.name==='TimeoutError')
+      return redirectWithSession(loginUrl(request,'Aanmelden is tijdelijk niet beschikbaar. Probeer opnieuw.'))
+    return redirectWithSession(loginUrl(request,error instanceof Error&&error.message==='too_large'?'Aanvraag te groot.':'Ongeldig formulier.'))
+  }
   try {
   const submittedLogin = String(formData.get('email') || '').trim().toLowerCase()
   const password = String(formData.get('password') || '')

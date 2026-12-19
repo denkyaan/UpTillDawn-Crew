@@ -236,3 +236,41 @@ test('XLSX ignores blank named rows and keeps named guests and notes in their or
   {name:'Noémie & équipe',type:'guest',spots:'2',drinks:'',notes:'Ingang naast de trap',hospitality_notes:''},
  ])
 })
+
+test('Main cancels interrupted login and account forms without signing in or publishing cookies',{timeout:3000},async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let authRequests=0,configRequests=0
+ t.mock.method(globalThis,'fetch',async()=>{authRequests++;throw Error('unexpected authentication transport')})
+ const native={SUPABASE_URL:qa,SUPABASE_ANON_KEY:'sb_publishable_admin-fixture',
+  MAIN_AUTH_RUNTIME:{runtimeConfiguration:async()=>{configRequests++;return {protocol:'main-auth-native-v1',projectUrl:qa,values:{}}}}}
+ for(const route of ['admin-login','portal-login','account-action'])for(const disconnect of [false,true]){
+  const controller=new AbortController()
+  const started=Promise.withResolvers()
+  let cancelled=0
+  const body=new ReadableStream({pull(){started.resolve();return new Promise(()=>{})},cancel(){cancelled++}},{highWaterMark:0})
+  const pending=forwardMainAuth(new Request(origin+'/api/auth/'+route,{method:'POST',
+   headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'multipart/form-data; boundary=fixture'},
+   body,duplex:'half',signal:controller.signal,
+  }),native)
+  await started.promise
+  if(disconnect)controller.abort()
+  else t.mock.timers.tick(8_000)
+  const response=await pending
+  assert.equal(cancelled,1)
+  assert.equal(response.headers.get('set-cookie'),null)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.equal(response.headers.get('x-uptilldawn-auth-runtime'),null)
+  if(route==='admin-login'){
+   assert.equal(response.status,303)
+   const retry=new URL(response.headers.get('location'))
+   assert.equal(retry.origin,origin)
+   assert.equal(retry.pathname,'/login/admin')
+   assert.match(retry.searchParams.get('error'),/Probeer opnieuw/)
+  }else{
+   assert.equal(response.status,503)
+   assert.equal((await response.json()).code,route==='portal-login'?'login_temporarily_unavailable':'auth_temporarily_unavailable')
+  }
+ }
+ assert.equal(authRequests,0)
+ assert.equal(configRequests,0)
+})

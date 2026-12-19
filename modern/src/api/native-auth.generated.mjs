@@ -345,8 +345,10 @@ async function POST(request) {
     return redirectWithSession(loginUrl(request, "Ongeldige aanvraag."));
   let formData;
   try {
-    formData = await readBoundedFormData(request, 16384, true);
+    formData = await withRequestDeadline(8e3, (signal) => readBoundedFormData(request, 16384, true, signal), request.signal);
   } catch (error) {
+    if (request.signal.aborted || error instanceof DOMException && error.name === "TimeoutError")
+      return redirectWithSession(loginUrl(request, "Aanmelden is tijdelijk niet beschikbaar. Probeer opnieuw."));
     return redirectWithSession(loginUrl(request, error instanceof Error && error.message === "too_large" ? "Aanvraag te groot." : "Ongeldig formulier."));
   }
   try {
@@ -1004,8 +1006,10 @@ async function POST2(request) {
     return reject(413, "form_too_large");
   let form;
   try {
-    form = await readBoundedFormData(request, 16384);
+    form = await withRequestDeadline(8e3, (signal) => readBoundedFormData(request, 16384, false, signal), request.signal);
   } catch (error) {
+    if (request.signal.aborted || error instanceof DOMException && error.name === "TimeoutError")
+      return reject(503, "login_temporarily_unavailable");
     return error instanceof Error && error.message === "too_large" ? reject(413, "form_too_large") : reject(400, "invalid_form");
   }
   try {
@@ -1045,8 +1049,10 @@ async function POST3(request) {
     return reject2(415, "invalid_content_type");
   let form;
   try {
-    form = await readBoundedFormData(request, 16384);
+    form = await withRequestDeadline(8e3, (signal) => readBoundedFormData(request, 16384, false, signal), request.signal);
   } catch (error) {
+    if (request.signal.aborted || error instanceof DOMException && error.name === "TimeoutError")
+      return reject2(503, "auth_temporarily_unavailable");
     return reject2(error instanceof Error && error.message === "too_large" ? 413 : 400, "invalid_form");
   }
   const action = String(form.get("_action") || "");

@@ -16,7 +16,7 @@ const {POST}=await import(source).finally(()=>hook.deregister())
 const origin='https://crew.fixture.invalid'
 const portalPaths={staff:'/events',responsible:'/operations',promotion:'/portals/promotion',
  administration:'/portals/administration',admin:'/admin'}
-async function attempt({headers={},portal='staff',fields={},body,decision}={}){
+async function attempt({headers={},portal='staff',fields={},body,decision,signal}={}){
  const calls=[]
  globalThis.portalLoginFixture=async form=>{
   calls.push(Object.fromEntries(form))
@@ -28,7 +28,7 @@ async function attempt({headers={},portal='staff',fields={},body,decision}={}){
   for(const [key,value] of Object.entries({portal,email:'fixture@example.invalid',password:'isolated-fixture',...fields}))body.set(key,value)
  }
  try{
-  const result=await POST(new Request(origin+'/api/auth/portal-login',{method:'POST',headers:{Origin:origin,...headers},body}))
+  const result=await POST(new Request(origin+'/api/auth/portal-login',{method:'POST',headers:{Origin:origin,...headers},body,signal,...(body instanceof ReadableStream?{duplex:'half'}:{})}))
   assert.equal(result.headers.get('cache-control'),'private, no-store')
   return {status:result.status,data:await result.json(),calls}
  }finally{delete globalThis.portalLoginFixture}
@@ -67,4 +67,34 @@ test('Original portal sign-in reports temporary unavailability and does not retr
  assert.equal(r.status,503)
  assert.deepEqual(r.data,{error:'Aanmelden kon niet worden verwerkt.',code:'login_temporarily_unavailable'})
  assert.equal(r.calls.length,1)
+})
+
+test('interrupted login form stops before authentication and returns to a retryable login',async t=>{
+ for(const failure of ['disconnect','deadline']){
+  t.mock.timers.enable({apis:['setTimeout']})
+  const signal=new AbortController(),started=Promise.withResolvers()
+  let controller,cancelled=0,result
+  const body=new ReadableStream({
+   start(value){controller=value},
+   pull(){started.resolve();return new Promise(()=>{})},
+   cancel(){cancelled++},
+  },{highWaterMark:0})
+  const request=attempt({body,signal:signal.signal,headers:{'Content-Type':'multipart/form-data; boundary=fixture'}})
+   .then(value=>{result=value})
+  try{
+   await started.promise
+   if(failure==='disconnect')signal.abort()
+   else t.mock.timers.tick(8_000)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.ok(result,failure+' must not leave the login form waiting')
+   assert.equal(cancelled,1)
+   assert.deepEqual(result.calls,[])
+   assert.equal(result.status,503)
+   assert.equal(result.data.code,'login_temporarily_unavailable')
+  }finally{
+   try{controller.close()}catch{}
+   await request
+   t.mock.timers.reset()
+  }
+ }
 })

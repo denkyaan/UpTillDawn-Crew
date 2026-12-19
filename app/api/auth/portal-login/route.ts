@@ -2,6 +2,7 @@ import {authRequestOrigin} from '@/lib/request-origin'
 import {NextRequest,NextResponse} from 'next/server'
 import {signIn} from '@/lib/actions/auth'
 import {readBoundedFormData} from '@/lib/bounded-form-data'
+import {withRequestDeadline} from '@/lib/request-deadline'
 
 export const dynamic='force-dynamic'
 const NO_STORE={'Cache-Control':'private, no-store'} as const
@@ -26,9 +27,12 @@ export async function POST(request:NextRequest){
  if(!Number.isFinite(length)||length>16_384)return reject(413,'form_too_large')
 
  let form:FormData
- try{form=await readBoundedFormData(request,16_384)}
- catch(error){return error instanceof Error&&error.message==='too_large'
-  ?reject(413,'form_too_large'):reject(400,'invalid_form')}
+ try{form=await withRequestDeadline(8_000,signal=>readBoundedFormData(request,16_384,false,signal),request.signal)}
+ catch(error){
+  if(request.signal.aborted||error instanceof DOMException&&error.name==='TimeoutError')return reject(503,'login_temporarily_unavailable')
+  return error instanceof Error&&error.message==='too_large'
+   ?reject(413,'form_too_large'):reject(400,'invalid_form')
+ }
  try{
   const portal=String(form.get('portal')??'')
   if(!['staff','responsible','promotion','administration','admin'].includes(portal))
