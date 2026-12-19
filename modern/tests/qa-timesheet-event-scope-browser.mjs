@@ -156,6 +156,24 @@ try{
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers:['driver_sessions','timesheets'].includes(key)?{...headers,'content-range':json.length?`0-${json.length-1}/${json.length}`:'*/0','access-control-expose-headers':'Content-Range'}:headers})
     })
+    const lateDrivingPage=driverDeadlineOnly||(!old&&!readDeadline&&!catalogueOnly&&!actionOnly&&!truncationOnly&&!priorDriver&&locale==='nl'&&!mobile)
+    if(lateDrivingPage)await ctx.addInitScript(({database,historical,actorId})=>{
+     const nativeFetch=window.fetch.bind(window)
+     window.timesheetLatePage=null
+     window.fetch=(input,init)=>{
+      const url=new URL(typeof input==='string'||input instanceof URL?input:input.url,location.origin)
+      if(!sessionStorage.getItem('late-driving-page')||url.origin!==database||!url.pathname.endsWith('/driver_sessions')
+       ||url.searchParams.get('event_id')!=='eq.'+historical)return nativeFetch(input,init)
+      const offset=Number(url.searchParams.get('offset')||0)
+      const probe=window.timesheetLatePage??={offsets:[],release:null}
+      probe.offsets.push(offset)
+      if(offset!==0)return Promise.resolve(new Response('[]',{headers:{'content-type':'application/json','content-range':'*/501'}}))
+      return new Promise(resolve=>{probe.release=()=>{
+       const rows=Array.from({length:500},(_,id)=>({id:String(id),user_id:actorId,event_id:historical}))
+       resolve(new Response(JSON.stringify(rows),{headers:{'content-type':'application/json','content-range':'0-499/501'}}))
+      }})
+     }
+    },{database,historical,actorId})
     const page=await ctx.newPage()
     await evidence?.start(page)
     page.setDefaultTimeout(13000)
@@ -367,7 +385,26 @@ try{
         assert.deepEqual(writes,[])
         console.log('PASS stalled driving reads preserve the selected timesheet',problem,path,locale,mobile?'mobile':'desktop')
        }
-       if(driverDeadlineOnly){driverCase='off';continue}
+       if(lateDrivingPage&&(driverDeadlineOnly||path==='/timesheets')){
+        await page.evaluate(()=>sessionStorage.setItem('late-driving-page','true'))
+        await goto(exact)
+        await page.waitForFunction(()=>typeof window.timesheetLatePage?.release==='function')
+        await page.clock.fastForward(5500)
+        await warning.waitFor()
+        await page.evaluate(()=>window.timesheetLatePage.release())
+        await page.clock.runFor(250)
+        const offsets=await page.evaluate(()=>{
+         sessionStorage.removeItem('late-driving-page')
+         return [...window.timesheetLatePage.offsets]
+        })
+        assert.deepEqual(offsets,[0],'a successful response after the deadline must not fetch page two')
+        assert.equal(await report.count(),0)
+        assert.equal(page.url(),exact)
+        assert.deepEqual(writes,[])
+        console.log('PASS late driving page is discarded without a second read',path,locale,mobile?'mobile':'desktop')
+        driverCase='off'
+        if(driverDeadlineOnly)continue
+       }
       }
       driverCase='work-error'
       await goto(exact)

@@ -57,13 +57,13 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
  const eventOptions=await withRequestDeadline(4200,async signal=>{
   if(isAdmin){
    const rows=await readCompleteRowPages((from,to)=>s.from('events').select('id,name',{count:'exact'})
-    .order('start_at',{ascending:false}).order('id').range(from,to).retry(false).abortSignal(signal),row=>isEventOption(row)?row.id:null)
+    .order('start_at',{ascending:false}).order('id').range(from,to).retry(false).abortSignal(signal),row=>isEventOption(row)?row.id:null,'timesheet_event_directory_unavailable',signal)
    return rows.filter(isEventOption)
   }
   const rows=await readCompleteRowPages((from,to)=>s.from('event_members').select('event_id,events(id,name)',{count:'exact'})
    .eq('user_id',current.id).order('event_id').range(from,to).retry(false).abortSignal(signal),row=>
     typeof row?.event_id==='string'&&EVENT_ID.test(row.event_id)&&
-    (row.events===null||(isEventOption(row.events)&&row.events.id===row.event_id))?row.event_id:null)
+    (row.events===null||(isEventOption(row.events)&&row.events.id===row.event_id))?row.event_id:null,'timesheet_event_directory_unavailable',signal)
   // A membership can remain present when RLS no longer exposes its event.
   return rows.flatMap(row=>isEventOption(row.events)?[row.events]:[])
  }).catch(()=>null)
@@ -91,7 +91,7 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
  const rows=await withRequestDeadline(4200,signal=>readCompleteRowPages((from,to)=>{
   const query=s.from('timesheets').select('id,event_id,user_id,status,rejection_reason,updated_at',{count:'exact'}).eq('event_id',eventId)
   return (team?query:query.eq('user_id',current.id)).order('id').range(from,to).retry(false).abortSignal(signal)
- },row=>row?.id)).catch(()=>null)
+ },row=>row?.id,'timesheet_scope_unavailable',signal)).catch(()=>null)
  if(!rows||rows.some(row=>row?.event_id!==eventId))return unavailable(true,[],eventId)
  if(rows.some(row=>typeof row.user_id!=='string'||(!team&&row.user_id!==current.id))||new Set(rows.map(row=>row.user_id)).size!==rows.length)return unavailable(true,[],eventId)
  // Use the immutable ID for page boundaries, preserving the existing latest-first display.
@@ -114,7 +114,7 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
    const drives=[]
    for(const ids of batches(visibleUserIds)){
     if(signal.aborted)return null
-    drives.push(...await readCompleteRowPages((from,to)=>s.from('driver_sessions').select('id,event_id,work_session_id,user_id,started_at,ended_at,actual_km',{count:'exact'}).eq('event_id',eventId).in('user_id',ids).order('id').range(from,to).abortSignal(signal),row=>row?.id))
+    drives.push(...await readCompleteRowPages((from,to)=>s.from('driver_sessions').select('id,event_id,work_session_id,user_id,started_at,ended_at,actual_km',{count:'exact'}).eq('event_id',eventId).in('user_id',ids).order('id').range(from,to).retry(false).abortSignal(signal),row=>row?.id,'timesheet_driving_unavailable',signal))
    }
    if(drives.length===0)return []
    const drivers=[...new Set(drives.map(row=>row.user_id))]
@@ -123,7 +123,7 @@ export default async function Page({searchParams,navigationBasePath='/timesheets
    const work=[]
    for(const ids of batches(drivers)){
     if(signal.aborted)return null
-    work.push(...await readCompleteRowPages((from,to)=>s.from('work_sessions').select('id,event_id,user_id,started_at,ended_at',{count:'exact'}).eq('event_id',eventId).in('user_id',ids).order('id').range(from,to).abortSignal(signal),row=>row?.id))
+    work.push(...await readCompleteRowPages((from,to)=>s.from('work_sessions').select('id,event_id,user_id,started_at,ended_at',{count:'exact'}).eq('event_id',eventId).in('user_id',ids).order('id').range(from,to).retry(false).abortSignal(signal),row=>row?.id,'timesheet_driving_unavailable',signal))
    }
    return summarizeTimesheetDriving(work,drives,eventId,drivers)
   }).catch(()=>null),
