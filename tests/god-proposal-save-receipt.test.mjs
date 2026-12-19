@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readGodProposalSaveReceipt,readGodTextProposal} from '../lib/god-source-proposal-receipt.ts'
+import {readGodCodeProposal,readGodProposalSaveReceipt,readGodTextProposal} from '../lib/god-source-proposal-receipt.ts'
 import {editablePath} from '../lib/god-studio.ts'
 
 const repository='denkyaan/UpTillDawn-Crew'
@@ -32,4 +32,15 @@ test('a Maker text proposal is accepted only with pinned, unique, readable sourc
  ].map(delta=>({...valid,...delta}))]){
   assert.equal(readGodTextProposal(incomplete,editablePath),null)
  }
+})
+
+test('God code proposal allows an explanation without edits and rejects broken or duplicate edits',()=>{
+ const path='components/example.tsx',allow=file=>file===path
+ assert.deepEqual(readGodCodeProposal({answer:'Open another file first.',changes:[]},allow),{answer:'Open another file first.',changes:[]})
+ const change={path,content:'export const example = true'}
+ assert.deepEqual(readGodCodeProposal({answer:'Proposal',changes:[change]},allow),{answer:'Proposal',changes:[change]})
+ for(const input of [null,{answer:null,changes:[]},{answer:'Proposal',changes:null},{answer:'Proposal',changes:[change,change]},
+  {answer:'Proposal',changes:[{...change,path:'other.ts'}]},{answer:'Proposal',changes:[{path}]},
+  {answer:'Proposal',changes:[{...change,extra:true}]},{answer:'Proposal',changes:[{...change,content:'x'.repeat(500001)}]}])
+  assert.equal(readGodCodeProposal(input,allow),null)
 })

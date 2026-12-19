@@ -33,14 +33,21 @@ try{
   const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    page.setDefaultTimeout(7500)
-   let requested=0,importRequested=0,indexRequested=0,writes=0,unexpected=0
+   let requested=0,importRequested=0,indexRequested=0,writes=0,unexpected=0,codeRequests=0
    await page.addInitScript(()=>{
     const timer=window.setTimeout.bind(window)
-    window.setTimeout=(fn,ms,...args)=>timer(fn,ms===12000?1800:ms,...args)
+    window.setTimeout=(fn,ms,...args)=>timer(fn,ms===12000?1800:ms===26000?1100:ms,...args)
    })
    await page.route('**/*',r=>{
     const url=new URL(r.request().url()),action=url.searchParams.get('action')
     if(url.origin!==origin){unexpected++;return r.abort()}
+    if(url.pathname==='/api/god/code-assistant'&&r.request().method()==='POST'){
+     codeRequests++
+     assert.deepEqual(r.request().postDataJSON(),{message:'Review the fixture file.',files:[{path:file,content:'export const fixtureValue = 7;'}]})
+     if(codeRequests===1)return // provoke client timeout with no server receipt
+     if(codeRequests===2)return r.fulfill({json:{answer:'Invalid fixture',changes:[{path:file}]}})
+     return r.fulfill({json:{answer:'Confirmed fixture suggestion',changes:[{path:file,content:'export const fixtureValue = 12;'}]}})
+    }
     if(r.request().method()!=='GET'){writes++;return r.abort()}
     if(url.href===bundleUrl)return r.fulfill({contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)})
     if(url.pathname==='/god-mode')return r.fulfill({contentType:'text/html',body:`<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script>window.process={env:{NODE_ENV:"production"}}</script><script src="/bundle.js"></script></html>`})
@@ -96,6 +103,22 @@ try{
    assert.equal(await remove.isEnabled(),true)
    assert.equal(await propose.isEnabled(),true)
    assert.equal(requested,3)
+   const unconfirmed=page.getByText({nl:'Geen bevestigd codevoorstel ontvangen.',en:'No confirmed code proposal received.',fr:'Aucune proposition de code confirmée.',de:'Kein bestätigter Codevorschlag empfangen.'}[locale],{exact:false})
+   const applyCode=page.getByRole('button',{name:'Voorstel in concept overnemen',exact:true})
+   for(const expected of [1,2]){
+    await propose.click()
+    await unconfirmed.waitFor()
+    assert.equal(codeRequests,expected)
+    assert.equal(await applyCode.count(),0)
+    await page.locator('.cm-content').getByText('7',{exact:true}).waitFor()
+    assert.equal(await page.getByLabel('Codeopdracht aan AI').inputValue(),'Review the fixture file.')
+   }
+   await propose.click()
+   await page.getByText('Confirmed fixture suggestion',{exact:true}).waitFor()
+   assert.equal(await applyCode.isEnabled(),true)
+   await page.locator('.cm-content').getByText('7',{exact:true}).waitFor()
+   assert.equal(codeRequests,3)
+
    await page.locator('input[type=file]').setInputFiles({
     name:'fixture-draft.json',mimeType:'application/json',
     buffer:Buffer.from(JSON.stringify({base,title:'Fixture import',changes:[

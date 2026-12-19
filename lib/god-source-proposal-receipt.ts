@@ -78,6 +78,12 @@ export function readGodTextProposal(input:unknown,editablePath:(path:string)=>bo
   if(typeof path!=="string"||!editablePath(path)||files.has(path))return null
   files.add(path)
  }
+ const verified=readGodSourceChanges(changes,editablePath)
+ if(!verified)return null
+ return {base,title:title.trim(),answer,sourceSelection,changes:verified,selectedFiles:[...files]}
+}
+
+function readGodSourceChanges(changes:unknown[],editablePath:(path:string)=>boolean){
  const seen=new Set<string>()
  const verified:{path:string;content:string|null}[]=[]
  for(const value of changes){
@@ -89,5 +95,13 @@ export function readGodTextProposal(input:unknown,editablePath:(path:string)=>bo
   seen.add(path)
   verified.push({path,content})
  }
- return {base,title:title.trim(),answer,sourceSelection,changes:verified,selectedFiles:[...files]}
+ return verified
+}
+
+export function readGodCodeProposal(input:unknown,editablePath:(path:string)=>boolean){
+ const receipt=record(input)
+ if(!receipt||Object.keys(receipt).length!==2||typeof receipt.answer!=='string'||receipt.answer.length>8000||
+   !Array.isArray(receipt.changes)||receipt.changes.length>15)return null
+ const changes=readGodSourceChanges(receipt.changes,editablePath)
+ return changes?{answer:receipt.answer,changes}:null
 }

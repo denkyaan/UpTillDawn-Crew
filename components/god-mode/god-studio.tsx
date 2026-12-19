@@ -17,7 +17,7 @@ import {withRequestDeadline} from '@/lib/request-deadline'
 import {confirmedGodGithubConnectionReply,GOD_GITHUB_CONNECTION_UNCONFIRMED} from '@/lib/god-github-connection-receipt'
 import {confirmedGodSqlCredentialReply} from '@/lib/god-managed-sql'
 import {readGodSourceWorkflowChecks,type GodSourceWorkflowRun} from '@/lib/god-studio-workflow-checks'
-import {readGodProposalSaveReceipt,readGodTextProposal} from '@/lib/god-source-proposal-receipt'
+import {readGodCodeProposal,readGodProposalSaveReceipt,readGodTextProposal} from '@/lib/god-source-proposal-receipt'
 import {readGodStudioHistory,type GodHistoryCommit as Commit,type GodHistoryPull as Pull} from '@/lib/god-studio-history'
 import {translateGodUi} from '@/lib/ui-translation-catalog-god'
 import {makerIncidentPrompt,pendingMakerIncidents,validExactMakerReport,validMakerReportList} from '@/lib/god-mode-error-triage'
@@ -70,6 +70,12 @@ const sourceFileCopy={
  en:{loading:'Loading file…',failed:'The file could not be loaded.',retry:'Retry loading file'},
  fr:{loading:'Chargement du fichier…',failed:'Le fichier n’a pas pu être chargé.',retry:'Recharger le fichier'},
  de:{loading:'Datei wird geladen…',failed:'Die Datei konnte nicht geladen werden.',retry:'Datei erneut laden'},
+} as const
+const codeProposalUnavailable={
+ nl:'Geen bevestigd codevoorstel ontvangen. Je concept is ongewijzigd. Probeer opnieuw wanneer je klaar bent.',
+ en:'No confirmed code proposal received. Your draft is unchanged. Retry when you’re ready.',
+ fr:'Aucune proposition de code confirmée. Votre brouillon est intact. Réessayez quand vous le souhaitez.',
+ de:'Kein bestätigter Codevorschlag empfangen. Dein Entwurf ist unverändert. Versuche es erneut, wenn du bereit bist.',
 } as const
 const sourceImportCopy={
  nl:{failed:'Concept niet geïmporteerd: de bronbestanden konden niet worden geladen.',retry:'Concept opnieuw importeren'},
@@ -564,8 +570,19 @@ export function GodStudio(){
     if(!fileReady)return
     const selected=Array.from(new Set([path,...changes.map(c=>c.path)])).filter(Boolean)
     const context=selected.map(file=>({path:file,content:drafts[file]??originals[file]??''})).filter(f=>drafts[f.path]!==null)
-    const reply=await api<NonNullable<typeof aiReply>>('/api/god/code-assistant',{message:aiPrompt,files:context})
-    if(sourceRevision.current===base)setAiReply(reply)
+    setAiReply(null)
+    try{
+      const payload=await withRequestDeadline(26_000,signal=>api<unknown>('/api/god/code-assistant',{
+        message:aiPrompt,files:context,
+      },'POST',signal))
+      if(sourceRevision.current!==base)return
+      const reply=readGodCodeProposal(payload,editablePath)
+      if(!reply){setMessage(codeProposalUnavailable[locale]);return}
+      setAiReply(reply)
+    }catch(error){
+      if(sourceRevision.current===base)setMessage(error instanceof MakerRequestError&&error.status<500
+        ?humanizeAppError(error):codeProposalUnavailable[locale])
+    }
   }
   async function applyAi(){
     if(!aiReply)return
