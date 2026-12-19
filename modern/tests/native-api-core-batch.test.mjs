@@ -128,7 +128,10 @@ test("booking notes preserve source search shape and reject cross-origin or inva
 })
 test("push endpoint validation, revoke RPC, and translation preserve original DTOs",async()=>{
  const calls=[]
- const db={rpc:async(name,args)=>{calls.push([name,args]);return {data:uid,error:null}}}
+ const db={rpc(name,args){calls.push([name,args]);return {
+  retry(value){assert.equal(value,false);return this},
+  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:uid,error:null})}
+ }}}
  const endpoint="https://push.example.net/endpoint"
  const schema={endpoint,keys:{p256dh:"A".repeat(40),auth:"B".repeat(22)},locale:"fr"}
  const save=await nativePushSubscription(db,req(

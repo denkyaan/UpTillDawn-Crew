@@ -17,18 +17,54 @@ const hook=registerHooks({resolve(id,ctx,next){
 }})
 const {POST}=await import(source).finally(()=>hook.deregister())
 const origin='https://chat.fixture.invalid'
-function translatedRequest(locale='fr',controller){
+function translatedRequest(locale='fr',controller,text='  Fictieve tekst @Alex 🎵  '){
  return new Request(origin+'/api/translate-chat',{method:'POST',
   headers:{Origin:origin,'Content-Type':'application/json'},signal:controller?.signal,
-  body:JSON.stringify({targetLanguage:locale,text:'  Fictieve tekst @Alex 🎵  '})})
+  body:JSON.stringify({targetLanguage:locale,text})})
 }
-async function run(runtime,ai,locale,controller){
- const request=translatedRequest(locale,controller)
+async function run(runtime,ai,locale,controller,text){
+ const request=translatedRequest(locale,controller,text)
  if(runtime==='Main')return nativeTranslateChat(request,ai)
  globalThis.__translationFixture={ai,user:{approved:true,account_blocked:false}}
  try{return await POST(request)}finally{delete globalThis.__translationFixture}
 }
 for(const runtime of ['Main','Next']){
+ test(runtime+' accepts the same character limit for normal multilingual text and preserves its complete request',async()=>{
+  const far='€'.repeat(2800)+' fin.'
+  assert.ok(far.length<=4000&&new TextEncoder().encode(far).length>8192)
+  let calls=0
+  const provider={run:async(_model,input)=>{
+   calls++
+   assert.equal(JSON.parse(input.messages[1].content).message,far)
+   return {response:'Fixture: message traduit'}
+  }}
+  assert.equal((await run(runtime,provider,'fr',undefined,far)).status,200)
+  assert.equal((await run(runtime,provider,'fr',undefined,'a'.repeat(4001))).status,400)
+  assert.equal(calls,1)
+ })
+ test(runtime+' cancels an interrupted incoming message before calling the translator',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let cancelled=0,modelCalls=0
+  const stream=new ReadableStream({
+   start(controller){controller.enqueue(new TextEncoder().encode('{"text":"part'))},
+   cancel(){cancelled++},
+  })
+  const incoming=new Request(origin+'/api/translate-chat',{
+   method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:stream,duplex:'half',
+  })
+  const ai={run(){modelCalls++;return Promise.resolve({response:'Not expected'})}}
+  globalThis.__translationFixture={ai,user:{approved:true,account_blocked:false}}
+  t.after(()=>delete globalThis.__translationFixture)
+  const pending=runtime==='Main'?nativeTranslateChat(incoming,ai):POST(incoming)
+  let result
+  void pending.then(response=>{result=response})
+  await new Promise(setImmediate)
+  t.mock.timers.tick(3500)
+  await new Promise(setImmediate)
+  assert.equal(result?.status,400)
+  assert.equal(cancelled,1)
+  assert.equal(modelCalls,0)
+ })
  test(runtime+' translates ordinary fixture text into the requested four-language target',async()=>{
   for(const [code,language] of [['nl','Dutch'],['fr','French'],['en','English'],['de','German']]){
    const calls=[]

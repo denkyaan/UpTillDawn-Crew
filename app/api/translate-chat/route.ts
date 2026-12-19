@@ -2,7 +2,7 @@ import {withRequestDeadline} from "@/lib/request-deadline"
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { z } from 'zod'
 import { getCurrentUser } from '@/lib/actions/auth'
-import { readStrictJson } from '@/lib/strict-json-body'
+import { readChatTranslationJson } from '@/lib/chat-translation-request'
 
 const schema=z.object({
   text:z.string().trim().min(1).max(4000),
@@ -25,7 +25,7 @@ export async function POST(request:Request){
   if(!user)return Response.json({error:'Aanmelden vereist.'},{status:401})
 
   let body:unknown
-  try{body=await readStrictJson(request,8192)}
+  try{body=await readChatTranslationJson(request)}
   catch(error){return Response.json({error:'Ongeldige vertaalaanvraag.'},{status:error instanceof Error&&error.message==='too_large'?413:400})}
   const parsed=schema.safeParse(body)
   if(!parsed.success)return Response.json({error:'Ongeldige vertaalaanvraag.'},{status:400})

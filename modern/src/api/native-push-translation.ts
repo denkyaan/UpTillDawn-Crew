@@ -5,6 +5,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {z} from "zod"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
+import {readChatTranslationJson} from "../../../lib/chat-translation-request.ts"
 import {safePushEndpoint,validPushSubscriptionId} from "../../../lib/push-security.ts"
 import {parseUiLocale} from "../../../lib/locale-preferences.ts"
 export type NativeTranslationAI={run:(model:string,input:Record<string,unknown>)=>Promise<unknown>}
@@ -32,25 +33,25 @@ export async function nativePushSubscription(
 ):Promise<Response>{
  if(rejectCrossSite(request))return reply({error:"Ongeldige oorsprong."},403)
  let body:unknown
- try{body=await readStrictJson(request,8192)}
+ try{body=await readStrictJson(request,8192,{signal:request.signal,timeoutMs:3500})}
  catch(e){return reply({error:"Ongeldige push-subscriptie."},
   e instanceof Error&&e.message==="too_large"?413:400)}
  const parsed=method==="POST"?subscriptionSchema.safeParse(body):removeSchema.safeParse(body)
  if(!parsed.success)return reply({error:"Ongeldige push-subscriptie."},400)
  try{
   if(method==="DELETE"){
-   const {error}=await db.rpc("upt_remove_push_subscription",{
+   const {error}=await withRequestDeadline(4500,signal=>db.rpc("upt_remove_push_subscription",{
     p_endpoint:parsed.data.endpoint
-   })
+   }).retry(false).abortSignal(signal),request.signal)
    if(error)return reply({error:"Push-subscriptie verwijderen mislukt."},500)
    return Response.json({ok:true})
   }
   const value=subscriptionSchema.parse(body)
-  const {data,error}=await db.rpc("upt_save_push_subscription",{
+  const {data,error}=await withRequestDeadline(4500,signal=>db.rpc("upt_save_push_subscription",{
    p_endpoint:value.endpoint,p_p256dh:value.keys.p256dh,p_auth:value.keys.auth,
    p_user_agent:(request.headers.get("user-agent")||"").slice(0,500)||undefined,
    p_locale:parseUiLocale(value.locale)||"nl"
-  })
+  }).retry(false).abortSignal(signal),request.signal)
   if(error||!validPushSubscriptionId(data))return reply({error:"Push-subscriptie opslaan mislukt."},500)
   return Response.json({ok:true,id:data})
  }catch{return reply({error:method==="POST"?
@@ -62,7 +63,7 @@ export async function nativeTranslateChat(
 ):Promise<Response>{
  if(rejectCrossSite(request))return reply({error:"Ongeldige oorsprong."},403)
  let body:unknown
- try{body=await readStrictJson(request,8192)}
+ try{body=await readChatTranslationJson(request)}
  catch(e){return reply({error:"Ongeldige vertaalaanvraag."},
   e instanceof Error&&e.message==="too_large"?413:400)}
  const parsed=translationSchema.safeParse(body)

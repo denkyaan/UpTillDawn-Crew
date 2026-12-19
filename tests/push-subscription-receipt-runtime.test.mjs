@@ -18,7 +18,12 @@ const id='1943397b-a8c0-496c-9e44-2051a3303341'
 const fixture={endpoint:'https://push.example.invalid/fixture-only',keys:{p256dh:'A'.repeat(32),auth:'B'.repeat(16)}}
 async function request(runtime,{data=id,error=null,body={...fixture,locale:'fr'},actor={id},method='POST',authThrows=false,clientThrows=false,rpcThrows=false}={}){
  const calls=[]
- const db={async rpc(name,args){calls.push([name,args]);if(rpcThrows)throw Error('fixture-private');return {data,error}}}
+ const db={rpc(name,args){calls.push([name,args]);if(rpcThrows)throw Error('fixture-private')
+  return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){
+   assert.ok(signal instanceof AbortSignal)
+   return Promise.resolve({data,error})
+  }}
+ }}
  const req=new Request('http://127.0.0.1/api/push/subscription',{
   method,headers:{'Content-Type':'application/json','User-Agent':'Fixture '+('x'.repeat(520))},body:JSON.stringify(body),
  })
@@ -50,6 +55,40 @@ for(const runtime of ['Main','Next']){
   }
  })
 }
+for(const runtime of ['Main','Next']){
+ for(const method of ['POST','DELETE']){
+  test(runtime+' '+method+' abandons a stalled browser registration receipt without replay',async t=>{
+   t.mock.timers.enable({apis:['setTimeout']})
+   const request=new Request('http://127.0.0.1/api/push/subscription',{
+    method,headers:{'Content-Type':'application/json'},body:JSON.stringify(method==='POST'?fixture:{endpoint:fixture.endpoint}),
+   })
+   const receipt=Promise.withResolvers()
+   let calls=0,signal
+   const db={rpc(){
+    calls++
+    const query={then:receipt.promise.then.bind(receipt.promise),retry(enabled){assert.equal(enabled,false);return query},
+     abortSignal(value){signal=value;return query}}
+    return query
+   }}
+   globalThis.__pushReceiptFixture={db,actor:{id}}
+   t.after(()=>delete globalThis.__pushReceiptFixture)
+   const pending=runtime==='Main'?main(db,request,method):(method==='POST'?next:removeNext)(request)
+   let result
+   void pending.then(response=>{result=response})
+   await new Promise(setImmediate)
+   assert.equal(calls,1)
+   t.mock.timers.tick(4500)
+   await new Promise(setImmediate)
+   receipt.resolve({data:method==='POST'?id:null,error:null})
+   await pending
+   assert.equal(signal?.aborted,true)
+   assert.equal(result?.status,500)
+   assert.equal((await result.json()).ok,undefined)
+   assert.equal(calls,1)
+  })
+ }
+}
+
 test('expired Next session never attempts to save notification registration',async()=>{
  const {res,calls}=await request('Next',{actor:null})
  assert.equal(res.status,401)

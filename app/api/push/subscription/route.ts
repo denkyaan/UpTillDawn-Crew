@@ -31,20 +31,23 @@ export async function POST(request:Request){
   }
   if(!user)return Response.json({error:"Aanmelden vereist."},{status:401})
   let body:unknown
-  try{body=await readStrictJson(request,8192)}
+  try{body=await readStrictJson(request,8192,{signal:request.signal,timeoutMs:3500})}
   catch(error){return Response.json({error:"Ongeldige push-subscriptie."},{status:error instanceof Error&&error.message==='too_large'?413:400})}
   const parsed=subscriptionSchema.safeParse(body)
   if(!parsed.success)return Response.json({error:"Ongeldige push-subscriptie."},{status:400})
 
   try{
-    const s=await createClient()
-    const {data,error}=await s.rpc("upt_save_push_subscription",{
-      p_endpoint:parsed.data.endpoint,
-      p_p256dh:parsed.data.keys.p256dh,
-      p_auth:parsed.data.keys.auth,
-      p_user_agent:(request.headers.get("user-agent")||"").slice(0,500)||undefined,
-      p_locale:parseUiLocale(parsed.data.locale)||"nl",
-    })
+    const {data,error}=await withRequestDeadline(4500,async signal=>{
+      const s=await createClient()
+      signal.throwIfAborted()
+      return s.rpc("upt_save_push_subscription",{
+        p_endpoint:parsed.data.endpoint,
+        p_p256dh:parsed.data.keys.p256dh,
+        p_auth:parsed.data.keys.auth,
+        p_user_agent:(request.headers.get("user-agent")||"").slice(0,500)||undefined,
+        p_locale:parseUiLocale(parsed.data.locale)||"nl",
+      }).retry(false).abortSignal(signal)
+    },request.signal)
     if(error||!validPushSubscriptionId(data)){
       if(error)console.error("[Push] save subscription",error.code)
       return Response.json({error:"Push-subscriptie opslaan mislukt."},{status:500})
@@ -63,14 +66,17 @@ export async function DELETE(request:Request){
   }
   if(!user)return Response.json({error:"Aanmelden vereist."},{status:401})
   let body:unknown
-  try{body=await readStrictJson(request,8192)}
+  try{body=await readStrictJson(request,8192,{signal:request.signal,timeoutMs:3500})}
   catch(error){return Response.json({error:"Ongeldige push-subscriptie."},{status:error instanceof Error&&error.message==='too_large'?413:400})}
   const parsed=removeSchema.safeParse(body)
   if(!parsed.success)return Response.json({error:"Ongeldige push-subscriptie."},{status:400})
 
   try{
-    const s=await createClient()
-    const {error}=await s.rpc("upt_remove_push_subscription",{p_endpoint:parsed.data.endpoint})
+    const {error}=await withRequestDeadline(4500,async signal=>{
+      const s=await createClient()
+      signal.throwIfAborted()
+      return s.rpc("upt_remove_push_subscription",{p_endpoint:parsed.data.endpoint}).retry(false).abortSignal(signal)
+    },request.signal)
     if(error){
       console.error("[Push] remove subscription",error.code)
       return Response.json({error:"Push-subscriptie verwijderen mislukt."},{status:500})
