@@ -27,27 +27,36 @@ export function checklistCompletionFailure(request:Request,error:ChecklistComple
 }
 type Result={data?:unknown;error?:unknown}
 
+export async function uploadChecklistEvidence(
+ upload:()=>PromiseLike<{error:unknown}>,signal?:AbortSignal,
+){
+ let receipt
+ try{receipt=await withRequestDeadline(19000,upload,signal)}
+ catch{throw new ChecklistCompletionFailure('unknown')}
+ if(receipt?.error!==null)throw new ChecklistCompletionFailure('rejected')
+}
+
 /** A missing mutation response cannot authorize removal of a photo which
  * the existing signed checklist record may already reference. */
 export async function confirmChecklistCompletion({
- item,actor,path,write,read,remove,writeMs=8000,readMs=6000,
+ item,actor,path,write,read,remove,writeMs=8000,readMs=6000,parent,
 }:{
- item:string;actor:string;path?:string;write:()=>PromiseLike<Result>
+ item:string;actor:string;path?:string;write:(signal:AbortSignal)=>PromiseLike<Result>
  read:(signal:AbortSignal)=>PromiseLike<Result>;remove:(path:string)=>PromiseLike<unknown>
- writeMs?:number;readMs?:number
+ writeMs?:number;readMs?:number;parent?:AbortSignal
 }){
  let result:Result|undefined
- try{result=await withRequestDeadline(writeMs,write)}
+ try{result=await withRequestDeadline(writeMs,write,parent)}
  catch{/* The mutation may have completed. */}
  if(result?.error===null&&result.data===null)return
  const code=(result?.error as {code?:unknown}|null)?.code
  if(code==='P0001'||code==='42501'||code==='23503'||code==='23514'){
-  if(path)try{await withRequestDeadline(readMs,()=>remove(path))}catch{/* Unlinked evidence can be handled independently. */}
+  if(path)try{await withRequestDeadline(readMs,()=>remove(path),parent)}catch{/* Unlinked evidence can be handled independently. */}
   throw new ChecklistCompletionFailure('rejected')
  }
  // Only this upload's unique path can confirm the ambiguous mutation.
  if(path)try{
-  const verified=await withRequestDeadline(readMs,read)
+  const verified=await withRequestDeadline(readMs,read,parent)
   const row=verified?.data as {id?:unknown;completed_by?:unknown;completed_at?:unknown;photo_path?:unknown}|null
   if(verified?.error===null&&row?.id===item&&row.completed_by===actor&&row.photo_path===path&&
    typeof row.completed_at==='string'&&Number.isFinite(Date.parse(row.completed_at)))return

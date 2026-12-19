@@ -1,6 +1,6 @@
 
 import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
-import {confirmChecklistCompletion,ChecklistCompletionFailure,checklistCompletionFailure} from "../../../lib/crew/checklist-completion-result.ts"
+import {uploadChecklistEvidence,confirmChecklistCompletion,ChecklistCompletionFailure,checklistCompletionFailure} from "../../../lib/crew/checklist-completion-result.ts"
 import {confirmedDocumentWorkplace,confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed,uploadEventDocumentOnce} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Ninth guarded extraction: original text documents, checklist photo and
 // personnel cleanup. Main UI and production are unchanged; public writes off.
@@ -47,7 +47,7 @@ async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:bool
  }
  await confirmUploadedEventDocument(db,userId,args,active=>db.rpc("upt_create_event_document",args).retry(false).abortSignal(active),signal)
 }
-async function finishChecklistItem(fd:FormData,db:any,userId:string){
+async function finishChecklistItem(fd:FormData,db:any,userId:string,signal:AbortSignal){
  const item=uuid(fd.get("item_id"))
  const raw=fd.get("photo")
  const photo=raw instanceof File&&raw.size>0?raw:null
@@ -62,13 +62,13 @@ async function finishChecklistItem(fd:FormData,db:any,userId:string){
    const verified=await validateUploadSecurity(photo,{allowDocuments:false})
    if(verified.kind!=="image")throw Error("Not a checklist photo")
    path=userId+"/checklist/"+item+"/"+crypto.randomUUID()+"."+verified.extension
-   const result=await db.storage.from("work-media").upload(path,photo,{contentType:photo.type,upsert:false})
-   if(result.error!==null)throw Error("Photo upload incomplete")
-  }catch{throw new ChecklistCompletionFailure('rejected')}
+   const object=path
+   await uploadChecklistEvidence(()=>db.storage.from("work-media").upload(object,photo,{contentType:photo.type,upsert:false}),signal)
+  }catch(error){if(error instanceof ChecklistCompletionFailure)throw error;throw new ChecklistCompletionFailure('rejected')}
  }
  await confirmChecklistCompletion({
-  item,actor:userId,path,
-  write:()=>db.rpc("upt_set_operational_checklist_item",{p_item:item,p_complete:true,...(path?{p_photo_path:path}:{})}),
+  item,actor:userId,path,parent:signal,
+  write:active=>db.rpc("upt_set_operational_checklist_item",{p_item:item,p_complete:true,...(path?{p_photo_path:path}:{})}).retry(false).abortSignal(active),
   read:signal=>db.from("checklist_items").select("id,completed_by,completed_at,photo_path")
    .eq("id",item).retry(false).abortSignal(signal).maybeSingle(),
   remove:path=>db.storage.from("work-media").remove([path]),
@@ -114,7 +114,7 @@ export async function nativeWaveNineResponse(
    case "createPriceListTextEntry":
     await writeTextDocument(fd,client,actor.id,true,req.signal);break
    case "completeOperationalChecklistItem":
-    await finishChecklistItem(fd,client,actor.id);return done({saved:true})
+    await finishChecklistItem(fd,client,actor.id,req.signal);return done({saved:true})
    case "deletePersonnel":
     await deleteOriginalPersonnel(fd,client,actor.id);break
    default:return failure(404,"unknown_action")

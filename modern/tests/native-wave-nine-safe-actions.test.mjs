@@ -29,7 +29,7 @@ function post(name,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":original},body:form,signal:opts.signal
  })
 }
-function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadError=null,checklistRow,workplaceRead}={}){
+function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadError=null,checklistRow,workplaceRead,photoUpload,checklistWrite}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:false,is_owner:false,effective_role:role}
  const table=name=>{
@@ -60,11 +60,15 @@ function fixture({admin=true,role="admin",approved=true,rpcError=null,uploadErro
     retry(enabled){assert.equal(enabled,false);return this},
     abortSignal(signal){assert.equal(signal.aborted,false);return Promise.resolve({data:rpcError?null:item,error:rpcError})}
    }
+   if(name==="upt_set_operational_checklist_item")return {
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(signal){assert.equal(signal.aborted,false);return checklistWrite?checklistWrite(signal):Promise.resolve({data:null,error:rpcError})}
+   }
    return {data:null,error:rpcError}
   },
   from:name=>{calls.push(["from",name]);return table(name)},
   storage:{from:bucket=>({
-   upload:async(path,blob,opts)=>{calls.push(["upload",bucket,path,blob.size,opts]);return {error:uploadError}},
+   upload:async(path,blob,opts)=>{calls.push(["upload",bucket,path,blob.size,opts]);return photoUpload?photoUpload():{error:uploadError}},
    remove:async(paths)=>{calls.push(["remove",bucket,paths]);return {error:null}}
   })}
  }
@@ -229,5 +233,29 @@ test("a Worker price list requires an exactly active signed workplace",async()=>
   const response=await nativeWaveNineResponse(post(name,fields),f.db,"lib/actions/"+name)
   assert.equal(response.status,422)
   assert.equal(f.calls.some(c=>c[0]==="upload"||c[1]==="upt_create_event_document"),false)
+ }
+})
+
+
+test("closing the Worker checklist leaves a late photo or completion untouched",async()=>{
+ const png=new File([new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0])],"check.png",{type:"image/png"})
+ for(const step of ["photo","write"]){
+  const c=new AbortController()
+  let release,begin
+  const started=new Promise(resolve=>{begin=resolve})
+  const stall=signal=>new Promise(resolve=>{release=resolve;begin(signal)})
+  const f=fixture(step==="photo"?{photoUpload:stall}:{checklistWrite:stall})
+  const [name,fields]=cases[2]
+  const pending=nativeWaveNineResponse(post(name,{...fields,photo:png},{signal:c.signal}),f.db,"lib/actions/"+name)
+  const signal=await started
+  c.abort()
+  const response=await pending
+  assert.equal(response.status,409)
+  assert.equal((await response.json()).code,"checklist_completion_unknown")
+  if(step==="write")assert.equal(signal.aborted,true)
+  release(step==="photo"?{error:null}:{data:null,error:{code:"P0001"}})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.calls.filter(x=>x[1]==="upt_set_operational_checklist_item").length,step==="photo"?0:1)
+  assert.equal(f.calls.some(x=>x[0]==="remove"||x[1]==="checklist_items"),false)
  }
 })

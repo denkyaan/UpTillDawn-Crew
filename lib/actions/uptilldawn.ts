@@ -16,7 +16,7 @@ import {confirmInventoryWrite,confirmInventoryCancellation} from '@/lib/crew/inv
 import {confirmChecklistLifecycle} from '@/lib/crew/checklist-lifecycle-receipt'
 import {requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
-import {confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
+import {uploadChecklistEvidence,confirmChecklistCompletion,ChecklistCompletionFailure} from '@/lib/crew/checklist-completion-result'
 import {confirmAssignedTaskCreation,confirmedTaskCleanup,confirmTaskAssignmentRemoval,saveTaskAssignments} from '@/lib/crew/task-assignment-confirmation'
 import {confirmDriverTripSave,driverTripSaveCopy} from '@/lib/operations/driver-trip-save-receipt'
 import {confirmedDriverTripShift} from '@/lib/operations/driver-trip-shift-observation'
@@ -845,14 +845,15 @@ export async function completeOperationalChecklistItem(fd:FormData){
    const checked=await validateUploadSecurity(photo,{allowDocuments:false})
    if(checked.kind!=='image')return {code:'checklist_completion_rejected'} as const
    uploaded=`${user.id}/checklist/${itemId}/${crypto.randomUUID()}.${checked.extension}`
-   const {error}=await s.storage.from('work-media').upload(uploaded,photo,{contentType:photo.type,upsert:false})
-   if(error!==null)return {code:'checklist_completion_rejected'} as const
-  }catch{return {code:'checklist_completion_rejected'} as const}
+   const path=uploaded
+   await uploadChecklistEvidence(()=>s.storage.from('work-media').upload(path,photo,{contentType:photo.type,upsert:false}))
+  }catch(error){return {code:error instanceof ChecklistCompletionFailure&&error.kind==='unknown'
+   ?'checklist_completion_unknown':'checklist_completion_rejected'} as const}
  }
  try{
   await confirmChecklistCompletion({
    item:itemId,actor:user.id,path:uploaded,
-   write:()=>s.rpc('upt_set_operational_checklist_item',{p_item:itemId,p_complete:true,...(uploaded?{p_photo_path:uploaded}:{})}),
+   write:signal=>s.rpc('upt_set_operational_checklist_item',{p_item:itemId,p_complete:true,...(uploaded?{p_photo_path:uploaded}:{})}).retry(false).abortSignal(signal),
    read:signal=>s.from('checklist_items').select('id,completed_by,completed_at,photo_path')
     .eq('id',itemId).retry(false).abortSignal(signal).maybeSingle(),
    remove:path=>s.storage.from('work-media').remove([path]),

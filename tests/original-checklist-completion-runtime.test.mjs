@@ -32,13 +32,16 @@ function fixture(t,{reply=ok(null),matches=true,uploadReply={error:null}}={}){
  let path
  globalThis.checklistCompletionFixture={effects:refresh,db:{
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
-  rpc:async(name,args)=>{
+  rpc:(name,args)=>{
    if(name==='upt_current_profile')return ok([{approved:true,role:'staff'}])
    if(name==='upt_current_effective_role')return ok('staff')
    assert.equal(name,'upt_set_operational_checklist_item')
-   changes.push(['write',args])
-   if(reply instanceof Error)throw reply
-   return reply
+   return {retry(enabled){assert.equal(enabled,false);return this},async abortSignal(signal){
+    assert.equal(signal.aborted,false)
+    changes.push(['write',args])
+    if(reply instanceof Error)throw reply
+    return reply
+   }}
   },
   from:table=>{
    assert.equal(table,'checklist_items')
@@ -54,7 +57,7 @@ function fixture(t,{reply=ok(null),matches=true,uploadReply={error:null}}={}){
   storage:{from:bucket=>{
    assert.equal(bucket,'work-media')
    return {
-    upload:async where=>{path=where;changes.push(['upload',path]);if(uploadReply instanceof Error)throw uploadReply;return uploadReply},
+    upload:async where=>{path=where;changes.push(['upload',path]);if(uploadReply instanceof Error)throw uploadReply;return typeof uploadReply==='function'?uploadReply():uploadReply},
     remove:async paths=>{changes.push(['remove',paths]);return {error:null}},
    }
   }},
@@ -88,6 +91,21 @@ test('original checklist without a photo needs a valid write receipt and cannot 
  const f=fixture(t,{reply:{data:undefined,error:null}})
  assert.deepEqual(await completeOperationalChecklistItem(data(false)),{code:'checklist_completion_unknown'})
  assert.deepEqual(f.changes,[['write',{p_item:item,p_complete:true}]])
+ assert.deepEqual(f.refresh,[])
+})
+
+test('Original checklist deadline leaves an unconfirmed photo alone and never submits a completion',async t=>{
+ let release,begin
+ const started=new Promise(resolve=>{begin=resolve})
+ const f=fixture(t,{uploadReply:()=>new Promise(resolve=>{release=resolve;begin()})})
+ t.mock.timers.enable({apis:['setTimeout']})
+ const result=completeOperationalChecklistItem(data())
+ await started
+ t.mock.timers.tick(19000)
+ assert.deepEqual(await result,{code:'checklist_completion_unknown'})
+ release({error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(f.changes.map(([kind])=>kind),['upload'])
  assert.deepEqual(f.refresh,[])
 })
 
@@ -174,9 +192,9 @@ test('archiving a document uses the exact signed private receipt and never clean
 })
 
 test('a rejected or interrupted upload does not submit checklist completion',async t=>{
- for(const uploadReply of [{error:{code:'upload_rejected'}},Error('upload unavailable')]){
+ for(const [uploadReply,kind] of [[{error:{code:'upload_rejected'}},'rejected'],[Error('upload unavailable'),'unknown']]){
   const f=fixture(t,{uploadReply})
-  assert.deepEqual(await completeOperationalChecklistItem(data()),{code:'checklist_completion_rejected'})
+  assert.deepEqual(await completeOperationalChecklistItem(data()),{code:'checklist_completion_'+kind})
   assert.deepEqual(f.changes.map(([kind])=>kind),['upload'])
   assert.deepEqual(f.refresh,[])
  }
