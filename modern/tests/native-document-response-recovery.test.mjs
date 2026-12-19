@@ -188,3 +188,13 @@ test('briefing media distinguishes unreadable and oversized uploads without extr
   {...headers,'Content-Length':'22000000'})),413,{error:'Ongeldig of te groot briefingbestand.'})
  assert.equal(provider.mock.callCount(),0)
 })
+
+test('briefing analysis distinguishes incomplete form data from an over-limit upload before using AI',async t=>{
+ const requests=stub(t,[])
+ const content={'Content-Type':'multipart/form-data; boundary=briefingfixture'}
+ await hasResponse(await nativeOriginalBriefingAnalyze(request(briefingPath,'incomplete local upload',content),db,user,enabled),
+  400,{error:'Ongeldig briefingbestand.'})
+ await hasResponse(await nativeOriginalBriefingAnalyze(request(briefingPath,'incomplete local upload',
+  {...content,'Content-Length':'22000000'}),db,user,enabled),413,{error:'Bestand is leeg of groter dan 20 MB.'})
+ assert.equal(requests.length,0)
+})

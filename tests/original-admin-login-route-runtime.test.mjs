@@ -21,7 +21,8 @@ const origin='https://crew.fixture.invalid'
 async function attempt({input={email:'  Fixture@Example.invalid ',password:'isolated-fixture'},
  headers={},auth=true,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,crash=false,multipart=false}={}){
  const previousInfo=console.info,previousError=console.error
- console.info=()=>{};console.error=()=>{}
+ const errors=[]
+ console.info=()=>{};console.error=(...args)=>errors.push(args)
  const calls=[]
  globalThis.adminLoginFixture={
   createClient(cookies){
@@ -66,7 +67,7 @@ async function attempt({input={email:'  Fixture@Example.invalid ',password:'isol
   const result=await POST(new NextRequest(origin+'/api/auth/admin-login',{method:'POST',headers:{Origin:origin,...headers},body}))
   assert.equal(result.status,303)
   assert.equal(result.headers.get('cache-control'),'private, no-store')
-  return {location:new URL(result.headers.get('location')),cookie:result.cookies.get('sb-qa-auth-token'),calls}
+  return {location:new URL(result.headers.get('location')),cookie:result.cookies.get('sb-qa-auth-token'),calls,errors}
  }finally{
   delete globalThis.adminLoginFixture
   console.info=previousInfo;console.error=previousError
@@ -88,6 +89,15 @@ test('Original admin login preserves the approved portal and Maker choice with t
   assert.deepEqual(r.calls.at(-1),['notice','success','login_success'])
  }
 })
+test('Original admin login records a rejected success audit without exposing the backend reply or failing authentication',async()=>{
+ const r=await attempt({auditError:{message:'private backend diagnostics'}})
+ assert.equal(r.location.pathname,'/admin')
+ assert.equal(r.cookie.value,'fixture-session')
+ assert.deepEqual(r.errors,[['[admin-login] success audit rejected']])
+ assert.equal(r.calls.filter(([key])=>key==='upt_admin_login_success').length,1)
+ assert.deepEqual(r.calls.at(-1),['notice','success','login_success'])
+})
+
 test('Original admin requests with bad credentials, wrong portal or unconfirmed role stay at login',async()=>{
  for(const [options,notice,logout] of [
   [{auth:false},['notice','failure','invalid_credentials'],false],
@@ -127,6 +137,7 @@ test('Original admin login still returns to God Mode when the success audit does
   t.mock.timers.tick(2000)
   const r=await result
   assert.equal(transport.aborted,true)
+  assert.deepEqual(r.errors,[['[admin-login] success audit unavailable']])
   assert.equal(r.location.pathname,'/maker-mode')
   assert.equal(r.location.search,'?portal=admin')
   assert.equal(r.cookie.value,'fixture-session')

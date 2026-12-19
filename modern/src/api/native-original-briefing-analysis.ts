@@ -26,7 +26,10 @@ export async function nativeOriginalBriefingAnalyze(
  catch(error){
   const interrupted=briefingUploadInterrupted(request,error)
   if(interrupted)return Response.json(interrupted,{status:408,headers:{'Cache-Control':'private, no-store'}})
-  return Response.json({error:'Ongeldig of te groot briefingbestand.'},{status:413})}
+  return error instanceof Error&&error.message==='too_large'
+   ?Response.json({error:'Bestand is leeg of groter dan 20 MB.'},{status:413})
+   :Response.json({error:'Ongeldig briefingbestand.'},{status:400})
+ }
  const file=formData.get('file')
  if(!(file instanceof File))return Response.json({error:'Geen bestand ontvangen.'},{status:400})
  if(file.size<=0||file.size>MAX_FILE_SIZE)return Response.json({error:'Bestand is leeg of groter dan 20 MB.'},{status:400})
