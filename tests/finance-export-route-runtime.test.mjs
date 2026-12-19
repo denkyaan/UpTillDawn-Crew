@@ -50,7 +50,7 @@ async function request(runtime,{actor=user,grants=[goodGrant],documents=[invoice
   }
  }
  globalThis.__financeFixture={actor,db}
- try{return {res:runtime==='Main'?await main(db,actor):await next(),calls}}
+ try{return {res:runtime==='Main'?await main(db,actor):await next(new Request('https://finance.fixture.invalid/api/administration/finance/export')),calls}}
  finally{delete globalThis.__financeFixture}
 }
 async function rejected(res,status,error){
@@ -58,6 +58,36 @@ async function rejected(res,status,error){
  assert.equal(res.headers.get('content-disposition'),null)
  assert.deepEqual(await res.json(),{error})
 }
+
+test('the original export abandons a stalled signed invoice snapshot rather than waiting or starting payments',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const arrived=Promise.withResolvers(),reply=Promise.withResolvers()
+ const reads=[]
+ let appliedSignal
+ const q={
+  select:()=>q,order:()=>q,range:()=>q,then(resolve,reject){arrived.resolve();return reply.promise.then(resolve,reject)},
+  retry(enabled){assert.equal(enabled,false);return q},
+  abortSignal(signal){appliedSignal=signal;return q},
+ }
+ globalThis.__financeFixture={actor:{...user,role:'admin',realIsAdmin:true},db:{
+  from(name){reads.push(name);return q},
+ }}
+ t.after(()=>{
+  t.mock.timers.reset()
+  delete globalThis.__financeFixture
+ })
+ const pending=next(new Request('https://finance.fixture.invalid/api/administration/finance/export'))
+ await arrived.promise
+ t.mock.timers.tick(27_000)
+ const res=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+ assert.ok(res,'a stalled invoice page must not block the original export')
+ await rejected(res,503,'Financial export temporarily unavailable')
+ assert.equal(res.headers.get('cache-control'),'private, no-store')
+ assert.equal(appliedSignal?.aborted,true)
+ reply.resolve(result([invoice]))
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(reads,[docsTable])
+})
 
 for(const runtime of ['Main','Next']){
  test(runtime+' exports normal complete data, credit and cash reconciliation privately',async()=>{
@@ -102,6 +132,16 @@ for(const runtime of ['Main','Next']){
   assert.equal((await res.text()).trimEnd().split('\r\n').length,502)
   assert.deepEqual(calls,['upt_my_portal_assignments',[docsTable,0,499],[docsTable,500,999],[paymentsTable,0,499]])
  })
+ test(runtime+' never reports an empty register for a missing invoice or payment list',async()=>{
+  for(const [table,message] of [[docsTable,'Financial documents unavailable'],[paymentsTable,'Payments unavailable']]){
+   for(const malformed of [null,{}]){
+    const {res,calls}=await request(runtime,{read:name=>name===table?result(malformed,0):undefined})
+    await rejected(res,503,message)
+    assert.deepEqual(calls,table===docsTable?['upt_my_portal_assignments',[docsTable,0,499]]:
+     ['upt_my_portal_assignments',[docsTable,0,499],[paymentsTable,0,499]])
+   }
+  }
+ })
  test(runtime+' never reads invoices or cash rows if the assignment is revoked',async()=>{
   const {res,calls}=await request(runtime,{grants:[{...goodGrant,revoked_at:'2026-04-01T12:00:00Z'}]})
   await rejected(res,403,'Forbidden')
@@ -114,6 +154,10 @@ for(const runtime of ['Main','Next']){
   await rejected(wrongCurrency.res,422,'Credit note has an invalid original invoice')
   const partial=await request(runtime,{read:table=>table===paymentsTable?result([payment],2):undefined})
   await rejected(partial.res,503,'Incomplete payment export')
+  const duplicate=await request(runtime,{payments:[payment,payment]})
+  await rejected(duplicate.res,409,'Payment pagination changed during export')
+  const malformed=await request(runtime,{payments:[{...payment,amount:'1.001'}]})
+  await rejected(malformed.res,422,'Invalid payment amount in export')
  })
 }
 

@@ -94,15 +94,21 @@ test('valid credit, exact fractional cash and empty datasets serialize privately
  assert.equal((await empty.text()).trim().split(/\r?\n/).length,1)
 })
 
-test('null zero-row API results do not fabricate permissions or financial data',async()=>{
+test('a zero count without a JSON row array does not confirm an empty export',async()=>{
  const absent=database({assignment:result(null,0)})
  assert.equal((await nativeFinanceExportResponse(absent.db,{...signed,role:'staff'})).status,403)
  assert.deepEqual(absent.calls,[['upt_my_portal_assignments']])
- const empty=database({docs:()=>result(null,0),pay:()=>result(null,0)})
- const response=await nativeFinanceExportResponse(empty.db,signed)
- assert.equal(response.status,200)
- assert.equal((await response.text()).trim().split(/\r?\n/).length,1)
- assert.deepEqual(empty.calls,[[docTable,0,499],[paymentTable,0,499]])
+ const missingDocuments=database({docs:()=>result(null,0)})
+ const missingPayments=database({docs:()=>result([]),pay:()=>result(null,0)})
+ for(const [fixture,expectedCalls] of [
+  [missingDocuments,[[docTable,0,499]]],
+  [missingPayments,[[docTable,0,499],[paymentTable,0,499]]],
+ ]){
+  const response=await nativeFinanceExportResponse(fixture.db,signed)
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.deepEqual(fixture.calls,expectedCalls)
+ }
 })
 
 test('a fully paid invoice is marked settled without fabricating a balance',async()=>{
