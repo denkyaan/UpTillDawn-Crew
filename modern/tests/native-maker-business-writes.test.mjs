@@ -531,3 +531,15 @@ test("Main Maker closure is cancelled during the optional legacy connection read
  assert.equal(network.mock.callCount(),0)
  assert.ok(f.calls.every(({name})=>name!=="upt_god_error_report_resolve_verified"))
 })
+
+test('unexpected automation read failures return recoverable status with no write or raw diagnostics',async()=>{
+ const f=fixture()
+ f.db.from=()=>{throw Error('fixture-private-backend-diagnostics')}
+ const reply=await run(f,'automation',request('/api/god/automation-rules','POST',{
+  automation_key:'crew-reminder',enabled:true,delay_minutes:10
+ }))
+ assert.equal(reply.status,503)
+ assert.equal(reply.headers.get('cache-control'),'no-store')
+ assert.doesNotMatch(await reply.text(),/fixture-private-backend-diagnostics/)
+ assert.deepEqual(f.calls.map(entry=>entry.name),['upt_god_session_valid','upt_current_is_owner'])
+})

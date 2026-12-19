@@ -46,3 +46,14 @@ test('SQL metadata deadline and abort do not turn an unconfirmed store read into
  assert.deepEqual(await godSqlMetadataRead(()=>{reads++;return Promise.resolve({data:null,error:null})},c.signal),{confirmed:false})
  assert.equal(reads,1)
 })
+
+test('SQL settings report saved only with an explicit receipt for the active environment',async()=>{
+ const {confirmedGodSqlCredentialReply}=await import('../lib/god-managed-sql.ts')
+ for(const environment of ['main','production']){
+  assert.equal(confirmedGodSqlCredentialReply({ok:true,environment},environment),true)
+  const other=environment==='main'?'production':'main'
+  for(const response of [null,[],true,{}, {ok:true}, {ok:'true',environment}, {ok:false,environment}, {ok:true,environment:other}]){
+   assert.equal(confirmedGodSqlCredentialReply(response,environment),false)
+  }
+ }
+})
