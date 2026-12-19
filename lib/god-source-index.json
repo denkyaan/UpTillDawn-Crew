@@ -1045,7 +1045,7 @@
 {"file":"app/api/edit-assistant/route.ts","line":105,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/error-reports/route.ts","line":37,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/error-reports/route.ts","line":63,"kind":"functie","label":"POST","handler":"POST"},
-{"file":"app/api/facebook-event/route.ts","line":6,"kind":"functie","label":"GET","handler":"GET"},
+{"file":"app/api/facebook-event/route.ts","line":10,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/geocode/autocomplete/route.ts","line":16,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/god/automation-rules/route.ts","line":5,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/god/automation-rules/route.ts","line":23,"kind":"functie","label":"POST","handler":"POST"},
