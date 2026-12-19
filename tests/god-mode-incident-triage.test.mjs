@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {isActionableMakerStatus,makerIncidentPrompt,pendingMakerIncidents} from '../lib/god-mode-error-triage.ts'
+import {isActionableMakerStatus,makerIncidentPrompt,pendingMakerIncidents,validExactMakerReport} from '../lib/god-mode-error-triage.ts'
 
 function incident(id,severity,count,status='failed',date='2026-11-12T10:00:00.000Z'){
  return {id,ai_severity:severity,reported_count:count,status,created_at:date}
@@ -75,4 +75,15 @@ test('Maker list replies distinguish complete readable data from malformed or du
 test('only known open Maker report statuses can launch a diagnosis',()=>{
  for(const status of ['reported','processing','needs_maker','maker_working','failed'])assert.equal(isActionableMakerStatus(status),true)
  for(const status of ['resolved','auto_resolved','dismissed','unknown','REPORTED','',null,undefined,123])assert.equal(isActionableMakerStatus(status),false)
+})
+
+test('a malformed error report detail cannot be presented as a verified incident or used for closure',()=>{
+ const valid={id:'a0000000-0000-4000-8000-000000000001',status:'failed',route:'/fixture',
+  error_message:'Synthetic report',created_at:'2026-03-16T18:00:00Z',last_reported_at:'2026-03-16T18:10:00Z',reported_count:1}
+ assert.equal(validExactMakerReport(valid,valid.id),true)
+ assert.equal(validExactMakerReport(null,valid.id),true)
+ for(const change of [{created_at:'unknown'},{last_reported_at:'invalid'},
+  {last_reported_at:'2026-03-16T17:59:59Z'},{maker_action:{}},{ai_summary:42}]){
+  assert.equal(validExactMakerReport({...valid,...change},valid.id),false)
+ }
 })

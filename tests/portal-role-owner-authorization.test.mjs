@@ -24,7 +24,7 @@ test('portal access is independently checked on server for both protected portal
   if(source===administrationLayout)assert.match(source,/if\(!user\)redirect\("\/login\/administration"\)/)
   else assert.match(source,/if\(!user\)redirect\("\/login"\)|if\(!current\)redirect\("\/login"\)/)
   assert.match(source,/await currentPortalAssignments\(\)/)
-  assert.match(assignmentReader,/rpc\('upt_my_portal_assignments'\)\.abortSignal\(controller.signal\)/)
+  assert.match(assignmentReader,/rpc\('upt_my_portal_assignments'\)\.retry\(false\)\.abortSignal\(signal\)/)
   assert.match(source,/canOpenPortal\(/)
  }
 })

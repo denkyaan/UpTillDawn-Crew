@@ -122,7 +122,7 @@ async function finalizeFailure(client:CrewClient,reportId:string,attempt:string)
     p_maker_action_required:false,
     p_maker_action:undefined,
     p_god_prompt:undefined,
-  }).abortSignal(signal))
+  }).retry(false).abortSignal(signal))
   if(error||(data!==true&&data!==false))throw new Error('ERROR_REPORT_FINALIZE_UNCONFIRMED')
 }
 
@@ -188,7 +188,7 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
   if(!validErrorAiId(reportId))return
   let attempt:string
   try{
-    const {data,error}=await boundedErrorAiStore(signal=>client.rpc('upt_claim_error_report_ai',{p_report:reportId}).abortSignal(signal))
+    const {data,error}=await boundedErrorAiStore(signal=>client.rpc('upt_claim_error_report_ai',{p_report:reportId}).retry(false).abortSignal(signal))
     if(error)throw error
     if(!validErrorAiId(data))return
     attempt=data
@@ -203,7 +203,7 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
     const {data,error}=await boundedErrorAiStore(signal=>client
       .from('user_error_reports')
       .select('id,route,error_name,error_message,source,reported_count')
-      .eq('id',reportId).abortSignal(signal).single())
+      .eq('id',reportId).retry(false).abortSignal(signal).single())
     if(!error)report=errorAiClaimedReport(data,reportId)
   }catch{/* The acquired attempt still gets one explicit unresolved outcome. */}
 
@@ -240,7 +240,7 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
       p_maker_action_required:false,
       p_maker_action:undefined,
       p_god_prompt:undefined,
-    }).abortSignal(signal))
+    }).retry(false).abortSignal(signal))
     if(error||(finalized!==true&&finalized!==false))throw new Error('ERROR_REPORT_FINALIZE_UNCONFIRMED')
     if(finalized===false)return // The watchdog or a newer attempt owns this report now.
     console.info('[error-ai] diagnose geregistreerd, herstel nog niet bevestigd',{reportId,category:decision.category,severity:decision.severity})

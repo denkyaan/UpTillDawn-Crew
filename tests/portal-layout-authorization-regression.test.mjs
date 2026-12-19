@@ -11,7 +11,7 @@ for(const [name,source] of [['administration',administration],['promotion',promo
   assert.match(source,/\.approved\|\|\w+\.account_blocked/)
   assert.match(source,/\.realIsAdmin/)
   assert.match(source,/await currentPortalAssignments\(\)/)
-  assert.match(assignmentReader,/rpc\('upt_my_portal_assignments'\)\.abortSignal\(controller.signal\)/)
+  assert.match(assignmentReader,/rpc\('upt_my_portal_assignments'\)\.retry\(false\)\.abortSignal\(signal\)/)
   assert.match(source,new RegExp('canOpenPortal\\("'+name+'"'))
   assert.match(source,/redirect\("\/portals"\)/)
  })

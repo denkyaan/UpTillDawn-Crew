@@ -1,6 +1,7 @@
 import {cache} from 'react'
 import {createClient} from '@/lib/supabase/crew-server'
 import type {PortalAssignment} from '@/lib/portal-access'
+import {withRequestDeadline} from '@/lib/request-deadline'
 
 const unavailable={data:[] as PortalAssignment[],error:true} as const
 const portals=['events','promotion','administration']
@@ -11,24 +12,21 @@ function validAssignment(value:unknown):value is PortalAssignment{
   (row.revoked_at===null||typeof row.revoked_at==='string'))
 }
 
+/** One signed membership read. Keep transient failure distinct from no grants. */
+export async function readCurrentPortalAssignments(parent?:AbortSignal){
+ try{
+  return await withRequestDeadline(4000,async signal=>{
+   const supabase=await createClient()
+   if(signal.aborted)return unavailable
+   const {data,error}=await supabase.rpc('upt_my_portal_assignments').retry(false).abortSignal(signal)
+   if(error||!Array.isArray(data))return unavailable
+   const assignments=(data as unknown[]).filter(validAssignment)
+   return data.length&&!assignments.length?unavailable:{data:assignments,error:null}
+  },parent)
+ }catch{return unavailable}
+}
+
 /** One bounded membership read per authenticated React request. */
 export const currentPortalAssignments=cache(async()=>{
- const controller=new AbortController()
- let timer:ReturnType<typeof setTimeout>|undefined
- try{
-  return await Promise.race([
-   new Promise<typeof unavailable>(resolve=>{
-    timer=setTimeout(()=>{resolve(unavailable);controller.abort()},4000)
-   }),
-   (async()=>{
-    const supabase=await createClient()
-    if(controller.signal.aborted)return unavailable
-    const {data,error}=await supabase.rpc('upt_my_portal_assignments').abortSignal(controller.signal)
-    if(error||!Array.isArray(data))return unavailable
-    const assignments=(data as unknown[]).filter(validAssignment)
-    return data.length&&!assignments.length?unavailable:{data:assignments,error:null}
-   })(),
-  ])
- }catch{return unavailable}
- finally{clearTimeout(timer)}
+ return readCurrentPortalAssignments()
 })

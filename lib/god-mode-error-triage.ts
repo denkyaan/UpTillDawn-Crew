@@ -48,17 +48,22 @@ export function makerIncidentPrompt(report:{
  ].join('\n')
 }
 
+const isTimestamp=(value:unknown):value is string=>typeof value==='string'&&Number.isFinite(Date.parse(value))
+const optionalMakerText=(report:Record<string,unknown>)=>
+ ['error_name','ai_severity','ai_summary','maker_action'].every(key=>report[key]==null||typeof report[key]==='string')
+
 const actionableStatuses:readonly string[]=['reported','processing','needs_maker','maker_working','failed']
 export const isActionableMakerStatus=(status:unknown):boolean=>typeof status==='string'&&actionableStatuses.includes(status)
 
 export function validExactMakerReport(data:unknown,expected:string):boolean{
  if(data===null)return true
- if(!data||typeof data!=='object')return false
+ if(!data||typeof data!=='object'||Array.isArray(data))return false
  const report=data as Record<string,unknown>
  return typeof report.id==='string'&&report.id.toLowerCase()===expected.toLowerCase()&&
   isActionableMakerStatus(report.status)&&
   typeof report.route==='string'&&typeof report.error_message==='string'&&
-  typeof report.created_at==='string'&&typeof report.last_reported_at==='string'&&
+  isTimestamp(report.created_at)&&isTimestamp(report.last_reported_at)&&
+  Date.parse(report.last_reported_at)>=Date.parse(report.created_at)&&optionalMakerText(report)&&
   typeof report.reported_count==='number'&&Number.isSafeInteger(report.reported_count)&&report.reported_count>0
 }
 
@@ -85,9 +90,9 @@ export function validMakerReportList(value:unknown,limit:number):boolean{
   if(typeof report.id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(report.id)||
      typeof report.status!=='string'||!states.includes(report.status)||
      typeof report.route!=='string'||typeof report.error_message!=='string'||
-     typeof report.created_at!=='string'||!Number.isFinite(Date.parse(report.created_at))||
+     !isTimestamp(report.created_at)||
      typeof report.reported_count!=='number'||!Number.isSafeInteger(report.reported_count)||report.reported_count<1||
-     ['error_name','ai_severity','ai_summary','maker_action'].some(k=>report[k]!=null&&typeof report[k]!=='string'))return false
+     !optionalMakerText(report))return false
   const id=report.id.toLowerCase()
   if(ids.has(id))return false
   ids.add(id)

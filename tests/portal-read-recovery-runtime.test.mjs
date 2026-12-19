@@ -19,7 +19,7 @@ const hook=registerHooks({resolve(id,ctx,next){
  if(id==='next/headers')return stub('export const cookies=async()=>({get:()=>({value:"promotion"})})')
  if(id==='@/lib/server-locale')return stub('export const requestUiLocale=async()=>globalThis.__portalReadFixture.locale')
  if(id==='next/server')return next('next/server.js',ctx)
- if(id==='@/lib/portal-access'||id==='@/lib/request-deadline'||id==='@/lib/portal-access-server')return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
+ if(id==='@/lib/portal-access'||id==='@/lib/request-deadline'||id==='@/lib/portal-access-server'||id==='@/lib/portal-switch-recovery')return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
  return next(id,ctx)
 },load(url,ctx,next){
  if(url!==chooserFixture)return next(url,ctx)
@@ -42,7 +42,7 @@ function fixture({actor=staff,locale='nl',response={data:[],error:null},load,con
   return {rpc(name){
    assert.equal(name,'upt_my_portal_assignments')
    calls.push(name)
-   const result={abortSignal:signal=>load?load(signal):Promise.resolve(response),
+   const result={retry(enabled){assert.equal(enabled,false);return result},abortSignal:signal=>load?load(signal):Promise.resolve(response),
     then:(resolve,reject)=>Promise.resolve(response).then(resolve,reject)}
    return result
   }}
@@ -94,12 +94,12 @@ test('a late client after the deadline never starts the assignment lookup',async
  await new Promise(setImmediate)
  assert.equal(count,0)
 })
-const switchTo=(portal,protocol='https:')=>switchPortal({nextUrl:new URL(protocol+'//fixture.invalid/portals/switch/'+portal)},{
+const switchTo=(portal,protocol='https:')=>switchPortal({signal:new AbortController().signal,nextUrl:new URL(protocol+'//fixture.invalid/portals/switch/'+portal)},{
  params:Promise.resolve({portal}),
 })
 test('real original portal switch always returns the authorized same-origin location and optional preference',async()=>{
  for(const [actor,target,location,expectedReads] of [
-  [staff,'events','/',1],[staff,'promotion','/portals/promotion',1],[staff,'administration','/portals',1],
+  [staff,'events','/',0],[staff,'promotion','/portals/promotion',1],[staff,'administration','/portals',1],
   [{...staff,realIsAdmin:true},'administration','/portals/administration',0],
   [{...staff,isOwner:true},'promotion','/portals/promotion',0],
   [{...staff,account_blocked:true},'promotion','/portals',0],
@@ -120,6 +120,43 @@ test('real original portal switch always returns the authorized same-origin loca
  }
  fixture({response:{data:[delegate],error:null}})
  assert.doesNotMatch((await switchTo('administration','http:')).headers.get('set-cookie'),/Secure/)
+})
+
+test('original portal switch offers the same localized recovery instead of the chooser on unknown grants',async()=>{
+ for(const [locale,text] of [['nl','Opnieuw proberen'],['fr','Réessayer'],['en','Try again'],['de','Erneut versuchen']]){
+  const calls=fixture({response:{data:null,error:{code:'timeout'}}})
+  const request=new Request('https://fixture.invalid/portals/switch/promotion',{headers:{cookie:'uptilldawn-language='+locale}})
+  const response=await switchPortal(Object.assign(request,{nextUrl:new URL(request.url)}),{
+   params:Promise.resolve({portal:'promotion'}),
+  })
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('location'),null)
+  assert.equal(response.headers.get('set-cookie'),null)
+  const html=await response.text()
+  assert.match(html,new RegExp('href="/portals/switch/promotion">'+text+'</a>'))
+  assert.match(html,new RegExp('<html lang="'+locale+'"'))
+  assert.equal(calls.length,1)
+ }
+})
+
+test('leaving an original portal switch aborts the signed read without updating the portal cookie',async()=>{
+ const parent=new AbortController()
+ let transport,finish
+ const calls=fixture({load:signal=>{transport=signal;return new Promise(resolve=>{finish=resolve})}})
+ const request=new Request('https://fixture.invalid/portals/switch/promotion',{signal:parent.signal})
+ const result=switchPortal(Object.assign(request,{nextUrl:new URL(request.url)}),{
+  params:Promise.resolve({portal:'promotion'}),
+ })
+ await new Promise(setImmediate)
+ assert.ok(transport instanceof AbortSignal)
+ parent.abort()
+ const response=await result
+ assert.equal(response.status,307)
+ assert.equal(response.headers.get('location'),'/portals')
+ assert.equal(response.headers.get('set-cookie'),null)
+ assert.equal(transport.aborted,true)
+ finish({data:[promoter],error:null})
+ assert.equal(calls.length,1)
 })
 
 
