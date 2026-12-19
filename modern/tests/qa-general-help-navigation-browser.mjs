@@ -37,7 +37,7 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
  const titles={nl:'Help & ondersteuning',fr:'Aide et assistance',en:'Help & support',de:'Hilfe & Unterstützung'}
- for(const [locale,title] of Object.entries(titles))for(const role of ['staff','responsible_lead'])for(const mobile of [false,true]){
+ const checkDevice=async(locale,title,role,mobile)=>{
   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -97,6 +97,12 @@ try{
    await evidence?.finish(page)
    console.log('PASS Help offers links only to usable routes',locale,role,mobile?'mobile':'desktop')
   } finally {await ctx.close()}
+ }
+ for(const [locale,title] of Object.entries(titles))for(const role of ['staff','responsible_lead']){
+  // Wait for both isolated device contexts to close, even if one fails.
+  const devices=await Promise.allSettled([false,true].map(mobile=>checkDevice(locale,title,role,mobile)))
+  const failure=devices.find(result=>result.status==='rejected')
+  if(failure)throw failure.reason
  }
  evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
