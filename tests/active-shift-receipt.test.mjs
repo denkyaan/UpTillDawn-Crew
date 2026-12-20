@@ -32,3 +32,9 @@ test('only an exact active session or a confirmed empty row can drive the work s
   assert.equal(isOpenWorkSessionReceipt(corruption,'operator'),false)
  }
 })
+
+test('an active shift never inherits an impossible calendar start from a rolled-over date',()=>{
+ const open={id:'open',event_id:'event',user_id:'operator',shift_id:null,ended_at:null}
+ assert.equal(isOpenWorkSessionReceipt({...open,started_at:'2026-02-29T10:00:00+01:00'},'operator'),false)
+ assert.equal(isOpenWorkSessionReceipt({...open,started_at:'2028-02-29T10:00:00.123456+01:00'},'operator'),true)
+})

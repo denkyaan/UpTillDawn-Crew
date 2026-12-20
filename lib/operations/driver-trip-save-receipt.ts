@@ -1,3 +1,4 @@
+import {samePostgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 
 export type DriverTripProof={
@@ -13,8 +14,8 @@ function matchesDriverTripProof(value:unknown,expected:DriverTripProof){
  if(!value||typeof value!=='object'||Array.isArray(value))return false
  const row=value as Record<string,unknown>
  return row.task_id===expected.task_id&&row.direction===expected.direction&&row.guestlist_entry_id===expected.guestlist_entry_id&&
-  typeof row.scheduled_at==='string'&&Date.parse(row.scheduled_at)===Date.parse(expected.scheduled_at)&&
-  typeof row.notify_at==='string'&&Date.parse(row.notify_at)===Date.parse(expected.notify_at)&&
+  samePostgresJsonTimestamp(row.scheduled_at,expected.scheduled_at)&&
+  samePostgresJsonTimestamp(row.notify_at,expected.notify_at)&&
   row.estimated_drive_minutes===expected.estimated_drive_minutes&&
   (typeof row.expected_km==='number'||typeof row.expected_km==='string'&&row.expected_km.trim()!=='')&&
   Number(row.expected_km)===expected.expected_km

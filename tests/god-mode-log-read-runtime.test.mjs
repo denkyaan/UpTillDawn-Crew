@@ -151,3 +151,13 @@ test('a Maker session lookup outage does not read logs or a saved cross-environm
  assert.deepEqual(f.calls,[])
  assert.deepEqual(f.upstream,[])
 })
+
+test('impossible log dates invalidate only the affected section while empty and verified sections remain visible',async()=>{
+ const {parseGodLogSections,isGodLogSnapshot}=await import('../lib/god-log-snapshot.ts')
+ const audit=[{id:'audit',action:'changed',entity_type:'record',created_at:'2028-02-29T10:00:00.123456+01:00'}]
+ const accepted={errors:[],recovery:[],audit}
+ assert.equal(isGodLogSnapshot(accepted,20),true)
+ const invalid={...accepted,recovery:[{id:'check',check_type:'health',status:'okay',checked_at:'2026-02-29T10:00:00Z'}]}
+ assert.deepEqual(parseGodLogSections(invalid,20),{errors:[],recovery:null,audit})
+ assert.equal(isGodLogSnapshot(invalid,20),false)
+})

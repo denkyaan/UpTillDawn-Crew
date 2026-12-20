@@ -60,3 +60,16 @@ test('a void driver detail write with an unexpected payload is not a confirmed s
    async()=>({data:receipt,error:null})),'saved')
  }
 })
+
+test('driver proof matches PostgreSQL precision and never accepts a calendar rollover',async()=>{
+ const expected={...receipt,scheduled_at:'2034-03-01T18:45:00.000001Z'}
+ const write=async()=>({data:null,error:{code:'timeout'}})
+ const read=data=>async()=>({data,error:null})
+ assert.equal(await confirmDriverTripSave(expected,write,read({
+  ...expected,scheduled_at:'2034-03-01T19:45:00.000001+01:00',
+ })),'saved')
+ for(const scheduled_at of ['2034-03-01T18:45:00.000002Z','2034-02-29T18:45:00.000001Z']){
+  assert.equal(await confirmDriverTripSave(expected,write,read({...expected,scheduled_at})),'unconfirmed')
+ }
+ assert.equal(await confirmDriverTripSave(expected,write,read({...expected,notify_at:'2034-01-02T18:05:00.000001Z'})),'unconfirmed')
+})

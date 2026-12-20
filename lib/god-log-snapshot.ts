@@ -1,3 +1,4 @@
+import {postgresJsonTimestamp} from './postgres-json-timestamp.ts'
 import {withRequestDeadline} from './request-deadline.ts'
 
 type LogRow=Record<string,unknown>
@@ -14,7 +15,7 @@ function record(value:unknown):value is LogRow{
 function rows(value:unknown,limit:number,fields:readonly string[],date:string):value is LogRow[]{
  return Array.isArray(value)&&value.length<=limit&&value.every(row=>record(row)&&
   fields.every(key=>typeof row[key]==='string')&&
-  typeof row[date]==='string'&&Number.isFinite(Date.parse(row[date])))
+  postgresJsonTimestamp(row[date])!==null)
 }
 
 // A valid empty source is evidence. Null means the source was not verified.

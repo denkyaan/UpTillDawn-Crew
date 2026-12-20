@@ -26,3 +26,11 @@ test('an incomplete or already handled item never becomes a usable early-start a
  for(const item of invalid)assert.equal(confirmedEarlyStartReviews([row,item]),null)
  assert.equal(confirmedEarlyStartReviews([row,{...row}]),null)
 })
+
+test('a calendar rollover is not displayed as an actionable requested or scheduled shift time',()=>{
+ const leap={...row,requested_start:'2028-02-29T13:45:00.123456+01:00',scheduled_start:'2028-02-29T14:00:00.123456+01:00'}
+ assert.deepEqual(confirmedEarlyStartReviews([leap]),[leap])
+ for(const field of ['requested_start','scheduled_start']){
+  assert.equal(confirmedEarlyStartReviews([{...leap,[field]:'2026-02-29T13:45:00+01:00'}]),null)
+ }
+})

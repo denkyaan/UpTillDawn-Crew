@@ -11,3 +11,9 @@ export function postgresJsonTimestamp(value:unknown){
  if(!new Date(parts[1]).toISOString().startsWith(parts[1]))return null
  return {value,instant,subMillisecond:Number((parts[2]??'').padEnd(6,'0').slice(3))}
 }
+
+/** Match the exact persisted instant, including any PostgreSQL microseconds. */
+export function samePostgresJsonTimestamp(left:unknown,right:unknown):boolean{
+ const a=postgresJsonTimestamp(left),b=postgresJsonTimestamp(right)
+ return a!==null&&b!==null&&a.instant===b.instant&&a.subMillisecond===b.subMillisecond
+}

@@ -1,3 +1,4 @@
+import {postgresJsonTimestamp} from './postgres-json-timestamp.ts'
 import {withRequestDeadline} from './request-deadline.ts'
 import {GodGitHubError} from './god-github-read.ts'
 import {inspectMainPublications} from './main-publication-evidence.ts'
@@ -13,7 +14,7 @@ const publishedStep=/^Record successfully verified production release ([a-f0-9]{
 const evidenceObject=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
 const positive=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0
 const successfulStep=(step:Record<string,unknown>)=>step.status==='completed'&&step.conclusion==='success'
-const timestamp=(value:unknown)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN
+const timestamp=(value:unknown)=>postgresJsonTimestamp(value)?.instant??NaN
 
 function productionProof(jobs:unknown[],run:DeployEvidence){
  const deploy=jobs.filter(job=>evidenceObject(job)&&job.name==='deploy')
@@ -118,8 +119,7 @@ function validDeployRun(value:unknown){
   typeof run.head_sha==='string'&&SHA.test(run.head_sha)&&typeof run.head_branch==='string'&&
   typeof run.event==='string'&&typeof run.status==='string'&&
   (run.conclusion===null||typeof run.conclusion==='string')&&
-  typeof run.created_at==='string'&&Number.isFinite(Date.parse(run.created_at))&&
-  typeof run.updated_at==='string'&&Number.isFinite(Date.parse(run.updated_at))
+  Number.isFinite(timestamp(run.created_at))&&Number.isFinite(timestamp(run.updated_at))
 }
 
 /** Only a completed, current deployment strictly after the observed error can close it. */
@@ -144,7 +144,9 @@ export function evaluateReleaseEvidence(input:{
  const successful=runs
   .filter(run=>run.status==='completed'&&run.conclusion==='success'&&SHA.test(run.head_sha)&&
     (environment==='main'?run.event==='workflow_run':run.event==='workflow_dispatch'))
-  .sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at))
+ if(successful.some(run=>!Number.isFinite(timestamp(run.created_at))||!Number.isFinite(timestamp(run.updated_at))))
+  return {ok:false,reason:unavailable}
+ successful.sort((a,b)=>timestamp(b.updated_at)-timestamp(a.updated_at))
  if(!successful.length)
   return {ok:false,reason:'Er is geen succesvol deploymentbewijs beschikbaar.'}
  const deployed=successful[0]

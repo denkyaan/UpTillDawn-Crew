@@ -252,3 +252,18 @@ for(const environment of ['main','production']){
   assert.equal(paths.length,environment==='main'?1:2)
  })
 }
+
+test('Maker resolution rejects impossible report and rollout dates without silently picking another release',async()=>{
+ const feb={...report,created_at:'2026-02-28T10:00:00Z',last_reported_at:'2026-02-29T10:00:00Z'}
+ assert.equal(check({report:feb}).ok,false)
+ const valid={...report,created_at:'2026-02-28T09:00:00Z',last_reported_at:'2026-02-28T10:00:00Z'}
+ const impossible={...run(),created_at:'2026-02-29T10:20:00Z',updated_at:'2026-03-01T10:30:00Z'}
+ assert.equal(check({report:valid,runs:[impossible]}).ok,false)
+ assert.equal(check({report:valid,runs:[run(),{...impossible,id:12346,updated_at:'invalid'}]}).ok,false)
+ const requests=[]
+ await assert.rejects(readIncidentDeploymentEvidence('production',async path=>{
+  requests.push(path)
+  return {workflow_runs:[{...impossible,head_branch:'main',event:'workflow_dispatch'}]}
+ }),/Deploymentbewijs is tijdelijk niet controleerbaar/)
+ assert.deepEqual(requests,['/actions/workflows/deploy-cloudflare.yml/runs?per_page=50'])
+})

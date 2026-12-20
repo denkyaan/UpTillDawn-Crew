@@ -1,3 +1,4 @@
+import {postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 type ShiftReceipt={id:string;user_id:string;event_id:string;workplace_id:string}
 type ExpectedShift={id:string;userId:string;eventId:string}
 
@@ -21,5 +22,5 @@ export function isOpenWorkSessionReceipt(value:unknown,userId:string):boolean{
  const row=value as Record<string,unknown>
  const nonempty=(part:unknown)=>typeof part==='string'&&Boolean(part.trim())
  return row.user_id===userId&&row.ended_at===null&&nonempty(row.id)&&nonempty(row.event_id)&&
-  (row.shift_id===null||nonempty(row.shift_id))&&typeof row.started_at==='string'&&Number.isFinite(Date.parse(row.started_at))
+  (row.shift_id===null||nonempty(row.shift_id))&&postgresJsonTimestamp(row.started_at)!==null
 }
