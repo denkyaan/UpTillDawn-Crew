@@ -455,34 +455,37 @@ export async function reassignShift(fd:FormData){
 }
 export async function requestShiftReplacement(fd:FormData){
  const {s}=await approvedClient()
- const result=await confirmShiftRequest(signal=>s.rpc('upt_request_shift_change',{
+ const args={
   p_type:'replacement',
-  p_shift:uuid.parse(fd.get('shift_id')),
-  p_replacement:uuid.parse(fd.get('replacement_user_id')),
-  p_reason:z.string().trim().min(3).max(500).parse(fd.get('reason')),
- }).retry(false).abortSignal(signal))
+  p_shift:uuid.parse(rosterControl(fd,'shift_id')),
+  p_replacement:uuid.parse(rosterControl(fd,'replacement_user_id')),
+  p_reason:z.string().trim().min(3).max(500).parse(rosterControl(fd,'reason')),
+ }
+ const result=await confirmShiftRequest(signal=>s.rpc('upt_request_shift_change',args).retry(false).abortSignal(signal))
  if(result==='rejected')check({code:'SHIFT_REQUEST_REJECTED'})
  await revalidatePath('/shifts');await revalidatePath('/notifications')
 }
 export async function requestShiftSwap(fd:FormData){
  const {s}=await approvedClient()
- const result=await confirmShiftRequest(signal=>s.rpc('upt_request_shift_change',{
+ const args={
   p_type:'swap',
-  p_shift:uuid.parse(fd.get('shift_id')),
-  p_replacement:uuid.parse(fd.get('replacement_user_id')),
-  p_target_shift:uuid.parse(fd.get('target_shift_id')),
-  p_reason:z.string().trim().min(3).max(500).parse(fd.get('reason')),
- }).retry(false).abortSignal(signal))
+  p_shift:uuid.parse(rosterControl(fd,'shift_id')),
+  p_replacement:uuid.parse(rosterControl(fd,'replacement_user_id')),
+  p_target_shift:uuid.parse(rosterControl(fd,'target_shift_id')),
+  p_reason:z.string().trim().min(3).max(500).parse(rosterControl(fd,'reason')),
+ }
+ const result=await confirmShiftRequest(signal=>s.rpc('upt_request_shift_change',args).retry(false).abortSignal(signal))
  if(result==='rejected')check({code:'SHIFT_REQUEST_REJECTED'})
  await revalidatePath('/shifts');await revalidatePath('/notifications')
 }
 export async function claimOpenShift(fd:FormData){
  const {s}=await approvedClient()
- const result=await confirmShiftRequest(signal=>s.rpc('upt_request_shift_change',{
+ const args={
   p_type:'claim-open-shift',
-  p_shift:uuid.parse(fd.get('shift_id')),
-  p_reason:z.string().trim().min(3).max(500).parse(fd.get('reason')),
- }).retry(false).abortSignal(signal))
+  p_shift:uuid.parse(rosterControl(fd,'shift_id')),
+  p_reason:z.string().trim().min(3).max(500).parse(rosterControl(fd,'reason')),
+ }
+ const result=await confirmShiftRequest(signal=>s.rpc('upt_request_shift_change',args).retry(false).abortSignal(signal))
  if(result==='rejected')check({code:'SHIFT_REQUEST_REJECTED'})
  await revalidatePath('/shifts');await revalidatePath('/notifications')
 }
@@ -492,8 +495,8 @@ const observeShiftDecision=(s:Awaited<ReturnType<typeof createClient>>,id:string
 
 export async function respondShiftChange(fd:FormData){
  const {s,user}=await approvedClient()
- const id=uuid.parse(fd.get('request_id'))
- const response=z.enum(['accepted','declined']).parse(fd.get('response'))
+ const id=uuid.parse(rosterControl(fd,'request_id'))
+ const response=z.enum(['accepted','declined']).parse(rosterControl(fd,'response'))
  const result=await confirmShiftDecision(id,{kind:'respond',actorId:user.id,response},
   signal=>s.rpc('upt_respond_shift_change',{p_request:id,p_response:response}).retry(false).abortSignal(signal),
   signal=>observeShiftDecision(s,id,signal))
@@ -502,7 +505,7 @@ export async function respondShiftChange(fd:FormData){
 }
 export async function cancelShiftChange(fd:FormData){
  const {s,user}=await approvedClient()
- const id=uuid.parse(fd.get('request_id'))
+ const id=uuid.parse(rosterControl(fd,'request_id'))
  const result=await confirmShiftDecision(id,{kind:'cancel',actorId:user.id},
   signal=>s.rpc('upt_cancel_shift_change',{p_request:id}).retry(false).abortSignal(signal),
   signal=>observeShiftDecision(s,id,signal))
@@ -511,9 +514,9 @@ export async function cancelShiftChange(fd:FormData){
 }
 export async function decideShiftChange(fd:FormData){
  const {s}=await adminClient()
- const id=uuid.parse(fd.get('request_id'))
- const decision=z.enum(['approved','rejected']).parse(fd.get('decision'))
- const reason=String(fd.get('reason')||'').trim().slice(0,500)
+ const id=uuid.parse(rosterControl(fd,'request_id'))
+ const decision=z.enum(['approved','rejected']).parse(rosterControl(fd,'decision'))
+ const reason=String(rosterControl(fd,'reason')||'').trim().slice(0,500)
  if(decision==='rejected'&&reason.length<3)throw new Error('Geef een reden voor de afwijzing.')
  const result=await confirmShiftDecision(id,{kind:'decide',status:decision,reason},
   signal=>s.rpc('upt_decide_shift_change',{p_request:id,p_decision:decision,...(reason?{p_reason:reason}:{})}).retry(false).abortSignal(signal),

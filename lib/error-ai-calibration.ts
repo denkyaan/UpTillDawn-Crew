@@ -54,7 +54,10 @@ export function calibrateErrorDecision(evidence:ErrorAiEvidence,assessment:Model
   let severity=assessment.severity
   if(permission)severity=maxSeverity(severity,'high')
   if((evidence.reported_count??1)>=5)severity=maxSeverity(severity,'high')
-  const claimedFix=/\b(opgelost|hersteld|gerepareerd|fixed|resolved|repair complete|successfully repaired)\b/i.test(assessment.summary)
+  // Model summaries may follow the language of the submitted report. Keep
+  // the same uncertainty guarantee in every app locale, including accents.
+  const claimedFix=/(?<![\p{L}\p{N}_])(?:opgelost|hersteld|gerepareerd|gefixt|fixed|resolved|repair complete|successfully repaired|résolu(?:e?s?)|réparé(?:e?s?)|corrigé(?:e?s?)|behoben|repariert|gelöst)(?![\p{L}\p{N}_])/iu
+    .test(assessment.summary.normalize('NFC'))
   const summary=claimedFix
     ?'AI-diagnose beschikbaar; de voorgestelde reparatie is nog niet onafhankelijk geverifieerd.'
     :assessment.summary

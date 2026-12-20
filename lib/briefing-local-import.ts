@@ -46,7 +46,26 @@ function textNodes(xml:string){
  }
  return result.join("")
 }
+// WordprocessingML and DrawingML prefixes are assigned by the document.
+// Normalize only known text/style tokens declared on the part's root.
+function normalizeBriefingTextNamespaces(xml:string){
+ const root=/^(?:\s|<\?[\s\S]*?\?>|<!--[\s\S]*?-->)*<[A-Za-z_][\w.:-]*\b((?:[^>"']|"[^"]*"|'[^']*')*)>/.exec(xml)
+ if(!root)return xml
+ const prefixes=new Map<string,string>()
+ for(const [,prefix,,uri] of root[1].matchAll(/\sxmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*(["'])(.*?)\2/g)){
+  const spelling=prefix??""
+  if(uri==="http://schemas.openxmlformats.org/wordprocessingml/2006/main"&&spelling!=="w")prefixes.set(spelling,"w")
+  if(uri==="http://schemas.openxmlformats.org/drawingml/2006/main"&&spelling!=="a")prefixes.set(spelling,"a")
+ }
+ if(!prefixes.size)return xml
+ return xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(\/?)(?:([A-Za-z_][\w.-]*):)?(p|t|br|cr|tab)(?=[\s/>])/g,
+  (tag,close,prefix,local)=>{
+   const canonical=prefixes.get(prefix??"")
+   return canonical?"<"+close+canonical+":"+local:tag
+  })
+}
 function documentLines(xml:string){
+ xml=normalizeBriefingTextNamespaces(xml)
  const paragraphs=[...xml.matchAll(/<(w:p|a:p)\b[^>]*?(?:\/>|>([\s\S]*?)<\/\1>)/g)]
  const content=paragraphs.length?paragraphs.map(match=>match[2]??""):[xml]
  return content.map(textNodes).filter(value=>value.trim()).join("\n")

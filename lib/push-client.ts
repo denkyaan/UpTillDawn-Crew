@@ -40,11 +40,16 @@ function isIosDevice(){
   return /iphone|ipad|ipod/i.test(navigator.userAgent)
 }
 
+function hasPushInstallationBase(){
+  return typeof window!=="undefined"&&typeof navigator!=="undefined"&&"serviceWorker" in navigator
+}
+function needsPushInstallation(){
+  // iOS can expose service workers in the browser while reserving push and
+  // notification objects for the app launched from its Home Screen icon.
+  return hasPushInstallationBase()&&isIosDevice()&&!isInstalledPwa()
+}
 export function supportsWebPush(){
-  return typeof window!=="undefined"
-    && "serviceWorker" in navigator
-    && "PushManager" in window
-    && "Notification" in window
+  return hasPushInstallationBase()&&"PushManager" in window&&"Notification" in window
 }
 
 async function fetchPushConfig(signal:AbortSignal):Promise<PushConfig>{
@@ -127,8 +132,8 @@ export async function syncAppBadgeCount(unreadCount:number|null){
 }
 
 export async function getPushState():Promise<PushState>{
+  if(needsPushInstallation())return "needs_install"
   if(!supportsWebPush())return "unsupported"
-  if(isIosDevice()&&!isInstalledPwa())return "needs_install"
   if(Notification.permission==="denied")return "denied"
   if(Notification.permission==="default")return "default"
   try{
@@ -141,8 +146,8 @@ export async function getPushState():Promise<PushState>{
 }
 
 export async function enablePushNotifications({requestPermission=true}:{requestPermission?:boolean}={}):Promise<PushState>{
+  if(needsPushInstallation())return "needs_install"
   if(!supportsWebPush())return "unsupported"
-  if(isIosDevice()&&!isInstalledPwa())return "needs_install"
 
   const revision=enrollmentRevision
   try{

@@ -405,3 +405,27 @@ test('PowerPoint briefing drafts preserve intentional soft breaks in slide text 
   }
  }
 })
+
+test('offline Office briefings read equivalent Word and PowerPoint namespace spellings',async t=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const office='application/vnd.openxmlformats-officedocument.'
+ const word='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+ const drawing='http://schemas.openxmlformats.org/drawingml/2006/main'
+ for(const [name,path,mime,contents] of [
+  ['word-alias','word/document.xml','wordprocessingml.document',
+   `<crew:document xmlns:crew="${word}"><crew:body><crew:p><crew:r><crew:t>Opening checklist</crew:t><crew:br/><crew:t>Radio ready</crew:t><crew:tab/><crew:t>Door</crew:t></crew:r></crew:p><crew:p><crew:r><crew:t>Confirm staff</crew:t></crew:r></crew:p></crew:body></crew:document>`],
+  ['word-default','word/document.xml','wordprocessingml.document',
+   `<document xmlns="${word}"><body><p><r><t>Opening checklist</t><br/><t>Radio ready</t><tab/><t>Door</t></r></p><p><r><t>Confirm staff</t></r></p></body></document>`],
+  ['slide-alias','ppt/slides/slide1.xml','presentationml.presentation',
+   `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:drawing="${drawing}"><drawing:p><drawing:r><drawing:t>Opening checklist</drawing:t></drawing:r><drawing:br/><drawing:r><drawing:t>Radio ready</drawing:t></drawing:r></drawing:p><drawing:p><drawing:r><drawing:t>Confirm staff</drawing:t></drawing:r></drawing:p></p:sld>`],
+ ])for(const compression of ['STORE','DEFLATE'])await t.test(name+' '+compression,async()=>{
+  const archive=new Zip()
+  archive.file(path,contents)
+  const bytes=await archive.generateAsync({type:'uint8array',compression})
+  const file=new File([bytes],name+(path.startsWith('word')?'.docx':'.pptx'),{type:office+mime})
+  const line=path.startsWith('word')?'Radio ready\tDoor':'Radio ready'
+  assert.deepEqual(await importBriefingLocally(file,'en'),{
+   title:'Opening checklist',instructions:'Opening checklist\n'+line+'\nConfirm staff',images:[],
+  })
+ })
+})

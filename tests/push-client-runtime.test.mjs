@@ -360,3 +360,17 @@ test('confirmed zero removes a stale badge on clients offering set but not clear
  await push.syncAppBadgeCount(0)
  assert.deepEqual(f.receipts,[['set badge',8],['set badge',0]])
 })
+
+test('iOS shows installation guidance before the Home Screen-only push APIs become visible',async t=>{
+ for(const device of ['iPhone','iPad'])await t.test(device,async sub=>{
+  const f=fixture(sub,{device})
+  delete window.PushManager
+  delete window.Notification
+  assert.equal(await push.getPushState(),'needs_install')
+  assert.equal(await push.enablePushNotifications(),'needs_install')
+  window.matchMedia=()=>({matches:true})
+  assert.equal(await push.getPushState(),'unsupported')
+  assert.equal(await push.enablePushNotifications(),'unsupported')
+  assert.deepEqual(f.receipts,[],'installation guidance must not contact the server or prompt the user')
+ })
+})

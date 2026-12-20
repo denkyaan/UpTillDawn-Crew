@@ -411,3 +411,57 @@ test('Main reports locally classified errors once when the execution context has
   })
  }
 })
+
+test('signed Error AI calibrates repeated local faults and keeps any recovery suggestion manual',async t=>{
+ for(const [name,message,source,count,category,severity,action] of [
+  ['fresh network','Failed to fetch','runtime',4,'network','low','none'],
+  ['repeated network','Failed to fetch','runtime',5,'network','high','none'],
+  ['French offline','Tu es hors ligne','manual',6,'network','high','none'],
+  ['German offline','Du bist offline','runtime',6,'network','high','none'],
+  ['Dutch offline','Je bent momenteel offline','manual',1,'network','low','none'],
+  ['boundary hydration','Hydration failed','boundary',1,'client_state','medium','reload'],
+  ['ordinary hydration','Hydration failed','runtime',1,'client_state','medium','none'],
+ ])await t.test(name,async sub=>{
+  const f=fixture(sub,{message,analysisLookup:row=>Response.json({...row,source,reported_count:count})})
+  const response=await f.call('POST')
+  assert.equal(response.status,202)
+  await Promise.all(f.jobs)
+  const report=f.finish()
+  assert.equal(report.p_status,'failed')
+  assert.equal(report.p_category,category)
+  assert.equal(report.p_severity,severity)
+  assert.equal(report.p_auto_action,action)
+  assert.equal(report.p_maker_action_required,false)
+  assert.match(report.p_user_message,action==='reload'?/handmatig herladen/:/geen automatische actie/)
+  assert.equal((await (await f.call('GET')).json()).report.resolved_at,null)
+  for(const name of ['upt_report_client_error','upt_claim_error_report_ai','upt_finish_error_report_ai_attempt'])
+   assert.equal(f.calls.filter(call=>call===name).length,1)
+ })
+})
+
+test('signed Error AI does not repeat an unverified claim that a business fault was repaired in another locale',async t=>{
+ for(const [locale,summary] of [
+  ['en','The fault was fixed.'],['nl','Het probleem is gefixt.'],
+  ['fr','Erreur re\u0301solue.'],['de','Der Fehler wurde behoben.'],
+  ['unresolved diagnostic','The report remains unresolved; a configuration check is needed.'],
+ ])await t.test(locale,async sub=>{
+  let localFixtureCalls=0
+  const f=fixture(sub,{ai:{run:async()=>{
+   localFixtureCalls++
+   return {response:{
+    category:'configuration',severity:'critical',summary,userMessage:'Review the settings.',
+    autoAction:'none',makerActionRequired:false,makerAction:null,godPrompt:null,
+   }}
+  }}})
+  assert.equal((await f.call('POST')).status,202)
+  await Promise.all(f.jobs)
+  const report=f.finish()
+  assert.equal(localFixtureCalls,1)
+  assert.equal(report.p_status,'failed')
+  assert.equal(report.p_severity,'critical')
+  assert.equal(report.p_maker_action_required,false)
+  assert.equal(report.p_auto_action,'none')
+  if(locale==='unresolved diagnostic')assert.equal(report.p_summary,summary)
+  else assert.match(report.p_summary,/niet onafhankelijk geverifieerd/)
+ })
+})

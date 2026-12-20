@@ -154,3 +154,38 @@ test('original shift approval can be submitted without an optional note',async t
  assert.deepEqual(f.writes,[{p_request:receipt,p_decision:'approved'}])
  assert.deepEqual(f.effects,['/shifts','/workplaces','/operations','/notifications'])
 })
+
+test('Original shift-request forms do not submit the first value of stale editor controls',async t=>{
+ const update=[
+  [requestShiftReplacement,{},['shift_id','replacement_user_id','reason']],
+  [requestShiftSwap,{},['shift_id','target_shift_id','replacement_user_id','reason']],
+  [claimOpenShift,{},['shift_id','reason']],
+  [respondShiftChange,{request_id:receipt,response:'accepted'},['request_id','response']],
+  [cancelShiftChange,{request_id:receipt},['request_id']],
+  [decideShiftChange,{request_id:receipt,decision:'approved'},['request_id','decision','reason']],
+ ]
+ const newValue={shift_id:target,target_shift_id:shift,replacement_user_id:actor,reason:'Alternate planning',
+  request_id:target,response:'declined',decision:'rejected'}
+ for(const [run,values,fields] of update)for(const field of fields)for(const type of ['stale','attachment']){
+  const f=fixture(t)
+  const db=globalThis.shiftRequestOriginalFixture.db
+  const rpc=db.rpc
+  db.rpc=(key,args)=>{
+   if(key==='upt_is_approved'||key==='upt_is_admin')return Promise.resolve({data:true,error:null})
+   if(key==='upt_shift_change_requests')return {select(){return this},eq(){return this},retry(){return this},
+    abortSignal(){return Promise.resolve({data:[{id:receipt,status:'approved'}],error:null})},
+   }
+   if(['upt_respond_shift_change','upt_cancel_shift_change','upt_decide_shift_change'].includes(key))
+    return {retry(){return this},abortSignal(){f.writes.push(args);return Promise.resolve({data:null,error:null})}}
+   return rpc(key,args)
+  }
+  const input=form(values)
+  if(type==='attachment')input.set(field,new File(['Planning memo'],'planning.txt',{type:'text/plain'}))
+  else input.append(field,newValue[field])
+  const prior=[...input]
+  await assert.rejects(run(input),/Controleer de ingevulde roostervelden/,run.name+' '+field+' '+type)
+  assert.deepEqual(f.writes,[],run.name+' '+field)
+  assert.deepEqual(f.effects,[])
+  assert.deepEqual([...input],prior)
+ }
+})
