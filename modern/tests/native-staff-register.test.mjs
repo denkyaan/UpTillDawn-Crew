@@ -497,3 +497,86 @@ test('Worker token catalogue stays unavailable until a selectable amount can pur
  })
  assert.deepEqual(calls,Array(5).fill('catalogue'))
 })
+
+test('cashier shift reconciliation separates closed empty tills and paper movements from stale or impossible counts',async()=>{
+ const zero={receiptCount:0,originalCashSalesCents:0,bookedCashCents:0,issuedHalfUnits:0,redeemedHalfUnits:0}
+ const tokenTotals={...zero,receiptCount:3,originalCashSalesCents:3005,bookedCashCents:3000,issuedHalfUnits:6}
+ const merchTotals={...zero,receiptCount:2,originalCashSalesCents:1004,bookedCashCents:1000}
+ const barTotals={...zero,receiptCount:2,redeemedHalfUnits:3}
+ const variants=[
+  ['bar',zero,true],['tokens',zero,true],['merch',zero,true],
+  ['tokens',tokenTotals,true],['tokens',{...tokenTotals,issuedHalfUnits:4},false],
+  ['tokens',{...tokenTotals,issuedHalfUnits:7},false],['tokens',{...tokenTotals,redeemedHalfUnits:1},false],
+  ['tokens',{...tokenTotals,bookedCashCents:2998},false],
+  ['merch',merchTotals,true],['merch',{...merchTotals,bookedCashCents:999},false],
+  ['merch',{...merchTotals,bookedCashCents:0},false],['merch',{...merchTotals,redeemedHalfUnits:1},false],
+  ['merch',{...merchTotals,receiptCount:'2'},false],
+  ['bar',barTotals,true],['bar',{...barTotals,receiptCount:0},false],
+  ['bar',{...barTotals,bookedCashCents:1},false],['bar',{...barTotals,issuedHalfUnits:1},false],
+ ]
+ let reply
+ const calls=[]
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  calls.push(args);return reply
+ }},async({call})=>{
+  for(const [station,totals,valid] of variants){
+   const active={...scope,station}
+   reply={...active,totals}
+   const response=await call('shift-summary?'+new URLSearchParams(active))
+   assert.equal(response.status,valid?200:503,JSON.stringify([station,totals]))
+   assert.deepEqual(await response.json(),valid?reply:{status:'unavailable'})
+  }
+  reply={...scope,workSessionId:id(19),totals:tokenTotals}
+  const stale=await call('shift-summary?'+new URLSearchParams(scope))
+  assert.equal(stale.status,503)
+  assert.deepEqual(await stale.json(),{status:'unavailable'})
+ })
+ assert.deepEqual(calls.map(x=>[x.p_command,x.p_session]),
+  Array(variants.length+1).fill(['shift-summary',scope.workSessionId]))
+})
+
+test('interrupted receipt and tile-photo reads recover separately without inventing a missing sale or image',async()=>{
+ const image={...scope,station:'merch',tileId:id(7)}
+ const jpeg='/9j/4AAA/9k='
+ const calls=[]
+ let raw
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  calls.push(args);return raw
+ }},async({call})=>{
+  const receiptRead=()=>call('receipt?'+new URLSearchParams(ref))
+  const photoRead=()=>call('tile-photo?'+new URLSearchParams(image))
+  for(const body of [null,[],{receipt:null},{closure:null},{receipt:[],closure:null},{receipt:null,closure:[]} ]){
+   raw=body
+   const response=await receiptRead()
+   assert.equal(response.status,503)
+   assert.deepEqual(await response.json(),{status:'unavailable'})
+  }
+  raw={receipt:null,closure:null}
+  const empty=await receiptRead()
+  assert.equal(empty.status,200)
+  assert.deepEqual(await empty.json(),{status:'absent'})
+  raw={receipt,closure:null}
+  const confirmed=await receiptRead()
+  assert.equal(confirmed.status,200)
+  assert.deepEqual(await confirmed.json(),{status:'found',receipt})
+  for(const value of [
+   [],{...image,jpeg:'a==='},{...image,jpeg:'a'.repeat(9)},
+   {...image,jpeg:Buffer.from('JPEG upload interrupted').toString('base64')},
+   {...image,jpeg:Buffer.from([255,216,255,1,2,3]).toString('base64')},
+   {...image,jpeg:Buffer.concat([Buffer.from([255,216,255]),Buffer.alloc(65532),Buffer.from([255,217])]).toString('base64')},
+  ]){
+   raw=value
+   const faulty=await photoRead()
+   assert.equal(faulty.status,503)
+   assert.deepEqual(await faulty.json(),{status:'unavailable'})
+  }
+  raw=null
+  assert.equal((await photoRead()).status,404)
+  raw={...image,jpeg}
+  const photo=await photoRead()
+  assert.equal(photo.status,200)
+  assert.equal(photo.headers.get('content-type'),'image/jpeg')
+  assert.deepEqual(Buffer.from(await photo.arrayBuffer()),Buffer.from(jpeg,'base64'))
+ })
+ assert.deepEqual(calls.map(x=>x.p_command),[...Array(8).fill('receipt'),...Array(8).fill('tile-photo')])
+})

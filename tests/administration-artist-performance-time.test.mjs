@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {bookingDraftDetails as draft,bookingCreationFee as creationFee,bookingFollowUpUpdate as followUp,bookingPerformanceTime as time} from '../lib/administration/booking-performance-time.ts'
+import {bookingDraftDetails as draft,bookingCreationFee as creationFee,bookingFollowUpUpdate as followUp,bookingNoteFields as notes,bookingPerformanceTime as time} from '../lib/administration/booking-performance-time.ts'
 
 test('artist performance time requires an explicit timezone and distinguishes repeated local hours',()=>{
  assert.equal(time(''),null)
@@ -55,4 +55,18 @@ test('draft edit and creation share the exact fee bound; an agency uses the cano
  assert.equal(draft(repeated),undefined)
  repeated.delete('performance_at')
  assert.equal(draft(repeated),undefined)
+})
+
+test('booking notes require single text values and cap each normalized note independently',()=>{
+ const form=new FormData()
+ assert.deepEqual(notes(form),{})
+ form.set('rider_notes','  '+ 'x'.repeat(5000)+'  ')
+ form.set('internal_notes','  Witness confirmed.  ')
+ assert.deepEqual(notes(form),{rider_notes:'x'.repeat(5000),internal_notes:'Witness confirmed.'})
+ form.set('rider_notes','x'.repeat(5001))
+ assert.equal(notes(form),null)
+ form.set('rider_notes',' ')
+ assert.deepEqual(notes(form),{rider_notes:null,internal_notes:'Witness confirmed.'})
+ form.append('internal_notes','Another note')
+ assert.equal(notes(form),null)
 })

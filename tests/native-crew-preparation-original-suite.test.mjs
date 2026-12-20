@@ -40,7 +40,7 @@ function fixture(opts={}){
   reads.push({table,params})
   if(table==='workplaces')return Response.json({event_id:event,is_active:opts.active??true})
   if(table==='responsible_assignments')return Response.json(opts.responsible===false?[]:[{workplace_id:workplace}])
-  if(table==='event_availability')return Response.json(opts.availability===false?people.slice(0,1):people)
+  if(table==='event_availability')return opts.availability==='read-error'?Response.json({message:'Fixture unavailable'},{status:503}):Response.json(opts.availability===false?people.slice(0,1):people)
   if(table==='shifts')return Response.json(opts.shifts===false?people.slice(0,1):people)
   if(table==='event_members'){
    if(fields==='event_id')return Response.json(opts.manager===false?[]:[{event_id:event}])
@@ -145,5 +145,54 @@ test('native personal instruction creation and event-wide briefing editing confi
   assert.equal(result.status,status)
   assert.equal(trouble.writes.length,+(status===409))
   if(status===409)assert.equal((await result.json()).code,'work_attachment_unconfirmed')
+ }
+})
+
+test('native briefing creation keeps event-wide text independent from workplace and personal recipient',async()=>{
+ const f=fixture()
+ const result=await submit(f,'createBriefing',{event_id:event,title:'  Doors from 18:00  ',body:'  Brief the entrance team  '})
+ assert.equal(result.status,200)
+ assert.equal((await result.json()).refresh,true)
+ assert.deepEqual(f.writes.map(w=>[w.table,w.method,w.data]),[
+  ['briefings','POST',{id:f.writes[0].data.id,event_id:event,workplace_id:null,
+   title:'Doors from 18:00',body:'Brief the entrance team',created_by:actor}],
+ ])
+ assert.match(f.writes[0].data.id,/^[a-f0-9-]{36}$/)
+ assert.deepEqual(f.reads.map(r=>r.table),['event_members','feature'])
+ assert.deepEqual(f.reads[1].params,{p_event:event,p_feature:'briefings',p_workplace:undefined})
+})
+
+test('native briefing leaves the draft unchanged after reassignment, a moved workplace or excess selected attachments',async()=>{
+ const fields={event_id:event,title:'Fixture briefing',body:'Crew arrival at 18:00'}
+ for(const [options,changes,tables] of [
+  [{manager:false},{},['event_members']],
+  [{},{event_id:key(10),workplace_id:workplace},['workplaces']],
+  [{},{photos:Array.from({length:7},(_,i)=>new File(['Fixture receipt'],String(i)+'.txt',{type:'text/plain'}))},[]],
+ ]){
+  const f=fixture(options)
+  const result=await submit(f,'createBriefing',{...fields,...changes})
+  assert.equal(result.status,422)
+  assert.equal((await result.json()).code,'action_failed')
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.reads.map(r=>r.table),tables)
+ }
+})
+
+test('native event-wide admin task does not need a workplace roster but still needs confirmed member availability',async()=>{
+ const fields={event_id:event,title:'Collect radio chargers',user_id:[recipient]}
+ const complete=fixture({role:'admin'})
+ const response=await submit(complete,'createTask',fields)
+ assert.equal(response.status,200)
+ assert.deepEqual(complete.writes,[{table:'upt_create_assigned_task',data:{
+  p_event:event,p_workplace:null,p_user:recipient,p_title:'Collect radio chargers',p_description:'',
+ }}])
+ assert.deepEqual(complete.reads.map(r=>r.table).sort(),['event_availability','event_members'])
+ for(const options of [{availability:'read-error'},{member:false}]){
+  const f=fixture({role:'admin',...options})
+  const rejected=await submit(f,'createTask',fields)
+  assert.equal(rejected.status,422)
+  assert.equal((await rejected.json()).code,'action_failed')
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.reads.map(r=>r.table).sort(),['event_availability','event_members'])
  }
 })
