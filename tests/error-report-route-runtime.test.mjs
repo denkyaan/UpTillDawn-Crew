@@ -181,6 +181,10 @@ test('unavailable scheduling does not undo a confirmed report or start it a seco
 
 for(const [title,options,query,status] of [
  ['invalid ID',{},'?id=wrong',400],
+ ['a missing selection',{},'',400],
+ ['an unset UUID',{},'?id=00000000-0000-0000-0000-000000000000',400],
+ ['two matching selections',{},'?id='+report+'&id='+report,400],
+ ['two different selections',{},'?id='+report+'&id='+unsought,400],
  ['an unavailable read',{read:{data:null,error:{message:'fixture error'}}},'?id='+report,503],
  ['a missing record',{read:{data:null,error:null}},'?id='+report,404],
  ['a different record',{read:{data:{id:unsought,status:'reported',updated_at:'2026-03-16T18:00:00Z'},error:null}},'?id='+report,503],
@@ -194,6 +198,11 @@ for(const [title,options,query,status] of [
   assert.equal(result.status,status)
   if(status===200)assert.equal((await result.json()).report.id,report)
   if(status!==400)assert.deepEqual(f.calls.at(-1),['filter','id',report])
+  else{
+   assert.equal(result.headers.get('cache-control'),'no-store')
+   assert.deepEqual(f.calls,[['upt_is_approved',undefined]])
+   assert.deepEqual(f.scheduled,[])
+  }
   assert.deepEqual(f.jobs,[])
  })
 }

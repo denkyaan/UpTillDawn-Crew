@@ -370,3 +370,47 @@ test('Native direct archive and legacy delete wording both require one confirmed
   assert.deepEqual(desk.sends,[['upt_archive_event',{p_event:event}]])
  }
 })
+
+test('Original and native event templates retain the draft when the editor submits ambiguous repeated controls',async()=>{
+ const template=id(76)
+ const start='2035-09-10T20:30:00+02:00',end='2035-09-11T03:00:00+02:00'
+ for(const [operation,fieldsToRepeat] of [
+  ['captureEventTemplate',{event_id:id(77),template_name:'Old draft',section_tasks:'off',section_briefing:'on'}],
+  ['applyEventTemplate',{template_id:id(77),name:'Old draft',start_at:end,end_at:start,venue:'Another venue',address:'Other address',event_workspace:'crew'}],
+ ]){
+  const selected='lib/actions/events.ts#'+operation
+  const fieldsForTemplate=()=>fields(operation==='captureEventTemplate'
+   ?{template_name:'Summer rehearsal',section_tasks:'on',section_briefing:'off'}
+   :{template_id:template,name:'Summer rehearsal',start_at:start,end_at:end,venue:'Theatre',address:'Side door',event_workspace:'administration'})
+  for(const [key,value] of Object.entries(fieldsToRepeat)){
+   const input=fieldsForTemplate()
+   input.append(key,value)
+   const original=fixture({receipt:ok(template),sync:ok({workplaces:0,items:0})})
+   globalThis[slot]=original
+   try{
+    assert.deepEqual(await actions[operation](input),{code:'event_template_invalid'},key)
+   }finally{delete globalThis[slot]}
+   assert.deepEqual(original.sends,[],key)
+   assert.deepEqual(original.effects,[],key)
+   const native=fixture({receipt:ok(template),sync:ok({workplaces:0,items:0})})
+   const body=new FormData()
+   body.set('_id',selected)
+   body.set('_args',JSON.stringify(encode([input],body)))
+   const response=await nativeCatalogActionResponse(new Request('https://fixture.invalid/api/migration/actions',{method:'POST',
+    headers:{origin:'https://fixture.invalid'},body}),native.db,selected)
+   assert.equal(response.status,200,key)
+   const reply=await response.json()
+   assert.equal(reply.refresh,false,key)
+   assert.deepEqual(decode(reply.value,new FormData()),{code:'event_template_invalid'},key)
+   assert.deepEqual(native.sends,[],key)
+   assert.equal([...input.getAll(key)].length,2)
+  }
+  const corrected=Object.fromEntries(fieldsForTemplate())
+  const fresh=fixture({receipt:ok(template),sync:ok({workplaces:0,items:0})})
+  const [response,payload]=await runNativeCatalog(selected,corrected,fresh.db)
+  assert.equal(response.status,200)
+  assert.equal(payload.refresh,true)
+  assert.deepEqual(decode(payload.value,new FormData()),{saved:true})
+  assert.equal(fresh.sends.length,operation==='captureEventTemplate'?1:2)
+ }
+})

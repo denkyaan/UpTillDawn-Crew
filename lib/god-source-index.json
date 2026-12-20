@@ -1027,7 +1027,7 @@
 {"file":"app/api/diagnostics/cloudmersive-ocr/route.ts","line":15,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/edit-assistant/route.ts","line":105,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/error-reports/route.ts","line":44,"kind":"functie","label":"GET","handler":"GET"},
-{"file":"app/api/error-reports/route.ts","line":70,"kind":"functie","label":"POST","handler":"POST"},
+{"file":"app/api/error-reports/route.ts","line":73,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/facebook-event/route.ts","line":10,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/geocode/autocomplete/route.ts","line":16,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/god/automation-rules/route.ts","line":5,"kind":"functie","label":"GET","handler":"GET"},

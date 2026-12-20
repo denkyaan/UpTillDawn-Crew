@@ -731,3 +731,32 @@ test('catalogue corrections never save the first conflicting capacity or stringi
   ])
  }
 })
+
+test('template capture, apply and event copy do not start a copy for ambiguous selection or calendar controls',async()=>{
+ for(const [name,fields,rpc,args] of cases.filter(([name])=>['captureEventTemplate','applyEventTemplate','duplicateEvent'].some(op=>name.endsWith('#'+op)))){
+  const key=id(name),controls=Object.keys(fields)
+  if(name.endsWith('#captureEventTemplate'))controls.push('section_checklists')
+  for(const field of controls)for(const mode of ['file','duplicate']){
+   const form=fd(fields)
+   if(mode==='file')form.set(field,new File(['local notes'],'notes.txt'))
+   else{
+    if(!form.has(field))form.set(field,'on')
+    form.append(field,'other selection')
+   }
+   const f=fixture()
+   const result=await nativeCatalogActionResponse(post(key,{}, {args:[form]}),f.db,key)
+   assert.equal(result.status,200,name+' '+field+' '+mode)
+   const payload=await result.json()
+   assert.equal(payload.refresh,false)
+   const decoded=decode(payload.value,new FormData())
+   assert.ok(['event_template_invalid','event_template_dates','event_template_sections','event_edit_invalid','event_edit_dates'].includes(decoded.code))
+   assert.deepEqual(f.calls.filter(([name])=>name===rpc||name==='upt_sync_workplace_catalog_to_event'),[])
+  }
+  const f=fixture()
+  const accepted=await nativeCatalogActionResponse(post(key,fields),f.db,key)
+  assert.equal(accepted.status,200)
+  assert.equal((await accepted.json()).refresh,true)
+  assert.deepEqual(f.calls.filter(([name])=>name===rpc),[[rpc,args]])
+  assert.equal(f.calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event').length,name.endsWith('#applyEventTemplate')?1:0)
+ }
+})

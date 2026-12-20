@@ -50,8 +50,11 @@ export async function GET(request:Request){
   const approved=await signedReadAccess(()=>s.rpc('upt_is_approved'),request.signal)
   if(approved==='unavailable')return privateStatus(SIGNED_ACCESS_UNAVAILABLE,503)
   if(approved!=='active')return privateStatus('Aanmelden vereist.',401)
-  const id=new URL(request.url).searchParams.get('id')
-  if(!id||!z.string().uuid().safeParse(id).success)return Response.json({error:'Ongeldig foutrapport.'},{status:400})
+  const selectedIds=new URL(request.url).searchParams.getAll('id')
+  const [id]=selectedIds
+  if(selectedIds.length!==1||id==='00000000-0000-0000-0000-000000000000'||!z.string().uuid().safeParse(id).success){
+    return privateStatus('Ongeldig foutrapport.',400)
+  }
 
   const lookup=await confirmedErrorReportRead(signal=>{
     const query=s.from('user_error_reports')

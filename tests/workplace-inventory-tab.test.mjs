@@ -30,7 +30,7 @@ test('inventory stays workplace scoped while operational checklists live in brie
   assert.ok(!workplaces.includes('OperationalChecklistPanel'))
   assert.ok(briefing.includes('OperationalChecklistPanel'))
   assert.ok(briefing.includes("kinds={['opening','closing','safety','custom']}"))
-  assert.ok(briefing.includes('const checklistOptions=manager?workplaces.map'))
+  assert.ok(briefing.includes('const checklistOptions=manager&&!scopeReadError?workplaces.map'))
   assert.ok(briefing.includes('workplaceOptions={checklistOptions}'))
   assert.ok(documents.includes("query=query.eq('workplace_id',workplaceId)"))
   assert.ok(documents.includes('createInventoryTextEntry'))

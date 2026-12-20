@@ -83,6 +83,10 @@ function capacity(fd:FormData){
 }
 const optional=(fd:FormData,key:string,max:number)=>
  String(checklistFormText(fd,key)||"").trim().slice(0,max)||undefined
+function validateEventControls(fd:FormData,keys:readonly string[],error:()=>Error){
+ try{for(const key of keys)checklistFormText(fd,key)}
+ catch{throw error()}
+}
 export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Command{
  switch(id){
   case "lib/actions/workplace-catalog.ts#createCatalogWorkplace":
@@ -117,10 +121,17 @@ export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Com
     p_is_active:checklistFormCheckbox(fd,"is_active")
    }}
   case "lib/actions/events.ts#captureEventTemplate":
+   validateEventControls(fd,["event_id","template_name"],()=>new EventTemplateFormError("event_template_invalid"))
+   validateEventControls(fd,["section_workplaces","section_briefing","section_tasks","section_checklists","section_inventory"],
+    ()=>new EventTemplateFormError("event_template_sections"))
    return {rpc:"upt_capture_event_template",args:parseTemplateCapture(fd)}
   case "lib/actions/events.ts#applyEventTemplate":
+   validateEventControls(fd,["template_id","name","venue","address"],()=>new EventTemplateFormError("event_template_invalid"))
+   validateEventControls(fd,["start_at","end_at"],()=>new EventTemplateFormError("event_template_dates"))
    return {rpc:"upt_apply_event_template_v2",post:"sync-created",args:parseTemplateApply(fd)}
   case "lib/actions/uptilldawn.ts#duplicateEvent":
+   validateEventControls(fd,["event_id","name"],()=>new EventCreateFormError("event_edit_invalid"))
+   validateEventControls(fd,["start_at","end_at"],()=>new EventCreateFormError("event_edit_dates"))
    return {rpc:"upt_duplicate_event",args:parseEventDuplicate(fd)}
   case "lib/actions/uptilldawn.ts#archiveEvent":
   case "lib/actions/uptilldawn.ts#deleteEvent":
