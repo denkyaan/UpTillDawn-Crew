@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeResponsibleWorkplaceMembers,observeShiftCandidates,observeShiftChangeLists} from '../lib/crew/planning-staffing-read.ts'
+import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeWorkplacePlanningResult,observeOwnWorkplaceAssignments,observeResponsibleWorkplaceMembers,observeShiftCandidates,observeShiftChangeLists} from '../lib/crew/planning-staffing-read.ts'
 
 const shift={id:'shift',event_id:'event',workplace_id:'post',user_id:'person',role_name:'Bar',
  status:'scheduled',response_status:'accepted',scheduled_start:'2026-12-17T17:00:00Z',scheduled_end:'2026-12-18T02:00:00Z'}
@@ -171,4 +171,31 @@ test('a stalled shift workflow read aborts only itself and never retries or disp
  release(reply([knownOpenShift]))
  await new Promise(setImmediate)
  assert.equal(attempts,1)
+})
+
+
+test('a stalled detailed roster read aborts after one attempt without discarding confirmed data',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let signal,release,attempts=0
+ const pending=observeWorkplacePlanningResult(()=>({
+  retry(enabled){assert.equal(enabled,false);attempts++;return this},
+  abortSignal(current){
+   signal=current
+   return new Promise(resolve=>{release=resolve})
+  },
+ }),250)
+ const sibling=observeWorkplacePlanningResult(()=>Promise.resolve(reply([assignment])),250)
+ assert.deepEqual(await sibling,reply([assignment]))
+ t.mock.timers.tick(250)
+ const result=await pending
+ assert.equal(result.data,null)
+ assert.ok(result.error instanceof Error)
+ assert.equal(signal.aborted,true)
+ release(reply([shift]))
+ await new Promise(setImmediate)
+ assert.equal(attempts,1)
+ assert.deepEqual(await observeWorkplacePlanningResult(()=>Promise.resolve(reply([]))),reply([]))
+ const failed=await observeWorkplacePlanningResult(()=>Promise.reject(new Error('fixture outage')))
+ assert.equal(failed.data,null)
+ assert.match(failed.error.message,/fixture outage/)
 })

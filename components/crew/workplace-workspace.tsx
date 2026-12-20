@@ -1,4 +1,4 @@
-import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeOwnWorkplaceAssignments,observeResponsibleWorkplaceMembers,observeShiftCandidates,observeShiftChangeLists} from '@/lib/crew/planning-staffing-read'
+import {confirmedPlanningShifts,confirmedPlanningResponsibilities,observeWorkplacePlanningResult,observeOwnWorkplaceAssignments,observeResponsibleWorkplaceMembers,observeShiftCandidates,observeShiftChangeLists} from '@/lib/crew/planning-staffing-read'
 import {ownWorkplaceRetryCopy} from '@/lib/crew/own-workplace-read-state'
 import {confirmedOperationalProfiles} from '@/lib/crew/operational-profile-read'
 import {confirmedInactiveWorkplaces} from '@/lib/crew/inactive-workplace-read'
@@ -100,9 +100,9 @@ function WorkplaceEditor({workplace,messages}:{workplace:WorkplaceRecord;message
 
 
 
-function workplaceScopeUnavailable(locale:keyof typeof ownWorkplaceRetryCopy){
+function workplaceScopeUnavailable(locale:keyof typeof ownWorkplaceRetryCopy,own=true){
  return <main className="space-y-3 p-4 md:p-8" data-workplace-own-scope-recovery>
-  <p role="status">{ownWorkplaceRetryCopy[locale][0]}</p>
+  <p role="status">{own?ownWorkplaceRetryCopy[locale][0]:staffingReadFailureCopy[locale]}</p>
   <a href="" className="inline-flex rounded-lg border px-3 py-2 text-sm font-semibold">{ownWorkplaceRetryCopy[locale][1]}</a>
  </main>
 }
@@ -166,14 +166,14 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
       artistResult,
       inactiveRows,
     ]=await Promise.all([
-      s.from('events').select('id,name,start_at,end_at').neq('status','archived').order('start_at'),
+      observeWorkplacePlanningResult(()=>s.from('events').select('id,name,start_at,end_at').neq('status','archived').order('start_at')),
       withRequestDeadline(3500,signal=>s.from('workplace_catalog').select('id,name').eq('is_active',true)
         .order('sort_order').order('name').retry(false).abortSignal(signal)).catch(()=>null),
-      s.from('workplaces').select(managementFields).eq('is_active',true).order('sort_order'),
-      s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').neq('status','cancelled').neq('response_status','declined').order('scheduled_start'),
+      observeWorkplacePlanningResult(()=>s.from('workplaces').select(managementFields).eq('is_active',true).order('sort_order')),
+      observeWorkplacePlanningResult(()=>s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').neq('status','cancelled').neq('response_status','declined').order('scheduled_start')),
       withRequestDeadline(3500,signal=>s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,role')
         .eq('approved',true).order('full_name').retry(false).abortSignal(signal)).catch(()=>null),
-      s.from('responsible_assignments').select('workplace_id,user_id'),
+      observeWorkplacePlanningResult(()=>s.from('responsible_assignments').select('workplace_id,user_id')),
       withRequestDeadline(3500,signal=>s.from('event_availability').select('event_id,user_id,response,setup_available,breakdown_available')
         .or('response.eq.can,setup_available.eq.true,breakdown_available.eq.true').retry(false).abortSignal(signal)).catch(()=>null),
       withRequestDeadline(3500,signal=>s.from('event_guestlist_entries').select('id,event_id,name')
@@ -182,8 +182,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
         .eq('is_active',false).neq('events.status','archived').order('sort_order').order('id')
         .retry(false).abortSignal(signal)).catch(()=>null),
     ])
-    if(eventRowsError)throw new Error('Evenementen konden niet worden geladen: '+eventRowsError.message)
-    if(workplaceRowsError)throw new Error('Werkplaatsen konden niet worden geladen: '+workplaceRowsError.message)
+    if(eventRowsError||workplaceRowsError||!Array.isArray(eventRows)||!Array.isArray(workplaceRows))
+      return workplaceScopeUnavailable(locale,false)
     events=(eventRows||[]).map(event=>({id:event.id,name:event.name}))
     catalogWorkplaces=confirmedWorkplaceCatalog(catalogResult)
     const adminEventById=new Map((eventRows||[]).map(event=>[event.id,{name:event.name,start_at:event.start_at,end_at:event.end_at}]))
@@ -282,11 +282,11 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     }
 
     const [{data:eventRows,error:eventRowsError},{data:workplaceRows,error:workplaceRowsError}]=await Promise.all([
-      s.from('events').select('id,name,start_at,end_at').in('id',eventIds).neq('status','archived').order('start_at'),
-      s.from('workplaces').select('id,event_id,name,description,sort_order,is_active,minimum_staff,target_staff,maximum_staff,default_shift_start,default_shift_end').in('id',workplaceIds).order('sort_order'),
+      observeWorkplacePlanningResult(()=>s.from('events').select('id,name,start_at,end_at').in('id',eventIds).neq('status','archived').order('start_at')),
+      observeWorkplacePlanningResult(()=>s.from('workplaces').select('id,event_id,name,description,sort_order,is_active,minimum_staff,target_staff,maximum_staff,default_shift_start,default_shift_end').in('id',workplaceIds).order('sort_order')),
     ])
-    if(eventRowsError)throw new Error('Evenementen konden niet worden geladen: '+eventRowsError.message)
-    if(workplaceRowsError)throw new Error('Werkplaatsen konden niet worden geladen: '+workplaceRowsError.message)
+    if(eventRowsError||workplaceRowsError||!Array.isArray(eventRows)||!Array.isArray(workplaceRows))
+      return workplaceScopeUnavailable(locale,false)
     const nowMs=Date.parse(requestNow)
     const futureShiftEventIds=new Set((ownShifts||[]).filter(shift=>Date.parse(shift.scheduled_end)>=nowMs).map(shift=>shift.event_id))
     const responsibleEventIds=new Set((ownResponsible||[]).map(row=>row.event_id))
@@ -308,8 +308,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
 
     if(isResponsible){
       const [{data:shiftRows,error:shiftRowsError},{data:responsibleRows,error:responsibleRowsError}]=await Promise.all([
-        s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').in('workplace_id',workplaceIds).neq('status','cancelled').neq('response_status','declined').order('scheduled_start'),
-        s.from('responsible_assignments').select('event_id,workplace_id,user_id').in('workplace_id',workplaceIds),
+        observeWorkplacePlanningResult(()=>s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').in('workplace_id',workplaceIds).neq('status','cancelled').neq('response_status','declined').order('scheduled_start')),
+        observeWorkplacePlanningResult(()=>s.from('responsible_assignments').select('event_id,workplace_id,user_id').in('workplace_id',workplaceIds)),
       ])
       const verifiedShifts=confirmedPlanningShifts(shiftRows,shiftRowsError)
       shiftsLoaded=verifiedShifts!==null
@@ -366,8 +366,8 @@ export async function WorkplaceWorkspace({searchParams,workspace="crew"}:{search
     }
     if(isStaff){
       const [{data:shiftRows,error:shiftRowsError},{data:profileRow}]=await Promise.all([
-        s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').eq('user_id',user.id).in('workplace_id',workplaceIds).neq('status','cancelled').order('scheduled_start'),
-        s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,role').eq('id',user.id).single(),
+        observeWorkplacePlanningResult(()=>s.from('shifts').select('id,event_id,workplace_id,user_id,role_name,shift_kind,status,response_status,response_reason,confirmed_at,scheduled_start,scheduled_end,overlap_allowed').eq('user_id',user.id).in('workplace_id',workplaceIds).neq('status','cancelled').order('scheduled_start')),
+        observeWorkplacePlanningResult(()=>s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name,role').eq('id',user.id).single()),
       ])
       const verifiedShifts=confirmedPlanningShifts(shiftRows,shiftRowsError,user.id)
       shiftsLoaded=verifiedShifts!==null

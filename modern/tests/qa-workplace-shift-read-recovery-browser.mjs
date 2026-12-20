@@ -48,6 +48,10 @@ const copy={
  en:['Scheduling warning','Try again','Some staffing information could not be loaded.'],
  de:['Hinweis zum Dienstplan','Erneut versuchen','Einige Besetzungsdaten konnten nicht geladen werden.'],
 }
+const staffingStallOnly=process.env.UPT_WORKPLACE_STAFFING_STALL_ONLY==='1'
+const staffingStallBefore=process.env.UPT_WORKPLACE_STAFFING_STALL_BEFORE==='1'
+const staffingStallLocale=process.env.UPT_WORKPLACE_STAFFING_STALL_LOCALE
+assert.ok(staffingStallLocale===undefined||Object.hasOwn(copy,staffingStallLocale))
 const memberOnly=process.env.UPT_WORKPLACE_MEMBER_READ_ONLY==='1'
 const memberBefore=process.env.UPT_WORKPLACE_MEMBER_READ_BEFORE==='1'
 const siblingPost='635fed14-00f9-4add-ae55-000000000011'
@@ -76,7 +80,8 @@ const decisionLabels={
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,[title,retry,staffingWarning]] of Object.entries(copy))for(const mobile of [false,true]){
- if((scopeBefore||memberBefore||changeListsBefore)&&(locale!=='nl'||mobile))continue
+ if(staffingStallOnly&&staffingStallLocale&&locale!==staffingStallLocale)continue
+ if((scopeBefore||memberBefore||changeListsBefore||staffingStallBefore)&&(locale!=='nl'||mobile))continue
  const ctx=await browser.newContext({locale,timezoneId:mobile?'America/New_York':'Pacific/Honolulu',serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
  try{
   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
@@ -84,6 +89,8 @@ try{
   const candidateReads=[]
   let dependentReads=0, contextReads=0
   let stage='',isAdmin=decisionOnly,isResponsible=false,healthyResponsible=false,writes=0
+  let heldStaffing=0,releaseStaffing
+  const staffingGate=new Promise(resolve=>{releaseStaffing=resolve})
   const memberReads=[]
  const releaseMember=new Set()
  let observed=0,decisionScenario='stale',decisionMutation=null,releaseSwap
@@ -141,6 +148,10 @@ try{
     return r.fulfill({status:200,json:null,headers})
    if(stage==='incomplete-own-scope'&&key==='shifts'&&!detailShift&&!loc.searchParams.get('select')?.includes('work_sessions'))
     return r.fulfill({status:200,json:[{...shift,workplace_id:null}],headers})
+   if(staffingStallOnly&&(stage==='stall-detail-shifts'&&detailShift||stage==='stall-assignment-coverage'&&coverageAssignment)){
+    heldStaffing++;await staffingGate
+    return r.fulfill({status:200,json:detailShift?[historicalShift]:[responsible],headers}).catch(()=>{})
+   }
    if(stage===key||stage==='shift-error'&&detailShift||stage==='assignment-error'&&coverageAssignment)
     return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
    if(stage==='null-shift-row'&&detailShift)return r.fulfill({status:200,json:[null],headers})
@@ -185,6 +196,47 @@ try{
   const shiftHours=async()=>{
    const rows=await page.locator('article').filter({hasText:'Fixture shift'}).allTextContents()
    return new Set(rows.flatMap(text=>[...text.matchAll(/\b(\d{2}):00:00\b/g)].map(([,hour])=>hour)))
+  }
+
+  if(staffingStallOnly){
+   const staffing=page.locator('[data-workplace-staffing-load-failure]')
+   const card=page.locator('#workplace-'+postId)
+   const monitor=page.locator('[data-workplace-capacity]')
+   const scopes=staffingStallBefore?['admin']:['admin','responsible_lead','staff','administration']
+   try{
+    for(const role of scopes){
+     isAdmin=role==='admin'||role==='administration'
+     isResponsible=role==='responsible_lead'
+     healthyResponsible=role!=='staff'
+     stage=role==='responsible_lead'?'stall-assignment-coverage':'stall-detail-shifts'
+     const destination=role==='administration'?origin+'/portals/administration/modules/workplaces'+new URL(url).search:url
+     const requests=heldStaffing
+     await page.goto(destination,{waitUntil:'domcontentloaded'})
+     await page.waitForFunction(()=>location.pathname.includes('workplaces'))
+     if(staffingStallBefore){
+      assert.equal(await staffing.waitFor({timeout:4300}).then(()=>true).catch(()=>false),false)
+      assert.equal(heldStaffing,requests+1)
+      console.log('REPRO a stalled detailed roster read prevents the same-page recovery')
+      break
+     }
+     await staffing.getByRole('status').getByText(staffingWarning,{exact:true}).waitFor()
+     await card.getByText(work.name,{exact:true}).waitFor()
+     if(role==='responsible_lead'){
+      // Shift count is independently verified; only lead coverage is unknown.
+      await monitor.waitFor()
+      assert.equal(await card.locator('[data-workplace-responsible-coverage]').count(),0)
+     }else assert.equal(await monitor.count(),0)
+     assert.equal(heldStaffing,requests+1)
+     stage=''
+     await staffing.getByRole('link',{name:retry,exact:true}).click()
+     await card.getByText('Historical fixture shift',{exact:false}).first().waitFor()
+     assert.equal(await staffing.count(),0)
+     assert.equal(page.url(),destination)
+     assert.equal(writes,0)
+     console.log('PASS stalled roster, no mistaken staffing totals and same-route recovery',role,locale,mobile?'mobile':'desktop')
+    }
+   }finally{releaseStaffing()}
+   continue
   }
 
   if(changeListsOnly){

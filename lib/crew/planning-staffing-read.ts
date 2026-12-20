@@ -1,4 +1,4 @@
-import {withRequestDeadline} from '../request-deadline.ts'
+import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from '../request-deadline.ts'
 import {confirmedOwnWorkplaceRows} from './own-workplace-read-state.ts'
 
 const identifier=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0
@@ -37,6 +37,11 @@ export function confirmedPlanningResponsibilities<T>(data:T[]|null,error:unknown
 }
 
 type CandidateReply<T>={data:T[]|null;error:unknown}
+/** Preserve complete independent results even when a roster query stalls. */
+export function observeWorkplacePlanningResult<T>(load:()=>CancellableQuery<T>,timeoutMs=3500){
+ return withRequestDeadline(timeoutMs,signal=>requestQueryOnce(load(),signal))
+  .catch((error:unknown)=>({data:null,error}))
+}
 /** An unconfirmed scope is not an empty set of assignments. Abort the
  * sibling read as soon as either independently authorized result cannot
  * confirm its scope, and do not load any dependent roster data. */
