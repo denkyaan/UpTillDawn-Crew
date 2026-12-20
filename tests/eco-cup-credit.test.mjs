@@ -33,3 +33,15 @@ test('example deduction is capped to one manual mark per drink',()=>{
  assert.deepEqual(previewEcoCupCredit({...input,marked:0}),{applied:0,removed:0,creditCents:0,creditHalfUnits:0,remainingCupHalfUnits:3})
  assert.equal(previewEcoCupCredit({...input,allowHalf:false}),null)
 })
+
+test('a bulk bar basket can account for 1000 cups but must never add another deposit past the count limit',()=>{
+ const drinks=[{id:'cola',kind:'drink'},{id:'water',kind:'drink',requiresCup:true},{id:'glass-bottle',kind:'drink',requiresCup:false}]
+ for(const [additional,deposit] of [[1,true],[2,false]]){
+  const basket=[{productId:'cola',quantity:999},{productId:'water',quantity:additional},{productId:'glass-bottle',quantity:10}]
+  const counts=reconcileBarCups(drinks,basket,997)
+  if(!deposit){assert.equal(counts,null);continue}
+  assert.deepEqual(counts,{drinksRequiringCup:1000,chargedCups:997,removedCups:0})
+  assert.deepEqual(previewEcoCupCredit({cupCents:150,voucherCents:300,allowHalf:true,eligibleDrinks:counts.drinksRequiringCup,marked:counts.chargedCups}),
+   {applied:997,removed:0,creditCents:149550,creditHalfUnits:997,remainingCupHalfUnits:3})
+ }
+})

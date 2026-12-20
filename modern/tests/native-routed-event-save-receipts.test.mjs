@@ -1782,3 +1782,146 @@ test('Main event enrollment validates all selected crew before one exact members
   }
  }
 })
+
+test('Main creates an artist enquiry only after confirming its selected event, agency and exact booking',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const action='app/(app)/portals/administration/modules/artists/new/page.tsx#createBooking'
+ const artists='/portals/administration/modules/artists'
+ for(const [workspaceName,context] of [
+  ['office',{}],['office agreement',{contract_context:'1'}],['admin list',{admin_artist_register:'admin'}],
+  ['admin agreement',{admin_artist_register:'admin',contract_context:'1'}],['event command',{admin_artist_event:event}],
+ ]){
+  const valid={event_id:event,artist_name:' Fictieve artiest ',agency_contact_id:other,rider_notes:' Water ',
+   internal_notes:' Achteringang ',fee_amount:'0.00',performance_at:'2037-01-02T18:45:00.123456+01:00',...context}
+  for(const [mode,edits] of [
+   ['exact',{}],['no optional details',{agency_contact_id:'',rider_notes:'',internal_notes:'',fee_amount:'',performance_at:''}],
+   ['invalid fields',{fee_amount:'1.234'}],['invalid fields',{performance_at:'2037-02-29T18:45:00+01:00'}],
+   ['invalid event',{eventRead:'missing'}],['invalid event',{eventRead:'wrong'}],['invalid event',{eventRead:'unavailable'}],
+   ['invalid agency',{agencyRead:'wrong'}],['invalid agency',{agencyRead:'customer'}],['invalid agency',{agencyRead:'unavailable'}],
+   ['confirmed shared contact',{agencyRead:'both'}],
+   ['rejected write',{write:'rejected'}],['unconfirmed write',{write:'missing'}],['unconfirmed write',{write:'wrong'}],
+   ['unconfirmed write',{write:'unavailable'}],
+   ...Object.keys(valid).map(field=>['duplicate control',{duplicate:field}]),
+  ]){
+   const fields={...valid,...edits},ops=[]
+   let saved
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([{id:actor,role:'admin',effective_role:'admin',
+     approved:true,account_blocked:false,is_owner:false}])
+    if(name==='upt_is_admin')return Response.json(true)
+    ops.push(req.method+' '+name)
+    if(name==='events'){
+     assert.equal(req.method,'GET')
+     assert.equal(url.searchParams.get('id'),'eq.'+event)
+     if(edits.eventRead==='unavailable')return Response.json({code:'57014'},{status:400})
+     return Response.json(edits.eventRead==='missing'?[]:[{id:edits.eventRead==='wrong'?workplace:event}])
+    }
+    if(name==='admin_counterparties'){
+     assert.equal(req.method,'GET')
+     assert.equal(url.searchParams.get('id'),'eq.'+other)
+     if(edits.agencyRead==='unavailable')return Response.json({code:'57014'},{status:400})
+     return Response.json([{id:edits.agencyRead==='wrong'?workplace:other,
+      kind:edits.agencyRead==='customer'?'customer':edits.agencyRead==='both'?'both':'supplier'}])
+    }
+    assert.equal(name,'admin_artist_bookings')
+    assert.equal(req.method,'POST')
+    assert.equal(url.searchParams.get('select'),'id')
+    saved=await req.json()
+    assert.match(saved.id,/^[a-f0-9-]{36}$/)
+    assert.deepEqual(saved,{id:saved.id,artist_name:'Fictieve artiest',event_id:event,
+     agency_contact_id:fields.agency_contact_id||null,rider_notes:fields.rider_notes.trim()||null,
+     internal_notes:fields.internal_notes.trim()||null,fee_amount:fields.fee_amount===''?null:0,
+     performance_at:fields.performance_at?'2037-01-02T17:45:00.123456Z':null,status:'enquiry',currency:'EUR'})
+    if(edits.write==='rejected'||edits.write==='unavailable')
+     return Response.json({code:edits.write==='rejected'?'23514':'57014'},{status:400})
+    return Response.json(edits.write==='missing'?null:{id:edits.write==='wrong'?workplace:saved.id})
+   }
+   const fd=new FormData(),body=new FormData()
+   for(const k of Object.keys(valid))fd.set(k,fields[k])
+   if(edits.duplicate)fd.append(edits.duplicate,key(55))
+   body.set('_id',action);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':action},body}),{},env)
+   const result=await res.json(),label=workspaceName+' '+mode+' '+JSON.stringify(edits)+' '+JSON.stringify(result)
+   const ok=['exact','no optional details','confirmed shared contact'].includes(mode)
+   const enteredReads=mode!=='invalid fields'&&mode!=='duplicate control'
+   assert.equal(res.status,ok?200:mode==='unconfirmed write'?409:422,label)
+   const link=()=>context.admin_artist_event||context.admin_artist_register&&context.contract_context?
+    '/events/'+event+'/command?artists=agreement&booking='+saved.id:
+    context.admin_artist_register?'/admin/management/artists':
+    context.contract_context?artists+'/'+saved.id+'/agreement':artists
+   assert.equal(result.redirect,ok?link():undefined,label)
+   assert.deepEqual(ops,[
+    ...(enteredReads?['GET events']:[]),
+    ...(enteredReads&&mode!=='invalid event'&&fields.agency_contact_id?['GET admin_counterparties']:[]),
+    ...(ok||edits.write?['POST admin_artist_bookings']:[]),
+   ],label)
+  }
+ }
+})
+
+test('Main event planner keeps shift and workplace responsibility changes tied to the selected crew',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const name of ['assignAvailableCrewShift','assignResponsible','demoteResponsibleToStaff']){
+  const shift=name==='assignAvailableCrewShift', action='lib/actions/uptilldawn.ts#'+name
+  const rpc=shift?'upt_assign_available_crew_shift':'upt_admin_set_responsible_assignment'
+  const fields={workplace_id:workplace,user_id:other,...(shift?{event_id:event,start,end,role_name:'Inkom',shift_kind:'setup',overlap_allowed:'off'}:{})}
+  for(const [mode,status,overrides,field] of [
+   ['saved',200],['unconfirmed',409],['transport interruption',409],['rejected',422],
+   ...(shift?[
+    ['saved',200,{shift_kind:'breakdown',overlap_allowed:'on'}],['defaults',200],
+    ['invalid date order',422,{start:end}],['invalid shift phase',422,{shift_kind:'unknown'}],
+    ['capacity',422],['unconfirmed zero id',409],
+   ]:[['overlap conflict',422]]),
+   ...Object.keys(fields).flatMap(control=>[['duplicate control',422,{},control],['file control',422,{},control]]),
+  ]){
+   const values={...fields,...overrides},writes=[]
+   if(mode==='defaults')for(const k of ['role_name','shift_kind','overlap_allowed'])delete values[k]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const endpoint=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(endpoint==='upt_current_session_context')return Response.json([{id:actor,role:'admin',effective_role:'admin',
+     approved:true,account_blocked:false,is_owner:false}])
+    if(endpoint==='upt_is_admin')return Response.json(true)
+    assert.equal(endpoint,rpc)
+    assert.equal(req.method,'POST')
+    writes.push(await req.json())
+    if(mode==='rejected')return Response.json({code:'22023'},{status:400})
+    if(mode==='transport interruption')return Response.json({code:'57014'},{status:400})
+    if(mode==='overlap conflict')return Response.json({code:'P0001',message:'Deze persoon is al verantwoordelijk op een andere werkplek'},{status:400})
+    if(mode==='capacity')return Response.json({code:'P0001',message:'Maximumbezetting van deze werkplek wordt overschreden.'},{status:400})
+    if(mode==='unconfirmed zero id')return Response.json('00000000-0000-0000-0000-000000000000')
+    if(mode==='unconfirmed')return Response.json({fixture:'not a confirmation'})
+    return Response.json(shift?key(56):null)
+   }
+   const fd=new FormData(),body=new FormData()
+   for(const [k,v] of Object.entries(values))fd.set(k,v)
+   if(mode==='duplicate control')fd.append(field,'Conflicting choice')
+   if(mode==='file control')fd.set(field,new File(['fixture'],'selection.txt'))
+   body.set('_id',action);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':action},body}),{},env)
+   const result=await res.json(),label=name+' '+mode+' '+(field??'')+' '+JSON.stringify(result)
+   assert.equal(res.status,status,label)
+   assert.equal(result.redirect,undefined,label)
+   assert.equal(result.refresh===true,status===200,label)
+   if(status===409)assert.equal(result.code,shift?'shift_plan_unconfirmed':'responsible_assignment_unknown',label)
+   if(mode==='overlap conflict')assert.equal(result.code,'responsible_assignment_conflict',label)
+   if(mode==='capacity')assert.equal(result.code,'workplace_capacity_exceeded',label)
+   if(field||mode.startsWith('invalid'))assert.deepEqual(writes,[],label)
+   else assert.deepEqual(writes,[shift?{p_event:event,p_workplace:workplace,p_user:other,p_role_name:values.role_name??'Personeel',
+    p_start:start,p_end:end,p_overlap_allowed:values.overlap_allowed==='on',p_shift_kind:values.shift_kind??'event'}:
+    {p_workplace:workplace,p_user:other,p_assign:name==='assignResponsible'}],label)
+  }
+ }
+})

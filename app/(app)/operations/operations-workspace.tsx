@@ -18,6 +18,15 @@ import { ShiftHandoverPanel, type HandoverCandidate, type HandoverScope, type Ha
 
 export type OperationsSearch=Promise<{event?:string;workplace?:string;user?:string;focus?:string;handover?:string}>
 
+function observeTimeSummary<T>(receipt:{data:T[]|null;error:unknown}|null,valid:(row:T)=>boolean){
+  if(receipt?.error!==null||!Array.isArray(receipt.data)||receipt.data.length>1)return {verified:false,row:null}
+  const [row]=receipt.data
+  if(receipt.data.length===1&&(!row||!valid(row)))return {verified:false,row:null}
+  return {verified:true,row:row??null}
+}
+
+const isElapsedSeconds=(value:number)=>Number.isSafeInteger(value)&&value>=0
+
 export async function OperationsWorkspace({searchParams,workspace='crew'}:{searchParams?:OperationsSearch;workspace?:OperationsWorkspaceKind}){
   const params=searchParams?await searchParams:{}
   const current=await getCurrentUser()
@@ -51,7 +60,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     readWork(signal=>s.from('events').select('*')
       .lte('start_at',windowEnd).gte('end_at',windowStart)
       .neq('status','archived').order('start_at').retry(false).abortSignal(signal)),
-    readWork(signal=>s.from('work_sessions').select('*')
+    isAdmin?{data:null,error:null}:readWork(signal=>s.from('work_sessions').select('*')
       .eq('user_id',current.id).is('ended_at',null).retry(false).abortSignal(signal).maybeSingle()),
   ])
   if(eventRead?.error!==null||!Array.isArray(eventRead.data)||!session||session.error!==null||!isOpenWorkSessionReceipt(session.data,current.id))
@@ -395,9 +404,14 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     de:'Einige Personaldaten konnten nicht geladen werden. Versuche es erneut, bevor du eine unbekannte Person beurteilst.',
   }[locale]
 
-  const summary=await summaryRead
-  const summariesUnavailable=Boolean((summaryRead&&(!summary||summary.error))||
-    (isDriverSession&&(!driverSummary||driverSummary.error)))
+  const workTime=observeTimeSummary(await summaryRead,row=>row.work_session_id===workSessionId&&
+    typeof row.active_break==='boolean'&&[
+      row.gross_seconds,row.break_seconds,row.break_allowance_seconds,row.regular_break_seconds,
+      row.excess_break_seconds,row.break_balance_seconds,row.net_payable_seconds,
+    ].every(isElapsedSeconds))
+  const driverTime=observeTimeSummary(driverSummary,row=>isElapsedSeconds(row.event_seconds)&&
+    isElapsedSeconds(row.driving_seconds)&&Number.isFinite(row.total_km)&&row.total_km>=0)
+  const summariesUnavailable=Boolean(summaryRead&&!workTime.verified||isDriverSession&&!driverTime.verified)
   const summaryReadFailure={
     nl:'De samenvatting van je tijden kon niet worden geladen. Je werk- en ritbediening blijft beschikbaar.',
     en:'Your time summary could not be loaded. Work and driving controls are still available.',
@@ -449,7 +463,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     pendingApprovalsUnavailable={pendingApprovalsUnavailable}
     isAdmin={isAdmin}
     personalWork={personalWork}
-    summary={summary?.error?null:summary?.data?.[0]||null}
+    summary={workTime.row}
     summaryAsOf={nowDate.getTime()}
     liveSessions={liveSessions}
     liveBreaks={liveBreaks}
@@ -464,7 +478,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     activeDriverSession={activeRide}
     endedDriverRides={confirmedEndedRides??[]}
     driverLoadFailed={driverLoadFailed}
-    driverSummary={driverSummary?.error?null:driverSummary?.data?.[0]||null}
+    driverSummary={driverTime.row}
     driverTasks={scopedTasks}
     driverDashboard={driverDashboard}
     driverEventPoint={driverEvent?.latitude!=null&&driverEvent?.longitude!=null?{latitude:Number(driverEvent.latitude),longitude:Number(driverEvent.longitude)}:null}

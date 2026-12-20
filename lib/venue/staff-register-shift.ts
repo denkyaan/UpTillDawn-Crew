@@ -1,3 +1,4 @@
+import {expectedTenderTotal} from './paper-register.ts'
 import type {CheckoutScope} from './register-checkout-intent.ts'
 
 type RegisterTotals={receiptCount:number;originalCashSalesCents:number;bookedCashCents:number;issuedHalfUnits:number;redeemedHalfUnits:number}
@@ -21,6 +22,10 @@ export function readStaffRegisterShift(scope:CheckoutScope,input:unknown):StaffR
   originalCashSalesCents<receiptCount||bookedCashCents<receiptCount||
   Math.ceil(Math.abs(bookedCashCents-originalCashSalesCents)/2)>receiptCount||
   (scope.station==='tokens'&&issuedHalfUnits/2<receiptCount))return null
+ // One cash receipt has an exact rounding result. Multi-receipt totals
+ // cannot reliably be rounded again because each order was rounded separately.
+ if(scope.station!=='bar'&&receiptCount===1&&
+  (originalCashSalesCents>5_000_000||bookedCashCents!==expectedTenderTotal(originalCashSalesCents,'cash')))return null
  return {...scope,totals:{receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits}}
 }
 

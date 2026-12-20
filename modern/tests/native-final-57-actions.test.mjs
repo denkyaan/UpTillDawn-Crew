@@ -38,9 +38,9 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
  const query=table=>{
-  let changedBriefing,financeLineId,briefingId,attachmentCount,billingSignal,billingRetries
+  let changedBriefing,financeLineId,briefingId,attachmentCount,billingSignal,billingRetries,memberUserId
   const q={
-   select:(fields,options)=>{attachmentCount=table==="work_attachments"&&fields==="id"&&options?.head===true&&options?.count==="exact";return q},eq:(key,value)=>{if(table==="task_assignments")calls.push(["eq",key,value]);if(table==="admin_financial_lines"&&key==="id")financeLineId=value;return q},in:()=>q,is:()=>q,not:()=>q,
+   select:(fields,options)=>{attachmentCount=table==="work_attachments"&&fields==="id"&&options?.head===true&&options?.count==="exact";return q},eq:(key,value)=>{if(table==="task_assignments")calls.push(["eq",key,value]);if(table==="admin_financial_lines"&&key==="id")financeLineId=value;if(table==="event_members"&&key==="user_id")memberUserId=value;return q},in:()=>q,is:()=>q,not:()=>q,
    lte:()=>q,neq:()=>q,order:()=>q,limit:()=>q,
    update:value=>{calls.push(["update",table,value]);if(["briefings","personal_instructions"].includes(table))changedBriefing=value;return q},
    insert:value=>{calls.push(["insert",table,value]);if(table==="admin_financial_lines")financeLineId=value.id;if(["briefings","personal_instructions"].includes(table))briefingId=value.id;return q},
@@ -52,6 +52,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    retry:value=>{billingRetries=value;return q},abortSignal:signal=>{billingSignal=signal;return q},
    maybeSingle:async()=>{
     if(table==="shifts")return {data:driverShift,error:null}
+    if(table==="event_members"&&memberUserId)return {data:{user_id:memberUserId},error:null}
     if(changedBriefing)return briefingWrite?briefingWrite("update",billingSignal,{id:subject,...changedBriefing}):{data:{id:subject,...changedBriefing},error:null}
     if(table==="task_assignments"&&taskRead)return taskRead()
     if(table==="tasks"&&driverCleanup)return driverCleanup()

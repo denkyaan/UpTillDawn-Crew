@@ -254,3 +254,25 @@ test('Original bulk enrollment rejects conflicting events without dropping the s
  assert.equal(f.writes.length,1)
  assert.deepEqual(f.writes[0][1].map(row=>row.user_id),[first,second])
 })
+
+test('Original availability planning rejects ambiguous single controls before reserving a shift',async t=>{
+ const f=fixture(t,{write:()=>ok(shift)})
+ const fields={event_id:event,user_id:first,workplace_id:venue,start,end}
+ for(const [name,value,conflicting] of [
+  ['event_id',event,id(17)],['user_id',first,second],['workplace_id',venue,id(18)],
+  ['start',start,'2032-03-01T11:00:00+01:00'],['end',end,'2032-03-01T19:00:00+01:00'],
+  ['role_name','Personeel','Verantwoordelijke'],['shift_kind','event','setup'],['overlap_allowed','on','off'],
+ ]){
+  for(const control of [[value,value],[value,conflicting],new File(['fixture'],name+'.txt')]){
+   await assert.rejects(api.assignAvailableCrewShift(form({...fields,[name]:control})),undefined,name)
+  }
+ }
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.refresh,[])
+ assert.deepEqual(await api.assignAvailableCrewShift(form(fields)),{saved:true})
+ assert.deepEqual(await api.assignAvailableCrewShift(form({...fields,role_name:'Crew planning',shift_kind:'setup',overlap_allowed:'on'})),{saved:true})
+ assert.deepEqual(f.writes.map(([name,args])=>[name,args]),[
+  ['upt_assign_available_crew_shift',{p_event:event,p_workplace:venue,p_user:first,p_role_name:'Personeel',p_start:start,p_end:end,p_overlap_allowed:false,p_shift_kind:'event'}],
+  ['upt_assign_available_crew_shift',{p_event:event,p_workplace:venue,p_user:first,p_role_name:'Crew planning',p_start:start,p_end:end,p_overlap_allowed:true,p_shift_kind:'setup'}],
+ ])
+})

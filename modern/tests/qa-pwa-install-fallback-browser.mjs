@@ -10,7 +10,9 @@ const evidencePlan=browserEvidencePlan({root,fixture:'pwa-install-fallback',
  tracked:['components/first-use-install-prompt.tsx','components/first-use-install-dialog.tsx','lib/pwa-install-prompt.ts'],bundleUrl:url+'/bundle.js'})
 const stubs={
  '@/lib/supabase/crew-client':'export const createClient=()=>({auth:{updateUser:async x=>{window.proof.updates.push(x);return {error:null}}}})',
- '@/lib/providers':'export const useAuth=()=>({loading:false,user:{user_metadata:{}}})',
+ '@/lib/providers':`import {useSyncExternalStore} from 'react'
+  const subscribe=listener=>{window.addEventListener('fixture-auth',listener);return ()=>window.removeEventListener('fixture-auth',listener)}
+  export const useAuth=()=>({loading:false,user:useSyncExternalStore(subscribe,()=>window.proof.authUser)})`,
  '@/lib/push-client':'export const isInstalledPwa=()=>false',
 }
 const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWorkingDir:root,write:false,jsx:'automatic',
@@ -18,15 +20,22 @@ const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWor
   import {createRoot} from 'react-dom/client'
   import {FirstUseInstallPrompt} from './components/first-use-install-prompt'
   import {queuePwaInstallPrompt} from './lib/pwa-install-prompt'
-  window.proof={calls:0,updates:[],errors:[],queue:queuePwaInstallPrompt}
+  import {useAuth} from '@/lib/providers'
+  const alpha={id:'fixture-account-alpha',user_metadata:{}}
+  window.proof={calls:0,updates:[],errors:[],queue:queuePwaInstallPrompt,authUser:alpha,
+   auth:active=>{window.proof.authUser=active?alpha:null;window.dispatchEvent(new Event('fixture-auth'))}}
   window.addEventListener('unhandledrejection',event=>window.proof.errors.push(event.reason?.name))
-  createRoot(document.querySelector('main')).render(<FirstUseInstallPrompt/>)
+  function Harness(){
+   const {user}=useAuth()
+   return <><output data-test-account={user?.id??'signed-out'}/><FirstUseInstallPrompt/></>
+  }
+  createRoot(document.querySelector('main')).render(<Harness/>)
  `},
  define:{'process.env.NODE_ENV':'"production"'},
  plugins:[{name:'fixture-local-install',setup(plugin){
   plugin.onResolve({filter:/.*/},({path})=>Object.hasOwn(stubs,path)?{path,namespace:'fixture'}:undefined)
   plugin.onResolve({filter:/^@\/lib\/(pwa-install-prompt|locale-preferences)$/},({path})=>({path:resolve(root,path.slice(2)+'.ts')}))
-  plugin.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:stubs[path]}))
+  plugin.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:stubs[path],resolveDir:root}))
  }}],
 })
 const bundle=outputFiles.find(file=>!file.path.endsWith('.map'))
@@ -59,7 +68,7 @@ async function run(lang,mode){
     sessionStorage.setItem('seeded-install','1')
    }
    const schedule=window.setTimeout.bind(window)
-   window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===30_000?700:ms,...args)
+   window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===30_000&&mode!=='signout-while-pending'?700:ms,...args)
   },mode)
   await page.goto(url)
   const dialog=page.getByRole('dialog')
@@ -112,7 +121,7 @@ async function run(lang,mode){
     if(mode==='prompt-stall')await new Promise(resolve=>window.proof.finishNative=resolve)
    }
    Object.defineProperty(e,'userChoice',{get(){
-    if(mode==='choice-stall'||mode==='dismiss-while-pending')return new Promise(resolve=>window.proof.finishNative=()=>resolve({outcome:'accepted',platform:'fixture'}))
+    if(mode==='choice-stall'||mode==='dismiss-while-pending'||mode==='signout-while-pending')return new Promise(resolve=>window.proof.finishNative=()=>resolve({outcome:'accepted',platform:'fixture'}))
     return mode==='choice-error'?Promise.reject(new Error('fixture unavailable')):
      Promise.resolve({outcome:mode==='accept'?'accepted':'dismissed',platform:'fixture'})
    }})
@@ -120,7 +129,18 @@ async function run(lang,mode){
   },{lang,mode})
   const [confirm,manual,iosNotice,done]=copy[lang]
   await dialog.getByRole('button',{name:confirm,exact:true}).click()
-  if(mode==='dismiss-while-pending'){
+  if(mode==='signout-while-pending'){
+   await page.waitForFunction(()=>typeof window.proof.finishNative==='function')
+   await page.evaluate(()=>window.proof.auth(false))
+   await page.locator('[data-test-account="signed-out"]').waitFor({state:'attached',timeout:1500})
+   await page.evaluate(()=>window.proof.auth(true))
+   await page.locator('[data-test-account="fixture-account-alpha"]').waitFor({state:'attached',timeout:1500})
+   await page.evaluate(()=>window.proof.finishNative())
+   assert.equal(await page.evaluate(()=>window.proof.updates.length),0)
+   await dialog.getByRole('button',{name:confirm,exact:true}).click({timeout:1500})
+   await dialog.getByRole('status').filter({hasText:manual}).waitFor()
+   assert.equal(await page.evaluate(()=>window.proof.updates.length),0)
+  }else if(mode==='dismiss-while-pending'){
    await page.waitForFunction(()=>typeof window.proof.finishNative==='function')
    await dialog.locator('button.absolute').click()
    await dialog.waitFor({state:'hidden',timeout:3000})
@@ -153,6 +173,10 @@ async function run(lang,mode){
  }finally{await ctx.close()}
 }
 try{
+ if(process.env.UPT_PWA_ACCOUNT_RECOVERY_ONLY==='1'){
+  for(const lang of Object.keys(copy))await run(lang,'signout-while-pending')
+  console.log('PASS: 4 account-return install scenarios')
+ }else{
  for(const lang of Object.keys(copy))for(const mode of ['late-mount','late-mount-mobile'])await run(lang,mode)
  if(process.env.UPT_PWA_LATE_MOUNT_ONLY!=='1'){
  for(const lang of Object.keys(copy)){
@@ -165,7 +189,9 @@ try{
  await run('en','dismiss')
  await run('en','dismiss-while-pending')
  await run('en','storage-resume')
+ for(const lang of Object.keys(copy))await run(lang,'signout-while-pending')
+ }
+ console.log('PASS: '+(process.env.UPT_PWA_LATE_MOUNT_ONLY==='1'?8:32)+' local install scenarios across NL/EN/FR/DE')
  }
  evidence?.write()
- console.log('PASS: '+(process.env.UPT_PWA_LATE_MOUNT_ONLY==='1'?8:28)+' local install scenarios across NL/EN/FR/DE')
 }finally{await browser.close()}

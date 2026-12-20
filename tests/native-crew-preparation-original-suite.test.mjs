@@ -79,6 +79,7 @@ function fixture(opts={}){
   }
   if(table==='event_members'){
    if(fields==='event_id')return Response.json(opts.manager===false?[]:[{event_id:event}])
+   if(opts.member==='wrong')return Response.json([{user_id:other}])
    if(opts.member===false)return Response.json([])
    if(opts.member==='unknown')return Response.json(null)
    if(opts.member==='read-error')return Response.json({message:'Fixture unavailable'},{status:503})
@@ -86,7 +87,8 @@ function fixture(opts={}){
   }
   if(table==='task_assignments')return Response.json(opts.assigned===false?[]:[{id:assignment,task_id:task,user_id:other}])
   if(table==='personal_instructions'||table==='briefings'){
-   if(opts.current===false)return Response.json({message:'Not present'},{status:404})
+   if(opts.current===false)return Response.json([])
+   if(opts.current==='unavailable')return Response.json({message:'Fixture interrupted'},{status:503})
    return Response.json({event_id:event,workplace_id:opts.eventWide?null:workplace})
   }
   assert.fail('Unexpected local relation '+table)
@@ -190,6 +192,8 @@ test('native personal instruction creation and event-wide briefing editing confi
  for(const [kind,options,status] of [
   ['createPersonalInstruction',{member:false},422],
   ['updatePersonalInstruction',{current:false},422],
+  ['updatePersonalInstruction',{current:'unavailable'},503],
+  ['createPersonalInstruction',{member:'read-error'},503],
   ['updateBriefing',{edited:{body:'Earlier copy'}},409],
  ]){
   const trouble=fixture(options)
@@ -514,4 +518,38 @@ test('native task rejects conflicting single-value controls before eligibility o
  assert.equal(result.status,200)
  assert.equal(f.writes[0].data.p_description,'Updated task notes')
  assert.equal(f.writes.length,2,'repeated staff selections retain one assignment per eligible person')
+})
+
+test('native briefing rejects stale scalar/document choices before lookups and verifies the exact personal recipient',async()=>{
+ const source={event_id:event,workplace_id:workplace,user_id:recipient,id:instruction,title:'Briefing',body:'Instructions'}
+ const pdf=new File(['Fixture notes'],'briefing.txt',{type:'text/plain'})
+ for(const [operation,fields] of [
+  ['createBriefing',['event_id','workplace_id','title','body','briefing_document']],
+  ['createPersonalInstruction',['event_id','workplace_id','user_id','title','body','briefing_document']],
+  ['updateBriefing',['id','title','body','briefing_document']],
+  ['updatePersonalInstruction',['id','title','body','briefing_document']],
+ ])for(const field of fields){
+  const desk=fixture()
+  const values=field==='briefing_document'?[pdf,pdf]:[source[field],other]
+  assert.equal((await submit(desk,operation,{...source,[field]:values})).status,422,operation+' '+field)
+  assert.deepEqual(desk.reads,[],operation+' '+field)
+  assert.deepEqual(desk.writes,[])
+  assert.deepEqual(desk.storage,[])
+ }
+ const wrong=fixture({member:'wrong'})
+ assert.equal((await submit(wrong,'createPersonalInstruction',source)).status,422)
+ assert.deepEqual(wrong.writes,[])
+ const retry=fixture()
+ assert.equal((await submit(retry,'createPersonalInstruction',source)).status,200)
+ assert.equal(retry.writes[0].data.user_id,recipient)
+})
+
+
+test('native briefing treats an empty file input as no attachment, not as a second selection',async()=>{
+ const desk=fixture()
+ const response=await submit(desk,'createBriefing',{event_id:event,title:'Fixture briefing',body:'Replacement body',
+  briefing_document:new File([],'empty.txt',{type:'text/plain'})})
+ assert.equal(response.status,200)
+ assert.equal(desk.writes.length,1)
+ assert.deepEqual(desk.storage,[])
 })

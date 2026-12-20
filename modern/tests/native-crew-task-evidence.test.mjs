@@ -46,6 +46,7 @@ function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=fals
      reads.push([table,filters])
      if(table==='event_members')return {data:leadMembers?{event_id:event}:null,error:null}
      if(table==='responsible_assignments')return {data:leadAssignment?{workplace_id:workplace}:null,error:null}
+     if(table==='briefings')return {data:{event_id:event,workplace_id:workplace},error:null}
      assert.equal(table,'task_assignments')
      return {data:assignmentRead,error:null}
     },
@@ -243,7 +244,7 @@ for(const blocked of ['upt_create_assigned_task','upt_assign_task'])test('leavin
 test('crew tasks reject unavailable or archived workplace settings and recover only on the current active workplace',async()=>{
  for(const [workplaceReply,status] of [
   [{data:null,error:null},422],
-  [{data:null,error:{code:'503'}},422],
+  [{data:null,error:{code:'503'}},503],
   [{data:{event_id:event,is_active:false},error:null},422],
   [{data:{event_id:briefing,is_active:true},error:null},422],
   [{data:{event_id:event,is_active:true},error:null},200],
@@ -251,7 +252,7 @@ test('crew tasks reject unavailable or archived workplace settings and recover o
   const f=fixture({workplaceReply})
   assert.equal((await call(f,'createTask',taskFields)).status,status)
   assert.deepEqual(f.reads[0],['workplaces',[['id',workplace]]])
-  if(status===422){
+  if(status!==200){
    assert.equal(f.reads.length,1)
    assert.deepEqual(f.changes,[])
   }else{

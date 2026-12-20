@@ -37,6 +37,11 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
     },
     maybeSingle(){
      if(table==='event_members'){mode='maybeSingle';return q}
+     if(mode==='read'&&['briefings','personal_instructions'].includes(table)){
+      assert.equal(columns,'event_id,workplace_id')
+      assert.deepEqual(filters,[['id',parent]])
+      return Promise.resolve({data:{event_id:event,workplace_id:null},error:null})
+     }
      if(mode==='update'){
       changes.push([mode,table])
       assert.equal(noRetry,true)

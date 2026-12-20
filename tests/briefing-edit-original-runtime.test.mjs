@@ -404,3 +404,50 @@ test('original responsible lead sees a useful message when their event assignmen
  assert.deepEqual(f.log,[['membership',[['event_id',event],['user_id',actor],['event_role',['responsible_lead','admin']]]]])
  assert.deepEqual(f.effects,[])
 })
+
+test('Original briefing forms reject an ambiguous draft before any event read, upload or text update',async t=>{
+ const options={
+  event_id:recipient,workplace_id:recipient,user_id:actor,id:recipient,title:'Alternate title',body:'Alternate instructions',
+  briefing_document:new File(['Second attachment'],'second.txt',{type:'text/plain'}),
+ }
+ for(const [run,fields] of [
+  [createBriefing,['event_id','workplace_id','title','body','briefing_document']],
+  [createPersonalInstruction,['event_id','workplace_id','user_id','title','body','briefing_document']],
+  [updateBriefing,['id','title','body','briefing_document']],
+  [updatePersonalInstruction,['id','title','body','briefing_document']],
+ ])for(const field of fields){
+  const created=run===createBriefing||run===createPersonalInstruction
+  const fixtureState=created?creationFixture(t):fixture(t,ok({id,...changes}))
+  const form=newForm(true)
+  form.append(field,options[field])
+  const prior=[...form]
+  await assert.rejects(run(form),/Opslaan mislukt/,run.name+' '+field)
+  assert.deepEqual([...form],prior,run.name+' '+field)
+  assert.deepEqual(created?fixtureState.log:fixtureState.writes,[],run.name+' '+field)
+  assert.deepEqual(fixtureState.effects,[])
+ }
+})
+
+test('Original briefing never saves from an unacknowledged workplace, instruction or selected recipient reply',async t=>{
+ for(const error of [undefined,false,0,'']){
+  const location=creationFixture(t,{workplace:{data:{event_id:event},error}})
+  await assert.rejects(createBriefing(newForm(true,false)),/Opslaan mislukt/)
+  assert.deepEqual(location.log,[])
+  const member=creationFixture(t,{membershipReceipt:{data:{user_id:recipient},error}})
+  await assert.rejects(createPersonalInstruction(newForm(true,false)),/Opslaan mislukt/)
+  assert.deepEqual(member.log.map(([phase])=>phase),['membership'])
+  for(const edit of [updateBriefing,updatePersonalInstruction]){
+   const f=fixture(t,ok({id,...changes}),{data:{event_id:event,workplace_id:workplace},error})
+   await assert.rejects(edit(input()),/Opslaan mislukt/)
+   assert.deepEqual(f.writes,[])
+   assert.deepEqual(f.effects,[])
+  }
+ }
+ const wrong=creationFixture(t,{membershipReceipt:ok({user_id:actor})})
+ await assert.rejects(createPersonalInstruction(newForm(true,false)),/personeel/)
+ assert.deepEqual(wrong.log.map(([phase])=>phase),['membership'])
+ const fresh=creationFixture(t)
+ await createPersonalInstruction(newForm(true,false))
+ assert.equal(fresh.log.at(-1)[2].user_id,recipient)
+ assert.deepEqual(fresh.effects,['/briefings'])
+})

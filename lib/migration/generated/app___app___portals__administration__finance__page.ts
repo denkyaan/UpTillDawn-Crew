@@ -352,8 +352,10 @@ export async function updateInvoiceDates(formData: FormData) {
 async function reminderOutstanding(supabase: SupabaseClient, documentId: string): Promise<number | null> {
     // Reuse the same exact-cent settlement calculation used for recording payments.
     const settlement = await loadFinancialSettlement(supabase, documentId);
-    if (!settlement || settlement.kind !== 'sales_invoice' || settlement.grossCents <= 0 || settlement.overpaymentCents !== 0)
+    if (!settlement)
         return null;
+    if (settlement.kind !== 'sales_invoice' || settlement.grossCents <= 0 || settlement.overpaymentCents !== 0)
+        return 0;
     return settlement.outstandingCents / 100;
 }
 function belgianToday(): string {
@@ -371,14 +373,16 @@ export async function createPaymentReminder(formData: FormData) {
         redirect(location + '?error=1');
     const invoiceRead = await withRequestDeadline(5000, signal => supabase.from('admin_financial_documents')
         .select('id,kind,status,gross_amount,due_date').eq('id', documentId).retry(false).abortSignal(signal).maybeSingle()).catch(() => null);
-    if (!invoiceRead || invoiceRead.error)
+    if (!invoiceRead || invoiceRead.error !== null)
         redirect(location + '?reminderUnconfirmed=1');
     const invoice = invoiceRead.data;
     const today = belgianToday();
     if (invoice?.id !== documentId || !overdueCustomerInvoice(invoice, today))
         redirect(location + '?error=1');
     const outstanding = await reminderOutstanding(supabase as unknown as SupabaseClient, documentId);
-    if (!eligiblePaymentReminder(invoice, today, outstanding ?? 0))
+    if (outstanding === null)
+        redirect(location + '?reminderUnconfirmed=1');
+    if (!eligiblePaymentReminder(invoice, today, outstanding))
         redirect(location + '?error=1');
     const next = await readNextPaymentReminder(signal => (supabase as unknown as SupabaseClient).from('admin_payment_reminders')
         .select('reminder_number').eq('document_id', documentId).order('reminder_number', { ascending: false }).limit(1).retry(false).abortSignal(signal));

@@ -27,8 +27,10 @@ const orderKeys={
  bar:['receivedHalfUnits','receivedHalfPieces','tiles'],
  merch:['receivedCents','tiles'],
 } as const
+const tokenReceiptFields=['tariffRevision','vouchersPerStrip','strips','looseVouchers']
+const barReceiptFields=['receivedHalfPieces','cupEligible','cupReturned','cupUnitHalfUnits']
 const receiptKeys=[...referenceKeys,'receiptId','lines','recordedAt','originalCents','cashCents','issuedVouchers',
- 'redeemedHalfUnits','receivedHalfPieces','cupEligible','cupReturned','cupUnitHalfUnits','tariffRevision','vouchersPerStrip','strips','looseVouchers']
+ 'redeemedHalfUnits',...barReceiptFields,...tokenReceiptFields]
 const commands={
  'active-register':'GET','shift-summary':'GET','tile-photo':'GET',catalogue:'GET',receipt:'GET',checkout:'POST','close-unbooked':'POST',
 } as const
@@ -60,6 +62,10 @@ function replyFor(result:unknown,ref:CheckoutReference,operation:'receipt'|'chec
  if(result.status==='absent'&&operation==='receipt'&&exact(result,['status']))return json({status:'absent'})
  if(result.status==='found'&&exact(result,['status','receipt'])&&record(result.receipt)&&validRegisterReceipt(result.receipt,ref)){
   const receipt=pick(result.receipt,receiptKeys)
+  // The SQL receipt uses station-specific evidence, omitting inapplicable
+  // fields. Never present a mixed receipt as the verified result for this desk.
+  if((ref.station!=='tokens'&&tokenReceiptFields.some(field=>Object.hasOwn(receipt,field)))||
+   (ref.station!=='bar'&&barReceiptFields.some(field=>Object.hasOwn(receipt,field))))return failure(503)
   if(Object.hasOwn(receipt,'recordedAt')&&!postgresJsonTimestamp(receipt.recordedAt))return failure(503)
   // Besides the validated lines, the public DTO contains only scalar fields.
   if(Object.entries(receipt).some(([field,value])=>field!=='lines'&&

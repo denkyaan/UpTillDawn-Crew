@@ -38,7 +38,7 @@ const datetime=z.string().datetime({offset:true})
 const fail=(msg="action_failed")=>failure(422,msg)
 const requireValid=(result:{error:unknown})=>{if(result.error)throw Error("Original database write rejected")}
 function dates(fd:FormData,from:string,to:string){
- const start=datetime.parse(fd.get(from)),end=datetime.parse(fd.get(to))
+ const start=datetime.parse(checklistFormText(fd,from)),end=datetime.parse(checklistFormText(fd,to))
  if(Date.parse(end)<=Date.parse(start))throw Error("End must follow start")
  return [start,end] as const
 }
@@ -102,18 +102,19 @@ async function addMember(fd:FormData,db:any,bulk:boolean,parent:AbortSignal){
  }
 }
 async function assignCrewShift(fd:FormData,db:NativeAdminActionDb,signal:AbortSignal){
- const event=uuid(fd.get("event_id")),target=uuid(fd.get("user_id"))
- const workplace=uuid(fd.get("workplace_id"))
+ const event=uuid(checklistFormText(fd,"event_id")),target=uuid(checklistFormText(fd,"user_id"))
+ const workplace=uuid(checklistFormText(fd,"workplace_id"))
  const [start,end]=dates(fd,"start","end")
- const roleName=title.parse(fd.get("role_name")||"Personeel")
- const kind=z.enum(["event","setup","breakdown"]).parse(fd.get("shift_kind")||"event")
+ const roleName=title.parse(checklistFormText(fd,"role_name")||"Personeel")
+ const kind=z.enum(["event","setup","breakdown"]).parse(checklistFormText(fd,"shift_kind")||"event")
+ const overlap=checklistFormText(fd,"overlap_allowed")==="on"
  return confirmShiftPlan(()=>db.rpc("upt_assign_available_crew_shift",{
   p_event:event,p_workplace:workplace,p_user:target,p_role_name:roleName,
-  p_start:start,p_end:end,p_overlap_allowed:fd.get("overlap_allowed")==="on",p_shift_kind:kind
+  p_start:start,p_end:end,p_overlap_allowed:overlap,p_shift_kind:kind
  }),"created",signal)
 }
 async function setResponsible(fd:FormData,db:NativeAdminActionDb,assign:boolean,parent:AbortSignal){
- const workplace=uuid(fd.get("workplace_id")),user=uuid(fd.get("user_id"))
+ const workplace=uuid(checklistFormText(fd,"workplace_id")),user=uuid(checklistFormText(fd,"user_id"))
  await confirmResponsibleAssignment(signal=>{
   const pending=db.rpc("upt_admin_set_responsible_assignment",{
    p_workplace:workplace,p_user:user,p_assign:assign,

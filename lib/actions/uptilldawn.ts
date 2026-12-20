@@ -43,7 +43,7 @@ import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 import {confirmResponsibleAssignment,ResponsibleAssignmentFailure} from '@/lib/crew/responsible-assignment-result'
 import { workplaceCapacityError } from '@/lib/workplace-capacity'
 import { declineRequiresReason } from '@/lib/crew-self-service'
-import {checklistFormCheckbox,checklistFormText} from '@/lib/crew/checklist-form-fields'
+import {checklistFormCheckbox,checklistFormText,selectedBriefingDocument} from '@/lib/crew/checklist-form-fields'
 import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import {parseEmergencyForm} from '@/lib/events/emergency-form-fields'
@@ -143,8 +143,8 @@ const photoTypes = new Map([
  ['application/vnd.openxmlformats-officedocument.presentationml.presentation','pptx'],
  ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','xlsx'],
 ])
-async function workPhotoFiles(fd: FormData) {
- const files=[...fd.getAll('photos'),fd.get('briefing_document')].filter((value):value is File=>value instanceof File&&value.size>0)
+async function workPhotoFiles(fd: FormData,document:FormDataEntryValue|null=fd.get('briefing_document')) {
+ const files=[...fd.getAll('photos'),document].filter((value):value is File=>value instanceof File&&value.size>0)
  if(files.length>CREW_ATTACHMENT_BATCH_LIMIT)throw new Error('Je kunt maximaal 6 bijlagen toevoegen.')
  for(const file of files)await validateUploadSecurity(file)
  return files
@@ -345,15 +345,15 @@ export async function addAvailableEventMembers(fd:FormData){
 }
 export async function assignAvailableCrewShift(fd:FormData){
  const {s}=await adminClient()
- const eventId=uuid.parse(fd.get('event_id'))
- const userId=uuid.parse(fd.get('user_id'))
- const workplaceId=uuid.parse(fd.get('workplace_id'))
- const [start,end]=dates(fd,'start','end')
- const roleName=text.parse(fd.get('role_name')||'Personeel')
- const shiftKind=z.enum(['event','setup','breakdown']).parse(fd.get('shift_kind')||'event')
+ const eventId=uuid.parse(rosterControl(fd,'event_id'))
+ const userId=uuid.parse(rosterControl(fd,'user_id'))
+ const workplaceId=uuid.parse(rosterControl(fd,'workplace_id'))
+ const [start,end]=dates(fd,'start','end',rosterControl)
+ const roleName=text.parse(rosterControl(fd,'role_name')||'Personeel')
+ const shiftKind=z.enum(['event','setup','breakdown']).parse(rosterControl(fd,'shift_kind')||'event')
  const result=await confirmShiftPlan(()=>s.rpc('upt_assign_available_crew_shift',{
   p_event:eventId,p_workplace:workplaceId,p_user:userId,p_role_name:roleName,
-  p_start:start,p_end:end,p_overlap_allowed:fd.get('overlap_allowed')==='on',p_shift_kind:shiftKind,
+  p_start:start,p_end:end,p_overlap_allowed:rosterControl(fd,'overlap_allowed')==='on',p_shift_kind:shiftKind,
  }),'created')
  if(!result.confirmed)return {code:workplaceCapacityError(result.error)?'workplace_capacity_exceeded':'action_failed'}
  await revalidatePath('/events');await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations');await revalidatePath('/tasks');await revalidatePath('/briefings')
@@ -361,8 +361,8 @@ export async function assignAvailableCrewShift(fd:FormData){
 }
 async function setResponsibleAssignment(fd:FormData,assign:boolean){
  const {s}=await adminClient()
- const workplace=uuid.parse(fd.get('workplace_id'))
- const user=uuid.parse(fd.get('user_id'))
+ const workplace=uuid.parse(rosterControl(fd,'workplace_id'))
+ const user=uuid.parse(rosterControl(fd,'user_id'))
  try{
   await confirmResponsibleAssignment(signal=>s.rpc('upt_admin_set_responsible_assignment',{
    p_workplace:workplace,p_user:user,p_assign:assign,
@@ -586,23 +586,25 @@ export async function acknowledgeInstruction(fd:FormData){
 export async function createBriefing(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
- const files=await workPhotoFiles(fd)
- const rawWorkplace=String(fd.get('workplace_id')||'').trim()
+ const selectedEventField=checklistFormText(fd,'event_id')
+ const rawWorkplace=String(checklistFormText(fd,'workplace_id')||'').trim()
+ const title=text.parse(checklistFormText(fd,'title'))
+ const body=z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(checklistFormText(fd,'body'))
+ const files=await workPhotoFiles(fd,selectedBriefingDocument(fd))
  const workplaceId=rawWorkplace?uuid.parse(rawWorkplace):null
  let eventId:string
  if(workplaceId){
   const {data:w,error:wError}=await crewPreflight(signal=>requestQueryOnce(s.from('workplaces').select('event_id').eq('id',workplaceId).single(),signal))
-  check(wError);if(!w)throw new Error('Werkplek niet gevonden.')
+  if(wError!==null)check(wError||{code:'BRIEFING_SCOPE_UNCONFIRMED'})
+  if(!w)throw new Error('Werkplek niet gevonden.')
   eventId=uuid.parse(w.event_id)
-  const selectedEvent=String(fd.get('event_id')??'').trim()
+  const selectedEvent=String(selectedEventField??'').trim()
   if(selectedEvent&&uuid.parse(selectedEvent)!==eventId)throw new Error('De gekozen werkplek hoort niet meer bij dit evenement.')
  }else{
-  eventId=uuid.parse(fd.get('event_id'))
+  eventId=uuid.parse(selectedEventField)
  }
  await requireEventManager(s,user.id,profile.role,eventId)
  await requireFeature(s,profile.role,'briefings',eventId,workplaceId)
- const title=text.parse(fd.get('title'))
- const body=z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body'))
  const id=crypto.randomUUID()
  await confirmWorkInstructionCreation(id,signal=>s.from('briefings').insert({
   id,
@@ -619,30 +621,33 @@ export async function createBriefing(fd:FormData){
 export async function createPersonalInstruction(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
- const files=await workPhotoFiles(fd)
- const rawWorkplace=String(fd.get('workplace_id')||'').trim()
+ const selectedEventField=checklistFormText(fd,'event_id')
+ const rawWorkplace=String(checklistFormText(fd,'workplace_id')||'').trim()
+ const title=text.parse(checklistFormText(fd,'title'))
+ const body=z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(checklistFormText(fd,'body'))
+ const targetUser=uuid.parse(checklistFormText(fd,'user_id'))
+ const files=await workPhotoFiles(fd,selectedBriefingDocument(fd))
  const workplaceId=rawWorkplace?uuid.parse(rawWorkplace):null
  let eventId:string
  if(workplaceId){
   const {data:w,error:wError}=await crewPreflight(signal=>requestQueryOnce(s.from('workplaces').select('event_id').eq('id',workplaceId).single(),signal))
-  check(wError);if(!w)throw new Error('Werkplek niet gevonden.')
+  if(wError!==null)check(wError||{code:'BRIEFING_SCOPE_UNCONFIRMED'})
+  if(!w)throw new Error('Werkplek niet gevonden.')
   eventId=uuid.parse(w.event_id)
-  const selectedEvent=String(fd.get('event_id')??'').trim()
+  const selectedEvent=String(selectedEventField??'').trim()
   if(selectedEvent&&uuid.parse(selectedEvent)!==eventId)throw new Error('De gekozen werkplek hoort niet meer bij dit evenement.')
  }else{
-  eventId=uuid.parse(fd.get('event_id'))
+  eventId=uuid.parse(selectedEventField)
  }
  await requireEventManager(s,user.id,profile.role,eventId)
  await requireFeature(s,profile.role,'briefings',eventId,workplaceId)
- const targetUser=uuid.parse(fd.get('user_id'))
  const {data:member,error:memberError}=await crewPreflight(signal=>requestQueryOnce(s.from('event_members')
   .select('user_id')
   .eq('event_id',eventId)
   .eq('user_id',targetUser)
   .maybeSingle(),signal))
- check(memberError);if(!member)throw new Error('Selecteer personeel dat aan dit evenement is toegewezen.')
- const title=text.parse(fd.get('title'))
- const body=z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body'))
+ if(memberError!==null)check(memberError||{code:'BRIEFING_SCOPE_UNCONFIRMED'})
+ if(member?.user_id!==targetUser)throw new Error('Selecteer personeel dat aan dit evenement is toegewezen.')
  const id=crypto.randomUUID()
  await confirmWorkInstructionCreation(id,signal=>s.from('personal_instructions').insert({
   id,
@@ -660,16 +665,19 @@ export async function createPersonalInstruction(fd:FormData){
 export async function updateBriefing(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
- const id=uuid.parse(fd.get('id'))
- const {data:current,error:currentError}=await crewPreflight(signal=>requestQueryOnce(s.from('briefings').select('event_id,workplace_id').eq('id',id).single(),signal))
- check(currentError);if(!current)throw new Error('Instructie niet gevonden.')
- await requireEventManager(s,user.id,profile.role,current.event_id)
- await requireFeature(s,profile.role,'briefings',current.event_id,current.workplace_id)
- const files=await workPhotoFiles(fd)
+ const id=uuid.parse(checklistFormText(fd,'id'))
+ const files=await workPhotoFiles(fd,selectedBriefingDocument(fd))
  const changes={
-  title:text.parse(fd.get('title')),
-  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
+  title:text.parse(checklistFormText(fd,'title')),
+  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(checklistFormText(fd,'body')),
  }
+ const {data:current,error:currentError}=await crewPreflight(signal=>requestQueryOnce(s.from('briefings').select('event_id,workplace_id').eq('id',id).single(),signal))
+ if(currentError!==null)check(currentError||{code:'BRIEFING_SCOPE_UNCONFIRMED'})
+ if(!current)throw new Error('Instructie niet gevonden.')
+ const event=uuid.parse(current.event_id)
+ const workplace=current.workplace_id===null?null:uuid.parse(current.workplace_id)
+ await requireEventManager(s,user.id,profile.role,event)
+ await requireFeature(s,profile.role,'briefings',event,workplace)
  const paths=await uploadWorkPhotos(s,user.id,{type:'briefing',id},files)
  await editWorkWithAttachments(paths,{id,...changes},signal=>s.from('briefings').update(changes).eq('id',id).select('id,title,body').retry(false).abortSignal(signal).maybeSingle(),
   ()=>rollbackWorkPhotos(s,paths))
@@ -678,16 +686,19 @@ export async function updateBriefing(fd:FormData){
 export async function updatePersonalInstruction(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
- const id=uuid.parse(fd.get('id'))
- const {data:current,error:currentError}=await crewPreflight(signal=>requestQueryOnce(s.from('personal_instructions').select('event_id,workplace_id').eq('id',id).single(),signal))
- check(currentError);if(!current)throw new Error('Persoonlijke instructie niet gevonden.')
- await requireEventManager(s,user.id,profile.role,current.event_id)
- await requireFeature(s,profile.role,'briefings',current.event_id,current.workplace_id)
- const files=await workPhotoFiles(fd)
+ const id=uuid.parse(checklistFormText(fd,'id'))
+ const files=await workPhotoFiles(fd,selectedBriefingDocument(fd))
  const changes={
-  title:text.parse(fd.get('title')),
-  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(fd.get('body')),
+  title:text.parse(checklistFormText(fd,'title')),
+  body:z.string().trim().min(1).max(CREW_BRIEFING_BODY_LIMIT).parse(checklistFormText(fd,'body')),
  }
+ const {data:current,error:currentError}=await crewPreflight(signal=>requestQueryOnce(s.from('personal_instructions').select('event_id,workplace_id').eq('id',id).single(),signal))
+ if(currentError!==null)check(currentError||{code:'BRIEFING_SCOPE_UNCONFIRMED'})
+ if(!current)throw new Error('Persoonlijke instructie niet gevonden.')
+ const event=uuid.parse(current.event_id)
+ const workplace=current.workplace_id===null?null:uuid.parse(current.workplace_id)
+ await requireEventManager(s,user.id,profile.role,event)
+ await requireFeature(s,profile.role,'briefings',event,workplace)
  const paths=await uploadWorkPhotos(s,user.id,{type:'instruction',id},files)
  await editWorkWithAttachments(paths,{id,...changes},signal=>s.from('personal_instructions').update(changes).eq('id',id).select('id,title,body').retry(false).abortSignal(signal).maybeSingle(),
   ()=>rollbackWorkPhotos(s,paths))

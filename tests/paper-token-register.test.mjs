@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {changeTokenBasket,emptyTokenBasket,inspectTokenSettings,normalizeTokenSettings,sameTokenTariff,standardTokenAmounts,standardTokenMinimum,tokenBasketFor,splitTokenVouchers,tokenEurosToCents,tokenQuote} from '../lib/venue/paper-token-register.ts'
+import {hasWholeVoucherPurchase,changeTokenBasket,emptyTokenBasket,inspectTokenSettings,normalizeTokenSettings,sameTokenTariff,standardTokenAmounts,standardTokenMinimum,tokenBasketFor,splitTokenVouchers,tokenEurosToCents,tokenQuote} from '../lib/venue/paper-token-register.ts'
 
 const defaults=['2','5','10','20','50']
 const settings={voucherCents:250,vouchersPerStrip:5,allowHalf:false,minimumCents:standardTokenMinimum,amounts:standardTokenAmounts}
@@ -126,4 +126,23 @@ test('practice and settings preview respect the same hard order limits as checko
  assert.equal(tokenQuote(perTile,[999,1]).status,'not-divisible')
  assert.equal(tokenQuote(perTile,[1000,0]).status,'limit')
  assert.deepEqual(changeTokenBasket(perTile,[999,0],0,-1),[998,0])
+})
+
+test('presses from an earlier tile arrangement do not change a shortened or replaced basket',()=>{
+ const full={...settings,amounts:[500,1000,2000]}
+ const current={...full,amounts:[500,1000]}
+ const old=[1,1,1],short=[1,1]
+ for(const [tariff,basket,index] of [[current,old,2],[full,short,2],[current,short,-1],[current,short,1.5]]){
+  assert.strictEqual(changeTokenBasket(tariff,basket,index,1),basket)
+  assert.strictEqual(changeTokenBasket(tariff,basket,index,-1),basket)
+ }
+ assert.deepEqual(changeTokenBasket(current,short,1,-1),[1,0])
+ assert.deepEqual(short,[1,1])
+})
+
+test('checkout cannot resume on an unsaved tariff missing its price, minimum or amount tiles',()=>{
+ for(const tariff of [[0,1000,[500,1000]],[200,0,[500,1000]],[200,1000,[]],[200,1000,[500,500]]]){
+  assert.equal(hasWholeVoucherPurchase(...tariff),false)
+ }
+ assert.equal(hasWholeVoucherPurchase(200,1000,[500,1000]),true)
 })

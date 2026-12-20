@@ -15,3 +15,17 @@ test('bar uses the same strip language and exact half-units as Tokens',()=>{
  assert.equal(voucherHandout('nl',0),'0 bonnetjes')
  assert.equal(voucherHandout('nl',null,5),'—')
 })
+
+test('one loose voucher is localized, and a missing strip configuration leaves physical halves intact',()=>{
+ for(const [locale,one,oneAndHalf] of [
+  ['nl','1 bonnetje','1 bonnetje + 1 halve bon'],
+  ['en','1 voucher','1 voucher + 1 half voucher'],
+  ['fr','1 ticket','1 ticket + 1 demi-ticket'],
+  ['de','1 Bon','1 Bon + 1 halber Bon'],
+ ]){
+  assert.equal(voucherHandout(locale,1,5),one)
+  assert.equal(voucherHandout(locale,1.5),oneAndHalf)
+  assert.equal(voucherHandout(locale,1.5,0),'—')
+  assert.equal(voucherHandout(locale,1.25),'—')
+ }
+})

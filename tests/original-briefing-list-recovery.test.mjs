@@ -15,7 +15,7 @@ const mocks={
  '@/lib/actions/auth':'export const getCurrentUser=async()=>'+state+'.user',
  '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
  '@/lib/actions/uptilldawn':inert(['acknowledgeBriefing','acknowledgeInstruction','createBriefing','createPersonalInstruction','updateBriefing','updatePersonalInstruction']),
- '@/components/auth/staff-availability':'export const StaffAvailability=({children,available})=>available?children:null;export const StaffUnavailableMessage=({children,available})=>available?null:children',
+ '@/components/auth/staff-availability':'const staff=()=>!{"admin":true,"responsible_lead":true}['+state+'.user?.role];export const StaffAvailability=({children,available})=>staff()&&!available?null:children;export const StaffUnavailableMessage=({children,available})=>staff()&&!available?children:null',
  '@/components/auth/manager-only':'export const ManagerOnly=({children})=>children',
  '@/components/crew/crew-confirmation-form':'export const CrewConfirmationForm=({children})=>children',
  ...Object.fromEntries(['briefing-analysis-fields','briefing-media-input','assignment-scope-fields','role-guide-briefing'].map(path=>[
@@ -451,4 +451,52 @@ test('Original briefing preselection ignores a declined shift but retains the ad
    assert.deepEqual(Array.from(html.matchAll(/data-fixture-default-event="([^"]*)"/g),match=>match[1]),[expected,expected])
   }
  })
+})
+
+test('Original Briefings explains a confirmed empty event selection in all languages instead of offering a dead-end form',async()=>{
+ for(const [locale,adminCopy,leadCopy] of [
+  ['nl','Maak eerst een evenement aan','Je hebt nog geen evenement toegewezen gekregen'],
+  ['en','Create an event first','You have not been assigned to an event yet'],
+  ['fr','Créez d’abord un événement','Aucun événement ne vous a encore été attribué'],
+  ['de','Erstelle zuerst eine Veranstaltung','Dir wurde noch keine Veranstaltung zugewiesen'],
+ ])for(const [role,copy] of [['admin',adminCopy],['responsible_lead',leadCopy]]){
+  const confirmedEmpty=await render({...managerTables,events:ok([]),responsible_assignments:ok([])},locale,{role,params:{}})
+  assert.doesNotMatch(confirmedEmpty.html,/data-briefing-create=/)
+  assert.match(confirmedEmpty.html,/data-briefing-setup-required/)
+  assert.ok(confirmedEmpty.html.includes(copy),locale)
+  assert.doesNotMatch(confirmedEmpty.html,/data-briefing-manager-scope-unavailable/)
+  const ready=await render(managerTables,locale,{role,params:{}})
+  assert.match(ready.html,/data-briefing-create=/)
+  assert.doesNotMatch(ready.html,/data-briefing-setup-required/)
+ }
+ const unknown=await render({...managerTables,events:{data:[],error:{code:'timeout'}}},'en',{role:'admin',params:{}})
+ assert.doesNotMatch(unknown.html,/data-briefing-setup-required/)
+ assert.match(unknown.html,/data-briefing-manager-scope-unavailable/)
+ assert.match(unknown.html,/href=""[^>]*>Try again</)
+})
+
+test('Original Briefings keeps the event, workplace and person selection while displaying only matching instructions',async()=>{
+ const alternate='96000000-0000-4000-8000-000000000022'
+ const draft={...base,id:general,workplace_id:workplace,title:'Current general',body:'General instructions'}
+ const direct={...base,id:personal,workplace_id:workplace,user_id:actor,title:'Current personal',body:'Personal instructions'}
+ const data={...managerTables,
+  briefings:ok([draft,{...draft,id:general+'-other',event_id:alternate,title:'Other event'},{...draft,id:general+'-bar',workplace_id:otherWorkplace,title:'Other workplace'}]),
+  personal_instructions:ok([direct,{...direct,id:personal+'-crew',user_id:crew,title:'Other recipient'}]),
+  briefing_acknowledgements:ok([{briefing_id:general,version:1},{briefing_id:general,version:2}]),
+  personal_instruction_acknowledgements:ok([{instruction_id:personal,version:1},{instruction_id:personal,version:2}]),
+ }
+ for(const role of ['staff','responsible_lead','admin']){
+  const page=await render(data,'en',{role,params:{event,workplace,user:actor}})
+  assert.match(page.html,/Current general/)
+  assert.match(page.html,/Current personal/)
+  assert.doesNotMatch(page.html,/Other event|Other workplace|Other recipient|data-briefing-acknowledgement-unavailable/)
+  assert.deepEqual(page.reads.find(([table])=>table==='briefings')[1],[['event_id',event],['workplace_id',workplace]])
+  assert.deepEqual(page.reads.find(([table])=>table==='personal_instructions')[1],[['event_id',event],['workplace_id',workplace],['user_id',actor]])
+ }
+ const duplicate=await render({...data,
+  briefing_acknowledgements:ok([{briefing_id:general,version:2},{briefing_id:general,version:2}]),
+ },'en',{params:{event,workplace,user:actor}})
+ assert.match(duplicate.html,/data-briefing-acknowledgement-unavailable/)
+ assert.match(duplicate.html,/Current personal/)
+ assert.match(duplicate.html,/<p>Gelezen<\/p>/)
 })

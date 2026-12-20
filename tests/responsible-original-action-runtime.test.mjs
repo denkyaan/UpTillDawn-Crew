@@ -77,3 +77,17 @@ test('an uncertain original role change is never replayed and triggers no succes
   assert.deepEqual(f.effects,[])
  }
 })
+
+test('Original assignment and removal require one chosen person and workplace before applying the role',async t=>{
+ const f=fixture(t)
+ for(const operation of [assignResponsible,demoteResponsibleToStaff]){
+  for(const name of ['user_id','workplace_id'])for(const kind of ['repeat','conflict','file']){
+   const data=input()
+   if(kind==='file')data.set(name,new File(['fixture'],name+'.txt'))
+   else data.append(name,kind==='repeat'?data.get(name):key(20))
+   await assert.rejects(operation(data),undefined,name+' '+kind)
+  }
+ }
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.effects,[])
+})

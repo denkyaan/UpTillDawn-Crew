@@ -22,7 +22,7 @@ export type StaffRegisterRpc=(name:typeof STAFF_REGISTER_RPC,args:StaffRegisterC
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
 
 export function staffRegisterReceiptResult(value:unknown){
- if(!record(value)||!Object.hasOwn(value,'receipt')||!Object.hasOwn(value,'closure'))return {status:'unavailable'}
+ if(!record(value)||Object.keys(value).length!==2||!Object.hasOwn(value,'receipt')||!Object.hasOwn(value,'closure'))return {status:'unavailable'}
  if(value.receipt===null&&value.closure===null)return {status:'absent'}
  if(value.receipt!==null&&value.closure===null)return {status:'found',receipt:value.receipt}
  if(value.receipt===null&&value.closure!==null)return {status:'closed-unbooked',closure:value.closure}

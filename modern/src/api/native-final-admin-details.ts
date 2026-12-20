@@ -9,7 +9,7 @@ import {confirmBillingProfile,readBillingRevision} from "../../../lib/administra
 import {confirmPlatformInsert,confirmPlatformRow,PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
 import {billingWorkspacePath,financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {counterpartyWorkspacePath,wantsAdminCounterparties,wantsInlineCounterpartySave} from "../../../lib/administration/counterparty-workspace.ts"
-import {adminArtistRegisterPath,eventArtistContactFormScope,eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath,wantsAdminArtistRegister} from "../../../lib/events/event-artist-workspace.ts"
+import {adminArtistRegisterPath,eventArtistContactFormScope,eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
 // Final native administrative inline actions — customer/supplier directory,
 // artist bookings, Peppol identity, billing approval, inventory and work queue.
 import {bookingCreationFee,bookingDraftDetails,bookingFollowUpUpdate,bookingNoteFields,bookingPerformanceTime} from "../../../lib/administration/booking-performance-time.ts"
@@ -153,18 +153,19 @@ export async function finalAdminDetailsResponse(
     return redirect(returnTo)
    }
    case "createBooking":{
-    const adminEvent=eventArtistFormEvent(fd),event=eventArtistId(fd.get("event_id"))
+    const adminEvent=eventArtistFormEvent(fd),event=eventArtistId(checklistFormText(fd,"event_id"))
     if(!event||adminEvent&&adminEvent!==event)throw Error("Event not found")
-    const adminTool=wantsAdminArtistRegister(fd)
+    const adminTool=checklistFormText(fd,"admin_artist_register")==="admin"
+    const contract=checklistFormText(fd,"contract_context")==="1"
     if(adminTool){
      if((actor.effective_role??actor.role)!=="admin"||actor.account_blocked)throw Error("Admin workspace required")
      await administrative(client,actor,req.signal,true)
     }
     if(adminEvent)await administrative(client,actor,req.signal,true)
-    const artist=str(fd,"artist_name")
-    const agencyInput=fd.get("agency_contact_id"),agency=eventArtistId(agencyInput),rider=str(fd,"rider_notes")
-    const notes=str(fd,"internal_notes")
-    const fee=bookingCreationFee(fd.get("fee_amount")),performance=str(fd,"performance_at")
+    const artist=(checklistFormText(fd,"artist_name")??"").trim()
+    const agencyInput=checklistFormText(fd,"agency_contact_id"),agency=eventArtistId(agencyInput),rider=(checklistFormText(fd,"rider_notes")??"").trim()
+    const notes=(checklistFormText(fd,"internal_notes")??"").trim()
+    const fee=bookingCreationFee(checklistFormText(fd,"fee_amount")),performance=checklistFormText(fd,"performance_at")??""
     const date=bookingPerformanceTime(performance)
     if(!artist||artist.length>180||rider.length>5000||notes.length>5000||
      (agencyInput!==null&&agencyInput!==""&&!agency)||
@@ -184,8 +185,8 @@ export async function finalAdminDetailsResponse(
      performance_at:date,status:"enquiry",currency:"EUR"
     }).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     if(adminEvent)return redirect(eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking}))
-    if(adminTool)return redirect(fd.get("contract_context")==="1"?eventArtistWorkspacePath(event,{view:"agreement",bookingId:booking}):adminArtistRegisterPath)
-    return redirect(fd.get("contract_context")==="1"?artists+"/"+booking+"/agreement":artists)
+    if(adminTool)return redirect(contract?eventArtistWorkspacePath(event,{view:"agreement",bookingId:booking}):adminArtistRegisterPath)
+    return redirect(contract?artists+"/"+booking+"/agreement":artists)
    }
    case "updateBooking":{
     const adminEvent=eventArtistFormEvent(fd)

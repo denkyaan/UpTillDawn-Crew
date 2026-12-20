@@ -835,3 +835,82 @@ test('cashier method and form mismatches leave a pending order available for ord
  })
  assert.deepEqual(register,['receipt'])
 })
+
+test('one-receipt shift totals confirm the exact station cash rule before showing its counted total',async()=>{
+ let reply
+ const calls=[]
+ const cases=[
+  [1000,1000,200],[1000,1001,503],[1001,1000,200],[1002,1004,503],
+  [1002,1000,200],[1003,1005,200],[1003,1001,503],[1004,1005,200],[1005,1005,200],
+  [5_000_000,5_000_000,200],[5_000_001,5_000_000,503],
+ ]
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  calls.push(args)
+  return reply
+ }},async({call})=>{
+  for(const station of ['tokens','merch']){
+   const active={...scope,station}
+   const moneyCases=station==='merch'?[...cases,[1,1,200],[4,4,200],[4,5,503],[5,4,503],[5,5,200],[6,5,200],[6,6,503]]:cases
+   for(const [originalCashSalesCents,bookedCashCents,status] of moneyCases){
+    reply={...active,totals:{receiptCount:1,originalCashSalesCents,bookedCashCents,
+     issuedHalfUnits:station==='tokens'?2:0,redeemedHalfUnits:0}}
+    const res=await call('shift-summary?'+new URLSearchParams(active))
+    assert.equal(res.status,status,JSON.stringify(reply))
+    assert.equal(res.headers.get('cache-control'),'private, no-store')
+    assert.deepEqual(await res.json(),status===200?reply:{status:'unavailable'})
+   }
+  }
+  const active={...scope,station:'bar'}
+  reply={...active,totals:{receiptCount:1,originalCashSalesCents:0,bookedCashCents:0,issuedHalfUnits:0,redeemedHalfUnits:1}}
+  const vouchers=await call('shift-summary?'+new URLSearchParams(active))
+  assert.equal(vouchers.status,200)
+  assert.deepEqual(await vouchers.json(),reply)
+ })
+ assert.deepEqual(calls.map(x=>[x.p_command,x.p_session]),Array(30).fill(['shift-summary',scope.workSessionId]))
+})
+
+test('cashier receipt recheck does not confirm mixed-station evidence or an incomplete transport envelope',async()=>{
+ const bar={...ref,station:'bar',receiptId:receipt.receiptId,redeemedHalfUnits:2,
+  lines:[{tileId:id(7),label:'Fixture lemonade',quantity:1,unitHalfUnits:2}]}
+ const merch={...ref,station:'merch',receiptId:receipt.receiptId,originalCents:1000,cashCents:1000,
+  issuedVouchers:0,redeemedHalfUnits:0,lines:[{tileId:id(8),label:'Fixture shirt',quantity:1,unitCents:1000}]}
+ const tokenFields={tariffRevision:2,vouchersPerStrip:5,strips:1,looseVouchers:0}
+ const barFields={receivedHalfPieces:0,cupEligible:1,cupReturned:1,cupUnitHalfUnits:2}
+ const commands=[]
+ let data
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  commands.push(args)
+  return data
+ }},async({call})=>{
+  for(const [known,foreign] of [[receipt,barFields],[bar,tokenFields],[merch,{...tokenFields,...barFields}]]){
+   const {station,eventId,workplaceId,workSessionId,requestId}=known
+   const ref={station,eventId,workplaceId,workSessionId,requestId}
+   const read=()=>call('receipt?'+new URLSearchParams(ref))
+   for(const [field,value] of Object.entries(foreign)){
+    data={receipt:{...known,[field]:value},closure:null}
+    const noProof=await read()
+    assert.equal(noProof.status,503,station+' '+field)
+    assert.deepEqual(await noProof.json(),{status:'unavailable'})
+   }
+   for(const reply of [
+    {receipt:null},{closure:null},{receipt:null,closure:null,status:'unavailable'},
+    {receipt:known,closure:null,status:'unavailable'},
+   ]){
+    data=reply
+    const noProof=await read()
+    assert.equal(noProof.status,503,station+' '+JSON.stringify(reply))
+    assert.deepEqual(await noProof.json(),{status:'unavailable'})
+   }
+   data={receipt:known,closure:null}
+   const recovered=await read()
+   assert.equal(recovered.status,200)
+   assert.deepEqual(await recovered.json(),{status:'found',receipt:known})
+   data={receipt:null,closure:null}
+   const absent=await read()
+   assert.equal(absent.status,200)
+   assert.deepEqual(await absent.json(),{status:'absent'})
+  }
+ })
+ assert.equal(commands.length,34)
+ assert.ok(commands.every(c=>c.p_command==='receipt'&&c.p_request===ref.requestId))
+})

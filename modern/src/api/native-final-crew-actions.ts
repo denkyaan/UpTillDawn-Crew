@@ -1,4 +1,4 @@
-import {checklistFormCheckbox,checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
+import {checklistFormCheckbox,checklistFormText,selectedBriefingDocument} from '../../../lib/crew/checklist-form-fields.ts'
 
 import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from "../../../lib/request-deadline.ts"
 import {priceListDocumentTitle,eventDocumentDescriptionPreview} from '../../../lib/crew/price-list-document-title.ts'
@@ -90,14 +90,15 @@ async function workplaceEvent(fd:FormData,db:MegaDb,signal:AbortSignal,checkActi
  if(!workplace)return {event:uuid(fd.get("event_id")),workplace}
  const {data,error}=await scopedRead<{event_id:string;is_active:boolean}>(signal,()=>db.from("workplaces")
   .select("event_id,is_active").eq("id",workplace).single())
- if(error||!data||checkActive&&!data.is_active)throw Error("Workplace unavailable")
+ if(error!==null)throw new CrewPreflightUnavailable()
+ if(!data||checkActive&&!data.is_active)throw Error("Workplace unavailable")
  const event=uuid(data.event_id)
  const selected=String(fd.get("event_id")??"").trim()
  if(selected&&uuid(selected)!==event)throw Error("Selected event no longer matches the workplace")
  return {event,workplace}
 }
-async function attachments(fd:FormData){
- const files=[...fd.getAll("photos"),fd.get("briefing_document")]
+async function attachments(fd:FormData,document:FormDataEntryValue|null=fd.get("briefing_document")){
+ const files=[...fd.getAll("photos"),document]
   .filter((v):v is File=>v instanceof File&&v.size>0)
  if(files.length>CREW_ATTACHMENT_BATCH_LIMIT)throw Error("Maximum six attachments")
  for(const file of files){
@@ -153,32 +154,37 @@ async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string,signal
  const personal=action.includes("PersonalInstruction")
  const create=action.startsWith("create")
  const table=personal?"personal_instructions":"briefings"
- const files=await attachments(fd)
- const {event,workplace,id,target}=await crewPreflight(signal,async active=>{
-  let event:string,workplace:string|null,id:string|undefined
+ const selectedId=create?undefined:uuid(checklistFormText(fd,"id"))
+ const target=create&&personal?uuid(checklistFormText(fd,"user_id")):undefined
+ const changes={title:title.parse(checklistFormText(fd,"title")),body:longText.parse(checklistFormText(fd,"body"))}
+ if(create){
+  checklistFormText(fd,"event_id")
+  checklistFormText(fd,"workplace_id")
+ }
+ const files=await attachments(fd,selectedBriefingDocument(fd))
+ const {event,workplace,id}=await crewPreflight(signal,async active=>{
+  let event:string,workplace:string|null
   if(create){
    const scope=await workplaceEvent(fd,db,active)
    event=scope.event;workplace=scope.workplace
   }else{
-   id=uuid(fd.get("id"))
    const {data,error}=await scopedRead<{event_id:string;workplace_id:string|null}>(active,()=>db.from(table)
-    .select("event_id,workplace_id").eq("id",id).single())
-   if(error||!data)throw Error("Instruction not found")
-   event=uuid(data.event_id);workplace=data.workplace_id?uuid(data.workplace_id):null
+    .select("event_id,workplace_id").eq("id",selectedId!).maybeSingle())
+   if(error!==null)throw new CrewPreflightUnavailable()
+   if(!data)throw Error("Instruction not found")
+   event=uuid(data.event_id);workplace=data.workplace_id===null?null:uuid(data.workplace_id)
   }
   await eventManager(db,a,event,active)
   await feature(db,a,"briefings",event,workplace,active)
-  let target:string|undefined
-  if(create&&personal){
-   target=uuid(fd.get("user_id"))
+  if(target){
    const {data,error}=await scopedRead<{user_id:string}>(active,()=>db.from("event_members").select("user_id")
     .eq("event_id",event).eq("user_id",target).maybeSingle())
-   if(error||!data)throw Error("Instruction recipient is not an event member")
+   if(error!==null)throw new CrewPreflightUnavailable()
+   if(data?.user_id!==target)throw Error("Instruction recipient is not an event member")
   }
-  return {event,workplace,id,target}
+  return {event,workplace,id:selectedId}
  })
  signal.throwIfAborted()
- const changes={title:title.parse(fd.get("title")),body:longText.parse(fd.get("body"))}
  if(create){
   const parentId=crypto.randomUUID()
   await confirmWorkInstructionCreation(parentId,signal=>db.from(table).insert({

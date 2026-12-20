@@ -12,3 +12,11 @@ export function checklistFormCheckbox(form:FormData,name:string):boolean{
  if(value!=='on')throw invalidChecklistForm()
  return true
 }
+
+export function selectedBriefingDocument(form:FormData):File|null{
+ const documents=form.getAll('briefing_document')
+ if(documents.length===0)return null
+ const [document]=documents
+ if(documents.length!==1||!(document instanceof File))throw invalidChecklistForm()
+ return document.size>0?document:null
+}

@@ -1175,7 +1175,7 @@ function reminderEnvironment(t,{invoice,invoiceError=null,settlement,paid=0,hist
 for(const [label,options,expected,n]of [
  ['the invoice read is temporarily unavailable',{invoiceError:{code:'57014'}},'?reminderUnconfirmed=1',1],
  ['the selected invoice no longer exists',{invoice:null},'?error=1',1],
- ['the signed ledger cannot confirm the selected invoice',{settlement:null},'?error=1',4],
+ ['the signed ledger cannot confirm the selected invoice',{settlement:null},'?reminderUnconfirmed=1',4],
  ['the ledger already settled the exact amount',{paid:20},'?error=1',4],
  ['the ledger is overpaid',{paid:25},'?error=1',4],
  ['reminder history is unavailable',{historyError:{code:'57014'}},'?reminderUnconfirmed=1',5],
@@ -1350,5 +1350,64 @@ test('Original invoice dates and linked counterparties require confirmed source 
     if(!expected)assert.equal(writes[0].due_date,'2028-03-29')
    }finally{delete globalThis.__financeContactFixture}
   }
+ }
+})
+
+test('Original reminder creation distinguishes unavailable invoice and balance reads from a definite ineligible invoice',async()=>{
+ const invoice={id:party,kind:'sales_invoice',status:'issued',due_date:'2020-03-29',gross_amount:'20.00'}
+ const cases=[
+  ['invoice-not-acknowledged','?reminderUnconfirmed=1',1],
+  ['invoice-absent','?error=1',1],
+  ['invoice-not-yet-due','?error=1',1],
+  ['balance-not-acknowledged','?reminderUnconfirmed=1',4],
+  ['balance-unavailable','?reminderUnconfirmed=1',4],
+  ['invoice-settled','?error=1',4],
+  ['reminder-ledger-incomplete','?reminderUnconfirmed=1',5],
+  ['confirmed','',6],
+ ]
+ for(const [workspace,base] of [['admin',admin],['office',office]])for(const [mode,suffix,queryCount] of cases){
+  let reads=0,writes=0
+  globalThis.__financeContactFixture={from(table){
+   reads++
+   let selected,inserted
+   const q={select(fields){selected=fields;return q},eq:()=>q,in:()=>q,limit:()=>q,order:()=>q,retry:()=>q,abortSignal:()=>q,
+    async maybeSingle(){
+     if(selected.includes('due_date')){
+      if(mode==='invoice-not-acknowledged')return {data:invoice}
+      if(mode==='invoice-absent')return {data:null,error:null}
+      return {data:{...invoice,due_date:mode==='invoice-not-yet-due'?'2099-12-31':invoice.due_date},error:null}
+     }
+     return {data:invoice,error:null}
+    },
+    insert(row){inserted=row;writes++;return q},
+    then(ok,bad){
+     const result=(()=>{
+      if(inserted){
+       assert.equal(table,'admin_payment_reminders')
+       assert.equal(inserted.document_id,party)
+       assert.equal(inserted.reminder_number,3)
+       assert.equal(inserted.status,'draft')
+       return {data:[{id:inserted.id}],error:null}
+      }
+      if(table==='admin_financial_payments'){
+       if(mode==='balance-unavailable')return {data:null,error:{code:'fixture_read_unavailable'}}
+       if(mode==='balance-not-acknowledged')return {data:[],count:0}
+       if(mode==='invoice-settled')return {data:[{amount:'20.00'}],count:1,error:null}
+      }
+      if(table==='admin_payment_reminders')return mode==='reminder-ledger-incomplete'?{data:null,error:{code:'fixture_read_unavailable'}}:{data:[{reminder_number:2}],error:null}
+      return {data:[],count:0,error:null}
+     })()
+     return Promise.resolve(result).then(ok,bad)
+    },
+   }
+   return q
+  }}
+  const form=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,recipient_email:'fixture@example.invalid',subject:'Fixture reminder',body:'Local fixture only'}))form.set(key,value)
+  try {
+   await assert.rejects(handlers.createPaymentReminder(form),{location:base+suffix},mode)
+   assert.equal(reads,queryCount,mode)
+   assert.equal(writes,mode==='confirmed'?1:0,mode)
+  } finally {delete globalThis.__financeContactFixture}
  }
 })

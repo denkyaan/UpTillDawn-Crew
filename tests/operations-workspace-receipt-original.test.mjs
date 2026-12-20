@@ -10,7 +10,7 @@ const slot=Symbol.for('upt.operations.observed.fixture')
 const state='globalThis[Symbol.for("upt.operations.observed.fixture")]'
 const fixtures={
  'next/navigation':'export const redirect=path=>{throw Error("REDIRECT:"+path)}',
- 'next/link':'export default ()=>null',
+ 'next/link':'import {createElement} from '+JSON.stringify(import.meta.resolve('react'))+';export default props=>createElement("a",props)',
  '@/lib/actions/auth':'export const getCurrentUser=async()=>'+state+'.actor',
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
  '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
@@ -41,8 +41,8 @@ const ops={events:[{id:event,name:'Event fixture'}],shifts:[{id:shift,event_id:e
  check_ins:[],check_outs:[],upt_driver_dashboard:[],upt_operational_alerts:[],upt_manager_live_sessions:[],
  upt_responsible_crew_directory:[],upt_shift_handovers:[],upt_shift_handover_inventory_snapshots:[],upt_handover_candidates:[],
 }
-async function render(overrides={},role='responsible_lead',locale='en'){
- const ctx={actor:{id:actor,role},locale,reads:[],operational:null,handover:null}
+async function render(overrides={},role='responsible_lead',locale='en',options={}){
+ const ctx={actor:role===null?null:{id:actor,role,isEditMode:options.isEditMode},locale,reads:[],scopes:[],operational:null,handover:null}
  const responses={...Object.fromEntries(Object.entries(ops).map(([name,value])=>[name,acknowledged(value)])),...overrides}
  ctx.db={from(table){
   let fields,liveBreaks=false,exactShift=false,exactTask=false,endedRide=false
@@ -55,7 +55,7 @@ async function render(overrides={},role='responsible_lead',locale='en'){
    return Promise.resolve(responses[key])
   }
   const q={select(value){fields=value;return q},eq(column){if(column==='id')exactShift=true;if(column==='task_id')exactTask=true;return q},not(column){if(column==='ended_at')endedRide=true;return q},neq(){return q},lte(){return q},gte(){return q},order(){return q},
-   is(){return q},in(column){if(column==='work_session_id')liveBreaks=true;return q},or(){return q},limit(){return q},retry(value){assert.equal(value,false);return q},
+   is(){return q},in(column,values){ctx.scopes.push([table,column,values]);if(column==='work_session_id')liveBreaks=true;return q},or(){return q},limit(){return q},retry(value){assert.equal(value,false);return q},
    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
    maybeSingle:settle,range:settle,then(resolve,reject){return settle().then(resolve,reject)},
   }
@@ -66,7 +66,7 @@ async function render(overrides={},role='responsible_lead',locale='en'){
  }}
  globalThis[slot]=ctx
  try{
-  ctx.html=renderToStaticMarkup(await OperationsWorkspace({searchParams:Promise.resolve({event,workplace})}))
+  ctx.html=renderToStaticMarkup(await OperationsWorkspace({searchParams:options.noSearch?undefined:Promise.resolve({event,workplace,...options.params}),workspace:options.workspace}))
   return ctx
  }finally{delete globalThis[slot]}
 }
@@ -333,4 +333,77 @@ test('Original Driver does not pass contradictory trip rows into active controls
   assert.equal(recovered.operational.driverLoadFailed,false)
   assert.deepEqual(recovered.operational.driverTasks,[taskRow])
  }
+})
+
+
+test('Original Operations keeps unauthenticated and non-admin navigation within the selected workspace',async()=>{
+ await assert.rejects(render({},null,'en',{workspace:'administration'}),/REDIRECT:\/login\/administration$/)
+ await assert.rejects(render({},null),/REDIRECT:\/login$/)
+ await assert.rejects(render({},'staff','en',{workspace:'administration'}),/REDIRECT:\/portals\/administration\/modules\/logistics$/)
+})
+
+test('verified empty Administration Operations has localized guidance without loading overview modules',async()=>{
+ for(const [locale,expect] of Object.entries({nl:'geen actieve evenement',fr:'Aucun service',en:'no active event',de:'keine Veranstaltungs'})){
+  const f=await render({events:acknowledged([])},'admin',locale,{workspace:'administration',noSearch:true})
+  assert.match(f.html,/role="status"/)
+  assert.ok(f.html.includes(expect),locale)
+  assert.deepEqual(f.reads,['events'])
+  assert.equal(f.operational,null)
+ }
+})
+
+test('Administration Operations keeps event-specific filters, controls and navigation in the Administration workspace',async()=>{
+ const alternate=id(63)
+ const data={events:acknowledged([{id:event,name:'Event fixture'},{id:alternate,name:'Second event'}]),time_review_requests:acknowledged([]),upt_visible_operational_profiles:acknowledged([])}
+ for(const [chosen,expected] of [[event,[event]],[alternate,[alternate]],[id(64),[event,alternate]],[undefined,[event,alternate]]]){
+  const f=await render(data,'admin','en',{workspace:'administration',params:{event:chosen,user:actor,focus:'checklist-overdue'}})
+  assert.deepEqual(f.operational.events.map(row=>row.id),expected)
+  const eventFilters=f.scopes.filter(([table,column])=>['workplaces','check_ins','check_outs'].includes(table)&&column==='event_id')
+  assert.ok(eventFilters.length>=3)
+  for(const [,,ids] of eventFilters)assert.deepEqual(ids,expected)
+  assert.equal(f.operational.focusUserId,actor)
+  assert.equal(f.operational.focusKind,'checklist-overdue')
+  assert.equal(f.operational.personalWork,false)
+  assert.equal(f.operational.workspace,'administration')
+  for(const href of f.html.matchAll(/href="([^"]+)"/g))assert.match(href[1],/^\/portals\/administration\//)
+  assert.match(f.html,/href="\/portals\/administration\/timesheets\?mode=corrections"/)
+ }
+})
+
+test('an unrelated past personal shift cannot block the active event overview for an administrator',async()=>{
+ const past={id:id(70),user_id:actor,event_id:id(71),shift_id:id(72),started_at:mark,ended_at:null}
+ const f=await render({
+  work_sessions:acknowledged(past),'shifts:exact':{data:null,error:{message:'unavailable'}},
+  time_review_requests:acknowledged([]),upt_visible_operational_profiles:acknowledged([]),
+ },'admin','en',{workspace:'administration'})
+ assert.doesNotMatch(f.html,/data-operations-read-retry=/)
+ assert.equal(f.operational.personalWork,false)
+ assert.equal(f.operational.activeSession,null)
+ assert.deepEqual(f.operational.events.map(row=>row.id),[event])
+ assert.ok(!f.reads.includes('shifts:exact'))
+ assert.ok(!f.reads.includes('work_sessions'))
+})
+
+test('Original Operations does not show unverified or malformed work/driver totals and keeps the active controls available',async()=>{
+ const work={work_session_id:sessionId,active_break:false,break_allowance_seconds:3600,break_balance_seconds:3600,
+  break_seconds:0,excess_break_seconds:0,gross_seconds:420,net_payable_seconds:420,regular_break_seconds:0}
+ const drive={event_seconds:210,driving_seconds:420,total_km:2.5}
+ const known={...driverReads,upt_work_session_time_summary:acknowledged([work]),upt_driver_time_summary:acknowledged([drive])}
+ for(const [key,valid,invalid] of [
+  ['upt_work_session_time_summary',work,[{...work,work_session_id:id(90)},{...work,gross_seconds:'420'},{...work,break_seconds:-1}]],
+  ['upt_driver_time_summary',drive,[{...drive,total_km:Infinity},{...drive,driving_seconds:-60},{...drive,driving_seconds:2.5}]],
+ ])for(const receipt of [{data:[valid]}, {data:[valid],error:false},acknowledged([null]),
+  acknowledged([valid,valid]),...invalid.map(row=>acknowledged([row]))]){
+  const f=await render({...known,[key]:receipt},'staff')
+  assert.match(f.html,/data-operations-read-retry="time-summary"/,key)
+  assert.equal(f.operational.summary,key==='upt_work_session_time_summary'?null:work)
+  assert.equal(f.operational.driverSummary,key==='upt_driver_time_summary'?null:drive)
+  assert.deepEqual(f.operational.activeSession,driverSession)
+  assert.deepEqual(f.operational.activeDriverSession,rideRow)
+  assert.equal(f.operational.driverLoadFailed,false)
+ }
+ const fresh=await render(known,'staff')
+ assert.doesNotMatch(fresh.html,/data-operations-read-retry=/)
+ assert.equal(fresh.operational.summary,work)
+ assert.equal(fresh.operational.driverSummary,drive)
 })

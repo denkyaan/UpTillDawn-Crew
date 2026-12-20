@@ -56,7 +56,13 @@ export function FirstUseInstallPrompt(){
     if(finishTimer.current!==null)window.clearTimeout(finishTimer.current)
     finishTimer.current=null
   },[])
-  useEffect(()=>cancelAttempt,[cancelAttempt,user?.id])
+  useEffect(()=>()=>{
+    // A native dialog may still resolve after sign-out. Release the old
+    // account's busy state now so signing back in can start manual recovery.
+    cancelAttempt()
+    setBusyFor(null)
+    setMessage("")
+  },[cancelAttempt,accountKey])
 
   // Read the current language even if the app applied it before this mounted.
   const locale=useSyncExternalStore(subscribeToUiLocale,activeUiLocale,serverUiLocale)
