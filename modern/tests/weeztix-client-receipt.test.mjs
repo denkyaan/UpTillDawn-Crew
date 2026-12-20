@@ -251,3 +251,43 @@ test('scanner session read failure stops the request and a fresh manual attempt 
  assert.deepEqual(result,{ok:false,code:'ticket_not_found'})
  assert.deepEqual(attempts,[corrected])
 })
+
+test('after reconnection the ticket scanner only sends the freshly selected workplace and code',async t=>{
+ const requests=[]
+ fixture(t,async(path,init)=>{
+  assert.equal(path,'/api/v1/tickets/weeztix/scan')
+  requests.push(JSON.parse(init.body))
+  return Response.json({ok:false,code:'ticket_not_found'},{status:404})
+ },{online:false})
+ await assert.rejects(scanOwnWeeztixTicket(input),/ticket_scanning_requires_online/)
+ assert.deepEqual(requests,[])
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:true}})
+ const current={...input,workplaceId:'10000000-0000-4000-8000-000000000003',barcode:'FIXTURE_00002'}
+ globalThis[slot].db.auth.getSession=async()=>({data:{session:{access_token:fixtureToken}},error:new Error('Synthetic stale session')})
+ await assert.rejects(scanOwnWeeztixTicket(current),/authentication_required/)
+ assert.deepEqual(requests,[])
+ globalThis[slot].db.auth.getSession=async()=>({data:{session:{access_token:fixtureToken}},error:null})
+ await assert.rejects(scanOwnWeeztixTicket({...current,workplaceId:'Not selected'}),/invalid_ticket/)
+ assert.deepEqual(requests,[])
+ assert.deepEqual(await scanOwnWeeztixTicket(current),{ok:false,code:'ticket_not_found'})
+ assert.deepEqual(requests,[current])
+})
+
+test('camera labels distinguish ordinary multilingual entrance posts from other workplaces',async()=>{
+ const {isEntranceWorkplace}=await import('../src/shared/weeztix-scan.ts')
+ for(const name of ['  Entrée   + Guest List  ','Contrôle des billets / Guestlist','Eingang – Ticketkontrolle',
+  'Inkom — Ticket Scan','Entrance | Guest List','Toegang & Ticket Scanner']){
+  assert.equal(isEntranceWorkplace(name),true,name)
+ }
+ for(const name of ['Bar','Guest List','Inkom / Bar','Ticket scanning team','Merch + Entrance',null,'x'.repeat(161)]){
+  assert.equal(isEntranceWorkplace(name),false,name)
+ }
+ for(const locale of ['nl','fr','en','de']){
+  for(const code of ['provider_unavailable','provider_auth_refreshing','provider_busy','authorization_unavailable']){
+   assert.equal(scanNotice({ok:false,code},locale),scanCopy[locale].unknown)
+  }
+  for(const code of ['not_configured','scanner_disabled']){
+   assert.equal(scanNotice({ok:false,code},locale),scanCopy[locale].noConfig)
+  }
+ }
+})

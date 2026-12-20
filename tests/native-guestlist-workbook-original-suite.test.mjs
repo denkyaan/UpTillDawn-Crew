@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
-import {nativeGuestlistXlsx} from '../modern/src/api/native-original-guestlist.ts'
+import {nativeGuestlistImport,nativeGuestlistXlsx} from '../modern/src/api/native-original-guestlist.ts'
 
 const requireFromExcel=createRequire(createRequire(import.meta.url).resolve('exceljs'))
 const Zip=requireFromExcel('jszip')
@@ -66,4 +66,92 @@ test('Original native workbook refuses oversized or unreadable local guest lists
  assert.deepEqual(await nativeGuestlistXlsx(await workbook({sheet:worksheet(header+namedRow(2))})),[
   {...blankOptional,name:'Fictieve gast 2'},
  ])
+})
+
+const eventId='d7100000-0000-4000-8000-000000000001'
+const actorId='d7100000-0000-4000-8000-000000000002'
+const portal='https://crew.fixture.invalid'
+const stored=data=>({data,error:null})
+
+function fixture(reply=stored({inserted:1,duplicates:0,supplemented:0})){
+ const writes=[]
+ const db={async rpc(name,args){
+  if(name==='upt_is_approved')return stored(true)
+  if(name==='upt_is_admin'){
+   assert.deepEqual(args,{uid:actorId})
+   return stored(true)
+  }
+  assert.equal(name,'upt_guestlist_import')
+  writes.push(args)
+  return typeof reply==='function'?reply(args):reply
+ }}
+ return {db,writes}
+}
+async function submit(desk,file){
+ const form=new FormData()
+ form.set('event_id',eventId)
+ form.set('file',file)
+ const response=await nativeGuestlistImport(desk.db,actorId,new Request(portal+'/api/guestlist/import',{
+  method:'POST',headers:{Origin:portal},body:form,
+ }))
+ assert.equal(response.headers.get('cache-control'),'private, no-store')
+ return [response.status,await response.json()]
+}
+
+test('Original native local file import keeps positional and named guest columns separate, even when custom or blank columns precede them',async()=>{
+ for(const [suffix,media,contents,expected] of [
+  ['txt','text/plain','\ufeff\nMaye;artist;3;"water; tea";"Names retained";"Quiet room"\n',
+   {name:'Maye',type:'artist',spots:'3',drinks:'water; tea',notes:'Names retained',hospitality_notes:'Quiet room'}],
+  ['csv','text/csv','Unrelated;Naam;;Type;Plaatsen;Drank\nIgnored;Joost;Free memo;gast;;water\n',
+   {name:'Joost',type:'guest',spots:'1',drinks:'water',notes:'',hospitality_notes:''}],
+  ['txt','text/plain','Nom\tType\tPlaces\tNotes\nGuest rehearsal\tguest\t1\t"Arrive at 20:30"\n',
+   {name:'Guest rehearsal',type:'guest',spots:'1',drinks:'',notes:'Arrive at 20:30',hospitality_notes:''}],
+ ]){
+  const filename='Guests.'+suffix.toUpperCase()
+  const desk=fixture()
+  assert.deepEqual(await submit(desk,new File([contents],filename,{type:media})),[200,{inserted:1,duplicates:0,supplemented:0}])
+  assert.deepEqual(desk.writes,[{p_event:eventId,p_entries:[expected],p_source_document:filename}])
+ }
+})
+
+test('Original native guestlist keeps the event unchanged for oversized headerless or workbook imports and accepts a corrected reselect',async()=>{
+ const desk=fixture()
+ const tooMany=''+Array.from({length:1001},(_,i)=>'Fixture name '+i+';guest;1').join('\n')
+ const bigText=new File([tooMany],'more-than-limit.txt',{type:'text/plain'})
+ const bigSheet=await workbook({sheet:worksheet(header+Array.from({length:1001},(_,i)=>
+  `<row r="${i+2}"><c r="A${i+2}" t="inlineStr"><is><t>Fixture name ${i}</t></is></c></row>`).join(''))})
+ for(const file of [bigText,bigSheet]){
+  assert.deepEqual(await submit(desk,file),[400,{error:'Maximaal 1000 regels per import.'}])
+  assert.deepEqual(desk.writes,[])
+ }
+ const another=await workbook({sheet:worksheet(header+'<row r="2"><c r="A2" t="inlineStr"><is><t>Reselected guest</t></is></c></row>')})
+ assert.deepEqual(await submit(desk,another),[200,{inserted:1,duplicates:0,supplemented:0}])
+ assert.equal(desk.writes.length,1)
+ assert.deepEqual(desk.writes[0].p_entries,[{...blankOptional,name:'Reselected guest'}])
+})
+
+test('Original native spreadsheet import refuses ambiguous counts and accepts only a consistent final row receipt',async()=>{
+ const malformed=await workbook({sheet:worksheet(header+
+  '<row r="2"><c r="A2" t="inlineStr"><is><t>Saved guest</t></is></c><c r="C2"><f>1+2</f></c></row>')})
+ const desk=fixture()
+ const [invalidStatus,invalid]=await submit(desk,malformed)
+ assert.equal(invalidStatus,400)
+ assert.equal(invalid.code,'guestlist_invalid_spots')
+ assert.deepEqual(desk.writes,[])
+ const file=await workbook({sheet:worksheet(header+
+  '<row r="2"><c r="A2" t="inlineStr"><is><t>Saved guest</t></is></c><c r="C2"><f>1+2</f><v>3</v></c></row>')})
+ for(const [reply,want] of [
+  [stored({inserted:0,duplicates:1,supplemented:1}),200],
+  [stored({inserted:0,duplicates:1,supplemented:2}),502],
+  [stored({inserted:2,duplicates:0,supplemented:0}),502],
+  [{data:null,error:{code:'23514'}},400],
+  [()=>{throw new Error('Temporary fixture save failure')},502],
+ ]){
+  const f=fixture(reply)
+  const [status,packet]=await submit(f,file)
+  assert.equal(status,want)
+  if(want===200)assert.deepEqual(packet,{inserted:0,duplicates:1,supplemented:1})
+  if(want===502)assert.match(packet.error,/Controleer de guestlist/)
+  assert.deepEqual(f.writes,[{p_event:eventId,p_source_document:'gasten.xlsx',p_entries:[{...blankOptional,name:'Saved guest',spots:'3'}]}])
+ }
 })
