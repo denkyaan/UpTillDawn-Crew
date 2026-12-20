@@ -278,3 +278,54 @@ test("typed workplace documents retain accented filenames, with a clear fallback
   assert.equal(metadata.p_storage_path,storage[0][2])
  }
 })
+
+test('checklist completion accepts one photo, never silently substitutes a second file, and can correct its selection',async()=>{
+ const action=cases[2][0], id='lib/actions/'+action
+ const photo=new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0)],'fixture.png',{type:'image/png'})
+ const text=new File(['Fictieve notitie'],'note.txt',{type:'text/plain'})
+ const empty=new File([],'empty.png',{type:'image/png'})
+ for(const [fields,status,expectedCode] of [
+  [{photo,attachment:text},422,'action_failed'],
+  [{photo:text},422,'checklist_completion_rejected'],
+  [{photo:'',attachment:text},422,'action_failed'],
+  [{photo:empty},200,null],
+  [{photo},200,null],
+ ]){
+  const f=fixture({role:'staff'})
+  const result=await nativeWaveNineResponse(post(action,{item_id:item,...fields}),f.db,id)
+  assert.equal(result.status,status,JSON.stringify(Object.keys(fields)))
+  const parsed=await result.json()
+  const changed=f.calls.filter(c=>c[0]==='upload'||c[1]==='upt_set_operational_checklist_item')
+  if(expectedCode){
+   assert.equal(parsed.code,expectedCode)
+   assert.deepEqual(changed,[])
+  }else if(fields.photo===empty){
+   assert.equal(parsed.refresh,true)
+   assert.deepEqual(changed,[['rpc','upt_set_operational_checklist_item',{p_item:item,p_complete:true}]])
+  }else{
+   assert.equal(parsed.refresh,true)
+   assert.deepEqual(changed.map(row=>row[0]),['upload','rpc'])
+   assert.equal(changed[1][2].p_photo_path,changed[0][2])
+  }
+ }
+})
+
+test('checklist photo storage outages never mark an item complete and allow a fresh corrected submission',async()=>{
+ const action=cases[2][0], id='lib/actions/'+action
+ const photo=new File([Uint8Array.of(137,80,78,71,13,10,26,10,0,0,0,0)],'fixture.png',{type:'image/png'})
+ for(const [photoUpload,status,code] of [
+  [()=>({error:{message:'Upload rejected'}}),422,'checklist_completion_rejected'],
+  [()=>{throw new TypeError('Fixture upload disconnected')},409,'checklist_completion_unknown'],
+ ]){
+  const f=fixture({role:'staff',photoUpload})
+  const result=await nativeWaveNineResponse(post(action,{item_id:item,photo}),f.db,id)
+  assert.equal(result.status,status)
+  assert.equal((await result.json()).code,code)
+  assert.equal(f.calls.filter(c=>c[0]==='upload').length,1)
+  assert.equal(f.calls.some(c=>c[1]==='upt_set_operational_checklist_item'||c[0]==='remove'),false)
+ }
+ const f=fixture({role:'staff'})
+ const result=await nativeWaveNineResponse(post(action,{item_id:item,photo}),f.db,id)
+ assert.equal(result.status,200)
+ assert.equal(f.calls.filter(c=>c[1]==='upt_set_operational_checklist_item').length,1)
+})

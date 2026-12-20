@@ -138,3 +138,23 @@ test('cancellation between PDF pages does not start recognition for the next pag
  assert.deepEqual(f.canvases,[])
  assert.deepEqual(progress.at(-1),[0.5,'reading_pdf'])
 })
+
+test('closing a local PDF during opening releases the loading task and any late-arriving document without scanning',async t=>{
+ const f=fixture(t,[])
+ const acquired=Promise.withResolvers(),opening=Promise.withResolvers()
+ globalThis[scope]=()=>{
+  opening.resolve()
+  return {promise:acquired.promise,destroy:async()=>f.receipts.push(['release-loading-task'])}
+ }
+ const close=new AbortController()
+ const pending=recognizeLocally(file,'nld',undefined,undefined,{signal:close.signal})
+ await opening.promise
+ close.abort()
+ await assert.rejects(pending,{name:'AbortError'})
+ assert.deepEqual(f.receipts,[['release-loading-task']])
+ acquired.resolve({numPages:1,getPage:()=>assert.fail('cancelled PDF must not read pages'),
+  destroy:async()=>f.receipts.push(['release-late-document'])})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(f.receipts,[['release-loading-task'],['release-late-document']])
+ assert.deepEqual(f.canvases,[])
+})

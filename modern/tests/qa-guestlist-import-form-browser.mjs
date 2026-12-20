@@ -196,7 +196,8 @@ try{
    assert.equal(await file.evaluate(input=>input.files[0]?.name),"empty.csv")
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits+2)
-   const validFile={name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name;spots;notes\r\n"DJ; Duo";2;"Quiet\r\nRoom"')}
+   const notesColumn={nl:mobile?"Opmerkingen":"Notities",fr:"Remarques",en:"Notes",de:"Bemerkungen"}[locale]
+   const validFile={name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name;spots;'+notesColumn+'\r\n"DJ; Duo";2;"Quiet\r\nRoom"')}
 
    const fileFeedback={
     nl:"Het importbestand kon niet worden gelezen. Selecteer het bestand opnieuw.",

@@ -623,3 +623,30 @@ test('office spreadsheet accepts exactly 1000 guest records and refuses a longer
   }
  }
 })
+
+test('Worker guestlist preserves ordinary accented identities and notes across localized spreadsheet conventions',async()=>{
+ const rows=[
+  ['\uFEFF\r\nNaam;;Plaatsen;Soort;Notities\r\n"Zoë; Plaats";unused;2;artiest;"Noot; ingang"',
+   {name:'Zoë; Plaats',type:'artist',spots:'2',notes:'Noot; ingang',drinks:'',hospitality_notes:''}],
+  ['Nom complet\tInvité\tNombre de places\tBoissons\tNotes en coulisses\nÉlodie\tElodie\t3\tEau\tÀ gauche',
+   {name:'Élodie',type:'guest',spots:'3',notes:'',drinks:'Eau',hospitality_notes:'À gauche'}],
+  ['Vollständiger Name,Anzahl der Plätze,Art,Getränke\nJürgen,4,Künstler,Wasser',
+   {name:'Jürgen',type:'artist',spots:'4',notes:'',drinks:'Wasser',hospitality_notes:''}],
+  ['Naam,Opmerkingen\nNora Example,Onthaal links',
+   {name:'Nora Example',type:'guest',spots:'1',notes:'Onthaal links',drinks:'',hospitality_notes:''}],
+  ['Naam,Opmerkingen\nNora Example,',
+   {name:'Nora Example',type:'guest',spots:'1',notes:'',drinks:'',hospitality_notes:''}],
+  ['Kari Example,performer,,Water,Desk,Backstage',
+   {name:'Kari Example',type:'artist',spots:'1',notes:'Desk',drinks:'Water',hospitality_notes:'Backstage'}],
+ ]
+ for(const [content,row] of rows){
+  const f=db()
+  const file=new File([content],'guestlist.csv',{type:'text/csv'})
+  const result=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+  assert.equal(result.status,200,content)
+  assert.deepEqual(await result.json(),{inserted:1,duplicates:0,supplemented:0})
+  assert.deepEqual(f.calls.filter(x=>x.name==='upt_guestlist_import').map(x=>x.args),[
+   {p_event:event,p_source_document:'guestlist.csv',p_entries:[row]},
+  ])
+ }
+})

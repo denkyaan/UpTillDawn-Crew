@@ -42,7 +42,7 @@ const guestlistFields={
  type:['type','soort','category','categorie','kategorie','typ','art'],
  spots:['spots','guest spots','guest_spots','plaatsen','aantal','qty','quantity',
   'places','nombre de places','anzahl','platze','anzahl der platze'],
- notes:['notes','note','notitie','opmerking','remarks','remarques','notizen','bemerkungen'],
+ notes:['notes','note','notitie','notities','opmerking','opmerkingen','remarks','remarques','notizen','bemerkungen'],
  drinks:['drinks','drink','drank','beverage','hospitality','boissons','getranke'],
  hospitality_notes:['hospitality notes','hospitality_notes','backstage notes','backstage_notes',
   'backstage','notes coulisses','notes en coulisses','backstage-notizen'],
