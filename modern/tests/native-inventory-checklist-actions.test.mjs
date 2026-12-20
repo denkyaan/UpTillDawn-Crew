@@ -85,7 +85,7 @@ test("approved manager is required for 11 manager actions; 3 member actions allo
   const key=id(name),f=fixture({role:manager?"responsible_lead":"staff"})
   const response=await nativeInventoryActionResponse(requestPost(key,fields),f.db,key)
   assert.equal(response.status,200,name)
-  assert.deepEqual(await response.json(),{value:["undefined"],refresh:true})
+  assert.deepEqual(await response.json(),{value:encode(name==="updateInventoryAssetDetails"?{saved:true}:undefined,new FormData()),refresh:true})
   assert.deepEqual(f.calls,[
    ["upt_current_profile",undefined],
    ...(manager?[["upt_current_effective_role",undefined]]:[]),
@@ -214,7 +214,7 @@ test('native checklist lifecycle localizes uncertain responses without refreshin
 })
 
 test('void inventory mutations require confirmation without retrying a movement',async()=>{
- for(const [name,fields,rpc,args,manager] of [cases[2],cases[3],cases[6],cases[13]]){
+ for(const [name,fields,rpc,args,manager] of [cases[1],cases[2],cases[3],cases[6],cases[13]]){
   const key=id(name)
   for(const [cancelled,error,status] of [[[],null,409],[false,null,409],[item,null,409],[null,{code:'NETWORK_ERROR'},409],[null,{code:'P0001'},422],[null,null,200]]){
    const f=fixture({role:manager?'responsible_lead':'staff',cancelled,error})

@@ -199,7 +199,8 @@ export async function nativeInventoryActionResponse(
    const {error}=await db.rpc(command.rpc,command.args)
    if(error)return failure(422,"action_failed")
   }
-  return Response.json({value:encode(undefined,new FormData()),refresh:true},{
+  const value=command.rpc==="upt_set_inventory_asset_details"?{saved:true}:undefined
+  return Response.json({value:encode(value,new FormData()),refresh:true},{
    headers:{"Cache-Control":"private, no-store"}
   })
  }catch(error){

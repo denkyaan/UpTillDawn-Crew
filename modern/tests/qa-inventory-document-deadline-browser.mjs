@@ -4,6 +4,8 @@ import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+import {nativeInventoryActionResponse} from '../src/api/native-inventory-checklist-actions.ts'
+import {inventoryWriteUnconfirmedCopy} from '../../lib/crew/inventory-write-receipt.ts'
 import {materialFieldCopy} from '../../lib/workplace-material-field-copy.ts'
 
 const port=Number(process.env.UPT_INVENTORY_FIXTURE_PORT??55423),site='http://127.0.0.1:'+port,db='http://127.0.0.1:54321'
@@ -29,6 +31,9 @@ const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),ex=Math.flo
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:uid,exp:ex,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at:ex,expires_in:3600,user:actor}
 const workplace='ae2331f8-a3ff-4072-9805-75289af461f6'
+const material='0bc6a9dc-ae41-4bfc-b2d7-5916a53961a0'
+const assetAction='lib/actions/uptilldawn.ts#updateInventoryAssetDetails'
+const assetNames={nl:['ASSETGEGEVENS OPSLAAN','Assetgegevens opgeslagen.','Inventaris opnieuw laden'],fr:['ENREGISTRER L’ACTIF','Informations de l’actif enregistrées.','Recharger l’inventaire'],en:['SAVE ASSET DETAILS','Asset details saved.','Reload inventory'],de:['ASSETDATEN SPEICHERN','Assetdaten gespeichert.','Bestand neu laden']}
 const docs=['held','ready'].map(filename=>({id:'doc-'+filename,title:'Fixture '+filename+' document',event_id:event,workplace_id:workplace,audience:'employee',
  offline_critical:false,kind:'briefing',storage_path:'fixture-event/'+filename+'.pdf',file_name:filename+'.pdf',file_size_bytes:3000,is_active:true}))
 const probeMaterialLabels=process.env.UPT_INVENTORY_MATERIAL_LABELS_BEFORE==='1'
@@ -58,13 +63,32 @@ try{
    await context.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:site},{name:'uptilldawn-language',value:locale,url:site},{name:'uptilldawn-language-source',value:'account',url:site}])
    await context.routeWebSocket('**/*',ws=>ws.close())
    let phase=testMaterialLabels?'available':'held-list',writes=0
-   const opened=[]
+   const opened=[],assetWrites=[]
+   let assetReceipt=false
    await context.route('**/*',async r=>{
     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
     if(loc.origin===site&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===site&&loc.pathname==='/api/migration/view-data'&&method==='POST'){
      assert.equal(r.request().postDataJSON().id,'external-services')
      return r.fulfill({json:{value:[]}})
+    }
+    if(testMaterialLabels&&admin&&loc.origin===site&&loc.pathname==='/api/migration/actions'){
+     const headers=await r.request().allHeaders()
+     assert.equal(headers['x-uptilldawn-action-hint'],assetAction)
+     const req=new Request(loc,{method,headers,body:r.request().postDataBuffer()})
+     const response=await nativeInventoryActionResponse(req,{
+      auth:{getUser:async()=>({data:{user:actor},error:null})},
+      rpc:async(name,args)=>{
+       if(name==='upt_current_profile')return {data:[profile],error:null}
+       if(name==='upt_current_effective_role')return {data:role,error:null}
+       assert.equal(name,'upt_set_inventory_asset_details')
+       assert.equal(args.p_item,material)
+       assetWrites.push(args)
+       return assetReceipt?{data:null,error:null}:{data:[],error:null}
+      },
+     },assetAction)
+     assert.equal(response.status,assetReceipt?200:409)
+     return r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})
     }
     if(loc.origin!==db)return r.fulfill({status:404,json:{}})
     const headers={'access-control-allow-origin':site,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
@@ -91,7 +115,7 @@ try{
      key==='events'?[selected]:key==='event_documents'?docs:
      key==='responsible_assignments'?[]:key==='shifts'?[{event_id:event,workplace_id:workplace,scheduled_start:'2026-01-01T00:00:00Z',scheduled_end:'2099-01-01T00:00:00Z',work_sessions:[]}]:
      key==='workplaces'?[{id:workplace,event_id:event,name:'Fixture assigned workplace',is_active:true}]:
-     key==='inventory_items'?[{id:'controlled-material',event_id:event,workplace_id:workplace,name:'Fixture available material',category:'other',item_kind:testMaterialLabels?'asset':'consumable',total_quantity:testMaterialLabels?5:3,available_quantity:3,issued_quantity:0,damaged_quantity:testMaterialLabels?1:0,missing_quantity:testMaterialLabels?1:0}]:
+     key==='inventory_items'?[{id:material,event_id:event,workplace_id:workplace,name:'Fixture available material',category:'other',item_kind:testMaterialLabels?'asset':'consumable',total_quantity:testMaterialLabels?5:3,available_quantity:3,issued_quantity:0,damaged_quantity:testMaterialLabels?1:0,missing_quantity:testMaterialLabels?1:0}]:
      key==='upt_chat_unread_total'||key==='upt_notification_badge_count'?0:[]
     if(key==='events')headers['content-range']='0-0/1'
     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
@@ -116,8 +140,10 @@ try{
     const materialScope=page.locator('#inventory-'+workplace)
     const fields=materialFieldCopy[locale]
     const open=async form=>{
-     const details=form.locator('xpath=ancestor::details[1]')
-     if(await details.count())await click(details.locator('summary'))
+     const collapsedAncestors=form.locator('xpath=ancestor::details[not(@open)]')
+     while(await collapsedAncestors.count()){
+      await click(collapsedAncestors.first().locator('xpath=./summary'))
+     }
     }
     const check=async (form,names)=>{
      await form.waitFor()
@@ -160,6 +186,28 @@ try{
      }
      assert.equal(await repair.locator('[name="quantity"]').getAttribute('max'),'1')
      assert.equal(await found.locator('[name="quantity"]').getAttribute('max'),'1')
+     const [saveAsset,savedAsset,reloadInventory]=assetNames[locale]
+     const draft=asset.locator('[name="asset_code"]')
+     const save=asset.getByRole('button',{name:saveAsset,exact:true})
+     assetReceipt=true
+     await draft.fill('FIX-CONFIRMED')
+     await click(save)
+     await asset.getByText(savedAsset,{exact:true}).waitFor()
+     assert.equal(await draft.inputValue(),'FIX-CONFIRMED')
+     assert.equal(assetWrites.length,1)
+     assetReceipt=false
+     await draft.fill('FIX-PENDING')
+     await click(save)
+     await asset.getByText(inventoryWriteUnconfirmedCopy[locale],{exact:true}).waitFor()
+     assert.equal(await draft.inputValue(),'FIX-PENDING')
+     assert.equal(await save.isEnabled(),false)
+     assert.equal(page.url(),target)
+     const navigation=page.waitForNavigation()
+     await click(asset.getByRole('button',{name:reloadInventory,exact:true}))
+     await navigation
+     assert.equal(page.url(),target)
+     assert.deepEqual(assetWrites.map(x=>x.p_asset_code),['FIX-CONFIRMED','FIX-PENDING'])
+
     }else{
      for(const form of [create,asset,restock,repair,found,note])assert.equal(await form.count(),0)
     }

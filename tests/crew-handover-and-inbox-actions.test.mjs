@@ -8,7 +8,7 @@ globalThis[fixture]=state
 const stub=(source)=>'data:text/javascript,'+encodeURIComponent(source)
 const scope="globalThis[Symbol.for('uptilldawn.crew-action-fixture')]"
 const mocks={
- '@/lib/supabase/crew-server':stub('export const createClient=async()=>'+scope+'.db'),
+ '@/lib/supabase/crew-server':stub('export const createClient=async()=>'+scope+'.connect?'+scope+'.connect():'+scope+'.db'),
  '@/lib/save-success':stub('export const revalidatePath=async path=>'+scope+'.effects.push(path); export const markSaveSuccess=async()=>{throw Error("Unexpected save banner")}'),
  '@/lib/actions/auth':stub('export const getCurrentUser=async()=>{throw Error("Unexpected profile lookup")}'),
  'next/navigation':stub('export const redirect=()=>{throw Error("Unexpected navigation")}'),
@@ -30,7 +30,7 @@ const form=values=>{
 const base={event_id:uuid(1),workplace_id:uuid(2)}
 const routes=['/operations','/notifications']
 const inboxRoutes=['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications']
-const voidStockReceipts=new Set(['upt_cancel_inventory_settlement','upt_report_workplace_inventory_condition',
+const voidStockReceipts=new Set(['upt_set_inventory_asset_details','upt_cancel_inventory_settlement','upt_report_workplace_inventory_condition',
  'upt_restock_inventory_item','upt_restore_inventory_quantity'])
 const stockReceipts=new Set(['upt_create_inventory_item','upt_issue_inventory','upt_request_inventory_settlement',...voidStockReceipts])
 function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=role,error=null,from,profiles,inboxCount=0,confirmationData,shiftReceipt=[]}={}){
@@ -473,7 +473,8 @@ const inventoryCases=[
 test('Next inventory actions submit exact warehouse commands and refresh only the affected views',async()=>{
  for(const [method,rpc,role,fields,args,expectedViews] of inventoryCases){
   const calls=setup({role})
-  await actions[method](form(fields))
+  const result=await actions[method](form(fields))
+  if(method==='updateInventoryAssetDetails')assert.deepEqual(result,{saved:true})
   assert.deepEqual(calls,[[rpc,args]],method)
   assert.deepEqual(state.effects,expectedViews,method)
  }
@@ -562,4 +563,29 @@ test('Next cannot mark a notification as read after signed client acquisition ti
  await new Promise(setImmediate)
  assert.deepEqual(calls,[])
  assert.deepEqual(state.effects,[])
+})
+
+test('original inbox validates the intent before connection and ignores a late client after timeout',async t=>{
+ setup()
+ t.mock.timers.enable({apis:['setTimeout']})
+ let release, connections=0
+ const calls=[]
+ state.connect=()=>{
+  connections++
+  return new Promise(resolve=>{release=resolve})
+ }
+ try{
+  await assert.rejects(actions.markAllNotificationsRead(form({notification_action:'dismiss_all'})),/confirmation required/)
+  assert.equal(connections,0)
+  const pending=actions.markAllNotificationsRead(form({notification_action:'dismiss_all',confirm:'yes'}))
+  const rejection=assert.rejects(pending,/Controleer je inbox/)
+  await Promise.resolve()
+  assert.equal(connections,1)
+  t.mock.timers.tick(7000)
+  await rejection
+  release({rpc:(...args)=>{calls.push(args);return {data:0,error:null}}})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(calls,[])
+  assert.deepEqual(state.effects,[])
+ }finally{delete state.connect}
 })

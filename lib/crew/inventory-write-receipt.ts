@@ -1,7 +1,7 @@
 import {parseAcceptLanguage,parseUiLocale} from '../locale-preferences.ts'
 import {withRequestDeadline} from '../request-deadline.ts'
 
-const messages={
+export const inventoryWriteUnconfirmedCopy={
  nl:'Opslaan is niet bevestigd. Controleer de inventaris voordat je opnieuw opslaat.',
  fr:'L’enregistrement n’est pas confirmé. Vérifiez l’inventaire avant de réessayer.',
  en:'Saving was not confirmed. Check the inventory before trying again.',
@@ -10,7 +10,7 @@ const messages={
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const rejected=new Set(['P0001','42501','23503','23505','23514'])
 export class InventoryWriteUnconfirmed extends Error{
- constructor(){super(messages.nl,{cause:'inventory_write_unconfirmed'});this.name='InventoryWriteUnconfirmed'}
+ constructor(){super(inventoryWriteUnconfirmedCopy.nl,{cause:'inventory_write_unconfirmed'});this.name='InventoryWriteUnconfirmed'}
 }
 
 type StockWrite=(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>
@@ -37,7 +37,7 @@ export async function confirmVoidInventoryWrite(write:StockWrite,signal?:AbortSi
 
 // These PostgREST functions return void. Anything but a confirmed null
 // response is ambiguous; never repeat a movement after losing its response.
-export const requiresVoidInventoryReceipt=(rpc:string)=>rpc==='upt_cancel_inventory_settlement'||
+export const requiresVoidInventoryReceipt=(rpc:string)=>rpc==='upt_set_inventory_asset_details'||rpc==='upt_cancel_inventory_settlement'||
  rpc==='upt_report_workplace_inventory_condition'||rpc==='upt_restock_inventory_item'||rpc==='upt_restore_inventory_quantity'
 
 export const requiresInventoryWriteReceipt=(rpc:string)=>rpc==='upt_create_inventory_item'||
@@ -47,6 +47,6 @@ export function inventoryWriteUnconfirmedResponse(request:Request){
  const cookie=request.headers.get('cookie')?.split(';').map(value=>value.trim())
   .find(value=>value.startsWith('uptilldawn-language='))?.slice('uptilldawn-language='.length)
  const locale=parseUiLocale(cookie)??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
- return Response.json({code:'inventory_write_unconfirmed',error:messages[locale]},
+ return Response.json({code:'inventory_write_unconfirmed',error:inventoryWriteUnconfirmedCopy[locale]},
   {status:409,headers:{'Cache-Control':'private, no-store'}})
 }

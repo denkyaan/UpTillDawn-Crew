@@ -25,7 +25,7 @@ import {getCurrentUser} from '@/lib/actions/auth'
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from '@/lib/crew-briefing-template'
 import {parseBrusselsRosterTime} from '@/lib/administration/roster-local-time'
 import {ADMINISTRATION_PERSONNEL_PATH,confirmPersonnelApproval,isAdministrationPersonnelAction,nextPendingPersonnelWithinDeadline,personnelActionReturn} from '@/lib/personnel-workspace'
-import {confirmedNotificationInboxCount,notificationInboxIntent,requestNotificationInboxUpdate} from '@/lib/notification-inbox-intent'
+import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInboxWriteUnconfirmed,requestNotificationInboxUpdate} from '@/lib/notification-inbox-intent'
 import { createClient } from '@/lib/supabase/crew-server'
 import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
 import {availabilityUnconfirmed,confirmEventAvailability} from '../crew/event-availability-receipt.ts'
@@ -694,15 +694,16 @@ export async function createInventoryItem(fd:FormData){
 export async function updateInventoryAssetDetails(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const {error}=await s.rpc('upt_set_inventory_asset_details',{
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_set_inventory_asset_details',{
   p_item:uuid.parse(fd.get('item_id')),
   p_kind:z.enum(['asset','consumable']).parse(fd.get('item_kind')),
   p_asset_code:String(fd.get('asset_code')||'').trim().slice(0,120)||undefined,
   p_barcode:String(fd.get('barcode')||'').trim().slice(0,120)||undefined,
   p_serial_number:String(fd.get('serial_number')||'').trim().slice(0,200)||undefined,
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/inventory');await revalidatePath('/workplaces')
+ return {saved:true} as const
 }
 export async function reportWorkplaceInventoryCondition(fd:FormData){
  const {s,profile}=await approvedClient()
@@ -1068,8 +1069,8 @@ export async function markNotificationRead(fd:FormData){
 }
 /** One signed, account-scoped statement for the entire inbox. */
 export async function markAllNotificationsRead(fd?:FormData){
- const s=await createClient()
  const intent=notificationInboxIntent(fd)
+ const s=await withRequestDeadline(7000,createClient).catch(()=>{throw new NotificationInboxWriteUnconfirmed()})
  const {data,error}=await requestNotificationInboxUpdate(()=>s.rpc('upt_manage_own_notification_inbox',intent))
  check(error)
  if(!confirmedNotificationInboxCount(data,intent))check({code:'inbox_count_unconfirmed'})
