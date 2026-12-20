@@ -155,15 +155,17 @@ export async function finalOperationsActionResponse(
     if(remove){
      const assignment=uuid(fd.get("assignment_id"))
      const target=await withRequestDeadline(6000,signal=>client.from("task_assignments")
-      .select("id,tasks(event_id)").eq("id",assignment).retry(false).abortSignal(signal).maybeSingle()) as
+      .select("id,tasks(event_id)").eq("id",assignment).retry(false).abortSignal(signal).maybeSingle(),req.signal) as
       {data:{id?:unknown;tasks?:{event_id?:unknown}}|null;error:unknown}
+     if(req.signal.aborted)return failure(503,"action_unavailable")
      if(target.error!==null||target.data?.id!==assignment||!target.data.tasks?.event_id)throw Error("Event task required")
-     if(!await confirmTaskAssignmentRemoval(()=>client.rpc("upt_remove_task_assignment",{p_assignment:assignment})))
+     if(!await confirmTaskAssignmentRemoval(signal=>platformRpcOnce(client,"upt_remove_task_assignment",{p_assignment:assignment},signal)))
       throw Error("Task assignment update failed")
     }else{
      const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))
      const target=await withRequestDeadline(6000,signal=>client.from("tasks").select("id,event_id")
-      .eq("id",task).retry(false).abortSignal(signal).maybeSingle()) as {data:{id?:unknown;event_id?:unknown}|null;error:unknown}
+      .eq("id",task).retry(false).abortSignal(signal).maybeSingle(),req.signal) as {data:{id?:unknown;event_id?:unknown}|null;error:unknown}
+     if(req.signal.aborted)return failure(503,"action_unavailable")
      if(target.error!==null||target.data?.id!==task||!target.data.event_id)throw Error("Event task required")
      if(!await confirmAdditionalTaskAssignment(task,user,
       (id,recipient)=>client.rpc("upt_assign_task",{p_task:id,p_user:recipient}),
@@ -194,13 +196,19 @@ export async function finalOperationsActionResponse(
      break
     }
     const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))
-    const {data:t,error:te}=await client.from("tasks").select("id,event_id").eq("id",task).maybeSingle()
-    if(te||t?.id!==task||!t.event_id)throw Error("Only event promotion tasks")
-    const [member,profile]=await Promise.all([
-     client.from("event_members").select("user_id").eq("event_id",t.event_id).eq("user_id",user).maybeSingle(),
-     (client.rpc("upt_admin_profiles") as unknown as {select:(columns:string)=>{eq:(column:string,value:string)=>{eq:(column:string,value:boolean)=>{maybeSingle:()=>Promise<{data:{id:string}|null;error:unknown}>}}}}).select("id").eq("id",user).eq("approved",true).maybeSingle()
-    ])
-    if(member.error||profile.error||member.data?.user_id!==user||profile.data?.id!==user)throw Error("Approved event member required")
+    await withRequestDeadline(6000,async signal=>{
+     const {data:t,error:te}=await client.from("tasks").select("id,event_id").eq("id",task)
+      .retry(false).abortSignal(signal).maybeSingle()
+     signal.throwIfAborted()
+     if(te||t?.id!==task||!t.event_id)throw Error("Only event promotion tasks")
+     const [member,profile]=await Promise.all([
+      client.from("event_members").select("user_id").eq("event_id",t.event_id).eq("user_id",user)
+       .retry(false).abortSignal(signal).maybeSingle(),
+      requestQueryOnce<{data:{id:string}|null;error:unknown}>((client.rpc("upt_admin_profiles") as unknown as {select:(columns:string)=>{eq:(column:string,value:string)=>{eq:(column:string,value:boolean)=>{maybeSingle:()=>PromiseLike<{data:{id:string}|null;error:unknown}>}}}}).select("id").eq("id",user).eq("approved",true).maybeSingle(),signal)
+     ])
+     if(member.error||profile.error||member.data?.user_id!==user||profile.data?.id!==user)throw Error("Approved event member required")
+    },req.signal)
+    if(req.signal.aborted)return failure(503,"action_unavailable")
     const result=await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user}))
     if(result==="unconfirmed")throw new TaskSaveUnconfirmed()
     if(result)throw Error("Task assignment failed")
@@ -208,13 +216,19 @@ export async function finalOperationsActionResponse(
    }
    case "removePromotionAssignment":{
     const assignment=uuid(fd.get("assignment_id"))
-    const {data,error}=await client.from("task_assignments").select("id,task_id,portal_scope").eq("id",assignment).maybeSingle()
-    if(error||data?.id!==assignment||data.portal_scope==="event_operations")throw Error("Promotion assignment missing")
-    const task=await client.from("tasks").select("id,event_id,promotion_only").eq("id",data.task_id).maybeSingle()
-    if(task.error||task.data?.id!==data.task_id)throw Error("Task missing")
-    // Source delegates general promotion tasks to the original general RPC.
-    if(task.data.event_id===null&&!task.data.promotion_only)throw Error("General task not promotable")
-    if(!await confirmTaskAssignmentRemoval(()=>client.rpc("upt_remove_task_assignment",{p_assignment:assignment})))throw Error("Task removal rejected")
+    await withRequestDeadline(6000,async signal=>{
+     const {data,error}=await client.from("task_assignments").select("id,task_id,portal_scope")
+      .eq("id",assignment).retry(false).abortSignal(signal).maybeSingle()
+     signal.throwIfAborted()
+     if(error||data?.id!==assignment||data.portal_scope==="event_operations")throw Error("Promotion assignment missing")
+     const task=await client.from("tasks").select("id,event_id,promotion_only").eq("id",data.task_id)
+      .retry(false).abortSignal(signal).maybeSingle()
+     if(task.error||task.data?.id!==data.task_id)throw Error("Task missing")
+     // Source delegates general promotion tasks to the original general RPC.
+     if(task.data.event_id===null&&!task.data.promotion_only)throw Error("General task not promotable")
+    },req.signal)
+    if(req.signal.aborted)return failure(503,"action_unavailable")
+    if(!await confirmTaskAssignmentRemoval(signal=>platformRpcOnce(client,"upt_remove_task_assignment",{p_assignment:assignment},signal)))throw Error("Task removal rejected")
     break
    }
    case "unblock":{
@@ -356,6 +370,7 @@ export async function finalOperationsActionResponse(
   if(error instanceof PromotionPhotoUnconfirmed)return promotionPhotoResponse(req)
   if(error instanceof TaskRemovalUnconfirmed)return taskRemovalUnconfirmed(req)
   if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req)
+  if(["updateAssignment","assignPromotionTask","removePromotionAssignment"].includes(name)&&(req.signal.aborted||error instanceof DOMException&&error.name==="TimeoutError"))return failure(503,"action_unavailable")
   return failure(422,"action_failed")
  }
 }

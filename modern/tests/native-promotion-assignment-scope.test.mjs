@@ -7,13 +7,13 @@ import {MAIN_ORIGIN} from '../src/api/runtime-scope.ts'
 const person='02a29b08-f5b3-4f40-8ae4-c0d8c652a063', assignment='12a29b08-f5b3-4f40-8ae4-c0d8c652a063'
 const adminSource='app/(app)/portals/administration/promotion-tasks/page.tsx#'
 const memberSource='app/(app)/portals/promotion/tasks/page.tsx#'
-function request(action,input){
+function request(action,input,signal){
  const form=new FormData()
  for(const [key,value] of Object.entries(input))form.set(key,value)
  const body=new FormData()
  body.set('_id',action);body.set('_args',JSON.stringify(encode([form],body)))
  return new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
-  headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body})
+  headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body,signal})
 }
 for(const [role,choice,code] of [['admin','promotion',200],['admin','event_operations',200],['admin','unknown',422],['staff','promotion',422]]){
  test('review of unidentified promotion assignment is validated and Admin-only: '+role+' '+choice,async()=>{
@@ -282,4 +282,64 @@ test('promotion moderation confirms only a void update and does not replay a los
    if(status===409)assert.equal(body.code,'promotion_moderation_unconfirmed')
   }
  }
+})
+
+
+for(const mode of ['assign','remove','promote','remove-promotion'])for(const interruption of ['abort','timeout'])test('event task '+mode+' stops on lookup '+interruption+' and never writes',async t=>{
+ if(interruption==='timeout')t.mock.timers.enable({apis:['setTimeout']})
+ const {db,writes}=administrationFixture()
+ const controller=new AbortController()
+ const isRemove=mode==='remove'||mode==='remove-promotion'
+ const promotion=mode==='promote'||mode==='remove-promotion'
+ let started,finish,readSignal
+ const lookupStarted=new Promise(resolve=>{started=resolve})
+ const lookup=new Promise(resolve=>{finish=resolve})
+ db.from=table=>{
+  if(table==='event_members'||table==='tasks'&&mode==='remove-promotion'){
+   const q={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:table==='event_members'?{user_id:crew}:{id:task,event_id:event,promotion_only:false},error:null})}
+   return q
+  }
+  assert.equal(table,isRemove?'task_assignments':'tasks')
+  const q={select:()=>q,eq:()=>q,retry:()=>q,abortSignal(signal){readSignal=signal;return q},
+   maybeSingle(){started();return lookup}}
+  return q
+ }
+ const action=promotion?adminSource+(isRemove?'removePromotionAssignment':'assignPromotionTask'):'app/(app)/admin/management/event-tasks/page.tsx#updateAssignment'
+ const input=isRemove?{operation:'remove',assignment_id:assignment}:{task_id:task,user_id:crew}
+ const response=finalOperationsActionResponse(request(action,input,controller.signal),db,action)
+ await lookupStarted
+ if(interruption==='abort')controller.abort()
+ else t.mock.timers.tick(6001)
+ await new Promise(resolve=>setImmediate(resolve))
+ const readWasAborted=readSignal?.aborted
+ finish({data:isRemove?{id:assignment,task_id:task,portal_scope:'promotion',tasks:{event_id:event}}:{id:task,event_id:event},error:null})
+ const result=await response
+ assert.equal(result.status,503)
+ assert.equal(readWasAborted,true)
+ assert.deepEqual(writes,[])
+})
+
+test('promotion assignment abort during dependent member checks prevents any assignment write',async()=>{
+ const {db,writes}=administrationFixture()
+ const originalFrom=db.from
+ const controller=new AbortController()
+ let started,finish,readSignal
+ const lookupStarted=new Promise(resolve=>{started=resolve})
+ const lookup=new Promise(resolve=>{finish=resolve})
+ db.from=table=>{
+  if(table!=='event_members')return originalFrom(table)
+  const q={select:()=>q,eq:()=>q,retry:()=>q,abortSignal(signal){readSignal=signal;return q},
+   maybeSingle(){started();return lookup}}
+  return q
+ }
+ const action=adminSource+'assignPromotionTask'
+ const response=finalOperationsActionResponse(request(action,{task_id:task,user_id:crew},controller.signal),db,action)
+ await lookupStarted
+ controller.abort()
+ try{
+  assert.equal((await response).status,503)
+  assert.equal(readSignal.aborted,true)
+ }finally{finish({data:{user_id:crew},error:null})}
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(writes,[])
 })
