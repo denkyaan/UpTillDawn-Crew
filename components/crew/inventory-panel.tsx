@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/crew-server'
+import { requestQueryOnce, withRequestDeadline } from '@/lib/request-deadline'
 import {
   cancelInventorySettlement,
   createInventoryItem,
@@ -48,36 +49,56 @@ function conditionLabel(condition:string){
   return 'VERMIST'
 }
 
+const materialReadCopy={
+  nl:['Materiaal','Materiaalgegevens konden niet worden geladen.','Opnieuw proberen'],
+  fr:['Matériel','Impossible de charger le matériel.','Réessayer'],
+  en:['Equipment','Equipment could not be loaded.','Try again'],
+  de:['Material','Materialdaten konnten nicht geladen werden.','Erneut versuchen'],
+} as const
+
 export async function InventoryPanel({
   userId,
   canManage,
   workplaceOptions,
   crewOptions,
+  locale = "nl",
 }:{
   userId:string
   canManage:boolean
   workplaceOptions:InventoryWorkplaceOption[]
   crewOptions:InventoryCrewOption[]
+  locale?:keyof typeof materialReadCopy
 }){
-  const s=await createClient()
-  const [itemResult,issueResult,movementResult,requestResult]=await Promise.all([
-    s.from('inventory_items').select('*').eq('is_active',true).order('name'),
-    s.from('inventory_issues').select('*').order('issued_at',{ascending:false}).limit(200),
-    s.from('inventory_movements').select('*').order('created_at',{ascending:false}).limit(canManage?20:10),
-    s.from('inventory_settlement_requests').select('*').order('created_at',{ascending:false}).limit(100),
-  ])
+  const results=await withRequestDeadline(8000,async signal=>{
+    const s=await createClient()
+    signal.throwIfAborted()
+    return Promise.all([
+      requestQueryOnce(s.from('inventory_items').select('*').eq('is_active',true).order('name'),signal),
+      requestQueryOnce(s.from('inventory_issues').select('*').order('issued_at',{ascending:false}).limit(200),signal),
+      requestQueryOnce(s.from('inventory_movements').select('*').order('created_at',{ascending:false}).limit(canManage?20:10),signal),
+      requestQueryOnce(s.from('inventory_settlement_requests').select('*').order('created_at',{ascending:false}).limit(100),signal),
+    ])
+  }).catch(()=>null)
 
-  if(itemResult.error||issueResult.error||movementResult.error||requestResult.error){
-    return <section className="rounded-2xl border p-4">
-      <h2 className="text-xl font-black">Materiaal</h2>
-      <p className="mt-2 text-sm text-muted-foreground">Materiaalgegevens konden niet worden geladen.</p>
+  if(!results||results.some(result=>result?.error||!Array.isArray(result?.data)||
+    result.data.some(row=>!row||typeof row.id!=='string'||!row.id))||
+    results[1].data?.some(issue=>!Number.isSafeInteger(issue.quantity)||issue.quantity<=0||
+      !Number.isSafeInteger(issue.outstanding_quantity)||issue.outstanding_quantity<0||
+      issue.outstanding_quantity>issue.quantity)){
+
+    const [title,unavailable,retry]=materialReadCopy[locale]
+    return <section data-no-translate className="rounded-2xl border p-4">
+      <h2 className="text-xl font-black">{title}</h2>
+      <p role="alert" className="mt-2 text-sm text-muted-foreground"><span>{unavailable}</span></p>
+      <a href="" className="mt-2 inline-flex rounded-lg border px-3 py-2">{retry}</a>
     </section>
   }
 
-  const items=(itemResult.data||[]) as Tables<'inventory_items'>[]
-  const issues=(issueResult.data||[]) as Tables<'inventory_issues'>[]
-  const movements=(movementResult.data||[]) as Tables<'inventory_movements'>[]
-  const requests=(requestResult.data||[]) as Tables<'inventory_settlement_requests'>[]
+  const [itemResult,issueResult,movementResult,requestResult]=results
+  const items=itemResult.data!
+  const issues=issueResult.data!
+  const movements=movementResult.data!
+  const requests=requestResult.data!
   const itemsById=new Map(items.map(item=>[item.id,item]))
   const issuesById=new Map(issues.map(issue=>[issue.id,issue]))
   const workplaceById=new Map(workplaceOptions.map(option=>[option.id,option.label]))

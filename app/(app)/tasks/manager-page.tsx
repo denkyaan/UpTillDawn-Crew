@@ -334,6 +334,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       canManage={false}
       workplaceOptions={[]}
       crewOptions={[]}
+      locale={locale}
     />}
 
     {taskAnchor&&<ResponsibleNotificationFocus anchor={taskAnchor}/>}
