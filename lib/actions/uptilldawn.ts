@@ -44,6 +44,7 @@ import { workplaceCapacityError } from '@/lib/workplace-capacity'
 import { declineRequiresReason } from '@/lib/crew-self-service'
 import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
+import {parseEmergencyForm} from '@/lib/events/emergency-form-fields'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
 import {archiveEventDocumentAndCleanup,confirmedDocumentWorkplace,confirmUploadedEventDocument,uploadEventDocumentOnce,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
 import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
@@ -1200,16 +1201,11 @@ export async function archiveEventDocument(fd:FormData){
 
 export async function updateEventEmergencyInformation(fd:FormData){
  const {s}=await adminClient()
- const phone=String(fd.get('emergency_number')||'').trim()
- if(!emergencyDialNumber(phone))throw new Error('Vul één geldig noodnummer in.')
- const saved=await confirmEmergencySave(signal=>s.rpc('upt_upsert_event_emergency_information',{
-  p_event:uuid.parse(fd.get('event_id')),
-  p_emergency_number:phone,
-  p_first_aid_contact:String(fd.get('first_aid_contact')||'').trim().slice(0,300)||undefined,
-  p_security_contact:String(fd.get('security_contact')||'').trim().slice(0,300)||undefined,
-  p_assembly_point:String(fd.get('assembly_point')||'').trim().slice(0,500)||undefined,
-  p_procedure:String(fd.get('procedure')||'').trim().slice(0,5000)||undefined,
- }).retry(false).abortSignal(signal))
+ const fields=parseEmergencyForm(fd)
+ if(!fields)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
+ if(!emergencyDialNumber(fields.p_emergency_number))throw new Error('Vul één geldig noodnummer in.')
+ const command={...fields,p_event:uuid.parse(fields.p_event)}
+ const saved=await confirmEmergencySave(signal=>s.rpc('upt_upsert_event_emergency_information',command).retry(false).abortSignal(signal))
  if(!saved)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.',{cause:'emergency_save_rejected'})
  await revalidatePath('/events');await revalidatePath('/incidents');await revalidatePath('/')
 }

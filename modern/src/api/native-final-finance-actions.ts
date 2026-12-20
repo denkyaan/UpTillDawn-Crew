@@ -1,3 +1,4 @@
+import {hasUnambiguousFinanceDraft} from '../../../lib/administration/finance-draft-form.ts'
 import {financeContactFields,financeContactId} from "../../../lib/administration/finance-contact-form.ts"
 import {financeDueDate,isFinanceCalendarDate,readFinanceDraftLinks} from "../../../lib/administration/finance-draft-links.ts"
 import {confirmFinanceDraftAttempt,financeDraftAttemptField,validFinanceDraftAttempt} from '../../../lib/administration/finance-draft-attempt.ts'
@@ -154,7 +155,7 @@ export async function finalFinanceResponse(
    case "createDraft":{
     const attempt=fd.get(financeDraftAttemptField)
     const invalid=()=>attempt===null?error():done("rejected",false)
-    if(attempt!==null&&!validFinanceDraftAttempt(attempt))return invalid()
+    if(!hasUnambiguousFinanceDraft(fd)||(attempt!==null&&!validFinanceDraftAttempt(attempt)))return invalid()
     const kind=str(fd,"kind")
     if(!["sales_invoice","purchase_invoice","credit_note","expense","quote"].includes(kind))
      return invalid()
@@ -207,14 +208,16 @@ export async function finalFinanceResponse(
    case "updateDraftNotes":
    case "updateDraftDocumentNumber":{
     const doc=uuid(fd.get("document_id"))
-    const raw=name==="updateDraftNotes"?str(fd,"notes"):str(fd,"document_number")
     const key=name==="updateDraftNotes"?"notes":"document_number"
+    if(!hasUnambiguousFinanceDraft(fd,["document_id",key]))return error()
+    const raw=str(fd,key)
     if(raw.length>(key==="notes"?2000:100))return error()
     return draftWriteResult(await confirmFinanceWrite(doc,signal=>client.from("admin_financial_documents")
      .update({[key]:raw||null}).eq("id",doc).eq("status","draft").select("id")
      .retry(false).abortSignal(signal),undefined,req.signal))
    }
    case "updateDraftCounterparty":{
+    if(!hasUnambiguousFinanceDraft(fd,['document_id','counterparty_id','use_payment_terms']))return error()
     const doc=uuid(fd.get("document_id")),partyId=str(fd,"counterparty_id")
     const existing=await draft(client,doc,req.signal,"kind,status,issue_date")
     const useTerms=fd.get("use_payment_terms")==="on"
@@ -231,6 +234,7 @@ export async function finalFinanceResponse(
      .eq("id",doc).eq("status","draft").select("id").retry(false).abortSignal(signal),undefined,req.signal))
    }
    case "updateInvoiceDates":{
+    if(!hasUnambiguousFinanceDraft(fd,['document_id','issue_date','due_date','use_payment_terms']))return error()
     const doc=uuid(fd.get("document_id")),issue=str(fd,"issue_date")
     let due=str(fd,"due_date")
     if(!isDate(issue)||!isDate(due)||due&&(!issue||due<issue))return error()

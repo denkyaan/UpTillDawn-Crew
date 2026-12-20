@@ -440,3 +440,23 @@ test('Main does not send incomplete or ambiguous handover form values to the dat
  assert.equal(response.status,422)
  assert.ok(!f.calls.some(([rpc])=>rpc==='upt_accept_shift_handover'))
 })
+
+test('ambiguous emergency forms cannot overwrite confirmed contacts; corrected forms save once',async()=>{
+ const key=id('updateEventEmergencyInformation')
+ for(const [field,extra] of [
+  ['event_id',workplace],['emergency_number','101'],['first_aid_contact','Other contact'],
+  ['security_contact',new File(['other'],'contact.txt')],['assembly_point','Other gate'],['procedure','Other steps'],
+ ]){
+  const f=fixture()
+  const form=fd({event_id:event,emergency_number:'112',first_aid_contact:'Crew',security_contact:'Security',assembly_point:'Gate',procedure:'Instructions'})
+  const corrected=form.get(field)
+  form.append(field,extra)
+  let response=await nativeRosterActionResponse(post(key,{}, {args:[form]}),f.db,key)
+  assert.equal(response.status,422,field)
+  assert.equal(f.calls.filter(([rpc])=>rpc==='upt_upsert_event_emergency_information').length,0,field)
+  form.set(field,corrected)
+  response=await nativeRosterActionResponse(post(key,{}, {args:[form]}),f.db,key)
+  assert.equal(response.status,200,field)
+  assert.equal(f.calls.filter(([rpc])=>rpc==='upt_upsert_event_emergency_information').length,1,field)
+ }
+})

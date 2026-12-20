@@ -64,7 +64,10 @@ function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowI
 async function run(f,action,fields,status=200,signal){
  const id='app/(app)/portals/administration/finance/page.tsx#'+action
  const form=new FormData()
- for(const [key,value] of Object.entries({admin_finance_workspace:'admin',...fields}))form.set(key,value)
+ for(const [key,value] of Object.entries({admin_finance_workspace:'admin',...fields})){
+  if(Array.isArray(value))for(const item of value)form.append(key,item)
+  else form.set(key,value)
+ }
  const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
  const result=await finalFinanceResponse(new Request(origin+'/api/migration/actions',{method:'POST',
   headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body,signal}),f.db,id)
@@ -667,5 +670,48 @@ test('Worker rejects ambiguous invoice identifiers, invalid line numbers and bin
   assert.deepEqual(await run(f,'updateInvoiceLine',{...fields,...fieldsToAdd}),{redirect:base+'?error=1'})
   assert.deepEqual(f.reads,[])
   assert.deepEqual(f.changes,[])
+ }
+})
+
+test('finance draft does not choose between duplicate invoice inputs or read references before rejection',async()=>{
+ const baseFields={kind:'quote',net_amount:'10',tax_amount:'0',event_id:'',notes:''}
+ for(const [key,value] of [
+  ['kind',['quote','credit_note']],['net_amount',['10','20']],['tax_amount',['0','1']],
+  ['issue_date',['2026-01-02','2026-01-03']],['due_date',['2026-09-10','2026-10-10']],
+  ['event_id',['',doc]],['counterparty_id',['',doc]],['original_invoice_id',['',doc]],
+  ['document_number',['First','Second']],['notes',['First','Second']],
+  ['notes',new File(['test'],'draft.txt')],['finance_draft_attempt',[doc,doc]],
+ ]){
+  const f=fixture()
+  const response=await run(f,'createDraft',{...baseFields,[key]:value})
+  if(key==='finance_draft_attempt')assert.deepEqual(response,{value:['value','rejected'],refresh:false})
+  else assert.deepEqual(response,{redirect:base+'?error=1'},key)
+  assert.deepEqual(f.changes,[],key)
+  assert.deepEqual(f.reads,[],key)
+ }
+ const fixed=fixture({writeResult:({payload})=>({data:[{id:payload.id}],error:null})})
+ assert.deepEqual(await run(fixed,'createDraft',baseFields),{redirect:base})
+ assert.equal(fixed.changes.length,1)
+})
+
+test('never updates an invoice from conflicting edit controls and accepts the corrected edit',async()=>{
+ for(const [action,field,conflicting,valid] of [
+  ['updateDraftNotes','notes',['first','second'],''],
+  ['updateDraftDocumentNumber','document_number',[new File(['a'],'a.txt')],'TEST-01'],
+  ['updateDraftCounterparty','counterparty_id',[party,event],party],
+  ['updateInvoiceDates','use_payment_terms',['on','off'],'on'],
+  ['updateInvoiceDates','due_date',['2028-03-29','2028-04-29'],'2028-03-29'],
+ ]){
+  const f=fixture()
+  const dates=action==='updateInvoiceDates'?{issue_date:'2028-02-28'}:{}
+  const fields={document_id:doc,...dates}
+  assert.deepEqual(await run(f,action,{...fields,[field]:conflicting}),{redirect:base+'?error=1'},action)
+  assert.deepEqual(await run(f,action,{...fields,[field]:valid,document_id:[doc,event]}),{redirect:base+'?error=1'},action)
+  assert.deepEqual(f.reads,[],action)
+  assert.deepEqual(f.changes,[],action)
+  assert.deepEqual(await run(f,action,{...fields,[field]:valid}),{redirect:base},action)
+  assert.equal(f.changes.length,1,action)
+  assert.deepEqual(f.changes[0][3],[['id',doc],['status','draft']],action)
+  if(field==='notes')assert.equal(f.changes[0][2].notes,null,'intentional clear is still possible')
  }
 })

@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/finance/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { hasUnambiguousFinanceDraft } from "@/lib/administration/finance-draft-form";
 import { confirmFinanceDraftAttempt, financeDraftAttemptField, validFinanceDraftAttempt } from "@/lib/administration/finance-draft-attempt";
 import { financePaymentReceipt, confirmFinancePayment, financePaymentReceiptFields } from "@/lib/administration/finance-payment-receipt";
 import { confirmFinanceWrite, readFinanceStatus } from "@/lib/administration/finance-contact-write";
@@ -88,7 +89,7 @@ export async function createDraft(formData: FormData) {
     const { supabase, location, actorId } = await requireAdministration(formData);
     const attempt = formData.get(financeDraftAttemptField);
     const invalid = () => attempt === null ? redirect(location + '?error=1') : 'rejected' as const;
-    if (attempt !== null && !validFinanceDraftAttempt(attempt))
+    if (!hasUnambiguousFinanceDraft(formData) || (attempt !== null && !validFinanceDraftAttempt(attempt)))
         return invalid();
     const kind = String(formData.get('kind') ?? '');
     const allowed = ['sales_invoice', 'purchase_invoice', 'credit_note', 'expense', 'quote'];
@@ -216,6 +217,8 @@ export async function removeInvoiceLine(formData: FormData) {
 export async function updateDraftCounterparty(formData: FormData) {
     'use server';
     const { supabase, location } = await requireAdministration(formData);
+    if (!hasUnambiguousFinanceDraft(formData, ['document_id', 'counterparty_id', 'use_payment_terms']))
+        redirect(location + '?error=1');
     const id = String(formData.get('document_id') ?? '');
     const counterpartyId = String(formData.get('counterparty_id') ?? '');
     const useTerms = formData.get('use_payment_terms') === 'on';
@@ -259,6 +262,8 @@ export async function updateDraftCounterparty(formData: FormData) {
 export async function updateDraftNotes(formData: FormData) {
     'use server';
     const { supabase, location } = await requireAdministration(formData);
+    if (!hasUnambiguousFinanceDraft(formData, ['document_id', 'notes']))
+        redirect(location + '?error=1');
     const id = String(formData.get('document_id') ?? '');
     const notes = String(formData.get('notes') ?? '').trim();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || notes.length > 2000)
@@ -275,6 +280,8 @@ export async function updateDraftNotes(formData: FormData) {
 export async function updateDraftDocumentNumber(formData: FormData) {
     'use server';
     const { supabase, location } = await requireAdministration(formData);
+    if (!hasUnambiguousFinanceDraft(formData, ['document_id', 'document_number']))
+        redirect(location + '?error=1');
     const id = String(formData.get('document_id') ?? '');
     const documentNumber = String(formData.get('document_number') ?? '').trim();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || documentNumber.length > 100)
@@ -291,6 +298,8 @@ export async function updateDraftDocumentNumber(formData: FormData) {
 export async function updateInvoiceDates(formData: FormData) {
     'use server';
     const { supabase, location } = await requireAdministration(formData);
+    if (!hasUnambiguousFinanceDraft(formData, ['document_id', 'issue_date', 'due_date', 'use_payment_terms']))
+        redirect(location + '?error=1');
     const id = String(formData.get('document_id') ?? '');
     const issueDate = String(formData.get('issue_date') ?? '');
     let dueDate = String(formData.get('due_date') ?? '');

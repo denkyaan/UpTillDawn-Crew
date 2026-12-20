@@ -232,9 +232,21 @@ test('original emergency save refreshes exactly the three views only on an expli
  receipt={data:null,error:{code:'P0001',message:'fixture rejection'}}
  await assert.rejects(updateEventEmergencyInformation(fields),{cause:'emergency_save_rejected'})
  const before=calls.length
+ const savedReceipt={data:null,error:null}
+ receipt=savedReceipt
+ fields.append('assembly_point','Wrong gate')
+ await assert.rejects(updateEventEmergencyInformation(fields),/Controleer je invoer/)
+ assert.equal(calls.length,before)
+ fields.set('assembly_point','Correct gate')
+ fields.set('first_aid_contact','')
+ await updateEventEmergencyInformation(fields)
+ assert.equal(calls.length,before+1)
+ assert.equal(calls.at(-1).p_assembly_point,'Correct gate')
+ assert.equal(calls.at(-1).p_first_aid_contact,undefined)
+ effects.length=0
  fields.set('emergency_number','112 / 101')
  await assert.rejects(updateEventEmergencyInformation(fields),/geldig noodnummer/)
- assert.equal(calls.length,before)
+ assert.equal(calls.length,before+1)
  assert.deepEqual(effects,[])
 })
 test('lost emergency-save response times out without retry',async()=>{
