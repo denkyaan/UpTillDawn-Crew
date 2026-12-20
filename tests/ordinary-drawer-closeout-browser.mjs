@@ -51,7 +51,7 @@ const server=createServer(async(req,res)=>{
   assert.equal(args.p_start,'2027-10-31T00:10:00.000Z');assert.equal(args.p_end,'2027-10-31T01:10:00.000Z')
   planCalls.push(args)
   if(planCalls.length===1)return output(null,{code:'23P01'})
-  if(planCalls.length===2)return output(null,{code:'transport'})
+  if(planCalls.length===2){setTimeout(()=>output(null,{code:'transport'}),2500);return}
   assert.deepEqual(args,planCalls[1])
   const next={id:args.p_window,workplaceId:args.p_workplace,station:args.p_station,startsAt:args.p_start,endsAt:args.p_end,canChange:true}
   active.push(next)
@@ -67,7 +67,7 @@ const server=createServer(async(req,res)=>{
    active=active.filter(row=>row.id!==args.p_window)
    if(correcting)active.push({id:args.p_change,workplaceId:args.p_workplace,station:args.p_station,startsAt:args.p_start,endsAt:args.p_end,canChange:true})
   }
-  if(n===1)return output(null,{code:'transport'})
+  if(n===1){setTimeout(()=>output(result),2500);return}
   if(n===2){assert.deepEqual(args,changeCalls[0]);temporarilyFailList=true}
   if(n===3){assert.equal(args.p_start,null);assert.equal(args.p_end,null);temporarilyFailList='stall'}
   return output(result)
@@ -77,6 +77,7 @@ const server=createServer(async(req,res)=>{
  assert.equal(args.p_workplace,win.workplaceId);assert.equal(args.p_station,win.station)
  const match={...scope,workplaceId:win.workplaceId,drawerWindowId:win.id,station:win.station}
  if(args.p_command==='preview'){
+  if(mode==='stalled'){setTimeout(()=>output({...match,status:'window-open'}),2500);return}
   if(saved&&saved.drawerWindowId===win.id)return output(saved)
   if(win.station==='tokens')return output({status:'window-open',...match})
   if(mode==='orphan')return output({status:'unattributed-history',...match})
@@ -107,7 +108,7 @@ try{
    await evidence?.start(page)
    await page.addInitScript(()=>{
     const schedule=window.setTimeout.bind(window)
-    window.setTimeout=(fn,milliseconds,...args)=>schedule(fn,milliseconds===7000?100:milliseconds,...args)
+    window.setTimeout=(fn,milliseconds,...args)=>schedule(fn,[7000,12000].includes(milliseconds)?100:milliseconds,...args)
    })
    mode='missing';saved=null;writes=[];planCalls=[];changeCalls=[];active=[...windows]
    const route=url+(mobile?'/portals/administration/sales':'/sales')+'?locale='+locale
@@ -125,6 +126,9 @@ try{
    assert.equal(await submit.count(),0)
    mode='wrong';await check.click();await page.getByRole('alert').waitFor()
    assert.equal(await submit.count(),0)
+   mode='stalled';await check.click();await page.getByRole('alert').waitFor({timeout:1500})
+   assert.equal(await check.isEnabled(),true,'A stalled preview must release the controls')
+   assert.equal(writes.length,0,'Retrying a preview must never write')
    mode='ready';await check.click();await submit.waitFor()
    const fields=page.locator('input[inputmode=decimal]')
    await fields.nth(0).fill('5,00');await fields.nth(1).fill('09.333')
@@ -132,7 +136,7 @@ try{
    await fields.nth(1).fill('9,50')
    assert.equal(await submit.isEnabled(),false)
    await page.getByRole('checkbox').check();await submit.click()
-   await page.getByRole('alert').waitFor();assert.equal(await submit.count(),0)
+   await page.getByRole('alert').waitFor({timeout:1500});assert.equal(await submit.count(),0)
    await check.click()
    await page.getByRole('heading',{name:stored,exact:true}).waitFor()
    assert.deepEqual(writes.map(x=>[x.p_opening,x.p_counted]),[[500,950]])
@@ -147,7 +151,7 @@ try{
    await planner.getByRole('combobox').nth(2).selectOption('later')
    await plan.click();await planner.getByRole('alert').waitFor()
    assert.equal(await date.nth(0).isEnabled(),true)
-   await plan.click();await planner.getByRole('alert').waitFor()
+   await plan.click();await planner.getByRole('alert').waitFor({timeout:1500})
    assert.equal(await date.nth(0).isEnabled(),false)
    await plan.click();await planner.getByRole('status').waitFor()
    assert.equal(planCalls.length,3);assert.notEqual(planCalls[0].p_window,planCalls[1].p_window)
@@ -159,7 +163,7 @@ try{
    const sendChange=planner.locator('button[type=submit]')
    assert.equal(await sendChange.isEnabled(),false)
    await planner.getByRole('checkbox').check();await sendChange.click()
-   await planner.getByRole('alert').waitFor()
+   await planner.getByRole('alert').waitFor({timeout:1500})
    assert.equal(await planner.getByRole('checkbox').isEnabled(),false)
    await sendChange.click();await page.locator('[data-drawer-change-notice=corrected]').waitFor({timeout:2000})
    await page.getByRole('alert').waitFor()

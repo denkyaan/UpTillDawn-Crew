@@ -54,22 +54,24 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
   lock.current=true;setBusy(true);setFailed(false)
   try{await work()}catch{setFailed(true)}finally{lock.current=false;setBusy(false)}
  }
- async function sendRpc(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1],signal?:AbortSignal){
-  if(rpc)return rpc(name,args)
-  const client=createClient()
-  const run=client.rpc.bind(client) as unknown as (...args:Parameters<DrawerRpc>)=>ReturnType<typeof client.rpc>
-  const query=run(name,args)
-  return signal?query.abortSignal(signal):query
+ function sendRpc(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1]){
+  const reading=name==='upt_own_register_admin_drawer_windows'||args.p_command==='preview'
+  return withRequestDeadline(reading?7000:12000,signal=>{
+   if(rpc)return rpc(name,args)
+   const client=createClient()
+   const run=client.rpc.bind(client) as unknown as (...args:Parameters<DrawerRpc>)=>ReturnType<typeof client.rpc>
+   return run(name,args).abortSignal(signal)
+  })
  }
- async function call(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1],signal?:AbortSignal){
-  const response=await sendRpc(name,args,signal)
+ async function call(name:Parameters<DrawerRpc>[0],args:Parameters<DrawerRpc>[1]){
+  const response=await sendRpc(name,args)
   if(response.error)throw new Error('drawer_unavailable')
   return response.data
  }
  async function readListing(){
-  const data=await withRequestDeadline(7000,signal=>call('upt_own_register_admin_drawer_windows',{
+  const data=await call('upt_own_register_admin_drawer_windows',{
    p_event:scope.eventId,p_workplace:scope.workplaceId,
-  },signal))
+  })
   const next=parseDrawerListing(data,scope)
   if(!next)throw new Error('drawer_list_unavailable')
   return next
