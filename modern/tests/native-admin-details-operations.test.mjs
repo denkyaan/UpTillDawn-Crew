@@ -188,3 +188,33 @@ test('new counterparties confirm only their own row and return to the same conta
   assert.equal(unconfirmed.writes.length,1)
  }
 })
+
+for(const kind of ['logistics','permits','tasks']){
+ for(const [action,status,note,reviewed] of [
+  ['submitted','open','',false],
+  ['approved','submitted','',true],
+  ['rejected','submitted','Provide site plan',true],
+  ['completed','approved','',false],
+ ]){
+  test(`administration ${kind} ${action} waits for a complete status-write receipt`,async()=>{
+   const updated_at='2026-03-22T11:00:00Z'
+   for(const [receipt,reply,code] of [
+    [{data:{id},error:null},200,null],
+    [{data:{id}},409,'platform_operation_unknown'],
+    [{data:null,error:null},409,'platform_operation_unknown'],
+    [{data:null,error:{code:'23514'}},422,'action_failed'],
+   ]){
+    const f=fixture({receipt})
+    const response=await submit(f,saveCase,{id,kind,action,status,note,updated_at})
+    assert.equal(response.status,reply)
+    const result=await response.json()
+    assert.equal(result.refresh,reply===200?true:undefined)
+    assert.equal(result.code,code??undefined)
+    const where=[['id',id],['kind',kind],['status',status]]
+    assert.deepEqual(f.reads,reviewed?[['admin_operational_obligations',where]]:[])
+    assert.deepEqual(f.writes,[['admin_operational_obligations','update',
+     action==='rejected'?{status:action,review_note:note}:{status:action},[...where,['updated_at',updated_at]]]])
+   }
+  })
+ }
+}

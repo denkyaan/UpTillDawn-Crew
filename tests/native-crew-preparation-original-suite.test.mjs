@@ -370,3 +370,100 @@ test('Original leaving task while availability loads abandons the decision and n
   assert.deepEqual(f.writes,[])
  }
 })
+
+test('manual driver planning requires proof of a real assigned trip before presenting success',async()=>{
+ const shift=key(31),guest=key(32)
+ const current={id:shift,event_id:event,workplace_id:workplace,user_id:recipient,status:'assigned',
+  workplaces:{name:'Driver'},events:{address:'Fixture venue'}}
+ const fields={shift_id:shift,direction:'pickup',passenger_name:' Fixture passenger ',passenger_phone:' +32 fixture ',
+  address:' Fixture street 1 ',scheduled_at:'2035-09-10T20:30',manual_travel_minutes:'40',manual_route_km:'35.50'}
+ const details={task_id:task,direction:'pickup',guestlist_entry_id:null,scheduled_at:'2035-09-10T18:30:00Z',
+  notify_at:'2035-09-10T17:35:00Z',estimated_drive_minutes:40,expected_km:'35.50'}
+ const matrix=[
+  {name:'new manual pickup',status:200},
+  {name:'drop-off from guest list',status:200,fields:{direction:'dropoff',guestlist_entry_id:guest}},
+  {name:'blank time',status:422,fields:{scheduled_at:''},calls:[]},
+  {name:'invalid route direction',status:422,fields:{direction:'return'},calls:[]},
+  {name:'event shift removed',status:422,shift:null,calls:['shift']},
+  {name:'shift lookup temporarily offline',status:422,shift:'offline',calls:['shift']},
+  {name:'workplace not driver',status:422,shift:{...current,workplaces:{name:'Bar'}},calls:['shift']},
+  {name:'cancelled shift',status:422,shift:{...current,status:'cancelled'},calls:['shift']},
+  {name:'missing event info',status:422,shift:{...current,events:null},calls:['shift']},
+  {name:'missing staff member',status:422,shift:{...current,user_id:null},calls:['shift']},
+  {name:'minutes must be whole',status:422,fields:{manual_travel_minutes:'7.25'},calls:['shift']},
+  {name:'no zero distance',status:422,fields:{manual_route_km:'0'},calls:['shift']},
+  {name:'no trip above supported distance',status:422,fields:{manual_route_km:'2000.01'},calls:['shift']},
+  {name:'no trip above supported duration',status:422,fields:{manual_travel_minutes:'1441'},calls:['shift']},
+  {name:'task definitely refused',status:422,create:{error:{code:'P0001'}},calls:['shift','create']},
+  {name:'task still unconfirmed',status:409,create:{data:null,error:null},calls:['shift','create']},
+  {name:'definite details refusal permits deleting only the new task',status:422,write:'rejected',calls:['shift','create','write','cleanup']},
+  {name:'cleanup not confirmed',status:409,write:'rejected',cleanup:[],calls:['shift','create','write','cleanup']},
+  {name:'saved after transport failure on exact readback',status:200,write:'lost',receipt:[details],calls:['shift','create','write','proof']},
+  {name:'connection error remains uncertain',status:409,write:'throw',receipt:'offline',calls:['shift','create','write','proof']},
+  {name:'unavailable exact readback retains original task',status:409,write:'lost',receipt:[],calls:['shift','create','write','proof']},
+  {name:'changed direction not a confirmation',status:409,write:'lost',receipt:[{...details,direction:'dropoff'}],calls:['shift','create','write','proof']},
+  {name:'changed guest is not a confirmation',status:409,write:'lost',receipt:[{...details,guestlist_entry_id:guest}],calls:['shift','create','write','proof']},
+  {name:'changed notification time is not a confirmation',status:409,write:'lost',receipt:[{...details,notify_at:'2035-09-10T17:36:00Z'}],calls:['shift','create','write','proof']},
+  {name:'changed trip time is not a confirmation',status:409,write:'lost',receipt:[{...details,scheduled_at:'2035-09-10T18:31:00Z'}],calls:['shift','create','write','proof']},
+  {name:'changed duration is not a confirmation',status:409,write:'lost',receipt:[{...details,estimated_drive_minutes:41}],calls:['shift','create','write','proof']},
+  {name:'changed distance is not a confirmation',status:409,write:'lost',receipt:[{...details,expected_km:'35.51'}],calls:['shift','create','write','proof']},
+ ]
+ for(const row of matrix){
+  const calls=[]
+  let args
+  const p=new PostgrestClient('http://127.0.0.1:18499/rest/v1',{retry:false,fetch:async(url,request)=>{
+   const uri=new URL(url)
+   assert.equal(uri.hostname,'127.0.0.1')
+   const relation=uri.pathname.split('/').at(-1)
+   if(relation==='shifts'){
+    calls.push('shift')
+    assert.equal(uri.searchParams.get('id'),'eq.'+shift)
+    if(row.shift==='offline')return Response.json({message:'Temporary roster problem'},{status:503})
+    if(row.shift===null)return Response.json({message:'No shift'},{status:404})
+    return Response.json(row.shift??current)
+   }
+   if(relation==='driver_task_details'){
+    calls.push('proof')
+    assert.equal(request.method,'GET')
+    assert.equal(uri.searchParams.get('task_id'),'eq.'+task)
+    return row.receipt==='offline'?Response.json({message:'Temporary detail read failure'},{status:503}):Response.json(row.receipt)
+   }
+   assert.equal(relation,'tasks')
+   calls.push('cleanup')
+   assert.equal(request.method,'DELETE')
+   assert.equal(uri.searchParams.get('id'),'eq.'+task)
+   return Response.json(row.cleanup??[{id:task}])
+  }})
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+   rpc:async(name,value)=>{
+    if(name==='upt_current_session_context')return {data:[{id:actor,approved:true,account_blocked:false,is_owner:false,role:'admin',effective_role:'admin'}],error:null}
+    if(name==='upt_is_admin')return {data:true,error:null}
+    if(name==='upt_create_assigned_task'){
+     calls.push('create')
+     assert.deepEqual([value.p_event,value.p_workplace,value.p_user],[event,workplace,recipient],row.name)
+     assert.equal(value.p_title,(row.fields?.direction==='dropoff'?'Afzetten':'Ophalen')+' · Fixture passenger',row.name)
+     return row.create??{data:task,error:null}
+    }
+    assert.equal(name,'upt_set_driver_task_details')
+    calls.push('write')
+    args=value
+    if(row.write==='throw')throw new Error('Temporary driver details connection failure')
+    return {data:null,error:row.write==='rejected'?{code:'23514'}:row.write==='lost'?{code:'unavailable'}:null}
+   },
+   from:p.from.bind(p),
+  }
+  const input=action('createDriverTransportTask',{...fields,...row.fields})
+  const result=await finalCrewActionResponse(input.request,db,input.id,()=>assert.fail('manual route must not use a provider'))
+  assert.equal(result.status,row.status,row.name)
+  assert.deepEqual(calls,row.calls??['shift','create','write'],row.name)
+  if(row.status===409){
+   assert.deepEqual(await result.json(),{code:'driver_trip_unconfirmed',error:'Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.'},row.name)
+   assert.equal(result.headers.get('cache-control'),'private, no-store',row.name)
+  }
+  if(args)assert.deepEqual(args,{p_task:task,p_direction:row.fields?.direction??'pickup',p_passenger_name:'Fixture passenger',
+   p_passenger_phone:'+32 fixture',p_address:'Fixture street 1',p_scheduled_at:'2035-09-10T18:30:00.000Z',
+   p_estimated_drive_minutes:40,p_notify_at:'2035-09-10T17:35:00.000Z',p_expected_km:35.5,
+   p_guestlist_entry:row.fields?.guestlist_entry_id??null},row.name)
+ }
+})

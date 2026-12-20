@@ -43,3 +43,32 @@ for(const documentType of ['print','archive']){
   assert.equal(response.headers.get('cache-control'),'private, no-store')
  })
 }
+
+test('redirect-free Worker APIs keep expired workspaces retryable without opening providers or public pages',async t=>{
+ const network=t.mock.method(globalThis,'fetch',()=>assert.fail('Signed-out forms must not contact a backend'))
+ const assets={fetch:()=>assert.fail('Signed-out private routes must not return a public page')}
+ const env={...options,ASSETS:assets,UPT_MIGRATION_ALLOW_WRITES:'true',UPT_MIGRATION_SCANNING_ENABLED:'true',
+  UPT_MIGRATION_OAUTH_ENABLED:'true'}
+ for(const [method,path,result] of [
+  ['GET','/api/geocode/autocomplete?q=Leuven',{error:'Aanmelden vereist.'}],
+  ['GET','/api/facebook-event',{error:'Aanmelden vereist.'}],
+  ['POST','/api/admin-assistant',{error:'Aanmelden vereist.'}],
+  ['POST','/api/error-reports',{error:'Aanmelden vereist.'}],
+  ['GET','/api/error-reports',{error:'Aanmelden vereist.'}],
+  ['GET','/api/administration/integrations/ponto',{error:'access_denied'}],
+  ['POST','/api/administration/integrations/ponto',{error:'access_denied'}],
+  ['POST','/api/admin/provider-connection-check',{status:'unavailable',error:'unauthorized'}],
+  ['POST','/api/administration/integrations',{error:'forbidden'}],
+  ['DELETE','/api/administration/integrations',{error:'forbidden'}],
+  ['GET','/api/administration/integrations/oauth/sumup/start',{error:'forbidden'}],
+  ['GET','/api/administration/integrations/oauth/peppol/callback',{error:'forbidden'}],
+  ['POST','/api/weeztix/scan',{ok:false,code:'unauthorized'}],
+ ]){
+  const response=await routed(path,env,method)
+  assert.equal(response.status,401,path)
+  assert.equal(response.headers.get('location'),null,path)
+  assert.equal(response.headers.get('cache-control'),'private, no-store',path)
+  assert.deepEqual(await response.json(),result,path)
+ }
+ assert.equal(network.mock.callCount(),0)
+})
