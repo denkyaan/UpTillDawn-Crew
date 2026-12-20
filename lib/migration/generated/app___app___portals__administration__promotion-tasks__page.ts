@@ -2,7 +2,6 @@
 import "server-only"
 import { confirmTaskAssignmentRemoval, TaskSaveUnconfirmed } from "@/lib/crew/task-assignment-confirmation";
 import { promotionTaskWriteFeedback } from "@/lib/administration/promotion-task-receipt";
-import { withRequestDeadline } from "@/lib/request-deadline";
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/actions/auth";
 import { createClient } from "@/lib/supabase/crew-server";
@@ -18,7 +17,7 @@ export async function assignPromotionTask(form: FormData) {
         if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(assignment) || !["promotion", "event_operations"].includes(scope))
             throw new Error("Invalid task classification");
         const db = await createClient();
-        const result = await promotionTaskWriteFeedback(() => withRequestDeadline(8000, () => db.rpc("upt_admin_classify_event_task_assignment", { p_assignment: assignment, p_scope: scope })), assignment);
+        const result = await promotionTaskWriteFeedback(() => db.rpc("upt_admin_classify_event_task_assignment", { p_assignment: assignment, p_scope: scope }), assignment);
         if (result === "unconfirmed")
             throw new TaskSaveUnconfirmed();
         if (result)
@@ -45,7 +44,7 @@ export async function assignPromotionTask(form: FormData) {
     const { data: profile, error: profileError } = await db.rpc("upt_visible_operational_profiles", undefined, { get: true }).select("id").eq("id", user).eq("approved", true).maybeSingle();
     if (profileError || profile?.id !== user)
         throw new Error("User is not an approved member");
-    const result = await promotionTaskWriteFeedback(() => withRequestDeadline(8000, () => db.rpc("upt_admin_assign_event_promotion_task", { p_task: task, p_user: user })));
+    const result = await promotionTaskWriteFeedback(() => db.rpc("upt_admin_assign_event_promotion_task", { p_task: task, p_user: user }));
     if (result === "unconfirmed")
         throw new TaskSaveUnconfirmed();
     if (result)

@@ -176,7 +176,7 @@ export async function finalOperationsActionResponse(
      const scope=str(fd,"portal_scope")
      if(!["promotion","event_operations"].includes(scope))throw Error("Invalid work scope")
      const assignment=uuid(fd.get("assignment_id"))
-     const result=await promotionTaskWriteFeedback(()=>withRequestDeadline(8000,()=>client.rpc("upt_admin_classify_event_task_assignment",{p_assignment:assignment,p_scope:scope})),assignment)
+     const result=await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_classify_event_task_assignment",{p_assignment:assignment,p_scope:scope}),assignment)
      if(result==="unconfirmed")throw new TaskSaveUnconfirmed()
      if(result)throw Error("Task classification failed")
      break
@@ -189,7 +189,7 @@ export async function finalOperationsActionResponse(
      (client.rpc("upt_admin_profiles") as unknown as {select:(columns:string)=>{eq:(column:string,value:string)=>{eq:(column:string,value:boolean)=>{maybeSingle:()=>Promise<{data:{id:string}|null;error:unknown}>}}}}).select("id").eq("id",user).eq("approved",true).maybeSingle()
     ])
     if(member.error||profile.error||member.data?.user_id!==user||profile.data?.id!==user)throw Error("Approved event member required")
-    const result=await promotionTaskWriteFeedback(()=>withRequestDeadline(8000,()=>client.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user})))
+    const result=await promotionTaskWriteFeedback(()=>client.rpc("upt_admin_assign_event_promotion_task",{p_task:task,p_user:user}))
     if(result==="unconfirmed")throw new TaskSaveUnconfirmed()
     if(result)throw Error("Task assignment failed")
     break

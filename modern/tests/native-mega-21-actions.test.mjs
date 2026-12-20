@@ -1,4 +1,5 @@
 import test from "node:test"
+import {promotionTaskWriteFeedback} from "../../lib/administration/promotion-task-receipt.ts"
 import {assetMaintenanceFields} from '../../lib/administration/asset-maintenance-clock.ts'
 import {inventoryBatchRowRequest} from "../../lib/administration/inventory-batch-outcome.ts"
 import assert from "node:assert/strict"
@@ -367,6 +368,7 @@ test("promotion saves require exact receipts instead of returning false success"
   const [name,fields,rpc]=people[index]
   for(const [result,feedback] of [
    [success(null),"action_error=unconfirmed"],[success(wrong),"action_error=unconfirmed"],
+   ...[{data:confirmed},{data:confirmed,error:false},{data:confirmed,error:0},{data:confirmed,error:""}].map(value=>[value,"action_error=unconfirmed"]),
    [Error("fixture transport unavailable"),"action_error=unconfirmed"],[success(confirmed),"saved=1"],
   ]){
    const {body,calls}=await peopleResult(name,{...fields,admin_view:"1",return_q:"Draft",return_scope:"general"},{rpcResults:{[rpc]:result}})
@@ -374,6 +376,26 @@ test("promotion saves require exact receipts instead of returning false success"
    assert.equal(calls.filter(x=>x[1]===rpc).length,1)
   }
  }
+})
+
+test("stalled promotion writes release their request without replay or late success",async t=>{
+ t.mock.timers.enable({apis:["setTimeout"]})
+ const started=Promise.withResolvers(),receipt=Promise.withResolvers()
+ let attempts=0
+ const result=promotionTaskWriteFeedback(()=>{
+  attempts++
+  return {retry(retry){
+   assert.equal(retry,false)
+   return {abortSignal(signal){started.resolve(signal);return receipt.promise}}
+  }}
+ },task)
+ const signal=await started.promise
+ t.mock.timers.tick(8000)
+ assert.equal(await result,"unconfirmed")
+ assert.equal(signal.aborted,true)
+ receipt.resolve(success(task))
+ assert.equal(attempts,1)
+ assert.equal(await promotionTaskWriteFeedback(async()=>success(task.toUpperCase()),task),undefined)
 })
 
 test("promotion edit distinguishes stale edits, save errors and invalid versions without losing filters",async()=>{

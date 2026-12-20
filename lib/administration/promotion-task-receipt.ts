@@ -5,17 +5,19 @@ type Receipt={data:unknown;error:unknown}
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 // These task RPCs return a UUID, unlike the independent void removal RPC.
-export async function promotionTaskWriteFeedback(attempt:()=>PromiseLike<Receipt>,expected?:string,withVersion=false){
+export async function promotionTaskWriteFeedback(attempt:()=>Operation,expected?:string,withVersion=false){
  try{
-  const {data,error}=await attempt()
-  if(error){
+  const result=await withRequestDeadline(8000,signal=>signedOnce(attempt(),signal))
+  if(result?.error!==null){
+   const error=result?.error
+   if(!error)return 'unconfirmed'
    const code=typeof error==='object'&&'code' in error?error.code:undefined
    return withVersion&&code==='40001'?'conflict':'save'
   }
-  return typeof data==='string'&&uuid.test(data)&&(!expected||data===expected.toLowerCase())?undefined:'unconfirmed'
+  const {data}=result
+  return typeof data==='string'&&uuid.test(data)&&(!expected||data.toLowerCase()===expected.toLowerCase())?undefined:'unconfirmed'
  }catch{return 'unconfirmed'}
 }
-
 type Operation=PromiseLike<Receipt>&{
  retry?:(enabled:false)=>Operation
  abortSignal?:(signal:AbortSignal)=>PromiseLike<Receipt>
