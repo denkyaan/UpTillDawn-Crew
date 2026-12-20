@@ -38,3 +38,17 @@ test('private links use the signing start and expire before the Storage token',a
  assert.equal(result.expiresAt,305_000)
  assert.equal(result.urls.get('fixture/photo'),'private:fixture/photo')
 })
+
+test('incomplete optional signing results do not erase the confirmed private paths',async()=>{
+ const paths=Array.from({length:161},(_,index)=>'fixture/photo-'+index)
+ const attempted=[]
+ const result=await signedWorkMedia(paths,async batch=>{
+  attempted.push(batch[0])
+  if(batch[0]===paths[0])return {data:{},error:null}
+  if(batch[0]===paths[80])return {data:[{path:paths[80],signedUrl:'unconfirmed'}]}
+  return {data:[null,{path:paths[160],signedUrl:123},{path:'fixture/foreign',signedUrl:'wrong'},
+   {path:paths[160],signedUrl:'private:confirmed',error:null}],error:null}
+ })
+ assert.deepEqual(attempted,[paths[0],paths[80],paths[160]])
+ assert.deepEqual([...result],[[paths[160],'private:confirmed']])
+})

@@ -25,13 +25,13 @@ test('Tasks requests are RLS-scoped and bounded without altering manager permiss
  assert.match(tasks,/action=\{removeTaskAssignment\}/)
 })
 
-test('Private work-media attachments use bounded signing batches under existing storage RLS',()=>{
- assert.match(tasks,/const attachmentPaths=\[\.\.\.new Set\(/)
- assert.match(tasks,/attachmentPaths\.length;offset\+=100/)
- assert.match(tasks,/\.createSignedUrls\(attachmentPaths\.slice\(offset,offset\+100\),300\)/)
- assert.match(tasks,/item\.path&&item\.signedUrl&&allowedPaths\.has\(item\.path\)/)
- assert.doesNotMatch(tasks,/\.createSignedUrl\(attachment\.storage_path, 300\)/)
- assert.match(tasks,/s\.from\('work_attachments'\)\.select\('\*'\)\.in\('task_id', taskIds\)/)
+test('Private work-media reads are bounded and signing uses the shared, scoped batch helper',()=>{
+ assert.match(tasks,/withRequestDeadline\(3400,signal=>requestQueryOnce\(/)
+ assert.match(tasks,/s\.from\('work_attachments'\)\.select\('id,task_id,storage_path,mime_type'\)\.in\('task_id',taskIds\)/)
+ assert.match(tasks,/scope\.has\(row\.task_id\)/)
+ assert.match(tasks,/signedWorkMedia\(attachmentRows\.map\(row=>row\.storage_path\)/)
+ assert.match(tasks,/\.from\('work-media'\)\.createSignedUrls\(paths,ttl\)/)
+ assert.doesNotMatch(tasks,/\.createSignedUrl\(/)
 })
 
 test('Events retains admin-wide availability, scoped staff response and all original workflow actions',()=>{

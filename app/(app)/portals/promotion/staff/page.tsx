@@ -27,10 +27,11 @@ export default async function PromotionStaff(){
  if(!current)redirect("/login")
  const locale=await requestUiLocale()
  const db=await createClient()
- const rows=await withRequestDeadline(3400,async signal=>{
+ const rows=await withRequestDeadline<Member[]|null>(3400,async signal=>{
   const result=await requestQueryOnce(db.rpc("upt_promotion_directory" as never),signal)
   signal.throwIfAborted()
-  return result?.error===null&&Array.isArray(result.data)&&result.data.every(confirmedMember)?result.data:null
+  const data:unknown=result?.data
+  return result?.error===null&&Array.isArray(data)&&data.every(confirmedMember)?data:null
  }).catch(()=>null)
  // Optional RLS-scoped photo batches must not hide a confirmed directory.
  const photos=rows?await withRequestDeadline(2000,signal=>signedDirectoryPhotoUrls(
@@ -44,6 +45,8 @@ export default async function PromotionStaff(){
  <header data-no-translate className="space-y-2"><h1 className="flex items-center gap-3 text-2xl font-bold"><Users className="h-6 w-6 text-violet-400"/>{text.heading}</h1></header>
  {rows===null?<div className="space-y-2 rounded-xl border border-amber-500/50 p-4 text-sm" data-no-translate>
   <p role="alert">{text.unavailable}</p>
+  {/* Reload the server-rendered directory, including after a cached same-route response. */}
+  {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
   <a className="font-semibold underline" href="/portals/promotion/staff">{text.retry}</a>
  </div>:groups?<PromotionStaffDirectory key={current.id} groups={groups} photos={photos} locale={locale} empty={text.empty} userId={current.id}/>
  :<p className="text-sm text-muted-foreground" data-no-translate>{text.empty}</p>}

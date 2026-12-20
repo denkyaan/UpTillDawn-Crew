@@ -21,10 +21,10 @@ export async function signedWorkMedia(
    const batch=paths.slice(offset,offset+80)
    let result:Awaited<ReturnType<SignWorkMedia>>
    try{result=await sign(batch,expiresInSeconds)}catch{continue}
-   if(expired||result.error||!result.data)continue
+   if(expired||result?.error!==null||!Array.isArray(result.data))continue
    const allowed=new Set(batch)
    for(const row of result.data)
-    if(!row.error&&row.path&&row.signedUrl&&allowed.has(row.path))urls.set(row.path,row.signedUrl)
+    if(row&&!row.error&&typeof row.path==='string'&&typeof row.signedUrl==='string'&&row.signedUrl&&allowed.has(row.path))urls.set(row.path,row.signedUrl)
   }
  }
  try{await Promise.race([collect(),stop])}

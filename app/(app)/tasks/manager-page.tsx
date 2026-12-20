@@ -6,7 +6,8 @@ import { createTask, removeTaskAssignment } from '@/lib/actions/uptilldawn'
 import { createClient } from '@/lib/supabase/crew-server'
 import { readCompleteRowPages } from '@/lib/complete-row-pages'
 import { boundedQueries } from '@/lib/administration/bounded-queries'
-import { withRequestDeadline } from '@/lib/request-deadline'
+import { requestQueryOnce, withRequestDeadline } from '@/lib/request-deadline'
+import { signedWorkMedia } from '@/lib/crew/signed-work-media'
 import { TaskControls } from '@/components/crew/task-controls'
 import { taskStatusLabel } from '@/lib/crew-task-copy'
 import { ManagerOnly } from '@/components/auth/manager-only'
@@ -184,27 +185,27 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   })
   const hasActiveAssignedEvent = (ownMemberships || []).some(member => activeEventIds.has(member.event_id))
 
-  const attachmentRows: Tables<'work_attachments'>[] = []
-  const taskIds = visibleAssignments.map(item => item.tasks?.id).filter((id): id is string => Boolean(id))
-  if (taskIds.length) {
-    const { data: media } = await s.from('work_attachments').select('*').in('task_id', taskIds).order('created_at')
-    attachmentRows.push(...(media || []))
-  }
-
-  // Sign only the paths the current session can access, in bounded batches.
-  // Avoid one Cloudflare/Supabase Storage round trip per attachment.
-  const photoUrls = new Map<string, string>()
-  const attachmentPaths=[...new Set(attachmentRows.map(item=>item.storage_path).filter(Boolean))]
-  const allowedPaths=new Set(attachmentPaths)
-  for(let offset=0;offset<attachmentPaths.length;offset+=100){
-    const {data:signed,error:signError}=await s.storage.from('work-media')
-      .createSignedUrls(attachmentPaths.slice(offset,offset+100),300)
-    if(signError||!signed)continue
-    for(const item of signed){
-      if(item.path&&item.signedUrl&&allowedPaths.has(item.path))
-        photoUrls.set(item.path,item.signedUrl)
-    }
-  }
+  const taskIds=[...new Set(visibleAssignments.map(item=>item.tasks?.id).filter((id):id is string=>Boolean(id)))]
+  const scope=new Set(taskIds)
+  const attachmentRead=taskIds.length?await withRequestDeadline(3400,signal=>requestQueryOnce(
+    s.from('work_attachments').select('id,task_id,storage_path,mime_type').in('task_id',taskIds).order('created_at'),signal,
+  )).catch(()=>null):{data:[],error:null}
+  type Attachment=Pick<Tables<'work_attachments'>,'id'|'task_id'|'storage_path'|'mime_type'>
+  const listed=attachmentRead?.error===null&&Array.isArray(attachmentRead.data)?attachmentRead.data:null
+  const attachmentRows:Attachment[]=(listed??[]).filter(row=>row&&typeof row.id==='string'&&
+    typeof row.task_id==='string'&&scope.has(row.task_id)&&typeof row.storage_path==='string'&&Boolean(row.storage_path)&&
+    (row.mime_type===null||typeof row.mime_type==='string'))
+  // Private media is optional; task titles and actions remain usable when Storage stalls.
+  const photoUrls=await signedWorkMedia(attachmentRows.map(row=>row.storage_path),
+    (paths,ttl)=>s.storage.from('work-media').createSignedUrls(paths,ttl))
+  const attachmentsUnavailable=!listed||listed.length!==attachmentRows.length||
+    attachmentRows.some(row=>!photoUrls.has(row.storage_path))
+  const mediaRetry=({
+    nl:['Niet alle taakbijlagen konden worden geladen.','Opnieuw proberen'],
+    fr:['Certaines pièces jointes de la tâche n’ont pas pu être chargées.','Réessayer'],
+    en:['Some task attachments could not be loaded.','Try again'],
+    de:['Einige Aufgabenanhänge konnten nicht geladen werden.','Erneut versuchen'],
+  } as const)[locale]
 
   let selectableEvents: {id:string;name:string}[] = events || []
   let workplaces: WorkplaceOption[] = []
@@ -342,6 +343,9 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
       <p role="alert">{targetLoadCopy[0]}</p><a href="" className="inline-flex rounded-lg border px-3 py-2">{targetLoadCopy[1]}</a>
     </section>}
     {unavailableCopy&&<p role="status" className="rounded-xl border p-3 text-sm text-muted-foreground">{unavailableCopy}</p>}
+    {attachmentsUnavailable&&<section data-no-translate className="space-y-2 rounded-xl border p-3 text-sm">
+      <p role="alert">{mediaRetry[0]}</p><a href="" className="inline-flex rounded-lg border px-3 py-2">{mediaRetry[1]}</a>
+    </section>}
     {error
       ? <p>Taken konden niet worden geladen.</p>
       : !visibleAssignments.length
