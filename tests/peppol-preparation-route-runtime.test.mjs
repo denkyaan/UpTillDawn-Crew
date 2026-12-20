@@ -242,3 +242,18 @@ test('both Peppol routes decline repeated or unconfirmed invoice lines and payme
   assert.deepEqual(await r.json(),{error:'unavailable'})
  }
 })
+
+for(const runtime of ['Next','Main'])test(runtime+' returns one actionable missing delivery field and never offers XML until corrected',async()=>{
+ const draft={...seed.admin_financial_documents[0],delivery_date:'2026-10-30',delivery_country:null}
+ for(const download of [false,true]){
+  const {r}=await invoke(runtime,{download,records:{admin_financial_documents:[draft]}})
+  assert.equal(r.status,download?422:200)
+  assert.equal(r.headers.get('content-disposition'),null)
+  const data=await r.json()
+  assert.equal(data.ready,false)
+  assert.deepEqual(data.issues,[{path:'document.delivery_country',code:'required'}])
+ }
+ const {r}=await invoke(runtime,{download:true,records:{admin_financial_documents:[{...draft,delivery_country:'BE'}]}})
+ assert.equal(r.status,200)
+ assert.match(await r.text(),/<cac:Delivery>.*<cbc:IdentificationCode>BE<\/cbc:IdentificationCode>/)
+})

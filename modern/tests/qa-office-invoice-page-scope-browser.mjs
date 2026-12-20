@@ -5,8 +5,9 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {nativeInvoiceLinesImport} from '../src/api/native-final-imports.ts'
-import {peppolCopy} from '../../lib/administration/peppol-copy.ts'
+import {peppolCopy,peppolReferenceHints,localeIndex} from '../../lib/administration/peppol-copy.ts'
 const peppolBefore=process.env.UPT_PEPPOL_PREPARATION_BEFORE==='1',peppolOnly=peppolBefore||process.env.UPT_PEPPOL_PREPARATION_ONLY==='1'
+const peppolHintsOnly=process.env.UPT_PEPPOL_FIELD_HINTS_ONLY==='1'
 const peppolPageBefore=process.env.UPT_PEPPOL_PAGE_READ_BEFORE==='1',peppolPageOnly=peppolPageBefore||process.env.UPT_PEPPOL_PAGE_READ_ONLY==='1'
 
 
@@ -149,7 +150,7 @@ try{
     if(loc.origin!==database){console.error('UNMAPPED',loc.pathname,loc.search,r.request().postData());return r.fulfill({status:404,json:{}})}
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     if(method==='OPTIONS')return r.fulfill({status:204,headers})
-    if(detailCase&&!peppolPageOnly&&!financeDeadlineOnly&&['admin_financial_documents','admin_financial_payments','admin_payment_reminders'].includes(key)){
+    if(detailCase&&!peppolPageOnly&&!peppolHintsOnly&&!financeDeadlineOnly&&['admin_financial_documents','admin_financial_payments','admin_payment_reminders'].includes(key)){
      const select=loc.searchParams.get('select')??'', range=Number(loc.searchParams.get('offset'))||0
      const counts=(start,end,count)=>({...headers,'content-range':count===0?'*/0':start+'-'+end+'/'+count,'access-control-expose-headers':'content-range'})
      const sourceRead=key==='admin_financial_documents'&&loc.searchParams.has('id')
@@ -212,7 +213,7 @@ try{
      return r.fulfill({status:200,json:balanceCase==='duplicate'?[first,first]:balanceCase==='wrong'?[first,{...second,id:g(999)}]:
       balanceCase==='malformed'?[first,{...second,outstanding_cents:'invalid'}]:balanceCase==='settled'?[first,{...second,paid_cents:'1000',outstanding_cents:'0'}]:[second,first],headers})
     }
-    if(peppolPageOnly&&['admin_financial_documents','admin_financial_lines'].includes(key)){
+    if((peppolPageOnly||peppolHintsOnly)&&['admin_financial_documents','admin_financial_lines'].includes(key)){
      const isDocument=key==='admin_financial_documents'
      assert.equal(loc.searchParams.get(isDocument?'id':'document_id'),'eq.'+first.id)
      if(stalledRead&&(detailCase==='peppol-doc-held'&&isDocument||detailCase==='peppol-lines-held'&&!isDocument)){
@@ -237,6 +238,35 @@ try{
    })
    const page=await ctx.newPage(), invoices='/portals/administration/modules/invoices'
    page.setDefaultTimeout(7500)
+   if(peppolHintsOnly){
+    detailCase='verified'
+    for(const portal of ['/admin/management/invoices',invoices]){
+     const url=origin+portal+'/'+first.id+'/peppol'
+     await page.goto(url,{waitUntil:'domcontentloaded'})
+     const summary=page.locator('summary').filter({hasText:peppolCopy[locale].reference})
+     await summary.click().catch(async error=>{
+      console.error('Peppol field fixture route',page.url(),(await page.locator('body').innerText()).slice(0,1200))
+      throw error
+     })
+     const panel=summary.locator('..')
+     const descriptions=new Set()
+     for(const [name,hints] of Object.entries(peppolReferenceHints)){
+      const input=panel.locator(`input[name="${name}"]`)
+      await input.waitFor()
+      const describedBy=await input.getAttribute('aria-describedby')
+      assert.ok(describedBy)
+      assert.ok(!descriptions.has(describedBy))
+      descriptions.add(describedBy)
+      const hint=panel.locator(`[id="${describedBy}"]`)
+      assert.equal(await hint.textContent(),hints[localeIndex[locale]])
+     }
+     assert.equal(await page.locator(`main a[href="${portal}"]`).count(),1)
+     assert.equal(page.url(),url)
+     assert.equal(writes,0)
+     console.log('PASS Peppol field hints and same-portal return',portal,locale,mobile?'mobile':'desktop')
+    }
+    continue
+   }
    if(peppolPageOnly){
     const t=peppolCopy[locale], [retry]=detailLabels[locale]
     await page.clock.install()

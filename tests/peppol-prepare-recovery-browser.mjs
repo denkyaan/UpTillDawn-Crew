@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
-import {peppolCopy} from '../lib/administration/peppol-copy.ts'
+import {peppolCopy,peppolFieldLabels,localeIndex} from '../lib/administration/peppol-copy.ts'
+import {preparePeppol} from '../lib/administration/peppol.ts'
+import {peppolInput} from './fixtures/peppol-input.mjs'
 
 const id='11111111-1111-4111-8111-111111111111'
 const {outputFiles:[fixture]}=await build({stdin:{sourcefile:'peppol-fixture.tsx',resolveDir:process.cwd(),loader:'tsx',contents:`
@@ -37,12 +39,18 @@ try{
    page.setDefaultTimeout(7500)
    const checks=[]
    let mode='unknown'
+   const shipment=peppolInput()
+   shipment.document.delivery_date='2026-10-30'
    await page.route('**/api/administration/peppol/prepare*',async route=>{
     const req=route.request()
     if(req.method()==='GET'){
      assert.equal(new URL(req.url()).searchParams.get('documentId'),id)
      checks.push('check')
      if(mode==='unknown')return route.fulfill({status:503,json:{error:'not available'}})
+     if(mode==='delivery'){
+      const {issues,xml}=preparePeppol(shipment)
+      return route.fulfill({json:{document:{id},ready:Boolean(xml),issues}})
+     }
      return route.fulfill({json:{document:{id},ready:true,issues:[]}})
     }
     assert.equal(req.method(),'POST')
@@ -59,6 +67,16 @@ try{
    await check.click()
    await alert.getByText(copy.error,{exact:true}).waitFor()
    assert.equal(await download.count(),0)
+   mode='delivery'
+   await check.click()
+   const missing=page.getByRole('status').getByRole('listitem')
+   const country=peppolFieldLabels.delivery_country[localeIndex[locale]]
+   await missing.getByText(`${copy.document}: ${country} — ${copy.required}`,{exact:true}).waitFor()
+   assert.equal(await missing.count(),1)
+   assert.equal(await download.count(),0)
+   shipment.document.delivery_country='BE'
+   await check.click()
+   await page.getByRole('status').getByText(copy.ready,{exact:true}).waitFor()
    mode='wrong'
    await check.click()
    await download.click()
@@ -70,7 +88,7 @@ try{
    await download.click()
    assert.equal((await file).suggestedFilename(),'peppol-'+id+'.xml')
    assert.equal(page.url(),url)
-   assert.deepEqual(checks,['check','check','prepare locally','check','prepare locally'])
+   assert.deepEqual(checks,['check','check','check','check','prepare locally','check','prepare locally'])
    await page.close()
    console.log(locale,mobile?'mobile':'desktop','passed')
   }

@@ -317,7 +317,7 @@ for(const [label,overrides,field] of [
   ['a due date before issuance',{due_date:'2026-10-29'},'document.due_date'],
   ['a non-currency identifier',{currency:'ZZZ'},'document.currency'],
   ['missing invoice references',{buyer_reference:null,order_reference:null},'document.buyer_reference'],
-  ['a delivery date without a country',{delivery_date:'2026-10-30',delivery_country:null},'document.delivery_date'],
+  ['a delivery date without a country',{delivery_date:'2026-10-30',delivery_country:null},'document.delivery_country'],
   ['a delivery country without a date',{delivery_date:null,delivery_country:'BE'},'document.delivery_date'],
   ['an invalid note control character',{notes:'Fixture\u0000text'},'document.notes'],
  ].map(([label,document,field])=>[label,{admin_financial_documents:[{...peppolInvoice,...document}]},field]),

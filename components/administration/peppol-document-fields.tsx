@@ -6,7 +6,7 @@ import {redirect} from 'next/navigation'
 import type {SupabaseClient} from '@supabase/supabase-js'
 import {administrationPageAccess} from '@/lib/administration/page-access'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
-import {peppolCopy,peppolFieldLabels,localeIndex} from '@/lib/administration/peppol-copy'
+import {peppolCopy,peppolFieldLabels,peppolReferenceHints,localeIndex} from '@/lib/administration/peppol-copy'
 import {peppolVatCategories,type PeppolLine} from '@/lib/administration/peppol'
 
 async function saveReferences(form:FormData){
@@ -61,7 +61,10 @@ export default function PeppolDocumentFields({document:doc,lines,canEnrich,local
  return <details className="rounded-lg border p-3 text-sm"><summary className="cursor-pointer font-semibold">{t.reference}</summary><div className="mt-3 space-y-3">
   {preparationLink&&<Link href={`${invoiceWorkspacePath(adminTool)}/${doc.id}/peppol`} className="block text-violet-400 underline">{t.title}</Link>}
   {editable&&<form action={saveReferences} className="grid gap-2 sm:grid-cols-2">{adminTool&&<input type="hidden" name={financeWorkspaceField} value="admin"/>}<input type="hidden" name="document_id" value={doc.id}/>
-   {(['buyer_reference','order_reference','delivery_date','delivery_country'] as const).map(key=><label key={key}>{peppolFieldLabels[key][index]}<input name={key} defaultValue={doc[key]??''} type={key==='delivery_date'?'date':'text'} maxLength={key==='delivery_country'?2:200} className="block w-full rounded border bg-background p-2"/></label>)}
+   {(['buyer_reference','order_reference','delivery_date','delivery_country'] as const).map(key=>{
+    const helpId=`peppol-${adminTool?'admin':'office'}-${doc.id}-${key}-help`
+    return <label key={key}>{peppolFieldLabels[key][index]}<input name={key} defaultValue={doc[key]??''} type={key==='delivery_date'?'date':'text'} maxLength={key==='delivery_country'?2:200} aria-describedby={helpId} className="block w-full rounded border bg-background p-2"/><span id={helpId} className="mt-1 block text-xs text-muted-foreground">{peppolReferenceHints[key][index]}</span></label>
+   })}
    <button className="rounded-lg border border-violet-500 p-2" type="submit">{t.metadataSave}</button>
   </form>}
   {doc.status==='draft'&&lines.map(line=><form action={saveLine} key={line.id} className="grid gap-2 rounded border p-3 sm:grid-cols-3">{adminTool&&<input type="hidden" name={financeWorkspaceField} value="admin"/>}<input type="hidden" name="document_id" value={doc.id}/><input type="hidden" name="line_id" value={line.id}/><strong className="sm:col-span-3">{line.description}</strong>

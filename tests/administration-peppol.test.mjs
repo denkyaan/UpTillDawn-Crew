@@ -118,3 +118,21 @@ test('invoice preparation keeps invalid dates, classifications and payment detai
  assert.match(xml,/<cac:OrderReference><cbc:ID>EVENT &lt;42&gt;<\/cbc:ID><\/cac:OrderReference>/)
  assert.match(xml,/InvoicedQuantity unitCode="C62">2</)
 })
+
+test('Peppol reports the exact missing delivery field without blaming the one already supplied',()=>{
+ const input=peppolInput()
+ input.document.delivery_date='2026-10-30'
+ const issues=preparePeppol(input).issues.filter(issue=>issue.path.startsWith('document.delivery_'))
+ assert.deepEqual(issues,[{path:'document.delivery_country',code:'required'}])
+})
+
+test('Peppol does not duplicate invalid payment and delivery fields',()=>{
+ const input=peppolSamples()['invoice-K']
+ input.document.delivery_date='2026-01-32'
+ input.document.delivery_country='ZZ'
+ input.seller.iban='invalid'
+ const result=preparePeppol(input)
+ assert.equal(result.xml,null)
+ for(const path of ['document.delivery_date','document.delivery_country','seller.iban'])
+  assert.deepEqual(result.issues.filter(issue=>issue.path===path),[{path,code:'invalid'}])
+})

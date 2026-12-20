@@ -145,18 +145,19 @@ export function preparePeppol(input:PeppolInput):{issues:PeppolIssue[];xml:strin
  const outside=lines.some(line=>line.category==='O')
  if(outside&&lines.some(line=>line.category!=='O'))add('lines','mixed_outside')
  if(!outside&&!present(seller.vat_number)&&!present(seller.tax_registration))add('seller.vat_number','required')
- if(lines.some(line=>line.category==='K')){
+ const requiresDelivery=lines.some(line=>line.category==='K')
+ if(requiresDelivery){
   if(!seller.vat_number)add('seller.vat_number','required')
   if(!buyer.vat_number)add('buyer.vat_number','required')
-  if(!isoDate(doc.delivery_date))add('document.delivery_date','required')
-  if(!doc.delivery_country||!peppolCountries.has(doc.delivery_country))add('document.delivery_country','required')
  }
  if(lines.some(line=>line.category==='G')&&!seller.vat_number)add('seller.vat_number','required')
  if(lines.some(line=>line.category==='AE')&&!buyer.vat_number&&!buyer.enterprise_number)add('buyer.vat_number','required')
- if(doc.delivery_date&&!isoDate(doc.delivery_date))add('document.delivery_date','invalid')
- if(doc.delivery_country&&!peppolCountries.has(doc.delivery_country))add('document.delivery_country','invalid')
- if(Boolean(doc.delivery_date)!==Boolean(doc.delivery_country))add('document.delivery_date','required')
- if(seller.iban&&!peppolIbanValid(seller.iban))add('seller.iban','invalid')
+ if(doc.delivery_date){
+  if(!isoDate(doc.delivery_date))add('document.delivery_date','invalid')
+ }else if(requiresDelivery||doc.delivery_country)add('document.delivery_date','required')
+ if(doc.delivery_country){
+  if(!peppolCountries.has(doc.delivery_country))add('document.delivery_country','invalid')
+ }else if(requiresDelivery||doc.delivery_date)add('document.delivery_country','required')
  const groups=new Map<string,{category:string;rate:bigint;base:bigint;tax:bigint;reasons:Set<string>}>()
  for(const line of lines){const key=line.category+':'+line.rate;const group=groups.get(key)??{category:line.category,rate:line.rate,base:BigInt(0),tax:BigInt(0),reasons:new Set<string>()};group.base+=line.net;if(line.source.vat_exemption_reason)group.reasons.add(line.source.vat_exemption_reason);groups.set(key,group)}
  let net=BigInt(0),tax=BigInt(0)
