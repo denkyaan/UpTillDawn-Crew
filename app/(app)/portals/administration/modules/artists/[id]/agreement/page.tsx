@@ -1,3 +1,4 @@
+import {postgresJsonTimestamp} from "@/lib/postgres-json-timestamp"
 import {completeArtistAgreementTerms,confirmedArtistSnapshotSources} from "@/lib/administration/artist-agreement-snapshot"
 import {ArtistAgreementSnapshotForm} from "@/components/administration/artist-agreement-snapshot-form"
 import {isBookingNotesStatus} from "@/lib/administration/booking-notes-status"
@@ -48,11 +49,14 @@ async function saveTerms(form:FormData){
   }
   return {db,adminEvent:await verifiedAdminEvent(form,db,user,id,signal)}
  })
+ const revision=postgresJsonTimestamp(form.get("terms_revision"))
+ if(!revision)throw Error("Agreement terms revision required")
  const fields=["agreement_payment_terms","agreement_cancellation_terms","agreement_liability_terms","agreement_governing_law"] as const
  const values=Object.fromEntries(fields.map(field=>[field,String(form.get(field)??"").trim()||null]))
  if(Object.values(values).some(value=>value!==null&&value.length>3000))throw new Error("Agreement condition is too long")
  const {data,error}=await withRequestDeadline(6000,signal=>{
-  const update=db.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",id).in("status",["enquiry","negotiating"])
+  const update=db.from("admin_artist_bookings").update({...values,updated_at:new Date(Math.max(Date.now(),revision.instant+1)).toISOString()})
+   .eq("id",id).eq("updated_at",revision.value).in("status",["enquiry","negotiating"])
   return (adminEvent?update.eq("event_id",adminEvent):update).select("id").retry(false).abortSignal(signal).maybeSingle()
  })
  if(error||data?.id!==id)throw new Error("Agreement terms cannot be changed for this booking")
@@ -263,7 +267,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
   if(error||!Array.isArray(data)||data.some(row=>!row||typeof row.portal!=="string"))return unavailable()
   if(!canOpenPortal("administration",data as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))redirect("/portals")
  }
- const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id",id)
+ const bookingQuery=db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law,updated_at").eq("id",id)
  if(adminEvent)bookingQuery.eq("event_id",adminEvent)
  const {data:booking,error}=await observe(signal=>bookingQuery.retry(false).abortSignal(signal).maybeSingle())
  if(error)return unavailable()
@@ -366,6 +370,7 @@ export default async function AgreementDraft({params}:{params:Promise<{id:string
   </section>
   <ArtistAgreementSnapshotForm mode="terms" action={saveTerms} locale={locale} reloadHref={adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:booking.id}):base+"/"+booking.id+"/agreement"} className="grid gap-3 rounded-2xl border p-5">
    <input type="hidden" name="id" value={booking.id}/>{adminEvent&&<input type="hidden" name={eventArtistContextField} value={adminEvent}/>}
+   <input type="hidden" name="terms_revision" value={booking.updated_at}/>
    <h2 className="font-semibold">{copy.terms}</h2>
    {([
     ["agreement_payment_terms",{nl:"Betalingsvoorwaarden",fr:"Conditions de paiement",en:"Payment terms",de:"Zahlungsbedingungen"}[locale],booking.agreement_payment_terms],

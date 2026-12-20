@@ -80,7 +80,8 @@ async function finalAgreementsAction(
   }
   const updated=(id:string)=>redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):path+id+"/agreement")
   if(name==="saveTerms"){
-   const booking=uuid(fd.get("id"))
+   const booking=uuid(fd.get("id")),revision=postgresJsonTimestamp(fd.get("terms_revision"))
+   if(!revision)throw Error("Agreement terms revision required")
    const fields=["agreement_payment_terms","agreement_cancellation_terms",
     "agreement_liability_terms","agreement_governing_law"] as const
    const values=Object.fromEntries(fields.map(k=>[k,str(fd,k)||null])) as Record<string,string|null>
@@ -88,7 +89,8 @@ async function finalAgreementsAction(
    return async()=>{
     try{
      const {data,error}=await withRequestDeadline(6000,writeSignal=>{
-      const update=client.from("admin_artist_bookings").update({...values,updated_at:new Date().toISOString()}).eq("id",booking).in("status",["enquiry","negotiating"])
+      const update=client.from("admin_artist_bookings").update({...values,updated_at:new Date(Math.max(Date.now(),revision.instant+1)).toISOString()})
+       .eq("id",booking).eq("updated_at",revision.value).in("status",["enquiry","negotiating"])
       return (adminEvent?update.eq("event_id",adminEvent):update).select("id").retry(false).abortSignal(writeSignal).maybeSingle()
      },req.signal)
      if(error||data?.id!==booking)return failure(422,"action_failed")

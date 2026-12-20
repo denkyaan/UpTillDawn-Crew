@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { postgresJsonTimestamp } from "@/lib/postgres-json-timestamp";
 import { completeArtistAgreementTerms, confirmedArtistSnapshotSources } from "@/lib/administration/artist-agreement-snapshot";
 import { isBookingNotesStatus } from "@/lib/administration/booking-notes-status";
 import { requestQueryOnce, withRequestDeadline } from "@/lib/request-deadline";
@@ -49,12 +50,16 @@ export async function saveTerms(form: FormData) {
         }
         return { db, adminEvent: await verifiedAdminEvent(form, db, user, id, signal) };
     });
+    const revision = postgresJsonTimestamp(form.get("terms_revision"));
+    if (!revision)
+        throw Error("Agreement terms revision required");
     const fields = ["agreement_payment_terms", "agreement_cancellation_terms", "agreement_liability_terms", "agreement_governing_law"] as const;
     const values = Object.fromEntries(fields.map(field => [field, String(form.get(field) ?? "").trim() || null]));
     if (Object.values(values).some(value => value !== null && value.length > 3000))
         throw new Error("Agreement condition is too long");
     const { data, error } = await withRequestDeadline(6000, signal => {
-        const update = db.from("admin_artist_bookings").update({ ...values, updated_at: new Date().toISOString() }).eq("id", id).in("status", ["enquiry", "negotiating"]);
+        const update = db.from("admin_artist_bookings").update({ ...values, updated_at: new Date(Math.max(Date.now(), revision.instant + 1)).toISOString() })
+            .eq("id", id).eq("updated_at", revision.value).in("status", ["enquiry", "negotiating"]);
         return (adminEvent ? update.eq("event_id", adminEvent) : update).select("id").retry(false).abortSignal(signal).maybeSingle();
     });
     if (error || data?.id !== id)

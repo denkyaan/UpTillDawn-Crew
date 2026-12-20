@@ -128,7 +128,7 @@ test("selected signed source actions preserve authorization and write shape",asy
   [finalFinanceResponse,finalFinanceActionIds.find(x=>x.endsWith("#createDraft")),
    {kind:"quote",net_amount:"25.00",tax_amount:"5.25"}],
   [finalAgreementsResponse,finalAgreementsActionIds.find(x=>x.endsWith("#saveTerms")),
-   {id:subject,agreement_payment_terms:"30 days",agreement_cancellation_terms:"Written notice",
+   {id:subject,terms_revision:"2026-03-02T11:00:00Z",agreement_payment_terms:"30 days",agreement_cancellation_terms:"Written notice",
     agreement_liability_terms:"Policy",agreement_governing_law:"Belgium"}]
  ]
  for(const [handler,id,form] of checks){

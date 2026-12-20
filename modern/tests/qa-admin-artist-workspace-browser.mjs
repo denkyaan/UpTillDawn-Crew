@@ -219,7 +219,7 @@ try {
       maybeSingle:async()=>{
        if(table==='events'){assert.equal(conditions.id,eventId);return {data:{id:eventId},error:null}}
        if(q.inserted)return {data:{id:q.inserted},error:null}
-       assert.deepEqual(conditions,{id:bookingId,event_id:eventId})
+       assert.deepEqual(conditions,{id:bookingId,event_id:eventId,...(q.updating?{updated_at:book.updated_at}:{})})
        if(q.updating)updates++
        return {data:{id:bookingId,event_id:eventId},error:null}
       },
@@ -263,7 +263,10 @@ try {
       const [form]=decode(JSON.parse(body.get('_args')),body)
       assert.equal(form.get('id'),bookingId)
       assert.equal(form.get('version_id'),approvalOnly||action.endsWith('#prepareSignature')?version:null)
-      if(termsOnly)assert.equal(form.get('agreement_payment_terms'),enteredTerms)
+      if(termsOnly){
+       assert.equal(form.get('agreement_payment_terms'),enteredTerms)
+       assert.equal(form.get('terms_revision'),book.updated_at)
+      }
       if(signatureOnly&&action.endsWith('#prepareSignature'))assert.equal(form.get('recipient_email'),fixtureRequest.recipient_email)
       if(signatureOnly&&action.endsWith('#cancelSignaturePreparation'))assert.equal(form.get('request_id'),fixtureRequest.id)
       assert.equal(form.get('admin_artist_event'),draftScope==='admin'?eventId:null)

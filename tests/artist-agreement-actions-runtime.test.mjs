@@ -29,13 +29,14 @@ const terms={agreement_payment_terms:'After show',agreement_cancellation_terms:'
  agreement_liability_terms:'As agreed',agreement_governing_law:'BE'}
 const bookingRow={id:booking,status:'negotiating',event_id:event,artist_name:'Fixture',
  agency_contact_id:agency,performance_at:'2026-03-03T12:00:00Z',fee_amount:0,currency:'EUR',rider_notes:'Agreed',...terms}
+const termsRevision='2026-03-02T11:00:00.123456+00:00'
 const date='2026-03-02T11:00:00Z', recipient='agency@example.invalid'
 const approved={id:version,approved_at:date,version_number:2}
 const redirect='/portals/administration/modules/artists/'+booking+'/agreement'
 const endpoint='https://fixture.invalid/api/migration/actions'
 const form=extra=>{
  const out=new FormData()
- for(const [name,value] of Object.entries({id:booking,version_id:version,request_id:request,recipient_email:recipient,...terms,...extra}))
+ for(const [name,value] of Object.entries({id:booking,version_id:version,request_id:request,recipient_email:recipient,terms_revision:termsRevision,...terms,...extra}))
   out.set(name,value)
  return out
 }
@@ -112,12 +113,40 @@ const selection=row(bookingTable,{id:booking,event_id:event},[['id',booking],['e
 for(const runtime of ['original','Main']){
  test(runtime+' agreement terms require the exact booking receipt and keep the Admin event route',async()=>{
   for(const actual of [null,{id:other},{id:booking}]){
-   const f=fixture([selection,row(bookingTable,actual,[['id',booking],['event_id',event]])])
+   const f=fixture([selection,row(bookingTable,actual,[['id',booking],['event_id',event],['updated_at',termsRevision]])])
    const url=eventArtistWorkspacePath(event,{view:'agreement',bookingId:booking})
    await execute(runtime,'saveTerms',f,form({admin_artist_event:event}),actual?.id===booking?url:null)
    assert.equal(f.seen.length,1)
    assert.equal(f.refresh.length,runtime==='original'&&actual?.id===booking?1:0)
   }
+ })
+ test(runtime+' agreement editor without an authoritative revision cannot submit a stale update',async()=>{
+  for(const stamp of ['', '2026-02-30T14:00:00Z', '2030-01-01']){
+   const f=fixture([])
+   await execute(runtime,'saveTerms',f,form({terms_revision:stamp}))
+   assert.equal(f.queries(),0)
+   assert.deepEqual(f.seen,[])
+  }
+ })
+ test(runtime+' stale agreement editor cannot save over the already updated terms',async()=>{
+  let liveRevision=termsRevision,stored=''
+  const submit=async payment=>{
+   const f=fixture([{...row(bookingTable,null,[['id',booking],['updated_at',termsRevision]]),
+    resolve(){
+     if(liveRevision!==termsRevision)return response(null)
+     const [operation,table,changes]=f.seen[0]
+     assert.deepEqual([operation,table],['update',bookingTable])
+     liveRevision=changes.updated_at
+     stored=changes.agreement_payment_terms
+     return response({id:booking})
+    }}])
+   await execute(runtime,'saveTerms',f,form({agreement_payment_terms:payment}),liveRevision===termsRevision?redirect:null)
+   assert.equal(f.seen.length,1)
+  }
+  await submit('Current confirmed terms')
+  assert.notEqual(liveRevision,termsRevision)
+  await submit('Older editor text that must not overwrite')
+  assert.equal(stored,'Current confirmed terms')
  })
  test(runtime+' complete agreement snapshot is scoped, and partial or mismatched data does not create a version',async()=>{
   const steps=[row(bookingTable,bookingRow,[['id',booking]]),

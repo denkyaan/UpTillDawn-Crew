@@ -345,7 +345,8 @@ export async function runRemainingDomains(c){
   })
   await verified(agreement('saveTerms'),async()=>{
    const terms={agreement_payment_terms:'QA payment',agreement_cancellation_terms:'QA cancellation',agreement_liability_terms:'QA liability',agreement_governing_law:'Belgium'}
-   await invoke(agreements,office,agreement('saveTerms'),{id:b.id,...terms})
+   const current=await find('admin_artist_bookings',b.id,'updated_at')
+   await invoke(agreements,office,agreement('saveTerms'),{id:b.id,terms_revision:current.updated_at,...terms})
    assert.deepEqual(await find('admin_artist_bookings',b.id,Object.keys(terms).join(',')),terms)
   })
   await verified(agreement('snapshotAgreement'),async()=>{
