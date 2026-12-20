@@ -19,7 +19,7 @@ const start='2026-12-01T22:00:00+01:00',end='2026-12-02T05:30:00+01:00'
 const base={template_id:id,name:'Test event',start_at:start,end_at:end,venue:'Hall',address:'Example street'}
 const operations=[
  ['snapshotPlatformConfiguration','upt_snapshot_platform_configuration',{note:'  version  '},{p_note:'version'}],
- ['captureEventTemplate','upt_capture_event_template',{event_id:id,name:'Template'}, {p_event:id,p_name:'Template',p_sections:[]}],
+ ['captureEventTemplate','upt_capture_event_template',{event_id:id,name:'Template',section:'workplaces'}, {p_event:id,p_name:'Template',p_sections:['workplaces']}],
  ['applyEventTemplate','upt_apply_event_template',base,{p_template:id,p_name:base.name,p_start:start,p_end:end,p_venue:base.venue,p_address:base.address}],
 ]
 function input(fields){
@@ -64,12 +64,20 @@ for(const [action,rpc,fields,args] of operations){
   assert.deepEqual(rejected.paths,[])
   const confirmed=setup()
   const result=await actions[action](input(fields))
-  if(action==='snapshotPlatformConfiguration')assert.deepEqual(result,{saved:true})
+  if(action==='snapshotPlatformConfiguration'||action==='captureEventTemplate')assert.deepEqual(result,{saved:true})
   assert.deepEqual(confirmed.calls.filter(call=>call[0]===rpc),[[rpc,args]])
   assert.ok(confirmed.paths.includes('/admin/platform'))
   assert.deepEqual(confirmed.redirects,action==='applyEventTemplate'?['/events']:[])
  })
 }
+test("capturing an empty or invalid section set never creates a template",async()=>{
+ for(const section of [[],['workplaces','workplaces'],['not-a-template-section']]){
+  const f=setup()
+  await assert.rejects(actions.captureEventTemplate(input({event_id:id,name:'Template',section})),{cause:'platform_operation_rejected'})
+  assert.equal(f.calls.some(([name])=>name==='upt_capture_event_template'),false)
+  assert.deepEqual(f.paths,[])
+ }
+})
 test('applying a template never writes invalid times and a confirmed Office save stays in Office',async()=>{
  const f=setup()
  await assert.rejects(actions.applyEventTemplate(input({...base,end_at:'2026-12-01T22:30:00+02:00'})),/Einde moet/)

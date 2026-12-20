@@ -34,6 +34,12 @@ const snapshotCopy={
  fr:['Enregistrer la version de configuration','Note de version','Modification confirmée.','La modification n’est pas confirmée. Vérifiez le tableau avant de réessayer.','Recharger le tableau'],
  de:['Konfigurationsversion speichern','Versionsnotiz','Änderung bestätigt.','Die Änderung ist nicht bestätigt. Prüfe zuerst die Übersicht.','Übersicht neu laden'],
 }
+const captureCopy={
+ nl:['Bronevenement','Templatenaam','Template opslaan','Template geweigerd.'],
+ en:['Source event','Template name','Save template','Template rejected.'],
+ fr:['Événement source','Nom du modèle','Enregistrer le modèle','Modèle refusé.'],
+ de:['Quellveranstaltung','Vorlagenname','Vorlage speichern','Vorlage abgelehnt.'],
+}
 const badgeCopy={
  nl:'1/1 actief · 1 controle(s) nakijken',
  en:'1/1 active · 1 check(s) to review',
@@ -79,7 +85,8 @@ try{
     const centerReads=[]
     const reportWrites=[],formWrites=[],qrRequests=[],rolloutWrites=[]
     let qrStatus='reject',rolloutResponse='reject',snapshotResponse='saved'
-    const snapshotWrites=[]
+    const snapshotWrites=[],captureWrites=[]
+    let captureResponse='saved'
     let assetKnown=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
@@ -87,9 +94,18 @@ try{
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
      if(snapshotOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
       assert.equal(method,'POST')
-      assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/platform.ts#snapshotPlatformConfiguration')
+      const action=r.request().headers()['x-uptilldawn-action-hint']
+      assert.ok(['lib/actions/platform.ts#snapshotPlatformConfiguration','lib/actions/platform.ts#captureEventTemplate'].includes(action))
+      const capture=action.endsWith('#captureEventTemplate')
       const body=await new Response(r.request().postDataBuffer(),{headers:{'content-type':r.request().headers()['content-type']}}).formData()
       const [input]=decode(JSON.parse(body.get('_args')),body)
+      if(capture){
+       const sections=input.getAll('section')
+       captureWrites.push({source:input.get('event_id'),name:input.get('name'),sections})
+       if(!sections.length)return r.fulfill({status:422,json:{code:'platform_operation_rejected',error:'Synthetic rejected input'}})
+       if(captureResponse==='saved')return r.fulfill({json:{value:encodeWire({saved:true},new FormData()),refresh:true}})
+       return r.fulfill({status:409,json:{code:'platform_operation_unknown',error:'Synthetic unconfirmed'}})
+      }
       snapshotWrites.push(input.get('note'))
       if(snapshotResponse==='saved')return r.fulfill({json:{value:encodeWire({saved:true},new FormData()),refresh:true}})
       return r.fulfill({status:409,json:{code:'platform_operation_unknown',error:'Synthetic unconfirmed'}})
@@ -211,6 +227,44 @@ try{
       await form.getByRole('alert').waitFor({state:'detached'})
       assert.equal(page.url(),href)
       console.log('PASS configuration version confirmation and no replay',locale,mobile?'mobile':'desktop',path)
+      const [sourceLabel,nameLabel,submitLabel,rejected]=captureCopy[locale]
+      const capture=page.locator('form').filter({has:page.locator('input[name=section]')})
+      await capture.waitFor()
+      assert.equal(await capture.getAttribute('aria-busy'),'false','template capture must report unconfirmed writes on the same form')
+      const captureButton=capture.getByRole('button',{name:submitLabel,exact:true})
+      const name=capture.getByRole('textbox',{name:nameLabel})
+      const source=capture.getByRole('combobox',{name:sourceLabel})
+      await source.selectOption(two)
+      await name.fill('Fixture event template')
+      const checkboxes=capture.getByRole('checkbox')
+      assert.equal(await checkboxes.count(),5)
+      for(const field of await checkboxes.all())await field.uncheck()
+      const fromCapture=captureWrites.length
+      await (mobile?captureButton.tap():captureButton.click())
+      await capture.getByRole('alert').filter({hasText:rejected}).waitFor()
+      assert.equal(await name.inputValue(),'Fixture event template')
+      assert.equal(await captureButton.isDisabled(),false)
+      captureResponse='saved'
+      await capture.locator('[name=section][value=workplaces]').check()
+      await (mobile?captureButton.tap():captureButton.click())
+      await capture.getByRole('status').filter({hasText:saved}).waitFor()
+      assert.equal(await name.inputValue(),'')
+      await source.selectOption(two)
+      await name.fill('Fixture unconfirmed template')
+      captureResponse='unknown'
+      await (mobile?captureButton.tap():captureButton.click())
+      await capture.getByRole('alert').filter({hasText:unknown}).waitFor()
+      assert.equal(await name.inputValue(),'Fixture unconfirmed template')
+      assert.equal(await captureButton.isDisabled(),true)
+      await capture.evaluate(form=>form.requestSubmit())
+      assert.deepEqual(captureWrites.slice(fromCapture),[
+       {source:two,name:'Fixture event template',sections:[]},
+       {source:two,name:'Fixture event template',sections:['workplaces']},
+       {source:two,name:'Fixture unconfirmed template',sections:['workplaces','briefing','tasks','checklists','inventory']},
+      ])
+      assert.equal(page.url(),href)
+      console.log('PASS event template sections, confirmation and no replay',locale,mobile?'mobile':'desktop',path)
+
      }
      assert.deepEqual(unexpectedWrites,[])
      await evidence?.finish(page)

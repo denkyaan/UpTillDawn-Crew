@@ -77,7 +77,7 @@ test("7 admin and 4 member actions verify original approved role and signed user
   const result=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
   assert.equal(result.status,200,id)
   const json=await result.json()
-  if(name==="platform.ts#setFeatureRollout"||name==="platform.ts#snapshotPlatformConfiguration"){
+  if(name==="platform.ts#setFeatureRollout"||name==="platform.ts#snapshotPlatformConfiguration"||name==="platform.ts#captureEventTemplate"){
    assert.deepEqual(decode(json.value,new FormData()),{saved:true},id)
    assert.equal(json.refresh,true)
   }else assert.deepEqual(json,name==="platform.ts#applyEventTemplate"?{redirect:"/events"}:{value:["undefined"],refresh:true},id)
@@ -226,6 +226,16 @@ test("configuration snapshot emits explicit save confirmation after an exact UUI
  assert.equal(payload.refresh,true)
  assert.deepEqual(decode(payload.value,new FormData()),{saved:true})
  assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+})
+test("invalid event template sections do not start an RPC",async()=>{
+ const [name,fields,rpc]=cases[2],id=action(name)
+ for(const section of [[],['workplaces','workplaces'],['not-a-template-section']]){
+  const f=fixture({data:event})
+  const response=await nativeWaveTwoActionResponse(post(id,{...fields,section}),f.db,id)
+  assert.equal(response.status,422)
+  assert.equal((await response.json()).code,'platform_operation_rejected')
+  assert.equal(f.calls.some(([called])=>called===rpc),false)
+ }
 })
 test('template capture, template creation and configuration snapshot never claim an unconfirmed save',async()=>{
  for(const [name,fields,rpc] of cases.slice(1,4))for(const data of [null,undefined,true,{},'incorrect',[]]){

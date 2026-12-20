@@ -1,7 +1,7 @@
 'use server'
 
 import {registerOperationalQr,QrRegistrationFailure,type QrCreateRpc} from '@/lib/qr-resource-registration'
-import {confirmPlatformInsert,platformOperationReceipt,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
+import {confirmPlatformInsert,platformOperationReceipt,platformTemplateSections,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
 import {parseFeatureRolloutPercentage} from '../administration/platform-settings-input.ts'
 import {salesEuroToCents} from '@/lib/sales/euro-amount'
 import {assetMaintenanceTimestamp} from '@/lib/administration/asset-maintenance-clock'
@@ -151,12 +151,13 @@ export async function snapshotPlatformConfiguration(fd:FormData){
 
 export async function captureEventTemplate(fd:FormData){
   const {s}=await adminClient()
-  const sections=fd.getAll('section').map(String)
+  const sections=platformTemplateSections(fd)
   const event=uuid.parse(fd.get('event_id'))
   const name=z.string().trim().min(3).max(200).parse(fd.get('name'))
   await withoutFalsePlatformSave('upt_capture_event_template',signal=>
    s.rpc('upt_capture_event_template',{p_event:event,p_name:name,p_sections:sections}).retry(false).abortSignal(signal))
   await refresh()
+  return {saved:true} as const
 }
 
 export async function applyEventTemplate(fd:FormData){

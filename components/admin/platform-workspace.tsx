@@ -1,4 +1,4 @@
-import {platformOperationCopy,platformSettingsCopy,platformOverviewReadCopy} from '@/lib/administration/platform-operation-receipts'
+import {eventTemplateSections,platformOperationCopy,platformSettingsCopy,platformOverviewReadCopy} from '@/lib/administration/platform-operation-receipts'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
 import {qrResourceRegistrationMessages,qrRegistrationFields} from '@/lib/qr-resource-registration'
 import { GeoapifyPlaceFields } from "@/components/events/geoapify-place-fields"
@@ -76,6 +76,13 @@ const assetFormCopy={
  en:[['Asset code','Internal code for finding this asset.'],['Barcode or QR','The code on the label.'],['Serial number','The number assigned by the manufacturer.'],['Location','Where the asset is normally kept.'],['Stock threshold','Warn when available stock reaches this quantity or less.'],['Unit cost (€)','Cost of one item.'],['Notes','For example, asset condition or handling instructions.'],'Save asset'],
  fr:[['Code du matériel','Code interne pour retrouver le matériel.'],['Code-barres ou QR','Le code sur l’étiquette.'],['Numéro de série','Le numéro attribué par le fabricant.'],['Emplacement','L’endroit où le matériel est normalement rangé.'],['Seuil de stock','Alerte à ce nombre d’unités disponibles ou en dessous.'],['Coût unitaire (€)','Coût d’une unité.'],['Note','Par exemple, l’état du matériel ou les consignes.'],'Enregistrer le matériel'],
  de:[['Inventarcode','Interner Code zum Wiederfinden des Materials.'],['Barcode oder QR','Der Code auf dem Etikett.'],['Seriennummer','Die vom Hersteller vergebene Nummer.'],['Lagerort','Wo das Material normalerweise aufbewahrt wird.'],['Bestandsschwelle','Warnung bei dieser verfügbaren Menge oder weniger.'],['Stückpreis (€)','Kosten für ein Stück.'],['Notiz','Zum Beispiel Zustand oder Hinweise zur Nutzung.'],'Material speichern'],
+} as const
+
+const templateCaptureCopy={
+ nl:['Bronevenement','Kies het evenement waarvan je onderdelen wilt bewaren.','Kies een evenement','Templatenaam','Kies een naam van minstens drie tekens.','Onderdelen om te kopiëren','Laat minstens één onderdeel aangevinkt.',['Werkplekken','Briefing','Taken','Checklists','Inventaris'],'Template opslaan','Template geweigerd. Controleer het evenement, de naam en de gekozen onderdelen.'],
+ en:['Source event','Choose the event whose sections you want to save.','Choose an event','Template name','Enter a name with at least three characters.','Sections to copy','Leave at least one section checked.',['Workplaces','Briefing','Tasks','Checklists','Inventory'],'Save template','Template rejected. Check the event, name and selected sections.'],
+ fr:['Événement source','Choisissez l’événement dont vous voulez enregistrer les éléments.','Choisir un événement','Nom du modèle','Saisissez un nom d’au moins trois caractères.','Éléments à copier','Laissez au moins un élément coché.',['Postes','Briefing','Tâches','Listes de contrôle','Inventaire'],'Enregistrer le modèle','Modèle refusé. Vérifiez l’événement, le nom et les éléments sélectionnés.'],
+ de:['Quellveranstaltung','Wähle die Veranstaltung, deren Bereiche du speichern möchtest.','Veranstaltung auswählen','Vorlagenname','Gib einen Namen mit mindestens drei Zeichen ein.','Zu kopierende Bereiche','Lass mindestens einen Bereich ausgewählt.',['Arbeitsplätze','Briefing','Aufgaben','Checklisten','Inventar'],'Vorlage speichern','Vorlage abgelehnt. Prüfe Veranstaltung, Namen und gewählte Bereiche.'],
 } as const
 
 const snapshotFormCopy={
@@ -248,12 +255,24 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
 
       <article className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('templates').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('templates').description}</p></div>
-        <form action={captureEventTemplate} className="grid gap-2">
-          <select name="event_id" required className={input}><option value="">Bron-evenement…</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>
-          <input name="name" required maxLength={200} placeholder="Templatenaam" className={input}/>
-          <div className="grid grid-cols-2 gap-2 text-sm">{([['workplaces','Werkplekken'],['briefing','Briefing'],['tasks','Taken'],['checklists','Checklists'],['inventory','Inventaris']] as const).map(([value,label])=><label key={value} className="flex items-center gap-2"><input type="checkbox" name="section" value={value} defaultChecked/> {label}</label>)}</div>
-          <button disabled={eventsUnavailable} className="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50">TEMPLATE OPSLAAN</button>
-        </form>
+        <ConfirmedWriteForm createAction={captureEventTemplate} disabled={eventsUnavailable}
+          messages={{...platformMessages,errors:{platform_operation_rejected:templateCaptureCopy[locale][9]}}}
+          timeoutMs={16000} className="grid gap-2" submitLabel={templateCaptureCopy[locale][8]}
+          submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50">
+          <div className="grid gap-1" data-no-translate>
+            <label htmlFor="template-source-event" className="text-sm font-semibold">{templateCaptureCopy[locale][0]}</label>
+            <p id="template-source-help" className="text-xs text-muted-foreground">{templateCaptureCopy[locale][1]}</p>
+            <select id="template-source-event" aria-describedby="template-source-help" name="event_id" required className={input}><option value="">{templateCaptureCopy[locale][2]}</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>
+            <label htmlFor="template-capture-name" className="text-sm font-semibold">{templateCaptureCopy[locale][3]}</label>
+            <p id="template-name-help" className="text-xs text-muted-foreground">{templateCaptureCopy[locale][4]}</p>
+            <input id="template-capture-name" aria-describedby="template-name-help" name="name" required minLength={3} maxLength={200} className={input}/>
+          </div>
+          <div role="group" aria-labelledby="template-sections-label" aria-describedby="template-sections-help" data-no-translate>
+            <p id="template-sections-label" className="text-sm font-semibold">{templateCaptureCopy[locale][5]}</p>
+            <p id="template-sections-help" className="text-xs text-muted-foreground">{templateCaptureCopy[locale][6]}</p>
+            <div className="grid grid-cols-2 gap-2 text-sm">{eventTemplateSections.map((value,index)=><label key={value} className="flex items-center gap-2"><input type="checkbox" name="section" value={value} defaultChecked/> {templateCaptureCopy[locale][7][index]}</label>)}</div>
+          </div>
+        </ConfirmedWriteForm>
         {(templatesResult.data||[]).map(t=><details key={t.id} className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">{t.name}</summary><form action={applyEventTemplate} className="mt-3 grid gap-2">{office&&<input type="hidden" name="platform_origin" value="administration"/>}<input type="hidden" name="template_id" value={t.id}/><input name="name" required placeholder="Nieuw evenement" className={input}/><DateInput name="start_at"/><DateInput name="end_at"/><GeoapifyPlaceFields withCoordinates={false}/><button className="rounded-xl border p-3 font-bold">MAAK EVENEMENT UIT TEMPLATE</button></form></details>)}
       </article>
     </section>

@@ -97,6 +97,15 @@ export async function platformOperationReceipt(
   throw new PlatformOperationFailure('rejected',settingsOps.has(rpc))
  throw new PlatformOperationFailure('unknown')
 }
+export const eventTemplateSections=['workplaces','briefing','tasks','checklists','inventory'] as const
+const validTemplateSections=new Set<string>(eventTemplateSections)
+export function platformTemplateSections(form:FormData):string[]{
+ const values=form.getAll('section').map(String)
+ if(values.length===0||new Set(values).size!==values.length||values.some(value=>!validTemplateSections.has(value)))
+  throw new PlatformOperationFailure('rejected')
+ return values
+}
+
 export const isPlatformOperation=(rpc:string)=>operations.has(rpc)
 
 /** Confirm the exact new row without enabling SDK retries on an uncertain insert. */

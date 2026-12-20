@@ -2,7 +2,7 @@ import {parseFeatureRolloutPercentage} from '../../../lib/administration/platfor
 import {confirmCrewAction,isCrewConfirmationRpc,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from "../../../lib/crew/crew-confirmation-receipt.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {tryEventWorkplaceSetup} from "../../../lib/events/workplace-setup.ts"
-import {isPlatformOperation,platformOperationReceipt,PlatformOperationFailure,platformOperationFailure} from '../../../lib/administration/platform-operation-receipts.ts'
+import {isPlatformOperation,platformOperationReceipt,platformTemplateSections,PlatformOperationFailure,platformOperationFailure} from '../../../lib/administration/platform-operation-receipts.ts'
 // Independent second wave: exact IDs/field validation/RPC names from
 // lib/actions/platform.ts, workplace-catalog.ts, onboarding.ts and uptilldawn.ts.
 // The original Next.js actions and all visible UI remain unmodified.
@@ -68,7 +68,7 @@ export function originalWaveTwoCommand(id:NativeWaveTwoActionId,fd:FormData):Com
    return {rpc:"upt_capture_event_template",args:{
     p_event:uuid.parse(fd.get("event_id")),
     p_name:text(3,200).parse(fd.get("name")),
-    p_sections:fd.getAll("section").map(String)
+    p_sections:platformTemplateSections(fd)
    }}
   case "lib/actions/platform.ts#applyEventTemplate":{
    const start=z.string().datetime({offset:true}).parse(fd.get("start_at"))
@@ -162,7 +162,7 @@ export async function nativeWaveTwoActionResponse(
   if(isPlatformOperation(command.rpc)){
    await platformOperationReceipt(command.rpc,null,signal=>platformRpcOnce(db,command.rpc,command.args,signal),undefined,request.signal)
    if(command.redirectOnData)return Response.json({redirect:command.redirectOnData},{headers:noStore})
-   const receipt=command.rpc==="upt_set_feature_rollout"||command.rpc==="upt_snapshot_platform_configuration"?{saved:true}:undefined
+   const receipt=command.rpc==="upt_set_feature_rollout"||command.rpc==="upt_snapshot_platform_configuration"||command.rpc==="upt_capture_event_template"?{saved:true}:undefined
    return Response.json({value:encode(receipt,new FormData()),refresh:true},{headers:noStore})
   }
   if(isCrewConfirmationRpc(command.rpc)){
