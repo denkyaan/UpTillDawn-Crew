@@ -55,12 +55,14 @@ async function saveTerms(form:FormData){
   }
   return {db,adminEvent:await verifiedAdminEvent(form,db,user,id,signal)}
  })
- const {data,error}=await withRequestDeadline(6000,signal=>{
+ const reply=await withRequestDeadline(6000,signal=>{
   const update=db.from("admin_artist_bookings").update({...values,updated_at:new Date(Math.max(Date.now(),revision.instant+1)).toISOString()})
    .eq("id",id).eq("updated_at",revision.value).in("status",["enquiry","negotiating"])
   return (adminEvent?update.eq("event_id",adminEvent):update).select("id").retry(false).abortSignal(signal).maybeSingle()
  })
- if(error||data?.id!==id)throw new Error("Agreement terms cannot be changed for this booking")
+ const receipt=artistAgreementWriteReceipt(reply,()=>reply.data?.id===id,data=>data===null)
+ if(receipt==="unconfirmed")throw new Error("Agreement terms save was not confirmed; check the current terms before retrying")
+ if(receipt==="rejected")throw new Error("Agreement terms cannot be changed for this booking")
  revalidatePath(base+"/"+id+"/agreement")
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
 }

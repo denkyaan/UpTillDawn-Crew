@@ -126,3 +126,32 @@ test('the real outbox retains text until the server returns a valid receipt on t
  assert.deepEqual(await chat.pendingText(person),[])
  assert.deepEqual(calls.filter(([name])=>name==='upt_send_chat_message_operation_v2').map(([,args])=>args.p_operation),[item.id,item.id])
 })
+
+test('standalone chat accepts a full-length message and retries the same operation without inserting a reply target',async t=>{
+ const {calls,state}=fixture(t)
+ const exactBody='  '+'é'.repeat(4000)+'  '
+ for(const replyTo of [undefined,null,responseId]){
+  for(const [ack,confirmed] of [
+   [{data:responseId,error:{message:'fictional worker timeout'}},false],
+   [{data:responseId,error:null},true],
+  ]){
+   calls.length=0
+   state.ack=ack
+   const pending=writes.sendOwnChatMessage({operationId:operation,channelId:channel,body:exactBody,replyTo})
+   if(confirmed)assert.equal(await pending,responseId)
+   else await assert.rejects(pending,/chat_send_rejected/)
+   assert.deepEqual(calls,[
+    ['session'],['upt_current_session_context',undefined],
+    ['upt_send_chat_message_operation_v2',{
+     p_operation:operation,p_channel:channel,p_body:'é'.repeat(4000),
+     p_reply_to:replyTo??undefined,p_mention_ids:[],
+    }],
+   ])
+  }
+ }
+ for(const fields of [{replyTo:'missing message identifier'},{channelId:'old stale channel'},{operationId:''}]){
+  calls.length=0
+  await assert.rejects(writes.sendOwnChatMessage({...input,...fields}),/invalid_identifier/)
+  assert.deepEqual(calls,[])
+ }
+})

@@ -116,7 +116,7 @@ for(const runtime of ['original','Main']){
   for(const actual of [null,{id:other},{id:booking}]){
    const f=fixture([selection,row(bookingTable,actual,[['id',booking],['event_id',event],['updated_at',termsRevision]])])
    const url=eventArtistWorkspacePath(event,{view:'agreement',bookingId:booking})
-   await execute(runtime,'saveTerms',f,form({admin_artist_event:event}),actual?.id===booking?url:null)
+   await execute(runtime,'saveTerms',f,form({admin_artist_event:event}),actual?.id===booking?url:null,runtime==='Main'&&actual?.id===other)
    assert.equal(f.seen.length,1)
    assert.equal(f.refresh.length,runtime==='original'&&actual?.id===booking?1:0)
   }
@@ -1019,4 +1019,43 @@ test('closing a native snapshot during its latest revision lookup prevents a lat
  }finally{pending.resolve(response({booking_id:booking,version_number:2}))}
  await new Promise(setImmediate)
  assert.deepEqual(f.seen,[])
+})
+
+test('native agreement editor does not conflate an interrupted save confirmation with a rejected edit',async()=>{
+ const failed={...row(bookingTable,null,[['id',booking],['updated_at',termsRevision]]),error:{code:'PGRST000'}}
+ const f=fixture([failed])
+ await execute('Main','saveTerms',f,form(),null,true)
+ assert.equal(f.seen.length,1)
+ assert.deepEqual(f.refresh,[])
+})
+
+test('Original agreement editor warns against immediate replay after an uncertain terms save',async()=>{
+ const failed={...row(bookingTable,null,[['id',booking],['updated_at',termsRevision]]),error:{code:'PGRST000'}}
+ const f=fixture([failed])
+ globalThis.artistAgreementFixture=f
+ try{
+  await assert.rejects(actions.saveTerms(form()),{message:'Agreement terms save was not confirmed; check the current terms before retrying'})
+  assert.equal(f.seen.length,1)
+  assert.deepEqual(f.refresh,[])
+ }finally{delete globalThis.artistAgreementFixture}
+})
+
+test('terms rejection stays definitive for a stale revision or signed refusal and an explicit fresh edit still works',async()=>{
+ const fresh='2026-03-02T11:00:00.123457+00:00'
+ for(const runtime of ['original','Main']){
+  for(const error of [null,{code:'23514'}]){
+   const f=fixture([{...row(bookingTable,null,[['id',booking],['updated_at',termsRevision]]),error}])
+   if(runtime==='original'){
+    globalThis.artistAgreementFixture=f
+    try{await assert.rejects(actions.saveTerms(form()),{message:'Agreement terms cannot be changed for this booking'})}
+    finally{delete globalThis.artistAgreementFixture}
+   }else await execute(runtime,'saveTerms',f)
+   assert.equal(f.seen.length,1)
+   assert.deepEqual(f.refresh,[])
+  }
+  const f=fixture([row(bookingTable,{id:booking},[['id',booking],['updated_at',fresh]])])
+  await execute(runtime,'saveTerms',f,form({terms_revision:fresh,agreement_payment_terms:'Freshly reviewed'}),redirect)
+  assert.equal(f.seen[0][2].agreement_payment_terms,'Freshly reviewed')
+  assert.equal(f.seen.length,1)
+ }
 })

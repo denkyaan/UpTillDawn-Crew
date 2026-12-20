@@ -254,3 +254,36 @@ for(const [surface,id,handler] of routes){
   assert.ok(f.writes.every(([name,args])=>name==='upt_manage_own_notification_inbox'&&args.p_action==='dismiss_all'))
  })
 }
+
+for(const [surface,id,handler] of routes){
+ test(surface+' inbox read-all recovery does not dismiss a notice and a later dismissal affects only its selection',async()=>{
+  for(const [language,copy] of [
+   ['nl',/Controleer je inbox/],['en',/Check your inbox/],
+   ['fr',/boîte de réception/],['de',/Prüfe deinen Posteingang/],
+  ]){
+   const f=localInbox({answers:[
+    {data:44,error:undefined},{data:2,error:null},{data:0,error:null},{data:1,error:null},
+   ]})
+   const headers={'Accept-Language':language}
+   const notices={notification_action:'dismiss_one',notification_id:notice,confirm:'yes'}
+   for(const [fields,status] of [[{},503],[{},200],[{},200],[notices,200]]){
+    const response=await handler(mailbox(id,fields,headers),f.db,id)
+    assert.equal(response.status,status)
+    assert.equal(response.headers.get('location'),null)
+    const result=await response.json()
+    assert.equal(result.refresh,status===200?true:undefined)
+    if(status===503){
+     assert.equal(result.code,'notification_inbox_write_unconfirmed')
+     assert.match(result.error,copy)
+     assert.equal(response.headers.get('cache-control'),'private, no-store')
+    }
+   }
+   assert.deepEqual(f.writes,[
+    ['upt_manage_own_notification_inbox',{p_action:'read_all'}],
+    ['upt_manage_own_notification_inbox',{p_action:'read_all'}],
+    ['upt_manage_own_notification_inbox',{p_action:'read_all'}],
+    ['upt_manage_own_notification_inbox',{p_action:'dismiss_one',p_notification:notice}],
+   ])
+  }
+ })
+}

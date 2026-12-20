@@ -7,7 +7,14 @@ const fallback:Record<string,string|null>={}
 function storage(key:string,value?:string|null){
   if(typeof window==='undefined')return null
   try{
-    if(value===undefined)return key in fallback?fallback[key]:window.localStorage.getItem(key)
+    if(value===undefined){
+      if(!(key in fallback))return window.localStorage.getItem(key)
+      // Keep the user's choice while storage is blocked, then persist it as
+      // soon as storage recovers so reloading cannot resurrect the old prompt.
+      const buffered=fallback[key]
+      storage(key,buffered)
+      return buffered
+    }
     if(value===null)window.localStorage.removeItem(key)
     else window.localStorage.setItem(key,value)
     delete fallback[key]

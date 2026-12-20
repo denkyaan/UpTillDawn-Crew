@@ -129,6 +129,15 @@ const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:
   `}))
  }}],define:{'process.env.NODE_ENV':'"production"'}})
 const bundle=outputFiles.find(file=>!file.path.endsWith('.map')),evidence=plan.track(outputFiles)
+const wordLayoutOnly=process.argv.includes('--word-layout-only')
+async function verifyWordDraft(page,input,body,save,mobile,manualImages){
+ const value='Instructions for the crew\nBring the radio.\nGate\tEast'
+ await input.setInputFiles(wordBlankRuns)
+ await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Instructions for the crew')
+ assert.equal(await body.inputValue(),value)
+ await (mobile?save.tap():save.click())
+ assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),[value,'crew-blank-runs.docx',manualImages])
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,[retry,warning,remove,mediaWarning]] of Object.entries(copy))for(const mobile of [false,true]){
@@ -153,6 +162,13 @@ try{
    assert.equal(await page.getByText(bodyLabel,{exact:true}).isVisible(),true)
    assert.match(await input.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent),/20/)
    assert.ok((await body.evaluate(control=>document.getElementById(control.getAttribute('aria-describedby')).textContent)).length>20)
+   if(wordLayoutOnly){
+    await verifyWordDraft(page,input,body,page.getByRole('button',{name:'Save fixture',exact:true}),mobile,[])
+    assert.deepEqual(unexpected,[])
+    await evidence?.finish(page)
+    console.log(JSON.stringify({locale,mobile,wordLineBreakAndTabVerified:true,externalRequests:0}))
+    continue
+   }
    await input.setInputFiles({name:'original.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7')})
    await page.waitForFunction(()=>window.ocr.length===1)
    assert.equal(await body.inputValue(),'Existing instructions')
@@ -316,11 +332,7 @@ try{
    assert.equal(await body.inputValue(),'Opening steps | Unlock staff entrance\nPick up the radios')
    await (mobile?saveWhileReading.tap():saveWhileReading.click())
    assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),['Opening steps | Unlock staff entrance\nPick up the radios','crew-shared-text.xlsx',['manual.png']])
-   await input.setInputFiles(wordBlankRuns)
-   await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Instructions for the crew')
-   assert.equal(await body.inputValue(),'Instructions for the crew\nBring the radio.\nGate\tEast')
-   await (mobile?saveWhileReading.tap():saveWhileReading.click())
-   assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),['Instructions for the crew\nBring the radio.\nGate\tEast','crew-blank-runs.docx',['manual.png']])
+   await verifyWordDraft(page,input,body,saveWhileReading,mobile,['manual.png'])
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
    console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,decoderAndEncoderTimeoutRetry:true,spreadsheetInstructionsVerified:true,spreadsheetSharedTextVerified:true,wordTextRunsVerified:true,wordLineBreakAndTabVerified:true,externalRequests:0}))

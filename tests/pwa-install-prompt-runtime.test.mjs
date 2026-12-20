@@ -121,3 +121,29 @@ test('the actual install prompt keeps the last choice while browser storage chan
  browser.matchMedia=query=>{assert.equal(query,'(display-mode: standalone)');return {matches:true}}
  assert.equal(pwa.isInstalledPwa(),true)
 })
+
+test('a temporary storage outage does not undo a user’s install choice after reload',async t=>{
+ const pending='upt-pwa-install-prompt-pending',dismissed='upt-pwa-install-dismissed'
+ const state=new Map([[pending,'1']]);const previous=Object.getOwnPropertyDescriptor(globalThis,'window')
+ let available=false
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{
+  localStorage:{getItem:key=>state.get(key)??null,setItem(key,value){if(!available)throw new DOMException('Storage suspended','SecurityError');state.set(key,value)},removeItem(key){if(!available)throw new DOMException('Storage suspended','SecurityError');state.delete(key)}},
+  dispatchEvent(){return true},
+ }})
+ t.after(()=>previous?Object.defineProperty(globalThis,'window',previous):delete globalThis.window)
+ const pwa=await load('buffered-persistence')
+ pwa.dismissPwaInstallPrompt(57)
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:57})
+ assert.equal(state.get(pending),'1','the blocked write has not changed persistent storage')
+ available=true
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:false,dismissedAt:57})
+ assert.equal(state.get(pending),undefined)
+ assert.equal(state.get(dismissed),'57')
+ assert.deepEqual((await load('new-page-after-dismissal')).readPwaInstallPrompt(),{pending:false,dismissedAt:57})
+ available=false
+ pwa.queuePwaInstallPrompt()
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ available=true
+ assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+ assert.deepEqual((await load('new-page-after-request')).readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+})

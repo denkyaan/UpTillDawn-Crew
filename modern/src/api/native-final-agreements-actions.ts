@@ -86,12 +86,14 @@ async function finalAgreementsAction(
    const {id:booking,revision,values}=terms
    return async()=>{
     try{
-     const {data,error}=await withRequestDeadline(6000,writeSignal=>{
+     const reply=await withRequestDeadline(6000,writeSignal=>{
       const update=client.from("admin_artist_bookings").update({...values,updated_at:new Date(Math.max(Date.now(),revision.instant+1)).toISOString()})
        .eq("id",booking).eq("updated_at",revision.value).in("status",["enquiry","negotiating"])
       return (adminEvent?update.eq("event_id",adminEvent):update).select("id").retry(false).abortSignal(writeSignal).maybeSingle()
      },req.signal)
-     if(error||data?.id!==booking)return failure(422,"action_failed")
+     const receipt=artistAgreementWriteReceipt(reply,()=>reply.data?.id===booking,data=>data===null)
+     if(receipt==="unconfirmed")return failure(503,"agreement_terms_unavailable")
+     if(receipt==="rejected")return failure(422,"action_failed")
      return updated(booking)
     }catch{return failure(503,"agreement_terms_unavailable")}
    }

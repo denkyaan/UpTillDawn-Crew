@@ -53,14 +53,44 @@ async function run(lang,mode){
     ?{contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)}
     :{contentType:'text/html; charset=utf-8',body:'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script>'})
   })
-  await page.addInitScript(()=>{
-   localStorage.setItem('upt-pwa-install-prompt-pending','1')
+  await page.addInitScript(mode=>{
+   if(mode!=='storage-resume'||!sessionStorage.getItem('seeded-install')){
+    localStorage.setItem('upt-pwa-install-prompt-pending','1')
+    sessionStorage.setItem('seeded-install','1')
+   }
    const schedule=window.setTimeout.bind(window)
    window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===30_000?700:ms,...args)
-  })
+  },mode)
   await page.goto(url)
   const dialog=page.getByRole('dialog')
   await dialog.waitFor()
+  if(mode==='storage-resume'){
+   await page.evaluate(()=>{
+    const original={set:Storage.prototype.setItem,remove:Storage.prototype.removeItem}
+    const unavailable=key=>typeof key==='string'&&key.startsWith('upt-pwa-install-')
+    Storage.prototype.setItem=function(key,value){if(unavailable(key))throw new DOMException('Storage suspended','SecurityError');return original.set.call(this,key,value)}
+    Storage.prototype.removeItem=function(key){if(unavailable(key))throw new DOMException('Storage suspended','SecurityError');return original.remove.call(this,key)}
+    window.proof.recover=()=>{
+     Storage.prototype.setItem=original.set
+     Storage.prototype.removeItem=original.remove
+     window.dispatchEvent(new Event('focus'))
+    }
+   })
+   await dialog.locator('button.absolute').click()
+   await dialog.waitFor({state:'hidden',timeout:3000})
+   assert.equal(await page.evaluate(()=>localStorage.getItem('upt-pwa-install-prompt-pending')),'1')
+   assert.equal(await page.evaluate(()=>window.proof.updates.length),1)
+   await page.evaluate(()=>window.proof.recover())
+   assert.equal(await page.evaluate(()=>localStorage.getItem('upt-pwa-install-prompt-pending')),null)
+   assert.ok(await page.evaluate(()=>Number(localStorage.getItem('upt-pwa-install-dismissed'))>0))
+   assert.deepEqual(await page.evaluate(()=>window.proof.errors),[])
+   await evidence?.finish(page)
+   await page.reload()
+   await page.waitForFunction(()=>window.proof?.updates?.length===0)
+   assert.equal(await dialog.count(),0)
+   assert.equal(await page.evaluate(()=>localStorage.getItem('upt-pwa-install-prompt-pending')),null)
+   return
+  }
   await page.evaluate(({lang,mode})=>{
    window.dispatchEvent(new CustomEvent('fixture-language',{detail:lang}))
    const e=new Event('beforeinstallprompt',{cancelable:true})
@@ -120,6 +150,7 @@ try{
  await run('en','accept')
  await run('en','dismiss')
  await run('en','dismiss-while-pending')
+ await run('en','storage-resume')
  evidence?.write()
- console.log('PASS: 19 local install scenarios; rejected and stalled native prompts recover in NL/EN/FR/DE')
+ console.log('PASS: 20 local install scenarios; rejected and stalled native prompts recover in NL/EN/FR/DE')
 }finally{await browser.close()}

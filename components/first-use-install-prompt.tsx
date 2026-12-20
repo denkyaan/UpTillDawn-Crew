@@ -84,11 +84,14 @@ export function FirstUseInstallPrompt(){
       const allowed=!dismissedAt||Date.now()-dismissedAt>DISMISS_MS
       setVisible(Boolean((localPending||accountPending)&&allowed))
     }
+    const refreshVisiblePage=()=>{if(document.visibilityState==="visible")evaluate()}
     const timer=window.setTimeout(evaluate,0)
+    window.addEventListener("focus",refreshVisiblePage)
     window.addEventListener(PWA_INSTALL_PROMPT_EVENT,evaluate)
     return()=>{
       window.clearTimeout(timer)
       window.removeEventListener(PWA_INSTALL_PROMPT_EVENT,evaluate)
+      window.removeEventListener("focus",refreshVisiblePage)
     }
   },[loading,user])
 
