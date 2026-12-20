@@ -18,7 +18,7 @@ const cases=[
  ["platform.ts#captureEventTemplate",{event_id:event,name:" Festival ",section:["workplaces","tasks"]},"upt_capture_event_template",{p_event:event,p_name:"Festival",p_sections:["workplaces","tasks"]}],
  ["platform.ts#applyEventTemplate",{template_id:item,name:" New event ",start_at:stamp,end_at:"2026-11-24T23:30:00+01:00",venue:" Hall ",address:" Main street "},"upt_apply_event_template",{p_template:item,p_name:"New event",p_start:stamp,p_end:"2026-11-24T23:30:00+01:00",p_venue:"Hall",p_address:"Main street"}],
  ["platform.ts#restorePlatformConfiguration",{version_id:item},"upt_restore_platform_configuration",{p_version:item}],
- ["platform.ts#saveAutomationRule",{automation_key:" arrival_alert ",enabled:"on",delay_minutes:"5",reminder_minutes:"60",escalation_minutes:"120",cooldown_minutes:"10",max_retries:"3",channel:["push","sms","email"]},"upt_save_automation_rule",{p_key:"arrival_alert",p_enabled:true,p_delay_minutes:5,p_reminder_minutes:60,p_escalation_minutes:120,p_cooldown_minutes:10,p_max_retries:3,p_channels:["push","email"]}],
+ ["platform.ts#saveAutomationRule",{automation_key:" arrival_alert ",enabled:"on",delay_minutes:"5",reminder_minutes:"60",escalation_minutes:"120",cooldown_minutes:"10",max_retries:"3",channel:["push","push","email"]},"upt_save_automation_rule",{p_key:"arrival_alert",p_enabled:true,p_delay_minutes:5,p_reminder_minutes:60,p_escalation_minutes:120,p_cooldown_minutes:10,p_max_retries:3,p_channels:["push","email"]}],
  ["workplace-catalog.ts#syncCatalogToEvent",{event_id:event},"upt_sync_workplace_catalog_to_event",{p_event:event}],
  ["onboarding.ts#completeEventOnboardingStep",{event_id:event,step:"confirmed"},"upt_complete_event_onboarding_step",{p_event:event,p_step:"confirmed"}],
  ["uptilldawn.ts#markNotificationRead",{notification_id:item},"upt_mark_notification_read",{p_notification:item}],
@@ -374,7 +374,8 @@ test('Main rejects absent rollout percentages before mutation; explicit zero sta
  const id=action('platform.ts#setFeatureRollout')
  const base={feature_key:'test_feature',enabled:'on',audience:'staff'}
  for(const fields of [base,{...base,rollout_percentage:''},{...base,rollout_percentage:'   '},
-  {...base,rollout_percentage:'100.5'},{...base,rollout_percentage:'101'}]){
+  {...base,rollout_percentage:'100.5'},{...base,rollout_percentage:'101'},
+  {...base,rollout_percentage:'1e2'},{...base,rollout_percentage:'0x10'},{...base,rollout_percentage:['10','20']}]){
   const {db,calls}=fixture()
   const response=await nativeWaveTwoActionResponse(post(id,fields),db,id)
   assert.equal(response.status,422)
@@ -384,4 +385,25 @@ test('Main rejects absent rollout percentages before mutation; explicit zero sta
  const result=await nativeWaveTwoActionResponse(post(id,{...base,rollout_percentage:'0'}),db,id)
  assert.equal(result.status,200)
  assert.equal(calls.find(c=>c[0]==='upt_set_feature_rollout')[1].p_rollout_percentage,0)
+})
+
+test('Worker automation sends unconfigured timing as NULL and rejects malformed forms without saving',async()=>{
+ const id=action('platform.ts#saveAutomationRule'),base={automation_key:'event_readiness',enabled:'on',reminder_minutes:'',escalation_minutes:'',channel:['email']}
+ for(const invalid of [
+  {automation_key:['event_readiness','different']},{enabled:'1'},{cooldown_minutes:'1e2'},{delay_minutes:'-0'},
+  {delay_minutes:'9007199254740992'},{reminder_minutes:'000'},{escalation_minutes:'-1'},{channel:['push','sms']},
+ ]){
+  const f=fixture()
+  const response=await nativeWaveTwoActionResponse(post(id,{...base,...invalid}),f.db,id)
+  assert.equal(response.status,422)
+  assert.equal((await response.json()).code,'platform_operation_rejected')
+  assert.equal(f.calls.some(([name])=>name==='upt_save_automation_rule'),false)
+ }
+ const f=fixture()
+ const result=await nativeWaveTwoActionResponse(post(id,base),f.db,id)
+ assert.equal(result.status,200)
+ assert.deepEqual(f.calls.filter(([name])=>name==='upt_save_automation_rule'),[['upt_save_automation_rule',{
+  p_key:'event_readiness',p_enabled:true,p_delay_minutes:0,p_reminder_minutes:null,p_escalation_minutes:null,
+  p_cooldown_minutes:0,p_max_retries:0,p_channels:['email'],
+ }]])
 })

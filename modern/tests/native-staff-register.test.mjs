@@ -280,3 +280,87 @@ for(const [station,summary,mismatch,expected] of [
    p_workplace:requested.workplaceId,p_session:requested.workSessionId,p_request:requested.requestId}])
  })
 })
+
+test('operational register recovers only reconciled bar, merch and token receipts without replaying checkout',async()=>{
+ const tile1=id(7),tile2=id(8)
+ const bar={...ref,station:'bar'}
+ const merch={...ref,station:'merch'}
+ const barLine={tileId:tile1,label:'Cola',quantity:2,unitHalfUnits:2}
+ const merchandiseLine={tileId:tile2,label:'T-shirt',quantity:2,unitCents:1500}
+ const barReceipt={...bar,receiptId:id(5),redeemedHalfUnits:5,receivedHalfPieces:1,
+  originalCents:0,cashCents:0,issuedVouchers:0,cupEligible:2,cupReturned:1,cupUnitHalfUnits:1,lines:[barLine]}
+ const merchReceipt={...merch,receiptId:id(6),redeemedHalfUnits:0,originalCents:3000,cashCents:3000,
+  issuedVouchers:0,lines:[merchandiseLine]}
+ const matrices=[
+  [ref,receipt,[
+   {vouchersPerStrip:0},{strips:2},{looseVouchers:3},{tariffRevision:0},{redeemedHalfUnits:1},
+   {lines:[{amountCents:500,quantity:1}]},{lines:[{amountCents:500,quantity:1},{amountCents:500,quantity:1}]},
+   {receivedHalfPieces:{unexpected:true}}, {cashCents:999}, {issuedVouchers:3}, {lines:[]},
+  ]],
+  [bar,barReceipt,[
+   {receivedHalfPieces:0},{receivedHalfPieces:6},{originalCents:10},{cupEligible:3},{cupReturned:3},{cupUnitHalfUnits:0},
+   {lines:[{...barLine,quantity:1}]},{lines:[{...barLine,label:'  '}]},{lines:[{...barLine,unitHalfUnits:0}]},
+   {lines:[{...barLine,quantity:1},{...barLine,quantity:1}]},{redeemedHalfUnits:0},{lines:[]},
+  ]],
+  [merch,merchReceipt,[
+   {lines:[{...merchandiseLine,quantity:1}]},{lines:[{...merchandiseLine,tileId:''}]},
+   {lines:[{...merchandiseLine,label:''}]},{lines:[{...merchandiseLine,unitCents:0}]},
+   {lines:[{...merchandiseLine,quantity:1},{...merchandiseLine,quantity:1}]},{cashCents:2998},
+   {issuedVouchers:1},{redeemedHalfUnits:2},{lines:[]},
+  ]],
+ ]
+ const commands=[]
+ let current
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  commands.push(args)
+  assert.equal(args.p_command,'receipt','recovery must never submit a new checkout')
+  return {receipt:current,closure:null}
+ }},async({call})=>{
+  for(const [reference,valid,patches] of matrices){
+   const url='receipt?'+new URLSearchParams(reference)
+   for(const patch of patches){
+    current={...valid,...patch}
+    const result=await call(url)
+    assert.equal(result.status,503,JSON.stringify(patch))
+    assert.deepEqual(await result.json(),{status:'unavailable'})
+   }
+   current={...valid,internalNote:'Not part of the receipt'}
+   const result=await call(url)
+   assert.equal(result.status,200)
+   assert.deepEqual(await result.json(),{status:'found',receipt:valid})
+  }
+ })
+ assert.equal(commands.length,matrices.reduce((n,[,,patches])=>n+patches.length+1,0))
+})
+
+test('normal cashier validates station-specific tender and receipt URLs before any register RPC',async()=>{
+ const sent=[]
+ const bar={...ref,station:'bar',receivedHalfUnits:5,receivedHalfPieces:1,
+  tiles:[{tileId:id(7),quantity:2,unitVouchers:1}],ecoCup:{revision:2,returned:1}}
+ const merch={...ref,station:'merch',receivedCents:3000,tiles:[{tileId:id(8),quantity:2,unitCents:1500}]}
+ const invalidCheckouts=[
+  {...order,tiles:[]},{...order,tariffRevision:0},{...order,tiles:[{amountCents:500,quantity:0}]},
+  {...order,tiles:[...order.tiles,...order.tiles]},{...order,station:'other'},
+  {...bar,tiles:[]},{...bar,ecoCup:null},{...bar,ecoCup:{revision:0,returned:1}},
+  {...bar,ecoCup:{revision:1,returned:1001}},{...bar,receivedHalfPieces:0},{...bar,receivedHalfUnits:0},
+  {...bar,tiles:[...bar.tiles,...bar.tiles]},{...bar,cashCents:500},
+  {...merch,tiles:[]},{...merch,tiles:[{tileId:id(8),quantity:2,unitCents:0}]},
+  {...merch,tiles:[...merch.tiles,...merch.tiles]},{...merch,receivedCents:0},
+  {...merch,requestId:null},
+ ]
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){sent.push(args);return null}},async({call})=>{
+  for(const body of invalidCheckouts)assert.equal((await call('checkout',{body})).status,400,JSON.stringify(body))
+  for(const url of [
+   'active-register?extra=1',
+   'shift-summary?'+new URLSearchParams({...scope,workSessionId:'invalid'}),
+   'catalogue?'+new URLSearchParams({...scope,eventId:'invalid'}),
+   'receipt?'+new URLSearchParams({...ref,requestId:'invalid'}),
+  ])assert.equal((await call(url)).status,400,url)
+  for(const body of [null,[],true])assert.equal((await call('checkout',{body})).status,400)
+  assert.deepEqual(sent,[])
+  const response=await call('checkout',{body:bar})
+  assert.equal(response.status,503,'null response does not imply a sale')
+  assert.equal(sent.length,1)
+  assert.deepEqual(sent[0].p_tiles,{items:bar.tiles,ecoCup:bar.ecoCup})
+ })
+})

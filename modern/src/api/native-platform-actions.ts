@@ -1,3 +1,4 @@
+import {automationRuleFields} from '../../../lib/administration/automation-rule-fields.ts'
 import {parseFeatureRolloutPercentage} from '../../../lib/administration/platform-settings-input.ts'
 import {confirmCrewAction,isCrewConfirmationRpc,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from "../../../lib/crew/crew-confirmation-receipt.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
@@ -38,7 +39,6 @@ export const nativeWaveTwoAllowed=(id:string|null):id is NativeWaveTwoActionId=>
 
 const uuid=z.string().uuid()
 const text=(min:number,max:number)=>z.string().trim().min(min).max(max)
-const int=(min:number,max:number)=>z.coerce.number().int().min(min).max(max)
 const noStore={"Cache-Control":"private, no-store"}
 const failure=(status:number,code:string)=>Response.json(
  {error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code},
@@ -46,11 +46,6 @@ const failure=(status:number,code:string)=>Response.json(
 )
 const trimmed=(fd:FormData,name:string,max:number)=>
  String(fd.get(name)||"").trim().slice(0,max)||undefined
-const optionalMinutes=(fd:FormData,name:string)=>{
- const raw=String(fd.get(name)||"").trim()
- return raw?int(1,43200).parse(raw):0
-}
-
 type Command={rpc:string;args:Record<string,unknown>;redirectOnData?:string}
 export function originalWaveTwoCommand(id:NativeWaveTwoActionId,fd:FormData):Command{
  switch(id){
@@ -59,7 +54,7 @@ export function originalWaveTwoCommand(id:NativeWaveTwoActionId,fd:FormData):Com
     p_feature_key:text(1,120).parse(fd.get("feature_key")),
     p_enabled:fd.get("enabled")==="on",
     p_audience:z.enum(["all","admin","responsible","staff"]).parse(fd.get("audience")),
-    p_rollout_percentage:parseFeatureRolloutPercentage(fd.get("rollout_percentage")),
+    p_rollout_percentage:parseFeatureRolloutPercentage(fd),
     p_notes:trimmed(fd,"notes",1000)
    }}
   case "lib/actions/platform.ts#snapshotPlatformConfiguration":
@@ -84,19 +79,8 @@ export function originalWaveTwoCommand(id:NativeWaveTwoActionId,fd:FormData):Com
   }
   case "lib/actions/platform.ts#restorePlatformConfiguration":
    return {rpc:"upt_restore_platform_configuration",args:{p_version:uuid.parse(fd.get("version_id"))}}
-  case "lib/actions/platform.ts#saveAutomationRule":{
-   const channels=[...new Set(fd.getAll("channel").map(String).filter(s=>["in_app","push","email"].includes(s)))]
-   return {rpc:"upt_save_automation_rule",args:{
-    p_key:text(1,120).regex(/^[a-z0-9_-]+$/).parse(fd.get("automation_key")),
-    p_enabled:fd.get("enabled")==="on",
-    p_delay_minutes:int(0,43200).parse(fd.get("delay_minutes")||0),
-    p_reminder_minutes:optionalMinutes(fd,"reminder_minutes"),
-    p_escalation_minutes:optionalMinutes(fd,"escalation_minutes"),
-    p_cooldown_minutes:int(0,43200).parse(fd.get("cooldown_minutes")||0),
-    p_max_retries:int(0,20).parse(fd.get("max_retries")||0),
-    p_channels:channels.length?channels:["in_app"]
-   }}
-  }
+  case "lib/actions/platform.ts#saveAutomationRule":
+   return {rpc:"upt_save_automation_rule",args:automationRuleFields(fd)}
   case "lib/actions/workplace-catalog.ts#syncCatalogToEvent":
    return {rpc:"upt_sync_workplace_catalog_to_event",args:{p_event:uuid.parse(fd.get("event_id"))}}
   case "lib/actions/onboarding.ts#completeEventOnboardingStep":

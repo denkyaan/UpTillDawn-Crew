@@ -167,7 +167,8 @@ test('asset metadata submits once and refreshes only on a confirmed void respons
 test('feature rollout requires an explicitly entered percentage; zero remains valid',async()=>{
  const base={feature_key:'test_feature',enabled:'on',audience:'staff'}
  for(const fields of [base,{...base,rollout_percentage:''},{...base,rollout_percentage:'   '},
-  {...base,rollout_percentage:'100.5'},{...base,rollout_percentage:'101'}]){
+  {...base,rollout_percentage:'100.5'},{...base,rollout_percentage:'101'},
+  {...base,rollout_percentage:'1e2'},{...base,rollout_percentage:'0x10'},{...base,rollout_percentage:['10','20']}]){
   const f=setup({data:null})
   await assert.rejects(actions.setFeatureRollout(input(fields)))
   assert.equal(f.calls.some(c=>c[0]==='upt_set_feature_rollout'),false)
@@ -198,4 +199,25 @@ test('asset metadata rejects ambiguous fields before a write and keeps confirmed
    p_location_label:undefined,p_maintenance_due_at:'2026-10-25T01:30:00.000Z',
    p_reorder_threshold:0,p_unit_cost_cents:350,p_notes:'On site'},
  ]])
+})
+
+test('original automation respects SQL nullable timings and rejects ambiguous controls before submitting',async()=>{
+ const base={automation_key:'event_readiness',delay_minutes:'0',reminder_minutes:'  ',escalation_minutes:'',cooldown_minutes:'43200',max_retries:'20'}
+ for(const invalid of [
+  {automation_key:''},{automation_key:'x y'},
+  {enabled:'off'},{enabled:['on','on']},{delay_minutes:'1e4'},{delay_minutes:'0x10'},
+  {delay_minutes:'1.0'},{reminder_minutes:'0'},{escalation_minutes:'43201'},
+  {max_retries:'21'},{channel:['email','sms']},{channel:new File(['email'],'channel.txt')},
+ ]){
+  const f=setup({data:null})
+  await assert.rejects(actions.saveAutomationRule(input({...base,...invalid})),{cause:'platform_operation_rejected'})
+  assert.equal(f.calls.some(([name])=>name==='upt_save_automation_rule'),false)
+  assert.deepEqual(f.paths,[])
+ }
+ const f=setup({data:null})
+ await actions.saveAutomationRule(input(base))
+ assert.deepEqual(f.calls.filter(([name])=>name==='upt_save_automation_rule'),[['upt_save_automation_rule',{
+  p_key:'event_readiness',p_enabled:false,p_delay_minutes:0,p_reminder_minutes:null,p_escalation_minutes:null,
+  p_cooldown_minutes:43200,p_max_retries:20,p_channels:['in_app'],
+ }]])
 })

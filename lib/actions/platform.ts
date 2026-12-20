@@ -5,6 +5,7 @@ import {confirmPlatformInsert,knowledgeArticleEvent,platformOperationReceipt,pla
 import {knowledgeArticleInput} from '../administration/knowledge-article-input.ts'
 import {parseFeatureRolloutPercentage} from '../administration/platform-settings-input.ts'
 import {salesEuroToCents} from '@/lib/sales/euro-amount'
+import {automationRuleFields} from '@/lib/administration/automation-rule-fields'
 import {inventoryAssetFormFields} from '@/lib/administration/inventory-asset-form'
 import { revalidatePath } from '@/lib/save-success'
 import {platformEventTemplateDestination} from '@/lib/events/event-command-navigation'
@@ -126,7 +127,7 @@ export async function setFeatureRollout(fd:FormData){
     p_feature_key:z.string().trim().min(1).max(120).parse(fd.get('feature_key')),
     p_enabled:fd.get('enabled')==='on',
     p_audience:z.enum(['all','admin','responsible','staff']).parse(fd.get('audience')),
-    p_rollout_percentage:parseFeatureRolloutPercentage(fd.get('rollout_percentage')),
+    p_rollout_percentage:parseFeatureRolloutPercentage(fd),
     p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
   }
   await platformOperationReceipt('upt_set_feature_rollout',null,signal=>s.rpc('upt_set_feature_rollout',args).retry(false).abortSignal(signal))
@@ -197,22 +198,7 @@ export async function restorePlatformConfiguration(fd:FormData){
 
 export async function saveAutomationRule(fd:FormData){
   const {s}=await adminClient()
-  const key=z.string().trim().min(1).max(120).regex(/^[a-z0-9_-]+$/).parse(fd.get('automation_key'))
-  const optionalMinutes=(name:string)=>{
-    const raw=String(fd.get(name)||'').trim()
-    return raw?z.coerce.number().int().min(1).max(43200).parse(raw):null
-  }
-  const channels=[...new Set(fd.getAll('channel').map(String).filter(value=>['in_app','push','email'].includes(value)))]
-  const args={
-    p_key:key,
-    p_enabled:fd.get('enabled')==='on',
-    p_delay_minutes:z.coerce.number().int().min(0).max(43200).parse(fd.get('delay_minutes')||0),
-    p_reminder_minutes:optionalMinutes('reminder_minutes')??0,
-    p_escalation_minutes:optionalMinutes('escalation_minutes')??0,
-    p_cooldown_minutes:z.coerce.number().int().min(0).max(43200).parse(fd.get('cooldown_minutes')||0),
-    p_max_retries:z.coerce.number().int().min(0).max(20).parse(fd.get('max_retries')||0),
-    p_channels:channels.length?channels:['in_app'],
-  }
+  const args=automationRuleFields(fd)
   await platformOperationReceipt('upt_save_automation_rule',null,signal=>s.rpc('upt_save_automation_rule',args).retry(false).abortSignal(signal))
   await revalidatePath('/admin/platform')
   await revalidatePath('/settings')
