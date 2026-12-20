@@ -75,7 +75,8 @@ function fixture(mode){
   }
   const offset=Number(url.searchParams.get('offset')??0),limit=Number(url.searchParams.get('limit')??1000)
   calls.push({name,offset,order:url.searchParams.get('order'),select:url.searchParams.get('select'),count:h.get('prefer')})
-  if(name==='work_sessions'&&mode==='stall-read'&&offset===0)await hold(options)
+  if(name==='work_sessions'&&['stall-read','sibling-fails'].includes(mode)&&offset===0)await hold(options)
+  if(name==='break_sessions'&&mode==='sibling-fails'){await stalled;return send({message:'Source interrupted'},499)}
   if(name==='profiles'&&mode==='good')return send({message:'profiles closed',code:'42501'},403)
   const rows=name==='work_sessions'&&mode==='stall-read'
    ?Array.from({length:501},(_,index)=>({...tables.work_sessions[0],id:'fixture-'+index}))
@@ -207,4 +208,18 @@ test(runtime+' hours export: '+mode,async()=>{
     assert.equal(sheet.getCell('F2').value,'Correct lead')
    }
   }finally{delete globalThis.__hoursExportDB}
+})
+
+for(const runtime of ['Main','Next'])test(runtime+' hours export stops sibling reads immediately after a source fails',async()=>{
+ const {db,calls,stalled,release}=fixture('sibling-fails')
+ globalThis.__hoursExportDB=db
+ try{
+  const result=runtime==='Main'?main(db,user):next()
+  const transportSignal=await stalled
+  const response=await result
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.equal(calls.some(c=>c.name==='rpc/upt_audit_export'),false)
+  assert.equal(transportSignal.aborted,true)
+ }finally{release();delete globalThis.__hoursExportDB}
 })

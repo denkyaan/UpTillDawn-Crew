@@ -1,3 +1,4 @@
+import {exportReadGroup} from "../../../lib/administration/export-read-group.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {administrativeExportAccess} from "../../../lib/administration/export-access.ts"
 import {workHoursExportShifts} from "../../../lib/work-hours-export-shifts.ts"
@@ -60,20 +61,20 @@ async function salesXlsx(db:SupabaseClient,request:Request,userId:string,signal:
  if(workplaceId&&!desk)return desk===undefined?fail("Werkplek kon niet worden gecontroleerd.",503):fail("Werkplek niet beschikbaar.",404)
  signal.throwIfAborted()
  const deskArgs=workplaceId?{p_workplace:workplaceId}:{}
- const salePages=(table:string,selection:string,order:"id"|"created_at"|"workplace_id")=>readSalesExportPages<Row>((from,to)=>{
+ const salePages=(readSignal:AbortSignal,table:string,selection:string,order:"id"|"created_at"|"workplace_id")=>readSalesExportPages<Row>((from,to)=>{
   const scoped=db.from(table).select(selection,{count:"exact"}).eq("event_id",eventId)
   const query=(workplaceId?scoped.eq("workplace_id",workplaceId):scoped).order(order)
-  return (order==="created_at"?query.order("id"):query).retry(false).abortSignal(signal).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
- },row=>row?.[order==="workplace_id"?"workplace_id":"id"],signal)
+  return (order==="created_at"?query.order("id"):query).retry(false).abortSignal(readSignal).range(from,to) as unknown as PromiseLike<{data:Row[]|null,error:unknown,count:number|null}>
+ },row=>row?.[order==="workplace_id"?"workplace_id":"id"],readSignal)
  let event:Row,eventTime:{start:NonNullable<ReturnType<typeof salesExportTime>>;end:NonNullable<ReturnType<typeof salesExportTime>>},tx:Row[],workplaces:Row[],staff:Map<string,string>,own:Cell[][],corrections:Cell[][],byWorkplace:Cell[][],closeout:NonNullable<ReturnType<typeof legacySalesCloseout>>
  try{
-  const results=await Promise.all([
-   db.from("events").select("id,name,start_at,end_at").eq("id",eventId).retry(false).abortSignal(signal).single(),
-   salePages("sales_transactions","*","created_at"),
-   salePages("sales_registers","*","workplace_id"),
-   desk?Promise.resolve([desk]):salePages("workplaces","id,name","id"),
-   db.rpc("upt_own_register_admin_report",{p_event:eventId,...deskArgs}).retry(false).abortSignal(signal)
-  ])
+  const results=await exportReadGroup(signal,readSignal=>Promise.all([
+   db.from("events").select("id,name,start_at,end_at").eq("id",eventId).retry(false).abortSignal(readSignal).single(),
+   salePages(readSignal,"sales_transactions","*","created_at"),
+   salePages(readSignal,"sales_registers","*","workplace_id"),
+   desk?Promise.resolve([desk]):salePages(readSignal,"workplaces","id,name","id"),
+   db.rpc("upt_own_register_admin_report",{p_event:eventId,...deskArgs}).retry(false).abortSignal(readSignal)
+  ]))
   signal.throwIfAborted()
   const [evt,transactions,cash,posts,ownResult]=results
   if(evt?.error!==null||evt.data?.id!==eventId)throw Error("data_unavailable")
@@ -168,23 +169,26 @@ export async function nativeWorkSessionsXlsx(db:SupabaseClient,userId:string,par
 async function workSessionsXlsx(db:SupabaseClient,userId:string,signal:AbortSignal){
  const accessFailure=await exportAccessFailure(db,userId,signal)
  if(accessFailure)return accessFailure
- const read=hoursExportReader(signal),tables=new Map<string,Row[]>()
+ const tables=new Map<string,Row[]>()
  try{
   // Three source reads concurrently: avoid launching 13 full-table
   // pagination chains at once on Cloudflare Free/Supabase shared resources.
-  for(let i=0;i<exportTables.length;i+=3){
-   const batch=exportTables.slice(i,i+3)
-   const loaded=await Promise.all(batch.map(([table,columns,order])=>read<Row>((from,to)=>{
-    signal.throwIfAborted()
-    const source=table==="profiles"
-     ?db.rpc("upt_visible_operational_profiles",undefined,{get:true,count:"exact"}).select(columns)
-     :db.from(table).select(columns,{count:"exact"})
-    const query=source.order(order)
-    return (order==="started_at"?query.order("id"):query).range(from,to).retry(false).abortSignal(signal) as unknown as PromiseLike<{data:Row[]|null;error:unknown;count:number|null}>
-   })))
-   signal.throwIfAborted()
-   batch.forEach((row,j)=>tables.set(row[0],loaded[j]))
-  }
+  await exportReadGroup(signal,async readSignal=>{
+   const read=hoursExportReader(readSignal)
+   for(let i=0;i<exportTables.length;i+=3){
+    const batch=exportTables.slice(i,i+3)
+    const loaded=await Promise.all(batch.map(([table,columns,order])=>read<Row>((from,to)=>{
+     readSignal.throwIfAborted()
+     const source=table==="profiles"
+      ?db.rpc("upt_visible_operational_profiles",undefined,{get:true,count:"exact"}).select(columns)
+      :db.from(table).select(columns,{count:"exact"})
+     const query=source.order(order)
+     return (order==="started_at"?query.order("id"):query).range(from,to).retry(false).abortSignal(readSignal) as unknown as PromiseLike<{data:Row[]|null;error:unknown;count:number|null}>
+    })))
+    readSignal.throwIfAborted()
+    batch.forEach((row,j)=>tables.set(row[0],loaded[j]))
+   }
+  })
  }catch{return fail("Exportgegevens konden niet volledig worden geladen.",503)}
  const rows=(key:string)=>tables.get(key)??[]
  const sessions=rows("work_sessions"),breaks=rows("break_sessions"),transitions=rows("workplace_transitions")

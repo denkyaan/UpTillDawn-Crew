@@ -1,3 +1,4 @@
+import {exportReadGroup} from '@/lib/administration/export-read-group'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {administrativeExportAccess} from '@/lib/administration/export-access'
 import {workHoursExportShifts} from '@/lib/work-hours-export-shifts'
@@ -48,23 +49,25 @@ async function exportHours(signal:AbortSignal){
   let tasks: Tables<'tasks'>[]
   let assignments: Tables<'task_assignments'>[]
 
-  const allPages = hoursExportReader(signal)
   try {
-    ;[sessions, breaks, transitions, events, people, shifts, workplaces, leads, checkins, briefings, acks, tasks, assignments] = await Promise.all([
-      allPages<Tables<'work_sessions'>>((from, to) => s.from('work_sessions').select('*',{count:'exact'}).order('started_at').order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Tables<'break_sessions'>>((from, to) => s.from('break_sessions').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Tables<'workplace_transitions'>>((from, to) => s.from('workplace_transitions').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Tables<'events'>>((from, to) => s.from('events').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Pick<Tables<'profiles'>, 'id' | 'full_name'>>((from, to) => s.rpc('upt_visible_operational_profiles',undefined,{get:true,count:'exact'}).select('id,full_name').order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Tables<'shifts'>>((from, to) => s.from('shifts').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Pick<Tables<'workplaces'>, 'id' | 'name'>>((from, to) => s.from('workplaces').select('id,name',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Tables<'responsible_assignments'>>((from, to) => s.from('responsible_assignments').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Pick<Tables<'check_ins'>, 'id' | 'user_id' | 'event_id' | 'status'>>((from, to) => s.from('check_ins').select('id,user_id,event_id,status',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Tables<'briefings'>>((from, to) => s.from('briefings').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Tables<'briefing_acknowledgements'>>((from, to) => s.from('briefing_acknowledgements').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Tables<'tasks'>>((from, to) => s.from('tasks').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
-      allPages<Tables<'task_assignments'>>((from, to) => s.from('task_assignments').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(signal)),
-    ])
+    ;[sessions, breaks, transitions, events, people, shifts, workplaces, leads, checkins, briefings, acks, tasks, assignments] = await exportReadGroup(signal,readSignal=>{
+      const allPages=hoursExportReader(readSignal)
+      return Promise.all([
+        allPages<Tables<'work_sessions'>>((from, to) => s.from('work_sessions').select('*',{count:'exact'}).order('started_at').order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Tables<'break_sessions'>>((from, to) => s.from('break_sessions').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Tables<'workplace_transitions'>>((from, to) => s.from('workplace_transitions').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Tables<'events'>>((from, to) => s.from('events').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Pick<Tables<'profiles'>, 'id' | 'full_name'>>((from, to) => s.rpc('upt_visible_operational_profiles',undefined,{get:true,count:'exact'}).select('id,full_name').order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Tables<'shifts'>>((from, to) => s.from('shifts').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Pick<Tables<'workplaces'>, 'id' | 'name'>>((from, to) => s.from('workplaces').select('id,name',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Tables<'responsible_assignments'>>((from, to) => s.from('responsible_assignments').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Pick<Tables<'check_ins'>, 'id' | 'user_id' | 'event_id' | 'status'>>((from, to) => s.from('check_ins').select('id,user_id,event_id,status',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Tables<'briefings'>>((from, to) => s.from('briefings').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Tables<'briefing_acknowledgements'>>((from, to) => s.from('briefing_acknowledgements').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Tables<'tasks'>>((from, to) => s.from('tasks').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(readSignal)),
+        allPages<Tables<'task_assignments'>>((from, to) => s.from('task_assignments').select('*',{count:'exact'}).order('id').range(from, to).retry(false).abortSignal(readSignal)),
+      ])
+    })
   } catch {
     return fail('Exportgegevens konden niet volledig worden geladen.', 503)
   }

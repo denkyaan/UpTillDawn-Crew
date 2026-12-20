@@ -1,3 +1,4 @@
+import {exportReadGroup} from '@/lib/administration/export-read-group'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {administrativeExportAccess} from '@/lib/administration/export-access'
 import {NextResponse} from 'next/server'
@@ -51,19 +52,19 @@ async function exportSales(request:Request,signal:AbortSignal){
   if(workplaceId&&!desk)return desk===undefined?fail('Werkplek kon niet worden gecontroleerd.',503):fail('Werkplek niet beschikbaar.',404)
   signal.throwIfAborted()
   const deskArgs=workplaceId?{p_workplace:workplaceId}:{}
-  const sales=await Promise.all([
-    s.from('events').select('id,name,start_at,end_at').eq('id',eventId).retry(false).abortSignal(signal).single(),
+  const sales=await exportReadGroup(signal,readSignal=>Promise.all([
+    s.from('events').select('id,name,start_at,end_at').eq('id',eventId).retry(false).abortSignal(readSignal).single(),
     readSalesExportPages((from,to)=>{
       const query=s.from('sales_transactions').select('*',{count:'exact'}).eq('event_id',eventId)
-      return (workplaceId?query.eq('workplace_id',workplaceId):query).order('created_at').order('id').retry(false).abortSignal(signal).range(from,to)
-    },row=>row?.id,signal),
+      return (workplaceId?query.eq('workplace_id',workplaceId):query).order('created_at').order('id').retry(false).abortSignal(readSignal).range(from,to)
+    },row=>row?.id,readSignal),
     readSalesExportPages((from,to)=>{
       const query=s.from('sales_registers').select('*',{count:'exact'}).eq('event_id',eventId)
-      return (workplaceId?query.eq('workplace_id',workplaceId):query).order('workplace_id').retry(false).abortSignal(signal).range(from,to)
-    },row=>row?.workplace_id,signal),
-    desk?Promise.resolve([desk]):readSalesExportPages((from,to)=>s.from('workplaces').select('id,name',{count:'exact'}).eq('event_id',eventId).order('id').retry(false).abortSignal(signal).range(from,to),row=>row?.id,signal),
-    s.rpc('upt_own_register_admin_report',{p_event:eventId,...deskArgs}).retry(false).abortSignal(signal),
-  ]).catch(()=>null)
+      return (workplaceId?query.eq('workplace_id',workplaceId):query).order('workplace_id').retry(false).abortSignal(readSignal).range(from,to)
+    },row=>row?.workplace_id,readSignal),
+    desk?Promise.resolve([desk]):readSalesExportPages((from,to)=>s.from('workplaces').select('id,name',{count:'exact'}).eq('event_id',eventId).order('id').retry(false).abortSignal(readSignal).range(from,to),row=>row?.id,readSignal),
+    s.rpc('upt_own_register_admin_report',{p_event:eventId,...deskArgs}).retry(false).abortSignal(readSignal),
+  ])).catch(()=>null)
   signal.throwIfAborted()
   if(!sales||sales[0]?.error!==null||sales[0].data?.id!==eventId){
     return fail('Salesexport kon niet volledig worden geladen.',503)

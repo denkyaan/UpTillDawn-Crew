@@ -50,7 +50,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
  })
  const reconciliationRows=[rows[0],rows[1],rows.at(-1)]
  let activeRows=rows
- let personnelCalls=0,outage=false,approved=true,own=paperReport,patch=null,openingCash=500,reviewPage=null
+ let personnelCalls=0,outage=false,approved=true,own=paperReport,patch=null,openingCash=500,reviewPage=null,failedSource=null
  globalThis.__salesExportDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
   rpc(name,args){
@@ -84,6 +84,9 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
     single:async()=>({data:values[0],error:null}),
     range:async(from,to)=>{
      assert.deepEqual(ordering,table==='sales_transactions'?['created_at','id']:table==='sales_registers'?['workplace_id']:['id'])
+     const failure=failedSource
+     if(failure&&table==='sales_registers'){failure.started.resolve();await failure.hold.promise}
+     if(failure&&table==='sales_transactions'){await failure.started.promise;return {data:null,error:{code:'timeout'},count:null}}
      if(table==='sales_transactions')transactionPages.push([from,to])
      return outage&&table==='sales_transactions'&&from===1000
       ?{data:null,error:{code:'timeout'},count:null}
@@ -91,6 +94,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
     },
     then(resolve){resolve({data:values.slice(0,1000),error:null})},
    })
+   query.abortSignal=signal=>{assert.ok(signal instanceof AbortSignal);if(table==='sales_registers'&&failedSource)failedSource.signal=signal;return query}
    return {select:()=>query}
   },
  }
@@ -278,5 +282,16 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   calls.length=0
   assert.equal((await GET(request)).status,403)
   assert.deepEqual(calls,[])
+  approved=true;outage=false;own=paperReport;openingCash=500
+  for(const [label,download] of [['Next',()=>GET(request)],['Main',()=>nativeSalesXlsx(globalThis.__salesExportDb,request,event)]]){
+   failedSource={started:Promise.withResolvers(),hold:Promise.withResolvers()}
+   calls.length=0
+   try{
+    const response=await download()
+    assert.equal(response.status,503,label)
+    assert.equal(response.headers.get('content-disposition'),null,label)
+    assert.equal(failedSource.signal?.aborted,true,label+' '+calls.join(','))
+   }finally{failedSource.hold.resolve();failedSource=null}
+  }
  }finally{delete globalThis.__salesExportDb}
 })
