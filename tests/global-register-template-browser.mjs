@@ -303,7 +303,7 @@ try{
   for(const isMobile of [false,true]){
    stores.bar.splice(0,stores.bar.length,
     {id:'first-layout',name:'First fixture',station:'bar',isDefault:true,revision:1,tiles:[]},
-    {id:'second-layout',name:'Second fixture',station:'bar',isDefault:false,revision:1,tiles:[]})
+    {id:'second-layout',name:'Second fixture',station:'bar',isDefault:false,revision:1,tiles:[{id:'tile-water',name:'Fixture water',menu:'softs',price:1,description:'',color:null,photo:'/9j/2Q=='}]})
    const page=await browser.newPage({viewport:{width:isMobile?390:1280,height:850},isMobile,hasTouch:isMobile})
    const field=page.getByLabel(fieldLabel,{exact:true})
    const chooser=page.getByRole('combobox',{name:selection,exact:true})
@@ -344,8 +344,15 @@ try{
    assert.equal(await field.inputValue(),'First fixture')
    assert.equal(await chooser.isEnabled(),true)
    await page.unroute(readPattern)
+   const photoPattern='**/rpc/upt_register_layout_library_photos'
+   await page.route(photoPattern,()=>{})
+   const requestedPhoto=page.waitForRequest(photoPattern)
    await chooser.selectOption('second-layout')
-   await page.waitForFunction(label=>Array.from(document.querySelectorAll('input')).some(input=>input.value===label),'Second fixture')
+   await requestedPhoto
+   await page.clock.fastForward(8000)
+   await page.waitForFunction(label=>Array.from(document.querySelectorAll('input')).some(input=>input.value===label),'Second fixture',{timeout:2000})
+   await page.getByRole('button',{name:'Fixture water',exact:true}).waitFor()
+   await page.unroute(photoPattern)
    assert.equal(await page.getByRole('alert').count(),0)
    assert.equal(writes.length,writesBefore)
 

@@ -61,27 +61,29 @@ async function list(station:Station,parent?:AbortSignal):Promise<LayoutSummary[]
  return layouts
 }
 
-function load(id:string,station:Station,parent?:AbortSignal){
- return withRequestDeadline(layoutReadDeadline,signal=>readLayout(id,station,signal),parent)
-}
-
-async function readLayout(id:string,station:Station,signal:AbortSignal):Promise<LayoutDraft>{
- const response=await rpc('load',{p_layout:id},signal)
+async function load(id:string,station:Station,parent?:AbortSignal):Promise<LayoutDraft>{
+ const response=await withRequestDeadline(layoutReadDeadline,signal=>rpc('load',{p_layout:id},signal),parent)
  if(response.error||!response.data||typeof response.data!=='object')throw Error('template unavailable')
  const layout=response.data as LayoutSummary&{station:Station;tiles:TileRow[]}
  const summary=readRegisterLayoutSummary(layout)
  if(!summary||summary.id!==id||layout.station!==station||!Array.isArray(layout.tiles))throw Error('layout scope mismatch')
  const ids=layout.tiles.filter(row=>row.hasPhoto).map(row=>row.id)
  const pictures:Record<string,string>={}
- for(let offset=0;offset<ids.length;offset+=16){
-  if(signal.aborted)throw signal.reason
-  const photo=await rpc('photos',{p_layout:id,p_items:ids.slice(offset,offset+16)},signal)
-  if(!photo.error&&photo.data&&typeof photo.data==='object'){
-   for(const [tile,value] of Object.entries(photo.data)){
-    if(typeof value==='string'&&value.length<=87384&&/^[A-Za-z0-9+/]+={0,2}$/.test(value))pictures[tile]='data:image/jpeg;base64,'+value
+ if(ids.length)await withRequestDeadline(2500,async signal=>{
+  for(let offset=0;offset<ids.length;offset+=16){
+   signal.throwIfAborted()
+   const group=ids.slice(offset,offset+16)
+   const photo=await rpc('photos',{p_layout:id,p_items:group},signal)
+   signal.throwIfAborted()
+   if(!photo.error&&photo.data&&typeof photo.data==='object'){
+    for(const tile of group){
+     const value=(photo.data as Record<string,unknown>)[tile]
+     if(typeof value==='string'&&value.length<=87384&&/^[A-Za-z0-9+/]+={0,2}$/.test(value))pictures[tile]='data:image/jpeg;base64,'+value
+    }
    }
   }
- }
+ },parent).catch(()=>{})
+ parent?.throwIfAborted()
  const tiles=layout.tiles.map(row=>{
   const parsed=normalizeCatalogDraft({station,menu:row.menu,name:row.name,description:row.description,inventoryItemId:row.id,
    color:row.color??undefined,price:station==='bar'?String(row.price):(row.price/100).toFixed(2)})
