@@ -101,7 +101,7 @@ test('original artist confirmation uses current agency classification and exact 
 
 test('original follow-up logging confirms the note before conditionally clearing the previously seen reminder',async t=>{
  const scheduled='2027-01-02T13:00:00Z'
- for(const mode of ['follow-up','normal','wrong-source','wrong-event','missing-receipt','wrong-receipt','newer-reminder','closed','unconfirmed-read','unconfirmed-reminder'])await t.test(mode,async sub=>{
+ for(const mode of ['follow-up','normal','wrong-source','wrong-event','missing-receipt','wrong-receipt','newer-reminder','wrong-clear-row','uncleared-receipt','closed','unconfirmed-read','unconfirmed-reminder'])await t.test(mode,async sub=>{
   const reminder=mode==='closed'?null:scheduled
   const calls=[]
   let inserted
@@ -125,7 +125,7 @@ test('original follow-up logging confirms the note before conditionally clearing
        if(action==='read')return {data:{id:mode==='wrong-source'?other:id,event_id:mode==='wrong-event'?other:event,
         status:mode==='closed'?'confirmed':'enquiry',follow_up_at:reminder},error:mode==='unconfirmed-read'?undefined:null}
        if(action==='insert')return {data:mode==='missing-receipt'?null:{id:mode==='wrong-receipt'?other:inserted.id},error:null}
-       return {data:mode==='newer-reminder'?null:{id},error:mode==='unconfirmed-reminder'?undefined:null}
+       return {data:mode==='newer-reminder'?null:{id:mode==='wrong-clear-row'?other:id,follow_up_at:mode==='uncleared-receipt'?scheduled:null},error:mode==='unconfirmed-reminder'?undefined:null}
       },
       maybeSingle(){return q.single()},
       then(onValue,onError){return q.single().then(onValue,onError)},
@@ -137,9 +137,9 @@ test('original follow-up logging confirms the note before conditionally clearing
   }
   const fd=new FormData()
   for(const [k,v] of Object.entries({id,admin_artist_event:event,kind:mode==='normal'?'email_sent':'follow_up',details:'Fixture note only'}))fd.set(k,v)
-  const success=['follow-up','normal','newer-reminder','closed','unconfirmed-reminder'].includes(mode)
+  const success=['follow-up','normal','newer-reminder','wrong-clear-row','uncleared-receipt','closed','unconfirmed-reminder'].includes(mode)
   if(success)await assert.rejects(recordCommunication(fd),error=>{
-   assert.equal(error.location,'/events/'+event+'/command?artists=booking&booking='+id+'&communicationSaved='+inserted.id+(mode==='unconfirmed-reminder'?'&reminderUnconfirmed=1':''))
+   assert.equal(error.location,'/events/'+event+'/command?artists=booking&booking='+id+'&communicationSaved='+inserted.id+(['newer-reminder','wrong-clear-row','uncleared-receipt','unconfirmed-reminder'].includes(mode)?'&reminderUnconfirmed=1':''))
    return true
   })
   else await assert.rejects(recordCommunication(fd),err=>!('location' in err))
@@ -148,7 +148,7 @@ test('original follow-up logging confirms the note before conditionally clearing
    assert.match(inserted.id,/^[a-f0-9-]{36}$/)
    assert.equal(inserted.booking_id,id)
   }
-  const cleared=['follow-up','newer-reminder','unconfirmed-reminder'].includes(mode)
+  const cleared=['follow-up','newer-reminder','wrong-clear-row','uncleared-receipt','unconfirmed-reminder'].includes(mode)
   assert.deepEqual(calls,[
    ['read','admin_artist_bookings',[['id',id],['event_id',event]]],
    ...(beganInsert?[['insert','admin_artist_booking_communications',[]]]:[]),

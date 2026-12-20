@@ -105,13 +105,10 @@ const historyCopy={
  de:['Der Kommunikationsverlauf konnte nicht geladen werden.','Verlauf neu laden','Ältere Nachrichten','Neuere Nachrichten'],
 }
 const clockOnly=process.env.UPT_OFFICE_EVENT_CLOCK_ONLY==='1'
-const port=clockOnly?55433:55431, origin='http://127.0.0.1:'+port, database='http://127.0.0.1:54321'
+let origin
+const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const root=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
-const evidence=(draftOnly||signingOnly||registerOnly)&&!malformedRegisterBefore?observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,
- fixture:termsOnly?'artist-agreement-terms-recovery':signatureOnly?'artist-agreement-signature-recovery':approvalOnly?'artist-agreement-approval-recovery':draftOnly?'artist-agreement-draft-recovery':signingOnly?'event-signing-preflight-recovery':'artist-register-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
- outputDirectory:process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}):null
-
 const actorId='8bf9ce34-a2c7-4a1f-bfff-76b309e31be4', eventId='77aa86bc-306a-4f69-be21-2fcff741642d'
 const actor={id:actorId,email:'office@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},identities:[],created_at:'2026-01-01T00:00:00Z'}
 const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
@@ -125,7 +122,11 @@ const server=createServer(async(req,res)=>{
  try{res.setHeader('content-type',types[asset.split('.').at(-1)]||'application/octet-stream');res.end(await readFile(join(root,asset)))}
  catch{res.statusCode=404;res.end()}
 })
-await new Promise(r=>server.listen(port,'127.0.0.1',r))
+await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)})
+origin='http://127.0.0.1:'+server.address().port
+const evidence=(draftOnly||signingOnly||registerOnly)&&!malformedRegisterBefore?observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist:root,
+ fixture:termsOnly?'artist-agreement-terms-recovery':signatureOnly?'artist-agreement-signature-recovery':approvalOnly?'artist-agreement-approval-recovery':draftOnly?'artist-agreement-draft-recovery':signingOnly?'event-signing-preflight-recovery':'artist-register-recovery',origin,referenceDist:process.env.UPT_REFERENCE_BROWSER_ASSETS,
+ outputDirectory:process.env.UPT_BROWSER_SOURCE_EVIDENCE_DIR}):null
 import {finalAdminDetailsResponse} from '../src/api/native-final-admin-details.ts'
 import {finalAgreementsResponse} from '../src/api/native-final-agreements-actions.ts'
 let browser
@@ -172,7 +173,7 @@ try {
    let draftAction=fixtureAgreementAction(termsOnly?'saveTerms':approvalOnly?'approveAgreement':'snapshotAgreement')
    const book={id:bookingId,artist_name:'QA Artist',event_id:eventId,agency_contact_id:contactOptionsOnly?version:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',internal_notes:null,updated_at:'2026-12-05T12:23:00Z',
     ...(draftOnly?{agency_contact_id:version,fee_amount:75,performance_at:record.startAt,status:'negotiating',rider_notes:'Fixture rider',agreement_payment_terms:'After show',agreement_cancellation_terms:'Two weeks',agreement_liability_terms:'Applies',agreement_governing_law:'BE'}:{})}
-   let reminderNotes=[],reminderClears=0
+   let reminderNotes=[],reminderClears=0,reminderMode=""
    const reminderDate='2035-09-10T10:00:00Z'
    if(reminderOnly)book.follow_up_at=reminderDate
    const fakeDb={
@@ -196,7 +197,11 @@ try {
        assert.equal(filters.follow_up_at,reminderDate)
        assert.equal(input.follow_up_at,null)
        reminderClears++
-       return {data:null,error:{code:'unavailable'}}
+       if(reminderMode==='confirmed'){
+        book.follow_up_at=null
+        return {data:{id:bookingId,follow_up_at:null},error:null}
+       }
+       return {data:null,error:reminderMode==='rescheduled'?null:{code:'unavailable'}}
       }
       const q={
        select:()=>q,eq:(key,v)=>{filters[key]=v;return q},in:()=>q,
@@ -760,19 +765,26 @@ try {
    }
    if(reminderOnly){
     for(const target of [view('booking'),'/portals/administration/modules/artists/'+bookingId]){
-     reminderNotes=[];reminderClears=0
+     for(reminderMode of ['unavailable','rescheduled','confirmed']){
+     reminderNotes=[];reminderClears=0;book.follow_up_at=reminderDate
      await page.goto(origin+target,{waitUntil:'domcontentloaded'})
      await page.getByRole('heading',{name:'QA Artist',exact:true}).waitFor()
      const form=page.locator('form').filter({has:page.locator('textarea[name=details]')})
      await form.locator('select[name=kind]').selectOption('follow_up')
      await form.locator('textarea[name=details]').fill('Fixture confirmed follow-up note')
      await click(form.locator('button:not([type=button])'))
-     await form.getByRole('status').getByText(reminderWarning[locale],{exact:true}).waitFor()
+     const warning=form.getByRole('status').getByText(reminderWarning[locale],{exact:true})
+     const confirmed=reminderMode==='confirmed'
+     if(!confirmed)await warning.waitFor()
      await page.locator('[data-booking-communication-history]').getByText('Fixture confirmed follow-up note',{exact:true}).waitFor()
-     assert.equal(page.url(),origin+target+(target.includes('?')?'&':'?')+'communicationSaved='+reminderNotes[0].id+'&reminderUnconfirmed=1')
+     assert.equal(page.url(),origin+target+(target.includes('?')?'&':'?')+'communicationSaved='+reminderNotes[0].id+(confirmed?'':'&reminderUnconfirmed=1'))
      assert.equal(reminderNotes.length,1);assert.equal(reminderClears,1)
-     assert.equal(await page.locator('input[name=follow_up_at]').inputValue(),'2035-09-10T10:00')
-     console.log('PASS saved follow-up with unavailable reminder update',target,locale,mobile?'mobile':'desktop')
+     if(confirmed)assert.equal(await warning.count(),0)
+     const followUp=page.locator('input[name=follow_up_at]')
+     await followUp.waitFor()
+     assert.equal(await followUp.inputValue(),confirmed?'':'2035-09-10T10:00')
+     console.log('PASS saved follow-up with independently verified reminder',reminderMode,target,locale,mobile?'mobile':'desktop')
+     }
     }
     continue
    }

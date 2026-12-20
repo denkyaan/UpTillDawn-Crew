@@ -132,8 +132,8 @@ export async function finalAdminDetailsResponse(
     if(kind==="follow_up"&&data.follow_up_at&&["enquiry","negotiating"].includes(data.status)){
      const clear=client.from("admin_artist_bookings").update({follow_up_at:null,updated_at:new Date().toISOString()})
       .eq("id",booking).eq("follow_up_at",data.follow_up_at).in("status",["enquiry","negotiating"])
-     const clearReply=await withRequestDeadline(3500,signal=>(adminEvent?clear.eq("event_id",adminEvent):clear).retry(false).abortSignal(signal),req.signal).catch(()=>null)
-     if(clearReply?.error!==null)return redirect(returnTo+"&reminderUnconfirmed=1")
+     const clearReply=await withRequestDeadline(3500,signal=>(adminEvent?clear.eq("event_id",adminEvent):clear).retry(false).abortSignal(signal).select("id,follow_up_at").maybeSingle(),req.signal).catch(()=>null)
+     if(clearReply?.error!==null||clearReply.data?.id!==booking||clearReply.data.follow_up_at!==null)return redirect(returnTo+"&reminderUnconfirmed=1")
     }
     return redirect(returnTo)
    }

@@ -211,7 +211,7 @@ for(const action of ['addCounterparty','updateCounterparty'])for(const variant o
 test('native artist follow-up acknowledges exactly one note and protects a reminder another user rescheduled',async t=>{
  const scheduled='2027-01-02T13:00:00Z'
  const endpoint='app/(app)/portals/administration/modules/artists/[id]/page.tsx#recordCommunication'
- for(const mode of ['follow-up','wrong-event','wrong-note','missing-note','rescheduled','clear-error','unconfirmed-read','unconfirmed-reminder'])await t.test(mode,async()=>{
+ for(const mode of ['follow-up','wrong-event','wrong-note','missing-note','rescheduled','wrong-clear-row','uncleared-receipt','clear-error','unconfirmed-read','unconfirmed-reminder'])await t.test(mode,async()=>{
   const calls=[]
   let note
   const db={
@@ -224,7 +224,7 @@ test('native artist follow-up acknowledges exactly one note and protects a remin
      calls.push([action,table,filters])
      if(action==='read')return {data:{id:booking,event_id:mode==='wrong-event'?other:event,status:'negotiating',follow_up_at:scheduled},error:mode==='unconfirmed-read'?undefined:null}
      if(action==='insert')return {data:mode==='missing-note'?null:{id:mode==='wrong-note'?other:note.id},error:null}
-     return {data:null,error:mode==='clear-error'?{code:'unavailable'}:mode==='unconfirmed-reminder'?undefined:null}
+     return {data:mode==='rescheduled'?null:{id:mode==='wrong-clear-row'?other:booking,follow_up_at:mode==='uncleared-receipt'?scheduled:null},error:mode==='clear-error'?{code:'unavailable'}:mode==='unconfirmed-reminder'?undefined:null}
     }
     const query={
      select:()=>query,eq:(key,value)=>{filters.push([key,value]);return query},
@@ -243,7 +243,7 @@ test('native artist follow-up acknowledges exactly one note and protects a remin
   const body=new FormData();body.set('_id',endpoint);body.set('_args',JSON.stringify(encode([fd],body)))
   const result=await finalAdminDetailsResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
    headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),db,endpoint)
-  const reminderUnavailable=['clear-error','unconfirmed-reminder'].includes(mode)
+  const reminderUnavailable=['rescheduled','wrong-clear-row','uncleared-receipt','clear-error','unconfirmed-reminder'].includes(mode)
   const success=reminderUnavailable||['follow-up','rescheduled'].includes(mode)
   const rejected=['wrong-event','unconfirmed-read'].includes(mode)
   assert.equal(result.status,success?200:rejected?422:409)
@@ -256,7 +256,7 @@ test('native artist follow-up acknowledges exactly one note and protects a remin
   assert.deepEqual(calls,[
    ['read','admin_artist_bookings',[['id',booking],['event_id',event]]],
    ...(rejected?[]:[['insert','admin_artist_booking_communications',[]]]),
-   ...(['follow-up','rescheduled','clear-error','unconfirmed-reminder'].includes(mode)?[['clear','admin_artist_bookings',[['id',booking],['follow_up_at',scheduled],['status',['enquiry','negotiating']],['event_id',event]]]]:[])
+   ...(['follow-up','rescheduled','wrong-clear-row','uncleared-receipt','clear-error','unconfirmed-reminder'].includes(mode)?[['clear','admin_artist_bookings',[['id',booking],['follow_up_at',scheduled],['status',['enquiry','negotiating']],['event_id',event]]]]:[])
   ])
  })
 })

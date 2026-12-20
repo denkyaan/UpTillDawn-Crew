@@ -44,8 +44,8 @@ export async function recordCommunication(form: FormData) {
     if (kind === "follow_up" && booking.follow_up_at && ["enquiry", "negotiating"].includes(booking.status)) {
         const clear = db.from("admin_artist_bookings").update({ follow_up_at: null, updated_at: new Date().toISOString() })
             .eq("id", id).eq("follow_up_at", booking.follow_up_at).in("status", ["enquiry", "negotiating"]);
-        const clearReply = await withRequestDeadline(3500, signal => (adminEvent ? clear.eq("event_id", adminEvent) : clear).retry(false).abortSignal(signal)).catch(() => null);
-        reminderUnconfirmed = clearReply?.error !== null;
+        const clearReply = await withRequestDeadline(3500, signal => (adminEvent ? clear.eq("event_id", adminEvent) : clear).retry(false).abortSignal(signal).select("id,follow_up_at").maybeSingle()).catch(() => null);
+        reminderUnconfirmed = clearReply?.error !== null || clearReply.data?.id !== id || clearReply.data.follow_up_at !== null;
     }
     revalidatePath(base);
     revalidatePath(`${base}/${id}`);
