@@ -215,7 +215,7 @@ async function workSessionsXlsx(db:SupabaseClient,userId:string,signal:AbortSign
     (!b.workplace_id||b.workplace_id===row.workplaceId))
    const own=assignments.filter(a=>a.user_id===row.userId&&tasks.some(t=>t.id===a.task_id&&
     t.event_id===row.eventId&&(!t.workplace_id||t.workplace_id===row.workplaceId)))
-   const responsible=leads.filter(l=>l.workplace_id===row.workplaceId)
+   const responsible=leads.filter(l=>l.event_id===row.eventId&&l.workplace_id===row.workplaceId)
     .map(l=>personById.get(str(l.user_id))||str(l.user_id)).join(", ")
    matrix.push([
     format(row.start),str(event?.name),
@@ -247,9 +247,9 @@ async function workSessionsXlsx(db:SupabaseClient,userId:string,signal:AbortSign
  // original audit RPC could not attest that an admin exported the records.
  try{
   signal.throwIfAborted()
-  const {error}=await db.rpc("upt_audit_export").retry(false).abortSignal(signal)
+  const {data,error}=await db.rpc("upt_audit_export").retry(false).abortSignal(signal)
   signal.throwIfAborted()
-  if(error)return fail("Export kon niet worden geaudit.",503)
+  if(error!==null||data!==null)return fail("Export kon niet worden geaudit.",503)
  }catch{return fail("Export kon niet worden geaudit.",503)}
  return new Response(bytes.buffer as ArrayBuffer,{headers:{
   "Content-Type":mime,"Content-Disposition":'attachment; filename="uptilldawn-uren.xlsx"',

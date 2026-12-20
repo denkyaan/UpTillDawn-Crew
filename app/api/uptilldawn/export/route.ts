@@ -92,7 +92,7 @@ async function exportHours(signal:AbortSignal){
       const required = briefings.filter(b => b.event_id === row.eventId && b.required && (!b.workplace_id || b.workplace_id === row.workplaceId))
       const own = assignments.filter(a => a.user_id === row.userId && tasks.some(t => t.id === a.task_id && t.event_id === row.eventId && (!t.workplace_id || t.workplace_id === row.workplaceId)))
       const responsibleNames = leads
-        .filter(l => l.workplace_id === row.workplaceId)
+        .filter(l => l.event_id === row.eventId && l.workplace_id === row.workplaceId)
         .map(l => people.find(p => p.id === l.user_id)?.full_name || l.user_id)
         .join(', ')
 
@@ -133,9 +133,9 @@ async function exportHours(signal:AbortSignal){
   const buffer = await wb.xlsx.writeBuffer()
   try {
     signal.throwIfAborted()
-    const { error } = await s.rpc('upt_audit_export').retry(false).abortSignal(signal)
+    const { data, error } = await s.rpc('upt_audit_export').retry(false).abortSignal(signal)
     signal.throwIfAborted()
-    if (error) return fail('Export kon niet worden geaudit.', 503)
+    if (error !== null || data !== null) return fail('Export kon niet worden geaudit.', 503)
   } catch {
     return fail('Export kon niet worden geaudit.', 503)
   }

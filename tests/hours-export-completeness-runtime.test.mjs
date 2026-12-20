@@ -9,6 +9,21 @@ import ExcelJS from 'exceljs'
 const event='11111111-1111-4111-8111-111111111111'
 const user='22222222-2222-4222-8222-222222222222'
 const stamp='2026-12-05T12:00:00Z'
+const lead='33333333-3333-4333-8333-333333333333'
+const otherLead='44444444-4444-4444-8444-444444444444'
+const otherEvent='55555555-5555-4555-8555-555555555555'
+const workplace='66666666-6666-4666-8666-666666666666'
+const shift='77777777-7777-4777-8777-777777777777'
+const scopedRows=()=>({
+ work_sessions:[{...tables.work_sessions[0],shift_id:shift}],
+ shifts:[{id:shift,user_id:user,event_id:event,workplace_id:workplace,status:'scheduled',
+  scheduled_start:stamp,scheduled_end:'2026-12-05T13:00:00Z'}],
+ workplaces:[{id:workplace,name:'Fixture post'}],
+ [ops]:[...tables[ops],{id:lead,full_name:'Correct lead'},{id:otherLead,full_name:'Unrelated lead'}],
+ responsible_assignments:[{id:'one',event_id:event,workplace_id:workplace,user_id:lead},
+  {id:'two',event_id:otherEvent,workplace_id:workplace,user_id:otherLead}],
+})
+
 const ops='rpc/upt_visible_operational_profiles'
 const tables={
  work_sessions:[{id:'one',event_id:event,user_id:user,started_at:stamp,ended_at:'2026-12-05T13:00:00Z',shift_id:null}],
@@ -50,14 +65,21 @@ function fixture(mode){
   if(name.endsWith('upt_is_admin')&&mode==='access-error')return send({message:'Fixture interrupted'},499)
   if(name.endsWith('upt_is_admin')&&mode==='access-malformed')return send({not:'a confirmation'})
   if(name.endsWith('upt_is_admin')||name.endsWith('upt_is_approved'))return send(mode!=='denied')
-  if(name.endsWith('upt_audit_export')){calls.push({name});if(mode==='stall-audit')await hold(options);return send(mode==='audit-error'?{message:'Unconfirmed'}:null,mode==='audit-error'?403:200)}
+  if(name.endsWith('upt_audit_export')){
+   calls.push({name})
+   if(mode==='stall-audit')await hold(options)
+   if(mode==='audit-empty')return new Response(null,{status:204})
+   if(mode==='audit-malformed')return send({acknowledged:false})
+   if(mode==='audit-error')return send({message:'Unconfirmed'},403)
+   return send(null)
+  }
   const offset=Number(url.searchParams.get('offset')??0),limit=Number(url.searchParams.get('limit')??1000)
   calls.push({name,offset,order:url.searchParams.get('order'),select:url.searchParams.get('select'),count:h.get('prefer')})
   if(name==='work_sessions'&&mode==='stall-read'&&offset===0)await hold(options)
   if(name==='profiles'&&mode==='good')return send({message:'profiles closed',code:'42501'},403)
   const rows=name==='work_sessions'&&mode==='stall-read'
    ?Array.from({length:501},(_,index)=>({...tables.work_sessions[0],id:'fixture-'+index}))
-   :tables[name]??[]
+   :(mode==='scope'?scopedRows()[name]:undefined)??tables[name]??[]
   let values=rows.slice(offset,offset+limit),count=rows.length
   if(name==='work_sessions'&&mode==='short')values=[]
   if(name==='work_sessions'&&mode==='inverted-shift')values=values.map(row=>({...row,ended_at:'2026-12-05T11:00:00Z'}))
@@ -156,3 +178,27 @@ for(const runtime of ['Main','Next'])for(const [mode,trigger] of [['stall-read',
   if(runtime==='Main'&&mode==='stall-read')assert.equal(calls.some(c=>c.name==='events'),false)
  })
 }
+
+
+for(const runtime of ['Main','Next'])for(const mode of ['audit-malformed','audit-empty','scope'])
+test(runtime+' hours export: '+mode,async()=>{
+  const {db,calls}=fixture(mode)
+  globalThis.__hoursExportDB=db
+  try{
+   const response=runtime==='Main'?await main(db,user):await next()
+   assert.equal(calls.filter(c=>c.name==='rpc/upt_audit_export').length,1,mode)
+   assert.equal(response.status,mode==='audit-malformed'?503:200,mode)
+   if(mode==='audit-malformed'){
+    assert.equal(response.headers.get('content-disposition'),null)
+    assert.equal(response.headers.get('cache-control'),'private, no-store')
+    return
+   }
+   const workbook=new ExcelJS.Workbook()
+   await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()))
+   if(mode==='scope'){
+    const sheet=workbook.getWorksheet('Werkpleksegmenten')
+    assert.equal(sheet.getCell('D2').value,'Fixture post')
+    assert.equal(sheet.getCell('F2').value,'Correct lead')
+   }
+  }finally{delete globalThis.__hoursExportDB}
+})
