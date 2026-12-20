@@ -78,6 +78,13 @@ const assetFormCopy={
  de:[['Inventarcode','Interner Code zum Wiederfinden des Materials.'],['Barcode oder QR','Der Code auf dem Etikett.'],['Seriennummer','Die vom Hersteller vergebene Nummer.'],['Lagerort','Wo das Material normalerweise aufbewahrt wird.'],['Bestandsschwelle','Warnung bei dieser verfügbaren Menge oder weniger.'],['Stückpreis (€)','Kosten für ein Stück.'],['Notiz','Zum Beispiel Zustand oder Hinweise zur Nutzung.'],'Material speichern'],
 } as const
 
+const payRateCopy={
+ nl:[['Personeelslid','Kies voor wie dit tarief geldt.'],['Uurloon (€)','Het basisbedrag per gewerkt uur.'],['Werkgeversfactor','Vermenigvuldig het loon met deze factor om de totale werkgeverskost te schatten.'],['Geldig vanaf','De datum vanaf wanneer dit tarief geldt.'],['Notitie','Optionele toelichting bij de afspraak.'],'Kostentarief opslaan','Kies een personeelslid'],
+ en:[['Crew member','Choose who this rate applies to.'],['Hourly wage (€)','Base amount per hour worked.'],['Employer cost multiplier','Multiply the wage by this factor to estimate total employer costs.'],['Effective from','The first date this rate applies.'],['Notes','Optional details about the agreement.'],'Save pay rate','Choose a crew member'],
+ fr:[['Membre du personnel','Choisissez la personne concernée.'],['Salaire horaire (€)','Montant de base par heure prestée.'],['Coefficient de coût employeur','Multipliez le salaire par ce coefficient pour estimer le coût total employeur.'],['Date d’effet','Première date d’application de ce tarif.'],['Note','Précision facultative sur l’accord.'],'Enregistrer le tarif','Choisir une personne'],
+ de:[['Personalmitglied','Wähle, für wen dieser Tarif gilt.'],['Stundenlohn (€)','Grundbetrag je gearbeiteter Stunde.'],['Arbeitgeber-Kostenfaktor','Multipliziere den Lohn mit diesem Faktor, um die gesamten Arbeitgeberkosten zu schätzen.'],['Gültig ab','Erster Geltungstag des Tarifs.'],['Notiz','Optionale Hinweise zur Vereinbarung.'],'Tarif speichern','Personalmitglied auswählen'],
+} as const
+
 const assetPageText={
  nl:{nav:'Paginering inventaris',prev:'Vorige',next:'Volgende',page:'Pagina',none:'Geen inventarisitems op deze pagina.',failed:'Inventaris kon niet worden geladen.',retry:'Opnieuw proberen'},
  en:{nav:'Inventory pagination',prev:'Previous',next:'Next',page:'Page',none:'No inventory items on this page.',failed:'Inventory could not be loaded.',retry:'Try again'},
@@ -240,13 +247,20 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
       <article id="platform-reporting" className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('reporting').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('reporting').description}</p></div>
         <ConfirmedWriteForm createAction={generateEventReport} disabled={eventsUnavailable} messages={platformMessages} className="flex flex-col gap-2 sm:flex-row" submitLabel="GENEREER RAPPORT" submitClassName="rounded-xl border px-4 py-3 font-bold" keepValues><select name="event_id" required className={input+' flex-1'}><option value="">Evenement…</option>{events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></ConfirmedWriteForm>
-        <ConfirmedWriteForm createAction={savePayRate} disabled={profilesUnavailable} messages={settingsMessages} className="grid gap-2 sm:grid-cols-2" submitLabel="KOSTENTARIEF OPSLAAN" submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white sm:col-span-2">
-          <select name="user_id" required className={input}><option value="">Personeelslid…</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.full_name||'Personeelslid'}</option>)}</select>
-          <input name="hourly_rate" type="number" min="0" step="0.01" required placeholder="Uurloon €" className={input}/>
-          <input name="employer_multiplier" type="number" min="1" max="5" step="0.01" defaultValue="1" className={input}/>
-          <input name="effective_from" type="date" required defaultValue={new Date().toISOString().slice(0,10)} className={input}/>
-          <input name="notes" maxLength={1000} placeholder="Notitie (optioneel)" className={input+' sm:col-span-2'}/>
-          </ConfirmedWriteForm>
+        <ConfirmedWriteForm createAction={savePayRate} disabled={profilesUnavailable} messages={settingsMessages} className="grid gap-2 sm:grid-cols-2" submitLabel={payRateCopy[locale][5]} submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white sm:col-span-2">
+          {(['user_id','hourly_rate','employer_multiplier','effective_from','notes'] as const).map((name,index)=>{
+            const id='platform-pay-rate-'+name,[label,help]=payRateCopy[locale][index as 0|1|2|3|4]
+            const common={id,name,'aria-describedby':id+'-help',className:input+' w-full'}
+            return <div key={name} data-no-translate className={index===4?'space-y-1 sm:col-span-2':'space-y-1'}>
+              <label htmlFor={id} className="block text-sm">{label}</label>
+              {index===0?<select {...common} required><option value="">{payRateCopy[locale][6]}</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.full_name||label}</option>)}</select>:
+               index===1?<input {...common} type="number" min="0" step="0.01" required/>:
+               index===2?<input {...common} type="number" min="1" max="5" step="0.01" defaultValue="1"/>:
+               index===3?<input {...common} type="date" required defaultValue={new Date().toISOString().slice(0,10)}/>:<input {...common} maxLength={1000}/>}
+              <p id={id+'-help'} className="text-xs text-muted-foreground">{help}</p>
+            </div>
+          })}
+        </ConfirmedWriteForm>
         <p className="text-xs text-muted-foreground">Kosten blijven indicatieve operationele schattingen tot officiële loon- en toeslagregels zijn geconfigureerd.</p>
         {reportsResult.error?<div data-no-translate className="space-y-2"><p role="alert">{platformRead.reports}</p><RetryPlatformAssetPage label={platformMessages.refresh}/></div>:
          (reportsResult.data||[]).slice(0,5).map(r=><div key={r.id} className="rounded-xl border p-3 text-sm"><b>{eventName.get(r.event_id)||'Evenement'}</b><p className="text-xs text-muted-foreground"><time dateTime={r.generated_at}>{operationalClock(r.generated_at,locale)}</time> · {r.generation_kind}</p></div>)}

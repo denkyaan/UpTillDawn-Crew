@@ -20,6 +20,8 @@ const events=[record(one,'Synthetic Alpha'),record(two,'Synthetic Beta')]
 const workplace='6cebaa98-4a05-4d49-a0ac-5dd31f8afbed'
 const locales=['nl','en','fr','de']
 const thresholdLabel={nl:'Voorraaddrempel',en:'Stock threshold',fr:'Seuil de stock',de:'Bestandsschwelle'}
+const rateLabel={nl:'Werkgeversfactor',en:'Employer cost multiplier',fr:'Coefficient de coût employeur',de:'Arbeitgeber-Kostenfaktor'}
+const rateInputs=['user_id','hourly_rate','employer_multiplier','effective_from','notes']
 const assetInputs=['asset_code','barcode','serial_number','location_label','maintenance_due_at','reorder_threshold','unit_cost','asset_notes']
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
@@ -74,13 +76,15 @@ try{
      await item.click()
      const field=panel.locator('input[name="maintenance_due_at"]')
      assert.equal(await field.inputValue(),'2026-12-20T00:30')
-     for(const name of assetInputs){
-      const input=panel.locator('input[name="'+name+'"]')
+     const rateForm=page.locator('form').filter({has:page.locator('input[name="hourly_rate"]')})
+     for(const [section,names] of [[panel,assetInputs],[rateForm,rateInputs]])for(const name of names){
+      const input=section.locator('[name="'+name+'"]')
       const id=await input.getAttribute('id'),description=await input.getAttribute('aria-describedby')
       assert.ok(id&&description,name+' must have a persistent label and help')
-      assert.ok((await panel.locator('label[for="'+id+'"]').innerText()).trim())
-      assert.ok((await panel.locator('[id="'+description+'"]').innerText()).trim())
+      assert.ok((await section.locator('label[for="'+id+'"]').innerText()).trim())
+      assert.ok((await section.locator('[id="'+description+'"]').innerText()).trim())
      }
+     assert.equal(await rateForm.getByLabel(rateLabel[locale],{exact:true}).inputValue(),'1')
      const threshold=panel.getByLabel(thresholdLabel[locale],{exact:true})
      assert.equal(await threshold.inputValue(),'0','a zero threshold is valid')
 
