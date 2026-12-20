@@ -1,3 +1,4 @@
+import {confirmedArtistSigningVersion} from '../../../lib/administration/artist-signing-version-read.ts'
 // Complete original Main /api/migration/view-data DTO contracts, no Next
 // Worker/service binding. Every database call is user-signed and subject to RLS.
 // Original source: app/api/migration/view-data/route.ts (six read-only IDs).
@@ -9,7 +10,7 @@ import {boundedMigrationJson} from "../../../lib/migration/bounded-json.ts"
 import {canOpenPortal,PORTALS,type PortalAssignment} from "../../../lib/portal-access.ts"
 import {integrationServicesForWorkspace} from "../../../lib/administration/integration-placement.ts"
 import {externalServicesReadiness} from "../../../lib/administration/external-services-readiness.ts"
-import {isIntegrationProvider} from "../../../lib/administration/integration-credentials.ts"
+import {verifiedIntegrationSummaries} from "../../../lib/administration/integration-summary-read.ts"
 import {inspectDocumensoStatus,notConfiguredSigningConnection} from "../../../lib/administration/documenso-probe-status.ts"
 import {validMasterKey} from "./provider-oauth.ts"
 import {godSourceReadResponse} from "./native-maker-reads.ts"
@@ -40,7 +41,7 @@ async function administrationAccess(db:Db,identity:VerifiedIdentity,parent:Abort
  if(!identity.is_owner&&(!identity.approved||identity.account_blocked))return 403
  if(identity.is_owner||identity.role==="admin")return 200
  const result=await withRequestDeadline(4500,signal=>observeRpc(db,"upt_my_portal_assignments",signal),parent).catch(()=>null)
- if(!result||result.error)return 503
+ if(!result||result.error!==null)return 503
  const {data}=result
  if(!Array.isArray(data)||data.some(row=>!row||typeof row!=="object"||
   !PORTALS.some(portal=>portal===row.portal)||typeof row.role!=="string"||typeof row.approved!=="boolean"||
@@ -53,7 +54,7 @@ async function administrationAccess(db:Db,identity:VerifiedIdentity,parent:Abort
 async function integrationAccess(db:Db,administration:number,parent:AbortSignal):Promise<boolean>{
  if(administration!==200)return false
  const result=await withRequestDeadline(4500,signal=>observeRpc(db,"upt_can_manage_integrations",signal),parent).catch(()=>null)
- if(!result||result.error||typeof result.data!=="boolean")throw Error("integration_access_unavailable")
+ if(!result||result.error!==null||typeof result.data!=="boolean")throw Error("integration_access_unavailable")
  return result.data
 }
 function providerReady(env:Environment,key:string):boolean{
@@ -75,16 +76,11 @@ async function externalServicesView(
  const access=await integrationAccess(db,administration,parent)
  const denied={available:false,rows:[]}
  const lookupRead=access?withRequestDeadline(4500,async signal=>{
-  const {data,error}=await observeRpc(db,"upt_integration_credentials",signal,{
+  const rows=verifiedIntegrationSummaries(await observeRpc(db,"upt_integration_credentials",signal,{
    p_action:"list",p_provider:null,p_ciphertext:null
-  })
-  if(error||!Array.isArray(data)||data.length>100)throw Error("unavailable")
-  const rows=data.map(entry=>{
-   if(!entry||typeof entry!=="object"||!isIntegrationProvider(entry.provider)||
-      typeof entry.updated_at!=="string")throw Error("invalid")
-   return {provider:entry.provider}
-  })
-  return {available:true,rows}
+  }))
+  if(!rows)throw Error("unavailable")
+  return {available:true,rows:rows.map(row=>({provider:row.provider}))}
  },parent).catch(()=>denied):denied
  const eventsRead=access&&services.some(service=>service.id==="weeztix")
   ?withRequestDeadline(4500,signal=>readCompleteRowPages((from,to)=>{
@@ -139,22 +135,22 @@ async function artistSigningPreflight(db:Db,input:unknown,signal:AbortSignal):Pr
     !uuid.test(booking)||!uuid.test(selectedVersion))throw Error("input")
  const bookingId=booking.toLowerCase(),versionId=selectedVersion.toLowerCase()
  signal.throwIfAborted()
- const version=await db.from("admin_artist_agreement_versions")
+ const receipt=await db.from("admin_artist_agreement_versions")
   .select("id,booking_id,version_number,approved_at").eq("id",versionId)
   .eq("booking_id",bookingId).retry(false).abortSignal(signal).maybeSingle()
  signal.throwIfAborted()
- if(version.error||version.data?.id!==versionId||version.data.booking_id!==bookingId||
-  !Number.isSafeInteger(version.data.version_number)||version.data.version_number<1)throw Error("version")
+ const version=confirmedArtistSigningVersion(receipt,bookingId,versionId)
+ if(!version)throw Error("version")
  const record=await db.from("administration_contract_signing_requests")
   .select("document_type,document_id,document_version,document_sha256,envelope_id,status,signed_pdf_path")
-  .eq("document_type","artist").eq("document_id",version.data.id)
-  .eq("document_version",version.data.version_number).retry(false).abortSignal(signal).maybeSingle()
+  .eq("document_type","artist").eq("document_id",version.id)
+  .eq("document_version",version.version_number).retry(false).abortSignal(signal).maybeSingle()
  signal.throwIfAborted()
- if(record.error)throw Error("ledger")
+ if(record?.error!==null||(record.data!==null&&(!record.data||typeof record.data!=="object"||Array.isArray(record.data))))throw Error("ledger")
  const row=record.data as Record<string,unknown>|null
  if(row&&(
-  row.document_type!=="artist"||row.document_id!==version.data.id||
-  row.document_version!==version.data.version_number||
+  row.document_type!=="artist"||row.document_id!==version.id||
+  row.document_version!==version.version_number||
   !Number.isSafeInteger(row.document_version)||Number(row.document_version)<1||
   typeof row.document_sha256!=="string"||!/^[a-f0-9]{64}$/.test(row.document_sha256)||
   !["draft","sent","completed","rejected","cancelled"].includes(String(row.status))||
@@ -164,7 +160,7 @@ async function artistSigningPreflight(db:Db,input:unknown,signal:AbortSignal):Pr
   (row.signed_pdf_path!==null&&(row.status!=="completed"||row.envelope_id===null))
  ))throw Error("invalid_ledger")
  const reasons:string[]=[]
- if(!version.data.approved_at)reasons.push("approval_missing")
+ if(!version.approved_at)reasons.push("approval_missing")
  if(!row)reasons.push("signing_request_missing")
  else{
   if(!row.envelope_id)reasons.push("envelope_missing")

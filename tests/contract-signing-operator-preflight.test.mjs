@@ -59,7 +59,7 @@ function scenario(t,{row={},error=null,record=null,user={isAdmin:true,approved:t
  return calls
 }
 test('selected approved signing version is read-only and normalized consistently',async t=>{
- const calls=scenario(t,{row:{approved_at:'2026-01-01'},record:{state:'sent',envelopeId:'fixture'},enabled:true})
+ const calls=scenario(t,{row:{approved_at:'2026-01-01T10:30:00+01:00'},record:{state:'sent',envelopeId:'fixture'},enabled:true})
  assert.deepEqual(await getArtistSigningDispatchPreflight({bookingId:booking.toUpperCase(),agreementVersionId:version.toUpperCase()}),
   {ready:false,status:'sent',reasons:['not_draft','archive_verification_required']})
  assert.deepEqual(calls,[['from','admin_artist_agreement_versions'],['id',version],['booking_id',booking],
@@ -122,4 +122,15 @@ test('original signing navigation stops between version and ledger with no dispa
   assert.equal(signal.aborted,true)
  }finally{reply.resolve();await p}
  assert.deepEqual(calls.map(([name])=>name),['from','id','booking_id'])
+})
+
+test('original signed approval distinguishes an unreadable value from absence before consulting the ledger',async t=>{
+ for(const approved_at of [undefined,false,42,'','yesterday','2026-01-01','2026-02-31T13:00:00Z']){
+  const calls=scenario(t,{row:{approved_at}})
+  await assert.rejects(getArtistSigningDispatchPreflight(input),/version not accessible/)
+  assert.equal(calls.some(([type])=>type==='ledger'),false)
+ }
+ const calls=scenario(t,{read(stage,signal,receipt){return stage==='version'?{data:receipt.data}:receipt}})
+ await assert.rejects(getArtistSigningDispatchPreflight(input),/version not accessible/)
+ assert.equal(calls.some(([type])=>type==='ledger'),false)
 })

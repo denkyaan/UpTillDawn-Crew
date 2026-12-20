@@ -323,6 +323,8 @@ test("temporary integration permissions failure stays retryable without reading 
   ["upt_my_portal_assignments",{data:null,error:{message:"Private fixture detail"}}],
   ["upt_can_manage_integrations",{data:null,error:{message:"Private fixture detail"}}],
   ["upt_can_manage_integrations",{data:null,error:null}],
+  ["upt_can_manage_integrations",{data:true}],
+  ["upt_my_portal_assignments",{data:[{portal:"administration",role:"administrative_staff",approved:true,revoked_at:null}]}],
  ]){
   const calls=[]
   const f=fixture()
@@ -402,3 +404,37 @@ for(const table of ['admin_artist_agreement_versions','administration_contract_s
   assert.deepEqual(f.calls.filter(([verb])=>verb==='from').map(([,name])=>name),
    table==='admin_artist_agreement_versions'?[table]:['admin_artist_agreement_versions',table])
  })
+
+test("preflight never claims missing approval or a missing signing request on an incomplete read",async()=>{
+ const input=[{bookingId:uuid,agreementVersionId:other}]
+ for(const options of [
+  ...[undefined,false,42,"","2026-02-31T13:00:00Z"].map(approved_at=>({versionOverride:{approved_at}})),
+  {signingRead:(table,signal,result)=>table==="admin_artist_agreement_versions"?{data:result.data}:result},
+ ]){
+  const f=fixture(options)
+  const result=await nativeOriginalViewData(f.db,identity,request("artist-signing-preflight",input),"",{})
+  assert.equal(result.status,503)
+  assert.ok(!f.calls.some(row=>row[1]==="administration_contract_signing_requests"))
+ }
+ for(const receipt of [{error:null},{data:null},{data:false,error:null},{data:[],error:null}]){
+  const f=fixture({signingRead:(table,signal,result)=>table==="administration_contract_signing_requests"?receipt:result})
+  const result=await nativeOriginalViewData(f.db,identity,request("artist-signing-preflight",input),"",{})
+  assert.equal(result.status,503)
+  assert.deepEqual(await result.json(),{error:"view_data_unavailable"})
+ }
+})
+
+test("partial or ambiguous integration summaries never claim a configured provider",async()=>{
+ const row={provider:"sumup",updated_at:"2026-01-01"}
+ for(const receipt of [
+  {data:[row]},{error:null},{data:[row,row],error:null},
+  {data:[{...row,updated_at:" "}],error:null},{data:Array(101).fill(row),error:null},
+ ]){
+  const f=fixture({list:async()=>receipt})
+  const response=await nativeOriginalViewData(f.db,identity,request("external-services-view",[[{id:"weeztix"}]]),"",{})
+  assert.equal(response.status,200)
+  const {value}=await response.json()
+  assert.deepEqual(value.lookup,{available:false,rows:[]})
+  assert.deepEqual(value.events,{data:[{id:other,name:"Rave"}],error:null})
+ }
+})

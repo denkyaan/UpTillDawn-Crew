@@ -176,3 +176,16 @@ test('signed scanner lease uses one abortable, scoped database attempt',async()=
  await assert.rejects(store.claimScopedWeeztixRefresh(db,event,post,AbortSignal.abort()),{name:'AbortError'})
  assert.equal(seen.length,3)
 })
+
+test('the original connection list requires one confirmed metadata row per provider',async()=>{
+ const row={provider:'sumup',updated_at:stamp}
+ for(const receipt of [
+  {data:[row]},{error:null},{data:[row,{...row,updated_by:'other fixture'}],error:null},
+  {data:[{...row,updated_at:'   '}],error:null},
+  {data:Array(101).fill(row),error:null},
+ ]){
+  const f=rpcFixture(receipt)
+  await assert.rejects(store.listIntegrationSummaries(f.db),/integration_storage_unavailable/)
+  assert.deepEqual(requests(f),['list'])
+ }
+})

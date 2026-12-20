@@ -72,7 +72,7 @@ export async function authorizedSigningLedger(signal?:AbortSignal){
     .eq("document_version",version)
    const {data,error}=await (signal?query.retry(false).abortSignal(signal):query).maybeSingle()
    signal?.throwIfAborted()
-   if(error)throw new Error("Signing ledger read denied")
+   if(error!==null)throw new Error("Signing ledger read denied")
    if(data===null)return null
    const record=map(data as unknown as SigningRow)
    if(record.documentType!==documentType||record.documentId.toLowerCase()!==documentId.toLowerCase()||

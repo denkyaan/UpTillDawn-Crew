@@ -4,6 +4,7 @@ import {createClient} from "@/lib/supabase/crew-server"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {canOpenPortal,type PortalAssignment} from "@/lib/portal-access"
 import {authorizedSigningLedger} from "./contract-signing-supabase"
+import {confirmedArtistSigningVersion} from './artist-signing-version-read.ts'
 import {signingDispatchEnabled} from "./documenso"
 
 /**
@@ -34,12 +35,12 @@ export async function getArtistSigningDispatchPreflight(input:{
    }))throw new Error("Access denied")
   }
   const bookingId=input.bookingId.toLowerCase(),versionId=input.agreementVersionId.toLowerCase()
-  const {data:version,error}=await db.from("admin_artist_agreement_versions")
+  const receipt=await db.from("admin_artist_agreement_versions")
    .select("id,booking_id,version_number,approved_at").eq("id",versionId)
    .eq("booking_id",bookingId).retry(false).abortSignal(signal).maybeSingle()
   signal.throwIfAborted()
-  if(error||version?.id!==versionId||version.booking_id!==bookingId||
-   !Number.isSafeInteger(version.version_number)||version.version_number<1)throw new Error("Agreement version not accessible")
+  const version=confirmedArtistSigningVersion(receipt,bookingId,versionId)
+  if(!version)throw new Error("Agreement version not accessible")
   const reasons:string[]=[]
   if(!version.approved_at)reasons.push("approval_missing")
   const ledger=await authorizedSigningLedger(signal)
