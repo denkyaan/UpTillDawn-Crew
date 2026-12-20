@@ -49,8 +49,8 @@ function setup(t){
   db:{rpc,storage:{from:bucket=>{
    assert.equal(bucket,'profile-photos')
    return {
-    upload:async(path,file,options)=>{calls.push({name:'upload',path,file,options});if(state.upload instanceof Error)throw state.upload;return state.upload},
-    remove:async paths=>{calls.push({name:'remove',paths});if(state.remove instanceof Error)throw state.remove;return state.remove},
+    upload:async(path,file,options)=>{calls.push({name:'upload',path,file,options});if(state.upload instanceof Error)throw state.upload;return state.upload===okay?{data:{path,fullPath:'profile-photos/'+path,id:fixtureId},error:null}:typeof state.upload==='function'?state.upload(path):state.upload},
+    remove:async paths=>{calls.push({name:'remove',paths});if(state.remove instanceof Error)throw state.remove;return typeof state.remove==='function'?state.remove(paths):state.remove},
     createSignedUrl:async(path,ttl)=>{calls.push({name:'sign',path,ttl});return typeof state.photo==='function'?state.photo():state.photo},
    }
   }}}
@@ -308,4 +308,40 @@ test('personal workplace lookup distinguishes incomplete reads from a confirmed 
  x.state.replies[options]=available
  assert.deepEqual(await profile.ownWorkplacePreferences(new AbortController().signal),{preferred:locationId,options:available.data})
  assert.deepEqual(x.names(),Array.from({length:5},()=>[pref,options]).flat())
+})
+
+test('a late photo upload releases the profile form without using or prematurely deleting the photo',async t=>{
+ const x=setup(t),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ x.state.upload=path=>{started.resolve(path);return reply.promise}
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const request=profile.saveOwnProfile(uid,staff,png,false)
+  const outcome=request.then(()=>null,error=>error.message)
+  const path=await started.promise
+  t.mock.timers.tick(12_000)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(await Promise.race([outcome,Promise.resolve('still waiting')]),'photo_upload_failed')
+  assert.deepEqual(x.names(),['verify','upload'])
+  reply.resolve({data:{path},error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(x.names(),['verify','upload','remove'])
+  assert.deepEqual(x.calls[2].paths,[path])
+ }finally{reply.resolve({data:null,error:{message:'fixture teardown'}});t.mock.timers.reset()}
+})
+
+test('an upload without the exact photo path stops before any profile change even if cleanup stalls',async t=>{
+ const x=setup(t),removing=Promise.withResolvers(),removed=Promise.withResolvers()
+ x.state.upload=path=>({data:{path,fullPath:'profile-photos/'+uid+'/unrelated.png',id:fixtureId},error:null})
+ x.state.remove=paths=>{removing.resolve(paths);return removed.promise}
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const request=profile.saveOwnProfile(uid,staff,png,false)
+  const outcome=request.then(()=>null,error=>error.message)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(await Promise.race([removing.promise,Promise.resolve('not removing')]),[x.calls[1].path])
+  t.mock.timers.tick(3000)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(await Promise.race([outcome,Promise.resolve('still waiting')]),'photo_upload_failed')
+  assert.deepEqual(x.names(),['verify','upload','remove'])
+ }finally{removed.resolve();t.mock.timers.reset()}
 })

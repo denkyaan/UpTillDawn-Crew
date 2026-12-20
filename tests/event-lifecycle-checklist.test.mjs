@@ -118,3 +118,33 @@ test('an entirely complete archived event has no remaining prompt, while indeter
  assert.equal(unknown.next,'openingLists')
  assert.equal(unknown.done,unknown.total-1)
 })
+
+test('closing checklist distinguishes incomplete evidence, open work, missing coverage and verified completion',()=>{
+ const s=snapshot()
+ s.event.ended=true
+ s.staffing={workplaces:2,responsibles:2}
+ s.checklists.closingTotal=2
+ s.checklists.closingCompleted=2
+ const opening={missingOpeningChecklists:[]}
+ const complete=(data)=>({data,count:data.length,error:null})
+ const posts=complete([{id:'bar'},{id:'entrance'}])
+ const lists=complete([{id:'bar-close',workplace_id:'bar',status:'completed'},{id:'entrance-close',workplace_id:'entrance',status:'completed'}])
+ for(const [name,workplaces,checklists,expected] of [
+  ['no explicit workplace lookup acknowledgement',{data:posts.data,count:2},lists,null],
+  ['no explicit checklist lookup acknowledgement',posts,{data:lists.data,count:2},null],
+  ['non-authoritative status flag from a proxy',posts,{...lists,error:false},null],
+  ['unavailable workplace lookup',{data:null,count:null,error:{code:'timeout'}},lists,null],
+  ['rows returned but count was lost',posts,{...lists,count:null},null],
+  ['stale report expected one fewer active workplace',complete([{id:'bar'}]),lists,null],
+  ['one inactive workplace cannot count toward active coverage',posts,complete([lists.data[0],{...lists.data[1],workplace_id:'old-entrance'}]),false],
+  ['workspace got two confirmations and another none',posts,complete([lists.data[0],{...lists.data[1],workplace_id:'bar'}]),false],
+  ['confirmed different status disagrees with snapshot',posts,complete([lists.data[0],{...lists.data[1],status:'open'}]),null],
+  ['confirmed completion covers both currently active workplaces',posts,lists,true],
+ ]){
+  const confirmed=closingChecklistEvidence(workplaces,checklists,s)
+  assert.equal(confirmed,expected,name)
+  const progress=lifecycleProgress(automaticEventSteps(s,opening,confirmed),{artistRider:{state:'complete'}})
+  assert.equal(progress.entries.find(x=>x.id==='closingLists').state,expected===null?'unknown':expected?'complete':'open',name)
+  assert.equal(progress.entries.find(x=>x.id==='artistRider').state,'complete',name)
+ }
+})

@@ -478,3 +478,58 @@ test('leaving during the classified promotion assignment write never confirms a 
   assert.deepEqual(attempts,[{p_assignment:assignment,p_scope:portal_scope}])
  }
 })
+
+test('campaign staff begin only an eligible promotion task and never refresh on an unconfirmed start',async()=>{
+ const action=memberSource+'changePromotionTaskStatus'
+ const live={id:assignment,status:'NOT STARTED',confirmed_at:null,portal_scope:'promotion'}
+ for(const [row,intent,restriction,ack,status,write] of [
+  [live,'IN PROGRESS',{data:false,error:null},{data:assignment,error:null},200,true],
+  [{...live,status:'IN PROGRESS'},'IN PROGRESS',{data:false,error:null},{data:assignment,error:null},200,true],
+  [{...live,status:'IN PROGRESS',confirmed_at:'2028-07-14T18:00:00Z'},'IN PROGRESS',{data:false,error:null},null,422,false],
+  [{...live,status:'COMPLETED'},'IN PROGRESS',{data:false,error:null},null,422,false],
+  [live,'COMPLETED',{data:false,error:null},null,422,false],
+  [live,'IN PROGRESS',{data:true,error:null},null,422,false],
+  [live,'IN PROGRESS',{data:'false',error:null},null,503,false],
+  [live,'IN PROGRESS',{data:false,error:{code:'503'}},null,503,false],
+  [live,'IN PROGRESS',{data:false,error:null},{data:task,error:null},422,true],
+  [live,'IN PROGRESS',{data:false,error:null},{data:assignment},422,true],
+  [live,'IN PROGRESS',{data:false,error:null},{data:null,error:{code:'22023'}},422,true],
+ ]){
+  const starts=[],reads=[]
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:person}},error:null})},
+   rpc(name,args){
+    if(name==='upt_current_session_context')return Promise.resolve({data:[{
+     id:person,role:'staff',effective_role:'staff',approved:true,account_blocked:false,is_owner:false,
+    }],error:null})
+    if(name==='upt_my_portal_assignments')return Promise.resolve({data:[{
+     portal:'promotion',role:'promoter',approved:true,revoked_at:null,
+    }],error:null})
+    if(name==='upt_promotion_is_blocked')return Promise.resolve(restriction)
+    assert.equal(name,'upt_start_promotion_task')
+    starts.push(args)
+    return {
+     retry(enabled){assert.equal(enabled,false);return this},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve(ack)},
+    }
+   },
+   from(table){
+    assert.equal(table,'task_assignments')
+    const filters=[]
+    const query={
+     select:()=>query,
+     eq(k,v){filters.push([k,v]);return query},
+     maybeSingle:async()=>{reads.push(filters);return {data:row,error:null}},
+    }
+    return query
+   },
+  }
+  const response=await finalOperationsActionResponse(request(action,{assignment_id:assignment,status:intent}),db,action)
+  assert.equal(response.status,status,JSON.stringify([row,intent,restriction,ack]))
+  const result=await response.json()
+  assert.equal(result.refresh,status===200?true:undefined)
+  if(status===503)assert.equal(result.code,'promotion_task_read_unconfirmed')
+  assert.deepEqual(starts,write?[{p_assignment:assignment}]:[])
+  assert.deepEqual(reads,restriction.data===false&&restriction.error===null?[[['id',assignment],['user_id',person]]]:[])
+ }
+})

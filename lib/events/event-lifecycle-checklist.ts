@@ -108,7 +108,7 @@ const validCount=(count:unknown):count is number=>typeof count==='number'&&Numbe
 export function closingChecklistEvidence(
  posts:CheckSource<ClosingPost>,lists:CheckSource<ClosingRecord>,snapshot:Readiness,
 ):boolean|null{
- if(posts.error||lists.error||!Array.isArray(posts.data)||!Array.isArray(lists.data)||
+ if(posts.error!==null||lists.error!==null||!Array.isArray(posts.data)||!Array.isArray(lists.data)||
     !validCount(posts.count)||posts.count!==posts.data.length||posts.count!==snapshot.staffing.workplaces||
     !validCount(lists.count)||lists.count!==lists.data.length||lists.count!==snapshot.checklists.closingTotal||
     lists.data.some(x=>!x||!x.id||!x.workplace_id||!['open','completed'].includes(x.status))||

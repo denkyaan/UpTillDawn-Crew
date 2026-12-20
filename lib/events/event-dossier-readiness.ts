@@ -72,7 +72,7 @@ export function mayRetryEventDossier(error:{code?:string;message?:string}):boole
 
 /** Never translate a failed or silently truncated signed read into a count. */
 export function completeEventReportRows<T>(result:{data:readonly T[]|null;count:number|null;error:unknown}):readonly T[]|null{
- if(result.error||!Array.isArray(result.data)||result.count!==result.data.length)return null
+ if(result.error!==null||!Array.isArray(result.data)||result.count!==result.data.length)return null
  return result.data
 }
 

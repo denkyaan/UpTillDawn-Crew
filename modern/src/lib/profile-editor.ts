@@ -53,10 +53,22 @@ export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:
   if(photo){
    const extension=photo.type==="image/png"?"png":photo.type==="image/webp"?"webp":"jpg"
    uploadedPath=uid+"/"+crypto.randomUUID()+"."+extension
-   const {error}=await db.storage.from("profile-photos").upload(uploadedPath,photo,{
-    contentType:photo.type,upsert:false
-   })
-   if(error)throw new Error("photo_upload_failed")
+   const target=uploadedPath
+   const bucket=db.storage.from("profile-photos")
+   const uploading=bucket.upload(target,photo,{contentType:photo.type,upsert:false})
+   let outcome:Awaited<typeof uploading>
+   try{
+    outcome=await withRequestDeadline(12_000,()=>uploading)
+   }catch{
+    // Storage uploads don't accept AbortSignal in this SDK. Release the
+    // form now and clean the unique unreferenced path if the upload settles.
+    uploadedPath=null
+    const discard=()=>withRequestDeadline(3000,()=>bucket.remove([target])).catch(()=>{})
+    void uploading.then(discard,discard)
+    throw new Error("photo_upload_failed")
+   }
+   if(outcome.error!==null||outcome.data?.path!==target||outcome.data.fullPath!=="profile-photos/"+target||
+      typeof outcome.data.id!=="string"||!outcome.data.id.trim())throw new Error("photo_upload_failed")
   }
   profileRpcStarted=true
   const {error}=await withRequestDeadline(7000,signal=>db.rpc("upt_update_own_profile",{
@@ -94,7 +106,8 @@ export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:
   // may have committed the new profile/photo before the network broke. Never
   // delete a photo once a profile RPC was ATTEMPTED, even if it reports an error.
   if(uploadedPath&&!profileRpcStarted){
-   await db.storage.from("profile-photos").remove([uploadedPath]).catch(()=>{})
+   const target=uploadedPath
+   await withRequestDeadline(3000,()=>db.storage.from("profile-photos").remove([target])).catch(()=>{})
   }
   if(profileCommitted)throw new Error("profile_partially_saved")
   if(profileRpcStarted)throw new Error("profile_write_uncertain")

@@ -138,3 +138,23 @@ test('artist event workspace preserves a normal direct-entry/edit/back workflow 
  form.append(eventArtistContextField,event)
  assert.throws(()=>eventArtistFormEvent(form),{message:'Invalid artist workspace'})
 })
+
+test('event dossier keeps partial attendance and alert reads unknown, then displays a confirmed empty or nonempty result',()=>{
+ const event='fixture-event'
+ const id='crew-shift',crew={id,event_id:event,user_id:'crew-member',started_at:'2026-03-29T08:00:00Z',ended_at:'2026-03-29T08:45:00Z'}
+ for(const row of [
+  {data:[],count:0},
+  {data:[crew],count:1},
+  {data:[crew],count:1,error:false},
+  {data:[crew],count:1,error:''},
+  {data:[crew],count:1,error:{code:'PGRST000'}},
+  {data:[crew],count:2,error:null},
+ ]){
+  assert.equal(exactPlannedCrewCount(row,event),null)
+  assert.equal(exactWorkedCrewSummary(row,event),null)
+  assert.equal(exactOperationalAlerts(row,event),null)
+ }
+ assert.equal(exactPlannedCrewCount({data:[],count:0,error:null},event),0)
+ assert.deepEqual(exactWorkedCrewSummary({data:[crew],count:1,error:null},event),{attendedCrew:1,grossMinutes:45,hasOpenSession:false})
+ assert.deepEqual(exactOperationalAlerts({data:[],count:0,error:null},event),[])
+})

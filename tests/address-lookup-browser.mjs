@@ -269,7 +269,13 @@ try{
    // Use a paused browser clock so a previous-language result cannot disappear
    // just because the next network debounce happened during the assertion.
    const nextLang=lang==="en"?"nl":"en"
-   for(const [form,input,area] of [[event,place,"event"],[profile,profileAddress,"profile"],[billing,billingAddress,"billing"],[driver,driverInput,"driver"],[template,templateInput,"template"]]){
+   for(const [form,input,area] of [
+    [event,event.locator('[data-qa-control="event-place-venue"]'),"event"],
+    [profile,profile.locator('input[name="address"]'),"profile"],
+    [billing,billing.locator('input[name="address_lookup"]'),"billing"],
+    [driver,driverInput,"driver"],
+    [template,template.locator('[data-qa-control="event-place-address"]'),"template"],
+   ]){
     const query="Language switch "+area+" "+lang+" "+mobile
     await input.fill(query)
     await page.clock.runFor(350)
