@@ -383,7 +383,7 @@ export async function demoteResponsibleToStaff(fd:FormData){
 export async function createShift(fd:FormData){
  const {s}=await adminClient()
  const [start,end]=dates(fd,'start','end')
- const {error}=await s.rpc('upt_create_shift',{
+ const args={
   p_workplace:uuid.parse(fd.get('workplace_id')),
   p_user:uuid.parse(fd.get('user_id')),
   p_role_name:text.parse(fd.get('role_name')||'Personeel'),
@@ -391,21 +391,27 @@ export async function createShift(fd:FormData){
   p_end:end,
   p_overlap_allowed:fd.get('overlap_allowed')==='on',
   p_shift_kind:z.enum(['event','setup','breakdown']).parse(fd.get('shift_kind')||'event'),
- })
- shiftMutationCheck(error);await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations')
+ }
+ const result=await confirmShiftPlan(()=>s.rpc('upt_create_shift',args),'created')
+ if(!result.confirmed)return {code:workplaceCapacityError(result.error)?'workplace_capacity_exceeded':'action_failed'}
+ await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations')
+ return {saved:true} as const
 }
 export async function updateShift(fd:FormData){
  const {s}=await adminClient()
  const [start,end]=dates(fd,'start','end')
- const {error}=await s.rpc('upt_update_shift',{
+ const args={
   p_shift:uuid.parse(fd.get('shift_id')),
   p_role_name:text.parse(fd.get('role_name')||'Personeel'),
   p_start:start,
   p_end:end,
   p_overlap_allowed:fd.get('overlap_allowed')==='on',
   p_shift_kind:z.enum(['event','setup','breakdown']).parse(fd.get('shift_kind')||'event'),
- })
- shiftMutationCheck(error);await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations')
+ }
+ const result=await confirmShiftPlan(()=>s.rpc('upt_update_shift',args),'void')
+ if(!result.confirmed)return {code:workplaceCapacityError(result.error)?'workplace_capacity_exceeded':'action_failed'}
+ await revalidatePath('/shifts');await revalidatePath('/workplaces');await revalidatePath('/operations')
+ return {saved:true} as const
 }
 export async function confirmShift(fd:FormData){
  const {s}=await approvedClient()

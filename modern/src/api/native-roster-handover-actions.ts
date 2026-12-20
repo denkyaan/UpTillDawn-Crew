@@ -1,3 +1,4 @@
+import {confirmShiftPlan,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse} from "../../../lib/crew/shift-change-request-receipt.ts"
 import {confirmHandoverWrite,handoverUnconfirmedResponse} from '../../../lib/operations/handover-save-receipt.ts'
 import {confirmEmergencySave,EmergencySaveUnconfirmed,emergencySaveUnconfirmedResponse} from '../../../lib/events/emergency-save-confirmation.ts'
 // Fifth extracted original server-action wave: scheduling, attendance
@@ -198,10 +199,17 @@ export async function nativeRosterActionResponse(
    const result=await confirmHandoverWrite(cmd.rpc==="upt_save_shift_handover"?"save":"accept",once,{signal:request.signal})
    if(result==="unconfirmed")return handoverUnconfirmedResponse(request)
    if(result==="rejected")return fail(422,"action_failed")
+  }else if(cmd.rpc==="upt_create_shift"||cmd.rpc==="upt_update_shift"){
+   const receipt=await confirmShiftPlan(()=>db.rpc(cmd.rpc,cmd.args),cmd.rpc==="upt_create_shift"?"created":"void",request.signal)
+   if(!receipt.confirmed)return capacityActionFailure(receipt.error)??fail(422,"action_failed")
+   return Response.json({value:encode({saved:true},new FormData()),refresh:true},{headers:noStore})
   }else{
    const {error}=await db.rpc(cmd.rpc,cmd.args)
-   if(error)return ((cmd.rpc==="upt_create_shift"||cmd.rpc==="upt_update_shift")?capacityActionFailure(error):null)??fail(422,"action_failed")
+   if(error)return fail(422,"action_failed")
   }
   return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
- }catch(error){return error instanceof EmergencySaveUnconfirmed?emergencySaveUnconfirmedResponse(request):fail(422,"action_failed")}
+ }catch(error){
+  if(error instanceof ShiftPlanUnconfirmed)return shiftPlanUnconfirmedResponse(request)
+  return error instanceof EmergencySaveUnconfirmed?emergencySaveUnconfirmedResponse(request):fail(422,"action_failed")
+ }
 }

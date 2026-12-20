@@ -63,8 +63,8 @@ function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead
     const pending=Promise.resolve({error,data})
     return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
    }
-   if(name==='upt_assign_available_crew_shift'){
-    const data=confirmationData===undefined?(error?null:uuid(70)):confirmationData
+   if(['upt_assign_available_crew_shift','upt_create_shift','upt_update_shift'].includes(name)){
+    const data=confirmationData===undefined?(error||name==='upt_update_shift'?null:uuid(70)):confirmationData
     return Object.assign(Promise.resolve({error,data}),{
      retry(value){assert.equal(value,false);return this},
      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
@@ -341,6 +341,30 @@ test('Next shift planning uses the intended signed command and preserves overlap
   await actions[method](form({...rosterForm,shift_kind:'setup',overlap_allowed:'on',...(method==='cancelShift'?{reason:' '}: {})}))
   assert.deepEqual(calls,[[rpc,args]],method)
   assert.deepEqual(state.effects,routes,method)
+ }
+})
+test('Next create and edit shift distinguish valid receipts, uncertainty, and capacity', async()=>{
+ const fd=form(rosterForm)
+ for(const [method,rpc,receipt,invalid] of [
+  ['createShift','upt_create_shift',shiftId,[null,'','00000000-0000-0000-0000-000000000000',{id:shiftId}]],
+  ['updateShift','upt_update_shift',null,[shiftId,{},false]],
+ ]){
+  const confirmed=setup({role:'admin',confirmationData:receipt})
+  assert.deepEqual(await actions[method](fd),{saved:true})
+  assert.equal(confirmed.length,1)
+  assert.deepEqual(state.effects,shiftRoutes)
+  for(const confirmationData of invalid){
+   const unknown=setup({role:'admin',confirmationData})
+   await assert.rejects(actions[method](fd),{cause:'shift_plan_unconfirmed'})
+   assert.deepEqual(unknown.map(call=>call[0]),[rpc])
+   assert.deepEqual(state.effects,[])
+  }
+  for(const [message,code] of [['Maximumbezetting van deze werkplek wordt overschreden.','workplace_capacity_exceeded'],['Private fixture detail','action_failed']]){
+   const rejected=setup({role:'admin',error:{code:'P0001',message}})
+   assert.deepEqual(await actions[method](fd),{code})
+   assert.deepEqual(rejected.map(call=>call[0]),[rpc])
+   assert.deepEqual(state.effects,[])
+  }
  }
 })
 test('Next available crew assignment refreshes only after an authoritative new shift receipt',async()=>{

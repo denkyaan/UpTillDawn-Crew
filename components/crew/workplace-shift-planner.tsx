@@ -8,6 +8,13 @@ import {assignAvailableCrewShift,cancelShift,confirmShift,declineShift,reassignS
 import { OwnShiftChangeControls, type ShiftReplacementCandidate, type ShiftSwapCandidate } from '@/components/crew/shift-change-controls'
 import {DriverTransportForm} from '@/components/crew/driver-transport-form'
 
+const editShiftCopy={
+ nl:['DIENST OPSLAAN','Dienst opgeslagen.','De dienst is niet gewijzigd. Controleer de uren en overlap.'],
+ fr:['ENREGISTRER LE SERVICE','Service enregistré.','Le service n’a pas été modifié. Vérifiez les heures et les chevauchements.'],
+ en:['SAVE SHIFT','Shift saved.','The shift was not changed. Check its times and overlaps.'],
+ de:['SCHICHT SPEICHERN','Schicht gespeichert.','Die Schicht wurde nicht geändert. Prüfe Zeiten und Überschneidungen.'],
+} as const
+
 export type WorkplacePlannerPerson={
  id:string
  fullName:string
@@ -190,7 +197,9 @@ export function WorkplaceShiftPlanner({
 
     {canManageShifts&&shift.status!=='cancelled'&&<details className="mt-3 rounded-lg border p-3">
      <summary className="cursor-pointer text-sm font-semibold">Dienst bewerken</summary>
-     <form action={updateShift} className="mt-3 grid gap-2 md:grid-cols-2">
+     <ConfirmedWriteForm createAction={updateShift} keepValues timeoutMs={15_000}
+      messages={{...shiftPlanCopy(locale),saved:editShiftCopy[locale][1],errors:{...shiftPlanCopy(locale).errors,action_failed:editShiftCopy[locale][2]}}}
+      submitLabel={editShiftCopy[locale][0]} submitClassName="rounded-lg border p-3 font-bold" className="mt-3 grid gap-2 md:grid-cols-2">
       <input type="hidden" name="shift_id" value={shift.id}/>
       {/bar|toog/i.test(workplaceName)
        ? <select name="role_name" required defaultValue={shift.roleName} className="rounded-lg border bg-background p-3">
@@ -206,8 +215,7 @@ export function WorkplaceShiftPlanner({
       <DateInput name="start" initial={shift.scheduledStart}/>
       <DateInput name="end" initial={shift.scheduledEnd}/>
       <label className="flex items-center gap-2"><input type="checkbox" name="overlap_allowed" defaultChecked={shift.overlapAllowed}/> Overlap toestaan</label>
-      <button className="rounded-lg border p-3 font-bold">DIENST OPSLAAN</button>
-     </form>
+     </ConfirmedWriteForm>
      {!availabilityUnavailable&&people.some(person=>person.id!==shift.userId)&&<div className="mt-3 border-t pt-3">
       <p className="text-sm font-semibold">Personeelslid herplannen</p>
       <form action={reassignShift} className="mt-2 grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">

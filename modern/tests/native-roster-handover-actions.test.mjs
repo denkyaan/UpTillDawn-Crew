@@ -39,7 +39,7 @@ function post(key,fields={},options={}){
   },body
  })
 }
-function fixture({signed=true,approved=true,blocked=false,admin=true,role="responsible_lead",effectiveRole=role,error=null,emergencyReceipt={data:null,error},saveReceipt={data:handover,error},acceptReceipt={data:null,error}}={}){
+function fixture({signed=true,approved=true,blocked=false,admin=true,role="responsible_lead",effectiveRole=role,error=null,emergencyReceipt={data:null,error},saveReceipt={data:handover,error},acceptReceipt={data:null,error},createReceipt={data:shift,error},updateReceipt={data:null,error}}={}){
  const calls=[]
  const db={
   auth:{getUser:async()=>({data:{user:signed?{id:user}:null},error:null})},
@@ -52,6 +52,8 @@ function fixture({signed=true,approved=true,blocked=false,admin=true,role="respo
    if(name==="upt_upsert_event_emergency_information")return emergencyReceipt
    if(name==="upt_save_shift_handover")return saveReceipt
    if(name==="upt_accept_shift_handover")return acceptReceipt
+   if(name==="upt_create_shift")return createReceipt
+   if(name==="upt_update_shift")return updateReceipt
    return {data:null,error}
   }
  }
@@ -97,7 +99,7 @@ test("three admin, two responsible and two approved-member paths enforce separat
   assert.equal(response.headers.get("cache-control"),"private, no-store")
   const result=await response.json()
   assert.equal(result.refresh,true,name)
-  assert.deepEqual(decode(result.value,new FormData()),name==="setEventAvailability"?{saved:true}:undefined,name)
+  assert.deepEqual(decode(result.value,new FormData()),["setEventAvailability","createShift","updateShift"].includes(name)?{saved:true}:undefined,name)
   assert.deepEqual(f.calls,kind==="admin"?[
    ["upt_is_approved",undefined],["upt_is_admin",{uid:user}],[rpc,args]
   ]:kind==="responsible"?[
@@ -186,6 +188,28 @@ test('Main shift creation and editing expose capacity conflicts, not internal da
    {code:'workplace_capacity_exceeded',error:message})
   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
  }
+})
+
+test("Main create and edit shift reject uncertain receipts in each locale without a second write",async()=>{
+ const labels=[]
+ for(const locale of ['nl','fr','en','de']){
+  for(const [name,fields,rpc] of cases.filter(([name])=>['createShift','updateShift'].includes(name))){
+   const key=id(name),invalid=name==='createShift'?[null,undefined,'00000000-0000-0000-0000-000000000000',{id:shift}]:[false,undefined,{id:shift}]
+   for(const data of invalid){
+    const fixtureKey=name==='createShift'?'createReceipt':'updateReceipt'
+    const f=fixture({[fixtureKey]:{data,error:null}})
+    const response=await nativeRosterActionResponse(post(key,fields,{locale}),f.db,key)
+    assert.equal(response.status,409)
+    const result=await response.json()
+    assert.equal(result.code,'shift_plan_unconfirmed')
+    assert.equal(result.refresh,undefined)
+    assert.ok(result.error.length>10)
+    if(name==='createShift'&&data===null)labels.push(result.error)
+    assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+   }
+  }
+ }
+ assert.equal(new Set(labels).size,4)
 })
 
 test("Main emergency save reports an unknown result in all languages without replay",async()=>{
