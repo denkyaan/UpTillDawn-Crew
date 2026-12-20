@@ -35,6 +35,7 @@ const origin='https://fixture.invalid',path='/api/administration/assistant/booki
 const preserved='[2035-07-12T13:00:00Z] [reply_received] ['+actor+'] Synthetic historical log'
 const prior='Initial editable text\n'+preserved
 const booking={id:bookingId,artist_name:'Synthetic attendee',status:'negotiating',internal_notes:prior}
+const historyRow={id:key(4),booking_id:bookingId,actor_id:actor,changed_at:'2035-07-12T13:00:00Z',previous_length:11,new_length:20}
 function fixture({row=booking,readError=null,auditError=null,writeError=null,updated=true,intercept,malformed}={}){
  const reads=[],changes=[]
  const db={from(table){
@@ -62,7 +63,7 @@ function fixture({row=booking,readError=null,auditError=null,writeError=null,upd
    limit(n){
     q.then=(ok,bad)=>{
      reads.push({table,fields,filters,ordered,n})
-     return Promise.resolve({data:[{id:key(4),booking_id:bookingId}],error:auditError}).then(ok,bad)
+     return Promise.resolve({data:[historyRow],error:auditError}).then(ok,bad)
     }
     return q
    },
@@ -83,8 +84,8 @@ test('booking-note read keeps audit history scoped and never presents unavailabl
   const f=fixture({auditError})
   const res=await nativeBookingNotesGet(f.db,new Request(origin+path+'?bookingId='+bookingId))
   assert.equal(res.status,200)
-  assert.deepEqual(await res.json(),{booking,audit:auditError?null:[{id:key(4),booking_id:bookingId}]})
-  assert.deepEqual(f.reads[1],{table:'admin_artist_booking_note_audit',fields:'*',filters:[['booking_id','eq',bookingId]],ordered:[['changed_at',{ascending:false}]],n:10})
+  assert.deepEqual(await res.json(),{booking,audit:auditError?null:[historyRow]})
+  assert.deepEqual(f.reads[1],{table:'admin_artist_booking_note_audit',fields:'id,booking_id,actor_id,changed_at,previous_length,new_length',filters:[['booking_id','eq',bookingId]],ordered:[['changed_at',{ascending:false}]],n:10})
   assert.deepEqual(f.changes,[])
  }
  for(const [options,status] of [[{row:null},404],[{readError:{code:'503'}},500]]){
