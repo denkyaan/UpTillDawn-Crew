@@ -43,7 +43,7 @@ export class ChecklistCreationUnconfirmed extends Error{
 export async function requireChecklistCreation(write:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>,parent?:AbortSignal){
  try{
   const {data,error}=await withRequestDeadline(8000,write,parent)
-  if(!error&&typeof data==='string'&&uuid.test(data)&&data!=='00000000-0000-0000-0000-000000000000')return data
+  if(error===null&&typeof data==='string'&&uuid.test(data)&&data!=='00000000-0000-0000-0000-000000000000')return data
   if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejected.has(error.code))return null
  }catch{/* A transport failure is not an authoritative rejection. */}
  throw new ChecklistCreationUnconfirmed()

@@ -70,7 +70,7 @@ test('original checklist actions accept exact-type successful UUID receipts and 
 })
 test('original checklist actions never request a second write or refresh on an unknown receipt',async t=>{
  for(const [operation] of operations){
-  for(const receipt of [ok(null),ok({id:created}),new Error('Temporary failure')]){
+  for(const receipt of [ok(null),ok({id:created}),{data:created},{data:created,error:false},new Error('Temporary failure')]){
    const f=fixture(t,receipt)
    await assert.rejects(operation(form()),{name:'ChecklistCreationUnconfirmed'})
    assert.equal(f.writes.length,1)

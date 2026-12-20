@@ -184,7 +184,7 @@ export async function nativeInventoryActionResponse(
    return once.abortSignal?.(signal)??once
   }
   if(command.rpc==="upt_apply_operational_checklist_template"||command.rpc==="upt_add_operational_checklist_item"){
-   const saved=await requireChecklistCreation(()=>db.rpc(command.rpc,command.args))
+   const saved=await requireChecklistCreation(write,request.signal)
    if(!saved)return failure(422,"action_failed")
   }else if(command.rpc==="upt_close_operational_checklist"||command.rpc==="upt_reopen_operational_checklist"){
    const saved=await confirmChecklistLifecycle(write,{signal:request.signal})

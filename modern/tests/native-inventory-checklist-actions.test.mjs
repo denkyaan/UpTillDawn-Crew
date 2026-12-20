@@ -266,3 +266,37 @@ test('a disconnected stock correction aborts its write and never publishes a lat
  release({data:null,error:null})
  assert.equal((await response.json()).refresh,undefined)
 })
+
+test('creating a checklist item or applying a template aborts without accepting an unconfirmed save',async()=>{
+ for(const [name,fields,rpc] of cases.filter(([key])=>['applyOperationalChecklistTemplate','addOperationalChecklistItem'].includes(key))){
+  const target=id(name),f=fixture(),controller=new AbortController()
+  const started=Promise.withResolvers(),pendingWrite=Promise.withResolvers()
+  let calls=0,mode='missing-error',transportSignal
+  const db={...f.db,rpc(label,values){
+   if(label!==rpc)return f.db.rpc(label,values)
+   calls++
+   const q={retry(enabled){assert.equal(enabled,false);return q},abortSignal(signal){transportSignal=signal;return q},
+    then(resolve,reject){
+     if(mode==='missing-error')return Promise.resolve({data:checklist}).then(resolve,reject)
+     started.resolve(transportSignal)
+     return pendingWrite.promise.then(resolve,reject)
+    }}
+   return q
+  }}
+  const unconfirmed=await nativeInventoryActionResponse(requestPost(target,fields),db,target)
+  assert.equal(unconfirmed.status,409)
+  assert.equal((await unconfirmed.json()).code,'checklist_creation_unconfirmed')
+  assert.equal(calls,1)
+  mode='delayed'
+  const response=nativeInventoryActionResponse(requestPost(target,fields,{signal:controller.signal}),db,target)
+  const signal=await started.promise
+  assert.ok(signal instanceof AbortSignal)
+  controller.abort()
+  const cancelled=await response
+  assert.equal(cancelled.status,409)
+  assert.equal((await cancelled.json()).code,'checklist_creation_unconfirmed')
+  assert.equal(signal.aborted,true)
+  pendingWrite.resolve({data:checklist,error:null})
+  assert.equal(calls,2,'each attempted operation dispatches once')
+ }
+})
