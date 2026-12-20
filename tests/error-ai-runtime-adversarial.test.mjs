@@ -46,10 +46,11 @@ function fixture(message='Unexpected error',options={}){
  const client={
   rpc(name,parameters){return {retry(enabled){retryPolicy.push([name,enabled]);return this},abortSignal:signal=>wait(signal,name==='upt_claim_error_report_ai'?'claim':'finish',async()=>{
    calls.push({name,parameters})
-   if(name==='upt_claim_error_report_ai')return {data:options.started===false?null:attempt,error:null}
+   if(name==='upt_claim_error_report_ai')return {data:options.started===false?null:attempt,
+    ...(options.missingError==='claim'?{}:{error:null})}
    if(name==='upt_finish_error_report_ai_attempt'){
     if(options.finishThrows)throw Error('synthetic finish reply lost after commit')
-    return {data:options.finalized!==false,error:null}
+    return {data:options.finalized!==false,...(options.missingError==='finish'?{}:{error:null})}
    }
    throw Error('Unexpected RPC: '+name)
   })}},
@@ -62,7 +63,7 @@ function fixture(message='Unexpected error',options={}){
      if(options.throwRead)throw Error('synthetic read interruption')
      return {
       data:options.loadError?null:options.wrongReport?{...report,id:attempt}:report,
-      error:options.loadError?{code:'PGRST116'}:null,
+      ...(options.missingError==='read'?{}:{error:options.loadError?{code:'PGRST116'}:null}),
      }
     })}
   },
@@ -386,3 +387,24 @@ for(const [runtime,pipeline] of [['Original',processErrorReport],['Main Worker',
   assert.equal(finalized(f.calls)?.p_auto_action,'none')
  })
 }
+
+test('incomplete Error AI receipts never authorise diagnosis or confirm background storage',async()=>{
+ for(const process of [processErrorReport,nativeProcessErrorReport]){
+  for(const phase of ['claim','read','finish']){
+   diagnostic.length=0
+   const f=fixture('Synthetic unexpected exception',{missingError:phase})
+   let diagnoses=0
+   await process(f.client,f.report.id,{run:async()=>{diagnoses++;return model()}})
+   assert.equal(diagnoses,phase==='finish'?1:0)
+   assert.deepEqual(f.calls.map(x=>x.name),phase==='claim'?['upt_claim_error_report_ai']:
+    ['upt_claim_error_report_ai','upt_finish_error_report_ai_attempt'])
+   if(phase==='read'){
+    assert.equal(finalized(f.calls)?.p_status,'failed')
+    assert.equal(finalized(f.calls)?.p_category,'unknown')
+   }
+   assert.equal(diagnostic.some(([message])=>message.includes('diagnose geregistreerd')),false)
+   assert.ok(diagnostic.some(([message])=>message.includes(phase==='claim'?'claim niet bevestigd':
+    phase==='read'?'rapport lezen mislukt':'afronding niet bevestigd')))
+  }
+ }
+})

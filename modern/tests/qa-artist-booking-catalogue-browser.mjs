@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {observedBrowserBundleEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 const dbOrigin='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,dbOrigin,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -33,6 +34,8 @@ const server=createServer(async(req,res)=>{
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
+const evidence=observedBrowserBundleEvidence({root:resolve(import.meta.dirname,'../..'),dist,origin,
+ fixture:'artist-booking-catalogue-full-pagination'})
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -73,6 +76,7 @@ try{
     return r.fulfill({json,headers})
    })
    const p=await ctx.newPage();p.setDefaultTimeout(13_000)
+   await evidence?.start(p)
    const tap=target=>mobile?target.tap():target.click()
    for(const base of ['/portals/administration/modules/artists','/admin/management/artists']){
     adminMode=base.startsWith('/admin/')
@@ -114,7 +118,9 @@ try{
    assert.ok(reads.some(([key,offset,order])=>key==='events'&&offset===500&&order.includes('id.asc')))
    assert.ok(reads.some(([key,offset,order])=>key==='admin_counterparties'&&offset===500&&order.includes('id.asc')))
    assert.equal(writes,0)
+   await evidence?.finish(p)
    console.log('PASS older DJ events and agencies, fail-closed creation, retained existing agency',locale,mobile?'mobile':'desktop')
   }finally{await ctx.close()}
  }))
+ evidence?.write()
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

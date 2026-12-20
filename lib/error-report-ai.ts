@@ -119,7 +119,7 @@ async function finalizeFailure(client:CrewClient,reportId:string,attempt:string)
     p_maker_action:undefined,
     p_god_prompt:undefined,
   }).retry(false).abortSignal(signal))
-  if(error||(data!==true&&data!==false))throw new Error('ERROR_REPORT_FINALIZE_UNCONFIRMED')
+  if(error!==null||(data!==true&&data!==false))throw new Error('ERROR_REPORT_FINALIZE_UNCONFIRMED')
 }
 
 // Classify known transient failures immediately; no model roundtrip is needed.
@@ -173,7 +173,7 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
   let attempt:string
   try{
     const {data,error}=await boundedErrorAiStore(signal=>client.rpc('upt_claim_error_report_ai',{p_report:reportId}).retry(false).abortSignal(signal))
-    if(error)throw error
+    if(error!==null)throw new Error('ERROR_REPORT_CLAIM_UNCONFIRMED')
     if(!validErrorAiId(data))return
     attempt=data
   }catch{
@@ -188,7 +188,7 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
       .from('user_error_reports')
       .select('id,route,error_name,error_message,source,reported_count')
       .eq('id',reportId).retry(false).abortSignal(signal).single())
-    if(!error)report=errorAiClaimedReport(data,reportId)
+    if(error===null)report=errorAiClaimedReport(data,reportId)
   }catch{/* The acquired attempt still gets one explicit unresolved outcome. */}
 
   if(!report){
@@ -225,7 +225,7 @@ export async function processErrorReport(client:CrewClient,reportId:string,ai:Er
       p_maker_action:undefined,
       p_god_prompt:undefined,
     }).retry(false).abortSignal(signal))
-    if(error||(finalized!==true&&finalized!==false))throw new Error('ERROR_REPORT_FINALIZE_UNCONFIRMED')
+    if(error!==null||(finalized!==true&&finalized!==false))throw new Error('ERROR_REPORT_FINALIZE_UNCONFIRMED')
     if(finalized===false)return // The watchdog or a newer attempt owns this report now.
     console.info('[error-ai] diagnose geregistreerd, herstel nog niet bevestigd',{reportId,category:decision.category,severity:decision.severity})
   }catch{
