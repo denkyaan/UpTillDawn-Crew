@@ -452,6 +452,36 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
     }
    }
   }
+  // Unusual but ordinary spreadsheet exports should preserve the display value.
+  const formats=new ExcelJS.Workbook()
+  const formatted=formats.addWorksheet('Fictieve gasten')
+  formatted.addRow(['Naam','Plaatsen','Notitie','Backstage'])
+  formatted.addRow([{text:'Gast van organisatie',hyperlink:'https://fixture.invalid/contact'},null,
+   new Date('2026-03-01T00:00:00Z'),false])
+  formatted.addRow([' ',' ',' ',' '])
+  expectedFileName='formatted.xlsx';expectedMime=mime
+  const formatResult=await POST(request(await formats.xlsx.writeBuffer()))
+  assert.equal(formatResult.status,200)
+  assert.deepEqual(writes.at(-1).p_entries,[{name:'Gast van organisatie',type:'guest',spots:'1',
+   notes:'2026-03-01T00:00:00.000Z',drinks:'',hospitality_notes:'false'}])
+  const prior=writes.length
+  const withoutSheet=new ExcelJS.Workbook()
+  expectedFileName='no-sheet.xlsx'
+  const noSheet=await POST(request(await withoutSheet.xlsx.writeBuffer()))
+  assert.equal(noSheet.status,400)
+  assert.deepEqual(await noSheet.json(),{error:'Excelbestand bevat geen werkblad.'})
+  expectedFileName='large.csv';expectedMime='text/csv'
+  const fullList='Naam;Plaatsen\n'+Array.from({length:1001},(_,i)=>'Fixture gast '+(i+1)+';1').join('\n')
+  const overRows=await POST(request(fullList))
+  assert.equal(overRows.status,400)
+  assert.deepEqual(await overRows.json(),{error:'Maximaal 1000 regels per import.'})
+  const bytesOverLimit=await POST(request(Buffer.alloc(10_000_001,32)))
+  assert.equal(bytesOverLimit.status,400)
+  assert.deepEqual(await bytesOverLimit.json(),{error:'Bestand is groter dan 10 MB.'})
+  const multipartOverLimit=await POST(request(Buffer.alloc(10_300_000,32)))
+  assert.equal(multipartOverLimit.status,413)
+  assert.deepEqual(await multipartOverLimit.json(),{error:'Bestand is groter dan 10 MB.'})
+  assert.equal(writes.length,prior)
   const knownWrites=writes.length
   approved=false;validated=false
   assert.equal((await POST(request())).status,403)

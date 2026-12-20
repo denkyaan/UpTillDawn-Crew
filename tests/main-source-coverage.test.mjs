@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {execFileSync} from 'node:child_process'
-import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs'
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {isMainOwnedSource} from '../scripts/main-coverage-source-inventory.mjs'
@@ -90,6 +90,27 @@ test('checkout evidence detects edited tests and lockfiles but ignores only its 
  }finally{rmSync(checkout,{recursive:true,force:true})}
 })
 
+
+test('an exact coverage request on a dirty checkout refuses before creating output or starting a suite',()=>{
+ const nodeSupports=supportsCoverageRuntime(process.versions.node,execFileSync(process.execPath,['--help'],{encoding:'utf8'}))
+ if(!nodeSupports)return // Existing CI may use Node versions without the coverage switch.
+ const checkout=mkdtempSync(join(tmpdir(),'upt-coverage-exact-gate-'))
+ try{
+  const git=(...args)=>execFileSync('git',args,{cwd:checkout,stdio:'ignore'})
+  git('init','-q')
+  mkdirSync(join(checkout,'scripts'))
+  for(const name of ['main-source-coverage.mjs','main-coverage-source-inventory.mjs'])
+   copyFileSync(new URL('../scripts/'+name,import.meta.url),join(checkout,'scripts',name))
+  writeFileSync(join(checkout,'package-lock.json'),'{}')
+  git('add','.')
+  git('-c','user.name=Coverage Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Fixture')
+  writeFileSync(join(checkout,'package-lock.json'),'{"changed":true}')
+  assert.throws(()=>execFileSync(process.execPath,['scripts/main-source-coverage.mjs','--require-exact-tree','--out=proof'],{
+   cwd:checkout,stdio:['ignore','pipe','pipe'],
+  }),error=>error.status===1&&String(error.stderr).includes('no suites were started'))
+  assert.equal(existsSync(join(checkout,'proof')),false)
+ }finally{rmSync(checkout,{recursive:true,force:true})}
+})
 
 test('reports separate source-branch verdicts with explicit misses and no silent pooling',()=>{
  const branches=(path,...records)=>'SF:'+path+'\n'+records.map(r=>'BRDA:'+r).join('\n')+'\nend_of_record\n'

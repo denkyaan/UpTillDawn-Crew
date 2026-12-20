@@ -257,3 +257,85 @@ test('temporary bank write receipts, and known review/settlement rejections, sta
   }
  }
 })
+
+test('bank import distinguishes no selected CSV, too-large CSV, and a cancelled file read',async()=>{
+ const aborted=new AbortController()
+ aborted.abort()
+ const interrupted=new Request(csvReq(csv),{signal:aborted.signal})
+ const cases=[
+  [req({}),422,'invalid_file_or_size'],
+  [csvReq(''),422,'invalid_file_or_size'],
+  [csvReq('a'.repeat(1_000_001)),413,'file_too_large'],
+  [interrupted,503,'bank_file_unreadable'],
+ ]
+ for(const [request,status,error] of cases){
+  const f=fixture()
+  const response=await nativeBankStatementImport(f.db,request)
+  assert.equal(response.status,status)
+  assert.deepEqual(await response.json(),{error})
+  assert.deepEqual(f.calls,[])
+ }
+ const fresh=fixture()
+ const result=await nativeBankStatementImport(fresh.db,csvReq(csv))
+ assert.equal(result.status,200)
+ assert.equal(fresh.calls.length,1)
+})
+
+test('incomplete bank review or settlement JSON permits a fresh form but no accounting write',async()=>{
+ for(const [operation,invalidJson] of [
+  [nativeBankStatementReview,'invalid_request'],
+  [nativeProviderSettlementApprove,'invalid_request_or_size'],
+ ]){
+  const malformed=new Request(origin+'/fixture',{method:'POST',headers:{
+   Origin:origin,'Content-Type':'application/json',
+  },body:'{"statementId":'})
+  for(const [request,status,error] of [
+   [malformed,400,invalidJson],[req(null),422,'invalid_request'],[req([]),422,'invalid_request'],
+  ]){
+   const f=fixture()
+   const response=await operation(f.db,request)
+   assert.equal(response.status,status)
+   assert.deepEqual(await response.json(),{error})
+   assert.deepEqual(f.calls,[auth])
+   assert.deepEqual(f.reads,[])
+  }
+ }
+ const f=fixture()
+ const absent=await nativeBankStatementReview(f.db,req({action:'ignore',reason:'Fees with no matching invoice'}))
+ assert.equal(absent.status,422)
+ assert.deepEqual(await absent.json(),{error:'invalid_statement'})
+ assert.deepEqual(f.calls,[auth])
+})
+
+test('bank report transport errors, empty reads and already reconciled results are not a successful payout',async()=>{
+ const input={statementId:bank,transactionIds:[sale,refund],feeCents:125,note:'Review fixture deposit'}
+ for(const kind of ['bank-read-error','provider-read-error','missing-bank','missing-provider','already-settled']){
+  const f=fixture(kind==='missing-bank'?{statementRow:null}:kind==='missing-provider'?{providerRows:null}:
+   kind==='already-settled'?{error:{code:'23505'}}:{})
+  if(kind.endsWith('-read-error')){
+   const normal=f.db.from
+   f.db.from=table=>{
+    if(table===(kind==='bank-read-error'?'admin_bank_statement_transactions':'admin_provider_transactions')){
+     throw Error('Temporary synthetic database disconnect')
+    }
+    return normal(table)
+   }
+  }
+  const response=await nativeProviderSettlementApprove(f.db,req(input))
+  const duplicate=kind==='already-settled'
+  assert.equal(response.status,duplicate?409:503)
+  assert.deepEqual(await response.json(),{error:duplicate?'already_settled':'settlement_source_unavailable'})
+  assert.equal(f.calls.filter(([name])=>name==='upt_admin_settle_provider_bank_statement').length,duplicate?1:0)
+ }
+})
+
+test('a malformed review receipt retains the statement instead of reporting a completed match',async()=>{
+ const f=fixture()
+ const rpc=f.db.rpc
+ f.db.rpc=(name,args)=>name==='upt_admin_link_existing_bank_statement_payment'?
+  rpc(name,args).then(result=>({...result,data:{...result.data,paymentId:key(20)}})):rpc(name,args)
+ const response=await nativeBankStatementReview(f.db,req({statementId:bank,action:'link',paymentId:payment}))
+ assert.equal(response.status,503)
+ assert.deepEqual(await response.json(),{error:'unexpected_review_result'})
+ assert.deepEqual(f.calls,[auth,['upt_admin_link_existing_bank_statement_payment',{p_statement:bank,p_payment:payment}]])
+})

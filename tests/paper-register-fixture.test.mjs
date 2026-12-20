@@ -94,3 +94,34 @@ test('bounded mixed baskets never produce negative drink, food or voucher counts
  }
  assert.equal(together,240)
 })
+
+test('a paper count that became inconsistent and forms with zero or duplicate quantities never change inventory',()=>{
+ const initial=fresh()
+ const duplicate=redeem('duplicate',2,[{productId:'cola',quantity:1},{productId:'cola',quantity:1}])
+ for(const [state,op,station] of [
+  [{...initial,paperIssued:5,paperCollected:6},issue(),'tokens'],
+  [initial,issue('zero',0),'tokens'],
+  [initial,duplicate,'bar'],
+  [initial,redeem('no-paper',0),'bar'],
+  [{...initial,tokenPriceCents:0},issue(),'tokens'],
+  [{...initial,products:[...initial.products,initial.products[0]]},redeem(),'bar'],
+ ]){
+  assert.deepEqual(prep(state,op,station),{ok:false,reason:'invalid'})
+  assert.equal(state.operations.size,0)
+  assert.equal(state.paymentRefs.size,0)
+ }
+ assert.deepEqual(initial.products.map(product=>product.quantity),[8,6,5,4])
+})
+
+test('merch requires the exact rounded amount, preserves stock on mismatch and rejects out-of-range totals',()=>{
+ const initial=fresh()
+ assert.throws(()=>expectedTenderTotal(-1,'cash'),{message:'Invalid order total'})
+ const excessive={...initial,products:initial.products.map(p=>p.id==='shirt'?{...p,price:600_000_000}:p)}
+ const order={...merch('large',proof('payment',0)),lines:[{productId:'shirt',quantity:2}]}
+ assert.deepEqual(prep(excessive,order,'merch'),{ok:false,reason:'invalid'})
+ assert.deepEqual(prep(initial,merch('wrong',proof('payment',1999,'cash')),'merch'),{ok:false,reason:'payment_amount'})
+ assert.equal(initial.products.at(-1).quantity,4)
+ assert.equal(initial.operations.size,0)
+ const corrected=apply(initial,merch('wrong',proof('payment',2000,'cash')),'merch')
+ assert.equal(corrected.products.at(-1).quantity,3)
+})

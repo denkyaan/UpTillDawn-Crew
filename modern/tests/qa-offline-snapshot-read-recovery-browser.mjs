@@ -20,6 +20,7 @@ const server=createServer((req,res)=>{
   return res.end(asset)
  }
  res.setHeader('content-type','text/html')
+ if(req.url==='/?cache-lock=1')return res.end('<!doctype html><main></main>')
  res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>')
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
@@ -106,6 +107,36 @@ try{
     console.log('REPRO: missing remote response clears verified emergency contacts in Chromium IndexedDB')
     continue
    }
+   const holder=await context.newPage()
+   await holder.goto(origin+'/?cache-lock=1')
+   try{
+    await holder.evaluate(()=>new Promise((resolve,reject)=>{
+     const open=indexedDB.open('uptilldawn-offline-content',2)
+     open.onerror=()=>reject(open.error)
+     open.onsuccess=()=>{
+      const db=open.result, transaction=db.transaction('documents','readwrite')
+      const store=transaction.objectStore('documents')
+      window.releaseDocuments=()=>{transaction.abort();db.close()}
+      const keep=()=>{const req=store.get('held-doc');req.onsuccess=()=>{keep();resolve()}}
+      keep()
+     }
+    }))
+    await page.evaluate(()=>{
+     const get=IDBObjectStore.prototype.getAll
+     IDBObjectStore.prototype.getAll=function(...args){
+      const request=get.apply(this,args)
+      if(this.name==='documents'){window.fixtureReadStarted=true;IDBObjectStore.prototype.getAll=get}
+      return request
+     }
+     window.fixtureStalledDocumentRead=window.fixtureDocuments().then(()=>null,e=>e.name)
+    })
+    await page.waitForFunction(()=>window.fixtureReadStarted===true)
+    await page.clock.fastForward(2300)
+    assert.equal(await page.evaluate(()=>window.fixtureStalledDocumentRead),'TimeoutError')
+    await holder.evaluate(()=>window.releaseDocuments())
+   }finally{await holder.close()}
+   assert.deepEqual(await documents(),['existing'])
+   console.log('PASS real Chromium cached document survives a stalled IndexedDB transaction',mobile?'mobile':'desktop')
    assert.deepEqual(await cached(),baseline)
    assert.equal(await page.evaluate(user=>localStorage.getItem('upt-offline:last-success:'+user),actor),null)
    let count=16

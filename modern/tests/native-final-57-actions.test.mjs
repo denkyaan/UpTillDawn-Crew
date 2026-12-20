@@ -604,3 +604,65 @@ test('interrupted Administration notification writes abort without replay or pub
  reply.resolve({data:null,error:null})
  assert.equal(calls,1)
 })
+
+test('Driver manual scheduling validates each route input and confirms an exact corrected drop-off',async t=>{
+ t.mock.method(globalThis,'fetch',()=>{throw Error('Network forbidden in this manual planning fixture')})
+ const id=finalCrewActionIds.find(x=>x.endsWith('#createDriverTransportTask'))
+ const driverShift={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',
+  workplaces:{name:'Driver'},events:{}}
+ const fields={shift_id:subject,direction:'dropoff',passenger_name:'Fixture Passenger',passenger_phone:'0000',
+  address:'Fixture venue',scheduled_at:'2026-07-18T20:30',manual_travel_minutes:'1',manual_route_km:'0.01'}
+ const travelKeys=['manual_travel_minutes','manual_route_km']
+ for(const [minutes,km,shift] of [
+  [undefined,'0.01',driverShift],['1',undefined,driverShift],
+  ['0','0.01',driverShift],['1','0',driverShift],['1','2,5',driverShift],
+  ['1441','0.01',driverShift],['1','2000.01',driverShift],
+  ['1','0.01',{...driverShift,status:'cancelled'}],
+  ['1','0.01',{...driverShift,workplaces:{name:'Bar'}}],
+  ['1','0.01',{...driverShift,events:null}],
+ ]){
+  const submitted={...fields}
+  for(const [key,value] of travelKeys.map((key,i)=>[key,[minutes,km][i]])){
+   if(value===undefined)delete submitted[key]
+   else submitted[key]=value
+  }
+  const f=fixture({driverShift:shift})
+  const response=await finalCrewActionResponse(post(id,submitted),f.db,id)
+  assert.equal(response.status,422,JSON.stringify([minutes,km,shift.status,shift.workplaces.name]))
+  assert.ok(!f.calls.some(([kind,name])=>kind==='rpc'&&['upt_create_assigned_task','upt_set_driver_task_details'].includes(name)))
+ }
+ const f=fixture({driverShift})
+ const response=await finalCrewActionResponse(post(id,fields),f.db,id)
+ assert.equal(response.status,200)
+ assert.equal((await response.json()).refresh,true)
+ const create=f.calls.find(([,name])=>name==='upt_create_assigned_task')?.[2]
+ const details=f.calls.find(([,name])=>name==='upt_set_driver_task_details')?.[2]
+ assert.equal(create.p_title,'Afzetten · Fixture Passenger')
+ assert.equal(details.p_direction,'dropoff')
+ assert.equal(details.p_expected_km,0.01)
+ assert.equal(details.p_estimated_drive_minutes,1)
+ assert.equal(details.p_notify_at,'2026-07-18T18:14:00.000Z')
+ assert.equal(details.p_guestlist_entry,null)
+ assert.equal(globalThis.fetch.mock.callCount(),0)
+})
+
+test('task drafting waits for actual crew availability or a corrected selection',async()=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith('#createTask'))
+ const fields={event_id:event,title:'Stage opening',body:'Prepare venue'}
+ for(const kind of ['no-selection','members-unavailable','availability-unavailable','member-not-listed','not-available','confirmed']){
+  const f=fixture({taskCreate:()=>({data:subject,error:null})})
+  const db={...f.db,from(table){
+   if(!['event_members','event_availability'].includes(table))return f.db.from(table)
+   const unlisted=kind==='member-not-listed'&&table==='event_members'||kind==='not-available'&&table==='event_availability'
+   const error=kind==='members-unavailable'&&table==='event_members'||kind==='availability-unavailable'&&table==='event_availability'
+   const body={data:unlisted||error?null:[{user_id:actorId}],error:error?{message:'Fixture connection unavailable'}:null}
+   const q={select:()=>q,eq:()=>q,in:()=>q,then:(resolve,reject)=>Promise.resolve(body).then(resolve,reject)}
+   return q
+  }}
+  const response=await finalCrewActionResponse(post(id,kind==='no-selection'?fields:{...fields,user_id:actorId}),db,id)
+  const confirmed=kind==='confirmed'
+  assert.equal(response.status,confirmed?200:422,kind)
+  assert.equal(f.calls.filter(([,name])=>name==='upt_create_assigned_task').length,confirmed?1:0)
+  if(confirmed)assert.deepEqual(decode((await response.json()).value,new FormData()),{saved:true})
+ }
+})

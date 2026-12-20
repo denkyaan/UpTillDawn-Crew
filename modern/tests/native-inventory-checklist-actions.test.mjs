@@ -417,3 +417,51 @@ test("template and item controls reject repeated values and non-checkbox selecti
   assert.deepEqual(f.calls.filter(([method])=>method===rpc),[[rpc,args]])
  }
 })
+
+test('unset stock kind defaults to consumable and settlement approval does not invent an optional note',async()=>{
+ const f=fixture()
+ const stock=id('createInventoryItem')
+ const create=await nativeInventoryActionResponse(requestPost(stock,{
+  workplace_id:workplace,name:'  Cup sleeves  ',quantity:'12',
+ }),f.db,stock)
+ assert.equal(create.status,200)
+ assert.equal((await create.json()).refresh,true)
+ assert.deepEqual(f.calls.at(-1),['upt_create_inventory_item',{
+  p_workplace:workplace,p_name:'Cup sleeves',p_category:undefined,p_quantity:12,p_item_kind:'consumable',
+ }])
+ const decision=id('decideInventorySettlement')
+ for(const fields of [{request_id:request,decision:'rejected'},{request_id:request,decision:'rejected',note:'  no  '}]){
+  const reject=await nativeInventoryActionResponse(requestPost(decision,fields),f.db,decision)
+  assert.equal(reject.status,422)
+  assert.equal((await reject.json()).code,'inventory_decision_note')
+ }
+ assert.equal(f.calls.some(([name])=>name==='upt_decide_inventory_settlement'),false)
+ const approved=await nativeInventoryActionResponse(requestPost(decision,{
+  request_id:request,decision:'approved',note:'   ',
+ }),f.db,decision)
+ assert.equal(approved.status,200)
+ assert.equal((await approved.json()).refresh,true)
+ assert.deepEqual(f.calls.filter(([name])=>name==='upt_decide_inventory_settlement'),[
+  ['upt_decide_inventory_settlement',{p_request:request,p_decision:'approved'}],
+ ])
+})
+
+test('incomplete stock forms return an actionable response without performing the previous action',async()=>{
+ const inventory=id('restockInventoryItem'),f=fixture()
+ const headers={Origin:origin,'Sec-Fetch-Site':'same-origin'}
+ const build=(body,contentType)=>new Request(origin+'/api/migration/actions',{method:'POST',
+  headers:{...headers,...(contentType?{'Content-Type':contentType}:{})},body})
+ const lost=new FormData()
+ lost.set('_id',inventory)
+ for(const [req,status,code] of [
+  [build(),415,'invalid_content_type'],
+  [build('interrupted body','multipart/form-data; boundary=fixture'),413,'invalid_form'],
+  [requestPost(inventory,{item_id:item,quantity:'2',notes:'x'.repeat(65_536)}),413,'invalid_form'],
+  [build(lost),413,'invalid_arguments'],
+ ]){
+  const response=await nativeInventoryActionResponse(req,f.db,inventory)
+  assert.equal(response.status,status)
+  assert.equal((await response.json()).code,code)
+ }
+ assert.deepEqual(f.calls,[])
+})

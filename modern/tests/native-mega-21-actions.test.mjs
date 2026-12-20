@@ -1177,3 +1177,37 @@ test("Worker wage configuration rejects exponent, repeated controls and impossib
   if(expected!==null)assert.equal(writes[0][2].employer_cost_multiplier_bps,expected)
  }
 })
+
+test('stock receipt readback refuses an incomplete delivery and later confirms the whole selected delivery',async()=>{
+ const [name,fields,rpc]=people[4]
+ const rowRequest=inventoryBatchRowRequest(receiptRequest,workplace,task)
+ const exactLine={id:workplace,document_id:event}
+ const exactReceipt={request_id:rowRequest,line_id:workplace,item_id:task,quantity:2,received_by:user}
+ for(const [lines,receipts,code] of [
+  [[exactLine,exactLine],[exactReceipt],'unknown'],
+  [[exactLine],[exactReceipt,exactReceipt],'unknown'],
+  [[exactLine],[{...exactReceipt,quantity:1}],'unknown'],
+  [[exactLine],[{...exactReceipt,item_id:workplace}],'unknown'],
+  [[exactLine],[{...exactReceipt,line_id:event}],'unknown'],
+  [[exactLine],[null],'unknown'],
+  [[],[exactReceipt],'unknown'],
+  [[exactLine],null,'unknown'],
+  [[exactLine],[exactReceipt],null],
+ ]){
+  const {db,calls}=fixture()
+  const reads=[]
+  db.from=table=>{
+   reads.push(table)
+   const result={data:table==='admin_financial_lines'?lines:receipts,error:null}
+   const q={select:()=>q,eq:()=>q,in:()=>q,then:(resolve,reject)=>Promise.resolve(result).then(resolve,reject)}
+   return q
+  }
+  const response=await megaPeopleResponse(request(name,{...fields,intent:'check'}),db,id(name))
+  assert.equal(response.status,200)
+  const result=await response.json()
+  assert.equal(result.refresh,false)
+  assert.deepEqual(decode(result.value,new FormData()),{ok:code===null,count:code===null?1:0,code})
+  assert.deepEqual(reads,['admin_financial_lines','admin_inventory_receipts'])
+  assert.ok(calls.every(call=>call[1]!==rpc),'checking quantities cannot record a movement')
+ }
+})

@@ -135,3 +135,36 @@ for(const [action,values,rpc,args] of cases.slice(1,3)){
   assert.deepEqual(paths,[])
  })
 }
+
+test('original signed guest entry defaults omitted spots to one and never creates placeholder notes',async t=>{
+ const {calls,paths}=fixture(t)
+ await actions.addGuestlistEntry(form({event_id:event,name:'Fictieve gast',entry_type:'guest'}))
+ assert.deepEqual(calls,[...authCalls,['upt_guestlist_add_entry',{
+  p_event:event,p_name:'Fictieve gast',p_entry_type:'guest',p_spots:1,p_notes:undefined,
+ }]])
+ assert.deepEqual(paths,['/guestlist','/admin/platform'])
+})
+
+test('original guestlist honors edited notes and lets operators clear artist drinks and backstage notes explicitly',async t=>{
+ const {calls,paths}=fixture(t)
+ await actions.updateGuestlistEntry(form({...cases[1][1],notes:' Nieuw ontvangstpunt '}))
+ await actions.setArtistHospitality(form({entry_id:entry}))
+ await actions.setArtistHospitality(form({entry_id:entry,drinks:' ',hospitality_notes:' '}))
+ assert.deepEqual(calls.filter(([name])=>name.startsWith('upt_guestlist_')),[
+  [cases[1][2],{...cases[1][3],p_notes:'Nieuw ontvangstpunt'}],
+  ['upt_guestlist_set_artist_hospitality',{p_entry:entry,p_drinks:undefined,p_notes:undefined}],
+  ['upt_guestlist_set_artist_hospitality',{p_entry:entry,p_drinks:undefined,p_notes:undefined}],
+ ])
+ assert.deepEqual(paths,Array.from({length:3},()=>['/guestlist','/admin/platform']).flat())
+})
+
+test('original guestlist acknowledges neither interrupted creation nor a change that carries a database error',async t=>{
+ const failed=fixture(t,{transport:()=>Promise.reject(TypeError('fixture connection gone'))})
+ await assert.rejects(actions.addGuestlistEntry(form(cases[0][1])),/niet bevestigd/)
+ assert.deepEqual(failed.calls,[...authCalls,[cases[0][2],cases[0][3]]])
+ assert.deepEqual(failed.paths,[])
+ const uncertain=fixture(t,{response:{data:null,error:undefined}})
+ await assert.rejects(actions.removeGuestlistEntry(form(cases[2][1])),/Controleer eerst de gastenlijst/)
+ assert.deepEqual(uncertain.calls,[...authCalls,[cases[2][2],cases[2][3]]])
+ assert.deepEqual(uncertain.paths,[])
+})

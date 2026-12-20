@@ -140,11 +140,11 @@ const defaultSuiteTimeoutMs=300_000
 const maxSuiteTimeoutMs=900_000
 
 export function coverageCliOptions(flags){
- const standaloneFlags=['--require-complete-lines','--parallel-suites']
+ const standaloneFlags=['--require-complete-lines','--require-exact-tree','--parallel-suites']
  const valueFlags=['--out=','--suite-timeout-ms=']
  if(flags.some(x=>!standaloneFlags.includes(x)&&!valueFlags.some(prefix=>x.startsWith(prefix)))||
   valueFlags.some(prefix=>flags.filter(x=>x.startsWith(prefix)).length>1)||new Set(flags).size!==flags.length)
-  throw Error('Usage: npm run test:coverage -- [--out=directory] [--require-complete-lines] [--parallel-suites] [--suite-timeout-ms=300000..900000]')
+  throw Error('Usage: npm run test:coverage -- [--out=directory] [--require-complete-lines] [--require-exact-tree] [--parallel-suites] [--suite-timeout-ms=300000..900000]')
  const rawTimeout=flags.find(x=>x.startsWith('--suite-timeout-ms='))?.slice('--suite-timeout-ms='.length)
  const suiteTimeoutMs=rawTimeout===undefined?defaultSuiteTimeoutMs:Number(rawTimeout)
  if(rawTimeout!==undefined&&(!/^[1-9][0-9]{5}$/.test(rawTimeout)||suiteTimeoutMs<defaultSuiteTimeoutMs||suiteTimeoutMs>maxSuiteTimeoutMs))
@@ -170,6 +170,8 @@ async function main(){
  const sha=git('rev-parse','HEAD')
  const sourcePaths=git('ls-files','-z').split('\0')
  const scopeChanges=git(...statusArgs)
+ const exactRequired=flags.includes('--require-exact-tree')||flags.includes('--require-complete-lines')
+ if(exactRequired&&scopeChanges!=='')throw Error('Exact coverage requires an unchanged Git checkout; no suites were started.')
  mkdirSync(dir,{recursive:true})
  const parallel=flags.includes('--parallel-suites')
  const workers=coverageSuiteWorkers(parallel)
@@ -237,7 +239,7 @@ async function main(){
  writeFileSync(resolve(dir,'summary.json'),JSON.stringify(value,null,2)+'\n')
  console.log(JSON.stringify({commit:sha,sourceTreeMatchesCommit:value.sourceTreeMatchesCommit,suites:value.suites,timing,summary:report.summary,byDirectory:report.byDirectory,completeReportedLineInventory:complete,branchesBySuite:branchesBySuite.map(({name,filesWithBranchRecords,trackedFilesWithoutBranchRecords,unmappedBranchRecords,branches})=>({name,filesWithBranchRecords,trackedFilesWithoutBranchRecords,unmappedBranchRecords,branches})),limits},null,2))
  if(results.some(suite=>suite.exitCode!==0||suite.tests===0||!suite.lcov.length)||
-  (flags.includes('--require-complete-lines')&&(!complete||!sameTree)))process.exitCode=1
+  (exactRequired&&!sameTree)||(flags.includes('--require-complete-lines')&&!complete))process.exitCode=1
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url)await main()

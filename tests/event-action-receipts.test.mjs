@@ -263,3 +263,30 @@ test('original event-scoped recovery clears the notice only with explicit counts
   ['upt_sync_workplace_catalog_to_event',{p_event:event}],['upt_sync_workplace_catalog_to_event',{p_event:event}],
  ])
 })
+
+test('original normal closure and restoration omit optional reasons and only clear old UI feedback after confirmation',async t=>{
+ const x=fixture(t)
+ await actions.closeEvent(form({event_id:event}))
+ assert.deepEqual(await actions.archiveEventWithState({error:'Previous archive attempt'},form({event_id:event})),{error:null})
+ assert.deepEqual(await actions.restoreEventWithState({error:'Previous restore attempt',unconfirmed:true},form({event_id:event,reason:'  '})),{error:null})
+ assert.deepEqual(x.calls.filter(([name])=>['upt_close_event','upt_archive_event','upt_restore_event'].includes(name)),[
+  ['upt_close_event',{p_event:event,p_force:false,p_reason:undefined}],
+  ['upt_archive_event',{p_event:event}],
+  ['upt_restore_event',{p_event:event,p_reason:undefined}],
+ ])
+ assert.deepEqual(x.success,['event_closed','event_archived','event_restored'])
+ assert.deepEqual(x.paths,['/events','/admin','/events','/admin','/events','/admin'])
+})
+
+test('original lifecycle forms explain an explicit rejection without an upstream message and never announce success',async t=>{
+ const x=fixture(t)
+ for(const name of ['upt_close_event','upt_archive_event','upt_restore_event'])x.state.responses[name]={data:null,error:{code:'P0001',message:''}}
+ const input=form({event_id:event})
+ await assert.rejects(actions.closeEvent(input),{message:'Evenement afsluiten mislukt.'})
+ assert.deepEqual(await actions.archiveEventWithState({error:null},input),{error:'Evenement archiveren mislukt.'})
+ assert.deepEqual(await actions.restoreEventWithState({error:null},input),{error:'Evenement herstellen mislukt.'})
+ assert.deepEqual(x.paths,[])
+ assert.deepEqual(x.success,[])
+ const calls=x.calls.map(([name])=>name).filter(name=>name.startsWith('upt_')&&!name.startsWith('upt_is_'))
+ assert.deepEqual(calls,['upt_close_event','upt_archive_event','upt_restore_event'])
+})

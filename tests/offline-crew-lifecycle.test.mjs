@@ -123,6 +123,46 @@ test('stalled offline queue lookups release same-page retry and late reads never
  assert.deepEqual(await queue.queued(a),[])
 })
 
+test('a stalled offline document read never replaces existing cached content',async t=>{
+ const x=setup(t)
+ const previous={key:a+':previous',userId:a,id:'previous',blob:new Blob(['kept offline'])}
+ await snapshots.replaceOfflineDocuments(a,[previous])
+ const wait=Promise.withResolvers()
+ x.db.heldQueueReads.set('documents',{wait})
+ t.mock.timers.enable({apis:['setTimeout']})
+ const old=assert.rejects(snapshots.loadOfflineDocuments(a),{name:'TimeoutError'})
+ const complete=await wait.promise
+ t.mock.timers.tick(2200)
+ await old
+ complete()
+ assert.deepEqual(x.db.aborted,['documents'])
+ const [cached]=await snapshots.loadOfflineDocuments(a)
+ assert.equal(cached.id,previous.id)
+ assert.equal(await cached.blob.text(),'kept offline')
+})
+
+test('a delayed cache open is closed after its deadline; later reads can retry',async t=>{
+ const x=setup(t)
+ const original=x.db.open
+ let late,closed=0
+ const entered=Promise.withResolvers()
+ x.db.open=name=>{
+  const request={}
+  late=()=>{request.result={close(){closed++}};request.onsuccess()}
+  entered.resolve(name)
+  return request
+ }
+ t.mock.timers.enable({apis:['setTimeout']})
+ const old=assert.rejects(snapshots.loadOfflineDocuments(a),{name:'TimeoutError'})
+ assert.equal(await entered.promise,'uptilldawn-offline-content')
+ t.mock.timers.tick(2200)
+ await old
+ late()
+ assert.equal(closed,1)
+ x.db.open=original
+ assert.deepEqual(await snapshots.loadOfflineDocuments(a),[])
+})
+
 test('a late offline submission receipt cannot remove a queued operation after the sync is interrupted',async t=>{
  const x=setup(t)
  const id=await queue.enqueue(a,'task',{id:'hold'})

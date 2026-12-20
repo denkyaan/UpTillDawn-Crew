@@ -74,9 +74,10 @@ function fixture(t,opts={}){
     assert.ok(['id,version_number,snapshot,approved_at','id,version_number,approved_at'].includes(fields));return query
    },eq(key,value){filters.push([key,value]);return query},
    retry(enabled){assert.equal(enabled,false);return query},
-   abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);opts.observeVersionSignal?.(signal);return query},
    async maybeSingle(){
     log.push(filters)
+    if(opts.readVersion)return opts.readVersion()
     return {data:Object.hasOwn(opts,'row')?opts.row:record,error:opts.error??null}
    }}
    return query
@@ -188,7 +189,8 @@ for(const [runtime,read] of [
 }
 
 test('Original prints a historical agreement without inventing a missing fee',async t=>{
- const {fee_amount,...withoutFee}=snapshot
+ const withoutFee={...snapshot}
+ delete withoutFee.fee_amount
  const f=fixture(t,{row:{...record,snapshot:withoutFee}})
  const result=await readNext()
  assert.equal(result.status,200)
@@ -255,4 +257,39 @@ test('Original archive cancels the navigation without using a late profile',asyn
  }finally{pending.resolve(user)}
  await new Promise(resolve=>setImmediate(resolve))
  assert.deepEqual(f.log,[])
+})
+
+test('Original print releases a cancelled version read and ignores a late approval',async t=>{
+ const started=Promise.withResolvers(),pending=Promise.withResolvers()
+ let transport
+ const f=fixture(t,{
+  observeVersionSignal(signal){transport=signal},
+  readVersion(){started.resolve();return pending.promise},
+ })
+ const controller=new AbortController()
+ const request=new Request('https://office.fixture.invalid/agreement/print',{signal:controller.signal})
+ const result=GET(request,{params:Promise.resolve({id:bookingId,versionId})})
+ try{
+  await started.promise
+  controller.abort()
+  const response=await result
+  assert.equal(transport.aborted,true)
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('x-contract-sha256'),null)
+  assert.deepEqual(await response.json(),{error:'contract_read_unavailable'})
+ }finally{pending.resolve({data:record,error:null})}
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(f.log,[[['id',versionId],['booking_id',bookingId]]])
+})
+
+test('Original print treats an unconfirmed Administration grant as unavailable, then retries safely',async t=>{
+ const viewer={...user,isAdmin:false}
+ const uncertain=fixture(t,{user:viewer,assignment:null})
+ const response=await readNext()
+ assert.equal(response.status,503)
+ assert.deepEqual(await response.json(),{error:'access_unavailable'})
+ assert.deepEqual(uncertain.log,[['assignment']])
+ const confirmed=fixture(t,{user:viewer})
+ assert.equal((await readNext()).status,200)
+ assert.deepEqual(confirmed.log,[['assignment'],[['id',versionId],['booking_id',bookingId]]])
 })

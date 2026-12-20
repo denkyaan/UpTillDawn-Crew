@@ -643,3 +643,20 @@ test('original inbox validates the intent before connection and ignores a late c
   assert.deepEqual(state.effects,[])
  }finally{delete state.connect}
 })
+
+test('explicit rejection of a single read or acknowledgement keeps its view unrefreshed and a confirmed retry refreshes only that view',async()=>{
+ for(const [operation,fields,revalidated,rpc] of [
+  ['markNotificationRead',{notification_id:uuid(5)},inboxRoutes,'upt_mark_notification_read'],
+  ['acknowledgeBriefing',{id:uuid(5)},['/briefings'],'upt_acknowledge_briefing'],
+  ['acknowledgeInstruction',{id:uuid(5)},['/briefings'],'upt_acknowledge_personal_instruction'],
+ ]){
+  const failed=setup({error:{code:'P0001'}})
+  await assert.rejects(actions[operation](form(fields)),{message:'Opslaan mislukt. Controleer je invoer en probeer opnieuw.'})
+  assert.deepEqual(failed.map(([name])=>name),[rpc])
+  assert.deepEqual(state.effects,[])
+  const confirmed=setup()
+  await actions[operation](form(fields))
+  assert.deepEqual(confirmed.map(([name])=>name),[rpc])
+  assert.deepEqual(state.effects,revalidated)
+ }
+})

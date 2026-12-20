@@ -931,3 +931,59 @@ test('an incomplete earlier tender list cannot become permission to open a new r
  assert.equal(operations.hasTender(),false)
  assert.equal(state.map.get(marked),'unknown')
 })
+
+test('earlier checkout references remain sorted when browser storage loses a slot or a value mid-read',()=>{
+ const actor=id(9), available=[{...ref('bar'),eventId:id(21)},{...ref('bar'),eventId:id(20)},{...ref('merch'),eventId:id(20)}]
+ const entries=new Map(available.map(reference=>[registerPendingKey(actor,reference),JSON.stringify({v:1,reference,receiptId:id(5)})]))
+ const vanished=registerPendingKey(actor,{...scope('tokens'),eventId:id(21)})
+ const slots=[...entries.keys(),null,vanished]
+ const storage={length:slots.length,key:i=>slots[i],getItem:key=>entries.get(key)??null}
+ const visible={eventIds:[id(20),id(21)],active:null}
+ const {attempts,incomplete}=scanEarlierRegisterReceipts(actor,visible,storage)
+ assert.equal(incomplete,true)
+ assert.deepEqual(attempts.map(({reference})=>[reference.station,reference.eventId]),[['bar',id(20)],['bar',id(21)],['merch',id(20)]])
+ assert.deepEqual(scanEarlierUnsubmittedTenders(actor,visible,storage),{items:[],incomplete:true})
+ assert.throws(()=>registerPendingKey(actor,{...scope(),workSessionId:''}),{message:'Invalid register scope'})
+})
+
+test('tender storage failure preserves the unsubmitted warning while releasing the live browser lock',async()=>{
+ const state=fake(),c=scope(),controller=new AbortController()
+ const marker=registerPendingKey(id(9),c).replace('upt-register-intent-v1:','upt-register-tender-v1:')
+ let denied=true
+ const storage={...state.storage,removeItem(key){
+  if(denied)throw Error('Storage disabled after tender')
+  state.storage.removeItem(key)
+ }}
+ const transport={checkout:()=>assert.fail('manual recovery must not submit an order'),receipt:no}
+ const desk=handoff(state,c,transport,{storage})
+ try{
+  assert.equal(await desk.beginTender(controller.signal),true)
+  assert.equal(desk.markTender(),true)
+  assert.equal(desk.releaseLiveTender(),false)
+  assert.equal(desk.hasTender(),false)
+  assert.equal(state.map.get(marker),'1')
+  assert.equal((await desk.recover()).status,'tender-recovery')
+  denied=false
+  assert.equal(await desk.resolveInterruptedTender(true),true)
+  assert.equal(state.map.has(marker),false)
+ }finally{controller.abort()}
+})
+
+test('a duplicate click while a checkout is busy makes no second transport call and permits later read confirmation',async()=>{
+ const state=fake(),c=scope(),pending=Promise.withResolvers(),started=Promise.withResolvers()
+ let submits=0,reads=0
+ const desk=handoff(state,c,{
+  checkout(){submits++;started.resolve();return pending.promise},
+  receipt:async()=>{reads++;return {status:'found',receipt:receipt('tokens')}},
+ })
+ const submit=desk.submit(order.tokens,true)
+ try{
+  await started.promise
+  assert.equal((await desk.submit(order.tokens,true)).status,'busy')
+  assert.equal((await desk.recover()).status,'busy')
+  assert.deepEqual([submits,reads],[1,0])
+ }finally{pending.reject(TypeError('local transport interrupted'))}
+ assert.equal((await submit).status,'unverified')
+ assert.equal((await desk.recover()).status,'confirmed')
+ assert.deepEqual([submits,reads],[1,1])
+})

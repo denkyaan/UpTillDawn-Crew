@@ -1,5 +1,7 @@
 'use client'
 
+import {withRequestDeadline} from './request-deadline.ts'
+
 export type OfflineOperationsSnapshot={version:1;userId:string;savedAt:number;events:Array<{id:string;name:string}>;workplaces:Array<{id:string;event_id:string;name:string}>;shifts:Array<{id:string;event_id:string;workplace_id:string;role_name:string|null;scheduled_start:string;scheduled_end:string}>;activeSession:{id:string;event_id:string;shift_id:string|null;started_at:string}|null;activeBreak:{id:string;work_session_id:string;started_at:string}|null;checkins:Array<{event_id:string;workplace_id:string;status:string}>}
 export type OfflineBriefing={id:string;title:string;body:string;version:number;event_id:string;kind:'general'|'personal'}
 export type OfflineTask={id:string;title:string;description:string|null;status:string;event_id:string;workplace_id:string|null}
@@ -19,7 +21,19 @@ export type OfflineSaleItem={id:string;event_id:string;workplace_id:string;name:
 export type OfflineContentSnapshot={userId:string;savedAt:number;briefings:OfflineBriefing[];tasks:OfflineTask[];emergency:OfflineEmergencyInfo[];events:OfflineEvent[];workplaces:OfflineWorkplace[];shifts:OfflineShift[];incidents:OfflineIncident[];checklists:OfflineChecklist[];inventoryItems:OfflineInventoryItem[];inventoryIssues:OfflineInventoryIssue[];knowledge:OfflineKnowledgeArticle[];guestlist:OfflineGuestlistEntry[];saleItems:OfflineSaleItem[]}
 
 function openShellDb():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const request=indexedDB.open('uptilldawn-offline-shell',1);request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('snapshots'))db.createObjectStore('snapshots',{keyPath:'userId'});if(!db.objectStoreNames.contains('meta'))db.createObjectStore('meta',{keyPath:'key'})};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)})}
-function openContentDb():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const request=indexedDB.open('uptilldawn-offline-content',2);request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('content'))db.createObjectStore('content',{keyPath:'userId'});if(!db.objectStoreNames.contains('documents'))db.createObjectStore('documents',{keyPath:'key'})};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)})}
+function openContentDb():Promise<IDBDatabase>{
+ return withRequestDeadline(2200,signal=>new Promise((resolve,reject)=>{
+  const request=indexedDB.open('uptilldawn-offline-content',2)
+  request.onupgradeneeded=()=>{
+   if(signal.aborted){request.transaction?.abort();return}
+   const db=request.result
+   if(!db.objectStoreNames.contains('content'))db.createObjectStore('content',{keyPath:'userId'})
+   if(!db.objectStoreNames.contains('documents'))db.createObjectStore('documents',{keyPath:'key'})
+  }
+  request.onsuccess=()=>{if(signal.aborted){request.result.close();return}resolve(request.result)}
+  request.onerror=()=>reject(request.error)
+ }))
+}
 
 export async function saveOperationsSnapshot(snapshot:OfflineOperationsSnapshot){const db=await openShellDb();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction(['snapshots','meta'],'readwrite');tx.objectStore('snapshots').put(snapshot);tx.objectStore('meta').put({key:'activeUserId',value:snapshot.userId});tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
 
@@ -36,5 +50,18 @@ export async function clearOfflineIdentity(){const shell=await openShellDb();let
 
 export async function saveOfflineEmergency(userId:string,emergency:OfflineEmergencyInfo[]){return mergeContent(userId,{emergency})}
 
-export async function loadOfflineDocuments(userId:string){const db=await openContentDb();try{const rows=await new Promise<OfflineDocument[]>((resolve,reject)=>{const request=db.transaction('documents').objectStore('documents').getAll();request.onsuccess=()=>resolve((request.result as OfflineDocument[]).filter(row=>row.userId===userId));request.onerror=()=>reject(request.error)});return rows}finally{db.close()}}
+export async function loadOfflineDocuments(userId:string){
+ const db=await openContentDb()
+ try{
+  return await withRequestDeadline(2200,signal=>new Promise<OfflineDocument[]>((resolve,reject)=>{
+   const tx=db.transaction('documents')
+   const cancel=()=>{try{tx.abort()}catch{/* Already complete. */}}
+   signal.addEventListener('abort',cancel,{once:true})
+   const release=()=>signal.removeEventListener('abort',cancel)
+   const request=tx.objectStore('documents').getAll()
+   request.onsuccess=()=>{release();resolve((request.result as OfflineDocument[]).filter(row=>row.userId===userId))}
+   request.onerror=()=>{release();reject(request.error)}
+  }))
+ }finally{db.close()}
+}
 export async function replaceOfflineDocuments(userId:string,documents:OfflineDocument[]){const db=await openContentDb();try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction('documents','readwrite');const store=tx.objectStore('documents');const request=store.getAllKeys();request.onsuccess=()=>{for(const key of request.result){if(typeof key==='string'&&key.startsWith(userId+':'))store.delete(key)}for(const document of documents)store.put(document)};request.onerror=()=>reject(request.error);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
