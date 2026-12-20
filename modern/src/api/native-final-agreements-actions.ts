@@ -1,3 +1,4 @@
+import {artistAgreementWriteReceipt} from "../../../lib/administration/artist-agreement-write-receipt.ts"
 import {completeArtistAgreementTerms,confirmedArtistSnapshotSources,parseArtistAgreementTerms,artistAgreementField} from "../../../lib/administration/artist-agreement-snapshot.ts"
 import {postgresJsonTimestamp} from "../../../lib/postgres-json-timestamp.ts"
 import {isPortalAssignment} from "../../../lib/portal-access.ts"
@@ -146,8 +147,9 @@ async function finalAgreementsAction(
      .eq("id",version).eq("booking_id",booking).is("approved_at",null)
      .select("id").retry(false).abortSignal(writeSignal).maybeSingle(),req.signal)
      .catch(()=>null)
-    if(!r)return failure(503,"agreement_approval_unavailable")
-    if(r.error||r.data?.id!==version)return failure(422,"action_failed")
+    const receipt=artistAgreementWriteReceipt(r,data=>!!data&&typeof data==="object"&&"id" in data&&data.id===version,data=>data===null)
+    if(receipt==="unconfirmed")return failure(503,"agreement_approval_unavailable")
+    if(receipt==="rejected")return failure(422,"action_failed")
     return updated(booking)
    }
   }
@@ -188,10 +190,11 @@ async function finalAgreementsAction(
      .insert({agreement_version_id:version,recipient_email:recipient})
      .select("id,agreement_version_id,recipient_email,status").retry(false).abortSignal(writeSignal).maybeSingle(),req.signal)
      .catch(()=>null)
-    if(!r)return failure(503,"signature_preparation_unavailable")
-    const {data:created,error:insertError}=r
-    if(insertError||!eventArtistId(created?.id)||created?.agreement_version_id!==version||created.recipient_email!==recipient||created.status!=="prepared")
-     return failure(422,"action_failed")
+    const created=r?.data
+    const receipt=artistAgreementWriteReceipt(r,()=>!!eventArtistId(created?.id)&&created.agreement_version_id===version&&
+      created.recipient_email===recipient&&created.status==="prepared")
+    if(receipt==="unconfirmed")return failure(503,"signature_preparation_unavailable")
+    if(receipt==="rejected")return failure(422,"action_failed")
     return updated(booking)
    }
   }
@@ -212,8 +215,9 @@ async function finalAgreementsAction(
     const r=await withRequestDeadline(7000,writeSignal=>
      requestQueryOnce(client.rpc("upt_cancel_artist_signature_preparation",{p_request_id:request}),writeSignal),req.signal)
      .catch(()=>null)
-    if(!r)return failure(503,"signature_preparation_unavailable")
-    if(r.error||r.data!==true)return failure(422,"action_failed")
+    const receipt=artistAgreementWriteReceipt(r,data=>data===true,data=>data===false)
+    if(receipt==="unconfirmed")return failure(503,"signature_preparation_unavailable")
+    if(receipt==="rejected")return failure(422,"action_failed")
     return updated(booking)
    }
   }

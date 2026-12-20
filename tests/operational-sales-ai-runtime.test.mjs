@@ -2,6 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {nativeOperationalAdminAssistant as native} from '../modern/src/api/native-final-ai-assistants.ts'
+import {withoutAmbiguousOperationalIdentities} from '../lib/administration/assistant-evidence.ts'
 
 const current='a1111111-1111-4111-8111-111111111111'
 const newer='22222222-2222-4222-8222-222222222222'
@@ -39,7 +40,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    events:[20,selectedEvent],incidents:[50,selectedIncident],inventory_items:[100,selectedInventory],
    event_guestlist_entries:[500,selectedArtist],artist_backstage_checklists:[500,selectedBackstage],
   }
-  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false,ignoreSourceScope=false,unconfirmedSource=null,extraArtist=null,ignoreArtistScope=false
+  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false,ignoreSourceScope=false,unconfirmedSource=null,extraArtist=null,extraBackstage=null,ignoreArtistScope=false
   const calls=[]
   let adminReceipt={data:true,error:null}
   let modelBinding=undefined
@@ -56,9 +57,10 @@ test('Admin AI scopes operations and validates legacy financial samples before m
       const error=failedSource===table||(failedSource==='artist-only'&&entryType==='artist')||(selling&&saleError)||(register&&registerError)
       const scopedSource=contextRows[table]
       const fixture=manyArtists&&table==='event_guestlist_entries'?Array.from({length:101},(_,i)=>({...selectedArtist,id:'artist-'+i})):crowdedGuestlist&&table==='event_guestlist_entries'?[...Array.from({length:500},(_,i)=>({id:'guest-'+i,event_id:current,name:'Regular guest',entry_type:'guest',spots_total:1,spots_checked_in:0})),selectedArtist]:selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
-       [...Array.from({length:scopedSource[0]},(_,i)=>({id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer})),scopedSource[1]]:[]
+       [...Array.from({length:scopedSource[0]},(_,i)=>({id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer,...(table==='artist_backstage_checklists'?{guestlist_entry_id:'unrelated-'+i,artist_received:false}:{})})),scopedSource[1]]:[]
       calls.push({table,event,limit,orders,fields,entryType})
       if(extraArtist&&table==='event_guestlist_entries')fixture.push(extraArtist)
+      if(extraBackstage&&table==='artist_backstage_checklists')fixture.push(extraBackstage)
       const data=error&&!failedWithRows?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope)||(ignoreSourceScope&&['incidents','artist_backstage_checklists'].includes(table))||(ignoreArtistScope&&r===extraArtist))&&(!entryType||r.entry_type===entryType)).slice(0,limit)
       return done(table===unconfirmedSource?{data}:{data,error:error?{code:'unavailable'}:null})
      }}
@@ -177,6 +179,21 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    const partial=await read()
    assert.deepEqual(partial.artistPresence,[{eventId:current,name:selectedArtist.name,present:true,checkedIn:1,totalSpots:1,backstage:true}])
    assert.ok(partial.unavailableSources.includes('artistPresence'))
+   extraArtist={...selectedArtist,spots_checked_in:0}
+   const duplicateArtist=await read()
+   assert.deepEqual(duplicateArtist.guestlist,[])
+   assert.deepEqual(duplicateArtist.artistPresence,[])
+   assert.ok(duplicateArtist.unavailableSources.includes('artistPresence'))
+   assert.ok(duplicateArtist.unavailableSources.includes('guestlist'))
+   extraArtist=null
+   contextRows.artist_backstage_checklists=[0,selectedBackstage]
+   extraBackstage={...selectedBackstage,artist_received:false}
+   const duplicateBackstage=await read()
+   assert.deepEqual(duplicateBackstage.backstageHospitality,[])
+   assert.equal(duplicateBackstage.artistPresence[0].backstage,null)
+   assert.ok(duplicateBackstage.unavailableSources.includes('backstage'))
+   extraBackstage=null
+   contextRows.artist_backstage_checklists=[500,selectedBackstage]
    extraArtist={...selectedArtist,id:'other-event-artist',event_id:newer,name:'Other event fixture artist'}
    ignoreArtistScope=true
    const verifiedScope=await read()
@@ -187,7 +204,10 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    extraArtist=null
    contextRows.event_guestlist_entries=[0,{...selectedArtist,spots_checked_in:0}]
    contextRows.artist_backstage_checklists=[0,{...selectedBackstage,artist_received:'true'}]
-   assert.deepEqual((await read()).artistPresence,[{eventId:current,name:selectedArtist.name,present:false,checkedIn:0,totalSpots:1,backstage:null}])
+   const unreadableBackstage=await read()
+   assert.deepEqual(unreadableBackstage.artistPresence,[{eventId:current,name:selectedArtist.name,present:false,checkedIn:0,totalSpots:1,backstage:null}])
+   assert.ok(unreadableBackstage.unavailableSources.includes('backstage'))
+   assert.deepEqual(unreadableBackstage.backstageHospitality,[])
    contextRows.event_guestlist_entries=[500,selectedArtist]
    contextRows.artist_backstage_checklists=[500,selectedBackstage]
    for(const locale of ['nl','fr','en','de']){
@@ -405,4 +425,16 @@ test('Admin AI rejects unreadable and oversized drafts before event reads or mod
   }
  }
  assert.equal(permissionChecks,2,"only the original route performs the membership check before parsing")
+})
+
+test('ambiguous operational observations do not remove a confirmed row from another event',()=>{
+ const expected={id:'performer',event_id:current,status:'present'}
+ const unrelated={...expected,event_id:newer}
+ const malformed={id:'unscoped',status:'present'}
+ const sample=withoutAmbiguousOperationalIdentities([expected,malformed,unrelated,
+  {...expected,status:'absent'},{...expected,status:'pending'}],row=>row.id)
+ assert.deepEqual(sample,{rows:[unrelated],incomplete:true})
+ assert.deepEqual(withoutAmbiguousOperationalIdentities([expected,unrelated],row=>row.id),{
+  rows:[expected,unrelated],incomplete:false,
+ })
 })

@@ -47,6 +47,27 @@ export async function readOperationalSource<T>(
  return valid?result:unavailableResult
 }
 
+/** A repeated event/row identity is not evidence that either observation is current. */
+export function withoutAmbiguousOperationalIdentities<T extends {event_id?:unknown}>(
+ rows:readonly T[],identity:(row:T)=>unknown,
+){
+ const keyOf=(row:T)=>{
+  const id=identity(row)
+  return typeof row.event_id==='string'&&row.event_id&&typeof id==='string'&&id
+   ?JSON.stringify([row.event_id,id]):null
+ }
+ const seen=new Set<string>(),duplicates=new Set<string>()
+ let missingIdentity=false
+ for(const row of rows){
+  const key=keyOf(row)
+  if(key===null){missingIdentity=true;continue}
+  if(seen.has(key))duplicates.add(key)
+  seen.add(key)
+ }
+ const incomplete=missingIdentity||duplicates.size>0
+ return {rows:incomplete?rows.filter(row=>{const key=keyOf(row);return key!==null&&!duplicates.has(key)}):rows,incomplete}
+}
+
 
 const artistSampleLimit=100
 type CandidateArtist={id?:unknown,event_id?:unknown,name?:unknown,entry_type?:unknown,spots_total?:unknown,spots_checked_in?:unknown}
@@ -57,9 +78,10 @@ const wholeNumber=(value:unknown):value is number=>typeof value==='number'&&Numb
 export function operationalArtistSample(artists:readonly CandidateArtist[]|null,backstage:readonly CandidateBackstage[],eventId?:string){
  const items:Array<{eventId:string;name:string;present:boolean;checkedIn:number;totalSpots:number;backstage:boolean|null}>=[]
  if(!artists)return {items,metadata:null}
- let incomplete=false
- for(const {id,event_id,name,entry_type,spots_total,spots_checked_in} of artists){
-  if(typeof event_id==='string'&&event_id&&eventId&&event_id!==eventId)continue
+ const scoped=artists.filter(row=>!eventId||typeof row.event_id!=='string'||!row.event_id||row.event_id===eventId)
+ const candidates=withoutAmbiguousOperationalIdentities(scoped,row=>row.id)
+ let incomplete=candidates.incomplete
+ for(const {id,event_id,name,entry_type,spots_total,spots_checked_in} of candidates.rows){
   if(typeof id!=='string'||!id||typeof event_id!=='string'||!event_id||
     entry_type!=='artist'||typeof name!=='string'||!name.trim()||
     !wholeNumber(spots_total)||spots_total<1||spots_total>100||
@@ -71,5 +93,5 @@ export function operationalArtistSample(artists:readonly CandidateArtist[]|null,
   items.push({eventId:event_id,name,present:spots_checked_in>0,checkedIn:spots_checked_in,totalSpots:spots_total,
    backstage:typeof received==='boolean'?received:null})
  }
- return {items,metadata:incomplete?null:{limit:artistSampleLimit,truncated:artists.length>artistSampleLimit}}
+ return {items,metadata:incomplete?null:{limit:artistSampleLimit,truncated:scoped.length>artistSampleLimit}}
 }

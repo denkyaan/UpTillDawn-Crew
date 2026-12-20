@@ -152,8 +152,8 @@ export async function approveAgreement(form: FormData) {
     const { data, error } = await withRequestDeadline(7000, signal => db.from("admin_artist_agreement_versions")
         .update({ approved_by: user.id, approved_at: new Date().toISOString() }).eq("id", versionId).eq("booking_id", id)
         .is("approved_at", null).select("id").retry(false).abortSignal(signal).maybeSingle());
-    if (error || data?.id !== versionId)
-        throw new Error("Agreement approval was not saved");
+    if (error !== null || data?.id !== versionId)
+        throw new Error("Agreement approval was not confirmed");
     revalidatePath(base + "/" + id + "/agreement");
     redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: id }) : base + "/" + id + "/agreement");
 }
@@ -210,7 +210,7 @@ export async function prepareSignature(form: FormData) {
     const { data: created, error } = await withRequestDeadline(7000, signal => db.from("admin_artist_agreement_signature_requests")
         .insert({ agreement_version_id: versionId, recipient_email: email })
         .select("id,agreement_version_id,recipient_email,status").retry(false).abortSignal(signal).maybeSingle());
-    if (error || !eventArtistId(created?.id) || created?.agreement_version_id !== versionId || created.recipient_email !== email || created.status !== "prepared")
+    if (error !== null || !eventArtistId(created?.id) || created?.agreement_version_id !== versionId || created.recipient_email !== email || created.status !== "prepared")
         throw new Error("Unable to prepare signature");
     revalidatePath(base + "/" + id + "/agreement");
     redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: id }) : base + "/" + id + "/agreement");
@@ -250,8 +250,8 @@ export async function cancelSignaturePreparation(form: FormData) {
         return { db, adminEvent };
     });
     const { data, error } = await withRequestDeadline(7000, signal => requestQueryOnce(db.rpc("upt_cancel_artist_signature_preparation", { p_request_id: requestId }), signal));
-    if (error || data !== true)
-        throw new Error("Preparation could not be cancelled");
+    if (error !== null || data !== true)
+        throw new Error("Cancellation was not confirmed");
     revalidatePath(base + "/" + id + "/agreement");
     redirect(adminEvent ? eventArtistWorkspacePath(adminEvent, { view: "agreement", bookingId: id }) : base + "/" + id + "/agreement");
 }

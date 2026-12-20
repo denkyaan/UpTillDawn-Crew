@@ -57,7 +57,7 @@ function fixture(steps,cancelData){
     assert.deepEqual(args,{p_request_id:request})
    })
    seen.push('cancel')
-   return response(cancelData)
+   return typeof cancelData==='function'?cancelData():response(cancelData)
   },
   from(table){
    const step=steps[index++]
@@ -86,7 +86,7 @@ async function execute(runtime,name,fixture,fd=form(),expected=null,unavailable=
  try{
   if(runtime==='original'){
    if(expected)await assert.rejects(actions[name](fd),{message:'REDIRECT:'+expected})
-   else if(unavailable)await assert.rejects(actions[name](fd),{name:'TimeoutError'})
+   else if(unavailable===true)await assert.rejects(actions[name](fd),{name:'TimeoutError'})
    else await assert.rejects(actions[name](fd),error=>!error.message.startsWith('REDIRECT:')&&error.name!=='AssertionError')
    return
   }
@@ -102,7 +102,7 @@ async function execute(runtime,name,fixture,fd=form(),expected=null,unavailable=
   if(expected)assert.deepEqual(await r.json(),{redirect:expected})
   else assert.equal((await r.json()).code,unavailable?({
    saveTerms:'agreement_terms_unavailable',snapshotAgreement:'agreement_snapshot_unavailable',
-   approveAgreement:'agreement_approval_unavailable',cancelSignaturePreparation:'signature_preparation_unavailable',
+   approveAgreement:'agreement_approval_unavailable',prepareSignature:'signature_preparation_unavailable',cancelSignaturePreparation:'signature_preparation_unavailable',
   })[name]:'action_failed')
  }finally{delete globalThis.artistAgreementFixture}
 }
@@ -352,7 +352,7 @@ for(const runtime of ['original','Main']){
   ]){
    const f=fixture([row(versions,record,[['id',version],['booking_id',booking]]),
     row(versions,receipt,[['id',version],['booking_id',booking]])])
-   await execute(runtime,'approveAgreement',f,form(),receipt?.id===version?redirect:null)
+   await execute(runtime,'approveAgreement',f,form(),receipt?.id===version?redirect:null,expectUpdate&&receipt?.id!==version?'unknown':false)
    assert.equal(f.seen.length,expectUpdate?1:0)
   }
  })
@@ -388,7 +388,7 @@ for(const runtime of ['original','Main']){
    if(runtime==='Main'&&record.id===version)steps.push(row(versions,approved,[['id',version],['version_number',2]]))
    steps.push(row(bookingTable,bookingRow,[['id',booking]]),row(counterparty,{id:agency,email:contact},[['id',agency]]),row(requests,receipt))
    const f=fixture(steps)
-   await execute(runtime,'prepareSignature',f,form(),ok?redirect:null)
+   await execute(runtime,'prepareSignature',f,form(),ok?redirect:null,write&&!ok?'unknown':false)
    assert.equal(f.seen.length,write?1:0)
    if(ok)assert.deepEqual(f.seen[0],['insert',requests,{agreement_version_id:version,recipient_email:recipient}])
   }
@@ -477,6 +477,27 @@ for(const runtime of ['original','Main']){
    assert.deepEqual(f.refresh,[])
   }finally{delete globalThis.artistAgreementFixture}
  })
+ for(const [operation,receipt,reads,table] of [
+  ['approveAgreement',{id:version},[row(versions,{id:version,created_by:creator,approved_at:null})],versions],
+  ['prepareSignature',{id:request,agreement_version_id:version,recipient_email:recipient,status:'prepared'},[
+   row(versions,approved),...(runtime==='Main'?[row(versions,approved)]:[]),row(bookingTable,bookingRow),
+   row(counterparty,{id:agency,email:recipient}),
+  ],requests],
+  ['cancelSignaturePreparation',true,[row(requests,{id:request,agreement_version_id:version,status:'prepared'}),
+   row(versions,{id:version})],null],
+ ])test(runtime+' '+operation+' distinguishes an uncertain write from a rejected write without replay',async()=>{
+  for(const [reply,expected,state] of [
+   [{data:receipt},null,'unknown'],[{data:receipt,error:false},null,'unknown'],
+   [{data:null,error:{code:'57014'}},null,'unknown'],
+   [{data:null,error:{code:'23514'}},null,false],
+   [{data:receipt,error:null},redirect,false],
+  ]){
+   const f=fixture(table?[...reads,{...row(table,null),resolve:()=>reply}]:reads,()=>reply)
+   await execute(runtime,operation,f,form(),expected,state)
+   assert.equal(f.seen.length,1)
+   assert.equal(f.refresh.length,runtime==='original'&&expected?1:0)
+  }
+ })
  test(runtime+' signature cancellation requires matching records and an actual boolean receipt',async()=>{
   for(const [record,belonging,receipt,expectedCancel] of [
    [other,version,true,false],[request,other,true,false],[request,version,'false',true],
@@ -484,7 +505,7 @@ for(const runtime of ['original','Main']){
   ]){
    const f=fixture([row(requests,{id:record,agreement_version_id:version,status:'prepared'},[['id',request]]),
     row(versions,{id:belonging},[['id',version],['booking_id',booking]])],receipt)
-   await execute(runtime,'cancelSignaturePreparation',f,form(),expectedCancel&&receipt===true?redirect:null)
+   await execute(runtime,'cancelSignaturePreparation',f,form(),expectedCancel&&receipt===true?redirect:null,expectedCancel&&typeof receipt!=='boolean'?'unknown':false)
    assert.deepEqual(f.seen,expectedCancel?['cancel']:[])
   }
  })
