@@ -7,7 +7,7 @@ const source='https://fixture.invalid'
 const invoice='11111111-1111-4111-8111-111111111111'
 const originals='22222222-2222-4222-8222-222222222222'
 const customer='33333333-3333-4333-8333-333333333333'
-function fixture(input){
+function fixture(input,observe=(_table,result)=>result){
  const requests=[]
  const data={
   admin_billing_profile:[{...input.seller,approved_by:input.profileApproved?'fixture':null,approved_at:'2026-03-16'}],
@@ -30,14 +30,14 @@ function fixture(input){
     assert.ok(signal instanceof AbortSignal)
     requests.push({table,select,filters})
     const id=filters.find(([key])=>key==='id')?.[1]
-    return {data:(id?data[table].find(row=>row.id===id):data[table][0])??null,error:null}
+    return observe(table,{data:(id?data[table].find(row=>row.id===id):data[table][0])??null,error:null})
    },
    then(resolve,reject){
     assert.ok(signal instanceof AbortSignal)
     requests.push({table,select,filters})
     assert.equal(count,'exact')
     assert.deepEqual(filters,[['document_id',invoice]])
-    return Promise.resolve({data:data[table],count:data[table].length,error:null}).then(resolve,reject)
+    return Promise.resolve().then(()=>observe(table,{data:data[table],count:data[table].length,error:null})).then(resolve,reject)
    },
   }
   return q
@@ -122,5 +122,50 @@ test('Worker invoice preview and export agree across all actionable local data e
   assert.deepEqual(await download.json(),report,path)
   assert.equal(report.ready,false,path)
   assert.ok(report.issues.some(entry=>entry.path===path&&entry.code===code),path+': '+code)
+ }
+})
+
+test('same-workspace invoice preview and download distinguish a deleted draft from unavailable or incomplete records',async()=>{
+ for(const [table,alter,status,code] of [
+  ['admin_financial_documents',()=>({data:null,error:null}),404,'not_found'],
+  ['admin_financial_documents',()=>({data:null,error:{message:'Offline fixture'}}),503,'unavailable'],
+  ['admin_financial_documents',()=>{throw new Error('Interrupted read fixture')},503,'unavailable'],
+  ['admin_billing_profile',()=>({data:null,error:{message:'Offline fixture'}}),503,'unavailable'],
+  ['admin_counterparties',()=>({data:null,error:{message:'Offline fixture'}}),503,'unavailable'],
+  ['admin_financial_lines',reply=>({...reply,count:reply.count+1}),503,'unavailable'],
+  ['admin_financial_payments',reply=>({...reply,count:reply.count+1}),503,'unavailable'],
+ ]){
+  for(const download of [false,true]){
+   const f=fixture(peppolInput(),(target,reply)=>target===table?alter(reply):reply)
+   const result=await f.run(download)
+   assert.equal(result.status,status,table)
+   assert.deepEqual(await result.json(),{error:code})
+   assert.equal(result.headers.get('content-disposition'),null)
+   assert.equal(result.headers.get('cache-control'),'private, no-store')
+   assert.equal(result.headers.get('location'),null)
+   assert.deepEqual(f.requests.find(record=>record.table==='admin_financial_documents').filters,[['id',invoice]])
+   if(table==='admin_financial_documents')assert.equal(f.requests.length,1)
+  }
+ }
+ const refreshed=await fixture(peppolInput()).run(true)
+ assert.equal(refreshed.status,200)
+ assert.match(await refreshed.text(),/<cbc:PayableAmount currencyID="EUR">24\.20<\/cbc:PayableAmount>/)
+})
+
+test('an unfinished same-workspace download form does not read invoices or redirect away',async()=>{
+ for(const [body,contentType] of [
+  [JSON.stringify({documentId:invoice}),'text/plain'],
+  ['{"documentId":','application/json'],
+  [JSON.stringify(null),'application/json'],
+  [JSON.stringify([{documentId:invoice}]),'application/json'],
+  [JSON.stringify({documentId:3}),'application/json'],
+ ]){
+  const request=new Request(source+'/api/administration/peppol/prepare',{
+   method:'POST',headers:{Origin:source,'Content-Type':contentType},body,
+  })
+  const result=await nativePeppolPreparation({from(){assert.fail('Unfinished form accessed invoices')}},request,true)
+  assert.equal(result.status,400)
+  assert.deepEqual(await result.json(),{error:'invalid_document'})
+  assert.equal(result.headers.get('location'),null)
  }
 })

@@ -9,14 +9,24 @@ const origin='http://127.0.0.1:39589'
 const plan=browserEvidencePlan({root,fixture:'sync-discard',tracked:['components/crew/sync-center.tsx','lib/crew-queue.ts'],bundleUrl:origin+'/bundle.js'})
 const stubs={
  '@/lib/providers':'export const useAuth=()=>({user:{id:"fixture-crew"}})',
- '@/lib/supabase/crew-client':'export const createClient=()=>{throw Error("OFFLINE_FIXTURE_NETWORK_FORBIDDEN")}',
+ '@/lib/supabase/crew-client':`export const createClient=()=>{
+  if(!window.fixture.allowSync)throw Error('OFFLINE_FIXTURE_NETWORK_FORBIDDEN')
+  return {
+   auth:{getUser:async()=>({data:{user:{id:'fixture-crew'}},error:null})},
+   rpc:async(name,args)=>{
+    if(name!=='upt_sync_operation')throw Error('Unexpected queued action')
+    window.fixture.sent.push(args)
+    return {data:{id:'10000000-0000-4000-8000-000000000003'},error:null}
+   },
+  }
+ }`,
 }
 const {outputFiles}=await build({...plan.buildOptions,bundle:true,write:false,absWorkingDir:root,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
   import {createRoot} from 'react-dom/client'
   import {SyncCenter} from './components/crew/sync-center'
   import {LocaleSync} from './components/locale-sync'
-  const fixture={writes:[],rejects:[],abort:true}
+  const fixture={writes:[],rejects:[],sent:[],abort:true}
   window.fixture=fixture
   window.addEventListener('unhandledrejection',event=>fixture.rejects.push(String(event.reason)))
   const open=()=>new Promise((resolve,reject)=>{
@@ -33,6 +43,19 @@ const {outputFiles}=await build({...plan.buildOptions,bundle:true,write:false,ab
     const request=db.transaction(store).objectStore(store).getAllKeys()
     request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)
    })}finally{db.close()}
+  }
+  fixture.seedPauses=async()=>{
+   const db=await open()
+   try{await new Promise((resolve,reject)=>{
+    const tx=db.transaction('operations','readwrite'),store=tx.objectStore('operations')
+    const row={userId:'fixture-crew',createdAt:Date.now(),attempts:0,type:'stop_break'}
+    store.put({...row,id:'fixture-unreadable-stop',payload:{}})
+    store.put({...row,id:'fixture-recorded-stop',createdAt:row.createdAt+1,
+     payload:{break_operation_id:'10000000-0000-4000-8000-000000000002'}})
+    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)
+   })}finally{db.close()}
+   fixture.allowSync=true
+   window.dispatchEvent(new Event('crew-queue-change'))
   }
   async function seed(){
    const db=await open()
@@ -162,13 +185,32 @@ try{
   await stale.waitFor({state:'detached'})
   assert.equal(await page.evaluate(()=>window.fixture.writes.length),writes,'a row already removed elsewhere is not written again')
   assert.deepEqual(await ids('operations'),[])
+  await page.evaluate(()=>window.fixture.seedPauses())
+  await page.context().setOffline(false)
+  const sync=page.getByRole('button',{name:({
+   nl:'OPNIEUW SYNCHRONISEREN',fr:'RESYNCHRONISER',en:'SYNC AGAIN',de:'ERNEUT SYNCHRONISIEREN',
+  })[lang],exact:true})
+  const review=({
+   nl:'CONTROLE NODIG',fr:'VÉRIFICATION REQUISE',en:'CHECK REQUIRED',de:'PRÜFUNG ERFORDERLICH',
+  })[lang]
+  await sync.click()
+  const held=page.locator('article').filter({has:page.getByText(review,{exact:true})})
+  await held.waitFor()
+  assert.deepEqual(await ids('operations'),['fixture-recorded-stop','fixture-unreadable-stop'])
+  assert.deepEqual(await page.evaluate(()=>window.fixture.sent.map(row=>row.p_id)),['fixture-unreadable-stop'])
+  assert.equal(await clickDialog(held.getByRole('button',{name:opLabel,exact:true}),true),opConfirm)
+  await held.waitFor({state:'detached'})
+  await sync.click()
+  await page.locator('article').waitFor({state:'detached'})
+  assert.deepEqual(await ids('operations'),[])
+  assert.deepEqual(await page.evaluate(()=>window.fixture.sent.map(row=>row.p_id)),['fixture-unreadable-stop','fixture-recorded-stop'])
   assert.deepEqual(await page.evaluate(()=>window.fixture.rejects),[])
   assert.deepEqual(errors,[])
   await coverage?.finish(page)
-  console.log('PASS stalled local lookup, late reply, rollback and deliberate retry',lang,mobile?'mobile':'desktop')
+  console.log('PASS stalled local lookup, rollback, and scoped pause reconciliation',lang,mobile?'mobile':'desktop')
   await page.close()
  }
  coverage?.write()
- console.log('Offline removal: 8/8 profiles; cancellation, real IndexedDB rollback, feedback and explicit successful retry for queued action and file')
+ console.log('Offline queue: 8/8 profiles; real IndexedDB rollback, explicit removal and ordered pause confirmation')
 
 }finally{await browser.close()}
