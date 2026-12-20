@@ -1211,3 +1211,91 @@ test('stock receipt readback refuses an incomplete delivery and later confirms t
   assert.ok(calls.every(call=>call[1]!==rpc),'checking quantities cannot record a movement')
  }
 })
+
+test('multi-line incoming stock remains provisional without a full receipt and only one post is sent',async()=>{
+ const [name,fields,rpc]=people[4]
+ const rows=[{line:workplace,item:task,quantity:2},{line:target,item:task,quantity:7}]
+ for(const [reply,code,refresh] of [
+  [{data:1,error:null},'unknown',false],
+  [{data:3,error:null},'unknown',false],
+  [{data:'2',error:null},'unknown',false],
+  [{data:null,error:{code:'40001'}},'rejected',false],
+  [{data:null,error:{code:'PGRST000'}},'unknown',false],
+  [new Error('Synthetic interrupted delivery post'),'unknown',false],
+  [{data:2,error:null},null,true],
+ ]){
+  const f=fixture({rpcResults:{[rpc]:reply}})
+  const response=await megaPeopleResponse(request(name,{...fields,rows:JSON.stringify(rows)}),f.db,id(name))
+  assert.equal(response.status,200)
+  const result=await response.json()
+  assert.equal(result.refresh,refresh)
+  assert.deepEqual(decode(result.value,new FormData()),{ok:refresh,count:refresh?2:0,code})
+  assert.deepEqual(f.calls.filter(call=>call[1]===rpc),[
+   ['rpc',rpc,{p_request:receiptRequest,p_document:event,p_rows:rows}],
+  ])
+ }
+})
+
+test('inventory read-only batch checks distinguish zero posted rows, partial delivery, and complete receipts in any source order',async()=>{
+ const [name,fields,rpc]=people[4]
+ const rows=[{line:workplace,item:task,quantity:2},{line:target,item:task,quantity:7}]
+ const lineRows=rows.map(({line})=>({id:line,document_id:event})).reverse()
+ const matching=rows.map(({line,item,quantity})=>({request_id:inventoryBatchRowRequest(receiptRequest,line,item),
+  line_id:line,item_id:item,quantity,received_by:user})).reverse()
+ for(const [lineResult,receiptResult,code] of [
+  [{data:lineRows,error:null},{data:[],error:null},'not_found'],
+  [{data:lineRows,error:null},{data:matching.slice(0,1),error:null},'unknown'],
+  [{data:lineRows,error:null},{data:[...matching.slice(0,1),{...matching[1],received_by:target}],error:null},'unknown'],
+  [{data:[...lineRows.slice(0,1),{...lineRows[1],document_id:task}],error:null},{data:matching,error:null},'unknown'],
+  [{data:lineRows,error:{message:'Offline'}},{data:matching,error:null},'unknown'],
+  [{data:lineRows,error:null},{data:matching,error:{message:'Offline'}},'unknown'],
+  [{data:lineRows,error:null},{data:matching,error:null},null],
+ ]){
+  const f=fixture(),proofs=[]
+  f.db.from=table=>{
+   const lines=table==='admin_financial_lines'
+   const q={select:()=>q,eq:(key,value)=>{assert.deepEqual([key,value],lines?['document_id',event]:['received_by',user]);return q},
+    in(key,value){assert.deepEqual([key,value],lines?['id',rows.map(r=>r.line)]:
+     ['request_id',rows.map(r=>inventoryBatchRowRequest(receiptRequest,r.line,r.item))]);return q},
+    retry(flag){assert.equal(flag,false);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    then(resolve,reject){proofs.push(table);return Promise.resolve(lines?lineResult:receiptResult).then(resolve,reject)}
+   }
+   return q
+  }
+  const response=await megaPeopleResponse(request(name,{...fields,intent:'check',rows:JSON.stringify(rows)}),f.db,id(name))
+  assert.equal(response.status,200)
+  const result=await response.json()
+  assert.equal(result.refresh,false)
+  assert.deepEqual(decode(result.value,new FormData()),{ok:code===null,count:code===null?2:0,code})
+  assert.deepEqual(proofs,['admin_financial_lines','admin_inventory_receipts'])
+  assert.ok(f.calls.every(call=>call[1]!==rpc))
+ }
+})
+
+test('inventory only posts explicitly confirmed desk selections up to 50 positive line quantities',async()=>{
+ const [name,fields,rpc]=people[4]
+ const rows=Array.from({length:50},(_,i)=>({line:'71000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),
+  item:task,quantity:i===49?100000:i+1}))
+ for(const patch of [
+  {rows:'[]'},{rows:JSON.stringify([...rows,{...rows[0],line:workplace}])},
+  {rows:JSON.stringify([rows[0],rows[0]])},{rows:JSON.stringify([{...rows[0],quantity:0}])},
+  {rows:JSON.stringify([{...rows[0],quantity:1.5}])},{rows:JSON.stringify([{...rows[0],quantity:100001}])},
+  {confirm:''},{confirm:['yes','no']},{rows:'not ready'},
+ ]){
+  const f=fixture()
+  const response=await megaPeopleResponse(request(name,{...fields,...patch}),f.db,id(name))
+  assert.equal(response.status,200)
+  const result=await response.json()
+  assert.equal(result.refresh,false)
+  assert.deepEqual(decode(result.value,new FormData()),{ok:false,count:0,code:'invalid'})
+  assert.ok(f.calls.every(call=>call[1]!==rpc))
+ }
+ const f=fixture({rpcResults:{[rpc]:{data:50,error:null}}})
+ const response=await megaPeopleResponse(request(name,{...fields,rows:JSON.stringify(rows)}),f.db,id(name))
+ assert.equal(response.status,200)
+ const result=await response.json()
+ assert.equal(result.refresh,true)
+ assert.deepEqual(decode(result.value,new FormData()),{ok:true,count:50,code:null})
+ assert.deepEqual(f.calls.filter(call=>call[1]===rpc),[['rpc',rpc,{p_request:receiptRequest,p_document:event,p_rows:rows}]])
+})

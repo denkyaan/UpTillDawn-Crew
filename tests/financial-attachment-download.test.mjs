@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
+import {nativeFinancialAttachment} from '../modern/src/api/native-admin-document-routes.ts'
 
 const route=new URL('../app/api/administration/finance/attachments/[id]/route.ts',import.meta.url).href
 const hook=registerHooks({resolve(id,context,next){
@@ -18,7 +19,7 @@ const signedLink='https://storage.test/storage/v1/object/sign/admin-financial-at
 function harness({denied,attachment={storage_path:id+'/'+id+'.png',original_name:'proof.png'},lookupError,scanStatus='clean',scanError,signError,signedUrl=signedLink,hold}={}){
  const calls=[]
  const db={
-  from(table){calls.push(['table',table]);return{select(columns){calls.push(['select',columns]);return{eq(column,value){calls.push(['where',column,value]);return this},async maybeSingle(){if(hold&&table==='upload_security_scans')return hold;if(lookupError instanceof Error)throw lookupError;return table==='admin_financial_attachments'?{data:attachment,error:lookupError}:{data:scanStatus===null?null:{status:scanStatus},error:scanError}}}}}},
+  from(table){calls.push(['table',table]);return{select(columns){calls.push(['select',columns]);return{eq(column,value){calls.push(['where',column,value]);return this},retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},async maybeSingle(){if(hold&&table==='upload_security_scans')return hold;if(lookupError instanceof Error)throw lookupError;return table==='admin_financial_attachments'?{data:attachment,error:lookupError}:{data:scanStatus===null?null:{status:scanStatus},error:scanError}}}}}},
   storage:{from(bucket){calls.push(['bucket',bucket]);return{async createSignedUrl(path,ttl,options){calls.push(['sign',path,ttl,options]);return{data:signError?null:{signedUrl},error:signError}}}}},
  }
  return {async get(requested,prepare=false){
@@ -30,7 +31,7 @@ function harness({denied,attachment={storage_path:id+'/'+id+'.png',original_name
    delete globalThis.financeAttachmentFixture
    if(previous===undefined)delete process.env.NEXT_PUBLIC_SUPABASE_URL;else process.env.NEXT_PUBLIC_SUPABASE_URL=previous
   }
- },calls}
+ },native:(requested=id,prepare=false)=>nativeFinancialAttachment(db,requested,'https://storage.test',prepare),calls}
 }
 test('revoked or unavailable administration access cannot query or sign attachments',async()=>{
  for(const denied of [401,403,503]){const h=harness({denied});assert.equal((await h.get()).status,denied);assert.deepEqual(h.calls,[])}
@@ -112,7 +113,6 @@ test('a late clean scan does not start signing after the request deadline',async
 })
 
 test('Main does not sign a scan that completes after its download deadline',async t=>{
- const {nativeFinancialAttachment}=await import('../modern/src/api/native-admin-document-routes.ts')
  t.mock.timers.enable({apis:['setTimeout']})
  let resolve,scanSignal,scanReads=0,signs=0
  const pendingScan=new Promise(r=>{resolve=r})
@@ -137,4 +137,41 @@ test('Main does not sign a scan that completes after its download deadline',asyn
  resolve({data:{status:'clean'},error:null})
  await new Promise(r=>setImmediate(r))
  assert.equal(signs,0)
+})
+
+
+test('Main finance attachment reports missing records, pending verification and unavailable storage without offering a download',async()=>{
+ for(const [options,requested,status,error,relations] of [
+  [{},'incomplete',422,'invalid_attachment',[]],
+  [{attachment:null},id,404,'attachment_not_found',['admin_financial_attachments']],
+  [{lookupError:{code:'57014'}},id,503,'attachment_lookup_failed',['admin_financial_attachments']],
+  [{scanStatus:'pending'},id,423,'attachment_awaiting_security_scan',['admin_financial_attachments','upload_security_scans']],
+  [{scanStatus:'suspicious'},id,410,'attachment_blocked',['admin_financial_attachments','upload_security_scans']],
+  [{scanError:{code:'57014'}},id,503,'scan_status_unavailable',['admin_financial_attachments','upload_security_scans']],
+  [{signError:{message:'Link expired before delivery'}},id,503,'attachment_download_failed',['admin_financial_attachments','upload_security_scans']],
+  [{signedUrl:''},id,503,'attachment_download_failed',['admin_financial_attachments','upload_security_scans']],
+ ]){
+  const f=harness(options)
+  const result=await f.native(requested,true)
+  assert.equal(result.status,status)
+  assert.deepEqual(await result.json(),{error})
+  assert.equal(result.headers.get('cache-control'),'private, no-store')
+  assert.equal(result.headers.get('location'),null)
+  assert.deepEqual(f.calls.filter(([kind])=>kind==='table').map(([,table])=>table),relations)
+  assert.equal(f.calls.filter(([kind])=>kind==='sign').length,+(Object.hasOwn(options,'signError')||Object.hasOwn(options,'signedUrl')))
+ }
+})
+
+test('Main finance attachment uses a confirmed current result for both prepared and direct download without changing attachment state',async()=>{
+ for(const prepare of [false,true]){
+  const h=harness({attachment:{storage_path:id+'/'+id+'.png',original_name:'Factuur café.png'}})
+  const response=await h.native(id,prepare)
+  assert.equal(response.status,prepare?200:303)
+  assert.equal(response.headers.get('referrer-policy'),'no-referrer')
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.equal(response.headers.get('location'),prepare?null:signedLink)
+  if(prepare)assert.deepEqual(await response.json(),{href:signedLink})
+  assert.deepEqual(h.calls.filter(call=>call[0]==='where'),[['where','id',id],['where','bucket_id','admin-financial-attachments'],['where','storage_path',id+'/'+id+'.png']])
+  assert.deepEqual(h.calls.filter(call=>call[0]==='sign'),[['sign',id+'/'+id+'.png',60,{download:'Factuur café.png'}]])
+ }
 })

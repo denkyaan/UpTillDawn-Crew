@@ -55,13 +55,13 @@ async function invoke(runtime,{download=false,records={},denied,requested=id,bod
   return {r:runtime==='Main'?await nativePeppolPreparation(db,request,download):await (download?POST(request):GET(request)),calls}
  }finally{delete globalThis.peppolRouteFixture}
 }
-test('Original Peppol preparation returns the exact confirmed preview and local XML without sending an invoice',async()=>{
- const preview=await invoke('Next')
+for(const runtime of ['Next','Main'])test(runtime+' Peppol preparation returns the exact confirmed preview and local XML without sending an invoice',async()=>{
+ const preview=await invoke(runtime)
  assert.equal(preview.r.status,200)
  assert.equal(preview.r.headers.get('cache-control'),'private, no-store')
  assert.deepEqual(await preview.r.json(),{document:{id,kind:invoice.document.kind,status:invoice.document.status,
   number:invoice.document.document_number},ready:true,issues:[]})
- const file=await invoke('Next',{download:true})
+ const file=await invoke(runtime,{download:true})
  assert.equal(file.r.status,200)
  assert.match(file.r.headers.get('content-disposition'),/^attachment; filename="peppol-/)
  assert.match(await file.r.text(),/<cbc:PayableAmount currencyID="EUR">24\.20<\/cbc:PayableAmount>/)
@@ -256,4 +256,27 @@ for(const runtime of ['Next','Main'])test(runtime+' returns one actionable missi
  const {r}=await invoke(runtime,{download:true,records:{admin_financial_documents:[{...draft,delivery_country:'BE'}]}})
  assert.equal(r.status,200)
  assert.match(await r.text(),/<cac:Delivery>.*<cbc:IdentificationCode>BE<\/cbc:IdentificationCode>/)
+})
+
+
+test('Main Peppol file preparation reports an unavailable saved selection without generating or sending XML',async()=>{
+ for(const options of [
+  {download:true,headers:{'Content-Type':'text/plain'}},
+  {download:true,body:'{'},
+  {download:true,body:JSON.stringify({documentId:null})},
+  {download:true,body:JSON.stringify(null)},
+  {requested:'incomplete'},
+ ]){
+  const {r,calls}=await invoke('Main',options)
+  assert.equal(r.status,400)
+  assert.deepEqual(await r.json(),{error:'invalid_document'})
+  assert.equal(r.headers.get('content-disposition'),null)
+  assert.deepEqual(calls,[])
+ }
+ for(const download of [false,true]){
+  const {r,calls}=await invoke('Main',{download,records:{admin_financial_documents:[]}})
+  assert.equal(r.status,404)
+  assert.deepEqual(await r.json(),{error:'not_found'})
+  assert.deepEqual(calls,['admin_financial_documents'])
+ }
 })

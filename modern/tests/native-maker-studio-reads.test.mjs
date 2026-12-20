@@ -652,3 +652,29 @@ test('an interrupted Maker tree read returns a recoverable generic result and a 
  assert.equal((await recovered.json()).head,sha)
  assert.equal(visits.length,3)
 })
+
+test('incomplete repository references and blob metadata cannot appear as a confirmed Maker tree',async t=>{
+ const fixtureDb=fixture({repoSecret:'fixture-tree-metadata'})
+ const visits=[]
+ let stage='reference'
+ const files=[{path:'app/page.tsx',type:'blob',mode:'100644',sha,size:100}]
+ t.mock.method(globalThis,'fetch',async input=>{
+  const {pathname}=new URL(String(input))
+  visits.push(pathname)
+  if(pathname.endsWith('/git/ref/heads/main'))return Response.json(stage==='reference'?{object:{}}:{object:{sha}})
+  if(pathname.endsWith('/git/trees/'+sha))return Response.json({truncated:false,tree:stage==='tree'?[...files,{type:'blob'}]:files})
+  assert.fail('Unexpected provider request: '+pathname)
+ })
+ for(const [next,expectedCalls] of [['reference',1],['tree',2]]){
+  stage=next;visits.length=0
+  const result=await call(fixtureDb,'/api/god/source?action=tree')
+  assert.equal(result.status,503)
+  assert.deepEqual(await result.json(),{error:'De repository kon niet worden geladen.'})
+  assert.equal(visits.length,expectedCalls)
+ }
+ stage='complete';visits.length=0
+ const complete=await call(fixtureDb,'/api/god/source?action=tree')
+ assert.equal(complete.status,200)
+ assert.deepEqual((await complete.json()).files,files)
+ assert.equal(visits.length,2)
+})

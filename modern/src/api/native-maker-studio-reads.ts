@@ -159,10 +159,18 @@ async function sourceRead(db:Db,token:string,request:Request,env:Env){
   }
   const {github,managed,credential}=await sourceReader()
   const writeCheck=managed&&!proposalRead?godPersonalWriteStatus(readPersonal,(key,signal)=>makerGithubRead("",key,signal)):null
-  const head=pinned??shaValue((await github.read("/git/ref/heads/main") as {object?:{sha?:string}}).object?.sha)
+  let head=pinned
+  if(!head){
+   const ref=await github.read("/git/ref/heads/main") as {object?:{sha?:unknown}}|null
+   const received=shaSchema.safeParse(ref?.object?.sha)
+   if(!received.success)throw new StudioError("De repository kon niet worden geladen.",503)
+   head=received.data
+  }
   const tree=await github.read("/git/trees/"+head+"?recursive=1") as Tree
   if(!tree||!Array.isArray(tree.tree))throw new StudioError("De repository kon niet worden geladen.",503)
   if(tree.truncated)throw new StudioError("De repository is te groot om volledig te laden.",413)
+  if(tree.tree.some(item=>item?.type==="blob"&&typeof item.path!=="string"))
+   throw new StudioError("De repository kon niet worden geladen.",503)
   const write=await writeCheck
   const legacyKey=!managed&&!proposalRead&&Boolean(credential)
   return reply({head,connected:write?write==="verified":legacyKey&&!github.degraded,
