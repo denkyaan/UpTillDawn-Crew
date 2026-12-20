@@ -25,10 +25,13 @@ const langs:Record<"nl"|"fr"|"en"|"de",LocalOcrLang>={nl:"nld",fr:"fra",en:"eng"
 
 function validUtf8(bytes:Uint8Array){return new TextDecoder("utf-8",{fatal:true}).decode(bytes)}
 function decodedXml(value:string){
- return value.replace(/&#(x[0-9a-f]+|\d+);/gi,(_,code:string)=>{
-  const number=code[0]?.toLowerCase()==="x"?parseInt(code.slice(1),16):parseInt(code,10)
+ const named:Record<string,string>={"&amp;":"&","&lt;":"<","&gt;":">","&quot;":'"',"&apos;":"'"}
+ // Replacements are text, not additional XML references to interpret.
+ return value.replace(/&#([xX][0-9a-fA-F]+|\d+);|&(?:amp|lt|gt|quot|apos);/g,(reference,code:string|undefined)=>{
+  if(code===undefined)return named[reference]
+  const number=code[0].toLowerCase()==="x"?parseInt(code.slice(1),16):parseInt(code,10)
   return number>=32&&number<=0x10ffff&&!(number>=0xd800&&number<=0xdfff)?String.fromCodePoint(number):""
- }).replace(/&(?:amp|lt|gt|quot|apos);/g,value=>({"&amp;":"&","&lt;":"<","&gt;":">","&quot;":'"',"&apos;":"'"}[value]||value))
+ })
 }
 function textNodes(xml:string){
  const result:string[]=[]

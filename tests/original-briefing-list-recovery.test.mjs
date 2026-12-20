@@ -13,7 +13,7 @@ const mocks={
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
  '@/lib/actions/auth':'export const getCurrentUser=async()=>'+state+'.user',
  '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
- '@/lib/crew/signed-work-media':'export const signedWorkMediaWithExpiry=async()=>({urls:new Map(),expiresAt:0})',
+ '@/lib/crew/signed-work-media':'export const signedWorkMediaWithExpiry=async(paths,load)=>{if(paths.length) await load(paths,60); return {urls:new Map(paths.map(path=>[path,"https://fixture.invalid/media"])),expiresAt:1000}}',
  '@/lib/actions/uptilldawn':inert(['acknowledgeBriefing','acknowledgeInstruction','createBriefing','createPersonalInstruction','updateBriefing','updatePersonalInstruction']),
  '@/components/auth/staff-availability':'export const StaffAvailability=({children,available})=>available?children:null;export const StaffUnavailableMessage=({children,available})=>available?null:children',
  '@/components/auth/manager-only':'export const ManagerOnly=({children})=>children',
@@ -44,22 +44,24 @@ const ok=data=>({data,error:null})
 const base={event_id:event,workplace_id:null,version:2}
 const documents={briefings:ok([{...base,id:general,title:'Fixture general briefing',body:'General instructions'}]),
  personal_instructions:ok([{...base,id:personal,user_id:actor,title:'Fixture personal instruction',body:'Personal instructions'}])}
-async function render(overrides={},locale='en'){
- const reads=[]
+async function render(overrides={},locale='en',options={}){
+ const reads=[],signedPaths=[]
  const tables={events:ok([{id:event}]),event_members:ok([{event_id:event}]),briefings:ok([]),personal_instructions:ok([]),
-  briefing_acknowledgements:ok([]),personal_instruction_acknowledgements:ok([]),shifts:ok([]),workplaces:ok([]),work_attachments:ok([]),...overrides}
+  briefing_acknowledgements:ok([]),personal_instruction_acknowledgements:ok([]),shifts:ok([]),workplaces:ok([]),work_attachments:ok([]),
+  responsible_assignments:ok([]),upt_visible_operational_profiles:ok([]),upt_responsible_event_members:ok([]),...overrides}
  const db={from(table){
   assert.ok(Object.hasOwn(tables,table),table)
   const filters=[]
-  const q={select(){return q},order(){return q},neq(){return q},
+  let selection='*'
+  const q={select(value){selection=value;return q},order(){return q},neq(){return q},
    eq(...filter){filters.push(filter);return q},lte(){return q},gte(){return q},in(...filter){filters.push(filter);return q},
    retry(value){assert.equal(value,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
-   then(resolve,reject){reads.push([table,filters]);return Promise.resolve(tables[table]).then(resolve,reject)},
+   then(resolve,reject){reads.push([table,filters]);const input=tables[table];return Promise.resolve(typeof input==='function'?input(selection,filters):input).then(resolve,reject)},
   }
   return q
- }}
- globalThis[slot]={locale,user:{id:actor,role:'staff'},db}
- try{return {html:renderToStaticMarkup(await Page({searchParams:Promise.resolve({event})})),reads}}
+ },rpc(name){return this.from(name)},storage:{from(bucket){assert.equal(bucket,'work-media');return {async createSignedUrls(paths){signedPaths.push(...paths);return {data:[],error:null}}}}}}
+ globalThis[slot]={locale,user:options.user===null?null:{id:actor,role:options.role??'staff'},db}
+ try{const markup=await Page({searchParams:Promise.resolve(options.params??{event})});return {html:renderToStaticMarkup(markup),reads,signedPaths}}
  finally{delete globalThis[slot]}
 }
 
@@ -108,4 +110,68 @@ test('Original briefing recovery stays in the same workspace across four languag
   assert.match(fresh.html,/Fixture personal instruction/)
   assert.doesNotMatch(fresh.html,/data-briefing-list-unavailable/)
  }
+})
+
+const workplace='96000000-0000-4000-8000-000000000005'
+const otherWorkplace='96000000-0000-4000-8000-000000000006'
+const crew='96000000-0000-4000-8000-000000000007'
+const managerTables={
+ ...documents,
+ events:ok([{id:event,name:'Fixture event',timezone:'Europe/Brussels',start_at:'2026-03-20T19:00:00Z',end_at:'2026-03-20T23:00:00Z'}]),
+ workplaces:ok([{id:workplace,event_id:event,name:'Front bar'},{id:otherWorkplace,event_id:event,name:'Back bar'}]),
+ event_members:ok([{event_id:event,user_id:actor},{event_id:event,user_id:crew}]),
+ responsible_assignments:ok([{event_id:event,workplace_id:workplace}]),
+ upt_responsible_event_members:ok([{id:crew,full_name:'Crew 1'},{id:actor,full_name:'Crew 2'}]),
+ upt_visible_operational_profiles:ok([{id:crew,full_name:'Crew 1'}]),
+ shifts:ok([{event_id:event,workplace_id:workplace,user_id:actor}]),
+}
+test('Original manager only opens briefing controls after its selected event and staff directory are confirmed',async()=>{
+ for(const [role,table] of [['admin','upt_visible_operational_profiles'],['responsible_lead','upt_responsible_event_members'],
+  ['responsible_lead','responsible_assignments'],['admin','workplaces'],['admin','shifts']]){
+  for(const odd of [{data:[]},{data:null,error:null},{data:[],error:{code:'timeout'}}]){
+   const blocked=await render({...managerTables,[table]:odd},'en',{role,params:{event,workplace}})
+   assert.match(blocked.html,/data-briefing-scope-unavailable/)
+   assert.match(blocked.html,/could not be verified/)
+   assert.match(blocked.html,/href=""[^>]*>Try again</)
+   assert.doesNotMatch(blocked.html,/data-briefing-create=/)
+  }
+  const recovered=await render(managerTables,'en',{role,params:{event,workplace}})
+  assert.doesNotMatch(recovered.html,/data-briefing-scope-unavailable/)
+  assert.match(recovered.html,/data-briefing-create="true"/)
+  assert.match(recovered.html,/data-briefing-checklists="true"/)
+  for(const source of ['briefings','personal_instructions','workplaces']){
+   const query=recovered.reads.find(([name])=>name===source)
+   assert.ok(query[1].some(([,id])=>id===workplace),role+': '+source)
+  }
+ }
+ const missing=await render({...managerTables,workplaces:ok([])},'en',{role:'admin',params:{event,workplace}})
+ assert.match(missing.html,/No other event has been opened/)
+ assert.match(missing.html,/href="\?"[^>]*>View all briefings</)
+ const unscoped=await render({...managerTables,upt_visible_operational_profiles:{data:[]}},'en',{role:'admin',params:{}})
+ assert.match(unscoped.html,/data-briefing-manager-scope-unavailable/)
+ assert.match(unscoped.html,/Fixture general briefing/)
+ assert.doesNotMatch(unscoped.html,/data-briefing-create=/)
+ assert.equal((await render({},'en',{user:null})).html,'')
+})
+
+test('Original briefing attachment outage is localized and does not erase the instructions or confirmed sibling media',async()=>{
+ const actual={id:'fixture-image',storage_path:'fixture/briefing.png',mime_type:'image/png',briefing_id:general}
+ const unrelated={...actual,id:'irrelevant-image',briefing_id:personal,storage_path:'fixture/do-not-show.png'}
+ for(const failure of [{data:[]},{data:null,error:null},{data:{},error:null}]){
+  const overview=await render({...documents,work_attachments:(_columns,filters)=>
+   filters.some(([key])=>key==='briefing_id')?ok([actual,unrelated]):failure})
+  assert.match(overview.html,/data-briefing-attachment-list-unavailable/)
+  assert.match(overview.html,/Fixture general briefing/)
+  assert.match(overview.html,/Fixture personal instruction/)
+  assert.equal(overview.reads.filter(([table])=>table==='work_attachments').length,2)
+  assert.deepEqual(overview.signedPaths,[actual.storage_path])
+ }
+ const fixed=await render({...documents,work_attachments:(_columns,filters)=>
+  filters.some(([key])=>key==='briefing_id')?ok([actual,unrelated]):ok([]),
+  briefing_acknowledgements:ok([{briefing_id:general,version:2}]),
+  personal_instruction_acknowledgements:ok([{instruction_id:personal,version:2}]),
+ })
+ assert.doesNotMatch(fixed.html,/data-briefing-attachment-list-unavailable/)
+ assert.match(fixed.html,/<p>INSTRUCTIE GELEZEN<\/p>/)
+ assert.match(fixed.html,/<p>Gelezen<\/p>/)
 })

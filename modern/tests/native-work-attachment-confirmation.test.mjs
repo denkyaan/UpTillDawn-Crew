@@ -6,7 +6,7 @@ import {finalCrewActionResponse} from '../src/api/native-final-crew-actions.ts'
 const key=n=>'91000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,parent,person,record]=[1,2,3,4,5].map(key)
 const origin='https://fixture.invalid'
-function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact",creationReceipt="exact",removeMetadata="confirmed",beforeRead=async()=>{},attachmentCount=()=>({count:0,error:null})}={}){
+function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact",creationReceipt="exact",removeMetadata="confirmed",beforeRead=async()=>{},attachmentCount=()=>({count:0,error:null}),uploadReply}={}){
  const changes=[],reads=[],counts=[],objects=new Set()
  let attachment=null
  const db={
@@ -89,7 +89,7 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
   },
   storage:{from(bucket){
    assert.equal(bucket,'work-media')
-   return {async upload(path){objects.add(path);changes.push(['upload',bucket]);return {error:null}},
+   return {async upload(path){objects.add(path);changes.push(['upload',bucket]);return uploadReply?.(path)??{data:{path,fullPath:'work-media/'+path,id:record},error:null}},
     async remove(paths){for(const path of paths)objects.delete(path);changes.push(['remove',bucket]);return {error:null}}}
   }},
  }
@@ -288,4 +288,25 @@ test('personal briefing rejects seven selected attachments, while a corrected se
  assert.equal(f.changes.filter(([verb,table])=>verb==='insert'&&table==='work_attachments').length,6)
  assert.deepEqual(f.changes.at(-1),['update','personal_instructions'])
  assert.equal(f.objects.size,6)
+})
+
+for(const action of ['createTask','createBriefing','updateBriefing'])test('Worker '+action+' links only the exact saved attachment and leaves uncertain uploads for same-page verification',async()=>{
+ for(const mode of ['exact','unsupported-receipt','missing-error','wrong-path','wrong-bucket','empty-id']){
+  const f=fixture({reported:'success',uploadReply:path=>{
+   const data={path,fullPath:'work-media/'+path,id:record}
+   if(mode==='unsupported-receipt')return {data:null,error:null}
+   if(mode==='missing-error')return {data}
+   if(mode==='wrong-path')return {data:{...data,path:'other-file.txt'},error:null}
+   if(mode==='wrong-bucket')return {data:{...data,fullPath:'other-bucket/'+path},error:null}
+   if(mode==='empty-id')return {data:{...data,id:''},error:null}
+   return {data,error:null}
+  }})
+  const result=await post(f,action,'en')
+  assert.equal(result.status,mode==='exact'?200:409,mode)
+  assert.equal(f.changes.filter(([verb])=>verb==='upload').length,1)
+  assert.equal(f.changes.filter(([verb,table])=>verb==='insert'&&table==='work_attachments').length,mode==='exact'?1:0)
+  assert.equal(f.changes.some(([verb])=>verb==='delete'||verb==='remove'),false)
+  assert.equal(f.objects.size,1)
+  assert.deepEqual(f.reads,[])
+ }
 })

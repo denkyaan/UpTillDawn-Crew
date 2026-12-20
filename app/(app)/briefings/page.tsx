@@ -76,8 +76,45 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const hasStaffInstruction=visibleBriefs.length>0||visiblePersonal.length>0
  let scopeReadError=false
  let events:AssignmentEvent[]=[],workplaces:AssignmentWorkplace[]=[],people:AssignmentPerson[]=[],memberships:AssignmentMembership[]=[]
- if(isAdmin){const [{data:eventRows,error:eventError},{data:workplaceRows,error:workplaceError},{data:personRows},{data:eventMembers},{data:shiftRows}]=await Promise.all([eventChoices,workplaceChoices,s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').eq('approved',true).order('full_name'),s.from('event_members').select('event_id,user_id'),s.from('shifts').select('event_id,workplace_id,user_id').neq('status','cancelled')]);scopeReadError=scopeReadError||Boolean(eventError||workplaceError);events=eventRows||[];workplaces=workplaceRows||[];people=personRows||[];memberships=[...(eventMembers||[]).map(row=>({event_id:row.event_id,workplace_id:null,user_id:row.user_id})),...(shiftRows||[]).map(row=>({event_id:row.event_id,workplace_id:row.workplace_id,user_id:row.user_id}))]}
- else if(isResponsible){const {data:responsibleRows,error:responsibleError}=await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id);scopeReadError=Boolean(responsibleError);const eventIds=[...new Set((responsibleRows||[]).map(row=>row.event_id))],workplaceIds=[...new Set((responsibleRows||[]).map(row=>row.workplace_id))];if(eventIds.length&&workplaceIds.length){const [{data:eventRows,error:eventError},{data:workplaceRows,error:workplaceError}]=await Promise.all([eventChoices.in('id',eventIds).gte('end_at','now'),workplaceChoices.in('id',workplaceIds)]);scopeReadError=scopeReadError||Boolean(eventError||workplaceError);events=eventRows||[];workplaces=workplaceRows||[];const directories=await Promise.all((responsibleRows||[]).map(async row=>{const {data}=await s.rpc('upt_responsible_event_members',{p_event:row.event_id,p_workplace:row.workplace_id});return{eventId:row.event_id,workplaceId:row.workplace_id,people:data||[]}}));const uniquePeople=new Map<string,AssignmentPerson>();for(const directory of directories)for(const person of directory.people){uniquePeople.set(person.id,{id:person.id,full_name:person.full_name});memberships.push({event_id:directory.eventId,workplace_id:directory.workplaceId,user_id:person.id})}people=[...uniquePeople.values()].sort((a,b)=>(a.full_name||'').localeCompare(b.full_name||'','nl'))}}
+ const acknowledgedRows=(result:{data:unknown;error:unknown})=>result?.error===null&&Array.isArray(result.data)
+ if(isAdmin){
+  const [eventResult,workplaceResult,personResult,membershipResult,shiftResult]=await Promise.all([
+   eventChoices,workplaceChoices,s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').eq('approved',true).order('full_name'),
+   s.from('event_members').select('event_id,user_id'),s.from('shifts').select('event_id,workplace_id,user_id').neq('status','cancelled'),
+  ])
+  scopeReadError=[eventResult,workplaceResult,personResult,membershipResult,shiftResult].some(result=>!acknowledgedRows(result))
+  if(acknowledgedRows(eventResult))events=eventResult.data??[]
+  if(acknowledgedRows(workplaceResult))workplaces=workplaceResult.data??[]
+  if(acknowledgedRows(personResult))people=personResult.data??[]
+  if(acknowledgedRows(membershipResult))memberships.push(...(membershipResult.data??[]).map(row=>({event_id:row.event_id,workplace_id:null,user_id:row.user_id})))
+  if(acknowledgedRows(shiftResult))memberships.push(...(shiftResult.data??[]).map(row=>({event_id:row.event_id,workplace_id:row.workplace_id,user_id:row.user_id})))
+ }else if(isResponsible){
+  const result=await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id)
+  scopeReadError=!acknowledgedRows(result)
+  const responsibleRows=scopeReadError?[]:result.data??[]
+  const eventIds=[...new Set(responsibleRows.map(row=>row.event_id))],workplaceIds=[...new Set(responsibleRows.map(row=>row.workplace_id))]
+  if(eventIds.length&&workplaceIds.length){
+   const [eventResult,workplaceResult]=await Promise.all([eventChoices.in('id',eventIds).gte('end_at','now'),workplaceChoices.in('id',workplaceIds)])
+   scopeReadError=!acknowledgedRows(eventResult)||!acknowledgedRows(workplaceResult)
+   if(acknowledgedRows(eventResult))events=eventResult.data??[]
+   if(acknowledgedRows(workplaceResult))workplaces=workplaceResult.data??[]
+   if(!scopeReadError){
+    const directories=await Promise.all(responsibleRows.map(async row=>{
+     const result=await s.rpc('upt_responsible_event_members',{p_event:row.event_id,p_workplace:row.workplace_id})
+     return {eventId:row.event_id,workplaceId:row.workplace_id,result}
+    }))
+    const uniquePeople=new Map<string,AssignmentPerson>()
+    for(const directory of directories){
+     if(!acknowledgedRows(directory.result)){scopeReadError=true;continue}
+     for(const person of directory.result.data??[]){
+      uniquePeople.set(person.id,{id:person.id,full_name:person.full_name})
+      memberships.push({event_id:directory.eventId,workplace_id:directory.workplaceId,user_id:person.id})
+     }
+    }
+    people=[...uniquePeople.values()].sort((a,b)=>(a.full_name||'').localeCompare(b.full_name||'','nl'))
+   }
+  }
+ }
  const hasEventScope=params.event!==undefined
  const contextEventId=typeof params.event==='string'&&events.some(event=>event.id===params.event)?params.event:''
  const scopeWorkplaceId=typeof params.workplace==='string'&&workplaces.some(workplace=>workplace.id===params.workplace&&workplace.event_id===contextEventId)?params.workplace:''
@@ -106,7 +143,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   try{
    const {data,error}=await withRequestDeadline(3200,signal=>s.from('work_attachments')
     .select('*').in(key,ids).order('created_at').abortSignal(signal))
-   if(error||!data)return null
+   if(error!==null||!Array.isArray(data))return null
    const allowed=new Set(ids)
    return data.filter(row=>allowed.has(row[key]??''))
   }catch{return null}
@@ -131,9 +168,10 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  return <main data-briefing-workspace="true" className="space-y-5 p-4 md:p-8"><div><h1 className="text-3xl font-black">Briefing & checklists</h1>{isResponsible&&<p className="text-sm text-muted-foreground">Je kunt instructies voorbereiden voor evenementen waaraan je als verantwoordelijke bent toegewezen.</p>}<StaffUnavailableMessage available={hasOpenAssignedEvent||audienceUnavailable}><p className="mt-3 rounded-xl border p-4 text-muted-foreground">Instructies worden zichtbaar zodra je aan een evenement bent toegevoegd.</p></StaffUnavailableMessage></div>
  <RoleGuideBriefing role={user.role}/>
  {isAdmin&&<PlatformAiAssistant eventId={defaultEventId||undefined} contextKey="briefing" contextLabel="Briefing & checklists"/>}
- {manager&&(isAdmin||events.length>0)&&<ManagerOnly><div className="grid gap-4 lg:grid-cols-2"><form action={createBriefing} className="grid gap-3 rounded-xl border p-4"><h2 className="font-bold">Nieuwe algemene instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect requirePerson={false} workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''}/><BriefingAnalysisFields eventName={eventNames.get(defaultEventId)} eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><BriefingMediaInput/><button data-briefing-create="true" className="rounded-xl bg-violet-600 p-3">Instructie aanmaken</button></form>
+ {manager&&scopeReadError&&<p role="status" data-briefing-manager-scope-unavailable data-no-translate className="rounded-xl border p-4">{briefingScopeCopy[locale].notVerified} <a href="" className="font-semibold underline">{briefingScopeCopy[locale].retry}</a></p>}
+ {manager&&!scopeReadError&&(isAdmin||events.length>0)&&<ManagerOnly><div className="grid gap-4 lg:grid-cols-2"><form action={createBriefing} className="grid gap-3 rounded-xl border p-4"><h2 className="font-bold">Nieuwe algemene instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect requirePerson={false} workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''}/><BriefingAnalysisFields eventName={eventNames.get(defaultEventId)} eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><BriefingMediaInput/><button data-briefing-create="true" className="rounded-xl bg-violet-600 p-3">Instructie aanmaken</button></form>
  <form action={createPersonalInstruction} className="grid gap-3 rounded-xl border border-violet-500 p-4"><h2 className="font-bold">Persoonlijke instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''} defaultPersonId={params.user||''}/><BriefingAnalysisFields bodyPlaceholder="Persoonlijke instructie" eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><BriefingMediaInput/><button className="rounded-xl bg-violet-600 p-3">Instructie toewijzen</button></form></div></ManagerOnly>}
- {manager&&checklistOptions.length>0&&<div data-briefing-checklists="true">
+ {manager&&!scopeReadError&&checklistOptions.length>0&&<div data-briefing-checklists="true">
   <Suspense fallback={<p role="status" data-briefing-checklists-pending="true" className="rounded-2xl border p-4 text-sm text-muted-foreground">{checklistLoading}</p>}>
    <OperationalChecklistPanel userId={user.id} canManage={manager} canClose={manager} workplaceOptions={checklistOptions} locale={locale} templatesExpanded scope={contextEventId?{eventId:contextEventId,workplaceId:scopeWorkplaceId||undefined}:undefined} kinds={['opening','closing','safety','custom']}/>
   </Suspense>

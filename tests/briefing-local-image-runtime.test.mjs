@@ -358,3 +358,31 @@ test('Word briefing drafts preserve intentional line breaks and tabs inside a pa
   title:'Opening checklist',instructions:'Opening checklist\nCollect the radio\nGate\tEast\nCheck & confirm exits',images:[],
  })
 })
+
+test('Office briefing previews decode XML once, preserving literal entity examples in crew instructions',async()=>{
+ const Zip=createRequire(createRequire(import.meta.url).resolve('exceljs'))('jszip')
+ const office='application/vnd.openxmlformats-officedocument.'
+ const expected=['Départ & retour','Literal &amp; and &lt; in the instructions','Literal &#233; and a genuine é','Speaker’s note: "OK" 🎧']
+ const encoded=['Départ &amp; retour','Literal &#38;amp; and &#x26;lt; in the instructions',
+  'Literal &amp;#233; and a genuine &#233;','Speaker&#8217;s note: &quot;OK&quot; &#x1F3A7;']
+ for(const [name,type,path,body,instructions] of [
+  ['walkthrough.docx',office+'wordprocessingml.document','word/document.xml',
+   '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+
+   encoded.map(line=>'<w:p><w:r><w:t>'+line+'</w:t></w:r></w:p>').join('')+'</w:body></w:document>',expected],
+  ['walkthrough.pptx',office+'presentationml.presentation','ppt/slides/slide1.xml',
+   '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'+
+   encoded.map(line=>'<a:p><a:r><a:t>'+line+'</a:t></a:r></a:p>').join('')+'</p:sld>',expected],
+  ['walkthrough.xlsx',office+'spreadsheetml.sheet','xl/worksheets/sheet1.xml',
+   '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'+
+   encoded.map((line,i)=>'<row r="'+(i+1)+'"><c r="A'+(i+1)+'" t="inlineStr"><is><t>'+line+'</t></is></c></row>').join('')+
+   '</sheetData></worksheet>',expected],
+ ]){
+  const archive=new Zip()
+  archive.file(path,body)
+  for(const compression of ['STORE','DEFLATE']){
+   const bytes=await archive.generateAsync({type:'uint8array',compression})
+   const result=await importBriefingLocally(new File([bytes],name,{type}),'fr')
+   assert.deepEqual(result,{title:expected[0],instructions:instructions.join('\n'),images:[]},name+' '+compression)
+  }
+ }
+})

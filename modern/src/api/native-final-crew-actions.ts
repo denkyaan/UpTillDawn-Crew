@@ -127,7 +127,10 @@ async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:Fil
    // an abandoned or timed-out transfer, and do not delete an ambiguously uploaded object.
    const receipt=await withRequestDeadline(30_000,()=>db.storage.from("work-media")
     .upload(path,file,{contentType:file.type,upsert:false}),parent).catch(()=>{throw new WorkAttachmentUnconfirmed()})
+   if(receipt?.error===undefined)throw new WorkAttachmentUnconfirmed()
    check(receipt)
+   if(receipt.error!==null||receipt.data?.path!==path||receipt.data.fullPath!=="work-media/"+path||
+     typeof receipt.data.id!=="string"||!receipt.data.id.trim())throw new WorkAttachmentUnconfirmed()
    const proof={scope:key,parent:target.id,path,actor:user,mime:file.type} as const
    const status=await confirmWorkAttachment(db,proof,signal=>db.from("work_attachments").insert({
     [key]:target.id,storage_path:path,mime_type:file.type,uploaded_by:user

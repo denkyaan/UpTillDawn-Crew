@@ -91,7 +91,7 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
   },
   from:table=>{calls.push(["from",table]);return query(table)},
   storage:{from:bucket=>({
-   upload:async()=>{calls.push(["upload",bucket]);return workAttachmentUpload?.()??{error:null}},
+   upload:async path=>{calls.push(["upload",bucket]);return workAttachmentUpload?.()??{data:{path,fullPath:bucket+"/"+path,id:subject},error:null}},
    remove:async()=>{calls.push(["remove",bucket]);return {error:null}}
   })}
  }
