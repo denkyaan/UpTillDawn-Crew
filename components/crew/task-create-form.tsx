@@ -15,8 +15,12 @@ type WriteFormProps={
 type FormMessages={saved:string;unknown:string;refresh:string;errors?:Readonly<Record<string,string>>}
 type Feedback='ready'|'saving'|'saved'|'unconfirmed'|{error:string}
 
-export function TaskCreateForm({locale,...props}:WriteFormProps&{locale:SupportedUiLocale}){
- return <ConfirmedWriteForm {...props} messages={{saved:saved[locale],unknown:driverTripSaveCopy[locale],refresh:refresh[locale]}}/>
+// Bound the browser wait as well as the server work. An interrupted write
+// is still unconfirmed; resolving it later must not unlock an automatic retry.
+const taskWriteDeadlineMs=45_000
+
+export function TaskCreateForm({locale,timeoutMs=taskWriteDeadlineMs,...props}:WriteFormProps&{locale:SupportedUiLocale}){
+ return <ConfirmedWriteForm {...props} timeoutMs={timeoutMs} messages={{saved:saved[locale],unknown:driverTripSaveCopy[locale],refresh:refresh[locale]}}/>
 }
 
 export function ConfirmedWriteForm({createAction,children,className,id,submitLabel,submitClassName,keepValues=false,timeoutMs,disabled=false,messages}:WriteFormProps&{messages:FormMessages}){
