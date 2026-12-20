@@ -320,3 +320,54 @@ test("workhours and sales exports distinguish confirmed denial from interrupted 
   assert.deepEqual(db.calls,["upt_is_approved","upt_is_admin"])
  }
 })
+
+test('Worker hours workbook keeps partial break allocations and each workplace’s verified task state separate',async()=>{
+ const person='44444444-4444-4444-8444-444444444444'
+ const other='77777777-7777-4777-8777-777777777777'
+ const bar='55555555-5555-4555-8555-555555555555',merch='66666666-6666-4666-8666-666666666666'
+ const hour=(h,m='00')=>'2026-11-20T'+String(h).padStart(2,'0')+':'+m+':00Z'
+ const first='80000000-0000-4000-8000-000000000001',second='80000000-0000-4000-8000-000000000002'
+ const assigned='80000000-0000-4000-8000-000000000003'
+ const common={event_id:eventId,user_id:person,status:'scheduled'}
+ const db=fakeDb({tables:{
+  events:[{id:eventId,name:'Isolated export fixture',timezone:null}],
+  workplaces:[{id:bar,name:'Bar'},{id:merch,name:'Merch'}],
+  work_sessions:[{id:first,...common,shift_id:assigned,started_at:hour(18),ended_at:hour(23)},
+   {id:second,...common,user_id:other,shift_id:null,started_at:hour(18),ended_at:hour(19)}],
+  break_sessions:[{id:'one',work_session_id:first,started_at:hour(19),ended_at:hour(20,'15')},
+   {id:'two',work_session_id:first,started_at:hour(20),ended_at:hour(20,'30')}],
+  workplace_transitions:[{id:eventId,work_session_id:first,from_workplace_id:bar,to_workplace_id:merch,confirmed_at:hour(20)}],
+  shifts:[{...common,id:assigned,workplace_id:bar,role_name:'Bar shift',scheduled_start:hour(18),scheduled_end:hour(22)}],
+  responsible_assignments:[{id:'one',event_id:eventId,workplace_id:bar,user_id:person}],
+  briefings:[{id:'all',event_id:eventId,required:true,version:2,workplace_id:null},
+   {id:'specific',event_id:eventId,required:true,version:1,workplace_id:merch}],
+  briefing_acknowledgements:[{id:'one',briefing_id:'all',user_id:person,version:2},
+   {id:'two',briefing_id:'specific',user_id:person,version:0}],
+  tasks:[{id:'bar-task',event_id:eventId,workplace_id:bar},{id:'merch-task',event_id:eventId,workplace_id:merch}],
+  task_assignments:[{id:'one',task_id:'bar-task',user_id:person,status:'COMPLETED'},
+   {id:'two',task_id:'merch-task',user_id:person,status:'OPEN'}],
+  check_ins:[{id:'one',event_id:eventId,user_id:person,status:'approved'}],
+ }})
+ const res=await nativeWorkSessionsXlsx(db,person)
+ assert.equal(res.status,200)
+ assert.equal(db.calls.at(-1),'upt_audit_export')
+ const sheet=parts(new Uint8Array(await res.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+ for(const [cell,value] of Object.entries({I2:2,J2:1,K2:0,L2:2,I3:3,J3:0,K3:0.5,L3:2.5}))
+  assert.match(sheet,new RegExp('<c r="'+cell+'"[^>]*><v>'+value+'</v>'))
+ for(const [cell,value] of Object.entries({F2:person,N2:'Ja',O2:'Ja',N3:'Nee',O3:'Nee',P3:'Goedgekeurd',O4:'N.v.t.',P4:'Niet goedgekeurd'}))
+  assert.match(sheet,new RegExp('<c r="'+cell+'"[^>]*><is><t[^>]*>'+value+'</t>'))
+})
+
+for(const [mode,ended] of [['empty',''],['boolean',false],['missing',undefined]])test('Worker hours refuses work and pause end values marked '+mode,async()=>{
+ const row={id:'fixture',user_id:eventId,event_id:eventId,started_at:now,ended_at:ended}
+ for(const tables of [
+  {work_sessions:[row]},
+  {work_sessions:[{...row,ended_at:null}],break_sessions:[{id:'pause',work_session_id:'fixture',started_at:now,ended_at:ended}]}
+ ]){
+  const db=fakeDb({tables})
+  const res=await nativeWorkSessionsXlsx(db,eventId)
+  assert.equal(res.status,409)
+  assert.equal(res.headers.get('content-disposition'),null)
+  assert.equal(db.calls.includes('upt_audit_export'),false)
+ }
+})

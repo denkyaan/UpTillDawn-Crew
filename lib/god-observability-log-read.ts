@@ -7,6 +7,16 @@ type LogRead =
  | {kind:"unavailable"}
  | {kind:"data";data:unknown}
 
+export function platformLogTimestamp(value:unknown):value is string{
+ return typeof value==='string'&&Number.isFinite(Date.parse(value))
+}
+
+export function identifiedWorkerLog(script:string,service:unknown,worker:unknown):boolean{
+ // An optional identity may be absent, but it may not contradict the other.
+ return (service===script||worker===script)&&
+  (service==null||service===script)&&(worker==null||worker===script)
+}
+
 export async function readGodObservabilityReply(url:string,init:RequestInit,parent:AbortSignal,deadlineMs:number):Promise<LogRead>{
  return withRequestDeadline(deadlineMs,async(signal):Promise<LogRead>=>{
   const response=await fetch(url,{...init,cache:"no-store",redirect:"manual",signal})

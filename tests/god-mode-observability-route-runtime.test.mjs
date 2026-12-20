@@ -79,7 +79,7 @@ async function read(kind,{environment='main',body,configured=true,secret=fixture
 }
 test('Original platform logs read only the selected environment in local fixtures and preserve valid rows',async()=>{
  for(const environment of ['main','production']){
-  const r=await read('platform',{environment,body:()=>Response.json({result:[row,{...row,source:'unlisted',event_message:'hidden'},{...row,event_message:'a'.repeat(2200)}]})})
+  const r=await read('platform',{environment,body:()=>Response.json({result:[row,{...row,source:'unlisted',event_message:'hidden'},{...row,timestamp:'not recorded',event_message:'Malformed row'},{...row,event_message:'a'.repeat(2200)}]})})
   assert.equal(r.status,200)
   assert.deepEqual(r.calls,[['upt_god_database_secret',{p_token:'synthetic-maker-session'}]])
   assert.equal(r.requests.length,1)
@@ -91,7 +91,7 @@ test('Original platform logs read only the selected environment in local fixture
 test('Original Cloudflare logs show only the selected Worker and keep the query read-only in fixtures',async()=>{
  for(const environment of ['main','production']){
   const r=await read('cloudflare',{environment,body:script=>Response.json({success:true,result:{events:{events:[
-   cfEvent(script),cfEvent('other-worker'),{...cfEvent(script),timestamp:null},null
+   cfEvent(script),cfEvent('other-worker'),{...cfEvent(script),$workers:{scriptName:'retired-worker'}},{...cfEvent(script),timestamp:null},null
   ]}}})})
   const script=environment==='main'?'uptilldawn-main':'uptilldawn-crew'
   assert.equal(r.status,200)
@@ -218,5 +218,19 @@ test('Original log routes cannot present an entirely unusable provider sample as
   assert.equal(status,502)
   assert.equal(data.logs,undefined)
   assert.equal(requests.length,1)
+ }
+})
+
+test('Original Cloudflare logs accept either confirmed source shape but not contradictory or absent identity',async()=>{
+ for(const environment of ['main','production']){
+  const r=await read('cloudflare',{environment,body:script=>Response.json({success:true,result:{events:{events:[
+   {timestamp:Date.parse(stamp),source:'Worker only',$workers:{scriptName:script}},
+   {timestamp:Date.parse(stamp),source:'Both agree',$metadata:{service:script},$workers:{scriptName:script}},
+   {timestamp:Date.parse(stamp),source:'Missing both'},
+   {timestamp:Date.parse(stamp),source:'Disagreement',$metadata:{service:'archived-fixture'},$workers:{scriptName:script}},
+  ]}}})})
+  assert.equal(r.status,200)
+  assert.deepEqual(r.data.logs.map(row=>row.message),['Worker only','Both agree'])
+  assert.equal(r.requests.length,1)
  }
 })

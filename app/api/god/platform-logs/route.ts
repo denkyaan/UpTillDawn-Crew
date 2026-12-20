@@ -1,4 +1,4 @@
-import {readGodObservabilityReply} from '@/lib/god-observability-log-read'
+import {readGodObservabilityReply,platformLogTimestamp} from '@/lib/god-observability-log-read'
 import {godLogRpc,GodLogReadError} from '@/lib/god-log-snapshot'
 import {z} from 'zod'
 import {authorizeStudio,StudioError,studioFailure,studioResponse} from '@/lib/god-studio-server'
@@ -48,7 +48,7 @@ export async function GET(request:Request){
   const logs:PlatformLog[]=payload.result.slice(0,input.limit).flatMap(value=>{
    if(!value||typeof value!=='object')return []
    const row=value as {timestamp?:unknown;source?:unknown;event_message?:unknown}
-   if(typeof row.timestamp!=='string'||typeof row.source!=='string'||!sources.has(row.source))return []
+   if(!platformLogTimestamp(row.timestamp)||typeof row.source!=='string'||!sources.has(row.source))return []
    const message=typeof row.event_message==='string'?row.event_message.slice(0,1800):''
    return [{timestamp:row.timestamp,source:row.source,message}]
   })

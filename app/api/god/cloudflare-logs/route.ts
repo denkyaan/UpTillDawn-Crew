@@ -1,4 +1,4 @@
-import {readGodObservabilityReply} from '@/lib/god-observability-log-read'
+import {readGodObservabilityReply,identifiedWorkerLog} from '@/lib/god-observability-log-read'
 import {z} from 'zod'
 import {authorizeStudio,StudioError,studioFailure,studioResponse} from '@/lib/god-studio-server'
 
@@ -64,7 +64,7 @@ export async function GET(request:Request){
    const event=value as Event,meta=(event.$metadata||{}) as Metadata,worker=(event.$workers||{}) as WorkerData
    // Defense in depth: never expose another Worker's logs even if the upstream
    // filter is misconfigured, missing, or returns wider account data.
-   if(meta.service!==script&&worker.scriptName!==script)return []
+   if(!identifiedWorkerLog(script,meta.service,worker.scriptName))return []
    const date=typeof event.timestamp==='number'&&Number.isFinite(event.timestamp)?new Date(event.timestamp):null
    if(!date||Number.isNaN(date.getTime()))return []
    return [{timestamp:date.toISOString(),source:'Cloudflare · '+script,message:messageFromEvent(event,meta)}]

@@ -6,7 +6,7 @@ import {parseCookieHeader} from "@supabase/ssr"
 import {z} from "zod"
 import {godLogRpc,GodLogReadError,parseGodLogSections,requireGodLogCredential} from "../../../lib/god-log-snapshot.ts"
 import {GOD_SESSION_UNAVAILABLE,signedReadAccess} from "../../../lib/god-session-check.ts"
-import {readGodObservabilityReply} from "../../../lib/god-observability-log-read.ts"
+import {readGodObservabilityReply,identifiedWorkerLog,platformLogTimestamp} from "../../../lib/god-observability-log-read.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
 
 export type MakerObservabilityPath="/api/god/logs"|"/api/god/platform-logs"|"/api/god/cloudflare-logs"
@@ -125,7 +125,7 @@ async function platformLogs(db:Db,token:string,request:Request,env:MakerObservab
  const result=payload.result.slice(0,input.limit).flatMap((value:unknown)=>{
   if(!value||typeof value!=="object")return []
   const row=value as {timestamp?:unknown;source?:unknown;event_message?:unknown}
-  if(typeof row.timestamp!=="string"||typeof row.source!=="string"||!sources.has(row.source))return []
+  if(!platformLogTimestamp(row.timestamp)||typeof row.source!=="string"||!sources.has(row.source))return []
   return [{timestamp:row.timestamp,source:row.source,
    message:typeof row.event_message==="string"?row.event_message.slice(0,1800):""}]
  })
@@ -171,7 +171,7 @@ async function cloudflareLogs(request:Request,env:MakerObservabilityEnv){
   const item=value as {timestamp?:unknown;source?:unknown;"$metadata"?:unknown;"$workers"?:unknown}
   const meta=(item.$metadata||{}) as {service?:unknown;error?:unknown;message?:unknown}
   const worker=(item.$workers||{}) as {scriptName?:unknown}
-  if(meta.service!==script&&worker.scriptName!==script)return []
+  if(!identifiedWorkerLog(script,meta.service,worker.scriptName))return []
   const date=typeof item.timestamp==="number"&&Number.isFinite(item.timestamp)?new Date(item.timestamp):null
   if(!date||Number.isNaN(date.getTime()))return []
   const source=typeof item.source==="string"?item.source:

@@ -98,6 +98,7 @@ test("Cloudflare results are double-filtered to the exact requested Worker name"
   return Response.json({success:true,result:{events:{events:[
    {timestamp:1730000000000,$metadata:{service:"uptilldawn-main",message:"safe"}},
    {timestamp:1730000000000,$metadata:{service:"other-app",message:"different customer"}},
+   {timestamp:1730000000000,$metadata:{service:"uptilldawn-main",message:"Ambiguous source"},$workers:{scriptName:"retired-worker"}},
    {timestamp:1730000000000,$metadata:{service:"uptilldawn-crew",message:"production secret"}}
   ]}}})
  }
@@ -137,7 +138,7 @@ test('Main platform logs use only the signed read-only source and bounded visibl
    {timestamp:'2035-01-01T10:00:00Z',source:'edge_logs',event_message:'a'.repeat(2200)},
    {timestamp:'2035-01-01T10:01:00Z',source:'not-supported',event_message:'must not appear'},
    {timestamp:'2035-01-01T10:02:00Z',source:'auth_logs',event_message:null},
-   null,
+   {timestamp:'not recorded',source:'postgres_logs',event_message:'Malformed row'},
    {timestamp:0,source:'postgres_logs',event_message:'invalid fixture time type'},
   ]})
  })
@@ -347,4 +348,15 @@ for(const scope of ['platform','cloudflare'])test('Main '+scope+' logs reject a 
  assert.equal(reply.logs,undefined)
  assert.doesNotMatch(JSON.stringify(reply),/unrelated-fixture|synthetic-management-token/)
  assert.equal(fetch.mock.callCount(),1)
+})
+
+test('Worker platform logs do not return a successful empty snapshot for a malformed date',async t=>{
+ const f=fixture({secret:'synthetic-management-token'})
+ t.mock.method(globalThis,'fetch',async()=>Response.json({result:[
+  {timestamp:'date not recorded',source:'auth_logs',event_message:'Synthetic malformed event'},
+ ]}))
+ const response=await makerObservabilityResponse(f.db,request('/api/god/platform-logs?environment=main'),cookie,env,'/api/god/platform-logs')
+ assert.equal(response.status,502)
+ assert.equal(response.headers.get('cache-control'),'no-store')
+ assert.equal((await response.json()).logs,undefined)
 })
