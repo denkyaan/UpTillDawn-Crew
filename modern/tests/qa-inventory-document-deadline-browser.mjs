@@ -6,13 +6,14 @@ import {chromium} from 'playwright'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 import {materialFieldCopy} from '../../lib/workplace-material-field-copy.ts'
 
-const port=55423,site='http://127.0.0.1:'+port,db='http://127.0.0.1:54321'
+const port=Number(process.env.UPT_INVENTORY_FIXTURE_PORT??55423),site='http://127.0.0.1:'+port,db='http://127.0.0.1:54321'
+assert.ok(Number.isInteger(port)&&port>=1024&&port<=65535,'VALID_LOOPBACK_FIXTURE_PORT_REQUIRED')
 assert.equal(process.env.BOT_SUPABASE_URL,db,'DISPOSABLE_CI_DATABASE_REQUIRED')
 const dist=resolve(process.env.QA_OFFICE_STATIC_ROOT||new URL('../dist',import.meta.url).pathname)
 const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvidence({
  root:resolve(import.meta.dirname,'../..'),dist,origin:site,fixture:'inventory-document-deadline',
  tracked:process.env.UPT_INVENTORY_MATERIAL_LABELS_ONLY==='1'
-  ?['components/crew/workplace-inventory-materials.tsx','lib/workplace-material-field-copy.ts','app/(app)/inventory/page.tsx']
+  ?['components/crew/workplace-inventory-materials.tsx','lib/workplace-material-field-copy.ts','components/crew/event-documents-panel.tsx','app/(app)/inventory/page.tsx']
   :['components/crew/event-documents-panel.tsx','app/(app)/inventory/page.tsx'],
 }):null
 const server=createServer(async(req,res)=>{
@@ -38,6 +39,13 @@ const translations={
  fr:['Réessayer','Lien temporairement indisponible'],
  de:['Erneut versuchen','Dateilink vorübergehend nicht verfügbar'],
 }
+const inventoryTextCopy={
+ nl:['Werkplek','Titel','Tekst of instructies'],
+ en:['Workplace','Title','Text or instructions'],
+ fr:['Poste','Titre','Texte ou consignes'],
+ de:['Arbeitsplatz','Titel','Text oder Anweisungen'],
+}
+
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
@@ -131,7 +139,16 @@ try{
     const openIssue=formWith('input[name="phase"][value="opening"]')
     const closeIssue=formWith('input[name="phase"][value="closing"]')
     await materialScope.getByText('Fixture available material',{exact:true}).first().waitFor()
+    const note=formWith('textarea[name="content"]').filter({has:page.locator('select[name="workplace_id"]')})
     if(admin){
+     await open(note)
+     for(const [index,name] of ['workplace_id','title','content'].entries()){
+      const field=note.getByLabel(inventoryTextCopy[locale][index],{exact:true})
+      assert.equal(await field.getAttribute('name'),name)
+      assert.ok(await field.evaluate(input=>document.getElementById(input.getAttribute('aria-describedby'))?.textContent?.trim()))
+     }
+     await note.locator('select[name="workplace_id"]').selectOption(workplace)
+     assert.equal(await note.locator('select[name="workplace_id"]').inputValue(),workplace)
      await open(create)
      await check(create,[['name','name'],['category','category'],['item_kind','kind','combobox'],['quantity','quantity','spinbutton']])
      assert.equal(await create.locator('[name="name"]').getAttribute('required'),'')
@@ -143,7 +160,7 @@ try{
      assert.equal(await repair.locator('[name="quantity"]').getAttribute('max'),'1')
      assert.equal(await found.locator('[name="quantity"]').getAttribute('max'),'1')
     }else{
-     for(const form of [create,asset,restock,repair,found])assert.equal(await form.count(),0)
+     for(const form of [create,asset,restock,repair,found,note])assert.equal(await form.count(),0)
     }
     if(role==='responsible_lead'){
      for(const form of [openIssue,closeIssue]){

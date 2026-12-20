@@ -82,6 +82,12 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
    }})
   return()=>controller.abort()
  },[photo])
+ const saveInFlight=useRef(false)
+ const mounted=useRef(false)
+ useEffect(()=>{
+  mounted.current=true
+  return()=>{mounted.current=false}
+ },[])
  const [pending,setPending]=useState(false)
  const [failed,setFailed]=useState(false)
  const [title,add,edit,deleteLabel,name,text,category,stock,voucherPrice,cents,upload,save,cancel,confirm,error]=labels[locale]
@@ -95,11 +101,19 @@ export function RegisterCatalogEditor({locale,tiles,inventory,saveTile,archiveTi
   setDraft(next);setRemove(null);setPhoto(null);setPhotoState(null);setFailed(false);onDraftChange?.(Boolean(next))
  }
  async function execute(action:()=>Promise<boolean>,close=true){
-  if(pending)return
+  if(saveInFlight.current||!mounted.current)return
+  saveInFlight.current=true
   setPending(true);setFailed(false)
-  try{if(await action()){if(close)reset(null)}else setFailed(true)}
-  catch{setFailed(true)}
-  finally{setPending(false)}
+  try{
+   const saved=await action()
+   if(!mounted.current)return
+   if(saved){if(close)reset(null)}
+   else setFailed(true)
+  }catch{if(mounted.current)setFailed(true)}
+  finally{
+   saveInFlight.current=false
+   if(mounted.current)setPending(false)
+  }
  }
  const stationTitle=(station:CatalogDraft['station'])=>station==='bar'?barPreview:merchPreview
  const menus=draft?.fields.station==='bar'?barMenus:merchMenus

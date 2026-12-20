@@ -1,3 +1,4 @@
+import { useId, type ReactNode } from 'react'
 import { createClient } from '@/lib/supabase/crew-server'
 import { requestUiLocale } from '@/lib/server-locale'
 import { withRequestDeadline } from '@/lib/request-deadline'
@@ -100,6 +101,37 @@ const documentReadCopy={
  de:{heading:'Dokumente',list:'Dokumente konnten nicht geladen werden.',links:'Einige Dateilinks konnten nicht geladen werden.',link:'Dateilink vorübergehend nicht verfügbar',retry:'Erneut versuchen'},
 } as const
 
+const documentFieldCopy={
+ nl:{
+  work:['Werkplek','Kies waar deze tekst zichtbaar moet zijn.'],scope:['Zichtbaarheid','Kies een werkplek of, als dat is toegestaan, het hele evenement.'],
+  title:['Titel','Gebruik een korte, herkenbare naam.'],text:['Tekst of instructies','Beschrijf wat de crew moet weten of doen.'],
+  kind:['Documenttype','Kies de categorie die het best bij het bestand past.'],audience:['Wie mag dit lezen?','Kies de groep die toegang mag krijgen.'],
+  name:['Documentnaam','Geef het bestand een herkenbare naam voor de crew.'],description:['Omschrijving (optioneel)','Leg kort uit wat er in het bestand staat.'],
+  file:['Bestand','Kies een PDF, Office-bestand, tekstbestand, CSV of afbeelding.'],
+ },
+ en:{
+  work:['Workplace','Choose where this note should appear.'],scope:['Visibility','Choose a workplace or, if permitted, the entire event.'],
+  title:['Title','Use a short, recognizable name.'],text:['Text or instructions','Describe what the crew needs to know or do.'],
+  kind:['Document type','Choose the category that best fits this file.'],audience:['Who can read this?','Choose the group that should have access.'],
+  name:['Document name','Give the file a recognizable name for the crew.'],description:['Description (optional)','Briefly explain what the file contains.'],
+  file:['File','Choose a PDF, Office document, text file, CSV or image.'],
+ },
+ fr:{
+  work:['Poste','Choisissez où cette note doit être visible.'],scope:['Visibilité','Choisissez un poste ou, si autorisé, tout l’événement.'],
+  title:['Titre','Utilisez un nom court et facile à reconnaître.'],text:['Texte ou consignes','Indiquez ce que l’équipe doit savoir ou faire.'],
+  kind:['Type de document','Choisissez la catégorie qui correspond au fichier.'],audience:['Qui peut lire ce document ?','Choisissez le groupe qui peut y accéder.'],
+  name:['Nom du document','Donnez au fichier un nom reconnaissable par l’équipe.'],description:['Description (facultative)','Expliquez brièvement le contenu du fichier.'],
+  file:['Fichier','Choisissez un PDF, un fichier Office, texte ou CSV, ou une image.'],
+ },
+ de:{
+  work:['Arbeitsplatz','Wähle, wo diese Notiz sichtbar sein soll.'],scope:['Sichtbarkeit','Wähle einen Arbeitsplatz oder, wenn erlaubt, die gesamte Veranstaltung.'],
+  title:['Titel','Verwende einen kurzen, gut erkennbaren Namen.'],text:['Text oder Anweisungen','Beschreibe, was das Team wissen oder tun muss.'],
+  kind:['Dokumenttyp','Wähle die passende Kategorie für diese Datei.'],audience:['Wer darf das lesen?','Wähle die Gruppe, die Zugriff haben soll.'],
+  name:['Dokumentname','Gib der Datei einen für das Team erkennbaren Namen.'],description:['Beschreibung (optional)','Beschreibe kurz den Inhalt der Datei.'],
+  file:['Datei','Wähle eine PDF-, Office-, Text- oder CSV-Datei oder ein Bild.'],
+ },
+} as const
+
 async function signEventDocuments(s:Awaited<ReturnType<typeof createClient>>,documents:LoadedDocuments['documents']){
  const signedUrls=new Map<string,string>()
  const signingTimedOut=new Set(documents.map(row=>row.id))
@@ -149,6 +181,16 @@ export async function EventDocumentsPanel({
 export function EventDocumentsView({eventId,canManage,allowEventWide,workplaceOptions,showTextEntry=false,loaded}:DocumentPanelProps&{loaded:LoadedDocuments}){
   const {documents,signedUrls,signingTimedOut,locale,error}=loaded
   const recovery=documentReadCopy[locale]
+  const panelId=useId()
+  const labels=documentFieldCopy[locale]
+  const field=(key:keyof typeof labels,input:(attributes:{id:string;'aria-describedby':string})=>ReactNode,wide=false)=>{
+    const id=panelId+'-'+key
+    return <div className={wide?'md:col-span-2':undefined}>
+      <label htmlFor={id} className="block text-sm font-semibold" translate="no" data-no-translate>{labels[key][0]}</label>
+      {input({id,'aria-describedby':id+'-help'})}
+      <p id={id+'-help'} className="mt-1 text-xs text-muted-foreground" translate="no" data-no-translate>{labels[key][1]}</p>
+    </div>
+  }
   if(error)return <section className="rounded-2xl border p-4" data-no-translate data-event-document-read-failure>
     <h2 className="text-xl font-black">{recovery.heading}</h2>
     <p role="alert" className="mt-2 text-sm text-muted-foreground">{recovery.list}</p>
@@ -166,12 +208,12 @@ export function EventDocumentsView({eventId,canManage,allowEventWide,workplaceOp
       <summary className="cursor-pointer font-semibold">Tekst toevoegen</summary>
       <form action={createInventoryTextEntry} className="mt-3 grid gap-2">
         <input type="hidden" name="event_id" value={eventId}/>
-        <select name="workplace_id" required className="rounded-lg border bg-background p-3">
+        {field('work',attrs=><select {...attrs} name="workplace_id" required className="w-full rounded-lg border bg-background p-3">
           <option value="">Werkplek…</option>
           {workplaceOptions.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}
-        </select>
-        <input name="title" required maxLength={200} placeholder="Titel" className="rounded-lg border bg-background p-3"/>
-        <textarea name="content" required maxLength={12000} rows={8} placeholder="Tekst, instructies, inventarisinfo…" className="rounded-lg border bg-background p-3"/>
+        </select>)}
+        {field('title',attrs=><input {...attrs} name="title" required maxLength={200} className="w-full rounded-lg border bg-background p-3"/>)}
+        {field('text',attrs=><textarea {...attrs} name="content" required maxLength={12000} rows={8} className="w-full rounded-lg border bg-background p-3"/>)}
         <button className="rounded-lg bg-violet-600 p-3 font-bold text-white">TEKST TOEVOEGEN</button>
       </form>
     </details>}
@@ -180,12 +222,12 @@ export function EventDocumentsView({eventId,canManage,allowEventWide,workplaceOp
       <summary className="cursor-pointer font-semibold">Document toevoegen</summary>
       <form action={createEventDocument} className="mt-3 grid gap-2 md:grid-cols-2">
         <input type="hidden" name="event_id" value={eventId}/>
-        <select name="workplace_id" required={!allowEventWide} className="rounded-lg border bg-background p-3">
+        {field('scope',attrs=><select {...attrs} name="workplace_id" required={!allowEventWide} className="w-full rounded-lg border bg-background p-3">
           {allowEventWide&&<option value="">Hele evenement</option>}
           {!allowEventWide&&<option value="">Werkplek…</option>}
           {workplaceOptions.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}
-        </select>
-        <select name="kind" defaultValue="safety" className="rounded-lg border bg-background p-3">
+        </select>)}
+        {field('kind',attrs=><select {...attrs} name="kind" defaultValue="safety" className="w-full rounded-lg border bg-background p-3">
           <option value="briefing">Briefing</option>
           <option value="safety">Veiligheid</option>
           <option value="map">Plan / kaart</option>
@@ -193,15 +235,15 @@ export function EventDocumentsView({eventId,canManage,allowEventWide,workplaceOp
           <option value="permit">Vergunning</option>
           <option value="technical">Technisch</option>
           <option value="crew">Crew</option>
-        </select>
-        <select name="audience" defaultValue="employee" className="rounded-lg border bg-background p-3">
+        </select>)}
+        {field('audience',attrs=><select {...attrs} name="audience" defaultValue="employee" className="w-full rounded-lg border bg-background p-3">
           <option value="employee">Alle toegewezen crew</option>
           <option value="responsible">Responsible + Admin</option>
           <option value="admin">Alleen Admin</option>
-        </select>
-        <input name="title" required maxLength={200} placeholder="Documentnaam" className="rounded-lg border bg-background p-3"/>
-        <textarea name="description" maxLength={2000} placeholder="Omschrijving (optioneel)" className="rounded-lg border bg-background p-3 md:col-span-2"/>
-        <input name="document" type="file" required accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp,application/pdf,text/plain,text/csv,image/jpeg,image/png,image/webp" className="rounded-lg border bg-background p-3 md:col-span-2"/>
+        </select>)}
+        {field('name',attrs=><input {...attrs} name="title" required maxLength={200} className="w-full rounded-lg border bg-background p-3"/>)}
+        {field('description',attrs=><textarea {...attrs} name="description" maxLength={2000} className="w-full rounded-lg border bg-background p-3"/>,true)}
+        {field('file',attrs=><input {...attrs} name="document" type="file" required accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp,application/pdf,text/plain,text/csv,image/jpeg,image/png,image/webp" className="w-full rounded-lg border bg-background p-3"/>,true)}
         <label className="flex items-start gap-2 rounded-lg border p-3 text-sm md:col-span-2">
           <input name="offline_critical" type="checkbox"/>
           <span><b>Offline belangrijk</b><br/><span className="text-muted-foreground">Dit bestand wordt op het toestel lokaal bewaard zodra de gebruiker het online mag openen.</span></span>
