@@ -1,20 +1,25 @@
-import {z} from 'zod'
 import {PlatformOperationFailure} from './platform-operation-receipts.ts'
 
-const articleFields=z.object({
- event:z.string().uuid().nullable(),
- workplace:z.string().uuid().nullable(),
- title:z.string().trim().min(1).max(200),
- body:z.string().trim().min(1).max(20000),
-})
+const articleId=/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i
+function optionalId(value:FormDataEntryValue|null){
+ if(value===null||value==='')return null
+ if(typeof value==='string'&&articleId.test(value))return value
+ throw new PlatformOperationFailure('rejected',true)
+}
 
-/** Validate the form before any request checks or writes its scope. */
+function requiredText(value:FormDataEntryValue|null,max:number){
+ const text=typeof value==='string'?value.trim():''
+ if(!text||text.length>max)throw new PlatformOperationFailure('rejected',true)
+ return text
+}
+
+/** Validate the form before any request checks or writes its scope. The
+ * shared parser also runs in builds that install only Worker dependencies. */
 export function knowledgeArticleInput(form:FormData){
- const result=articleFields.safeParse({
-  event:form.get('event_id')||null,workplace:form.get('workplace_id')||null,
-  title:form.get('title'),body:form.get('body'),
- })
- if(!result.success)throw new PlatformOperationFailure('rejected',true)
- return {...result.data,category:String(form.get('category')||'').trim().slice(0,120)||null,
-  offline_critical:form.get('offline_critical')==='on'}
+ return {
+  event:optionalId(form.get('event_id')),workplace:optionalId(form.get('workplace_id')),
+  title:requiredText(form.get('title'),200),body:requiredText(form.get('body'),20000),
+  category:String(form.get('category')||'').trim().slice(0,120)||null,
+  offline_critical:form.get('offline_critical')==='on',
+ }
 }

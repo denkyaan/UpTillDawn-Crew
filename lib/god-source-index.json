@@ -3147,7 +3147,7 @@
 {"file":"lib/administration/invoice-register-observation.ts","line":2,"kind":"functie","label":"confirmInvoiceRegisterPage","handler":"confirmInvoiceRegisterPage"},
 {"file":"lib/administration/invoice-status.ts","line":8,"kind":"functie","label":"isClosedInvoice","handler":"isClosedInvoice"},
 {"file":"lib/administration/invoice-status.ts","line":11,"kind":"functie","label":"isOverdueInvoice","handler":"isOverdueInvoice"},
-{"file":"lib/administration/knowledge-article-input.ts","line":12,"kind":"functie","label":"knowledgeArticleInput","handler":"knowledgeArticleInput"},
+{"file":"lib/administration/knowledge-article-input.ts","line":18,"kind":"functie","label":"knowledgeArticleInput","handler":"knowledgeArticleInput"},
 {"file":"lib/administration/local-csv-file.ts","line":10,"kind":"functie","label":"readLocalCsvFile","handler":"readLocalCsvFile"},
 {"file":"lib/administration/local-document-ocr.ts","line":83,"kind":"functie","label":"isSupportedLocalOcrLanguage","handler":"isSupportedLocalOcrLanguage"},
 {"file":"lib/administration/local-document-ocr.ts","line":86,"kind":"functie","label":"recognizeLocally","handler":"recognizeLocally"},
