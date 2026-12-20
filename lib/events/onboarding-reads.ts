@@ -1,12 +1,12 @@
 import {withRequestDeadline} from '../request-deadline.ts'
 import {parseRequiredOnboardingStatus} from './onboarding-status.ts'
 
-type Read={data:unknown;error?:unknown}
+type Read={data:unknown;error:unknown}
 type Load<T extends Read=Read>=(signal:AbortSignal)=>PromiseLike<T>
 type EventRow={id:string;name:string;start_at:string;end_at:string;status:string|null;onboarding_required:boolean|null}
 const uuid=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
 function available(response:Read):response is Read&{data:unknown[]}{
- return Boolean(response)&&!response.error&&Array.isArray(response.data)
+ return response?.error===null&&Array.isArray(response.data)
 }
 function assignedEventIds(results:unknown[][]):string[]|null{
  const ids=new Set<string>()
@@ -52,7 +52,7 @@ export async function readOnboardingProgress(status:Load,timeoutMs=4_000){
  try{
   return await withRequestDeadline(timeoutMs,async signal=>{
    const result=await status(signal)
-   return !signal.aborted&&result&&!result.error?parseRequiredOnboardingStatus(result.data):null
+   return !signal.aborted&&result?.error===null?parseRequiredOnboardingStatus(result.data):null
   })
  }catch{return null}
 }

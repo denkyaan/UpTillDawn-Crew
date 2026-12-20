@@ -608,3 +608,44 @@ test('inventory recovery prefers the current UI language and does not create ano
   assert.deepEqual(f.calls.filter(([name])=>name===rpc),[[rpc,{p_issue:issue,p_condition:'returned',p_quantity:1,p_notes:undefined}]])
  }
 })
+
+for(const [name,fields,rpc,args] of [
+ ["createInventoryItem",
+  {workplace_id:workplace,name:" Transport case ",quantity:"1",item_kind:"asset"},
+  "upt_create_inventory_item",{p_workplace:workplace,p_name:"Transport case",p_category:undefined,p_quantity:1,p_item_kind:"asset"}],
+ ["issueInventoryItem",
+  {item_id:item,user_id:actor,quantity:"100000",notes:" Handover stock "},
+  "upt_issue_inventory",{p_item:item,p_user:actor,p_quantity:100000,p_notes:"Handover stock"}],
+ ["requestInventorySettlement",
+  {issue_id:issue,condition:"returned",quantity:"1",notes:" "},
+  "upt_request_inventory_settlement",{p_issue:issue,p_condition:"returned",p_quantity:1,p_notes:undefined}],
+]){
+ test('Worker '+name+' distinguishes definite rejection from an unconfirmed new movement',async()=>{
+  for(const [ack,status,code] of [
+   [{data:checklist,error:null},200,null],
+   [{data:'00000000-0000-0000-0000-000000000000',error:null},409,'inventory_write_unconfirmed'],
+   [{data:checklist},409,'inventory_write_unconfirmed'],
+   [{data:{id:checklist},error:null},409,'inventory_write_unconfirmed'],
+   [{data:null,error:{code:'23514'}},422,'action_failed'],
+   [{data:null,error:{code:'503'}},409,'inventory_write_unconfirmed'],
+  ]){
+   const f=fixture({role:name==="requestInventorySettlement"?"staff":"responsible_lead"}),key=id(name)
+   const calls=[]
+   const db={...f.db,rpc(called,values){
+    if(called!==rpc)return f.db.rpc(called,values)
+    calls.push(values)
+    return {
+     retry(enabled){assert.equal(enabled,false);return this},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve(ack)},
+    }
+   }}
+   const response=await nativeInventoryActionResponse(requestPost(key,fields,{locale:'fr'}),db,key)
+   assert.equal(response.status,status)
+   const result=await response.json()
+   assert.equal(result.code,code??undefined)
+   assert.equal(result.refresh,status===200?true:undefined)
+   if(status===409)assert.match(result.error,/Vérifiez l’inventaire/)
+   assert.deepEqual(calls,[args])
+  }
+ })
+}

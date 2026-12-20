@@ -8,6 +8,11 @@ const writes=[]
 const {outputFiles}=await build({
  stdin:{resolveDir:process.cwd(),loader:"tsx",contents:`
  import {createRoot} from "react-dom/client"
+ import {flushSync} from "react-dom"
+ window.setFixtureLanguage=language=>flushSync(()=>{
+  document.documentElement.lang=language
+  window.dispatchEvent(new Event("fixture-language"))
+ })
  import {GeoapifyPlaceFields} from "./components/events/geoapify-place-fields"
  import {AddressAutocomplete} from "./components/crew/address-autocomplete"
  import {BillingAddressFields} from "./components/administration/billing-address-fields"
@@ -282,7 +287,7 @@ try{
     await form.locator('button[role="option"]').waitFor({timeout:2000})
     await input.press("ArrowDown")
     assert.equal(await input.getAttribute("aria-expanded"),"true")
-    await page.evaluate(language=>{document.documentElement.lang=language;window.dispatchEvent(new Event("fixture-language"))},nextLang)
+    await page.evaluate(language=>window.setFixtureLanguage(language),nextLang)
     // Let React commit without allowing the new request or its debounce to run.
     await page.clock.runFor(30)
     assert.equal(await form.locator('button[role="option"]').count(),0,area+": previous-language results must disappear immediately")
@@ -294,7 +299,7 @@ try{
     assert.deepEqual(writes.filter(([q])=>q===query),[[query,lang],[query,nextLang]])
     assert.equal(await input.getAttribute("aria-activedescendant"),null,"a new response must not inherit the previous selection")
     await input.press("Escape")
-    await page.evaluate(language=>{document.documentElement.lang=language;window.dispatchEvent(new Event("fixture-language"))},lang)
+    await page.evaluate(language=>window.setFixtureLanguage(language),lang)
     await page.clock.runFor(30)
    }
    await page.close()
