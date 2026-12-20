@@ -1,3 +1,4 @@
+import {normalizeSpreadsheetElementNames} from '../../../lib/spreadsheet-element-names.ts'
 // Original Admin guestlist import on the separate Hono/Workers Free candidate.
 // All original formats stay supported. CSV/TXT/XLSX parse locally; rich PDFs,
 // office docs, and photos use only the original optional Cloudflare AI binding.
@@ -107,13 +108,13 @@ export async function nativeGuestlistXlsx(file:File,signal?:AbortSignal):Promise
  const sheet=firstWorksheet(bytes,parts)
  if(!sheet)throw Error("Excelbestand bevat geen werkblad.")
  const sharedXml=extract(bytes,parts.get("xl/sharedStrings.xml"))||""
- const shared=[...sharedXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(x=>textNodes(x[1]))
+ const shared=[...normalizeSpreadsheetElementNames(sharedXml).matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(x=>textNodes(x[1]))
  if(shared.length>40000)throw Error("Excelbestand bevat te veel waarden.")
  const matrix:(string|null)[][]=[]
  // Empty Excel rows and cells use self-closing tags. Consume them
  // individually, otherwise the next populated cell can be read under
  // the empty cell's preceding column and silently drop a guest note.
- for(const found of sheet.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)){
+ for(const found of normalizeSpreadsheetElementNames(sheet).matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)){
   if(matrix.length>1001)throw Error("Maximaal 1000 regels per import.")
   const cols:(string|null)[]=[]
   for(const cell of (found[1]??"").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){

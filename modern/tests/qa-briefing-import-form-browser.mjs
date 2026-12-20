@@ -69,8 +69,8 @@ const spreadsheet={name:'crew-planning.xlsx',mimeType:'application/octet-stream'
  buffer:Buffer.from(await workbook.xlsx.writeBuffer())}
 const sharedSpreadsheet={name:'crew-shared-text.xlsx',mimeType:'application/octet-stream',
  buffer:makeZip([
-  ['xl/sharedStrings.xml','<sst><si/><si><t>Opening steps</t></si><si><t>Unlock staff entrance</t></si><si><t>Pick up the radios</t></si></sst>'],
-  ['xl/worksheets/sheet1.xml','<worksheet><sheetData><row r="1"/><row r="2"><c r="A2" t="s"><v>0</v></c><c r="B2" t="s"><v>1</v></c><c r="C2" t="s"><v>2</v></c></row><row r="3"><c r="A3" t="s"><v>3</v></c></row></sheetData></worksheet>'],
+  ['xl/sharedStrings.xml','<x:sst xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:si/><x:si><x:t>Opening steps</x:t></x:si><x:si><x:t>Unlock staff entrance</x:t></x:si><x:si><x:t>Pick up the radios</x:t></x:si></x:sst>'],
+  ['xl/worksheets/sheet1.xml','<s:worksheet xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><s:sheetData><s:row r="1"/><s:row r="2"><s:c r="A2" t="s"><s:v>0</s:v></s:c><s:c r="B2" t="s"><s:v>1</s:v></s:c><s:c r="C2" t="s"><s:v>2</s:v></s:c></s:row><s:row r="3"><s:c r="A3" t="s"><s:v>3</s:v></s:c></s:row></s:sheetData></s:worksheet>'],
  ])}
 const manual={name:'manual.png',mimeType:'image/png',buffer:png}
 const root=resolve(import.meta.dirname,'../..')

@@ -176,6 +176,40 @@ try{
     console.log('PASS offline shell documents-only and safe retry for three queued actions',locale,mobile?'mobile':'desktop')
    }
    await evidence?.finish(page)
+   if(!before){
+    await page.addInitScript(()=>{
+     const stall=new URL(location.href).searchParams.get('stall')
+     if(stall!=='content'&&stall!=='documents')return
+     const method=stall==='content'?'get':'getAll'
+     const original=IDBObjectStore.prototype[method]
+     IDBObjectStore.prototype[method]=function(...args){
+      const request=original.apply(this,args)
+      if(this.name!==stall)return request
+      const held={onsuccess:null,onerror:null,result:undefined,error:null}
+      request.onsuccess=()=>{held.result=request.result}
+      request.onerror=()=>{held.error=request.error}
+      window.fixtureFinishCache=()=>held.onsuccess?.()
+      return held
+     }
+     const schedule=window.setTimeout.bind(window)
+     window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===3000?50:ms,...args)
+    })
+    for(const [stall,visible,hidden] of [
+     ['documents','Checklist point',documentName],
+     ['content',documentName,'Checklist point'],
+    ]){
+     await evidence?.start(page)
+     await page.goto(origin+'/offline?stall='+stall)
+     await page.getByText(visible,{exact:false}).waitFor()
+     assert.equal(await page.getByText(hidden,{exact:false}).count(),0)
+     await page.evaluate(()=>window.fixtureFinishCache())
+     assert.equal(await page.getByText(hidden,{exact:false}).count(),0,'late cached content must not replace the visible shot')
+     assert.deepEqual(errors,[])
+     assert.deepEqual(external,[])
+     await evidence?.finish(page)
+    }
+    console.log('PASS offline shell continued after a stalled checklist or document read',locale,mobile?'mobile':'desktop')
+   }
    async function readQueue(){
     return page.evaluate(async()=>await new Promise((resolve,reject)=>{
      const opened=indexedDB.open('uptilldawn-operations',2)

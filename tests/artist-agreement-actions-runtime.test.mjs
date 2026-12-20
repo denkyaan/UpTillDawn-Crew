@@ -884,3 +884,65 @@ test('original-suite native signing refresh shows a read-only reconciliation onl
  }
  assert.equal(mock.mock.callCount(),reply.length)
 })
+
+test('native agreement confirms scoped snapshot, approval, preparation and cancellation only inside the selected Admin event dossier',async()=>{
+ const context=row(bookingTable,{id:booking,event_id:event},[['id',booking],['event_id',event]])
+ const scopedTerms=row(bookingTable,{id:booking},[['id',booking],['updated_at',termsRevision],['event_id',event]])
+ const trusted=row(versions,approved,[['id',version],['version_number',2]])
+ for(const [operation,steps,cancel,write] of [
+  ['saveTerms',[context,scopedTerms],null,'update'],
+  ['snapshotAgreement',[context,inEvent,availableAgency,scheduledEvent,
+   row(versions,{booking_id:booking,version_number:2},[['booking_id',booking]]),
+   row(versions,artifact)],null,'insert'],
+  ['approveAgreement',[context,selectedVersion,row(versions,{id:version})],null,'update'],
+  ['prepareSignature',[context,row(versions,approved),trusted,inEvent,availableAgency,row(requests,preparation)],null,'insert'],
+  ['cancelSignaturePreparation',[context,selectedPreparation,row(versions,{id:version},[['id',version],['booking_id',booking]])],true,'cancel'],
+ ]){
+  const f=fixture(steps,cancel)
+  await execute('Main',operation,f,form({admin_artist_event:event}),eventArtistWorkspacePath(event,{view:'agreement',bookingId:booking}))
+  assert.equal(f.seen.length,1,operation)
+  assert.equal(typeof f.seen[0]==='string'?f.seen[0]:f.seen[0][0],write)
+  assert.equal(f.queries(),steps.length)
+  assert.deepEqual(f.fixtureErrors,[])
+ }
+})
+
+test('native event agreement refuses changed scope and impossible approval evidence before creating an artefact or signature request',async()=>{
+ const context=row(bookingTable,{id:booking,event_id:event},[['id',booking],['event_id',event]])
+ for(const [operation,steps,options] of [
+  ['snapshotAgreement',[row(bookingTable,{id:booking,event_id:other},[['id',booking],['event_id',event]])],{admin_artist_event:event}],
+  ['snapshotAgreement',[context,row(bookingTable,{...bookingRow,event_id:other},[['id',booking],['event_id',event]])],{admin_artist_event:event}],
+  ['snapshotAgreement',[context,row(bookingTable,{...bookingRow,status:'cancelled'},[['id',booking],['event_id',event]])],{admin_artist_event:event}],
+  ['prepareSignature',[row(versions,{...approved,approved_at:'2026-02-31T12:00:00Z'})],{}],
+  ['prepareSignature',[row(versions,{...approved,approved_at:'2090-01-03T19:00:00Z'})],{}],
+  ['prepareSignature',[row(versions,approved),row(versions,approved),row(bookingTable,bookingRow),
+   {...availableAgency,error:{code:'Fixture contact unavailable'}}],{}],
+ ]){
+  const f=fixture(steps)
+  await execute('Main',operation,f,form(options))
+  assert.equal(f.queries(),steps.length,operation)
+  assert.deepEqual(f.seen,[])
+  assert.deepEqual(f.refresh,[])
+ }
+})
+
+test('closing the native signing status dialog drops a late ledger read without contacting a transport',async t=>{
+ const started=Promise.withResolvers(),pending=Promise.withResolvers()
+ const f=fixture([row(versions,{id:version},versionScope),{
+  ...row(signingLedger,null,ledgerScope),
+  resolve(signal){started.resolve(signal);return pending.promise},
+ }])
+ const transport=t.mock.method(globalThis,'fetch',()=>assert.fail('cancelled signing status must not use a transport'))
+ const leave=new AbortController()
+ const lookup=refreshNative(f,{},{DOCUMENSO_API_KEY:'synthetic-fixture-not-a-key'},leave.signal)
+ const signal=await started.promise
+ leave.abort()
+ const result=await lookup
+ assert.equal(signal.aborted,true)
+ await unconfirmedStatus(result,503,'signing_status_unavailable')
+ pending.resolve(response(ledgerRow))
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(f.seen,[])
+ assert.equal(transport.mock.callCount(),0)
+ assert.deepEqual(f.fixtureErrors,[])
+})

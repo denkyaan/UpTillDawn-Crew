@@ -370,3 +370,16 @@ test('Excel shared text keeps exact indices after empty entries and rows',async 
   })
  }
 })
+
+test('namespaced Excel columns and rich shared strings retain the same briefing instructions',async()=>{
+ const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+ const sheet='<s:worksheet xmlns:s="'+ns+'"><s:sheetData><s:row r="2">'+
+  '<s:c r="A2" t="s"><s:v>0</s:v></s:c><s:c r="B2" t="inlineStr"><s:is><s:t>Keep exits clear</s:t></s:is></s:c>'+
+  '</s:row><s:row r="3"><s:c r="A3" t="s"><s:v>1</s:v></s:c></s:row></s:sheetData></s:worksheet>'
+ const strings='<x:sst xmlns:x="'+ns+'"><x:si><x:r><x:t>Evening </x:t></x:r><x:r><x:t>crew</x:t></x:r></x:si>'+
+  '<x:si><x:t>Leave at 22:00</x:t></x:si></x:sst>'
+ const file=office('night.xlsx',types.xlsx,[['xl/worksheets/sheet1.xml',sheet],['xl/sharedStrings.xml',strings]])
+ const result=await importBriefingLocally(file,'nl')
+ assert.equal(result.title,'Evening crew | Keep exits clear')
+ assert.equal(result.instructions,'Evening crew | Keep exits clear\nLeave at 22:00')
+})

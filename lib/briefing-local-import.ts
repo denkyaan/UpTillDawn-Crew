@@ -6,6 +6,7 @@
 import {recognizeLocally,type LocalOcrLang} from "./administration/local-document-ocr.ts"
 
 import {withRequestDeadline} from "./request-deadline.ts"
+import {normalizeSpreadsheetElementNames} from "./spreadsheet-element-names.ts"
 
 export type BriefingImportResult={title:string;instructions:string;images:File[];normalizedAttachment?:File}
 const MAX_FILE=20*1024*1024
@@ -153,7 +154,8 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
  for(const entry of xmlEntries){
   total+=entry.uncompressed
   if(total>MAX_OFFICE_TOTAL)throw Error("Office text too large")
-  xmls.set(entry.name,validUtf8(await unpack(bytes,entry,MAX_OFFICE_ENTRY,signal)))
+  const xml=validUtf8(await unpack(bytes,entry,MAX_OFFICE_ENTRY,signal))
+  xmls.set(entry.name,format.extension==="xlsx"?normalizeSpreadsheetElementNames(xml):xml)
  }
  // Every shared-string entry occupies one index, even when it is empty.
  const strings=Array.from((xmls.get("xl/sharedStrings.xml")||"").matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g),match=>textNodes(match[1]??""))

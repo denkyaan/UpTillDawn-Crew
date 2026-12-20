@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
+import {normalizeSpreadsheetElementNames} from '../../lib/spreadsheet-element-names.ts'
 import {buildXlsx} from "../src/api/worker-xlsx.ts"
 import {nativeGuestlistImport,nativeGuestlistXlsx} from "../src/api/native-original-guestlist.ts"
 import {forwardMainAuth} from "../src/api/main-auth.ts"
@@ -688,4 +689,37 @@ test('document guestlist validates complete local extraction output before impor
   }
  }
  assert.equal(network.mock.callCount(),0)
+})
+
+test('Worker guestlist imports valid namespace-qualified Office inline and shared cells in their original columns',async()=>{
+ // Independently verified via OpenPyXL; the worksheet uses m: and shared strings use s:.
+ const raw=readFileSync(new URL('./fixtures/guestlist-office-namespace-grid.base64',import.meta.url),'utf8')
+ const file=new File([Buffer.from(raw,'base64')],'fictieve gastlijst.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+ const f=db()
+ const response=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+ const result=await response.json()
+ assert.equal(response.status,200,JSON.stringify(result))
+ assert.deepEqual(result,{inserted:2,duplicates:0,supplemented:0})
+ assert.deepEqual(f.calls.filter(call=>call.name==='upt_guestlist_import').map(call=>call.args),[{
+  p_event:event,p_source_document:file.name,p_entries:[
+   {name:"Élodie D'Hondt",type:'artist',spots:'2',notes:'Côté accueil — «salut» & entrée',drinks:'',hospitality_notes:''},
+   {name:'Jürgen Example',type:'guest',spots:'1',notes:'',drinks:'',hospitality_notes:''},
+  ],
+ }])
+})
+
+
+test('SpreadsheetML tag normalization leaves text and unprefixed files unchanged',()=>{
+ const prolog='<?xml version="1.0"?>'
+ const xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+ const metadata='<!-- A label <m:row> --><?fixture <m:c>?>'
+ const content='<![CDATA[Fixture label <m:t>]]>&lt;m:t&gt;'
+ const bare='<worksheet xmlns="'+xmlns+'"><row><c><t>'+content+'</t></c></row></worksheet>'
+ assert.equal(normalizeSpreadsheetElementNames(bare),bare)
+ const root='<m:worksheet xmlns:m="'+xmlns+'">'
+ const wrong='<m:worksheet xmlns:m="http://fixture.invalid/unrelated"><m:row/></m:worksheet>'
+ assert.equal(normalizeSpreadsheetElementNames(wrong),wrong)
+ const input=prolog+metadata+root+'<m:row><m:c r="A1"><m:t>'+content+'</m:t></m:c><m:row/></m:row></m:worksheet>'
+ const expected=prolog+metadata+root+'<row><c r="A1"><t>'+content+'</t></c><row/></row></m:worksheet>'
+ assert.equal(normalizeSpreadsheetElementNames(input),expected)
 })
