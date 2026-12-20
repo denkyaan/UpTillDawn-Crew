@@ -507,3 +507,46 @@ test('incomplete agreement data is rejected; an unconfirmed revision does not re
   assert.equal(f.changes[0].patch.version_number,5)
  }
 })
+
+test('agreement terms can be cleared or saved at their full length without confirming an unrelated revision',async()=>{
+ const base={id:booking,terms_revision:'2028-07-14T18:00:00.123Z',
+  agreement_payment_terms:'A'.repeat(3000),agreement_cancellation_terms:'',
+  agreement_liability_terms:' ',agreement_governing_law:' Belgium '}
+ const lookup=['admin_artist_bookings','id,event_id',{id:booking,event_id:event},[['eq','id',booking],['eq','event_id',event]]]
+ for(const scoped of [false,true]){
+  const fields={...base,...(scoped?{admin_artist_event:event}:{})}
+  for(const [receipt,status,code] of [
+   [{data:{id:booking},error:null},200,null],
+   [{data:{id:versionId},error:null},503,'agreement_terms_unavailable'],
+   [{data:{id:booking}},503,'agreement_terms_unavailable'],
+   [{data:null,error:null},422,'action_failed'],
+   [{data:null,error:{code:'23514'}},422,'action_failed'],
+   [{data:null,error:{code:'503'}},503,'agreement_terms_unavailable'],
+  ]){
+   const f=fixture({admin:scoped,reads:scoped?[lookup]:[],results:[receipt]})
+   const result=await run(f,'saveTerms',fields,status)
+   if(code)assert.deepEqual([result.code,result.redirect],[code,undefined])
+   else assert.deepEqual(result,{redirect:scoped?adminRedirect:redirect})
+   assert.equal(f.changes.length,1)
+   const {patch,filters}=f.changes[0],{updated_at,...terms}=patch
+   assert.equal(Date.parse(updated_at)>Date.parse(base.terms_revision),true)
+   assert.deepEqual(terms,{
+    agreement_payment_terms:'A'.repeat(3000),
+    agreement_cancellation_terms:null,
+    agreement_liability_terms:null,
+    agreement_governing_law:'Belgium',
+   })
+   assert.deepEqual(filters,[['eq','id',booking],['eq','updated_at',base.terms_revision],
+    ['in','status',['enquiry','negotiating']],...(scoped?[['eq','event_id',event]]:[])])
+  }
+ }
+ for(const field of Object.keys(base).filter(key=>key.startsWith('agreement_'))){
+  const tooLong=fixture()
+  assert.equal((await run(tooLong,'saveTerms',{...base,[field]:'x'.repeat(3001)},422)).code,'action_failed')
+  assert.deepEqual(tooLong.changes,[])
+  const missing=fixture(),{[field]:omitted,...partial}=base
+  assert.ok(typeof omitted==='string')
+  assert.equal((await run(missing,'saveTerms',partial,422)).code,'action_failed')
+  assert.deepEqual(missing.changes,[])
+ }
+})

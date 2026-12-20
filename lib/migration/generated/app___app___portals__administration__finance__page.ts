@@ -488,6 +488,8 @@ async function loadFinancialSettlement(db: SupabaseClient, documentId: string) {
 export async function recordFinancialPayment(formData: FormData) {
     'use server';
     const { supabase, location } = await requireAdministration(formData);
+    if (!hasUnambiguousFinanceDraft(formData, [financeWorkspaceField, 'document_id', 'payment_id', 'amount', 'paid_on', 'bank_reference']))
+        redirect(location + '?error=1');
     const documentId = String(formData.get('document_id') ?? '');
     // Repeated submissions of this rendered form share a ledger primary key.
     // This also prevents duplicates when no bank reference was entered.

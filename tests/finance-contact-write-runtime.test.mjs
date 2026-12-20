@@ -1247,3 +1247,64 @@ test('original outage during a linked draft attempt preserves all form fields wi
  assert.deepEqual(f.writes,[])
  assert.deepEqual(f.refresh,[])
 })
+
+test('Original manual payment refuses ambiguous controls and allows one corrected submission without duplicating the ledger',async()=>{
+ for(const [workspace,base] of [['admin',admin],['office',office]]){
+  const today='2026-11-07',writes=[],reads=[],effects=[]
+  let paid=null
+  globalThis.__additionalFinanceDraftFixture=effects
+  globalThis.__financeContactFixture={
+   from(table){
+    let select,payload
+    const filters=[]
+    const q={select(value){select=value;return q},eq(key,value){filters.push([key,value]);return q},
+     in:()=>q,limit:()=>q,retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     insert(value){payload=value;return q},
+     maybeSingle:async()=>{
+      reads.push([table,select,filters])
+      if(table==='admin_financial_payments')return {data:paid,error:null}
+      assert.equal(table,'admin_financial_documents')
+      return {data:{id:party,kind:'sales_invoice',status:'issued',gross_amount:'20.00'},error:null}
+     },
+     then(resolve,reject){
+      if(!payload)reads.push([table,select,filters])
+      else{writes.push(payload);paid=payload}
+      return Promise.resolve({data:payload?null:[],error:null,count:0}).then(resolve,reject)
+     },
+    }
+    return q
+   },
+  }
+  const input={admin_finance_workspace:workspace,document_id:party,payment_id:other,amount:'10.25',paid_on:today}
+  const fd=()=>{const result=new FormData();for(const [name,value] of Object.entries(input))result.set(name,value);return result}
+  try{
+   for(const [control,value] of [
+    ['document_id',other],['payment_id',party],['amount','12.50'],['paid_on','2026-11-08'],
+    ['admin_finance_workspace',workspace==='admin'?'office':'admin'],
+   ]){
+    const ambiguous=fd()
+    ambiguous.append(control,value)
+    const result=handlers.recordFinancialPayment(ambiguous)
+    await assert.rejects(result,{location:base+'?error=1'},control)
+    assert.deepEqual(reads,[],control)
+    assert.deepEqual(writes,[],control)
+    assert.deepEqual(effects,[],control)
+   }
+   for(const reference of [['two','references'],[new File(['fixture reference'],'reference.txt')]]){
+    const ambiguous=fd()
+    for(const entry of reference)ambiguous.append('bank_reference',entry)
+    await assert.rejects(handlers.recordFinancialPayment(ambiguous),{location:base+'?error=1'})
+    assert.deepEqual(reads,[])
+    assert.deepEqual(writes,[])
+   }
+   await assert.rejects(handlers.recordFinancialPayment(fd()),{location:base})
+   assert.deepEqual(writes,[{id:other,document_id:party,amount:10.25,paid_on:today,bank_reference:null}])
+   assert.deepEqual(effects,[office,admin])
+   const before=reads.length
+   await assert.rejects(handlers.recordFinancialPayment(fd()),{location:base})
+   assert.equal(writes.length,1)
+   assert.equal(reads.length,before+1)
+  }finally{delete globalThis.__additionalFinanceDraftFixture;delete globalThis.__financeContactFixture}
+ }
+})

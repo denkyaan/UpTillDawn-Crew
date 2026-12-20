@@ -788,3 +788,19 @@ test('Worker draft invoices distinguish selectable parties, automatic payment te
   assert.deepEqual([f.changes[0][2].event_id,f.changes[0][2].counterparty_id,f.changes[0][2].due_date],[null,null,null])
  }
 })
+
+test('native payment rejects ambiguous or uploaded form controls without consulting the ledger in either workspace',async t=>{
+ const fields={document_id:doc,payment_id:payment,amount:'50.00',paid_on:'2028-02-29',bank_reference:'Fixture settlement'}
+ const alternatives={document_id:line,payment_id:line,amount:'49.99',paid_on:'2028-03-01',bank_reference:'Other reference'}
+ for(const [workspace,path] of [['admin',base],['office','/portals/administration/finance']]){
+  for(const [field,other] of Object.entries({...alternatives,admin_finance_workspace:workspace==='admin'?'office':'admin'}))for(const [kind,value] of [
+   ['conflicting',[fields[field]??workspace,other]],['duplicate',[fields[field]??workspace,fields[field]??workspace]],['non-text',new File(['fixture'],'not-a-field.txt')],
+  ])await t.test(workspace+' '+field+' '+kind,async()=>{
+   const f=fixture({status:'issued',paymentReads:[{id:payment,document_id:doc,amount:'50.00',paid_on:fields.paid_on,bank_reference:fields.bank_reference}]})
+   const result=await run(f,'recordFinancialPayment',{...fields,admin_finance_workspace:workspace,[field]:value})
+   assert.deepEqual(result,{redirect:(field==='admin_finance_workspace'&&kind==='non-text'?'/portals/administration/finance':path)+'?error=1'})
+   assert.deepEqual(f.reads,[])
+   assert.deepEqual(f.changes,[])
+  })
+ }
+})

@@ -7,7 +7,7 @@ import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields}
 import {confirmFinanceWrite,readFinanceStatus} from "../../../lib/administration/finance-contact-write.ts"
 import {creditNoteDraftCurrency} from "../../../lib/administration/credit-note-source.ts"
 import {confirmFinancialAttachment,inspectFinancialAttachmentDuplicate} from "../../../lib/administration/financial-attachment-confirmation.ts"
-import {financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
+import {financeWorkspaceField,financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
 import {invoiceLineFormText,parseInvoiceLineForm} from "../../../lib/administration/invoice-line-form.ts"
 // Source-exact finance actions — draft documents, counterparties, invoice lines,
 // settlement, reminder approvals, and signed storage attachments. The QA public
@@ -307,6 +307,7 @@ export async function finalFinanceResponse(
      .eq("id",id).eq("status","draft").eq("revision",version).select("id").retry(false).abortSignal(signal),req.signal))
    }
    case "recordFinancialPayment":{
+    if(!hasUnambiguousFinanceDraft(fd,[financeWorkspaceField,"document_id","payment_id","amount","paid_on","bank_reference"]))return error()
     const doc=uuid(fd.get("document_id")),payment=uuid(fd.get("payment_id"))
     const amountRaw=str(fd,"amount"),paidOn=str(fd,"paid_on"),reference=str(fd,"bank_reference")
     if(!isDate(paidOn)||!paidOn||reference.length>200)return error()

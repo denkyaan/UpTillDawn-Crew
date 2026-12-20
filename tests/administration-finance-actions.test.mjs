@@ -2,7 +2,8 @@ import {financialAmountCents,financialPaymentCents,totalFinancialCents,reconcile
 import {withRequestDeadline} from '../lib/request-deadline.ts'
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from '../lib/administration/finance-payment-receipt.ts'
 import {confirmPaymentReminder,overdueCustomerInvoice} from '../lib/administration/payment-reminder-draft.ts'
-import {adminFinancePath,officeFinancePath} from '../lib/administration/finance-workspace.ts'
+import {hasUnambiguousFinanceDraft} from '../lib/administration/finance-draft-form.ts'
+import {adminFinancePath,officeFinancePath,financeWorkspaceField} from '../lib/administration/finance-workspace.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -24,7 +25,7 @@ function action(name,next,db,overrides={}){
  const compiled=ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None})
  return runInNewContext(`${compiled}\n${name}`,{
   requireAdministration:async()=>({supabase:db,isAdmin:true,location:officeFinancePath}),
-  adminFinancePath,officeFinancePath,
+  adminFinancePath,officeFinancePath,financeWorkspaceField,hasUnambiguousFinanceDraft,
   redirect:path=>{throw new Redirect(path)},
   revalidatePath:()=>{},
   financialAmountCents:amount=>Math.round(amount*100),
@@ -230,5 +231,18 @@ test('approval stops before querying the balance of a wrong invoice or an imposs
   await redirectsTo(()=>finalize(form({reminder_id:reminderId,status:'approved',expected_revision:'2'})),failure)
   assert.equal(row.status,'draft')
   assert.equal(row.revision,2)
+ }
+})
+
+test('ambiguous manual payment controls must not open the ledger',async()=>{
+ const expected={document_id:invoiceId,payment_id:paymentId,amount:'10.25',paid_on:'2026-11-07',bank_reference:'Fixture reference'}
+ for(const [field,alternate] of [
+  ['document_id',reminderId],['payment_id',reminderId],['amount','20.25'],['paid_on','2026-11-08'],
+  ['bank_reference','Another reference'],['bank_reference','Fixture reference'],
+ ]){
+  const submitted=form(expected)
+  submitted.append(field,alternate)
+  const record=action('recordFinancialPayment','updateFinancialStatus',{from:()=>assert.fail('Ambiguous payment controls must not query or change the ledger')})
+  await redirectsTo(()=>record(submitted),failure)
  }
 })
