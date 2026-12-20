@@ -670,3 +670,40 @@ test('a confirmed checklist uses a single ordinary workplace lookup even without
    p_title:'Return keys',p_description:''}],
  ])
 })
+
+test('event templates preserve section selection and reject ordinary invalid identity or timezone input before applying',async()=>{
+ const capture=id('events.ts#captureEventTemplate'),apply=id('events.ts#applyEventTemplate')
+ for(const [action,form,code] of [
+  [capture,{event_id:event,template_name:'  ',section_tasks:'on'},'event_template_invalid'],
+  [capture,{event_id:'Not selected',template_name:'Fixture starter',section_tasks:'on'},'event_template_invalid'],
+  [capture,{event_id:event,template_name:'Fixture starter',section_tasks:'off'},'event_template_sections'],
+  [apply,{template_id:'not selected',name:'Fixture event',start_at:start,end_at:end},'event_template_invalid'],
+  [apply,{template_id:item,name:'Fixture event',start_at:'2026-11-30T18:00',end_at:end},'event_template_dates'],
+  [apply,{template_id:item,name:'Fixture event',start_at:start,end_at:'2026-12-01T05:00'},'event_template_dates'],
+ ]){
+  const f=fixture()
+  const response=await nativeCatalogActionResponse(post(action,form),f.db,action)
+  assert.equal(response.status,200)
+  const result=await response.json()
+  assert.equal(result.refresh,false)
+  assert.deepEqual(decode(result.value,new FormData()),{code})
+  assert.ok(f.calls.every(([name])=>!['upt_capture_event_template','upt_apply_event_template_v2','upt_sync_workplace_catalog_to_event'].includes(name)))
+ }
+ const f=fixture()
+ const captured=await nativeCatalogActionResponse(post(capture,{event_id:event,template_name:'  Fixture starter  ',
+  section_inventory:'on',section_tasks:'on',section_briefing:'off',section_checklists:'on',
+ }),f.db,capture)
+ assert.equal(captured.status,200)
+ assert.equal((await captured.json()).refresh,true)
+ assert.deepEqual(f.calls.filter(([name])=>name==='upt_capture_event_template'),
+  [['upt_capture_event_template',{p_event:event,p_name:'Fixture starter',p_sections:['tasks','checklists','inventory']}]])
+ const g=fixture()
+ const applied=await nativeCatalogActionResponse(post(apply,{template_id:item,name:'Fixture copied event',start_at:start,end_at:end,
+  venue:'  ',address:' ',
+ }),g.db,apply)
+ assert.equal(applied.status,200)
+ assert.equal((await applied.json()).refresh,true)
+ assert.deepEqual(g.calls.filter(([name])=>['upt_apply_event_template_v2','upt_sync_workplace_catalog_to_event'].includes(name)),
+  [['upt_apply_event_template_v2',{p_template:item,p_name:'Fixture copied event',p_start:start,p_end:end,p_venue:undefined,p_address:undefined}],
+   ['upt_sync_workplace_catalog_to_event',{p_event:created}]])
+})

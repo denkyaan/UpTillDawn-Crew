@@ -53,14 +53,14 @@ function fixture(opts={}){
  }
  return {db,reads,writes}
 }
-function submit(f,id,fields=null,locale='en'){
+function submit(f,id,fields=null,locale='en',cookie){
  const wire=new FormData()
  const form=new FormData()
  for(const [key,value] of Object.entries(fields??{}))form.set(key,value)
  wire.set('_id',id)
  wire.set('_args',JSON.stringify(encode(fields===null?[]:[form],wire)))
  return finalOperationsActionResponse(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
-  headers:{origin:MAIN_ORIGIN,'sec-fetch-site':'same-origin','accept-language':locale},body:wire}),f.db,id)
+  headers:{origin:MAIN_ORIGIN,'sec-fetch-site':'same-origin',...(locale?{'accept-language':locale}:{}),...(cookie?{cookie}:{})},body:wire}),f.db,id)
 }
 test('native Administration inbox treats zero as a confirmed account-scoped result and refuses to refresh on an uncertain or rejected write',async()=>{
  for(const [fields,args] of [
@@ -138,4 +138,29 @@ test('native event task title and instructions only report saved on a confirmed 
  const f=fixture()
  assert.equal((await submit(f,edit,{...fields,title:' '})).status,422)
  assert.deepEqual(f.writes,[])
+})
+
+test('unconfirmed Administration inbox writes provide cache-private recovery in the active app language',async()=>{
+ const labels={
+  nl:'De wijziging is niet bevestigd. Controleer je inbox voordat je opnieuw probeert.',
+  fr:'La modification n’est pas confirmée. Vérifiez votre boîte de réception avant de réessayer.',
+  en:'The change was not confirmed. Check your inbox before trying again.',
+  de:'Die Änderung ist nicht bestätigt. Prüfe deinen Posteingang vor einem erneuten Versuch.',
+ }
+ for(const [cookie,header,language] of [
+  ['theme=dark; uptilldawn-language=fr-BE; compact=1','de-DE','fr'],
+  ['theme=dark; uptilldawn-language=de-BE','en','de'],
+  ['theme=dark; uptilldawn-language=unsupported','fr;q=0.3,en;q=0.9','en'],
+  ['theme=dark','fr-BE','fr'],
+  [null,null,'nl'],
+  [null,'es-MX, de;q=0','nl'],
+ ]){
+  const f=fixture({role:'staff',write:new Error('Synthetic transport disconnected')})
+  const result=await submit(f,all,null,header,cookie)
+  assert.equal(result.status,503)
+  assert.equal(result.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(await result.json(),{code:'notification_inbox_write_unconfirmed',error:labels[language]})
+  assert.deepEqual(f.writes,[['upt_manage_own_notification_inbox',{p_action:'read_all'}]])
+  assert.deepEqual(f.reads,[],'the caller checks the inbox before attempting again')
+ }
 })

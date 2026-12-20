@@ -59,7 +59,7 @@ function fixture(t,{role='admin',receipt=offline,read=ok(row),created=ok(task),e
     single:()=>{
      assert.equal(table,'workplaces')
      assert.deepEqual(filters,[['id',workplace]])
-     const answer=ok({event_id:event,is_active:active})
+     const answer=ok({id:workplace,event_id:event,is_active:active})
      return readScope?readScope(table,answer):answer
     },
     maybeSingle:()=>{
@@ -120,6 +120,31 @@ test('original task form preserves responsible workplace and availability checks
  await createTask(input(workplace))
  assert.equal(f.calls.find(([name])=>name==='upt_create_assigned_task')[1].p_workplace,workplace)
  assert.deepEqual(f.effects,['/tasks'])
+})
+
+test('a task stays in the form when a workplace reply does not match the selected assignment',async t=>{
+ for(const [stage,answer,message] of [
+  ['workplaces',ok({id:first,event_id:event,is_active:true}),/Werkplek niet gevonden/],
+  ['workplaces',ok(null),/Werkplek niet gevonden/],
+  ['responsible_assignments',ok({workplace_id:first}),/eigen toegewezen werkplek/],
+ ]){
+  const f=fixture(t,{role:'responsible_lead',readScope:(source,normal)=>source===stage?answer:normal})
+  const form=input(workplace),original=[...form]
+  await assert.rejects(createTask(form),message)
+  assert.deepEqual([...form],original)
+  assert.deepEqual(f.calls,[])
+  assert.deepEqual(f.effects,[])
+ }
+})
+
+test('an original task with no selected staff never starts an assignment or loses form data',async t=>{
+ const f=fixture(t),form=input()
+ form.delete('user_id')
+ const original=[...form]
+ await assert.rejects(createTask(form),/Selecteer minstens één medewerker/)
+ assert.deepEqual([...form],original)
+ assert.deepEqual(f.calls,[])
+ assert.deepEqual(f.effects,[])
 })
 
 function removalFixture(t,{role='admin',read=ok({id:assignment,tasks:{event_id:event,workplace_id:workplace}}),

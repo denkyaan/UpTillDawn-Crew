@@ -943,8 +943,8 @@ export async function createTask(fd:FormData){
  if(rawWorkplace){
   const selectedWorkplace=uuid.parse(rawWorkplace)
   workplaceId=selectedWorkplace
-  const {data:w,error:wError}=await crewPreflight(signal=>requestQueryOnce(s.from('workplaces').select('event_id,is_active').eq('id',selectedWorkplace).single(),signal))
-  check(wError);if(!w||!w.is_active)throw new Error('Werkplek niet gevonden.')
+  const {data:w,error:wError}=await crewPreflight(signal=>requestQueryOnce(s.from('workplaces').select('id,event_id,is_active').eq('id',selectedWorkplace).single(),signal))
+  check(wError);if(w?.id!==selectedWorkplace||w.is_active!==true)throw new Error('Werkplek niet gevonden.')
   eventId=uuid.parse(w.event_id)
   const selectedEvent=String(fd.get('event_id')??'').trim()
   if(selectedEvent&&uuid.parse(selectedEvent)!==eventId)throw new Error('De gekozen werkplek hoort niet meer bij dit evenement.')
@@ -960,7 +960,7 @@ export async function createTask(fd:FormData){
    .eq('user_id',user.id)
    .maybeSingle(),signal))
   check(assignmentError)
-  if(!assignment)throw new Error('Je kunt alleen taken beheren binnen je eigen toegewezen werkplek.')
+  if(assignment?.workplace_id!==workplaceId)throw new Error('Je kunt alleen taken beheren binnen je eigen toegewezen werkplek.')
  }else{
   await requireEventManager(s,user.id,profile.role,eventId)
  }

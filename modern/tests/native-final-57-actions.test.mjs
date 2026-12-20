@@ -666,3 +666,75 @@ test('task drafting waits for actual crew availability or a corrected selection'
   if(confirmed)assert.deepEqual(decode((await response.json()).value,new FormData()),{saved:true})
  }
 })
+
+test('Worker roster requires a saved proposal identifier and a separately confirmed void transition',async()=>{
+ const source='app/(app)/portals/administration/rosters/page.tsx#'
+ for(const [name,fields,rpc,correct] of [
+  ['createProposal',{event,title:' Fixture night roster ',start:'2035-01-10T23:00',end:'2035-01-11T00:15'},
+   'upt_admin_roster_create',subject],
+  ['shiftAction',{id:subject,shift:event,action:'target'},'upt_admin_roster_target',null],
+  ['planNewShift',{id:subject,workplace:event,staff:actorId,role:' Crew ',overlap:'on'},
+   'upt_admin_roster_plan_new',null],
+ ]){
+  const cases=[
+   [{data:correct,error:null},200],
+   [{data:correct===null?true:null,error:null},409],
+   [{data:correct===null?subject:'not confirmed',error:null},409],
+   [{data:correct,error:{code:'23514'}},422],
+   [new Error('Synthetic roster response interrupted'),409],
+  ]
+  for(const [reply,status] of cases){
+   const f=fixture(),base=f.db.rpc,transport=[]
+   f.db.rpc=(resource,args)=>{
+    const original=base(resource,args)
+    if(resource!==rpc)return original
+    const q={retry(flag){assert.equal(flag,false);transport.push('no-retry');return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);transport.push('signal');return q},
+     then(resolve,reject){
+      return original.then(()=>{if(reply instanceof Error)throw reply;return reply}).then(resolve,reject)
+     }}
+    return q
+   }
+   const response=await finalOperationsActionResponse(post(source+name,fields),f.db,source+name)
+   assert.equal(response.status,status,name)
+   const result=await response.json()
+   assert.equal(result.refresh===true,status===200)
+   if(status===409)assert.equal(result.code,'roster_action_unconfirmed')
+   assert.deepEqual(transport,['no-retry','signal'])
+   const writes=f.calls.filter(([,resource])=>resource===rpc)
+   assert.equal(writes.length,1)
+   if(name==='createProposal')assert.deepEqual(writes[0][2],{p_event:event,p_title:'Fixture night roster',
+    p_details:'',p_start:'2035-01-10T22:00:00.000Z',p_end:'2035-01-10T23:15:00.000Z'})
+   if(name==='planNewShift')assert.deepEqual(writes[0][2],{p_id:subject,p_workplace:event,p_user:actorId,
+    p_role_name:'Crew',p_shift_kind:'event',p_overlap_allowed:true})
+  }
+ }
+})
+
+test('Worker roster review reports outage separately from missing or no-longer-submitted proposals',async()=>{
+ const id='app/(app)/portals/administration/rosters/page.tsx#changeStatus'
+ const proposal={id:subject,status:'submitted',created_by:event}
+ for(const [reply,status,code] of [
+  [new Error('Fixture proposal read interrupted'),503,'roster_review_unavailable'],
+  [{data:proposal,error:{message:'Offline'}},503,'roster_review_unavailable'],
+  [{data:null,error:null},422,'action_failed'],
+  [{data:{...proposal,status:'approved'},error:null},422,'action_failed'],
+  [{data:proposal,error:null},200,null],
+ ]){
+  const f=fixture(),base=f.db.from
+  f.db.from=table=>{
+   const query=base(table)
+   if(table==='admin_roster_proposals')query.maybeSingle=async()=>{if(reply instanceof Error)throw reply;return reply}
+   return query
+  }
+  const response=await finalOperationsActionResponse(post(id,{id:subject,action:'reject',note:'  Missing late shift  '}),f.db,id)
+  assert.equal(response.status,status)
+  const result=await response.json()
+  if(code)assert.equal(result.code,code)
+  else assert.equal(result.refresh,true)
+  const writes=f.calls.filter(([,resource])=>resource==='upt_admin_roster_review')
+  assert.deepEqual(writes,status===200?[['rpc','upt_admin_roster_review',{
+   p_id:subject,p_approve:false,p_note:'Missing late shift',
+  }]]:[])
+ }
+})
