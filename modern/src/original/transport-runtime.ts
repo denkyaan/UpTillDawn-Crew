@@ -12,7 +12,7 @@ export async function invokeOriginalAction(id:string,args:unknown[]):Promise<unk
  // multipart body and the original admin/RLS grants before any write.
  let response:Response,result:unknown
  try{
-  const timeout=id==='lib/actions/guestlist.ts#addGuestlistEntry'?GUESTLIST_CREATE_TRANSPORT_MS:
+  const timeout=/^lib\/actions\/guestlist\.ts#(?:add|update|remove)GuestlistEntry$/.test(id)?GUESTLIST_CREATE_TRANSPORT_MS:
    id==='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#refreshSigning'?signingStatusTransportMs:
    [...body.values()].some(value=>typeof value!=='string')?120_000:45_000
   const receipt=await withRequestDeadline(timeout,async signal=>{

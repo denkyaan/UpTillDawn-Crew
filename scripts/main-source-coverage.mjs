@@ -149,6 +149,8 @@ export function coverageCliOptions(flags){
 }
 
 async function main(){
+ const started=performance.now()
+ const elapsed=since=>Math.round(performance.now()-since)
  const flags=process.argv.slice(2)
  const {suiteTimeoutMs}=coverageCliOptions(flags)
  const help=execFileSync(process.execPath,['--help'],{encoding:'utf8'})
@@ -167,7 +169,10 @@ async function main(){
  mkdirSync(dir,{recursive:true})
  const parallel=flags.includes('--parallel-suites')
  const workers=coverageSuiteWorkers(parallel)
+ const checkoutMs=elapsed(started)
+ let workerSetupMs=0
  const run=async(name,cwd,tests,patterns)=>{
+  const suiteStarted=performance.now()
   const lcov=resolve(dir,name+'.lcov'),log=resolve(dir,name+'.log')
   // Refuse to read leftovers when a suite fails before writing reports.
   writeFileSync(lcov,'')
@@ -186,16 +191,19 @@ async function main(){
    })
   })
   const logText=readFileSync(log,'utf8')
-  return {name,cwd,lcov:readFileSync(lcov,'utf8'),exitCode,
+  return {name,cwd,lcov:readFileSync(lcov,'utf8'),exitCode,elapsedMs:elapsed(suiteStarted),
    tests:Number(/^ℹ tests (\d+)/m.exec(logText)?.[1]??0),passed:Number(/^ℹ pass (\d+)/m.exec(logText)?.[1]??0)}
  }
  const modern=resolve(root,'modern')
  const original=()=>run('original',root,'tests/**/*.test.mjs',[...coverageSourceRoots.map(p=>p+'/**/*.'+coverageExtensions),...standaloneAppScripts])
  const setupWorker=()=>{
+  const setupStarted=performance.now()
   const setup=spawnSync(process.execPath,['scripts/build-native-auth.mjs'],{cwd:modern,stdio:'inherit',timeout:60000})
   if(setup.status!==0)throw Error('Main Worker test preparation failed; no combined coverage report was issued.')
+  workerSetupMs=elapsed(setupStarted)
  }
  const worker=()=>run('worker',modern,'tests/*.test.mjs',['src/**/*.'+coverageExtensions,'../lib/**/*.'+coverageExtensions,...standaloneAppScripts.map(path=>'../'+path)])
+ const executionStarted=performance.now()
  let results
  // Default keeps the lower resource profile. Parallel runs use separate
  // outputs and never overlap Worker generation.
@@ -207,6 +215,8 @@ async function main(){
   setupWorker()
   results=[first,await worker()]
  }
+ const executionMs=elapsed(executionStarted)
+ const reportStarted=performance.now()
  const report=summarizeSourceLines({rootPath:root,files:sourcePaths,inputs:results})
  const complete=hasCompleteSourceLines(report,results)
  const branchesBySuite=summarizeSuiteBranches({rootPath:root,files:sourcePaths,inputs:results})
@@ -216,10 +226,11 @@ async function main(){
   'Branch percentages use only branch records within each Node suite; missing records are not proof of coverage, and suites are never pooled.',
   'A line hit is not branch, control, workflow, provider or real-device evidence. Browser, SQL and production parity are separate.',
  ]
- const value={commit:sha,sourceTreeMatchesCommit:sameTree,node:process.version,completeReportedLineInventory:complete,
-  suites:results.map(({name,tests,passed,exitCode})=>({name,tests,passed,exitCode})),...report,branchesBySuite,limits}
+ const timing={parallel,workers,checkoutMs,workerSetupMs,suitesAndSetupWallMs:executionMs,aggregationMs:elapsed(reportStarted),totalBeforeWriteMs:elapsed(started)}
+ const value={commit:sha,sourceTreeMatchesCommit:sameTree,node:process.version,completeReportedLineInventory:complete,timing,
+  suites:results.map(({name,tests,passed,exitCode,elapsedMs})=>({name,tests,passed,exitCode,elapsedMs})),...report,branchesBySuite,limits}
  writeFileSync(resolve(dir,'summary.json'),JSON.stringify(value,null,2)+'\n')
- console.log(JSON.stringify({commit:sha,sourceTreeMatchesCommit:value.sourceTreeMatchesCommit,suites:value.suites,summary:report.summary,byDirectory:report.byDirectory,completeReportedLineInventory:complete,branchesBySuite:branchesBySuite.map(({name,filesWithBranchRecords,trackedFilesWithoutBranchRecords,branches})=>({name,filesWithBranchRecords,trackedFilesWithoutBranchRecords,branches})),limits},null,2))
+ console.log(JSON.stringify({commit:sha,sourceTreeMatchesCommit:value.sourceTreeMatchesCommit,suites:value.suites,timing,summary:report.summary,byDirectory:report.byDirectory,completeReportedLineInventory:complete,branchesBySuite:branchesBySuite.map(({name,filesWithBranchRecords,trackedFilesWithoutBranchRecords,branches})=>({name,filesWithBranchRecords,trackedFilesWithoutBranchRecords,branches})),limits},null,2))
  if(results.some(suite=>suite.exitCode!==0||suite.tests===0||!suite.lcov.length)||
   (flags.includes('--require-complete-lines')&&(!complete||!sameTree)))process.exitCode=1
 }

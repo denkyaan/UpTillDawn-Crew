@@ -11,6 +11,9 @@ const hook=registerHooks({resolve(id,context,next){
 }})
 const {useConfirmedFieldDraft}=await import('../components/crew/use-confirmed-field-draft.ts').finally(()=>hook.deregister())
 
+// One hook call per simulated render; the smaller state adapter schedules rerenders.
+function DraftFieldProbe({saved}){return useConfirmedFieldDraft(saved)}
+
 function mount(t){
  let state,changed
  globalThis[runtimeKey]=initial=>{
@@ -21,7 +24,7 @@ function mount(t){
  return saved=>{
   for(let renders=0;renders<3;renders++){
    changed=false
-   const field=useConfirmedFieldDraft(saved)
+   const field=DraftFieldProbe({saved})
    if(!changed)return field
   }
   assert.fail('new confirmed data must settle without an update loop')

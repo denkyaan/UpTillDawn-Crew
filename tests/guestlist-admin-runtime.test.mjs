@@ -45,8 +45,11 @@ function fixture(t,opts={}){
    if(name==='upt_is_approved')return Promise.resolve(opts.approved??flag)
    if(name==='upt_is_admin')return Promise.resolve(opts.admin??flag)
    const result=opts.response??(name==='upt_guestlist_add_entry'?{data:entry,error:null}:ok)
-   if(name!=='upt_guestlist_add_entry')return Promise.resolve(result)
-   return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve(result)}}
+   if(!['upt_guestlist_add_entry','upt_guestlist_update_entry','upt_guestlist_remove_entry'].includes(name))return Promise.resolve(result)
+   return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){
+    assert.ok(signal instanceof AbortSignal)
+    return Promise.resolve(opts.transport?opts.transport(signal):result)
+   }}
   },
  }}
  t.after(()=>delete globalThis[slot])
@@ -104,3 +107,31 @@ for(const data of [null,'','record unknown'])test('guestlist creation does not t
  assert.deepEqual(calls,[...authCalls,[cases[0][2],cases[0][3]]])
  assert.deepEqual(paths,[])
 })
+
+
+for(const [action,values,rpc,args] of cases.slice(1,3)){
+ test(action+' releases a stalled change as unconfirmed, with no replay or cache refresh',async t=>{
+  const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {calls,paths}=fixture(t,{transport:signal=>{entered.resolve(signal);return reply.promise}})
+  const pending=assert.rejects(actions[action](form(values)),/Controleer eerst de gastenlijst/)
+  const signal=await entered.promise
+  try{
+   assert.equal(signal.aborted,false)
+   t.mock.timers.tick(8_000)
+   await pending
+   assert.equal(signal.aborted,true)
+   assert.deepEqual(calls,[...authCalls,[rpc,args]])
+   assert.deepEqual(paths,[])
+  }finally{reply.resolve(ok)}
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(paths,[])
+  assert.equal(calls.length,3)
+ })
+ test(action+' does not mistake an incomplete RPC envelope for void success',async t=>{
+  const {calls,paths}=fixture(t,{response:{data:undefined,error:null}})
+  await assert.rejects(actions[action](form(values)),/Controleer eerst de gastenlijst/)
+  assert.deepEqual(calls,[...authCalls,[rpc,args]])
+  assert.deepEqual(paths,[])
+ })
+}

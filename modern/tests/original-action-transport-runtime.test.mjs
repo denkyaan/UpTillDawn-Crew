@@ -69,10 +69,12 @@ test('interrupted or inconsistent action replies never navigate, refresh or repl
  }
 })
 
-for(const [stage,action,limit] of [
+for(const [stage,action,limit,actionId='fixture#save'] of [
  ['transport',true,45000],['receipt',true,45000],['attachment',true,120000],
  ['transport',false,12000],['receipt',false,12000],
-])test('original '+(action?'action':'view')+' handles a held '+stage+' without accepting a late receipt',async t=>{
+ ['transport',true,12000,'lib/actions/guestlist.ts#updateGuestlistEntry'],
+ ['receipt',true,12000,'lib/actions/guestlist.ts#removeGuestlistEntry'],
+])test('original '+(action?'action':'view')+' handles a held '+stage+' without accepting a late receipt ('+actionId+')',async t=>{
  const events=new EventTarget(),previousWindow=Object.getOwnPropertyDescriptor(globalThis,'window')
  Object.defineProperty(globalThis,'window',{value:events,configurable:true})
  t.after(()=>previousWindow?Object.defineProperty(globalThis,'window',previousWindow):Reflect.deleteProperty(globalThis,'window'))
@@ -90,7 +92,7 @@ for(const [stage,action,limit] of [
  t.mock.timers.enable({apis:['setTimeout']})
  const args=stage==='attachment'?[new File(['fixture'],'sample.txt')]:[]
  let outcome
- const pending=action?invokeOriginalAction('fixture#save',args):invokeOriginalRead('artist-signing-preflight',args)
+ const pending=action?invokeOriginalAction(actionId,args):invokeOriginalRead('artist-signing-preflight',args)
  const completed=pending.then(()=>{outcome='unexpected success'},error=>{outcome=error})
  try{
   const signal=await entered.promise

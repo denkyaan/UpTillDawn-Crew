@@ -68,6 +68,18 @@ On a busy machine, `-- --suite-timeout-ms=900000` extends the local budget per
 measured suite. The default remains 300000 ms; suite contents, per-test timeouts,
 and the coverage denominator do not change.
 
+Use one full measurement per substantive, clean source/test bundle, not per
+small edit. Run focused regressions while making changes; on a capable runner,
+use `npm run test:coverage -- --parallel-suites` for the final measurement.
+Do not start a copy while the same revision is running. Reuse an exact result
+when the application and test inputs are unchanged. The summary records the
+concurrency profile, worker preparation, individual suite times, and overall
+local wall time. Compare that separately from GitHub Actions queue and job
+times before optimizing. With parallel suites, individual times overlap; do
+not add them. Report covered and uncovered counts and files without line
+records, not just a rounded percentage. A browser build can be shared across
+independent fixtures for the same source revision without dropping assertions.
+
 Zero executions and missing instrumentation are different gaps. The percentage
 uses reported lines only. It is not interactive coverage or proof that Main is
 fault-free. For a strict **line inventory** check, `-- --require-complete-lines`

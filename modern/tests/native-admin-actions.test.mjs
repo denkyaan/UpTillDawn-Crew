@@ -312,3 +312,33 @@ test('editing a guest cannot silently replace a blank seat count with one',async
   assert.deepEqual(f.calls,[["upt_is_approved",undefined],["upt_is_admin",{uid:user}]])
  }
 })
+
+
+for(const [id,fields,rpc,args] of cases.slice(1,3)){
+ test(id+' bounds stalled writes, emits localized uncertainty and never refreshes or replays',async t=>{
+  const pending=Promise.withResolvers(),entered=Promise.withResolvers()
+  const f=stub()
+  const prior=f.db.rpc
+  f.db.rpc=(name,payload)=>{
+   if(name!==rpc)return prior(name,payload)
+   f.calls.push([name,payload])
+   return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){entered.resolve(signal);return pending.promise}}
+  }
+  t.mock.timers.enable({apis:['setTimeout']})
+  const work=nativeAdminActionResponse(request(id,fields,{headers:{'accept-language':'fr-BE'}}),f.db,id)
+  const signal=await entered.promise
+  try{
+   assert.equal(signal.aborted,false)
+   t.mock.timers.tick(8_000)
+   const result=await work
+   assert.equal(result.status,409)
+   assert.deepEqual(await result.json(),{
+    error:'La modification n’est pas confirmée. Vérifiez la liste des invités avant de réessayer.',
+    code:'guestlist_change_unconfirmed',
+   })
+   assert.equal(signal.aborted,true)
+  }finally{pending.resolve({data:null,error:null})}
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(f.calls,[["upt_is_approved",undefined],["upt_is_admin",{uid:user}],[rpc,args]])
+ })
+}

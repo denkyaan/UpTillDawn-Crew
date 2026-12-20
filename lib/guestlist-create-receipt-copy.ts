@@ -5,6 +5,13 @@ export const GUESTLIST_CREATE_UNCONFIRMED={
  de:'Das Hinzufügen wurde nicht bestätigt. Prüfe zuerst die Gästeliste, bevor du den Gast erneut hinzufügst.',
 } as const
 
+export const GUESTLIST_CHANGE_UNCONFIRMED={
+ nl:'Wijziging niet bevestigd. Controleer eerst de gastenlijst voordat je opnieuw probeert.',
+ en:'The change could not be confirmed. Check the guest list before trying again.',
+ fr:'La modification n’est pas confirmée. Vérifiez la liste des invités avant de réessayer.',
+ de:'Die Änderung wurde nicht bestätigt. Prüfe zuerst die Gästeliste, bevor du es erneut versuchst.',
+} as const
+
 // Allow the database to report first, then bound a missing action response.
 export const GUESTLIST_CREATE_DATABASE_MS=8_000
 export const GUESTLIST_CREATE_TRANSPORT_MS=12_000

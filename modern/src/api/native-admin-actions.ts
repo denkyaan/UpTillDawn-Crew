@@ -8,7 +8,7 @@ import {decode,encode} from "../../../lib/migration/wire.ts"
 import {salesEuroToCents} from "../../../lib/sales/euro-amount.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
-import {GUESTLIST_CREATE_DATABASE_MS,GUESTLIST_CREATE_UNCONFIRMED} from "../../../lib/guestlist-create-receipt-copy.ts"
+import {GUESTLIST_CHANGE_UNCONFIRMED,GUESTLIST_CREATE_DATABASE_MS,GUESTLIST_CREATE_UNCONFIRMED} from "../../../lib/guestlist-create-receipt-copy.ts"
 
 export type NativeAdminActionDb={
  auth:{getUser:()=>Promise<{data:{user:{id:string}|null};error:unknown}>},
@@ -158,16 +158,17 @@ export async function nativeAdminActionResponse(
     {headers:{"Cache-Control":"private, no-store"}})
   }
   const guestCreate=command.rpc==="upt_guestlist_add_entry"
-  const receipt=guestCreate?await withRequestDeadline(GUESTLIST_CREATE_DATABASE_MS,signal=>
+  const guestChange=command.rpc==="upt_guestlist_update_entry"||command.rpc==="upt_guestlist_remove_entry"
+  const receipt=guestCreate||guestChange?await withRequestDeadline(GUESTLIST_CREATE_DATABASE_MS,signal=>
    platformRpcOnce(db,command.rpc,command.args,signal),request.signal).catch(()=>null):await db.rpc(command.rpc,command.args)
   if(receipt?.error)return failure(422,"action_failed")
-  if(guestCreate&&!uuid.safeParse(receipt?.data).success){
+  if(guestCreate&&!uuid.safeParse(receipt?.data).success||guestChange&&(receipt?.data!==null||receipt.error!==null)){
    const language=request.headers.get("cookie")?.split(";").map(value=>value.trim())
     .find(value=>value.startsWith("uptilldawn-language="))?.slice("uptilldawn-language=".length)
    const locale=parseAcceptLanguage(request.headers.get("accept-language"))??parseUiLocale(language)??"nl"
    return Response.json({
-    error:GUESTLIST_CREATE_UNCONFIRMED[locale],
-    code:"guestlist_add_unconfirmed"
+    error:(guestCreate?GUESTLIST_CREATE_UNCONFIRMED:GUESTLIST_CHANGE_UNCONFIRMED)[locale],
+    code:guestCreate?"guestlist_add_unconfirmed":"guestlist_change_unconfirmed"
    },{status:409,headers:{"Cache-Control":"private, no-store"}})
   }
   // React SPA uses this same refresh signal after every original Next action.
