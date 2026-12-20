@@ -51,10 +51,10 @@ async function fixture(t,{detail={data:null,error:null},read={data:saved,error:n
    const query={
     select:()=>query,
     eq:(column,value)=>{calls.push([table==="tasks"?"delete":table,column,value]);return query},
-    single:async()=>{assert.equal(table,'shifts');return shiftRead?shiftRead(shiftTransport):{data:shiftData,error:null}},
     retry:value=>{assert.equal(value,false);if(table==='shifts')shiftTransport.retry=value;return query},
     abortSignal:signal=>{assert.equal(signal.aborted,false);if(table==='shifts')shiftTransport.signal=signal;return query},
     maybeSingle:async()=>{
+     if(table==='shifts')return shiftRead?shiftRead(shiftTransport):{data:shiftData,error:null}
      if(table==='tasks'){
       if(cleanup instanceof Error)throw cleanup
       return cleanup

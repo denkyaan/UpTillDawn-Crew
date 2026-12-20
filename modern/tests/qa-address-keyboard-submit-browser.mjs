@@ -5,7 +5,7 @@ import {resolve} from 'node:path'
 import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
-const evidencePlan=browserEvidencePlan({root,fixture:'address-keyboard',tracked:['components/events/geoapify-place-fields.tsx', 'components/crew/address-autocomplete.tsx'],bundleUrl:'http://127.0.0.1:39589/bundle.js'})
+const evidencePlan=browserEvidencePlan({root,fixture:'address-keyboard',tracked:['components/events/geoapify-place-fields.tsx', 'components/crew/address-autocomplete.tsx','components/administration/billing-address-fields.tsx'],bundleUrl:'http://127.0.0.1:39589/bundle.js'})
 const stubs={
  '@/lib/locale-preferences':'export const activeUiLocale=()=>document.documentElement.lang; export const LANGUAGE_APPLIED_EVENT="fixture-language"',
  '@/lib/address-suggestions':`
@@ -19,12 +19,14 @@ const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWor
   import {createRoot} from 'react-dom/client'
   import {GeoapifyPlaceFields} from './components/events/geoapify-place-fields'
   import {AddressAutocomplete} from './components/crew/address-autocomplete'
-  const simple=new URL(location.href).searchParams.has("simple")
+  import {BillingAddressFields} from './components/administration/billing-address-fields'
+  const params=new URL(location.href).searchParams
+  const simple=params.has("simple"),billing=params.has("billing")
   window.fixture={requests:[],submits:[]}
   createRoot(document.querySelector('main')).render(<form onSubmit={event=>{
    event.preventDefault()
    window.fixture.submits.push(Object.fromEntries(new FormData(event.currentTarget)))
-  }}>{simple?<AddressAutocomplete name="address"/>:<GeoapifyPlaceFields/>}<button type="submit">Save fixture</button></form>)
+  }} >{billing?<BillingAddressFields locale={document.documentElement.lang} defaults={{street_address:"Hand-entered 12",postal_code:"3000",city:"Fixture city",country_code:"be"}}/>:simple?<AddressAutocomplete name="address"/>:<GeoapifyPlaceFields/>}<button type="submit">Save fixture</button></form>)
  `},
  define:{'process.env.NODE_ENV':'"production"'},
  plugins:[{name:'fixture-local-address',setup(plugin){
@@ -227,11 +229,65 @@ async function profile(lang,mobile){
   console.log(JSON.stringify({lang,mobile,eventAndSharedRefocus:true,staleResponseIgnored:true,selectedAddressNotResent:true,independentEventDrafts:true,keyboardRetryBothFields:true,scrollAndTabThroughSuggestions:true}))
   }finally{await page.close()}
 }
+const billingLabels={nl:['Straat en huisnummer','Postcode','Gemeente','Landcode (BE)'],fr:['Rue et numéro','Code postal','Ville','Code pays (BE)'],
+ en:['Street and number','Postal code','City','Country code (BE)'],de:['Straße und Hausnummer','Postleitzahl','Ort','Ländercode (BE)']}
+async function billing(lang,mobile){
+ const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:800},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
+ try{
+  const origin='http://127.0.0.1:39589',unexpected=[]
+  await evidence?.start(page)
+  await page.route('**/*',route=>{
+   const href=route.request().url()
+   if(href===origin+'/bundle.js')return route.fulfill({contentType:'text/javascript',body:Buffer.from(bundle.contents)})
+   if(href===origin+'/events?billing=1')return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="'+lang+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script>'})
+   unexpected.push(href);return route.abort()
+  })
+  await page.goto(origin+'/events?billing=1')
+  const box=page.getByRole('combobox'), opt=page.getByRole('checkbox')
+  const [street,postal,city,country]=billingLabels[lang].map(label=>page.getByLabel(label,{exact:true}))
+  assert.deepEqual(await Promise.all([street,postal,city,country].map(field=>field.inputValue())),['Hand-entered 12','3000','Fixture city','BE'])
+  await box.fill('Rue fixture')
+  assert.equal(await page.evaluate(()=>window.fixture.requests.length),0)
+  await opt.check()
+  await page.waitForFunction(()=>window.fixture.requests.length===1)
+  await page.evaluate(()=>window.fixture.requests[0].resolve({kind:'found',suggestions:[{
+   id:'municipal',name:'Fixture area',formatted:'3000 Fixture commune',city:'Fixture commune',streetAddress:'',postalCode:'',countryCode:'',latitude:50.1,longitude:4.2,resultType:'municipality',
+  }]}))
+  const option=page.getByRole('option')
+  await option.waitFor()
+  if(mobile)await option.tap()
+  else{await box.press('ArrowDown');await box.press('Enter')}
+  assert.deepEqual(await Promise.all([street,postal,city,country].map(field=>field.inputValue())),['Hand-entered 12','3000','Fixture commune','BE'])
+  assert.equal(await page.evaluate(()=>window.fixture.submits.length),0)
+  await box.fill('Rue suivante')
+  await page.waitForFunction(()=>window.fixture.requests.length===2)
+  assert.deepEqual(await page.evaluate(()=>window.fixture.requests.map(r=>r.locale)),[lang,lang])
+  await page.evaluate(()=>window.fixture.requests[1].resolve({kind:'found',suggestions:[{
+   id:'full',name:'Fixture hall',formatted:'Rue fictive 12, 1000 Bruxelles',city:'Bruxelles',streetAddress:'Rue fictive 12',postalCode:'1000',countryCode:'BE',latitude:50.1,longitude:4.2,resultType:'ngi-address',
+  }]}))
+  await option.waitFor()
+  await (mobile?option.tap():option.click())
+  assert.deepEqual(await Promise.all([street,postal,city,country].map(field=>field.inputValue())),['Rue fictive 12','1000','Bruxelles','BE'])
+  await street.fill('Rue fictive 12, boîte 3')
+  await country.fill('be')
+  const save=page.getByRole('button',{name:'Save fixture',exact:true})
+  await (mobile?save.tap():save.click())
+  assert.deepEqual(await page.evaluate(()=>window.fixture.submits),[{
+   address_lookup:'Rue fictive 12, 1000 Bruxelles',street_address:'Rue fictive 12, boîte 3',postal_code:'1000',city:'Bruxelles',country_code:'BE',
+  }])
+  assert.deepEqual(unexpected,[])
+  await evidence?.finish(page)
+  console.log(JSON.stringify({lang,mobile,billingPartialAndExactAddress:true,externalRequests:0}))
+ }finally{await page.close()}
+}
 try{
  for(const lang of ['nl','fr','en','de']){
-  const profiles=await Promise.allSettled([profile(lang,false),profile(lang,true)])
+  const run=process.argv.includes('--billing-only')?billing:profile
+  const profiles=await Promise.allSettled([run(lang,false),run(lang,true)])
   for(const result of profiles)if(result.status==='rejected')throw result.reason
  }
  evidence?.write()
- console.log('PASS: online lookup does not submit the form; keyboard/pointer selection, repeat lookup, retry, and manual Save work in NL/FR/EN/DE')
+ console.log(process.argv.includes('--billing-only')
+  ?'PASS: billing lookup preserves manual fields on partial results and saves exact selections, NL/FR/EN/DE mobile and desktop'
+  :'PASS: online lookup does not submit the form; keyboard/pointer selection, repeat lookup, retry, and manual Save work in NL/FR/EN/DE')
 }finally{await browser.close()}

@@ -705,3 +705,43 @@ test('Next roster forms reject ambiguous ordinary inputs before saving any shift
   assert.deepEqual(state.effects,[],name)
  }
 })
+
+test('Original shift-request decisions refresh the correct views only after the exact changed assignment is observed',async()=>{
+ const reason='No second closing shift available'
+ const actor=uuid(3),other=uuid(81)
+ const seen={id:requestId}
+ for(const [name,method,fields,observed,status] of [
+  ['replacement accepted while admin review pending','respondShiftChange',{response:'accepted'},{...seen,status:'pending',replacement_response:'accepted',replacement_user_id:actor},true],
+  ['replacement accepted and immediately approved','respondShiftChange',{response:'accepted'},{...seen,status:'approved',replacement_response:'accepted',replacement_user_id:actor},true],
+  ['accepted alternate belongs to another colleague','respondShiftChange',{response:'accepted'},{...seen,status:'approved',replacement_response:'accepted',replacement_user_id:other},false],
+  ['request was approved but replacement did not accept','respondShiftChange',{response:'accepted'},{...seen,status:'approved',replacement_response:'declined',replacement_user_id:actor},false],
+  ['assignment acceptance never happened','respondShiftChange',{response:'accepted'},{...seen,status:'rejected',replacement_response:'accepted',replacement_user_id:actor},false],
+  ['known decline was confirmed','respondShiftChange',{response:'declined'},{...seen,status:'rejected',replacement_response:'declined',replacement_user_id:actor},true],
+  ['pending after decline is not confirmed','respondShiftChange',{response:'declined'},{...seen,status:'pending',replacement_response:'declined',replacement_user_id:actor},false],
+  ['another colleague declining is not our decision','respondShiftChange',{response:'declined'},{...seen,status:'rejected',replacement_response:'declined',replacement_user_id:other},false],
+  ['a different request is rejected','respondShiftChange',{response:'declined'},{id:other,status:'rejected',replacement_response:'declined',replacement_user_id:actor},false],
+  ['nothing returned after write','respondShiftChange',{response:'accepted'},null,false],
+  ['requester cancelled own request','cancelShiftChange',{},{...seen,status:'cancelled',requester_id:actor},true],
+  ['another request was cancelled','cancelShiftChange',{},{id:other,status:'cancelled',requester_id:actor},false],
+  ['cancellation belongs to another person','cancelShiftChange',{},{...seen,status:'cancelled',requester_id:other},false],
+  ['still pending after attempted cancellation','cancelShiftChange',{},{...seen,status:'pending',requester_id:actor},false],
+  ['store explicitly approved decision without rejection reason','decideShiftChange',{decision:'approved',reason:''},{...seen,status:'approved'},true],
+  ['approval edited independently before first save','decideShiftChange',{decision:'approved',reason:''},{...seen,status:'rejected',decision_reason:reason},false],
+  ['same exact reason on rejection','decideShiftChange',{decision:'rejected',reason:' '+reason+' '},{...seen,status:'rejected',decision_reason:reason},true],
+  ['someone else supplied a different rejection reason','decideShiftChange',{decision:'rejected',reason},{...seen,status:'rejected',decision_reason:'Other corrections'},false],
+  ['blank audit note cannot verify the submitted reason','decideShiftChange',{decision:'rejected',reason},{...seen,status:'rejected',decision_reason:null},false],
+ ]){
+  for(const error of [null,{code:'PGRST000'}]){
+   const admin=method==='decideShiftChange'
+   const calls=setup({role:admin?'admin':'staff',shiftReceipt:observed?[observed]:[],error})
+   const result=actions[method](form({...rosterForm,...fields}))
+   if(status)await result
+   else await assert.rejects(result,{cause:'shift_request_unconfirmed'},name)
+   const command=method==='respondShiftChange'?['upt_respond_shift_change',{p_request:requestId,p_response:fields.response}]
+    :method==='cancelShiftChange'?['upt_cancel_shift_change',{p_request:requestId}]
+     :['upt_decide_shift_change',{p_request:requestId,p_decision:fields.decision,...fields.reason?{p_reason:fields.reason.trim()}: {}}]
+   assert.deepEqual(calls,[command,['upt_shift_change_requests',undefined]],name)
+   assert.deepEqual(state.effects,status?(admin?notifiedRoutes:requestRoutes):[],name)
+  }
+ }
+})

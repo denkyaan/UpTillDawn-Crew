@@ -64,7 +64,7 @@ function request(name,fields={},opts={}){
  body.set("_args",opts.raw??JSON.stringify(encode(opts.args??args,body)))
  return new Request(origin+"/api/migration/actions",{
   method:"POST",signal:opts.signal,headers:{Origin:opts.origin??origin,
-   "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
+   "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action,...opts.headers},body
  })
 }
 function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,removalResult,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert,roleSignals,leadScope,knowledgeWorkplace,operationWrite}={}){
@@ -1473,6 +1473,40 @@ for(const [scopeLabel,eventField,workplaceField] of [
    })
    assert.equal(f.calls.filter(([kind,table])=>kind==="from"&&table==="workplaces").length,workplaceField?1:0)
    assert.deepEqual(f.calls.filter(([kind])=>kind==="retry"),[["retry",false]])
+  }
+ })
+}
+
+for(const [operation,rpc,payload] of [
+ ["removeOperationalChecklistItem","upt_remove_operational_checklist_item",{p_item:task}],
+ ["reopenOperationalChecklistItem","upt_set_operational_checklist_item",{p_item:task,p_complete:false}],
+]){
+ test('Worker '+operation+' separates database acknowledgement from optional photo cleanup',async()=>{
+  const action="uptilldawn.ts#"+operation
+  const path=user+"/checklist/"+task+"/"+target+".avif"
+  const wrong=user+"/checklist/"+event+"/"+target+".jpg"
+  for(const [checklistRow,receipt,removalResult,status,code,write,cleanup] of [
+   [{id:task,photo_path:null},success(null),undefined,200,null,true,false],
+   [{id:task,photo_path:path},success(null),undefined,200,null,true,true],
+   [{id:task,photo_path:path},success(null),success([]),409,"checklist_item_cleanup_unconfirmed",true,true],
+   [{id:task,photo_path:path},success(null),success([{name:wrong}]),409,"checklist_item_cleanup_unconfirmed",true,true],
+   [{id:task,photo_path:path},success(null),failed("fixture_offline"),409,"checklist_item_cleanup_unconfirmed",true,true],
+   [{id:task,photo_path:wrong},success(null),undefined,409,"checklist_item_cleanup_unconfirmed",true,false],
+   [{id:task,photo_path:path},failed("23514"),undefined,422,"action_failed",true,false],
+   [{id:task,photo_path:path},{data:null},undefined,409,"checklist_item_write_unconfirmed",true,false],
+   [{id:target,photo_path:path},success(null),undefined,503,"checklist_item_read_unconfirmed",false,false],
+   [null,success(null),undefined,503,"checklist_item_read_unconfirmed",false,false],
+  ]){
+   const f=fixture({checklistRow,removalResult,rpcResults:{[rpc]:receipt}})
+   const response=await megaOperationsResponse(request(action,{item_id:task},{headers:{Cookie:"uptilldawn-language=en"}}),f.db,id(action))
+   assert.equal(response.status,status)
+   const result=await response.json()
+   assert.equal(result.code,code??undefined)
+   assert.equal(result.refresh,status===200?true:undefined)
+   if(code==="checklist_item_cleanup_unconfirmed")assert.match(result.error,/Do not repeat the change/)
+   assert.deepEqual(f.calls.filter(([,name])=>name===rpc),write?[["rpc",rpc,payload]]:[])
+   assert.deepEqual(f.calls.filter(([name])=>name==="storage-remove"),cleanup?[["storage-remove","work-media",[path]]]:[])
+   if(cleanup)assert.ok(f.calls.findIndex(([,name])=>name===rpc)<f.calls.findIndex(([name])=>name==="storage-remove"))
   }
  })
 }

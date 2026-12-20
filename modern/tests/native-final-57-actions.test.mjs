@@ -47,10 +47,11 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    delete:()=>{calls.push(["delete",table]);return q},
    single:async()=>{
     if(briefingId&&briefingWrite)return briefingWrite("insert",billingSignal,{id:briefingId})
-    return {data:table==="shifts"&&driverShift?driverShift:{id:briefingId??subject,event_id:event,workplace_id:null,status:"draft"},error:null}
+    return {data:{id:briefingId??subject,event_id:event,workplace_id:null,status:"draft"},error:null}
    },
    retry:value=>{billingRetries=value;return q},abortSignal:signal=>{billingSignal=signal;return q},
    maybeSingle:async()=>{
+    if(table==="shifts")return {data:driverShift,error:null}
     if(changedBriefing)return briefingWrite?briefingWrite("update",billingSignal,{id:subject,...changedBriefing}):{data:{id:subject,...changedBriefing},error:null}
     if(table==="task_assignments"&&taskRead)return taskRead()
     if(table==="tasks"&&driverCleanup)return driverCleanup()
@@ -517,7 +518,7 @@ test('Driver shift lookup cannot dispatch a booking after the user interrupts th
  let observed
  const db={...f.db,from(table){
   if(table!=='shifts')return f.db.from(table)
-  const q={select:()=>q,eq:()=>q,single:()=>q,retry(value){assert.equal(value,false);return q},
+  const q={select:()=>q,eq:()=>q,maybeSingle:()=>q,retry(value){assert.equal(value,false);return q},
    abortSignal(signal){observed=signal;return q},
    then(resolve,reject){started.resolve();return release.promise.then(resolve,reject)}}
   return q
@@ -526,7 +527,7 @@ test('Driver shift lookup cannot dispatch a booking after the user interrupts th
  await started.promise
  assert.ok(observed instanceof AbortSignal)
  controller.abort()
- assert.equal((await pending).status,422)
+ assert.equal((await pending).status,503)
  assert.equal(observed.aborted,true)
  release.resolve({data:row,error:null})
  assert.ok(!f.calls.some(row=>row[1]==='upt_create_assigned_task'||row[1]==='upt_set_driver_task_details'))
