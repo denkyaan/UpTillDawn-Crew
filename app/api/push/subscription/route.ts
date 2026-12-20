@@ -72,13 +72,13 @@ export async function DELETE(request:Request){
   if(!parsed.success)return Response.json({error:"Ongeldige push-subscriptie."},{status:400})
 
   try{
-    const {error}=await withRequestDeadline(4500,async signal=>{
+    const {data,error}=await withRequestDeadline(4500,async signal=>{
       const s=await createClient()
       signal.throwIfAborted()
       return s.rpc("upt_remove_push_subscription",{p_endpoint:parsed.data.endpoint}).retry(false).abortSignal(signal)
     },request.signal)
-    if(error){
-      console.error("[Push] remove subscription",error.code)
+    if(error!==null||data!==null){
+      if(error)console.error("[Push] remove subscription",error.code)
       return Response.json({error:"Push-subscriptie verwijderen mislukt."},{status:500})
     }
     return Response.json({ok:true})

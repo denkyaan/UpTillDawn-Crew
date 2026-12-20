@@ -16,12 +16,12 @@ const {POST:next,DELETE:removeNext}=await import(source).finally(()=>hook.deregi
 
 const id='1943397b-a8c0-496c-9e44-2051a3303341'
 const fixture={endpoint:'https://push.example.invalid/fixture-only',keys:{p256dh:'A'.repeat(32),auth:'B'.repeat(16)}}
-async function request(runtime,{data=id,error=null,body={...fixture,locale:'fr'},actor={id},method='POST',authThrows=false,clientThrows=false,rpcThrows=false}={}){
+async function request(runtime,{data=id,error=null,body={...fixture,locale:'fr'},actor={id},method='POST',authThrows=false,clientThrows=false,rpcThrows=false,receipt}={}){
  const calls=[]
  const db={rpc(name,args){calls.push([name,args]);if(rpcThrows)throw Error('fixture-private')
   return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){
    assert.ok(signal instanceof AbortSignal)
-   return Promise.resolve({data,error})
+   return Promise.resolve(receipt??{data,error})
   }}
  }}
  const req=new Request('http://127.0.0.1/api/push/subscription',{
@@ -156,3 +156,16 @@ test('both runtimes decline an oversized notification form without signing any s
   }
  }
 })
+
+for(const runtime of ['Main','Next']){
+ test(runtime+' does not report notifications disabled after an incomplete removal acknowledgement',async t=>{
+  t.mock.method(console,'error',()=>{})
+  const form={method:'DELETE',body:{endpoint:fixture.endpoint}}
+  for(const [data,error] of [[undefined,null],[false,null],[{removed:false},null],[null,undefined]]){
+   const {res,calls}=await request(runtime,{...form,receipt:{data,error}})
+   assert.equal(res.status,500)
+   assert.deepEqual(await res.json(),{error:'Push-subscriptie verwijderen mislukt.'})
+   assert.deepEqual(calls,[['upt_remove_push_subscription',{p_endpoint:fixture.endpoint}]])
+  }
+ })
+}

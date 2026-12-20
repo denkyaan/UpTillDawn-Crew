@@ -130,7 +130,7 @@ test("push endpoint validation, revoke RPC, and translation preserve original DT
  const calls=[]
  const db={rpc(name,args){calls.push([name,args]);return {
   retry(value){assert.equal(value,false);return this},
-  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:uid,error:null})}
+  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve({data:name==="upt_remove_push_subscription"?null:uid,error:null})}
  }}}
  const endpoint="https://push.example.net/endpoint"
  const schema={endpoint,keys:{p256dh:"A".repeat(40),auth:"B".repeat(22)},locale:"fr"}
@@ -219,4 +219,51 @@ test("provider mappings and CSV imports validate IDs and source payload before w
   "/api/administration/provider-transactions","POST",new FormData()))
  assert.equal(ingest.status,422)
  assert.equal(touched,0)
+})
+
+test('turning off push notifications requires an explicit void receipt from the signed database',async()=>{
+ const endpoint='https://push.example.net/fictional-device-0001'
+ const submit=()=>req('/api/push/subscription','DELETE',JSON.stringify({endpoint}),{'Content-Type':'application/json'})
+ for(const [receipt,expected] of [
+  [{data:null,error:null},200],
+  [{data:null},500],[{error:null},500],[{},500],
+  [{data:true,error:null},500],[{data:[],error:null},500],
+  [{data:null,error:{message:'Offline fixture'}},500],
+  [new Error('Interrupted device notification request'),500],
+ ]){
+  const calls=[]
+  const db={rpc(name,args){calls.push([name,args]);return {
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);assert.equal(signal.aborted,false)
+    if(receipt instanceof Error)return Promise.reject(receipt)
+    return Promise.resolve(receipt)
+   },
+  }}}
+  const response=await nativePushSubscription(db,submit(),'DELETE')
+  assert.equal(response.status,expected,JSON.stringify(receipt))
+  assert.deepEqual(await response.json(),expected===200?{ok:true}:{error:'Push-subscriptie verwijderen mislukt.'})
+  assert.deepEqual(calls,[['upt_remove_push_subscription',{p_endpoint:endpoint}]])
+ }
+})
+
+test('leaving during the push removal call never reports a late disabled state or retries',async()=>{
+ const endpoint='https://push.example.net/fictional-device-0002'
+ const controller=new AbortController()
+ const started=Promise.withResolvers(),pending=Promise.withResolvers()
+ const requests=[]
+ const db={rpc(name,args){requests.push([name,args]);return {
+  retry(enabled){assert.equal(enabled,false);return this},
+  abortSignal(signal){started.resolve(signal);return pending.promise},
+ }}}
+ const request=new Request(req('/api/push/subscription','DELETE',JSON.stringify({endpoint}),{'Content-Type':'application/json'}),{signal:controller.signal})
+ const operation=nativePushSubscription(db,request,'DELETE')
+ const signal=await started.promise
+ controller.abort()
+ const result=await operation
+ pending.resolve({data:null,error:null})
+ assert.equal(result.status,500)
+ assert.equal(signal.aborted,true)
+ assert.deepEqual(await result.json(),{error:'Push-subscriptie verwijderen mislukt.'})
+ await new Promise(setImmediate)
+ assert.deepEqual(requests,[['upt_remove_push_subscription',{p_endpoint:endpoint}]])
 })

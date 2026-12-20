@@ -1265,3 +1265,102 @@ test('queued photo upload stops without recording a failed attempt when its sign
  assert.deepEqual(x.calls.map(([,args])=>args.p_operation),[id])
  assert.deepEqual(await queue.queuedUploads(a),[])
 })
+
+test('Original offline sale remains visible until an exact nonempty ledger receipt is observed',async t=>{
+ const x=setup(t)
+ const settlement={item_id:receipt,quantity:1,payment_method:'cash'}
+ const id=await queue.enqueue(a,'sale',settlement)
+ let reply
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  return reply
+ }
+ x.net.onLine=true
+ for(const [retry,data] of [
+  [1,null],[2,[]],[3,{id:'00000000-0000-0000-0000-000000000000'}],
+  [4,{id:5}],[5,{id:receipt,errorMessage:'Unrelated optional information',status:'recorded'}],
+ ]){
+  reply={data,error:null}
+  await queue.synchronize(a)
+  assert.deepEqual(x.calls.at(-1),['upt_sync_operation',{p_id:id,p_type:'sale',p_payload:settlement}])
+  const entries=await queue.queued(a)
+  if(retry===5)assert.deepEqual(entries,[])
+  else assert.deepEqual(entries.map(row=>[row.id,row.attempts,row.payload]),[[id,retry,settlement]])
+ }
+ assert.equal(x.calls.length,5,'only the user-driven next pass can retry the same sale ID')
+})
+
+test('incomplete older offline photo drafts remain visible without publishing or stopping an independently valid draft',async t=>{
+ const x=setup(t)
+ const png=new File(['fixture body'],'photo.png',{type:'image/png'})
+ const pairs=[]
+ const invalid=[
+  ['chat',{channel_id:undefined}],['chat',{body:5}],['chat',{reply_to_message_id:4}],
+  ['chat',{mention_ids:'on shift'}],['chat',{mention_ids:[42]}],['chat',{mention_ids:[a,42]}],
+  ['incident',{incident_operation_id:undefined}],['incident',{incident_payload:undefined}],
+  ['incident',{incident_payload:null}],['incident',{incident_payload:[]}],
+ ]
+ for(const [type,patch] of invalid){
+  const created=type==='chat'?await queue.enqueueChatPhoto(a,'general','Opening setup',png):await queue.enqueueIncidentPhoto(a,{message:'Fixture incident'},png)
+  pairs.push([type==='chat'?created.id:created,patch])
+ }
+ const valid=await queue.enqueueChatPhoto(a,'general','Independent handover image',png)
+ const rows=x.db.stores('uptilldawn-operations').get('uploads').rows
+ for(const [id,patch] of pairs){
+  const metadata=rows.get(id)
+  for(const [name,value] of Object.entries(patch)){
+   if(value===undefined)delete metadata.payload[name]
+   else metadata.payload[name]=value
+  }
+  metadata.createdAt-=1000
+ }
+ const storage=[]
+ client.storage.from=bucket=>({
+  upload:async(path)=>{storage.push([bucket,path]);return {...x.ok,data:{path,fullPath:bucket+'/'+path}}},
+ })
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return {...x.ok,data:receipt}}
+ x.net.onLine=true
+ await assert.rejects(queue.synchronizeUploads(a),/UPLOAD_SYNC_FAILED/)
+ assert.deepEqual(storage,[['chat-attachments',a+'/'+valid.id+'.png']])
+ assert.deepEqual(x.calls.map(([name,args])=>[name,args.p_operation]),[['upt_send_chat_photo_message_operation_v2',valid.id]])
+ const retained=await queue.queuedUploads(a)
+ assert.deepEqual(retained.map(row=>[row.id,row.attempts]),pairs.map(([id])=>[id,1]))
+ for(const row of retained)assert.match(row.error,/Ongeldige (chat|incident)-upload/)
+})
+
+test('an Original offline photo records clear local failure feedback rather than publishing an unconfirmed storage fallback',async t=>{
+ const x=setup(t)
+ const image=new File(['fixture body'],'photo.png',{type:'image/png'})
+ const {id}=await queue.enqueueChatPhoto(a,'general','Opening setup',image)
+ const path=a+'/'+id+'.png'
+ let failure,mode='diagnostic'
+ client.storage.from=bucket=>({
+  upload:async(received)=>{
+   assert.equal(received,path)
+   return mode==='fixed'?{data:{path,fullPath:bucket+'/'+path},error:null}:{data:null,error:failure}
+  },
+  list:async()=>({data:[],error:null}),
+ })
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  if(name==='upt_upload_scan_status')return {data:'unknown',error:null}
+  assert.equal(name,'upt_send_chat_photo_message_operation_v2')
+  return {...x.ok,data:receipt}
+ }
+ x.net.onLine=true
+ for(const [error,expected] of [
+  [{message:''},'UPLOAD_FAILED'],['Fixture temporarily offline','Fixture temporarily offline'],
+  [null,'UPLOAD_STORAGE_UNCONFIRMED'],
+ ]){
+  failure=error
+  await assert.rejects(queue.synchronizeUploads(a),new RegExp(expected))
+  const queued=await queue.queuedUploads(a)
+  assert.equal(queued[0].id,id)
+  assert.equal(queued[0].error,'Bestand niet verwerkt: '+expected)
+ }
+ assert.deepEqual(x.calls.map(([name])=>name),Array(3).fill('upt_upload_scan_status'))
+ mode='fixed'
+ await queue.synchronizeUploads(a)
+ assert.equal(x.calls.at(-1)[1].p_operation,id)
+ assert.deepEqual(await queue.queuedUploads(a),[])
+})

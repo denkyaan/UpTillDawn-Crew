@@ -40,10 +40,10 @@ export async function nativePushSubscription(
  if(!parsed.success)return reply({error:"Ongeldige push-subscriptie."},400)
  try{
   if(method==="DELETE"){
-   const {error}=await withRequestDeadline(4500,signal=>db.rpc("upt_remove_push_subscription",{
+   const {data,error}=await withRequestDeadline(4500,signal=>db.rpc("upt_remove_push_subscription",{
     p_endpoint:parsed.data.endpoint
    }).retry(false).abortSignal(signal),request.signal)
-   if(error)return reply({error:"Push-subscriptie verwijderen mislukt."},500)
+   if(error!==null||data!==null)return reply({error:"Push-subscriptie verwijderen mislukt."},500)
    return Response.json({ok:true})
   }
   const value=subscriptionSchema.parse(body)
