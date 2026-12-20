@@ -211,6 +211,16 @@ test('knowledge articles with a selected workplace use its confirmed event',asyn
  }
 })
 
+test('blank knowledge article text and invalid selections are correctable without saving',async t=>{
+ for(const fields of [{title:'   '},{body:'   '},{event_id:'wrong'},{workplace_id:'wrong'}]){
+  const f=fixture(t,ok(null)),fd=new FormData()
+  for(const [key,value] of Object.entries({title:'Preparation',body:'Print the checklist',...fields}))fd.set(key,value)
+  globalThis.platformOperationsFixture.db.from=()=>assert.fail('invalid article must never reach storage')
+  assert.deepEqual(await createKnowledgeArticle(fd),{code:'platform_operation_rejected'})
+  assert.deepEqual(f.revalidated,[])
+ }
+})
+
 function workplaceRead(workplace,receipt){
  return {
   select(value){assert.equal(value,'id,event_id');return this},

@@ -171,6 +171,17 @@ test("Worker knowledge articles verify the event of the selected workplace befor
  }
 })
 
+test("Worker knowledge input validation returns a correctable error without touching articles",async()=>{
+ const name="platform.ts#createKnowledgeArticle"
+ for(const fields of [{title:"  "},{body:"  "},{event_id:"wrong"},{workplace_id:"wrong"}]){
+  const f=fixture()
+  const response=await megaOperationsResponse(request(name,{title:"Preparation",body:"Print the checklist",...fields}),f.db,id(name))
+  assert.equal(response.status,422)
+  assert.equal((await response.json()).code,"platform_operation_rejected")
+  assert.equal(f.calls.some(call=>call[0]==="from"&&["workplaces","knowledge_articles"].includes(call[1])),false)
+ }
+})
+
 test("one cohesive migration bundle registers exactly 21 original source IDs without overlap",()=>{
  assert.equal(megaPeopleActionIds.length,11)
  assert.equal(megaOperationsActionIds.length,10)

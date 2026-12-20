@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {decode,encode as encodeWire} from '../../lib/migration/wire.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
 let origin
@@ -54,11 +55,22 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    const unexpectedWrites=[]
+    const unexpectedWrites=[],articleAttempts=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(loc.origin===origin&&loc.pathname==='/api/migration/actions'){
+      assert.equal(method,'POST')
+      assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/platform.ts#createKnowledgeArticle')
+      const data=await new Response(r.request().postDataBuffer(),{headers:{'content-type':r.request().headers()['content-type']}}).formData()
+      const [input]=decode(JSON.parse(data.get('_args')),data)
+      const title=input.get('title'),body=input.get('body')
+      articleAttempts.push({title,body})
+      if(!String(title||'').trim()||!String(body||'').trim())
+       return r.fulfill({status:422,json:{code:'platform_operation_rejected',error:'Synthetic rejected input'}})
+      return r.fulfill({json:{value:encodeWire({saved:true},new FormData()),refresh:true}})
+     }
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
      if(['PATCH','PUT','DELETE'].includes(method)||(method==='POST'&&(!loc.pathname.includes('/rpc/')||key==='upt_update_inventory_asset_form')))unexpectedWrites.push(key)
@@ -102,6 +114,31 @@ try{
      assert.ok((await articleForm.locator('[id="'+workplaceHelp+'"]').innerText()).startsWith(workplaceEventHelp[locale]))
      assert.equal(await workplaceSelect.locator('option[value="'+workplace+'"]').innerText(),'Synthetic Beta — Fixture post B')
      assert.equal(await articleForm.locator('[name="offline_critical"]').isChecked(),false)
+     const [rejected,saved]={
+      nl:['De instelling is geweigerd.','Wijziging bevestigd.'],
+      en:['The setting was rejected.','Change confirmed.'],
+      fr:['Le paramètre a été refusé.','Modification confirmée.'],
+      de:['Die Einstellung wurde abgelehnt.','Änderung bestätigt.'],
+     }[locale]
+     const title=articleForm.locator('input[name="title"]')
+     const body=articleForm.locator('textarea[name="body"]')
+     const publish=articleForm.getByRole('button',{name:articleSubmit[locale],exact:true})
+     const attempts=articleAttempts.length
+     await title.fill('   ')
+     await body.fill('Synthetic instructions remain in the form.')
+     await (mobile?publish.tap():publish.click())
+     await articleForm.getByRole('alert').filter({hasText:rejected}).waitFor()
+     assert.equal(await body.inputValue(),'Synthetic instructions remain in the form.')
+     assert.equal(await publish.isEnabled(),true)
+     await title.fill('Synthetic knowledge article')
+     await (mobile?publish.tap():publish.click())
+     await articleForm.getByRole('status').filter({hasText:saved}).waitFor()
+     assert.equal(await body.inputValue(),'')
+     assert.deepEqual(articleAttempts.slice(attempts),[
+      {title:'   ',body:'Synthetic instructions remain in the form.'},
+      {title:'Synthetic knowledge article',body:'Synthetic instructions remain in the form.'},
+     ])
+
      assert.equal(await rateForm.getByLabel(rateLabel[locale],{exact:true}).inputValue(),'1')
      assert.equal(await rateForm.locator('[name=effective_from]').inputValue(),'2026-12-20','effective date follows the Belgian business day')
      const threshold=panel.getByLabel(thresholdLabel[locale],{exact:true})
