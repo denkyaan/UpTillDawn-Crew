@@ -186,6 +186,41 @@ test('original Platform distinguishes rejected permissions and missing identity 
  }
 })
 
+test('knowledge articles with a selected workplace use its confirmed event',async t=>{
+ for(const [pickedEvent,receipt,expectedEvent] of [
+  ['',ok({id:proposal,event_id:event}),event],
+  [other,ok({id:proposal,event_id:event}),null],
+  [event,ok(null),null],
+  [event,ok({id:other,event_id:event}),null],
+  [event,{data:null,error:{message:'unavailable'}},null],
+ ]){
+  const f=fixture(t,ok(null)),calls=[]
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({event_id:pickedEvent,workplace_id:proposal,title:'Preparation',body:'Print the checklist'}))fd.set(key,value)
+  globalThis.platformOperationsFixture.db.from=name=>{
+   if(name==='workplaces')return workplaceRead(proposal,receipt)
+   assert.equal(name,'knowledge_articles')
+   return {insert(row){
+    calls.push(row)
+    return {select(){return this},retry(){return this},abortSignal(){return this},async maybeSingle(){return ok({id:row.id})}}
+   }}
+  }
+  assert.deepEqual(await createKnowledgeArticle(fd),expectedEvent?{saved:true}:{code:'platform_operation_rejected'})
+  assert.deepEqual(calls.map(row=>[row.event_id,row.workplace_id]),expectedEvent?[[expectedEvent,proposal]]:[])
+  assert.equal(f.revalidated.length,expectedEvent?5:0)
+ }
+})
+
+function workplaceRead(workplace,receipt){
+ return {
+  select(value){assert.equal(value,'id,event_id');return this},
+  eq(key,value){assert.deepEqual([key,value],['id',workplace]);return this},
+  retry(value){assert.equal(value,false);return this},
+  abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+  async maybeSingle(){return receipt},
+ }
+}
+
 for(const [action,table,payload,expected] of [
  [savePayRate,"staff_pay_rates",{user_id:event,hourly_rate:"20.35",employer_multiplier:"1.25",effective_from:"2032-02-29",notes:" shift "},
   {user_id:event,hourly_rate_cents:2035,employer_cost_multiplier_bps:12500,currency:"EUR",effective_from:"2032-02-29",notes:"shift",created_by:other}],
@@ -198,6 +233,7 @@ for(const [action,table,payload,expected] of [
   for(const kind of ["confirmed","rejected","unknown","timeout"]){
    const f=fixture(t,ok(null)),calls=[],ready=Promise.withResolvers(),pending=Promise.withResolvers()
    globalThis.platformOperationsFixture.db.from=name=>{
+    if(table==='knowledge_articles'&&name==='workplaces')return workplaceRead(proposal,ok({id:proposal,event_id:event}))
     assert.equal(name,table)
     return {insert(row){
      const record={row};calls.push(record)

@@ -67,7 +67,7 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert,roleSignals,leadScope}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert,roleSignals,leadScope,knowledgeWorkplace}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
@@ -81,7 +81,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    delete:()=>{calls.push(["delete",table]);return q},
    single:async()=>({data:table==="task_assignments"?
     (assignment===undefined?{id:task,tasks:{event_id:event,workplace_id:workplace}}:assignment):null,error}),
-   maybeSingle:async()=>table==="responsible_assignments"?{data:leadScope,error}:platform?(platformInsert?platformInsert(inserted):{data:{id:inserted?.id},error}):({data:table==="task_assignments"?
+   maybeSingle:async()=>table==="responsible_assignments"?{data:leadScope,error}:table==="workplaces"?{data:knowledgeWorkplace,error}:platform?(platformInsert?platformInsert(inserted):{data:{id:inserted?.id},error}):({data:table==="task_assignments"?
     (assignment===undefined?{id:task,tasks:{promotion_only:true,event_id:null}}:assignment):
     table==="checklist_items"?(checklistRow===undefined?{id:task,photo_path:null}:checklistRow):table==="events"?eventReceipt:null,error:table==="events"?eventError:error}),
    then:(ok,no)=>Promise.resolve({
@@ -155,6 +155,22 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
  }
  return {db,calls}
 }
+test("Worker knowledge articles verify the event of the selected workplace before saving",async()=>{
+ const name="platform.ts#createKnowledgeArticle"
+ for(const [pickedEvent,row,expected] of [
+  ["",{id:workplace,event_id:event},event],
+  [task,{id:workplace,event_id:event},null],
+  [event,undefined,null],
+  [event,{id:task,event_id:event},null],
+ ]){
+  const f=fixture({knowledgeWorkplace:row})
+  const response=await megaOperationsResponse(request(name,{event_id:pickedEvent,workplace_id:workplace,title:"Preparation",body:"Print the checklist"}),f.db,id(name))
+  assert.equal(response.status,expected?200:422)
+  const writes=f.calls.filter(call=>call[0]==="insert"&&call[1]==="knowledge_articles")
+  assert.deepEqual(writes.map(([, ,entry])=>[entry.event_id,entry.workplace_id]),expected?[[expected,workplace]]:[])
+ }
+})
+
 test("one cohesive migration bundle registers exactly 21 original source IDs without overlap",()=>{
  assert.equal(megaPeopleActionIds.length,11)
  assert.equal(megaOperationsActionIds.length,10)

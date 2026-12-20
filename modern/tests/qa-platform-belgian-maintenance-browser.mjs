@@ -23,6 +23,12 @@ const thresholdLabel={nl:'Voorraaddrempel',en:'Stock threshold',fr:'Seuil de sto
 const rateLabel={nl:'Werkgeversfactor',en:'Employer cost multiplier',fr:'Coefficient de coût employeur',de:'Arbeitgeber-Kostenfaktor'}
 const rateInputs=['user_id','hourly_rate','employer_multiplier','effective_from','notes']
 const articleInputs=['title','category','event_id','workplace_id','body','offline_critical']
+const workplaceEventHelp={
+ nl:'Een gekozen werkplek bepaalt het evenement.',
+ en:'A selected workplace sets the event.',
+ fr:'Le poste choisi détermine l’événement.',
+ de:'Der gewählte Arbeitsplatz bestimmt die Veranstaltung.',
+}
 const articleSubmit={nl:'Artikel publiceren',en:'Publish article',fr:'Publier l’article',de:'Artikel veröffentlichen'}
 const assetInputs=['asset_code','barcode','serial_number','location_label','maintenance_due_at','reorder_threshold','unit_cost','asset_notes']
 const server=createServer(async(req,res)=>{
@@ -91,6 +97,10 @@ try{
      assert.equal(await articleForm.getByRole('button',{name:articleSubmit[locale],exact:true}).count(),1)
      assert.equal(await articleForm.locator('[name="event_id"]').inputValue(),'')
      assert.equal(await articleForm.locator('[name="workplace_id"]').inputValue(),'')
+     const workplaceSelect=articleForm.locator('[name="workplace_id"]')
+     const workplaceHelp=await workplaceSelect.getAttribute('aria-describedby')
+     assert.ok((await articleForm.locator('[id="'+workplaceHelp+'"]').innerText()).startsWith(workplaceEventHelp[locale]))
+     assert.equal(await workplaceSelect.locator('option[value="'+workplace+'"]').innerText(),'Synthetic Beta — Fixture post B')
      assert.equal(await articleForm.locator('[name="offline_critical"]').isChecked(),false)
      assert.equal(await rateForm.getByLabel(rateLabel[locale],{exact:true}).inputValue(),'1')
      assert.equal(await rateForm.locator('[name=effective_from]').inputValue(),'2026-12-20','effective date follows the Belgian business day')

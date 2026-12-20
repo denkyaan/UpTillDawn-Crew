@@ -49,6 +49,23 @@ export function platformOperationFailure(request:Request,error:PlatformOperation
   {status:error.kind==='unknown'?409:422,headers:{'Cache-Control':'private, no-store'}})
 }
 const identifier=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+// A workplace belongs to one event. Use its confirmed event, never an
+// unscoped article if the event selector was intentionally left empty.
+export async function knowledgeArticleEvent(
+ event:string|null,workplace:string|null,
+ read:(id:string,signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>,
+ signal?:AbortSignal,
+){
+ if(!workplace)return event
+ let result:{data:unknown;error:unknown}
+ try{result=await withRequestDeadline(3500,deadline=>read(workplace,deadline),signal)}
+ catch{throw new PlatformOperationFailure('rejected',true)}
+ const row=result.data as {id?:unknown;event_id?:unknown}|null
+ if(result.error||typeof row?.id!=='string'||row.id.toLowerCase()!==workplace.toLowerCase()||
+  typeof row.event_id!=='string'||!identifier.test(row.event_id)||(event&&event.toLowerCase()!==row.event_id.toLowerCase()))
+  throw new PlatformOperationFailure('rejected',true)
+ return row.event_id
+}
 const nonNegativeCount=(value:unknown)=>typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=2147483647
 const reportCounts=['plannedCrew','attendedCrew','noShows','incidents','completedTasks','incompleteTasks','missingItems','damagedItems'] as const
 const nonNegativeSafeInteger=(value:unknown):value is number=>

@@ -1,7 +1,7 @@
 'use server'
 
 import {registerOperationalQr,QrRegistrationFailure,type QrCreateRpc} from '@/lib/qr-resource-registration'
-import {confirmPlatformInsert,platformOperationReceipt,platformTemplateSections,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
+import {confirmPlatformInsert,knowledgeArticleEvent,platformOperationReceipt,platformTemplateSections,PlatformOperationFailure} from '@/lib/administration/platform-operation-receipts'
 import {parseFeatureRolloutPercentage} from '../administration/platform-settings-input.ts'
 import {salesEuroToCents} from '@/lib/sales/euro-amount'
 import {assetMaintenanceTimestamp} from '@/lib/administration/asset-maintenance-clock'
@@ -92,16 +92,21 @@ export async function createKnowledgeArticle(fd:FormData){
   const workplaceRaw=String(fd.get('workplace_id')||'')
   const title=z.string().trim().min(1).max(200).parse(fd.get('title'))
   const body=z.string().trim().min(1).max(20000).parse(fd.get('body'))
-  const result=await platformFormWrite(()=>confirmPlatformInsert((id,signal)=>s.from('knowledge_articles').insert({
+  const workplace=workplaceRaw?uuid.parse(workplaceRaw):null
+  const result=await platformFormWrite(async()=>{
+   const event=await knowledgeArticleEvent(eventRaw?uuid.parse(eventRaw):null,workplace,
+    (id,signal)=>s.from('workplaces').select('id,event_id').eq('id',id).retry(false).abortSignal(signal).maybeSingle())
+   await confirmPlatformInsert((id,signal)=>s.from('knowledge_articles').insert({
     id,
-    event_id:eventRaw?uuid.parse(eventRaw):null,
-    workplace_id:workplaceRaw?uuid.parse(workplaceRaw):null,
+    event_id:event,
+    workplace_id:workplace,
     category:String(fd.get('category')||'').trim().slice(0,120)||null,
     title,body,
     offline_critical:fd.get('offline_critical')==='on',
     is_published:true,
     created_by:user.id,
-  }).select('id').retry(false).abortSignal(signal).maybeSingle()))
+   }).select('id').retry(false).abortSignal(signal).maybeSingle())
+  })
   if(!result.saved)return result
   await refresh()
   return result

@@ -1,6 +1,6 @@
 import {parseEventUpdate} from "../shared/event-update-form.ts"
 import {eventConfigurationUnconfirmedResponse} from "../../../lib/events/event-configuration-receipt.ts"
-import {confirmPlatformRow,confirmPlatformInsert,PlatformOperationFailure,platformOperationFailure,platformOperationReceipt} from '../../../lib/administration/platform-operation-receipts.ts'
+import {confirmPlatformRow,confirmPlatformInsert,knowledgeArticleEvent,PlatformOperationFailure,platformOperationFailure,platformOperationReceipt} from '../../../lib/administration/platform-operation-receipts.ts'
 import {salesEuroToCents} from '../../../lib/sales/euro-amount.ts'
 import {ChecklistItemMutationUnconfirmed,checklistItemMutationUnconfirmed,mutateChecklistItem} from "../../../lib/crew/checklist-item-mutation.ts"
 import {confirmTaskAssignmentRemoval,readTaskRemovalScope,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
@@ -70,10 +70,13 @@ export async function megaOperationsResponse(
    }
    case "createKnowledgeArticle":{
     const body=z.string().trim().min(1).max(20000).parse(fd.get("body"))
+    const workplace=optionalUuid(fd,"workplace_id")
+    const event=await knowledgeArticleEvent(optionalUuid(fd,"event_id"),workplace,
+     (id,signal)=>client.from("workplaces").select("id,event_id").eq("id",id).retry(false).abortSignal(signal).maybeSingle(),req.signal)
     await confirmPlatformInsert((id,signal)=>client.from("knowledge_articles").insert({
      id,
-     event_id:optionalUuid(fd,"event_id"),
-     workplace_id:optionalUuid(fd,"workplace_id"),
+     event_id:event,
+     workplace_id:workplace,
      category:option(fd,"category",120)||null,
      title:title.parse(fd.get("title")),body,
      offline_critical:fd.get("offline_critical")==="on",is_published:true,
