@@ -59,3 +59,16 @@ test('signed import rejects the entire invalid CSV before any write, then accept
  assert.equal(writes.length,1)
  assert.equal(writes[0].args.p_rows[1].occurredAt,'2026-12-01T10:00:00.000Z')
 })
+
+test('ticket diagnostics report physical rows when CSV contains blank lines or quoted newlines',()=>{
+ const event='festival',at='2026-11-09T19:00:00Z'
+ for(const nl of ['\n','\r\n','\r']){
+  const input=['external_id,event_id,quantity,gross_amount,currency,sold_at','',
+   'T1,'+event+',2,14.00,EUR,'+at,'','"bad'+nl+'ID",'+event+',1,6.00,EUR,'+at,
+   'T2,'+event+',0,7.00,EUR,'+at].join(nl)
+  const result=validateTicketSalesCsv(input,event)
+  assert.deepEqual(result.errors.map(({line})=>line),[5,7])
+  assert.deepEqual(result.rows,[])
+  assert.equal(result.grossCents,0)
+ }
+})

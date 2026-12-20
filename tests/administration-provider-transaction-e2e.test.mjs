@@ -186,3 +186,14 @@ test('a refund sharing an ID cannot be attached to a different sale even when it
  assert.equal(result.events[0].netCents.tickets,6000)
  assert.deepEqual(result.exceptions.conflicts,['eventix:PAY-001'])
 })
+
+test('CSV diagnostics point at the actual file lines after blanks and quoted newlines',()=>{
+ for(const nl of ['\n','\r\n','\r']){
+  const input=[header.trim(),' ',row().trim(),'','"bad'+nl+'id",'+external+',tickets,ORDER-1,paid,30.00,EUR,2026-11-09T20:00:00+01:00',
+   row('PAY-002','paid','0.00').trim()].join(nl)+nl
+  const parsed=validateProviderTransactionCsv(input,eventId,external)
+  assert.deepEqual(parsed.errors.map(({line})=>line),[5,7])
+  assert.deepEqual(parsed.rows,[])
+  assert.equal(parsed.paidCents,0)
+ }
+})

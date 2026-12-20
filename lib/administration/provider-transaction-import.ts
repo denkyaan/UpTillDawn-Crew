@@ -28,7 +28,8 @@ export function validateProviderTransactionCsv(
  if(!Number.isSafeInteger(maxRows)||maxRows<1||maxRows>maxTransactionRows)
   return {...result,errors:[{line:1,message:'Invalid row limit'}]}
  let records:string[][]
- try{records=parseCsv(csv,{maxRows:maxRows+1,maxColumns:32})}
+ const recordLines:number[]=[]
+ try{records=parseCsv(csv,{maxRows:maxRows+1,maxColumns:32,onRecordLine:line=>recordLines.push(line)})}
  catch(error){
   const message=(error as Error).message
   return {...result,errors:[{line:1,message:message==='Too many rows'?'Too many transactions':message}]}
@@ -39,7 +40,7 @@ export function validateProviderTransactionCsv(
  if(records.length<2)return {...result,errors:[{line:1,message:'No transactions'}]}
  const seen=new Set<string>()
  for(let i=1;i<records.length;i++){
-  const line=i+1
+  const line=recordLines[i]
   if(records[i].length!==8){result.errors.push({line,message:'Incorrect column count'});continue}
   const [transactionId,external,category,reference,status,rawAmount,currency,rawDate]=records[i].map(value=>value.trim())
   const key=status+':'+transactionId

@@ -99,7 +99,10 @@ async function execute(runtime,name,fixture,fd=form(),expected=null,unavailable=
   assert.deepEqual(fixture.fixtureErrors,[])
   assert.equal(r.status,unavailable?503:expected?200:422)
   if(expected)assert.deepEqual(await r.json(),{redirect:expected})
-  else assert.equal((await r.json()).code,unavailable?(name==='saveTerms'?'agreement_terms_unavailable':'agreement_snapshot_unavailable'):'action_failed')
+  else assert.equal((await r.json()).code,unavailable?({
+   saveTerms:'agreement_terms_unavailable',snapshotAgreement:'agreement_snapshot_unavailable',
+   approveAgreement:'agreement_approval_unavailable',cancelSignaturePreparation:'signature_preparation_unavailable',
+  })[name]:'action_failed')
  }finally{delete globalThis.artistAgreementFixture}
 }
 
@@ -167,12 +170,54 @@ for(const runtime of ['original','Main']){
    return commit.promise
   }}])
   const outcome=execute(runtime,'snapshotAgreement',saving,form(),redirect)
-  assert.equal(await started.promise,undefined)
-  t.mock.timers.tick(7000)
+  const writeSignal=await started.promise
+  assert.ok(writeSignal instanceof AbortSignal)
+  t.mock.timers.tick(6999)
+  assert.equal(writeSignal.aborted,false)
   commit.resolve(response(goodReceipt))
   await outcome
   assert.equal(saving.seen.length,1)
   assert.equal(saving.seen[0][2].version_number,3)
+ })
+ for(const [operation,read,receipt] of [
+  ['snapshotAgreement',[row(bookingTable,bookingRow),row(counterparty,{name:'Fixture agency',email:recipient}),
+   row('events',{name:'Fixture event',start_at:date}),row(versions,{version_number:2})],
+   {id:version,booking_id:booking,version_number:3}],
+  ['approveAgreement',[row(versions,{id:version,created_by:creator,approved_at:null})],{id:version}],
+  ['cancelSignaturePreparation',[row(requests,{id:request,agreement_version_id:version,status:'prepared'}),
+   row(versions,{id:version})],true],
+ ])test(runtime+' returns unconfirmed '+operation+' without repeating the write',async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers()
+  t.mock.timers.enable({apis:['setTimeout']})
+  const cancel=operation==='cancelSignaturePreparation'
+  const f=fixture(cancel?read:[...read,{...row(versions,receipt),resolve(signal){
+   started.resolve(signal);return release.promise
+  }}])
+  if(cancel){
+   const rpc=f.db.rpc
+   f.db.rpc=(name,args)=>{
+    if(name!=='upt_cancel_artist_signature_preparation')return rpc(name,args)
+    assert.deepEqual(args,{p_request_id:request})
+    f.seen.push('cancel')
+    const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(signal){
+     started.resolve(signal);return release.promise
+    }}
+    return query
+   }
+  }
+  const outcome=execute(runtime,operation,f,form(),null,true)
+  const settled=Promise.allSettled([outcome])
+  try{
+   const signal=await started.promise
+   assert.equal(signal.aborted,false)
+   t.mock.timers.tick(7000)
+   const result=await Promise.race([settled,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+   assert.equal(signal.aborted,true)
+   assert.equal(result?.[0]?.status,'fulfilled',result?.[0]?.reason?.stack)
+  }finally{release.resolve(response(receipt));await settled;t.mock.timers.reset()}
+  assert.equal(f.seen.length,1)
+  assert.equal(f.queries(),read.length+(cancel?0:1))
+  assert.deepEqual(f.refresh,[])
  })
  test(runtime+' missing contract inputs never write a new snapshot',async()=>{
   for(const [party,eventDetails,prior] of [

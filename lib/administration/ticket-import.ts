@@ -3,9 +3,10 @@ export type TicketSale = {externalId:string;eventId:string;quantity:number;gross
 export type TicketImportResult = {rows:TicketSale[];errors:{line:number;message:string}[];grossCents:number;quantity:number}
 
 type CsvDelimiter=','|';'|'\t'
-type CsvOptions={delimiter?:CsvDelimiter;maxRows?:number;maxColumns?:number;allowPadding?:boolean}
-export function parseCsv(input:string,{delimiter=',',maxRows=Infinity,maxColumns=Infinity,allowPadding=false}:CsvOptions={}):string[][] {
+type CsvOptions={delimiter?:CsvDelimiter;maxRows?:number;maxColumns?:number;allowPadding?:boolean;onRecordLine?:(line:number)=>void}
+export function parseCsv(input:string,{delimiter=',',maxRows=Infinity,maxColumns=Infinity,allowPadding=false,onRecordLine}:CsvOptions={}):string[][] {
  const rows:string[][]=[];let row:string[]=[];let cell="";let state:"start"|"plain"|"quoted"|"closed"="start"
+ let physicalLine=1,recordStart=1
  const endField=()=>{
   if(row.length>=maxColumns)throw new RangeError('Too many columns')
   row.push(cell)
@@ -15,6 +16,7 @@ export function parseCsv(input:string,{delimiter=',',maxRows=Infinity,maxColumns
   if(!row.some(x=>x.trim()))return
   if(rows.length>=maxRows)throw new RangeError('Too many rows')
   rows.push(row)
+  onRecordLine?.(recordStart)
  }
  const source=input.replace(/^\uFEFF/,"")
  for(let i=0;i<source.length;i++){
@@ -22,7 +24,10 @@ export function parseCsv(input:string,{delimiter=',',maxRows=Infinity,maxColumns
   if(state==="quoted"){
    if(ch==='"'&&source[i+1]==='"'){cell+='"';i++}
    else if(ch==='"')state="closed"
-   else cell+=ch
+   else {
+    if(ch==='\n'||ch==='\r'&&source[i+1]!=='\n')physicalLine++
+    cell+=ch
+   }
    continue
   }
   if(state==='closed'&&ch!==delimiter&&ch!=='\n'&&ch!=='\r'){
@@ -39,6 +44,7 @@ export function parseCsv(input:string,{delimiter=',',maxRows=Infinity,maxColumns
   if(ch==='\n'||ch==='\r'){
    if(ch==='\r'&&source[i+1]==='\n')i++
    endRow()
+   recordStart=++physicalLine
    row=[];cell="";state="start";continue
   }
   if(state==="start")state="plain"
@@ -73,16 +79,21 @@ export function validateTicketSalesCsv(csv:string,expectedEventId:string,maxRows
  if(!expectedEventId.trim())return {...result,errors:[{line:1,message:'Missing target event'}]}
  if(expectedExternalEventId!==undefined&&!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(expectedExternalEventId))
   return {...result,errors:[{line:1,message:'Invalid external event ID'}]}
- let records:string[][]
- try{records=parseCsv(csv)}catch(e){return {...result,errors:[{line:1,message:(e as Error).message}]}}
- const header=['external_id',expectedExternalEventId===undefined?'event_id':'external_event_id','quantity','gross_amount','currency','sold_at']
- if(!records.length||records[0].map(x=>x.trim().toLowerCase()).join('|')!==header.join('|'))return {...result,errors:[{line:1,message:'Invalid CSV header'}]}
  if(!Number.isSafeInteger(maxRows)||maxRows<0)return {...result,errors:[{line:1,message:'Invalid row limit'}]}
- if(records.length-1>maxRows)return {...result,errors:[{line:1,message:'Import exceeds row limit'}]}
+ let records:string[][]
+ const recordLines:number[]=[]
+ try{records=parseCsv(csv,{maxRows:maxRows+1,onRecordLine:line=>recordLines.push(line)})}
+ catch(e){
+  const message=(e as Error).message
+  return {...result,errors:[{line:1,message:message==='Too many rows'?'Import exceeds row limit':message}]}
+ }
+ const header=['external_id',expectedExternalEventId===undefined?'event_id':'external_event_id','quantity','gross_amount','currency','sold_at']
+ if(records[0]?.length!==header.length||!header.every((name,i)=>name===records[0][i].trim().toLowerCase()))
+  return {...result,errors:[{line:1,message:'Invalid CSV header'}]}
  const ids=new Set<string>()
  for(let i=1;i<records.length;i++){
   const [externalId,eventId,rawQuantity,rawGross,rawCurrency,rawDate]=records[i].map(x=>x.trim())
-  const line=i+1
+  const line=recordLines[i]
   if(records[i].length!==6){result.errors.push({line,message:'Incorrect number of columns'});continue}
   if(!externalId||externalId.length>160||/[\u0000-\u001f\u007f]/.test(externalId)||/^[=+@\-]/.test(externalId)||ids.has(externalId)){result.errors.push({line,message:'Missing, oversized or duplicate external ID'});continue}
   if(eventId!==(expectedExternalEventId??expectedEventId)){result.errors.push({line,message:'Event mismatch'});continue}

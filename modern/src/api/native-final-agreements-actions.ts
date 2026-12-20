@@ -1,7 +1,7 @@
 import {postgresJsonTimestamp} from "../../../lib/postgres-json-timestamp.ts"
 import {isPortalAssignment} from "../../../lib/portal-access.ts"
 import {isBookingNotesStatus} from "../../../lib/administration/booking-notes-status.ts"
-import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {reconcileSigningState} from "../../../lib/administration/contract-signing-observation.ts"
 import {eventArtistFormEvent,eventArtistId,eventArtistWorkspacePath} from "../../../lib/events/event-artist-workspace.ts"
 // Native artist-agreement actions. Server-side identity and RLS remain
@@ -129,14 +129,15 @@ async function finalAgreementsAction(
    const version=(previous.data?.version_number??0)+1
    if(!Number.isSafeInteger(version)||version<1)throw Error("Agreement version overflow")
    return async()=>{
-    try{
-     const {data:created,error:insertError}=await client.from("admin_artist_agreement_versions")
-      .insert({booking_id:booking,version_number:version,snapshot})
-      .select("id,booking_id,version_number").maybeSingle()
-     if(insertError||!eventArtistId(created?.id)||created?.booking_id!==booking||created.version_number!==version)
-      throw Error("Agreement version conflicted")
-     return updated(booking)
-    }catch{return failure(422,"action_failed")}
+    const r=await withRequestDeadline(7000,writeSignal=>client.from("admin_artist_agreement_versions")
+     .insert({booking_id:booking,version_number:version,snapshot})
+     .select("id,booking_id,version_number").retry(false).abortSignal(writeSignal).maybeSingle(),req.signal)
+     .catch(()=>null)
+    if(!r)return failure(503,"agreement_snapshot_unavailable")
+    const {data:created,error:insertError}=r
+    if(insertError||!eventArtistId(created?.id)||created?.booking_id!==booking||created.version_number!==version)
+     return failure(422,"action_failed")
+    return updated(booking)
    }
   }
   if(name==="approveAgreement"){
@@ -151,14 +152,14 @@ async function finalAgreementsAction(
    if(error||data?.id!==version||!data.created_by||data.approved_at||data.created_by===actor.id)
     throw Error("Separate reviewer required")
    return async()=>{
-    try{
-     const r=await client.from("admin_artist_agreement_versions")
-      .update({approved_by:actor.id,approved_at:new Date().toISOString()})
-      .eq("id",version).eq("booking_id",booking).is("approved_at",null)
-      .select("id").maybeSingle()
-     if(r.error||r.data?.id!==version)throw Error("Approval conflict")
-     return updated(booking)
-    }catch{return failure(422,"action_failed")}
+    const r=await withRequestDeadline(7000,writeSignal=>client.from("admin_artist_agreement_versions")
+     .update({approved_by:actor.id,approved_at:new Date().toISOString()})
+     .eq("id",version).eq("booking_id",booking).is("approved_at",null)
+     .select("id").retry(false).abortSignal(writeSignal).maybeSingle(),req.signal)
+     .catch(()=>null)
+    if(!r)return failure(503,"agreement_approval_unavailable")
+    if(r.error||r.data?.id!==version)return failure(422,"action_failed")
+    return updated(booking)
    }
   }
   if(name==="prepareSignature"){
@@ -219,11 +220,12 @@ async function finalAgreementsAction(
    signal.throwIfAborted()
    if(vError||version?.id!==signature.agreement_version_id)throw Error("Signature belongs to a different booking")
    return async()=>{
-    try{
-     const {data,error}=await client.rpc("upt_cancel_artist_signature_preparation",{p_request_id:request})
-     if(error||data!==true)throw Error("Cancellation failed")
-     return updated(booking)
-    }catch{return failure(422,"action_failed")}
+    const r=await withRequestDeadline(7000,writeSignal=>
+     requestQueryOnce(client.rpc("upt_cancel_artist_signature_preparation",{p_request_id:request}),writeSignal),req.signal)
+     .catch(()=>null)
+    if(!r)return failure(503,"signature_preparation_unavailable")
+    if(r.error||r.data!==true)return failure(422,"action_failed")
+    return updated(booking)
    }
   }
   if(name==="refreshSigning"&&signal){

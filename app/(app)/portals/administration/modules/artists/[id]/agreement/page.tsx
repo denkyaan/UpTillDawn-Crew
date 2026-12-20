@@ -1,6 +1,6 @@
 import {ArtistAgreementSnapshotForm} from "@/components/administration/artist-agreement-snapshot-form"
 import {isBookingNotesStatus} from "@/lib/administration/booking-notes-status"
-import {withRequestDeadline} from "@/lib/request-deadline"
+import {requestQueryOnce,withRequestDeadline} from "@/lib/request-deadline"
 import {eventArtistFormEvent,eventArtistId,eventArtistContextField,eventArtistWorkspacePath} from "@/lib/events/event-artist-workspace"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
 import Link from "next/link"
@@ -96,8 +96,8 @@ async function snapshotAgreement(form:FormData){
   if(!Number.isSafeInteger(nextVersion)||nextVersion<1)throw new Error("Invalid next agreement version")
   return {db,adminEvent,nextVersion,snapshot}
  })
- const {data:created,error:insertError}=await db.from("admin_artist_agreement_versions")
-  .insert({booking_id:id,version_number:nextVersion,snapshot}).select("id,booking_id,version_number").maybeSingle()
+ const {data:created,error:insertError}=await withRequestDeadline(7000,signal=>db.from("admin_artist_agreement_versions")
+  .insert({booking_id:id,version_number:nextVersion,snapshot}).select("id,booking_id,version_number").retry(false).abortSignal(signal).maybeSingle())
  if(insertError||!eventArtistId(created?.id)||created?.booking_id!==id||created.version_number!==nextVersion)
   throw new Error("Agreement version could not be saved; retry if another user created a version")
  revalidatePath(base+"/"+id+"/agreement")
@@ -129,7 +129,9 @@ async function approveAgreement(form:FormData){
   if(readError||version?.id!==versionId||!version.created_by||version.approved_at||version.created_by===user.id)throw new Error("Approval requires a different authorized user")
   return {db,user,adminEvent}
  })
- const {data,error}=await db.from("admin_artist_agreement_versions").update({approved_by:user.id,approved_at:new Date().toISOString()}).eq("id",versionId).eq("booking_id",id).is("approved_at",null).select("id").maybeSingle()
+ const {data,error}=await withRequestDeadline(7000,signal=>db.from("admin_artist_agreement_versions")
+  .update({approved_by:user.id,approved_at:new Date().toISOString()}).eq("id",versionId).eq("booking_id",id)
+  .is("approved_at",null).select("id").retry(false).abortSignal(signal).maybeSingle())
  if(error||data?.id!==versionId)throw new Error("Agreement approval was not saved")
  revalidatePath(base+"/"+id+"/agreement")
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")
@@ -208,7 +210,8 @@ async function cancelSignaturePreparation(form:FormData){
   if(versionError||version?.id!==request.agreement_version_id)notFound()
   return {db,adminEvent}
  })
- const {data,error}=await db.rpc("upt_cancel_artist_signature_preparation",{p_request_id:requestId})
+ const {data,error}=await withRequestDeadline(7000,signal=>
+  requestQueryOnce(db.rpc("upt_cancel_artist_signature_preparation",{p_request_id:requestId}),signal))
  if(error||data!==true)throw new Error("Preparation could not be cancelled")
  revalidatePath(base+"/"+id+"/agreement")
  redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):base+"/"+id+"/agreement")

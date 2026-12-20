@@ -168,6 +168,11 @@ try{
      const feedback=panel.locator('[data-provider-import-feedback]')
      const unknown=feedback.filter({hasText:unknownLabels[locale]})
      const click=async locator=>mobile?locator.tap():locator.click()
+     const malformed=source+'\nBAR-2,RAVE-OLD,bar,ORDER-2,paid,0.00,EUR,2026-12-05T12:00:00Z\n'
+     await file.setInputFiles({name:'invalid.csv',mimeType:'text/csv',buffer:Buffer.from(malformed)})
+     await panel.getByRole('status').filter({hasText:/\(4\)$/}).waitFor()
+     assert.equal(await recordButton.isDisabled(),true)
+     assert.equal(imports,0)
      await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(source)})
      for(const [index,response] of ['body','invalid','gateway'].entries()){
       importResponse=response
