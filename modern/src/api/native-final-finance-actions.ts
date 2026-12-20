@@ -1,4 +1,5 @@
-import {financeDueDate,financePaymentTerms,isFinanceCalendarDate,readFinanceDraftLinks} from "../../../lib/administration/finance-draft-links.ts"
+import {financeContactFields,financeContactId} from "../../../lib/administration/finance-contact-form.ts"
+import {financeDueDate,isFinanceCalendarDate,readFinanceDraftLinks} from "../../../lib/administration/finance-draft-links.ts"
 import {confirmFinanceDraftAttempt,financeDraftAttemptField,validFinanceDraftAttempt} from '../../../lib/administration/finance-draft-attempt.ts'
 import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from "../../../lib/administration/finance-payment-receipt.ts"
@@ -101,30 +102,6 @@ async function party(db:MegaDb,id:string,kind:string,parent:AbortSignal){
   throw Error("Counterparty not permitted")
  return data
 }
-function counterpartyFields(fd:FormData){
- const name=str(fd,"name"),kind=str(fd,"kind"),emailValue=str(fd,"email")
- const street=str(fd,"street_address"),postal=str(fd,"postal_code"),city=str(fd,"city")
- const country=str(fd,"country_code").toUpperCase()
- const iban=str(fd,"iban").replace(/\s+/g,"").toUpperCase()
- const bic=str(fd,"bic").replace(/\s+/g,"").toUpperCase()
- const terms=financePaymentTerms(fd)
- const vat=str(fd,"vat_number"),enterprise=str(fd,"enterprise_number"),peppol=str(fd,"peppol_endpoint")
- if(!name||name.length>200||!["customer","supplier","both"].includes(kind)||
-  emailValue.length>320||emailValue&&!email.test(emailValue)||
-  street.length>300||postal.length>32||city.length>120||
-  country&&!/^[A-Z]{2}$/.test(country)||
-  iban&&!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)||
-  bic&&!/^[A-Z0-9]{8}(?:[A-Z0-9]{3})?$/.test(bic)||
-  terms===undefined||
-  vat.length>32||enterprise.length>32||peppol.length>200||
-  /[\u0000-\u001f]/.test(peppol))throw Error("Invalid finance contact")
- return {
-  name,kind,email:emailValue||null,street_address:street||null,
-  postal_code:postal||null,city:city||null,country_code:country||null,
-  iban:iban||null,bic:bic||null,payment_terms_days:terms,
-  vat_number:vat||null,enterprise_number:enterprise||null,peppol_endpoint:peppol||null
- }
-}
 function revision(fd:FormData){
  const raw=str(fd,"expected_revision")
  if(!/^[1-9]\d{0,9}$/.test(raw)||Number(raw)>2147483647)throw Error("Invalid revision")
@@ -163,12 +140,14 @@ export async function finalFinanceResponse(
  try{
   switch(name){
    case "createCounterparty":{
-    const id=crypto.randomUUID(),fields=counterpartyFields(fd)
+    const id=crypto.randomUUID(),fields=financeContactFields(fd)
+    if(!fields)return error()
     const result=await confirmFinanceWrite(id,signal=>requestQueryOnce(client.from("admin_counterparties").insert({id,...fields}).select("id"),signal),undefined,req.signal)
     return result==="saved"?save():result==="rejected"?error():redirect(location+"?contactUnconfirmed=1")
    }
    case "updateCounterparty":{
-    const id=uuid(fd.get("counterparty_id")),fields=counterpartyFields(fd)
+    const id=financeContactId(fd),fields=financeContactFields(fd)
+    if(!fields||!id)return error()
     const result=await confirmFinanceWrite(id,signal=>requestQueryOnce(client.from("admin_counterparties").update(fields).eq("id",id).select("id"),signal),undefined,req.signal)
     return result==="saved"?save():result==="rejected"?error():redirect(location+"?contactUnconfirmed=1")
    }

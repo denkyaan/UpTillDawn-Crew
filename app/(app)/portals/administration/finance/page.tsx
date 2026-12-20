@@ -24,7 +24,8 @@ import Link from 'next/link'
 import {parseDocumentBalanceEvidence} from '@/lib/administration/document-balance-evidence'
 import {creditNoteDraftCurrency,creditNoteSourceKinds,creditNoteSourceStatuses,creditNoteSourceOptionId} from '@/lib/administration/credit-note-source'
 import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from '@/lib/request-deadline'
-import {financeDueDate,financePaymentTerms,isFinanceCalendarDate,readFinanceDraftLinks} from '@/lib/administration/finance-draft-links'
+import {financeContactFields,financeContactId} from '@/lib/administration/finance-contact-form'
+import {financeDueDate,isFinanceCalendarDate,readFinanceDraftLinks} from '@/lib/administration/finance-draft-links'
 import {boundedQueries} from '@/lib/administration/bounded-queries'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
 import { revalidatePath } from 'next/cache'
@@ -114,25 +115,10 @@ async function requireAdministration(formData:FormData) {
 async function createCounterparty(formData:FormData) {
  'use server'
  const {supabase,location}=await requireAdministration(formData)
- const name=String(formData.get('name')??'').trim()
- const kind=String(formData.get('kind')??'')
- const email=String(formData.get('email')??'').trim()
- const streetAddress=String(formData.get('street_address')??'').trim()
- const postalCode=String(formData.get('postal_code')??'').trim()
- const city=String(formData.get('city')??'').trim()
- const countryCode=String(formData.get('country_code')??'').trim().toUpperCase()
- const iban=String(formData.get('iban')??'').replace(/\s+/g,'').toUpperCase()
- const bic=String(formData.get('bic')??'').replace(/\s+/g,'').toUpperCase()
- const paymentTermsDays=financePaymentTerms(formData)
- if(streetAddress.length>300||postalCode.length>32||city.length>120||(countryCode&&!/^[A-Z]{2}$/.test(countryCode))||(iban&&!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban))||(bic&&!/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic))||paymentTermsDays===undefined)redirect(location+'?error=1')
- const billingDetails={street_address:streetAddress||null,postal_code:postalCode||null,city:city||null,country_code:countryCode||null,iban:iban||null,bic:bic||null,payment_terms_days:paymentTermsDays}
- const vatNumber=String(formData.get('vat_number')??'').trim()
- const enterpriseNumber=String(formData.get('enterprise_number')??'').trim()
- const peppolEndpoint=String(formData.get('peppol_endpoint')??'').trim()
- if(peppolEndpoint.length>200||/[\u0000-\u001f]/.test(peppolEndpoint))redirect(location+'?error=1')
- if(!name||name.length>200||!['customer','supplier','both'].includes(kind)||email.length>320||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||vatNumber.length>32||enterpriseNumber.length>32)redirect(location+'?error=1')
+ const fields=financeContactFields(formData)
+ if(!fields)redirect(location+'?error=1')
  const id=randomUUID()
- const result=await confirmFinanceWrite(id,signal=>requestQueryOnce((supabase as unknown as SupabaseClient).from('admin_counterparties').insert({id,name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails}).select('id'),signal))
+ const result=await confirmFinanceWrite(id,signal=>requestQueryOnce((supabase as unknown as SupabaseClient).from('admin_counterparties').insert({id,...fields}).select('id'),signal))
  if(result==='rejected')redirect(location+'?error=1')
  if(result==='unconfirmed')redirect(location+'?contactUnconfirmed=1')
  revalidatePath(officeFinancePath)
@@ -143,26 +129,10 @@ async function createCounterparty(formData:FormData) {
 async function updateCounterparty(formData:FormData) {
  'use server'
  const {supabase,location}=await requireAdministration(formData)
- const id=String(formData.get('counterparty_id')??'')
- const name=String(formData.get('name')??'').trim()
- const kind=String(formData.get('kind')??'')
- const email=String(formData.get('email')??'').trim()
- const streetAddress=String(formData.get('street_address')??'').trim()
- const postalCode=String(formData.get('postal_code')??'').trim()
- const city=String(formData.get('city')??'').trim()
- const countryCode=String(formData.get('country_code')??'').trim().toUpperCase()
- const iban=String(formData.get('iban')??'').replace(/\s+/g,'').toUpperCase()
- const bic=String(formData.get('bic')??'').replace(/\s+/g,'').toUpperCase()
- const paymentTermsDays=financePaymentTerms(formData)
- if(streetAddress.length>300||postalCode.length>32||city.length>120||(countryCode&&!/^[A-Z]{2}$/.test(countryCode))||(iban&&!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban))||(bic&&!/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic))||paymentTermsDays===undefined)redirect(location+'?error=1')
- const billingDetails={street_address:streetAddress||null,postal_code:postalCode||null,city:city||null,country_code:countryCode||null,iban:iban||null,bic:bic||null,payment_terms_days:paymentTermsDays}
- const vatNumber=String(formData.get('vat_number')??'').trim()
- const enterpriseNumber=String(formData.get('enterprise_number')??'').trim()
- const peppolEndpoint=String(formData.get('peppol_endpoint')??'').trim()
- if(peppolEndpoint.length>200||/[\u0000-\u001f]/.test(peppolEndpoint))redirect(location+'?error=1')
- const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
- if(!uuid.test(id)||!name||name.length>200||!['customer','supplier','both'].includes(kind)||email.length>320||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||vatNumber.length>32||enterpriseNumber.length>32)redirect(location+'?error=1')
- const result=await confirmFinanceWrite(id,signal=>requestQueryOnce((supabase as unknown as SupabaseClient).from('admin_counterparties').update({name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails}).eq('id',id).select('id'),signal))
+ const id=financeContactId(formData)
+ const fields=financeContactFields(formData)
+ if(!fields||!id)redirect(location+'?error=1')
+ const result=await confirmFinanceWrite(id,signal=>requestQueryOnce((supabase as unknown as SupabaseClient).from('admin_counterparties').update(fields).eq('id',id).select('id'),signal))
  if(result==='rejected')redirect(location+'?error=1')
  if(result==='unconfirmed')redirect(location+'?contactUnconfirmed=1')
  revalidatePath(officeFinancePath)

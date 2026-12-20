@@ -886,3 +886,29 @@ test('original invoice-line actions reject an issued document or a mismatched dr
   }finally{delete globalThis.__financeContactFixture}
  }
 })
+
+test('original contact forms reject ambiguous fields and binary data without writing',async()=>{
+ const malformed=[
+  ['name',['First','Second']],['name',new File(['name'],'contact.txt')],
+  ['street_address',new File(['Street'],'address.txt')],['city',['Leuven','Aalst']],
+  ['country_code','BEL'],['postal_code','x'.repeat(33)],['street_address','x'.repeat(301)],
+  ['city','x'.repeat(121)],['email','not-an-email'],['kind','unknown'],['name',''],
+  ['name','x'.repeat(201)],['iban','incomplete'],['bic','too-short'],
+  ['vat_number','x'.repeat(33)],['enterprise_number','x'.repeat(33)],
+  ['peppol_endpoint','sender\u0001endpoint'],['peppol_endpoint','x'.repeat(201)],
+  ['email','x'.repeat(321)+'@fixture.invalid'],
+ ]
+ for(const operation of ['createCounterparty','updateCounterparty'])
+ for(const [workspace,base] of [['admin',admin],['office',office]])for(const [field,value] of malformed){
+  let reads=0
+  globalThis.__financeContactFixture={from(){reads++;throw Error('Unexpected finance access')}}
+  const fd=new FormData()
+  for(const [k,v] of Object.entries({admin_finance_workspace:workspace,counterparty_id:party,name:'Synthetic contact',kind:'supplier'}))fd.set(k,v)
+  fd.delete(field)
+  for(const item of Array.isArray(value)?value:[value])fd.append(field,item)
+  try{
+   await assert.rejects(handlers[operation](fd),{location:base+'?error=1'})
+   assert.equal(reads,0,operation+' '+workspace+' '+field)
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})

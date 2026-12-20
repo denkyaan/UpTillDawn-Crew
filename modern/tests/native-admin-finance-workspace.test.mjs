@@ -11,7 +11,7 @@ const billing='components/administration/billing-profile.tsx#save'
 const metadata='components/administration/peppol-document-fields.tsx#saveReferences'
 function request(action,fields,signal){
  const form=new FormData()
- for(const [key,value] of Object.entries(fields))form.set(key,value)
+ for(const [key,value] of Object.entries(fields))for(const item of Array.isArray(value)?value:[value])form.append(key,item)
  const body=new FormData()
  body.set('_id',action)
  body.set('_args',JSON.stringify(encode([form],body)))
@@ -446,4 +446,24 @@ test('Inventory purchase receipt aborts a disconnected write without repeating i
  assert.equal(result?.status,409)
  assert.equal((await result.json()).code,'platform_operation_unknown')
  assert.deepEqual(writes,[{p_request:id,p_line:id,p_item:id,p_quantity:4}])
+})
+
+test('native contact creation and edits require one textual value per field',async()=>{
+ const actor={id,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false}
+ for(const endpoint of ['createCounterparty','updateCounterparty'])for(const adminTool of [true,false])
+ for(const [field,value] of [['name',['First','Other']],['city',['Aalst','Leuven']],
+  ['street_address',new File(['Address'],'unit.txt')],['name',new File(['Contact'],'unit.txt')],['kind','unknown']]){
+  let touched=0
+  const db={
+   auth:{getUser:async()=>({data:{user:{id}},error:null})},
+   rpc:async name=>({data:name==='upt_current_session_context'?[actor]:name==='upt_is_admin'?true:null,error:null}),
+   from(){touched++;throw Error('Unexpected finance access')},
+  }
+  const action='app/(app)/portals/administration/finance/page.tsx#'+endpoint
+  const fields={counterparty_id:id,name:'Test supplier',kind:'supplier',
+   ...(adminTool?{admin_finance_workspace:'admin'}:{}),[field]:value}
+  const result=await finalFinanceResponse(request(action,fields),db,action)
+  assert.deepEqual(await result.json(),{redirect:(adminTool?'/admin/management/finance':'/portals/administration/finance')+'?error=1'})
+  assert.equal(touched,0,endpoint+' '+field)
+ }
 })
