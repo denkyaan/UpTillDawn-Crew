@@ -4,6 +4,7 @@
 import {inflateRawSync} from "node:zlib"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
 import {briefingMediaError,briefingUploadInterrupted,readBriefingUpload} from '../../../lib/briefing-upload-form.ts'
+import {withRequestDeadline} from '../../../lib/request-deadline.ts'
 import {rejectCrossSite} from "./native-push-translation.ts"
 const MAX_FILE_SIZE = 20 * 1024 * 1024
 const MAX_IMAGES = 5
@@ -69,9 +70,15 @@ export async function nativeBriefingMediaExtract(request:Request){
  if(file.size<=0||file.size>MAX_FILE_SIZE)return Response.json(briefingMediaError(request,'size'),{status:400})
  try{await validateUploadSecurity(file)}catch{return Response.json(briefingMediaError(request,'format'),{status:400})}
  try{
-  const buffer=Buffer.from(await file.arrayBuffer()),entries=zipEntries(buffer).filter(entry=>entry.name.startsWith(prefix)&&!entry.name.endsWith('/')),images:Array<{name:string;mimeType:string;base64:string}>=[];let total=0
+  const bytes=await withRequestDeadline(6000,()=>file.arrayBuffer(),request.signal)
+  request.signal.throwIfAborted()
+  const buffer=Buffer.from(bytes),entries=zipEntries(buffer).filter(entry=>entry.name.startsWith(prefix)&&!entry.name.endsWith('/')),images:Array<{name:string;mimeType:string;base64:string}>=[];let total=0
   for(const entry of entries){if(images.length>=MAX_IMAGES)break;const ext=entry.name.split('.').pop()?.toLowerCase()||'',mimeType=IMAGE_TYPES[ext];if(!mimeType||entry.uncompressedSize>MAX_IMAGE_BYTES||total+entry.uncompressedSize>MAX_TOTAL_IMAGE_BYTES)continue;const bytes=extract(buffer,entry);total+=bytes.length;images.push({name:safeName(entry.name,images.length),mimeType,base64:bytes.toString('base64')})}
   return Response.json({images})
- }catch{return Response.json(briefingMediaError(request,'read'),{status:422})}
+ }catch(error){
+  const interrupted=briefingUploadInterrupted(request,error)
+  if(interrupted)return Response.json(interrupted,{status:408,headers:{'Cache-Control':'private, no-store'}})
+  return Response.json(briefingMediaError(request,'read'),{status:422})
+ }
 }
 

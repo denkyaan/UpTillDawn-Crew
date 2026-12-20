@@ -342,3 +342,69 @@ for(const [id,fields,rpc,args] of cases.slice(1,3)){
   assert.deepEqual(f.calls,[["upt_is_approved",undefined],["upt_is_admin",{uid:user}],[rpc,args]])
  })
 }
+
+test('leaving an event report or planning form releases the outstanding access read without running the action',async()=>{
+ for(const [selected,fields,business] of cases.filter(([name])=>name.includes('platform.ts#'))){
+  for(const phase of ['session','approval','admin-check']){
+   const f=stub(),controller=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+   const operation=phase==='approval'?'upt_is_approved':'upt_is_admin'
+   const db={...f.db,
+    auth:{getUser:()=>phase==='session'?(started.resolve(undefined),reply.promise):f.db.auth.getUser()},
+    rpc(name,args){
+     if(name!==operation||phase==='session')return f.db.rpc(name,args)
+     f.calls.push([name,args])
+     let signal
+     return {
+      retry(enabled){assert.equal(enabled,false);return this},
+      abortSignal(value){signal=value;return this},
+      then(resolve,reject){started.resolve(signal);return reply.promise.then(resolve,reject)},
+     }
+    },
+   }
+   const pending=nativeAdminActionResponse(request(selected,fields,{signal:controller.signal}),db,selected)
+   const observed=await started.promise
+   controller.abort()
+   try{
+    const beforeLate=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+    assert.equal(beforeLate?.status,503,phase)
+    assert.equal((await beforeLate.json()).code,'action_unavailable')
+    if(phase!=='session')assert.equal(observed?.aborted,true,phase)
+   }finally{
+    reply.resolve(phase==='session'?{data:{user:{id:user}},error:null}:{data:true,error:null})
+    await pending
+   }
+   assert.deepEqual(f.calls.filter(([name])=>name===business),[])
+   if(phase==='session')assert.deepEqual(f.calls,[])
+  }
+ }
+})
+
+test('event report access timeout gives a clear retry without claiming an empty report',async t=>{
+ const selected=prefix('platform.ts#generateEventReport')
+ const f=stub(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ let checkCount=0
+ const db={...f.db,rpc(name,args){
+  if(name!=='upt_is_admin')return f.db.rpc(name,args)
+  let signal
+  checkCount++
+  return {
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(value){signal=value;return this},
+   then(resolve,reject){started.resolve(signal);return reply.promise.then(resolve,reject)},
+  }
+ }}
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=nativeAdminActionResponse(request(selected,{event_id:event}),db,selected)
+  const signal=await started.promise
+  t.mock.timers.tick(4500)
+  const response=await result
+  assert.equal(response.status,503)
+  assert.equal((await response.json()).code,'action_unavailable')
+  assert.equal(signal.aborted,true)
+  reply.resolve({data:true,error:null})
+  await new Promise(setImmediate)
+  assert.equal(checkCount,1)
+  assert.equal(f.calls.some(([name])=>name==='upt_generate_event_report'),false)
+ }finally{reply.resolve();t.mock.timers.reset()}
+})

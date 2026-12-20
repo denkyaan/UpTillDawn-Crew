@@ -144,13 +144,20 @@ export async function nativeAdminActionResponse(
  if(!Array.isArray(args)||args.length!==1||!(args[0] instanceof FormData))
   return failure(400,"invalid_arguments")
  try{
-  const {data:{user},error:authError}=await db.auth.getUser()
-  if(authError||!user)return failure(401,"authentication_required")
-  const [{data:approved,error:approvedError},{data:isAdmin,error:adminError}]=await Promise.all([
-   db.rpc("upt_is_approved"),db.rpc("upt_is_admin",{uid:user.id})
-  ])
-  if(approvedError||adminError||approved!==true||isAdmin!==true)
-   return failure(422,"action_failed")
+  const access=await withRequestDeadline(4500,async signal=>{
+   const {data:{user},error:authError}=await db.auth.getUser()
+   signal.throwIfAborted()
+   if(authError||!user)return "unauthenticated"
+   const [{data:approved,error:approvedError},{data:isAdmin,error:adminError}]=await Promise.all([
+    platformRpcOnce(db,"upt_is_approved",undefined,signal),
+    platformRpcOnce(db,"upt_is_admin",{uid:user.id},signal)
+   ])
+   signal.throwIfAborted()
+   return approvedError||adminError||approved!==true||isAdmin!==true?"denied":"ready"
+  },request.signal).catch(()=>"unavailable" as const)
+  if(access==="unavailable"||request.signal.aborted)return failure(503,"action_unavailable")
+  if(access==="unauthenticated")return failure(401,"authentication_required")
+  if(access!=="ready")return failure(422,"action_failed")
   const command=originalAdminCommand(selected,args[0])
   if(isPlatformOperation(command.rpc)){
    await platformOperationReceipt(command.rpc,command.args.p_event,signal=>platformRpcOnce(db,command.rpc,command.args,signal),undefined,request.signal)

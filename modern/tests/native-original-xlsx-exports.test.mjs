@@ -692,9 +692,10 @@ test('sales XLSX with invalid event dates exposes no download, and a valid retry
 
 test('sales workbook retains both distinct instants during the repeated Brussels fall-back hour',async()=>{
  const rows=[
-  ['2026-10-25T02:30:12.123456+02:00','2026-10-25T00:30:12.123Z'],
-  ['2026-10-25T02:30:12.123456+01:00','2026-10-25T01:30:12.123Z'],
-  ['2026-10-24T21:30:12.123456-04:00','2026-10-25T01:30:12.123Z'],
+  ['2026-10-25T02:30:12.123456+02:00','2026-10-25T00:30:12.123456Z'],
+  ['2026-10-25T02:30:12.123456+01:00','2026-10-25T01:30:12.123456Z'],
+  ['2026-10-24T21:30:12.123456-04:00','2026-10-25T01:30:12.123456Z'],
+  ['2026-10-25T02:30:12.123457+01:00','2026-10-25T01:30:12.123457Z'],
  ]
  const db=fakeDb({tables:{
   events:[{id:eventId,name:'Fictional fall-back event',start_at:'2026-10-24T22:00:00+02:00',end_at:'2026-10-25T06:00:00+01:00'}],
@@ -726,7 +727,7 @@ test('sales workbook with an unreadable recorded time omits the entire download,
   events:[event],sales_transactions:[fixtureRow,{...fixtureRow,id:'b',created_at}],workplaces:[{id:'post',name:'Merch'}],
  }}),request(),eventId)
  for(const instant of [null,'2104-00-29T12:00:00Z','2104-13-29T12:00:00Z','2104-02-00T12:00:00Z',
-  '2100-02-29T12:00:00Z','2104-04-31T12:00:00Z','2104-02-29T25:00:00Z',
+  '2100-02-29T12:00:00Z','2104-04-31T12:00:00Z','2104-02-29T24:00:00Z','2104-02-29T25:00:00Z',
   '2104-02-29T12:00:00','2104-02-29T12:00:00+25:00']){
   const rejected=await load(instant)
   assert.equal(rejected.status,503,String(instant))

@@ -3983,7 +3983,7 @@
 {"file":"lib/sales/own-shift-closeout.ts","line":33,"kind":"functie","label":"parseCashShiftResult","handler":"parseCashShiftResult"},
 {"file":"lib/sales/price-list-files.ts","line":13,"kind":"functie","label":"readPriceListFiles","handler":"readPriceListFiles"},
 {"file":"lib/sales/recorded-time.ts","line":6,"kind":"functie","label":"salesInstant","handler":"salesInstant"},
-{"file":"lib/sales/recorded-time.ts","line":14,"kind":"functie","label":"salesExportTime","handler":"salesExportTime"},
+{"file":"lib/sales/recorded-time.ts","line":13,"kind":"functie","label":"salesExportTime","handler":"salesExportTime"},
 {"file":"lib/sales/revenue-summary.ts","line":13,"kind":"functie","label":"revenueCoverageComplete","handler":"revenueCoverageComplete"},
 {"file":"lib/sales/revenue-summary.ts","line":25,"kind":"functie","label":"checkedLegacySale","handler":"checkedLegacySale"},
 {"file":"lib/sales/revenue-summary.ts","line":41,"kind":"functie","label":"validLegacyRegister","handler":"validLegacyRegister"},

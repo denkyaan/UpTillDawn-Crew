@@ -300,7 +300,8 @@ test('both briefing media routes keep ordinary image-free inputs, oversized Offi
  assert.equal(globalThis.fetch.mock.callCount(),0)
 })
 
-test('Next briefing abandons a stalled Office file read and accepts a fresh file in the same form',async t=>{
+for(const [runtime,handler] of [['Next',media],['Worker',nativeBriefingMediaExtract]])
+test(runtime+' briefing abandons a stalled Office file read and accepts a fresh file in the same form',async t=>{
  const calls=fixture(t)
  const stable={images:[{name:'image1.png',mimeType:'image/png',base64:png.toString('base64')}]}
  const base=File.prototype.arrayBuffer
@@ -324,7 +325,7 @@ test('Next briefing abandons a stalled Office file read and accepts a fresh file
    const upload=request(mediaPath,file('stalled-briefing.xlsx',workbook,sheetType),{
     Cookie:'uptilldawn-language='+locale,'Accept-Language':'nl',
    })
-   const pending=media(new Request(upload,{signal:transport.signal})).then(result=>{settled=result;return result})
+   const pending=handler(new Request(upload,{signal:transport.signal})).then(result=>{settled=result;return result})
    await readStarted.promise
    if(reason==='abort')transport.abort()
    else t.mock.timers.tick(6000)
@@ -337,7 +338,7 @@ test('Next briefing abandons a stalled Office file read and accepts a fresh file
    await pending
    assert.equal(reads,1)
   }finally{release.resolve(Uint8Array.from(workbook).buffer);blobRead.mock.restore();t.mock.timers.reset()}
-  await expectJson(await media(sheet()),200,stable)
+  await expectJson(await handler(sheet()),200,stable)
  }
  assert.deepEqual(calls,[])
  assert.equal(globalThis.fetch.mock.callCount(),0)
