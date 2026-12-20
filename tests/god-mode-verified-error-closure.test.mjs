@@ -267,3 +267,38 @@ test('Maker resolution rejects impossible report and rollout dates without silen
  }),/Deploymentbewijs is tijdelijk niet controleerbaar/)
  assert.deepEqual(requests,['/actions/workflows/deploy-cloudflare.yml/runs?per_page=50'])
 })
+
+test('incident closure compares persisted precision and rejects an impossible report history',()=>{
+ const micro=(part)=>'2026-11-12T10:00:00.00000'+part+'Z'
+ const first={...report,created_at:micro(1),last_reported_at:micro(2)}
+ const later={...run(),created_at:micro(3)}
+ assert.equal(check({report:first,runs:[later]}).ok,true)
+ assert.equal(check({report:{...first,last_reported_at:micro(1),created_at:micro(2)}}).ok,false)
+ assert.equal(check({report:first,runs:[{...later,created_at:micro(2)}]}).ok,false)
+ assert.equal(check({report:first,runs:[{...later,created_at:micro(1)}]}).ok,false)
+ assert.equal(check({report:first,runs:[{...later,updated_at:micro(2)}]}).ok,false)
+})
+
+test('verified release selection does not let a stale run win within a shared millisecond',()=>{
+ const later='2026-11-12T10:30:00.000002Z',earlier='2026-11-12T10:30:00.000001Z'
+ const stale={...run(SHA_B,'main',earlier),id:12344},active=run(SHA_A,'main',later)
+ for(const runs of [[stale,active],[active,stale]]){
+  assert.equal(check({runs}).ok,true)
+  assert.equal(check({runs,sha:SHA_B}).ok,false)
+ }
+})
+
+test('verified rollout steps cannot finish ahead of their exact start or overlap',async()=>{
+ const completed={...prodJob(),steps:prodJob().steps.map(step=>({...step}))}
+ completed.steps[0].completed_at='2026-11-12T10:24:00.000002Z'
+ const query=async jobs=>readIncidentDeploymentEvidence('production',async path=>{
+  if(path.endsWith('/production-current'))return {object:{sha:SHA_A}}
+  if(path===jobsPath)return {jobs,total_count:jobs.length}
+  return {workflow_runs:[{...run(SHA_B,'production'),head_branch:'main'}]}
+ })
+ assert.deepEqual((await query([completed])).runs,[])
+ completed.steps[1].started_at='2026-11-12T10:24:00.000002Z'
+ assert.equal((await query([completed])).runs.length,1)
+ completed.steps[1].completed_at='2026-11-12T10:24:00.000001Z'
+ assert.deepEqual((await query([completed])).runs,[])
+})

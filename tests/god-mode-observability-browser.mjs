@@ -31,11 +31,15 @@ const server=createServer((req,res)=>{
    return send({environment:'main',logs:stored})
   }
   if(url.pathname==='/api/god/platform-logs')
-   return send({environment:'main',logs:stage==='empty'?[]:[sample('Bevestigde fictieve Supabase-regel')]})
+   return send({environment:'main',logs:stage==='empty'?[]:[
+    {...sample('Bevestigde fictieve Supabase-regel'),timestamp:'2026-01-02T03:04:05.000001Z'},
+    {...sample('Latere fictieve Supabase-regel'),timestamp:'2026-01-02T03:04:05.000002Z'},
+   ]})
   if(url.pathname==='/api/god/cloudflare-logs')
    return send(stage==='timeout'?{environment:'main',logs:{error:'Fictieve ongeldige JSON'}}:
     stage==='different'?{environment:'production',logs:[sample('Verkeerde omgeving mag nooit zichtbaar zijn')]}:
      stage==='contradictory'?{environment:'main',logs:[],error:'Unconfirmed fixture'}:
+    stage==='impossible'?{environment:'main',logs:[{...sample('Invalid calendar log'),timestamp:'2026-02-29T10:00:00Z'}]}:
      {environment:'main',logs:[]})
   res.writeHead(404);return res.end()
  }
@@ -70,6 +74,9 @@ try{
    const button=label=>page.getByRole('button',{name:new RegExp('^'+label)})
    const tap=target=>mobile?target.tap():target.click()
    await page.getByText('Bevestigde fictieve Supabase-regel',{exact:true}).waitFor()
+   const order=await page.locator('article').allTextContents()
+   assert.match(order[0],/Latere fictieve Supabase-regel/)
+   assert.match(order[1],/Bevestigde fictieve Supabase-regel/)
    await page.getByRole('alert').waitFor()
    await page.getByText(cloudUnavailable,{exact:false}).waitFor()
    await tap(button('Cloudflare Worker|^Worker Cloudflare'))
@@ -87,12 +94,17 @@ try{
    await action.and(page.locator('button:not([disabled])')).waitFor()
    await page.getByText(cloudUnavailable,{exact:false}).waitFor()
    assert.equal(await page.getByText(empty,{exact:true}).count(),0)
+   stage='impossible'
+   await tap(action)
+   await action.and(page.locator('button:not([disabled])')).waitFor()
+   await page.getByText(cloudUnavailable,{exact:false}).waitFor({timeout:2000})
+   assert.equal(await page.getByText('Invalid calendar log',{exact:true}).count(),0)
    stage='empty'
    await tap(action)
    await page.getByText(empty,{exact:true}).waitFor()
    assert.equal(await page.getByText(cloudUnavailable,{exact:false}).count(),0)
    assert.deepEqual(requests.map(([,path])=>path).sort(),[
-    '/api/god/logs','/api/god/platform-logs',...Array(4).fill('/api/god/cloudflare-logs'),
+    '/api/god/logs','/api/god/platform-logs',...Array(5).fill('/api/god/cloudflare-logs'),
    ].sort(),'refreshing Cloudflare must not reissue reads against the other two sources')
    assert.ok(requests.every(([method,path,environment])=>method==='GET'&&environment==='main'&&
     ['/api/god/logs','/api/god/platform-logs','/api/god/cloudflare-logs'].includes(path)))

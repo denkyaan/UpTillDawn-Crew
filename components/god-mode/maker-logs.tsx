@@ -6,6 +6,7 @@ import {isActionableMakerStatus,makerIncidentPrompt} from '@/lib/god-mode-error-
 import {godReportHref} from '@/lib/god-mode-environments'
 import {parseGodLogSections,type GodLogSections} from '@/lib/god-log-snapshot'
 import {readGodObservabilityReply} from '@/lib/god-observability-log-read'
+import {postgresJsonTimestamp} from '@/lib/postgres-json-timestamp'
 
 type PlatformLog={timestamp:string;source:string;message:string}
 const EMPTY_PLATFORM_LOGS:PlatformLog[]=[]
@@ -38,11 +39,13 @@ const dictionary={
 } as const
 
 const record=(value:unknown):value is Record<string,unknown>=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value)
-const rowsMatch=(value:unknown,keys:readonly string[],dateKey:string):value is Record<string,unknown>[]=>Array.isArray(value)&&value.length<=100&&
- value.every(row=>record(row)&&keys.every(key=>typeof row[key]==='string')&&
-  typeof row[dateKey]==='string'&&Number.isFinite(Date.parse(row[dateKey])))
+function validPlatformLogs(value:unknown,strictTimestamp=false):value is PlatformLog[]{
+ return Array.isArray(value)&&value.length<=100&&value.every(row=>record(row)&&
+  typeof row.source==='string'&&typeof row.message==='string'&&typeof row.timestamp==='string'&&
+  (strictTimestamp?postgresJsonTimestamp(row.timestamp)!==null:Number.isFinite(Date.parse(row.timestamp))))
+}
 
-const validPlatformLogs=(value:unknown):value is PlatformLog[]=>rowsMatch(value,['timestamp','source','message'],'timestamp')
+const logTime=(date:string)=>postgresJsonTimestamp(date)??{instant:Date.parse(date),subMillisecond:0}
 
 async function readLogs(url:string,environment:'main'|'production',cancel:AbortSignal){
  const result=await readGodObservabilityReply(url,{method:'GET'},cancel,25_000)
@@ -109,7 +112,7 @@ export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDi
   const controller=new AbortController()
   void readLogs('/api/god/cloudflare-logs?environment='+environment+'&limit=100',environment,controller.signal)
    .then(value=>{
-    if(!validPlatformLogs(value))throw Error('Unconfirmed Cloudflare logs')
+    if(!validPlatformLogs(value,true))throw Error('Unconfirmed Cloudflare logs')
     return value
    })
    .then(logs=>{if(!controller.signal.aborted){setCloudflareLogs({environment,logs});setCloudflareError(false)}})
@@ -151,7 +154,8 @@ export function MakerLogs({onDiagnose,environment,externalDiagnosis=false}:{onDi
   const needle=search.toLocaleLowerCase()
   return all.filter(item=>(source==='all'||item.kind===source)&&
    (!needle||[item.heading,item.message,item.detail,item.level,item.date].join(' ').toLocaleLowerCase().includes(needle)))
-   .sort((a,b)=>Date.parse(b.date)-Date.parse(a.date))
+   .map(item=>({...item,time:logTime(item.date)}))
+   .sort((a,b)=>b.time.instant-a.time.instant||b.time.subMillisecond-a.time.subMillisecond)
  },[snapshot,search,source,platformLogs,cloudflareLogs])
  return <section className="space-y-4">
   <div className="flex flex-wrap items-start justify-between gap-3">
