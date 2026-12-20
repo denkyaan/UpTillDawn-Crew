@@ -1,3 +1,4 @@
+import {inventoryPurchaseFields} from '../../../lib/administration/inventory-purchase-input.ts'
 import {peppolWriteStatus} from "../../../lib/administration/peppol-write-scope.ts"
 import {confirmInventoryPurchase,type InventoryPurchaseQuery} from "../../../lib/administration/inventory-purchase-receipt.ts"
 import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
@@ -269,10 +270,7 @@ export async function finalAdminDetailsResponse(
     return done()
    }
    case "receive":{
-    const quantity=Number(fd.get("quantity"))
-    if(!Number.isInteger(quantity)||quantity<1||quantity>100000)throw Error("Invalid receipt")
-    const args={p_request:uuid(fd.get("request")),p_line:uuid(fd.get("line")),
-     p_item:uuid(fd.get("item")),p_quantity:quantity}
+    const args=inventoryPurchaseFields(fd)
     await confirmInventoryPurchase(()=>client.rpc("upt_receive_invoice_inventory",args) as unknown as InventoryPurchaseQuery,8000,req.signal)
     return done()
    }

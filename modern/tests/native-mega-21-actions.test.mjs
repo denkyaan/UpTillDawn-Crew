@@ -1132,3 +1132,26 @@ test("Worker operations never start an asset write after the admin check is aban
  assert.ok(accessSignal?.aborted)
  assert.equal(state.calls.some(([kind,resource])=>kind==="rpc"&&resource===target),false)
 })
+
+test('Worker bulk inventory requires one explicit action and unique invoice lines before any write',async()=>{
+ const [name,fields,rpc]=people[4]
+ const ordinary=JSON.parse(fields.rows)[0]
+ const alias='abcdef12-0000-4000-8000-000000000001'
+ for(const extra of [
+  {confirm:['yes','']},{intent:['check','submit']},{intent:'unknown'},{document:[event,workplace]},
+  {request:''},{request:'unknown'},{document:''},{rows:''},{rows:' '.repeat(16001)},
+  {rows:'{'},{rows:'{}'},{rows:'[]'},{rows:JSON.stringify(Array(51).fill(ordinary))},
+  ...[null,1,[ordinary],{...ordinary,item:4},{...ordinary,line:4},{...ordinary,item:'unknown'},
+   {...ordinary,line:'unknown'},{...ordinary,quantity:'2'},{...ordinary,quantity:0},{...ordinary,quantity:100001}]
+   .map(row=>({rows:JSON.stringify([row])})),
+  {rows:JSON.stringify([{...ordinary,line:alias},{...ordinary,line:alias.toUpperCase()}])},
+ ]){
+  const {body,calls}=await peopleResult(name,{...fields,...extra})
+  assert.deepEqual(decode(body.value,new FormData()),{ok:false,count:0,code:'invalid'},JSON.stringify(extra).slice(0,100))
+  assert.equal(body.refresh,false)
+  assert.equal(calls.filter(x=>x[1]===rpc).length,0)
+ }
+ const fixed=await peopleResult(name,fields)
+ assert.deepEqual(decode(fixed.body.value,new FormData()),{ok:true,count:1,code:null})
+ assert.equal(fixed.calls.filter(x=>x[1]===rpc).length,1)
+})

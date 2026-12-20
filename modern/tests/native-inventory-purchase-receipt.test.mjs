@@ -12,7 +12,10 @@ const origin='https://fixture.invalid'
 const args={p_request:request,p_line:line,p_item:item,p_quantity:2}
 function form(locale='nl',input={}){
  const fields=new FormData()
- for(const [name,value] of Object.entries({request,line,item,quantity:'2',...input}))fields.set(name,value)
+ for(const [name,value] of Object.entries({request,line,item,quantity:'2',...input})){
+  if(Array.isArray(value))for(const item of value)fields.append(name,item)
+  else fields.set(name,value)
+ }
  const body=new FormData()
  body.set('_id',action)
  body.set('_args',JSON.stringify(encode([fields],body)))
@@ -66,7 +69,9 @@ test('inventory intake never reports an incomplete or lost response as a confirm
 })
 
 test('denied or invalid inventory receipts do not reach the stock operation; confirmed refusal is not refreshed',async()=>{
- for(const [admin,input] of [[false,{}],[true,{quantity:'2.5'}],[true,{request:'missing'}]]){
+ for(const [admin,input] of [[false,{}],[true,{quantity:'2.5'}],[true,{quantity:'2.0'}],[true,{quantity:'1e2'}],
+  [true,{quantity:'0x10'}],[true,{quantity:'0'}],[true,{quantity:'100001'}],[true,{quantity:['2','99']}],
+  [true,{quantity:new File(['2'],'quantity.txt')}],[true,{item:[item,line]}],[true,{request:'missing'}]]){
   const f=database({data:true,error:null},admin)
   const result=await finalAdminDetailsResponse(form('en',input),f.db,action)
   assert.equal(result.status,422)

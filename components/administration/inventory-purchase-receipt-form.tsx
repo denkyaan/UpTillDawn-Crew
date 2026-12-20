@@ -1,6 +1,7 @@
 'use client'
 
 import {useActionState,useState} from 'react'
+import {inventoryPurchaseQuantity} from '@/lib/administration/inventory-purchase-input'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
 
 const copy={
@@ -21,6 +22,8 @@ export function InventoryPurchaseReceiptForm({receiveAction,request,line,options
  const [state,submit,pending]=useActionState<State,FormData>(async(previous)=>{
   if(previous.kind==='saved')return previous
   const draft=previous.kind==='unknown'&&previous.draft?previous.draft:{request,item,quantity}
+  const units=inventoryPurchaseQuantity(draft.quantity)
+  if(previous.kind!=='unknown'&&(units===null||units>max))return {kind:'rejected'}
   const form=new FormData()
   for(const [name,value] of Object.entries({...draft,line}))form.set(name,value)
   try{

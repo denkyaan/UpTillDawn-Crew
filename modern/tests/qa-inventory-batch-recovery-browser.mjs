@@ -173,7 +173,19 @@ try{
     const summary=manual.locator('summary').filter({hasText:/^BULK-A$/})
     await tap(summary)
     const form=manual.locator('form').first()
-    await form.locator('input[name=quantity]').fill('2')
+    const quantity=form.locator('input[name=quantity]')
+    const rejection={
+     nl:'Ontvangst geweigerd. Controleer de factuur en het resterende aantal.',
+     fr:'Réception refusée. Vérifiez la facture et la quantité restante.',
+     en:'Receipt declined. Check the invoice and remaining quantity.',
+     de:'Eingang abgelehnt. Prüfe die Rechnung und die Restmenge.',
+    }[locale]
+    await quantity.fill('2e0')
+    await tap(manualForm.first())
+    await form.getByRole('alert').getByText(rejection,{exact:true}).waitFor()
+    assert.equal(purchaseCalls,0)
+    assert.equal(await quantity.isEnabled(),true)
+    await quantity.fill('2')
     await tap(manualForm.first())
     await form.getByRole('alert').getByText(notConfirmed,{exact:true}).waitFor()
     assert.equal(await form.locator('input[name=quantity]').inputValue(),'2')

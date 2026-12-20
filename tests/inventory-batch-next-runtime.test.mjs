@@ -72,6 +72,16 @@ test('Next inventory action inspects the exact prior batch instead of booking ag
   untrusted.set('rows','{')
   unconfirmed.delete('confirm')
   for(const form of [untrusted,unconfirmed])assert.deepEqual(await action({},form),{ok:false,count:0,code:'invalid'})
+  for(const name of ['request','document','rows','confirm','intent']){
+   const ambiguous=fields()
+   ambiguous.append(name,ambiguous.get(name)??'check')
+   if(name==='intent')ambiguous.append(name,'unexpected')
+   assert.deepEqual(await action({},ambiguous),{ok:false,count:0,code:'invalid'},name)
+  }
+  const caseVariant=fields()
+  const alias='abcdef12-0000-4000-8000-000000000001'
+  caseVariant.set('rows',JSON.stringify([{...row,line:alias},{...row,line:alias.toUpperCase()}]))
+  assert.deepEqual(await action({},caseVariant),{ok:false,count:0,code:'invalid'})
   assert.equal(dbWrites,3)
 
   t.mock.timers.enable({apis:['setTimeout']})

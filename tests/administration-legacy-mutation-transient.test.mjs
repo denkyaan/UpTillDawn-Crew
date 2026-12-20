@@ -1,3 +1,4 @@
+import {inventoryPurchaseFields} from '../lib/administration/inventory-purchase-input.ts'
 import {administrationDraftFields} from '../lib/administration/event-draft-input.ts'
 import {registerHooks} from 'node:module'
 import {confirmInventoryPurchase} from '../lib/administration/inventory-purchase-receipt.ts'
@@ -44,6 +45,7 @@ function extract(path,name,{status=503,admin=false,inventoryReceipt={data:true,e
   '@/lib/supabase/crew-server':{createClient:async()=>db},
   '@/lib/portal-access':{canOpenPortal:(_portal,rows)=>rows.some(row=>row===grant)},
   '@/lib/administration/inventory-purchase-receipt':{confirmInventoryPurchase},
+  '@/lib/administration/inventory-purchase-input':{inventoryPurchaseFields},
   '@/lib/administration/access':{administrationAccess:async()=>status===200?{ok:true,db,user}:{ok:false,status}},
   '@/lib/administration/event-draft-location':{administrationDraftLocation},
   '@/lib/administration/event-draft-input':{administrationDraftFields},
@@ -149,8 +151,8 @@ const inventoryModules={
 const inventoryHook=registerHooks({resolve(id,context,next){
  if(context.parentURL===generatedInventory&&Object.hasOwn(inventoryModules,id))
   return {url:'data:text/javascript,'+encodeURIComponent(inventoryModules[id]),shortCircuit:true}
- if(context.parentURL===generatedInventory&&id==='@/lib/administration/inventory-purchase-receipt')
-  return next(new URL('../lib/administration/inventory-purchase-receipt.ts',import.meta.url).href,context)
+ if(context.parentURL===generatedInventory&&['@/lib/administration/inventory-purchase-receipt','@/lib/administration/inventory-purchase-input'].includes(id))
+  return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
  return next(id,context)
 }})
 const generatedReceive=(await import(generatedInventory).finally(()=>inventoryHook.deregister())).receive
@@ -184,4 +186,20 @@ test('generated Administration route only refreshes a confirmed, signed purchase
   delete globalThis.inventoryGeneratedAccess
   delete globalThis.inventoryGeneratedEffects
  }
+})
+
+test('original inventory intake validates one exact whole quantity and only posts a corrected draft',async()=>{
+ const {run,effects}=extract(receiptPath,'receive',{status:200,admin:true})
+ const valid={request:uuid,item:uuid,line:uuid,quantity:'2'}
+ for(const quantity of ['1e2','0x10','2.0','0','100001','']){
+  await assert.rejects(run(form({...valid,quantity})),/Invalid receipt/)
+ }
+ const duplicate=form(valid)
+ duplicate.append('item',uuid)
+ await assert.rejects(run(duplicate),/Invalid inventory form value/)
+ assert.deepEqual(effects,[])
+ await run(form(valid))
+ assert.deepEqual(effects.filter(effect=>effect[0]==='rpc'),[
+  ['rpc','upt_receive_invoice_inventory',{p_request:uuid,p_line:uuid,p_item:uuid,p_quantity:2}],
+ ])
 })

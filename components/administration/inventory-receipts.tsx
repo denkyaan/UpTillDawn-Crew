@@ -7,6 +7,7 @@ import {InventoryPurchaseReceiptForm} from '@/components/administration/inventor
 import {InventoryReceiptFocus} from '@/components/administration/inventory-receipt-focus'
 import {withRequestDeadline} from '@/lib/request-deadline'
 import {readCompleteRowPages} from '@/lib/complete-row-pages'
+import {inventoryPurchaseFields} from '@/lib/administration/inventory-purchase-input'
 import {confirmInventoryPurchase} from '@/lib/administration/inventory-purchase-receipt'
 import {countInventoryReceiptUnits,inventoryReceiptRemaining} from '@/lib/administration/inventory-receipt-remaining'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
@@ -22,9 +23,8 @@ async function receive(form:FormData){
  const access=await administrationAccess()
  if(!access.ok&&access.status===503)throw Error('Administration access temporarily unavailable')
  if(!access.ok||!access.user.realIsAdmin)redirect('/portals')
- const line=String(form.get('line')??''),item=String(form.get('item')??''),request=String(form.get('request')??''),quantity=Number(form.get('quantity'))
- if(![line,item,request].every(s=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s))||!Number.isInteger(quantity)||quantity<1||quantity>100000)throw Error('Invalid receipt')
- await confirmInventoryPurchase(()=>(access.db as unknown as SupabaseClient).rpc('upt_receive_invoice_inventory',{p_request:request,p_line:line,p_item:item,p_quantity:quantity}))
+ const fields=inventoryPurchaseFields(form)
+ await confirmInventoryPurchase(()=>(access.db as unknown as SupabaseClient).rpc('upt_receive_invoice_inventory',fields))
  revalidatePath('/portals/administration/modules/inventory')
  revalidatePath('/admin/management/inventory')
 }

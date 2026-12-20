@@ -1,3 +1,4 @@
+import {inventoryPurchaseBatchFields} from '../../../lib/administration/inventory-purchase-input.ts'
 import {confirmCrewAction,CrewConfirmationUnconfirmed,crewConfirmationUnconfirmedResponse} from '../../../lib/crew/crew-confirmation-receipt.ts'
 import {requestQueryOnce,withRequestDeadline} from '../../../lib/request-deadline.ts'
 import {portalRoleWriteReceipt} from '../../../lib/portal-role-write-receipt.ts'
@@ -62,23 +63,6 @@ function rolePair(fd:FormData){
   (second==="administration"&&leadership.has(first)))throw Error("Invalid role pairing")
  return {p_role_one:first,p_role_two:second,p_confirm_head:fd.get("confirm_head")==="yes",p_save_slot:Number(slot)}
 }
-function inventoryRows(fd:FormData){
- if(fd.get("intent")!=="check"&&fd.get("confirm")!=="yes")throw Error("Confirm required")
- const raw=String(fd.get("rows")||"")
- if(raw.length>16000)throw Error("Too many receipt bytes")
- const rows:unknown=JSON.parse(raw)
- if(!Array.isArray(rows)||rows.length<1||rows.length>50)throw Error("Invalid receipt rows")
- const seen=new Set<string>()
- for(const x of rows){
-  if(!x||typeof x!=="object"||Array.isArray(x))throw Error("Invalid receipt row")
-  const row=x as Record<string,unknown>
-  if(typeof row.line!=="string"||typeof row.item!=="string"||
-    !Number.isSafeInteger(row.quantity)||Number(row.quantity)<1||Number(row.quantity)>100000||
-    seen.has(String(row.line)))throw Error("Invalid receipt row")
-  uuid(row.line);uuid(row.item);seen.add(row.line)
- }
- return rows
-}
 const receiptOutcome=(state:BulkReceiptState)=>Response.json(
  {value:encode(state,new FormData()),refresh:false},{headers:{"Cache-Control":"private, no-store"}},
 )
@@ -129,11 +113,11 @@ export async function megaPeopleResponse(req:Request,db:NativeAdminActionDb,sele
    case "receiveAdminInventoryBatch":{
     const {data:allowed,error:gateError}=await client.rpc("upt_can_manage_administration")
     if(gateError||allowed!==true)return receiptOutcome({ok:false,count:0,code:"denied"})
-    let request:string,document:string,rows:ReturnType<typeof inventoryRows>
-    try{
-     request=uuid(fd.get("request"));document=uuid(fd.get("document"));rows=inventoryRows(fd)
-    }catch{return receiptOutcome({ok:false,count:0,code:"invalid"})}
-    if(fd.get("intent")==="check"){
+    let fields:ReturnType<typeof inventoryPurchaseBatchFields>
+    try{fields=inventoryPurchaseBatchFields(fd)}
+    catch{return receiptOutcome({ok:false,count:0,code:"invalid"})}
+    const {request,document,rows,check}=fields
+    if(check){
      if(!await approvedAdmin(client,actor))return receiptOutcome({ok:false,count:0,code:"denied"})
      const state=await inspectInventoryBatch(request,document,rows,actor.id,
       (ids,doc,signal)=>singleInventoryProofRead(client.from("admin_financial_lines").select("id,document_id").eq("document_id",doc).in("id",ids),signal),
