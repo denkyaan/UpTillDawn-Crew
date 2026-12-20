@@ -192,6 +192,14 @@ try{
     assert.equal(await notes.inputValue(),next.notes,'a restored guestlist field must follow confirmed live updates')
     assert.equal(await spots.inputValue(),'5','the untouched seat count must not overwrite another desk’s change')
     assert.equal(await name.inputValue(),'Naam in bewerking','the guestlist must preserve a locally edited name')
+    await search.fill('matching no one')
+    await entry.waitFor({state:'hidden'})
+    await search.fill('elodie noel')
+    await entry.waitFor()
+    assert.equal(await entry.locator('details').getAttribute('open'),'','searching for another guest must not close an in-progress editor')
+    assert.equal(await name.inputValue(),'Naam in bewerking','a search must not discard an unsaved guestlist edit')
+    assert.equal(await notes.inputValue(),next.notes,'confirmed fields must remain current after clearing search')
+
    }
    const readsBefore=checklistReads
    await tap(drinks)

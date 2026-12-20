@@ -8,7 +8,7 @@ import { requestTimeoutMs, type RequestClass } from '@/lib/request-timeout-polic
 import { removeGuestlistEntry,updateGuestlistEntry } from '@/lib/actions/guestlist'
 import {useConfirmedFieldDraft} from './use-confirmed-field-draft'
 
-import {guestlistCounts as validCounts,guestlistEntryObservation,guestlistMatchesQuery,guestlistTypeLabel,type GuestlistEntry} from '@/lib/guestlist-entry-observation'
+import {guestlistCounts as validCounts,guestlistDisplayRows,guestlistEntryObservation,guestlistTypeLabel,type GuestlistEntry,type GuestlistFilter} from '@/lib/guestlist-entry-observation'
 
 type Unconfirmed = { previous: number; expected: number; state: 'unknown' | 'unavailable' | 'same' | 'concurrent'; verified?:number }
 
@@ -83,7 +83,8 @@ export function GuestlistEntranceClient({
 }){
   const [entries,setEntries]=useState(initialEntries)
   const [query,setQuery]=useState('')
-  const [filter,setFilter]=useState<'all'|'artist'|'guest'|'open'|'complete'>('all')
+  const [filter,setFilter]=useState<GuestlistFilter>('all')
+  const [editors,setEditors]=useState<ReadonlySet<string>>(()=>new Set())
   const [message,setMessage]=useState('')
   const [pendingEntry,setPendingEntry]=useState<string|null>(null)
   const [locale,setLocale]=useState<SupportedUiLocale>('nl')
@@ -142,23 +143,16 @@ export function GuestlistEntranceClient({
     return()=>{void s.removeChannel(channel)}
   },[eventId])
 
-  const visible=useMemo(()=>{
-    return entries
-      .filter(entry=>{
-        if(filter==='artist'&&entry.entry_type!=='artist')return false
-        if(filter==='guest'&&entry.entry_type!=='guest')return false
-        if(filter==='open'&&entry.spots_checked_in>=entry.spots_total)return false
-        if(filter==='complete'&&entry.spots_checked_in<entry.spots_total)return false
-        return guestlistMatchesQuery(entry,query,locale)
-      })
-      .sort((a,b)=>{
-        const aDone=a.spots_checked_in>=a.spots_total
-        const bDone=b.spots_checked_in>=b.spots_total
-        if(aDone!==bDone)return aDone?1:-1
-        if(a.entry_type!==b.entry_type)return a.entry_type==='artist'?-1:1
-        return a.name.localeCompare(b.name,locale)
-      })
-  },[entries,filter,locale,query])
+  const displayRows=useMemo(()=>guestlistDisplayRows(entries,editors,filter,query,locale),[entries,editors,filter,locale,query])
+  function toggleEditor(id:string,open:boolean){
+    setEditors(current=>{
+      if(current.has(id)===open)return current
+      const next=new Set(current)
+      if(open)next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
 
   const totals=useMemo(()=>entries.reduce((acc,entry)=>{
     acc.total+=entry.spots_total
@@ -274,6 +268,7 @@ export function GuestlistEntranceClient({
         ] as const).map(([key,label])=><button
           key={key}
           type="button"
+          aria-pressed={filter===key}
           onClick={()=>setFilter(key)}
           className={'rounded-full border px-3 py-2 text-sm font-bold '+(filter===key?'bg-violet-600 text-white':'')}
         >{label}</button>)}
@@ -283,13 +278,11 @@ export function GuestlistEntranceClient({
     {message&&<p role="alert" className="rounded-xl border border-red-500/40 p-3 text-sm text-red-500">{message}</p>}
     {!canCheckIn&&<p className="rounded-xl border border-amber-500/40 p-3 text-sm text-muted-foreground">Je kunt de lijst opzoeken. Check-inregistratie is alleen beschikbaar voor toegewezen inkomcrew, verantwoordelijken en admin.</p>}
 
-    {!visible.length
-      ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Geen resultaten gevonden.</p>
-      : <div className="space-y-2">{visible.map(entry=>{
-          const complete=entry.spots_checked_in>=entry.spots_total
+    {!displayRows.some(row=>row.matches)&&<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Geen resultaten gevonden.</p>}
+    <div className="space-y-2">{displayRows.map(({entry,complete,matches})=>{
           const uncertain=unconfirmed[entry.id]
           const remaining=Math.max(0,entry.spots_total-entry.spots_checked_in)
-          return <article id={'artist-'+entry.id} key={entry.id} className={'rounded-2xl border p-4 '+(complete?'opacity-60':'')}>
+          return <article id={'artist-'+entry.id} key={entry.id} hidden={!matches} className={'rounded-2xl border p-4 '+(complete?'opacity-60':'')}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -339,7 +332,7 @@ export function GuestlistEntranceClient({
               </>}
             </div>}
 
-            {canManage&&<details className="mt-3 rounded-xl border p-3">
+            {canManage&&<details className="mt-3 rounded-xl border p-3" onToggle={event=>toggleEditor(entry.id,event.currentTarget.open)}>
               <summary className="cursor-pointer text-sm font-semibold">Beheren</summary>
               <GuestlistEditForm entry={entry} locale={locale}/>
               <form action={removeGuestlistEntry} className="mt-2">
@@ -348,6 +341,6 @@ export function GuestlistEntranceClient({
               </form>
             </details>}
           </article>
-        })}</div>}
+        })}</div>
   </section>
 }

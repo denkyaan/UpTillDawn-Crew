@@ -111,6 +111,7 @@ try{
    const page=await ctx.newPage()
    page.setDefaultTimeout(9500)
    const url=origin+'/portals/administration'
+   await evidence?.start(page)
    if(malformedOverviewOnly){
     for(const malformed of ['malformed','malformed-array']){
      stage=malformed;await page.goto(url,{waitUntil:'domcontentloaded'})
@@ -130,6 +131,7 @@ try{
     }
     assert.equal(writes,0)
     console.log('PASS invalid event and automation data recover without hiding other statuses',locale,mobile?'mobile':'desktop')
+    await evidence?.finish(page)
     continue
    }
    await page.goto(url+'?slowCore=1',{waitUntil:'domcontentloaded'})
@@ -148,9 +150,8 @@ try{
    assert.equal(await early.count(),0)
    assert.equal(writes,0)
    console.log('PASS slow finance status does not block verified inventory or mark the overview settled early',locale,mobile?'mobile':'desktop')
-   if(slowCoreOnly)continue
+   if(slowCoreOnly){await evidence?.finish(page);continue}
    stage='unknown'
-   await evidence?.start(page)
    await page.goto(url,{waitUntil:'domcontentloaded'})
    const home=page.locator('[data-administration-overview-ready]')
    const finance=home.locator('[data-administration-priority="finance"]')

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {guestlistCounts,guestlistEntryObservation,guestlistEntryList,guestlistMatchesQuery,guestlistTypeLabel} from '../lib/guestlist-entry-observation.ts'
+import {guestlistCounts,guestlistDisplayRows,guestlistEntryObservation,guestlistEntryList,guestlistMatchesQuery,guestlistTypeLabel} from '../lib/guestlist-entry-observation.ts'
 
 const event='6cc7a796-6437-400c-bd2f-dc7ba9fc40a2'
 const entry={id:'2ffaf986-e019-4f75-b76a-55df07cfff0c',event_id:event,name:'Fixture visitor',entry_type:'guest',
@@ -40,4 +40,22 @@ test('entrance search finds names and notes without accents and uses each langua
  }
  assert.equal(guestlistMatchesQuery(artist,'  ', 'nl'),true)
  assert.equal(guestlistMatchesQuery(artist,'unknown person','nl'),false)
+})
+
+test('entrance order and filters retain only the hidden guest rows with open editors',()=>{
+ const rows=[
+  {...entry,id:'zg',name:'Zora'},
+  {...entry,id:'zc',name:'Zora',spots_checked_in:2,entry_type:'artist'},
+  {...entry,id:'ag',name:'Ana',notes:'Côté jardin'},
+  {...entry,id:'za',name:'Zora',entry_type:'artist'},
+  {...entry,id:'aa',name:'Ana',entry_type:'artist'},
+ ]
+ const show=(mode,needle='',opened=[])=>guestlistDisplayRows(rows,new Set(opened),mode,needle,'fr')
+  .map(({entry:row,matches})=>[row.id,matches])
+ assert.deepEqual(show('all'),[['aa',true],['za',true],['ag',true],['zg',true],['zc',true]])
+ assert.deepEqual(show('artist','',['zg']),[['aa',true],['za',true],['zg',false],['zc',true]])
+ assert.deepEqual(show('guest'),[['ag',true],['zg',true]])
+ assert.deepEqual(show('complete'),[['zc',true]])
+ assert.deepEqual(show('open','cote jardin',['aa']),[['aa',false],['ag',true]])
+ assert.deepEqual(show('open','no match',['new-id','zc']),[['zc',false]])
 })

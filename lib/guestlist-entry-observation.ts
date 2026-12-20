@@ -18,6 +18,17 @@ export function guestlistMatchesQuery(entry:Pick<GuestlistEntry,'name'|'notes'|'
  return !needle||[entry.name,entry.notes??'',guestlistTypeLabel(entry.entry_type,locale),entry.entry_type==='artist'?'artiest':'guest']
   .some(value=>searchKey(value).includes(needle))
 }
+export type GuestlistFilter='all'|'artist'|'guest'|'open'|'complete'
+export function guestlistDisplayRows(entries:GuestlistEntry[],editors:ReadonlySet<string>,filter:GuestlistFilter,query:string,locale:keyof typeof guestlistTypeCopy){
+ return entries.flatMap(entry=>{
+  const complete=entry.spots_checked_in>=entry.spots_total
+  const matches=(filter==='all'||filter===entry.entry_type||filter===(complete?'complete':'open'))
+   &&guestlistMatchesQuery(entry,query,locale)
+  return matches||editors.has(entry.id)?[{entry,complete,matches}]:[]
+ }).sort((a,b)=>Number(a.complete)-Number(b.complete)||
+  Number(a.entry.entry_type==='guest')-Number(b.entry.entry_type==='guest')||
+  a.entry.name.localeCompare(b.entry.name,locale))
+}
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 export function guestlistCounts(checked:unknown,total:unknown){
