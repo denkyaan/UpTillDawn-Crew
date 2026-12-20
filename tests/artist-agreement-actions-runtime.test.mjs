@@ -128,6 +128,28 @@ for(const runtime of ['original','Main']){
    assert.deepEqual(f.seen,[])
   }
  })
+ test(runtime+' requires one text value for every agreement field and never partially overwrites the draft',async()=>{
+  for(const field of ['id','terms_revision',...Object.keys(terms)]){
+   for(const malformed of ['missing','duplicate','file']){
+    const fd=form({admin_artist_event:event})
+    if(malformed==='missing')fd.delete(field)
+    if(malformed==='duplicate')fd.append(field,'Unconfirmed input')
+    if(malformed==='file')fd.set(field,new File(['ignored'],'terms.txt'))
+    const f=fixture([selection,row(bookingTable,{id:booking})])
+    await execute(runtime,'saveTerms',f,fd)
+    assert.equal(f.queries(),0,field+': '+malformed)
+    assert.deepEqual(f.seen,[])
+   }
+  }
+  const tooLong=fixture([])
+  await execute(runtime,'saveTerms',tooLong,form({agreement_payment_terms:'x'.repeat(3001)}))
+  assert.equal(tooLong.queries(),0)
+  const confirmed=fixture([row(bookingTable,{id:booking},[['id',booking],['updated_at',termsRevision]])])
+  await execute(runtime,'saveTerms',confirmed,form({agreement_payment_terms:'  ',agreement_governing_law:' BE  '}),redirect)
+  const [, , {updated_at,...values}]=confirmed.seen[0]
+  assert.deepEqual(values,{...terms,agreement_payment_terms:null})
+  assert.ok(Date.parse(updated_at)>Date.parse(termsRevision))
+ })
  test(runtime+' stale agreement editor cannot save over the already updated terms',async()=>{
   let liveRevision=termsRevision,stored=''
   const submit=async payment=>{
@@ -332,6 +354,23 @@ for(const runtime of ['original','Main']){
     row(versions,receipt,[['id',version],['booking_id',booking]])])
    await execute(runtime,'approveAgreement',f,form(),receipt?.id===version?redirect:null)
    assert.equal(f.seen.length,expectUpdate?1:0)
+  }
+ })
+ test(runtime+' agreement actions refuse ambiguous selections before reading or writing a record',async()=>{
+  for(const [name,field] of [
+   ['snapshotAgreement','id'],['approveAgreement','version_id'],
+   ['prepareSignature','recipient_email'],['cancelSignaturePreparation','request_id'],
+   ['refreshSigning','version'],
+  ]){
+   const fd=form({booking_id:booking,version:'2'})
+   fd.append(field,String(fd.get(field)))
+   const steps=[row(versions,null),row(requests,null)]
+   if(name==='snapshotAgreement'||name==='approveAgreement')steps[0]=row(name==='snapshotAgreement'?bookingTable:versions,null)
+   if(name==='cancelSignaturePreparation')steps[0]=row(requests,null)
+   const f=fixture(steps)
+   await execute(runtime,name,f,fd)
+   assert.equal(f.queries(),0,name)
+   assert.deepEqual(f.seen,[])
   }
  })
  test(runtime+' signature preparation requires the exact approved version and matching contact',async()=>{

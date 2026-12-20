@@ -6,6 +6,35 @@ const record=(value:unknown):value is Record<string,unknown>=>Boolean(value)&&ty
 const nonblank=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0
 const email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
+const agreementTermsFields=[
+ 'agreement_payment_terms','agreement_cancellation_terms','agreement_liability_terms','agreement_governing_law',
+] as const
+const bookingIdPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Agreement controls represent a single confirmed choice, never the first of several. */
+export function artistAgreementField(form:FormData,name:string){
+ const values=form.getAll(name)
+ return values.length===1&&typeof values[0]==='string'?values[0]:null
+}
+
+/** Missing, repeated or non-text controls must not overwrite previously saved terms. */
+export function parseArtistAgreementTerms(form:FormData){
+ const text=(name:string)=>artistAgreementField(form,name)
+ const id=text('id')
+ if(id===null||!bookingIdPattern.test(id))return {ok:false,reason:'booking'} as const
+ const revision=postgresJsonTimestamp(text('terms_revision'))
+ if(!revision)return {ok:false,reason:'revision'} as const
+ const values:Partial<Record<(typeof agreementTermsFields)[number],string|null>>={}
+ for(const field of agreementTermsFields){
+  const value=text(field)
+  if(value===null)return {ok:false,reason:'fields'} as const
+  const trimmed=value.trim()
+  if(trimmed.length>3000)return {ok:false,reason:'length'} as const
+  values[field]=trimmed||null
+ }
+ return {ok:true,id,revision,values} as const
+}
+
 export function completeArtistAgreementTerms(booking:Record<string,unknown>){
  const raw=booking.fee_amount
  const amount=typeof raw==='number'||typeof raw==='string'?bookingCreationFee(String(raw)):null

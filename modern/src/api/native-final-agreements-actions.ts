@@ -1,4 +1,4 @@
-import {completeArtistAgreementTerms,confirmedArtistSnapshotSources} from "../../../lib/administration/artist-agreement-snapshot.ts"
+import {completeArtistAgreementTerms,confirmedArtistSnapshotSources,parseArtistAgreementTerms,artistAgreementField} from "../../../lib/administration/artist-agreement-snapshot.ts"
 import {postgresJsonTimestamp} from "../../../lib/postgres-json-timestamp.ts"
 import {isPortalAssignment} from "../../../lib/portal-access.ts"
 import {isBookingNotesStatus} from "../../../lib/administration/booking-notes-status.ts"
@@ -19,7 +19,7 @@ export type FinalAgreementsActionId=typeof finalAgreementsActionIds[number]
 const accepted=new Set<string>(finalAgreementsActionIds)
 export const finalAgreementsAllowed=(id:string|null):id is FinalAgreementsActionId=>
  typeof id==="string"&&accepted.has(id)
-const str=(f:FormData,k:string)=>String(f.get(k)??"").trim()
+const str=(f:FormData,k:string)=>(artistAgreementField(f,k)??"").trim()
 const path="/portals/administration/modules/artists/"
 const email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/
 async function administration(db:MegaDb,actor:AuthContext,adminOnly=false,signal?:AbortSignal,strictGrants=false){
@@ -68,24 +68,21 @@ async function finalAgreementsAction(
   if(await administration(client,actor,false,signal,name==="saveTerms")===false)
    return failure(503,"agreement_terms_unavailable")
   signal?.throwIfAborted()
+  const terms=name==="saveTerms"?parseArtistAgreementTerms(fd):null
+  if(terms&&!terms.ok)throw Error("Agreement conditions could not be saved")
   const adminEvent=eventArtistFormEvent(fd)
   if(adminEvent){
    await administration(client,actor,true,signal)
    signal?.throwIfAborted()
-   const scopedBooking=uuid(fd.get(name==="refreshSigning"?"booking_id":"id"))
+   const scopedBooking=uuid(artistAgreementField(fd,name==="refreshSigning"?"booking_id":"id"))
    const scope=client.from("admin_artist_bookings").select("id,event_id").eq("id",scopedBooking).eq("event_id",adminEvent)
    const {data,error}=await (signal?scope.retry(false).abortSignal(signal):scope).maybeSingle()
    signal?.throwIfAborted()
    if(error||data?.id!==scopedBooking||data.event_id!==adminEvent)throw Error("Booking not found in this event")
   }
   const updated=(id:string)=>redirect(adminEvent?eventArtistWorkspacePath(adminEvent,{view:"agreement",bookingId:id}):path+id+"/agreement")
-  if(name==="saveTerms"){
-   const booking=uuid(fd.get("id")),revision=postgresJsonTimestamp(fd.get("terms_revision"))
-   if(!revision)throw Error("Agreement terms revision required")
-   const fields=["agreement_payment_terms","agreement_cancellation_terms",
-    "agreement_liability_terms","agreement_governing_law"] as const
-   const values=Object.fromEntries(fields.map(k=>[k,str(fd,k)||null])) as Record<string,string|null>
-   if(Object.values(values).some(v=>v!==null&&v.length>3000))throw Error("Terms too long")
+  if(terms?.ok){
+   const {id:booking,revision,values}=terms
    return async()=>{
     try{
      const {data,error}=await withRequestDeadline(6000,writeSignal=>{
@@ -100,7 +97,7 @@ async function finalAgreementsAction(
   }
   if(name==="snapshotAgreement"){
    if(!signal)throw Error("Read deadline required")
-   const booking=uuid(fd.get("id"))
+   const booking=uuid(artistAgreementField(fd,"id"))
    const bookingQuery=client.from("admin_artist_bookings")
     .select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law")
     .eq("id",booking)
@@ -136,7 +133,7 @@ async function finalAgreementsAction(
    if(!signal)throw Error("Read deadline required")
    await administration(client,actor,true,signal)
    signal?.throwIfAborted()
-   const booking=uuid(fd.get("id")),version=uuid(fd.get("version_id"))
+   const booking=uuid(artistAgreementField(fd,"id")),version=uuid(artistAgreementField(fd,"version_id"))
    const {data,error}=await client.from("admin_artist_agreement_versions")
     .select("id,created_by,approved_at").eq("id",version)
     .eq("booking_id",booking).retry(false).abortSignal(signal).maybeSingle()
@@ -156,7 +153,7 @@ async function finalAgreementsAction(
   }
   if(name==="prepareSignature"){
    if(!signal)throw Error("Read deadline required")
-   const booking=uuid(fd.get("id")),version=uuid(fd.get("version_id"))
+   const booking=uuid(artistAgreementField(fd,"id")),version=uuid(artistAgreementField(fd,"version_id"))
    const recipient=str(fd,"recipient_email").toLowerCase()
    if(recipient.length>320||!email.test(recipient))throw Error("Invalid signer")
    const {data:approved,error:aError}=await client.from("admin_artist_agreement_versions")
@@ -200,7 +197,7 @@ async function finalAgreementsAction(
   }
   if(name==="cancelSignaturePreparation"){
    if(!signal)throw Error("Read deadline required")
-   const booking=uuid(fd.get("id")),request=uuid(fd.get("request_id"))
+   const booking=uuid(artistAgreementField(fd,"id")),request=uuid(artistAgreementField(fd,"request_id"))
    const {data:signature,error:sError}=await client.from("admin_artist_agreement_signature_requests")
     .select("id,agreement_version_id,status").eq("id",request).retry(false).abortSignal(signal).maybeSingle()
    signal.throwIfAborted()
@@ -221,7 +218,7 @@ async function finalAgreementsAction(
    }
   }
   if(name==="refreshSigning"&&signal){
-   const booking=uuid(fd.get("booking_id")),version=uuid(fd.get("version_id"))
+   const booking=uuid(artistAgreementField(fd,"booking_id")),version=uuid(artistAgreementField(fd,"version_id"))
    const sequence=Number(str(fd,"version"))
    if(!Number.isSafeInteger(sequence)||sequence<1)throw Error("Invalid version")
    const {data:approved,error}=await client.from("admin_artist_agreement_versions")

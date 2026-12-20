@@ -1,5 +1,4 @@
-import {postgresJsonTimestamp} from "@/lib/postgres-json-timestamp"
-import {completeArtistAgreementTerms,confirmedArtistSnapshotSources} from "@/lib/administration/artist-agreement-snapshot"
+import {completeArtistAgreementTerms,confirmedArtistSnapshotSources,parseArtistAgreementTerms,artistAgreementField} from "@/lib/administration/artist-agreement-snapshot"
 import {ArtistAgreementSnapshotForm} from "@/components/administration/artist-agreement-snapshot-form"
 import {isBookingNotesStatus} from "@/lib/administration/booking-notes-status"
 import {requestQueryOnce,withRequestDeadline} from "@/lib/request-deadline"
@@ -30,8 +29,14 @@ async function verifiedAdminEvent(form:FormData,db:Awaited<ReturnType<typeof cre
 }
 async function saveTerms(form:FormData){
  "use server"
- const id=String(form.get("id")??"")
- if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))notFound()
+ const terms=parseArtistAgreementTerms(form)
+ if(!terms.ok){
+  if(terms.reason==="booking")notFound()
+  if(terms.reason==="revision")throw Error("Agreement terms revision required")
+  if(terms.reason==="length")throw Error("Agreement condition is too long")
+  throw Error("Agreement conditions must be submitted as text")
+ }
+ const {id,revision,values}=terms
  const {db,adminEvent}=await withRequestDeadline(7000,async signal=>{
   const user=await getCurrentUser()
   signal.throwIfAborted()
@@ -49,11 +54,6 @@ async function saveTerms(form:FormData){
   }
   return {db,adminEvent:await verifiedAdminEvent(form,db,user,id,signal)}
  })
- const revision=postgresJsonTimestamp(form.get("terms_revision"))
- if(!revision)throw Error("Agreement terms revision required")
- const fields=["agreement_payment_terms","agreement_cancellation_terms","agreement_liability_terms","agreement_governing_law"] as const
- const values=Object.fromEntries(fields.map(field=>[field,String(form.get(field)??"").trim()||null]))
- if(Object.values(values).some(value=>value!==null&&value.length>3000))throw new Error("Agreement condition is too long")
  const {data,error}=await withRequestDeadline(6000,signal=>{
   const update=db.from("admin_artist_bookings").update({...values,updated_at:new Date(Math.max(Date.now(),revision.instant+1)).toISOString()})
    .eq("id",id).eq("updated_at",revision.value).in("status",["enquiry","negotiating"])
@@ -65,7 +65,7 @@ async function saveTerms(form:FormData){
 }
 async function snapshotAgreement(form:FormData){
  "use server"
- const id=String(form.get("id")??"")
+ const id=(artistAgreementField(form,"id")??"")
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))notFound()
  const {db,adminEvent,nextVersion,snapshot}=await withRequestDeadline(7000,async signal=>{
   const user=await getCurrentUser()
@@ -106,8 +106,8 @@ async function snapshotAgreement(form:FormData){
 }
 async function approveAgreement(form:FormData){
  "use server"
- const id=String(form.get("id")??"")
- const versionId=String(form.get("version_id")??"")
+ const id=(artistAgreementField(form,"id")??"")
+ const versionId=(artistAgreementField(form,"version_id")??"")
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(id)||!uuid.test(versionId))notFound()
  const {db,user,adminEvent}=await withRequestDeadline(7000,async signal=>{
@@ -139,9 +139,9 @@ async function approveAgreement(form:FormData){
 }
 async function prepareSignature(form:FormData){
  "use server"
- const id=String(form.get("id")??"")
- const versionId=String(form.get("version_id")??"")
- const email=String(form.get("recipient_email")??"").trim().toLowerCase()
+ const id=(artistAgreementField(form,"id")??"")
+ const versionId=(artistAgreementField(form,"version_id")??"")
+ const email=(artistAgreementField(form,"recipient_email")??"").trim().toLowerCase()
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(versionId))notFound()
  if(email.length>320||!email.match(/^[^\s@]+@[^\s@]+\.[^\s@]+$/))throw new Error("Invalid recipient email")
  const {db,adminEvent}=await withRequestDeadline(7000,async signal=>{
@@ -186,8 +186,8 @@ async function prepareSignature(form:FormData){
 }
 async function cancelSignaturePreparation(form:FormData){
  "use server"
- const id=String(form.get("id")??"")
- const requestId=String(form.get("request_id")??"")
+ const id=(artistAgreementField(form,"id")??"")
+ const requestId=(artistAgreementField(form,"request_id")??"")
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId))notFound()
  const {db,adminEvent}=await withRequestDeadline(7000,async signal=>{
   const user=await getCurrentUser()
@@ -219,9 +219,9 @@ async function cancelSignaturePreparation(form:FormData){
 }
 async function refreshSigning(form:FormData){
  "use server"
- const bookingId=String(form.get("booking_id")??"")
- const versionId=String(form.get("version_id")??"")
- const version=Number(form.get("version")??0)
+ const bookingId=(artistAgreementField(form,"booking_id")??"")
+ const versionId=(artistAgreementField(form,"version_id")??"")
+ const version=Number(artistAgreementField(form,"version"))
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(bookingId)||!uuid.test(versionId)||!Number.isSafeInteger(version)||version<1)notFound()
  return withRequestDeadline(7000,async signal=>{

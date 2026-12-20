@@ -906,7 +906,7 @@ test('known earlier tender remains recoverable even when another till cannot be 
   return state.storage.getItem(key)
  }}
  const signed={active:null,eventIds:[bar.eventId]}
- const {workSessionId,...barDesk}=bar
+ const barDesk={station:bar.station,eventId:bar.eventId,workplaceId:bar.workplaceId}
  assert.deepEqual(scanEarlierUnsubmittedTenders(actor,signed,storage),{items:[barDesk],incomplete:true})
  assert.equal(await resolveEarlierUnsubmittedTender(actor,signed,barDesk,storage,state.locks,true),true)
  assert.equal(state.map.has(mark(bar)),false)
