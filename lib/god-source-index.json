@@ -1001,7 +1001,7 @@
 {"file":"app/api/administration/integrations/route.ts","line":63,"kind":"functie","label":"DELETE","handler":"DELETE"},
 {"file":"app/api/administration/integrations/weeztix/callback/route.ts","line":24,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/administration/integrations/weeztix/start/route.ts","line":10,"kind":"functie","label":"GET","handler":"GET"},
-{"file":"app/api/administration/ocr/route.ts","line":74,"kind":"functie","label":"POST","handler":"POST"},
+{"file":"app/api/administration/ocr/route.ts","line":60,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/administration/payroll/export/route.ts","line":8,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/administration/peppol/prepare/route.ts","line":32,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/administration/peppol/prepare/route.ts","line":33,"kind":"functie","label":"POST","handler":"POST"},

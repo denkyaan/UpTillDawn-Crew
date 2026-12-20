@@ -205,3 +205,85 @@ test('Worker briefing retains image order, cap and localized recovery for real W
  await assertBriefingMediaBehavior(nativeBriefingMediaExtract)
  assert.deepEqual(calls,[])
 })
+
+test('OCR accepts a new supported upload after a request exceeded the streaming cap',async t=>{
+ const limit=5*1024*1024+250_000
+ let cancelled=false
+ const stream=new ReadableStream({
+  start(controller){controller.enqueue(new Uint8Array(limit));controller.enqueue(Uint8Array.of(1))},
+  cancel(){cancelled=true}
+ })
+ const upload=new Request(origin+ocrPath,{method:'POST',duplex:'half',headers:{
+  Origin:origin,'Content-Type':'multipart/form-data; boundary=fixture',
+ },body:stream})
+ const calls=stub(t,[pc({TextResult:'Subtotaal 12,40 EUR'})])
+ await hasResponse(await nativeOriginalAdministrationOcr(upload,user,key),413,{error:'upload_too_large_or_invalid'})
+ assert.equal(cancelled,true)
+ assert.equal(calls.length,0)
+ await hasResponse(await nativeOriginalAdministrationOcr(image('NLD'),user,key),200,{
+  text:'Subtotaal 12,40 EUR',pages:1,confidence:null,provider:'cloudmersive',reviewRequired:true,
+ })
+ assert.equal(calls.length,1)
+})
+
+test('OCR requests a valid attachment and supported language before attempting OCR',async t=>{
+ const calls=stub(t,[])
+ const fileLimit=5*1024*1024
+ const cases=[
+  [request(ocrPath,'document'),415,'invalid_upload'],
+  [request(ocrPath,'incomplete multipart form',{'Content-Type':'multipart/form-data; boundary=fixture'}),413,'upload_too_large_or_invalid'],
+  [request(ocrPath,new FormData()),422,'invalid_file'],
+  [request(ocrPath,form('short.png',png.subarray(0,7),'image/png','NLD')),422,'invalid_file'],
+  [request(ocrPath,form('large.png',Buffer.alloc(fileLimit+1),'image/png','NLD')),422,'invalid_file'],
+  [image(),422,'invalid_language'],
+  [image('ESP'),422,'invalid_language'],
+ ]
+ for(const [req,status,error] of cases){
+  await hasResponse(await nativeOriginalAdministrationOcr(req,user,key),status,{error})
+ }
+ assert.equal(calls.length,0)
+})
+
+test('OCR accepts an ordinary uppercase JPEG and retains readable PDF pages without inventing confidence',async t=>{
+ const jpeg=Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9','hex')
+ const calls=stub(t,[
+  pc({TextResult:' Invoice\u0000\rSubtotal 12.40 EUR ',MeanConfidenceLevel:101}),
+  pc({Successful:true,OcrPages:[
+   null,{TextResult:' Reference: SAMPLE-01 ',MeanConfidenceLevel:-1},
+   {TextResult:123,MeanConfidenceLevel:'95'},'invalid page',
+   {TextResult:' Total: 12.40 EUR ',MeanConfidenceLevel:101},
+  ]}),
+ ])
+ const upload=(name,body,type)=>request(ocrPath,form(name,body,type,'ENG'))
+ await hasResponse(await nativeOriginalAdministrationOcr(upload('receipt.JPEG',jpeg,'image/jpeg'),user,key),200,{
+  text:'Invoice\nSubtotal 12.40 EUR',pages:1,confidence:null,provider:'cloudmersive',reviewRequired:true,
+ })
+ assert.equal(calls[0].options.body.get('imageFile').type,'image/jpeg')
+ assert.deepEqual(Buffer.from(await calls[0].options.body.get('imageFile').arrayBuffer()),jpeg)
+ await hasResponse(await nativeOriginalAdministrationOcr(upload('invoice.PDF',pdf,'application/pdf'),user,key),200,{
+  text:'Reference: SAMPLE-01\n\nTotal: 12.40 EUR',pages:3,confidence:null,provider:'cloudmersive',reviewRequired:true,
+ })
+ assert.equal(calls[1].options.body.get('imageFile').type,'application/pdf')
+})
+
+test('OCR does not turn empty or unsuccessful PDF analysis into a draft suggestion',async t=>{
+ const calls=stub(t,[pc({Successful:false,OcrPages:[{TextResult:'Not confirmed'}]}),pc({OcrPages:[]}),
+  pc({Successful:true,OcrPages:[{TextResult:' '}]}),pc([]),pc(null)])
+ const req=()=>request(ocrPath,form('invoice.pdf',pdf,'application/pdf','DEU'))
+ for(let i=0;i<4;i++){
+  await hasResponse(await nativeOriginalAdministrationOcr(req(),user,key),422,{error:'ocr_pdf_unavailable_or_pending'})
+ }
+ await hasResponse(await nativeOriginalAdministrationOcr(req(),user,key),502,{error:'ocr_invalid_or_oversized_response'})
+ assert.equal(calls.length,5)
+})
+
+test('OCR tells the operator when credentials need attention and retries only on a fresh upload',async t=>{
+ const calls=stub(t,[pc({},401),pc({},403),pc({TextResult:'Confirmed OCR suggestion'})])
+ for(const lang of ['FRA','ENG']){
+  await hasResponse(await nativeOriginalAdministrationOcr(image(lang),user,key),503,{error:'ocr_invalid_credentials'})
+ }
+ await hasResponse(await nativeOriginalAdministrationOcr(image('NLD'),user,key),200,{
+  text:'Confirmed OCR suggestion',pages:1,confidence:null,provider:'cloudmersive',reviewRequired:true,
+ })
+ assert.deepEqual(calls.map(x=>x.options.headers.language),['FRA','ENG','NLD'])
+})

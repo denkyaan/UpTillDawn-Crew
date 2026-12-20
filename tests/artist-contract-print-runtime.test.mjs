@@ -57,10 +57,15 @@ function fixture(t,opts={}){
     return opts.storageResult??{data:new Blob([pdf]),error:null}
    }}
   }},
-  async rpc(name){
+  rpc(name){
    assert.equal(name,'upt_my_portal_assignments')
    log.push(['assignment'])
-   return {data:opts.assignment??[delegated],error:opts.assignmentError??null}
+   const result={data:Object.hasOwn(opts,'assignment')?opts.assignment:[delegated],error:opts.assignmentError??null}
+   return {
+    then(resolve,reject){return Promise.resolve(result).then(resolve,reject)},
+    retry(enabled){assert.equal(enabled,false);return this},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return Promise.resolve(result)},
+   }
   },
   from(table){
    assert.equal(table,'admin_artist_agreement_versions')
@@ -77,7 +82,7 @@ function fixture(t,opts={}){
    return query
   },
  }
- globalThis[slot]={getCurrentUser:async()=>opts.user??user,createClient:async()=>db}
+ globalThis[slot]={getCurrentUser:async()=>opts.readUser?opts.readUser():opts.user??user,createClient:async()=>db}
  t.after(()=>delete globalThis[slot])
  return {db,log}
 }
@@ -181,3 +186,73 @@ for(const [runtime,read] of [
   }
  })
 }
+
+test('Original prints a historical agreement without inventing a missing fee',async t=>{
+ const {fee_amount,...withoutFee}=snapshot
+ const f=fixture(t,{row:{...record,snapshot:withoutFee}})
+ const result=await readNext()
+ assert.equal(result.status,200)
+ assert.match(await result.text(),/30 days after event/)
+ const printed=await (await readNext()).text()
+ assert.doesNotMatch(printed,/Agreed fee/)
+ assert.deepEqual(f.log,Array.from({length:2},()=>[['id',versionId],['booking_id',bookingId]]))
+})
+
+test('Original reports incomplete approved snapshots as missing instead of printing a partial agreement',async t=>{
+ const incomplete=[
+  null,[], 'old-format export',
+  {...snapshot,agreement_payment_terms:undefined},
+  {...snapshot,agreement_governing_law:''},
+  {...snapshot,agency_email:'pending'},
+ ]
+ for(const historical of incomplete){
+  const f=fixture(t,{row:{...record,snapshot:historical}})
+  assert.equal((await readNext()).status,404)
+  assert.deepEqual(f.log,[[['id',versionId],['booking_id',bookingId]]])
+ }
+})
+
+const readOriginalArchive=request=>callNext(()=>downloadNext(request,{params:Promise.resolve({id:bookingId,versionId})}))
+
+test('Original archive distinguishes an unsigned or not-yet-filed agreement from unavailable version metadata',async t=>{
+ for(const [row,request,status] of [
+  [{...record,approved_at:null},archiveRequest(),404],
+  [record,new Request('https://office.fixture.invalid/agreement/archive'),404],
+  [{...record,version_number:null},archiveRequest(),503],
+ ]){
+  const f=fixture(t,{row})
+  assert.equal((await readOriginalArchive(request)).status,status)
+  assert.deepEqual(f.log,[[['id',versionId],['booking_id',bookingId]]])
+ }
+})
+
+test('Original delegated archivist can retry an unavailable assignment lookup without contacting storage early',async t=>{
+ const viewer={...user,isAdmin:false}
+ for(const result of [{assignment:null},{assignmentError:{code:'503'}}]){
+  const failed=fixture(t,{user:viewer,...result})
+  const response=await readOriginalArchive(archiveRequest())
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{error:'access_unavailable'})
+  assert.deepEqual(failed.log,[['assignment']])
+ }
+ const f=fixture(t,{user:viewer})
+ assert.deepEqual(Buffer.from(await (await readOriginalArchive(archiveRequest())).arrayBuffer()),pdf)
+ assert.deepEqual(f.log,[['assignment'],[['id',versionId],['booking_id',bookingId]],['download',filePath]])
+})
+
+test('Original archive cancels the navigation without using a late profile',async t=>{
+ const started=Promise.withResolvers(),pending=Promise.withResolvers()
+ const f=fixture(t,{readUser(){started.resolve();return pending.promise}})
+ const controller=new AbortController()
+ const request=new Request(archiveRequest(),{signal:controller.signal})
+ const response=readOriginalArchive(request)
+ try{
+  await started.promise
+  controller.abort()
+  const result=await response
+  assert.equal(result.status,503)
+  assert.deepEqual(await result.json(),{error:'access_unavailable'})
+ }finally{pending.resolve(user)}
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(f.log,[])
+})

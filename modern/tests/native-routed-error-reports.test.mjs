@@ -311,3 +311,79 @@ test('Main stores the report but never analyzes an unconfirmed zero lease',async
  assert.equal(f.calls.includes('upt_finish_error_report_ai_attempt'),false)
  assert.equal(f.finish(),undefined)
 })
+
+test('a late Error AI result never replaces the local decision or starts a parallel model retry',async t=>{
+ const started=Promise.withResolvers(),reply=Promise.withResolvers()
+ let modelCalls=0
+ const f=fixture(t,{ai:{run(_model,{messages}){
+  assert.deepEqual(JSON.parse(messages[1].content),{source:'manual',signals:['runtime'],repeated:1})
+  modelCalls++
+  started.resolve()
+  return reply.promise
+ }}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  assert.equal((await f.call('POST')).status,202)
+  await started.promise
+  t.mock.timers.tick(8000)
+  await Promise.all(f.jobs)
+  assert.equal(modelCalls,1)
+  const saved=f.finish()
+  assert.equal(saved.p_category,'unknown')
+  assert.equal(saved.p_status,'failed')
+  assert.equal(saved.p_auto_action,'none')
+  reply.resolve({response:{category:'data',severity:'medium',summary:'Late diagnosis',userMessage:'Pending',autoAction:'none',makerActionRequired:false,makerAction:null,godPrompt:null}})
+  await new Promise(setImmediate)
+  assert.deepEqual(f.finish(),saved)
+  assert.equal(f.calls.filter(name=>name==='upt_finish_error_report_ai_attempt').length,1)
+ }finally{reply.resolve(null)}
+})
+
+test('Error AI rejects a second unavailable result and records one local outcome rather than a solution',async t=>{
+ let models=0
+ const f=fixture(t,{ai:{run(){
+  models++
+  if(models===1)return Promise.resolve({response:'The report is unclear, without structured evidence.'})
+  return Promise.reject(Error('temporary fixture model unavailability'))
+ }}})
+ assert.equal((await f.call('POST')).status,202)
+ await Promise.all(f.jobs)
+ assert.equal(models,2)
+ assert.equal(f.finish().p_category,'unknown')
+ assert.equal(f.finish().p_status,'failed')
+ assert.equal(f.finish().p_auto_action,'none')
+ assert.equal(f.calls.filter(name=>name==='upt_finish_error_report_ai_attempt').length,1)
+})
+
+test('Error AI keeps an incompletely recorded diagnosis pending without a second lease or write',async t=>{
+ for(const kind of ['claim','analysis','finish'])await t.test(kind,async sub=>{
+  const started=Promise.withResolvers(),late=Promise.withResolvers()
+  let models=0
+  const opts={ai:{run(){models++;return {response:{}}}}}
+  if(kind==='analysis')opts.analysisLookup=()=>{started.resolve();return late.promise}
+  const f=fixture(sub,opts)
+  if(kind!=='analysis'){
+   const seam=globalThis.fetch
+   sub.mock.method(globalThis,'fetch',async(input,init)=>{
+    const target=new URL(typeof input==='string'?input:input.url??input)
+    const result=await seam(input,init)
+    if(target.pathname.endsWith(kind==='claim'?'upt_claim_error_report_ai':'upt_finish_error_report_ai_attempt')){
+     started.resolve();return late.promise
+    }
+    return result
+   })
+  }
+  sub.mock.timers.enable({apis:['setTimeout']})
+  try{
+   assert.equal((await f.call('POST')).status,202)
+   await started.promise
+   sub.mock.timers.tick(4000)
+   await Promise.all(f.jobs)
+   assert.equal(f.calls.filter(name=>name==='upt_claim_error_report_ai').length,1)
+   assert.equal(f.calls.filter(name=>name==='upt_finish_error_report_ai_attempt').length,kind==='claim'?0:1)
+   assert.equal(models,kind==='finish'?2:0)
+   if(kind==='claim')assert.equal(f.finish(),undefined)
+   else assert.equal(f.finish().p_status,'failed')
+  }finally{late.resolve(Response.json(true))}
+ })
+})

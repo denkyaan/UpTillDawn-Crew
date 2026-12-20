@@ -182,3 +182,61 @@ for(const runtime of ['Main','Next']){
   })
  }
 }
+
+test('Original report requires confirmed counts before exporting both empty and populated ledger pages',async()=>{
+ for(const [table,message] of [[docsTable,'Document count unavailable'],[paymentsTable,'Payment count unavailable']]){
+  for(const count of [null,1.5]){
+   const {res,calls}=await request('Next',{read:(name,_start,_end,list)=>name===table?result(list,count):undefined})
+   await rejected(res,503,message)
+   assert.deepEqual(calls,['upt_my_portal_assignments',[docsTable,0,499],...(table===paymentsTable?[[paymentsTable,0,499]]:[])])
+  }
+ }
+ const empty=await request('Next',{documents:[]})
+ assert.equal(empty.res.status,200)
+ assert.equal((await empty.res.text()).trimEnd().split('\r\n').length,1)
+})
+
+test('Original report paginates 501 payments exactly and rejects a changing payment count',async()=>{
+ const payments=Array.from({length:501},(_,i)=>({...payment,id:String(i).padStart(4,'0'),amount:'0.01'}))
+ const expected=['upt_my_portal_assignments',[docsTable,0,499],[paymentsTable,0,499],[paymentsTable,500,999]]
+ const mismatch=await request('Next',{payments,read:(table,start)=>table===paymentsTable&&start===500?result([],500):undefined})
+ await rejected(mismatch.res,409,'Payment count changed during export')
+ assert.deepEqual(mismatch.calls,expected)
+ const complete=await request('Next',{payments})
+ assert.equal(complete.res.status,200)
+ assert.match(await complete.res.text(),/"20\.00";"5\.01";"0\.00";"14\.99"/)
+ assert.deepEqual(complete.calls,expected)
+})
+
+test('Original over-limit report requests never return truncated downloads',async()=>{
+ for(const [table,count,description] of [[docsTable,10001,'documents'],[paymentsTable,50001,'payments']]){
+  const {res,calls}=await request('Next',{read:name=>name===table?result([],count):undefined})
+  await rejected(res,413,'Export exceeds '+(count-1)+' '+description+'; narrow the dataset before exporting')
+  assert.deepEqual(calls,['upt_my_portal_assignments',[docsTable,0,499],...(table===paymentsTable?[[paymentsTable,0,499]]:[])])
+ }
+})
+
+test('Original report refuses absent original invoices and missing ledger money rather than presenting zero',async()=>{
+ for(const original_invoice_id of [null,'previous-invoice']){
+  const {res}=await request('Next',{documents:[{...credit,original_invoice_id},invoice]})
+  await rejected(res,409,'Credit note references a missing invoice')
+ }
+ const noCreditTotal=await request('Next',{documents:[{...credit,gross_amount:null},invoice]})
+ await rejected(noCreditTotal.res,422,'Invalid credit note amount')
+ const noGross=await request('Next',{documents:[{...invoice,gross_amount:null}]})
+ await rejected(noGross.res,422,'Invalid financial amount in export')
+})
+
+test('Original report refuses settlement beyond the exact cents range for payments, credits or their combination',async()=>{
+ const high='9999999999999.99'
+ const manyPayments=n=>Array.from({length:n},(_,i)=>({...payment,id:'p'+i,amount:high}))
+ const manyCredits=n=>Array.from({length:n},(_,i)=>({...credit,id:'credit'+i,gross_amount:high}))
+ for(const [options,error] of [
+  [{payments:manyPayments(10)},'Payment total overflow'],
+  [{documents:[...manyCredits(10),invoice]},'Credit note total overflow'],
+  [{documents:[...manyCredits(5),invoice],payments:manyPayments(5)},'Financial settlement total overflow'],
+ ]){
+  const {res}=await request('Next',options)
+  await rejected(res,422,error)
+ }
+})

@@ -43,7 +43,7 @@ test('OCR route fails closed with administration permissions, CSRF checks and bo
  assert.match(route,/ocr_not_configured/)
  assert.match(route,/MAX_FILE=5\*1024\*1024/)
  assert.match(route,/stream\.getReader\(\)/)
- assert.match(route,/readBoundedForm/)
+ assert.match(route,/withRequestDeadline\(20_000,signal=>readBoundedFormData\(request,MAX_REQUEST,false,signal\),request.signal\)/)
  assert.match(route,/verifiedOcrFileType\(bytes,file\.type,file\.name\)/)
  assert.match(route,/new Set\(\["NLD","ENG","FRA","DEU"\]\)/)
  assert.match(route,/https:\/\/api\.cloudmersive\.com/)

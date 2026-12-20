@@ -143,3 +143,26 @@ test('verified optional analysis keeps usable text, skips empty response items a
   ])
  }
 })
+
+for(const stop of ['disconnect','timeout']){
+ test('an interrupted OCR upload never reaches the provider on '+stop,async t=>{
+  const started=Promise.withResolvers(), controller=new AbortController()
+  let cancelled=0, calls=0
+  t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('provider is not permitted in this fixture')})
+  t.mock.timers.enable({apis:['setTimeout']})
+  const request=new Request('https://fixture.invalid/api/administration/ocr',{
+   method:'POST',headers:{'content-type':'multipart/form-data; boundary=fixture',origin:'https://fixture.invalid','sec-fetch-site':'same-origin'},
+   body:new ReadableStream({pull(){started.resolve();return new Promise(()=>{})},cancel(){cancelled++}}),
+   duplex:'half',signal:controller.signal,
+  })
+  const pending=nativeOriginalAdministrationOcr(request,uid,'fixture-only')
+  await started.promise
+  if(stop==='disconnect')controller.abort()
+  else t.mock.timers.tick(20_000)
+  const result=await pending
+  assert.equal(result.status,413)
+  assert.deepEqual(await result.json(),{error:'upload_too_large_or_invalid'})
+  assert.equal(cancelled,1)
+  assert.equal(calls,0)
+ })
+}

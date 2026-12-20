@@ -460,3 +460,96 @@ test('ambiguous emergency forms cannot overwrite confirmed contacts; corrected f
   assert.equal(f.calls.filter(([rpc])=>rpc==='upt_upsert_event_emergency_information').length,1,field)
  }
 })
+
+test('roster edits preserve the two occurrences of 02:30 when Brussels leaves daylight saving',async()=>{
+ const key=id('updateShift')
+ const start='2026-10-25T02:30:00+02:00',end='2026-10-25T02:30:00+01:00'
+ const f=fixture()
+ const result=await nativeRosterActionResponse(post(key,{shift_id:shift,start,end,overlap_allowed:'on'}),f.db,key)
+ assert.equal(result.status,200)
+ assert.equal((await result.json()).refresh,true)
+ assert.deepEqual(f.calls.at(-1),['upt_update_shift',{
+  p_shift:shift,p_role_name:'Personeel',p_start:start,p_end:end,p_overlap_allowed:true,p_shift_kind:'event',
+ }])
+ const g=fixture()
+ const reverse=await nativeRosterActionResponse(post(key,{shift_id:shift,start:end,end:start}),g.db,key)
+ assert.equal(reverse.status,422)
+ assert.equal(g.calls.some(([name])=>name==='upt_update_shift'),false)
+})
+
+test('crewmember can offer breakdown only and decline without sending stale form data',async()=>{
+ const availableKey=id('setEventAvailability')
+ const f=fixture()
+ const result=await nativeRosterActionResponse(post(availableKey,{
+  event_id:event,response:'can',setup_available:'no',breakdown_available:'yes',reason:'   ',
+ }),f.db,availableKey)
+ assert.equal(result.status,200)
+ assert.equal((await result.json()).refresh,true)
+ assert.deepEqual(f.calls.at(-1),['upt_set_event_availability_with_reason',{
+  p_event:event,p_response:'can',p_setup:false,p_breakdown:true,p_reason:undefined,
+ }])
+ const declineKey=id('declineShift')
+ for(const reason of [undefined,'  ']){
+  const g=fixture()
+  const fields={shift_id:shift,...(reason===undefined?{}:{reason})}
+  const bad=await nativeRosterActionResponse(post(declineKey,fields),g.db,declineKey)
+  assert.equal(bad.status,422)
+  assert.equal(g.calls.some(([name])=>name==='upt_respond_shift'),false)
+  const fixed=await nativeRosterActionResponse(post(declineKey,{...fields,reason:'  Travel unavailable  '}),g.db,declineKey)
+  assert.equal(fixed.status,200)
+  assert.deepEqual(g.calls.filter(([name])=>name==='upt_respond_shift'),[
+   ['upt_respond_shift',{p_shift:shift,p_response:'declined',p_reason:'Travel unavailable'}],
+  ])
+ }
+})
+
+test('roster does not report a late handover save after leaving the form; a confirmed acceptance refreshes',async()=>{
+ const [,fields,rpc]=cases.find(([name])=>name==='saveShiftHandover')
+ const key=id('saveShiftHandover')
+ const f=fixture()
+ const request=post(key,fields)
+ const controller=new AbortController()
+ const started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const normal=f.db.rpc
+ f.db.rpc=(name,args)=>{
+  const checked=normal(name,args)
+  if(name!==rpc)return checked
+  started.resolve()
+  return reply.promise
+ }
+ const result=nativeRosterActionResponse(new Request(request,{signal:controller.signal}),f.db,key)
+ await started.promise
+ controller.abort()
+ const response=await result
+ assert.equal(response.status,409)
+ assert.equal((await response.json()).code,'handover_write_unconfirmed')
+ reply.resolve({data:handover,error:null})
+ assert.equal(f.calls.filter(([name])=>name===rpc).length,1)
+ const accept=id('acceptShiftHandover'),fresh=fixture()
+ const accepted=await nativeRosterActionResponse(post(accept,{handover_id:handover}),fresh.db,accept)
+ assert.equal(accepted.status,200)
+ assert.equal((await accepted.json()).refresh,true)
+ assert.deepEqual(fresh.calls.at(-1),['upt_accept_shift_handover',{p_handover:handover}])
+})
+
+test('roster rejects a broken or oversized form before opening any business operation',async()=>{
+ const key=id('saveShiftHandover')
+ const headers={Origin:origin,'Sec-Fetch-Site':'same-origin'}
+ const request=(body,contentType)=>new Request(origin+'/api/migration/actions',{
+  method:'POST',headers:{...headers,...(contentType?{'Content-Type':contentType}:{})},body,
+ })
+ const noArgs=new FormData()
+ noArgs.set('_id',key)
+ for(const [req,status,code] of [
+  [request(),415,'invalid_content_type'],
+  [request('not a complete upload','multipart/form-data; boundary=fixture'),413,'invalid_form'],
+  [post(key,{event_id:event,equipment_notes:'a'.repeat(65_536)}),413,'invalid_form'],
+  [request(noArgs),413,'invalid_arguments'],
+ ]){
+  const f=fixture()
+  const response=await nativeRosterActionResponse(req,f.db,key)
+  assert.equal(response.status,status)
+  assert.equal((await response.json()).code,code)
+  assert.deepEqual(f.calls,[])
+ }
+})

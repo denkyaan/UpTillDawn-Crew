@@ -3,31 +3,17 @@ import {administrationAccess,sameOrigin} from "@/lib/administration/access"
 import {normalizeCloudmersiveOcr,verifiedOcrFileType} from "@/lib/administration/cloudmersive-ocr"
 import {pendingPdfJobId,signOcrJob,verifyOcrJob} from "@/lib/administration/cloudmersive-ocr-job"
 
+import {readBoundedFormData} from "@/lib/bounded-form-data"
+import {withRequestDeadline} from "@/lib/request-deadline"
+
 export const dynamic="force-dynamic"
 const MAX_FILE=5*1024*1024
 const MAX_REQUEST=MAX_FILE+250_000
 const MAX_RESPONSE=350_000
 const reply=(body:unknown,status:number)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}})
 
-async function readBoundedForm(request:Request):Promise<FormData|null>{
- const stream=request.body
- if(!stream)return null
- const reader=stream.getReader()
- const chunks:Uint8Array[]=[]
- let size=0
- try{
-  while(true){
-   const part=await reader.read()
-   if(part.done)break
-   size+=part.value.byteLength
-   if(size>MAX_REQUEST){await reader.cancel();return null}
-   chunks.push(part.value)
-  }
-  const buffer=new Uint8Array(size)
-  let offset=0
-  for(const chunk of chunks){buffer.set(chunk,offset);offset+=chunk.length}
-  return await new Response(buffer,{headers:{"Content-Type":request.headers.get("content-type")||""}}).formData()
- }catch{return null}finally{reader.releaseLock()}
+function readBoundedForm(request:Request){
+ return withRequestDeadline(20_000,signal=>readBoundedFormData(request,MAX_REQUEST,false,signal),request.signal).catch(()=>null)
 }
 
 /** Cap untrusted upstream responses even if Content-Length is omitted. */
@@ -103,7 +89,7 @@ export async function POST(request:Request){
  const languages=new Set(["NLD","ENG","FRA","DEU"])
  if(typeof lang!=="string"||!languages.has(lang))return reply({error:"invalid_language"},422)
  let bytes:Uint8Array
- try{bytes=new Uint8Array(await file.arrayBuffer())}catch{return reply({error:"invalid_file"},422)}
+ try{bytes=new Uint8Array(await withRequestDeadline(4000,()=>file.arrayBuffer(),request.signal))}catch{return reply({error:"invalid_file"},422)}
  const verifiedType=verifiedOcrFileType(bytes,file.type,file.name)
  if(!verifiedType)return reply({error:"unsupported_file_format"},422)
  const kind=verifiedType==="application/pdf"?"pdf":"image"
