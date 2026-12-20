@@ -340,3 +340,50 @@ test('Worker presents a truly empty booking note without confusing it with unava
   assert.deepEqual(f.changes,[])
  }
 })
+
+test('Worker saves the first booking note and preserves a genuinely empty note using the exact prior revision',async()=>{
+ for(const [previous,typed,stored,comparison,status] of [
+  [null,'  Confirm backstage arrival  ','Confirm backstage arrival','is',200],
+  ['Prior editable note','  ',null,'eq',200],
+ ]){
+  const f=fixture({row:{...booking,internal_notes:previous}})
+  const result=await post(f,{expectedNotes:previous,notes:typed})
+  assert.equal(result.status,status)
+  assert.deepEqual(await result.json(),{saved:true,bookingId})
+  assert.equal(f.changes.length,1)
+  assert.deepEqual(f.changes[0].filters,[['id','eq',bookingId],['status','eq','negotiating'],['internal_notes',comparison,previous]])
+  assert.equal(f.changes[0].patch.internal_notes,stored)
+ }
+ const blank=fixture({row:{...booking,internal_notes:null}})
+ assert.deepEqual(await (await post(blank,{expectedNotes:null,notes:'   '})).json(),{saved:false,unchanged:true,bookingId})
+ assert.deepEqual(blank.changes,[])
+})
+
+test('Worker keeps booking notes unconfirmed when the save receipt identifies a different revision row',async()=>{
+ const requested={expectedNotes:null,notes:'Local draft for the artist'}
+ const uncertain=fixture({row:{...booking,internal_notes:null},intercept(stage,signal,receipt){
+  assert.equal(signal.aborted,false)
+  return stage==='write'?{data:{id:key(8)},error:null}:receipt
+ }})
+ const lost=await post(uncertain,requested)
+ assert.equal(lost.status,500)
+ assert.deepEqual(await lost.json(),{error:'Write failed'})
+ assert.equal(uncertain.changes.length,1)
+ const refreshed=fixture({row:{...booking,internal_notes:requested.notes}})
+ const checked=await post(refreshed,requested)
+ assert.equal(checked.status,409)
+ assert.deepEqual(await checked.json(),{error:'Notes changed; refresh before saving'})
+ assert.deepEqual(refreshed.changes,[])
+})
+
+test('Worker booking note form rejects an unfinished JSON transmission without consulting artist data',async()=>{
+ const f=fixture()
+ const changed=await nativeBookingNotesPost(f.db,new Request(origin+path,{
+  method:'POST',headers:{Origin:origin,'Content-Type':'application/json','Sec-Fetch-Site':'same-origin'},
+  body:'{"bookingId":"'+bookingId+'","notes":',
+ }))
+ assert.equal(changed.status,400)
+ assert.deepEqual(await changed.json(),{error:'Invalid request'})
+ assert.deepEqual(f.reads,[])
+ assert.deepEqual(f.changes,[])
+})

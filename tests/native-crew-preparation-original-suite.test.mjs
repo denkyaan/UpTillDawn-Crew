@@ -7,7 +7,7 @@ import {MAIN_ORIGIN} from '../modern/src/api/runtime-scope.ts'
 
 const key=n=>'b1000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,workplace,recipient,other,task,assignment,instruction]=[1,2,3,4,5,6,7,8].map(key)
-function action(kind,fields){
+function action(kind,fields,signal){
  const id='lib/actions/uptilldawn.ts#'+kind
  const form=new FormData()
  for(const [name,value] of Object.entries(fields)){
@@ -17,12 +17,12 @@ function action(kind,fields){
  body.set('_id',id)
  body.set('_args',JSON.stringify(encode([form],body)))
  return {id,request:new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
-  headers:{origin:MAIN_ORIGIN,'sec-fetch-site':'same-origin'},body})}
+  headers:{origin:MAIN_ORIGIN,'sec-fetch-site':'same-origin'},body,signal})}
 }
 function fixture(opts={}){
  const reads=[],writes=[],storage=[],metadata=[]
  const role=opts.role??'responsible_lead'
- const people=[{user_id:recipient},{user_id:other}]
+ const people=(opts.people??[recipient,other]).map(user_id=>({user_id}))
  const p=new PostgrestClient('http://127.0.0.1:18499/rest/v1',{retry:false,fetch:async(url,request)=>{
   assert.equal(new URL(url).hostname,'127.0.0.1')
   const uri=new URL(url)
@@ -68,11 +68,20 @@ function fixture(opts={}){
   reads.push({table,params})
   if(table==='workplaces')return Response.json({event_id:event,is_active:opts.active??true})
   if(table==='responsible_assignments')return Response.json(opts.responsible===false?[]:[{workplace_id:workplace}])
-  if(table==='event_availability')return opts.availability==='read-error'?Response.json({message:'Fixture unavailable'},{status:503}):Response.json(opts.availability===false?people.slice(0,1):people)
-  if(table==='shifts')return Response.json(opts.shifts===false?people.slice(0,1):people)
+  if(table==='event_availability'){
+   if(opts.availabilityRead)return opts.availabilityRead(request.signal)
+   if(opts.availability==='read-error')return Response.json({message:'Fixture unavailable'},{status:503})
+   return Response.json(opts.availability===false?people.slice(0,1):opts.availability==='unknown'?null:people)
+  }
+  if(table==='shifts'){
+   if(opts.shifts==='read-error')return Response.json({message:'Fixture unavailable'},{status:503})
+   return Response.json(opts.shifts===false?people.slice(0,1):opts.shifts==='unknown'?null:people)
+  }
   if(table==='event_members'){
    if(fields==='event_id')return Response.json(opts.manager===false?[]:[{event_id:event}])
    if(opts.member===false)return Response.json([])
+   if(opts.member==='unknown')return Response.json(null)
+   if(opts.member==='read-error')return Response.json({message:'Fixture unavailable'},{status:503})
    return Response.json(params.user_id==='eq.'+recipient?[people[0]]:people)
   }
   if(table==='task_assignments')return Response.json(opts.assigned===false?[]:[{id:assignment,task_id:task,user_id:other}])
@@ -116,8 +125,8 @@ function fixture(opts={}){
  }}
 }
 const taskFields={event_id:event,workplace_id:workplace,title:' Fixture stage setup ',description:'Manual checklist',user_id:[recipient,recipient,other]}
-async function submit(desk,kind,fields){
- const {id,request}=action(kind,fields)
+async function submit(desk,kind,fields,signal){
+ const {id,request}=action(kind,fields,signal)
  return finalCrewActionResponse(request,desk.db,id)
 }
 test('native crew task form deduplicates selected staff and recovers a confirmed missing assignment reply without replay',async()=>{
@@ -297,5 +306,67 @@ test('native task never uploads when existing attachment capacity is full or can
   assert.equal(json.refresh,undefined)
   assert.deepEqual(f.storage,[])
   assert.deepEqual(f.writes.map(w=>w.table),['upt_create_assigned_task','upt_assign_task','tasks'])
+ }
+})
+
+test('Original native task recipients must have complete available event and assigned-shift reads before any mutation',async()=>{
+ for(const [role,options,edit,status] of [
+  ['admin',{member:'unknown'},{},422],['admin',{member:'read-error'},{},422],
+  ['admin',{availability:'unknown'},{},422],['admin',{availability:'read-error'},{},422],
+  ['responsible_lead',{member:'unknown'},{},422],['responsible_lead',{member:false},{},422],
+  ['responsible_lead',{availability:'unknown'},{},422],['responsible_lead',{availability:'read-error'},{},422],
+  ['responsible_lead',{shifts:'unknown'},{},422],['responsible_lead',{shifts:'read-error'},{},422],
+  ['staff',{},{},422],
+  ['admin',{},{event_id:key(234)},422],
+  ['responsible_lead',{},{event_id:key(234)},422],
+  ['responsible_lead',{},{user_id:Array.from({length:101},(_,i)=>key(300+i))},422],
+  ['admin',{},{title:' '},422],['admin',{},{title:'T'.repeat(201)},422],
+ ]){
+  const desk=fixture({role,...options})
+  const response=await submit(desk,'createTask',{...taskFields,...edit})
+  assert.equal(response.status,status)
+  assert.equal((await response.json()).refresh,undefined)
+  assert.deepEqual(desk.writes,[])
+  assert.deepEqual(desk.storage,[])
+ }
+})
+
+test('Original native task supports choices bounded to one distinct recipient or the maximum; it never includes unassigned attachments',async()=>{
+ const all=Array.from({length:100},(_,i)=>key(500+i))
+ for(const [role,people,selected,selectedEvent] of [
+  ['admin',[recipient],[recipient,recipient],''],
+  ['responsible_lead',[recipient],[recipient],event],
+  ['admin',all,all,event],
+  ['responsible_lead',all,[...all,all[0],all.at(-1)],event],
+ ]){
+  const f=fixture({role,people})
+  const result=await submit(f,'createTask',{...taskFields,event_id:selectedEvent,
+   user_id:selected,title:'T'.repeat(200),description:'N'.repeat(4001)})
+  assert.equal(result.status,200)
+  assert.equal((await result.json()).refresh,true)
+  assert.deepEqual(f.writes,[{table:'upt_create_assigned_task',data:{
+   p_event:event,p_workplace:workplace,p_user:people[0],p_title:'T'.repeat(200),p_description:'N'.repeat(4000),
+  }},...people.slice(1).map(user=>({table:'upt_assign_task',data:{p_task:task,p_user:user}}))])
+  assert.deepEqual(f.storage,[])
+ }
+})
+
+test('Original leaving task while availability loads abandons the decision and never mutates after a late successful read',async()=>{
+ for(const role of ['admin','responsible_lead']){
+  const view=new AbortController(),started=Promise.withResolvers(),pending=Promise.withResolvers()
+  const f=fixture({role,availabilityRead(signal){started.resolve(signal);return pending.promise}})
+  const request=submit(f,'createTask',taskFields,view.signal)
+  const transport=await started.promise
+  assert.equal(transport.aborted,false)
+  view.abort()
+  try{
+   const result=await request
+   assert.equal(result.status,503)
+   assert.equal((await result.json()).refresh,undefined)
+   assert.equal(transport.aborted,true)
+   assert.deepEqual(f.writes,[])
+  }finally{pending.resolve(Response.json([{user_id:recipient},{user_id:other}]))}
+  await new Promise(setImmediate)
+  assert.deepEqual(f.writes,[])
  }
 })

@@ -218,3 +218,60 @@ test('import keeps the first usable image in a structured event image list',asyn
  assert.equal(event.imageUrl,expected)
  assert.equal(event.sourceUrl,`${url}#upt-image=${expected}`)
 })
+
+test('the public preview keeps a single selected event from structured lists with incomplete entries',async t=>{
+ const fixture={
+  '@graph':[false,null,'metadata',[null],{
+   '@type':'Event',name:' Venue change | Facebook ',location:{name:' ',address:{postalCode:'3000',addressRegion:'Vlaams-Brabant'}},
+   startDate:'2028-02-29T23:59+0100',endDate:'2028-03-01T04:05:06.123456+01:00',
+  },{'@type':'Event',name:'Do not merge later event'}],
+ }
+ html(t,script(JSON.stringify(fixture)))
+ const result=await fetchFacebookEventInfo(url)
+ assert.deepEqual(result,{
+  sourceUrl:url,name:'Venue change',venue:null,address:'3000, Vlaams-Brabant',imageUrl:null,
+  startAt:'2028-02-29T22:59:00.000Z',endAt:'2028-03-01T03:05:06.123Z',
+ })
+})
+
+test('incomplete location fields stay editable without discarding the name and confirmed date',async t=>{
+ const mock=t.mock.method(globalThis,'fetch',async()=>new Response(script(JSON.stringify(metadata)),{
+  headers:{'content-type':'application/xhtml+xml; charset=utf-8'},
+ }))
+ let metadata
+ const date='2026-01-01T00:00:00+14:00'
+ for(const [location, venue] of [[undefined,null],[null,null],[{name:' Main Hall '},'Main Hall'],[{name:'Main Hall',address:{}},'Main Hall'],[{name:'Main Hall',address:42},'Main Hall']]){
+  metadata={'@type':'Event',name:'Fictional imported event',startDate:date,location}
+  const out=await fetchFacebookEventInfo(url)
+  assert.equal(out.name,'Fictional imported event')
+  assert.equal(out.startAt,'2025-12-31T10:00:00.000Z')
+  assert.equal(out.venue,venue)
+  assert.equal(out.address,null)
+ }
+ assert.equal(mock.mock.callCount(),5)
+})
+
+test('an empty provider body or document with no explicit content type never invents event fields',async t=>{
+ let response=new Response(null,{status:204})
+ t.mock.method(globalThis,'fetch',async()=>response)
+ const blank={sourceUrl:url,name:null,venue:null,address:null,startAt:null,endAt:null,imageUrl:null}
+ assert.deepEqual(await fetchFacebookEventInfo(url),blank)
+ response=new Response(new TextEncoder().encode('<meta property="og:title" content="Fictional link without a MIME header">'))
+ assert.equal((await fetchFacebookEventInfo(url)).name,'Fictional link without a MIME header')
+})
+
+test('a renamed event can follow ordinary relative provider redirects and keeps its returned canonical URL',async t=>{
+ const next='https://www.facebook.com/events/2222/'
+ const last='https://www.facebook.com/events/3333/'
+ const response=new Response('<meta property="og:title" content="Current event">',{headers:{'content-type':'text/html'}})
+ Object.defineProperty(response,'url',{value:last})
+ const mock=t.mock.method(globalThis,'fetch',async(input,options)=>{
+  assert.equal(options.redirect,'manual')
+  if(input===url)return new Response(null,{status:301,headers:{location:'/events/2222/'}})
+  if(input===next)return new Response(null,{status:302,headers:{location:'/events/3333/'}})
+  assert.equal(input,last)
+  return response
+ })
+ assert.equal((await fetchFacebookEventInfo(url)).sourceUrl,last)
+ assert.deepEqual(mock.mock.calls.map(call=>call.arguments[0]),[url,next,last])
+})
