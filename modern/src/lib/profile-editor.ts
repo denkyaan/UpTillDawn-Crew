@@ -13,7 +13,8 @@ export async function ownWorkplacePreferences(signal:AbortSignal):Promise<{prefe
   db.rpc("upt_own_workplace_preference").retry(false).abortSignal(readSignal),
   db.rpc("upt_profile_workplace_options").retry(false).abortSignal(readSignal),
  ]),signal)
- if(prefError||optionError||!Array.isArray(options))throw new Error("workplace_preference_unavailable")
+ if(prefError!==null||optionError!==null||!Array.isArray(options)||
+    (pref!==null&&(typeof pref!=="string"||!UUID.test(pref))))throw new Error("workplace_preference_unavailable")
  const filtered:WorkplaceOption[]=[]
  const seen=new Set<string>()
  for(const row of options.slice(0,200)){

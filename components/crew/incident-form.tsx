@@ -16,7 +16,12 @@ function optionalIncidentLocation():Promise<IncidentLocation|null>{
     const finish=(location:IncidentLocation|null)=>{clearTimeout(timer);resolve(location)}
     try{
       navigator.geolocation.getCurrentPosition(
-        ({coords})=>finish({latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy}),
+        ({coords:{latitude,longitude,accuracy}})=>{
+          // Location is optional, so an incomplete fix must not block an urgent report.
+          const valid=Number.isFinite(latitude)&&latitude>=-90&&latitude<=90&&
+            Number.isFinite(longitude)&&longitude>=-180&&longitude<=180&&Number.isFinite(accuracy)&&accuracy>=0
+          finish(valid?{latitude,longitude,accuracy}:null)
+        },
         ()=>finish(null),
         {timeout:LOCATION_BUDGET_MS,maximumAge:0,enableHighAccuracy:true},
       )

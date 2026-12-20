@@ -131,7 +131,7 @@ test('profile options preserve a confirmed preference and filter invalid rows in
  x.state.replies[oc]={data:[null,2,{id:'wrong',name:'Bad'},{id:fixtureId,name:false},option],error:null}
  assert.deepEqual(await profile.ownWorkplacePreferences(sig),{preferred:locationId,options:[option]})
  assert.ok(x.calls.every(c=>c.signal instanceof AbortSignal && !c.signal.aborted))
- x.state.replies[pc]={data:'not selected',error:null}
+ x.state.replies[pc]={data:null,error:null}
  x.state.replies[oc]={data:[...Array(200).fill(null),option],error:null}
  assert.deepEqual(await profile.ownWorkplacePreferences(sig),{preferred:null,options:[]})
  x.state.replies[oc]={data:null,error:null}
@@ -297,17 +297,25 @@ test('personal workplace lookup distinguishes incomplete reads from a confirmed 
   [{data:null,error:{message:'Preference lookup unavailable'}},available],
   [preferred,{data:[],error:{message:'Workplaces lookup unavailable'}}],
   [preferred,{data:null,error:null}],
+  [{data:locationId},available],
+  [{data:null},available],
+  [{error:null},available],
+  [{data:'not selected',error:null},available],
+  [{data:{id:locationId},error:null},available],
+  [preferred,{data:[]}],
+  [preferred,{data:available.data}],
  ]){
   x.state.replies[pref]=a
   x.state.replies[options]=b
   await assert.rejects(profile.ownWorkplacePreferences(new AbortController().signal),{message:'workplace_preference_unavailable'})
  }
- x.state.replies[pref]=preferred
+ x.state.replies[pref]={data:null,error:null}
  x.state.replies[options]={data:[],error:null}
  assert.deepEqual(await profile.ownWorkplacePreferences(new AbortController().signal),{preferred:null,options:[]})
+ x.state.replies[pref]=preferred
  x.state.replies[options]=available
  assert.deepEqual(await profile.ownWorkplacePreferences(new AbortController().signal),{preferred:locationId,options:available.data})
- assert.deepEqual(x.names(),Array.from({length:5},()=>[pref,options]).flat())
+ assert.deepEqual(x.names(),Array.from({length:12},()=>[pref,options]).flat())
 })
 
 test('a late photo upload releases the profile form without using or prematurely deleting the photo',async t=>{

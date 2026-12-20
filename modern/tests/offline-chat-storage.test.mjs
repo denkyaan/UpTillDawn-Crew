@@ -158,3 +158,44 @@ test('offline replay stops before the next message after an account switch and l
  assert.deepEqual(sent,[a.id,c.id,b.id])
  assert.deepEqual(await chat.pendingText('crew'),[])
 })
+
+test('interrupted local snapshot transactions settle and release the database',async t=>{
+ setup(t)
+ for(const [operation,invoke,mode] of [
+  ['read',()=>cache.readSnapshot('crew','events'),'readonly'],
+  ['read after a provisional value',()=>cache.readSnapshot('crew','events'),'readonly'],
+  ['write',()=>cache.writeSnapshot('crew','events',['setup']),'readwrite'],
+  ['purge',()=>cache.purgeSnapshotUser('crew'),'readwrite'],
+ ]){
+  let closed=0,transactions=0
+  Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{open(){
+   const request={}
+   request.result={
+    close(){closed++},
+    transaction(store,access){
+     assert.equal(store,'snapshots');assert.equal(access,mode)
+     transactions++
+     const value={result:{key:'crew:events',savedAt:Date.now(),value:['stale event']}}
+     const transaction={
+      error:new DOMException('Browser interrupted local storage','AbortError'),
+      objectStore:()=>({get:()=>value,put(){},delete(){}}),
+     }
+     queueMicrotask(()=>{
+      if(operation==='read after a provisional value')value.onsuccess?.()
+      transaction.onabort?.()
+     })
+     return transaction
+    },
+   }
+   queueMicrotask(()=>request.onsuccess())
+   return request
+  }}})
+  const terminal=await Promise.race([
+   invoke().then(()=>({resolved:true}),error=>({error})),
+   new Promise(resolve=>setImmediate(()=>resolve({waiting:true}))),
+  ])
+  assert.equal(terminal.error?.name,'AbortError',operation)
+  assert.equal(closed,1,operation)
+  assert.equal(transactions,1,operation)
+ }
+})

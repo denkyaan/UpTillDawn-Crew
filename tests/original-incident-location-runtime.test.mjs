@@ -1,0 +1,125 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {readFileSync} from 'node:fs'
+import ts from 'typescript'
+
+const source=new URL('../components/crew/incident-form.tsx',import.meta.url)
+const slot=Symbol.for('upt.original.incident-ui.fixture')
+const state='globalThis[Symbol.for("upt.original.incident-ui.fixture")]'
+const aliases={
+ react:'export const useRef=current=>({current}); export const useState=value=>[value,next=>'+state+'.effects.push(next)]',
+ 'next/navigation':'export const useRouter=()=>({refresh:()=>'+state+'.refresh++})',
+ '@/lib/crew-queue':'export const enqueue=(...args)=>'+state+'.enqueue(...args);export const enqueueIncidentPhoto=(...args)=>'+state+'.enqueue(...args)',
+}
+const loader=registerHooks({
+ resolve(id,context,next){
+  if(context.parentURL!==source.href||!Object.hasOwn(aliases,id))return next(id,context)
+  return {url:'data:text/javascript,'+encodeURIComponent(aliases[id]),shortCircuit:true}
+ },
+ load(url,context,next){
+  if(url!==source.href)return next(url,context)
+  return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(source,'utf8'),{compilerOptions:{
+   target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,inlineSourceMap:true,inlineSources:true,
+  }}).outputText}
+ },
+})
+const {IncidentForm}=await import(source.href).finally(()=>loader.deregister())
+const event='93000000-0000-4000-8000-000000000001',desk='93000000-0000-4000-8000-000000000002',user='93000000-0000-4000-8000-000000000003'
+const realForm=globalThis.FormData
+const coords={latitude:0,longitude:0,accuracy:0}
+function setup(t,option){
+ const f={calls:[],effects:[],refresh:0,resets:0,gps:0,starts:Promise.withResolvers(),selections:[]}
+ f.enqueue=async(...args)=>{f.calls.push(args);if(option.failQueue)throw new Error('Temporary local storage interruption')}
+ globalThis[slot]=f
+ const oldNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator')
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:!option.offline,
+  ...(option.noGps?{}:{geolocation:{getCurrentPosition(done,fail,settings){
+   f.gps++
+   assert.deepEqual(settings,{timeout:2500,maximumAge:0,enableHighAccuracy:true})
+   f.starts.resolve(done)
+   if(option.throwGps)throw new Error('Permission not available')
+   if(option.denied)fail()
+   else if(!option.wait)done({coords:option.coords??coords})
+  }}}),
+ }})
+ const form=t.mock.method(globalThis,'FormData',function(current){
+  assert.equal(current,f.current)
+  return current.values
+ })
+ f.current={values:new realForm(),reset(){f.resets++}}
+ for(const [key,value] of Object.entries({event,workplace:desk,message:'  Synthetic incident  ',category:'technical',
+  urgency:'urgent',people_involved:'  Fixture crew  ',...option.fields}))f.current.values.set(key,value)
+ const tree=IncidentForm({userId:user,events:[{id:event,name:'Fixture event'}],contexts:[{
+  event_id:event,workplace_id:desk,event_name:'Fixture event',workplace_name:'Fixture desk',
+ }],locale:'en',defaultEventId:event,defaultWorkplaceId:desk})
+ f.submit=()=>tree.props.onSubmit({preventDefault(){},currentTarget:f.current})
+ f.done=()=>{form.mock.restore();Object.defineProperty(globalThis,'navigator',oldNavigator);delete globalThis[slot]}
+ return f
+}
+const payload={event_id:event,workplace_id:desk,message:'Synthetic incident',category:'technical',urgency:'urgent',people_involved:'Fixture crew'}
+
+test('Original incident form never drops an urgent report because optional location evidence is unusable',async t=>{
+ for(const row of [
+  {name:'online bounded valid zero coordinates',position:coords},
+  {name:'online position precision retained',coords:{latitude:50.5,longitude:4.7,accuracy:25.5},position:{latitude:50.5,longitude:4.7,accuracy:25.5}},
+  {name:'offline immediate',offline:true},
+  {name:'no geolocation support',noGps:true},
+  {name:'permission denied still records report',denied:true},
+  {name:'browser location call interrupted',throwGps:true},
+  {name:'location missing accuracy',coords:{latitude:50.5,longitude:4.7}},
+  {name:'unavailable browser accuracy',coords:{latitude:50.5,longitude:4.7,accuracy:NaN}},
+  {name:'negative browser accuracy',coords:{latitude:50.5,longitude:4.7,accuracy:-1}},
+  {name:'unusable latitude',coords:{latitude:91,longitude:4.7,accuracy:10}},
+  {name:'unusable longitude',coords:{latitude:50.5,longitude:181,accuracy:10}},
+ ]){
+  const f=setup(t,row)
+  try{
+   await f.submit()
+   assert.deepEqual(f.calls,[[user,'incident',{...payload,...row.position}]],row.name)
+   assert.equal(f.gps,row.noGps||row.offline?0:1,row.name)
+   assert.equal(f.resets,1,row.name)
+   assert.equal(f.refresh,1,row.name)
+   assert.ok(f.effects.some(value=>typeof value==='string'&&value.includes('saved on this device')),row.name)
+  }finally{f.done()}
+ }
+})
+
+test('Original incident form saves once before a delayed permission dialog ends and ignores the late callback',async t=>{
+ const f=setup(t,{wait:true})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const first=f.submit()
+  const finish=await f.starts.promise
+  await f.submit()
+  assert.equal(f.gps,1)
+  assert.deepEqual(f.calls,[])
+  t.mock.timers.tick(2500)
+  await first
+  assert.deepEqual(f.calls,[[user,'incident',payload]])
+  assert.equal(f.refresh,1)
+  finish({coords:{latitude:50.5,longitude:4.7,accuracy:10}})
+  await new Promise(setImmediate)
+  assert.deepEqual(f.calls,[[user,'incident',payload]])
+ }finally{t.mock.timers.reset();f.done()}
+})
+
+test('Original incident form keeps text on a local-save failure and confirms only an explicit successful retry',async t=>{
+ const f=setup(t,{offline:true})
+ try{
+  const original=[...f.current.values]
+  const enqueue=f.enqueue
+  f.enqueue=async(...args)=>{f.calls.push(args);throw new Error('Temporary local storage interruption')}
+  await f.submit()
+  assert.equal(f.resets,0)
+  assert.equal(f.refresh,0)
+  assert.deepEqual([...f.current.values],original)
+  assert.ok(f.effects.some(value=>typeof value==='string'&&value.includes('could not be saved')))
+  assert.ok(!f.effects.some(value=>typeof value==='string'&&value.includes('saved on this device')))
+  f.enqueue=enqueue
+  await f.submit()
+  assert.equal(f.resets,1)
+  assert.equal(f.refresh,1)
+  assert.deepEqual(f.calls,[[user,'incident',payload],[user,'incident',payload]])
+ }finally{f.done()}
+})
