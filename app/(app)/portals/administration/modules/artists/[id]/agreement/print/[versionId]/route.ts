@@ -50,7 +50,7 @@ export async function GET(request:Request,{params}:{params:Promise<{id:string;ve
   liability:str("agreement_liability_terms"),
   governing_law:str("agreement_governing_law")
  }
- if(Object.values(terms).some(value=>!value))notFound()
+ if(Object.values(terms).some(value=>!value.trim()))notFound()
  const fee=typeof values.fee_amount==="number"?values.fee_amount:null
  if(fee!==null)terms.payment+="\nAgreed fee: "+fee+" "+str("currency")
  try{

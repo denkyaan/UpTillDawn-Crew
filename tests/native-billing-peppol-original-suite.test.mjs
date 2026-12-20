@@ -157,3 +157,41 @@ test('Original native Peppol corrections use only the selected document and invo
   if(options.role==='staff')assert.deepEqual(f.rpcs,[staffGrants])
  }
 })
+
+test('billing approval retains the selected revision across a concurrent profile change and explicit retry',async()=>{
+ const next='2030-07-14T20:01:07.123457+00:00'
+ const fresh={...profile,updated_at:next,city:'Aalst'}
+ const staffForm={...billForm,admin_finance_workspace:'office'}
+ for(const row of [
+  {name:'staff can save office profile',action:'save',form:staffForm,opts:{role:'staff'},status:200,read:true,write:true},
+  {name:'verified role unavailable',action:'approve',form:billForm,opts:{adminRead:{data:null,error:{code:'unavailable'}}},status:503},
+  {name:'office cannot approve without administrative review role',action:'approve',form:staffForm,opts:{role:'staff'},status:422},
+  {name:'invalid structured VAT identity',action:'approve',form:billForm,opts:{read:ok({...profile,vat_number:'BE-not-valid'})},status:200,error:billing,read:true},
+  {name:'non-string profile revision is unavailable',action:'approve',form:billForm,opts:{read:ok({...profile,updated_at:7})},status:409,read:true},
+  {name:'blank profile revision is unavailable',action:'save',form:billForm,opts:{read:ok({...profile,updated_at:'   '})},status:409,read:true},
+  {name:'ambiguous read cannot create an empty profile',action:'save',form:{...billForm,version:''},opts:{read:{data:null,error:{code:'temporary'}}},status:409,read:true},
+  {name:'another edit won before submitting approval',action:'approve',form:billForm,opts:{read:ok(fresh)},status:200,error:billing,read:true},
+  {name:'another edit won during approval',action:'approve',form:billForm,opts:{write:ok([])},status:409,read:true,write:true},
+  {name:'authoritative database deferral returns to the office',action:'approve',form:staffForm,opts:{write:{data:[{singleton:true}],error:{code:'23505'}}},status:200,error:officeBilling,read:true,write:true},
+  {name:'old ambiguous operation is never replayed',action:'approve',form:billForm,opts:{write:{data:[{singleton:true}],error:{code:'temporary'}}},status:409,read:true,write:true},
+  {name:'two rows cannot prove approval of the singleton',action:'approve',form:billForm,opts:{write:ok([{singleton:true},{singleton:true}])},status:409,read:true,write:true},
+  {name:'malformed confirmation is not enough',action:'approve',form:billForm,opts:{write:ok([[{singleton:true}]])},status:409,read:true,write:true},
+  {name:'re-read and explicitly approve the fresh revision',action:'approve',form:{...billForm,version:next},opts:{read:ok(fresh)},status:200,read:true,write:true},
+ ]){
+  const desk=fixture(row.opts)
+  const [http,result]=await submit(desk,row.action,row.form)
+  assert.equal(http,row.status,row.name)
+  if(row.error)assert.deepEqual(result,{redirect:row.error+'?billing=error'},row.name)
+  else if(http===200)assert.equal(result.refresh,true,row.name)
+  else if(http===409){
+   assert.equal(result.code,'platform_operation_unknown',row.name)
+   assert.equal(result.refresh,undefined,row.name)
+  }
+  assert.deepEqual(desk.reads,row.read?[row.action==='save'?readBilling:readApproval]:[],row.name)
+  assert.equal(desk.writes.length,row.write?1:0,row.name)
+  if(row.write){
+   assert.deepEqual(desk.writes[0].filters,[['singleton',true],['updated_at',row.form.version]],row.name)
+   assert.equal(desk.writes[0].values.approved_by,row.action==='approve'?actor:undefined,row.name)
+  }
+ }
+})

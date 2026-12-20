@@ -95,7 +95,7 @@ export async function nativeArtistContractPrint(
   liability:str("agreement_liability_terms"),
   governing_law:str("agreement_governing_law")
  }
- if(Object.values(terms).some(value=>!value))return missing()
+ if(Object.values(terms).some(value=>!value.trim()))return missing()
  const fee=typeof values.fee_amount==="number"?values.fee_amount:null
  if(fee!==null)terms.payment+="\nAgreed fee: "+fee+" "+str("currency")
  try{

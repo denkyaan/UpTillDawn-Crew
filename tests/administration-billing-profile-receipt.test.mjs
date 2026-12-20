@@ -149,3 +149,43 @@ test('Original billing only refreshes both views after one confirmed normalized 
  ])
  assert.deepEqual(f.refresh,['/portals/administration/modules/settings','/admin/management/finance/billing'])
 })
+
+test('Original billing approval never carries an earlier decision over to the organisation’s next revision',async()=>{
+ const freshRevision='2030-06-01T12:34:56.123457+00:00'
+ const freshProfile={...profile,updated_at:freshRevision,name:'Updated fixture organisation'}
+ const office='/portals/administration/modules/settings',admin='/admin/management/finance/billing'
+ for(const [form,options,receipt,expect,attempts] of [
+  [{}, {read:()=>({data:freshProfile,error:null})},null,'redirect',0],
+  [{}, {},[], 'unknown',1],
+  [{version:freshRevision},{read:()=>({data:freshProfile,error:null})},[{singleton:true}],'saved',1],
+  [{version:freshRevision},{read:()=>({data:freshProfile,error:null}),error:{code:'23505'}},[{singleton:true}],'redirect',1],
+  [{version:freshRevision},{read:()=>({data:freshProfile,error:null}),error:{code:'temporary outage'}},[{singleton:true}],'unknown',1],
+  [{version:freshRevision},{read:()=>({data:{...freshProfile,peppol_endpoint:null},error:null})},[], 'redirect',0],
+ ]){
+  const desk=fixture(receipt,options)
+  const pending=desk.run(approve,{admin_finance_workspace:'admin',...form})
+  if(expect==='saved')await pending
+  else if(expect==='redirect')await assert.rejects(pending,{message:'REDIRECT:'+admin+'?billing=error'})
+  else await assert.rejects(pending,{cause:'platform_operation_unknown'})
+  assert.equal(desk.writes.length,attempts)
+  assert.deepEqual(desk.refresh,expect==='saved'?[office,admin]:[])
+  if(attempts){
+   assert.deepEqual(desk.writes[0].filters,[['singleton',true],['updated_at',form.version??revision]])
+   assert.equal(desk.writes[0].write.approved_by,actor)
+   assert.ok(Number.isFinite(Date.parse(desk.writes[0].write.approved_at)))
+  }
+ }
+ for(const action of [save,approve]){
+  for(const [access,workspace,destination] of [
+   [{ok:false},'office',office+'?billing=error'],
+   [{ok:false},'admin','/unauthorized'],
+  ]){
+   const desk=fixture(null)
+   desk.access=access
+   await assert.rejects(desk.run(action,{admin_finance_workspace:workspace}),{message:'REDIRECT:'+destination})
+   assert.deepEqual(desk.writes,[])
+   assert.deepEqual(desk.transport,[])
+   assert.deepEqual(desk.refresh,[])
+  }
+ }
+})

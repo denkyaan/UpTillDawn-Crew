@@ -204,6 +204,7 @@ test('Original reports incomplete approved snapshots as missing instead of print
  const incomplete=[
   null,[], 'old-format export',
   {...snapshot,agreement_payment_terms:undefined},
+  {...snapshot,agreement_payment_terms:" \t "},
   {...snapshot,agreement_governing_law:''},
   {...snapshot,agency_email:'pending'},
  ]

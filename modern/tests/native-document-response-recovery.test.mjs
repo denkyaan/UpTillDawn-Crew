@@ -348,3 +348,34 @@ test('briefing media distinguishes standard Office previews without supported im
  })
  assert.equal(network.mock.callCount(),0)
 })
+
+test('empty Office exports report a localized size issue and allow an immediate local retry',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('This preview must remain local'))
+ const target='/api/briefing-extract-media'
+ const mimePrefix='application/vnd.openxmlformats-officedocument.'
+ const inputs=[
+  ['briefing-with-pixel.xlsx',mimePrefix+'spreadsheetml.sheet',1],
+  ['briefing-six-images.docx',mimePrefix+'wordprocessingml.document',5],
+  ['briefing-one-slide.pptx',mimePrefix+'presentationml.presentation',1],
+ ]
+ const errors={
+  nl:'Bestand is leeg of groter dan 20 MB.',
+  fr:'Le fichier est vide ou dépasse 20 Mo.',
+  en:'The file is empty or larger than 20 MB.',
+  de:'Die Datei ist leer oder größer als 20 MB.',
+ }
+ for(const [name,type,count] of inputs){
+  const valid=await readFile(new URL('./fixtures/'+name,import.meta.url))
+  for(const [locale,error] of Object.entries(errors)){
+   const headers={Cookie:'other=fixture; uptilldawn-language='+locale,'Accept-Language':'nl'}
+   await hasResponse(await nativeBriefingMediaExtract(request(target,form(name,'',type),headers)),400,{error})
+   const result=await nativeBriefingMediaExtract(request(target,form(name,valid,type),headers))
+   assert.equal(result.status,200)
+   const {images}=await result.json()
+   assert.equal(images.length,count)
+   assert.ok(images.every(({name,base64})=>name&&base64))
+  }
+ }
+ await hasResponse(await nativeBriefingMediaExtract(request(target,form('notes.txt','Crew plan','text/plain'))),200,{images:[]})
+ assert.equal(network.mock.callCount(),0)
+})

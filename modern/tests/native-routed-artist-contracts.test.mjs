@@ -210,3 +210,30 @@ for(const connected of [false,true])test('Main signed artist status '+(connected
  }else assert.equal(result.code,'action_failed')
  assert.deepEqual(seen,[identity,'user',identity,'upt_is_admin',record,signingLedger,...(connected?['provider-read']:[])])
 })
+
+test('Main historical print accepts exact dates and normalized contacts but never prints unusable agreement data',async t=>{
+ for(const [name,replace,snapshot,status,visible] of [
+  ['dated contract',{}, {event_start_at:'2024-02-29',agency_name:' Les   Artistes ',agency_email:'Artists@EXAMPLE.TEST'},200,/Les Artistes/],
+  ['zoned contract',{approved_at:'2024-02-29T18:00:00+01:00'}, {event_start_at:'2024-02-29T20:00:00+01:00',fee_amount:0},200,/Agreed fee: 0 EUR/],
+  ['date rolled by the calendar',{}, {event_start_at:'2025-02-29'},404],
+  ['empty party',{}, {agency_name:'  '},404],
+  ['invalid stored party email',{}, {agency_email:'not available'},404],
+  ['missing event label',{}, {event_name:undefined},404],
+  ['future approval',{approved_at:'2099-12-31T00:00:00Z'},{},404],
+  ['empty payment text',{}, {agreement_payment_terms:'  '},404],
+  ['overlong event label',{}, {event_name:'A'.repeat(241)},404],
+ ])await t.test(name,async sub=>{
+  const f=fixture(sub,{agreement:{...row,...replace,snapshot:{...row.snapshot,...snapshot}}})
+  const response=await read('print')
+  assert.equal(response.status,status)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  if(visible){
+   assert.equal(response.headers.get('content-disposition'),'inline; filename="agreement-4.html"')
+   assert.match(await response.text(),visible)
+  }else{
+   assert.equal(response.headers.get('content-disposition'),null)
+   assert.doesNotMatch(await response.text(),/draft_for_signature|Agreed fee/)
+  }
+  assert.deepEqual(f.calls,[identity,access,record])
+ })
+})
