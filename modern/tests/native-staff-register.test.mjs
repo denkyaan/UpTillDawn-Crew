@@ -161,3 +161,87 @@ test('ordinary cashier cannot confirm a rolled-over receipt date and can recheck
   assert.deepEqual(commands,['checkout','receipt'])
  })
 })
+
+test('operational cashier returns station-specific totals and private catalogue photos only for the confirmed scope',async()=>{
+ const totals={receiptCount:2,originalCashSalesCents:1000,bookedCashCents:1004,issuedHalfUnits:10,redeemedHalfUnits:0}
+ const jpeg='/9j/4AAA/9k='
+ const tileId=id(7)
+ const query=values=>'?'+new URLSearchParams(values)
+ const commands=[]
+ let reply
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  commands.push(args)
+  return reply
+ }},async({call})=>{
+  for(const [station,expected] of [
+   ['tokens',totals],['merch',{...totals,issuedHalfUnits:0}],
+   ['bar',{receiptCount:2,originalCashSalesCents:0,bookedCashCents:0,issuedHalfUnits:0,redeemedHalfUnits:3}],
+  ]){
+   const active={...scope,station}
+   reply={...active,totals:{...expected,internal:'not for delivery'}}
+   const summary=await call('shift-summary'+query(active))
+   assert.equal(summary.status,200)
+   assert.equal(summary.headers.get('cache-control'),'private, no-store')
+   assert.deepEqual(await summary.json(),{...active,totals:expected})
+   const inconsistent=station==='bar'?{redeemedHalfUnits:1}:station==='merch'?{issuedHalfUnits:2}:{bookedCashCents:1005}
+   reply={...active,totals:{...expected,...inconsistent}}
+   assert.equal((await call('shift-summary'+query(active))).status,503)
+  }
+  reply={...scope,workSessionId:id(9),totals}
+  assert.equal((await call('shift-summary'+query(scope))).status,503)
+  reply={...scope,tariff:{revision:1,voucherCents:200,minimumCents:1000,vouchersPerStrip:5,amounts:[500,1000]},tiles:[]}
+  assert.deepEqual(await (await call('catalogue'+query(scope))).json(),reply)
+  reply={...reply,workplaceId:id(99)}
+  assert.equal((await call('catalogue'+query(scope))).status,503)
+
+  const desk={...scope,station:'bar',tileId}
+  reply={...desk,jpeg}
+  const photo=await call('tile-photo'+query(desk))
+  assert.equal(photo.status,200)
+  assert.equal(photo.headers.get('cache-control'),'private, no-store')
+  assert.equal(photo.headers.get('content-type'),'image/jpeg')
+  assert.equal(photo.headers.get('cross-origin-resource-policy'),'same-origin')
+  assert.deepEqual(Buffer.from(await photo.arrayBuffer()),Buffer.from(jpeg,'base64'))
+  assert.deepEqual(commands.at(-1),{p_command:'tile-photo',p_station:'bar',p_event:scope.eventId,
+   p_workplace:scope.workplaceId,p_session:scope.workSessionId,p_request:tileId})
+  reply={...desk,tileId:id(8),jpeg}
+  const wrong=await call('tile-photo'+query(desk))
+  assert.equal(wrong.status,503)
+  assert.deepEqual(await wrong.json(),{status:'unavailable'})
+  reply=null
+  assert.equal((await call('tile-photo'+query(desk))).status,404)
+  const before=commands.length
+  assert.equal((await call('tile-photo'+query({...desk,station:'tokens'}))).status,400)
+  assert.equal((await call('shift-summary'+query(scope)+'&station=bar')).status,400)
+  assert.equal(commands.length,before)
+ })
+})
+
+test('operational cashier never treats a mismatched unbooked closure as proof and never voids a booked sale',async()=>{
+ const closure={status:'closed-unbooked',...ref}
+ const commands=[]
+ let reply={...closure,requestId:id(9)}
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  commands.push(args)
+  return reply
+ }},async({call})=>{
+  assert.equal((await call('close-unbooked',{body:{ref,tenderClear:false}})).status,400)
+  assert.deepEqual(commands,[])
+  const close=()=>call('close-unbooked',{body:{ref,tenderClear:true}})
+  const uncertain=await close()
+  assert.equal(uncertain.status,503)
+  assert.deepEqual(await uncertain.json(),{status:'unavailable'})
+  assert.deepEqual(commands,[{p_command:'close',p_station:'tokens',p_event:scope.eventId,p_workplace:scope.workplaceId,
+   p_session:scope.workSessionId,p_request:ref.requestId,p_tender_clear:true}])
+  const read=()=>call('receipt?'+new URLSearchParams(ref))
+  reply={receipt:null,closure}
+  assert.deepEqual(await (await read()).json(),{status:'closed-unbooked',closure})
+  assert.deepEqual(commands.map(x=>x.p_command),['close','receipt'],'do not replay a state change to recheck the result')
+  reply={status:'recorded',receipt}
+  assert.deepEqual(await (await close()).json(),{status:'found',receipt})
+  reply={receipt,closure}
+  assert.equal((await read()).status,503)
+  reply={receipt:null,closure:null}
+  assert.deepEqual(await (await read()).json(),{status:'absent'})
+ })
+})

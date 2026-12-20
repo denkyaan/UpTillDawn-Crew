@@ -168,6 +168,37 @@ test("native sales separates the signed cashier ledger and refuses incomplete mi
   assert.equal(failed.headers.get("content-disposition"),null)
  }
 })
+test("sales export keeps a legacy paper-token balance visibly under review and rejects contradictory reconciliation",async()=>{
+ const total=(receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits)=>
+  ({receiptCount,originalCashSalesCents,bookedCashCents,issuedHalfUnits,redeemedHalfUnits})
+ const stations={tokens:total(1,1000,1000,10,0),bar:total(1,0,0,0,8),merch:total(0,0,0,0,0)}
+ const base={source:"own-register-receipts",scope:"event",eventId,workplaceId:null,workSessionId:null,
+  ...total(2,1000,1000,10,8),cashRoundingDeltaCents:0,stations}
+ const input=new Request(origin+"/api/uptilldawn/sales-export?event="+eventId)
+ const tables={events:[{id:eventId,name:"Paper reconciliation",start_at:now,end_at:now}]}
+ const request=report=>nativeSalesXlsx(fakeDb({tables,registerRpc:{data:{status:"confirmed",report},error:null}}),input,eventId)
+ const verified={state:"verified",recordedIssuedVouchers:5,legacyCollectedVouchers:0}
+ const review={state:"review",recordedIssuedVouchers:5,legacyCollectedVouchers:1}
+ for(const [balance,outstandingHalfUnits] of [[verified,2],[review,null]]){
+  const res=await request({...base,paperBalance:balance,outstandingHalfUnits})
+  assert.equal(res.status,200)
+  const sheet=parts(new Uint8Array(await res.arrayBuffer())).get("xl/worksheets/sheet3.xml").content
+  if(balance===verified)assert.match(sheet,/<c r="B10"><v>1<\/v><\/c>/)
+  else assert.doesNotMatch(sheet,/<c r="B10"><v>1<\/v><\/c>/,"unverified paper balance must not be exported as a confirmed number")
+ }
+ for(const change of [
+  {paperBalance:review,outstandingHalfUnits:2},{paperBalance:{...review,state:"verified"}},
+  {paperBalance:{...verified,state:"review"},outstandingHalfUnits:null},
+  {paperBalance:{...review,legacyCollectedVouchers:6}},
+  {paperBalance:{...verified,recordedIssuedVouchers:2147483648}},
+  {paperBalance:verified,cashRoundingDeltaCents:1},
+  {paperBalance:verified,outstandingHalfUnits:3},
+ ]){
+  const res=await request({...base,outstandingHalfUnits:2,...change})
+  assert.equal(res.status,503)
+  assert.equal(res.headers.get("content-disposition"),null)
+ }
+})
 test("sales export includes transactions above the PostgREST cap and keeps net revenue exact",async()=>{
  const rows=Array.from({length:1001},(_,i)=>({id:String(i),event_id:eventId,created_at:now,workplace_id:"post",product_name:"Same timestamp "+i,
   sale_category:"token",transaction_type:"sale",quantity:1,unit_price_cents:200,total_cents:200,payment_method:"cash"}))
