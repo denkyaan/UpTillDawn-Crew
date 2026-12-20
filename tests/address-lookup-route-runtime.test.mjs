@@ -27,8 +27,8 @@ async function route(t,runtime,{lang='nl',query='Teststraat',results=[place],pay
  rate=allowed,token=key,response,actor={id:authId},controller=new AbortController(),onProvider}= {}){
  const calls=[],upstream=[]
  const url=new URL('http://127.0.0.1/api/geocode/autocomplete')
- url.searchParams.set('lang',lang)
- url.searchParams.set('q',query)
+ if(lang!==null)url.searchParams.set('lang',lang)
+ if(query!==null)url.searchParams.set('q',query)
  const db={auth:{getUser:async()=>({data:{user:actor},error:null})},rpc:addressRpc(async(name,signal)=>{
   calls.push(name)
   assert.ok(['upt_is_approved','upt_geoapify_rate_limit'].includes(name))
@@ -105,6 +105,21 @@ for(const runtime of ['Main','Next']){
    assert.equal(upstream[0].searchParams.get('lang'),lang==='unknown'?'nl':lang)
    assert.equal(upstream[0].searchParams.get('text'),'Teststraat 7')
    assert.equal(upstream[0].searchParams.get('limit'),'6')
+  }
+ })
+ test(runtime+' handles missing input and a valid retry delay without fabricated results',async t=>{
+  const blank=await route(t,runtime,{lang:null,query:null})
+  assert.deepEqual(await blank.res.json(),{results:[]})
+  assert.deepEqual(blank.calls,['upt_is_approved'])
+  assert.deepEqual(blank.upstream,[])
+  const defaultLocale=await route(t,runtime,{lang:null})
+  assert.equal(defaultLocale.res.status,200)
+  assert.equal(defaultLocale.upstream[0].searchParams.get('lang'),'nl')
+  for(const retry_after of [undefined,0,-1,'9',2.5]){
+   const blocked=await route(t,runtime,{rate:{data:{allowed:false,retry_after},error:null}})
+   assert.equal(blocked.res.status,429)
+   assert.equal(blocked.res.headers.get('retry-after'),'60')
+   assert.deepEqual(blocked.upstream,[])
   }
  })
  test(runtime+' blocked and over-limit requests do not reach the provider',async t=>{

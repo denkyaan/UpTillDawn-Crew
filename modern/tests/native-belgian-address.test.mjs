@@ -100,3 +100,29 @@ test('keyless lookup also stops reading a stalled provider response',async t=>{
  assert.equal((await pending).status,502)
  assert.equal(cancelCount,1)
 })
+
+test('Belgian address search keeps a valid suggestion when other results are unusable',async t=>{
+ const calls=[]
+ const controller=new AbortController()
+ const preview=row('Leuven Centrum','addressId','no-postal-code')
+ const localityOnly=row('3000 Leuven','municipalityId','municipality')
+ const full=row('Jan van Stopenberghestraat 2, 3000 Leuven','addressId','valid')
+ const responses=[null,{...full,geometry:{type:'Point',coordinates:[4.7]}},row('Fictional town','streetId','not-in-belgium',[7,51]),
+  row('\tInvalid label','streetId','bad-label'),{...full,addressId:'',featureId:''},preview,localityOnly,full]
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+  calls.push([String(url),init])
+  return response(responses.slice(0,6))
+ })
+ assert.deepEqual(await searchBelgianAddresses('ab',controller.signal),[])
+ await assert.rejects(searchBelgianAddresses('a'.repeat(201),controller.signal),/invalid_belgian_lookup_length/)
+ assert.deepEqual(calls,[])
+ const [partial]=await searchBelgianAddresses('Leuven',controller.signal)
+ assert.deepEqual([partial.name,partial.addressLine1,partial.addressLine2,partial.streetAddress,partial.postalCode,partial.city],
+  ['Leuven Centrum','Leuven Centrum','','','',''])
+ responses.splice(0,6)
+ const [municipality,address]=await searchBelgianAddresses('Leuven',controller.signal)
+ assert.deepEqual([municipality.name,municipality.streetAddress,municipality.addressLine2],['Leuven','','3000 Leuven'])
+ assert.deepEqual([address.name,address.streetAddress,address.postalCode,address.city],
+  ['Jan van Stopenberghestraat 2','Jan van Stopenberghestraat 2','3000','Leuven'])
+ assert.equal(calls.length,2)
+})
