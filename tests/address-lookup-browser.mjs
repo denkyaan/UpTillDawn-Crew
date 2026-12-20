@@ -266,6 +266,31 @@ try{
    await page.clock.runFor(350)
    await profile.getByRole("option").waitFor({timeout:2000})
    assert.equal(writes.filter(([q])=>q===stuck).length,2)
+   // Use a paused browser clock so a previous-language result cannot disappear
+   // just because the next network debounce happened during the assertion.
+   const nextLang=lang==="en"?"nl":"en"
+   for(const [form,input,area] of [[event,place,"event"],[profile,profileAddress,"profile"],[billing,billingAddress,"billing"],[driver,driverInput,"driver"],[template,templateInput,"template"]]){
+    const query="Language switch "+area+" "+lang+" "+mobile
+    await input.fill(query)
+    await page.clock.runFor(350)
+    await form.getByRole("option").waitFor({timeout:2000})
+    await input.press("ArrowDown")
+    assert.equal(await input.getAttribute("aria-expanded"),"true")
+    await page.evaluate(language=>{document.documentElement.lang=language;window.dispatchEvent(new Event("fixture-language"))},nextLang)
+    // Let React commit without allowing the new request or its debounce to run.
+    await page.clock.runFor(30)
+    assert.equal(await form.getByRole("option").count(),0,area+": previous-language results must disappear immediately")
+    assert.equal(await input.getAttribute("aria-activedescendant"),null)
+    assert.equal(await input.inputValue(),query)
+    assert.deepEqual(writes.filter(([q])=>q===query),[[query,lang]])
+    await page.clock.runFor(350)
+    await form.getByRole("option").waitFor({timeout:2000})
+    assert.deepEqual(writes.filter(([q])=>q===query),[[query,lang],[query,nextLang]])
+    assert.equal(await input.getAttribute("aria-activedescendant"),null,"a new response must not inherit the previous selection")
+    await input.press("Escape")
+    await page.evaluate(language=>{document.documentElement.lang=language;window.dispatchEvent(new Event("fixture-language"))},lang)
+    await page.clock.runFor(30)
+   }
    await page.close()
    console.log("PASS location focus recovery, malformed response retry and bounded lookup",lang,mobile?"mobile":"desktop")
   }

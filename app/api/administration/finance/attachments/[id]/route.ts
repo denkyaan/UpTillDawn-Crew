@@ -14,7 +14,7 @@ export async function GET(request:Request,{params}:{params:Promise<{id:string}>}
  const {id}=await params
  if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))return respond('invalid_attachment',422)
  try{return await withRequestDeadline(7000,async signal=>{
-  const {data:attachment,error}=await access.db.from('admin_financial_attachments').select('storage_path,original_name').eq('id',id).maybeSingle()
+  const {data:attachment,error}=await access.db.from('admin_financial_attachments').select('storage_path,original_name').eq('id',id).retry(false).abortSignal(signal).maybeSingle()
   if(error||signal.aborted)return respond('attachment_lookup_failed',503)
   if(!attachment)return respond('attachment_not_found',404)
   // Defense in depth: metadata and private Storage RLS must both agree on a
@@ -22,7 +22,7 @@ export async function GET(request:Request,{params}:{params:Promise<{id:string}>}
   const {data:scan,error:scanError}=await access.db
    .from('upload_security_scans').select('status')
    .eq('bucket_id','admin-financial-attachments')
-   .eq('storage_path',attachment.storage_path).maybeSingle()
+   .eq('storage_path',attachment.storage_path).retry(false).abortSignal(signal).maybeSingle()
   if(scanError||signal.aborted)return respond('scan_status_unavailable',503)
   if(scan?.status==='infected'||scan?.status==='suspicious')
    return respond('attachment_blocked',410)

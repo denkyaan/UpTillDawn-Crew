@@ -36,13 +36,25 @@ export function AddressAutocomplete({
   const [onlineLookup,setOnlineLookup]=useState(false)
   const [lookupUnavailable,setLookupUnavailable]=useState(false)
   const [locale,setLocale]=useState<SupportedUiLocale>("nl")
-  useEffect(()=>{const sync=()=>setLocale(activeUiLocale());sync();window.addEventListener(LANGUAGE_APPLIED_EVENT,sync);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,sync)},[])
   const [edited,setEdited]=useState(false)
   const [active,setActive]=useState(-1)
   const [loading,setLoading]=useState(false)
   const [error,setError]=useState(false)
   const [retry,setRetry]=useState(0)
   const [lookupDone,setLookupDone]=useState(false)
+
+  useEffect(()=>{
+    const sync=()=>{
+      const next=activeUiLocale()
+      if(next===locale)return
+      lookup.current?.abort()
+      setSuggestions([]);setActive(-1);setLoading(false);setError(false);setLookupDone(false)
+      setLocale(next)
+    }
+    sync()
+    window.addEventListener(LANGUAGE_APPLIED_EVENT,sync)
+    return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,sync)
+  },[locale])
 
   useEffect(()=>{
     if(!onlineLookup||!focused||!edited||value.trim().length<2||value.trim().length>200)return

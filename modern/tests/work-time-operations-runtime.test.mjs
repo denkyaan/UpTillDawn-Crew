@@ -34,7 +34,7 @@ function setup(t){
    rpc(name,args){
     const c={name,args};calls.push(c)
     const value=()=>Promise.resolve(state.responses[name]??ok)
-    return {then:(yes,no)=>value().then(yes,no),abortSignal:signal=>{c.signal=signal;return value()}}
+    return {retry(enabled){assert.equal(enabled,false);return this},then:(yes,no)=>value().then(yes,no),abortSignal:signal=>{c.signal=signal;return value()}}
    },
    from(table){
     const c={table,filters:[]};calls.push(c)
@@ -78,9 +78,10 @@ for(const [action,rpc,param,error] of [
  const x=setup(t),send=(...a)=>review[action](...a)
  await assert.rejects(send(item,false,' '),{message:'checkin_rejection_reason_required'})
  assert.deepEqual(x.calls,[])
+ x.state.responses[rpc]=good(item)
  await send(item,true,'Not forwarded')
  await send(item,false,' Buiten afgesproken shift ')
- assert.deepEqual(x.calls,[{name:'verify'},{name:rpc,args:{[param]:item,p_approve:true,p_notes:null}},{name:'verify'},{name:rpc,args:{[param]:item,p_approve:false,p_notes:'Buiten afgesproken shift'}}])
+ assert.deepEqual(x.calls.map(({name,args})=>args?{name,args}:{name}),[{name:'verify'},{name:rpc,args:{[param]:item,p_approve:true,p_notes:null}},{name:'verify'},{name:rpc,args:{[param]:item,p_approve:false,p_notes:'Buiten afgesproken shift'}}])
  x.state.responses[rpc]=failure
  await assert.rejects(send(item,true,''),{message:error})
 })
@@ -246,3 +247,28 @@ test('shift registration keeps the actual checklist, reviewer and next shift aft
  }
  assert.equal(x.calls.filter(c=>c.name===rpc).length,8)
 })
+
+for(const [action,rpc,key,failureReason] of [
+ ['decideAllowedCheckin','upt_decide_check_in','p_check_in','checkin_decision_rejected'],
+ ['decideAllowedCheckout','upt_decide_check_out','p_check_out','checkout_decision_rejected'],
+]){
+ test(action+' requires the exact selected attendance receipt before refreshing or confirming',async t=>{
+  const x=setup(t)
+  for(const approve of [false,true]){
+   const notes=approve?'':' Schedule confirmed by lead '
+   const expectedArgs={[key]:item,p_approve:approve,p_notes:approve?null:notes.trim()}
+   for(const receipt of [ok,good(work),good({id:item}),{data:item},failure]){
+    x.state.responses[rpc]=receipt
+    await assert.rejects(review[action](item,approve,notes),{message:failureReason})
+    const write=x.calls.at(-1)
+    assert.equal(write.name,rpc)
+    assert.ok(write.signal instanceof AbortSignal)
+    assert.deepEqual(write.args,expectedArgs)
+   }
+   x.state.responses[rpc]=good(item)
+   await review[action](item,approve,notes)
+   assert.deepEqual(x.calls.at(-1).args,expectedArgs)
+  }
+  assert.equal(x.calls.filter(({name})=>name===rpc).length,12)
+ })
+}

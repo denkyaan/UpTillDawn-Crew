@@ -175,3 +175,54 @@ test('Main finance attachment uses a confirmed current result for both prepared 
   assert.deepEqual(h.calls.filter(call=>call[0]==='sign'),[['sign',id+'/'+id+'.png',60,{download:'Factuur café.png'}]])
  }
 })
+
+test('Next finance attachment passes cancellation through both signed lookups and never retries a stalled read',async()=>{
+ const relations=['admin_financial_attachments','upload_security_scans']
+ for(const stage of relations){
+  const entered=Promise.withResolvers(),release=Promise.withResolvers()
+  const controller=new AbortController(),reads=[],transport=[]
+  let signs=0
+  const accepts={data:{storage_path:id+'/proof.png',original_name:'proof.png'},error:null}
+  const scan={data:{status:'clean'},error:null}
+  const held=stage===relations[0]?accepts:scan
+  const db={
+   from(table){
+    const query={
+     select:()=>query,eq:()=>query,
+     retry(flag){transport.push([table,flag]);return query},
+     abortSignal(signal){transport.push([table,signal]);return query},
+     async maybeSingle(){
+      reads.push(table)
+      if(table===stage){entered.resolve();return release.promise}
+      return accepts
+     },
+    }
+    return query
+   },
+   storage:{from(){signs++;assert.fail('stalled lookup must not sign')}},
+  }
+  globalThis.financeAttachmentFixture={ok:true,db}
+  try{
+   const pending=GET(new Request('https://app.test/download?download=prepare',{signal:controller.signal}),{params:Promise.resolve({id})})
+   await entered.promise
+   controller.abort()
+   const result=await pending
+   assert.equal(result.status,503,stage)
+   assert.equal(result.headers.get('cache-control'),'private, no-store',stage)
+   assert.equal(result.headers.get('location'),null,stage)
+   const scope=stage===relations[0]?relations.slice(0,1):relations
+   assert.deepEqual(reads,scope,stage)
+   assert.deepEqual(transport.filter(([,state])=>state===false).map(([relation])=>relation),scope,stage)
+   assert.deepEqual(transport.filter(([,state])=>state instanceof AbortSignal).map(([relation,signal])=>[relation,signal.aborted]),scope.map(relation=>[relation,true]),stage)
+   release.resolve(held)
+   await new Promise(setImmediate)
+   assert.equal(signs,0,stage)
+   assert.deepEqual(reads,scope,stage)
+  }finally{release.resolve(held);delete globalThis.financeAttachmentFixture}
+  const recovery=harness()
+  const response=await recovery.get(id,true)
+  assert.equal(response.status,200,stage)
+  assert.deepEqual(await response.json(),{href:signedLink},stage)
+  assert.equal(recovery.calls.filter(([kind])=>kind==='sign').length,1,stage)
+ }
+})

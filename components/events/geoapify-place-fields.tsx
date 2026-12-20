@@ -31,7 +31,6 @@ export function GeoapifyPlaceFields({
   withCoordinates=true,
 }:Props){
   const [locale,setLocale]=useState<SupportedUiLocale>("nl")
-  useEffect(()=>{const apply=()=>setLocale(activeUiLocale());apply();window.addEventListener(LANGUAGE_APPLIED_EVENT,apply);return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,apply)},[])
   const t=localCopy[locale]
   const fieldId=useId()
   const venueId=`${fieldId}-venue`
@@ -57,6 +56,19 @@ export function GeoapifyPlaceFields({
   const [error,setError]=useState(false)
   const [retry,setRetry]=useState(0)
   const [lookupDone,setLookupDone]=useState(false)
+
+  useEffect(()=>{
+    const sync=()=>{
+      const next=activeUiLocale()
+      if(next===locale)return
+      lookup.current?.abort()
+      setSuggestions([]);setActiveIndex(-1);setLoading(false);setError(false);setLookupDone(false)
+      setLocale(next)
+    }
+    sync()
+    window.addEventListener(LANGUAGE_APPLIED_EVENT,sync)
+    return()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,sync)
+  },[locale])
   const retryId=fieldId+"-retry"
   const tryAgain={nl:"Zoeken opnieuw proberen",fr:"Relancer la recherche",en:"Retry lookup",de:"Suche erneut versuchen"}[locale]
 
