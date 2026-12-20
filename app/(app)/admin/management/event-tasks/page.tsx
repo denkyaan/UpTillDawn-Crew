@@ -7,7 +7,7 @@ import {revalidatePath} from "next/cache"
 import {getCurrentUser} from "@/lib/actions/auth"
 import {createClient} from "@/lib/supabase/crew-server"
 import {eventTasksHref,eventTasksUseOfficeContext,officeEventTasksPath,officeEventTasksView} from "@/lib/event-tasks-workspace"
-import {withRequestDeadline} from "@/lib/request-deadline"
+import {requestQueryOnce,withRequestDeadline} from "@/lib/request-deadline"
 import {requestUiLocale} from "@/lib/server-locale"
 
 export const dynamic="force-dynamic"
@@ -90,6 +90,10 @@ async function editEventTask(form:FormData){
  revalidatePath("/tasks")
  return {saved:true} as const
 }
+// A transport timeout is not equivalent to an empty task list.
+async function readTaskWorkspace<T>(load:(signal:AbortSignal)=>PromiseLike<T>){
+ return withRequestDeadline(7500,load).catch(()=>({data:null,error:true as const}))
+}
 export default async function AdminEventTasks({searchParams}:{searchParams:Promise<{page?:string;event?:string}>}){
  const params=await searchParams
  const office=eventTasksUseOfficeContext(params)
@@ -99,9 +103,9 @@ export default async function AdminEventTasks({searchParams}:{searchParams:Promi
  const t=copy[locale]
  const page=typeof params.page==="string"&&/^[1-9]\d{0,3}$/.test(params.page)?Number(params.page):1
  const db=await createClient()
- const {data:listedEvents,error:eventsError}=await db.from("events").select("id,name").order("start_at",{ascending:false}).limit(300)
+ const {data:listedEvents,error:eventsError}=await readTaskWorkspace(signal=>requestQueryOnce(db.from("events").select("id,name").order("start_at",{ascending:false}).limit(300),signal))
  const requestedEvent=typeof params.event==="string"&&params.event.length>0?params.event:null
- const listedMatch=(listedEvents??[]).find(row=>row.id===requestedEvent)
+ const listedMatch=(!eventsError?listedEvents??[]:[]).find(row=>row.id===requestedEvent)
  // The recent chooser is not authoritative for an older event linked from its dossier.
  const exactEvent=requestedEvent&&uuid.test(requestedEvent)&&!listedMatch
   ?await withRequestDeadline(7500,signal=>db.from("events").select("id,name").eq("id",requestedEvent).abortSignal(signal).maybeSingle())
@@ -118,10 +122,11 @@ export default async function AdminEventTasks({searchParams}:{searchParams:Promi
    <Link href={eventTasksHref(office)} prefetch={false} className="inline-flex rounded-lg border px-3 py-2">{t.clear}</Link>
   </main>
  }
- const events=matchedEvent&&!listedMatch?[matchedEvent,...(listedEvents??[])]:listedEvents
+ const trustedEvents=eventsError?[]:listedEvents??[]
+ const events=matchedEvent&&!listedMatch?[matchedEvent,...trustedEvents]:trustedEvents
  let query=db.from("tasks").select("id,title,description,event_id,created_at").not("event_id","is",null)
  if(event)query=query.eq("event_id",event)
- const {data,error}=await query.order("created_at",{ascending:false}).order("id",{ascending:false}).range((page-1)*30,page*30)
+ const {data,error}=await readTaskWorkspace(signal=>requestQueryOnce(query.order("created_at",{ascending:false}).order("id",{ascending:false}).range((page-1)*30,page*30),signal))
  const eventNames=new Map((events??[]).map(item=>[item.id,item.name]))
  const rows=(data??[]).slice(0,30)
  const {data:upcomingEvent,error:upcomingError}=!requestedEvent?await db.from("events").select("id").gte("start_at",new Date().toISOString()).order("start_at",{ascending:true}).limit(1).maybeSingle():{data:null,error:null}
@@ -132,7 +137,7 @@ export default async function AdminEventTasks({searchParams}:{searchParams:Promi
  const {data:profiles,error:profilesError}=eligibleIds.length?await db.rpc("upt_visible_operational_profiles",undefined,{get:true}).select("id,full_name").eq("approved",true).in("id",eligibleIds.slice(0,200)):{data:[],error:null}
  const eligible=(profiles??[])
  const directoryIncomplete=(available?.length??0)>1000||(members?.length??0)>1000||eligibleIds.length>200
- const taskIds=rows.map(row=>row.id)
+ const taskIds=error?[]:rows.map(row=>row.id)
  const {data:assignments,error:assignmentError}=taskIds.length?await db.from("task_assignments").select("id,task_id,user_id,status,confirmed_at").in("task_id",taskIds).limit(1001):{data:[],error:null}
  const assignmentOverflow=(assignments?.length??0)>1000
  const assignedByTask=new Map<string,typeof assignments>()
@@ -143,12 +148,13 @@ export default async function AdminEventTasks({searchParams}:{searchParams:Promi
  const assignmentNamesIncomplete=assignmentUsers.length>1000
  const href=(p:number)=>eventTasksHref(office,p,event??undefined)
  const [assignLabel,allAssigned]=assignmentChoiceCopy[locale]
+ const retryWorkspace=<a href={href(page)} className="inline-flex rounded-lg border px-3 py-2">{eventScopeCopy[locale][2]}</a>
  const canAssign=!assignmentError&&!assignmentOverflow&&!assignedProfilesError&&!assignmentNamesIncomplete&&
   !directoryIncomplete&&!availabilityError&&!membersError&&!profilesError&&!upcomingError&&eligible.length>0
- return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-32 md:p-8">{!office&&<Link prefetch={false} href="/tasks" className="text-sm text-violet-400">← {t.back}</Link>}<header className="space-y-2"><h1 className="text-2xl font-bold">{t.title}</h1><p className="text-sm text-muted-foreground">{office?officeIntro[locale]:t.intro}</p></header><form method="get" className="flex flex-wrap items-end gap-2">{office&&<input type="hidden" name="view" value={officeEventTasksView}/>}<label className="grid gap-1 text-sm">{t.event}<select name="event" defaultValue={event??""} disabled={Boolean(eventsError)} className="rounded-lg border bg-background p-2"><option value="">{t.all}</option>{(events??[]).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><button type="submit" className="rounded-lg border px-4 py-2">{t.filter}</button><Link prefetch={false} href={eventTasksHref(office)} className="rounded-lg border px-4 py-2">{t.clear}</Link></form>{eventsError&&<p role="alert">{t.eventError}</p>}<section className="rounded-xl border bg-card p-4"><h2 className="mb-3 font-semibold">{t.create}</h2>{upcomingError||availabilityError||membersError||profilesError||directoryIncomplete?<p role="alert">{t.directoryError}</p>:!selectedEvent||!eligible.length?<p>{t.unavailable}</p>:<TaskCreateForm createAction={createTask} locale={locale} className="grid gap-3" submitLabel={t.create} submitClassName="rounded-lg border border-violet-500 p-3 font-semibold"><label className="grid gap-1 text-sm">{t.event}<input type="hidden" name="event_id" value={selectedEvent}/><span className="rounded-lg border p-2">{eventNames.get(selectedEvent)??selectedEvent}</span></label><label className="grid gap-1 text-sm">{t.member}<span className="text-xs text-muted-foreground">{t.selectMember}</span><select name="user_id" required multiple size={Math.min(8,Math.max(3,eligible.length))} className="rounded-lg border bg-background p-2">{eligible.map(row=><option key={row.id} value={row.id}>{row.full_name||row.id}</option>)}</select></label><label className="grid gap-1 text-sm">{t.name}<input name="title" required maxLength={200} className="rounded-lg border bg-background p-2"/></label><label className="grid gap-1 text-sm">{t.description}<textarea name="description" maxLength={4000} className="rounded-lg border bg-background p-2"/></label></TaskCreateForm>}</section>{!office&&<Link prefetch={false} href="/tasks" className="inline-flex rounded-xl border border-violet-500/50 px-4 py-3 font-semibold text-violet-400">{t.tasks}</Link>}{error?<p role="alert">{t.error}</p>:rows.length?<ul className="space-y-3">{rows.map(task=>{
+ return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-32 md:p-8">{!office&&<Link prefetch={false} href="/tasks" className="text-sm text-violet-400">← {t.back}</Link>}<header className="space-y-2"><h1 className="text-2xl font-bold">{t.title}</h1><p className="text-sm text-muted-foreground">{office?officeIntro[locale]:t.intro}</p></header><form method="get" className="flex flex-wrap items-end gap-2">{office&&<input type="hidden" name="view" value={officeEventTasksView}/>}<label className="grid gap-1 text-sm">{t.event}<select name="event" defaultValue={event??""} disabled={Boolean(eventsError)} className="rounded-lg border bg-background p-2"><option value="">{t.all}</option>{(events??[]).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><button type="submit" disabled={Boolean(eventsError)} className="rounded-lg border px-4 py-2">{t.filter}</button><Link prefetch={false} href={eventTasksHref(office)} className="rounded-lg border px-4 py-2">{t.clear}</Link></form>{eventsError&&<div><p role="alert">{t.eventError}</p>{retryWorkspace}</div>}<section className="rounded-xl border bg-card p-4"><h2 className="mb-3 font-semibold">{t.create}</h2>{upcomingError||availabilityError||membersError||profilesError||directoryIncomplete?<p role="alert">{t.directoryError}</p>:!selectedEvent||!eligible.length?<p>{t.unavailable}</p>:<TaskCreateForm createAction={createTask} locale={locale} className="grid gap-3" submitLabel={t.create} submitClassName="rounded-lg border border-violet-500 p-3 font-semibold"><label className="grid gap-1 text-sm">{t.event}<input type="hidden" name="event_id" value={selectedEvent}/><span className="rounded-lg border p-2">{eventNames.get(selectedEvent)??selectedEvent}</span></label><label className="grid gap-1 text-sm">{t.member}<span className="text-xs text-muted-foreground">{t.selectMember}</span><select name="user_id" required multiple size={Math.min(8,Math.max(3,eligible.length))} className="rounded-lg border bg-background p-2">{eligible.map(row=><option key={row.id} value={row.id}>{row.full_name||row.id}</option>)}</select></label><label className="grid gap-1 text-sm">{t.name}<input name="title" required maxLength={200} className="rounded-lg border bg-background p-2"/></label><label className="grid gap-1 text-sm">{t.description}<textarea name="description" maxLength={4000} className="rounded-lg border bg-background p-2"/></label></TaskCreateForm>}</section>{!office&&<Link prefetch={false} href="/tasks" className="inline-flex rounded-xl border border-violet-500/50 px-4 py-3 font-semibold text-violet-400">{t.tasks}</Link>}{error?<div><p role="alert">{t.error}</p>{!eventsError&&retryWorkspace}</div>:rows.length?<ul className="space-y-3">{rows.map(task=>{
  const assigned=assignedByTask.get(task.id)??[]
  const assignedIds=new Set(assigned.map(item=>item.user_id))
  const remaining=eligible.filter(person=>!assignedIds.has(person.id))
  return <li key={task.id} className="rounded-xl border bg-card p-4"><p className="font-semibold">{task.title}</p><p className="text-xs text-muted-foreground">{t.event}: {eventNames.get(task.event_id)??task.event_id}</p>{task.description&&<p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{task.description}</p>}<details className="mt-3 rounded-lg border p-3"><summary className="cursor-pointer text-sm font-semibold">{t.edit}</summary><TaskCreateForm createAction={editEventTask} locale={locale} className="mt-3 grid gap-2" submitLabel={t.save} submitClassName="rounded border p-2" keepValues><input type="hidden" name="task_id" value={task.id}/><label className="grid gap-1 text-sm">{t.name}<input name="title" defaultValue={task.title} required maxLength={200} className="rounded border bg-background p-2"/></label><label className="grid gap-1 text-sm">{t.description}<textarea name="description" defaultValue={task.description??""} maxLength={4000} className="rounded border bg-background p-2"/></label></TaskCreateForm></details><div className="mt-3 space-y-2"><h3 className="text-sm font-semibold">{t.assigned}</h3>{!assignmentError&&!assignmentOverflow&&<p className="text-xs text-muted-foreground">{t.progress}: {assigned.filter(item=>item.status==="COMPLETED").length}/{assigned.length}</p>}{assignmentError||assignmentOverflow||assignedProfilesError||assignmentNamesIncomplete?<p role="alert">{t.assignmentError}</p>:<>{assigned.map(item=><TaskCreateForm key={item.id} createAction={updateAssignment} locale={locale} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2" submitLabel={t.remove} submitClassName="rounded border px-2 py-1 text-xs"><span className="text-xs">{assignedNames.get(item.user_id)||item.user_id} · {t.status}: {item.status}{item.status==="COMPLETED"&&item.confirmed_at?` · ${t.confirmed}: ${new Date(item.confirmed_at).toLocaleString(locale)}`:""}</span><input type="hidden" name="operation" value="remove"/><input type="hidden" name="assignment_id" value={item.id}/></TaskCreateForm>)}{selectedEvent===task.event_id&&canAssign&&(remaining.length?<TaskCreateForm createAction={updateAssignment} locale={locale} className="flex flex-wrap gap-2" submitLabel={t.assign} submitClassName="rounded-lg border px-3 py-2 text-sm"><input type="hidden" name="task_id" value={task.id}/><select name="user_id" aria-label={assignLabel} required defaultValue="" className="min-w-0 flex-1 rounded-lg border bg-background p-2 text-sm"><option value="" disabled>{assignLabel}</option>{remaining.map(person=><option key={person.id} value={person.id}>{person.full_name||person.id}</option>)}</select></TaskCreateForm>:<p className="text-sm text-muted-foreground">{allAssigned}</p>)}</>}</div></li>
- })}</ul>:<p className="rounded-xl border p-4">{t.empty}</p>}<nav className="flex justify-between">{page>1?<Link prefetch={false} href={href(page-1)} className="rounded-lg border px-3 py-2">{t.previous}</Link>:<span/>}{(data?.length??0)>30&&<Link prefetch={false} href={href(page+1)} className="rounded-lg border px-3 py-2">{t.next}</Link>}</nav></main>
+ })}</ul>:<p className="rounded-xl border p-4">{t.empty}</p>}<nav className="flex justify-between">{page>1?<Link prefetch={false} href={href(page-1)} className="rounded-lg border px-3 py-2">{t.previous}</Link>:<span/>}{!error&&(data?.length??0)>30&&<Link prefetch={false} href={href(page+1)} className="rounded-lg border px-3 py-2">{t.next}</Link>}</nav></main>
 }

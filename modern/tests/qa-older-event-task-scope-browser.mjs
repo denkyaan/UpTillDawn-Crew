@@ -24,6 +24,7 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
  root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:'older-event-task-pagination',
  tracked:['app/(app)/admin/management/event-tasks/page.tsx','lib/event-tasks-workspace.ts'],
 }):null
+const errors={nl:['Filter','Evenementen konden niet geladen worden.','Taken konden niet geladen worden.'],fr:['Filtrer','Chargement des événements impossible.','Chargement des tâches impossible.'],en:['Filter','Unable to load events.','Unable to load tasks.'],de:['Filtern','Events konnten nicht geladen werden.','Aufgaben konnten nicht geladen werden.']}
 const lookupCopy={
  nl:['Het gekozen evenement kon niet worden gecontroleerd.','Opnieuw proberen'],
  fr:['Impossible de vérifier l’événement sélectionné.','Réessayer'],
@@ -50,7 +51,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let unavailable=false,taskReads=0,writes=0,allAssigned=true
+    let unavailable=false,taskReads=0,writes=0,allAssigned=true,catalogOffline=false,tasksOffline=false
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -67,10 +68,12 @@ try{
        assert.equal(method,'GET')
        if(unavailable)return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
        json=[{id:oldEvent,name:'Selected legacy fixture'}]
-      }else json=Array.from({length:200},(_,i)=>({id:'other-'+i,name:'Fixture newer event '+i}))
+      }else if(catalogOffline)return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
+      else json=Array.from({length:200},(_,i)=>({id:'other-'+i,name:'Fixture newer event '+i}))
      }
      if(key==='tasks'&&loc.searchParams.get('select')?.includes('title,description,event_id,created_at')){
       taskReads++
+      if(tasksOffline)return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
       const scoped=loc.searchParams.getAll('event_id').includes('eq.'+oldEvent)
       const offset=Number(loc.searchParams.get('offset')||0)
       const rows=Array.from({length:31},(_,i)=>({id:i===0?taskId:'fixture-task-'+i,title:scoped?'Fixture scoped task '+i:'Fixture unrelated task '+i,description:'Fixture only',event_id:oldEvent}))
@@ -126,6 +129,26 @@ try{
      assert.equal(taskReads,0)
      assert.doesNotMatch(await page.locator('main').last().textContent(),/PRIVATE/)
      unavailable=false
+     await touch(page.getByRole('link',{name:retry,exact:true}))
+     await page.getByText('Fixture scoped task 30',{exact:true}).waitFor()
+     assert.equal(page.url(),nextUrl.href)
+     const [filter,catalogError,tasksError]=errors[locale]
+     catalogOffline=true
+     await page.reload()
+     await page.getByText(catalogError,{exact:true}).waitFor()
+     await page.getByText('Fixture scoped task 30',{exact:true}).waitFor()
+     assert.equal(await page.getByRole('button',{name:filter,exact:true}).isDisabled(),true)
+     assert.equal(await page.locator('select[name=event]').inputValue(),oldEvent)
+     catalogOffline=false
+     await touch(page.getByRole('link',{name:retry,exact:true}))
+     await page.getByText('Fixture scoped task 30',{exact:true}).waitFor()
+     assert.equal(await page.getByRole('button',{name:filter,exact:true}).isEnabled(),true)
+     assert.equal(page.url(),nextUrl.href)
+     tasksOffline=true
+     await page.reload()
+     await page.getByText(tasksError,{exact:true}).waitFor()
+     assert.equal(await page.getByText('Fixture scoped task 30',{exact:true}).count(),0)
+     tasksOffline=false
      await touch(page.getByRole('link',{name:retry,exact:true}))
      await page.getByText('Fixture scoped task 30',{exact:true}).waitFor()
      assert.equal(page.url(),nextUrl.href)
