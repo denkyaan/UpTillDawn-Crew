@@ -946,3 +946,77 @@ test('closing the native signing status dialog drops a late ledger read without 
  assert.equal(transport.mock.callCount(),0)
  assert.deepEqual(f.fixtureErrors,[])
 })
+
+test('native agreement snapshot rejects a definitive save refusal separately from an unverified new version',async()=>{
+ const context=row(bookingTable,{id:booking,event_id:event},[['id',booking],['event_id',event]])
+ const prior=row(versions,{booking_id:booking,version_number:2},[['booking_id',booking]])
+ const workspace=eventArtistWorkspacePath(event,{view:'agreement',bookingId:booking})
+ for(const [reply,expected,unknown] of [
+  [{data:null,error:{code:'23505'}},null,false],
+  [{data:null,error:{code:'23514'}},null,false],
+  [{data:null,error:{code:'PGRST000'}},null,true],
+  [{data:artifact},null,true],
+  [{data:{...artifact,id:''},error:null},null,true],
+  [{data:{...artifact,booking_id:other},error:null},null,true],
+  [{data:{...artifact,version_number:'3'},error:null},null,true],
+  [()=>{throw new Error('Temporary fixture snapshot write interruption')},null,true],
+  [{data:artifact,error:null},workspace,false],
+ ]){
+  const steps=[context,inEvent,availableAgency,scheduledEvent,prior,
+   {...row(versions,null),resolve:()=>typeof reply==='function'?reply():reply}]
+  const f=fixture(steps)
+  await execute('Main','snapshotAgreement',f,form({admin_artist_event:event}),expected,unknown)
+  assert.equal(f.seen.length,1)
+  assert.equal(f.queries(),steps.length)
+  const [method,table,{booking_id,version_number,snapshot}]=f.seen[0]
+  assert.deepEqual([method,table,booking_id,version_number],['insert',versions,booking,3])
+  assert.deepEqual([snapshot.agency_email,snapshot.event_name,snapshot.fee_amount],[recipient,'Fixture event',0])
+ }
+})
+
+test('native version preparation refuses expired approval information, unavailable dossier reads or changed recipient before creating a local draft',async()=>{
+ const head=row(versions,approved),trusted=row(versions,approved)
+ const valid=[head,trusted,row(bookingTable,bookingRow),availableAgency,row(requests,preparation)]
+ for(const [steps,patch] of [
+  [[],{recipient_email:' '}],[[],{recipient_email:'not a mailbox'}],
+  [[row(versions,{...approved,version_number:0})],{}],
+  [[row(versions,{...approved,approved_at:null})],{}],
+  [[head,row(versions,{...approved,approved_at:'2026-03-02T11:01:00Z'})],{}],
+  [[head,{...trusted,error:{code:'PGRST000'}}],{}],
+  [[head,trusted,row(bookingTable,{...bookingRow,status:'cancelled'})],{}],
+  [[head,trusted,row(bookingTable,{...bookingRow,agency_contact_id:null})],{}],
+  [[head,trusted,{...row(bookingTable,bookingRow),error:{code:'PGRST000'}}],{}],
+  [[...valid.slice(0,3),row(counterparty,{id:agency,email:null})],{}],
+  [[...valid.slice(0,3),row(counterparty,{id:agency,email:'old-contact@agency.example.invalid'})],{}],
+ ]){
+  const f=fixture(steps)
+  await execute('Main','prepareSignature',f,form(patch))
+  assert.equal(f.queries(),steps.length)
+  assert.deepEqual(f.seen,[])
+ }
+ const ready=fixture(valid)
+ await execute('Main','prepareSignature',ready,form({recipient_email:'  '+recipient.toUpperCase()+' '}),redirect)
+ assert.deepEqual(ready.seen,[['insert',requests,{agreement_version_id:version,recipient_email:recipient}]])
+})
+
+test('closing a native snapshot during its latest revision lookup prevents a late metadata write',async()=>{
+ const view=new AbortController(),started=Promise.withResolvers(),pending=Promise.withResolvers()
+ const f=fixture([row(bookingTable,bookingRow),availableAgency,scheduledEvent,
+  {...row(versions,null),resolve:signal=>{started.resolve(signal);return pending.promise}}])
+ const selected=source+'#snapshotAgreement'
+ const wire=new FormData()
+ wire.set('_id',selected)
+ wire.set('_args',JSON.stringify(encode([form()],wire)))
+ const result=finalAgreementsResponse(new Request(endpoint,{method:'POST',headers:{origin:'https://fixture.invalid'},body:wire,signal:view.signal}),f.db,selected)
+ const inFlight=await started.promise
+ assert.equal(inFlight.aborted,false)
+ view.abort()
+ try{
+  const response=await result
+  assert.equal(response.status,503)
+  assert.equal((await response.json()).code,'agreement_snapshot_unavailable')
+  assert.equal(inFlight.aborted,true)
+ }finally{pending.resolve(response({booking_id:booking,version_number:2}))}
+ await new Promise(setImmediate)
+ assert.deepEqual(f.seen,[])
+})

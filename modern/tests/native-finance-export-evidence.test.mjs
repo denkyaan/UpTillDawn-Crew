@@ -187,3 +187,39 @@ test('multiple credits are exact, and an unapproved credit cannot reduce the bal
  const row=(await response.text()).trim().split(/\r?\n/).at(-1)
  assert.match(row,/"20\.00";"7\.50";"3\.50";"9\.00";"0\.00";"no_due_date";""$/)
 })
+
+test('finance export preserves exact invoice aging cutoffs and distinguishes reconciliation problems from balances',async t=>{
+ const today=new Date('2026-03-15T12:00:00Z')
+ t.mock.timers.enable({apis:['Date'],now:today})
+ const due=days=>new Date(today.getTime()-days*86400000).toISOString().slice(0,10)
+ const variants=[
+  ['due-today',due(0),'issued',null,'not_due','', '20.00','0.00'],
+  ['due-tomorrow',due(-1),'issued',null,'not_due','', '20.00','0.00'],
+  ['past-1',due(1),'issued',null,'overdue_1_30','', '20.00','0.00'],
+  ['past-30',due(30),'issued',null,'overdue_1_30','', '20.00','0.00'],
+  ['past-31',due(31),'issued',null,'overdue_31_60','', '20.00','0.00'],
+  ['past-60',due(60),'issued',null,'overdue_31_60','', '20.00','0.00'],
+  ['past-61',due(61),'issued',null,'overdue_61_plus','', '20.00','0.00'],
+  ['missing-date',null,'issued',null,'no_due_date','', '20.00','0.00'],
+  ['old-invalid-date','2026-02-29','issued',null,'no_due_date','', '20.00','0.00'],
+  ['approved-fully-settled',due(2),'approved','20.00','settled','settled_but_not_marked_paid','0.00','0.00'],
+  ['open-balance-marked-paid',due(62),'paid','19.99','overdue_61_plus','marked_paid_with_balance','0.01','0.00'],
+  ['one-cent-overpayment',due(2),'paid','20.01','settled','overpayment','0.00','0.01'],
+  ['void-settlement',due(1),'void','1.00','needs_review','void_document_has_settlement','19.00','0.00'],
+  ['draft-settlement',due(1),'draft','1.00','needs_review','unapproved_document_has_settlement','19.00','0.00'],
+ ]
+ const ids=variants.map((_,i)=>String(i).padStart(4,'0'))
+ const docs=variants.map(([name,due_date,status],i)=>({...invoice,id:ids[i],document_number:name,due_date,status}))
+ const pay=variants.flatMap((row,i)=>row[3]?[{id:'p'+ids[i],document_id:ids[i],amount:row[3]}]:[])
+ const f=database({docs:()=>result(docs),pay:()=>result(pay)})
+ const res=await nativeFinanceExportResponse(f.db,signed)
+ assert.equal(res.status,200)
+ assert.equal(res.headers.get('cache-control'),'private, no-store')
+ const lines=(await res.text()).trimEnd().split('\r\n')
+ assert.equal(lines.length,variants.length+1)
+ for(const [i,[name,,,,aging,issue,outstanding,overpayment]] of variants.entries()){
+  assert.ok(lines[i+1].startsWith('"'+ids[i]+'";"'+name+'";'))
+  assert.ok(lines[i+1].endsWith(';"'+outstanding+'";"'+overpayment+'";"'+aging+'";"'+issue+'"'),lines[i+1])
+ }
+ assert.deepEqual(f.calls,[[docTable,0,499],[paymentTable,0,499]])
+})

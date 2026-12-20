@@ -15,7 +15,7 @@ const named={
 const source=new URL('../app/(app)/notifications/page.tsx',import.meta.url)
 const root=new URL('../',import.meta.url)
 const fixtureSource=id=>{
- if(id==='crew-server')return 'export const createClient=async()=>globalThis.__inboxSession.db'
+ if(id==='crew-server')return 'export const createClient=async()=>globalThis.__inboxSession.open?.()??globalThis.__inboxSession.db'
  if(id==='server-locale')return 'export const requestUiLocale=async()=>globalThis.__inboxSession.locale'
  if(id==='uptilldawn')return 'export function markNotificationRead(){};export function markAllNotificationsRead(){};'
  if(id==='link')return 'import {createElement} from "react";export default function Link({prefetch,...props}){return createElement("a",props)}'
@@ -200,5 +200,38 @@ test('inbox bounds a dropped list request and translates the real date in each l
   const html=renderToStaticMarkup(await Page({}))
   assert.ok(html.includes(escaped(new Date(instant).toLocaleString(format))))
   assert.match(html,/href="\/notifications" data-open="yes"/)
+ }
+})
+
+test('inbox keeps localized in-place recovery if the data client fails to initialize or gives an incomplete reply',async t=>{
+ const never=()=>assert.fail('an unconfirmed session cannot read an inbox or its badge')
+ const db={auth:{getUser:async()=>({data:null,error:null})},from:never,rpc:never}
+ t.after(()=>delete globalThis.__inboxSession)
+ for(const [locale,copy] of Object.entries(hrefs)){
+  for(const mode of ['unavailable client','incomplete session']){
+   globalThis.__inboxSession={locale,db,...(mode==='unavailable client'?{open:async()=>{throw new Error('fixture start unavailable')}}:{})}
+   const markup=renderToStaticMarkup(await Page({searchParams:Promise.resolve({scope:'administration',page:'2',view:'all'})}))
+   assert.match(markup,/role="alert"/,mode)
+   assert.match(markup,/<a href=""/,mode)
+   assert.ok(markup.includes(copy),locale)
+   assert.doesNotMatch(markup,/data-open|data-badge|fixture start unavailable|<form/,mode)
+  }
+ }
+})
+
+test('inbox returns retry on stalled client initialization and ignores the late client completely',async t=>{
+ const fixtureReady=Promise.withResolvers(),clientReply=Promise.withResolvers()
+ const never=()=>assert.fail('a late client cannot begin any authentication or inquiry')
+ globalThis.__inboxSession={locale:'nl',open:()=>{fixtureReady.resolve();return clientReply.promise}}
+ t.after(()=>delete globalThis.__inboxSession)
+ t.mock.timers.enable({apis:['setTimeout']})
+ const opened=Page({searchParams:Promise.resolve({scope:'promotion',view:'all'})})
+ try{
+  await fixtureReady.promise
+  t.mock.timers.tick(3400)
+  assert.match(renderToStaticMarkup(await opened),/Opnieuw proberen/)
+ }finally{
+  clientReply.resolve({auth:{getUser:never},from:never,rpc:never})
+  await new Promise(setImmediate)
  }
 })
