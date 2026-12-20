@@ -31,9 +31,9 @@ function input(values={}){
   data.set(key,value)
  return data
 }
-async function fixture(t,{detail={data:null,error:null},read={data:saved,error:null},created=task,createError=null,cleanup={data:{id:task},error:null},shiftData=shiftRow,approved=true,
+async function fixture(t,{detail={data:null,error:null},read={data:saved,error:null},created=task,createError=null,cleanup={data:{id:task},error:null},shiftData=shiftRow,approved=true, shiftRead,
  geocode=()=>{throw Error('unexpected provider')},route=()=>{throw Error('unexpected provider')}}={}){
- const calls=[],effects=[]
+ const calls=[],effects=[],shiftTransport={}
  globalThis.driverTripOriginalFixture={effects,geocode,route,db:{
   auth:{getUser:async()=>({data:{user:{id:driver}},error:null})},
   rpc:async(name,args)=>{
@@ -51,9 +51,9 @@ async function fixture(t,{detail={data:null,error:null},read={data:saved,error:n
    const query={
     select:()=>query,
     eq:(column,value)=>{calls.push([table==="tasks"?"delete":table,column,value]);return query},
-    single:async()=>{assert.equal(table,'shifts');return {data:shiftData,error:null}},
-    retry:value=>{assert.equal(value,false);return query},
-    abortSignal:signal=>{assert.equal(signal.aborted,false);return query},
+    single:async()=>{assert.equal(table,'shifts');return shiftRead?shiftRead(shiftTransport):{data:shiftData,error:null}},
+    retry:value=>{assert.equal(value,false);if(table==='shifts')shiftTransport.retry=value;return query},
+    abortSignal:signal=>{assert.equal(signal.aborted,false);if(table==='shifts')shiftTransport.signal=signal;return query},
     maybeSingle:async()=>{
      if(table==='tasks'){
       if(cleanup instanceof Error)throw cleanup
@@ -167,6 +167,51 @@ test('original trip with an interrupted task creation does not retry, clean up o
   await assert.rejects(createDriverTransportTask(input()),/Opslag niet bevestigd/)
   assert.equal(f.calls.filter(([kind])=>kind==='upt_create_assigned_task').length,1)
   assert.ok(!f.calls.some(([kind])=>kind==='upt_set_driver_task_details'||kind==='delete'))
+  assert.deepEqual(f.effects,[])
+ }
+})
+
+test('original trip stops at the shift-read deadline without geocoding or writing after a late lookup',async t=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers()
+ let providers=0
+ const f=await fixture(t,{shiftRead:transport=>{started.resolve(transport);return release.promise},
+  geocode:()=>{providers++;return null}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ const saving=createDriverTransportTask(input({use_online_route:'on'}))
+ const transport=await started.promise
+ try{
+  assert.equal(transport.retry,false)
+  t.mock.timers.tick(3500)
+  await assert.rejects(saving,/Driver-shift tijdelijk niet beschikbaar/)
+  assert.equal(transport.signal?.aborted,true)
+ }finally{
+  release.resolve({data:null,error:null})
+  await saving.catch(()=>{})
+  t.mock.timers.reset()
+ }
+ assert.equal(providers,0)
+ assert.deepEqual(f.calls,[['shifts','id',shift]])
+ assert.deepEqual(f.effects,[])
+})
+
+test('original trip rejects invalid time, route and workspace combinations without issuing a task',async t=>{
+ for(const [changes,row,expected,needsRead] of [
+  [{scheduled_at:'2034-02-31T19:45'},shiftRow,undefined,false],
+  [{scheduled_at:'2034-03-26T02:25'},shiftRow,undefined,false],
+  [{manual_travel_minutes:'0'},shiftRow,/geldige handmatige/,true],
+  [{manual_travel_minutes:'1441'},shiftRow,/toegestane grenzen/,true],
+  [{manual_route_km:'2000.01'},shiftRow,/toegestane grenzen/,true],
+  [{manual_route_km:'0.00'},shiftRow,/toegestane grenzen/,true],
+  [{manual_route_km:'1e2'},shiftRow,/geldige handmatige/,true],
+  [{},null,/Driver-shift is niet beschikbaar/,true],
+  [{},{...shiftRow,status:'cancelled'},/Driver-shift is niet beschikbaar/,true],
+  [{},{...shiftRow,workplaces:{name:'Bar'}},/alleen aan een Driver-shift/,true],
+  [{},{...shiftRow,workplaces:null},/alleen aan een Driver-shift/,true],
+  [{},{...shiftRow,events:null},/Evenement niet gevonden/,true],
+ ]){
+  const f=await fixture(t,{shiftData:row})
+  await assert.rejects(createDriverTransportTask(input(changes)),expected)
+  assert.deepEqual(f.calls,needsRead?[['shifts','id',shift]]:[])
   assert.deepEqual(f.effects,[])
  }
 })

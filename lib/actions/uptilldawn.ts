@@ -1251,9 +1251,11 @@ export async function createDriverTransportTask(fd:FormData){
  const passengerPhone=text.parse(fd.get('passenger_phone'))
  const address=z.string().trim().min(1).max(500).parse(fd.get("address"))
  const scheduledAt=parseBrusselsRosterTime(String(fd.get('scheduled_at')||''))
- const {data:shift,error:shiftError}=await s.from('shifts')
+ const selectedShift=await withRequestDeadline(3500,signal=>s.from('shifts')
   .select('id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)')
-  .eq('id',shiftId).single()
+  .eq('id',shiftId).retry(false).abortSignal(signal).single()).catch(()=>null)
+ if(!selectedShift)throw new Error('Driver-shift tijdelijk niet beschikbaar. Probeer opnieuw.')
+ const {data:shift,error:shiftError}=selectedShift
  check(shiftError)
  if(!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==='cancelled')throw new Error('Driver-shift is niet beschikbaar.')
  const workplace=shift.workplaces

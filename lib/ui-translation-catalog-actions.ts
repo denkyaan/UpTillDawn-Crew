@@ -257,6 +257,7 @@ const ROWS:Record<string,Row>={
   'Geef geldige evenementuren.':{fr:'Indiquez des heures d’événement valides.',en:'Enter valid event times.',de:'Gib gültige Veranstaltungszeiten ein.'},
   'Geef een geldig tijdstip.':{fr:'Indiquez une heure valide.',en:'Enter a valid time.',de:'Gib einen gültigen Zeitpunkt ein.'},
   'Driver-shift is niet beschikbaar.':{fr:'Le service chauffeur n’est pas disponible.',en:'The Driver shift is not available.',de:'Die Fahrer-Schicht ist nicht verfügbar.'},
+  'Driver-shift tijdelijk niet beschikbaar. Probeer opnieuw.':{fr:'Le service chauffeur est temporairement indisponible. Réessayez.',en:'The driver shift is temporarily unavailable. Try again.',de:'Die Fahrer-Schicht ist vorübergehend nicht verfügbar. Versuche es erneut.'},
   'Deze rit kan alleen aan een Driver-shift worden gekoppeld.':{fr:'Ce trajet ne peut être lié qu’à un service chauffeur.',en:'This trip can only be linked to a Driver shift.',de:'Diese Fahrt kann nur einer Fahrer-Schicht zugeordnet werden.'},
   'Evenement niet gevonden.':{fr:'Événement introuvable.',en:'Event not found.',de:'Event nicht gefunden.'},
   'Het evenement heeft geen bruikbaar adres.':{fr:'L’événement n’a pas d’adresse utilisable.',en:'The event has no usable address.',de:'Das Event hat keine verwendbare Adresse.'},

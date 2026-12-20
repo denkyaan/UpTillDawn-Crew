@@ -4001,7 +4001,7 @@
 {"file":"lib/ui-navigation-help.ts","line":31,"kind":"functie","label":"featureHelp","handler":"featureHelp"},
 {"file":"lib/ui-nl.ts","line":43,"kind":"functie","label":"nlStatus","handler":"nlStatus"},
 {"file":"lib/ui-nl.ts","line":49,"kind":"functie","label":"nlRole","handler":"nlRole"},
-{"file":"lib/ui-translation-catalog-actions.ts","line":274,"kind":"functie","label":"translateActionUi","handler":"translateActionUi"},
+{"file":"lib/ui-translation-catalog-actions.ts","line":275,"kind":"functie","label":"translateActionUi","handler":"translateActionUi"},
 {"file":"lib/ui-translation-catalog-app-extra.ts","line":942,"kind":"functie","label":"translateAppExtraUi","handler":"translateAppExtraUi"},
 {"file":"lib/ui-translation-catalog-app.ts","line":189,"kind":"functie","label":"translateAppUi","handler":"translateAppUi"},
 {"file":"lib/ui-translation-catalog-app.ts","line":200,"kind":"functie","label":"translateQaBotName","handler":"translateQaBotName"},
