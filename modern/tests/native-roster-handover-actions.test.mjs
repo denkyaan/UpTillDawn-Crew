@@ -604,3 +604,40 @@ test('Worker roster rejects a mistaken attachment where text or a checkbox was e
   assert.ok(!f.calls.some(([operation])=>operation===rpc),name)
  }
 })
+
+for(const [name,fields,rpc,args,receiptKey] of [
+ ["saveShiftHandover",
+  {event_id:event,workplace_id:workplace,mark_ready:'false',equipment_notes:'  ',notes:' Bring the handover folder '},
+  "upt_save_shift_handover",
+  {p_event:event,p_workplace:workplace,p_incoming:undefined,p_mark_ready:false,p_equipment_notes:undefined,p_notes:'Bring the handover folder'},
+  "saveReceipt"],
+ ["saveShiftHandover",
+  {event_id:event,workplace_id:workplace,incoming_user_id:user,mark_ready:'true',equipment_notes:'x'.repeat(2000),notes:'y'.repeat(4000)},
+  "upt_save_shift_handover",
+  {p_event:event,p_workplace:workplace,p_incoming:user,p_mark_ready:true,p_equipment_notes:'x'.repeat(2000),p_notes:'y'.repeat(4000)},
+  "saveReceipt"],
+ ["acceptShiftHandover",{handover_id:handover},"upt_accept_shift_handover",{p_handover:handover},"acceptReceipt"],
+]){
+ test(`Worker ${name} waits for a verified acknowledgement (${fields.mark_ready??'accept'})`,async()=>{
+  for(const [receipt,expected] of [
+   [{data:receiptKey==="saveReceipt"?handover:null,error:null},200],
+   [{data:'00000000-0000-0000-0000-000000000000',error:null},409],
+   [{error:null},409],
+   [{data:null,error:{code:'23514',message:'fixture internal details'}},422],
+   [{data:null,error:{code:'503',message:'fixture internal details'}},409],
+  ]){
+   const f=fixture({[receiptKey]:receipt})
+   const action=id(name)
+   const response=await nativeRosterActionResponse(post(action,fields,{locale:'fr'}),f.db,action)
+   assert.equal(response.status,expected)
+   const body=await response.json()
+   assert.equal(body.refresh,expected===200?true:undefined)
+   assert.deepEqual(f.calls.filter(([operation])=>operation===rpc),[[rpc,args]])
+   if(expected===409){
+    assert.equal(body.code,'handover_write_unconfirmed')
+    assert.match(body.error,/non confirmée/)
+   }
+   assert.doesNotMatch(JSON.stringify(body),/fixture internal details/)
+  }
+ })
+}

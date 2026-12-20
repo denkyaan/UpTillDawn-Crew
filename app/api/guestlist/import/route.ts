@@ -4,7 +4,7 @@ import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
 import {GuestlistConflictingPeople,GuestlistNameMismatch,GuestlistDuplicateColumn,guestlistEntriesFromMatrix,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from '@/lib/events/guestlist-import-receipt'
-import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
+import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistDelimitedText,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
 import { validateUploadSecurity } from '@/lib/upload-security'
 import {withRequestDeadline} from '@/lib/request-deadline'
@@ -146,7 +146,7 @@ async function parseUpload(file:File,signal:AbortSignal){
   }
 
   if(name.endsWith('.csv')||name.endsWith('.txt')){
-    return guestlistEntriesFromMatrix(parseGuestlistDelimited(await readGuestlistLocal(()=>file.text(),signal)))
+    return guestlistEntriesFromMatrix(parseGuestlistDelimited(await readGuestlistDelimitedText(file,signal)))
   }
 
   const richExtensions=['.pdf','.docx','.xls','.xlsm','.xlsb','.ods','.odt','.numbers','.jpg','.jpeg','.png','.webp']

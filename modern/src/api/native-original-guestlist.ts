@@ -6,7 +6,7 @@ import {normalizeSpreadsheetElementNames} from '../../../lib/spreadsheet-element
 import {inflateRawSync} from "node:zlib"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
-import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
+import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistDelimitedText,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
 import {GuestlistConflictingPeople,GuestlistNameMismatch,GuestlistDuplicateColumn,guestlistEntriesFromMatrix,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../lib/events/guestlist-import-access.ts'
@@ -238,7 +238,7 @@ async function uploadRows(file:File,ai:GuestlistAI|undefined,signal:AbortSignal)
  const ext=file.name.toLowerCase()
  if(file.size>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
  if(ext.endsWith(".xlsx"))return nativeGuestlistXlsx(file,signal)
- if(ext.endsWith(".csv")||ext.endsWith(".txt"))return guestlistEntriesFromMatrix(parseGuestlistDelimited(await readGuestlistLocal(()=>file.text(),signal)))
+ if(ext.endsWith(".csv")||ext.endsWith(".txt"))return guestlistEntriesFromMatrix(parseGuestlistDelimited(await readGuestlistDelimitedText(file,signal)))
  if(richExt.some(extension=>ext.endsWith(extension))){
   if(!ai)throw new GuestlistDocumentUnavailable()
   return withGuestlistDocumentDeadline(deadline=>richDocument(file,ai,deadline),signal)

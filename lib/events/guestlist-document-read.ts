@@ -27,6 +27,13 @@ export async function readGuestlistLocal<T>(read:()=>Promise<T>,parent?:AbortSig
  catch{throw new GuestlistLocalReadUnavailable()}
 }
 
+/** CSV and text use UTF-8 so an undecodable byte cannot change an attendee name. */
+export async function readGuestlistDelimitedText(file:File,signal:AbortSignal){
+ const bytes=await readGuestlistLocal(()=>file.arrayBuffer(),signal)
+ try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes)}
+ catch{throw new Error('Sla het CSV- of tekstbestand op als UTF-8 en probeer opnieuw.')}
+}
+
 export async function withGuestlistDocumentDeadline<T>(
  run:(signal:AbortSignal)=>Promise<T>,signal?:AbortSignal,budget=12_000,
 ):Promise<T>{

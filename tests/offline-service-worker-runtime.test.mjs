@@ -173,3 +173,19 @@ test('a notification click with no usable tab opens the requested page instead o
  await dispatch('notificationclick',{notification:{data:{url:'/tasks'},close:()=>{}}}).pending
  assert.deepEqual(history,[['window',target]])
 })
+
+test('automatic notification renewals remain unconfirmed for a placeholder subscription receipt',async()=>{
+ const {dispatch,history,setNetwork,setWindows}=fixture()
+ const write=[]
+ setWindows([{url:origin,postMessage:message=>history.push(['refresh',message.type])}])
+ setNetwork(async(path,options)=>{
+  if(path==='/api/push/config')return Response.json({publicKey:'AQ'})
+  assert.equal(path,'/api/push/subscription')
+  assert.equal(options.method,'POST')
+  write.push(path)
+  return Response.json({ok:true,id:'00000000-0000-0000-0000-000000000000'})
+ })
+ await dispatch('pushsubscriptionchange').pending
+ assert.deepEqual(write,['/api/push/subscription'])
+ assert.deepEqual(history,[['refresh','UPT_PUSH_REFRESH']])
+})

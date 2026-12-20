@@ -148,6 +148,31 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
    name:'Fictieve gast',type:'guest',spots:'2',notes:'Geen echte gastgegevens',drinks:'',hospitality_notes:'',
   }]}])
   expectedFileName='guestlist-test.csv';expectedMime='text/csv';validated=false
+  const accented='Naam;Plaatsen;Notitie\nCafé Fixture;2;Après le concert'
+  const windows1252=Uint8Array.from(accented,c=>c.charCodeAt(0))
+  const preEncodingWrites=writes.length
+  for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+   for(const [fileName,media] of [['fictitious-people.csv','text/csv'],['fictitious-people.txt','text/plain']]){
+    expectedFileName=fileName;expectedMime=media
+    const before=writes.length
+    {
+     const result=await submit(request(windows1252))
+     assert.equal(writes.length,before,label+' must not save names corrupted by decoding')
+     assert.equal(result.status,400,label)
+     assert.deepEqual(await result.json(),{error:'Sla het CSV- of tekstbestand op als UTF-8 en probeer opnieuw.'},label)
+    }
+    for(const input of [accented,'\uFEFF'+accented]){
+     const result=await submit(request(input))
+     assert.equal(result.status,200,label)
+     assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:fileName,p_entries:[{
+      name:'Café Fixture',type:'guest',spots:'2',notes:'Après le concert',drinks:'',hospitality_notes:'',
+     }]},label)
+    }
+    assert.equal(writes.length,before+2,label)
+   }
+  }
+  writes.splice(preEncodingWrites)
+  expectedFileName='guestlist-test.csv';expectedMime='text/csv';validated=false
   const csv=await POST(request('Naam;Plaatsen;Notitie\r\n"Fictieve gast; Duo";2;"eerste\r\ntweede regel"'))
   assert.equal(csv.status,200)
   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[{
@@ -402,7 +427,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   // must never result in a write once the operator left the screen.
   const scan=globalThis.__guestlistSpreadsheetScan
   for(const [fixtureFile,fixtureMime,method,data,answer] of [
-   ['fixture.csv','text/csv','text','Naam,Type,Plaatsen\nTest gast,gast,1','Naam,Type,Plaatsen\nTest gast,gast,1'],
+   ['fixture.csv','text/csv','arrayBuffer','Naam,Type,Plaatsen\nTest gast,gast,1',new TextEncoder().encode('Naam,Type,Plaatsen\nTest gast,gast,1').buffer],
    [fileName,mime,'arrayBuffer',bytes,Uint8Array.from(bytes).buffer],
   ]){
    expectedFileName=fixtureFile;expectedMime=fixtureMime
