@@ -31,13 +31,16 @@ function decodedXml(value:string){
 }
 function textNodes(xml:string){
  const result:string[]=[]
- const pattern=/<(?:w:t|a:t|t)\b[^>]*>([\s\S]*?)<\/(?:w:t|a:t|t)>/g
- for(const match of xml.matchAll(pattern))result.push(decodedXml(match[1]))
+ const pattern=/<(w:t|a:t|t)\b[^>]*?(?:\/>|>([\s\S]*?)<\/\1>)/g
+ for(const match of xml.matchAll(pattern)){
+  if(match[2]!==undefined)result.push(decodedXml(match[2]))
+ }
  return result.join("")
 }
 function documentLines(xml:string){
- const paragraphs=xml.match(/<(?:w:p|a:p)\b[^>]*>[\s\S]*?<\/(?:w:p|a:p)>/g)
- return (paragraphs||[xml]).map(textNodes).filter(value=>value.trim()).join("\n")
+ const paragraphs=[...xml.matchAll(/<(w:p|a:p)\b[^>]*?(?:\/>|>([\s\S]*?)<\/\1>)/g)]
+ const content=paragraphs.length?paragraphs.map(match=>match[2]??""):[xml]
+ return content.map(textNodes).filter(value=>value.trim()).join("\n")
 }
 function spreadsheetLines(xml:string,strings:string[]){
  const rows=xml.match(/<row\b[^>]*>[\s\S]*?<\/row>/g)||[]

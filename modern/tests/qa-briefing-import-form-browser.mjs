@@ -47,6 +47,8 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
 const docx={name:'images.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
  buffer:makeZip([['word/document.xml','<w:p><w:r><w:t>Office title</w:t></w:r></w:p>'],
   ...Array.from({length:5},(_,i)=>['word/media/embedded-'+i+'.png',png])])}
+const wordBlankRuns={name:'crew-blank-runs.docx',mimeType:'application/octet-stream',
+ buffer:makeZip([['word/document.xml','<w:document><w:p/><w:p><w:t/><w:t>Instructions for the crew</w:t></w:p><w:p><w:t>Bring </w:t><w:t/><w:t>the radio.</w:t></w:p></w:document>']])}
 const imageOnly={name:'slides.pptx',mimeType:'application/octet-stream',
  buffer:await readFile(new URL('./fixtures/briefing-one-slide.pptx',import.meta.url))}
 const imageOnlyCopy={
@@ -304,9 +306,14 @@ try{
    assert.equal(await input.evaluate(control=>control.files[0]?.type),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
    await (mobile?saveWhileReading.tap():saveWhileReading.click())
    assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),['Opening checklist | Collect crew passes\nBring the radio | 12','crew-planning.xlsx',['manual.png']])
+   await input.setInputFiles(wordBlankRuns)
+   await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Instructions for the crew')
+   assert.equal(await body.inputValue(),'Instructions for the crew\nBring the radio.')
+   await (mobile?saveWhileReading.tap():saveWhileReading.click())
+   assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),['Instructions for the crew\nBring the radio.','crew-blank-runs.docx',['manual.png']])
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,decoderAndEncoderTimeoutRetry:true,spreadsheetInstructionsVerified:true,externalRequests:0}))
+   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,decoderAndEncoderTimeoutRetry:true,spreadsheetInstructionsVerified:true,wordTextRunsVerified:true,externalRequests:0}))
   }finally{await page.close()}
  }
  evidence?.write()

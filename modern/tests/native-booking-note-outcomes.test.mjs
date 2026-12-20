@@ -36,7 +36,7 @@ const preserved='[2035-07-12T13:00:00Z] [reply_received] ['+actor+'] Synthetic h
 const prior='Initial editable text\n'+preserved
 const booking={id:bookingId,artist_name:'Synthetic attendee',status:'negotiating',internal_notes:prior}
 const historyRow={id:key(4),booking_id:bookingId,actor_id:actor,changed_at:'2035-07-12T13:00:00Z',previous_length:11,new_length:20}
-function fixture({row=booking,readError=null,auditError=null,writeError=null,updated=true,intercept,malformed}={}){
+function fixture({row=booking,readError=null,auditError=null,auditData=[historyRow],writeError=null,updated=true,intercept,malformed}={}){
  const reads=[],changes=[]
  const db={from(table){
   let fields,patch,filters=[],ordered=[],readSignal
@@ -63,7 +63,7 @@ function fixture({row=booking,readError=null,auditError=null,writeError=null,upd
    limit(n){
     q.then=(ok,bad)=>{
      reads.push({table,fields,filters,ordered,n})
-     return Promise.resolve({data:[historyRow],error:auditError}).then(ok,bad)
+     return Promise.resolve({data:auditData,error:auditError}).then(ok,bad)
     }
     return q
    },
@@ -296,3 +296,47 @@ for(const [runtime,handlers] of Object.entries(runtimes)){
   assert.deepEqual(ordinary.calls.find(item=>item[0]==='search'),['search','artist_name','%Artist label%'])
  })
 }
+
+test('Worker keeps booking notes visible while distinguishing confirmed empty history from an incomplete snapshot',async()=>{
+ const get=f=>nativeBookingNotesGet(f.db,new Request(origin+path+'?bookingId='+bookingId))
+ const [valid,second]=[
+  {...historyRow,actor_id:null,previous_length:0,new_length:0},
+  {...historyRow,id:key(5),changed_at:'2035-07-12T12:05:03.019+01:00'},
+ ]
+ for(const [auditData,expected] of [
+  [[],[]],
+  [[valid,second],[valid,second]],
+  [[valid,null],null],
+  [[valid,{...second,id:valid.id}],null],
+  [[valid,{...second,changed_at:'2035-02-29T13:00:00Z'}],null],
+  [[valid,{...second,previous_length:-1}],null],
+  [[valid,{...second,new_length:1.5}],null],
+  [Array.from({length:11},(_,i)=>({...valid,id:key(21+i)})),null],
+ ]){
+  const f=fixture({auditData})
+  const result=await get(f)
+  assert.equal(result.status,200)
+  assert.deepEqual(await result.json(),{booking,audit:expected})
+  assert.equal(result.headers.get('cache-control'),'private, no-store')
+  assert.equal(f.reads.length,2)
+  assert.deepEqual(f.changes,[])
+ }
+})
+
+test('Worker presents a truly empty booking note without confusing it with unavailable booking fields',async()=>{
+ const url=origin+path+'?bookingId='+bookingId
+ const empty={...booking,internal_notes:null}
+ const loaded=fixture({row:empty,auditData:[]})
+ const res=await nativeBookingNotesGet(loaded.db,new Request(url))
+ assert.equal(res.status,200)
+ assert.deepEqual(await res.json(),{booking:empty,audit:[]})
+ for(const row of [{...booking,internal_notes:undefined},{...booking,artist_name:'   '},
+  {...booking,artist_name:null},{...booking,status:'obsolete'}]){
+  const f=fixture({row})
+  const result=await nativeBookingNotesGet(f.db,new Request(url))
+  assert.equal(result.status,500)
+  assert.deepEqual(await result.json(),{error:'Read failed'})
+  assert.equal(f.reads.length,1)
+  assert.deepEqual(f.changes,[])
+ }
+})

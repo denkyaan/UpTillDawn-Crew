@@ -462,7 +462,7 @@ test('Worker catalogue keeps ordinary sold-out tiles, explicit cup rules and sta
    const data=await response.json()
    if(status!==200){assert.deepEqual(data,{status:'unavailable'});continue}
    const normalized={...value,tiles:value.tiles.map(item=>{
-    if(item.hasPhoto===false){const {hasPhoto,...tile}=item;return tile}
+    if(item.hasPhoto===false){const tile={...item};delete tile.hasPhoto;return tile}
     return item
    })}
    assert.deepEqual(data,normalized)
@@ -579,4 +579,60 @@ test('interrupted receipt and tile-photo reads recover separately without invent
   assert.deepEqual(Buffer.from(await photo.arrayBuffer()),Buffer.from(jpeg,'base64'))
  })
  assert.deepEqual(calls.map(x=>x.p_command),[...Array(8).fill('receipt'),...Array(8).fill('tile-photo')])
+})
+
+test('cashier discovery distinguishes confirmed no shift from stale metadata, then opens the newly confirmed active till',async()=>{
+ const discovery=[],bar={...scope,station:'bar',workSessionId:id(15)},merch={...scope,station:'merch',workSessionId:id(16)}
+ let current
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  discovery.push(args)
+  if(current instanceof Error)throw current
+  return current
+ }},async({call})=>{
+  for(const [value,status,result] of [
+   [null,200,null],
+   [[],503,{status:'unavailable'}],
+   [{station:'bar',eventId:scope.eventId,workplaceId:scope.workplaceId},503,{status:'unavailable'}],
+   [{...bar,station:'closed'},503,{status:'unavailable'}],
+   [{...bar,closedAt:'2026-12-20T14:00:00Z'},503,{status:'unavailable'}],
+   [new TypeError('Fixture offline'),503,{status:'unavailable'}],
+   [bar,200,bar],
+   [merch,200,merch],
+  ]){
+   current=value
+   const response=await call('active-register')
+   assert.equal(response.status,status,JSON.stringify(value))
+   assert.deepEqual(await response.json(),result)
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+  }
+ })
+ assert.deepEqual(discovery,Array(8).fill({p_command:'discover'}))
+})
+
+test('cashier read-only endpoints reject incomplete station or receipt details before opening a database read',async()=>{
+ const commands=[]
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  commands.push(args)
+  return args.p_command==='discover'?scope:{receipt:null,closure:null}
+ }},async({call})=>{
+  for(const path of [
+   'active-register?station=tokens',
+   'shift-summary?'+new URLSearchParams({station:'tokens',eventId:scope.eventId,workplaceId:scope.workplaceId}),
+   'catalogue?'+new URLSearchParams({...scope,station:'closed'}),
+   'receipt?'+new URLSearchParams({...ref,requestId:''}),
+   'receipt?'+new URLSearchParams(scope),
+   'tile-photo?'+new URLSearchParams({...scope,tileId:id(7)}),
+  ]){
+   const response=await call(path)
+   assert.equal(response.status,400,path)
+   assert.deepEqual(await response.json(),{status:'unavailable'})
+  }
+  assert.deepEqual(commands,[])
+  const active=await call('active-register')
+  const absent=await call('receipt?'+new URLSearchParams(ref))
+  assert.deepEqual(await active.json(),scope)
+  assert.deepEqual(await absent.json(),{status:'absent'})
+ })
+ assert.deepEqual(commands,[{p_command:'discover'},
+  {p_command:'receipt',p_station:'tokens',p_event:scope.eventId,p_workplace:scope.workplaceId,p_session:scope.workSessionId,p_request:ref.requestId}])
 })

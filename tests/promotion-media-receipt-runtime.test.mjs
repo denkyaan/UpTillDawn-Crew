@@ -348,3 +348,102 @@ for(const [extension,image]of Object.entries(referenceAssets))test('Next referen
  assert.deepEqual(f.removed,[])
  assert.equal(f.refresh.length,2)
 })
+
+function nativePromotion(f,kind,fields,headers={}){
+ const area=['registerReference','unblock','reviewEvidence'].includes(kind)?'reference':'evidence'
+ const key=sources[area]+'#'+kind, form=moderationFields(fields),wire=new FormData()
+ wire.set('_id',key)
+ wire.set('_args',JSON.stringify(encode([form],wire)))
+ return finalOperationsActionResponse(new Request('https://fixture.invalid/api/migration/actions',{
+  method:'POST',headers:{origin:'https://fixture.invalid',...headers},body:wire,
+ }),f.db,key)
+}
+const languageSamples=[
+ [{Cookie:'theme=dark; uptilldawn-language=fr-BE','Accept-Language':'nl'},/Impossible de vérifier votre accès/,/L’enregistrement de la photo/],
+ [{Cookie:'theme=dark','Accept-Language':'de-DE'},/Dein Promotionzugriff/,/Das Speichern des Fotos/],
+ [{Cookie:'uptilldawn-language=unavailable','Accept-Language':'en'},/Could not check your promotion access/,/Photo saving could not be confirmed/],
+ [{},/Je promotietoegang/,/Opslag van de foto/],
+]
+
+test('native promotion keeps the current assignment and action confirmation across all four languages without replay',async()=>{
+ for(const [headers,readCopy,photoCopy] of languageSamples){
+  const readLost=fixture({preflight:(stage,signal,fallback)=>{
+   assert.ok(signal instanceof AbortSignal)
+   return stage==='restriction'?{data:null,error:{code:'Fixture interrupted'}}:fallback
+  }})
+  const status=await nativePromotion(readLost,'changePromotionTaskStatus',{assignment_id:subject,status:'IN PROGRESS'},headers)
+  assert.equal(status.status,503)
+  assert.equal(status.headers.get('cache-control'),'private, no-store')
+  const error=await status.json()
+  assert.equal(error.code,'promotion_task_read_unconfirmed')
+  assert.match(error.error,readCopy)
+  assert.deepEqual(readLost.sent,[])
+  assert.deepEqual(readLost.queries,[])
+  const uploadLost=fixture({uploadResult:()=>{throw Error('Fixture interrupted')}})
+  const upload=await nativePromotion(uploadLost,'registerReference',{
+   task_id:subject,reference:new File([bytes],'reference.jpg',{type:'image/jpeg'}),
+  },headers)
+  assert.equal(upload.status,409)
+  const detail=await upload.json()
+  assert.equal(detail.code,'promotion_photo_unconfirmed')
+  assert.match(detail.error,photoCopy)
+  assert.deepEqual(uploadLost.sent,[])
+  assert.equal(uploadLost.uploads.length,1)
+  assert.deepEqual(uploadLost.removed,[])
+ }
+})
+
+test('native promotion review distinguishes verified, conflicting and unconfirmed evidence without duplicate writes',async()=>{
+ for(const [kind,fields,mutation,args] of [
+  ['unblock',{user:subject,reason:'Permission reviewed by Admin'},'upt_admin_unblock_promotion',
+   {p_user:subject,p_reason:'Permission reviewed by Admin'}],
+  ['reviewEvidence',{evidence_id:subject,status:'inconclusive',reason:'Await clearer poster image'},'upt_admin_review_promotion_evidence',
+   {p_evidence:subject,p_status:'inconclusive',p_details:'Await clearer poster image'}],
+ ]){
+  for(const [moderationResult,expectedStatus,code] of [
+   [ok(null),200,null],
+   [ok(true),409,'promotion_moderation_unconfirmed'],
+   [new Error('Local response lost'),409,'promotion_moderation_unconfirmed'],
+   [{data:null,error:{code:'22023'}},422,'action_failed'],
+  ]){
+   const f=fixture({moderationResult})
+   const result=await nativePromotion(f,kind,fields,{Cookie:'theme=dark; uptilldawn-language=en','Accept-Language':'nl'})
+   assert.equal(result.status,expectedStatus)
+   const data=await result.json()
+   assert.equal(data.refresh,expectedStatus===200?true:undefined)
+   if(code)assert.equal(data.code,code)
+   assert.deepEqual(f.sent,[[mutation,args]])
+   assert.deepEqual(f.uploads,[])
+  }
+ }
+ for(const [kind,fields] of [
+  ['unblock',{user:subject,reason:'Short'}],
+  ['reviewEvidence',{evidence_id:subject,status:'unknown',reason:'Await clearer poster image'}],
+  ['registerReference',{task_id:subject}],
+  ['submitPromotionEvidence',{assignment_id:subject}],
+ ]){
+  const f=fixture()
+  assert.equal((await nativePromotion(f,kind,fields)).status,422)
+  assert.deepEqual(f.sent,[])
+  assert.deepEqual(f.uploads,[])
+ }
+})
+
+test('native promotion reference accepts normal PNG and WebP files without swapping names, data or casing',async()=>{
+ for(const [extension,image] of Object.entries(referenceAssets)){
+  const type='image/'+extension,f=fixture()
+  const response=await nativePromotion(f,'registerReference',{
+   task_id:subject,reference:new File([image],'Poster.'+extension.toUpperCase(),{type}),
+  })
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).refresh,true)
+  const [[storage,options,size]]=f.uploads
+  assert.ok(storage.startsWith(actor+'/promotion-reference/'))
+  assert.ok(storage.endsWith('.'+extension))
+  assert.deepEqual(options,{contentType:type,upsert:false})
+  assert.equal(size,image.length)
+  assert.equal(f.sent.length,1)
+  assert.equal(f.sent[0][1].p_path,storage)
+  assert.deepEqual(f.removed,[])
+ }
+})

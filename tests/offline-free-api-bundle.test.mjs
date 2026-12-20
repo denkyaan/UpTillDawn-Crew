@@ -340,3 +340,16 @@ test('closing the offline document picker during a read cancels that selection; 
   title:'Nieuwe briefing',instructions:'Nieuwe briefing\nVerzamel om 19 uur.',images:[],
  })
 })
+
+test('empty Word and PowerPoint text runs do not appear in imported briefing instructions',async()=>{
+ for(const [name,type,path,para,run] of [
+  ['crew.docx',types.docx,'word/document.xml','w:p','w:t'],
+  ['crew.pptx',types.pptx,'ppt/slides/slide1.xml','a:p','a:t'],
+ ]){
+  const first='<'+para+'/><'+para+'><'+run+'/><'+run+'>Briefing information</'+run+'></'+para+'>'
+  const second='<'+para+'><'+run+'>Bring a </'+run+'><'+run+' xml:space="preserve" /><'+run+'>radio &amp; badge</'+run+'></'+para+'>'
+  const result=await importBriefingLocally(office(name,type,[[path,first+second]]),'en')
+  assert.equal(result.title,'Briefing information')
+  assert.equal(result.instructions,'Briefing information\nBring a radio & badge')
+ }
+})
