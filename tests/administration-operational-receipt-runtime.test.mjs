@@ -236,3 +236,48 @@ test('original case editor can explicitly retry after an uncertain receipt using
  assert.equal(next.calls[0].payload.details,create.details)
  assert.deepEqual(next.refresh,[site('tasks')])
 })
+
+test('Main work queue refuses invalid edits and scheduling values without changing the saved case',async()=>{
+ for(const fields of [
+  {kind:'archived'},{title:' ! '},{title:'T'.repeat(181)},{details:'D'.repeat(4001)},
+  {deadline:'2030-02-29'},{event:'Event not selected'},
+  {id:selected,action:'edit',status:'approved'},{id:selected,action:'archived',status:'approved'},
+  {id:selected,action:'completed',status:'approved',note:'N'.repeat(2001)},
+ ]){
+  const f=fixture()
+  await run('Main',f,fields,422)
+  noEffects(f)
+  assert.deepEqual(f.reads,[])
+ }
+})
+
+test('Main work queue publishes the confirmed winter and summer deadlines and selected event',async()=>{
+ for(const [kind,eventValue,date,utc]of [
+  ['logistics',event,'2030-01-03','2030-01-03T22:59:59.000Z'],
+  ['permits','','2030-06-03','2030-06-03T21:59:59.000Z'],
+  ['tasks',event,'2032-02-29','2032-02-29T22:59:59.000Z'],
+ ]){
+  const f=fixture()
+  await run('Main',f,{kind,event:eventValue,deadline:date,details:'  Fixture descriptions  '},200)
+  const [{payload,conditions}]=f.calls
+  assert.match(payload.id,/^[a-f0-9-]{36}$/)
+  assert.deepEqual({ ...payload,id:undefined },{
+   id:undefined,kind,title:'Example permit',details:'Fixture descriptions',event_id:eventValue||null,due_at:utc,created_by:actor,
+  })
+  assert.deepEqual(conditions,{})
+  assert.deepEqual(f.reads,[])
+ }
+})
+
+test('Main work queue does not change unavailable or insufficiently documented case decisions',async()=>{
+ for(const [options,fields] of [
+  [{admin:true,lookup:{data:null,error:null}},{action:'approved'}],
+  [{admin:true,lookup:{data:{created_by:actor},error:{code:'57014'}}},{action:'approved'}],
+  [{admin:true},{action:'rejected',note:' '}],
+ ]){
+  const f=fixture(options)
+  await run('Main',f,{id:selected,status:'submitted',...fields},422)
+  assert.deepEqual(f.reads,[{id:selected,kind:'permits',status:'submitted'}])
+  noEffects(f)
+ }
+})

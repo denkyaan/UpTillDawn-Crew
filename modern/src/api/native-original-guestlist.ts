@@ -129,8 +129,20 @@ export async function nativeGuestlistXlsx(file:File,signal?:AbortSignal):Promise
    const content=cell[2]??""
    const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(content)
    const noCachedAnswer=/<f(?:\s|>)/.test(content)&&!value?.[1]&&kind!=="str"
-   const displayed=kind==="e"||noCachedAnswer?null:kind==="inlineStr"?textNodes(content):kind==="s"?
-    shared[Number(value?.[1]??"-1")]??null:xmlText(value?.[1]??"")
+   const rawValue=value?.[1]??""
+   let displayed:string|null
+   if(kind==="e"||noCachedAnswer)displayed=null
+   else if(kind==="inlineStr")displayed=textNodes(content)
+   else if(kind==="s"){
+    const reference=rawValue.trim()
+    if(!reference)displayed=null
+    else{
+     const index=Number(reference)
+     if(!/^\d+$/.test(reference)||!Number.isSafeInteger(index)||index>=shared.length)
+      throw new GuestlistWorksheetConflict()
+     displayed=shared[index]
+    }
+   }else displayed=xmlText(rawValue)
    cols[col]=displayed===null?null:displayed.slice(0,5000)
   }
   if(cols.some(value=>value!==null&&value.trim()!==""))matrix.push(cols)

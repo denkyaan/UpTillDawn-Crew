@@ -403,6 +403,24 @@ test('Guestlist worksheet with two values for the same cell does not replace a g
  }
 })
 
+test('a blank Excel shared-text cell never copies the first note, and a missing referenced value blocks import',async()=>{
+ for(const [fixtureName,note,status] of [['blank','',200],['valid','Balie links',200],['unavailable',null,400]]){
+  const encoded=readFileSync(new URL('./fixtures/guestlist-shared-reference-'+fixtureName+'.base64',import.meta.url),'utf8')
+  const file=new File([Buffer.from(encoded,'base64')],'guests.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+  const f=db()
+  const response=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+  assert.equal(response.status,status,fixtureName)
+  const writes=f.calls.filter(call=>call.name==='upt_guestlist_import')
+  if(note===null){
+   assert.equal((await response.json()).code,'guestlist_invalid_worksheet')
+   assert.deepEqual(writes,[])
+  }else{
+   assert.equal(writes.length,1)
+   assert.deepEqual(writes[0].args.p_entries,[{name:'Fictieve gast',type:'guest',spots:'2',notes:note,drinks:'',hospitality_notes:''}])
+  }
+ }
+})
+
 test('Worker reports the same actionable invalid places code for CSV and Excel',async()=>{
  const rows=[['Naam','Plaatsen'],['Fictional Guest','101']]
  for(const file of [
