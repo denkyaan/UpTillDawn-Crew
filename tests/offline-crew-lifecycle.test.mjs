@@ -99,7 +99,7 @@ function setup(t){
 
 test('stalled offline queue lookups release same-page retry and late reads never delete or replay',async t=>{
  const x=setup(t)
- const id=await queue.enqueue(a,'task',{id:'hold'})
+ const id=await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
  t.mock.timers.enable({apis:['setTimeout']})
  for(const [store,action,alreadyComplete] of [
   ['operations',()=>queue.discardQueuedOperation(a,id),false],
@@ -165,7 +165,7 @@ test('a delayed cache open is closed after its deadline; later reads can retry',
 
 test('a late offline submission receipt cannot remove a queued operation after the sync is interrupted',async t=>{
  const x=setup(t)
- const id=await queue.enqueue(a,'task',{id:'hold'})
+ const id=await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
  x.net.onLine=true
  const entered=Promise.withResolvers(),reply=Promise.withResolvers()
  let abortSignal,disableRetries
@@ -211,9 +211,9 @@ test('reconnect sends only the active user’s messages once with the original r
 test('an invalid offline chat receipt retains the message and retries with the same ID',async t=>{
  const x=setup(t)
  const id=await queue.enqueue(a,'message',{channel_id:'general',body:'Offline'})
- const subsequent=await queue.enqueue(a,'task',{id:'task'})
+ const subsequent=await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
  let result={...x.ok,data:'pending'}
- client.rpc=async(name,args)=>{x.calls.push([name,args]);return name==='upt_send_chat_message_operation_v2'?result:x.ok}
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return name==='upt_send_chat_message_operation_v2'?result:{...x.ok,data:{id:receipt}}}
  x.net.onLine=true
  await queue.synchronize(a)
  assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[id,1],[subsequent,0]])
@@ -269,7 +269,7 @@ test('offline incident stays queued until the same operation returns a valid rec
  const x=setup(t)
  const payload={event_id:b,message:'Synthetic incident',urgency:'high'}
  const id=await queue.enqueue(a,'incident',payload)
- const subsequent=await queue.enqueue(a,'task',{id:'task'})
+ const subsequent=await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
  let result=null
  client.rpc=async(name,args)=>{
   x.calls.push([name,args])
@@ -285,13 +285,13 @@ test('offline incident stays queued until the same operation returns a valid rec
  await queue.synchronize(a)
  assert.deepEqual(await queue.queued(a),[])
  const incidentCall=['upt_sync_operation',{p_id:id,p_type:'incident',p_payload:payload}]
- assert.deepEqual(x.calls,[incidentCall,['upt_sync_operation',{p_id:subsequent,p_type:'task',p_payload:{id:'task'}}],...Array(4).fill(incidentCall)])
+ assert.deepEqual(x.calls,[incidentCall,['upt_sync_operation',{p_id:subsequent,p_type:'task',p_payload:{assignment_id:receipt,status:'COMPLETED'}}],...Array(4).fill(incidentCall)])
 })
 
 test('interrupted response retains operation and subsequent pending work, retry uses the same ID',async t=>{
  const x=setup(t)
  const first=await queue.enqueue(a,'incident',{message:'Offline'})
- const second=await queue.enqueue(a,'task',{id:'task'})
+ const second=await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
  let replyLost=true
  client.rpc=async(name,args)=>{x.calls.push([name,args]);if(replyLost)throw Error('offline');return {...x.ok,data:{id:receipt}}}
  x.net.onLine=true
@@ -362,12 +362,12 @@ test('malformed or mismatched pause receipts retain the original actions and pre
  const breakId='10000000-0000-4000-8000-000000000004'
  const start=await queue.enqueue(a,'start_break',{session_id:receipt})
  const stop=await queue.enqueue(a,'stop_break',{break_id:breakId})
- const task=await queue.enqueue(a,'task',{id:'task'})
+ const task=await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
  let startReceipt={id:'00000000-0000-0000-0000-000000000000'}
  let stopReceipt={id:receipt}
  client.rpc=async(name,args)=>{
   x.calls.push([name,args])
-  return {...x.ok,data:args.p_id===start?startReceipt:args.p_id===stop?stopReceipt:null}
+  return {...x.ok,data:args.p_id===start?startReceipt:args.p_id===stop?stopReceipt:{id:receipt}}
  }
  x.net.onLine=true
  await queue.synchronize(a)
@@ -379,6 +379,53 @@ test('malformed or mismatched pause receipts retain the original actions and pre
  stopReceipt={id:breakId}
  await queue.synchronize(a)
  assert.deepEqual(x.calls.map(([,args])=>args.p_id),[start,task,start,stop,stop])
+ assert.deepEqual(await queue.queued(a),[])
+})
+
+test('offline operations stay on the device until the exact task, checklist and guest receipts arrive',async t=>{
+ const x=setup(t)
+ const ids=[
+  await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'}),
+  await queue.enqueue(a,'checklist_item',{item_id:receipt,complete:true}),
+  await queue.enqueue(a,'guestlist_checkin',{entry_id:receipt,delta:1}),
+  await queue.enqueue(a,'task',{status:'COMPLETED'}),
+ ]
+ let expectedReceipt=null
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  return {...x.ok,data:expectedReceipt}
+ }
+ x.net.onLine=true
+ for(const value of [null,{id:b},{id:'not an identifier'}]){
+  expectedReceipt=value
+  await queue.synchronize(a)
+  assert.deepEqual((await queue.queued(a)).map(row=>row.id),ids)
+ }
+ expectedReceipt={id:receipt}
+ await queue.synchronize(a)
+ const [invalid]=await queue.queued(a)
+ assert.equal(invalid.id,ids.at(-1))
+ assert.equal(invalid.attempts,4)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),Array.from({length:4},()=>ids).flat())
+})
+
+test('an unconfirmed offline workplace transition blocks later time operations without preventing unrelated work',async t=>{
+ const x=setup(t)
+ const transit=await queue.enqueue(a,'transition',{session_id:b,workplace_id:receipt})
+ const pause=await queue.enqueue(a,'start_break',{session_id:b})
+ const sale=await queue.enqueue(a,'sale',{item_id:b,quantity:1,payment_method:'cash'})
+ let committed=false
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  return {...x.ok,data:committed?{id:receipt}:null}
+ }
+ x.net.onLine=true
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),[transit,sale])
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[transit,1],[pause,0],[sale,1]])
+ committed=true
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>args.p_id),[transit,sale,transit,pause,sale])
  assert.deepEqual(await queue.queued(a),[])
 })
 
@@ -490,7 +537,7 @@ test('document replacement and logout clear only the appropriate user’s conten
 
 test('after an authenticated session changes during reconnect, the remaining work is not submitted',async t=>{
  const x=setup(t)
- const first=await queue.enqueue(a,'task',{id:'first'})
+ const first=await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
  const second=await queue.enqueue(a,'incident',{message:'Second'})
  client.rpc=async(name,args)=>{
   x.calls.push([name,args])
@@ -903,7 +950,7 @@ for(const [kind,authIndex] of [['task',1],['task',2],['photo',2],['photo',3]]){
   const x=setup(t)
   const id=kind==='photo'
    ?await queue.enqueueIncidentPhoto(a,{message:'Fixture'},new File(['fixture photo'],'offline.png',{type:'image/png'}))
-   :await queue.enqueue(a,'task',{id:'fixture'})
+   :await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
   const read=()=>kind==='photo'?queue.queuedUploads(a):queue.queued(a)
   const sync=()=>kind==='photo'?queue.synchronizeUploads(a):queue.synchronize(a)
   const missed=Promise.withResolvers(),reply=Promise.withResolvers()
@@ -1087,7 +1134,7 @@ test('an incident photo survives an explicit attachment rejection and reuses the
 
 test('historical clock work is left for QR correction when the offline queue drains other work',async t=>{
  const x=setup(t)
- const taskId=await queue.enqueue(a,'task',{id:'fixture-task'})
+ const taskId=await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
  const rows=x.db.stores('uptilldawn-operations').get('operations').rows
  rows.set(receipt,{id:receipt,userId:a,type:'start_work',payload:{},createdAt:0,attempts:0})
  x.net.onLine=true
@@ -1097,15 +1144,15 @@ test('historical clock work is left for QR correction when the offline queue dra
  assert.equal(history.attempts,0)
  assert.match(history.error,/QR-workflow/)
  await queue.synchronize(a)
- assert.deepEqual(x.calls,[['upt_sync_operation',{p_id:taskId,p_type:'task',p_payload:{id:'fixture-task'}}]])
+ assert.deepEqual(x.calls,[['upt_sync_operation',{p_id:taskId,p_type:'task',p_payload:{assignment_id:receipt,status:'COMPLETED'}}]])
  assert.deepEqual(await queue.queued(a),[history])
 })
 
 test('ordinary online enqueue returns its local operation ID after emitting and completing its first drain',async t=>{
  const x=setup(t)
  x.net.onLine=true
- const id=await queue.enqueue(a,'task',{id:'planned cleanup'})
- assert.deepEqual(x.calls,[['upt_sync_operation',{p_id:id,p_type:'task',p_payload:{id:'planned cleanup'}}]])
+ const id=await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
+ assert.deepEqual(x.calls,[['upt_sync_operation',{p_id:id,p_type:'task',p_payload:{assignment_id:receipt,status:'COMPLETED'}}]])
  assert.deepEqual(await queue.queued(a),[])
  assert.ok(x.notifications.length>=2)
 })

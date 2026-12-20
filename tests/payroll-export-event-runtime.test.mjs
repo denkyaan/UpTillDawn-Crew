@@ -134,3 +134,14 @@ test('Next payroll stops a cancelled read once and can download a fresh confirme
    'upt_can_manage_administration','upt_administration_payroll_rows'])
  }finally{delete globalThis.__payrollFixture}
 })
+
+test('Next payroll refuses unavailable snapshot shapes and oversized approved exports without an attachment',async()=>{
+ for(const data of [null,{rows:[row]},Array.from({length:10_001},()=>row)]){
+  const {res,calls}=await request('Next',{data})
+  await rejected(res,413,'export_too_large')
+  assert.deepEqual(calls.at(-1),['upt_administration_payroll_rows',{p_event:event}])
+ }
+ const {res}=await request('Next')
+ assert.equal(res.status,200)
+ assert.match(await res.text(),/"fixture-session"/)
+})

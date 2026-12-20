@@ -173,3 +173,109 @@ for(const mode of ['supplier','both','customer','wrong-agency','stale-booking'])
   ...(eligible?[['admin_artist_bookings','PATCH','eq.'+revision]]:[])
  ])
 })
+
+const createAction='app/(app)/portals/administration/modules/artists/new/page.tsx#createBooking'
+const eventId='40000000-0000-4000-8000-000000000004'
+const revisionOwner='40000000-0000-4000-8000-000000000005'
+function submitBooking(action,values){
+ const fd=new FormData()
+ for(const [key,value] of Object.entries(values)){
+  for(const entry of Array.isArray(value)?value:[value])fd.append(key,entry)
+ }
+ const body=new FormData()
+ body.set('_id',action)
+ body.set('_args',JSON.stringify(encode([fd],body)))
+ return new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+  headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body})
+}
+function officeRest(fetch,admin=false){
+ const rest=new PostgrestClient('http://127.0.0.1:18499/rest/v1',{fetch})
+ const role=admin?'admin':'staff'
+ return {from:rest.from.bind(rest),
+  auth:{getUser:async()=>({data:{user:{id:owner}},error:null})},
+  rpc:async(name)=>{
+   if(name==='upt_current_session_context')return {data:[{
+    id:owner,role,effective_role:role,approved:true,account_blocked:false,is_owner:false,
+   }],error:null}
+   if(name==='upt_is_admin')return {data:admin,error:null}
+   assert.equal(name,'upt_my_portal_assignments')
+   return {data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
+  },
+ }
+}
+
+test('office can open a booking agreement for a saved draft with optional details deliberately blank',async()=>{
+ const base={event_id:eventId,artist_name:' Fixture Artist ',contract_context:'1'}
+ for(const fields of [base,{...base,agency_contact_id:'',performance_at:' ',fee_amount:' '}]){
+  const calls=[]
+  const db=officeRest(async(url,request)=>{
+   const uri=new URL(url)
+   calls.push([uri.pathname,request.method])
+   if(uri.pathname.endsWith('/events')){
+    assert.equal(uri.searchParams.get('id'),'eq.'+eventId)
+    return Response.json({id:eventId})
+   }
+   assert.equal(uri.pathname,'/rest/v1/admin_artist_bookings')
+   const row=JSON.parse(request.body)
+   assert.deepEqual({...row,id:undefined},{id:undefined,event_id:eventId,artist_name:'Fixture Artist',
+    agency_contact_id:null,fee_amount:null,performance_at:null,status:'enquiry',currency:'EUR',
+    rider_notes:null,internal_notes:null})
+   return Response.json({id:row.id})
+  })
+  const response=await finalAdminDetailsResponse(submitBooking(createAction,fields),db,createAction)
+  assert.equal(response.status,200)
+  assert.deepEqual(calls,[['/rest/v1/events','GET'],['/rest/v1/admin_artist_bookings','POST']])
+  assert.match((await response.json()).redirect,/^\/portals\/administration\/modules\/artists\/[0-9a-f-]{36}\/agreement$/)
+ }
+ for(const fields of [
+  {...base,performance_at:'2030-07-14T20:30'}, {...base,performance_at:'2030-02-29T20:30:00Z'},
+  {...base,fee_amount:new File(['15.25'],'old-draft.txt')},{...base,fee_amount:'1e2'},
+  {...base,agency_contact_id:'No agency selected'},
+ ]){
+  const db=officeRest(()=>assert.fail('an incomplete draft must not read or write a booking'))
+  const response=await finalAdminDetailsResponse(submitBooking(createAction,fields),db,createAction)
+  assert.equal(response.status,422)
+  assert.equal((await response.json()).code,'action_failed')
+ }
+})
+
+test('office scheduling protects existing communication notes and the precise reminder observed during update',async()=>{
+ const oldNote='[2026-12-05T10:00:00Z] [follow_up] ['+revisionOwner+'] Sent a reminder'
+ const save={id,status:'negotiating',internal_notes:' New preparation note ',rider_notes:' ',
+  follow_up_at:'2090-02-02T13:34'}
+ for(const [reminder,expected] of [
+  [null,'is.null'],['2030-01-01T10:30:00.123456+00:00','eq.2030-01-01T10:30:00.123456+00:00'],
+ ]){
+  const calls=[]
+  const db=officeRest(async(url,request)=>{
+   const query=new URL(url)
+   assert.equal(query.pathname,'/rest/v1/admin_artist_bookings')
+   calls.push(request.method)
+   if(request.method==='GET')return Response.json({id,event_id:eventId,status:'negotiating',
+    internal_notes:'Old preparation note\n'+oldNote,follow_up_at:reminder,updated_at:revision})
+   assert.equal(query.searchParams.get('status'),'eq.negotiating')
+   assert.equal(query.searchParams.get('follow_up_at'),expected)
+   assert.equal(query.searchParams.get('internal_notes'),'eq.Old preparation note\n'+oldNote)
+   const change=JSON.parse(request.body)
+   assert.equal(change.follow_up_at,'2090-02-02T13:34:00.000Z')
+   assert.equal(change.internal_notes,'New preparation note\n'+oldNote)
+   assert.equal(change.rider_notes,null)
+   return Response.json({id})
+  })
+  const response=await finalAdminDetailsResponse(submitBooking(action,save),db,action)
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{redirect:'/portals/administration/modules/artists'})
+  assert.deepEqual(calls,['GET','PATCH'])
+ }
+ for(const follow_up_at of ['2090-02-02','2090-02-02T13:34:00Z','2090-02-30T13:34',new File(['draft'],'old-notes.txt')]){
+  let reads=0
+  const db=officeRest(async(url,request)=>{
+   assert.equal(request.method,'GET','invalid reminder must not overwrite an existing note')
+   reads++
+   return Response.json({id,event_id:eventId,status:'negotiating',internal_notes:oldNote,follow_up_at:null,updated_at:revision})
+  })
+  const response=await finalAdminDetailsResponse(submitBooking(action,{...save,follow_up_at}),db,action)
+  assert.equal(response.status,422)
+  assert.equal(reads,1)
+ }
+})
