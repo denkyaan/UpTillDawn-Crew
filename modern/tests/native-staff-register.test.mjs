@@ -774,3 +774,64 @@ test('shift summary never presents stale or partial till counts as an empty curr
  })
  assert.deepEqual(reads,Array(malformed.length+3).fill(['shift-summary',active.workSessionId]))
 })
+
+test('cashier session read interruption never masquerades as an empty receipt and read-only retry restores the exact record',async()=>{
+ const register=[]
+ let available=false
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity(){
+  if(!available)throw new TypeError('Temporary fixture session lookup outage')
+  return [staff]
+ },replayRpc(args){
+  register.push(args)
+  if(args.p_command==='discover')return scope
+  if(args.p_command==='receipt')return {receipt,closure:null}
+  return assert.fail('Read recovery must not submit or amend a checkout')
+ }},async({call})=>{
+  const query='receipt?'+new URLSearchParams(ref)
+  const unavailable=await call(query)
+  assert.equal(unavailable.status,503)
+  assert.deepEqual(await unavailable.json(),{status:'unavailable'})
+  assert.equal(unavailable.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(register,[])
+  available=true
+  assert.deepEqual(await (await call('active-register')).json(),scope)
+  const recovered=await call(query)
+  assert.equal(recovered.status,200)
+  assert.deepEqual(await recovered.json(),{status:'found',receipt})
+ })
+ assert.deepEqual(register,[{p_command:'discover'},{
+  p_command:'receipt',p_station:scope.station,p_event:scope.eventId,p_workplace:scope.workplaceId,
+  p_session:scope.workSessionId,p_request:ref.requestId,
+ }])
+})
+
+test('cashier method and form mismatches leave a pending order available for ordinary receipt recovery',async()=>{
+ const register=[]
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  register.push(args.p_command)
+  if(args.p_command==='receipt')return {receipt,closure:null}
+  return assert.fail('Invalid form must not alter a register')
+ }},async({call})=>{
+  for(const [path,opts,status] of [
+   ['checkout',{},405],
+   ['active-register',{body:order},405],
+   ['receipt',{body:ref},405],
+   ['checkout',{body:order,extra:{'Content-Type':'text/plain'}},400],
+   ['close-unbooked',{body:{ref,tenderClear:true},extra:{'Content-Type':'text/plain'}},400],
+   ['checkout?preview=1',{body:order},400],
+   ['close-unbooked?preview=1',{body:{ref,tenderClear:true}},400],
+   ['checkout',{body:[]},400],
+   ['close-unbooked',{body:[]},400],
+  ]){
+   const response=await call(path,opts)
+   assert.equal(response.status,status,path)
+   assert.deepEqual(await response.json(),{status:'unavailable'})
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+   assert.deepEqual(register,[])
+  }
+  const recovered=await call('receipt?'+new URLSearchParams(ref))
+  assert.equal(recovered.status,200)
+  assert.deepEqual(await recovered.json(),{status:'found',receipt})
+ })
+ assert.deepEqual(register,['receipt'])
+})

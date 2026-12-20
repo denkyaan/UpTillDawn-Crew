@@ -21,6 +21,7 @@ const mocks={
  ...Object.fromEntries(['briefing-analysis-fields','briefing-attachment-card','briefing-media-input','assignment-scope-fields','role-guide-briefing'].map(path=>[
   '@/components/crew/'+path,inert([path.split('-').map(part=>part.charAt(0).toUpperCase()+part.slice(1)).join('')]),
  ])),
+ '@/components/crew/assignment-scope-fields':'import {jsx} from '+JSON.stringify(import.meta.resolve('react/jsx-runtime'))+';export const AssignmentScopeFields=({defaultEventId,events})=>jsx("output",{"data-fixture-default-event":defaultEventId,"data-fixture-event-options":events.length})',
  '@/components/crew/operational-checklists':inert(['OperationalChecklistPanel']),
  '@/components/admin/platform-ai-assistant':inert(['PlatformAiAssistant']),
 }
@@ -54,7 +55,7 @@ async function render(overrides={},locale='en',options={}){
   const filters=[]
   let selection='*',signal,retried
   const q={select(value){selection=value;return q},order(){return q},neq(){return q},
-   eq(...filter){filters.push(filter);return q},lte(){return q},gte(){return q},in(...filter){filters.push(filter);return q},
+   eq(...filter){filters.push(filter);return q},lte(...filter){filters.push(filter);return q},gte(){return q},in(...filter){filters.push(filter);return q},
    retry(value){assert.equal(value,false);retried=value;return q},abortSignal(value){assert.ok(value instanceof AbortSignal);signal=value;return q},
    then(resolve,reject){reads.push([table,filters]);const input=tables[table];return Promise.resolve(typeof input==='function'?input(selection,filters,{signal,retried}):input).then(resolve,reject)},
   }
@@ -272,4 +273,37 @@ test('Original briefing stops waiting after one stalled read and never renders t
  }
  const fresh=await render(documents)
  assert.match(fresh.html,/Fixture general briefing/)
+})
+
+test('Original briefing preselects only confirmed current events without blocking manual event choice',async t=>{
+ const other='96000000-0000-4000-8000-000000000008'
+ const planned='96000000-0000-4000-8000-000000000009'
+ const eventChoices=ok([{id:event,name:'Evening A'},{id:other,name:'Evening B'}])
+ const check=async (locale,shiftResponse,liveResponse,expected,params={})=>{
+  const result=await render({...managerTables,
+   events:(columns,filters)=>columns!=='id'?eventChoices:filters.some(([key])=>key==='start_at')?liveResponse:ok([{id:event},{id:other}]),
+   shifts:columns=>columns==='event_id'?shiftResponse:ok([]),
+  },locale,{role:'admin',params})
+  assert.match(result.html,/data-briefing-create="true"/)
+  const defaults=Array.from(result.html.matchAll(/data-fixture-default-event="([^"]*)"/g),match=>match[1])
+  assert.deepEqual(defaults,[expected,expected])
+  assert.doesNotMatch(result.html,/private diagnostic/)
+ }
+ for(const locale of ['nl','fr','en','de'])await t.test(locale,async()=>{
+  for(const partial of [
+   {data:[{event_id:other}]},
+   {data:[{event_id:other}],error:{message:'private diagnostic'}},
+   ok(null),ok({event_id:other}),ok([null]),ok([{event_id:''}]),
+  ])await check(locale,partial,ok([{id:event}]),'')
+  for(const partial of [
+   {data:[{id:event}]},
+   {data:[{id:event}],error:{message:'private diagnostic'}},
+   ok(null),ok({id:event}),ok([null]),ok([{id:''}]),
+  ])await check(locale,ok([]),partial,'')
+  await check(locale,ok([{event_id:other}]),ok([{id:event}]),other)
+  await check(locale,ok([{event_id:planned}]),ok([{id:event}]),event)
+  await check(locale,ok([]),ok([{id:planned},{id:event}]),event)
+  await check(locale,ok([]),ok([]),'')
+  await check(locale,ok({event_id:other}),ok({id:event}),event,{event})
+ })
 })

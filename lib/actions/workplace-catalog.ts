@@ -106,6 +106,11 @@ export async function updateCatalogItem(fd:FormData){
 
 export async function syncCatalogToEvent(fd:FormData){
   const s=await adminClient()
+  for(const name of ['catalog_sync_scope','event_id','workplace_setup','event_workspace']){
+    const values=fd.getAll(name)
+    if(values.length>1||(values.length===1&&typeof values[0]!=='string'))
+      throw new Error('Synchronisatie mislukt. Controleer je invoer en probeer opnieuw.')
+  }
   if(fd.get('catalog_sync_scope')==='future'){
     await finishCatalogSave(s,true)
     return

@@ -33,6 +33,17 @@ function readBriefingPage<T>(query:CancellableQuery<T>){
   .catch(()=>({data:null,error:{code:'briefing_read_unconfirmed'}}))
 }
 
+function confirmedEventIds(result:{data:unknown;error:unknown},key:'event_id'|'id'):string[]|null{
+ if(result.error!==null||!Array.isArray(result.data))return null
+ const ids:string[]=[]
+ for(const row of result.data){
+  const id=row?.[key]
+  if(typeof id!=='string'||!id)return null
+  ids.push(id)
+ }
+ return ids
+}
+
 export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string}>}){
  const params=searchParams?await searchParams:{}
  const s=await createClient();const user=await getCurrentUser();if(!user)return null
@@ -62,7 +73,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const workplaceChoices=s.from('workplaces').select('id,name,event_id').eq('is_active',true).order('sort_order')
  if(eventScope){eventChoices.eq('id',eventScope);workplaceChoices.eq('event_id',eventScope)}
  if(workplaceScope)workplaceChoices.eq('id',workplaceScope)
- const [{data:briefs,error:briefError},{data:personal,error:personalError},{data:acks,error:ackError},{data:packs,error:personalAckError},{data:eventWindows,error:windowError},{data:ownMemberships,error:membershipError},{data:activeEvents},{data:ownActiveShifts}]=await Promise.all([
+ const [{data:briefs,error:briefError},{data:personal,error:personalError},{data:acks,error:ackError},{data:packs,error:personalAckError},{data:eventWindows,error:windowError},{data:ownMemberships,error:membershipError},activeEventsResult,ownActiveShiftsResult]=await Promise.all([
   readBriefingPage(generalQuery),readBriefingPage(personalQuery),
   readBriefingPage(s.from('briefing_acknowledgements').select('*').eq('user_id',user.id)),
   readBriefingPage(s.from('personal_instruction_acknowledgements').select('*').eq('user_id',user.id)),
@@ -148,9 +159,12 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   workplaces=workplaces.filter(workplace=>workplace.event_id===contextEventId&&(!scopeWorkplaceId||workplace.id===scopeWorkplaceId))
   memberships=memberships.filter(row=>row.event_id===contextEventId&&(!scopeWorkplaceId||row.workplace_id===null||row.workplace_id===scopeWorkplaceId))
  }
- const shiftEventId=ownActiveShifts?.find(shift=>events.some(event=>event.id===shift.event_id))?.event_id||''
- const currentEventId=activeEvents?.find(event=>events.some(option=>option.id===event.id))?.id||''
- const defaultEventId=contextEventId||shiftEventId||currentEventId
+ // An explicit dossier always wins. On the overview, never guess which
+ // event to write to when the higher-priority active shift was not verified.
+ const scopeContains=(id:string)=>events.some(event=>event.id===id)
+ const shiftIds=confirmedEventIds(ownActiveShiftsResult,'event_id')
+ const activeIds=confirmedEventIds(activeEventsResult,'id')
+ const defaultEventId=contextEventId||(shiftIds===null?'':shiftIds.find(scopeContains)||activeIds?.find(scopeContains)||'')
  const eventContexts=events.map(event=>{const row=event as AssignmentEvent & {start_at?:string;end_at?:string;timezone?:string;address?:string|null;venue?:string|null;location?:string|null};const timezone=row.timezone||'Europe/Brussels';const format=(value?:string,options?:Intl.DateTimeFormatOptions)=>{if(!value)return undefined;const date=new Date(value);if(Number.isNaN(date.getTime()))return undefined;try{return new Intl.DateTimeFormat('nl-BE',{timeZone:timezone,...options}).format(date)}catch{return new Intl.DateTimeFormat('nl-BE',{timeZone:'Europe/Brussels',...options}).format(date)}};return {id:event.id,name:event.name,date:format(row.start_at,{day:'2-digit',month:'2-digit',year:'numeric'}),startTime:format(row.start_at,{hour:'2-digit',minute:'2-digit',hour12:false}),endTime:format(row.end_at,{hour:'2-digit',minute:'2-digit',hour12:false}),endDate:format(row.end_at,{day:'2-digit',month:'2-digit',year:'numeric'}),address:row.address||row.venue||row.location||undefined}})
  const workplaceContexts=workplaces.map(workplace=>({id:workplace.id,event_id:workplace.event_id,name:workplace.name}))
  const eventNames=new Map(events.map(event=>[event.id,event.name]))

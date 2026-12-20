@@ -199,3 +199,38 @@ test('original catalog item sync only follows a confirmed saved item, never a de
  assert.deepEqual(confirmed.notices,[])
  assert.ok(confirmed.paths.includes('/portals/administration/modules/inventory'))
 })
+
+test('future catalog synchronization never processes the same canonical event twice in one partial listing',async()=>{
+ const mixed='abcd0000-0000-4000-8000-000000000022'
+ for(const [data,count,status] of [
+  [[{id:mixed.toUpperCase()},{id:mixed},{id:other}],3,'incomplete'],
+  [[{id:mixed},{id:mixed.toUpperCase()},{id:other}],3,'incomplete'],
+  [[{id:mixed.toUpperCase()},{id:other}],2,'complete'],
+ ]){
+  const seen=[]
+  const result=await syncFutureWorkplaceCatalog(async()=>({data,count,error:null}),async id=>{seen.push(id);return ok})
+  assert.equal(result,status)
+  assert.deepEqual(seen,[mixed,other])
+ }
+})
+
+test('Original catalog retry does not execute competing future and selected-event controls',async t=>{
+ const f=fixture(t,{})
+ const conflict=retry();conflict.append('catalog_sync_scope','event');conflict.set('event_id',event)
+ const duplicate=blank();duplicate.append('event_id',event);duplicate.append('event_id',other)
+ const portal=blank();portal.set('event_id',event);portal.set('workplace_setup','retry')
+ portal.append('event_workspace','administration');portal.append('event_workspace','crew')
+ for(const draft of [conflict,duplicate,portal]){
+  await assert.rejects(actions.syncCatalogToEvent(draft),/Controleer je invoer/)
+  assert.equal(f.calls.some(([name])=>name.startsWith('upt_sync')),false)
+  assert.deepEqual(f.paths,[])
+  assert.deepEqual(f.notices,[])
+ }
+ const corrected=blank()
+ corrected.set('event_id',event);corrected.set('workplace_setup','retry');corrected.set('event_workspace','administration')
+ await assert.rejects(actions.syncCatalogToEvent(corrected),/\/portals\/administration\/modules\/events\?view=management&event=/)
+ assert.deepEqual(f.calls.filter(([name])=>name.startsWith('upt_sync')),[
+  ['upt_sync_workplace_catalog_to_event',{p_event:event}],
+ ])
+ assert.ok(f.paths.includes('/events'))
+})

@@ -24,8 +24,9 @@ export async function syncFutureWorkplaceCatalog(
    for(const row of reply.data){
     const id=row?.id
     if(typeof id!=='string'||!uuid.test(id)){incomplete=true;continue}
-    if(ids.has(id))incomplete=true
-    ids.add(id)
+    const key=id.toLowerCase()
+    if(ids.has(key))incomplete=true
+    ids.add(key)
    }
    const scoped=[...ids]
    let offset=0
