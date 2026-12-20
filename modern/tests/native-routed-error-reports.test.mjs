@@ -17,7 +17,7 @@ const cookie='sb-'+database.hostname.split('.')[0]+'-auth-token=base64-'+encode(
  user:{id:actor,app_metadata:{},user_metadata:{}}})
 const path='/api/error-reports'
 const updatedAt='2026-03-16T18:00:00Z'
-function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck,reportLookup}={}){
+function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailure=false,lostReceipt=false,sessionCheck,approvalCheck,reportLookup,claimResult=attempt}={}){
  const previous=globalThis.fetch
  const jobs=[], calls=[]
  let finish, saved=false
@@ -40,7 +40,7 @@ function fixture(t,{receipt=id,approved=true,alreadyClaimed=false,scheduleFailur
   }
   if(name==='upt_claim_error_report_ai'){
    assert.equal((await req.json()).p_report,id)
-   return Response.json(alreadyClaimed?null:attempt)
+   return Response.json(alreadyClaimed?null:claimResult)
   }
   if(name==='upt_finish_error_report_ai_attempt'){
    finish=await req.json()
@@ -245,4 +245,16 @@ test('Main Error AI abandons a cancelled status read even if the storage transpo
   assert.deepEqual(f.calls,['upt_current_session_context','upt_is_approved','user_error_reports'])
   assert.deepEqual(f.jobs,[])
  }finally{release(Response.json([]));await pending.catch(()=>{})}
+})
+
+test('Main stores the report but never analyzes an unconfirmed zero lease',async t=>{
+ const f=fixture(t,{claimResult:'00000000-0000-0000-0000-000000000000'})
+ const response=await f.call('POST')
+ assert.equal(response.status,202)
+ assert.equal((await response.json()).id,id)
+ await Promise.all(f.jobs)
+ assert.equal(f.calls.filter(name=>name==='upt_claim_error_report_ai').length,1)
+ assert.equal(f.calls.includes('user_error_reports'),false)
+ assert.equal(f.calls.includes('upt_finish_error_report_ai_attempt'),false)
+ assert.equal(f.finish(),undefined)
 })

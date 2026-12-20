@@ -121,9 +121,9 @@ for(const runtime of ['original','Main']){
  })
  test(runtime+' complete agreement snapshot is scoped, and partial or mismatched data does not create a version',async()=>{
   const steps=[row(bookingTable,bookingRow,[['id',booking]]),
-   row(counterparty,{name:'Fixture agency',email:recipient},[['id',agency]]),
-   row('events',{name:'Fixture event',start_at:date},[['id',event]]),
-   row(versions,{version_number:2},[['booking_id',booking]]),
+   row(counterparty,{id:agency,name:'Fixture agency',email:recipient},[['id',agency]]),
+   row('events',{id:event,name:'Fixture event',start_at:date},[['id',event]]),
+   row(versions,{booking_id:booking,version_number:2},[['booking_id',booking]]),
    row(versions,{id:version,booking_id:booking,version_number:3})]
   const good=fixture(steps)
   await execute(runtime,'snapshotAgreement',good,form(),redirect)
@@ -147,9 +147,9 @@ for(const runtime of ['original','Main']){
   t.mock.timers.enable({apis:['setTimeout']})
   const signalGate=Promise.withResolvers(),releaseRead=Promise.withResolvers()
   const reads=[row(bookingTable,bookingRow,[['id',booking]]),
-   row(counterparty,{name:'Fixture agency',email:recipient},[['id',agency]]),
-   row('events',{name:'Fixture event',start_at:date},[['id',event]])]
-  const versionRead=row(versions,{version_number:2},[['booking_id',booking]])
+   row(counterparty,{id:agency,name:'Fixture agency',email:recipient},[['id',agency]]),
+   row('events',{id:event,name:'Fixture event',start_at:date},[['id',event]])]
+  const versionRead=row(versions,{booking_id:booking,version_number:2},[['booking_id',booking]])
   const goodReceipt={id:version,booking_id:booking,version_number:3}
   const delayed=fixture([...reads,{...versionRead,resolve(signal){signalGate.resolve(signal);return releaseRead.promise}}])
   const result=execute(runtime,'snapshotAgreement',delayed,form(),null,true)
@@ -180,8 +180,8 @@ for(const runtime of ['original','Main']){
   assert.equal(saving.seen[0][2].version_number,3)
  })
  for(const [operation,read,receipt] of [
-  ['snapshotAgreement',[row(bookingTable,bookingRow),row(counterparty,{name:'Fixture agency',email:recipient}),
-   row('events',{name:'Fixture event',start_at:date}),row(versions,{version_number:2})],
+  ['snapshotAgreement',[row(bookingTable,bookingRow),row(counterparty,{id:agency,name:'Fixture agency',email:recipient}),
+   row('events',{id:event,name:'Fixture event',start_at:date}),row(versions,{booking_id:booking,version_number:2})],
    {id:version,booking_id:booking,version_number:3}],
   ['approveAgreement',[row(versions,{id:version,created_by:creator,approved_at:null})],{id:version}],
   ['cancelSignaturePreparation',[row(requests,{id:request,agreement_version_id:version,status:'prepared'}),
@@ -221,18 +221,51 @@ for(const runtime of ['original','Main']){
  })
  test(runtime+' missing contract inputs never write a new snapshot',async()=>{
   for(const [party,eventDetails,prior] of [
-   [null,{name:'Event',start_at:date},2],
-   [{name:'Agency',email:'invalid'},{name:'Event',start_at:date},2],
-   [{name:'Agency',email:recipient},{name:'Event',start_at:'invalid'},2],
-   [{name:'Agency',email:recipient},{name:'Event',start_at:date},Number.MAX_SAFE_INTEGER],
+   [null,{id:event,name:'Event',start_at:date},2],
+   [{id:agency,name:'Agency',email:'invalid'},{id:event,name:'Event',start_at:date},2],
+   [{id:agency,name:'Agency',email:recipient},{id:event,name:'Event',start_at:'invalid'},2],
+   [{id:agency,name:'Agency',email:recipient},{id:event,name:'Event',start_at:date},Number.MAX_SAFE_INTEGER],
   ]){
    const f=fixture([row(bookingTable,bookingRow),row(counterparty,party),row('events',eventDetails),
-    row(versions,{version_number:prior})])
+    row(versions,{booking_id:booking,version_number:prior})])
    await execute(runtime,'snapshotAgreement',f)
    assert.equal(f.queries(),4)
    assert.deepEqual(f.seen,[])
    assert.deepEqual(f.fixtureErrors,[])
   }
+ })
+ test(runtime+' rejects a wrong source record, empty negotiated terms and a contradictory revision',async()=>{
+  const party={id:agency,name:'Fixture agency',email:recipient}
+  const eventRow={id:event,name:'Fixture event',start_at:date}
+  const revision={booking_id:booking,version_number:2}
+  for(const [partyResult,eventResult,previous] of [
+   [response({...party,id:other}),response(eventRow),response(revision)],
+   [response(party),response({...eventRow,id:other}),response(revision)],
+   [response(party),response(eventRow),response({...revision,booking_id:other})],
+   [response(party),response(eventRow),response({...revision,version_number:0})],
+   [response(party),response(eventRow),response(undefined)],
+   [{data:party},response(eventRow),response(revision)],
+   [response(party),{data:eventRow},response(revision)],
+   [response(party),response(eventRow),{data:null}],
+   [response(party),response({...eventRow,start_at:'2026-02-31T12:00:00Z'}),response(revision)],
+  ]){
+   const f=fixture([row(bookingTable,bookingRow),{...row(counterparty),resolve:()=>partyResult},
+    {...row('events'),resolve:()=>eventResult},{...row(versions),resolve:()=>previous}])
+   await execute(runtime,'snapshotAgreement',f)
+   assert.equal(f.queries(),4)
+   assert.deepEqual(f.seen,[])
+   assert.deepEqual(f.refresh,[])
+  }
+  for(const bookingPatch of [{fee_amount:''},{fee_amount:false},{fee_amount:'0x10'},{fee_amount:1.101},{agreement_payment_terms:'  '}]){
+   const f=fixture([row(bookingTable,{...bookingRow,...bookingPatch})])
+   await execute(runtime,'snapshotAgreement',f)
+   assert.equal(f.queries(),1)
+   assert.deepEqual(f.seen,[])
+  }
+  const first=fixture([row(bookingTable,bookingRow),row(counterparty,party),row('events',eventRow),row(versions,null),
+   row(versions,{id:version,booking_id:booking,version_number:1})])
+  await execute(runtime,'snapshotAgreement',first,form(),redirect)
+  assert.equal(first.seen[0][2].version_number,1)
  })
  test(runtime+' agreement approval never writes after a timed-out reviewer preflight',async t=>{
   t.mock.timers.enable({apis:['setTimeout']})

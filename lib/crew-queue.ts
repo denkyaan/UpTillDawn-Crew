@@ -84,17 +84,33 @@ export async function discardQueuedOperation(userId:string,id:string){const oper
 export async function discardQueuedUpload(userId:string,id:string){const upload=(await queuedUploads(userId)).find(x=>x.id===id);if(!upload)return false;await writeUpload(upload,true);window.dispatchEvent(new Event('crew-queue-change'));return true}
 function extension(mime:SupportedUploadMime){const map:Record<SupportedUploadMime,string>={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','application/pdf':'pdf','text/plain':'txt','text/csv':'csv','application/vnd.openxmlformats-officedocument.wordprocessingml.document':'docx','application/vnd.openxmlformats-officedocument.presentationml.presentation':'pptx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'xlsx'};return map[mime]}
 async function verifyUploadOwner(s:ReturnType<typeof createClient>,userId:string){const {data:{user},error}=await s.auth.getUser();ensureOfflineReplayOwner(userId,error?null:user?.id,'uploads')}
-async function ensureUploaded(upload:QueuedUpload,s:ReturnType<typeof createClient>,userId:string){ensureOfflineReplayOwner(userId,upload.userId,'uploads');const bucket=upload.kind==='incident_photo'?'incident-photos':'chat-attachments';let body:Blob=upload.blob;if(!(body instanceof Blob)||body.size===0){const candidate=upload.blob as unknown as {arrayBuffer?:()=>Promise<ArrayBuffer>;type?:string;size?:number};if(candidate&&typeof candidate.arrayBuffer==='function'){const bytes=await candidate.arrayBuffer();body=new Blob([bytes],{type:upload.mimeType})}}if(!(body instanceof Blob)||body.size===0)throw new Error('UPLOAD_LOCAL_FILE_EMPTY');const bytes=new Uint8Array(await body.arrayBuffer());if(bytes.byteLength===0)throw new Error('UPLOAD_LOCAL_FILE_EMPTY');await verifyUploadOwner(s,userId);const {error}=await s.storage.from(bucket).upload(upload.storagePath,bytes,{contentType:upload.mimeType,upsert:false});if(!error)return;await verifyUploadOwner(s,userId);const slash=upload.storagePath.indexOf('/'),folder=slash>=0?upload.storagePath.slice(0,slash):'',filename=slash>=0?upload.storagePath.slice(slash+1):upload.storagePath;const {data:existing,error:listError}=await s.storage.from(bucket).list(folder,{limit:10,search:filename});if(!listError&&existing?.some(item=>item.name===filename))return;
-// Quarantined uploads may not be listed before a clean scan. A trusted
-// uploaded-by self-status RPC confirms the object exists without bypassing
-// Storage SELECT RLS or declaring an unscanned object safe.
-await verifyUploadOwner(s,userId);
-const {data:scanStatus,error:scanError}=await s.rpc('upt_upload_scan_status' as never,{p_bucket:bucket,p_path:upload.storagePath} as never);
-if(!scanError&&typeof scanStatus==='string'){
- if(scanStatus==='infected')throw new Error('UPLOAD_SECURITY_BLOCKED');
- if(['pending','scanning','clean','scan_failed'].includes(scanStatus))return;
+async function ensureUploaded(upload:QueuedUpload,s:ReturnType<typeof createClient>,userId:string){
+ ensureOfflineReplayOwner(userId,upload.userId,'uploads')
+ const bucket=upload.kind==='incident_photo'?'incident-photos':'chat-attachments'
+ const body=upload.blob
+ if(!(body instanceof Blob)||body.size===0)throw new Error('UPLOAD_LOCAL_FILE_EMPTY')
+ const bytes=new Uint8Array(await body.arrayBuffer())
+ await verifyUploadOwner(s,userId)
+ const result=await s.storage.from(bucket).upload(upload.storagePath,bytes,{contentType:upload.mimeType,upsert:false})
+ // The SDK's path comes from the input; fullPath comes from the storage receipt.
+ if(result?.error===null&&result.data?.path===upload.storagePath&&
+    result.data.fullPath===bucket+'/'+upload.storagePath)return
+ await verifyUploadOwner(s,userId)
+ const slash=upload.storagePath.indexOf('/')
+ const folder=upload.storagePath.slice(0,slash),filename=upload.storagePath.slice(slash+1)
+ const listed=await s.storage.from(bucket).list(folder,{limit:10,search:filename})
+ if(listed?.error===null&&Array.isArray(listed.data)&&listed.data.some(item=>item?.name===filename))return
+ // Quarantined uploads may not be listed before a clean scan. A trusted
+ // uploaded-by self-status RPC confirms the object exists without bypassing
+ // Storage SELECT RLS or declaring an unscanned object safe.
+ await verifyUploadOwner(s,userId)
+ const scan=await s.rpc('upt_upload_scan_status' as never,{p_bucket:bucket,p_path:upload.storagePath} as never) as {data:unknown;error:unknown}
+ if(scan?.error===null&&typeof scan.data==='string'){
+  if(scan.data==='infected')throw new Error('UPLOAD_SECURITY_BLOCKED')
+  if(['pending','scanning','clean','scan_failed'].includes(scan.data))return
+ }
+ throw result?.error??new Error('UPLOAD_STORAGE_UNCONFIRMED')
 }
-throw error}
 const chatDelivery=createChatDeliveryObserver()
 let uploadRunning:Promise<void>|null=null
 let uploadRunningUserId:string|null=null

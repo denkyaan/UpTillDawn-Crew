@@ -1,3 +1,4 @@
+import {completeArtistAgreementTerms,confirmedArtistSnapshotSources} from "../../../lib/administration/artist-agreement-snapshot.ts"
 import {postgresJsonTimestamp} from "../../../lib/postgres-json-timestamp.ts"
 import {isPortalAssignment} from "../../../lib/portal-access.ts"
 import {isBookingNotesStatus} from "../../../lib/administration/booking-notes-status.ts"
@@ -103,31 +104,20 @@ async function finalAgreementsAction(
     .eq("id",booking)
    const {data,error}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).single()
    signal.throwIfAborted()
-   if(error||data?.id!==booking||(adminEvent&&data.event_id!==adminEvent)||!isBookingNotesStatus(data.status)||data.status==="cancelled"||!data.artist_name?.trim()||
-      !data.agency_contact_id||!data.performance_at||data.fee_amount===null||
-      !Number.isFinite(Number(data.fee_amount))||Number(data.fee_amount)<0||
-      !data.currency||!data.rider_notes?.trim()||!data.agreement_payment_terms||
-      !data.agreement_cancellation_terms||!data.agreement_liability_terms||
-      !data.agreement_governing_law)throw Error("Incomplete agreement")
-   const [a,e,previous]=await Promise.all([
-    client.from("admin_counterparties").select("name,email")
+   if(error!==null||data?.id!==booking||(adminEvent&&data.event_id!==adminEvent)||
+      !isBookingNotesStatus(data.status)||data.status==="cancelled"||!completeArtistAgreementTerms(data))
+    throw Error("Incomplete agreement")
+   const [agency,event,previous]=await Promise.all([
+    client.from("admin_counterparties").select("id,name,email")
      .eq("id",data.agency_contact_id).retry(false).abortSignal(signal).maybeSingle(),
-    client.from("events").select("name,start_at").eq("id",data.event_id).retry(false).abortSignal(signal).maybeSingle(),
-     client.from("admin_artist_agreement_versions").select("version_number").eq("booking_id",booking)
-      .order("version_number",{ascending:false}).limit(1).retry(false).abortSignal(signal).maybeSingle()
+    client.from("events").select("id,name,start_at").eq("id",data.event_id).retry(false).abortSignal(signal).maybeSingle(),
+    client.from("admin_artist_agreement_versions").select("booking_id,version_number").eq("booking_id",booking)
+     .order("version_number",{ascending:false}).limit(1).retry(false).abortSignal(signal).maybeSingle()
    ])
    signal.throwIfAborted()
-   if(a.error||e.error||!a.data?.name?.trim()||!a.data?.email?.trim()||
-      !e.data?.name?.trim()||!e.data?.start_at||
-      !email.test(a.data.email.trim())||!postgresJsonTimestamp(e.data.start_at)||
-      !postgresJsonTimestamp(data.performance_at))
-    throw Error("Invalid agreement parties")
-   const snapshot={...data,agency_name:a.data.name,agency_email:a.data.email,
-    event_name:e.data.name,event_start_at:e.data.start_at}
-   if(previous.error||previous.data!==null&&(!Number.isSafeInteger(previous.data?.version_number)||previous.data.version_number<1))
-    throw Error("Cannot determine agreement version")
-   const version=(previous.data?.version_number??0)+1
-   if(!Number.isSafeInteger(version)||version<1)throw Error("Agreement version overflow")
+   const confirmed=confirmedArtistSnapshotSources(data,agency,event,previous)
+   if(!confirmed)throw Error("Unverifiable agreement snapshot")
+   const snapshot={...data,...confirmed.fields},version=confirmed.version
    return async()=>{
     const r=await withRequestDeadline(7000,writeSignal=>client.from("admin_artist_agreement_versions")
      .insert({booking_id:booking,version_number:version,snapshot})

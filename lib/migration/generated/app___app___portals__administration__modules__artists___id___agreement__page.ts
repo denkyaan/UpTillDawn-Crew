@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { completeArtistAgreementTerms, confirmedArtistSnapshotSources } from "@/lib/administration/artist-agreement-snapshot";
 import { isBookingNotesStatus } from "@/lib/administration/booking-notes-status";
 import { requestQueryOnce, withRequestDeadline } from "@/lib/request-deadline";
 import { eventArtistFormEvent, eventArtistId, eventArtistWorkspacePath } from "@/lib/events/event-artist-workspace";
@@ -87,29 +88,21 @@ export async function snapshotAgreement(form: FormData) {
         const bookingQuery = db.from("admin_artist_bookings").select("id,artist_name,status,event_id,agency_contact_id,performance_at,fee_amount,currency,rider_notes,agreement_payment_terms,agreement_cancellation_terms,agreement_liability_terms,agreement_governing_law").eq("id", id);
         const { data: booking, error } = await (adminEvent ? bookingQuery.eq("event_id", adminEvent) : bookingQuery).retry(false).abortSignal(signal).single();
         signal.throwIfAborted();
-        if (error || booking?.id !== id || (adminEvent && booking.event_id !== adminEvent) || !isBookingNotesStatus(booking.status) || booking.status === "cancelled")
+        if (error !== null || booking?.id !== id || (adminEvent && booking.event_id !== adminEvent) || !isBookingNotesStatus(booking.status) || booking.status === "cancelled")
             throw new Error("Agreement unavailable");
-        if (!booking.artist_name?.trim() || !booking.agency_contact_id || !booking.performance_at || booking.fee_amount === null || !Number.isFinite(booking.fee_amount) || booking.fee_amount < 0 || !booking.currency || !booking.rider_notes?.trim() || !booking.agreement_payment_terms || !booking.agreement_cancellation_terms || !booking.agreement_liability_terms || !booking.agreement_governing_law)
+        if (!completeArtistAgreementTerms(booking))
             throw new Error("Complete agreement terms first");
-        const [{ data: agency, error: agencyError }, { data: event, error: eventError }, { data: latest, error: latestError }] = await Promise.all([
-            db.from("admin_counterparties").select("name,email").eq("id", booking.agency_contact_id).retry(false).abortSignal(signal).maybeSingle(),
-            db.from("events").select("name,start_at").eq("id", booking.event_id).retry(false).abortSignal(signal).maybeSingle(),
-            db.from("admin_artist_agreement_versions").select("version_number").eq("booking_id", id).order("version_number", { ascending: false }).limit(1).retry(false).abortSignal(signal).maybeSingle(),
+        const [agency, event, latest] = await Promise.all([
+            db.from("admin_counterparties").select("id,name,email").eq("id", booking.agency_contact_id!).retry(false).abortSignal(signal).maybeSingle(),
+            db.from("events").select("id,name,start_at").eq("id", booking.event_id!).retry(false).abortSignal(signal).maybeSingle(),
+            db.from("admin_artist_agreement_versions").select("booking_id,version_number").eq("booking_id", id).order("version_number", { ascending: false }).limit(1).retry(false).abortSignal(signal).maybeSingle(),
         ]);
         signal.throwIfAborted();
-        if (agencyError || eventError)
-            throw new Error("Unable to read contract parties or event");
-        if (!agency?.name?.trim() || !agency.email?.trim() || !event?.name?.trim() || !event.start_at)
-            throw new Error("Agency and event required");
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(agency.email.trim()) || !Number.isFinite(Date.parse(event.start_at)) || !Number.isFinite(Date.parse(booking.performance_at)))
-            throw new Error("Invalid agreement contact or event date");
-        const snapshot = { ...booking, agency_name: agency.name, agency_email: agency.email, event_name: event.name, event_start_at: event.start_at };
-        if (latestError)
-            throw new Error("Unable to determine latest agreement version");
-        const nextVersion = (latest?.version_number ?? 0) + 1;
-        if (!Number.isSafeInteger(nextVersion) || nextVersion < 1)
-            throw new Error("Invalid next agreement version");
-        return { db, adminEvent, nextVersion, snapshot };
+        const confirmed = confirmedArtistSnapshotSources(booking, agency, event, latest);
+        if (!confirmed)
+            throw new Error("Unable to verify the contract parties, event dates or previous version");
+        const snapshot = { ...booking, ...confirmed.fields };
+        return { db, adminEvent, nextVersion: confirmed.version, snapshot };
     });
     const { data: created, error: insertError } = await withRequestDeadline(7000, signal => db.from("admin_artist_agreement_versions")
         .insert({ booking_id: id, version_number: nextVersion, snapshot }).select("id,booking_id,version_number").retry(false).abortSignal(signal).maybeSingle());

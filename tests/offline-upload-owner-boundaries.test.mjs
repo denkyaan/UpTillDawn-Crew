@@ -5,9 +5,9 @@ import {readFileSync} from "node:fs"
 test("the shared original offline upload queue rechecks ownership at every awaited upload boundary",()=>{
  const source=readFileSync("lib/crew-queue.ts","utf8")
  assert.ok(source.includes("ensureOfflineReplayOwner(userId,upload.userId,'uploads')"))
- assert.ok(source.includes("await verifyUploadOwner(s,userId);const {error}=await s.storage"))
- assert.ok(source.includes("await verifyUploadOwner(s,userId);const slash="))
- assert.ok(source.includes("await verifyUploadOwner(s,userId);\nconst {data:scanStatus"))
+ assert.match(source,/await verifyUploadOwner\(s,userId\)\s+const result=await s\.storage/)
+ assert.match(source,/await verifyUploadOwner\(s,userId\)\s+const slash=/)
+ assert.match(source,/await verifyUploadOwner\(s,userId\)\s+const scan=await s\.rpc/)
  const uploadThenOwner="await ensureUploaded(upload,s,userId);await verifyUploadOwner(s,userId);"
  assert.ok(source.includes(uploadThenOwner+"const {data:attached,error}=await s.rpc('upt_attach_incident_photo'"))
  assert.ok(source.includes(uploadThenOwner+"const {data,error}=await s.rpc('upt_send_chat_photo_message_operation_v2'"))

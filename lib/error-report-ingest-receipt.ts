@@ -36,11 +36,10 @@ export async function confirmedErrorReportWrite(
   },parent)
   if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejectedCodes.has(error.code))
    return {failure:Response.json({error:'Foutrapport kon niet worden opgeslagen.'},{status:400,headers})}
-  if(!error&&data&&typeof data==='object'&&!Array.isArray(data)&&'id' in data&&validErrorAiId(data.id)&&
-   data.id!=='00000000-0000-0000-0000-000000000000'){
+  if(error===null&&data&&typeof data==='object'&&!Array.isArray(data)&&'id' in data&&validErrorAiId(data.id)){
    return {id:data.id,deduplicated:'deduplicated' in data&&data.deduplicated===true}
   }
-  if(!error)return {failure:Response.json({error:'Opslag van het foutrapport is niet bevestigd.'},{status:500,headers})}
+  if(error===null)return {failure:Response.json({error:'Opslag van het foutrapport is niet bevestigd.'},{status:500,headers})}
  }catch{/* An interrupted reply cannot distinguish a committed report from a rollback. */}
  return {failure:Response.json({error:'Opslag van het foutrapport is niet bevestigd.'},{status:503,headers})}
 }

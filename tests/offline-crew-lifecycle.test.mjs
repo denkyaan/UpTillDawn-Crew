@@ -91,7 +91,7 @@ function setup(t){
  client={
   auth:{getUser:async()=>({data:{user:owner?{id:owner}:null},error:null})},
   rpc:async(name,args)=>{calls.push([name,args]);return {...ok,data:name==='upt_send_chat_message_operation_v2'?receipt:{id:receipt}}},
-  storage:{from:()=>({upload:async()=>ok,list:async()=>({data:[],error:null})})}
+  storage:{from:bucket=>({upload:async(path)=>({...ok,data:{path,fullPath:bucket+'/'+path}}),list:async()=>({data:[],error:null})})}
  }
  return {db,net,calls,notifications,ok,owner:value=>{owner=value}}
 }
@@ -356,7 +356,7 @@ test('offline photo replay keeps an unconfirmed attachment and reuses its stored
     assert.equal(path,a+'/'+id+'.png')
     assert.deepEqual(bytes,new Uint8Array(await file.arrayBuffer()))
     assert.equal(options.upsert,false)
-    return uploads===1?x.ok:{error:Error('already stored')}
+    return uploads===1?{...x.ok,data:{path,fullPath:bucket+'/'+path}}:{error:Error('already stored')}
    },
    list:async(folder,opts)=>{assert.equal(folder,a);assert.equal(opts.search,id+'.png');return {data:[{name:opts.search}],error:null}},
   }
@@ -480,7 +480,7 @@ test('incident photo waits for an incident ID before storing or attaching the fi
  }
  client.storage.from=bucket=>{
   assert.equal(bucket,'incident-photos')
-  return {upload:async(path)=>{x.calls.push(['upload',path]);if(uploaded)return {error:Error('already stored')};uploaded=true;return x.ok},
+  return {upload:async(path)=>{x.calls.push(['upload',path]);if(uploaded)return {error:Error('already stored')};uploaded=true;return {...x.ok,data:{path,fullPath:bucket+'/'+path}}},
    list:async(_folder,{search})=>({data:[{name:search}],error:null})}
  }
  x.net.onLine=true
@@ -762,4 +762,62 @@ test('queued photos and incident preparation need explicit success before being 
  assert.deepEqual(await queue.queuedUploads(a),[])
  assert.deepEqual(x.calls.map(([name])=>name),['upt_send_chat_photo_message_operation_v2','upt_sync_operation',
   'upt_send_chat_photo_message_operation_v2','upt_sync_operation','upt_attach_incident_photo'])
+})
+
+test('offline photos are never sent on a missing or contradictory storage receipt alone',async t=>{
+ const x=setup(t)
+ const {id}=await queue.enqueueChatPhoto(a,'general','Foto',new File(['fixture'],'photo.png',{type:'image/png'}))
+ const filename=id+'.png',path=a+'/'+filename
+ let expected,list,scan
+ client.storage.from=bucket=>({
+  upload:async(actual)=>{assert.equal(actual,path);return expected},
+  list:async(folder,opts)=>{assert.deepEqual([bucket,folder,opts.search],['chat-attachments',a,filename]);return list},
+ })
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  if(name==='upt_upload_scan_status')return scan
+  assert.equal(name,'upt_send_chat_photo_message_operation_v2')
+  assert.equal(args.p_operation,id)
+  assert.equal(args.p_attachment_path,path)
+  return {...x.ok,data:receipt}
+ }
+ x.net.onLine=true
+ const exact={path,fullPath:'chat-attachments/'+path}
+ for(const [response,listing,status] of [
+  [{data:null,error:null},{data:[],error:null},{data:'unknown',error:null}],
+  [{data:{path},error:null},{data:[null,{name:'prefix-'+filename}],error:null},{}],
+  [{data:{path,fullPath:'chat-attachments/another-file'},error:null},{data:[{name:filename}]},{data:'pending'}],
+  [{data:exact,error:undefined},{data:{name:filename},error:null},{data:'clean',error:{code:'FIXTURE'}}],
+ ]){
+  expected=response;list=listing;scan=status
+  await assert.rejects(queue.synchronizeUploads(a),/UPLOAD_STORAGE_UNCONFIRMED/)
+  assert.equal((await queue.queuedUploads(a))[0].id,id)
+ }
+ assert.deepEqual(x.calls.map(([name])=>name),Array(4).fill('upt_upload_scan_status'))
+ list={error:null,data:[{name:filename}]}
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(x.calls.map(([name])=>name),[...Array(4).fill('upt_upload_scan_status'),'upt_send_chat_photo_message_operation_v2'])
+ assert.deepEqual(await queue.queuedUploads(a),[])
+})
+
+test('unreadable offline photos remain queued until the stored bytes are usable',async t=>{
+ const x=setup(t)
+ const {id}=await queue.enqueueChatPhoto(a,'general','Foto',new File(['fixture'],'photo.png',{type:'image/png'}))
+ const rows=x.db.stores('uptilldawn-operations').get('uploads').rows
+ const original=rows.get(id)
+ x.net.onLine=true
+ for(const blob of [null,new Blob()]){
+  rows.set(id,{...original,blob})
+  await assert.rejects(queue.synchronizeUploads(a),/UPLOAD_LOCAL_FILE_EMPTY/)
+  assert.equal((await queue.queuedUploads(a))[0].id,id)
+  assert.deepEqual(x.calls,[])
+ }
+ rows.set(id,{...original,blob:new Blob([new Uint8Array([1,2,3])], {type:'image/png'})})
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  return {...x.ok,data:receipt}
+ }
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(x.calls.map(([name,args])=>[name,args.p_operation]),[['upt_send_chat_photo_message_operation_v2',id]])
+ assert.deepEqual(await queue.queuedUploads(a),[])
 })

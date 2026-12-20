@@ -13,8 +13,8 @@ const agreement={id:booking,artist_name:'Fixture Artist',status:'negotiating',ev
  performance_at:'2028-07-14T20:00:00Z',fee_amount:'1450.00',currency:'EUR',rider_notes:'Fixture rider',
  agreement_payment_terms:'After performance',agreement_cancellation_terms:'As agreed',
  agreement_liability_terms:'Fixture liability clause',agreement_governing_law:'Belgium'}
-const eventData={name:'Fixture event',start_at:'2028-07-14T18:00:00Z'}
-const agencyData={name:'Fixture agency',email}
+const eventData={id:event,name:'Fixture event',start_at:'2028-07-14T18:00:00Z'}
+const agencyData={id:agency,name:'Fixture agency',email}
 const source='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#'
 const origin='https://fixture.invalid'
 function fixture({admin=false,reads=[],results=[]}={}){
@@ -85,9 +85,9 @@ test('complete agreement snapshots preserve agency, event and negotiated terms a
  const reads=[
   ['admin_artist_bookings','id,event_id',{id:booking,event_id:event},[['eq','id',booking],['eq','event_id',event]]],
   ['admin_artist_bookings',bookingColumns,agreement,[['eq','id',booking],['eq','event_id',event]]],
-  ['admin_counterparties','name,email',agencyData,[['eq','id',agency]]],
-  ['events','name,start_at',eventData,[['eq','id',event]]],
-  ['admin_artist_agreement_versions','version_number',{version_number:4},[['eq','booking_id',booking],['order','version_number',{ascending:false}],['limit',1]]],
+  ['admin_counterparties','id,name,email',agencyData,[['eq','id',agency]]],
+  ['events','id,name,start_at',eventData,[['eq','id',event]]],
+  ['admin_artist_agreement_versions','booking_id,version_number',{booking_id:booking,version_number:4},[['eq','booking_id',booking],['order','version_number',{ascending:false}],['limit',1]]],
  ]
  for(const conflict of [false,true]){
   const f=fixture({admin:true,reads,results:[{data:conflict?null:{id:versionId,booking_id:booking,version_number:5},error:conflict?new Error('parallel fixture edit'):null}]})
@@ -105,8 +105,8 @@ test('incomplete rider and missing event details do not produce a partial agreem
  assert.equal((await run(missingRider,'snapshotAgreement',{id:booking},422)).code,'action_failed')
  assert.deepEqual(missingRider.changes,[])
  const missingEvent=fixture({reads:[['admin_artist_bookings',bookingColumns,agreement],
-  ['admin_counterparties','name,email',agencyData],['events','name,start_at',null],
-  ['admin_artist_agreement_versions','version_number',null]]})
+  ['admin_counterparties','id,name,email',agencyData],['events','id,name,start_at',null],
+  ['admin_artist_agreement_versions','booking_id,version_number',null]]})
  assert.equal((await run(missingEvent,'snapshotAgreement',{id:booking},422)).code,'action_failed')
  assert.deepEqual(missingEvent.changes,[])
 })
@@ -118,8 +118,8 @@ test('agreement creation does not treat an impossible time or incomplete prior r
   [agreement,eventData,{version_number:null}],
  ]){
   const f=fixture({reads:[
-   ['admin_artist_bookings',bookingColumns,bookingRow],['admin_counterparties','name,email',agencyData],
-   ['events','name,start_at',eventRow],['admin_artist_agreement_versions','version_number',previous],
+   ['admin_artist_bookings',bookingColumns,bookingRow],['admin_counterparties','id,name,email',agencyData],
+   ['events','id,name,start_at',eventRow],['admin_artist_agreement_versions','booking_id,version_number',previous],
   ]})
   assert.equal((await run(f,'snapshotAgreement',{id:booking},422)).code,'action_failed')
   assert.deepEqual(f.changes,[])

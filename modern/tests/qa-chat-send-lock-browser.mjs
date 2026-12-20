@@ -15,6 +15,7 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const before=process.env.UPT_CHAT_SEND_BEFORE==='1'
 const nilReceipt=process.env.UPT_CHAT_NIL_RECEIPT_ONLY==='1'
+const photoReceipt=process.env.UPT_CHAT_PHOTO_RECEIPT_ONLY==='1'
 const onlineDelivery=nilReceipt||process.env.UPT_CHAT_ONLINE_DELIVERY_ONLY==='1'
 const overlap=process.env.UPT_CHAT_REPLAY_OVERLAP_ONLY==='1'
 const blockedUpgrade=process.env.UPT_CHAT_BLOCKED_UPGRADE_ONLY==='1'
@@ -44,7 +45,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    const writes=[],deliveries=[]
+    const writes=[],deliveries=[],uploads=[],photoChecks=[]
     let acceptDelivery=false
     const entered=Promise.withResolvers(),release=Promise.withResolvers()
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
@@ -54,6 +55,20 @@ try{
      if(loc.origin!==db)return r.fulfill({status:404,json:{}})
      const respond=(status,json)=>r.fulfill({status,json,headers})
      if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     if(photoReceipt&&loc.pathname.startsWith('/storage/v1/object/chat-attachments/')){
+      const path=loc.pathname.split('/object/')[1]
+      uploads.push(path)
+      return respond(200,acceptDelivery?{Id:channel.id,Key:path}:{Id:channel.id,Key:'chat-attachments/other.png'})
+     }
+     if(photoReceipt&&loc.pathname==='/storage/v1/object/list/chat-attachments')return respond(200,[])
+     if(photoReceipt&&key==='upt_upload_scan_status'){
+      photoChecks.push(r.request().postDataJSON())
+      return respond(200,'missing')
+     }
+     if(photoReceipt&&key==='upt_send_chat_photo_message_operation_v2'){
+      deliveries.push(r.request().postDataJSON())
+      return respond(200,'98135eb5-4864-409f-90aa-1bb50c6c0451')
+     }
      if((onlineDelivery||overlap)&&key==='upt_send_chat_message_operation_v2'){
       const input=r.request().postDataJSON()
       assert.equal(input.p_channel,channel.id)
@@ -127,17 +142,39 @@ try{
      await switchChannel(0)
      assert.equal(await compose.inputValue(),message,'first channel keeps its own draft in this tab')
     }
-    const read=()=>page.evaluate(async()=>await new Promise((resolve,reject)=>{
+    const read=(store='operations')=>page.evaluate(async store=>await new Promise((resolve,reject)=>{
      const request=indexedDB.open('uptilldawn-operations',2)
      request.onerror=()=>reject(request.error)
      request.onsuccess=()=>{
       const db=request.result
-      if(!db.objectStoreNames.contains('operations')){db.close();return resolve([])}
-      const r=db.transaction('operations').objectStore('operations').getAll()
+      if(!db.objectStoreNames.contains(store)){db.close();return resolve([])}
+      const r=db.transaction(store).objectStore(store).getAll()
       r.onerror=()=>{db.close();reject(r.error)}
       r.onsuccess=()=>{db.close();resolve(r.result)}
      }
-    }))
+    }),store)
+    if(photoReceipt){
+     const send=page.locator('[data-action="chat-send"]')
+     await page.locator('section input[type=file]').setInputFiles({name:'fixture.png',mimeType:'image/png',
+      buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf5sAAAAASUVORK5CYII=','base64')})
+     await send.click()
+     await page.getByText(queueStatus[locale],{exact:true}).waitFor()
+     const [pending]=await read('uploads')
+     assert.ok(pending)
+     assert.equal(await page.getByText(sentStatus[locale],{exact:true}).count(),0)
+     assert.equal(deliveries.length,0)
+     assert.deepEqual(uploads,['chat-attachments/'+pending.storagePath])
+     assert.deepEqual(photoChecks,[{p_bucket:'chat-attachments',p_path:pending.storagePath}])
+     acceptDelivery=true
+     await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+     for(let i=0;i<120&&(await read('uploads')).length;i++)await page.waitForTimeout(25)
+     assert.deepEqual(await read('uploads'),[])
+     assert.deepEqual(uploads,Array(2).fill('chat-attachments/'+pending.storagePath))
+     assert.deepEqual(deliveries.map(row=>[row.p_operation,row.p_channel,row.p_attachment_path]),[[pending.id,channel.id,pending.storagePath]])
+     assert.deepEqual(writes,[])
+     console.log('PASS photo receipt retry reuses the saved upload and never sends an unconfirmed file',locale,width)
+     return
+    }
     if(blockedUpgrade){
      assert.equal(await page.evaluate(()=>window.fixtureQueueOldVersion),true)
      const send=page.locator('[data-action="chat-send"]')

@@ -46,7 +46,7 @@ function fixture(message='Unexpected error',options={}){
  const client={
   rpc(name,parameters){return {retry(enabled){retryPolicy.push([name,enabled]);return this},abortSignal:signal=>wait(signal,name==='upt_claim_error_report_ai'?'claim':'finish',async()=>{
    calls.push({name,parameters})
-   if(name==='upt_claim_error_report_ai')return {data:options.started===false?null:attempt,
+   if(name==='upt_claim_error_report_ai')return {data:options.started===false?null:options.claimResult??attempt,
     ...(options.missingError==='claim'?{}:{error:null})}
    if(name==='upt_finish_error_report_ai_attempt'){
     if(options.finishThrows)throw Error('synthetic finish reply lost after commit')
@@ -406,5 +406,18 @@ test('incomplete Error AI receipts never authorise diagnosis or confirm backgrou
    assert.ok(diagnostic.some(([message])=>message.includes(phase==='claim'?'claim niet bevestigd':
     phase==='read'?'rapport lezen mislukt':'afronding niet bevestigd')))
   }
+ }
+})
+
+test('both diagnostic runtimes refuse a zero claim without reading, classifying or completing the report',async()=>{
+ for(const process of [processErrorReport,nativeProcessErrorReport]){
+  const zero='00000000-0000-0000-0000-000000000000'
+  const f=fixture('Synthetic diagnostic',{claimResult:zero})
+  const forbidden={run:async()=>assert.fail('Unconfirmed lease cannot analyze')}
+  await process(f.client,zero,forbidden)
+  assert.deepEqual(f.calls,[])
+  await process(f.client,f.report.id,forbidden)
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_claim_error_report_ai'])
+  assert.deepEqual(f.selected,[])
  }
 })

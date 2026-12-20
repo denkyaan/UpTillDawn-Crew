@@ -14,9 +14,9 @@ test('quarantined offline upload retries check uploader-authorized scan status, 
  const queue=read('lib/crew-queue.ts')
  assert.match(queue,/upt_upload_scan_status/)
  assert.match(queue,/UPLOAD_SECURITY_BLOCKED/)
- assert.match(queue,/if\(scanStatus==='infected'\)/)
+ assert.match(queue,/if\(scan\.data==='infected'\)/)
  assert.match(queue,/\['pending','scanning','clean','scan_failed'\]/)
- assert.match(queue,/if\(!listError&&existing\?\.some/)
+ assert.match(queue,/if\(listed\?\.error===null&&Array\.isArray\(listed\.data\)&&listed\.data\.some/)
 })
 test('incident image and video controls show a localized non-clickable unavailable state',()=>{
  const page=read('app/(app)/incidents/page.tsx')

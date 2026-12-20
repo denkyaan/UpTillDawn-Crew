@@ -53,3 +53,16 @@ test('empty UUID and malformed database response do not count as stored',async()
   assert.equal(result.failure.status,500)
  }
 })
+
+test('a report id alone is not evidence that the store explicitly completed',async()=>{
+ for(const error of [undefined,false,0,'']){
+  let calls=0
+  const result=await confirmedErrorReportWrite(()=>{
+   calls++
+   return Promise.resolve({data:{id:receipt,deduplicated:false},error})
+  },new AbortController().signal)
+  assert.equal(result.failure.status,503)
+  assert.equal('id' in result,false)
+  assert.equal(calls,1)
+ }
+})
