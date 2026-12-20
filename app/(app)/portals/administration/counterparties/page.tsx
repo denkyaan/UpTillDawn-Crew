@@ -177,9 +177,11 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
   withRequestDeadline(6500,signal=>listQuery.order('name').order('id').range(offset,offset+pageSize).retry(false).abortSignal(signal)).catch(()=>null),
   selectedId?withRequestDeadline(6500,signal=>db.from('admin_counterparties').select('id,name,kind,vat_number,enterprise_number,email,street_address,postal_code,city,country_code').eq('id',selectedId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null):null,
  ])
- const validContact=(row:unknown)=>Boolean(row&&typeof row==='object'&&'id' in row&&typeof row.id==='string'&&'name' in row&&typeof row.name==='string'&&'kind' in row&&['customer','supplier','both'].includes(String(row.kind)))
+ const validContact=(row:unknown)=>Boolean(row&&typeof row==='object'&&'id' in row&&Boolean(eventArtistId(row.id))&&
+  'name' in row&&typeof row.name==='string'&&row.name.trim()&&'kind' in row&&['customer','supplier','both'].includes(String(row.kind)))
  const data=listing?.data
- const error=!listing||Boolean(listing.error)||!Array.isArray(data)||!data.every(validContact)
+ const error=listing?.error!==null||!Array.isArray(data)||!data.every(validContact)||
+  new Set(data.map(row=>row.id.toLowerCase())).size!==data.length
  const hasNext=(data?.length??0)>pageSize
  const rows=error?[]:data?.slice(0,pageSize)
  const pageHref=(target:number)=>root+(scope?'&':'?')+new URLSearchParams({...(query?{q:query}:{}),...(kindFilter?{kind:kindFilter}:{}),page:String(target)}).toString()
@@ -189,7 +191,7 @@ export default async function CounterpartiesPage({params:actorScope,searchParams
   selectedData.vat_number,selectedData.enterprise_number,selectedData.email,
   selectedData.street_address,selectedData.postal_code,selectedData.city,selectedData.country_code,
  ].some(value=>value!=null&&typeof value!=='string')
- const selectedError=Boolean(selectedId&&(!selected||selected.error||invalidEditFields||
+ const selectedError=Boolean(selectedId&&(selected?.error!==null||invalidEditFields||
   (selectedData!==null&&(!validContact(selectedData)||selectedData?.id!==selectedId))))
  const unavailableCopy={
   nl:{list:'Relaties konden niet worden geladen.',record:'De gekozen relatie kon niet worden geladen.',missing:'Deze relatie is niet meer beschikbaar.',back:'Terug naar de lijst'},

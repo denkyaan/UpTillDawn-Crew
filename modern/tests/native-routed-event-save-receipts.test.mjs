@@ -497,3 +497,83 @@ test('Main event task editing and assignment reconcile recovered writes only aga
    ['tasks','upt_assign_task',...(recovered?['task_assignments']:[])])
  }
 })
+
+test('Main signed view registry restores ordinary portal choice and keeps malformed view requests isolated',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const reads=[]
+ globalThis.fetch=async (input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(url.origin,db.origin)
+  assert.equal(req.headers.get('authorization'),'Bearer '+token)
+  reads.push(url.pathname)
+  if(url.pathname==='/auth/v1/user')return Response.json(user)
+  assert.equal(url.pathname,'/rest/v1/rpc/upt_current_session_context')
+  return Response.json([{id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false}])
+ }
+ for(const [stored,body,status,expected] of [
+  ['events',{id:'portal-preference',args:[]},200,'events'],
+  ['promotion',{id:'portal-preference',args:[]},200,'promotion'],
+  ['administration',{id:'portal-preference',args:[]},200,'administration'],
+  ['retired',{id:'portal-preference',args:[]},200,null],
+  [null,{id:'portal-preference',args:[]},200,null],
+  ['events',{id:'retired-view',args:[]},404,null],
+  ['events',{id:'portal-preference'},400,null],
+  ['events',{id:'portal-preference',args:{}},400,null],
+  ['events',[],400,null],
+ ]){
+  reads.length=0
+  const headers={Cookie:cookie+(stored?'; uptilldawn-last-portal='+stored:''),Origin:MAIN_ORIGIN,
+   'Sec-Fetch-Site':'same-origin','Content-Type':'application/json'}
+  const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/view-data',{method:'POST',
+   headers,body:JSON.stringify(body)}),{},env)
+  assert.equal(res.status,status,JSON.stringify(body))
+  assert.equal(res.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(await res.json(),status===200?{value:{lastPortal:expected}}:{error:'view_data_unavailable'})
+  assert.deepEqual(reads,['/rest/v1/rpc/upt_current_session_context'])
+ }
+})
+
+test('Main ticketing settings keep independent local choice reads across an incomplete catalogue and retry',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const mode of ['unavailable','incomplete','confirmed-empty','confirmed']){
+  const reads=[]
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin)
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   const name=url.pathname.split('/').at(-1)
+   reads.push(name)
+   if(name==='upt_current_session_context')return Response.json([
+    {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+   ])
+   if(name==='upt_can_manage_integrations')return Response.json(true)
+   if(name==='upt_integration_credentials'){
+    assert.deepEqual(await req.json(),{p_action:'list',p_provider:null,p_ciphertext:null})
+    return Response.json([{provider:'sumup',updated_at:'2026-12-19T13:00:00Z'}])
+   }
+   assert.equal(name,'events')
+   assert.equal(req.method,'GET')
+   assert.equal(url.searchParams.get('select'),'id,name')
+   assert.match(req.headers.get('prefer'),/count=exact/)
+   assert.match(url.searchParams.get('order'),/start_at\.desc\.nullslast,id\.asc/)
+   if(mode==='unavailable')return Response.json({code:'57014'},{status:400})
+   if(mode==='confirmed-empty')return Response.json([],{headers:{'content-range':'*/0'}})
+   return Response.json([{id:event,name:'Fixture event'}],{headers:{'content-range':mode==='incomplete'?'0-0/2':'0-0/1'}})
+  }
+  const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/view-data',{method:'POST',
+   headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','Content-Type':'application/json'},
+   body:JSON.stringify({id:'external-services-view',args:[[{id:'weeztix'},{id:'sumup'}]]})}),{},env)
+  assert.equal(res.status,200,mode)
+  assert.equal(res.headers.get('cache-control'),'private, no-store')
+  const {value}=await res.json()
+  assert.deepEqual(value.lookup,{available:true,rows:[{provider:'sumup'}]})
+  assert.deepEqual(value.events,mode==='confirmed'?{data:[{id:event,name:'Fixture event'}],error:null}:
+   mode==='confirmed-empty'?{data:[],error:null}:{data:null,error:true})
+  assert.equal(value.weeztixReady,false)
+  assert.deepEqual(value.oauthReady,{sumup:false,peppol:false})
+  assert.deepEqual(reads.slice(0,2),['upt_current_session_context','upt_can_manage_integrations'])
+  assert.deepEqual(reads.slice(2).sort(),['events','upt_integration_credentials'])
+ }
+})

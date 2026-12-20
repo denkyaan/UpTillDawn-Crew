@@ -22,9 +22,17 @@ export async function signedWorkMedia(
    let result:Awaited<ReturnType<SignWorkMedia>>
    try{result=await sign(batch,expiresInSeconds)}catch{continue}
    if(expired||result?.error!==null||!Array.isArray(result.data))continue
-   const allowed=new Set(batch)
-   for(const row of result.data)
-    if(row&&!row.error&&typeof row.path==='string'&&typeof row.signedUrl==='string'&&row.signedUrl&&allowed.has(row.path))urls.set(row.path,row.signedUrl)
+   const allowed=new Set(batch),conflicts=new Set<string>()
+   for(const row of result.data){
+    if(!row||row.error||typeof row.path!=='string'||typeof row.signedUrl!=='string'||!row.signedUrl||
+      !allowed.has(row.path)||conflicts.has(row.path))continue
+    const previous=urls.get(row.path)
+    if(previous!==undefined&&previous!==row.signedUrl){
+     // No authoritative link for this one attachment; its own retry remains available.
+     conflicts.add(row.path)
+     urls.delete(row.path)
+    }else urls.set(row.path,row.signedUrl)
+   }
   }
  }
  try{await Promise.race([collect(),stop])}

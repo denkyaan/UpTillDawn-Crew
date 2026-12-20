@@ -6,6 +6,7 @@ import ts from 'typescript'
 import {renderToStaticMarkup} from 'react-dom/server'
 
 const file=new URL('../app/(app)/briefings/page.tsx',import.meta.url)
+const attachmentCard=new URL('../components/crew/briefing-attachment-card.tsx',import.meta.url)
 const state='globalThis[Symbol.for("upt.original.briefing-list.fixture")]'
 const slot=Symbol.for('upt.original.briefing-list.fixture')
 const inert=names=>names.map(name=>'export const '+name+'=()=>null').join(';')
@@ -13,12 +14,11 @@ const mocks={
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
  '@/lib/actions/auth':'export const getCurrentUser=async()=>'+state+'.user',
  '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
- '@/lib/crew/signed-work-media':'export const signedWorkMediaWithExpiry=async(paths,load)=>{if(paths.length) await load(paths,60); return {urls:new Map(paths.map(path=>[path,"https://fixture.invalid/media"])),expiresAt:1000}}',
  '@/lib/actions/uptilldawn':inert(['acknowledgeBriefing','acknowledgeInstruction','createBriefing','createPersonalInstruction','updateBriefing','updatePersonalInstruction']),
  '@/components/auth/staff-availability':'export const StaffAvailability=({children,available})=>available?children:null;export const StaffUnavailableMessage=({children,available})=>available?null:children',
  '@/components/auth/manager-only':'export const ManagerOnly=({children})=>children',
  '@/components/crew/crew-confirmation-form':'export const CrewConfirmationForm=({children})=>children',
- ...Object.fromEntries(['briefing-analysis-fields','briefing-attachment-card','briefing-media-input','assignment-scope-fields','role-guide-briefing'].map(path=>[
+ ...Object.fromEntries(['briefing-analysis-fields','briefing-media-input','assignment-scope-fields','role-guide-briefing'].map(path=>[
   '@/components/crew/'+path,inert([path.split('-').map(part=>part.charAt(0).toUpperCase()+part.slice(1)).join('')]),
  ])),
  '@/components/crew/assignment-scope-fields':'import {jsx} from '+JSON.stringify(import.meta.resolve('react/jsx-runtime'))+';export const AssignmentScopeFields=({defaultEventId,events})=>jsx("output",{"data-fixture-default-event":defaultEventId,"data-fixture-event-options":events.length})',
@@ -27,14 +27,17 @@ const mocks={
 }
 const loader=registerHooks({
  resolve(id,context,next){
-  if(context.parentURL!==file.href)return next(id,context)
+  if(context.parentURL===attachmentCard.href&&id==='@/lib/supabase/crew-client')
+   return {url:'data:text/javascript,'+encodeURIComponent('export const createClient=()=>{throw Error("Server fixture must not start a client request")}'),shortCircuit:true}
+  if(context.parentURL!==file.href&&context.parentURL!==attachmentCard.href)return next(id,context)
+  if(id==='@/components/crew/briefing-attachment-card')return next(attachmentCard.href,context)
   if(Object.hasOwn(mocks,id))return {url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true}
   if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
   return next(id,context)
  },
  load(url,context,next){
-  if(url!==file.href)return next(url,context)
-  return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{
+  if(url!==file.href&&url!==attachmentCard.href)return next(url,context)
+  return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(new URL(url),'utf8'),{compilerOptions:{
    target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,inlineSourceMap:true,inlineSources:true,
   }}).outputText}
  },
@@ -60,7 +63,11 @@ async function render(overrides={},locale='en',options={}){
    then(resolve,reject){reads.push([table,filters]);const input=tables[table];return Promise.resolve(typeof input==='function'?input(selection,filters,{signal,retried}):input).then(resolve,reject)},
   }
   return q
- },rpc(name){return this.from(name)},storage:{from(bucket){assert.equal(bucket,'work-media');return {async createSignedUrls(paths){signedPaths.push(...paths);return {data:[],error:null}}}}}}
+ },rpc(name){return this.from(name)},storage:{from(bucket){assert.equal(bucket,'work-media');return {async createSignedUrls(paths,seconds){
+  signedPaths.push(...paths)
+  assert.equal(seconds,300)
+  return options.sign?await options.sign(paths):ok([])
+ }}}}}
  globalThis[slot]={locale,user:options.user===null?null:{id:actor,role:options.role??'staff'},db}
  try{const markup=await Page({searchParams:Promise.resolve(options.params??{event})});return {html:renderToStaticMarkup(markup),reads,signedPaths}}
  finally{delete globalThis[slot]}
@@ -305,5 +312,38 @@ test('Original briefing preselects only confirmed current events without blockin
   await check(locale,ok([]),ok([{id:planned},{id:event}]),event)
   await check(locale,ok([]),ok([]),'')
   await check(locale,ok({event_id:other}),ok({id:event}),event,{event})
+ })
+})
+
+test('Original briefing keeps text and signed sibling media visible while a conflicting attachment has its own localized retry',async t=>{
+ const photo='fixture/photo.png',doc='fixture/manual.pdf',video='fixture/team.mp4'
+ const actions={
+  ...documents,
+  work_attachments:(_columns,filters)=>filters.some(([key])=>key==='briefing_id')?ok([
+   {id:'photo',storage_path:photo,mime_type:'image/png',briefing_id:general},
+   {id:'video',storage_path:video,mime_type:'video/mp4',briefing_id:general},
+  ]):ok([{id:'document',storage_path:doc,mime_type:'application/pdf',personal_instruction_id:personal}]),
+ }
+ const photoA='https://fixture.invalid/ambiguous-a',photoB='https://fixture.invalid/ambiguous-b',photoRecovered='https://fixture.invalid/recovered-image'
+ const docLink='https://fixture.invalid/confirmed-document',videoLink='https://fixture.invalid/confirmed-video'
+ const known=[{path:doc,signedUrl:docLink},{path:video,signedUrl:videoLink}]
+ for(const [locale,copy,retry] of [
+  ['nl','Bijlage niet beschikbaar.','Bijlage opnieuw laden'],
+  ['fr','Pièce jointe indisponible.','Recharger la pièce jointe'],
+  ['en','Attachment unavailable.','Reload attachment'],
+  ['de','Anhang nicht verfügbar.','Anhang neu laden'],
+ ])await t.test(locale,async()=>{
+  const uncertain=await render(actions,locale,{sign:async()=>ok([{path:photo,signedUrl:photoA},...known,{path:photo,signedUrl:photoB}])})
+  assert.deepEqual(new Set(uncertain.signedPaths),new Set([photo,doc,video]))
+  assert.match(uncertain.html,/Fixture general briefing/)
+  assert.match(uncertain.html,/Fixture personal instruction/)
+  assert.ok(uncertain.html.includes(copy),locale)
+  assert.ok(uncertain.html.includes(retry),locale)
+  assert.match(uncertain.html,/href="https:\/\/fixture.invalid\/confirmed-document"/)
+  assert.match(uncertain.html,/<video[^>]+src="https:\/\/fixture.invalid\/confirmed-video"/)
+  assert.doesNotMatch(uncertain.html,/ambiguous-[ab]/)
+  const fresh=await render(actions,locale,{sign:async()=>ok([{path:photo,signedUrl:photoRecovered},...known])})
+  assert.match(fresh.html,/<img[^>]+src="https:\/\/fixture.invalid\/recovered-image"/)
+  assert.ok(!fresh.html.includes(retry))
  })
 })

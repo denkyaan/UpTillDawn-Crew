@@ -52,3 +52,42 @@ test('incomplete optional signing results do not erase the confirmed private pat
  assert.deepEqual(attempted,[paths[0],paths[80],paths[160]])
  assert.deepEqual([...result],[[paths[160],'private:confirmed']])
 })
+
+test('conflicting duplicate attachment links stay unavailable while exact siblings remain visible', async()=>{
+ const [ambiguous,clean,duplicate,missing]=['conflict','clean','same','missing'].map(name=>'fixture/'+name)
+ const result=await signedWorkMedia([ambiguous,clean,duplicate,missing],async()=>({error:null,data:[
+  {path:ambiguous,signedUrl:'private:a'},
+  {path:clean,signedUrl:'private:clean'},
+  {path:ambiguous,signedUrl:'private:b'},
+  {path:duplicate,signedUrl:'private:same'},
+  {path:ambiguous,signedUrl:'private:a'},
+  {path:duplicate,signedUrl:'private:same'},
+  {path:missing,signedUrl:'',error:'missing'},
+ ]}))
+ assert.deepEqual([...result],[[clean,'private:clean'],[duplicate,'private:same']])
+ const fresh=await signedWorkMedia([ambiguous],async()=>({error:null,data:[{path:ambiguous,signedUrl:'private:recovered'}]}))
+ assert.equal(fresh.get(ambiguous),'private:recovered')
+})
+
+test('an optional signing batch outage or timeout retains completed attachments without repeating requests',async t=>{
+ const paths=Array.from({length:161},(_,i)=>'fixture/attachment-'+i)
+ const sent=[],last=Promise.withResolvers(),started=Promise.withResolvers()
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const request=signedWorkMedia(paths,async batch=>{
+   sent.push(batch.length)
+   if(batch[0]===paths[0])throw Error('Fixture Storage connection interrupted')
+   if(batch[0]===paths[80])return {error:null,data:[{path:paths[80],signedUrl:'private:known'}]}
+   started.resolve()
+   return last.promise
+  },50)
+  await started.promise
+  t.mock.timers.tick(50)
+  const result=await request
+  assert.deepEqual(sent,[80,80,1])
+  assert.deepEqual([...result],[[paths[80],'private:known']])
+  last.resolve({error:null,data:[{path:paths[160],signedUrl:'private:late'}]})
+  await new Promise(setImmediate)
+  assert.deepEqual([...result],[[paths[80],'private:known']])
+ }finally{t.mock.timers.reset()}
+})

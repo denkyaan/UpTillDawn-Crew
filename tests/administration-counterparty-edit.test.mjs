@@ -78,7 +78,7 @@ test('editing a counterparty retains the active search, kind and page context',(
 })
 
 test('counterparty edit lookup failures are visible rather than silently hidden',()=>{
- assert.match(counterparties,/const selectedError=Boolean\(selectedId&&\(!selected\|\|selected.error/)
+ assert.match(counterparties,/const selectedError=Boolean\(selectedId&&\(selected\?\.error!==null/)
  assert.match(counterparties,/!selectedError&&selected\?\.data&&<section/)
  assert.match(counterparties,/\.retry\(false\)\.abortSignal\(signal\)\.maybeSingle\(\)/)
  assert.ok(counterparties.includes("selectedError?readState('record'):selectedId&&!selected?.data?readState('missing'):null"))

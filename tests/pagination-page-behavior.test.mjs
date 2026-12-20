@@ -207,3 +207,43 @@ test('counterparty list survives a timed-out selected row without treating it as
  assert.match(renderedText(tree),/Item 50/)
  assert.ok(calls.some(call=>call.method==='retry'&&call.args[0]===false))
 })
+
+test('Original counterparty directory renders verified list and editor states independently without losing its selected search',async()=>{
+ const contact='ecba0000-0000-4000-8000-000000000001'
+ const row={id:contact,name:'Fixture partnership',kind:'supplier',email:'local@example.invalid'}
+ const other={...row,id:'ecba0000-0000-4000-8000-000000000002',name:'Previously selected record'}
+ const good={data:[row],error:null},selected={data:row,error:null}
+ for(const [listing,record,alerts,showList,showEditor] of [
+  [{data:[row]},selected,['list'],false,true],
+  [{data:[row],error:false},selected,['list'],false,true],
+  [{data:[row,{...row,id:contact.toUpperCase()}],error:null},selected,['list'],false,true],
+  [{data:[{...row,name:'  '}],error:null},selected,['list'],false,true],
+  [good,{data:row},['record'],true,false],
+  [good,{data:null,error:false},['record'],true,false],
+  [good,{data:other,error:null},['record'],true,false],
+  [good,{data:null,error:null},['missing'],true,false],
+  [good,selected,[],true,true],
+ ]){
+  const db={from(table){
+   assert.equal(table,'admin_counterparties')
+   let single=false
+   const query=new Proxy({}, {get(_target,key){
+    if(key==='then')return resolve=>Promise.resolve(single?record:listing).then(resolve)
+    if(key==='maybeSingle')return ()=>{single=true;return query}
+    if(key==='retry')return enabled=>{assert.equal(enabled,false);return query}
+    return ()=>query
+   }})
+   return query
+  }}
+  const tree=await loadPage(directory+'administration/counterparties/page.tsx',db)({
+   searchParams:Promise.resolve({q:'Sound & Light',kind:'supplier',page:'2',edit:contact}),
+  })
+  const nodes=elements(tree),hrefs=nodes.map(node=>node.props?.href).filter(href=>typeof href==='string')
+  assert.deepEqual(nodes.map(node=>node.props?.['data-counterparty-read-state']).filter(Boolean),alerts)
+  assert.equal(hrefs.some(href=>href.includes('edit='+contact)),showList)
+  assert.equal(nodes.some(node=>node.props?.defaultValue===row.email),showEditor)
+  assert.doesNotMatch(renderedText(tree),/Previously selected record/)
+  assert.equal(hrefs.some(href=>href.includes('q=Sound+%26+Light')&&href.includes('kind=supplier')),showList)
+  if(alerts.some(alert=>alert!=='missing'))assert.ok(hrefs.includes(''))
+ }
+})
