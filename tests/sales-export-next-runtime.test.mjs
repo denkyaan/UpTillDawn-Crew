@@ -1,9 +1,10 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {createRequire} from 'node:module'
+import {registerHooks} from 'node:module'
+import {existsSync} from 'node:fs'
+import {pathToFileURL} from 'node:url'
 import {resolve} from 'node:path'
-import {build} from 'esbuild'
 import ExcelJS from 'exceljs'
 import {nativeSalesXlsx} from '../modern/src/api/native-original-xlsx-exports.ts'
 
@@ -31,18 +32,24 @@ const paperReport={status:'confirmed',report:{source:'own-register-receipts',sco
 const rows=Array.from({length:1001},(_,i)=>({id:String(i),event_id:event,created_at:time,product_name:'Token '+i,workplace_id:'post',sale_category:'token',transaction_type:i===1000?'refund':'sale',quantity:1,unit_price_cents:200,total_cents:200,payment_method:'cash',notes:null,seller_id:null}))
 
 test('Next XLSX includes same-time rows beyond the API cap, including a refund, or declines to export',async()=>{
- const {outputFiles}=await build({
-  entryPoints:[process.env.UPT_TEST_SALES_ROUTE??'app/api/uptilldawn/sales-export/route.ts'],platform:'node',bundle:true,format:'cjs',write:false,
-  external:['exceljs','next/server','zod'],
-  plugins:[{name:'fixture-db',setup(b){
-   b.onResolve({filter:/^@\/lib\/supabase\/crew-server$/},()=>({namespace:'fixture-db',path:'db'}))
-   b.onLoad({filter:/.*/,namespace:'fixture-db'},()=>({contents:'export const createClient=async()=>globalThis.__salesExportDb'}))
-   b.onResolve({filter:/^@\//},args=>b.resolve(resolve(process.cwd(),args.path.slice(2)),{kind:args.kind,resolveDir:process.cwd()}))
-  }}],
- })
- const mod={exports:{}}
- new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
- const {GET}=mod.exports
+ const source=pathToFileURL(resolve(process.env.UPT_TEST_SALES_ROUTE??'app/api/uptilldawn/sales-export/route.ts'))
+ const libRoot=new URL('../lib/',import.meta.url).href
+ const hooks=registerHooks({resolve(id,context,next){
+  const parent=context.parentURL??''
+  if(parent===source.href||parent.startsWith(libRoot)){
+   if(id==='@/lib/supabase/crew-server')return {
+    url:'data:text/javascript,export const createClient=async()=>globalThis.__salesExportDb',shortCircuit:true,
+   }
+   if(id==='next/server')return next('next/server.js',context)
+   if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',libRoot).href,context)
+   if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)){
+    const candidate=new URL(id+'.ts',parent)
+    if(existsSync(candidate))return next(candidate.href,context)
+   }
+  }
+  return next(id,context)
+ }})
+ const {GET}=await import(source.href).finally(()=>hooks.deregister())
  const calls=[],transactionPages=[]
  const withSignal=target=>Object.assign(target,{
   retry(value){assert.equal(value,false);return this},
@@ -51,6 +58,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
  const reconciliationRows=[rows[0],rows[1],rows.at(-1)]
  let activeRows=rows
  let personnelCalls=0,outage=false,approved=true,own=paperReport,patch=null,openingCash=500,reviewPage=null,failedSource=null
+ let sellerReply={data:[{id:event,full_name:'Verkoper A'}],error:null}
  globalThis.__salesExportDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
   rpc(name,args){
@@ -58,7 +66,7 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
     personnelCalls++
     return {select(columns){
      assert.equal(columns,'id,full_name');return {in(column,ids){
-      assert.equal(column,'id');assert.deepEqual(ids,[event]);return withSignal(Promise.resolve({data:[{id:event,full_name:'Verkoper A'}],error:null}))
+      assert.equal(column,'id');assert.deepEqual(ids,[event]);return withSignal(Promise.resolve(sellerReply))
      }}
     }}
    }
@@ -143,6 +151,30 @@ test('Next XLSX includes same-time rows beyond the API cap, including a refund, 
   await scopedWorkbook.xlsx.load(Buffer.from(await scopedResponse.arrayBuffer()))
   assert.equal(scopedWorkbook.getWorksheet('Transacties').getCell('K1002').value,'Verkoper A')
   assert.equal(personnelCalls,1)
+  // The download is a full event snapshot, not an approximation reconstructed
+  // from only the rows containing a known name or a cash sale.
+  activeRows=[rows[1000]]
+  patch={seller_id:event,sale_category:'merch',payment_method:'card',product_name:'+ Crew refreshment'}
+  sellerReply={data:[{id:event,full_name:null}],error:null}
+  const discreet=await GET(request)
+  assert.equal(discreet.status,200)
+  const discreetWorkbook=new ExcelJS.Workbook()
+  await discreetWorkbook.xlsx.load(Buffer.from(await discreet.arrayBuffer()))
+  const discreetRows=discreetWorkbook.getWorksheet('Transacties')
+  assert.deepEqual(['C2','D2','E2','F2','I2','J2','K2'].map(cell=>discreetRows.getCell(cell).value),
+   ['Werkplek',"'+ Crew refreshment",'Merch','Refund',-2,'Kaart','Personeelslid'])
+  assert.notEqual(discreetRows.getCell('D2').type,ExcelJS.ValueType.Formula)
+  for(const unavailable of [
+   {data:null,error:{code:'timeout'}},
+   {data:[{id:desks[0],full_name:'Other fixture seller'}],error:null},
+   {data:[{id:event,full_name:'Fixture A'},{id:event,full_name:'Fixture B'}],error:null},
+  ]){
+   sellerReply=unavailable
+   const response=await GET(request)
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get('content-disposition'),null)
+  }
+  sellerReply={data:[{id:event,full_name:'Verkoper A'}],error:null}
   patch=null
   activeRows=reconciliationRows
   const paper=workbook.getWorksheet('Eigen kassa')

@@ -1,5 +1,5 @@
 import {inventoryPurchaseFields} from '../../../lib/administration/inventory-purchase-input.ts'
-import {peppolWriteStatus} from "../../../lib/administration/peppol-write-scope.ts"
+import {peppolLineFields,peppolReferenceFields,peppolWriteStatus} from "../../../lib/administration/peppol-write-scope.ts"
 import {confirmInventoryPurchase,type InventoryPurchaseQuery} from "../../../lib/administration/inventory-purchase-receipt.ts"
 import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmBillingProfile,readBillingRevision} from "../../../lib/administration/billing-profile-receipt.ts"
@@ -11,7 +11,7 @@ import {adminArtistRegisterPath,eventArtistContactFormScope,eventArtistFormEvent
 // artist bookings, Peppol identity, billing approval, inventory and work queue.
 import {bookingCreationFee,bookingDraftDetails,bookingFollowUpUpdate,bookingPerformanceTime} from "../../../lib/administration/booking-performance-time.ts"
 import {administrationDeadline} from "../../../lib/administration/deadline.ts"
-import {normalizeEnterprise,peppolPartyIssues,peppolVatCategories} from "../../../lib/administration/peppol.ts"
+import {normalizeEnterprise,peppolPartyIssues} from "../../../lib/administration/peppol.ts"
 import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
 import {parseBoundedMegaRequest,hasAdminRole,uuid,done,redirect,failure,type MegaDb,type AuthContext} from "./native-mega-helpers.ts"
 
@@ -315,23 +315,15 @@ export async function finalAdminDetailsResponse(
     return done()
    }
    case "saveReferences":{
+    const fields=peppolReferenceFields(fd)
+    if(!fields)return redirect(finance+"?error=1")
     const docId=uuid(fd.get("document_id")).toLowerCase()
     const status=await peppolWriteStatus(docId,signal=>client.from("admin_financial_documents")
      .select("id,status").eq("id",docId).retry(false).abortSignal(signal).maybeSingle(),req.signal)
     if(!status||status==="void")return redirect(finance+"?error=1")
     if(status!=="draft")await administrative(client,actor,req.signal,true)
-    const buyer=str(fd,"buyer_reference"),order=str(fd,"order_reference")
-    const date=str(fd,"delivery_date"),country=str(fd,"delivery_country").toUpperCase()
-    const validDate=!date||/^\d{4}-\d{2}-\d{2}$/.test(date)&&
-     Number.isFinite(Date.parse(date))&&new Date(date).toISOString().slice(0,10)===date
-    if(buyer.length>200||order.length>200||/[\u0000-\u001f]/.test(buyer+order)||
-      !validDate||country&&!/^[A-Z]{2}$/.test(country))
-     return redirect(finance+"?error=1")
     try{
-     await confirmPlatformRow(docId.toLowerCase(),(rowId,signal)=>client.from("admin_financial_documents").update({
-     buyer_reference:buyer||null,order_reference:order||null,
-     delivery_date:date||null,delivery_country:country||null
-    }).eq("id",rowId).eq("status",status).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
+     await confirmPlatformRow(docId.toLowerCase(),(rowId,signal)=>client.from("admin_financial_documents").update(fields).eq("id",rowId).eq("status",status).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     }catch(error){
      if(error instanceof PlatformOperationFailure&&error.kind==="rejected")return redirect(finance+"?error=1")
      throw error
@@ -340,18 +332,13 @@ export async function finalAdminDetailsResponse(
    }
    case "saveLine":{
     const line=uuid(fd.get("line_id")),docId=uuid(fd.get("document_id")).toLowerCase()
-    const unit=str(fd,"unit_code")||"C62",category=str(fd,"vat_category"),reason=str(fd,"vat_exemption_reason")
-    if(!/^[A-Z0-9]{1,3}$/.test(unit)||
-       category&&!(peppolVatCategories as readonly string[]).includes(category)||
-       reason.length>500||/[\u0000-\u001f]/.test(reason))
-     return redirect(finance+"?error=1")
+    const fields=peppolLineFields(fd)
+    if(!fields)return redirect(finance+"?error=1")
     const status=await peppolWriteStatus(docId,signal=>client.from("admin_financial_documents")
      .select("id,status").eq("id",docId).retry(false).abortSignal(signal).maybeSingle(),req.signal)
     if(status!=="draft")return redirect(finance+"?error=1")
     try{
-     await confirmPlatformRow(line.toLowerCase(),(rowId,signal)=>client.from("admin_financial_lines").update({
-     unit_code:unit,vat_category:category||null,vat_exemption_reason:reason||null
-    }).eq("id",rowId).eq("document_id",docId).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
+     await confirmPlatformRow(line.toLowerCase(),(rowId,signal)=>client.from("admin_financial_lines").update(fields).eq("id",rowId).eq("document_id",docId).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     }catch(error){
      if(error instanceof PlatformOperationFailure&&error.kind==="rejected")return redirect(finance+"?error=1")
      throw error

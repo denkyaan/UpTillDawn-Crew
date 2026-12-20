@@ -284,3 +284,67 @@ test('an explicit storage refusal is not an unconfirmed promotion submission',as
   assert.deepEqual(f.removed,[])
  }
 })
+
+const moderationFields=(object)=>{
+ const form=new FormData()
+ for(const [key,value]of Object.entries(object))form.set(key,value)
+ return form
+}
+for(const [name,form,args]of [
+ ['unblock',{user:subject,reason:'Verified by administrator'},[{reason:'short'},{user:'unselected'},{user:undefined},{reason:undefined}]],
+ ['reviewEvidence',{evidence_id:subject,status:'verified',reason:'Verified by administrator'},
+  [{status:'pending'},{reason:'short'},{evidence_id:undefined},{status:undefined},{reason:undefined}]],
+ ['registerReference',{task_id:subject},[{task_id:undefined},{reference:new File([],'empty.png',{type:'image/png'})},
+  {reference:new File(['ordinary text'],'notes.txt',{type:'text/plain'})},{reference:undefined}]],
+]){
+ function input(overrides={}){
+  return moderationFields(Object.fromEntries(Object.entries({...form,
+   ...(name==='registerReference'?{reference:new File([bytes],'fixture.jpg',{type:'image/jpeg'})}:{}),...overrides,
+  }).filter(([,v])=>v!==undefined)))
+ }
+ for(const [index,invalid]of args.entries())test('Next promotion '+name+' refuses incomplete operator form '+(index+1),async t=>{
+  const f=fixture()
+  globalThis.promoMediaFixture=f
+  t.after(()=>delete globalThis.promoMediaFixture)
+  await assert.rejects(reference[name](input(invalid)),/Invalid (unblock request|evidence review|reference)/)
+  assert.deepEqual(f.uploads,[])
+  assert.deepEqual(f.sent,[])
+  assert.deepEqual(f.refresh,[])
+ })
+ test('Next promotion '+name+' does not start storage or moderation on an expired, pending, or blocked account',async t=>{
+  const f=fixture()
+  globalThis.promoMediaFixture=f
+  t.after(()=>delete globalThis.promoMediaFixture)
+  const admin={...f.user}
+  for(const user of [null,{...admin,approved:false},{...admin,account_blocked:true}]){
+   f.user=user
+   await assert.rejects(reference[name](input()),/Admin required/)
+   assert.deepEqual(f.uploads,[])
+   assert.deepEqual(f.sent,[])
+   assert.deepEqual(f.refresh,[])
+  }
+ })
+}
+
+const referenceAssets={
+ png:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==','base64'),
+ webp:Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA','base64'),
+}
+for(const [extension,image]of Object.entries(referenceAssets))test('Next reference stores the original '+extension+' bytes without conversion or extension confusion',async t=>{
+ const f=fixture()
+ globalThis.promoMediaFixture=f
+ t.after(()=>delete globalThis.promoMediaFixture)
+ const type='image/'+extension
+ await reference.registerReference(moderationFields({task_id:subject,reference:new File([image],'reference.'+extension,{type})}))
+ assert.equal(f.uploads.length,1)
+ const [path,options,size]=f.uploads[0]
+ assert.ok(path.startsWith(actor+'/promotion-reference/'))
+ assert.ok(path.endsWith('.'+extension))
+ assert.deepEqual(options,{contentType:type,upsert:false})
+ assert.equal(size,image.length)
+ assert.deepEqual(f.sent,[['upt_admin_register_promotion_reference',{
+  p_task:subject,p_path:path,p_sha256:createHash('sha256').update(image).digest('hex'),
+ }]])
+ assert.deepEqual(f.removed,[])
+ assert.equal(f.refresh.length,2)
+})

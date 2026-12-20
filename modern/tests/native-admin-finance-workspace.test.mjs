@@ -467,3 +467,39 @@ test('native contact creation and edits require one textual value per field',asy
   assert.equal(touched,0,endpoint+' '+field)
  }
 })
+
+test('Worker Peppol refuses impossible or contradictory inputs without loading or updating the invoice',async()=>{
+ const fixtures=[
+  [metadata,{document_id:[id,id]}],[metadata,{order_reference:['old','new']}],
+  [metadata,{buyer_reference:new File(['ignored'],'draft.txt')}],
+  [metadata,{delivery_date:'0000-01-01'}],[metadata,{delivery_date:'2029-02-29'}],
+  [metadata,{delivery_country:'Belgium'}],[metadata,{buyer_reference:'x'.repeat(201)}],
+  [metadata,{order_reference:'x'.repeat(201)}],[metadata,{order_reference:'a\u0001b'}],
+  [metadata,{admin_finance_workspace:['office','admin']}],
+  [lineAction,{unit_code:['C62','H87']}],[lineAction,{unit_code:'INVALID'}],
+  [lineAction,{vat_category:'UNKNOWN'}],[lineAction,{vat_exemption_reason:'x'.repeat(501)}],
+  [lineAction,{vat_exemption_reason:'a\u0001b'}],
+ ]
+ for(const [action,fields] of fixtures){
+  const writes=[]
+  let reads=0
+  const response=await finalAdminDetailsResponse(request(action,{document_id:id,line_id:id,...fields}),
+   peppolDb({writes,read:()=>{reads++;return {data:{id,status:'draft'},error:null}}}),action)
+  assert.deepEqual(await response.json(),{redirect:'/portals/administration/finance?error=1'})
+  assert.equal(reads,0)
+  assert.deepEqual(writes,[])
+ }
+})
+test('Worker Peppol clears blank optional fields without inventing invoice metadata',async()=>{
+ for(const [action,fields,patch] of [
+  [metadata,{buyer_reference:'',order_reference:'PO-42 ',delivery_date:'2028-02-29',delivery_country:' be '},
+   {buyer_reference:null,order_reference:'PO-42',delivery_date:'2028-02-29',delivery_country:'BE'}],
+  [lineAction,{unit_code:'',vat_category:'',vat_exemption_reason:'   '},
+   {unit_code:'C62',vat_category:null,vat_exemption_reason:null}],
+ ]){
+  const writes=[]
+  const result=await finalAdminDetailsResponse(request(action,{document_id:id,line_id:id,...fields}),peppolDb({writes}),action)
+  assert.equal((await result.json()).refresh,true)
+  assert.deepEqual(writes.map(([,row])=>row),[patch])
+ }
+})

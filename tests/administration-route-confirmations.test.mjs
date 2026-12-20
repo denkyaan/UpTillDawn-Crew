@@ -98,7 +98,8 @@ function fixture(t,opts={}){
     }
     assert.equal(table,'admin_artist_bookings')
     const change=info.steps.some(([method])=>method==='update')
-    return complete('maybeSingle',[],change?result('updated',{id:bookingId}):result('booking',booking))
+    const reply=complete('maybeSingle',[],change?result('updated',{id:bookingId}):result('booking',booking))
+    return reply.then(out=>(change?opts.updateRead:opts.bookingRead)?.(info.signal,out)??out)
    }
    return q
   },
@@ -410,5 +411,90 @@ test('original provider report never serializes a malformed transaction status w
   const response=await nextProvider.GET(get(providerPath,search))
   assert.equal(response.headers.get('content-disposition'),null)
   await error(response,503,'invalid_reconciliation_data')
+ }
+})
+
+for(const [method,run] of [
+ ['read',()=>nextBooking.GET(get(bookingPath,'?bookingId='+bookingId))],
+ ['save',()=>nextBooking.POST(noteRequest())],
+]){
+ for(const [label,options,status,message] of [
+  ['not found',{booking:null},404,'Not found'],
+  ['lookup rejected',{bookingError:{code:'57014'}},500,'Read failed'],
+  ['lookup unavailable',{bookingRead:()=>Promise.reject(Error('Synthetic transport failure'))},503,'Read unavailable'],
+  ['account awaiting approval',{user:{...admin,approved:false}},403,'Forbidden'],
+  ['blocked account',{user:{...admin,account_blocked:true}},403,'Forbidden'],
+  ['no Administration assignment',{user:{...admin,isAdmin:false},assignments:[]},403,'Forbidden'],
+ ])test('original booking-note '+method+' distinguishes '+label+' without subsequent operations',async t=>{
+  const f=fixture(t,options)
+  await error(await run(),status,message)
+  assert.deepEqual(mutations(f.log),[])
+  if(status===403)assert.equal(f.log.some(x=>x.table==='admin_artist_bookings'),false)
+  else assert.equal(f.log.filter(x=>x.table==='admin_artist_bookings').length,1)
+  assert.equal(f.log.some(x=>x.table==='admin_artist_booking_note_audit'),false)
+ })
+}
+
+test('original booking-note list rejects an invalid selected ID and an empty normalized search',async t=>{
+ for(const [query,message] of [['?bookingId=undefined','Invalid booking'],['?search=%20%25%20','Invalid search']]){
+  const f=fixture(t)
+  await error(await nextBooking.GET(get(bookingPath,query)),400,message)
+  assert.deepEqual(f.log,[])
+ }
+})
+
+for(const [label,options,body,status,message]of [
+ ['cancelled dossier',{booking:{...booking,status:'cancelled'}},{},409,'Cancelled booking is locked'],
+ ['audit retained beyond note limit',{}, {notes:'a'.repeat(5000)},400,'Notes too long'],
+ ['attempted audit rewrite',{}, {notes:auditLine+' revised'},400,'Communication history is immutable'],
+ ['lost write acknowledgement',{updateRead:()=>Promise.reject(Error('Synthetic transport failure'))},{},503,'Write not confirmed'],
+ ['rejected write acknowledgement',{updatedError:{code:'23514'}},{},500,'Write failed'],
+])test('original booking-note editing handles '+label+' without replay',async t=>{
+ const f=fixture(t,options)
+ await error(await nextBooking.POST(noteRequest(body)),status,message)
+ assert.equal(mutations(f.log).length,label.includes('acknowledgement')?1:0)
+})
+
+test('original unchanged booking notes do not write, whereas clearing a saved note stores null',async t=>{
+ const empty={...booking,internal_notes:null}
+ const a=fixture(t,{booking:empty})
+ assert.deepEqual(await (await nextBooking.POST(noteRequest({expectedNotes:null,notes:''}))).json(),
+  {saved:false,unchanged:true,bookingId})
+ assert.deepEqual(mutations(a.log),[])
+ const b=fixture(t,{booking:{...booking,internal_notes:'Earlier note'}})
+ assert.deepEqual(await (await nextBooking.POST(noteRequest({expectedNotes:'Earlier note',notes:''}))).json(),
+  {saved:true,bookingId})
+ const [write]=mutations(b.log)
+ assert.equal(write.steps[0][1].internal_notes,null)
+ assert.ok(write.steps.some(x=>x[0]==='eq'&&x[1]==='internal_notes'&&x[2]==='Earlier note'))
+ const c=fixture(t,{booking:empty})
+ assert.deepEqual(await (await nextBooking.POST(noteRequest({expectedNotes:null,notes:'New note'}))).json(),
+  {saved:true,bookingId})
+ const [created]=mutations(c.log)
+ assert.ok(created.steps.some(x=>x[0]==='is'&&x[1]==='internal_notes'&&x[2]===null))
+})
+
+test('original booking-note writes require an active session and the office form origin',async t=>{
+ const expired=fixture(t,{user:null})
+ await error(await nextBooking.POST(noteRequest()),401,'Unauthorized')
+ assert.deepEqual(expired.log,[])
+ const f=fixture(t)
+ const valid=noteRequest()
+ const headers=new Headers(valid.headers)
+ headers.set('Origin','https://unrelated.fixture.invalid')
+ const unrelated=new Request(valid,{headers})
+ await error(await nextBooking.POST(unrelated),403,'Forbidden')
+ assert.deepEqual(f.log,[])
+})
+
+test('original booking-note access denies an unavailable Administration grant rather than assuming it',async t=>{
+ const user={...admin,isAdmin:false}
+ for(const run of [
+  ()=>nextBooking.GET(get(bookingPath,'?bookingId='+bookingId)),
+  ()=>nextBooking.POST(noteRequest()),
+ ]){
+  const f=fixture(t,{user,assignmentsError:{code:'57014'}})
+  await error(await run(),403,'Forbidden')
+  assert.deepEqual(f.log,[{name:'upt_my_portal_assignments',input:undefined}])
  }
 })

@@ -38,9 +38,11 @@ function fixture(data,{error=null,status='draft',isAdmin=false,read=()=>({data:{
   }
   return q
  }}
- return {access:{ok:true,user:{isAdmin,isOwner:false,role:isAdmin?'admin':'staff'},db},refresh,writes,async run(action){
+ return {access:{ok:true,user:{isAdmin,isOwner:false,role:isAdmin?'admin':'staff'},db},refresh,writes,async run(action,fields={}){
   const form=new FormData()
-  for(const [key,value] of Object.entries({document_id:doc.toUpperCase(),line_id:line.toUpperCase(),buyer_reference:'TEST',unit_code:'H87',vat_category:'E'}))form.set(key,value)
+  for(const [key,value] of Object.entries({document_id:doc.toUpperCase(),line_id:line.toUpperCase(),buyer_reference:'TEST',unit_code:'H87',vat_category:'E',...fields})){
+   for(const item of Array.isArray(value)?value:[value])form.append(key,item)
+  }
   globalThis.peppolReceipt=this
   try{return await action(form)}finally{delete globalThis.peppolReceipt}
  }}
@@ -92,4 +94,34 @@ test('original Peppol updates stop before any write when the exact document read
   assert.deepEqual(f.refresh,[])
   assert.equal(reads,1)
  }
+})
+
+test('original Peppol rejects contradictory metadata and invalid dates without reading a document',async()=>{
+ const fixtures=[
+  [saveReferences,{document_id:[doc,line]}],[saveReferences,{buyer_reference:['old','new']}],
+  [saveReferences,{order_reference:new File(['ignored'],'draft.txt')}],
+  [saveReferences,{delivery_date:'0000-01-01'}],[saveReferences,{delivery_date:'2027-02-29'}],
+  [saveReferences,{delivery_date:'2028-04-31'}],[saveReferences,{delivery_country:'BEL'}],
+  [saveReferences,{admin_finance_workspace:['office','admin']}],
+  [saveReferences,{buyer_reference:'x'.repeat(201)}],[saveReferences,{order_reference:'x'.repeat(201)}],
+  [saveReferences,{order_reference:'one\u0001two'}],
+  [saveLine,{line_id:[line,doc]}],[saveLine,{unit_code:['C62','H87']}],[saveLine,{unit_code:'INVALID'}],
+  [saveLine,{vat_category:'UNKNOWN'}],[saveLine,{vat_exemption_reason:'x'.repeat(501)}],
+  [saveLine,{vat_exemption_reason:'one\u0001two'}],
+ ]
+ for(const [action,form] of fixtures){
+  let reads=0
+  const f=fixture(null,{read:()=>{reads++;return {data:{id:doc,status:'draft'},error:null}}})
+  await assert.rejects(f.run(action,form),{message:'REDIRECT:/portals/administration/finance?error=1'})
+  assert.equal(reads,0)
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.refresh,[])
+ }
+})
+test('original Peppol normalizes a standard unit and clears explicitly blank optional fields',async()=>{
+ const references=fixture({id:doc}),invoiceLine=fixture({id:line})
+ await references.run(saveReferences,{buyer_reference:'',order_reference:'  PO-42 ',delivery_country:' be ',delivery_date:'2028-02-29'})
+ await invoiceLine.run(saveLine,{unit_code:'',vat_category:'',vat_exemption_reason:'   '})
+ assert.deepEqual(references.writes[0].patch,{buyer_reference:null,order_reference:'PO-42',delivery_country:'BE',delivery_date:'2028-02-29'})
+ assert.deepEqual(invoiceLine.writes[0].patch,{unit_code:'C62',vat_category:null,vat_exemption_reason:null})
 })

@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createRequire} from 'node:module'
-import {resolve} from 'node:path'
-import {build} from 'esbuild'
+import {registerHooks} from 'node:module'
+import {existsSync} from 'node:fs'
 import {createClient} from '@supabase/supabase-js'
 import {encode} from '../lib/migration/wire.ts'
 
@@ -21,23 +20,33 @@ const stubs={
  '@/lib/save-success':'export const revalidatePath=async()=>{}; export const markSaveSuccess=async()=>{}',
  '@/lib/geoapify':'export const drivingRouteGeoapify=async()=>{}; export const geocodeGeoapify=async()=>{}',
  '@/lib/facebook-event':'export const fetchFacebookEventInfo=async()=>{}',
+ 'next/navigation':'export const redirect=()=>{throw Error("unexpected redirect")}',
+ 'server-only':'export {}',
+
 }
 async function loadHandlers(){
- const {outputFiles}=await build({
-  stdin:{contents:`export { ${names.join(',')}, archiveEventDocument, createBriefing, createPersonalInstruction, updateBriefing, updatePersonalInstruction, removeTaskAssignment, removeOperationalChecklistItem, reopenOperationalChecklistItem } from './lib/actions/uptilldawn.ts';
-   export {nativeWaveNineResponse as nativeText} from './modern/src/api/native-wave-nine-safe-actions.ts';
-   export {finalCrewActionResponse as nativeFile} from './modern/src/api/native-final-crew-actions.ts';
-   export {megaOperationsResponse as nativeArchive} from './modern/src/api/native-mega-operations-actions.ts';`,resolveDir:process.cwd()},
-  platform:'node',bundle:true,format:'cjs',write:false,packages:'external',
-  plugins:[{name:'document-test-adapters',setup(b){
-   b.onResolve({filter:/^@\//},p=>Object.hasOwn(stubs,p.path)?{path:p.path,namespace:'document-stub'}:
-    b.resolve(resolve(process.cwd(),p.path.slice(2)),{kind:p.kind,resolveDir:process.cwd()}))
-   b.onLoad({filter:/.*/,namespace:'document-stub'},p=>({contents:stubs[p.path]}))
-  }}],
- })
- const mod={exports:{}}
- new Function('module','exports','require',outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url))
- return mod.exports
+ const root=new URL('../',import.meta.url)
+ const hooks=registerHooks({resolve(id,context,next){
+  if(Object.hasOwn(stubs,id))return {
+   url:'data:text/javascript,'+encodeURIComponent(stubs[id]),shortCircuit:true,
+  }
+  if(id.startsWith('@/'))return next(new URL(id.slice(2)+'.ts',root).href,context)
+  if(id.startsWith('.')&&!/\.[a-z]+$/i.test(id)&&context.parentURL?.startsWith(root.href)){
+   const candidate=new URL(id+'.ts',context.parentURL)
+   if(existsSync(candidate))return next(candidate.href,context)
+  }
+  return next(id,context)
+ }})
+ try{
+  const [original,cashier,crew,operations]=await Promise.all([
+   import('../lib/actions/uptilldawn.ts'),
+   import('../modern/src/api/native-wave-nine-safe-actions.ts'),
+   import('../modern/src/api/native-final-crew-actions.ts'),
+   import('../modern/src/api/native-mega-operations-actions.ts'),
+  ])
+  return {...original,nativeText:cashier.nativeWaveNineResponse,
+   nativeFile:crew.finalCrewActionResponse,nativeArchive:operations.megaOperationsResponse}
+ }finally{hooks.deregister()}
 }
 function request(name,fd,lang='en',signal){
  const id='lib/actions/uptilldawn.ts#'+name,form=new FormData()
@@ -576,6 +585,22 @@ test('Task removal honors the responsible user’s signed workplace and task cap
    if(authorized)await h.removeTaskAssignment(fd)
    else await assert.rejects(h.removeTaskAssignment(fd),wrongWorkplace?/eigen toegewezen werkplek/:/functie is voor jouw rol/)
    assert.deepEqual(original.calls,expected)
+  }finally{delete globalThis.__documentFixtureClient}
+ }
+})
+
+test('original dossier requires a nonempty document before opening storage',async()=>{
+ const actions=await loadHandlers()
+ for(const input of [null,new File([],'empty.txt',{type:'text/plain'})]){
+  const {db,calls,uploads}=fixture('ok')
+  globalThis.__documentFixtureClient=db
+  try{
+   const fd=fields('createEventDocument')
+   if(input)fd.set('document',input)
+   else fd.delete('document')
+   await assert.rejects(actions.createEventDocument(fd),/Kies een document/)
+   assert.deepEqual(calls,[])
+   assert.equal(uploads.size,0)
   }finally{delete globalThis.__documentFixtureClient}
  }
 })
