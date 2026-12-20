@@ -37,6 +37,7 @@ const files=[
   'modern/tests/qa-driver-transport-form-browser.mjs',
   'modern/tests/qa-driver-active-shift-browser.mjs',
   'modern/tests/qa-shift-change-localized-browser.mjs',
+  'tests/shift-request-form-recovery-browser.mjs',
   'modern/tests/qa-workplace-shift-read-recovery-browser.mjs',
   'modern/tests/qa-operations-read-recovery-browser.mjs',
   'modern/tests/qa-chat-route-recovery-browser.mjs',

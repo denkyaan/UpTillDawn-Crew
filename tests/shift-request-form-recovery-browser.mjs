@@ -30,8 +30,9 @@ const base='http://127.0.0.1:'+server.address().port
 const refresh={nl:'Status vernieuwen',fr:'Actualiser le statut',en:'Refresh status',de:'Status aktualisieren'}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- for(const [locale,label] of Object.entries(refresh))for(const width of [390,1280]){
+ for(const [locale,label] of Object.entries(refresh))for(const width of [390,1280])for(const missedReply of [false,true]){
   const page=await browser.newPage({viewport:{width,height:860}})
+  if(missedReply){await page.clock.install();page.setDefaultTimeout(2500)}
   let submits=0, allowReply, path
   await page.route('**/*',async route=>{
    const url=new URL(route.request().url())
@@ -42,7 +43,7 @@ try{
    submits+=1
    if(submits===1){
     await new Promise(ok=>{allowReply=ok})
-    return route.fulfill({status:409,json:{code:'shift_request_unconfirmed'}})
+    return missedReply?route.fulfill({json:{confirmed:true}}):route.fulfill({status:409,json:{code:'shift_request_unconfirmed'}})
    }
    return route.fulfill({json:{confirmed:true}})
   })
@@ -55,11 +56,19 @@ try{
   await page.locator('form').evaluate(form=>form.dispatchEvent(new Event('submit',{cancelable:true,bubbles:true})))
   assert.equal(await save.isDisabled(),true)
   assert.equal(submits,1)
-  allowReply()
+  if(missedReply)await page.clock.fastForward(25000)
+  else allowReply()
   await page.getByRole('alert').getByRole('button',{name:label}).waitFor()
   assert.equal(await reason.inputValue(),'Synthetic cover')
   assert.equal(await save.isDisabled(),true)
   assert.equal(submits,1)
+  if(missedReply){
+   const response=page.waitForResponse('**/fixture-submit')
+   allowReply()
+   await response
+   assert.equal(await reason.inputValue(),'Synthetic cover','a late response does not reset the draft')
+   assert.equal(await save.isDisabled(),true)
+  }
   await Promise.all([page.waitForURL(same),page.getByRole('button',{name:label}).click()])
   await page.getByRole('alert').waitFor({state:'hidden'})
   assert.equal(page.url(),same)
@@ -70,7 +79,7 @@ try{
   await page.waitForFunction(()=>document.querySelector('textarea').value==='')
   assert.equal(await save.isEnabled(),true)
   assert.equal(submits,2)
-  console.log('PASS shift form '+locale+' '+width+' one submission, kept reason, same-page refresh')
+  console.log('PASS shift form '+locale+' '+width+' '+(missedReply?'late success':'rejected')+' one submission, kept reason, same-page refresh')
   await page.close()
  }
 }finally{await browser.close();server.close()}

@@ -2,6 +2,7 @@
 
 import {createContext,useContext,useRef,useState,type FormEvent,type ReactNode} from 'react'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
+import {withRequestDeadline} from '../../lib/request-deadline'
 
 const feedback={
  nl:['Aanvraag niet bevestigd. Controleer je diensten.','Status vernieuwen'],
@@ -55,7 +56,9 @@ export function ShiftRequestForm({action,children,className,locale}:{
   pending.current=true
   setPhase('pending')
   try{
-   await action(data)
+   // Bridge actions cannot be cancelled by this form. A late reply must not
+   // clear the draft or unlock a potentially committed decision.
+   await withRequestDeadline(20000,()=>action(data))
    form.reset()
    if(scope){setPhase('confirmed');return}
    pending.current=false
