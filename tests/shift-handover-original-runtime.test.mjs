@@ -99,3 +99,31 @@ test('a stalled handover stops waiting after its deadline and never starts a sec
  assert.equal(await confirmHandoverWrite('accept',()=>{calls++;return Promise.resolve(ok())},{signal:cancelled}),'unconfirmed')
  assert.equal(calls,1)
 })
+
+test('original never overwrites a handover draft with incomplete or ambiguous form values',async t=>{
+ const f=setup(t)
+ for(const [field,value,duplicate] of [
+  ['notes',new File(['fixture'],'notes.txt'),false],
+  ['equipment_notes',new File(['fixture'],'inventory.txt'),false],
+  ['mark_ready','maybe',false],
+  ['incoming_user_id',incoming,true],
+  ['notes','conflicting handover',true],
+  ['event_id',event,true],
+  ['workplace_id',workplace,true],
+ ]){
+  const payload=form()
+  if(duplicate)payload.append(field,value)
+  else payload.set(field,value)
+  await assert.rejects(saveShiftHandover(payload))
+ }
+ const acceptance=form()
+ acceptance.append('handover_id',handover)
+ await assert.rejects(acceptShiftHandover(acceptance))
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.effects,[])
+ const draft=form({incoming_user_id:'',notes:' Tail ',equipment_notes:'  '})
+ draft.delete('mark_ready')
+ await saveShiftHandover(draft)
+ assert.deepEqual(f.writes,[[save,{p_event:event,p_workplace:workplace,p_incoming:undefined,
+  p_equipment_notes:undefined,p_notes:'Tail',p_mark_ready:false}]])
+})

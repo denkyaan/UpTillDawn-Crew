@@ -3,10 +3,12 @@ import {withRequestDeadline} from '../request-deadline.ts'
 type AssistantRead=PromiseSettledResult<{data?:unknown;count?:unknown;error:unknown}>
 
 const unavailable={available:false} as const
+const isRecord=(value:unknown):value is Record<string,unknown>=>Boolean(value&&typeof value==='object'&&!Array.isArray(value))
+const isRecordList=(value:unknown):value is Record<string,unknown>[]=>Array.isArray(value)&&value.every(isRecord)
 
 /** Keep an incomplete query distinct from an authoritative zero or empty list. */
 export function assistantSample(result:AssistantRead){
- if(result.status!=='fulfilled'||result.value?.error!==null||!Array.isArray(result.value.data))return unavailable
+ if(result.status!=='fulfilled'||result.value?.error!==null||!isRecordList(result.value.data))return unavailable
  return result.value.data
 }
 
@@ -41,8 +43,7 @@ export async function readOperationalSource<T>(
  const result=await readAssistantDatabaseQuery(query,signal).catch(()=>null)
  if(result?.error!==null)return unavailableResult
  const data=result.data
- const valid=kind==='list'?Array.isArray(data)&&data.every(row=>row&&typeof row==='object'&&!Array.isArray(row)):
-  Boolean(data&&typeof data==='object'&&!Array.isArray(data))
+ const valid=kind==='list'?isRecordList(data):isRecord(data)
  return valid?result:unavailableResult
 }
 

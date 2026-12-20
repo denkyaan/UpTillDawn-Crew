@@ -1,5 +1,6 @@
 import {confirmShiftPlan,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse} from "../../../lib/crew/shift-change-request-receipt.ts"
 import {confirmHandoverWrite,handoverUnconfirmedResponse} from '../../../lib/operations/handover-save-receipt.ts'
+import {handoverSaveFields,handoverAcceptFields} from '../../../lib/operations/handover-form.ts'
 import {confirmEmergencySave,EmergencySaveUnconfirmed,emergencySaveUnconfirmedResponse} from '../../../lib/events/emergency-save-confirmation.ts'
 // Fifth extracted original server-action wave: scheduling, attendance
 // availability, responsible handovers and emergency contacts.
@@ -89,24 +90,10 @@ export function originalRosterCommand(id:NativeRosterActionId,fd:FormData):Comma
     p_procedure:optional(fd,"procedure",5000)
    }}
   }
-  case "lib/actions/uptilldawn.ts#saveShiftHandover":{
-   const incomingRaw=String(fd.get("incoming_user_id")||"").trim()
-   const incoming=incomingRaw?uuid.parse(incomingRaw):undefined
-   const markReady=String(fd.get("mark_ready")||"false")==="true"
-   if(markReady&&!incoming)throw Error("Incoming responsible required")
-   return {rpc:"upt_save_shift_handover",args:{
-    p_event:uuid.parse(fd.get("event_id")),
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_incoming:incoming,
-    p_equipment_notes:optional(fd,"equipment_notes",2000),
-    p_notes:optional(fd,"notes",4000),
-    p_mark_ready:markReady
-   }}
-  }
+  case "lib/actions/uptilldawn.ts#saveShiftHandover":
+   return {rpc:"upt_save_shift_handover",args:handoverSaveFields(fd)}
   case "lib/actions/uptilldawn.ts#acceptShiftHandover":
-   return {rpc:"upt_accept_shift_handover",args:{
-    p_handover:uuid.parse(fd.get("handover_id"))
-   }}
+   return {rpc:"upt_accept_shift_handover",args:handoverAcceptFields(fd)}
   case "lib/actions/uptilldawn.ts#setEventAvailability":
    return {rpc:"upt_set_event_availability_with_reason",args:{
     p_event:uuid.parse(fd.get("event_id")),

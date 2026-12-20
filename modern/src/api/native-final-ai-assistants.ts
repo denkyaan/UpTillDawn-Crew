@@ -70,7 +70,7 @@ export async function nativeAdministrationAssistant(db:SupabaseClient,request:Re
  }
  const parsed=administrationSchema.safeParse(body)
  if(!parsed.success)return Response.json({error:"Invalid request"},{status:400})
- if(!ai)return Response.json({error:"AI unavailable"},{status:503})
+ if(typeof ai?.run!=="function")return Response.json({error:"AI unavailable"},{status:503,headers:{"Cache-Control":"no-store"}})
  const now=new Date()
  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Brussels",year:"numeric",month:"2-digit",day:"2-digit"}).format(now)
  const nextWeek=new Date(now.getTime()+7*86400000).toISOString()

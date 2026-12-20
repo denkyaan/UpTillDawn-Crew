@@ -3,6 +3,7 @@
 import {EventCreateFormError,parseEventDuplicate} from '../../modern/src/shared/event-create-form.ts'
 import {confirmCrewAction,CrewConfirmationUnconfirmed} from '@/lib/crew/crew-confirmation-receipt'
 import {confirmHandoverWrite,handoverSaveCopy} from '@/lib/operations/handover-save-receipt'
+import {handoverSaveFields,handoverAcceptFields} from '@/lib/operations/handover-form'
 import {insertWorkplace,saveWorkplace} from '@/lib/crew/workplace-maintenance'
 import {parseWorkplaceCreation,parseWorkplaceUpdate} from '@/modern/src/shared/workplace-update-form'
 import {parseEventUpdate} from '@/modern/src/shared/event-update-form'
@@ -1035,21 +1036,8 @@ export async function removeTaskAssignment(fd:FormData){
 export async function saveShiftHandover(fd:FormData){
  const {s,profile}=await approvedClient()
  if(profile.role!=='responsible_lead')throw new Error('Alleen een verantwoordelijke kan een overdracht voorbereiden.')
- const incomingRaw=String(fd.get('incoming_user_id')||'').trim()
- const incoming=incomingRaw?uuid.parse(incomingRaw):undefined
- const markReady=String(fd.get('mark_ready')||'false')==='true'
- if(markReady&&!incoming)throw new Error('Selecteer eerst een inkomende verantwoordelijke.')
- const equipmentNotes=String(fd.get('equipment_notes')||'').trim().slice(0,2000)
- const notes=String(fd.get('notes')||'').trim().slice(0,4000)
- const event=uuid.parse(fd.get('event_id')),workplace=uuid.parse(fd.get('workplace_id'))
- const result=await confirmHandoverWrite('save',signal=>s.rpc('upt_save_shift_handover',{
-  p_event:event,
-  p_workplace:workplace,
-  p_incoming:incoming,
-  p_equipment_notes:equipmentNotes||undefined,
-  p_notes:notes||undefined,
-  p_mark_ready:markReady,
- }).retry(false).abortSignal(signal))
+ const fields=handoverSaveFields(fd)
+ const result=await confirmHandoverWrite('save',signal=>s.rpc('upt_save_shift_handover',fields).retry(false).abortSignal(signal))
  if(result==='unconfirmed')throw new Error(handoverSaveCopy.nl)
  if(result==='rejected')throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
  await revalidatePath('/operations');await revalidatePath('/notifications')
@@ -1057,10 +1045,8 @@ export async function saveShiftHandover(fd:FormData){
 export async function acceptShiftHandover(fd:FormData){
  const {s,profile}=await approvedClient()
  if(profile.role!=='responsible_lead')throw new Error('Alleen een verantwoordelijke kan een overdracht accepteren.')
- const handover=uuid.parse(fd.get('handover_id'))
- const result=await confirmHandoverWrite('accept',signal=>s.rpc('upt_accept_shift_handover',{
-  p_handover:handover,
- }).retry(false).abortSignal(signal))
+ const fields=handoverAcceptFields(fd)
+ const result=await confirmHandoverWrite('accept',signal=>s.rpc('upt_accept_shift_handover',fields).retry(false).abortSignal(signal))
  if(result==='unconfirmed')throw new Error(handoverSaveCopy.nl)
  if(result==='rejected')throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
  await revalidatePath('/operations');await revalidatePath('/notifications')

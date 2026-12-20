@@ -61,7 +61,7 @@ function fixture(t,opts={}){
    return q
   },
  }
- const ai=opts.noAI?undefined:{run:async(_model,input)=>{
+ const ai=opts.noAI?undefined:Object.hasOwn(opts,"brokenAI")?opts.brokenAI:{run:async(_model,input)=>{
   prompts.push(JSON.parse(input.messages.at(-1).content))
   if(opts.aiFailure)throw new Error('simulated unavailable provider')
   return {response:opts.answer??'Synthetic pending-work overview.'}
@@ -108,12 +108,13 @@ for(const [runtime,run] of [
    'admin_roster_proposals:rows':{data:null,error:null},
    'admin_artist_bookings:rows':{data:{status:'synthetic invalid single result'},error:null},
    'admin_financial_documents:rows':{data:[],error:null},
+   'admin_payment_reminders:rows':{data:[{status:'pending'},null,'broken snapshot',[]],error:null},
    'inventory_items:rows':{data:[],error:{code:'503'}},
   }})
   assert.equal((await run(f,make())).status,200)
   const {context}=f.prompts[0]
   for(const key of ['submittedTimesheets','submittedRosterProposals','artistBookingsInProgress',
-   'artistFollowUpsNextSevenDays','inventoryItemsWithDiscrepancies','rosters','artistBookings','inventoryDiscrepancies']){
+   'artistFollowUpsNextSevenDays','inventoryItemsWithDiscrepancies','rosters','artistBookings','inventoryDiscrepancies','paymentReminders']){
    assert.deepEqual(context[key],unavailable,key)
   }
   assert.deepEqual(context.financialDocuments,[])
@@ -137,6 +138,14 @@ for(const [runtime,run] of [
   assert.equal(unavailableResponse.status,503)
   assert.deepEqual(absent.reads,[])
   assert.deepEqual(absent.prompts,[])
+  for(const brokenAI of [{},{run:'invalid binding'},{run:null}]){
+   const broken=fixture(t,{brokenAI})
+   const response=await run(broken,make())
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get('cache-control'),'no-store')
+   assert.deepEqual(broken.reads,[])
+   assert.deepEqual(broken.prompts,[])
+  }
   const failure=fixture(t,{aiFailure:true})
   assert.equal((await run(failure,make())).status,502)
   assert.equal(failure.prompts.length,1)

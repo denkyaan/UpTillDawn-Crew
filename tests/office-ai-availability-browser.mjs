@@ -4,6 +4,7 @@ import {resolve} from 'node:path'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
 import {browserEvidencePlan} from '../modern/tooling/chromium-source-evidence.mjs'
+import {nativeAdministrationAssistant} from '../modern/src/api/native-final-ai-assistants.ts'
 
 const root=resolve(import.meta.dirname,'..')
 const route='app/(app)/portals/administration/modules/ai/page.tsx'
@@ -77,13 +78,24 @@ try{
     }
    })
    const posts=[]
-   await context.route('**/*',request=>{
+   let sourceReads=0,bindingAvailable=false
+   const db={from(){
+    sourceReads++
+    const query={then(resolve,reject){return Promise.resolve({data:[],count:0,error:null}).then(resolve,reject)}}
+    for(const name of ['select','limit','or','in','eq','lt','gte','lte','order','retry','abortSignal'])query[name]=()=>query
+    return query
+   }}
+   await context.route('**/*',async request=>{
     const url=new URL(request.request().url())
     if(url.origin!==origin)return request.abort()
     if(url.pathname!=='/api/administration/assistant')return request.continue()
     assert.equal(request.request().method(),'POST')
-    posts.push(request.request().postDataJSON())
-    return request.fulfill({json:{answer:'Fictional reply'}})
+    const payload=request.request().postDataJSON()
+    posts.push(payload)
+    const result=await nativeAdministrationAssistant(db,new Request(url,{method:'POST',
+     headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify(payload),
+    }),bindingAvailable?{run:async()=>({response:'Fictional reply'})}:{run:null})
+    return request.fulfill({status:result.status,contentType:'application/json',body:await result.text()})
    })
    const page=await context.newPage()
    page.setDefaultTimeout(7500)
@@ -103,8 +115,15 @@ try{
    assert.equal(posts.length,0)
    await page.evaluate(()=>{window.allowReply=true})
    await tapOrClick(page.getByRole('button',{name:send,exact:true}))
-   await page.getByRole('log').getByText('Fictional reply',{exact:true}).waitFor()
+   await page.getByRole('alert').filter({hasText:error.replace('’',"'")}).waitFor()
+   assert.equal(await textbox.inputValue(),'Fictional question')
+   assert.equal(sourceReads,0)
    assert.deepEqual(posts,[{message:'Fictional question',locale,history:[]}])
+   bindingAvailable=true
+   await tapOrClick(page.getByRole('button',{name:send,exact:true}))
+   await page.getByRole('log').getByText('Fictional reply',{exact:true}).waitFor()
+   assert.deepEqual(posts,[0,1].map(()=>({message:'Fictional question',locale,history:[]})))
+   assert.equal(sourceReads,12)
    await tapOrClick(page.getByRole('button',{name:clear,exact:true}))
    assert.equal(await page.getByRole('log').count(),0)
    assert.equal(page.url(),target+'&mode=slow')

@@ -38,7 +38,7 @@ export async function POST(request:Request){
  if(!parsed.success)return Response.json({error:"Invalid request"},{status:400})
  let ai:{run:(model:string,input:Record<string,unknown>)=>Promise<unknown>}|undefined
  try{ai=(getCloudflareContext().env as {AI?:typeof ai}).AI}catch{}
- if(!ai)return Response.json({error:"AI unavailable"},{status:503})
+ if(typeof ai?.run!=="function")return unavailable()
  const now=new Date()
  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Brussels",year:"numeric",month:"2-digit",day:"2-digit"}).format(now)
  const nextWeek=new Date(now.getTime()+7*86400000).toISOString()

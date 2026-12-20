@@ -415,3 +415,28 @@ test('Main does not retry or report success for a stalled shift decline with a l
  await new Promise(setImmediate)
  assert.equal(attempts,1)
 })
+
+test('Main does not send incomplete or ambiguous handover form values to the database',async()=>{
+ const [name,fields]=cases[3],key=id(name)
+ for(const [field,value,duplicate] of [
+  ['notes',new File(['fixture'],'notes.txt'),false],
+  ['equipment_notes',new File(['fixture'],'inventory.txt'),false],
+  ['mark_ready','maybe',false],
+  ['incoming_user_id',user,true],
+  ['notes','conflicting handover',true],
+  ['event_id',event,true],
+  ['workplace_id',workplace,true],
+ ]){
+  const f=fixture(),payload=fd(fields)
+  if(duplicate)payload.append(field,value)
+  else payload.set(field,value)
+  const response=await nativeRosterActionResponse(post(key,{},{args:[payload]}),f.db,key)
+  assert.equal(response.status,422,field)
+  assert.ok(!f.calls.some(([rpc])=>rpc==='upt_save_shift_handover'),field)
+ }
+ const acceptKey=id('acceptShiftHandover'),f=fixture(),payload=fd({handover_id:handover})
+ payload.append('handover_id',handover)
+ const response=await nativeRosterActionResponse(post(acceptKey,{},{args:[payload]}),f.db,acceptKey)
+ assert.equal(response.status,422)
+ assert.ok(!f.calls.some(([rpc])=>rpc==='upt_accept_shift_handover'))
+})
