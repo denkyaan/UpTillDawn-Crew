@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {nativeOperationalAdminAssistant as native} from '../modern/src/api/native-final-ai-assistants.ts'
 
-const current='11111111-1111-4111-8111-111111111111'
+const current='a1111111-1111-4111-8111-111111111111'
 const newer='22222222-2222-4222-8222-222222222222'
 const sale=(id,event_id,values={})=>({id,event_id,workplace_id:'till',created_at:'2026-12-05T12:00:00Z',
  sale_category:'token',quantity:1,unit_price_cents:200,total_cents:200,payment_method:'cash',transaction_type:'sale',...values})
@@ -39,7 +39,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    events:[20,selectedEvent],incidents:[50,selectedIncident],inventory_items:[100,selectedInventory],
    event_guestlist_entries:[500,selectedArtist],artist_backstage_checklists:[500,selectedBackstage],
   }
-  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false
+  let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false,ignoreSourceScope=false,unconfirmedSource=null
   const calls=[]
   let adminReceipt={data:true,error:null}
   const ai={run:async(_model,input)=>{posted=JSON.parse(input.messages[1].content);if(rejectModel)throw Error('local provider failure');return {response:modelAnswer}}}
@@ -57,7 +57,8 @@ test('Admin AI scopes operations and validates legacy financial samples before m
       const fixture=manyArtists&&table==='event_guestlist_entries'?Array.from({length:101},(_,i)=>({...selectedArtist,id:'artist-'+i})):crowdedGuestlist&&table==='event_guestlist_entries'?[...Array.from({length:500},(_,i)=>({id:'guest-'+i,event_id:current,name:'Regular guest',entry_type:'guest',spots_total:1,spots_checked_in:0})),selectedArtist]:selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
        [...Array.from({length:scopedSource[0]},(_,i)=>({id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer})),scopedSource[1]]:[]
       calls.push({table,event,limit,orders,fields,entryType})
-      return done({data:error&&!failedWithRows?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope))&&(!entryType||r.entry_type===entryType)).slice(0,limit),error:error?{code:'unavailable'}:null})
+      const data=error&&!failedWithRows?null:fixture.filter(r=>(!event||r[scopeKey]===event||(selling&&ignoreSalesScope)||(ignoreSourceScope&&['incidents','artist_backstage_checklists'].includes(table)))&&(!entryType||r.entry_type===entryType)).slice(0,limit)
+      return done(table===unconfirmedSource?{data}:{data,error:error?{code:'unavailable'}:null})
      }}
     return qb
    },
@@ -68,7 +69,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    calls.length=0
    const req=new Request('https://crew.example.test/api/admin-assistant',{method:'POST',
     headers:{origin:'https://crew.example.test','content-type':'application/json'},
-    body:JSON.stringify({eventId:scoped?current:undefined,message:'Cash and tokens?',locale})})
+    body:JSON.stringify({eventId:scoped===true?current:scoped||undefined,message:'Cash and tokens?',locale})})
    const result=runtime==='Next'?await next(req):await native(db,req,ai)
    assert.equal(result.status,expected)
    if(expected!==200){
@@ -115,6 +116,23 @@ test('Admin AI scopes operations and validates legacy financial samples before m
     assert.deepEqual(registerCall.orders,['event_id','workplace_id'])
     assert.equal(registerCall.limit,100)
    }
+   assert.deepEqual((await read('nl',current.toUpperCase())).events,[selectedEvent])
+   assert.equal(calls.find(x=>x.table==='events').event,current)
+   ignoreSourceScope=true
+   contextRows.incidents=[0,{...selectedIncident,id:current,event_id:newer}]
+   contextRows.artist_backstage_checklists=[0,{...selectedBackstage,event_id:newer}]
+   unconfirmedSource='inventory_items'
+   const scopedEvidence=await read()
+   assert.deepEqual(scopedEvidence.openIncidents,[])
+   assert.deepEqual(scopedEvidence.backstageHospitality,[])
+   assert.equal(scopedEvidence.artistPresence[0].backstage,null)
+   assert.deepEqual(scopedEvidence.inventoryExceptions,[])
+   assert.ok(scopedEvidence.unavailableSources.includes('inventory'))
+   assert.equal((await read('nl',false)).artistPresence[0].backstage,null)
+   ignoreSourceScope=false
+   unconfirmedSource=null
+   contextRows.incidents=[50,selectedIncident]
+   contextRows.artist_backstage_checklists=[500,selectedBackstage]
    crowdedGuestlist=true
    const crowded=await read()
    assert.equal(crowded.guestlist.length,300)

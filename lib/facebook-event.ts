@@ -1,3 +1,5 @@
+import {withRequestDeadline} from './request-deadline.ts'
+
 export type FacebookEventInfo = {sourceUrl:string;name:string|null;venue:string|null;address:string|null;startAt:string|null;endAt:string|null;imageUrl:string|null}
 function decodeHtml(value:string){return value.replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">")}
 function escapeRegex(value:string){return value.replace(/[.*+?^$()|[\]\\]/g,"\\$&")}
@@ -47,8 +49,30 @@ function timestampFromHtml(html:string,keys:string[]){
  return null
 }
 export function isFacebookEventUrl(raw:string){try{const url=new URL(raw);const host=url.hostname.toLowerCase();const facebook=host==="facebook.com"||host.endsWith(".facebook.com")||host==="fb.me";return url.protocol==="https:"&&facebook&&(url.pathname.includes("/events/")||host==="fb.me")}catch{return false}}
-async function facebookFetch(raw:string,signal?:AbortSignal){let current=new URL(raw);for(let redirectCount=0;redirectCount<=5;redirectCount++){signal?.throwIfAborted();if(!isFacebookEventUrl(current.toString()))throw new Error("Facebook-redirect werd om veiligheidsredenen geweigerd.");const response=await fetch(current.toString(),{redirect:"manual",cache:"no-store",signal:signal??AbortSignal.timeout(15_000),headers:{"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36","Accept":"text/html,application/xhtml+xml","Accept-Language":"nl-BE,nl;q=0.9,en;q=0.8"}});signal?.throwIfAborted();if(response.status>=300&&response.status<400){const location=response.headers.get("location");if(!location)throw new Error("Facebook-evenement kon niet worden geopend.");current=new URL(location,current);continue}return response}throw new Error("Facebook-evenement bevat te veel redirects.")}
-async function readLimitedText(response:Response,maxBytes=4_000_000){if(!response.body)return "";const reader=response.body.getReader();const decoder=new TextDecoder();let size=0;let text="";try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes){await reader.cancel();throw new Error("Facebook-evenement is te groot om veilig te verwerken.")}text+=decoder.decode(value,{stream:true})}text+=decoder.decode();return text}finally{reader.releaseLock()}}
+async function facebookFetch(raw:string,signal:AbortSignal){let current=new URL(raw);for(let redirectCount=0;redirectCount<=5;redirectCount++){signal.throwIfAborted();if(!isFacebookEventUrl(current.toString()))throw new Error("Facebook-redirect werd om veiligheidsredenen geweigerd.");const response=await fetch(current.toString(),{redirect:"manual",cache:"no-store",signal,headers:{"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36","Accept":"text/html,application/xhtml+xml","Accept-Language":"nl-BE,nl;q=0.9,en;q=0.8"}});signal.throwIfAborted();if(response.status>=300&&response.status<400){const location=response.headers.get("location");if(!location)throw new Error("Facebook-evenement kon niet worden geopend.");current=new URL(location,current);continue}return response}throw new Error("Facebook-evenement bevat te veel redirects.")}
+async function readLimitedText(response:Response,signal:AbortSignal,maxBytes=4_000_000){
+ if(!response.body)return ""
+ const reader=response.body.getReader()
+ const decoder=new TextDecoder()
+ const discard=()=>{void reader.cancel().catch(()=>{})}
+ signal.addEventListener('abort',discard,{once:true})
+ let size=0,text=""
+ try{
+  while(true){
+   signal.throwIfAborted()
+   const {done,value}=await reader.read()
+   signal.throwIfAborted()
+   if(done)break
+   size+=value.byteLength
+   if(size>maxBytes){discard();throw new Error("Facebook-evenement is te groot om veilig te verwerken.")}
+   text+=decoder.decode(value,{stream:true})
+  }
+  return text+decoder.decode()
+ }finally{
+  signal.removeEventListener('abort',discard)
+  reader.releaseLock()
+ }
+}
 function parseStructuredEvent(text:string):unknown{
  // Decode field values after parsing so an entity cannot become a JSON delimiter.
  try{return JSON.parse(text,(_key,value)=>typeof value==="string"?decodeHtml(value):value)}
@@ -56,9 +80,10 @@ function parseStructuredEvent(text:string):unknown{
 }
 export async function fetchFacebookEventInfo(raw:string,signal?:AbortSignal):Promise<FacebookEventInfo>{
  if(!isFacebookEventUrl(raw))throw new Error("Gebruik een geldige openbare Facebook-evenementlink.")
- const url=new URL(raw);const response=await facebookFetch(url.toString(),signal);if(!response.ok)throw new Error("Facebook-evenement kon niet worden geopend.")
+ return withRequestDeadline(8_000,async attempt=>{
+ const url=new URL(raw);const response=await facebookFetch(url.toString(),attempt);if(!response.ok)throw new Error("Facebook-evenement kon niet worden geopend.")
  const contentType=(response.headers.get("content-type")||"").toLowerCase();if(contentType&&!contentType.includes("text/html")&&!contentType.includes("application/xhtml+xml"))throw new Error("Facebook gaf geen geldige evenementpagina terug.")
- const html=await readLimitedText(response);signal?.throwIfAborted();let structured:Record<string,unknown>|null=null
+ const html=await readLimitedText(response,attempt);attempt.throwIfAborted();let structured:Record<string,unknown>|null=null
  for(const match of html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)){try{const parsed=parseStructuredEvent(match[1]);structured=findEvent(parsed);if(structured)break}catch{}}
  const loc=locationParts(structured?.location)
  const cleanTitle=(value:string|null)=>value?.replace(/\s*\|\s*Facebook\s*$/i,"").trim()||null
@@ -66,4 +91,5 @@ export async function fetchFacebookEventInfo(raw:string,signal?:AbortSignal):Pro
  const startAt=iso(structured?.startDate)||timestampFromHtml(html,["event_start_timestamp","start_timestamp","startTimestamp","start_time"]);const endAt=iso(structured?.endDate)||timestampFromHtml(html,["event_end_timestamp","end_timestamp","endTimestamp","end_time"]);const imageUrl=safeImageUrl(structuredImage(structured?.image)||meta(html,"og:image"))
  const canonical=response.url||url.toString();const sourceUrl=imageUrl?`${canonical}#upt-image=${imageUrl}`:canonical
  return {sourceUrl,name,venue:loc.venue,address:loc.address,startAt,endAt,imageUrl}
+ },signal)
 }

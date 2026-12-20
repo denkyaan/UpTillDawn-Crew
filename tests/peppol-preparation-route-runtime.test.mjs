@@ -211,3 +211,18 @@ test('both Peppol routes refuse a complete but unrelated customer and keep a mis
   }
  }
 })
+
+test('both Peppol routes decline malformed line and payment records without delivering XML',async()=>{
+ for(const runtime of ['Next','Main'])for(const table of ['admin_financial_lines','admin_financial_payments'])
+ for(const invalid of [null,undefined,4,'123',[]])for(const download of [false,true]){
+  const records={[table]:[...(seed[table]??[]),invalid]}
+  const {r}=await invoke(runtime,{download,records})
+  assert.equal(r.status,503,JSON.stringify({runtime,table,invalid,download}))
+  assert.equal(r.headers.get('cache-control'),'private, no-store')
+  assert.equal(r.headers.get('content-disposition'),null)
+  assert.deepEqual(await r.json(),{error:'unavailable'})
+ }
+ const {r}=await invoke('Main',{download:true,records:{admin_financial_payments:[{amount:'0.20'}]}})
+ assert.equal(r.status,200)
+ assert.match(await r.text(),/PayableAmount currencyID="EUR">24\.00</)
+})

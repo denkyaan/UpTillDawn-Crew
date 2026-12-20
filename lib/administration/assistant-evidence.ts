@@ -6,12 +6,12 @@ const unavailable={available:false} as const
 
 /** Keep an incomplete query distinct from an authoritative zero or empty list. */
 export function assistantSample(result:AssistantRead){
- if(result.status!=='fulfilled'||result.value.error||!Array.isArray(result.value.data))return unavailable
+ if(result.status!=='fulfilled'||result.value?.error!==null||!Array.isArray(result.value.data))return unavailable
  return result.value.data
 }
 
 export function assistantExactCount(result:AssistantRead,details:Record<string,unknown>={}){
- if(result.status!=='fulfilled'||result.value.error)return unavailable
+ if(result.status!=='fulfilled'||result.value?.error!==null)return unavailable
  const {count}=result.value
  if(typeof count!=='number'||!Number.isSafeInteger(count)||count<0)return unavailable
  return {...details,count,complete:true}
@@ -39,7 +39,7 @@ export async function readOperationalSource<T>(
 ){
  const unavailableResult={data:null,error:'unavailable'} as const
  const result=await readAssistantDatabaseQuery(query,signal).catch(()=>null)
- if(!result||result.error)return unavailableResult
+ if(result?.error!==null)return unavailableResult
  const data=result.data
  const valid=kind==='list'?Array.isArray(data)&&data.every(row=>row&&typeof row==='object'&&!Array.isArray(row)):
   Boolean(data&&typeof data==='object'&&!Array.isArray(data))

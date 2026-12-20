@@ -19,3 +19,17 @@ test('count errors and impossible totals are represented as unavailable, not zer
   assert.ok(route.includes('assistantExactCount('+variable))
  }
 })
+
+test('partial database replies cannot supply authoritative lists or exact counts',async()=>{
+ const {assistantSample,assistantExactCount,hasAssistantEvidence}=await import('../lib/administration/assistant-evidence.ts')
+ for(const value of [undefined,null,{data:[],count:0},{data:[{id:'one'}],count:1,error:false}]){
+  const read={status:'fulfilled',value}
+  assert.deepEqual(assistantSample(read),{available:false})
+  assert.deepEqual(assistantExactCount(read),{available:false})
+  assert.equal(hasAssistantEvidence([read]),false)
+ }
+ const confirmed={status:'fulfilled',value:{data:[],count:0,error:null}}
+ assert.deepEqual(assistantSample(confirmed),[])
+ assert.deepEqual(assistantExactCount(confirmed),{count:0,complete:true})
+ assert.equal(hasAssistantEvidence([confirmed]),true)
+})

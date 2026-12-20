@@ -9,6 +9,8 @@ const libRoot=new URL('../../lib/',import.meta.url)
 const hook=registerHooks({resolve(id,context,next){
  const parent=context.parentURL??''
  if(parent===originalRoute.href){
+  // This CI suite intentionally hides the original node_modules tree.
+  if(id==='zod')return next(import.meta.resolve('zod'),context)
   if(id==='@/lib/supabase/crew-server')return {url:'data:text/javascript,export const createClient=async()=>globalThis.__bookingNotesRouteFixture',shortCircuit:true}
   if(id==='@/lib/actions/auth')return {url:'data:text/javascript,export const getCurrentUser=async()=>({approved:true,isAdmin:true,account_blocked:false})',shortCircuit:true}
   if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',libRoot).href,context)

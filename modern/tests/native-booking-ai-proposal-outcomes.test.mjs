@@ -134,7 +134,7 @@ test('operational AI scopes reads before sample caps and distinguishes unavailab
    assert.ok(['upt_operational_alerts','upt_recovery_readiness'].includes(name))
    return {retry(value){assert.equal(value,false);return this},async abortSignal(signal){
     assert.ok(signal)
-    return name==='upt_operational_alerts'?{data:[{event_id:second,summary:'Other event'},{event_id:eventId,summary:'Here'}]}:{data:null,error:{message:'unavailable'}}
+    return name==='upt_operational_alerts'?{data:[{event_id:second,summary:'Other event'},{event_id:eventId,summary:'Here'}],error:null}:{data:null,error:{message:'unavailable'}}
    }}
   },
   from(table){

@@ -90,3 +90,59 @@ test('metadata fallback remains usable when structured dates are not confirmed',
  assert.equal(event.startAt,'2026-12-20T20:00:00.000Z')
  assert.equal(event.endAt,'2026-12-20T21:00:00.000Z')
 })
+
+test('redirects share one import time limit, including a stalled response body',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const moved='https://www.facebook.com/events/5678/'
+ let requestSignal,reading
+ const atBody=new Promise(resolve=>{reading=resolve})
+ let bodyCancelled=false
+ const mock=t.mock.method(globalThis,'fetch',async(input,options)=>{
+  if(input===url){requestSignal=options.signal;return Response.redirect(moved)}
+  assert.equal(input,moved)
+  assert.equal(options.signal,requestSignal)
+  return new Response(new ReadableStream({
+   pull(){reading();return new Promise(()=>{})},
+   cancel(){bodyCancelled=true},
+  },{highWaterMark:0}),{headers:{'content-type':'text/html'}})
+ })
+ const result=fetchFacebookEventInfo(url)
+ const rejection=assert.rejects(result,{name:'TimeoutError'})
+ await atBody
+ t.mock.timers.tick(7999)
+ assert.equal(requestSignal.aborted,false)
+ t.mock.timers.tick(1)
+ await rejection
+ assert.equal(bodyCancelled,true)
+ assert.equal(requestSignal.aborted,true)
+ assert.equal(mock.mock.callCount(),2)
+})
+
+test('dismissed import stops promptly and a late redirect cannot start another read',async t=>{
+ const controller=new AbortController()
+ let finish,requestSignal
+ const mock=t.mock.method(globalThis,'fetch',async(_input,options)=>{
+  requestSignal=options.signal
+  return new Promise(resolve=>{finish=resolve})
+ })
+ const result=fetchFacebookEventInfo(url,controller.signal)
+ const rejection=assert.rejects(result,{name:'AbortError'})
+ await Promise.resolve()
+ controller.abort()
+ await rejection
+ assert.ok(requestSignal.aborted)
+ finish(Response.redirect('https://www.facebook.com/events/5678/'))
+ await new Promise(resolve=>setImmediate(resolve))
+ await assert.rejects(fetchFacebookEventInfo(url,controller.signal),{name:'AbortError'})
+ assert.equal(mock.mock.callCount(),1)
+})
+
+test('oversized previews remain rejected even if stopping the stream never confirms',async t=>{
+ let cancelled=false
+ t.mock.method(globalThis,'fetch',async()=>new Response(new ReadableStream({
+  start(stream){stream.enqueue(new Uint8Array(4_000_001))},
+  cancel(){cancelled=true;return new Promise(()=>{})},
+ }),{headers:{'content-type':'text/html'}}))
+ await assert.rejects(fetchFacebookEventInfo(url),/te groot/)
+ assert.equal(cancelled,true)
+})

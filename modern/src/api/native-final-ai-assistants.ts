@@ -145,7 +145,7 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
   const parsed=operationalSchema.safeParse(body)
   if(!parsed.success)return Response.json({error:'Ongeldige AI-aanvraag.'},{status:400})
 
-  const eventId=parsed.data.eventId
+  const eventId=parsed.data.eventId?.toLowerCase()
   // Select the event before applying sample caps, not after fetching unrelated rows.
   const eventsQuery=db.from('events').select('id,name,status,start_at,end_at').neq('status','archived')
   const incidentsQuery=db.from('incidents').select('event_id,workplace_id,status,urgency,category,created_at').is('resolved_at',null)
@@ -181,16 +181,16 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
       present:row.spots_checked_in>0,
       checkedIn:row.spots_checked_in,
       totalSpots:row.spots_total,
-      backstage:confirmedRows(backstage,backstageError).find(item=>item.guestlist_entry_id===row.id)?.artist_received??null,
+      backstage:confirmedRows(backstage,backstageError).find(item=>item.event_id===row.event_id&&item.guestlist_entry_id===row.id)?.artist_received??null,
     }))
 
   const salesSample=operationalSalesSample(sales,salesError,eventId)
   const registerSample=operationalRegisterSample(registers,registersError,eventId)
-  const inEvent=<T extends {event_id?:string|null;id?:string|null}>(rows:T[])=>eventId?rows.filter(row=>row.event_id===eventId||row.id===eventId):rows
+  const inEvent=<T extends {event_id?:string|null}>(rows:T[])=>eventId?rows.filter(row=>row.event_id===eventId):rows
   const context={
     activeEventId:eventId||null,
     activeSection:parsed.data.contextKey||null,
-    events:inEvent(confirmedRows(events,eventsError)),
+    events:confirmedRows(events,eventsError).filter(row=>!eventId||row.id===eventId),
     operationalAlerts:inEvent(confirmedRows(alerts as Array<{event_id?:string}>|null,alertsError)).slice(0,50),
     openIncidents:inEvent(confirmedRows(incidents,incidentsError)),
     inventoryExceptions:inEvent(confirmedRows(inventory,inventoryError)).filter(i=>i.available_quantity<=i.reorder_threshold||i.missing_quantity>0||i.damaged_quantity>0),
