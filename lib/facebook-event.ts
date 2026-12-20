@@ -1,7 +1,22 @@
 export type FacebookEventInfo = {sourceUrl:string;name:string|null;venue:string|null;address:string|null;startAt:string|null;endAt:string|null;imageUrl:string|null}
 function decodeHtml(value:string){return value.replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">")}
 function escapeRegex(value:string){return value.replace(/[.*+?^$()|[\]\\]/g,"\\$&")}
-function meta(html:string,key:string){const escaped=escapeRegex(key);const patterns=[new RegExp("<meta[^>]+(?:property|name)=[\\\"']"+escaped+"[\\\"'][^>]+content=[\\\"']([^\\\"']*)[\\\"'][^>]*>","i"),new RegExp("<meta[^>]+content=[\\\"']([^\\\"']*)[\\\"'][^>]+(?:property|name)=[\\\"']"+escaped+"[\\\"'][^>]*>","i")];for(const pattern of patterns){const match=html.match(pattern);if(match?.[1])return decodeHtml(match[1].trim())}return null}
+function meta(html:string,key:string){
+ const keyName=key.toLowerCase()
+ for(const tag of html.matchAll(/<meta\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi)){
+  let property:string|undefined,name:string|undefined,content:string|undefined
+  for(const field of tag[0].matchAll(/\s+([a-z][\w:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi)){
+   const value=field[2]??field[3]??field[4]
+   switch(field[1].toLowerCase()){
+    case 'property': property??=value;break
+    case 'name': name??=value;break
+    case 'content': content??=value;break
+   }
+  }
+  if((property?.toLowerCase()===keyName||name?.toLowerCase()===keyName)&&content?.trim())return decodeHtml(content.trim())
+ }
+ return null
+}
 function iso(value:unknown){if(typeof value==="number"&&Number.isFinite(value)){const ms=value<10_000_000_000?value*1000:value;const date=new Date(ms);return Number.isNaN(date.getTime())?null:date.toISOString()}if(typeof value!=="string"||!value.trim())return null;const numeric=Number(value);if(/^\d{10,13}$/.test(value.trim())&&Number.isFinite(numeric))return iso(numeric);const date=new Date(value);return Number.isNaN(date.getTime())?null:date.toISOString()}
 function findEvent(node:unknown):Record<string,unknown>|null{if(!node)return null;if(Array.isArray(node)){for(const item of node){const found=findEvent(item);if(found)return found}return null}if(typeof node!=="object")return null;const record=node as Record<string,unknown>;const type=record["@type"];if(type==="Event"||(Array.isArray(type)&&type.includes("Event")))return record;for(const value of Object.values(record)){const found=findEvent(value);if(found)return found}return null}
 function locationParts(value:unknown){if(!value||typeof value!=="object")return {venue:null as string|null,address:null as string|null};const location=value as Record<string,unknown>;const venue=typeof location.name==="string"?location.name.trim()||null:null;const raw=location.address;if(typeof raw==="string")return {venue,address:raw.trim()||null};if(raw&&typeof raw==="object"){const a=raw as Record<string,unknown>;const parts=[a.streetAddress,a.postalCode,a.addressLocality,a.addressRegion,a.addressCountry].filter((item):item is string=>typeof item==="string"&&Boolean(item.trim()));return {venue,address:parts.join(", ")||null}}return {venue,address:null}}
@@ -22,7 +37,9 @@ export async function fetchFacebookEventInfo(raw:string,signal?:AbortSignal):Pro
  const contentType=(response.headers.get("content-type")||"").toLowerCase();if(contentType&&!contentType.includes("text/html")&&!contentType.includes("application/xhtml+xml"))throw new Error("Facebook gaf geen geldige evenementpagina terug.")
  const html=await readLimitedText(response);signal?.throwIfAborted();let structured:Record<string,unknown>|null=null
  for(const match of html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)){try{const parsed=parseStructuredEvent(match[1]);structured=findEvent(parsed);if(structured)break}catch{}}
- const loc=locationParts(structured?.location);const ogTitle=meta(html,"og:title");const name=(typeof structured?.name==="string"?structured.name:ogTitle)?.replace(/\s*\|\s*Facebook\s*$/i,"").trim()||null
+ const loc=locationParts(structured?.location)
+ const cleanTitle=(value:string|null)=>value?.replace(/\s*\|\s*Facebook\s*$/i,"").trim()||null
+ const name=cleanTitle(typeof structured?.name==="string"?structured.name:null)||cleanTitle(meta(html,"og:title"))
  const startAt=iso(structured?.startDate)||timestampFromHtml(html,["event_start_timestamp","start_timestamp","startTimestamp","start_time"]);const endAt=iso(structured?.endDate)||timestampFromHtml(html,["event_end_timestamp","end_timestamp","endTimestamp","end_time"]);const imageUrl=safeImageUrl(structuredImage(structured?.image)||meta(html,"og:image"))
  const canonical=response.url||url.toString();const sourceUrl=imageUrl?`${canonical}#upt-image=${imageUrl}`:canonical
  return {sourceUrl,name,venue:loc.venue,address:loc.address,startAt,endAt,imageUrl}

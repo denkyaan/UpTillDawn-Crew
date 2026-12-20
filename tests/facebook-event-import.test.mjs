@@ -30,3 +30,36 @@ test('whole-script HTML escaping still imports and invalid earlier scripts are s
  assert.equal(event.startAt,new Date(1797796800*1000).toISOString())
  assert.equal(event.endAt,null)
 })
+
+test('HTML metadata fallback preserves ordinary apostrophes, quotes and attribute order',async t=>{
+ html(t,`<!doctype html>
+  <meta content="DJ's Night &amp; Friends | Facebook" property="og:title">
+  <meta PROPERTY='og:image' CONTENT="https://example.invalid/night.jpg">
+ `)
+ const event=await fetchFacebookEventInfo(url)
+ assert.equal(event.name,"DJ's Night & Friends")
+ assert.equal(event.imageUrl,'https://example.invalid/night.jpg')
+})
+
+test('fallback accepts quotes and greater-than inside the matching attribute delimiters',async t=>{
+ html(t,`<meta property='og:title' content='Stage "B" > Stage "A" &amp; Friends'>
+  <meta data-property='og:image' content='https://example.invalid/not-a-real-og-image.jpg'>`)
+ const event=await fetchFacebookEventInfo(url)
+ assert.equal(event.name,'Stage "B" > Stage "A" & Friends')
+ assert.equal(event.imageUrl,null)
+})
+
+test('fallback skips blank metadata, supports HTML name attributes and does not infer a missing photo',async t=>{
+ html(t,`<meta property=og:title content='  '>
+  <meta content='  Open &gt; Close  ' name=og:title>
+  <meta property='og:image' content='relative-image.jpg'>`)
+ const event=await fetchFacebookEventInfo(url)
+ assert.equal(event.name,'Open > Close')
+ assert.equal(event.imageUrl,null)
+ assert.equal(event.sourceUrl,url)
+})
+
+test('a blank structured title does not discard the confirmed metadata title',async t=>{
+ html(t,script(JSON.stringify({'@type':'Event',name:'   '}) )+"<meta name='og:title' content='Visible name | Facebook'>")
+ assert.equal((await fetchFacebookEventInfo(url)).name,'Visible name')
+})
