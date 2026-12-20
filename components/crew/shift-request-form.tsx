@@ -2,6 +2,7 @@
 
 import {createContext,useContext,useRef,useState,type FormEvent,type ReactNode} from 'react'
 import type {SupportedUiLocale} from '@/lib/locale-preferences'
+import {shiftPlanUnknown} from '@/lib/crew/shift-plan-copy'
 import {withRequestDeadline} from '../../lib/request-deadline'
 
 const feedback={
@@ -38,11 +39,12 @@ export function ShiftDecisionScope({children}:{children:ReactNode}){
  return <DecisionScope.Provider value={{locked,acquire,release}}>{children}</DecisionScope.Provider>
 }
 
-export function ShiftRequestForm({action,children,className,locale}:{
+export function ShiftRequestForm({action,children,className,locale,planning=false}:{
  action:(data:FormData)=>Promise<void>
  children:ReactNode
  className?:string
  locale:SupportedUiLocale
+ planning?:boolean
 }){
  const scope=useContext(DecisionScope)
  const pending=useRef(false)
@@ -79,7 +81,7 @@ export function ShiftRequestForm({action,children,className,locale}:{
    {confirmed[locale]}{' '}<button type="button" className="underline" onClick={()=>window.location.reload()}>{refresh}</button>
   </div>}
   {phase==='uncertain'&&<div role="alert" className="col-span-full text-sm">
-   {message}{' '}<button type="button" className="underline" onClick={()=>window.location.reload()}>{refresh}</button>
+   {planning?shiftPlanUnknown[locale]:message}{' '}<button type="button" className="underline" onClick={()=>window.location.reload()}>{refresh}</button>
   </div>}
  </form>
 }

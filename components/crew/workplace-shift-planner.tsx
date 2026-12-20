@@ -6,6 +6,7 @@ import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
 import {DateInput} from '@/components/crew/date-input'
 import {assignAvailableCrewShift,cancelShift,confirmShift,declineShift,reassignShift,updateShift} from '@/lib/actions/uptilldawn'
 import { OwnShiftChangeControls, type ShiftReplacementCandidate, type ShiftSwapCandidate } from '@/components/crew/shift-change-controls'
+import {ShiftDecisionScope,ShiftRequestForm} from '@/components/crew/shift-request-form'
 import {DriverTransportForm} from '@/components/crew/driver-transport-form'
 
 const editShiftCopy={
@@ -141,6 +142,7 @@ export function WorkplaceShiftPlanner({
 
   <div className="mt-3 space-y-2">
    {shifts.map(shift=><article key={shift.id} className="rounded-lg border p-3">
+    <ShiftDecisionScope key={JSON.stringify([shift.userId,shift.status,shift.responseStatus,shift.confirmedAt])}>
     <div className="flex flex-wrap items-start justify-between gap-3">
      <div>
       <p className="font-semibold">{nameById.get(shift.userId)||'Personeelslid'}</p>
@@ -164,23 +166,23 @@ export function WorkplaceShiftPlanner({
         ? <div className="space-y-2 rounded-lg border border-red-500/40 bg-red-500/5 p-3">
             <p className="text-sm font-semibold text-red-600">SHIFT GEWEIGERD</p>
             {shift.responseReason&&<p className="text-sm text-muted-foreground">{shift.responseReason}</p>}
-            <form action={confirmShift}>
+            <ShiftRequestForm action={confirmShift} locale={locale} planning>
              <input type="hidden" name="shift_id" value={shift.id}/>
              <button className="w-full rounded-lg border p-3 font-bold">ALSNOCH BEVESTIGEN</button>
-            </form>
+            </ShiftRequestForm>
           </div>
         : <div className="space-y-2">
-            <form action={confirmShift}>
+            <ShiftRequestForm action={confirmShift} locale={locale} planning>
              <input type="hidden" name="shift_id" value={shift.id}/>
              <button className="w-full rounded-lg bg-violet-600 p-3 font-bold text-white">SHIFT BEVESTIGEN</button>
-            </form>
+            </ShiftRequestForm>
             <details className="rounded-lg border p-3">
              <summary className="cursor-pointer text-sm font-semibold">Ik kan deze dienst niet uitvoeren</summary>
-             <form action={declineShift} className="mt-3 grid gap-2">
+             <ShiftRequestForm action={declineShift} locale={locale} planning className="mt-3 grid gap-2">
               <input type="hidden" name="shift_id" value={shift.id}/>
               <textarea name="reason" required minLength={3} maxLength={500} placeholder="Reden van weigering" className="rounded-lg border bg-background p-3"/>
               <button className="rounded-lg border border-red-500/50 p-3 font-bold text-red-600">DIENST WEIGEREN</button>
-             </form>
+             </ShiftRequestForm>
             </details>
           </div>}
     </div>}
@@ -218,7 +220,7 @@ export function WorkplaceShiftPlanner({
      </ConfirmedWriteForm>
      {!availabilityUnavailable&&people.some(person=>person.id!==shift.userId)&&<div className="mt-3 border-t pt-3">
       <p className="text-sm font-semibold">Personeelslid herplannen</p>
-      <form action={reassignShift} className="mt-2 grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+      <ShiftRequestForm action={reassignShift} locale={locale} planning className="mt-2 grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
        <input type="hidden" name="shift_id" value={shift.id}/>
        <select name="user_id" required className="rounded-lg border bg-background p-3">
         <option value="">Nieuw personeelslid…</option>
@@ -226,14 +228,15 @@ export function WorkplaceShiftPlanner({
        </select>
        <input name="reason" required minLength={3} maxLength={500} placeholder="Reden herplanning" className="rounded-lg border bg-background p-3"/>
        <button className="rounded-lg border px-4 py-3 font-bold">HERPLAN DIENST</button>
-      </form>
+      </ShiftRequestForm>
      </div>}
-     <form action={cancelShift} className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
+     <ShiftRequestForm action={cancelShift} locale={locale} planning className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
       <input type="hidden" name="shift_id" value={shift.id}/>
       <input name="reason" maxLength={500} placeholder="Reden annulering (optioneel)" className="rounded-lg border bg-background p-3"/>
       <button className="rounded-lg border border-red-500/50 px-4 py-3 font-bold text-red-600">DIENST ANNULEREN</button>
-     </form>
+     </ShiftRequestForm>
     </details>}
+    </ShiftDecisionScope>
    </article>)}
    {!shifts.length&&<p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Nog geen diensten ingepland voor deze werkplaats.</p>}
   </div>
