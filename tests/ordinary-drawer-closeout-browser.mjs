@@ -96,6 +96,7 @@ const labels={
  fr:['Charger les périodes de caisse','Vérifier le comptage','La caisse interne','Aucune période de caisse','Cette période de caisse est encore ouverte','Comptage enregistré','Confirmer le comptage définitif'],
  de:['Kassenzeiträume laden','Zählung prüfen','Die eigene Kasse','Für diese Auswahl ist kein Kassenzeitraum','Dieser Kassenzeitraum ist noch offen','Zählung gespeichert','Zählung endgültig bestätigen'],
 }
+const stations={nl:['Merch','Tokens'],en:['Merchandise','Tokens'],fr:['Produits dérivés','Jetons'],de:['Merch','Token']}
 let browser
 try{
  await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve))
@@ -118,6 +119,10 @@ try{
    const select=page.locator('select').filter({has:page.locator('option[value="'+windows[0].id+'"]')})
    await list.click();assert.match(await page.locator('[data-drawer-empty]').innerText(),new RegExp(missing))
    mode='orphan';await list.click()
+   for(const [index,window] of windows.entries()){
+    const option=select.locator('option[value="'+window.id+'"]')
+    assert.equal((await option.innerText()).split(' · ')[1],stations[locale][index],'Show the actual station, not an adjacent translation')
+   }
    await select.selectOption(windows[1].id);await check.click()
    await page.getByRole('status').filter({hasText:open}).waitFor()
    assert.equal(await submit.count(),0)

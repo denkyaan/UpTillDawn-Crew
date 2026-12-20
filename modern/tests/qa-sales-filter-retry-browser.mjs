@@ -14,6 +14,7 @@ assert.ok(Number.isInteger(port)&&port>=55324&&port<=55339)
 const malformedScopeOnly=process.env.UPT_SALES_MALFORMED_SCOPE_ONLY==='1'
 const malformedScopeBefore=process.env.UPT_SALES_MALFORMED_SCOPE_BEFORE==='1'
 const verifyStall=process.env.UPT_SALES_STALLED_READS_ONLY==='1'
+const verifyRoutedDrawer=process.env.UPT_ROUTED_DRAWER_PROBE==='1'
 const verifyLedgerStall=process.env.UPT_SALES_LEDGER_READS_ONLY==='1'
 const reproduceStall=verifyStall&&process.env.UPT_SALES_STALLED_READS_BEFORE==='1'
 const origin='http://127.0.0.1:'+port
@@ -22,6 +23,7 @@ if(packaged)assert.equal(process.env.BOT_SUPABASE_URL,'http://127.0.0.1:54321','
 // The packaged assets retain Main's configured database origin. Intercept
 // that exact origin and seed its session namespace, without any real traffic.
 const fixtureDb=process.env.UPT_UI_FIXTURE_DB_ORIGIN
+if(verifyRoutedDrawer)assert.equal(fixtureDb,'http://127.0.0.1:54321','DISPOSABLE_DRAWER_FIXTURE_REQUIRED')
 if(fixtureDb)assert.equal(fixtureDb,'http://127.0.0.1:54321','DISPOSABLE_FIXTURE_ORIGIN_REQUIRED')
 const database=packaged?disposableMainRegisterProfile().buildEnv.VITE_SUPABASE_URL:fixtureDb||'http://127.0.0.1:55325'
 const authCookie='sb-'+new URL(database).hostname.split('.')[0]+'-auth-token'
@@ -154,7 +156,7 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     let closeMode=false,reviewClosed=false,closureWrites=[],olderReads=[],reviewWrites=[],reviewPending=false,receiptReads=[],receiptMode='exact',outage='',salesReads=[],documentReads=0,writes=[],registerReads=[],reportMode='inactive',priceMode='empty',priceReads=[],signReads=[],opened=[]
     let closeoutReads=[],closeoutStored=null
-    const held=[]
+    const held=[]; const dw='f0000000-0000-4000-8000-000000000022'; let modeDrawer, drawerOps, savedDrawer
     const stall=r=>new Promise(resolve=>held.push(async()=>{await r.abort().catch(()=>{});resolve()}))
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS',
       'access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
@@ -173,6 +175,23 @@ try{
       return r.fulfill({status:200,body:'Fixture price list: Cola 3.00',headers:{...headers,'content-type':'text/plain'}})
      }
      if((method==='POST'||method==='PATCH'||method==='DELETE')&&!url.pathname.includes('/rpc/'))writes.push(key)
+
+     if(verifyRoutedDrawer&&['upt_own_register_admin_drawer_windows','upt_own_register_admin_drawer_count'].includes(key)){
+      const input=r.request().postDataJSON(); assert.equal(input.p_event,eventId); assert.equal(input.p_workplace,workplace)
+      const reply=json=>r.fulfill({status:200,json,headers})
+      const window={id:dw,workplaceId:workplace,station:'merch',startsAt:'2034-01-03T19:00:00Z',endsAt:'2034-01-04T00:00:00Z'}
+      if(key.endsWith('_windows')){
+       drawerOps.push('list')
+       return reply({status:'listed',eventId,workplaceId:workplace,windows:[window],hasOrphans:false,desks:[{workplaceId:workplace,station:'merch'}]})
+      }
+      assert.equal(input.p_window,dw); assert.equal(input.p_station,'merch'); drawerOps.push(input.p_command)
+      const base={eventId,workplaceId:workplace,drawerWindowId:dw,station:'merch',receiptCount:2,bookedCents:450}
+      if(input.p_command==='preview')return modeDrawer==='preview'?stall(r):reply(savedDrawer??{...base,status:'ready',fingerprint:'a'.repeat(64)})
+      assert.equal(input.p_command,'confirm');assert.equal(input.p_fingerprint,'a'.repeat(64));assert.equal(input.p_confirmed,true)
+      savedDrawer={...base,status:'confirmed',requestId:input.p_request,confirmedAt:recordedAt,openingCents:input.p_opening,countedCents:input.p_counted,
+       differenceCents:input.p_counted-input.p_opening-450}
+      return stall(r)
+     }
      if(key==='upt_own_register_admin_closeout_candidate'){
       const input=r.request().postDataJSON()
       closeoutReads.push(input)
@@ -299,6 +318,7 @@ try{
     const page=await ctx.newPage()
     page.setDefaultTimeout(7500)
     await sourceEvidence?.start(page)
+    if(verifyRoutedDrawer)await page.addInitScript(()=>{const run=window.setTimeout.bind(window);window.setTimeout=(fn,n,...args)=>run(fn,[7000,12000].includes(n)?1100:n,...args)})
     const go=url=>page.goto(url,{waitUntil:'domcontentloaded'})
     const click=control=>mobile?control.tap():control.click()
     for(const portal of ['/sales','/portals/administration/sales']){
@@ -309,6 +329,31 @@ try{
      const blocked=base+'&workplace='+archived
      const scoped=base+'&workplace='+workplace
      salesReads=[];documentReads=0;outage=''
+
+     if(verifyRoutedDrawer){
+      modeDrawer='';drawerOps=[];savedDrawer=null
+      await go(scoped+'&registerReport=1')
+      const pane=page.locator('[data-ordinary-drawer-closeout]')
+      await pane.waitFor()
+      await click(pane.getByRole('button').first())
+      await pane.getByRole('combobox').first().selectOption(dw)
+      const check=pane.getByRole('button').nth(1)
+      modeDrawer='preview'
+      await click(check);await pane.getByRole('alert').waitFor({timeout:3000});assert.equal(await check.isEnabled(),true)
+      modeDrawer=''
+      await click(check)
+      const amounts=pane.locator('input[inputmode=decimal]')
+      await amounts.nth(0).fill('10');await amounts.nth(1).fill('14,50')
+      await pane.getByRole('checkbox').check()
+      const confirm=pane.locator('fieldset button')
+      await click(confirm);await pane.getByRole('alert').waitFor({timeout:3000});assert.equal(await confirm.count(),0)
+      await click(check);await pane.locator('[role=status] h3').waitFor()
+      assert.deepEqual(drawerOps,['list','preview','preview','confirm','preview'])
+      assert.equal(savedDrawer.differenceCents,0);assert.equal(page.url(),scoped+'&registerReport=1')
+      await Promise.all(held.splice(0).map(stop=>stop())); assert.deepEqual(writes,[])
+      checked++;console.log('PASS routed drawer resumes without replay',locale,mobile?'mobile':'desktop',portal)
+      continue
+     }
      if(malformedScopeOnly){
       if(malformedScopeBefore){
        outage='null-workplace-scope'
@@ -858,5 +903,5 @@ try{
  }
  if(!malformedScopeBefore)assert.equal(checked,only?4:16)
  sourceEvidence?.write()
- console.log(`${exportOnly?'Workplace Excel downloads':'Sales explicit scope, exact retry, linked help, own register report and cash count'}: ${checked}/${only?4:16} passed.`)
+ console.log(`${verifyRoutedDrawer?'Routed ordinary drawer recovery':exportOnly?'Workplace Excel downloads':'Sales explicit scope, exact retry, linked help, own register report and cash count'}: ${checked}/${only?4:16} passed.`)
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

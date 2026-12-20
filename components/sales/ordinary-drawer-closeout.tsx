@@ -158,7 +158,7 @@ export function OrdinaryDrawerCloseout({scope,locale,names,rpc}:{
  }
  const status=result?.status
  const windowLabel=(item:DrawerWindow)=>(names[item.workplaceId]??item.workplaceId)+' · '+
-  (item.station==='tokens'?text[22]:text[23])+' · '+endpoint(item.startsAt)+' → '+endpoint(item.endsAt)
+  (item.station==='tokens'?text[23]:text[24])+' · '+endpoint(item.startsAt)+' → '+endpoint(item.endsAt)
  return <section className="space-y-3 rounded-xl border p-4" aria-labelledby={id+'-title'} aria-busy={busy} data-ordinary-drawer-closeout>
   <h2 id={id+'-title'} className="text-xl font-bold">{text[0]}</h2><p>{text[1]}</p>
   <button type="button" disabled={busy||planPending} onClick={load} className="rounded border px-3 py-2">{text[2]}</button>

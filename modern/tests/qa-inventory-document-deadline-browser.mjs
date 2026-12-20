@@ -83,6 +83,7 @@ try{
     if(key==='event_documents'){
      if(loc.searchParams.get('workplace_id')!=='in.('+workplace+')')return r.fulfill({json:[],headers})
      if(phase==='held-list')return
+     if(phase==='malformed-list')return r.fulfill({json:[...docs,null],headers})
     }
     const selected={id:event,name:'Controlled event',status:'published'}
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -201,6 +202,13 @@ try{
     console.log('Material form baseline',role,locale,mobile?'mobile':'desktop')
     continue
    }
+   phase='malformed-list'
+   const malformed=step('/event_documents')
+   await click(listRetry)
+   await malformed
+   await listRetry.waitFor()
+   await page.getByText('Fixture available material',{exact:true}).waitFor()
+   assert.deepEqual(opened,[])
    phase='held-link'
    const sign=step('/held.pdf')
    const healthy=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/ready.pdf'))
