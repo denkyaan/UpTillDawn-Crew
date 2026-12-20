@@ -79,7 +79,7 @@ test('offline Worker serves OCR cache hits and stores only successful local resp
 test('offline Worker shows a scoped notification and focuses or opens its same-origin page',async()=>{
  const {dispatch,history,setWindows}=fixture()
  setWindows([{url:origin+'/events',postMessage:message=>history.push(['refresh',message.type]),
-  navigate:async url=>history.push(['navigate',url]),focus:async()=>history.push(['focus'])}])
+  async navigate(url){history.push(['navigate',url]);return this},focus:async()=>history.push(['focus'])}])
  await dispatch('push',{data:{json:()=>({title:'Fixture',body:'Offline notice',link:'/tasks',notificationId:'n1',badgeCount:2})}}).pending
  const call=history.find(([action])=>action==='notification')
  assert.equal(call[1],'Fixture')
@@ -139,4 +139,37 @@ test('device opt-out stops delayed push display and worker re-enrollment without
  await dispatch('pushsubscriptionchange').pending
  await dispatch('push',{data:{json:()=>({title:'No notification',badgeCount:8})}}).pending
  assert.deepEqual(history,[])
+})
+
+test('empty or invalid notification data still shows a generic notification and clears a zero badge',async()=>{
+ for(const data of [undefined,{json:()=>null},{json:()=>{throw SyntaxError('Truncated fixture')}}]){
+  const {dispatch,history}=fixture()
+  await dispatch('push',{data}).pending
+  const notification=history.find(([action])=>action==='notification')
+  assert.equal(notification[1],'Up Till Dawn')
+  assert.equal(notification[2].body,'Je hebt een nieuwe melding.')
+  assert.equal(notification[2].data.url,'/notifications')
+ }
+ const {dispatch,history}=fixture()
+ await dispatch('push',{data:{json:()=>({badgeCount:0})}}).pending
+ assert.ok(history.some(([action])=>action==='badge-cleared'))
+})
+
+test('a notification click retries the next tab when a stale tab cannot navigate',async()=>{
+ const {dispatch,history,setWindows}=fixture()
+ const target=origin+'/tasks'
+ setWindows([{url:origin+'/events',navigate:async()=>{history.push(['stale']);throw Error('Closed tab')}},
+  {url:target,focus:async()=>history.push(['already there'])}])
+ await dispatch('notificationclick',{notification:{data:{url:'/tasks'},close:()=>history.push(['close'])}}).pending
+ assert.deepEqual(history,[['close'],['stale'],['already there']])
+})
+
+test('a notification click with no usable tab opens the requested page instead of focusing the wrong one',async()=>{
+ const {dispatch,history,setWindows}=fixture()
+ const target=origin+'/tasks'
+ setWindows([{url:origin+'/events',focus:async()=>history.push(['wrong tab'])},
+  {url:origin+'/office',navigate:async()=>null,focus:async()=>history.push(['lost tab'])},
+  {url:target,focus:async()=>{throw Error('Tab closed during focus')}}])
+ await dispatch('notificationclick',{notification:{data:{url:'/tasks'},close:()=>{}}}).pending
+ assert.deepEqual(history,[['window',target]])
 })

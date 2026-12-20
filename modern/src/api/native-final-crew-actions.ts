@@ -172,13 +172,13 @@ async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string,signal
   await confirmWorkInstructionCreation(parentId,signal=>db.from(table).insert({
    id:parentId,event_id:event,workplace_id:workplace,...changes,created_by:a.id,
    ...(personal?{user_id:target}:{})
-  }).select("id").retry(false).abortSignal(signal).single())
+  }).select("id").retry(false).abortSignal(signal).single(),signal)
   try{await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:parentId},files)}
   catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await db.from(table).delete().eq("id",parentId);throw e}
  }else{
   const paths=await uploadWorkFiles(db,a.id,{type:personal?"instruction":"briefing",id:id!},files)
   await editWorkWithAttachments(paths,{id:id!,...changes},signal=>db.from(table).update(changes)
-   .eq("id",id).select("id,title,body").retry(false).abortSignal(signal).maybeSingle(),()=>cleanup(db,paths))
+   .eq("id",id).select("id,title,body").retry(false).abortSignal(signal).maybeSingle(),()=>cleanup(db,paths),signal)
  }
 }
 async function task(fd:FormData,db:MegaDb,a:AuthContext,signal:AbortSignal){

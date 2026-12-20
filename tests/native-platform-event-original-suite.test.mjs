@@ -23,7 +23,7 @@ function fixture(opts={}){
    const row=Object.hasOwn(opts,'workplace')?opts.workplace:{id:workplace,event_id:event}
    return Response.json(row?[row]:[])
   }
-  assert.ok(['events','knowledge_articles'].includes(table))
+  assert.ok(['events','knowledge_articles','staff_pay_rates'].includes(table))
   const values=JSON.parse(request.body)
   changes.push({table,verb:request.method,values,filters})
   if(opts.writeCode)return Response.json({code:opts.writeCode,message:'Fixture operation unavailable'},{status:409})
@@ -34,7 +34,7 @@ function fixture(opts={}){
   auth:{getUser:async()=>ok({user:{id:actor}})},
   rpc(name,data){
    if(name==='upt_current_session_context')return Promise.resolve(ok([{id:actor,approved:true,account_blocked:false,is_owner:false,role:'admin',effective_role:'admin'}]))
-   if(name==='upt_is_admin')return Promise.resolve(ok(true))
+   if(name==='upt_is_admin')return typeof opts.adminRead==='function'?opts.adminRead():Promise.resolve(opts.adminRead??ok(true))
    assert.ok(['upt_create_qr_resource','upt_update_inventory_asset_form'].includes(name))
    changes.push({rpc:name,values:data})
    const reply=Promise.resolve(Object.hasOwn(opts,'rpc')?opts.rpc:ok(name==='upt_create_qr_resource'?qrCode:null))
@@ -46,7 +46,7 @@ function fixture(opts={}){
 async function submit(desk,name,fields){
  const id='lib/actions/'+(name==='updateEvent'?'uptilldawn':'platform')+'.ts#'+name
  const form=new FormData()
- for(const [key,value] of Object.entries(fields))form.set(key,value)
+ for(const [key,value] of Object.entries(fields))if(value!==undefined)for(const item of Array.isArray(value)?value:[value])form.append(key,item)
  const wire=new FormData()
  wire.set('_id',id)
  wire.set('_args',JSON.stringify(encode([form],wire)))
@@ -138,5 +138,60 @@ test('native asset maintenance keeps the explicit Brussels clock occurrence and 
    p_item:item,p_asset_code:'STG-01',p_barcode:undefined,p_serial_number:undefined,p_location_label:undefined,
    p_maintenance_due_at:'2027-10-31T01:30:00.000Z',p_reorder_threshold:4,p_unit_cost_cents:1230,p_notes:'Fixture check',
   }}])
+ }
+})
+
+test('Original native payroll configuration saves exact cents, cost basis points and effective date without moving money',async()=>{
+ const person=key(10)
+ for(const [input,expected] of [
+  [{hourly_rate:'20,56',employer_multiplier:'1,125',effective_from:'2028-02-29',notes:' Weekend rate '},[2056,11250,'2028-02-29','Weekend rate']],
+  [{hourly_rate:' 25.75 ',effective_from:'2030-01-01'},[2575,10000,'2030-01-01',null]],
+  [{hourly_rate:'0',employer_multiplier:'1',effective_from:'2030-01-01',notes:'  '},[0,10000,'2030-01-01',null]],
+  [{hourly_rate:'100000',employer_multiplier:'5.0000',effective_from:'2030-01-01',notes:'n'.repeat(1002)},[10000000,50000,'2030-01-01','n'.repeat(1000)]],
+  [{hourly_rate:',5',employer_multiplier:'1.0001',effective_from:'2030-01-01'},[50,10001,'2030-01-01',null]],
+ ]){
+  const desk=fixture()
+  const result=await submit(desk,'savePayRate',{user_id:person,...input})
+  assert.deepEqual([result.status,result.value,result.json.refresh],[200,{saved:true},true])
+  assert.equal(desk.changes.length,1)
+  const [{table,verb,values}]=desk.changes
+  assert.deepEqual([table,verb],['staff_pay_rates','POST'])
+  assert.match(values.id,/^[a-f0-9-]{36}$/)
+  assert.deepEqual([values.user_id,values.hourly_rate_cents,values.employer_cost_multiplier_bps,values.effective_from,values.notes,values.currency,values.created_by],
+   [person,...expected,'EUR',actor])
+  assert.deepEqual(desk.reads,[])
+ }
+})
+
+test('Original native payroll configuration validates ordinary amount, effective date and duplicate fields before insert',async()=>{
+ const base={user_id:key(10),hourly_rate:'20,56',employer_multiplier:'1,25',effective_from:'2030-03-01'}
+ for(const invalid of [
+  {user_id:'person not selected'},{user_id:undefined},{user_id:[key(10),key(10)]},
+  {hourly_rate:''},{hourly_rate:'12.001'},{hourly_rate:'1e2'},{hourly_rate:'100000.01'},
+  {hourly_rate:['20','21']},{employer_multiplier:'0.9999'},{employer_multiplier:'5.0001'},
+  {employer_multiplier:'1.11111'},{effective_from:'2030-02-29'},{effective_from:'1/3/2030'},
+  {effective_from:'0000-03-01'},{effective_from:['2030-03-01','2030-03-02']},
+ ]){
+  const desk=fixture()
+  const result=await submit(desk,'savePayRate',{...base,...invalid})
+  assert.deepEqual([result.status,result.json.code,result.json.refresh],[422,'action_failed',undefined])
+  assert.deepEqual(desk.changes,[])
+ }
+})
+
+test('Original native payroll rate keeps explicit failure and uncertain storage distinct without resubmitting automatically',async()=>{
+ const input={user_id:key(10),hourly_rate:'20,56',effective_from:'2030-03-01'}
+ for(const [options,want,code,calls] of [
+  [{writeCode:'23514'},422,'platform_operation_rejected',1],
+  [{writeCode:'PGRST000'},409,'platform_operation_unknown',1],
+  [{missingReceipt:true},409,'platform_operation_unknown',1],
+  [{adminRead:ok(false)},422,'action_failed',0],
+  [{adminRead:{data:null,error:{code:'PGRST000'}}},422,'action_failed',0],
+  [{adminRead:()=>Promise.reject(Error('Fixture workplace directory disconnected'))},503,'action_unavailable',0],
+ ]){
+  const desk=fixture(options)
+  const result=await submit(desk,'savePayRate',input)
+  assert.deepEqual([result.status,result.json.code,result.json.refresh],[want,code,undefined])
+  assert.equal(desk.changes.length,calls)
  }
 })

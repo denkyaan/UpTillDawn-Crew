@@ -35,8 +35,40 @@ self.addEventListener('fetch',event=>{
 
 function safeLocalPath(value){return typeof value==='string'&&value.startsWith('/')&&!value.startsWith('//')&&!value.includes('\\')?value:'/notifications'}
 async function notifyOpenClients(){const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});for(const client of windows)client.postMessage({type:'UPT_PUSH_REFRESH'})}
-self.addEventListener('push',event=>{event.waitUntil((async()=>{if(await pushPaused())return;let payload={};try{payload=event.data?event.data.json():{}}catch{}const title=payload.title||'Up Till Dawn',body=payload.body||'Je hebt een nieuwe melding.',link=safeLocalPath(payload.link),tag=payload.notificationId?'uptilldawn-'+payload.notificationId:'uptilldawn-notification';const promises=[self.registration.showNotification(title,{body,icon:'/up-till-dawn-mark.webp',badge:'/up-till-dawn-mark.webp',tag,renotify:true,data:{url:link,notificationId:payload.notificationId||null}}),notifyOpenClients(),self.registration.update().catch(()=>{})];if(Number.isFinite(payload.badgeCount)&&payload.badgeCount>=0&&self.navigator.setAppBadge)promises.push(payload.badgeCount>0?self.navigator.setAppBadge(payload.badgeCount):self.navigator.clearAppBadge?.());await Promise.all(promises.filter(Boolean))})())})
-self.addEventListener('notificationclick',event=>{event.notification.close();const link=safeLocalPath(event.notification.data?.url),target=new URL(link,self.location.origin).href;event.waitUntil((async()=>{const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});for(const client of windows){if(new URL(client.url).origin===self.location.origin){if('navigate'in client)await client.navigate(target);return client.focus()}}return self.clients.openWindow(target)})())})
+function readPushPayload(event){
+ try{
+  const payload=event.data?.json()
+  return payload&&typeof payload==='object'&&!Array.isArray(payload)?payload:{}
+ }catch{return {}}
+}
+self.addEventListener('push',event=>{event.waitUntil((async()=>{
+ if(await pushPaused())return
+ const payload=readPushPayload(event)
+ const title=payload.title||'Up Till Dawn',body=payload.body||'Je hebt een nieuwe melding.'
+ const link=safeLocalPath(payload.link)
+ const tag=payload.notificationId?'uptilldawn-'+payload.notificationId:'uptilldawn-notification'
+ const promises=[self.registration.showNotification(title,{body,icon:'/up-till-dawn-mark.webp',badge:'/up-till-dawn-mark.webp',tag,renotify:true,data:{url:link,notificationId:payload.notificationId||null}}),notifyOpenClients(),self.registration.update().catch(()=>{})]
+ if(Number.isFinite(payload.badgeCount)&&payload.badgeCount>=0&&self.navigator.setAppBadge)
+  promises.push(payload.badgeCount>0?self.navigator.setAppBadge(payload.badgeCount):self.navigator.clearAppBadge?.())
+ await Promise.all(promises.filter(Boolean))
+})())})
+self.addEventListener('notificationclick',event=>{
+ event.notification.close()
+ const link=safeLocalPath(event.notification.data?.url),target=new URL(link,self.location.origin).href
+ event.waitUntil((async()=>{
+  const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true})
+  for(const client of windows){
+   if(new URL(client.url).origin!==self.location.origin)continue
+   try{
+    const selected=client.url===target?client:await client.navigate?.(target)
+    if(!selected)continue
+    await selected.focus()
+    return
+   }catch{/* A window may have disappeared while the push click was running. */}
+  }
+  return self.clients.openWindow(target)
+ })())
+})
 function decodeApplicationServerKey(value){const padding='='.repeat((4-(value.length%4))%4),base64=(value+padding).replace(/-/g,'+').replace(/_/g,'/'),raw=atob(base64);return Uint8Array.from(raw,char=>char.charCodeAt(0))}
 async function renewPushSubscription(){if(await pushPaused())return false;const configResponse=await fetch('/api/push/config',{credentials:'include',cache:'no-store'});if(!configResponse.ok)return false;const config=await configResponse.json();if(await pushPaused())return false;const subscription=await self.registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:decodeApplicationServerKey(config.publicKey)});if(await pushPaused()){await subscription.unsubscribe();return false}const json=subscription.toJSON();if(!json.keys?.p256dh||!json.keys?.auth)return false;const saveResponse=await fetch('/api/push/subscription',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({endpoint:subscription.endpoint,keys:json.keys})});if(!saveResponse.ok)return false;const receipt=await saveResponse.json();return receipt?.ok===true&&typeof receipt.id==='string'&&receipt.id.length===36&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(receipt.id)}
 self.addEventListener('pushsubscriptionchange',event=>{event.waitUntil((async()=>{const renewed=await renewPushSubscription().catch(()=>false);if(!renewed)await notifyOpenClients()})())})

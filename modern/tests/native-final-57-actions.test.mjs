@@ -33,7 +33,7 @@ function post(id,fields={},opts={}){
    "X-UpTillDawn-Action-Hint":id},body,signal:opts.signal
  })
 }
-function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,driverCleanup,taskWrite,taskRead,taskCreate,taskRecipients=[],billingRead}={}){
+function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,roster=null,driverShift=null,driverDetailsWrite,driverDetailsRead,driverCleanup,taskWrite,taskRead,taskCreate,taskRecipients=[],billingRead,briefingWrite}={}){
  const calls=[]
  const user={id:actorId,role,effective_role:role,approved:true,
   account_blocked:accountBlocked,is_owner:false}
@@ -45,10 +45,13 @@ function fixture({role="admin",admin=true,assignments=[],accountBlocked=false,ro
    update:value=>{calls.push(["update",table,value]);if(["briefings","personal_instructions"].includes(table))changedBriefing=value;return q},
    insert:value=>{calls.push(["insert",table,value]);if(table==="admin_financial_lines")financeLineId=value.id;if(["briefings","personal_instructions"].includes(table))briefingId=value.id;return q},
    delete:()=>{calls.push(["delete",table]);return q},
-   single:async()=>({data:table==="shifts"&&driverShift?driverShift:{id:briefingId??subject,event_id:event,workplace_id:null,status:"draft"},error:null}),
+   single:async()=>{
+    if(briefingId&&briefingWrite)return briefingWrite("insert",billingSignal,{id:briefingId})
+    return {data:table==="shifts"&&driverShift?driverShift:{id:briefingId??subject,event_id:event,workplace_id:null,status:"draft"},error:null}
+   },
    retry:value=>{billingRetries=value;return q},abortSignal:signal=>{billingSignal=signal;return q},
    maybeSingle:async()=>{
-    if(changedBriefing)return {data:{id:subject,...changedBriefing},error:null}
+    if(changedBriefing)return briefingWrite?briefingWrite("update",billingSignal,{id:subject,...changedBriefing}):{data:{id:subject,...changedBriefing},error:null}
     if(table==="task_assignments"&&taskRead)return taskRead()
     if(table==="tasks"&&driverCleanup)return driverCleanup()
     if(table==="admin_billing_profile"&&billingRead){
@@ -823,4 +826,36 @@ test('incomplete online estimates do not silently book a Driver trip and allow a
  assert.deepEqual(seen,[])
  assert.equal(f.calls.filter(([,name])=>name==='upt_create_assigned_task').length,1)
  assert.equal(f.calls.find(([,name])=>name==='upt_set_driver_task_details')?.[2].p_expected_km,8.1)
+})
+
+test('leaving a briefing or personal instruction cancels the submitted parent write without refreshing or starting attachments',async()=>{
+ for(const [name,table,stage,addPhoto] of [
+  ['createBriefing','briefings','insert',true],
+  ['updateBriefing','briefings','update',false],
+  ['updatePersonalInstruction','personal_instructions','update',false],
+ ]){
+  const key='lib/actions/uptilldawn.ts#'+name
+  const started=Promise.withResolvers(),pending=Promise.withResolvers(),controller=new AbortController()
+  let expected
+  const f=fixture({briefingWrite(operation,signal,receipt){
+   assert.equal(operation,stage)
+   expected=receipt
+   started.resolve(signal)
+   return pending.promise
+  }})
+  const fields={id:subject,event_id:event,title:'Fixture instructions',body:'Load in through the main gate.',
+   ...(addPhoto?{briefing_document:new File(['Fixture map directions'],'route.txt',{type:'text/plain'})}:{})}
+  const action=finalCrewActionResponse(post(key,fields,{signal:controller.signal}),f.db,key)
+  const signal=await Promise.race([started.promise,action.then(()=>null)])
+  assert.ok(signal instanceof AbortSignal)
+  controller.abort()
+  pending.resolve({data:expected,error:null})
+  const result=await action
+  assert.equal(result.status,409,name)
+  assert.equal((await result.json()).code,'work_attachment_unconfirmed')
+  assert.equal(signal.aborted,true)
+  await new Promise(setImmediate)
+  assert.deepEqual(f.calls.filter(call=>['insert','update','delete','upload'].includes(call[0])).map(call=>call.slice(0,2)),[[stage,table]])
+  assert.ok(!f.calls.some(call=>call.includes('work_attachments')))
+ }
 })

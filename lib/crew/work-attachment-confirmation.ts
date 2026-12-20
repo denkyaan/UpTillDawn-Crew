@@ -78,10 +78,10 @@ export async function confirmWorkAttachment(
 // A newly generated parent ID must be echoed before uploading or rolling back
 // attachments. A lost or mismatched receipt cannot authorize another write.
 export async function confirmWorkInstructionCreation(
- id:string,insert:(signal:AbortSignal)=>PromiseLike<LinkResult>,
+ id:string,insert:(signal:AbortSignal)=>PromiseLike<LinkResult>,parent?:AbortSignal,
 ){
  let result:LinkResult
- try{result=await withRequestDeadline(8000,insert)}catch{throw new WorkAttachmentUnconfirmed()}
+ try{result=await withRequestDeadline(8000,insert,parent)}catch{throw new WorkAttachmentUnconfirmed()}
  if(confirmedRejection(result?.error))throw Error('Instruction insertion failed')
  const row=result?.data
  if(result?.error!==null||!row||typeof row!=='object'||Array.isArray(row)||!('id' in row)||row.id!==id)
@@ -90,10 +90,10 @@ export async function confirmWorkInstructionCreation(
 
 export async function editWorkWithAttachments(
  paths:readonly string[],expected:{id:string;title:string;body:string},
- edit:(signal:AbortSignal)=>PromiseLike<LinkResult>,cleanup:()=>Promise<unknown>,
+ edit:(signal:AbortSignal)=>PromiseLike<LinkResult>,cleanup:()=>Promise<unknown>,parent?:AbortSignal,
 ){
  let result:LinkResult
- try{result=await withRequestDeadline(8000,edit)}catch{throw new WorkAttachmentUnconfirmed()}
+ try{result=await withRequestDeadline(8000,edit,parent)}catch{throw new WorkAttachmentUnconfirmed()}
  if(result.error){
   if(!confirmedRejection(result.error))throw new WorkAttachmentUnconfirmed()
   if(paths.length)await cleanup()
