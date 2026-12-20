@@ -566,3 +566,34 @@ for(const [action,provider] of [[forgotPassword,'reset'],[resendVerificationEmai
   assert.deepEqual(log,[['create']])
  })
 }
+
+for(const [label,setup,attempts] of [
+ ['account service could not start',{create:new Error('fixture initialization interruption')},0],
+ ['connection interrupted while signing in',{signIn:new Error('fixture transport interruption')},1],
+ ['incomplete empty user receipt',{signIn:{data:null,error:null}},1],
+ ['signed user lacks an account identifier',{signIn:{data:{user:{id:''}},error:null}},1],
+ ['incomplete positive receipt without a status',{signIn:{data:{user}}},1],
+])test('normal sign-in keeps the form retryable when '+label,async t=>{
+ const log=fixture(t,{loginAudit:true,...setup})
+ assert.deepEqual(await signIn(loginForm('staff')),{
+  error:'De aanmeldservice is tijdelijk niet bereikbaar. Probeer opnieuw zodra de verbinding hersteld is.',
+  code:'auth_temporarily_unavailable',
+ })
+ assert.equal(log.filter(([op])=>op==='signIn').length,attempts)
+ assert.ok(!log.some(([op])=>['upt_current_profile','set','audit'].includes(op)))
+ assert.equal(fetch.mock.callCount(),0)
+})
+
+test('a late sign-in receipt cannot resume a timed-out form or set a workspace preference',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let complete
+ const log=fixture(t,{loginAudit:true,signIn:()=>new Promise(resolve=>{complete=resolve})})
+ const result=signIn(loginForm('staff'))
+ for(let i=0;i<30&&!complete;i++)await Promise.resolve()
+ assert.equal(typeof complete,'function')
+ t.mock.timers.tick(10000)
+ assert.equal((await result).code,'auth_temporarily_unavailable')
+ complete({data:{user},error:null})
+ for(let i=0;i<8;i++)await Promise.resolve()
+ assert.deepEqual(log.map(([op])=>op),['create','signIn'])
+})

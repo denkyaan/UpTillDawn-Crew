@@ -636,3 +636,71 @@ test('cashier read-only endpoints reject incomplete station or receipt details b
  assert.deepEqual(commands,[{p_command:'discover'},
   {p_command:'receipt',p_station:'tokens',p_event:scope.eventId,p_workplace:scope.workplaceId,p_session:scope.workSessionId,p_request:ref.requestId}])
 })
+
+test('token setup accepts a genuinely reachable whole-voucher amount assembled from different tiles',async()=>{
+ const mixed={...scope,tiles:[],tariff:{voucherCents:200,minimumCents:1000,vouchersPerStrip:5,revision:10,amounts:[1999,2001]}}
+ // Neither €19.99 nor €20.01 can alone reach an exact whole-bon purchase
+ // under the order limit; a selection of one of each buys 20 whole bonnen.
+ const attempts=[]
+ let current
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  attempts.push(args)
+  return current
+ }},async({call})=>{
+  for(const [tariff,status] of [
+   [{...mixed.tariff,amounts:[1999]},503],
+   [{...mixed.tariff,amounts:[2001]},503],
+   [{...mixed.tariff,voucherCents:1,minimumCents:1001},503],
+   [mixed.tariff,200],
+   [{...mixed.tariff,amounts:[200,500,1000],vouchersPerStrip:10,revision:11},200],
+  ]){
+   current={...mixed,tariff}
+   const response=await call('catalogue?'+new URLSearchParams(scope))
+   assert.equal(response.status,status,JSON.stringify(tariff))
+   assert.deepEqual(await response.json(),status===200?current:{status:'unavailable'})
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+  }
+ })
+ assert.deepEqual(attempts,Array(5).fill({
+  p_command:'catalogue',p_station:'tokens',p_event:scope.eventId,p_workplace:scope.workplaceId,p_session:scope.workSessionId,
+ }))
+})
+
+test('Bar and Merch refresh publish only a complete current-shift inventory with clear sold-out quantities',async()=>{
+ const commands=[]
+ let current
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  commands.push(args)
+  assert.equal(args.p_command,'catalogue')
+  return current
+ }},async({call})=>{
+  for(const [station,menu,otherMenu,price,tariff] of [
+   ['bar','softs','food',2,{allowHalf:false,vouchersPerStrip:5}],
+   ['merch','t-shirts','accessories',2000,null],
+  ]){
+   const selected={...scope,station}
+   const first={id:id(70),name:'Fixture first item',color:'#abcdef',menu,price,available:4}
+   const second={id:id(71),name:'Fixture next item',color:null,menu:otherMenu,price,available:2,hasPhoto:true}
+   const before={...selected,tariff,tiles:[first,second]}
+   const after={...selected,tariff,tiles:[{...second,available:7},{...first,available:0}]}
+   for(const [reply,status,expected] of [
+    [before,200,before],
+    [{...before,workSessionId:id(75)},503,null],
+    [{...before,tiles:[first,null]},503,null],
+    [{...before,tiles:[first,{...second,name:'   '}]},503,null],
+    [{...before,tiles:[first,{...second,available:1.5}]},503,null],
+    [{...before,tiles:[first,{...second,price:0}]},503,null],
+    [{...before,tiles:[first,{...second,available:'2'}]},503,null],
+    [after,200,after],
+   ]){
+    current=reply
+    const response=await call('catalogue?'+new URLSearchParams(selected))
+    assert.equal(response.status,status,JSON.stringify(reply))
+    assert.deepEqual(await response.json(),expected??{status:'unavailable'})
+   }
+  }
+ })
+ assert.deepEqual(commands.map(({p_station,p_session})=>[p_station,p_session]),[
+  ...Array(8).fill(['bar',scope.workSessionId]),...Array(8).fill(['merch',scope.workSessionId]),
+ ])
+})

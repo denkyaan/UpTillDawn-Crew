@@ -760,18 +760,26 @@ async function signIn(formData) {
     return { error: "Ongeldig inlogportaal.", code: "invalid_portal" };
   if (!submittedEmail || !password)
     return { error: "E-mail en wachtwoord zijn verplicht." };
-  const supabase = await createClient();
-  const securityRelevant = true;
-  let security = securityRelevant ? await requestSecurityContext() : null;
-  const getSecurity = async () => {
-    if (!security)
-      security = await requestSecurityContext();
-    return security;
+  const unavailable = {
+    error: "De aanmeldservice is tijdelijk niet bereikbaar. Probeer opnieuw zodra de verbinding hersteld is.",
+    code: "auth_temporarily_unavailable"
   };
+  const signed = await withRequestDeadline(1e4, async (signal) => {
+    const supabase2 = await createClient();
+    signal.throwIfAborted();
+    const security2 = await requestSecurityContext();
+    signal.throwIfAborted();
+    const result = await supabase2.auth.signInWithPassword({ email, password });
+    return { supabase: supabase2, security: security2, result };
+  }).catch(() => null);
+  if (!signed || signed.result?.error === void 0)
+    return unavailable;
+  const { supabase, security, result: { data, error } } = signed;
+  const accountId = data?.user?.id;
+  if (!error && (typeof accountId !== "string" || !accountId.trim()))
+    return unavailable;
   const notifySecurity = async (outcome, reason) => {
-    if (!securityRelevant)
-      return;
-    const context = await getSecurity();
+    const context = security;
     await sendSecurityLoginEmail({
       outcome,
       login: submittedEmail,
@@ -783,15 +791,14 @@ async function signIn(formData) {
       reason: reason ?? null
     });
   };
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error || !data.user) {
+  if (error) {
     const status = error?.status ?? 0;
     const authCode = String(error?.code || "").toLowerCase();
     if (status === 429 || authCode.includes("rate_limit")) {
       return { error: "De aanmeldservice ontvangt tijdelijk te veel aanvragen. Probeer over enkele minuten opnieuw.", code: "auth_rate_limited" };
     }
     if (status >= 500 || /network|fetch failed|timed? out|connection|context canceled/i.test(error?.message || "")) {
-      return { error: "De aanmeldservice is tijdelijk niet bereikbaar. Probeer opnieuw zodra de verbinding hersteld is.", code: "auth_temporarily_unavailable" };
+      return unavailable;
     }
     await notifySecurity("failure", error?.message.includes("Email not confirmed") ? "email_not_confirmed" : error?.message.includes("Invalid login credentials") ? "invalid_credentials" : "auth_failure");
     if (requestedPortal === "admin" || requestedPortal === "responsible")
@@ -859,12 +866,12 @@ async function signIn(formData) {
     }
   }
   if (requestedPortal === "admin") {
-    const context = await getSecurity();
+    const context = security;
     await adminSecurityRpc(supabase, "upt_admin_login_success", { p_login: email, p_ip: context.ip ?? null, p_location: context.approximateLocation ?? null, p_user_agent: context.userAgent ?? null });
   }
   await notifySecurity("success", "login_success");
   const workspace = requestedPortal === "administration" || requestedPortal === "promotion" ? requestedPortal : requestedPortal === "admin" ? "admin" : "events";
-  (await cookies3()).set("uptilldawn-last-workspace", data.user.id + ":" + workspace, { path: "/", sameSite: "lax", secure: __nativeEnvironment4().NODE_ENV === "production", maxAge: 60 * 60 * 24 * 90 });
+  (await cookies3()).set("uptilldawn-last-workspace", accountId + ":" + workspace, { path: "/", sameSite: "lax", secure: __nativeEnvironment4().NODE_ENV === "production", maxAge: 60 * 60 * 24 * 90 });
   const redirectTo = isOwner === true ? `/maker-mode?portal=${requestedPortal}` : requestedPortal === "promotion" || requestedPortal === "administration" ? "/portals/" + requestedPortal : requestedPortal === "admin" ? "/admin" : "/";
   return { success: true, redirectTo };
 }

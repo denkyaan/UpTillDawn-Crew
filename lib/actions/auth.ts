@@ -206,17 +206,25 @@ export async function signIn(formData: FormData) {
     if (!['staff', 'responsible', 'admin', 'promotion', 'administration'].includes(requestedPortal)) return { error: 'Ongeldig inlogportaal.', code: 'invalid_portal' }
     if (!submittedEmail || !password) return { error: 'E-mail en wachtwoord zijn verplicht.' }
 
-    const supabase = await createClient()
-
-    const securityRelevant = true
-    let security = securityRelevant ? await requestSecurityContext() : null
-    const getSecurity = async () => {
-        if (!security) security = await requestSecurityContext()
-        return security
+    const unavailable = {
+        error: 'De aanmeldservice is tijdelijk niet bereikbaar. Probeer opnieuw zodra de verbinding hersteld is.',
+        code: 'auth_temporarily_unavailable',
     }
+    const signed = await withRequestDeadline(10000, async signal => {
+        const supabase = await createClient()
+        signal.throwIfAborted()
+        const security = await requestSecurityContext()
+        signal.throwIfAborted()
+        const result = await supabase.auth.signInWithPassword({ email, password })
+        return { supabase, security, result }
+    }).catch(() => null)
+    if (!signed || signed.result?.error === undefined) return unavailable
+    const {supabase, security, result: {data, error}} = signed
+    const accountId = data?.user?.id
+    if (!error && (typeof accountId !== 'string' || !accountId.trim())) return unavailable
+
     const notifySecurity = async (outcome: 'success' | 'failure' | 'blocked' | 'denied', reason?: string) => {
-        if (!securityRelevant) return
-        const context = await getSecurity()
+        const context = security
         await sendSecurityLoginEmail({
             outcome,
             login: submittedEmail,
@@ -228,8 +236,7 @@ export async function signIn(formData: FormData) {
             reason: reason ?? null,
         })
     }
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-    if (error || !data.user) {
+    if (error) {
         // An upstream outage/rate limit is not an invalid password or a denied role.
         // Keep credential and authorization failures indistinguishable, but do
         // not tell a valid user that their role was rejected when Auth is down.
@@ -239,7 +246,7 @@ export async function signIn(formData: FormData) {
             return { error: 'De aanmeldservice ontvangt tijdelijk te veel aanvragen. Probeer over enkele minuten opnieuw.', code: 'auth_rate_limited' }
         }
         if (status >= 500 || /network|fetch failed|timed? out|connection|context canceled/i.test(error?.message || '')) {
-            return { error: 'De aanmeldservice is tijdelijk niet bereikbaar. Probeer opnieuw zodra de verbinding hersteld is.', code: 'auth_temporarily_unavailable' }
+            return unavailable
         }
         await notifySecurity('failure', error?.message.includes('Email not confirmed') ? 'email_not_confirmed' : error?.message.includes('Invalid login credentials') ? 'invalid_credentials' : 'auth_failure')
         if (requestedPortal === 'admin' || requestedPortal === 'responsible') return { error: 'Foute logingegevens of u heeft geen toegang tot deze rol.', code: 'invalid_credentials_or_role' }
@@ -297,7 +304,7 @@ export async function signIn(formData: FormData) {
     }
 
     if (requestedPortal === 'admin') {
-        const context = await getSecurity()
+        const context = security
         await adminSecurityRpc(supabase, 'upt_admin_login_success', { p_login: email, p_ip: context.ip ?? null, p_location: context.approximateLocation ?? null, p_user_agent: context.userAgent ?? null })
     }
 
@@ -308,7 +315,7 @@ export async function signIn(formData: FormData) {
     // preference is account-bound and re-authorized by the server on reopen.
     const workspace = requestedPortal === 'administration' || requestedPortal === 'promotion'
         ? requestedPortal : requestedPortal === 'admin' ? 'admin' : 'events'
-    ;(await cookies()).set('uptilldawn-last-workspace', data.user.id + ':' + workspace,
+    ;(await cookies()).set('uptilldawn-last-workspace', accountId + ':' + workspace,
         { path: '/', sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 60 * 60 * 24 * 90 })
 
     const redirectTo = isOwner === true
