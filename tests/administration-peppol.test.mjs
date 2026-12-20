@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {preparePeppol,peppolDecimal,belgianEnterpriseValid,peppolEndpointValid} from '../lib/administration/peppol.ts'
+import {preparePeppol,peppolDecimal,belgianEnterpriseValid,peppolEndpointValid,confirmedPeppolCustomer,confirmedPeppolPartyFields,completePeppolRows} from '../lib/administration/peppol.ts'
 import {peppolInput,peppolSamples,peppolActionableIssues} from './fixtures/peppol-input.mjs'
 
 for(const [name,input] of Object.entries(peppolSamples()))test('Peppol prepares '+name,()=>{
@@ -127,4 +127,79 @@ test('credit notes use the intended payee, retain the original reference and red
  assert.match(xml,/<cbc:PrepaidAmount currencyID="EUR">4\.20/)
  assert.match(xml,/<cbc:PayableAmount currencyID="EUR">20\.00/)
  assert.match(xml,/<cac:PayeeFinancialAccount><cbc:ID>BE68539007547034<\/cbc:ID>/)
+})
+
+test('invoice preparation accepts an acknowledged empty customer but refuses text, numbers and a different party as a customer record',()=>{
+ const id='00000000-0000-4000-8000-00000000a245'
+ assert.equal(confirmedPeppolCustomer(null,id),true)
+ assert.equal(confirmedPeppolCustomer({id:id.toUpperCase()},id),true)
+ for(const [row,expected] of [
+  [undefined,id],['Example name',id],[[{id}],id],[{id:null},id],[{id:'other party'},id],[{id},null],
+ ]){
+  assert.equal(confirmedPeppolCustomer(row,expected),false)
+ }
+ const fields=['name','tax_registration']
+ assert.equal(confirmedPeppolPartyFields({name:'Example name',tax_registration:null},fields),true)
+ for(const row of [{name:42},{tax_registration:[]},{name:{label:'Example name'}},false]){
+  assert.equal(confirmedPeppolPartyFields(row,fields),false)
+ }
+ const page=data=>({data,count:data.length,error:null})
+ assert.equal(completePeppolRows(page([{id}, {id:'row-2'}])),true)
+ assert.equal(completePeppolRows(page([])),true)
+ for(const rows of [[{id},{id:id.toUpperCase()}],[{id:' padded '}],[{id:''}],[{id:2}],[[{id}]],Array.from({length:1001},(_,i)=>({id:String(i)}))]){
+  assert.equal(completePeppolRows(page(rows)),false)
+ }
+ assert.equal(completePeppolRows({...page([{id}]),count:2}),false)
+})
+
+test('normal invoice fields report narrow actionable VAT and recipient errors rather than producing XML',()=>{
+ for(const [sample,field,error,change] of [
+  ['invoice-standard','seller.vat_number','required',x=>{x.seller.vat_number=''}],
+  ['invoice-standard','buyer.peppol_endpoint','invalid',x=>{x.buyer.peppol_endpoint='missing-scheme'}],
+  ['invoice-standard','buyer.enterprise_number','invalid',x=>{x.buyer.enterprise_number='0000000294'}],
+  ['invoice-standard','buyer.vat_number','invalid',x=>Object.assign(x.buyer,{country_code:'NL',peppol_endpoint:'0106:01234567',vat_number:'NL999999999B9'})],
+  ['invoice-G','lines.1.vat_exemption_reason','invalid',x=>{x.lines[0].vat_exemption_reason='E'.repeat(501)}],
+  ['invoice-G','seller.vat_number','required',x=>{x.seller.vat_number='';x.seller.tax_registration='LOCAL-TAX'}],
+  ['invoice-AE','buyer.vat_number','required',x=>{x.buyer.vat_number='';x.buyer.enterprise_number=''}],
+ ]){
+  const example=peppolSamples()[sample]
+  change(example)
+  const {xml,issues}=preparePeppol(example)
+  assert.equal(xml,null,field)
+  assert.deepEqual(issues.filter(issue=>issue.path===field),[{path:field,code:error}],sample)
+ }
+})
+
+test('preparation preserves a valid foreign business identifier and covered domestic invoice balance without transmitting it',()=>{
+ for(const [scheme,value,result] of [
+  ['0190','01234567890123456789',true],
+  ['0190','0123456789012345678',false],
+  ['0002','LOCALFIXTURE',true],
+  ['0002','LOCAL FIXTURE',false],
+  ['0208','',false],
+  ['unknown','LOCALFIXTURE',false],
+ ])assert.equal(peppolEndpointValid(scheme,value),result,scheme+': '+value)
+ assert.equal(peppolDecimal('18',0),18n)
+ const example=peppolSamples()['invoice-K']
+ example.buyer.peppol_endpoint='0190:01234567890123456789'
+ example.payments=['19.25']
+ const {xml,issues}=preparePeppol(example)
+ assert.deepEqual(issues,[])
+ assert.match(xml,/<cbc:EndpointID schemeID="0190">01234567890123456789<\/cbc:EndpointID>/)
+ assert.match(xml,/<cbc:ActualDeliveryDate>2026-10-29<\/cbc:ActualDeliveryDate>/)
+ assert.match(xml,/<cbc:TaxExemptionReasonCode>VATEX-EU-IC<\/cbc:TaxExemptionReasonCode>/)
+ assert.match(xml,/<cbc:PayableAmount currencyID="EUR">0\.75<\/cbc:PayableAmount>/)
+})
+
+test('VAT exemption reports a blank reason as required and a present invalid reason only as invalid',()=>{
+ for(const [reason,code] of [['','required'],[' \t ','required'],['E'.repeat(501),'invalid'],['External\u0001reason','invalid'],[false,'invalid']]){
+  const example=peppolSamples()['invoice-E']
+  example.lines[0].vat_exemption_reason=reason
+  const {xml,issues}=preparePeppol(example)
+  assert.equal(xml,null)
+  assert.deepEqual(issues,[{path:'lines.1.vat_exemption_reason',code}])
+ }
+ const valid=preparePeppol(peppolSamples()['invoice-E'])
+ assert.deepEqual(valid.issues,[])
+ assert.match(valid.xml,/<cbc:TaxExemptionReason>Example exemption for validation<\/cbc:TaxExemptionReason>/)
 })

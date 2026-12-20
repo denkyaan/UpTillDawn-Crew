@@ -150,8 +150,8 @@ export async function nativeWaveTwoActionResponse(
    return Response.json({value:encode(receipt,new FormData()),refresh:true},{headers:noStore})
   }
   if(isCrewConfirmationRpc(command.rpc)){
-   const saved=await confirmCrewAction(command.rpc,signal=>notificationRead?
-    platformRpcOnce(db,command.rpc,command.args,signal):db.rpc(command.rpc,command.args),request.signal)
+   const saved=await confirmCrewAction(command.rpc,
+    signal=>platformRpcOnce(db,command.rpc,command.args,signal),request.signal)
    if(!saved)return failure(422,"action_failed")
    return Response.json({value:encode(undefined,new FormData()),refresh:true},{headers:noStore})
   }

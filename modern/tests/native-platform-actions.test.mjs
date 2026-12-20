@@ -407,3 +407,112 @@ test('Worker automation sends unconfigured timing as NULL and rejects malformed 
   p_cooldown_minutes:0,p_max_retries:0,p_channels:['email'],
  }]])
 })
+
+test('all seven event preparation steps confirm only the exact completion and leave the same event usable',async()=>{
+ const id=action('onboarding.ts#completeEventOnboardingStep')
+ const rpc='upt_complete_event_onboarding_step'
+ for(const step of ['briefing','safety','map','workplace','responsible','inventory','confirmed']){
+  const f=fixture()
+  const response=await nativeWaveTwoActionResponse(post(id,{event_id:event,step}),f.db,id)
+  assert.equal(response.status,200,step)
+  assert.deepEqual(await response.json(),{value:['undefined'],refresh:true})
+  assert.deepEqual(f.calls,[['upt_is_approved',undefined],[rpc,{p_event:event,p_step:step}]])
+ }
+ for(const fields of [{event_id:event},{event_id:event,step:'ready'},{step:'confirmed'},{event_id:'',step:'briefing'}]){
+  const f=fixture()
+  const response=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
+  assert.equal(response.status,422,JSON.stringify(fields))
+  assert.equal((await response.json()).code,'action_failed')
+  assert.deepEqual(f.calls,[['upt_is_approved',undefined]])
+ }
+})
+
+test('interrupted preparation and missing prerequisites never advertise completion or replay',async()=>{
+ const id=action('onboarding.ts#completeEventOnboardingStep'), rpc='upt_complete_event_onboarding_step'
+ const fields={event_id:event,step:'inventory'}
+ for(const [result,status,code] of [
+  [{data:null,error:{code:'P0001',message:'Inventory prerequisite incomplete'}},422,'action_failed'],
+  [{data:null,error:{code:'FETCH_ERROR'}},409,'crew_confirmation_unconfirmed'],
+  [{data:null},409,'crew_confirmation_unconfirmed'],
+  [new TypeError('Fixture connection lost'),409,'crew_confirmation_unconfirmed'],
+ ]){
+  const f=fixture(),base=f.db.rpc
+  f.db.rpc=async(name,args)=>{
+   if(name!==rpc)return base(name,args)
+   f.calls.push([name,args])
+   if(result instanceof Error)throw result
+   return result
+  }
+  const response=await nativeWaveTwoActionResponse(post(id,fields),f.db,id)
+  assert.equal(response.status,status)
+  const failure=await response.json()
+  assert.equal(failure.code,code)
+  assert.equal(failure.refresh,undefined)
+  assert.equal(failure.redirect,undefined)
+  assert.deepEqual(f.calls,[['upt_is_approved',undefined],[rpc,{p_event:event,p_step:'inventory'}]])
+ }
+ const corrected=fixture()
+ assert.equal((await nativeWaveTwoActionResponse(post(id,fields),corrected.db,id)).status,200)
+ assert.equal(corrected.calls.filter(([name])=>name===rpc).length,1)
+})
+
+test('an unfinished preparation form is distinguished from a valid refreshable platform action',async()=>{
+ const id=action('onboarding.ts#completeEventOnboardingStep'), rpc='upt_complete_event_onboarding_step'
+ const headers={Origin:origin,'Sec-Fetch-Site':'same-origin'}
+ const build=(body,type)=>new Request(origin+'/api/migration/actions',{method:'POST',
+  headers:{...headers,...(type?{'Content-Type':type}:{})},body})
+ const absent=new FormData()
+ absent.set('_id',id)
+ const f=fixture()
+ for(const [request,status,code] of [
+  [build(),415,'invalid_content_type'],
+  [build('incomplete upload','multipart/form-data; boundary=fixture'),413,'invalid_form'],
+  [post(id,{event_id:event,step:'briefing',note:'x'.repeat(65_536)}),413,'invalid_form'],
+  [build(absent),413,'invalid_arguments'],
+ ]){
+  const response=await nativeWaveTwoActionResponse(request,f.db,id)
+  assert.equal(response.status,status)
+  assert.equal((await response.json()).code,code)
+ }
+ assert.deepEqual(f.calls,[])
+ const response=await nativeWaveTwoActionResponse(post(id,{event_id:event,step:'briefing'}),f.db,id)
+ assert.deepEqual(await response.json(),{value:['undefined'],refresh:true})
+ assert.deepEqual(f.calls,[['upt_is_approved',undefined],[rpc,{p_event:event,p_step:'briefing'}]])
+})
+
+for(const [name,fields,rpc,args] of [cases[7],cases[9],cases[10]])test('leaving '+name+' aborts its signed transport instead of only ignoring a late result',async()=>{
+ const id=action(name)
+ const controller=new AbortController()
+ const started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const calls=[]
+ const db={
+  auth:{getUser:async()=>({data:{user:{id:u}},error:null})},
+  rpc(method,input){
+   calls.push([method,input])
+   if(method==='upt_is_approved')return Promise.resolve({data:true,error:null})
+   assert.equal(method,rpc)
+   let retryMode,active
+   const q={
+    retry(enabled){retryMode=enabled;return q},
+    abortSignal(signal){active=signal;return q},
+    then(resolve,reject){started.resolve([retryMode,active]);return reply.promise.then(resolve,reject)},
+   }
+   return q
+  },
+ }
+ const waiting=nativeWaveTwoActionResponse(post(id,fields,{signal:controller.signal}),db,id)
+ const [retryMode,signal]=await started.promise
+ controller.abort()
+ try{
+  const result=await waiting
+  assert.equal(result.status,409)
+  assert.equal((await result.json()).code,'crew_confirmation_unconfirmed')
+  assert.equal(retryMode,false)
+  assert.ok(signal instanceof AbortSignal)
+  assert.equal(signal.aborted,true)
+ }finally{
+  reply.resolve({data:rpc==='upt_acknowledge_personal_instruction'?item:null,error:null})
+ }
+ await new Promise(setImmediate)
+ assert.deepEqual(calls,[['upt_is_approved',undefined],[rpc,args]])
+})

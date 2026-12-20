@@ -135,8 +135,8 @@ export function preparePeppol(input:PeppolInput):{issues:PeppolIssue[];xml:strin
   const category=line.vat_category||(rate>BigInt(0)?'S':'')
   if(!category){add(path+'.vat_category','required');continue}
   if(!(peppolVatCategories as readonly string[]).includes(category)||(category==='S'?rate<=BigInt(0):rate!==BigInt(0)))add(path+'.vat_category','invalid')
-  if(category==='E'&&!present(line.vat_exemption_reason))add(path+'.vat_exemption_reason','required')
-  if(line.vat_exemption_reason&&!safeText(line.vat_exemption_reason,500))add(path+'.vat_exemption_reason','invalid')
+  if(category==='E'&&(line.vat_exemption_reason==null||typeof line.vat_exemption_reason==='string'&&!line.vat_exemption_reason.trim()))add(path+'.vat_exemption_reason','required')
+  else if((category==='E'||line.vat_exemption_reason)&&!safeText(line.vat_exemption_reason,500))add(path+'.vat_exemption_reason','invalid')
   if(['S','Z'].includes(category)&&line.vat_exemption_reason)add(path+'.vat_exemption_reason','invalid')
   const unit=line.unit_code||'C62'
   if(!peppolUnits.has(unit))add(path+'.unit_code','invalid')
