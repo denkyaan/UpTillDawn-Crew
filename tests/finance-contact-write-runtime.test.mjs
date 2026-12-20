@@ -912,3 +912,25 @@ test('original contact forms reject ambiguous fields and binary data without wri
   }finally{delete globalThis.__financeContactFixture}
  }
 })
+
+test('original invoice-line forms reject ambiguous identifiers or amounts before reading a document',async()=>{
+ const values={document_id:party,line_id:other,description:'Fixture line',quantity:'2',unit_price:'5.00',vat_rate:'21'}
+ for(const operation of ['addInvoiceLine','updateInvoiceLine','removeInvoiceLine'])
+ for(const [workspace,base] of [['admin',admin],['office',office]])
+ for(const key of [
+  'document_id',...(operation==='addInvoiceLine'?[]:['line_id']),
+  ...(operation==='removeInvoiceLine'?[]:['description','quantity','unit_price','vat_rate']),
+ ]){
+  const outside=[]
+  const q={select:()=>q,eq:()=>q,single:async()=>({data:null,error:null}),
+   maybeSingle:async()=>({data:null,error:null})}
+  globalThis.__financeContactFixture={from(table){outside.push(table);return q}}
+  const fd=new FormData()
+  for(const [name,value] of Object.entries({admin_finance_workspace:workspace,...values}))fd.set(name,value)
+  fd.append(key,values[key])
+  try{
+   await assert.rejects(handlers[operation](fd),{location:base+'?error=1'})
+   assert.deepEqual(outside,[],key)
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})

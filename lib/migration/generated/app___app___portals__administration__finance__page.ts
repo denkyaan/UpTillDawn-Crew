@@ -5,7 +5,7 @@ import { financePaymentReceipt, confirmFinancePayment, financePaymentReceiptFiel
 import { confirmFinanceWrite, readFinanceStatus } from "@/lib/administration/finance-contact-write";
 import { confirmFinancialAttachment, inspectFinancialAttachmentDuplicate, type FinancialAttachmentDb } from "@/lib/administration/financial-attachment-confirmation";
 import { canUseAdminFinance, financeWorkspaceField, financeWorkspacePath, officeFinancePath, adminFinancePath } from "@/lib/administration/finance-workspace";
-import { parseInvoiceLineForm } from "@/lib/administration/invoice-line-form";
+import { invoiceLineFormText, parseInvoiceLineForm } from "@/lib/administration/invoice-line-form";
 import { confirmPaymentReminder, eligiblePaymentReminder, readNextPaymentReminder, overdueCustomerInvoice, validReminderRecipient } from "@/lib/administration/payment-reminder-draft";
 import { financialAmountCents, financialPaymentCents, totalFinancialCents, reconcileFinanceInvoice } from "@/lib/administration/finance-reconciliation";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -154,7 +154,7 @@ export async function createDraft(formData: FormData) {
 export async function addInvoiceLine(formData: FormData) {
     'use server';
     const { supabase, location } = await requireAdministration(formData);
-    const documentId = String(formData.get('document_id') ?? '');
+    const documentId = invoiceLineFormText(formData, 'document_id');
     const line = parseInvoiceLineForm(formData);
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(documentId) || !line)
@@ -175,8 +175,8 @@ export async function addInvoiceLine(formData: FormData) {
 export async function updateInvoiceLine(formData: FormData) {
     'use server';
     const { supabase, location } = await requireAdministration(formData);
-    const documentId = String(formData.get('document_id') ?? '');
-    const lineId = String(formData.get('line_id') ?? '');
+    const documentId = invoiceLineFormText(formData, 'document_id');
+    const lineId = invoiceLineFormText(formData, 'line_id');
     const line = parseInvoiceLineForm(formData);
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(documentId) || !uuid.test(lineId) || !line)
@@ -196,8 +196,8 @@ export async function updateInvoiceLine(formData: FormData) {
 export async function removeInvoiceLine(formData: FormData) {
     'use server';
     const { supabase, location } = await requireAdministration(formData);
-    const documentId = String(formData.get('document_id') ?? '');
-    const lineId = String(formData.get('line_id') ?? '');
+    const documentId = invoiceLineFormText(formData, 'document_id');
+    const lineId = invoiceLineFormText(formData, 'line_id');
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(documentId) || !uuid.test(lineId))
         redirect(location + '?error=1');

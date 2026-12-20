@@ -8,7 +8,7 @@ import {FinanceCsvDownload} from "@/components/administration/finance-csv-downlo
 import {confirmFinancialAttachment,inspectFinancialAttachmentDuplicate,type FinancialAttachmentDb} from '@/lib/administration/financial-attachment-confirmation'
 import {canUseAdminFinance,financeWorkspaceField,financeWorkspacePath,officeFinancePath,adminFinancePath} from "@/lib/administration/finance-workspace"
 import {AdministrationUnavailable} from "@/components/administration/administration-unavailable"
-import {parseInvoiceLineForm} from '@/lib/administration/invoice-line-form'
+import {invoiceLineFormText,parseInvoiceLineForm} from '@/lib/administration/invoice-line-form'
 import {confirmPaymentReminder,eligiblePaymentReminder,readNextPaymentReminder,overdueCustomerInvoice,paymentReminderDraft,reminderUnconfirmed,validReminderRecipient} from "@/lib/administration/payment-reminder-draft"
 import {BillingAddressFields} from "@/components/administration/billing-address-fields"
 import InvoiceLineCsvImport from "@/components/administration/invoice-line-csv-import"
@@ -203,7 +203,7 @@ async function createDraft(formData:FormData) {
 async function addInvoiceLine(formData:FormData) {
  'use server'
  const {supabase,location}=await requireAdministration(formData)
- const documentId=String(formData.get('document_id')??'')
+ const documentId=invoiceLineFormText(formData,'document_id')
  const line=parseInvoiceLineForm(formData)
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(documentId)||!line)redirect(location+'?error=1')
@@ -221,8 +221,8 @@ async function addInvoiceLine(formData:FormData) {
 async function updateInvoiceLine(formData:FormData) {
  'use server'
  const {supabase,location}=await requireAdministration(formData)
- const documentId=String(formData.get('document_id')??'')
- const lineId=String(formData.get('line_id')??'')
+ const documentId=invoiceLineFormText(formData,'document_id')
+ const lineId=invoiceLineFormText(formData,'line_id')
  const line=parseInvoiceLineForm(formData)
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(documentId)||!uuid.test(lineId)||!line)redirect(location+'?error=1')
@@ -239,8 +239,8 @@ async function updateInvoiceLine(formData:FormData) {
 async function removeInvoiceLine(formData:FormData) {
  'use server'
  const {supabase,location}=await requireAdministration(formData)
- const documentId=String(formData.get('document_id')??'')
- const lineId=String(formData.get('line_id')??'')
+ const documentId=invoiceLineFormText(formData,'document_id')
+ const lineId=invoiceLineFormText(formData,'line_id')
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(documentId)||!uuid.test(lineId))redirect(location+'?error=1')
  const draft=await readFinanceStatus(documentId,signal=>requestQueryOnce(supabase.from('admin_financial_documents').select('id,status').eq('id',documentId).single(),signal))

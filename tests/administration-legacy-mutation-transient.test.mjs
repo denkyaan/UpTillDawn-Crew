@@ -1,3 +1,4 @@
+import {administrationDraftFields} from '../lib/administration/event-draft-input.ts'
 import {registerHooks} from 'node:module'
 import {confirmInventoryPurchase} from '../lib/administration/inventory-purchase-receipt.ts'
 import {confirmPlatformInsert,confirmPlatformRow} from '../lib/administration/platform-operation-receipts.ts'
@@ -45,6 +46,7 @@ function extract(path,name,{status=503,admin=false,inventoryReceipt={data:true,e
   '@/lib/administration/inventory-purchase-receipt':{confirmInventoryPurchase},
   '@/lib/administration/access':{administrationAccess:async()=>status===200?{ok:true,db,user}:{ok:false,status}},
   '@/lib/administration/event-draft-location':{administrationDraftLocation},
+  '@/lib/administration/event-draft-input':{administrationDraftFields},
   '@/lib/administration/event-draft-return':{administrationDraftReturnPath},
   '@/lib/administration/event-draft-receipt':{confirmedDraftReturn},
   '@/lib/administration/platform-operation-receipts':{confirmPlatformInsert,confirmPlatformRow},

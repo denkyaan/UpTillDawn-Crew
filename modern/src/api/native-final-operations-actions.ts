@@ -9,6 +9,7 @@ import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadlin
 import {promotionRestrictionRecovery} from "../../../lib/promotion-recovery-copy.ts"
 import {parseAcceptLanguage,parseUiLocale} from "../../../lib/locale-preferences.ts"
 import {administrationDraftLocation} from "../../../lib/administration/event-draft-location.ts"
+import {administrationDraftFields} from "../../../lib/administration/event-draft-input.ts"
 import {confirmedDraftReturn,DraftSaveUnconfirmed,draftSaveUnconfirmedResponse} from "../../../lib/administration/event-draft-receipt.ts"
 import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInboxWriteUnconfirmed,notificationInboxUnconfirmedResponse,requestNotificationInboxUpdate} from "../../../lib/notification-inbox-intent.ts"
 // Original inline event-task, promotion, roster and administration mutations.
@@ -330,19 +331,10 @@ export async function finalOperationsActionResponse(
     break
    }
    case "saveAdministrationEventDraft":{
-    const name=str(fd,"name"),venue=str(fd,"venue")
-    const rawStart=str(fd,"start_at"),rawEnd=str(fd,"end_at"),event=str(fd,"event_id")
-    const start=new Date(rawStart),end=new Date(rawEnd)
-    if(name.length<3||name.length>200||venue.length>200||!rawStart||!rawEnd||
-      !Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||
-      end.getTime()<=start.getTime())throw Error("Invalid event draft")
+    const args=administrationDraftFields(fd)
     const location=administrationDraftLocation(fd)
-    const args={
-     p_event_id:event?uuid(event):null,p_name:name,p_start_at:start.toISOString(),
-     p_end_at:end.toISOString(),p_venue:venue||null
-    }
     const returnTo=await confirmedDraftReturn(()=>location?client.rpc("upt_administration_save_located_event_draft",{...args,...location}):
-     client.rpc("upt_administration_save_event_draft",args),event,req.signal)
+     client.rpc("upt_administration_save_event_draft",args),args.p_event_id??"",req.signal)
     return redirect(returnTo)
    }
    case "markAdministrationNotificationRead":{

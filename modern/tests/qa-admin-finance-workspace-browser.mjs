@@ -32,6 +32,8 @@ const id='bbb16c71-1399-436e-a5ea-a2f3eacc965d'
 const invoice={id,kind:'sales_invoice',status:'draft',gross_amount:10,net_amount:10,tax_amount:0,currency:'EUR',
  document_number:'INVOICE-FIXTURE',issue_date:'2026-03-08',due_date:'2026-04-08',created_at:'2026-03-08T10:00:00Z'}
 const draftAttemptOnly=process.env.UPT_FINANCE_DRAFT_ATTEMPT_ONLY==='1'
+const lineInputOnly=process.env.UPT_FINANCE_LINE_INPUT_ONLY==='1'
+const lineInputAction='app/(app)/portals/administration/finance/page.tsx#addInvoiceLine'
 const administrationNavOnly=process.env.UPT_ADMINISTRATION_NAV_ACTIVE_ONLY==='1'
 const draftAction='app/(app)/portals/administration/finance/page.tsx#createDraft'
 const draftLabels={
@@ -157,6 +159,34 @@ try{
   let relatedFixture=false,failedRelated='',failedScan=false,expandedAttachments=false,originalFixture=''
   const draftAttempts=[],draftRows=new Map()
   let draftGatewayFailures=0,draftReceiptReads=0,draftAccepted=0
+  let lineDocumentReads=0
+  const lineWrites=[]
+  const lineDb={
+   auth:{getUser:async()=>({data:{user:actor},error:null})},
+   rpc:async key=>{
+    if(key==='upt_current_session_context')return {data:[profile],error:null}
+    assert.equal(key,'upt_is_admin')
+    return {data:true,error:null}
+   },
+   from(table){
+    let payload
+    const q={select:()=>q,eq:()=>q,retry:()=>q,abortSignal:()=>q,
+     maybeSingle:async()=>{
+      assert.equal(table,'admin_financial_documents')
+      lineDocumentReads++
+      return {data:{id,status:'draft'},error:null}
+     },
+     insert(value){payload=value;return q},
+     then(resolve,reject){
+      assert.equal(table,'admin_financial_lines')
+      lineWrites.push(payload)
+      return Promise.resolve({data:[{id:payload.id}],error:null}).then(resolve,reject)
+     },
+    }
+    return q
+   },
+  }
+
   const draftDb={
    auth:{getUser:async()=>({data:{user:actor},error:null})},
    rpc:async key=>{
@@ -229,6 +259,11 @@ try{
     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
     if(loc.origin===origin&&method==='POST'&&loc.pathname==='/api/migration/actions'){
      const action=r.request().headers()['x-uptilldawn-action-hint']
+     if(lineInputOnly&&action===lineInputAction){
+      const response=await finalFinanceResponse(new Request(loc,{method,headers:r.request().headers(),
+       body:r.request().postDataBuffer()}),lineDb,lineInputAction)
+      return r.fulfill({status:response.status,body:await response.text(),contentType:'application/json'})
+     }
      if(draftAttemptOnly&&action===draftAction){
       const req=new Request(loc,{method,headers:r.request().headers(),body:r.request().postDataBuffer()})
       const wire=await req.clone().formData(),[fields]=decode(JSON.parse(wire.get('_args')),wire)
@@ -370,6 +405,40 @@ try{
     await page.locator('#administration-subtabs').waitFor({state:'hidden'})
     assert.equal(unexpectedWrites,0)
     console.log('PASS active Administration navigation stays in its own portal',locale,mobile?'mobile':'desktop')
+    continue
+   }
+   if(lineInputOnly){
+    const target=(locale==='fr'||locale==='de')===mobile?finance:'/portals/administration/finance'
+    const add=lineCopy[locale][2]
+    lineFixture=true
+    const open=()=>page.goto(origin+target,{waitUntil:'domcontentloaded'})
+    await open()
+    const form=page.locator('form').filter({has:page.getByRole('button',{name:add,exact:true})})
+    const write=async invalid=>{
+     await form.locator('input[name="description"]').fill('Fictional beverage')
+     await form.locator('input[name="unit_price"]').fill('2.50')
+     if(invalid)await form.evaluate(element=>{
+      const duplicate=document.createElement('input')
+      duplicate.type='hidden';duplicate.name='unit_price';duplicate.value='9.99';element.append(duplicate)
+     })
+     const settled=page.waitForResponse(response=>response.request().headers()['x-uptilldawn-action-hint']===lineInputAction)
+     await tap(form.getByRole('button',{name:add,exact:true}))
+     const result=await (await settled).json()
+     const expected=target+(invalid?'?error=1':'')
+     assert.deepEqual(result,{redirect:expected})
+     await page.waitForURL(u=>u.pathname+u.search===expected)
+    }
+    await write(true)
+    assert.equal(lineDocumentReads,0)
+    assert.equal(lineWrites.length,0)
+    await open()
+    await write(false)
+    assert.equal(lineDocumentReads,1)
+    assert.equal(lineWrites.length,1)
+    assert.deepEqual({...lineWrites[0],id:null},{id:null,document_id:id,
+     description:'Fictional beverage',quantity:1,unit_price:2.5,vat_rate:21})
+    assert.equal(unexpectedWrites,0)
+    console.log('PASS ambiguous price rejected, corrected invoice line saved once in the same workspace',target,locale,mobile?'mobile':'desktop')
     continue
    }
    if(draftAttemptOnly){

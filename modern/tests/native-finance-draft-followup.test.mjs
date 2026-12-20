@@ -641,3 +641,31 @@ for(const scope of ['upt_is_admin','upt_my_portal_assignments'])for(const discon
   assert.equal(calls.at(-1),scope)
  })
 }
+
+test('Worker rejects ambiguous invoice identifiers, invalid line numbers and binary values without a draft read',async()=>{
+ const fields={document_id:doc,line_id:line,description:'Fixture line',quantity:'2',unit_price:'5.00',vat_rate:'21'}
+ for(const operation of ['addInvoiceLine','updateInvoiceLine','removeInvoiceLine'])
+ for(const [workspace,path] of [['admin',base],['office','/portals/administration/finance']])
+ for(const key of [
+  'document_id',...(operation==='addInvoiceLine'?[]:['line_id']),
+  ...(operation==='removeInvoiceLine'?[]:['description','quantity','unit_price','vat_rate']),
+ ]){
+  const f=fixture()
+  const id='app/(app)/portals/administration/finance/page.tsx#'+operation
+  const form=new FormData()
+  for(const [name,value] of Object.entries({admin_finance_workspace:workspace,...fields}))form.set(name,value)
+  form.append(key,fields[key])
+  const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
+  const result=await finalFinanceResponse(new Request(origin+'/api/migration/actions',{method:'POST',
+   headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body}),f.db,id)
+  assert.deepEqual(await result.json(),{redirect:path+'?error=1'},key)
+  assert.deepEqual(f.reads,[],key)
+  assert.deepEqual(f.changes,[],key)
+ }
+ for(const fieldsToAdd of [{quantity:'1.2345'},{description:new File(['Fixture'],'line.txt')},{line_id:'not-a-line'}]){
+  const f=fixture()
+  assert.deepEqual(await run(f,'updateInvoiceLine',{...fields,...fieldsToAdd}),{redirect:base+'?error=1'})
+  assert.deepEqual(f.reads,[])
+  assert.deepEqual(f.changes,[])
+ }
+})

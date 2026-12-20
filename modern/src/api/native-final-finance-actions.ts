@@ -7,7 +7,7 @@ import {confirmFinanceWrite,readFinanceStatus} from "../../../lib/administration
 import {creditNoteDraftCurrency} from "../../../lib/administration/credit-note-source.ts"
 import {confirmFinancialAttachment,inspectFinancialAttachmentDuplicate} from "../../../lib/administration/financial-attachment-confirmation.ts"
 import {financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
-import {parseInvoiceLineForm} from "../../../lib/administration/invoice-line-form.ts"
+import {invoiceLineFormText,parseInvoiceLineForm} from "../../../lib/administration/invoice-line-form.ts"
 // Source-exact finance actions — draft documents, counterparties, invoice lines,
 // settlement, reminder approvals, and signed storage attachments. The QA public
 // worker retains writes=false until explicit acceptance of every action.
@@ -192,15 +192,14 @@ export async function finalFinanceResponse(
     return result==="saved"?save():result==="rejected"?error():redirect(location+"?draftUnconfirmed=1")
    }
    case "addInvoiceLine":case "updateInvoiceLine":case "removeInvoiceLine":{
-    const doc=uuid(fd.get("document_id"))
+    const doc=uuid(invoiceLineFormText(fd,"document_id"))
+    const id=name==="addInvoiceLine"?crypto.randomUUID():uuid(invoiceLineFormText(fd,"line_id"))
+    const fields=name==="removeInvoiceLine"?null:line(fd)
     await draft(client,doc,req.signal)
     req.signal.throwIfAborted()
     if(name==="addInvoiceLine"){
-     const id=crypto.randomUUID(),fields=line(fd)
      return draftWriteResult(await confirmFinanceWrite(id,signal=>requestQueryOnce(client.from("admin_financial_lines").insert({id,document_id:doc,...fields}).select("id"),signal),undefined,req.signal))
     }
-    const id=uuid(fd.get("line_id"))
-    const fields=name==="updateInvoiceLine"?line(fd):null
     return draftWriteResult(await confirmFinanceWrite(id,signal=>requestQueryOnce((fields?
      client.from("admin_financial_lines").update(fields):client.from("admin_financial_lines").delete())
      .eq("id",id).eq("document_id",doc).select("id"),signal),undefined,req.signal))

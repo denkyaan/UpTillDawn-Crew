@@ -12,6 +12,7 @@ import {eventTasksHref} from '@/lib/event-tasks-workspace'
 import {eventCommandPath,eventManagementPath} from '@/lib/events/event-command-navigation'
 import { GeoapifyPlaceFields } from "@/components/events/geoapify-place-fields"
 import { administrationDraftLocation } from "@/lib/administration/event-draft-location"
+import { administrationDraftFields } from "@/lib/administration/event-draft-input"
 import {AdministrationUnavailable} from '@/components/administration/administration-unavailable'
 import {EventChoiceReadFailure} from '@/components/administration/event-choice-read-failure'
 import {NotificationDismissButton} from "@/components/notification-dismiss-button"
@@ -72,20 +73,11 @@ async function saveAdministrationEventDraft(formData:FormData){
   if(error)throw Error('Administration access temporarily unavailable')
   if(!canOpenPortal('administration',(data??[]) as PortalAssignment[],{approved:current.approved,blocked:Boolean(current.account_blocked)}))redirect('/portals')
  }
- const value=(key:string)=>String(formData.get(key)??'').trim()
- const name=value('name'),venue=value('venue')
- const rawStart=value('start_at'),rawEnd=value('end_at'),id=value('event_id')
- const start=new Date(rawStart),end=new Date(rawEnd)
- if(name.length<3||name.length>200||venue.length>200||!rawStart||!rawEnd
-  ||!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end.getTime()<=start.getTime()
-  ||(id&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))){
-  throw new Error('Controleer de evenementnaam, locatie, start- en eindtijd.')
- }
+ const fields=administrationDraftFields(formData)
  const location=administrationDraftLocation(formData)
  const returnTo=await confirmedDraftReturn(()=>(db as unknown as SupabaseClient).rpc(
-  location?'upt_administration_save_located_event_draft':'upt_administration_save_event_draft',{
-   p_event_id:id||null,p_name:name,p_start_at:start.toISOString(),p_end_at:end.toISOString(),p_venue:venue||null,...location
-  }),id)
+  location?'upt_administration_save_located_event_draft':'upt_administration_save_event_draft',{...fields,...location}
+ ),fields.p_event_id??'')
  revalidatePath('/portals/administration/modules/events')
  revalidatePath('/events')
  redirect(returnTo)

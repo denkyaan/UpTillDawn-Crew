@@ -158,3 +158,38 @@ test('Original Administration inbox keeps single and bulk reads scoped and refre
   }
  }
 })
+
+test('both event draft runtimes validate actual calendar days and preserve explicit timezone offsets',async()=>{
+ for(const bad of [
+  {start_at:'2030-02-29T10:00:00Z',end_at:'2030-03-02T11:00:00Z'},
+  {start_at:'2032-04-31T10:00:00+02:00',end_at:'2032-05-02T11:00:00+02:00'},
+  {start_at:'2032-02-29T10:00:00',end_at:'2032-02-29T11:00:00'},
+  {start_at:'2032-02-29T24:00:00Z',end_at:'2032-03-01T04:00:00Z'},
+  {start_at:'2032-02-29',end_at:'2032-03-01'},
+  {start_at:'2032-02-29T10:00:00+01:00',end_at:'2032-02-29T10:30:00+02:00'},
+  {venue:new File(['Fixture coordinates only'],'venue.txt')},
+ ]){
+  const next=fixture({data:draft,error:null})
+  const form=new FormData()
+  for(const [key,value] of Object.entries({...base,...bad}))form.set(key,value)
+  globalThis.draftReceiptFixture=next
+  try{
+   await assert.rejects(saveAdministrationEventDraft(form),/Controleer de evenementnaam/)
+   assert.deepEqual(next.calls,[])
+   assert.deepEqual(next.refresh,[])
+  }finally{delete globalThis.draftReceiptFixture}
+  const worker=fixture({data:draft,error:null})
+  await exercise('Main',worker,bad,422)
+  assert.deepEqual(worker.calls,[])
+ }
+ for(const runtime of ['Next','Main']){
+  const good=fixture({data:draft,error:null})
+  await exercise(runtime,good,{
+   start_at:'2032-02-29T10:00:00.000+01:00',end_at:'2032-02-29T11:00:00Z',
+  },200)
+  assert.deepEqual(good.calls,[['upt_administration_save_event_draft',{
+   p_event_id:null,p_name:base.name,p_venue:base.venue,p_start_at:'2032-02-29T09:00:00.000Z',
+   p_end_at:'2032-02-29T11:00:00.000Z',
+  }]])
+ }
+})
