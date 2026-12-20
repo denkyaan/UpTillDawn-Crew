@@ -1,6 +1,6 @@
 import {financeDueDate,financePaymentTerms,isFinanceCalendarDate,readFinanceDraftLinks} from "../../../lib/administration/finance-draft-links.ts"
 import {confirmFinanceDraftAttempt,financeDraftAttemptField,validFinanceDraftAttempt} from '../../../lib/administration/finance-draft-attempt.ts'
-import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from "../../../lib/administration/finance-payment-receipt.ts"
 import {confirmFinanceWrite,readFinanceStatus} from "../../../lib/administration/finance-contact-write.ts"
 import {creditNoteDraftCurrency} from "../../../lib/administration/credit-note-source.ts"
@@ -157,12 +157,12 @@ export async function finalFinanceResponse(
   switch(name){
    case "createCounterparty":{
     const id=crypto.randomUUID(),fields=counterpartyFields(fd)
-    const result=await confirmFinanceWrite(id,()=>client.from("admin_counterparties").insert({id,...fields}).select("id"))
+    const result=await confirmFinanceWrite(id,signal=>requestQueryOnce(client.from("admin_counterparties").insert({id,...fields}).select("id"),signal),undefined,req.signal)
     return result==="saved"?save():result==="rejected"?error():redirect(location+"?contactUnconfirmed=1")
    }
    case "updateCounterparty":{
     const id=uuid(fd.get("counterparty_id")),fields=counterpartyFields(fd)
-    const result=await confirmFinanceWrite(id,()=>client.from("admin_counterparties").update(fields).eq("id",id).select("id"))
+    const result=await confirmFinanceWrite(id,signal=>requestQueryOnce(client.from("admin_counterparties").update(fields).eq("id",id).select("id"),signal),undefined,req.signal)
     return result==="saved"?save():result==="rejected"?error():redirect(location+"?contactUnconfirmed=1")
    }
    case "createDraft":{
@@ -202,7 +202,7 @@ export async function finalFinanceResponse(
        .eq("id",id).eq("created_by",actor.id).retry(false).abortSignal(signal).maybeSingle())
      return done(result,false)
     }
-    const result=await confirmFinanceWrite(id,()=>client.from("admin_financial_documents").insert(payload).select("id"))
+    const result=await confirmFinanceWrite(id,signal=>requestQueryOnce(client.from("admin_financial_documents").insert(payload).select("id"),signal),undefined,req.signal)
     return result==="saved"?save():result==="rejected"?error():redirect(location+"?draftUnconfirmed=1")
    }
    case "addInvoiceLine":case "updateInvoiceLine":case "removeInvoiceLine":{
@@ -211,13 +211,13 @@ export async function finalFinanceResponse(
     req.signal.throwIfAborted()
     if(name==="addInvoiceLine"){
      const id=crypto.randomUUID(),fields=line(fd)
-     return draftWriteResult(await confirmFinanceWrite(id,()=>client.from("admin_financial_lines").insert({id,document_id:doc,...fields}).select("id")))
+     return draftWriteResult(await confirmFinanceWrite(id,signal=>requestQueryOnce(client.from("admin_financial_lines").insert({id,document_id:doc,...fields}).select("id"),signal),undefined,req.signal))
     }
     const id=uuid(fd.get("line_id"))
     const fields=name==="updateInvoiceLine"?line(fd):null
-    return draftWriteResult(await confirmFinanceWrite(id,()=>(fields?
+    return draftWriteResult(await confirmFinanceWrite(id,signal=>requestQueryOnce((fields?
      client.from("admin_financial_lines").update(fields):client.from("admin_financial_lines").delete())
-     .eq("id",id).eq("document_id",doc).select("id")))
+     .eq("id",id).eq("document_id",doc).select("id"),signal),undefined,req.signal))
    }
    case "updateDraftNotes":
    case "updateDraftDocumentNumber":{

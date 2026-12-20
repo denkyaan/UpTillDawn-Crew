@@ -132,7 +132,7 @@ async function createCounterparty(formData:FormData) {
  if(peppolEndpoint.length>200||/[\u0000-\u001f]/.test(peppolEndpoint))redirect(location+'?error=1')
  if(!name||name.length>200||!['customer','supplier','both'].includes(kind)||email.length>320||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||vatNumber.length>32||enterpriseNumber.length>32)redirect(location+'?error=1')
  const id=randomUUID()
- const result=await confirmFinanceWrite(id,()=> (supabase as unknown as SupabaseClient).from('admin_counterparties').insert({id,name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails}).select('id'))
+ const result=await confirmFinanceWrite(id,signal=>requestQueryOnce((supabase as unknown as SupabaseClient).from('admin_counterparties').insert({id,name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails}).select('id'),signal))
  if(result==='rejected')redirect(location+'?error=1')
  if(result==='unconfirmed')redirect(location+'?contactUnconfirmed=1')
  revalidatePath(officeFinancePath)
@@ -162,7 +162,7 @@ async function updateCounterparty(formData:FormData) {
  if(peppolEndpoint.length>200||/[\u0000-\u001f]/.test(peppolEndpoint))redirect(location+'?error=1')
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(id)||!name||name.length>200||!['customer','supplier','both'].includes(kind)||email.length>320||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||vatNumber.length>32||enterpriseNumber.length>32)redirect(location+'?error=1')
- const result=await confirmFinanceWrite(id,()=> (supabase as unknown as SupabaseClient).from('admin_counterparties').update({name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails}).eq('id',id).select('id'))
+ const result=await confirmFinanceWrite(id,signal=>requestQueryOnce((supabase as unknown as SupabaseClient).from('admin_counterparties').update({name,kind,email:email||null,vat_number:vatNumber||null,enterprise_number:enterpriseNumber||null,peppol_endpoint:peppolEndpoint||null,...billingDetails}).eq('id',id).select('id'),signal))
  if(result==='rejected')redirect(location+'?error=1')
  if(result==='unconfirmed')redirect(location+'?contactUnconfirmed=1')
  revalidatePath(officeFinancePath)
@@ -222,7 +222,7 @@ async function createDraft(formData:FormData) {
   if(result==='saved'){revalidatePath(officeFinancePath);revalidatePath(adminFinancePath)}
   return result
  }
- const result=await confirmFinanceWrite(id,()=>supabase.from('admin_financial_documents').insert(payload).select('id'))
+ const result=await confirmFinanceWrite(id,signal=>requestQueryOnce(supabase.from('admin_financial_documents').insert(payload).select('id'),signal))
  if(result==='rejected')redirect(location+'?error=1')
  if(result!=='saved')redirect(location+'?draftUnconfirmed=1')
  revalidatePath(officeFinancePath)
@@ -237,10 +237,10 @@ async function addInvoiceLine(formData:FormData) {
  const line=parseInvoiceLineForm(formData)
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(documentId)||!line)redirect(location+'?error=1')
- const {data:document,error:lookupError}=await supabase.from('admin_financial_documents').select('id,status').eq('id',documentId).single()
- if(lookupError||document?.id!==documentId||document.status!=='draft')redirect(location+'?error=1')
+ const draft=await readFinanceStatus(documentId,signal=>requestQueryOnce(supabase.from('admin_financial_documents').select('id,status').eq('id',documentId).single(),signal))
+ if(draft!=='draft')redirect(location+'?error=1')
  const lineId=crypto.randomUUID()
- const result=await confirmFinanceWrite(lineId,()=>supabase.from('admin_financial_lines').insert({id:lineId,document_id:documentId,...line}).select('id'))
+ const result=await confirmFinanceWrite(lineId,signal=>requestQueryOnce(supabase.from('admin_financial_lines').insert({id:lineId,document_id:documentId,...line}).select('id'),signal))
  if(result==='rejected')redirect(location+'?error=1')
  if(result!=='saved')redirect(location+'?draftUnconfirmed=1')
  revalidatePath(officeFinancePath)
@@ -256,9 +256,9 @@ async function updateInvoiceLine(formData:FormData) {
  const line=parseInvoiceLineForm(formData)
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(documentId)||!uuid.test(lineId)||!line)redirect(location+'?error=1')
- const {data:document,error:lookupError}=await supabase.from('admin_financial_documents').select('id,status').eq('id',documentId).maybeSingle()
- if(lookupError||document?.id!==documentId||document.status!=='draft')redirect(location+'?error=1')
- const result=await confirmFinanceWrite(lineId,()=>supabase.from('admin_financial_lines').update(line).eq('id',lineId).eq('document_id',documentId).select('id'))
+ const draft=await readFinanceStatus(documentId,signal=>requestQueryOnce(supabase.from('admin_financial_documents').select('id,status').eq('id',documentId).maybeSingle(),signal))
+ if(draft!=='draft')redirect(location+'?error=1')
+ const result=await confirmFinanceWrite(lineId,signal=>requestQueryOnce(supabase.from('admin_financial_lines').update(line).eq('id',lineId).eq('document_id',documentId).select('id'),signal))
  if(result==='rejected')redirect(location+'?error=1')
  if(result!=='saved')redirect(location+'?draftUnconfirmed=1')
  revalidatePath(officeFinancePath)
@@ -273,9 +273,9 @@ async function removeInvoiceLine(formData:FormData) {
  const lineId=String(formData.get('line_id')??'')
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  if(!uuid.test(documentId)||!uuid.test(lineId))redirect(location+'?error=1')
- const {data:document,error:lookupError}=await supabase.from('admin_financial_documents').select('id,status').eq('id',documentId).single()
- if(lookupError||document?.id!==documentId||document.status!=='draft')redirect(location+'?error=1')
- const result=await confirmFinanceWrite(lineId,()=>supabase.from('admin_financial_lines').delete().eq('id',lineId).eq('document_id',documentId).select('id'))
+ const draft=await readFinanceStatus(documentId,signal=>requestQueryOnce(supabase.from('admin_financial_documents').select('id,status').eq('id',documentId).single(),signal))
+ if(draft!=='draft')redirect(location+'?error=1')
+ const result=await confirmFinanceWrite(lineId,signal=>requestQueryOnce(supabase.from('admin_financial_lines').delete().eq('id',lineId).eq('document_id',documentId).select('id'),signal))
  if(result==='rejected')redirect(location+'?error=1')
  if(result!=='saved')redirect(location+'?draftUnconfirmed=1')
  revalidatePath(officeFinancePath)

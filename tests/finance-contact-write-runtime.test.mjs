@@ -792,3 +792,97 @@ test('Original invoice preflights keep read failures in the current workspace an
   }finally{delete globalThis.__financeContactFixture}
  }
 })
+
+test('original invoice-line actions never begin a late mutation after the draft lookup expires',async t=>{
+ for(const [operation,fields] of [
+  ['addInvoiceLine',{description:'Fixture',quantity:'1',unit_price:'10',vat_rate:'0'}],
+  ['updateInvoiceLine',{line_id:other,description:'Fixture',quantity:'1',unit_price:'10',vat_rate:'0'}],
+  ['removeInvoiceLine',{line_id:other}],
+ ]) await t.test(operation,async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers(),reads=[]
+  let signal,retries,readsStarted=0
+  const form=new FormData()
+  for(const [key,value] of Object.entries({document_id:party,...fields}))form.set(key,value)
+  globalThis.__financeContactFixture={from(table){
+   reads.push(table)
+   assert.equal(table,'admin_financial_documents')
+   const read={retry(value){retries=value;return this},abortSignal(value){signal=value;return this},
+    then(resolve,reject){readsStarted++;started.resolve();return release.promise.then(()=>({data:{id:party,status:'draft'},error:null})).then(resolve,reject)}}
+   const q={select:()=>q,eq:()=>q,single:()=>read,maybeSingle:()=>read}
+   return q
+  }}
+  t.after(()=>delete globalThis.__financeContactFixture)
+  t.mock.timers.enable({apis:['setTimeout']})
+  const saving=handlers[operation](form)
+  await Promise.race([started.promise,saving.then(()=>assert.fail('expected a draft lookup'))])
+  try{
+   assert.equal(retries,false)
+   assert.ok(signal instanceof AbortSignal)
+   t.mock.timers.tick(3500)
+   await assert.rejects(saving,{location:office+'?error=1'})
+   assert.equal(signal.aborted,true)
+  }finally{release.resolve();await saving.catch(()=>{});t.mock.timers.reset()}
+  assert.equal(readsStarted,1)
+  assert.deepEqual(reads,['admin_financial_documents'])
+ })
+})
+
+test('original Finance aborts timed-out contact saves and does not replay the write',async t=>{
+ for(const operation of ['createCounterparty','updateCounterparty'])await t.test(operation,async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers(),writes=[]
+  let signal,retries,id,attempts=0
+  const form=new FormData()
+  for(const [key,value] of Object.entries({counterparty_id:party,name:'Fixture',kind:'supplier'}))form.set(key,value)
+  globalThis.__financeContactFixture={from(table){
+   assert.equal(table,'admin_counterparties')
+   const q={
+    insert(payload){writes.push('insert');id=payload.id;return q},
+    update(){writes.push('update');id=party;return q},
+    eq:()=>q,select:()=>q,
+    retry(value){retries=value;return q},
+    abortSignal(value){signal=value;return q},
+    then(resolve,reject){attempts++;started.resolve();return release.promise.then(()=>({data:[{id}],error:null})).then(resolve,reject)}
+   }
+   return q
+  }}
+  t.after(()=>delete globalThis.__financeContactFixture)
+  t.mock.timers.enable({apis:['setTimeout']})
+  const saving=handlers[operation](form)
+  await started.promise
+  try{
+   assert.equal(retries,false)
+   assert.ok(signal instanceof AbortSignal)
+   t.mock.timers.tick(8000)
+   await assert.rejects(saving,{location:office+'?contactUnconfirmed=1'})
+   assert.equal(signal.aborted,true)
+  }finally{release.resolve();await saving.catch(()=>{});t.mock.timers.reset()}
+  assert.equal(writes.length,1)
+  assert.equal(attempts,1)
+ })
+})
+
+test('original invoice-line actions reject an issued document or a mismatched draft in either workspace',async()=>{
+ for(const [operation,fields] of [
+  ['addInvoiceLine',{description:'Fixture',quantity:'1',unit_price:'10',vat_rate:'0'}],
+  ['updateInvoiceLine',{line_id:other,description:'Fixture',quantity:'1',unit_price:'10',vat_rate:'0'}],
+  ['removeInvoiceLine',{line_id:other}],
+ ])for(const [workspace,path] of [['admin',admin],['office',office]])for(const lookup of [
+  {data:{id:other,status:'draft'},error:null},
+  {data:{id:party,status:'issued'},error:null},
+  {data:null,error:{code:'fixture_read_failed'}},
+ ]){
+  const supplied=new FormData(), reads=[]
+  for(const [key,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,...fields}))supplied.set(key,value)
+  globalThis.__financeContactFixture={from(table){
+   reads.push(table)
+   assert.equal(table,'admin_financial_documents')
+   const q={select:()=>q,eq:(key,value)=>{assert.deepEqual([key,value],['id',party]);return q},
+    single:async()=>lookup,maybeSingle:async()=>lookup}
+   return q
+  }}
+  try{
+   await assert.rejects(handlers[operation](supplied),{location:path+'?error=1'})
+   assert.deepEqual(reads,['admin_financial_documents'])
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})

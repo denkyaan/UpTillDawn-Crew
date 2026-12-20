@@ -558,3 +558,30 @@ for(const [action,values] of [
   assert.equal(f.changes.length,1)
  })
 }
+
+for(const [action,form,unconfirmed] of [
+ ['createCounterparty',{name:'Fixture',kind:'customer'},'?contactUnconfirmed=1'],
+ ['updateCounterparty',{counterparty_id:party,name:'Fixture',kind:'supplier'},'?contactUnconfirmed=1'],
+ ['createDraft',{kind:'quote',net_amount:'10',tax_amount:'0'},'?draftUnconfirmed=1'],
+ ['addInvoiceLine',{document_id:doc,description:'Fixture',quantity:'1',unit_price:'10',vat_rate:'0'},'?draftUnconfirmed=1'],
+ ['updateInvoiceLine',{document_id:doc,line_id:line,description:'Fixture',quantity:'1',unit_price:'10',vat_rate:'0'},'?draftUnconfirmed=1'],
+ ['removeInvoiceLine',{document_id:doc,line_id:line},'?draftUnconfirmed=1'],
+]){
+ test(action+' cancels the submitted transport and never trusts a late receipt',async()=>{
+  const controller=new AbortController(),started=Promise.withResolvers(),release=Promise.withResolvers()
+  const f=fixture({writeResult(details){
+   started.resolve(details)
+   return release.promise.then(()=>({data:[{id:details.payload?.id??line}],error:null}))
+  }})
+  const request=run(f,action,form,200,controller.signal)
+  try{
+   const transport=await Promise.race([started.promise,request.then(result=>{assert.fail(JSON.stringify(result))})])
+   assert.equal(transport.retryEnabled,false)
+   assert.ok(transport.signal instanceof AbortSignal)
+   controller.abort()
+   assert.deepEqual(await request,{redirect:base+unconfirmed})
+   assert.equal(transport.signal.aborted,true)
+  }finally{release.resolve();await request.catch(()=>{})}
+  assert.equal(f.changes.length,1)
+ })
+}
