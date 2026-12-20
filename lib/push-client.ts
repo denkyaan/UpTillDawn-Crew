@@ -151,24 +151,30 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
     }
     if(permission==="denied")return "denied"
     if(permission!=="granted")return "default"
-    if(revision!==enrollmentRevision)return "default"
+    const inactiveState=():PushState=>Notification.permission==="denied"?"denied":"default"
+    const permissionChanged=()=>Notification.permission!=="granted"
+    if(revision!==enrollmentRevision||permissionChanged())return inactiveState()
 
     return await pushRuntime<PushState>(async signal=>{
       const wasPaused=await pushStep(signal,pushPaused)
-      const interrupted=async()=>revision!==enrollmentRevision||(!requestPermission&&await pushPaused())
+      const interrupted=async()=>{
+        const paused=!requestPermission&&await pushPaused()
+        return paused||revision!==enrollmentRevision||permissionChanged()
+      }
       if(wasPaused&&!requestPermission)return "default"
       const [registration,config]=await Promise.all([
         pushRegistration(signal),
         pushStep(signal,()=>fetchPushConfig(signal)),
       ])
+      if(await pushStep(signal,interrupted))return inactiveState()
       const key=unpackPushKey(config?.publicKey)
       let subscription=await pushStep(signal,()=>registration.pushManager.getSubscription())
-      if(await pushStep(signal,interrupted))return "default"
+      if(await pushStep(signal,interrupted))return inactiveState()
       if(subscription&&!sameApplicationServerKey(subscription,key)){
         await detach(subscription,signal)
         subscription=null
       }
-      if(await pushStep(signal,interrupted))return "default"
+      if(await pushStep(signal,interrupted))return inactiveState()
       if(!subscription){
         subscription=await pushStep(signal,async()=>{
           const created=await registration.pushManager.subscribe({
@@ -181,11 +187,12 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
           return created
         })
       }
-      if(!subscription||await pushStep(signal,interrupted))return "default"
+      if(!subscription||await pushStep(signal,interrupted))return inactiveState()
       const current=subscription
       await pushStep(signal,()=>saveSubscription(current,signal))
-      if(await pushStep(signal,interrupted))return "default"
+      if(await pushStep(signal,interrupted))return inactiveState()
       if(wasPaused&&requestPermission)await pushStep(signal,()=>setPushPaused(false))
+      if(await pushStep(signal,interrupted))return inactiveState()
       await pushStep(signal,()=>syncAppBadgeCount(config.unreadCount))
       return "granted"
     })

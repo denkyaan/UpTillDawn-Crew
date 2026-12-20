@@ -218,3 +218,31 @@ test('break summary follows the signed paid allowance and cannot display a contr
  assert.deepEqual(await pauses.ownSessionTimeSummary(work,signal),active)
  assert.ok(x.calls.every(call=>call.name===rpc&&call.args.p_work_session===work))
 })
+
+test('shift registration keeps the actual checklist, reviewer and next shift after the QR request',async t=>{
+ const x=setup(t),rpc='upt_qr_request'
+ const next='2030-07-26T20:00:00+02:00'
+ const checklist=Array.from({length:42},(_,index)=>({id:'step-'+index,title:'Step '+index}))
+ for(const [row,expected] of [
+  [{action:'contact',kind:'start',reviewer:'Security',next_start:next,items:[]},
+   {action:'contact',kind:'start',requestId:null,reviewer:'Security',nextStart:next,items:[]}],
+  [{action:'outside_window',kind:'unknown',next_start:next,items:null},
+   {action:'outside_window',kind:null,requestId:null,reviewer:null,nextStart:next,items:[]}],
+  [{action:'confirm_required',kind:'start',request_id:item,reviewer:'Desk',items:checklist},
+   {action:'confirm_required',kind:'start',requestId:item,reviewer:'Desk',nextStart:null,items:checklist.slice(0,40)}],
+  [{action:'requested',kind:'start',request_id:item,items:[null,'step',{id:'known',title:'Bring badge'},{id:'empty',title:''}]},
+   {action:'requested',kind:'start',requestId:item,reviewer:null,nextStart:null,items:[{id:'known',title:'Bring badge'}]}],
+ ]){
+  x.state.responses[rpc]=good(row)
+  assert.deepEqual(await ops.requestOwnQr({remote:true,contactConfirmed:false,earlyReason:'  '+('a'.repeat(500))+'  '}),expected)
+  assert.deepEqual(x.calls.slice(-2),[{name:'verify'},
+   {name:rpc,args:{p_remote:true,p_contact_confirmed:false,p_early_reason:'a'.repeat(500)}}])
+ }
+ for(const receipt of [null,[],'pending',{action:'next_shift'}]){
+  x.state.responses[rpc]=good(receipt)
+  await assert.rejects(ops.requestOwnQr(),{message:'invalid_qr_response'})
+  assert.deepEqual(x.calls.slice(-2),[{name:'verify'},
+   {name:rpc,args:{p_remote:false,p_contact_confirmed:null,p_early_reason:null}}])
+ }
+ assert.equal(x.calls.filter(c=>c.name===rpc).length,8)
+})

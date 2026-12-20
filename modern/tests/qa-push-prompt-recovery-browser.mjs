@@ -34,17 +34,22 @@ const labels={
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
- for(const [locale,[title,later,allow,retry]] of Object.entries(labels))for(const mobile of [false,true])for(const scenario of ['no-read','no-save','denied','remembered','stalled']){
+ for(const [locale,[title,later,allow,retry]] of Object.entries(labels))for(const mobile of [false,true])for(const scenario of ['no-read','no-save','denied','remembered','stalled','revoked']){
+  if(process.argv.includes('--permission-revoked-only')&&scenario!=='revoked')continue
   if(process.env.UPT_PUSH_PROMPT_BEFORE==='1'&&(locale!=='nl'||mobile||scenario!=='no-save'))continue
   const page=await browser.newPage({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
    await evidence?.start(page)
-   const unexpected=[],errors=[]
+   const unexpected=[],errors=[],configured=Promise.withResolvers(),releaseConfig=Promise.withResolvers()
    page.on('pageerror',error=>errors.push(error.message))
    await page.addInitScript(scenario=>{
     const key='upt-push-prompt-dismissed'
     const get=Storage.prototype.getItem, set=Storage.prototype.setItem
     let permission='default'
+    if(scenario==='revoked'){
+     window.revokeConsent=()=>{permission='denied'}
+     Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{ready:Promise.resolve({pushManager:{getSubscription:async()=>null,subscribe:async()=>{throw Error('revoked permission cannot subscribe')}}})}})
+    }
     const schedule=window.setTimeout.bind(window)
     window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===45_000?500:ms,...args)
     const locale=document.documentElement?.lang||navigator.language
@@ -72,16 +77,22 @@ try{
       window.fixturePromptCalls++
       if(scenario==='stalled'&&window.fixturePromptCalls===1)
        return new Promise(resolve=>window.finishOldConsent=()=>resolve('granted'))
-      permission='denied'
+      permission=scenario==='revoked'?'granted':'denied'
       return permission
      },
     },configurable:true})
    },scenario)
-   await page.route('**/*',r=>{
+   await page.route('**/*',async r=>{
     const href=r.request().url()
     if(href===url+'fixture.js')return r.fulfill({contentType:'application/javascript; charset=utf-8',body:Buffer.from(bundle.contents)})
     if(href===url)return r.fulfill({contentType:'text/html; charset=utf-8',body:`<!doctype html><html lang="${locale}"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/fixture.js"></script>`})
     if(href===url+'favicon.ico')return r.fulfill({status:204})
+    if(scenario==='revoked'&&href===url+'api/push/config'){
+     assert.equal(r.request().method(),'GET')
+     configured.resolve()
+     await releaseConfig.promise
+     return r.fulfill({json:{publicKey:Buffer.from([4,...Array(64).fill(5)]).toString('base64url'),unreadCount:7}})
+    }
     unexpected.push(href)
     return r.abort()
    })
@@ -91,9 +102,15 @@ try{
    if(scenario==='remembered')assert.equal(await banner.count(),0)
    else{
     await banner.getByText(title,{exact:true}).waitFor({timeout:3200})
-    const button=banner.getByRole('button',{name:scenario==='denied'||scenario==='stalled'?allow:later,exact:true})
+    const button=banner.getByRole('button',{name:['denied','stalled','revoked'].includes(scenario)?allow:later,exact:true})
     const activate=()=>mobile?button.tap():button.click()
     await activate()
+    if(scenario==='revoked'){
+     const requested=await Promise.race([configured.promise.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),2500))])
+     assert.ok(requested,'setup must reach the fixture configuration read')
+     await page.evaluate(()=>window.revokeConsent())
+     releaseConfig.resolve()
+    }
     if(scenario==='stalled'){
      await banner.getByText(retry).waitFor({timeout:2700})
      assert.equal(await button.isEnabled(),true)
@@ -102,7 +119,7 @@ try{
      await page.evaluate(()=>window.finishOldConsent())
     }
     await banner.waitFor({state:'detached',timeout:2200})
-    assert.equal(await page.evaluate(()=>window.fixturePromptCalls),scenario==='stalled'?2:scenario==='denied'?1:0)
+    assert.equal(await page.evaluate(()=>window.fixturePromptCalls),scenario==='stalled'?2:['denied','revoked'].includes(scenario)?1:0)
    }
    assert.deepEqual(unexpected,[],'dismissing or declining does not register with a server or provider')
    assert.deepEqual(errors,[])

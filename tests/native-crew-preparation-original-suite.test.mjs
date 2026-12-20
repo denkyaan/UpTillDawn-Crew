@@ -385,7 +385,7 @@ test('manual driver planning requires proof of a real assigned trip before prese
   {name:'blank time',status:422,fields:{scheduled_at:''},calls:[]},
   {name:'invalid route direction',status:422,fields:{direction:'return'},calls:[]},
   {name:'event shift removed',status:422,shift:null,calls:['shift']},
-  {name:'shift lookup temporarily offline',status:422,shift:'offline',calls:['shift']},
+  {name:'shift lookup temporarily offline',status:503,shift:'offline',calls:['shift']},
   {name:'workplace not driver',status:422,shift:{...current,workplaces:{name:'Bar'}},calls:['shift']},
   {name:'cancelled shift',status:422,shift:{...current,status:'cancelled'},calls:['shift']},
   {name:'missing event info',status:422,shift:{...current,events:null},calls:['shift']},
@@ -419,8 +419,8 @@ test('manual driver planning requires proof of a real assigned trip before prese
     calls.push('shift')
     assert.equal(uri.searchParams.get('id'),'eq.'+shift)
     if(row.shift==='offline')return Response.json({message:'Temporary roster problem'},{status:503})
-    if(row.shift===null)return Response.json({message:'No shift'},{status:404})
-    return Response.json(row.shift??current)
+    if(row.shift===null)return Response.json([])
+    return Response.json([row.shift??current])
    }
    if(relation==='driver_task_details'){
     calls.push('proof')
@@ -457,6 +457,7 @@ test('manual driver planning requires proof of a real assigned trip before prese
   const result=await finalCrewActionResponse(input.request,db,input.id,()=>assert.fail('manual route must not use a provider'))
   assert.equal(result.status,row.status,row.name)
   assert.deepEqual(calls,row.calls??['shift','create','write'],row.name)
+  if(row.status===503)assert.equal((await result.json()).code,'action_unavailable',row.name)
   if(row.status===409){
    assert.deepEqual(await result.json(),{code:'driver_trip_unconfirmed',error:'Opslag niet bevestigd. Controleer Taken vóór je opnieuw probeert.'},row.name)
    assert.equal(result.headers.get('cache-control'),'private, no-store',row.name)

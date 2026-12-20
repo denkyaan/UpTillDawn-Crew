@@ -39,7 +39,7 @@ function fixture(t,{permission='granted',prompt='granted',device='desktop',stand
   setAppBadge:async n=>{receipts.push(['set badge',n]);if(badBadge)throw Error('Badge unavailable')},
   clearAppBadge:async()=>{receipts.push(['clear badge'])},
  }
- const Notification={permission,requestPermission:async()=>{receipts.push(['prompt']);return await prompt}}
+ const Notification={permission,requestPermission:async()=>{receipts.push(['prompt']);const decision=await prompt;if(Notification.permission==='default')Notification.permission=decision;return decision}}
  const stored=new Map()
  const cache={put:async(key,value)=>{stored.set(key,value)},delete:async key=>stored.delete(key)}
  const caches={match:async key=>stored.get(key),open:async()=>cache}
@@ -270,7 +270,7 @@ test('browser dismissal leaves notification preference unchanged and permits a l
  assert.equal(await push.enablePushNotifications(),'default')
  assert.equal(await push.getPushState(),'default')
  assert.deepEqual(f.receipts,[['prompt']])
- Notification.requestPermission=async()=>{f.receipts.push(['prompt']);return 'granted'}
+ Notification.requestPermission=async()=>{f.receipts.push(['prompt']);Notification.permission='granted';return 'granted'}
  assert.equal(await push.enablePushNotifications(),'granted')
  assert.deepEqual(f.receipts,[['prompt'],['prompt'],configCall,['subscribe',keyBytes,true],saveCall,['set badge',8]])
 })
@@ -308,4 +308,18 @@ test('service worker startup failure does not read or alter a push subscription'
  const f=fixture(t,{ready:Promise.reject(new Error('fixture service worker did not start'))})
  assert.equal(await push.getPushState(),'error')
  assert.deepEqual(f.receipts,[])
+})
+
+test('changing notification permission during setup cannot enroll a device or set a late badge',async t=>{
+ for(const [stage,permission,wanted] of [['config','denied','denied'],['subscribe','default','default']])await t.test(stage,async sub=>{
+  const started=Promise.withResolvers(),reply=Promise.withResolvers()
+  const hold=()=>{started.resolve();return reply.promise}
+  const f=fixture(sub,stage==='config'?{holdBadgeConfig:hold}:{holdSubscribe:hold})
+  const request=push.enablePushNotifications({requestPermission:false})
+  await started.promise
+  Notification.permission=permission
+  reply.resolve()
+  assert.equal(await request,wanted)
+  assert.deepEqual(f.receipts,stage==='config'?[configCall]:[configCall,['subscribe',keyBytes,true],['unsubscribe',endpoint]])
+ })
 })

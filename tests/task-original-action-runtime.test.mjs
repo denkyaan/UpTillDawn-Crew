@@ -16,7 +16,7 @@ const hook=registerHooks({resolve(id,s,next){
  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,s)
  return next(id,s)
 }})
-const {createTask,removeTaskAssignment}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
+const {createTask,removeTaskAssignment,createDriverTransportTask}=await import('../lib/actions/uptilldawn.ts').finally(()=>hook.deregister())
 
 const key=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,workplace,task,first,second,assignment]=[1,2,3,4,5,6,7].map(key)
@@ -411,4 +411,91 @@ test('Original task rejects an obsolete event selection yet derives the owning e
   p_event:event,p_workplace:workplace,p_user:first,p_title:'Fixture task',p_description:'',
  })
  assert.deepEqual(chosen.effects,['/tasks'])
+})
+
+test('Original manual Driver form stays editable unless the selected shift and exact trip are confirmed',async t=>{
+ const id=key(41),guest=key(42)
+ const schedule='2035-09-10T20:30',saved='2035-09-10T18:30:00Z',notice='2035-09-10T17:35:00Z'
+ const shift={id,event_id:event,workplace_id:workplace,user_id:first,status:'assigned',
+  workplaces:{name:'Driver'},events:{address:'Fixture venue'}}
+ const proof={task_id:task,direction:'pickup',guestlist_entry_id:null,scheduled_at:saved,notify_at:notice,
+  estimated_drive_minutes:40,expected_km:'35.50'}
+ const values={shift_id:id,direction:'pickup',scheduled_at:schedule,address:' Fixture road 42 ',
+  passenger_name:' Fixture artist ',passenger_phone:' 0470000000 ',manual_travel_minutes:'40',manual_route_km:'35.5'}
+ const unavailable=/Opslag niet bevestigd/
+ for(const scenario of [
+  {name:'new confirmed pickup'},
+  {name:'new confirmed dropoff with guest reference',patch:{direction:'dropoff',guestlist_entry_id:guest}},
+  {name:'exact readback after an unknown receipt',write:offline,proof,calls:['shift','create','write','proof']},
+  {name:'changed distance cannot confirm',write:offline,proof:{...proof,expected_km:'35.51'},calls:['shift','create','write','proof'],error:unavailable},
+  {name:'changed task cannot confirm',write:offline,proof:{...proof,task_id:second},calls:['shift','create','write','proof'],error:unavailable},
+  {name:'rejected write may remove only the exact new task',write:{data:null,error:{code:'23514'}},calls:['shift','create','write','cleanup'],error:/rit is geweigerd/},
+  {name:'unknown cleanup must not imply a rejected sale or trip',write:{data:null,error:{code:'23514'}},cleanup:ok(null),calls:['shift','create','write','cleanup'],error:unavailable},
+  {name:'unknown task creation must not start trip details',create:ok(null),calls:['shift','create'],error:unavailable},
+  {name:'rejected task creation must not start trip details',create:{data:null,error:{code:'22023'}},calls:['shift','create'],error:/rit is geweigerd/},
+  {name:'missing selected shift',shift:ok(null),calls:['shift'],error:/Driver-shift is niet beschikbaar/},
+  {name:'cancelled selected shift',shift:ok({...shift,status:'cancelled'}),calls:['shift'],error:/Driver-shift is niet beschikbaar/},
+  {name:'moved to another workplace job',shift:ok({...shift,workplaces:{name:'Backstage'}}),calls:['shift'],error:/alleen aan een Driver-shift/},
+  {name:'disconnected event',shift:ok({...shift,events:null}),calls:['shift'],error:/Evenement niet gevonden/},
+  {name:'shift read error',shift:{data:null,error:{code:'temporary',message:'Planning niet beschikbaar'}},calls:['shift'],error:/tijdelijk niet beschikbaar/},
+  {name:'shift read aborted',shift:new Error('Local network interrupted'),calls:['shift'],error:/tijdelijk niet beschikbaar/},
+  {name:'unavailable online route without contacting a provider',shift:ok({...shift,events:{address:''}}),patch:{use_online_route:'on'},calls:['shift'],returned:{code:'driver_route_unavailable'}},
+  {name:'entered distance with too much precision',patch:{manual_route_km:'10.002'},calls:['shift'],error:/geldige handmatige reistijd/},
+  {name:'unsupported duration',patch:{manual_travel_minutes:'1441'},calls:['shift'],error:/toegestane grenzen/},
+  {name:'unsupported zero distance',patch:{manual_route_km:'0'},calls:['shift'],error:/toegestane grenzen/},
+  {name:'unsupported overlong distance',patch:{manual_route_km:'2000.01'},calls:['shift'],error:/toegestane grenzen/},
+ ]){
+  const calls=[],effects=[]
+  let args
+  globalThis.taskOriginalFixture={effects,db:{
+   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+   rpc:(name,input)=>{
+    if(name==='upt_current_profile')return ok([{approved:true,role:'admin'}])
+    if(name==='upt_current_effective_role')return ok('admin')
+    if(name==='upt_is_approved'||name==='upt_is_admin')return ok(true)
+    if(name==='upt_create_assigned_task'){
+     calls.push('create')
+     assert.deepEqual([input.p_event,input.p_workplace,input.p_user],[event,workplace,first])
+     assert.equal(input.p_title,(scenario.patch?.direction==='dropoff'?'Afzetten':'Ophalen')+' · Fixture artist')
+     return scenario.create??ok(task)
+    }
+    assert.equal(name,'upt_set_driver_task_details')
+    calls.push('write')
+    args=input
+    return scenario.write??ok(null)
+   },
+   from(table){
+    let signed
+    const q={select:()=>q,retry(value){assert.equal(value,false);return q},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);signed=signal;return q},
+     eq(key,value){assert.equal(key,table==='driver_task_details'?'task_id':'id');assert.equal(value,table==='shifts'?id:task);return q},
+     delete(){assert.equal(table,'tasks');return q},
+     maybeSingle(){assert.ok(signed)
+      if(table==='shifts'){
+       calls.push('shift')
+       if(scenario.shift instanceof Error)throw scenario.shift
+       return scenario.shift??ok(shift)
+      }
+      if(table==='tasks'){calls.push('cleanup');return scenario.cleanup??ok({id:task})}
+      assert.equal(table,'driver_task_details');calls.push('proof');return ok(scenario.proof??null)},
+    }
+    return q
+   },
+  }}
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({...values,...scenario.patch}))fd.set(key,value)
+  const original=[...fd]
+  try{
+   if(scenario.error)await assert.rejects(createDriverTransportTask(fd),scenario.error,scenario.name)
+   else assert.deepEqual(await createDriverTransportTask(fd),scenario.returned,scenario.name)
+  }finally{delete globalThis.taskOriginalFixture}
+  assert.deepEqual([...fd],original,scenario.name)
+  assert.deepEqual(calls,scenario.calls??['shift','create','write'],scenario.name)
+  assert.deepEqual(effects,scenario.error||scenario.returned?[]:['/workplaces','/tasks'],scenario.name)
+  if(args)assert.deepEqual(args,{p_task:task,p_direction:scenario.patch?.direction??'pickup',
+   p_passenger_name:'Fixture artist',p_passenger_phone:'0470000000',p_address:'Fixture road 42',
+   p_scheduled_at:'2035-09-10T18:30:00.000Z',p_estimated_drive_minutes:40,p_notify_at:'2035-09-10T17:35:00.000Z',
+   p_expected_km:35.5,p_guestlist_entry:scenario.patch?.guestlist_entry_id},scenario.name)
+ }
+ t.after(()=>delete globalThis.taskOriginalFixture)
 })

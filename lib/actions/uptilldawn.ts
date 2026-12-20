@@ -1250,10 +1250,10 @@ export async function createDriverTransportTask(fd:FormData){
  const scheduledAt=parseBrusselsRosterTime(String(fd.get('scheduled_at')||''))
  const selectedShift=await withRequestDeadline(3500,signal=>s.from('shifts')
   .select('id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)')
-  .eq('id',shiftId).retry(false).abortSignal(signal).single()).catch(()=>null)
- if(!selectedShift)throw new Error('Driver-shift tijdelijk niet beschikbaar. Probeer opnieuw.')
- const {data:shift,error:shiftError}=selectedShift
- check(shiftError)
+  .eq('id',shiftId).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null)
+ if(!selectedShift||selectedShift.error!==null)throw new Error('Driver-shift tijdelijk niet beschikbaar. Probeer opnieuw.')
+ const {data:shift}=selectedShift
+ // A failed shift lookup is not a rejected save.
  if(!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==='cancelled')throw new Error('Driver-shift is niet beschikbaar.')
  const workplace=shift.workplaces
  if(!workplace||!/driver/i.test(workplace.name))throw new Error('Deze rit kan alleen aan een Driver-shift worden gekoppeld.')

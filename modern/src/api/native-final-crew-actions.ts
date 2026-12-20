@@ -303,6 +303,7 @@ type DriverShiftReply={
  error:unknown
 }
 class DriverTripUnconfirmed extends Error{}
+class DriverShiftUnavailable extends Error{}
 async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>),signal:AbortSignal){
  if(!await withRequestDeadline(3500,()=>approvedAdmin(db,a),signal))throw Error("Admin privilege required")
  const shiftId=uuid(fd.get("shift_id"))
@@ -314,10 +315,12 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const guestId=guest?uuid(guest):null
  const localTime=String(fd.get("scheduled_at")||"")
  const scheduled=parseBrusselsRosterTime(localTime)
- const {data:shift,error}=await withRequestDeadline(3500,deadline=>requestQueryOnce<DriverShiftReply>(db.from("shifts")
+ const selectedShift=await withRequestDeadline(3500,deadline=>requestQueryOnce<DriverShiftReply>(db.from("shifts")
   .select("id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)")
-  .eq("id",shiftId).single(),deadline),signal)
- if(error!==null||!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==="cancelled"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
+  .eq("id",shiftId).maybeSingle(),deadline),signal).catch(()=>null)
+ if(selectedShift?.error!==null)throw new DriverShiftUnavailable()
+ const {data:shift}=selectedShift
+ if(!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==="cancelled"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
   throw Error("Valid Driver shift required")
  let minutes:number,kilometers:number
  if(fd.get("use_online_route")==="on"){
@@ -401,6 +404,7 @@ export async function finalCrewActionResponse(
   if(error instanceof WorkAttachmentCountUnavailable)return workAttachmentCountUnavailableResponse(req)
   if(error instanceof WorkAttachmentUnconfirmed)return workAttachmentUnconfirmedResponse(req)
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)
+  if(error instanceof DriverShiftUnavailable)return failure(503,"action_unavailable")
   if(error instanceof DriverTripUnconfirmed)return taskWriteUnconfirmed(req,"driver_trip_unconfirmed")
   if(error instanceof TaskSaveUnconfirmed)return taskWriteUnconfirmed(req)
   return failure(422,"action_failed")
