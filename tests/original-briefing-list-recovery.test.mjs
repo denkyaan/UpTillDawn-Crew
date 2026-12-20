@@ -52,11 +52,11 @@ async function render(overrides={},locale='en',options={}){
  const db={from(table){
   assert.ok(Object.hasOwn(tables,table),table)
   const filters=[]
-  let selection='*'
+  let selection='*',signal,retried
   const q={select(value){selection=value;return q},order(){return q},neq(){return q},
    eq(...filter){filters.push(filter);return q},lte(){return q},gte(){return q},in(...filter){filters.push(filter);return q},
-   retry(value){assert.equal(value,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
-   then(resolve,reject){reads.push([table,filters]);const input=tables[table];return Promise.resolve(typeof input==='function'?input(selection,filters):input).then(resolve,reject)},
+   retry(value){assert.equal(value,false);retried=value;return q},abortSignal(value){assert.ok(value instanceof AbortSignal);signal=value;return q},
+   then(resolve,reject){reads.push([table,filters]);const input=tables[table];return Promise.resolve(typeof input==='function'?input(selection,filters,{signal,retried}):input).then(resolve,reject)},
   }
   return q
  },rpc(name){return this.from(name)},storage:{from(bucket){assert.equal(bucket,'work-media');return {async createSignedUrls(paths){signedPaths.push(...paths);return {data:[],error:null}}}}}}
@@ -218,4 +218,58 @@ test('Original briefing does not ask crew to confirm again until the previous ac
  assert.doesNotMatch(previousVersion.html,/data-briefing-acknowledgement-unavailable/)
  assert.match(previousVersion.html,/<button[^>]*>INSTRUCTIE GELEZEN<\/button>/)
  assert.match(previousVersion.html,/<button[^>]*>Gelezen bevestigen<\/button>/)
+})
+
+test('Original briefing retains the available instruction when any individual read rejects and refreshes the same URL',async()=>{
+ for(const [role,table,notice] of [
+  ['staff','briefings','data-briefing-list-unavailable'],
+  ['staff','personal_instructions','data-briefing-list-unavailable'],
+  ['staff','event_members','data-briefing-list-unavailable'],
+  ['staff','briefing_acknowledgements','data-briefing-acknowledgement-unavailable'],
+  ['admin','upt_visible_operational_profiles','data-briefing-manager-scope-unavailable'],
+  ['responsible_lead','upt_responsible_event_members','data-briefing-manager-scope-unavailable'],
+  ['responsible_lead','responsible_assignments','data-briefing-scope-unavailable'],
+ ]){
+  const originals=role==='staff'?documents:managerTables
+  const unavailable=await render({...originals,[table]:()=>Promise.reject(Error('Fixture connection interrupted'))},'en',{role})
+  assert.ok(unavailable.html.includes(notice),table)
+  assert.match(unavailable.html,/href=""[^>]*>Try again</)
+  assert.doesNotMatch(unavailable.html,/Fixture connection interrupted/)
+  if(table==='briefings')assert.match(unavailable.html,/Fixture personal instruction/)
+  if(table==='personal_instructions')assert.match(unavailable.html,/Fixture general briefing/)
+  const fresh=await render(originals,'en',{role})
+  assert.ok(!fresh.html.includes(notice),table)
+  assert.match(fresh.html,/Fixture general briefing/)
+ }
+})
+
+test('Original briefing stops waiting after one stalled read and never renders the late receipt into the previous page',async t=>{
+ const started=Promise.withResolvers(),pending=Promise.withResolvers()
+ t.mock.timers.enable({apis:['setTimeout']})
+ const result=render({...documents,briefings:(_selection,_filters,transport)=>{
+  started.resolve(transport)
+  return pending.promise
+ }})
+ try{
+  const {signal,retried}=await started.promise
+  assert.equal(retried,false)
+  assert.equal(signal.aborted,false)
+  await new Promise(setImmediate)
+  t.mock.timers.tick(3500)
+  const view=await result
+  assert.equal(signal.aborted,true)
+  assert.match(view.html,/data-briefing-list-unavailable/)
+  assert.match(view.html,/Fixture personal instruction/)
+  assert.doesNotMatch(view.html,/Fixture general briefing/)
+  pending.resolve(documents.briefings)
+  await new Promise(setImmediate)
+  assert.equal(view.reads.filter(([table])=>table==='briefings').length,1)
+  assert.doesNotMatch(view.html,/Fixture general briefing/)
+ }finally{
+  pending.resolve(documents.briefings)
+  await result.catch(()=>{})
+  t.mock.timers.reset()
+ }
+ const fresh=await render(documents)
+ assert.match(fresh.html,/Fixture general briefing/)
 })

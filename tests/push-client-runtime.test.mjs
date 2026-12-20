@@ -16,12 +16,16 @@ const confirmed={ok:true,id:'1943397b-a8c0-496c-9e44-2051a3303341'}
 const keyBytes=[4,...Array.from({length:64},(_,i)=>(i+191)%256)]
 const encodedKey=Buffer.from(keyBytes).toString('base64url')
 function fixture(t,{permission='granted',prompt='granted',device='desktop',standalone=false,installed=false,
- current=null,ready,holdSubscribe,config={publicKey:encodedKey,unreadCount:8},badConfig=false,badSave=false,badBadge=false,holdBadgeConfig,failDelete=false,receipt=confirmed}={}){
+ current=null,ready,holdSubscribe,config={publicKey:encodedKey,unreadCount:8},badConfig=false,badSave=false,badBadge=false,holdBadgeConfig,failDelete=false,receipt=confirmed,detachResult='confirmed'}={}){
  const receipts=[]
  const makeSub=(key=keyBytes,id=endpoint,body={endpoint:id,keys})=>({
   endpoint:id,options:{applicationServerKey:key===null?null:new Uint8Array(key).buffer},
   toJSON:()=>body,
-  unsubscribe:async()=>{receipts.push(['unsubscribe',id]);subscription=null;return true},
+  unsubscribe:async()=>{
+   receipts.push(['unsubscribe',id])
+   if(detachResult!=='still-active')subscription=null
+   return detachResult==='confirmed'
+  },
  })
  let subscription=current?makeSub(...current):null
  const pushManager={
@@ -322,4 +326,27 @@ test('changing notification permission during setup cannot enroll a device or se
   assert.equal(await request,wanted)
   assert.deepEqual(f.receipts,stage==='config'?[configCall]:[configCall,['subscribe',keyBytes,true],['unsubscribe',endpoint]])
  })
+})
+
+test('device detach stays retryable when the browser still shows the subscription',async t=>{
+ const f=fixture(t,{current:[keyBytes],detachResult:'still-active',failDelete:true})
+ t.mock.method(console,'error',()=>{})
+ assert.equal(await push.disablePushNotifications(),'error')
+ assert.equal(await push.getPushState(),'granted')
+ assert.deepEqual(f.receipts,[['unsubscribe',endpoint],['DELETE',{endpoint}]])
+})
+
+test('notification setup never replaces an old subscription that the browser could not detach',async t=>{
+ const previous='https://push.example.invalid/previous'
+ const f=fixture(t,{current:[[1],previous],detachResult:'still-active'})
+ t.mock.method(console,'error',()=>{})
+ assert.equal(await push.enablePushNotifications(),'error')
+ assert.deepEqual(f.receipts,[configCall,['unsubscribe',previous],['DELETE',{endpoint:previous}]])
+})
+
+test('an already detached device can disable even without a fresh browser receipt',async t=>{
+ const f=fixture(t,{current:[keyBytes],detachResult:'already-detached',failDelete:true})
+ assert.equal(await push.disablePushNotifications(),'default')
+ assert.equal(await push.getPushState(),'default')
+ assert.deepEqual(f.receipts,[['unsubscribe',endpoint],['DELETE',{endpoint}],['clear badge']])
 })

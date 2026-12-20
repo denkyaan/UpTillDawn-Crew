@@ -328,3 +328,51 @@ test('Main routes negotiated artist terms with exact revision and reports save o
    '/portals/administration/modules/artists/'+workplace+'/agreement')
  }
 })
+
+test('Main guestlist uploads validate local CSV and reconcile the signed atomic batch without replay',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const header='artiest;plaatsen;drank;backstage\n'
+ const valid=header+'Fixture DJ;2;Water;Quiet room\nFixture opener;1;Tea;Stage left\n'
+ const confirmed={inserted:1,duplicates:1,supplemented:1}
+ const cases=[
+  ['confirmed',valid,confirmed,200],['all existing',valid,{inserted:0,duplicates:2,supplemented:0},200],
+  ['missing row',valid,{inserted:1,duplicates:0,supplemented:0},502],
+  ['impossible supplement',valid,{inserted:1,duplicates:1,supplemented:2},502],
+  ['database rejected',valid,{code:'23514'},400],['database uncertain',valid,{code:'57014'},502],
+  ['blank template',header,null,400],['invalid quantity',header+'Fixture DJ;0;Water;Room',null,400],
+  ['duplicate header','artiest;plaatsen;plaatsen\nFixture DJ;1;2',null,400],
+ ]
+ for(const [label,csv,receipt,status] of cases){
+  const writes=[]
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin)
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+    {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+   ])
+   if(url.pathname.endsWith('/upt_is_approved')||url.pathname.endsWith('/upt_is_admin'))return Response.json(true)
+   assert.equal(url.pathname,'/rest/v1/rpc/upt_guestlist_import')
+   assert.equal(req.method,'POST')
+   writes.push(await req.json())
+   return Response.json(receipt,{status:receipt?.code?400:200})
+  }
+  const body=new FormData()
+  body.set('event_id',event)
+  body.set('file',new File([csv],'fixture guestlist.csv',{type:'text/csv'}))
+  const res=await app.request(new Request(MAIN_ORIGIN+'/api/guestlist/import',{method:'POST',
+   headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),{},env)
+  const result=await res.json()
+  assert.equal(res.status,status,label+' '+JSON.stringify(result))
+  assert.equal(res.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(writes,receipt?[{p_event:event,p_source_document:'fixture guestlist.csv',p_entries:[
+   {name:'Fixture DJ',type:'artist',spots:'2',notes:'',drinks:'Water',hospitality_notes:'Quiet room'},
+   {name:'Fixture opener',type:'artist',spots:'1',notes:'',drinks:'Tea',hospitality_notes:'Stage left'},
+  ]}]:[])
+  if(status===200)assert.deepEqual(result,receipt)
+  else if(status===502)assert.match(result.error,/niet bevestigd/i)
+  else assert.ok(result.error,label)
+ }
+})

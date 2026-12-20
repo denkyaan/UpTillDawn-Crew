@@ -13,7 +13,7 @@ import { OperationalChecklistPanel } from '@/components/crew/operational-checkli
 import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import type { Tables } from '@/types/crew-database'
 import { RoleGuideBriefing } from '@/components/crew/role-guide-briefing'
-import { withRequestDeadline } from '@/lib/request-deadline'
+import { requestQueryOnce, withRequestDeadline, type CancellableQuery } from '@/lib/request-deadline'
 import { signedWorkMediaWithExpiry } from '@/lib/crew/signed-work-media'
 import { requestUiLocale } from '@/lib/server-locale'
 import { briefingAcknowledgementUnavailableCopy, briefingAttachmentListCopy, briefingDirectoryUnavailableCopy, briefingListUnavailableCopy, briefingScopeCopy } from '@/lib/events/briefing-scope-copy'
@@ -26,6 +26,11 @@ function PhotoGallery({rows,urls,locale,expiresAt}:{rows:Tables<'work_attachment
    return <BriefingAttachmentCard key={row.id+':'+row.storage_path+':'+(url||'')} path={row.storage_path} mime={row.mime_type} locale={locale} initial={url?{url,expiresAt}:null}/>
   })}
  </div>
+}
+
+function readBriefingPage<T>(query:CancellableQuery<T>){
+ return withRequestDeadline(3500,signal=>requestQueryOnce(query,signal))
+  .catch(()=>({data:null,error:{code:'briefing_read_unconfirmed'}}))
 }
 
 export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string}>}){
@@ -58,7 +63,13 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  if(eventScope){eventChoices.eq('id',eventScope);workplaceChoices.eq('event_id',eventScope)}
  if(workplaceScope)workplaceChoices.eq('id',workplaceScope)
  const [{data:briefs,error:briefError},{data:personal,error:personalError},{data:acks,error:ackError},{data:packs,error:personalAckError},{data:eventWindows,error:windowError},{data:ownMemberships,error:membershipError},{data:activeEvents},{data:ownActiveShifts}]=await Promise.all([
-  generalQuery,personalQuery,s.from('briefing_acknowledgements').select('*').eq('user_id',user.id),s.from('personal_instruction_acknowledgements').select('*').eq('user_id',user.id),eventWindowQuery,ownMembershipQuery,s.from('events').select('id').neq('status','archived').lte('start_at','now').gte('end_at','now').order('start_at'),s.from('shifts').select('event_id').eq('user_id',user.id).neq('status','cancelled').lte('scheduled_start','now').gte('scheduled_end','now').order('scheduled_start')])
+  readBriefingPage(generalQuery),readBriefingPage(personalQuery),
+  readBriefingPage(s.from('briefing_acknowledgements').select('*').eq('user_id',user.id)),
+  readBriefingPage(s.from('personal_instruction_acknowledgements').select('*').eq('user_id',user.id)),
+  readBriefingPage(eventWindowQuery),readBriefingPage(ownMembershipQuery),
+  readBriefingPage(s.from('events').select('id').neq('status','archived').lte('start_at','now').gte('end_at','now').order('start_at')),
+  readBriefingPage(s.from('shifts').select('event_id').eq('user_id',user.id).neq('status','cancelled').lte('scheduled_start','now').gte('scheduled_end','now').order('scheduled_start')),
+ ])
  const windowReady=windowError===null&&Array.isArray(eventWindows)
  const membershipReady=membershipError===null&&Array.isArray(ownMemberships)
  const generalReady=briefError===null&&Array.isArray(briefs)
@@ -81,8 +92,10 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const acknowledgedRows=(result:{data:unknown;error:unknown})=>result?.error===null&&Array.isArray(result.data)
  if(isAdmin){
   const [eventResult,workplaceResult,personResult,membershipResult,shiftResult]=await Promise.all([
-   eventChoices,workplaceChoices,s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').eq('approved',true).order('full_name'),
-   s.from('event_members').select('event_id,user_id'),s.from('shifts').select('event_id,workplace_id,user_id').neq('status','cancelled'),
+   readBriefingPage(eventChoices),readBriefingPage(workplaceChoices),
+   readBriefingPage(s.rpc('upt_visible_operational_profiles',undefined,{get:true}).select('id,full_name').eq('approved',true).order('full_name')),
+   readBriefingPage(s.from('event_members').select('event_id,user_id')),
+   readBriefingPage(s.from('shifts').select('event_id,workplace_id,user_id').neq('status','cancelled')),
   ])
   scopeReadError=[eventResult,workplaceResult].some(result=>!acknowledgedRows(result))
   directoryReadError=[personResult,membershipResult,shiftResult].some(result=>!acknowledgedRows(result))
@@ -92,18 +105,18 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   if(acknowledgedRows(membershipResult))memberships.push(...(membershipResult.data??[]).map(row=>({event_id:row.event_id,workplace_id:null,user_id:row.user_id})))
   if(acknowledgedRows(shiftResult))memberships.push(...(shiftResult.data??[]).map(row=>({event_id:row.event_id,workplace_id:row.workplace_id,user_id:row.user_id})))
  }else if(isResponsible){
-  const result=await s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id)
+  const result=await readBriefingPage(s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id))
   scopeReadError=!acknowledgedRows(result)
   const responsibleRows=scopeReadError?[]:result.data??[]
   const eventIds=[...new Set(responsibleRows.map(row=>row.event_id))],workplaceIds=[...new Set(responsibleRows.map(row=>row.workplace_id))]
   if(eventIds.length&&workplaceIds.length){
-   const [eventResult,workplaceResult]=await Promise.all([eventChoices.in('id',eventIds).gte('end_at','now'),workplaceChoices.in('id',workplaceIds)])
+   const [eventResult,workplaceResult]=await Promise.all([readBriefingPage(eventChoices.in('id',eventIds).gte('end_at','now')),readBriefingPage(workplaceChoices.in('id',workplaceIds))])
    scopeReadError=!acknowledgedRows(eventResult)||!acknowledgedRows(workplaceResult)
    if(acknowledgedRows(eventResult))events=eventResult.data??[]
    if(acknowledgedRows(workplaceResult))workplaces=workplaceResult.data??[]
    if(!scopeReadError){
     const directories=await Promise.all(responsibleRows.map(async row=>{
-     const result=await s.rpc('upt_responsible_event_members',{p_event:row.event_id,p_workplace:row.workplace_id})
+     const result=await readBriefingPage(s.rpc('upt_responsible_event_members',{p_event:row.event_id,p_workplace:row.workplace_id}))
      return {eventId:row.event_id,workplaceId:row.workplace_id,result}
     }))
     const uniquePeople=new Map<string,AssignmentPerson>()

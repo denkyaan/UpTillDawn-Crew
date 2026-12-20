@@ -100,13 +100,17 @@ async function removeServerSubscription(endpoint:string,signal:AbortSignal){
   }
 }
 
-async function detach(subscription:PushSubscription,signal:AbortSignal){
-  // Start local removal even if server deletion cannot answer. Both operations
-  // are scoped to this subscription and share the same finite budget.
-  await Promise.all([
+async function detach(manager:PushManager,subscription:PushSubscription,signal:AbortSignal){
+  // Start device removal even if the server deletion cannot answer. A false
+  // browser receipt can mean it is already removed, but only a fresh read can
+  // distinguish that from an active subscription or a replacement in another tab.
+  const [unsubscribed]=await Promise.all([
     pushStep(signal,()=>subscription.unsubscribe()),
     pushStep(signal,()=>removeServerSubscription(subscription.endpoint,signal)),
   ])
+  if(unsubscribed!==true&&await pushStep(signal,()=>manager.getSubscription())){
+    throw Error("Push device detach could not be confirmed")
+  }
 }
 
 export async function syncAppBadgeCount(unreadCount:number|null){
@@ -171,7 +175,7 @@ export async function enablePushNotifications({requestPermission=true}:{requestP
       let subscription=await pushStep(signal,()=>registration.pushManager.getSubscription())
       if(await pushStep(signal,interrupted))return inactiveState()
       if(subscription&&!sameApplicationServerKey(subscription,key)){
-        await detach(subscription,signal)
+        await detach(registration.pushManager,subscription,signal)
         subscription=null
       }
       if(await pushStep(signal,interrupted))return inactiveState()
@@ -228,7 +232,7 @@ export async function disablePushNotifications(timeout=pushTimeout):Promise<Push
     return await pushRuntime<PushState>(async signal=>{
       const registration=await pushRegistration(signal)
       const subscription=await pushStep(signal,()=>registration.pushManager.getSubscription())
-      if(subscription)await detach(subscription,signal)
+      if(subscription)await detach(registration.pushManager,subscription,signal)
       await pushStep(signal,()=>syncAppBadgeCount(0))
       return Notification.permission==="denied"?"denied":"default"
     },timeout)

@@ -57,7 +57,12 @@ const {outputFiles}=await build({
   endpoint:'https://fixture.invalid/endpoint',
   options:{applicationServerKey:key.buffer},
   toJSON:()=>({endpoint:'https://fixture.invalid/endpoint',keys:{p256dh:'fake',auth:'fake'}}),
-  unsubscribe:async()=>{window.fixtureUnsubscribe++;local=null;return true},
+  unsubscribe:async()=>{
+   window.fixtureUnsubscribe++
+   if(window.fixtureLocalDetachFails)return false
+   local=null
+   return true
+  },
  }
  const registration={pushManager:{
   getSubscription:async()=>local,
@@ -90,15 +95,15 @@ const {outputFiles}=await build({
 asset=outputFiles.find(file=>file.path.endsWith('.js')).contents
 const evidence=plan.track(outputFiles)
 const labels={
- nl:['PUSHMELDINGEN INSCHAKELEN','De pushinstellingen konden niet worden geladen.','UITSCHAKELEN'],
- fr:['ACTIVER LES NOTIFICATIONS PUSH','Impossible de charger les paramètres push.','DÉSACTIVER'],
- en:['ENABLE PUSH NOTIFICATIONS','Unable to load push settings.','DISABLE'],
- de:['PUSH-BENACHRICHTIGUNGEN AKTIVIEREN','Push-Einstellungen konnten nicht geladen werden.','DEAKTIVIEREN'],
+ nl:['PUSHMELDINGEN INSCHAKELEN','De pushinstellingen konden niet worden geladen.','UITSCHAKELEN','Het uitschakelen is niet bevestigd. Probeer opnieuw.'],
+ fr:['ACTIVER LES NOTIFICATIONS PUSH','Impossible de charger les paramètres push.','DÉSACTIVER','La désactivation n’a pas été confirmée. Réessayez.'],
+ en:['ENABLE PUSH NOTIFICATIONS','Unable to load push settings.','DISABLE','Disabling notifications was not confirmed. Try again.'],
+ de:['PUSH-BENACHRICHTIGUNGEN AKTIVIEREN','Push-Einstellungen konnten nicht geladen werden.','DEAKTIVIEREN','Das Deaktivieren wurde nicht bestätigt. Versuche es erneut.'],
 }
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
- for(const [locale,[enable,error,disable]] of Object.entries(labels))for(const mobile of [false,true]){
+ for(const [locale,[enable,error,disable,disableError]] of Object.entries(labels))for(const mobile of [false,true]){
   if(before&&(locale!=='nl'||mobile))continue
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   try{
@@ -146,10 +151,17 @@ try{
    await page.getByRole('button',{name:disable,exact:true}).waitFor()
    assert.equal(await page.evaluate(()=>window.fixturePushCalls.filter(([method])=>method==='POST').length),2)
    assert.deepEqual(await page.evaluate(()=>window.fixtureBadge),[],'unknown unread count must not overwrite the device badge')
-   await page.evaluate(()=>{window.fixtureRemoveNow=true})
-   await hit(page.getByRole('button',{name:disable,exact:true}))
-   await activate.waitFor()
+   await page.evaluate(()=>{window.fixtureRemoveNow=true;window.fixtureLocalDetachFails=true})
+   const deactivate=page.getByRole('button',{name:disable,exact:true})
+   await hit(deactivate)
+   await page.getByRole('status').filter({hasText:disableError}).waitFor()
+   assert.equal(await deactivate.isEnabled(),true)
+   assert.equal(await activate.count(),0,'a failed disable must not offer to enable again')
    assert.equal(await page.evaluate(()=>window.fixtureUnsubscribe),1)
+   await page.evaluate(()=>{window.fixtureLocalDetachFails=false})
+   await hit(deactivate)
+   await activate.waitFor()
+   assert.equal(await page.evaluate(()=>window.fixtureUnsubscribe),2)
    await page.reload()
    await activate.waitFor()
    await page.evaluate(()=>window.fixtureResolveWorker())
