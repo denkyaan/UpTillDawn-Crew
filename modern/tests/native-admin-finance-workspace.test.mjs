@@ -148,22 +148,22 @@ const enterprise=syntheticBase+String(97-Number(syntheticBase)%97).padStart(2,'0
 const billingRecord={singleton:true,updated_at:revision,name:'Fixture organisation',street_address:'Fixture street 1',
  postal_code:'1000',city:'Fixture city',country_code:'BE',enterprise_number:enterprise,
  vat_number:'BE'+enterprise,peppol_endpoint:'0208:'+enterprise,iban:'',tax_registration:''}
-function profileFixture({profile=billingRecord,writeRows=[{singleton:true}],readError=null,writeError=null,role='admin'}={}){
+function profileFixture({profile=billingRecord,writeRows=[{singleton:true}],readError=null,writeError=null,role='admin',writeResponse}={}){
  const changes=[],reads=[]
  const actor={id,role,effective_role:role,approved:true,account_blocked:false,is_owner:false}
  const db={auth:{getUser:async()=>({data:{user:{id}},error:null})},
   rpc:async name=>({data:name==='upt_current_session_context'?[actor]:name==='upt_is_admin'?role==='admin':null,error:null}),
   from(table){
    assert.equal(table,'admin_billing_profile')
-   let columns,changeset
+   let columns,changeset,active
    const filters=[]
    const q={select(value){columns=value;return q},eq(k,v){filters.push([k,v]);return q},
     update(value){changeset=value;return q},
     insert(value){changeset=value;return q},
     retry(enabled){assert.equal(enabled,false);return q},
-    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);active=signal;return q},
     async maybeSingle(){reads.push({columns,filters});return {data:profile,error:readError}},
-    then(ok,bad){changes.push({columns,filters,changeset});return Promise.resolve({data:writeRows,error:writeError}).then(ok,bad)},
+    then(ok,bad){changes.push({columns,filters,changeset});return Promise.resolve(writeResponse?writeResponse(active):{data:writeRows,error:writeError}).then(ok,bad)},
    }
    return q
   }}
@@ -331,3 +331,119 @@ for(const action of [metadata,lineAction]){
   assert.deepEqual(writes,[])
  })
 }
+
+for(const [action,fields,mode] of [
+ [billing,{version:revision},'office'],
+ [approveBilling,{version:revision,admin_finance_workspace:'admin'},'admin'],
+ [metadata,{document_id:id},'office'],
+ ['components/administration/operational-work-queue.tsx#saveCase',{kind:'logistics',title:'Fixture delivery'},'office'],
+]){
+ test(`Administration ${action.split("#")[1]} stops after a dropped ${mode} permission lookup`,async()=>{
+  const controller=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+  const actor={id,role:mode==='admin'?'admin':'staff',effective_role:mode==='admin'?'admin':'staff',approved:true,account_blocked:false,is_owner:false}
+  const lookups=[],tableReads=[]
+  const accessRpc=mode==='admin'?'upt_is_admin':'upt_my_portal_assignments'
+  let active
+  const db={
+   auth:{getUser:async()=>({data:{user:{id}},error:null})},
+   rpc(name){
+    lookups.push(name)
+    if(name==='upt_current_session_context')return Promise.resolve({data:[actor],error:null})
+    assert.equal(name,accessRpc)
+    const response={data:mode==='admin'?true:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
+    const q={retry(enabled){assert.equal(enabled,false);return q},
+     abortSignal(signal){active=signal;return q},
+     then(resolve,reject){started.resolve();return reply.promise.then(()=>response).then(resolve,reject)},
+    }
+    return q
+   },
+   from(table){tableReads.push(table);throw Error('Unexpected follow-up query')},
+  }
+  const pending=finalAdminDetailsResponse(request(action,fields,controller.signal),db,action)
+  await started.promise
+  controller.abort()
+  const result=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  reply.resolve()
+  await pending
+  assert.ok(active?.aborted)
+  assert.equal(result?.status,503)
+  assert.deepEqual(lookups,['upt_current_session_context',accessRpc])
+  assert.deepEqual(tableReads,[])
+ })
+}
+
+for(const action of [billing,approveBilling]){
+ test(`Billing ${action.split("#")[1]} stops waiting on disconnection and never claims the write was saved`,async()=>{
+  const controller=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+  let signal
+  const fixture=profileFixture({writeResponse(active){signal=active;started.resolve();return reply.promise}})
+  const pending=finalAdminDetailsResponse(request(action,{version:revision,admin_finance_workspace:'admin'},controller.signal),fixture.db,action)
+  await started.promise
+  controller.abort()
+  const result=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  reply.resolve({data:[{singleton:true}],error:null})
+  await pending
+  assert.ok(signal?.aborted)
+  assert.equal(result?.status,409)
+  assert.equal((await result.json()).code,'platform_operation_unknown')
+  assert.equal(fixture.changes.length,1)
+ })
+}
+
+test('Operational approval does not update a case after its submitted-state check disconnects',async()=>{
+ const action='components/administration/operational-work-queue.tsx#saveCase'
+ const controller=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const actor={id,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false}
+ let signal,writes=0
+ const db={
+  auth:{getUser:async()=>({data:{user:{id}},error:null})},
+  rpc:async name=>({data:name==='upt_current_session_context'?[actor]:true,error:null}),
+  from(table){
+   assert.equal(table,'admin_operational_obligations')
+   const q={eq:()=>q,select:()=>q,retry(value){assert.equal(value,false);return q},
+    abortSignal(active){signal=active;return q},update(){writes++;return q},
+    maybeSingle(){started.resolve();return reply.promise},
+   }
+   return q
+  }
+ }
+ const pending=finalAdminDetailsResponse(request(action,{id,kind:'permits',action:'approved',status:'submitted'},controller.signal),db,action)
+ await started.promise
+ controller.abort()
+ const result=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+ reply.resolve({data:{created_by:id},error:null})
+ await pending
+ assert.ok(signal?.aborted)
+ assert.equal(result?.status,503)
+ assert.equal(writes,0)
+})
+
+test('Inventory purchase receipt aborts a disconnected write without repeating it',async()=>{
+ const action='components/administration/inventory-receipts.tsx#receive'
+ const controller=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const actor={id,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false}
+ const writes=[]
+ let signal
+ const db={
+  auth:{getUser:async()=>({data:{user:{id}},error:null})},
+  rpc(name,args){
+   if(name==='upt_current_session_context')return Promise.resolve({data:[actor],error:null})
+   if(name==='upt_is_admin')return Promise.resolve({data:true,error:null})
+   assert.equal(name,'upt_receive_invoice_inventory')
+   writes.push(args)
+   const q={retry(value){assert.equal(value,false);return q},
+    abortSignal(active){signal=active;started.resolve();return reply.promise}}
+   return q
+  }
+ }
+ const pending=finalAdminDetailsResponse(request(action,{request:id,line:id,item:id,quantity:'4'},controller.signal),db,action)
+ await started.promise
+ controller.abort()
+ const result=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+ reply.resolve({data:true,error:null})
+ await pending
+ assert.ok(signal?.aborted)
+ assert.equal(result?.status,409)
+ assert.equal((await result.json()).code,'platform_operation_unknown')
+ assert.deepEqual(writes,[{p_request:id,p_line:id,p_item:id,p_quantity:4}])
+})
