@@ -160,7 +160,7 @@ export async function finalOperationsActionResponse(
       {data:{id?:unknown;tasks?:{event_id?:unknown}}|null;error:unknown}
      if(req.signal.aborted)return failure(503,"action_unavailable")
      if(target.error!==null||target.data?.id!==assignment||!target.data.tasks?.event_id)throw Error("Event task required")
-     if(!await confirmTaskAssignmentRemoval(signal=>platformRpcOnce(client,"upt_remove_task_assignment",{p_assignment:assignment},signal)))
+     if(!await confirmTaskAssignmentRemoval(signal=>platformRpcOnce(client,"upt_remove_task_assignment",{p_assignment:assignment},signal),8000,req.signal))
       throw Error("Task assignment update failed")
     }else{
      const task=uuid(fd.get("task_id")),user=uuid(fd.get("user_id"))

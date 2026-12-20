@@ -344,7 +344,10 @@ test('promotion assignment abort during dependent member checks prevents any ass
  assert.deepEqual(writes,[])
 })
 
-test('leaving the Worker promotion page cancels pending removal and never claims the late result',async()=>{
+for(const [workspace,action,fields] of [
+ ['promotion',adminSource+'removePromotionAssignment',{assignment_id:assignment}],
+ ['event tasks','app/(app)/admin/management/event-tasks/page.tsx#updateAssignment',{operation:'remove',assignment_id:assignment}],
+])test('leaving Worker '+workspace+' cancels pending removal and never claims the late result',async()=>{
  const {db,writes}=administrationFixture()
  const rpc=db.rpc
  const controller=new AbortController()
@@ -360,8 +363,7 @@ test('leaving the Worker promotion page cancels pending removal and never claims
   }
   return result
  }
- const action=adminSource+'removePromotionAssignment'
- const pending=finalOperationsActionResponse(request(action,{assignment_id:assignment},controller.signal),db,action)
+ const pending=finalOperationsActionResponse(request(action,fields,controller.signal),db,action)
  await started
  controller.abort()
  try{

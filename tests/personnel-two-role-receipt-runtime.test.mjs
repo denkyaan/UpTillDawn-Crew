@@ -126,3 +126,27 @@ test('Original role save reports confirmed business refusals without changing th
   assert.deepEqual(f.redirects,[])
  }
 })
+
+test('the Original personnel form distinguishes an omitted second role from an unavailable or overlapping choice',async t=>{
+ const clear=fixture(t,{data:{roleOne:'staff',roleTwo:null}})
+ await assert.rejects(savePersonnelRoleSlot(stateInit,form({role_two:null,save_slot:'2'})),/fixture redirect/)
+ assert.equal(clear.calls[0][1].p_role_two,null)
+ for(const [fields,error] of [
+  [{role_two:'retired promotion tier'},/Ongeldige rolkeuze/],
+  [{role_one:'responsible_lead',role_two:'staff'},/niet toegestaan/],
+  [{role_one:'left_hand',role_two:'administration'},/niet toegestaan/],
+ ]){
+  const pending=fixture(t)
+  assert.match((await savePersonnelRoleSlot(stateInit,form(fields))).error,error)
+  assert.deepEqual(pending.calls,[])
+  assert.deepEqual(pending.redirects,[])
+ }
+})
+
+test('a standard personnel colleague sees that role editing belongs to an administrator and retains the current view',async t=>{
+ const f=fixture(t,{actor:{realIsAdmin:false,isAdmin:false,approved:true,account_blocked:false}})
+ assert.deepEqual(await savePersonnelRoleSlot(stateInit,form()),{error:'Je hebt geen toestemming om rollen te wijzigen.'})
+ assert.deepEqual(f.calls,[])
+ assert.deepEqual(f.paths,[])
+ assert.deepEqual(f.redirects,[])
+})

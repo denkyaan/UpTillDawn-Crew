@@ -424,3 +424,76 @@ test('cashier sends only ordinary sorted product selections and never interprets
   assert.deepEqual(commands[2].p_tiles,[merch.tiles[1],merch.tiles[0]])
  })
 })
+
+test('Worker catalogue keeps ordinary sold-out tiles, explicit cup rules and station-specific menus consistent',async()=>{
+ const bar={...scope,station:'bar'}
+ const merch={...scope,station:'merch'}
+ const soft={id:id(70),name:'Fixture cola',color:'#aabbcc',menu:'softs',price:2,available:0,hasPhoto:false}
+ const merchItem={id:id(71),name:'Fixture hoodie',color:null,menu:'hoodies',price:2500,available:3,hasPhoto:true}
+ const cup={revision:3,unitHalfUnits:3}
+ const validBar={...bar,tariff:{allowHalf:true,vouchersPerStrip:5,ecoCup:cup},tiles:[soft]}
+ const validMerch={...merch,tariff:null,tiles:[merchItem]}
+ const commands=[]
+ let reply
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  commands.push(args)
+  assert.equal(args.p_command,'catalogue','catalogue recovery must not submit or reprice a checkout')
+  return reply
+ }},async({call})=>{
+  for(const [desk,value,status] of [
+   [bar,validBar,200], [bar,{...validBar,tariff:{allowHalf:false,vouchersPerStrip:5}},200],
+   [bar,{...validBar,tariff:{...validBar.tariff,allowHalf:false}},503],
+   [bar,{...validBar,tariff:{...validBar.tariff,allowHalf:false,ecoCup:{...cup,unitHalfUnits:4}}},200],
+   [bar,{...validBar,tariff:{...validBar.tariff,ecoCup:{...cup,revision:0}}},503],
+   [bar,{...validBar,tiles:[{...soft,menu:'hoodies'}]},503],
+   [bar,{...validBar,tiles:[{...soft,available:-1}]},503],
+   [bar,{...validBar,tiles:[{...soft,color:'#abc'}]},503],
+   [bar,{...validBar,tiles:[{...soft,hasPhoto:'true'}]},503],
+   [bar,{...validBar,tiles:[soft,soft]},503],
+   [bar,{...validBar,tiles:[]},200],
+   [merch,validMerch,200], [merch,{...validMerch,tariff:validBar.tariff},503],
+   [merch,{...validMerch,tiles:[{...merchItem,menu:'softs'}]},503],
+   [merch,{...validMerch,tiles:Array.from({length:101},(_,i)=>({...merchItem,id:id(i+200)}))},503],
+   [merch,{...validMerch,tiles:Array.from({length:100},(_,i)=>({...merchItem,id:id(i+200)}))},200],
+  ]){
+   reply=value
+   const response=await call('catalogue?'+new URLSearchParams(desk))
+   assert.equal(response.status,status,JSON.stringify([desk.station,value.tariff,value.tiles.length]))
+   const data=await response.json()
+   if(status!==200){assert.deepEqual(data,{status:'unavailable'});continue}
+   const normalized={...value,tiles:value.tiles.map(item=>{
+    if(item.hasPhoto===false){const {hasPhoto,...tile}=item;return tile}
+    return item
+   })}
+   assert.deepEqual(data,normalized)
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+  }
+ })
+ assert.deepEqual(commands.map(x=>x.p_station),[...Array(11).fill('bar'),...Array(5).fill('merch')])
+})
+
+test('Worker token catalogue stays unavailable until a selectable amount can purchase whole paper vouchers',async()=>{
+ const base={...scope,tiles:[],tariff:{voucherCents:200,minimumCents:1000,vouchersPerStrip:5,revision:2,amounts:[200,500,1000,2000,5000]}}
+ let reply
+ const calls=[]
+ await withSignedStaffWorker({actor:staff.id,operational:true,lookupIdentity:()=>[staff],replayRpc(args){
+  calls.push(args.p_command)
+  return reply
+ }},async({call})=>{
+  for(const tariff of [
+   {...base.tariff,revision:0},{...base.tariff,amounts:[500,500]},
+   {...base.tariff,amounts:[100],minimumCents:100000},
+   {...base.tariff,amounts:[499999],minimumCents:499999,voucherCents:500000},
+  ]){
+   reply={...base,tariff}
+   const response=await call('catalogue?'+new URLSearchParams(scope))
+   assert.equal(response.status,503,JSON.stringify(tariff))
+   assert.deepEqual(await response.json(),{status:'unavailable'})
+  }
+  reply=base
+  const corrected=await call('catalogue?'+new URLSearchParams(scope))
+  assert.equal(corrected.status,200)
+  assert.deepEqual(await corrected.json(),base)
+ })
+ assert.deepEqual(calls,Array(5).fill('catalogue'))
+})

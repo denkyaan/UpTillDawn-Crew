@@ -32,7 +32,7 @@ function fixture(t,opts={}){
    log.push(['rpc',name])
    if(name==='upt_is_admin'||name==='upt_is_approved')return Promise.resolve(opts.gate??good)
    if(name==='upt_visible_operational_profiles'){
-    const query={select:()=>query,eq:()=>query,maybeSingle:async()=>({data:{id:opts.profileId??target,profile_photo_url:'fixture-photo'},error:null})}
+    const query={select:()=>query,eq:()=>query,maybeSingle:async()=>({data:{id:opts.profileId??target,profile_photo_url:Object.hasOwn(opts,'photo')?opts.photo:'fixture-photo'},error:null})}
     return query
    }
    if(name==='upt_complete_event_onboarding_step'){
@@ -51,7 +51,7 @@ function fixture(t,opts={}){
    }
    if(name==='upt_admin_set_account'&&args.p_role==='__delete__')return Promise.resolve(opts.deletion??{data:null,error:null})
    if(name==='upt_admin_set_account'){
-    assert.deepEqual(args,{p_user:target,p_approved:true,p_role:'staff'})
+    assert.deepEqual(args,{p_user:opts.roleTarget??target,p_approved:true,p_role:opts.selectedRole??'staff'})
     const reply=Object.hasOwn(opts,'role')?opts.role:{data:null,error:null}
     return {retry(value){assert.equal(value,false);return this},abortSignal(signal){
      assert.ok(signal instanceof AbortSignal)
@@ -63,8 +63,8 @@ function fixture(t,opts={}){
    }
    return Promise.resolve({data:null,error:null})
   },
-  from(table){log.push(['lookup',table]);return {select:()=>({eq:async()=>({data:opts.missingAttachments?null:[{storage_path:'fixture-item'}],error:null})})}},
-  storage:{from(bucket){return {remove:async()=>{log.push(['remove',bucket]);return {error:null}}}}},
+  from(table){log.push(['lookup',table]);return {select:()=>({eq:async()=>({data:opts.missingAttachments?null:opts.emptyAttachments?[]:[{storage_path:'fixture-item'}],error:null})})}},
+  storage:{from(bucket){return {remove:async()=>{log.push(['remove',bucket]);return {error:opts.cleanupBucket===bucket?{message:'Fixture cleanup outage'}:null}}}}},
  }}
  t.after(()=>delete globalThis[key])
  return log
@@ -166,4 +166,54 @@ test('the legacy role action bounds a stalled confirmation and never refreshes a
   await new Promise(resolve=>setImmediate(resolve))
   assert.deepEqual(log,[['rpc','upt_is_admin'],['rpc','upt_admin_set_account']])
  }finally{release.resolve({data:null,error:null});t.mock.timers.reset()}
+})
+
+test('original staff role save uses the explicit default and distinguishes a definite business rejection',async t=>{
+ const make=(user,role)=>{
+  const form=new FormData()
+  form.set('user_id',user)
+  if(role)form.set('role',role)
+  return form
+ }
+ const omitted=fixture(t)
+ await setPersonnelRole(make(target))
+ assert.deepEqual(omitted.filter(row=>row[0]==='rpc'),[['rpc','upt_is_admin'],['rpc','upt_admin_set_account']])
+ const declined=fixture(t,{selectedRole:'responsible_lead',role:{data:null,error:{code:'P0001'}}})
+ await assert.rejects(setPersonnelRole(make(target,'responsible_lead')),/Rolwijziging niet uitgevoerd/)
+ assert.deepEqual(declined,[['rpc','upt_is_admin'],['rpc','upt_admin_set_account']])
+ const ownRoleUnchanged=fixture(t,{roleTarget:actor,selectedRole:'admin'})
+ await setPersonnelRole(make(actor,'admin'))
+ assert.equal(ownRoleUnchanged.filter(row=>row[1]==='upt_admin_set_account').length,1)
+ const demotion=fixture(t)
+ await assert.rejects(setPersonnelRole(make(actor,'staff')),/eigen beheerderstoegang/)
+ assert.deepEqual(demotion,[['rpc','upt_is_admin']])
+})
+
+test('original personnel account cleanup surfaces remaining assets without assuming the account write failed',async t=>{
+ const none=fixture(t,{photo:null,emptyAttachments:true})
+ await deletePersonnel(fd)
+ assert.equal(none.filter(row=>row[1]==='upt_admin_set_account').length,1)
+ assert.equal(none.some(([kind])=>kind==='remove'),false)
+ assert.ok(none.some(([kind,route])=>kind==='refresh'&&route==='/personnel'))
+ for(const [cleanupBucket,message,attempted] of [
+  ['work-media','Account verwijderd; werkbestanden niet opgeruimd.',['work-media']],
+  ['profile-photos','Account verwijderd; profielfoto niet opgeruimd.',['work-media','profile-photos']],
+ ]){
+  const f=fixture(t,{cleanupBucket})
+  await assert.rejects(deletePersonnel(fd),{message})
+  assert.equal(f.filter(row=>row[1]==='upt_admin_set_account').length,1)
+  assert.deepEqual(f.filter(row=>row[0]==='remove').map(([,bucket])=>bucket),attempted)
+  assert.equal(f.some(row=>row[0]==='refresh'),false)
+ }
+})
+
+test('original personnel keeps the administrator’s current account unchanged on accidental block or remove',async t=>{
+ const own=new FormData()
+ own.set('user_id',actor)
+ own.set('blocked','true')
+ for(const [handler,phrase] of [[deletePersonnel,/eigen account niet verwijderen/],[setPersonnelBlock,/eigen account niet blokkeren/]]){
+  const called=fixture(t)
+  await assert.rejects(handler(own),phrase)
+  assert.deepEqual(called,[['rpc','upt_is_admin']])
+ }
 })
