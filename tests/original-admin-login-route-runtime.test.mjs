@@ -19,10 +19,10 @@ const {POST}=await import(source).finally(()=>hook.deregister())
 
 const origin='https://crew.fixture.invalid'
 async function attempt({input={email:'  Fixture@Example.invalid ',password:'isolated-fixture'},
- headers={},auth=true,authError=false,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,crash=false,multipart=false,cookieHydration=false,body:providedBody,signal,holdAt,hold,logoutResponse}={}){
+ headers={},auth=true,authError=false,owner=false,role='admin',approved=true,roleMode='admin',auditError,auditResponse,notifyError,notificationLogUnavailable=false,crash=false,multipart=false,cookieHydration=false,body:providedBody,signal,holdAt,hold,logoutResponse}={}){
  const previousInfo=console.info,previousError=console.error
  const errors=[]
- console.info=()=>{};console.error=(...args)=>errors.push(args)
+ console.info=(label)=>{if(notificationLogUnavailable&&label==='[admin-login] security notification timing')throw Error('fixture telemetry sink failed')};console.error=(...args)=>errors.push(args)
  const calls=[]
  globalThis.adminLoginFixture={
   createClient(cookies){
@@ -120,6 +120,14 @@ test('Original admin login records a rejected success audit without exposing the
  assert.deepEqual(r.errors,[['[admin-login] success audit rejected']])
  assert.equal(r.calls.filter(([key])=>key==='upt_admin_login_success').length,1)
  assert.deepEqual(r.calls.at(-1),['notice','success','login_success'])
+})
+
+test('an optional security-notification log outage does not block a verified Admin login',async()=>{
+ const r=await attempt({notificationLogUnavailable:true})
+ assert.equal(r.location.pathname,'/admin')
+ assert.equal(r.cookie.value,'fixture-session')
+ assert.deepEqual(r.calls.filter(([key])=>key==='notice'),[['notice','success','login_success']])
+ assert.deepEqual(r.errors,[['[admin-login] success notification failed']])
 })
 
 test('Original admin requests with bad credentials, wrong portal or unconfirmed role stay at login',async()=>{

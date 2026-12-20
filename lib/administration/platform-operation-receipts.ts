@@ -60,8 +60,8 @@ export async function knowledgeArticleEvent(
  let result:{data:unknown;error:unknown}
  try{result=await withRequestDeadline(3500,deadline=>read(workplace,deadline),signal)}
  catch{throw new PlatformOperationFailure('rejected',true)}
- const row=result.data as {id?:unknown;event_id?:unknown}|null
- if(result.error||typeof row?.id!=='string'||row.id.toLowerCase()!==workplace.toLowerCase()||
+ const row=result?.data as {id?:unknown;event_id?:unknown}|null
+ if(result?.error!==null||typeof row?.id!=='string'||row.id.toLowerCase()!==workplace.toLowerCase()||
   typeof row.event_id!=='string'||!identifier.test(row.event_id)||(event&&event.toLowerCase()!==row.event_id.toLowerCase()))
   throw new PlatformOperationFailure('rejected',true)
  return row.event_id
@@ -110,7 +110,8 @@ export async function platformOperationReceipt(
  try{result=await withRequestDeadline(timeout,write,parent)}
  catch{throw new PlatformOperationFailure('unknown')}
  if(result?.error===null&&valid(rpc,result.data,event))return result.data
- if(['P0001','22023','23503','23514','42501'].includes(String((result?.error as {code?:unknown}|null)?.code)))
+ const code=(result?.error as {code?:unknown}|null)?.code
+ if(typeof code==='string'&&['P0001','22023','23503','23514','42501'].includes(code))
   throw new PlatformOperationFailure('rejected',settingsOps.has(rpc))
  throw new PlatformOperationFailure('unknown')
 }
@@ -141,7 +142,8 @@ export async function confirmPlatformRow(
  catch{throw new PlatformOperationFailure('unknown')}
  const row=result?.data
  if(result?.error===null&&row&&typeof row==='object'&&!Array.isArray(row)&&'id' in row&&row.id===id)return id
- if(['22023','23502','23503','23505','23514','42501'].includes(String((result?.error as {code?:unknown}|null)?.code)))
+ const code=(result?.error as {code?:unknown}|null)?.code
+ if(typeof code==='string'&&['22023','23502','23503','23505','23514','42501'].includes(code))
   throw new PlatformOperationFailure('rejected',true)
  throw new PlatformOperationFailure('unknown')
 }

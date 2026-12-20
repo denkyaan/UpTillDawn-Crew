@@ -80,7 +80,7 @@ test('original report rejects unknown shape or a different event, and nothing re
   [ok({...overview,incidents:undefined}),'unknown'],[ok({...overview,estimatedStaffCostCents:2**53}),'unknown'],
   [ok({...overview,netWorkedMinutes:89}),'unknown'],[ok({...overview,varianceMinutes:150}),'unknown'],
   [ok({...overview,costEstimateOnly:false}),'unknown'],
-  [Error('interrupted response'),'unknown'],[{error:{code:'P0001',message:'fixture private error'}},'rejected']]){
+  [Error('interrupted response'),'unknown'],[{error:{code:{toString:null}}},'unknown'],[{error:{code:'P0001',message:'fixture private error'}},'rejected']]){
   const f=fixture(t,value)
   assert.deepEqual(await generateEventReport(form()),{code:'platform_operation_'+code})
   assert.equal(f.writes.length,1)
@@ -191,6 +191,8 @@ test('knowledge articles with a selected workplace use its confirmed event',asyn
   ['',ok({id:proposal,event_id:event}),event],
   [other,ok({id:proposal,event_id:event}),null],
   [event,ok(null),null],
+  [event,null,null],
+  [event,{data:{id:proposal,event_id:event}},null],
   [event,ok({id:other,event_id:event}),null],
   [event,{data:null,error:{message:'unavailable'}},null],
  ]){

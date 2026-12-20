@@ -73,3 +73,10 @@ test('unconfirmed and unauthorized original Platform QR requests do not refresh 
  assert.deepEqual(denied.writes,[])
  assert.deepEqual(denied.reads,[])
 })
+
+test('a malformed QR write error stays unconfirmed and never retries or refreshes',async t=>{
+ const f=fixture(t,{receipt:{error:{code:{toString:null}}}})
+ assert.deepEqual(await createQrResource(data('')),{code:'qr_registration_unknown'})
+ assert.equal(f.writes.length,1)
+ assert.deepEqual(f.revalidated,[])
+})

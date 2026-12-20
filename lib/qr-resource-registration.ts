@@ -94,7 +94,8 @@ export async function registerOperationalQr(
  },signal),parent)}
  catch{throw new QrRegistrationFailure('unknown')}
  if(result?.error===null&&typeof result.data==='string'&&/^[a-f0-9]{20}$/.test(result.data))return result.data
- if(['P0001','22023','23503','23514','42501'].includes(String((result?.error as {code?:unknown}|null)?.code)))
+ const code=(result?.error as {code?:unknown}|null)?.code
+ if(typeof code==='string'&&['P0001','22023','23503','23514','42501'].includes(code))
   throw new QrRegistrationFailure('rejected')
  throw new QrRegistrationFailure('unknown')
 }

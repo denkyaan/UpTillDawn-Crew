@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import app from '../src/api/worker.ts'
+import {encode as encodeWire} from '../../lib/migration/wire.ts'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 
 const dbOrigin=new URL(MAIN_QA_DATABASE).origin
@@ -24,6 +25,7 @@ function fixture(t,answer){
   assert.equal(url.origin,dbOrigin,'No provider or real tenant may be contacted')
   assert.equal(req.headers.get('authorization'),'Bearer '+token)
   const name=url.pathname.split('/').at(-1)
+  if(url.pathname==='/auth/v1/user')return Response.json({id:user,app_metadata:{},user_metadata:{}})
   const args=await req.json()
   requests.push([name,args])
   if(name==='upt_current_session_context')return Response.json([{id:user,role:'admin',effective_role:'admin',
@@ -82,4 +84,73 @@ test('entrance QR distinguishes unavailable configuration from admission and sto
  assert.equal(notReady.status,503)
  assert.deepEqual(await notReady.json(),{ok:false,code:'not_configured'})
  assert.deepEqual(calls.map(([name])=>name),['upt_current_session_context','upt_weeztix_scan_secrets'])
+})
+
+
+test('the signed guestlist edit and remove routes distinguish a void confirmation from an unrelated receipt',async t=>{
+ const entry='e5ed990d-215f-40c3-85b2-045403efc4b4'
+ let malformed=false
+ const calls=fixture(t,(name,args)=>{
+  assert.ok(['upt_guestlist_update_entry','upt_guestlist_remove_entry'].includes(name))
+  assert.equal(args.p_entry,entry)
+  if(name==='upt_guestlist_update_entry')assert.deepEqual(args,{p_entry:entry,p_name:'Example guest',p_entry_type:'guest',p_spots:3,p_notes:'Fixture only'})
+  return malformed?Response.json({saved:true}):new Response(null,{status:204})
+ })
+ for(const [operation,fields] of [['update',{name:'Example guest',entry_type:'guest',spots:'3',notes:'Fixture only'}],['remove',{}]]){
+  const action='lib/actions/guestlist.ts#'+operation+'GuestlistEntry'
+  for(const unexpected of [false,true]){
+   malformed=unexpected
+   const body=new FormData(),values=new FormData()
+   values.set('entry_id',entry)
+   for(const [key,value] of Object.entries(fields))values.set(key,value)
+   body.set('_id',action)
+   body.set('_args',JSON.stringify(encodeWire([values],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin',Cookie:cookie,'X-UpTillDawn-Action-Hint':action,'Accept-Language':'nl'},body}),{},env)
+   assert.equal(res.headers.get('location'),null)
+   if(!unexpected){
+    assert.equal(res.status,200)
+    assert.deepEqual(await res.json(),{value:['undefined'],refresh:true})
+   }else{
+    assert.equal(res.status,409)
+    const result=await res.json()
+    assert.equal(result.code,'guestlist_change_unconfirmed')
+    assert.match(result.error,/Controleer eerst de gastenlijst/)
+    assert.equal(result.refresh,undefined)
+   }
+  }
+ }
+ assert.deepEqual(calls.map(([name])=>name).filter(name=>name.startsWith('upt_guestlist_')),[
+  'upt_guestlist_update_entry','upt_guestlist_update_entry','upt_guestlist_remove_entry','upt_guestlist_remove_entry'
+ ])
+})
+
+test('the routed Platform QR action preserves an unconfirmed database reply without redirect or replay',async t=>{
+ let invalid=false
+ const calls=fixture(t,(name,args)=>{
+  assert.equal(name,'upt_create_qr_resource')
+  assert.deepEqual(args,{p_event:null,p_workplace:null,p_resource_type:'inventory',
+   p_resource_id:null,p_title:'Fixture supplies',p_route:'/inventory'})
+  return invalid?Response.json({code:{toString:null}},{status:500}):Response.json('a'.repeat(20))
+ })
+ const action='lib/actions/platform.ts#createQrResource'
+ for(const wrong of [false,true]){
+  invalid=wrong
+  const body=new FormData(),values=new FormData()
+  for(const [k,v] of Object.entries({resource_type:'inventory',title:'Fixture supplies',route:'/inventory'}))values.set(k,v)
+  body.set('_id',action)
+  body.set('_args',JSON.stringify(encodeWire([values],body)))
+  const reply=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin',Cookie:cookie,'X-UpTillDawn-Action-Hint':action,'Accept-Language':'nl'},body}),{},env)
+  assert.equal(reply.headers.get('location'),null)
+  assert.equal(reply.status,wrong?409:200)
+  const result=await reply.json()
+  if(wrong){
+   assert.equal(result.code,'qr_registration_unknown')
+   assert.equal(result.refresh,undefined)
+  }else{
+   assert.equal(result.refresh,true)
+  }
+ }
+ assert.equal(calls.filter(([name])=>name==='upt_create_qr_resource').length,2)
 })
