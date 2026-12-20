@@ -259,6 +259,11 @@ async function routeEstimate(key:string,from:{latitude:number;longitude:number},
  if(!estimate)throw Error("No valid route estimate")
  return estimate
 }
+type DriverShiftReply={
+ data:{id:string;event_id:string;workplace_id:string;user_id:string;status?:string;
+  workplaces?:{name?:string};events?:{address?:unknown;latitude?:unknown;longitude?:unknown}}|null
+ error:unknown
+}
 class DriverTripUnconfirmed extends Error{}
 async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>),signal:AbortSignal){
  if(!await withRequestDeadline(3500,()=>approvedAdmin(db,a),signal))throw Error("Admin privilege required")
@@ -271,7 +276,7 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  const guestId=guest?uuid(guest):null
  const localTime=String(fd.get("scheduled_at")||"")
  const scheduled=parseBrusselsRosterTime(localTime)
- const {data:shift,error}=await withRequestDeadline(3500,deadline=>requestQueryOnce(db.from("shifts")
+ const {data:shift,error}=await withRequestDeadline(3500,deadline=>requestQueryOnce<DriverShiftReply>(db.from("shifts")
   .select("id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)")
   .eq("id",shiftId).single(),deadline),signal)
  if(error!==null||!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==="cancelled"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
