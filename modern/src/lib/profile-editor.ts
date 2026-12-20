@@ -5,6 +5,12 @@ import {validateProfileInput,validPhotoSignature,type ProfileInput} from "../sha
 
 export type WorkplaceOption={id:string;name:string}
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+function workplaceOption(row:unknown):WorkplaceOption|null{
+ if(!row||typeof row!=="object"||!("id" in row)||!("name" in row)||
+    typeof row.id!=="string"||!UUID.test(row.id)||typeof row.name!=="string")return null
+ const name=row.name.trim()
+ return name?{id:row.id.toLowerCase(),name}:null
+}
 export async function ownWorkplacePreferences(signal:AbortSignal):Promise<{preferred:string|null;options:WorkplaceOption[]}>{
  // Access to options and the existing choice is enforced by the server.
  // Only load after opening the profile editor (never on every navigation).
@@ -18,21 +24,34 @@ export async function ownWorkplacePreferences(signal:AbortSignal):Promise<{prefe
  const filtered:WorkplaceOption[]=[]
  const seen=new Set<string>()
  for(const row of options.slice(0,200)){
-  if(!row||typeof row!=="object"||typeof row.id!=="string"||!UUID.test(row.id)||typeof row.name!=="string")continue
-  const id=row.id.toLowerCase(),name=row.name.trim()
-  if(!name||seen.has(id))continue
-  seen.add(id)
-  filtered.push({id,name})
+  const option=workplaceOption(row)
+  if(!option||seen.has(option.id))continue
+  seen.add(option.id)
+  filtered.push(option)
+ }
+ const preferredId=typeof pref==="string"?pref.toLowerCase():null
+ if(preferredId&&!seen.has(preferredId)){
+  // The options response is ordered for display, not by the user's current choice.
+  // Reserve one display slot for a confirmed saved choice beyond the first 200.
+  for(let i=200;i<options.length;i++){
+   const option=workplaceOption(options[i])
+   if(option?.id!==preferredId)continue
+   if(filtered.length===200)filtered.pop()
+   filtered.push(option)
+   seen.add(preferredId)
+   break
+  }
  }
  if(options.length>0&&filtered.length===0)throw new Error("workplace_preference_unavailable")
- const preferred=typeof pref==="string"&&seen.has(pref.toLowerCase())?pref.toLowerCase():null
+ const preferred=preferredId&&seen.has(preferredId)?preferredId:null
  return {preferred,options:filtered}
 }
 export async function signedOwnPhoto(path:string):Promise<string|null>{
  if(!path)return null
  const {data,error}=await withRequestDeadline(5000,()=>supabase().storage.from("profile-photos").createSignedUrl(path,180))
  const url=data?.signedUrl
- return error===null&&typeof url==="string"&&/^https?:\/\//i.test(url)?url:null
+ if(error!==null||typeof url!=="string"||!/^https?:\/\//i.test(url))return null
+ try{return new URL(url).hostname?url:null}catch{return null}
 }
 export type SaveOwnProfileInput=Omit<ProfileInput,"hasPhoto">&{preferredOptions:readonly WorkplaceOption[]}
 export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:File|null,hasExistingPhoto:boolean){

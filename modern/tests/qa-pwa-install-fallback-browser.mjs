@@ -12,7 +12,6 @@ const stubs={
  '@/lib/supabase/crew-client':'export const createClient=()=>({auth:{updateUser:async x=>{window.proof.updates.push(x);return {error:null}}}})',
  '@/lib/providers':'export const useAuth=()=>({loading:false,user:{user_metadata:{}}})',
  '@/lib/push-client':'export const isInstalledPwa=()=>false',
- '@/lib/locale-preferences':'export const parseUiLocale=value=>value;export const LANGUAGE_APPLIED_EVENT="fixture-language"',
 }
 const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWorkingDir:root,write:false,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
@@ -26,7 +25,7 @@ const {outputFiles}=await build({...evidencePlan.buildOptions,bundle:true,absWor
  define:{'process.env.NODE_ENV':'"production"'},
  plugins:[{name:'fixture-local-install',setup(plugin){
   plugin.onResolve({filter:/.*/},({path})=>Object.hasOwn(stubs,path)?{path,namespace:'fixture'}:undefined)
-  plugin.onResolve({filter:/^@\/lib\/pwa-install-prompt$/},()=>({path:resolve(root,'lib/pwa-install-prompt.ts')}))
+  plugin.onResolve({filter:/^@\/lib\/(pwa-install-prompt|locale-preferences)$/},({path})=>({path:resolve(root,path.slice(2)+'.ts')}))
   plugin.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:stubs[path]}))
  }}],
 })
@@ -40,7 +39,8 @@ const copy={
  de:['ALS APP HINZUFÜGEN',/Öffnen Sie das Browsermenü/,/verlangt Apple eine manuelle Bestätigung/,'VERSTANDEN'],
 }
 async function run(lang,mode){
- const ios=mode==='choice-error'||mode==='choice-stall'
+ const localeOnly=mode.startsWith('late-mount')
+ const ios=mode==='choice-error'||mode==='choice-stall'||mode==='late-mount-mobile'
  const ctx=await browser.newContext({locale:lang,viewport:ios?{width:390,height:844}:{width:1280,height:800},
   ...(ios?{isMobile:true,hasTouch:true,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'}:{})})
  try{
@@ -51,7 +51,7 @@ async function run(lang,mode){
    if(target.origin!==url)return r.abort()
    return r.fulfill(target.pathname==='/bundle.js'
     ?{contentType:'text/javascript; charset=utf-8',body:Buffer.from(bundle.contents)}
-    :{contentType:'text/html; charset=utf-8',body:'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script>'})
+    :{contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="'+(localeOnly?lang:'nl')+'"><meta name="viewport" content="width=device-width, initial-scale=1"><main></main><script src="/bundle.js"></script>'})
   })
   await page.addInitScript(mode=>{
    if(mode!=='storage-resume'||!sessionStorage.getItem('seeded-install')){
@@ -64,6 +64,17 @@ async function run(lang,mode){
   await page.goto(url)
   const dialog=page.getByRole('dialog')
   await dialog.waitFor()
+  if(localeOnly){
+   await dialog.getByRole('button',{name:copy[lang][0],exact:true}).waitFor({timeout:1500})
+   await page.evaluate(()=>{
+    document.documentElement.lang='nl'
+    window.dispatchEvent(new CustomEvent('uptilldawn-language-applied',{detail:'nl'}))
+   })
+   await dialog.getByRole('button',{name:copy.nl[0],exact:true}).waitFor()
+   assert.equal(await page.evaluate(()=>window.proof.calls),0)
+   await evidence?.finish(page)
+   return
+  }
   if(mode==='storage-resume'){
    await page.evaluate(()=>{
     const original={set:Storage.prototype.setItem,remove:Storage.prototype.removeItem}
@@ -92,7 +103,8 @@ async function run(lang,mode){
    return
   }
   await page.evaluate(({lang,mode})=>{
-   window.dispatchEvent(new CustomEvent('fixture-language',{detail:lang}))
+   document.documentElement.lang=lang
+   window.dispatchEvent(new CustomEvent('uptilldawn-language-applied',{detail:lang}))
    const e=new Event('beforeinstallprompt',{cancelable:true})
    e.prompt=async()=>{
     window.proof.calls++
@@ -141,6 +153,8 @@ async function run(lang,mode){
  }finally{await ctx.close()}
 }
 try{
+ for(const lang of Object.keys(copy))for(const mode of ['late-mount','late-mount-mobile'])await run(lang,mode)
+ if(process.env.UPT_PWA_LATE_MOUNT_ONLY!=='1'){
  for(const lang of Object.keys(copy)){
   await run(lang,'prompt-error')
   await run(lang,'choice-error')
@@ -151,6 +165,7 @@ try{
  await run('en','dismiss')
  await run('en','dismiss-while-pending')
  await run('en','storage-resume')
+ }
  evidence?.write()
- console.log('PASS: 20 local install scenarios; rejected and stalled native prompts recover in NL/EN/FR/DE')
+ console.log('PASS: '+(process.env.UPT_PWA_LATE_MOUNT_ONLY==='1'?8:28)+' local install scenarios across NL/EN/FR/DE')
 }finally{await browser.close()}

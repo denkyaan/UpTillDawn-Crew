@@ -208,7 +208,7 @@ test('Event templates capture exact selected sections and synchronize only a con
 async function runNativeCatalog(selected,input,db){
  const body=new FormData()
  body.set('_id',selected)
- body.set('_args',JSON.stringify(encode([fields(input)],body)))
+ body.set('_args',JSON.stringify(encode([input instanceof FormData?input:fields(input)],body)))
  const request=new Request('https://fixture.invalid/api/migration/actions',{method:'POST',
   headers:{origin:'https://fixture.invalid','accept-language':'en'},body})
  const response=await nativeCatalogActionResponse(request,db,selected)
@@ -414,5 +414,40 @@ test('Original and native event templates retain the draft when the editor submi
   assert.equal(payload.refresh,true)
   assert.deepEqual(decode(payload.value,new FormData()),{saved:true})
   assert.equal(fresh.sends.length,operation==='captureEventTemplate'?1:2)
+ }
+})
+
+test('native catalog editor never saves stale competing workplace or inventory controls and accepts the corrected draft',async()=>{
+ const workplace=id(85),item=id(86)
+ for(const [operation,draft,stale,expectedRpc] of [
+  ['createCatalogWorkplace',{name:'Stage',minimum_staff:'1',target_staff:'2',maximum_staff:'3'},
+   {name:'Previous plan',target_staff:'3',maximum_staff:'4'},'upt_create_workplace_catalog'],
+  ['updateCatalogWorkplace',{workplace_id:workplace,name:'Stage',minimum_staff:'1',target_staff:'2',is_active:'on'},
+   {workplace_id:item,is_active:'off',sort_order:'5'},'upt_update_workplace_catalog'],
+  ['createCatalogItem',{workplace_id:workplace,name:'Radio',quantity:'2',category:'Equipment'},
+   {workplace_id:item,quantity:'4',category:'Spare'},'upt_create_workplace_catalog_item'],
+  ['updateCatalogItem',{item_id:item,name:'Radio',quantity:'2',is_active:'on'},
+   {item_id:workplace,quantity:'4',is_active:'off'},'upt_update_workplace_catalog_item'],
+ ]){
+  const selected='lib/actions/workplace-catalog.ts#'+operation
+  const corrected=fields({...draft,sort_order:'0'})
+  const receipt=operation.startsWith('create')?ok(item):ok(null)
+  for(const [key,value] of Object.entries(stale)){
+   const submitted=fields({...draft,sort_order:'0'})
+   submitted.append(key,value)
+   const f=fixture({receipt})
+   f.db.from=()=>assert.fail('an ambiguous draft must not enumerate future events')
+   const [response,body]=await runNativeCatalog(selected,submitted,f.db)
+   assert.equal(response.status,422,operation+' '+key)
+   assert.deepEqual(body,{code:'action_failed',error:'De actie kon niet worden uitgevoerd. Probeer opnieuw.'})
+   assert.equal(submitted.getAll(key).length,2)
+   assert.deepEqual(f.sends,[])
+  }
+  const fresh=fixture({receipt})
+  fresh.db.from=()=>({select:()=>({neq:()=>({gte:()=>Promise.resolve({...ok([]),count:0})})})})
+  const [response,body]=await runNativeCatalog(selected,corrected,fresh.db)
+  assert.equal(response.status,200)
+  assert.equal(body.refresh,true)
+  assert.deepEqual(fresh.sends.map(([rpc])=>rpc),[expectedRpc])
  }
 })

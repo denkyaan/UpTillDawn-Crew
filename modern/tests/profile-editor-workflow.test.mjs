@@ -384,10 +384,38 @@ test('Worker profile preview requires an explicit signed URL instead of an incom
  for(const photo of [
   {data:{signedUrl:'https://fixture.invalid/photo'}},
   {data:{signedUrl:2},error:null},{data:{signedUrl:'not ready'},error:null},
+  {data:{signedUrl:'https://'},error:null},{data:{signedUrl:'http://'},error:null},
  ]){
   x.state.photo=photo
   assert.equal(await profile.signedOwnPhoto(path),null)
  }
- x.state.photo={data:{signedUrl:'https://fixture.invalid/photo'},error:null}
- assert.equal(await profile.signedOwnPhoto(path),'https://fixture.invalid/photo')
+ for(const signedUrl of ['https://fixture.invalid/photo','http://localhost:3000/photo?token=fixture-only']){
+  x.state.photo={data:{signedUrl},error:null}
+  assert.equal(await profile.signedOwnPhoto(path),signedUrl)
+ }
+})
+
+test('a saved active workplace remains selected even beyond the profile display limit',async t=>{
+ const x=setup(t)
+ const selected='a0000000-0000-4000-8000-000000000abc'
+ const options=Array.from({length:200},(_,i)=>({id:'10000000-0000-4000-8000-'+String(i+10).padStart(12,'0'),name:'Fixture '+i}))
+ const first=options[0]
+ const selectedOption={id:selected,name:'Backstage'}
+ const loads=()=>profile.ownWorkplacePreferences(new AbortController().signal)
+ for(const [pref,tail,expected] of [
+  [selected.toUpperCase(),[{id:selected.toUpperCase(),name:'  Backstage  '}],{preferred:selected,options:[...options.slice(0,199),selectedOption]}],
+  [selected,[{id:selected,name:' '},{id:selected,name:'Backstage'}],{preferred:selected,options:[...options.slice(0,199),selectedOption]}],
+  [selected,[{id:selected,name:' '}],{preferred:null,options}],
+  [first.id,[selectedOption],{preferred:first.id,options}],
+  [null,[selectedOption],{preferred:null,options}],
+ ]){
+  x.state.replies.upt_own_workplace_preference={data:pref,error:null}
+  x.state.replies.upt_profile_workplace_options={data:[...options,...tail],error:null}
+  assert.deepEqual(await loads(),expected)
+ }
+ assert.deepEqual(x.names(),Array.from({length:5},()=>['upt_own_workplace_preference','upt_profile_workplace_options']).flat())
+ x.state.replies.upt_own_workplace_preference={data:selected,error:null}
+ const choices=await loads()
+ await profile.saveOwnProfile(uid,{...staff,preferredOptions:choices.options,preferredWorkplace:choices.preferred},null,true)
+ assert.deepEqual(x.calls.find(call=>call.name===preference).args,{p_workplace:selected})
 })

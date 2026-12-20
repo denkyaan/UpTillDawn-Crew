@@ -255,9 +255,9 @@ test('Original catalog preserves a stale editor draft instead of saving the firs
    {workplace_id:id(91),quantity:'0',category:'Previous group'},
    {p_workplace:id(90),p_name:'Spare radio',p_category:'Equipment',p_quantity:4},id(91)],
   ['updateCatalogItem','upt_update_workplace_catalog_item',
-   {item_id:id(91),name:'Cable',category:'',quantity:'0',is_active:'off'},
-   {item_id:id(90),quantity:'25',is_active:'on'},
-   {p_item:id(91),p_name:'Cable',p_category:undefined,p_quantity:0,p_is_active:false},null],
+   {item_id:id(91),name:'Cable',category:'',quantity:'0',is_active:'on'},
+   {item_id:id(90),quantity:'25',is_active:'off'},
+   {p_item:id(91),p_name:'Cable',p_category:undefined,p_quantity:0,p_is_active:true},null],
  ]){
   for(const [key,value] of Object.entries(stale)){
    const desk=fixture(t,{receipt})
@@ -277,5 +277,27 @@ test('Original catalog preserves a stale editor draft instead of saving the firs
   ])
   assert.equal(corrected.paths.length,4)
   assert.deepEqual(corrected.notices,[])
+ }
+})
+
+test('Original catalog cannot silently deactivate a workplace or stock item on a stale active checkbox value',async t=>{
+ for(const [operation,identity,rpc] of [
+  ['updateCatalogWorkplace','workplace_id','upt_update_workplace_catalog'],
+  ['updateCatalogItem','item_id','upt_update_workplace_catalog_item'],
+ ]){
+  const desk=fixture(t,{receipt:null})
+  const draft=catalog();draft.set(identity,id(99))
+  for(const unknown of ['off','false','true','0','1','',new File(['label'],'active.txt',{type:'text/plain'})]){
+   draft.set('is_active',unknown)
+   await assert.rejects(actions[operation](draft),/Controleer je invoer/)
+   assert.deepEqual(draft.get('is_active'),unknown)
+  }
+  assert.ok(desk.calls.every(([name])=>name==='upt_is_approved'||name==='upt_is_admin'))
+  assert.deepEqual(desk.paths,[])
+  assert.deepEqual(desk.notices,[])
+  draft.delete('is_active')
+  await actions[operation](draft)
+  assert.equal(desk.calls.filter(([name])=>name===rpc).length,1)
+  assert.equal(desk.calls.find(([name])=>name===rpc)[1].p_is_active,false)
  }
 })

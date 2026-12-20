@@ -10,6 +10,7 @@ import { syncFutureWorkplaceCatalog } from '@/lib/events/workplace-catalog-sync'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/crew-server'
 import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
+import {checklistFormCheckbox} from '../crew/checklist-form-fields.ts'
 
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
@@ -18,10 +19,10 @@ async function adminClient(){
   return (await requireConfirmedAdminAction(createClient)).s
 }
 
-function confirmCatalogControls(fd:FormData,names:readonly string[],message='Opslaan mislukt. Controleer je invoer en probeer opnieuw.'){
+function confirmCatalogControls(fd:FormData,names:readonly string[]){
   for(const name of names){
     const values=fd.getAll(name)
-    if(values.length>1||(values.length===1&&typeof values[0]!=='string'))throw new Error(message)
+    if(values.length>1||(values.length===1&&typeof values[0]!=='string'))throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
   }
 }
 const workplaceControls=['name','description','sort_order','minimum_staff','target_staff','maximum_staff'] as const
@@ -75,6 +76,7 @@ export async function createCatalogWorkplace(fd:FormData){
 export async function updateCatalogWorkplace(fd:FormData){
   const s=await adminClient()
   confirmCatalogControls(fd,[...workplaceControls,'workplace_id','is_active'])
+  const active=checklistFormCheckbox(fd,'is_active')
   const c=capacity(fd)
   const confirmed=await confirmWorkplaceCatalogUpdate(signal=>s.rpc('upt_update_workplace_catalog',{
     p_workplace:uuid.parse(fd.get('workplace_id')),
@@ -84,7 +86,7 @@ export async function updateCatalogWorkplace(fd:FormData){
     p_minimum_staff:c.minimum,
     p_target_staff:c.target,
     p_maximum_staff:c.maximum,
-    p_is_active:fd.get('is_active')==='on',
+    p_is_active:active,
   }).retry(false).abortSignal(signal))
   if(!confirmed)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
   await finishCatalogSave(s)
@@ -106,12 +108,13 @@ export async function createCatalogItem(fd:FormData){
 export async function updateCatalogItem(fd:FormData){
   const s=await adminClient()
   confirmCatalogControls(fd,[...itemControls,'item_id','is_active'])
+  const active=checklistFormCheckbox(fd,'is_active')
   const confirmed=await confirmWorkplaceCatalogUpdate(signal=>s.rpc('upt_update_workplace_catalog_item',{
     p_item:uuid.parse(fd.get('item_id')),
     p_name:text.parse(fd.get('name')),
     p_category:String(fd.get('category')||'').trim().slice(0,120)||undefined,
     p_quantity:z.coerce.number().int().min(0).max(100000).parse(fd.get('quantity')||0),
-    p_is_active:fd.get('is_active')==='on',
+    p_is_active:active,
   }).retry(false).abortSignal(signal))
   if(!confirmed)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
   await finishCatalogSave(s)
@@ -119,8 +122,7 @@ export async function updateCatalogItem(fd:FormData){
 
 export async function syncCatalogToEvent(fd:FormData){
   const s=await adminClient()
-  confirmCatalogControls(fd,['catalog_sync_scope','event_id','workplace_setup','event_workspace'],
-    'Synchronisatie mislukt. Controleer je invoer en probeer opnieuw.')
+  confirmCatalogControls(fd,['catalog_sync_scope','event_id','workplace_setup','event_workspace'])
   if(fd.get('catalog_sync_scope')==='future'){
     await finishCatalogSave(s,true)
     return

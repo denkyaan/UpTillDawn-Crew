@@ -1,13 +1,13 @@
 "use client"
 
-import {lazy,Suspense,useCallback,useEffect,useRef,useState} from "react"
+import {lazy,Suspense,useCallback,useEffect,useRef,useState,useSyncExternalStore} from "react"
 import type {InstallMessage} from "./first-use-install-dialog"
 import {createClient} from "@/lib/supabase/crew-client"
 import {useAuth} from "@/lib/providers"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {
   LANGUAGE_APPLIED_EVENT,
-  parseUiLocale,
+  activeUiLocale,
   type SupportedUiLocale,
 } from "@/lib/locale-preferences"
 import {
@@ -34,6 +34,12 @@ function isIos(){
   return /iphone|ipad|ipod/i.test(navigator.userAgent)
 }
 
+function subscribeToUiLocale(notify:()=>void){
+  window.addEventListener(LANGUAGE_APPLIED_EVENT,notify)
+  return ()=>window.removeEventListener(LANGUAGE_APPLIED_EVENT,notify)
+}
+const serverUiLocale=():SupportedUiLocale=>"nl"
+
 export function FirstUseInstallPrompt(){
   const {user,loading}=useAuth()
   const [deferred,setDeferred]=useState<InstallPromptEvent|null>(null)
@@ -52,22 +58,16 @@ export function FirstUseInstallPrompt(){
   },[])
   useEffect(()=>cancelAttempt,[cancelAttempt,user?.id])
 
-  // Deterministic SSR/client first render; device locale is applied after mount.
-  const [locale,setLocale]=useState<SupportedUiLocale>("nl")
+  // Read the current language even if the app applied it before this mounted.
+  const locale=useSyncExternalStore(subscribeToUiLocale,activeUiLocale,serverUiLocale)
 
   useEffect(()=>{
-    const onLanguage=(event:Event)=>{
-      const next=parseUiLocale((event as CustomEvent<string>).detail)
-      if(next)setLocale(next)
-    }
     const handler=(event:Event)=>{
       event.preventDefault()
       setDeferred(event as InstallPromptEvent)
     }
-    window.addEventListener(LANGUAGE_APPLIED_EVENT,onLanguage)
     window.addEventListener("beforeinstallprompt",handler)
     return()=>{
-      window.removeEventListener(LANGUAGE_APPLIED_EVENT,onLanguage)
       window.removeEventListener("beforeinstallprompt",handler)
     }
   },[])
