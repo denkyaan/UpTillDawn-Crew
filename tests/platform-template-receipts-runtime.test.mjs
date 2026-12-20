@@ -160,7 +160,7 @@ test('asset metadata submits once and refreshes only on a confirmed void respons
   assert.equal(f.paths.length>0,expect.saved===true)
  }
  const invalid=setup()
- await assert.rejects(actions.updateAssetMetadata(input({...fields,unit_cost:'2,005'})))
+ assert.deepEqual(await actions.updateAssetMetadata(input({...fields,unit_cost:'2,005'})),{code:'platform_operation_rejected'})
  assert.ok(!invalid.calls.some(c=>c[0]==='upt_update_inventory_asset_form'))
 })
 
@@ -176,4 +176,26 @@ test('feature rollout requires an explicitly entered percentage; zero remains va
  const f=setup({data:null})
  assert.deepEqual(await actions.setFeatureRollout(input({...base,rollout_percentage:'0'})),{saved:true})
  assert.equal(f.calls.find(c=>c[0]==='upt_set_feature_rollout')[1].p_rollout_percentage,0)
+})
+
+test('asset metadata rejects ambiguous fields before a write and keeps confirmed decimal amounts',async()=>{
+ const base={item_id:id,asset_code:'QA',maintenance_due_at:'2026-10-25T02:30',maintenance_occurrence:'later'}
+ for(const invalid of [
+  {asset_code:new File(['name'],'asset.txt')},{asset_notes:['First','Second']},
+  {maintenance_occurrence:['later','earlier']},{reorder_threshold:'0x10'},
+  {reorder_threshold:'1.0'},{reorder_threshold:'1e2'},{unit_cost:['3,50','5']},
+ ]){
+  const f=setup({data:null})
+  assert.deepEqual(await actions.updateAssetMetadata(input({...base,...invalid})),{code:'platform_operation_rejected'})
+  assert.equal(f.calls.some(([name])=>name==='upt_update_inventory_asset_form'),false)
+  assert.deepEqual(f.paths,[])
+ }
+ const f=setup({data:null})
+ const outcome=await actions.updateAssetMetadata(input({...base,reorder_threshold:'0',unit_cost:'3,50',asset_notes:' On site  '}))
+ assert.deepEqual(outcome,{saved:true})
+ assert.deepEqual(f.calls.filter(([name])=>name==='upt_update_inventory_asset_form'),[[
+  'upt_update_inventory_asset_form',{p_item:id,p_asset_code:'QA',p_barcode:undefined,p_serial_number:undefined,
+   p_location_label:undefined,p_maintenance_due_at:'2026-10-25T01:30:00.000Z',
+   p_reorder_threshold:0,p_unit_cost_cents:350,p_notes:'On site'},
+ ]])
 })

@@ -1,3 +1,4 @@
+import {inventoryFormQuantity,inventoryFormText,inventoryFormValue} from "../../../lib/crew/inventory-form-fields.ts"
 import {confirmChecklistLifecycle,ChecklistLifecycleUnconfirmed,checklistLifecycleUnconfirmedResponse} from '../../../lib/crew/checklist-lifecycle-receipt.ts'
 // Fourth disabled native action wave: inventory tracking and checklist
 // lifecycle. Original action IDs, field names and audited RPCs only.
@@ -36,13 +37,12 @@ export const nativeInventoryActionAllowed=(id:string|null):id is NativeInventory
 
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
-const count=z.coerce.number().int().min(1).max(100000)
 const kind=z.enum(["asset","consumable"])
 const condition=z.enum(["returned","damaged","missing"])
 const badCondition=z.enum(["damaged","missing"])
 const phase=z.enum(["opening","closing"])
 const decision=z.enum(["approved","rejected"])
-const notes=(fd:FormData)=>String(fd.get("notes")||"").trim().slice(0,1000)||undefined
+const notes=(fd:FormData)=>inventoryFormText(fd,"notes",1000)
 const failure=(status:number,code:string)=>Response.json(
  {error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code},
  {status,headers:{"Cache-Control":"private, no-store"}}
@@ -53,69 +53,69 @@ export function originalInventoryCommand(id:NativeInventoryActionId,fd:FormData)
  switch(id){
   case "lib/actions/uptilldawn.ts#createInventoryItem":
    return {rpc:"upt_create_inventory_item",args:{
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_name:text.parse(fd.get("name")),
-    p_category:String(fd.get("category")||"").trim().slice(0,120)||undefined,
-    p_quantity:count.parse(fd.get("quantity")),
-    p_item_kind:kind.parse(fd.get("item_kind")||"consumable")
+    p_workplace:uuid.parse(inventoryFormValue(fd,"workplace_id")),
+    p_name:text.parse(inventoryFormValue(fd,"name")),
+    p_category:inventoryFormText(fd,"category",120),
+    p_quantity:inventoryFormQuantity(fd),
+    p_item_kind:kind.parse(inventoryFormValue(fd,"item_kind")||"consumable")
    }}
   case "lib/actions/uptilldawn.ts#updateInventoryAssetDetails":
    return {rpc:"upt_set_inventory_asset_details",args:{
-    p_item:uuid.parse(fd.get("item_id")),
-    p_kind:kind.parse(fd.get("item_kind")),
-    p_asset_code:String(fd.get("asset_code")||"").trim().slice(0,120)||undefined,
-    p_barcode:String(fd.get("barcode")||"").trim().slice(0,120)||undefined,
-    p_serial_number:String(fd.get("serial_number")||"").trim().slice(0,200)||undefined
+    p_item:uuid.parse(inventoryFormValue(fd,"item_id")),
+    p_kind:kind.parse(inventoryFormValue(fd,"item_kind")),
+    p_asset_code:inventoryFormText(fd,"asset_code",120),
+    p_barcode:inventoryFormText(fd,"barcode",120),
+    p_serial_number:inventoryFormText(fd,"serial_number",200)
    }}
   case "lib/actions/uptilldawn.ts#reportWorkplaceInventoryCondition":
    return {rpc:"upt_report_workplace_inventory_condition",args:{
-    p_item:uuid.parse(fd.get("item_id")),
-    p_phase:phase.parse(fd.get("phase")),
-    p_condition:badCondition.parse(fd.get("condition")),
-    p_quantity:count.parse(fd.get("quantity")),
+    p_item:uuid.parse(inventoryFormValue(fd,"item_id")),
+    p_phase:phase.parse(inventoryFormValue(fd,"phase")),
+    p_condition:badCondition.parse(inventoryFormValue(fd,"condition")),
+    p_quantity:inventoryFormQuantity(fd),
     p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#restockInventoryItem":
    return {rpc:"upt_restock_inventory_item",args:{
-    p_item:uuid.parse(fd.get("item_id")),p_quantity:count.parse(fd.get("quantity")),
+    p_item:uuid.parse(inventoryFormValue(fd,"item_id")),p_quantity:inventoryFormQuantity(fd),
     p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#issueInventoryItem":
    return {rpc:"upt_issue_inventory",args:{
-    p_item:uuid.parse(fd.get("item_id")),
-    p_user:uuid.parse(fd.get("user_id")),p_quantity:count.parse(fd.get("quantity")),
+    p_item:uuid.parse(inventoryFormValue(fd,"item_id")),
+    p_user:uuid.parse(inventoryFormValue(fd,"user_id")),p_quantity:inventoryFormQuantity(fd),
     p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#settleInventoryIssue":
    return {rpc:"upt_settle_inventory_issue",args:{
-    p_issue:uuid.parse(fd.get("issue_id")),
-    p_condition:condition.parse(fd.get("condition")),
-    p_quantity:count.parse(fd.get("quantity")),p_notes:notes(fd)
+    p_issue:uuid.parse(inventoryFormValue(fd,"issue_id")),
+    p_condition:condition.parse(inventoryFormValue(fd,"condition")),
+    p_quantity:inventoryFormQuantity(fd),p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#requestInventorySettlement":
    return {rpc:"upt_request_inventory_settlement",args:{
-    p_issue:uuid.parse(fd.get("issue_id")),
-    p_condition:condition.parse(fd.get("condition")),
-    p_quantity:count.parse(fd.get("quantity")),p_notes:notes(fd)
+    p_issue:uuid.parse(inventoryFormValue(fd,"issue_id")),
+    p_condition:condition.parse(inventoryFormValue(fd,"condition")),
+    p_quantity:inventoryFormQuantity(fd),p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#cancelInventorySettlement":
    return {rpc:"upt_cancel_inventory_settlement",args:{
-    p_request:uuid.parse(fd.get("request_id"))
+    p_request:uuid.parse(inventoryFormValue(fd,"request_id"))
    }}
   case "lib/actions/uptilldawn.ts#decideInventorySettlement":{
-   const outcome=decision.parse(fd.get("decision"))
-   const note=String(fd.get("note")||"").trim().slice(0,1000)
+   const outcome=decision.parse(inventoryFormValue(fd,"decision"))
+   const note=inventoryFormText(fd,"note",1000)??""
    if(outcome==="rejected"&&note.length<3)throw Error("Invalid rejection reason",{cause:"inventory_decision_note"})
    return {rpc:"upt_decide_inventory_settlement",args:{
-    p_request:uuid.parse(fd.get("request_id")),
+    p_request:uuid.parse(inventoryFormValue(fd,"request_id")),
     p_decision:outcome,...(note?{p_note:note}:{})
    }}
   }
   case "lib/actions/uptilldawn.ts#restoreInventoryQuantity":
    return {rpc:"upt_restore_inventory_quantity",args:{
-    p_item:uuid.parse(fd.get("item_id")),
-    p_condition:badCondition.parse(fd.get("condition")),
-    p_quantity:count.parse(fd.get("quantity")),p_notes:notes(fd)
+    p_item:uuid.parse(inventoryFormValue(fd,"item_id")),
+    p_condition:badCondition.parse(inventoryFormValue(fd,"condition")),
+    p_quantity:inventoryFormQuantity(fd),p_notes:notes(fd)
    }}
   case "lib/actions/uptilldawn.ts#applyOperationalChecklistTemplate":
    return {rpc:"upt_apply_operational_checklist_template",args:{

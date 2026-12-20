@@ -94,3 +94,33 @@ test('original settlement retains the rejection reason and rejects a blank expla
  await actions.decideInventorySettlement(make({request_id:request,decision:'rejected',note:'  Missing item needs photo   '}))
  assert.deepEqual(valid.writes,[['upt_decide_inventory_settlement',{p_request:request,p_decision:'rejected',p_note:'Missing item needs photo'}]])
 })
+
+test('original inventory never writes ambiguous quantities or turns an uploaded value into a label',async t=>{
+ for(const [name,fields,field] of [
+  ['createInventoryItem',{workplace_id:workplace,name:'Cup',quantity:'2'},'category'],
+  ['updateInventoryAssetDetails',{item_id:item,item_kind:'asset',asset_code:'X'},'asset_code'],
+  ['reportWorkplaceInventoryCondition',{item_id:item,condition:'damaged',phase:'opening',quantity:'2'},'condition'],
+  ['restockInventoryItem',{item_id:item,quantity:'2'},'quantity'],
+  ['issueInventoryItem',{item_id:item,user_id:actor,quantity:'2'},'user_id'],
+  ['settleInventoryIssue',{issue_id:issue,condition:'returned',quantity:'2'},'notes'],
+  ['requestInventorySettlement',{issue_id:issue,condition:'returned',quantity:'2'},'condition'],
+  ['cancelInventorySettlement',{request_id:request},'request_id'],
+  ['decideInventorySettlement',{request_id:request,decision:'approved',note:'Checked'},'note'],
+  ['restoreInventoryQuantity',{item_id:item,condition:'damaged',quantity:'2'},'item_id'],
+ ]){
+  for(const kind of ['file','duplicate']){
+   const form=make(fields)
+   if(kind==='file')form.set(field,new File(['Label'],'label.txt'))
+   else{form.set(field,form.get(field)??'First');form.append(field,'Second')}
+   const f=setup(t,'admin',result(null))
+   await assert.rejects(actions[name](form),{message:"Invalid inventory form value"})
+   assert.deepEqual(f.writes,[],name+' '+kind)
+   assert.deepEqual(f.refresh,[])
+  }
+ }
+ for(const quantity of ['1e4','0x10','1.0','+1','0','100001','']){
+  const f=setup(t,'admin',result(null))
+  await assert.rejects(actions.restockInventoryItem(make({item_id:item,quantity})),{message:'Invalid inventory quantity'})
+  assert.deepEqual(f.writes,[],quantity)
+ }
+})

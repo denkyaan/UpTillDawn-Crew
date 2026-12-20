@@ -370,3 +370,30 @@ test('Inventory actions differentiate blocked profiles from temporarily unreadab
   }
  }
 })
+
+test("Worker inventory rejects ambiguous controls and non-integer quantity notation before writing",async()=>{
+ const operations=[
+  ["createInventoryItem","category"],["updateInventoryAssetDetails","asset_code"],
+  ["reportWorkplaceInventoryCondition","condition"],["restockInventoryItem","quantity"],
+  ["issueInventoryItem","user_id"],["settleInventoryIssue","notes"],
+  ["requestInventorySettlement","condition"],["cancelInventorySettlement","request_id"],
+  ["decideInventorySettlement","note"],["restoreInventoryQuantity","item_id"],
+ ]
+ for(const [name,field] of operations){
+  const [,fields,rpc]=cases.find(entry=>entry[0]===name),key=id(name)
+  for(const kind of ["file","duplicate"]){
+   const data=fd(fields)
+   if(kind==="file")data.set(field,new File(["Label"],"label.txt"))
+   else{data.set(field,data.get(field)??"First");data.append(field,"Second")}
+   const f=fixture()
+   assert.equal((await nativeInventoryActionResponse(requestPost(key,{}, {args:[data]}),f.db,key)).status,422,name+" "+kind)
+   assert.equal(f.calls.some(([called])=>called===rpc),false)
+  }
+ }
+ const key=id("restockInventoryItem")
+ for(const quantity of ["1e4","0x10","1.0","+1","0","100001",""]){
+  const f=fixture()
+  assert.equal((await nativeInventoryActionResponse(requestPost(key,{item_id:item,quantity}),f.db,key)).status,422,quantity)
+  assert.equal(f.calls.some(([called])=>called==="upt_restock_inventory_item"),false)
+ }
+})

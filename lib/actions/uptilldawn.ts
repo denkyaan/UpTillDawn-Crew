@@ -14,6 +14,7 @@ import {priceListDocumentTitle,workplaceTextDocumentFileName} from '@/lib/crew/p
 import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
 import {confirmInventoryWrite,confirmVoidInventoryWrite} from '@/lib/crew/inventory-write-receipt'
+import {inventoryFormQuantity,inventoryFormText,inventoryFormValue} from "@/lib/crew/inventory-form-fields"
 import {confirmChecklistLifecycle} from '@/lib/crew/checklist-lifecycle-receipt'
 import {readChecklistWorkplaceEvent,requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
@@ -686,26 +687,28 @@ export async function updatePersonalInstruction(fd:FormData){
 export async function createInventoryItem(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const receipt=await confirmInventoryWrite(signal=>s.rpc('upt_create_inventory_item',{
-  p_workplace:uuid.parse(fd.get('workplace_id')),
-  p_name:text.parse(fd.get('name')),
-  p_category:String(fd.get('category')||'').trim().slice(0,120)||undefined,
-  p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
-  p_item_kind:z.enum(['asset','consumable']).parse(fd.get('item_kind')||'consumable'),
- }).retry(false).abortSignal(signal))
+ const fields={
+  p_workplace:uuid.parse(inventoryFormValue(fd,'workplace_id')),
+  p_name:text.parse(inventoryFormValue(fd,'name')),
+  p_category:inventoryFormText(fd,'category',120),
+  p_quantity:inventoryFormQuantity(fd),
+  p_item_kind:z.enum(['asset','consumable']).parse(inventoryFormValue(fd,'item_kind')||'consumable'),
+ }
+ const receipt=await confirmInventoryWrite(signal=>s.rpc('upt_create_inventory_item',fields).retry(false).abortSignal(signal))
  if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/inventory')
 }
 export async function updateInventoryAssetDetails(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_set_inventory_asset_details',{
-  p_item:uuid.parse(fd.get('item_id')),
-  p_kind:z.enum(['asset','consumable']).parse(fd.get('item_kind')),
-  p_asset_code:String(fd.get('asset_code')||'').trim().slice(0,120)||undefined,
-  p_barcode:String(fd.get('barcode')||'').trim().slice(0,120)||undefined,
-  p_serial_number:String(fd.get('serial_number')||'').trim().slice(0,200)||undefined,
- }).retry(false).abortSignal(signal))
+ const fields={
+  p_item:uuid.parse(inventoryFormValue(fd,'item_id')),
+  p_kind:z.enum(['asset','consumable']).parse(inventoryFormValue(fd,'item_kind')),
+  p_asset_code:inventoryFormText(fd,'asset_code',120),
+  p_barcode:inventoryFormText(fd,'barcode',120),
+  p_serial_number:inventoryFormText(fd,'serial_number',200),
+ }
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_set_inventory_asset_details',fields).retry(false).abortSignal(signal))
  if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/inventory');await revalidatePath('/workplaces')
  return {saved:true} as const
@@ -713,64 +716,69 @@ export async function updateInventoryAssetDetails(fd:FormData){
 export async function reportWorkplaceInventoryCondition(fd:FormData){
  const {s,profile}=await approvedClient()
  if(!['admin','responsible_lead'].includes(profile.role))throw new Error('Alleen admin of verantwoordelijke kan materiaal controleren.')
- const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_report_workplace_inventory_condition',{
-  p_item:uuid.parse(fd.get('item_id')),
-  p_phase:z.enum(['opening','closing']).parse(fd.get('phase')),
-  p_condition:z.enum(['damaged','missing']).parse(fd.get('condition')),
-  p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
-  p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- }).retry(false).abortSignal(signal))
+ const fields={
+  p_item:uuid.parse(inventoryFormValue(fd,'item_id')),
+  p_phase:z.enum(['opening','closing']).parse(inventoryFormValue(fd,'phase')),
+  p_condition:z.enum(['damaged','missing']).parse(inventoryFormValue(fd,'condition')),
+  p_quantity:inventoryFormQuantity(fd),
+  p_notes:inventoryFormText(fd,'notes',1000),
+ }
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_report_workplace_inventory_condition',fields).retry(false).abortSignal(signal))
  if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/inventory');await revalidatePath('/workplaces');await revalidatePath('/notifications')
 }
 export async function restockInventoryItem(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_restock_inventory_item',{
-  p_item:uuid.parse(fd.get('item_id')),
-  p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
-  p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- }).retry(false).abortSignal(signal))
+ const fields={
+  p_item:uuid.parse(inventoryFormValue(fd,'item_id')),
+  p_quantity:inventoryFormQuantity(fd),
+  p_notes:inventoryFormText(fd,'notes',1000),
+ }
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_restock_inventory_item',fields).retry(false).abortSignal(signal))
  if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/inventory')
 }
 export async function issueInventoryItem(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const receipt=await confirmInventoryWrite(signal=>s.rpc('upt_issue_inventory',{
-  p_item:uuid.parse(fd.get('item_id')),
-  p_user:uuid.parse(fd.get('user_id')),
-  p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
-  p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- }).retry(false).abortSignal(signal))
+ const fields={
+  p_item:uuid.parse(inventoryFormValue(fd,'item_id')),
+  p_user:uuid.parse(inventoryFormValue(fd,'user_id')),
+  p_quantity:inventoryFormQuantity(fd),
+  p_notes:inventoryFormText(fd,'notes',1000),
+ }
+ const receipt=await confirmInventoryWrite(signal=>s.rpc('upt_issue_inventory',fields).retry(false).abortSignal(signal))
  if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/notifications')
 }
 export async function settleInventoryIssue(fd:FormData){
  const {s}=await approvedClient()
- const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_settle_inventory_issue',{
-  p_issue:uuid.parse(fd.get('issue_id')),
-  p_condition:z.enum(['returned','damaged','missing']).parse(fd.get('condition')),
-  p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
-  p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- }).retry(false).abortSignal(signal))
+ const fields={
+  p_issue:uuid.parse(inventoryFormValue(fd,'issue_id')),
+  p_condition:z.enum(['returned','damaged','missing']).parse(inventoryFormValue(fd,'condition')),
+  p_quantity:inventoryFormQuantity(fd),
+  p_notes:inventoryFormText(fd,'notes',1000),
+ }
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_settle_inventory_issue',fields).retry(false).abortSignal(signal))
  if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/notifications')
 }
 export async function requestInventorySettlement(fd:FormData){
  const {s}=await approvedClient()
- const receipt=await confirmInventoryWrite(signal=>s.rpc('upt_request_inventory_settlement',{
-  p_issue:uuid.parse(fd.get('issue_id')),
-  p_condition:z.enum(['returned','damaged','missing']).parse(fd.get('condition')),
-  p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
-  p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- }).retry(false).abortSignal(signal))
+ const fields={
+  p_issue:uuid.parse(inventoryFormValue(fd,'issue_id')),
+  p_condition:z.enum(['returned','damaged','missing']).parse(inventoryFormValue(fd,'condition')),
+  p_quantity:inventoryFormQuantity(fd),
+  p_notes:inventoryFormText(fd,'notes',1000),
+ }
+ const receipt=await confirmInventoryWrite(signal=>s.rpc('upt_request_inventory_settlement',fields).retry(false).abortSignal(signal))
  if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/notifications')
 }
 export async function cancelInventorySettlement(fd:FormData){
  const {s}=await approvedClient()
- const requestId=uuid.parse(fd.get('request_id'))
+ const requestId=uuid.parse(inventoryFormValue(fd,'request_id'))
  const cancelled=await confirmVoidInventoryWrite(signal=>s.rpc('upt_cancel_inventory_settlement',{
   p_request:requestId,
  }).retry(false).abortSignal(signal))
@@ -780,14 +788,15 @@ export async function cancelInventorySettlement(fd:FormData){
 export async function decideInventorySettlement(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const decision=z.enum(['approved','rejected']).parse(fd.get('decision'))
- const note=String(fd.get('note')||'').trim().slice(0,1000)
+ const decision=z.enum(['approved','rejected']).parse(inventoryFormValue(fd,'decision'))
+ const note=inventoryFormText(fd,'note',1000)??''
  if(decision==='rejected'&&note.length<3)throw new Error('Geef een reden voor de afwijzing.',{cause:'inventory_decision_note'})
- const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_decide_inventory_settlement',{
-  p_request:uuid.parse(fd.get('request_id')),
+ const fields={
+  p_request:uuid.parse(inventoryFormValue(fd,'request_id')),
   p_decision:decision,
   ...(note?{p_note:note}:{}),
- }).retry(false).abortSignal(signal))
+ }
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_decide_inventory_settlement',fields).retry(false).abortSignal(signal))
  if(!receipt)throw new Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.',{cause:'inventory_decision_rejected'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/notifications');await revalidatePath('/inventory')
  return {saved:true} as const
@@ -795,12 +804,13 @@ export async function decideInventorySettlement(fd:FormData){
 export async function restoreInventoryQuantity(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_restore_inventory_quantity',{
-  p_item:uuid.parse(fd.get('item_id')),
-  p_condition:z.enum(['damaged','missing']).parse(fd.get('condition')),
-  p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
-  p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- }).retry(false).abortSignal(signal))
+ const fields={
+  p_item:uuid.parse(inventoryFormValue(fd,'item_id')),
+  p_condition:z.enum(['damaged','missing']).parse(inventoryFormValue(fd,'condition')),
+  p_quantity:inventoryFormQuantity(fd),
+  p_notes:inventoryFormText(fd,'notes',1000),
+ }
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_restore_inventory_quantity',fields).retry(false).abortSignal(signal))
  if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/inventory')
 }

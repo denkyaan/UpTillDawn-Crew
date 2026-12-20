@@ -8,7 +8,7 @@ import {ChecklistItemMutationUnconfirmed,checklistItemMutationUnconfirmed,mutate
 import {confirmTaskAssignmentRemoval,readTaskRemovalScope,TaskRemovalUnconfirmed,taskRemovalUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {registerOperationalQr,QrRegistrationFailure,qrRegistrationFailure,type QrCreateQuery} from "../../../lib/qr-resource-registration.ts"
 import {archiveEventDocumentAndCleanup,EventDocumentArchiveUnconfirmed,eventDocumentArchiveUnconfirmedResponse} from "../../../lib/crew/event-document-write-confirmation.ts"
-import {assetMaintenanceTimestamp} from '../../../lib/administration/asset-maintenance-clock.ts'
+import {inventoryAssetFormFields} from '../../../lib/administration/inventory-asset-form.ts'
 import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInboxWriteUnconfirmed,notificationInboxUnconfirmedResponse,requestNotificationInboxUpdate} from "../../../lib/notification-inbox-intent.ts"
 // Wave seven B: ten direct-table and post-RPC original admin/crew operations.
 // Source UI and server-side flag stay unchanged; real Main-QA writes disabled.
@@ -89,27 +89,15 @@ export async function megaOperationsResponse(
     return done({saved:true})
    }
    case "updateAssetMetadata":{
-    const reorder=z.coerce.number().int().min(0).max(100000)
-     .parse(fd.get("reorder_threshold")||0)
-    const raw=String(fd.get("unit_cost")||"").trim()
-    const unitCost=raw?salesEuroToCents(raw,1_000_000_000):undefined
-    const dueAt=assetMaintenanceTimestamp(fd.get("maintenance_due_at"),fd.get("maintenance_occurrence"))
+    const fields=inventoryAssetFormFields(fd)
     // The live signed client returns a PostgREST builder for this RPC.
     // The portable shared contract only exposes its Promise interface.
     type AssetRpcQuery={
      retry:(value:false)=>{abortSignal:(signal:AbortSignal)=>PromiseLike<{data:unknown;error:unknown}>}
     }
-    await platformOperationReceipt("upt_update_inventory_asset_form",null,signal=>(client.rpc("upt_update_inventory_asset_form",{
-     p_item:uuid(fd.get("item_id")),
-     p_asset_code:option(fd,"asset_code",120),
-     p_barcode:option(fd,"barcode",200),
-     p_serial_number:option(fd,"serial_number",200),
-     p_location_label:option(fd,"location_label",300),
-     p_maintenance_due_at:dueAt,
-     p_reorder_threshold:reorder,
-     p_unit_cost_cents:unitCost,
-     p_notes:option(fd,"asset_notes",4000)
-    }) as unknown as AssetRpcQuery).retry(false).abortSignal(signal),8000,req.signal)
+    await platformOperationReceipt("upt_update_inventory_asset_form",null,signal=>
+     (client.rpc("upt_update_inventory_asset_form",fields) as unknown as AssetRpcQuery)
+      .retry(false).abortSignal(signal),8000,req.signal)
     return done({saved:true})
    }
    case "removeOperationalChecklistItem":

@@ -272,6 +272,27 @@ test("asset form uses only the audited RPC with exact arguments",async()=>{
 })
 
 
+test("asset form never writes when a submitted metadata value is ambiguous",async()=>{
+ const name="platform.ts#updateAssetMetadata",action=id(name)
+ const base={item_id:task,asset_code:"QA",maintenance_due_at:"2026-10-25T02:30",maintenance_occurrence:"later"}
+ for(const invalid of [
+  {asset_code:new File(["name"],"asset.txt")},{asset_notes:["First","Second"]},
+  {maintenance_occurrence:["later","earlier"]},{reorder_threshold:"0x10"},
+  {reorder_threshold:"1.0"},{reorder_threshold:"1e2"},{unit_cost:["3,50","5"]},
+ ]){
+  const form=new FormData()
+  for(const [field,value] of Object.entries({...base,...invalid})){
+   if(Array.isArray(value))for(const item of value)form.append(field,item)
+   else form.set(field,value)
+  }
+  const f=fixture()
+  const response=await megaOperationsResponse(request(name,{}, {args:[form]}),f.db,action)
+  assert.equal(response.status,422)
+  assert.equal((await response.json()).code,"platform_operation_rejected")
+  assert.equal(f.calls.some(x=>x[1]==="upt_update_inventory_asset_form"),false)
+ }
+})
+
 test("stored maintenance times preserve the Belgian calendar day and repeated autumn occurrence",()=>{
  assert.deepEqual(assetMaintenanceFields(null),{value:"",occurrence:""})
  assert.deepEqual(assetMaintenanceFields("invalid"),{value:"",occurrence:""})

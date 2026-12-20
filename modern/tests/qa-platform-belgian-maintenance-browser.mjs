@@ -5,6 +5,7 @@ import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {decode,encode as encodeWire} from '../../lib/migration/wire.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
+import {megaOperationsResponse} from '../src/api/native-mega-operations-actions.ts'
 
 let origin
 const database='http://127.0.0.1:54321'
@@ -31,6 +32,8 @@ const workplaceEventHelp={
  de:'Der gewählte Arbeitsplatz bestimmt die Veranstaltung.',
 }
 const articleSubmit={nl:'Artikel publiceren',en:'Publish article',fr:'Publier l’article',de:'Artikel veröffentlichen'}
+const assetWrite=process.env.UPT_PLATFORM_ASSET_WRITE_ONLY==='1'
+const assetAction='lib/actions/platform.ts#updateAssetMetadata'
 const assetInputs=['asset_code','barcode','serial_number','location_label','maintenance_due_at','reorder_threshold','unit_cost','asset_notes']
 const server=createServer(async(req,res)=>{
  const {pathname}=new URL(req.url,origin), asset=pathname.startsWith('/assets/')||pathname.includes('.')?pathname:'/index.html'
@@ -55,13 +58,28 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    const unexpectedWrites=[],articleAttempts=[]
+    const unexpectedWrites=[],articleAttempts=[],assetWrites=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
      if(loc.origin===origin&&loc.pathname==='/api/migration/actions'){
       assert.equal(method,'POST')
+      if(assetWrite){
+       assert.equal(r.request().headers()['x-uptilldawn-action-hint'],assetAction)
+       const actorRow={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false}
+       const db={auth:{getUser:async()=>({data:{user:actor},error:null})},rpc(name,args){
+        const result=name==='upt_current_session_context'?{data:[actorRow],error:null}:
+         name==='upt_is_admin'?{data:true,error:null}:{data:null,error:null}
+        if(name==='upt_update_inventory_asset_form')assetWrites.push(args)
+        else assert.ok(['upt_current_session_context','upt_is_admin'].includes(name),name)
+        const q=Promise.resolve(result)
+        return Object.assign(q,{retry(){return q},abortSignal(){return q}})
+       }}
+       const result=await megaOperationsResponse(new Request(loc,{method:'POST',
+        headers:{Origin:origin,'Content-Type':r.request().headers()['content-type']},body:r.request().postDataBuffer()}),db,assetAction)
+       return r.fulfill({status:result.status,body:await result.text(),contentType:'application/json'})
+      }
       assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/platform.ts#createKnowledgeArticle')
       const data=await new Response(r.request().postDataBuffer(),{headers:{'content-type':r.request().headers()['content-type']}}).formData()
       const [input]=decode(JSON.parse(data.get('_args')),data)
@@ -105,6 +123,45 @@ try{
       assert.ok(id&&description,name+' must have a persistent label and help')
       assert.ok((await section.locator('label[for="'+id+'"]').innerText()).trim())
       assert.ok((await section.locator('[id="'+description+'"]').innerText()).trim())
+     }
+     if(assetWrite){
+      const assetForm=panel.locator('form')
+      const assetCode=assetForm.locator('[name=asset_code]')
+      const reorder=assetForm.locator('[name=reorder_threshold]')
+      const button=assetForm.locator('button[type=submit]')
+      const writesBefore=assetWrites.length
+      await assetCode.fill('  Fixture asset  ')
+      await reorder.fill('2')
+      await field.fill('2026-10-25T02:30')
+      await assetForm.locator('[name=maintenance_occurrence]').selectOption('later')
+      await assetForm.evaluate(form=>{
+       const duplicate=document.createElement('input')
+       duplicate.name='reorder_threshold';duplicate.type='hidden';duplicate.value='9';duplicate.dataset.fixtureDuplicate='1'
+       form.append(duplicate)
+      })
+      const rejected=page.waitForResponse(r=>r.url().includes('/api/migration/actions')&&r.status()===422)
+      await (mobile?button.tap():button.click())
+      await rejected
+      const rejectedCopy={
+       nl:'De instelling is geweigerd.',en:'The setting was rejected.',
+       fr:'Le paramètre a été refusé.',de:'Die Einstellung wurde abgelehnt.',
+      }
+      await assetForm.getByRole('alert').filter({hasText:rejectedCopy[locale]}).waitFor()
+      assert.equal(assetWrites.length,writesBefore)
+      assert.equal(await assetCode.inputValue(),'  Fixture asset  ')
+      await assetForm.locator('[data-fixture-duplicate]').evaluate(node=>node.remove())
+      const accepted=page.waitForResponse(r=>r.url().includes('/api/migration/actions')&&r.status()===200)
+      await (mobile?button.tap():button.click())
+      await accepted
+      await assetForm.getByRole('status').waitFor()
+      assert.equal(assetWrites.length,writesBefore+1)
+      assert.equal(assetWrites.at(-1).p_asset_code,'Fixture asset')
+      assert.equal(assetWrites.at(-1).p_reorder_threshold,2)
+      assert.equal(assetWrites.at(-1).p_maintenance_due_at,'2026-10-25T01:30:00.000Z')
+      assert.equal(page.url(),origin+path)
+      await evidence?.finish(page)
+      if(path==='/admin/platform')await evidence?.start(page)
+      continue
      }
      assert.equal(await articleForm.getByRole('button',{name:articleSubmit[locale],exact:true}).count(),1)
      assert.equal(await articleForm.locator('[name="event_id"]').inputValue(),'')
@@ -162,7 +219,7 @@ try{
      if(path==='/admin/platform')await evidence?.start(page)
     }
     assert.deepEqual(unexpectedWrites,[])
-    console.log(JSON.stringify({locale,mobile,portals:2,winterRollOver:true,springGapRejected:true,autumnChoice:true,localOnly:true}))
+    console.log(JSON.stringify(assetWrite?{locale,mobile,portals:2,ambiguousAssetWriteBlocked:true,correctedWrites:assetWrites.length}:{locale,mobile,portals:2,winterRollOver:true,springGapRejected:true,autumnChoice:true,localOnly:true}))
    }finally{await ctx.close()}
   }))
  }
