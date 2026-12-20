@@ -1153,3 +1153,43 @@ test('Original prepare and cancel keep the local signature draft unchanged if an
   assert.deepEqual(fresh.refresh,[redirect])
  }
 })
+
+test('Original event dossier terms and approval never write from unacknowledged current context and keep exact supported retries',async()=>{
+ const confirmed=eventArtistWorkspacePath(event,{view:'agreement',bookingId:booking})
+ const formForScope=()=>form({admin_artist_event:event})
+ const savedTerms=row(bookingTable,{id:booking},[['id',booking],['event_id',event],['updated_at',termsRevision]])
+ const savedApproval=row(versions,{id:version},[['id',version],['booking_id',booking]])
+ for(const [operation,complete] of [
+  ['saveTerms',[selection,savedTerms]],['approveAgreement',[selection,selectedVersion,savedApproval]],
+ ]){
+  for(const [step,value,message] of [
+   [0,{data:selection.data},'Agreement unavailable'],
+   [0,{data:selection.data,error:false},'Agreement unavailable'],
+   [0,{data:null,error:{code:'PGRST000'}},'Agreement unavailable'],
+   [0,response(null),'Booking not found in this event'],
+   [0,response({id:booking,event_id:other}),'Booking not found in this event'],
+   ...(operation==='approveAgreement'?[
+    [1,{data:selectedVersion.data},'Agreement unavailable'],
+    [1,{data:selectedVersion.data,error:false},'Agreement unavailable'],
+    [1,{data:null,error:{code:'PGRST000'}},'Agreement unavailable'],
+    [1,response(null),'Approval requires a different authorized user'],
+   ]:[]),
+  ]){
+   const queue=complete.map((read,index)=>index===step?{...read,resolve:()=>value}:read)
+   const f=fixture(queue),draft=formForScope(),before=[...draft]
+   globalThis.artistAgreementFixture=f
+   try{await assert.rejects(actions[operation](draft),{message})}
+   finally{delete globalThis.artistAgreementFixture}
+   assert.equal(f.queries(),step+1)
+   assert.deepEqual([...draft],before)
+   assert.deepEqual(f.seen,[])
+   assert.deepEqual(f.refresh,[])
+   assert.deepEqual(f.fixtureErrors,[])
+  }
+  const recovered=fixture(complete)
+  await execute('original',operation,recovered,formForScope(),confirmed)
+  assert.equal(recovered.seen.length,1)
+  assert.equal(recovered.seen[0][0],'update')
+  assert.deepEqual(recovered.refresh,[redirect])
+ }
+})

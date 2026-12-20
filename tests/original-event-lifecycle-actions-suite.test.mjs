@@ -451,3 +451,61 @@ test('native catalog editor never saves stale competing workplace or inventory c
   assert.deepEqual(fresh.sends.map(([rpc])=>rpc),[expectedRpc])
  }
 })
+
+test('Original event lifecycle rejects a stale editor that supplies multiple event, decision or reason controls',async()=>{
+ for(const [operation,keys] of [['closeEvent',['event_id','force','reason']],['archiveEvent',['event_id','force','reason']],['restoreEvent',['event_id','reason']]]){
+  for(const key of keys){
+   const draft=fields({force:'on',reason:'End of rehearsal'})
+   draft.append(key,key==='event_id'?id(71):key==='force'?'off':'Previous note')
+   const desk=fixture(),before=[...draft]
+   globalThis[slot]=desk
+   try{await assert.rejects(actions[operation](draft),/Controleer je invoer/)}
+   finally{delete globalThis[slot]}
+   assert.deepEqual([...draft],before)
+   assert.deepEqual(desk.sends,[],operation+' '+key)
+   assert.deepEqual(desk.effects,[])
+  }
+ }
+ for(const operation of ['archiveEvent','deleteEvent']){
+  const selected='lib/actions/uptilldawn.ts#'+operation
+  const draft=fields({});draft.append('event_id',id(71))
+  const desk=fixture()
+  const [unconfirmed,body]=await runNativeCatalog(selected,draft,desk.db)
+  assert.equal(unconfirmed.status,422)
+  assert.equal(body.code,'action_failed')
+  assert.deepEqual(desk.sends,[])
+  const [ok,result]=await runNativeCatalog(selected,{},desk.db)
+  assert.equal(ok.status,200)
+  assert.equal(result.refresh,true)
+  assert.deepEqual(desk.sends,[['upt_archive_event',{p_event:event}]])
+ }
+})
+
+test('native checklist creation supports SDK reads without optional cancellation methods and blank optional descriptions',async()=>{
+ const workplace=id(72),checklist=id(73)
+ for(const context of ['success','not found','incomplete','unavailable']){
+  const desk=fixture({receipt:ok(checklist)})
+  const rpc=desk.db.rpc
+  desk.db.rpc=(name,args)=>name==='upt_current_profile'?Promise.resolve(ok([{approved:true,role:'responsible_lead'}])):
+   name==='upt_current_effective_role'?Promise.resolve(ok('responsible_lead')):rpc(name,args)
+  let reads=0
+  desk.db.from=name=>{
+   assert.equal(name,'workplaces')
+   return {select:()=>({eq:()=>({async maybeSingle(){
+    reads++
+    if(context==='incomplete')return {data:{id:workplace,event_id:event}}
+    if(context==='unavailable')throw Error('Local directory temporarily unavailable')
+    return ok(context==='not found'?null:{id:workplace,event_id:event})
+   }})})}
+  }
+  const [response,body]=await runNativeCatalog('lib/actions/uptilldawn.ts#createOperationalChecklist',{
+   kind:'opening',workplace_id:workplace,title:'Check wristbands',
+  },desk.db)
+  assert.equal(reads,1)
+  assert.equal(response.status,{success:200,'not found':422,incomplete:503,unavailable:503}[context])
+  assert.equal(Boolean(body.refresh),context==='success')
+  assert.deepEqual(desk.sends,context==='success'?[['upt_create_operational_checklist',{
+   p_event:event,p_workplace:workplace,p_kind:'opening',p_title:'Check wristbands',p_description:'',
+  }]]:[])
+ }
+})

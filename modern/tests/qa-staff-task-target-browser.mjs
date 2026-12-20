@@ -21,6 +21,7 @@ const translations={
  de:'Diese Meldung ist in deinem aktuellen Arbeitskontext nicht verfügbar. Unten findest du die verfügbaren Einträge.',
 }
 const managerOnly=process.env.UPT_MANAGER_TASK_TARGET_ONLY==='1'
+const staffScopeOnly=process.env.UPT_STAFF_TASK_SCOPE_ONLY==='1'
 const managerShiftOnly=process.env.UPT_MANAGER_TASK_SHIFT_ONLY==='1'
 const shiftUnavailable={nl:'Je shift kon niet worden gecontroleerd. Probeer opnieuw.',en:'Your shift could not be checked. Try again.',fr:'Votre service n’a pas pu être vérifié. Réessayez.',de:'Deine Schicht konnte nicht überprüft werden. Versuche es erneut.'}
 const reproduceTaskForm=process.env.UPT_MANAGER_TASK_FORM_BEFORE==='1'
@@ -65,9 +66,9 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let role='staff',shiftMode='both',assignmentOutage=false,managerCase=''
+    let role='staff',shiftMode='both',assignmentOutage=false,managerCase='',scopeReply=null
     const managerReads=[]
-    const reads=[],actions=[]
+    const reads=[],actions=[],scopeReads=[]
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
@@ -77,6 +78,9 @@ try{
      if(['task_assignments','operational_checklists','work_attachments','checklist_items'].includes(key))reads.push([key,loc.search])
      if(method==='POST'&&/upt_(confirm_task_assignment|update_task_status)/.test(key))actions.push(key)
      const shift=(event_id)=>({event_id,workplace_id:post,scheduled_start:locTime(-1800000),scheduled_end:locTime(1800000)})
+     if(scopeReply?.[0]===key)scopeReads.push(loc.search)
+     if(scopeReply?.[0]===key&&loc.searchParams.get('select')===scopeReply[1])
+      return r.fulfill({status:200,json:scopeReply[2],headers})
      if(shiftMode==='unavailable'&&key==='shifts'&&loc.searchParams.get('select')==='event_id,workplace_id'&&loc.searchParams.has('scheduled_end'))
       return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers:{...headers,'retry-after':'0','access-control-expose-headers':'Retry-After'}})
      if(key==='task_assignments'&&assignmentOutage)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},
@@ -179,6 +183,39 @@ try{
      return
     }
     if(managerOnly){await checkManager();return}
+    if(staffScopeOnly){
+     const main=page.locator('[data-staff-tasks-hydrated]'),retry=main.getByRole('alert').getByRole('button')
+     for(const [table,fields,bad] of [
+      ['events','id,end_at',[{id:event,end_at:'unconfirmed'}]],
+      ['event_members','event_id',[{event_id:null}]],
+      ['shifts','event_id,workplace_id,scheduled_start,scheduled_end',[{event_id:event,scheduled_start:locTime(1000),scheduled_end:locTime(-1000)}]],
+      ['task_assignments','id,user_id,portal_scope,status,confirmed_at,tasks(id,title,description,event_id,workplace_id)',[null]],
+      ['operational_checklists','id,event_id,workplace_id,title,description,kind,status',[null]],
+     ]){
+      scopeReply=[table,fields,bad]
+      scopeReads.length=0
+      const before=reads.length
+      if(page.url()===origin+path())await page.reload({waitUntil:'domcontentloaded'})
+      else await goto(path())
+      try{await retry.waitFor()}catch(error){
+       throw new Error(`${table} ${locale} ${mobile?'mobile':'desktop'}: ${JSON.stringify(scopeReads)}`,{cause:error})
+      }
+      assert.equal(await taskArticle.count(),0)
+      assert.equal(await blocked.count(),0)
+      if(['events','event_members','shifts'].includes(table))assert.deepEqual(reads.slice(before),[])
+      scopeReply=null
+      await Promise.all([
+       page.waitForResponse(response=>[new URL(response.url()).pathname,response.request().method()].join(' ')==='/rest/v1/work_attachments GET'),
+       page.waitForResponse(response=>[new URL(response.url()).pathname,response.request().method()].join(' ')==='/rest/v1/checklist_items GET'),
+       touch(retry)
+      ])
+      await taskArticle.waitFor()
+      assert.equal(page.url(),origin+path())
+     }
+     assert.deepEqual(actions,[])
+     console.log('PASS 5 malformed staff reads recover in place',locale,mobile?'mobile':'desktop')
+     return
+    }
     await goto('/notifications')
     const notification=page.getByRole('article').filter({hasText:'Fixture inbox task'}).locator('a[href^="/tasks?"]')
     await notification.waitFor()

@@ -834,3 +834,74 @@ test('Main handover and emergency records keep actual roles, exact receipts and 
   }
  }
 })
+
+test('Main publishes scoped training articles and QR references only after exact local confirmation',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const qr of [false,true]){
+  const id='lib/actions/platform.ts#'+(qr?'createQrResource':'createKnowledgeArticle')
+  for(const [mode,status] of [
+   ['selected',200],['inferred event',200],['general',200],['wrong event',422],['workplace missing',422],
+   ['workplace unavailable',422],['write rejected',422],['write ambiguous',409],['invalid input',422],
+  ]){
+   const reads=[],writes=[]
+   const hasWorkplace=mode!=='general'
+   const selectedEvent=!['inferred event','general'].includes(mode)
+   const scopeRejection=['wrong event','workplace missing','workplace unavailable'].includes(mode)
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    if(name==='upt_is_admin')return Response.json(true)
+    if(req.method==='GET'){
+     assert.equal(name,'workplaces')
+     assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+     assert.equal(url.searchParams.get('select'),'id,event_id')
+     reads.push(name)
+     if(mode==='workplace unavailable')return Response.json({code:'57014'},{status:400})
+     return Response.json(mode==='workplace missing'?[]:[{id:workplace,event_id:mode==='wrong event'?other:event}])
+    }
+    assert.equal(req.method,'POST')
+    assert.equal(name,qr?'upt_create_qr_resource':'knowledge_articles')
+    const row=await req.json()
+    writes.push(row)
+    if(mode==='write rejected')return Response.json({code:'23514'},{status:400})
+    if(qr)return Response.json(mode==='write ambiguous'?'not yet confirmed':'0123456789abcdefabcd')
+    assert.equal(url.searchParams.get('select'),'id')
+    return Response.json({id:mode==='write ambiguous'?other:row.id})
+   }
+   const form=new FormData(),body=new FormData()
+   form.set('title',mode==='invalid input'?' ':' Fixture opening instructions ')
+   if(qr){form.set('resource_type','knowledge');form.set('route','/knowledge')}
+   else{form.set('body',' Ask the shift lead for keys ');form.set('category',' Operations ');form.set('offline_critical','on')}
+   if(hasWorkplace)form.set('workplace_id',workplace)
+   if(selectedEvent)form.set('event_id',event)
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json(),label=mode+' '+id+' '+JSON.stringify(result)
+   assert.equal(res.status,status,label)
+   assert.equal(result.refresh===true,status===200,label)
+   assert.equal(result.redirect,undefined)
+   assert.deepEqual(reads,hasWorkplace&&mode!=='invalid input'?['workplaces']:[],label)
+   const eventId=mode==='general'?null:event
+   if(scopeRejection||mode==='invalid input')assert.deepEqual(writes,[],label)
+   else if(qr)assert.deepEqual(writes,[{p_event:eventId,p_workplace:hasWorkplace?workplace:null,p_resource_type:'knowledge',
+    p_resource_id:null,p_title:'Fixture opening instructions',p_route:'/knowledge'}],label)
+   else{
+    assert.equal(writes.length,1,label)
+    const [{id:created,...row}]=writes
+    assert.match(created,/^[a-f0-9-]{36}$/)
+    assert.deepEqual(row,{event_id:eventId,workplace_id:hasWorkplace?workplace:null,title:'Fixture opening instructions',
+     body:'Ask the shift lead for keys',category:'Operations',offline_critical:true,is_published:true,created_by:actor},label)
+   }
+   if(status===409)assert.equal(result.code,qr?'qr_registration_unknown':'platform_operation_unknown',label)
+   if(status===422)assert.equal(result.code,qr?(mode==='workplace unavailable'?'qr_registration_read':'qr_registration_rejected'):'platform_operation_rejected',label)
+  }
+ }
+})

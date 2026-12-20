@@ -1091,7 +1091,7 @@ export async function markAllNotificationsRead(fd?:FormData){
 }
 export async function archiveEvent(fd:FormData){
  const {s}=await adminClient()
- const eventId=uuid.parse(fd.get('event_id'))
+ const eventId=uuid.parse(checklistFormText(fd,'event_id'))
  const result=await confirmEventLifecycle(()=>s.rpc('upt_archive_event',{p_event:eventId}))
  if(!result.confirmed)throw new Error('Evenement archiveren mislukt.')
  await revalidatePath('/events');await markSaveSuccess('event_archived')
@@ -1234,7 +1234,7 @@ export async function updateEvent(fd:FormData){
 /** @deprecated Historical alias. Events are archived through the canonical archive RPC. */
 export async function deleteEvent(fd:FormData){
  const {s}=await adminClient()
- const eventId=uuid.parse(fd.get('event_id'))
+ const eventId=uuid.parse(checklistFormText(fd,'event_id'))
  const result=await confirmEventLifecycle(()=>s.rpc('upt_archive_event',{p_event:eventId}))
  if(!result.confirmed)throw new Error('Evenement archiveren mislukt.')
  await revalidatePath('/events');await revalidatePath('/admin');await markSaveSuccess('event_archived')

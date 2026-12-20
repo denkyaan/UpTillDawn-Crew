@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
 import app from '../src/api/worker.ts'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 
@@ -63,3 +64,26 @@ for(const route of ['/api/briefing-analyze','/api/briefing-extract-media']){
   assert.deepEqual(calls,['admin','admin'])
  })
 }
+
+test('Main briefing preview ignores an empty Office image placeholder without hiding the next confirmed picture',async t=>{
+ const route='/api/briefing-extract-media'
+ const fixtures=new URL('./fixtures/',import.meta.url)
+ const workbook=await readFile(new URL('briefing-empty-image-placeholder.xlsx',fixtures))
+ const corrected=await readFile(new URL('briefing-with-pixel.xlsx',fixtures))
+ const calls=fixture(t,Array(16).fill('admin'))
+ const image={name:'image1.png',mimeType:'image/png',
+  base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9lzzkAAAAASUVORK5CYII='}
+ for(const locale of ['nl','fr','en','de']){
+  for(const bytes of [workbook,corrected]){
+   const body=new FormData()
+   body.set('file',new File([bytes],'briefing.xlsx',{
+    type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+   }))
+   const response=await app.request(new Request(MAIN_ORIGIN+route,{method:'POST',
+    headers:{Cookie:signed+'; uptilldawn-language='+locale,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body}),{},env)
+   assert.equal(response.status,200,locale)
+   assert.deepEqual(await response.json(),{images:[image]},locale)
+  }
+ }
+ assert.deepEqual(calls,Array(16).fill('admin'))
+})

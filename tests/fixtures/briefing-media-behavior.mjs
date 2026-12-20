@@ -9,6 +9,8 @@ const documents=[
   media:[['image1.jpg','image/jpeg'],['image2.png','image/png'],['image3.jpg','image/jpeg'],['image4.png','image/png'],['image5.jpg','image/jpeg']]},
  {name:'briefing-one-slide.pptx',mime:mimePrefix+'presentationml.presentation',
   media:[['image1.jpg','image/jpeg']]},
+ {name:'briefing-empty-image-placeholder.xlsx',mime:mimePrefix+'spreadsheetml.sheet',
+  media:[['image1.png','image/png']]},
 ]
 const localizedMissing={nl:'Geen bestand ontvangen.',en:'No file received.',fr:'Aucun fichier reçu.',de:'Keine Datei empfangen.'}
 const localizedMultiple={

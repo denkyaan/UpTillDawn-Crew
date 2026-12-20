@@ -130,7 +130,7 @@ export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Com
    return {rpc:"upt_duplicate_event",args:parseEventDuplicate(fd)}
   case "lib/actions/uptilldawn.ts#archiveEvent":
   case "lib/actions/uptilldawn.ts#deleteEvent":
-   return {rpc:"upt_archive_event",args:{p_event:uuid.parse(fd.get("event_id"))}}
+   return {rpc:"upt_archive_event",args:{p_event:uuid.parse(checklistFormText(fd,"event_id"))}}
   case "lib/actions/uptilldawn.ts#createOperationalChecklist":
    return {rpc:"upt_create_operational_checklist",post:"read-workplace",args:{
     // The original action resolves p_event from the workplace; NEVER accept

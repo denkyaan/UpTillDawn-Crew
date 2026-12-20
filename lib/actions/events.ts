@@ -11,6 +11,7 @@ import {EventTemplateFormError,parseTemplateApply,parseTemplateCapture} from '@/
 import { createClient } from '@/lib/supabase/crew-server'
 import {requireConfirmedAdminAction} from '../administration/confirmed-action-admin.ts'
 import { fetchFacebookEventInfo } from '@/lib/facebook-event'
+import { checklistFormText } from '../crew/checklist-form-fields.ts'
 
 async function adminClient(){
   return requireConfirmedAdminAction(createClient)
@@ -60,9 +61,9 @@ export async function applyEventTemplate(fd:FormData){
 
 export async function closeEvent(fd:FormData){
  const {s}=await adminClient()
- const eventId=z.string().uuid().parse(fd.get('event_id'))
- const force=fd.get('force')==='on'
- const reason=String(fd.get('reason')||'').trim()||undefined
+ const eventId=z.string().uuid().parse(checklistFormText(fd,'event_id'))
+ const force=checklistFormText(fd,'force')==='on'
+ const reason=String(checklistFormText(fd,'reason')||'').trim()||undefined
  const result=await confirmEventLifecycle(()=>s.rpc('upt_close_event',{p_event:eventId,p_force:force,p_reason:reason}))
  if(!result.confirmed)throw new Error(result.message||'Evenement afsluiten mislukt.')
  await revalidatePath('/events');await revalidatePath('/admin')
@@ -71,9 +72,9 @@ export async function closeEvent(fd:FormData){
 
 export async function archiveEvent(fd:FormData){
  const {s}=await adminClient()
- const eventId=z.string().uuid().parse(fd.get('event_id'))
- const force=fd.get('force')==='on'
- const reason=String(fd.get('reason')||'').trim()
+ const eventId=z.string().uuid().parse(checklistFormText(fd,'event_id'))
+ const force=checklistFormText(fd,'force')==='on'
+ const reason=String(checklistFormText(fd,'reason')||'').trim()
  const result=await confirmEventLifecycle(()=>force
   ? s.rpc('upt_force_archive_event',{p_event:eventId,p_reason:reason})
   : s.rpc('upt_archive_event',{p_event:eventId}))
@@ -84,8 +85,8 @@ export async function archiveEvent(fd:FormData){
 
 export async function restoreEvent(fd:FormData){
  const {s}=await adminClient()
- const eventId=z.string().uuid().parse(fd.get('event_id'))
- const reason=String(fd.get('reason')||'').trim()||undefined
+ const eventId=z.string().uuid().parse(checklistFormText(fd,'event_id'))
+ const reason=String(checklistFormText(fd,'reason')||'').trim()||undefined
  const result=await confirmEventLifecycle(()=>s.rpc('upt_restore_event',{p_event:eventId,p_reason:reason}))
  if(!result.confirmed)throw new Error(result.message||'Evenement herstellen mislukt.')
  await revalidatePath('/events');await revalidatePath('/admin')

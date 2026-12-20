@@ -21,7 +21,9 @@ async function verifiedAdminEvent(form: FormData, db: Awaited<ReturnType<typeof 
     const query = db.from("admin_artist_bookings").select("id,event_id").eq("id", bookingId).eq("event_id", event);
     const { data, error } = await (signal ? query.retry(false).abortSignal(signal) : query).maybeSingle();
     signal?.throwIfAborted();
-    if (error || data?.id !== bookingId || data.event_id !== event)
+    if (error !== null)
+        throw new Error("Agreement unavailable");
+    if (data?.id !== bookingId || data.event_id !== event)
         throw new Error("Booking not found in this event");
     return event;
 }
@@ -154,7 +156,9 @@ export async function approveAgreement(form: FormData) {
         const adminEvent = await verifiedAdminEvent(form, db, user, id, signal);
         const { data: version, error: readError } = await db.from("admin_artist_agreement_versions").select("id,created_by,approved_at").eq("id", versionId).eq("booking_id", id).retry(false).abortSignal(signal).maybeSingle();
         signal.throwIfAborted();
-        if (readError || version?.id !== versionId || !version.created_by || version.approved_at || version.created_by === user.id)
+        if (readError !== null)
+            throw new Error("Agreement unavailable");
+        if (version?.id !== versionId || !version.created_by || version.approved_at || version.created_by === user.id)
             throw new Error("Approval requires a different authorized user");
         return { db, user, adminEvent };
     });
