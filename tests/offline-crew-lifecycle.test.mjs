@@ -343,7 +343,7 @@ test('online incident photo is locally confirmed even when the sync session fail
 test('a refused time action blocks dependent time actions but not unrelated queued work',async t=>{
  const x=setup(t)
  const first=await queue.enqueue(a,'start_break',{})
- const dependent=await queue.enqueue(a,'stop_break',{})
+ const dependent=await queue.enqueue(a,'stop_break',{break_id:receipt})
  const incident=await queue.enqueue(a,'incident',{})
  client.rpc=async(name,args)=>{x.calls.push([name,args]);return args.p_id===first?{error:{message:'conflict'}}:{...x.ok,data:{id:receipt}}}
  x.net.onLine=true
@@ -1155,4 +1155,24 @@ test('ordinary online enqueue returns its local operation ID after emitting and 
  assert.deepEqual(x.calls,[['upt_sync_operation',{p_id:id,p_type:'task',p_payload:{assignment_id:receipt,status:'COMPLETED'}}]])
  assert.deepEqual(await queue.queued(a),[])
  assert.ok(x.notifications.length>=2)
+})
+
+test('offline pause stop only clears after a specific break or a recorded offline start is confirmed',async t=>{
+ const x=setup(t)
+ const unknown=await queue.enqueue(a,'stop_break',{})
+ const invalid=await queue.enqueue(a,'stop_break',{break_operation_id:'unreadable-draft-reference'})
+ const related=await queue.enqueue(a,'stop_break',{break_id:null,break_operation_id:b})
+ x.net.onLine=true
+ await queue.synchronize(a)
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[unknown,1],[invalid,0],[related,0]])
+ assert.equal(await queue.discardQueuedOperation(a,unknown),true)
+ await queue.synchronize(a)
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[invalid,1],[related,0]])
+ assert.equal(await queue.discardQueuedOperation(a,invalid),true)
+ await queue.synchronize(a)
+ assert.deepEqual(x.calls.map(([,args])=>[args.p_id,args.p_payload]),[
+  [unknown,{}],[invalid,{break_operation_id:'unreadable-draft-reference'}],
+  [related,{break_id:null,break_operation_id:b}],
+ ])
+ assert.deepEqual(await queue.queued(a),[])
 })

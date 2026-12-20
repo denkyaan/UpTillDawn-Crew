@@ -46,7 +46,7 @@ function post(key,fields={},opt={}){
   },body:fd
  })
 }
-function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null,lifecycleReply,decisionReply,shiftReply={data:request,error}}={}){
+function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null,lifecycleReply,decisionReply,decisionWriteReply,shiftReply={data:request,error}}={}){
  const calls=[]
  let decision=null
  const db={
@@ -68,7 +68,12 @@ function fixture({hasUser=true,approved=true,blocked=false,admin=true,error=null
    if(name==="upt_is_admin")return {data:admin,error:null}
    if(name==="upt_current_profile")return {data:[{approved,account_blocked:blocked}],error:null}
    if(name.endsWith("_event")&&lifecycleReply!==undefined)return lifecycleReply
-   if(name==="upt_request_shift_change")return shiftReply
+   if(name==="upt_request_shift_change"){
+    if(shiftReply instanceof Error)throw shiftReply
+    return shiftReply
+   }
+   if(["upt_respond_shift_change","upt_decide_shift_change","upt_cancel_shift_change"].includes(name)
+     &&decisionWriteReply!==undefined)return decisionWriteReply
    return {data:null,error}
    })()
   }
@@ -400,5 +405,39 @@ test('restore trims optional notes and incomplete shift forms never read or writ
   assert.equal(response.status,status)
   assert.equal((await response.json()).code,code)
   assert.deepEqual(f.calls,[])
+ }
+})
+
+test('shift confirmation reports a definitive roster rejection before consulting the request list',async()=>{
+ for(const [name,fields,rpc] of cases.filter(row=>['upt_respond_shift_change','upt_decide_shift_change','upt_cancel_shift_change'].includes(row[2]))){
+  for(const error of [{code:'P0001'},{code:'23514',message:'Fixture no longer available'}]){
+   const f=fixture({decisionWriteReply:{data:null,error}})
+   const key=id(name)
+   const result=await nativeWaveThreeActionResponse(post(key,fields),f.db,key)
+   assert.equal(result.status,422)
+   const body=await result.json()
+   assert.equal(body.code,'action_failed')
+   assert.equal(body.refresh,undefined)
+   assert.equal(f.calls.filter(call=>call[0]===rpc).length,1)
+   assert.ok(!f.calls.some(call=>call[0]==='upt_shift_change_requests'))
+  }
+ }
+})
+
+test('interrupted replacement, swap and open-shift submissions stay unconfirmed in the interface language',async()=>{
+ const copy={nl:/niet bevestigd/,fr:/non confirmée/,en:/not confirmed/,de:/nicht bestätigt/}
+ for(const [name,fields,rpc,command] of cases.filter(row=>row[2]==='upt_request_shift_change')){
+  for(const [locale,expected] of Object.entries(copy)){
+   const f=fixture({shiftReply:new Error('Synthetic roster connection interrupted')})
+   const key=id(name)
+   const result=await nativeWaveThreeActionResponse(post(key,fields,{locale}),f.db,key)
+   assert.equal(result.status,409)
+   assert.equal(result.headers.get('Cache-Control'),'private, no-store')
+   const body=await result.json()
+   assert.equal(body.code,'shift_request_unconfirmed')
+   assert.match(body.error,expected)
+   assert.equal(body.refresh,undefined)
+   assert.deepEqual(f.calls.filter(call=>call[0]===rpc),[[rpc,command]])
+  }
  }
 })

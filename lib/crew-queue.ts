@@ -139,8 +139,14 @@ function operationReceiptId(result:Json){
 function confirmedPauseReceipt(operation:QueuedOperation,result:Json){
  const id=operationReceiptId(result)
  if(!id)return false
+ if(operation.type!=='stop_break')return true
  const expected=operation.payload.break_id
- return operation.type!=='stop_break'||typeof expected!=='string'||id.toLowerCase()===expected.toLowerCase()
+ if(expected===null||expected===undefined||expected===''){
+  // A queued pause start may already have synced and left this device's queue.
+  // Its original operation id is the stable reference resolved by the server.
+  return hasReceiptId(operation.payload.break_operation_id)
+ }
+ return hasReceiptId(expected)&&id.toLowerCase()===expected.toLowerCase()
 }
 function confirmedQueuedWorkReceipt(operation:QueuedOperation,result:Json){
  const targetField=operation.type==='task'?'assignment_id':
