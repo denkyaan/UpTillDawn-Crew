@@ -78,6 +78,13 @@ const assetFormCopy={
  de:[['Inventarcode','Interner Code zum Wiederfinden des Materials.'],['Barcode oder QR','Der Code auf dem Etikett.'],['Seriennummer','Die vom Hersteller vergebene Nummer.'],['Lagerort','Wo das Material normalerweise aufbewahrt wird.'],['Bestandsschwelle','Warnung bei dieser verfügbaren Menge oder weniger.'],['Stückpreis (€)','Kosten für ein Stück.'],['Notiz','Zum Beispiel Zustand oder Hinweise zur Nutzung.'],'Material speichern'],
 } as const
 
+const snapshotFormCopy={
+ nl:['Versienotitie','Optioneel. Noteer waarom je deze configuratieversie bewaart.','Configuratieversie opslaan'],
+ en:['Version notes','Optional. Note why you are saving this configuration version.','Save configuration version'],
+ fr:['Note de version','Facultatif. Indiquez pourquoi vous enregistrez cette version de configuration.','Enregistrer la version de configuration'],
+ de:['Versionsnotiz','Optional. Notiere, warum du diese Konfigurationsversion speicherst.','Konfigurationsversion speichern'],
+} as const
+
 const knowledgeFormCopy={
  nl:[['Titel','Geef de instructie een herkenbare naam.'],['Categorie','Optioneel. Groepeer instructies op onderwerp.'],['Evenement','Kies een evenement of laat het artikel algemeen.'],['Werkplek','Beperk de instructie tot een werkplek of kies alle werkplekken.'],['Instructie','Beschrijf de stappen die medewerkers moeten volgen.'],['Offline beschikbaar maken','Schakel dit in als medewerkers de instructie zonder internet nodig hebben.'],'Algemeen artikel','Alle werkplekken','Artikel publiceren'],
  en:[['Title','Give the instructions a recognizable name.'],['Category','Optional. Group instructions by topic.'],['Event','Select an event or keep the article general.'],['Workplace','Limit the instructions to a workplace or choose all workplaces.'],['Instructions','Describe the steps crew members should follow.'],['Make available offline','Enable this if crew members need the instructions without internet access.'],'General article','All workplaces','Publish article'],
@@ -358,7 +365,14 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
 
       <article className="space-y-3 rounded-2xl border p-4">
         <div><h2 className="text-xl font-black">{platformModuleHelp('recovery').label}</h2><p className="text-sm text-muted-foreground">{platformModuleHelp('recovery').description}</p></div>
-        <form action={snapshotPlatformConfiguration} className="flex flex-col gap-2 sm:flex-row"><input name="note" maxLength={1000} placeholder="Versienotitie" className={input+' flex-1'}/><button className="rounded-xl border px-4 py-3 font-bold">SNAPSHOT MAKEN</button></form>
+        <ConfirmedWriteForm createAction={snapshotPlatformConfiguration} messages={settingsMessages} timeoutMs={16000}
+          className="space-y-2" submitLabel={snapshotFormCopy[locale][2]} submitClassName="rounded-xl border px-4 py-3 font-bold">
+          <div className="grid gap-1" data-no-translate>
+            <label htmlFor="configuration-version-note" className="text-sm font-semibold">{snapshotFormCopy[locale][0]}</label>
+            <p id="configuration-version-note-help" className="text-xs text-muted-foreground">{snapshotFormCopy[locale][1]}</p>
+            <input id="configuration-version-note" name="note" maxLength={1000} aria-describedby="configuration-version-note-help" className={input}/>
+          </div>
+        </ConfirmedWriteForm>
         <div className="rounded-xl border p-3 text-sm">
           <b>{t.heading}</b>
           <p className="mt-1 text-muted-foreground">{t.intro}</p>

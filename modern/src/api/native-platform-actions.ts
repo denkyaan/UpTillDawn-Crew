@@ -162,7 +162,7 @@ export async function nativeWaveTwoActionResponse(
   if(isPlatformOperation(command.rpc)){
    await platformOperationReceipt(command.rpc,null,signal=>platformRpcOnce(db,command.rpc,command.args,signal),undefined,request.signal)
    if(command.redirectOnData)return Response.json({redirect:command.redirectOnData},{headers:noStore})
-   const receipt=command.rpc==="upt_set_feature_rollout"?{saved:true}:undefined
+   const receipt=command.rpc==="upt_set_feature_rollout"||command.rpc==="upt_snapshot_platform_configuration"?{saved:true}:undefined
    return Response.json({value:encode(receipt,new FormData()),refresh:true},{headers:noStore})
   }
   if(isCrewConfirmationRpc(command.rpc)){

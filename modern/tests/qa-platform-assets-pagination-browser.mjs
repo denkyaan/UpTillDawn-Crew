@@ -27,6 +27,13 @@ const qrOnly=process.env.UPT_PLATFORM_QR_FORM_ONLY==='1'
 const reportOnly=process.env.UPT_PLATFORM_REPORT_RECEIPTS_ONLY==='1'
 const liveOnly=process.env.UPT_PLATFORM_COMMAND_CENTER_ONLY==='1'
 const overviewOnly=process.env.UPT_PLATFORM_OVERVIEW_READ_ONLY==='1'
+const snapshotOnly=process.env.UPT_PLATFORM_SNAPSHOT_ONLY==='1'
+const snapshotCopy={
+ nl:['Configuratieversie opslaan','Versienotitie','Wijziging bevestigd.','De wijziging is niet bevestigd. Controleer het overzicht vóór je opnieuw probeert.','Overzicht opnieuw laden'],
+ en:['Save configuration version','Version notes','Change confirmed.','The change is unconfirmed. Check the overview before trying again.','Reload overview'],
+ fr:['Enregistrer la version de configuration','Note de version','Modification confirmée.','La modification n’est pas confirmée. Vérifiez le tableau avant de réessayer.','Recharger le tableau'],
+ de:['Konfigurationsversion speichern','Versionsnotiz','Änderung bestätigt.','Die Änderung ist nicht bestätigt. Prüfe zuerst die Übersicht.','Übersicht neu laden'],
+}
 const badgeCopy={
  nl:'1/1 actief · 1 controle(s) nakijken',
  en:'1/1 active · 1 check(s) to review',
@@ -71,12 +78,22 @@ try{
     let failPage=false,healthyRule=false,reportUnavailable=reportOnly,failedCenter=liveOnly
     const centerReads=[]
     const reportWrites=[],formWrites=[],qrRequests=[],rolloutWrites=[]
-    let qrStatus='reject',rolloutResponse='reject'
+    let qrStatus='reject',rolloutResponse='reject',snapshotResponse='saved'
+    const snapshotWrites=[]
     let assetKnown=false
     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS'}
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(snapshotOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
+      assert.equal(method,'POST')
+      assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/platform.ts#snapshotPlatformConfiguration')
+      const body=await new Response(r.request().postDataBuffer(),{headers:{'content-type':r.request().headers()['content-type']}}).formData()
+      const [input]=decode(JSON.parse(body.get('_args')),body)
+      snapshotWrites.push(input.get('note'))
+      if(snapshotResponse==='saved')return r.fulfill({json:{value:encodeWire({saved:true},new FormData()),refresh:true}})
+      return r.fulfill({status:409,json:{code:'platform_operation_unknown',error:'Synthetic unconfirmed'}})
+     }
      if(qrOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
       assert.equal(method,'POST')
       assert.equal(r.request().headers()['x-uptilldawn-action-hint'],'lib/actions/platform.ts#createQrResource')
@@ -165,6 +182,40 @@ try{
     const page=await ctx.newPage()
     page.setDefaultTimeout(7500)
     await evidence?.start(page)
+    if(snapshotOnly){
+     const [label,notes,saved,unknown,reload]=snapshotCopy[locale]
+     for(const path of ['/admin/platform','/portals/administration/modules/settings?platform=1']){
+      const href=origin+path,start=snapshotWrites.length
+      await page.goto(href,{waitUntil:'domcontentloaded'})
+      const form=page.locator('form').filter({has:page.locator('input[name=note]')})
+      await form.waitFor()
+      assert.equal(await form.count(),1)
+      assert.equal(await form.getAttribute('aria-busy'),'false','configuration snapshots must distinguish an unconfirmed response')
+      const note=form.getByRole('textbox',{name:notes})
+      const button=form.getByRole('button',{name:label,exact:true})
+      snapshotResponse='saved'
+      await note.fill('Fixture confirmed')
+      await (mobile?button.tap():button.click())
+      await form.getByRole('status').filter({hasText:saved}).waitFor()
+      assert.equal(await note.inputValue(),'')
+      snapshotResponse='unknown'
+      await note.fill('Fixture unconfirmed')
+      await (mobile?button.tap():button.click())
+      await form.getByRole('alert').filter({hasText:unknown}).waitFor()
+      assert.equal(await note.inputValue(),'Fixture unconfirmed')
+      assert.equal(await button.isDisabled(),true)
+      await form.evaluate(el=>el.requestSubmit())
+      assert.deepEqual(snapshotWrites.slice(start),['Fixture confirmed','Fixture unconfirmed'])
+      const refresh=form.getByRole('button',{name:reload,exact:true})
+      await (mobile?refresh.tap():refresh.click())
+      await form.getByRole('alert').waitFor({state:'detached'})
+      assert.equal(page.url(),href)
+      console.log('PASS configuration version confirmation and no replay',locale,mobile?'mobile':'desktop',path)
+     }
+     assert.deepEqual(unexpectedWrites,[])
+     await evidence?.finish(page)
+     return
+    }
     if(rolloutOnly){
      const label={nl:'Uitrolpercentage',fr:'Pourcentage de déploiement',en:'Rollout percentage',de:'Rollout-Prozentsatz'}[locale]
      for(const path of ['/admin/platform','/portals/administration/modules/settings?platform=1']){

@@ -146,6 +146,7 @@ export async function snapshotPlatformConfiguration(fd:FormData){
   await withoutFalsePlatformSave('upt_snapshot_platform_configuration',signal=>
    s.rpc('upt_snapshot_platform_configuration',{p_note:String(fd.get('note')||'').trim().slice(0,1000)||undefined}).retry(false).abortSignal(signal))
   await refresh()
+  return {saved:true} as const
 }
 
 export async function captureEventTemplate(fd:FormData){

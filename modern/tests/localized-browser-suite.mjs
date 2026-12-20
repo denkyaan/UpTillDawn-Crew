@@ -152,6 +152,8 @@ const targeted=[
   fixtureEnv:{UPT_GOD_PROPOSAL_SOURCE_RECOVERY:'1'}},
  {id:'platform-qr-form-recovery',file:'modern/tests/qa-platform-assets-pagination-browser.mjs',portGroup:null,
   fixtureEnv:{UPT_PLATFORM_QR_FORM_ONLY:'1'}},
+ {id:'platform-configuration-version-confirmation',file:'modern/tests/qa-platform-assets-pagination-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_PLATFORM_SNAPSHOT_ONLY:'1'}},
  {id:'office-invoice-invalid-settlement',file:'modern/tests/qa-admin-finance-workspace-browser.mjs',portGroup:null,
   fixtureEnv:{UPT_FINANCE_INVALID_SETTLEMENT_ONLY:'1'}},
  {id:'office-invoice-detail-deadline',file:'modern/tests/qa-office-invoice-page-scope-browser.mjs',portGroup:null,
