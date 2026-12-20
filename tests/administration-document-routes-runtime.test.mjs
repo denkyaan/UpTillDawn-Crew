@@ -298,3 +298,46 @@ test('both briefing media routes keep ordinary image-free inputs, oversized Offi
  assert.deepEqual(calls,[])
  assert.equal(globalThis.fetch.mock.callCount(),0)
 })
+
+test('Next briefing abandons a stalled Office file read and accepts a fresh file in the same form',async t=>{
+ const calls=fixture(t)
+ const stable={images:[{name:'image1.png',mimeType:'image/png',base64:png.toString('base64')}]}
+ const base=File.prototype.arrayBuffer
+ for(const [reason,locale,message] of [
+  ['abort','fr','Le téléversement a été interrompu. Réessayez de téléverser le fichier.'],
+  ['timeout','de','Der Upload wurde unterbrochen. Versuche, die Datei erneut hochzuladen.'],
+ ]){
+  const readStarted=Promise.withResolvers(),release=Promise.withResolvers()
+  const transport=new AbortController()
+  let reads=0,settled,body
+  const blobRead=t.mock.method(File.prototype,'arrayBuffer',function(){
+   if(this.name==='stalled-briefing.xlsx'){
+    reads++
+    readStarted.resolve()
+    return release.promise
+   }
+   return base.call(this)
+  })
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const upload=request(mediaPath,file('stalled-briefing.xlsx',workbook,sheetType),{
+    Cookie:'uptilldawn-language='+locale,'Accept-Language':'nl',
+   })
+   const pending=media(new Request(upload,{signal:transport.signal})).then(result=>{settled=result;return result})
+   await readStarted.promise
+   if(reason==='abort')transport.abort()
+   else t.mock.timers.tick(6000)
+   await new Promise(setImmediate)
+   assert.equal(settled?.status,408,'the cancelled read must return before its bytes become available')
+   assert.equal(settled.headers.get('cache-control'),'private, no-store')
+   body=await settled.json()
+   assert.deepEqual(body,{code:'briefing_upload_interrupted',error:message})
+   release.resolve(Uint8Array.from(workbook).buffer)
+   await pending
+   assert.equal(reads,1)
+  }finally{release.resolve(Uint8Array.from(workbook).buffer);blobRead.mock.restore();t.mock.timers.reset()}
+  await expectJson(await media(sheet()),200,stable)
+ }
+ assert.deepEqual(calls,[])
+ assert.equal(globalThis.fetch.mock.callCount(),0)
+})

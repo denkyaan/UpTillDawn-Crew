@@ -441,3 +441,18 @@ test('interrupted replacement, swap and open-shift submissions stay unconfirmed 
   }
  }
 })
+
+test('ambiguous event and roster submissions do not execute the first duplicate selection',async()=>{
+ for(const [name,fields,rpc] of cases){
+  for(const field of Object.keys(fields))for(const malformed of ["duplicate","file"]){
+   const selected=id(name),f=fixture(),payload=form(fields)
+   if(malformed==="duplicate")payload.append(field,field==="decision"?"approved":field==="response"?"declined":"second visible selection")
+   else payload.set(field,new File(["staff notes"],"notes.txt",{type:"text/plain"}))
+   const rejected=await nativeWaveThreeActionResponse(post(selected,{}, {args:[payload]}),f.db,selected)
+   assert.equal(rejected.status,422,name+" "+field)
+   assert.equal(f.calls.some(([operation])=>operation===rpc),false,name+" "+field)
+  }
+  const f=fixture(),selected=id(name)
+  assert.equal((await nativeWaveThreeActionResponse(post(selected,fields),f.db,selected)).status,200,name)
+ }
+})

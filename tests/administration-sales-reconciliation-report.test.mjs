@@ -83,3 +83,26 @@ test('consolidated event net balances match paid minus refunds across categories
   for(const event of report.events)assert.equal(event.paidCents[category]-event.refundedCents[category],event.netCents[category])
  }
 })
+
+test('CSV counts only accepted movements in its own event and category',()=>{
+ const report=buildSalesReconciliationReport([
+  payment(),
+  payment({provider:'eventix',transactionId:'duplicate'}),
+  payment({transactionId:'refund',status:'refunded',amountCents:300}),
+  payment({transactionId:'m1',category:'merch',saleReference:'shirt',amountCents:1500}),
+  payment({transactionId:'pending',category:'merch',saleReference:'shirt-2',status:'pending'}),
+  payment({provider:'eventpay',transactionId:'reload',category:'topups',eventId:'event2',saleReference:'credit',amountCents:0}),
+ ])
+ assert.equal(report.acceptedCount,4)
+ assert.deepEqual(report.events.map(event=>event.acceptedTransactions),[3,1])
+ const rows=salesReconciliationCsv(report).trim().split(/\r?\n/).slice(1).map(row=>row.replaceAll('"','').split(';'))
+ for(const [eventId,category,,,net,count,classification] of rows){
+  const key=eventId+':'+category
+  assert.deepEqual([net,count,classification],{
+   'event1:tickets':['1700','2','sale'],
+   'event1:merch':['1500','1','sale'],
+   'event2:topups':['0','1','prepaid-liability'],
+  }[key]??['0','0',category==='topups'?'prepaid-liability':'sale'],key)
+ }
+ assert.equal(rows.length,10)
+})

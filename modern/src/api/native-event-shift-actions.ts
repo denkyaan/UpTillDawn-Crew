@@ -1,3 +1,4 @@
+import {rosterControl} from "../../../lib/crew/roster-form-control.ts"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse,ShiftRequestUnconfirmed,shiftRequestUnconfirmedResponse} from '../../../lib/crew/shift-change-request-receipt.ts'
 import {confirmEventLifecycle,EventConfigurationUnconfirmed,eventConfigurationUnconfirmedResponse} from '../../../lib/events/event-configuration-receipt.ts'
@@ -36,8 +37,8 @@ export const nativeWaveThreeAllowed=(id:string|null):id is NativeWaveThreeAction
 const uuid=z.string().uuid()
 const enumResponse=z.enum(["accepted","declined"])
 const enumDecision=z.enum(["approved","rejected"])
-const reason=(fd:FormData,max=500)=>String(fd.get("reason")||"").trim().slice(0,max)
-const requiredReason=(fd:FormData)=>z.string().trim().min(3).max(500).parse(fd.get("reason"))
+const reason=(fd:FormData,max=500)=>String(rosterControl(fd,"reason")||"").trim().slice(0,max)
+const requiredReason=(fd:FormData)=>z.string().trim().min(3).max(500).parse(rosterControl(fd,"reason"))
 const noStore={"Cache-Control":"private, no-store"}
 const failure=(status:number,code:string)=>Response.json(
  {error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code},
@@ -51,69 +52,69 @@ type Command={rpc:string;args:Record<string,unknown>}
 export function originalWaveThreeCommand(id:NativeWaveThreeActionId,fd:FormData):Command{
  switch(id){
   case "lib/actions/events.ts#closeEvent":{
-   const why=String(fd.get("reason")||"").trim()||undefined
+   const why=String(rosterControl(fd,"reason")||"").trim()||undefined
    return {rpc:"upt_close_event",args:{
-    p_event:uuid.parse(fd.get("event_id")),
-    p_force:fd.get("force")==="on",p_reason:why
+    p_event:uuid.parse(rosterControl(fd,"event_id")),
+    p_force:rosterControl(fd,"force")==="on",p_reason:why
    }}
   }
   case "lib/actions/events.ts#archiveEvent":{
-   const event=uuid.parse(fd.get("event_id"))
-   const why=String(fd.get("reason")||"").trim()
-   return fd.get("force")==="on"
+   const event=uuid.parse(rosterControl(fd,"event_id"))
+   const why=String(rosterControl(fd,"reason")||"").trim()
+   return rosterControl(fd,"force")==="on"
     ?{rpc:"upt_force_archive_event",args:{p_event:event,p_reason:why}}
     :{rpc:"upt_archive_event",args:{p_event:event}}
   }
   case "lib/actions/events.ts#restoreEvent":{
-   const why=String(fd.get("reason")||"").trim()||undefined
+   const why=String(rosterControl(fd,"reason")||"").trim()||undefined
    return {rpc:"upt_restore_event",args:{
-    p_event:uuid.parse(fd.get("event_id")),p_reason:why
+    p_event:uuid.parse(rosterControl(fd,"event_id")),p_reason:why
    }}
   }
   case "lib/actions/uptilldawn.ts#decideShiftChange":{
-   const decision=enumDecision.parse(fd.get("decision"))
+   const decision=enumDecision.parse(rosterControl(fd,"decision"))
    const why=reason(fd)
    if(decision==="rejected"&&why.length<3)throw Error("Invalid rejection reason")
    return {rpc:"upt_decide_shift_change",args:{
-    p_request:uuid.parse(fd.get("request_id")),p_decision:decision,
+    p_request:uuid.parse(rosterControl(fd,"request_id")),p_decision:decision,
     ...(why?{p_reason:why}:{})
    }}
   }
   case "lib/actions/uptilldawn.ts#cancelShift":{
    const why=reason(fd)
    return {rpc:"upt_cancel_shift",args:{
-    p_shift:uuid.parse(fd.get("shift_id")),...(why?{p_reason:why}:{})
+    p_shift:uuid.parse(rosterControl(fd,"shift_id")),...(why?{p_reason:why}:{})
    }}
   }
   case "lib/actions/uptilldawn.ts#reassignShift":
    return {rpc:"upt_reassign_shift",args:{
-    p_shift:uuid.parse(fd.get("shift_id")),
-    p_user:uuid.parse(fd.get("user_id")),p_reason:requiredReason(fd)
+    p_shift:uuid.parse(rosterControl(fd,"shift_id")),
+    p_user:uuid.parse(rosterControl(fd,"user_id")),p_reason:requiredReason(fd)
    }}
   case "lib/actions/uptilldawn.ts#confirmShift":
-   return {rpc:"upt_confirm_shift",args:{p_shift:uuid.parse(fd.get("shift_id"))}}
+   return {rpc:"upt_confirm_shift",args:{p_shift:uuid.parse(rosterControl(fd,"shift_id"))}}
   case "lib/actions/uptilldawn.ts#requestShiftReplacement":
    return {rpc:"upt_request_shift_change",args:{
-    p_type:"replacement",p_shift:uuid.parse(fd.get("shift_id")),
-    p_replacement:uuid.parse(fd.get("replacement_user_id")),p_reason:requiredReason(fd)
+    p_type:"replacement",p_shift:uuid.parse(rosterControl(fd,"shift_id")),
+    p_replacement:uuid.parse(rosterControl(fd,"replacement_user_id")),p_reason:requiredReason(fd)
    }}
   case "lib/actions/uptilldawn.ts#requestShiftSwap":
    return {rpc:"upt_request_shift_change",args:{
-    p_type:"swap",p_shift:uuid.parse(fd.get("shift_id")),
-    p_replacement:uuid.parse(fd.get("replacement_user_id")),
-    p_target_shift:uuid.parse(fd.get("target_shift_id")),p_reason:requiredReason(fd)
+    p_type:"swap",p_shift:uuid.parse(rosterControl(fd,"shift_id")),
+    p_replacement:uuid.parse(rosterControl(fd,"replacement_user_id")),
+    p_target_shift:uuid.parse(rosterControl(fd,"target_shift_id")),p_reason:requiredReason(fd)
    }}
   case "lib/actions/uptilldawn.ts#claimOpenShift":
    return {rpc:"upt_request_shift_change",args:{
-    p_type:"claim-open-shift",p_shift:uuid.parse(fd.get("shift_id")),
+    p_type:"claim-open-shift",p_shift:uuid.parse(rosterControl(fd,"shift_id")),
     p_reason:requiredReason(fd)
    }}
   case "lib/actions/uptilldawn.ts#respondShiftChange":
    return {rpc:"upt_respond_shift_change",args:{
-    p_request:uuid.parse(fd.get("request_id")),p_response:enumResponse.parse(fd.get("response"))
+    p_request:uuid.parse(rosterControl(fd,"request_id")),p_response:enumResponse.parse(rosterControl(fd,"response"))
    }}
   case "lib/actions/uptilldawn.ts#cancelShiftChange":
-   return {rpc:"upt_cancel_shift_change",args:{p_request:uuid.parse(fd.get("request_id"))}}
+   return {rpc:"upt_cancel_shift_change",args:{p_request:uuid.parse(rosterControl(fd,"request_id"))}}
  }
 }
 
