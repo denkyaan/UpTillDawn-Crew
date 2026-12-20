@@ -516,3 +516,44 @@ for(const [name,fields,rpc,args] of [cases[7],cases[9],cases[10]])test('leaving 
  await new Promise(setImmediate)
  assert.deepEqual(calls,[['upt_is_approved',undefined],[rpc,args]])
 })
+
+test('crew onboarding reports unconfirmed completion in the active display language without moving to another step',async()=>{
+ const selected=action('onboarding.ts#completeEventOnboardingStep')
+ const rpc='upt_complete_event_onboarding_step'
+ const labels={
+  nl:'Wijziging niet bevestigd. Controleer de status voordat je het opnieuw probeert.',
+  fr:'La modification n’est pas confirmée. Vérifiez son statut avant de réessayer.',
+  en:'The change was not confirmed. Check its status before trying again.',
+  de:'Die Änderung ist nicht bestätigt. Prüfe den Status, bevor du es erneut versuchst.',
+ }
+ for(const [i,step] of ['briefing','safety','map','workplace','responsible','inventory','confirmed'].entries()){
+  const locale=['fr','en','de','nl'][i%4]
+  const fields={event_id:event,step}
+  for(const [receipt,status,expected] of [
+   [{data:null,error:{code:'23514',message:'Prerequisite was not ready'}},422,null],
+   [{data:{step,completed:true},error:null},409,labels[locale]],
+   [{data:null,error:null},200,null],
+  ]){
+   const f=fixture(receipt)
+   const result=await nativeWaveTwoActionResponse(post(selected,fields,{headers:{
+    Cookie:'other=value; uptilldawn-language='+locale,'Accept-Language':locale==='nl'?'fr':'nl',
+   }}),f.db,selected)
+   assert.equal(result.status,status,step)
+   assert.equal(result.headers.get('cache-control'),'private, no-store')
+   const body=await result.json()
+   if(expected)assert.deepEqual(body,{code:'crew_confirmation_unconfirmed',error:expected})
+   else if(status===200)assert.deepEqual(body,{value:['undefined'],refresh:true})
+   else assert.equal(body.code,'action_failed')
+   assert.equal(body.redirect,undefined)
+   assert.deepEqual(f.calls,[['upt_is_approved',undefined],[rpc,{p_event:event,p_step:step}]])
+  }
+ }
+ for(const language of ['fr','de','en','pt']){
+  const f=fixture({data:false})
+  const result=await nativeWaveTwoActionResponse(post(selected,{event_id:event,step:'inventory'},{headers:{
+   Cookie:'uptilldawn-language=unknown','Accept-Language':language,
+  }}),f.db,selected)
+  assert.equal(result.status,409)
+  assert.equal((await result.json()).error,labels[language]??labels.nl)
+ }
+})

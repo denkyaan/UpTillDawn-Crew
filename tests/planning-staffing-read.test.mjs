@@ -217,3 +217,46 @@ test('rosters reject impossible dates but preserve exact positive database inter
  const results=await observeShiftChangeLists(async()=>reply([brokenRequest]),async()=>reply([confirmedClaim]))
  assert.deepEqual(results,{requestRows:null,claimRows:[confirmedClaim]})
 })
+
+test('Original roster distinguishes a documented swap, a closed replacement and a claim for an open shift',async()=>{
+ const target={target_scheduled_start:'2028-02-29T22:00:00+01:00',target_scheduled_end:'2028-03-01T04:30:00+01:00',
+  target_shift_id:swap.target_shift_id,target_role_name:'Closing bar',target_workplace_name:'Bar',
+  replacement_user_id:candidate.user_id,replacement_name:'Fictieve medewerker'}
+ const requestRows=[
+  {...knownShiftRequest,type:'swap',...target,replacement_response:'accepted',status:'approved',decision_reason:'Accepted by Lead'},
+  {...knownShiftRequest,id:shiftCandidateId,requester_name:'Crew Lead',type:'replacement',status:'cancelled',replacement_response:'declined'},
+  {...knownShiftRequest,id:shiftCandidateActor,type:'claim-open-shift',replacement_response:'not-required',is_stale:true},
+ ]
+ const claimRows=[
+  {...knownOpenShift,shift_kind:'setup',workplace_name:'Setup entrance'},
+  {...knownOpenShift,shift_id:shiftCandidateId,shift_kind:'breakdown',workplace_name:'Closing entrance'},
+ ]
+ const ready=await observeShiftChangeLists(async()=>reply(requestRows),async()=>reply(claimRows))
+ assert.deepEqual(ready,{requestRows,claimRows})
+ for(const patch of [
+  {type:'other'},{replacement_response:'unread'},{requester_id:'missing'},{target_shift_id:'missing'},
+  {source_role_name:null},{source_workplace_name:null},{reason:undefined},{requester_name:42},
+  {replacement_name:5},{decision_reason:[]},{target_role_name:[]},{target_workplace_name:false},
+  {target_scheduled_start:'2028-02-30T00:00:00Z'},{target_scheduled_end:target.target_scheduled_start},
+ ]){
+  assert.deepEqual(await observeShiftChangeLists(async()=>reply([{...requestRows[0],...patch}]),async()=>reply(claimRows)),
+   {requestRows:null,claimRows})
+ }
+ for(const patch of [{shift_id:'missing'},{event_name:' '},{workplace_name:''},{role_name:false},{shift_kind:'day'}]){
+  assert.deepEqual(await observeShiftChangeLists(async()=>reply(requestRows),async()=>reply([{...claimRows[0],...patch}])),
+   {requestRows,claimRows:null})
+ }
+})
+
+test('Original staffing editor keeps note and overlap choices from the confirmed staff row instead of a sibling’s stale assignment',()=>{
+ for(const detailed of [
+  {...shift,role_name:'Welkom',overlap_allowed:null,response_reason:null,confirmed_at:null},
+  {...shift,overlap_allowed:true,response_reason:'Shared desk at close',response_status:'accepted',confirmed_at:'2026-12-17T17:00:00.123456Z'},
+  {...shift,overlap_allowed:false,response_reason:'Changed travel arrangements',response_status:'declined'},
+ ]){
+  assert.deepEqual(confirmedPlanningShifts([detailed],null,'person'),[detailed])
+ }
+ for(const patch of [{id:' '},{event_id:''},{user_id:' '},{role_name:undefined},{response_status:'unknown'},{confirmed_at:false}]){
+  assert.equal(confirmedPlanningShifts([{...shift,...patch}],null,'person'),null)
+ }
+})

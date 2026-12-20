@@ -46,3 +46,19 @@ test('schedule observation cannot interpret invalid periods, duplicate shifts or
   assert.equal(observeEventStaffingShifts(read(data)),null)
  assert.equal(observeEventStaffingShifts({data:[shift],error:{code:'timeout'}}),null)
 })
+
+test('Original event staffing keeps named and unnamed roster rows and accepts schedule kinds independently',()=>{
+ const place='cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+ const crew={id:pair.user_id,full_name:null,preferred_workplace_id:place}
+ assert.deepEqual(observeEventStaffingRoster(read([crew])),[crew])
+ const slots=['event','setup','breakdown',null].map((shift_kind,i)=>({...pair,id:'d8800000-0000-4000-8000-00000000000'+(i+1),
+  workplace_id:place,scheduled_start:'2028-02-29T22:00:00+01:00',scheduled_end:'2028-03-01T02:00:00+01:00',
+  role_name:'Fixture crew',status:'scheduled',shift_kind}))
+ assert.deepEqual(observeEventStaffingShifts(read(slots)),slots)
+ for(const patch of [{scheduled_start:false},{scheduled_end:null},{event_id:null},{workplace_id:42}]){
+  assert.equal(observeEventStaffingShifts(read([{...slots[0],...patch}])),null)
+ }
+ const availabilityRow={...availability,queue_joined_at:null}
+ assert.deepEqual(observeEventAvailability(read([availabilityRow])),[availabilityRow])
+ assert.equal(observeEventAvailability(read([{...availabilityRow,queue_joined_at:213}])),null)
+})
