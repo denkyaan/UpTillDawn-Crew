@@ -252,3 +252,72 @@ test('styled empty spreadsheet cells never consume the next instruction in a loc
  assert.equal(result.instructions,'Opening checklist | Collect crew passes\nBring the radio | 12')
  assert.deepEqual(result.images,[])
 })
+
+test('Original local briefing draft handles mobile text attachments, blank pages, fallback titles and long instructions',async t=>{
+ const {calls}=browserFixture(t)
+ for(const [name,type,content,want] of [
+  ['night-shift.txt','text/plain','  A  \r\n  Call before doors open ',{title:'night shift',instructions:'A  \n  Call before doors open'}],
+  ['.txt','','Go\rText', {title:'Crewbriefing',instructions:'Go\nText'}],
+  ['day-plan.CSV','application/octet-stream','\ufeffAgenda\r\nFood;Drinks',{title:'Agenda',instructions:'Agenda\nFood;Drinks'}],
+  ['setup_day.txt','text/plain','A'.repeat(121)+'\nSecond line',{title:'setup day',instructions:'A'.repeat(121)+'\nSecond line'}],
+  ['boundary.txt','text/plain','Z'.repeat(120)+'\n'+'F'.repeat(25000),{title:'Z'.repeat(120),instructions:'Z'.repeat(120)+'\n'+'F'.repeat(24879)}],
+ ]){
+  const original=new File([content],name,{type,lastModified:1234})
+  const result=await importBriefingLocally(original,'en')
+  assert.deepEqual({title:result.title,instructions:result.instructions,images:result.images},{...want,images:[]})
+  if(type==='application/octet-stream'||!type){
+   assert.equal(result.normalizedAttachment.type,name.endsWith('.CSV')?'text/csv':'text/plain')
+   assert.equal(result.normalizedAttachment.lastModified,1234)
+   assert.deepEqual(await result.normalizedAttachment.arrayBuffer(),await original.arrayBuffer())
+  }else assert.equal(result.normalizedAttachment,undefined)
+ }
+ for(const [original,error] of [
+  [new File([' \r\n \u007f '],'blank.txt',{type:'text/plain'}),/No readable briefing text/],
+  [new File([],'empty.txt',{type:'text/plain'}),/20 MB or smaller/],
+  [new File(['ordinary text'],'notes.doc',{type:'text/plain'}),/Invalid text extension/],
+  [new File(['A\u0000B'],'truncated-note.txt',{type:'text/plain'}),/Invalid text file/],
+ ]){
+  await assert.rejects(importBriefingLocally(original,'en'),error)
+ }
+ assert.deepEqual(calls,[],'no text import needs camera, canvas or OCR')
+})
+
+test('Original local image preview rejects a zero-dimension decoder and accepts native image sizes without unnecessary enlargement',async t=>{
+ for(const [name,opts] of [
+  ['zero width',{width:0,height:480}],['zero height',{width:512,height:0}],
+  ['portrait',{width:660,height:880}],['landscape',{width:1024,height:650}],
+ ]){
+  await t.test(name,async sub=>{
+   const {calls,canvas,bitmap}=browserFixture(sub,opts)
+   const image=file('opening-plan.webp','image/webp',webp)
+   if(opts.width===0||opts.height===0){
+    await assert.rejects(importBriefingLocally(image,'fr'),/Image dimensions too large/)
+    assert.equal(calls.some(([type])=>type==='element'||type==='recognize'),false)
+   }else{
+    const preview=await importBriefingLocally(image,'fr')
+    assert.equal(preview.title,'Fixture briefing')
+    assert.deepEqual(calls.find(([kind])=>kind==='draw'),['draw',bitmap,0,0,opts.width,opts.height])
+   }
+   assert.equal(calls.filter(([kind])=>kind==='close').length,1)
+   assert.deepEqual([canvas.width,canvas.height],[0,0])
+  })
+ }
+})
+
+test('Original local OCR receives the language for a PDF and never returns a late draft after the import window is closed',async t=>{
+ browserFixture(t)
+ for(const [locale,expected] of [['nl','nld'],['de','deu']]){
+  const pdf=new File(['%PDF-fixture'],'crew-note.pdf',{type:'application/pdf'})
+  const view=new AbortController(),started=Promise.withResolvers(),pending=Promise.withResolvers()
+  t.mock.method(globalThis,marker,async (...args)=>{started.resolve(args);return pending.promise})
+  const active=importBriefingLocally(pdf,locale,view.signal)
+  const rejected=assert.rejects(active,{name:'AbortError'})
+  const args=await started.promise
+  assert.equal(args[0],pdf)
+  assert.equal(args[1],expected)
+  assert.equal(args[4].signal,view.signal)
+  view.abort()
+  pending.resolve({text:'Late material that must not become a draft'})
+  await rejected
+ }
+})

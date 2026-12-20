@@ -790,3 +790,34 @@ test('incomplete workplace report dependencies never paint unavailable work and 
  assert.match(row,/<c r="N2"[^>]*><is><t[^>]*>N\.v\.t\.<\/t>/)
  assert.match(row,/<c r="O2"[^>]*><is><t[^>]*>N\.v\.t\.<\/t>/)
 })
+
+test('staff report never records an export audit for an oversized legacy field, then exports the corrected event',async()=>{
+ const person='44444444-4444-4444-8444-444444444444'
+ const workplace='55555555-5555-4555-8555-555555555555'
+ const assigned='77777777-7777-4777-8777-777777777777'
+ const session={id:'fixture-hours-row',event_id:eventId,user_id:person,shift_id:assigned,
+  started_at:now,ended_at:'2026-11-20T21:00:00.000Z'}
+ const source=name=>({
+  work_sessions:[session],events:[{id:eventId,name,timezone:'Europe/Brussels'}],
+  workplaces:[{id:workplace,name:'Inkom'}],
+  shifts:[{id:assigned,event_id:eventId,user_id:person,workplace_id:workplace,role_name:'Inkomcontrole',
+   status:'scheduled',scheduled_start:now,scheduled_end:session.ended_at}],
+  check_ins:[{id:'confirmed-checkin',event_id:eventId,user_id:person,status:'approved'}],
+ })
+ const damaged=fakeDb({tables:source('Legacy event label '.repeat(2000))})
+ const unavailable=await nativeWorkSessionsXlsx(damaged,person)
+ assert.equal(unavailable.status,413)
+ assert.equal(unavailable.headers.get('cache-control'),'private, no-store')
+ assert.equal(unavailable.headers.get('content-disposition'),null)
+ assert.match(await unavailable.text(),/Export is te groot/)
+ assert.ok(!damaged.calls.includes('upt_audit_export'))
+ const repaired=fakeDb({tables:source('Corrected fictional event')})
+ const exportFile=await nativeWorkSessionsXlsx(repaired,person)
+ assert.equal(exportFile.status,200)
+ assert.equal(repaired.calls.filter(name=>name==='upt_audit_export').length,1)
+ const sheet=parts(new Uint8Array(await exportFile.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+ assert.match(sheet,/Corrected fictional event/)
+ assert.match(sheet,/Inkom/)
+ assert.match(sheet,/<c r="P2"[^>]*><is><t[^>]*>Goedgekeurd<\/t>/)
+ assert.doesNotMatch(sheet,/Legacy event label/)
+})
