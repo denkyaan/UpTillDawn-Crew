@@ -1,3 +1,4 @@
+import {EventTemplateApplyFields,EventTemplateSelectionField} from '@/components/events/event-template-apply-fields'
 
 import {operationalClock} from '@/lib/events/operational-clock'
 import Link from 'next/link'
@@ -220,8 +221,8 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
       <div className="grid gap-4 xl:grid-cols-2">
         <ConfirmedWriteForm createAction={captureEventTemplate} timeoutMs={15000} messages={eventTemplateCopy(locale)} disabled={eventRead===null} submitClassName="rounded-xl bg-violet-600 p-3 font-bold text-white disabled:opacity-50" submitLabel="TEMPLATE OPSLAAN" className="grid gap-2 rounded-xl border p-3">
           <b>Template maken van bestaand event</b>
-          <select name="event_id" disabled={eventRead===null} required className={input}><option value="">Bron-event…</option>{activeEvents.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select>
-          <input name="template_name" required minLength={3} maxLength={200} placeholder="Templatenaam" className={input}/>
+          <EventTemplateSelectionField locale={locale} kind="source" disabled={eventRead===null} options={activeEvents}/>
+          <EventTemplateSelectionField locale={locale} kind="name" disabled={eventRead===null}/>
           <div className="grid grid-cols-2 gap-2 text-sm">
             {['workplaces','briefing','tasks','checklists','inventory'].map(section=><label key={section} className="flex items-center gap-2 rounded-lg border p-2"><input type="checkbox" name={'section_'+section} defaultChecked/>{section}</label>)}
           </div>
@@ -230,11 +231,8 @@ export default async function Page({searchParams,workspace='crew'}:{searchParams
           <input type="hidden" name="event_workspace" value={workspace}/>
           <b>Nieuw event vanuit template</b>
           {templateRead===null&&retryRead(recoveryCopy.templates)}
-          <select name="template_id" disabled={templateRead===null} required className={input}><option value="">Template…</option>{(templateRead??[]).map(template=><option key={template.id} value={template.id}>{template.name}</option>)}</select>
-          <input name="name" required maxLength={200} placeholder="Naam nieuw evenement" className={input}/>
-          <DateInput name="start_at" required/>
-          <DateInput name="end_at" required/>
-          <GeoapifyPlaceFields withCoordinates={false}/>
+          <EventTemplateSelectionField locale={locale} kind="template" disabled={templateRead===null} options={templateRead??[]}/>
+          <EventTemplateApplyFields locale={locale}/>
         </ConfirmedWriteForm>
       </div>
     </section></AdminOnly>}

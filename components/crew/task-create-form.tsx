@@ -53,9 +53,9 @@ export function ConfirmedWriteForm({createAction,children,className,id,submitLab
  return <form id={id} method="post" onSubmit={submit} className={className} aria-busy={state==='saving'}>
   <fieldset className="contents" disabled={state==='saving'}>{children}</fieldset>
   <button type="submit" className={submitClassName} disabled={disabled||state==='saving'||state==='unconfirmed'}>{submitLabel}</button>
-  {state==='saved'&&<p data-no-translate role="status" className="md:col-span-2">{messages.saved}</p>}
-  {typeof state==='object'&&<p data-no-translate role="alert" className="md:col-span-2">{state.error}</p>}
-  {state==='unconfirmed'&&<div data-no-translate className="space-y-2 md:col-span-2">
+  {state==='saved'&&<p data-no-translate role="status" className="col-span-full">{messages.saved}</p>}
+  {typeof state==='object'&&<p data-no-translate role="alert" className="col-span-full">{state.error}</p>}
+  {state==='unconfirmed'&&<div data-no-translate className="space-y-2 col-span-full">
    <p role="alert">{messages.unknown}</p>
    <button type="button" className="underline" onClick={()=>window.location.reload()}>{messages.refresh}</button>
   </div>}

@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {nativeCatalogActionResponse} from '../src/api/native-catalog-event-actions.ts'
+import {nativeWaveTwoActionResponse} from '../src/api/native-platform-actions.ts'
 
 const database='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,database,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -40,14 +41,28 @@ const copy={
  en:[/template action was rejected/i,/change is unconfirmed/i,'Reload overview'],
  de:[/Aktion wurde abgelehnt/i,/Änderung ist nicht bestätigt/i,'Übersicht neu laden'],
 }
+const platform=process.env.UPT_PLATFORM_TEMPLATE_APPLY_ONLY==='1'
+const accessible={
+ nl:['Naam nieuw evenement','Begindatum en -tijd','Einddatum en -tijd',/Lokale tijd van dit toestel/],
+ en:['New event name','Start date and time','End date and time',/Local time on this device/],
+ fr:['Nom du nouvel événement','Date et heure de début','Date et heure de fin',/Heure locale de cet appareil/],
+ de:['Name der neuen Veranstaltung','Startdatum und -zeit','Enddatum und -zeit',/Ortszeit dieses Geräts/],
+}
+const selectionLabels={
+ nl:['Bronevenement','Templatenaam','Evenementtemplate'],
+ en:['Source event','Template name','Event template'],
+ fr:['Événement source','Nom du modèle','Modèle d’événement'],
+ de:['Quellveranstaltung','Vorlagenname','Veranstaltungsvorlage'],
+}
+const platformRejected={nl:/wijziging is geweigerd/i,en:/change was declined/i,fr:/modification a été refusée/i,de:/Änderung wurde abgelehnt/i}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
 try{
  for(const [locale,[rejected,uncertain,reload]] of Object.entries(copy))await Promise.all([false,true].map(async mobile=>{
-  for(const office of [false,true])for(const apply of [false,true]){
+  for(const office of [false,true])for(const apply of platform?[true]:[false,true]){
    const ctx=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile,timezoneId:'UTC'})
    try{
-    const action='lib/actions/events.ts#'+(apply?'applyEventTemplate':'captureEventTemplate')
-    let writes=0, sync=0, persisted=false,mode='rejected'
+    const action=(platform?'lib/actions/platform.ts#':'lib/actions/events.ts#')+(apply?'applyEventTemplate':'captureEventTemplate')
+    let writes=0, sync=0, persisted=false,mode='rejected',expectedName=draft
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     await ctx.route('**/*',async r=>{
@@ -59,10 +74,14 @@ try{
       assert.equal(headers.get('X-UpTillDawn-Action-Hint'),action)
       const req=new Request(loc,{method,headers,body:r.request().postDataBuffer()})
       const fixture={auth:{getUser:async()=>({data:{user:{id:actorId}},error:null})},rpc(name,args){
-       if(name==='upt_capture_event_template'||name==='upt_apply_event_template_v2'){
+       if(name==='upt_capture_event_template'||name==='upt_apply_event_template_v2'||name==='upt_apply_event_template'){
         writes++
-        assert.equal(args.p_name,draft)
-        if(apply)assert.equal(args.p_template,templateId)
+        assert.equal(args.p_name,expectedName)
+        if(apply){
+         assert.equal(args.p_template,templateId)
+         assert.equal(args.p_start,'2034-01-03T10:00:00.000Z')
+         assert.equal(args.p_end,'2034-01-03T18:00:00.000Z')
+        }
         else{
          assert.equal(args.p_event,eventId)
          assert.deepEqual(args.p_sections,['workplaces','briefing','tasks','checklists','inventory'])
@@ -74,7 +93,7 @@ try{
          then(resolve,reject){
           assert.ok(noRetry&&signal)
           if(mode!=='rejected')persisted=true
-          const reply=mode==='rejected'?{data:null,error:{code:'23505',message:'PRIVATE diagnostic'}}:
+          const reply=mode==='rejected'?{data:null,error:{code:platform?'23514':'23505',message:'PRIVATE diagnostic'}}:
            {data:mode==='uncertain'?null:storedId,error:null}
           return Promise.resolve(reply).then(resolve,reject)
          },
@@ -88,7 +107,7 @@ try{
        }
        return Promise.resolve({data:name==='upt_is_approved'||name==='upt_is_admin',error:null})
       }}
-      const result=await nativeCatalogActionResponse(req,fixture,action)
+      const result=await (platform?nativeWaveTwoActionResponse(req,fixture,action):nativeCatalogActionResponse(req,fixture,action))
       return r.fulfill({status:result.status,json:await result.json()})
      }
      if(loc.origin!==database)return r.fulfill({status:404,json:{}})
@@ -104,22 +123,45 @@ try{
      const result=(r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json)?json[0]??null:json
      return r.fulfill({status:200,json:result,headers})
     })
-    const path=(office?'/portals/administration/modules/events?view=management&':'/events?')+'event='+eventId
+    const path=platform?(office?'/portals/administration/modules/settings?platform=1':'/admin/platform'):(office?'/portals/administration/modules/events?view=management&':'/events?')+'event='+eventId
     const page=await ctx.newPage();page.setDefaultTimeout(12000)
     const click=button=>mobile?button.tap():button.click()
     await page.goto(origin+path)
-    const form=page.locator('#eventbeheer form').filter({has:page.locator(apply?'select[name=template_id]':'input[name=template_name]')})
+    if(platform)await click(page.getByText(template.name,{exact:true}))
+    const form=page.locator(platform?'form':'#eventbeheer form').filter({has:page.locator(platform?'input[name=template_id]':apply?'select[name=template_id]':'input[name=template_name]')})
     const name=form.locator(apply?'input[name=name]':'input[name=template_name]'), submit=form.locator('button[type=submit]')
     const response=()=>page.waitForResponse(r=>new URL(r.url()).pathname==='/api/migration/actions')
     if(apply){
-     await form.locator('select[name=template_id]').selectOption(templateId)
-     for(const [field,value] of [['start_at','2034-01-03T10:00'],['end_at','2034-01-03T18:00']])
-      await form.locator('input[name='+field+']').locator('..').locator('input[type=datetime-local]').fill(value)
-    }else await form.locator('select[name=event_id]').selectOption(eventId)
+     if(!platform){
+      const selection=form.getByLabel(selectionLabels[locale][2],{exact:true})
+      assert.ok(await selection.getAttribute('aria-describedby'))
+      await selection.selectOption(templateId)
+     }
+     const [eventLabel,startLabel,endLabel,timeHelp]=accessible[locale]
+     assert.equal(await form.getByLabel(eventLabel,{exact:true}).count(),1)
+     assert.ok((await name.getAttribute('aria-describedby'))?.endsWith('-name-help'))
+     for(const [label,value] of [[startLabel,'2034-01-03T10:00'],[endLabel,'2034-01-03T18:00']]){
+      const date=form.getByLabel(label,{exact:true})
+      const description=await date.evaluate(element=>document.getElementById(element.getAttribute('aria-describedby'))?.textContent)
+      assert.match(description,timeHelp)
+      await date.fill(value)
+     }
+    }else{
+     const [eventLabel,nameLabel]=selectionLabels[locale]
+     const eventSelect=form.getByLabel(eventLabel,{exact:true})
+     assert.ok(await eventSelect.getAttribute('aria-describedby'))
+     assert.ok(await form.getByLabel(nameLabel,{exact:true}).getAttribute('aria-describedby'))
+     await eventSelect.selectOption(eventId)
+    }
     await name.fill(draft)
-    const [denied]=await Promise.all([response(),click(submit)])
-    assert.equal(denied.status(),200)
-    await form.getByRole('alert').filter({hasText:rejected}).waitFor()
+    const attempt=()=>!platform?click(submit):form.evaluate(el=>{
+     const action=el.querySelector('button[type=submit]')
+     el.requestSubmit(action)
+     el.requestSubmit(action)
+    })
+    const [denied]=await Promise.all([response(),attempt()])
+    assert.equal(denied.status(),platform?422:200)
+    await form.getByRole('alert').filter({hasText:platform?platformRejected[locale]:rejected}).waitFor()
     assert.equal(await name.inputValue(),draft)
     assert.equal(await submit.isEnabled(),true)
     assert.equal(writes,1)
@@ -133,12 +175,29 @@ try{
     assert.equal(writes,2)
     assert.equal(sync,0)
     assert.equal(await page.getByText('PRIVATE diagnostic',{exact:false}).count(),0)
+    const afterReload=page.waitForNavigation({waitUntil:'domcontentloaded'})
     await click(form.getByRole('button',{name:reload,exact:true}))
-    if(apply)await page.getByRole('heading',{name:draft,exact:true}).waitFor()
+    await afterReload
+    if(platform)await page.getByText(draft,{exact:true}).first().waitFor({state:'attached'})
+    else if(apply)await page.getByRole('heading',{name:draft,exact:true}).waitFor()
     else await page.locator('#eventbeheer select[name=template_id] option[value='+JSON.stringify(storedId)+']').waitFor({state:'attached'})
     assert.equal(page.url(),origin+path)
     assert.equal(writes,2)
     assert.equal(sync,0)
+    if(platform){
+     mode='success'
+     expectedName='Separate confirmed fixture event'
+     await click(page.getByText(template.name,{exact:true}))
+     await name.fill(expectedName)
+     const [,_start,_end]=accessible[locale]
+     await form.getByLabel(_start,{exact:true}).fill('2034-01-03T10:00')
+     await form.getByLabel(_end,{exact:true}).fill('2034-01-03T18:00')
+     const destination=office?'/portals/administration/modules/events?view=management':'/events'
+     const [saved]=await Promise.all([response(),page.waitForURL(origin+destination),click(submit)])
+     assert.equal(saved.status(),200)
+     assert.equal(writes,3)
+     assert.equal(sync,0)
+    }
     console.log('PASS event template rejection and uncertainty recover in place',apply?'apply':'capture',office?'administration':'admin',locale,mobile?'mobile':'desktop')
    }finally{await ctx.close()}
   }

@@ -1,7 +1,7 @@
 import {eventTemplateSections,platformOperationCopy,platformSettingsCopy,platformOverviewReadCopy} from '@/lib/administration/platform-operation-receipts'
 import {ConfirmedWriteForm} from '@/components/crew/task-create-form'
 import {qrResourceRegistrationMessages,qrRegistrationFields,qrRegistrationFieldHelp} from '@/lib/qr-resource-registration'
-import { GeoapifyPlaceFields } from "@/components/events/geoapify-place-fields"
+import {EventTemplateApplyFields} from '@/components/events/event-template-apply-fields'
 import Link from 'next/link'
 import { EXPECTED_DB_MIGRATION_VERSION } from '@/lib/release-baseline'
 import {eventCommandPath,type EventCommandWorkspace} from '@/lib/events/event-command-navigation'
@@ -15,7 +15,6 @@ import {requestUiLocale} from '@/lib/server-locale'
 import { redirect } from 'next/navigation'
 import { getCurrentUser } from '@/lib/actions/auth'
 import { createClient } from '@/lib/supabase/crew-server'
-import { DateInput } from '@/components/crew/date-input'
 import { PlatformAiAssistant } from '@/components/admin/platform-ai-assistant'
 import { platformModuleHelp } from '@/lib/ui-field-help'
 import { AutomationManager } from '@/components/admin/automation-manager'
@@ -280,7 +279,15 @@ export async function PlatformWorkspace({workspace='crew',assetsPage}:{workspace
             <div className="grid grid-cols-2 gap-2 text-sm">{eventTemplateSections.map((value,index)=><label key={value} className="flex items-center gap-2"><input type="checkbox" name="section" value={value} defaultChecked/> {templateCaptureCopy[locale][7][index]}</label>)}</div>
           </div>
         </ConfirmedWriteForm>
-        {(templatesResult.data||[]).map(t=><details key={t.id} className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">{t.name}</summary><form action={applyEventTemplate} className="mt-3 grid gap-2">{office&&<input type="hidden" name="platform_origin" value="administration"/>}<input type="hidden" name="template_id" value={t.id}/><input name="name" required placeholder="Nieuw evenement" className={input}/><DateInput name="start_at"/><DateInput name="end_at"/><GeoapifyPlaceFields withCoordinates={false}/><button className="rounded-xl border p-3 font-bold">MAAK EVENEMENT UIT TEMPLATE</button></form></details>)}
+        {(templatesResult.data||[]).map(t=><details key={t.id} className="rounded-xl border p-3">
+          <summary className="cursor-pointer font-semibold">{t.name}</summary>
+          <ConfirmedWriteForm createAction={applyEventTemplate} timeoutMs={18000} messages={platformMessages}
+            className="mt-3 grid gap-2" submitLabel="MAAK EVENEMENT UIT TEMPLATE" submitClassName="rounded-xl border p-3 font-bold disabled:opacity-50">
+            {office&&<input type="hidden" name="platform_origin" value="administration"/>}
+            <input type="hidden" name="template_id" value={t.id}/>
+            <EventTemplateApplyFields locale={locale}/>
+          </ConfirmedWriteForm>
+        </details>)}
       </article>
     </section>
 
