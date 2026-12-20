@@ -1,5 +1,5 @@
 
-import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from "../../../lib/request-deadline.ts"
 import {priceListDocumentTitle} from '../../../lib/crew/price-list-document-title.ts'
 import {confirmAssignedTaskCreation,confirmedTaskCleanup,saveTaskAssignments,TaskSaveUnconfirmed,taskWriteUnconfirmed} from "../../../lib/crew/task-assignment-confirmation.ts"
 import {confirmDriverTripSave} from "../../../lib/operations/driver-trip-save-receipt.ts"
@@ -50,26 +50,45 @@ function manager(a:AuthContext){
  if(role!=="admin"&&role!=="responsible_lead")throw Error("Manager required")
  return role
 }
-async function eventManager(db:MegaDb,a:AuthContext,eventId:string){
+// Eligibility reads must finish before the first write. Do not retry a stale
+// request or let a late read start a mutation after the user has left the form.
+class CrewPreflightUnavailable extends Error{}
+type CrewRead<T>={data:T|null;error:unknown}
+async function scopedRead<T>(signal:AbortSignal,build:()=>CancellableQuery<CrewRead<T>>){
+ signal.throwIfAborted()
+ const result=await requestQueryOnce(build(),signal)
+ signal.throwIfAborted()
+ return result
+}
+async function crewPreflight<T>(signal:AbortSignal,load:(active:AbortSignal)=>Promise<T>){
+ try{
+  return await withRequestDeadline(6500,load,signal)
+ }catch(error){
+  if(signal.aborted||(error instanceof DOMException&&error.name==="TimeoutError"))throw new CrewPreflightUnavailable()
+  throw error
+ }
+}
+async function eventManager(db:MegaDb,a:AuthContext,eventId:string,signal:AbortSignal){
  const role=manager(a)
  if(role==="admin")return
- const {data,error}=await db.from("event_members").select("event_id")
+ const {data,error}=await scopedRead<{event_id:string}>(signal,()=>db.from("event_members").select("event_id")
   .eq("event_id",eventId).eq("user_id",a.id)
-  .in("event_role",["responsible_lead","admin"]).maybeSingle()
+  .in("event_role",["responsible_lead","admin"]).maybeSingle())
  if(error||!data)throw Error("Manager not assigned to event")
 }
-async function feature(db:MegaDb,a:AuthContext,name:string,event:string,workplace:string|null){
+async function feature(db:MegaDb,a:AuthContext,name:string,event:string,workplace:string|null,signal:AbortSignal){
  if(manager(a)==="admin")return
- const {data,error}=await db.rpc("upt_feature_allowed",{
+ const {data,error}=await scopedRead<unknown>(signal,()=>db.rpc("upt_feature_allowed",{
   p_feature:name,p_event:event,p_workplace:workplace||undefined
- })
+ }))
  if(error||data!==true)throw Error("Feature unavailable")
 }
-async function workplaceEvent(fd:FormData,db:MegaDb,checkActive=false){
+async function workplaceEvent(fd:FormData,db:MegaDb,signal:AbortSignal,checkActive=false){
  const raw=String(fd.get("workplace_id")||"").trim()
  const workplace=raw?uuid(raw):null
  if(!workplace)return {event:uuid(fd.get("event_id")),workplace}
- const {data,error}=await db.from("workplaces").select("event_id,is_active").eq("id",workplace).single()
+ const {data,error}=await scopedRead<{event_id:string;is_active:boolean}>(signal,()=>db.from("workplaces")
+  .select("event_id,is_active").eq("id",workplace).single())
  if(error||!data||checkActive&&!data.is_active)throw Error("Workplace unavailable")
  const event=uuid(data.event_id)
  const selected=String(fd.get("event_id")??"").trim()
@@ -118,30 +137,35 @@ async function uploadWorkFiles(db:MegaDb,user:string,target:WorkTarget,files:Fil
   return uploaded
  }catch(e){if(!(e instanceof WorkAttachmentUnconfirmed))await cleanup(db,uploaded);throw e}
 }
-async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string){
+async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string,signal:AbortSignal){
  const personal=action.includes("PersonalInstruction")
  const create=action.startsWith("create")
  const table=personal?"personal_instructions":"briefings"
  const files=await attachments(fd)
- let event:string,workplace:string|null,id:string|undefined
- if(create){
-  const scope=await workplaceEvent(fd,db)
-  event=scope.event;workplace=scope.workplace
- }else{
-  id=uuid(fd.get("id"))
-  const {data,error}=await db.from(table).select("event_id,workplace_id").eq("id",id).single()
-  if(error||!data)throw Error("Instruction not found")
-  event=uuid(data.event_id);workplace=data.workplace_id?uuid(data.workplace_id):null
- }
- await eventManager(db,a,event)
- await feature(db,a,"briefings",event,workplace)
- let target:string|undefined
- if(create&&personal){
-  target=uuid(fd.get("user_id"))
-  const {data,error}=await db.from("event_members").select("user_id")
-   .eq("event_id",event).eq("user_id",target).maybeSingle()
-  if(error||!data)throw Error("Instruction recipient is not an event member")
- }
+ const {event,workplace,id,target}=await crewPreflight(signal,async active=>{
+  let event:string,workplace:string|null,id:string|undefined
+  if(create){
+   const scope=await workplaceEvent(fd,db,active)
+   event=scope.event;workplace=scope.workplace
+  }else{
+   id=uuid(fd.get("id"))
+   const {data,error}=await scopedRead<{event_id:string;workplace_id:string|null}>(active,()=>db.from(table)
+    .select("event_id,workplace_id").eq("id",id).single())
+   if(error||!data)throw Error("Instruction not found")
+   event=uuid(data.event_id);workplace=data.workplace_id?uuid(data.workplace_id):null
+  }
+  await eventManager(db,a,event,active)
+  await feature(db,a,"briefings",event,workplace,active)
+  let target:string|undefined
+  if(create&&personal){
+   target=uuid(fd.get("user_id"))
+   const {data,error}=await scopedRead<{user_id:string}>(active,()=>db.from("event_members").select("user_id")
+    .eq("event_id",event).eq("user_id",target).maybeSingle())
+   if(error||!data)throw Error("Instruction recipient is not an event member")
+  }
+  return {event,workplace,id,target}
+ })
+ signal.throwIfAborted()
  const changes={title:title.parse(fd.get("title")),body:longText.parse(fd.get("body"))}
  if(create){
   const parentId=crypto.randomUUID()
@@ -157,32 +181,38 @@ async function briefing(fd:FormData,db:MegaDb,a:AuthContext,action:string){
    .eq("id",id).select("id,title,body").retry(false).abortSignal(signal).maybeSingle(),()=>cleanup(db,paths))
  }
 }
-async function task(fd:FormData,db:MegaDb,a:AuthContext){
+async function task(fd:FormData,db:MegaDb,a:AuthContext,signal:AbortSignal){
  const files=await attachments(fd)
- const {event,workplace}=await workplaceEvent(fd,db,true)
- if(manager(a)==="responsible_lead"){
-  if(!workplace)throw Error("Responsible workplace required")
-  const {data,error}=await db.from("responsible_assignments").select("workplace_id")
-   .eq("event_id",event).eq("workplace_id",workplace).eq("user_id",a.id).maybeSingle()
-  if(error||!data)throw Error("Responsible assignment required")
- }else await eventManager(db,a,event)
- await feature(db,a,"tasks",event,workplace)
- const users=[...new Set(fd.getAll("user_id").map(uuid))]
- if(!users.length||users.length>100)throw Error("Invalid task recipients")
- const [members,available]=await Promise.all([
-  db.from("event_members").select("user_id").eq("event_id",event).in("user_id",users),
-  db.from("event_availability").select("user_id").eq("event_id",event).eq("response","can").in("user_id",users)
- ])
- if(members.error||available.error)throw Error("Membership lookup failed")
- const memberIds=new Set((members.data||[]).map((r:{user_id:string})=>r.user_id))
- const availableIds=new Set((available.data||[]).map((r:{user_id:string})=>r.user_id))
- if(users.some(id=>!memberIds.has(id)||!availableIds.has(id)))throw Error("Unavailable task recipient")
- if(manager(a)==="responsible_lead"){
-  const {data,error}=await db.from("shifts").select("user_id").eq("event_id",event)
-   .eq("workplace_id",workplace).neq("status","cancelled").in("user_id",users)
-  const shiftIds=new Set((data||[]).map((r:{user_id:string})=>r.user_id))
-  if(error||users.some(id=>!shiftIds.has(id)))throw Error("Recipient outside workplace")
- }
+ const {event,workplace,users}=await crewPreflight(signal,async active=>{
+  const {event,workplace}=await workplaceEvent(fd,db,active,true)
+  const role=manager(a)
+  if(role==="responsible_lead"){
+   if(!workplace)throw Error("Responsible workplace required")
+   const {data,error}=await scopedRead<{workplace_id:string}>(active,()=>db.from("responsible_assignments")
+    .select("workplace_id").eq("event_id",event).eq("workplace_id",workplace).eq("user_id",a.id).maybeSingle())
+   if(error||!data)throw Error("Responsible assignment required")
+  }else await eventManager(db,a,event,active)
+  await feature(db,a,"tasks",event,workplace,active)
+  const users=[...new Set(fd.getAll("user_id").map(uuid))]
+  if(!users.length||users.length>100)throw Error("Invalid task recipients")
+  type Recipients={user_id:string}[]
+  const [members,available]=await Promise.all([
+   scopedRead<Recipients>(active,()=>db.from("event_members").select("user_id").eq("event_id",event).in("user_id",users)),
+   scopedRead<Recipients>(active,()=>db.from("event_availability").select("user_id").eq("event_id",event).eq("response","can").in("user_id",users))
+  ])
+  if(members.error||available.error)throw Error("Membership lookup failed")
+  const memberIds=new Set((members.data||[]).map(r=>r.user_id))
+  const availableIds=new Set((available.data||[]).map(r=>r.user_id))
+  if(users.some(id=>!memberIds.has(id)||!availableIds.has(id)))throw Error("Unavailable task recipient")
+  if(role==="responsible_lead"){
+   const {data,error}=await scopedRead<Recipients>(active,()=>db.from("shifts").select("user_id").eq("event_id",event)
+    .eq("workplace_id",workplace).neq("status","cancelled").in("user_id",users))
+   const shiftIds=new Set((data||[]).map(r=>r.user_id))
+   if(error||users.some(id=>!shiftIds.has(id)))throw Error("Recipient outside workplace")
+  }
+  return {event,workplace,users}
+ })
+ signal.throwIfAborted()
  const [first,...others]=users
  const name=title.parse(fd.get("title"))
  const description=String(fd.get("description")||"").slice(0,4000)
@@ -347,8 +377,8 @@ export async function finalCrewActionResponse(
   switch(name){
    case "createBriefing":case "createPersonalInstruction":
    case "updateBriefing":case "updatePersonalInstruction":
-    await briefing(fd,client,actor,name);break
-   case "createTask":await task(fd,client,actor);return done({saved:true})
+    await briefing(fd,client,actor,name,req.signal);break
+   case "createTask":await task(fd,client,actor,req.signal);return done({saved:true})
    case "createEventDocument":await document(fd,client,actor,false,req.signal);break
    case "createPriceListDocument":await document(fd,client,actor,true,req.signal);break
    case "createDriverTransportTask":{
@@ -359,6 +389,7 @@ export async function finalCrewActionResponse(
   }
   return done()
  }catch(error){
+  if(error instanceof CrewPreflightUnavailable)return failure(503,"action_failed")
   if(error instanceof WorkAttachmentCountUnavailable)return workAttachmentCountUnavailableResponse(req)
   if(error instanceof WorkAttachmentUnconfirmed)return workAttachmentUnconfirmedResponse(req)
   if(error instanceof EventDocumentUnconfirmed)return eventDocumentUnconfirmedResponse(req)

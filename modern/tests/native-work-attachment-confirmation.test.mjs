@@ -6,7 +6,7 @@ import {finalCrewActionResponse} from '../src/api/native-final-crew-actions.ts'
 const key=n=>'91000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,parent,person,record]=[1,2,3,4,5].map(key)
 const origin='https://fixture.invalid'
-function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact",creationReceipt="exact",removeMetadata="confirmed"}={}){
+function fixture({reported='lost',observed={},commit=true,updateError=null,updateReceipt="exact",creationReceipt="exact",removeMetadata="confirmed",beforeRead=async()=>{}}={}){
  const changes=[],reads=[],objects=new Set()
  let attachment=null
  const db={
@@ -17,7 +17,7 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
    assert.fail('Unexpected RPC '+name)
   },
   from(table){
-   let mode='read',filters=[],columns,value,aborted=false,noRetry=false
+   let mode='read',filters=[],columns,value,aborted=false,noRetry=false,readSignal
    const q={
     select(arg){columns=arg;return q},
     eq(k,v){filters.push([k,v]);return q},
@@ -26,7 +26,7 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
     delete(){mode='delete';return q},
     update(v){mode='update';value=v;return q},
     retry(flag){noRetry=flag===false;return q},
-    abortSignal(signal){aborted=signal instanceof AbortSignal;return q},
+    abortSignal(signal){aborted=signal instanceof AbortSignal;readSignal=signal;return q},
     async single(){
      if(mode==='insert'){
       changes.push([mode,table,value.id]);assert.equal(noRetry&&aborted,true)
@@ -35,19 +35,19 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
      }
      return {data:{id:parent,event_id:event,workplace_id:null},error:null}
     },
-    async maybeSingle(){
+    maybeSingle(){
+     if(table==='event_members'){mode='maybeSingle';return q}
      if(mode==='update'){
       changes.push([mode,table])
       assert.equal(noRetry,true)
       assert.equal(aborted,true)
       assert.equal(columns,'id,title,body')
       assert.deepEqual(filters,[['id',parent]])
-      return {data:updateReceipt==='exact'?{id:parent,...value}:updateReceipt,error:updateError}
+      return Promise.resolve({data:updateReceipt==='exact'?{id:parent,...value}:updateReceipt,error:updateError})
      }
-     if(table==='event_members')return {data:{user_id:person},error:null}
      assert.equal(table,'work_attachments')
      reads.push({filters,columns,aborted,noRetry})
-     return {data:attachment?{...attachment,...observed}:null,error:null}
+     return Promise.resolve({data:attachment?{...attachment,...observed}:null,error:null})
     },
     then(resolve,reject){
      async function answer(){
@@ -72,7 +72,10 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
        }
        return {data:[],error:null}
       }
-      if(table==='event_members'||table==='event_availability')return {data:[{user_id:person}],error:null}
+      if(table==='event_members'||table==='event_availability'){
+       await beforeRead(table,columns,readSignal,noRetry)
+       return {data:mode==='maybeSingle'?{user_id:person}:[{user_id:person}],error:null}
+      }
       return {data:[],count:0,error:null}
      }
      return answer().then(resolve,reject)
@@ -88,7 +91,7 @@ function fixture({reported='lost',observed={},commit=true,updateError=null,updat
  }
  return {db,reads,objects,changes}
 }
-async function post(f,name,locale='nl'){
+async function post(f,name,locale='nl',signal){
  const id='lib/actions/uptilldawn.ts#'+name
  const data=new FormData()
  for(const [k,v] of Object.entries({id:parent,event_id:event,user_id:person,title:'Synthetic briefing',body:'Synthetic dependency'}))data.set(k,v)
@@ -96,7 +99,7 @@ async function post(f,name,locale='nl'){
  const body=new FormData()
  body.set('_id',id);body.set('_args',JSON.stringify(encode([data],body)))
  return finalCrewActionResponse(new Request(origin+'/api/migration/actions',{method:'POST',
-  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Accept-Language':locale},body}),f.db,id)
+  headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Accept-Language':locale},body,signal}),f.db,id)
 }
 test('lost attachment acknowledgements recover an exact existing signed link without deleting or replaying',async()=>{
  for(const [name,type,k,reported] of [
@@ -192,4 +195,38 @@ for(const [cleanup,files,removed] of [
   if(cleanup==='confirmed'||cleanup==='other')assert.ok([...f.objects].some(path=>path.endsWith('/unrelated.txt')))
   assert.equal([...f.objects].some(path=>path.startsWith(actor+'/briefing/'+parent+'/')),!removed)
  })
+}
+
+for(const [action,relation] of [['createPersonalInstruction','event_members'],['createTask','event_availability']]){
+ for(const stop of ['view closed','deadline reached']){
+  test(action+' cancels an outstanding eligibility read when the '+stop,async t=>{
+   if(stop==='deadline reached')t.mock.timers.enable({apis:['setTimeout']})
+   const abort=new AbortController()
+   let signalRead,release,attempts=0
+   const started=new Promise(resolve=>{signalRead=resolve})
+   const pending=new Promise(resolve=>{release=resolve})
+   const f=fixture({beforeRead:async (table,columns,signal,noRetry)=>{
+    if(table===relation){
+     attempts++
+     signalRead({signal,noRetry})
+     await pending
+    }
+   }})
+   const response=post(f,action,'nl',abort.signal)
+   try{
+    const read=await started
+    assert.ok(read.signal instanceof AbortSignal)
+    assert.equal(read.noRetry,true)
+    if(stop==='view closed')abort.abort(new DOMException('Fixture view closed','AbortError'))
+    else t.mock.timers.tick(6500)
+    const terminal=await response
+    assert.equal(terminal.status,503,'the preflight must end before the delayed response is released')
+    assert.equal(read.signal.aborted,true,'transport receives the same cancellation')
+    assert.deepEqual(f.changes,[])
+   }finally{release()}
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.deepEqual(f.changes,[],'no task, instruction, or upload can start after cancellation')
+   assert.equal(attempts,1)
+  })
+ }
 }
