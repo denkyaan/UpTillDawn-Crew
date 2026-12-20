@@ -1,7 +1,7 @@
 import {bookingNoteHistoryLimit,confirmedBookingNoteHistory} from "@/lib/administration/booking-note-history"
 import {isBookingNotesStatus} from "@/lib/administration/booking-notes-status"
 import {readBookingNotesPayload} from "@/lib/administration/booking-notes-payload"
-import {bookingNoteChoicesPageSize,readBookingNoteChoiceRows} from "@/lib/administration/booking-note-choices"
+import {bookingNoteChoicesPageSize,readBookingNoteChoiceRows,readBookingNoteSearch} from "@/lib/administration/booking-note-choices"
 import {z} from "zod"
 import {withRequestDeadline} from "@/lib/request-deadline"
 import {getCurrentUser} from "@/lib/actions/auth"
@@ -26,12 +26,9 @@ export async function GET(request:Request){
   if(error||!canOpenPortal("administration",(data??[]) as PortalAssignment[],{approved:user.approved,blocked:Boolean(user.account_blocked)}))return Response.json({error:"Forbidden"},{status:403})
  }
  if(!bookingId){
-  const params=new URL(request.url).searchParams
-  const search=(params.get("search")??"").trim()
-  const page=Number(params.get("page")??"0")
-  if(search.length>80||!Number.isSafeInteger(page)||page<0||page>1000)return Response.json({error:"Invalid search"},{status:400})
-  const term=search.replace(/[%,_*\\]/g,"").trim()
-  if(search&&!term)return Response.json({error:"Invalid search"},{status:400})
+  const selection=readBookingNoteSearch(new URL(request.url).searchParams)
+  if(!selection)return Response.json({error:"Invalid search"},{status:400})
+  const {page,term}=selection
   const pageSize=bookingNoteChoicesPageSize
   let query=db.from("admin_artist_bookings").select("id,artist_name,status").neq("status","cancelled")
   if(term)query=query.ilike("artist_name",`%${term}%`)

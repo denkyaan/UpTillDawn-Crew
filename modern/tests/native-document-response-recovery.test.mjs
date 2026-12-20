@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {nativeBriefingMediaExtract} from '../src/api/native-briefing-media.ts'
 import {nativeOriginalAdministrationOcr} from '../src/api/native-original-administration-ocr.ts'
 import {nativeOriginalBriefingAnalyze} from '../src/api/native-original-briefing-analysis.ts'
+import {assertBriefingMediaBehavior} from '../../tests/fixtures/briefing-media-behavior.mjs'
 
 const origin='https://fixture.invalid'
 const user='11111111-1111-4111-8111-111111111111'
@@ -197,4 +198,10 @@ test('briefing analysis distinguishes incomplete form data from an over-limit up
  await hasResponse(await nativeOriginalBriefingAnalyze(request(briefingPath,'incomplete local upload',
   {...content,'Content-Length':'22000000'}),db,user,enabled),413,{error:'Bestand is leeg of groter dan 20 MB.'})
  assert.equal(requests.length,0)
+})
+
+test('Worker briefing retains image order, cap and localized recovery for real Word and PowerPoint documents',async t=>{
+ const calls=stub(t,[])
+ await assertBriefingMediaBehavior(nativeBriefingMediaExtract)
+ assert.deepEqual(calls,[])
 })

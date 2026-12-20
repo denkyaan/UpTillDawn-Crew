@@ -26,10 +26,15 @@ const accepts=r=>Boolean(r.tokenSummary)
 
 // Only React's control primitives and browser boundaries are injected. Catalogue
 // validation, checkout handoff, receipts and the operator hook all run unchanged.
-function setup(t,{transport,loadCatalogue=async()=>catalogue(),missingStorage=false,records=[]}={}){
+function setup(t,{transport,loadCatalogue=async()=>catalogue(),missingStorage=false,records=[],denyTenderMarker=false,keepTenderMarker=false}={}){
  const positions=[],map=new Map(records),restorations=[]
  let cursor=0,effect,cleanup,unavailable=missingStorage
- const storage={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)}
+ const storage={
+  get length(){return map.size},key:index=>[...map.keys()][index]??null,
+  getItem:k=>map.get(k)??null,
+  setItem(k,v){if(denyTenderMarker&&k.startsWith('upt-register-tender-v1:'))throw Error('Local browser storage is full');map.set(k,v)},
+  removeItem(k){if(!(keepTenderMarker&&k.startsWith('upt-register-tender-v1:')))map.delete(k)},
+ }
  const held=new Set()
  const locks={async request(k,_opts,fn){
   if(held.has(k))return fn(null)
@@ -184,5 +189,184 @@ test('old shift remains blocked until its exact unbooked closure is acknowledged
  confirmed=true
  await f.render().next()
  assert.equal(f.render().state.kind,'ready')
+ assert.equal(f.map.size,0)
+})
+
+const deskSuffix=[actorId,scope.station,scope.eventId,scope.workplaceId].join(':')
+const tenderKey='upt-register-tender-v1:'+deskSuffix
+const intentKey='upt-register-intent-v1:'+deskSuffix
+const reference=(workSessionId=scope.workSessionId)=>({...scope,workSessionId,requestId:id(21)})
+const pinned=reference=>[intentKey,JSON.stringify({v:1,reference,receiptId:null})]
+const closed=reference=>({status:'closed-unbooked',closure:{...reference,status:'closed-unbooked'}})
+const booked=reference=>({status:'found',receipt:{...reference,receiptId:id(6),
+ originalCents:1000,cashCents:1000,issuedVouchers:5,redeemedHalfUnits:0,vouchersPerStrip:5,strips:1,
+ looseVouchers:0,tariffRevision:2,lines:order.tiles}})
+
+for(const [kind,reply]of [
+ ['other desk',{...catalogue(),workplaceId:id(90)}],
+ ['unavailable tariff',{...catalogue(),tariff:null}],
+])test('register keeps checkout closed after the '+kind+' response and can refresh the original desk',async t=>{
+ let reads=0,posts=0
+ const f=setup(t,{transport:{checkout:async()=>{posts++;return {status:'absent'}}},
+  loadCatalogue:async()=>{reads++;return reads<3?reply:catalogue()}})
+ await flush()
+ assert.equal(f.render().state.kind,'unavailable')
+ await f.render().retry()
+ assert.equal(f.render().state.kind,'unavailable')
+ assert.equal(await f.render().submit(order),false)
+ assert.equal(await f.render().resolveInterruptedTender(true),false)
+ assert.equal(await f.render().next(),undefined)
+ assert.deepEqual([f.map.size,posts],[0,0])
+ await f.render().retry()
+ assert.equal(f.render().state.kind,'ready')
+})
+
+test('temporary catalogue failure during tender verification does not lock the next explicit attempt',async t=>{
+ let reads=0
+ const f=setup(t,{loadCatalogue:async()=>{reads++;return reads===2?null:catalogue()}})
+ await flush()
+ assert.equal(await f.render().verifyCatalogue(()=>true),'unavailable')
+ assert.equal(f.render().state.kind,'ready')
+ assert.equal(f.map.size,0)
+ assert.equal(await f.render().verifyCatalogue(()=>true),'matching')
+ assert.equal(f.map.get(tenderKey),'1')
+})
+
+test('register will not invite tender when an earlier physical handoff blocks it',async t=>{
+ const earlierKey=['upt-register-tender-v1',actorId,'merch',scope.eventId,id(50)].join(':')
+ const blocked=setup(t,{records:[[earlierKey,'1']]})
+ await flush()
+ assert.equal(blocked.render().state.kind,'ready')
+ assert.equal(await blocked.render().verifyCatalogue(()=>true),'unavailable')
+ assert.equal(blocked.map.get(earlierKey),'1')
+ assert.ok(!blocked.map.has(tenderKey))
+})
+
+test('failed tender marker persistence cannot lead to a checkout',async t=>{
+ let posts=0
+ const f=setup(t,{denyTenderMarker:true,transport:{checkout:async()=>{posts++;return {status:'absent'}}}})
+ await flush()
+ assert.equal(await f.render().verifyCatalogue(()=>true),'unavailable')
+ assert.equal(await f.render().submit(order),false)
+ assert.deepEqual([f.map.size,posts],[0,0])
+})
+
+for(const [state,reply]of [['confirmed',booked],['closed-unbooked',closed]])test('submit uses an exact '+state+' receipt and releases only after an exact reread',async t=>{
+ let posts=0,reads=0,confirmation
+ const f=setup(t,{transport:{
+  async checkout(intent){
+   posts++
+   confirmation={...scope,requestId:intent.requestId}
+   return reply(confirmation)
+  },
+  async receipt(value){reads++;assert.deepEqual(value,confirmation);return reply(confirmation)},
+ }})
+ await flush()
+ assert.equal(await f.render().verifyCatalogue(()=>true),'matching')
+ assert.equal(await f.render().submit(order),state==='confirmed')
+ assert.equal(f.render().state.kind,state)
+ assert.ok(f.map.has(intentKey))
+ await f.render().next()
+ assert.equal(f.render().state.kind,'ready')
+ assert.deepEqual([posts,reads,f.map.size],[1,1,0])
+})
+
+test('a malformed input after tender was marked returns to manual tender recovery without writing',async t=>{
+ let posts=0
+ const f=setup(t,{transport:{checkout:async()=>{posts++;return {status:'absent'}}}})
+ await flush()
+ assert.equal(await f.render().verifyCatalogue(()=>true),'matching')
+ assert.equal(await f.render().submit({...order,tiles:[]}),false)
+ assert.equal(f.render().state.kind,'tender-recovery')
+ assert.ok(!f.map.has(intentKey))
+ assert.equal(f.map.get(tenderKey),'1')
+ assert.equal(posts,0)
+ assert.equal(await f.render().resolveInterruptedTender(true),true)
+ assert.equal(f.render().state.kind,'ready')
+})
+
+test('a physical tender marker which cannot be removed is shown as recovery, never a cleared order',async t=>{
+ const f=setup(t,{keepTenderMarker:true})
+ await flush()
+ assert.equal(await f.render().verifyCatalogue(()=>true),'matching')
+ f.render().releaseTender()
+ await flush()
+ assert.equal(f.render().state.kind,'tender-recovery')
+ assert.equal(f.map.get(tenderKey),'1')
+ assert.ok(!f.map.has(intentKey))
+})
+
+test('operator finds an already closed checkout at mount and remains blocked if reread loses its exact receipt',async t=>{
+ for(const previous of [scope.workSessionId,id(50)]){
+  const selected=reference(previous)
+  let reads=0
+  const f=setup(t,{records:[pinned(selected)],transport:{receipt:async actual=>{
+   assert.deepEqual(actual,selected)
+   return ++reads===1?closed(selected):{status:'absent'}
+  }}})
+  await flush()
+  assert.deepEqual(f.render().state,{kind:'closed-unbooked',workSessionId:previous})
+  await f.render().next()
+  assert.equal(f.render().state.kind,previous===scope.workSessionId?'uncertain':'previous-session')
+  assert.ok(f.map.has(intentKey))
+  f.unmount()
+ }
+})
+
+test('operator closure accepts an exact paid receipt if it completed before the close request',async t=>{
+ const selected=reference()
+ const f=setup(t,{records:[pinned(selected)],transport:{
+  receipt:async()=>({status:'absent'}),
+  closeUnbooked:async (actual,tenderClear)=>{
+   assert.deepEqual(actual,selected)
+   assert.equal(tenderClear,true)
+   return booked(selected)
+  },
+ }})
+ await flush()
+ assert.equal(f.render().state.kind,'uncertain')
+ await f.render().closeUnbooked(true)
+ assert.equal(f.render().state.kind,'confirmed')
+ assert.equal(f.render().state.receipt.receiptId,id(6))
+ assert.ok(f.map.has(intentKey))
+})
+
+for(const transition of ['initial-recovery','submit','close','next'])test('leaving during '+transition+' prevents a stale register screen update',async t=>{
+ const selected=reference()
+ const response=deferred(),started=deferred()
+ const hold=value=>{started.resolve(value);return response.promise}
+ let initial=true
+ const f=setup(t,{records:transition==='submit'?[]:[pinned(selected)],transport:{
+  checkout:hold,
+  receipt(value){
+   if(transition==='initial-recovery')return hold(value)
+   if(transition==='next'){if(initial){initial=false;return Promise.resolve(booked(selected))}return hold(value)}
+   return Promise.resolve({status:'absent'})
+  },
+  closeUnbooked:hold,
+ }})
+ await flush()
+ let pending
+ if(transition==='submit'){
+  assert.equal(await f.render().verifyCatalogue(()=>true),'matching')
+  pending=f.render().submit(order)
+ }
+ if(transition==='close')pending=f.render().closeUnbooked(true)
+ if(transition==='next')pending=f.render().next()
+ const value=await started.promise
+ const before=f.render().state
+ f.unmount()
+ response.resolve(booked(value))
+ await pending
+ await flush()
+ assert.deepEqual(f.render().state,before)
+})
+
+test('closing immediately cancels the queued register recovery before any lookup',async t=>{
+ const f=setup(t,{transport:{receipt:()=>assert.fail('unmounted register must not recover')},
+  loadCatalogue:()=>assert.fail('unmounted register must not load a catalogue')})
+ f.unmount()
+ await flush()
+ assert.equal(f.render().state.kind,'checking')
  assert.equal(f.map.size,0)
 })

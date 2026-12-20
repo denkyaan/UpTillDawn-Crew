@@ -10,7 +10,7 @@ const office='/portals/administration/finance'
 const mocks={
  'server-only':'',
  'next/navigation':"export function redirect(location){throw Object.assign(Error('fixture redirect'),{location})}",
- 'next/cache':"export const revalidatePath=()=>{}",
+ 'next/cache':"export const revalidatePath=path=>globalThis.__additionalFinanceDraftFixture?.push(path)",
  '@/lib/actions/auth':"export const getCurrentUser=async()=>globalThis.__financeAccessFixture ? globalThis.__financeAccessFixture.user : ({id:'71000000-0000-4000-8000-000000000022',approved:true,realIsAdmin:true,role:'admin',isAdmin:true})",
  '@/lib/portal-access-server':"export async function currentPortalAssignments(){if(globalThis.__financeAccessFixture)return globalThis.__financeAccessFixture.assignments();throw Error('fixture: unexpected role lookup')}",
  '@/lib/supabase/crew-server':"export const createClient=async()=>globalThis.__financeContactFixture",
@@ -283,7 +283,7 @@ test('original Finance attachment reads the exact editable document and keeps am
  const content='%PDF-1.7\nSynthetic finance attachment.\n%%EOF'
  const sha=createHash('sha256').update(content).digest('hex')
  for(const [workspace,base] of [['admin',admin],['office',office]])
- for(const mode of ['saved','wrong-target','read-error','not-editable','no-file','unknown','recovered','duplicate','existing','foreign-duplicate','wrong-checksum','duplicate-lookup-failed']){
+ for(const mode of ['saved','wrong-target','read-error','not-editable','no-file','missing-document','not-an-attachment','upload-refused','unknown','recovered','duplicate','cleanup-refused','existing','foreign-duplicate','wrong-checksum','duplicate-lookup-failed']){
   const changes=[],reads=[]
   let metadata,current
   globalThis.__financeContactFixture={
@@ -307,7 +307,7 @@ test('original Finance attachment reads the exact editable document and keeps am
      async insert(row){
       assert.equal(table,'admin_financial_attachments')
       metadata=row;changes.push('link')
-      if(mode==='duplicate')return {error:{code:'23505'}}
+      if(mode==='duplicate'||mode==='cleanup-refused')return {error:{code:'23505'}}
       if(mode==='unknown'||mode==='recovered')return {}
       return {error:null}
      },
@@ -320,21 +320,24 @@ test('original Finance attachment reads the exact editable document and keeps am
      assert.ok(path.startsWith(other+'/'))
      assert.equal(Buffer.from(bytes).toString(),content)
      assert.equal(options.upsert,false)
-     current=path;changes.push('upload');return {error:null}
-    },async remove(paths){assert.deepEqual(paths,[current]);changes.push('remove');return {error:null}}}
+     current=path;changes.push('upload');return {error:mode==='upload-refused'?{code:'fixture_storage_refusal'}:null}
+    },async remove(paths){assert.deepEqual(paths,[current]);changes.push('remove');if(mode==='cleanup-refused')throw Error('Fixture object removal failed');return {error:null}}}
    }},
   }
   const fd=new FormData()
   fd.set('admin_finance_workspace',workspace)
-  fd.set('document_id',party)
-  if(mode!=='no-file')fd.set('file',new File([content],'synthetic.pdf',{type:'application/pdf'}))
+  if(mode!=='missing-document')fd.set('document_id',party)
+  if(mode!=='no-file')fd.set('file',mode==='not-an-attachment'
+   ?new File(['Fixture scheduling note'],'fixture.txt',{type:'text/plain'})
+   :new File([content],'synthetic.pdf',{type:'application/pdf'}))
   try{
-   const valid=['saved','unknown','recovered','duplicate'].includes(mode)
+   const raced=['duplicate','cleanup-refused'].includes(mode)
+   const linked=['saved','unknown','recovered'].includes(mode)||raced
    const suffix=['unknown','foreign-duplicate','wrong-checksum','duplicate-lookup-failed'].includes(mode)?'?attachmentUnconfirmed=1':
-    ['existing','duplicate'].includes(mode)?'?duplicate=1':valid?'':'?error=1'
+    mode==='existing'||raced?'?duplicate=1':linked?'':'?error=1'
    await assert.rejects(handlers.uploadFinancialAttachment(fd),{location:base+suffix})
-   assert.deepEqual(changes,valid?['upload','link',...(mode==='duplicate'?['remove']:[])]:[])
-   if(mode!=='no-file')assert.deepEqual(reads[0],{columns:'id,status',filters:[['id',party]],bounded:true,unretried:true})
+   assert.deepEqual(changes,linked?['upload','link',...(raced?['remove']:[])]:mode==='upload-refused'?['upload']:[])
+   if(!['no-file','missing-document'].includes(mode))assert.deepEqual(reads[0],{columns:'id,status',filters:[['id',party]],bounded:true,unretried:true})
    if(reads.length>1)assert.deepEqual(reads[1],{columns:'id,document_id,sha256',
     filters:[['document_id',party],['sha256',sha]],bounded:true,unretried:true})
    if(mode==='unknown'||mode==='recovered'){
@@ -968,4 +971,279 @@ test('original recalculates terms only while the invoice still has the same date
    assert.equal(applied,changed==='no'?1:0)
   }finally{delete globalThis.__financeContactFixture}
  }
+})
+
+const draftForm=(workspace,values)=>{
+ const fd=new FormData()
+ fd.set('admin_finance_workspace',workspace)
+ for(const [key,value]of Object.entries(values)){
+  for(const entry of Array.isArray(value)?value:[value])if(entry!==undefined)fd.append(key,entry)
+ }
+ return fd
+}
+const baseInvoice={id:party,kind:'sales_invoice',status:'draft',counterparty_id:other,issue_date:'2028-02-28'}
+const baseContact={id:other,kind:'customer',payment_terms_days:30}
+function draftEnvironment(t,{document=baseInvoice,counterparty=baseContact,writeResult={data:[{id:party}],error:null},
+ documentError=null,counterpartyError=null}={}){
+ const reads=[],writes=[],refresh=[]
+ globalThis.__additionalFinanceDraftFixture=refresh
+ globalThis.__financeContactFixture={from(table){
+  assert.ok(['admin_financial_documents','admin_counterparties'].includes(table),table)
+  const filters=[]
+  let patch,selected,signal,retry
+  const operation={
+   select(fields){selected=fields;return operation},
+   eq(...filter){filters.push(filter);return operation},
+   retry(value){retry=value;return operation},
+   abortSignal(value){signal=value;return operation},
+   async maybeSingle(){
+    assert.equal(retry,false)
+    assert.ok(signal instanceof AbortSignal)
+    reads.push({table,filters,selected})
+    return table==='admin_financial_documents'?{data:document,error:documentError}:{data:counterparty,error:counterpartyError}
+   },
+   update(values){patch=values;return operation},
+   then(resolve,reject){
+    assert.notEqual(patch,undefined,'read fixtures must use maybeSingle')
+    assert.equal(retry,false)
+    assert.ok(signal instanceof AbortSignal)
+    writes.push({table,filters,selected,patch})
+    return Promise.resolve(writeResult).then(resolve,reject)
+   },
+  }
+  return operation
+ }}
+ t.after(()=>{delete globalThis.__additionalFinanceDraftFixture;delete globalThis.__financeContactFixture})
+ return {reads,writes,refresh}
+}
+
+const draftCases=[
+ ['updateDraftCounterparty','duplicate selection',{document_id:party,counterparty_id:[party,other]}],
+ ['updateDraftCounterparty','missing invoice',{counterparty_id:other}],
+ ['updateDraftCounterparty','stale contact selection',{document_id:party,counterparty_id:'Removed choice'}],
+ ['updateDraftNotes','duplicate notes',{document_id:party,notes:['first draft','replacement']}],
+ ['updateDraftNotes','missing invoice',{notes:'Fixture text'}],
+ ['updateDraftNotes','otherwise valid long notes exceed the confirmed field limit',{document_id:party,notes:'x'.repeat(2001)}],
+ ['updateDraftDocumentNumber','duplicate document number',{document_id:party,document_number:['NOT-A','NOT-B']}],
+ ['updateDraftDocumentNumber','missing invoice',{document_number:'FICT-001'}],
+ ['updateDraftDocumentNumber','document code above maximum length',{document_id:party,document_number:'N'.repeat(101)}],
+ ['updateInvoiceDates','ambiguous issue date',{document_id:party,issue_date:['2028-02-28','2028-02-29']}],
+ ['updateInvoiceDates','missing invoice',{issue_date:'2028-02-29'}],
+ ['updateInvoiceDates','due date with no issue date',{document_id:party,due_date:'2028-03-01'}],
+ ['updateInvoiceDates','due date before the issue date',{document_id:party,issue_date:'2028-03-02',due_date:'2028-03-01'}],
+ ['updateInvoiceDates','automatic terms without an issue date',{document_id:party,use_payment_terms:'on'}],
+ ['createDraft','missing document kind',{net_amount:'10',tax_amount:'0'}],
+ ['createDraft','unsupported document kind',{kind:'future_doc',net_amount:'10',tax_amount:'0'}],
+ ['createDraft','missing net amount',{kind:'sales_invoice',tax_amount:'0'}],
+ ['createDraft','missing tax amount',{kind:'sales_invoice',net_amount:'10'}],
+ ['createDraft','precision would round the net amount',{kind:'sales_invoice',net_amount:'1.005',tax_amount:'0'}],
+ ['createDraft','invalid draft date',{kind:'sales_invoice',net_amount:'10',tax_amount:'0',issue_date:'2029-02-29'}],
+]
+for(const [action,label,input]of draftCases)test('original finance '+action+' rejects '+label+' without selecting or changing records',async t=>{
+ for(const [workspace,base]of [['admin',admin],['office',office]]){
+  const f=draftEnvironment(t)
+  const fd=draftForm(workspace,input)
+  await assert.rejects(handlers[action](fd),{location:base+'?error=1'})
+  assert.deepEqual(f.reads,[])
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.refresh,[])
+ }
+})
+
+for(const [action,input,options,readTables,outcome]of [
+ ['updateDraftCounterparty',{use_payment_terms:'on'},{},['admin_financial_documents'],'error'],
+ ['updateDraftCounterparty',{counterparty_id:other,use_payment_terms:'on'},{document:{...baseInvoice,issue_date:null}},['admin_financial_documents'],'error'],
+ ['updateDraftCounterparty',{counterparty_id:other,use_payment_terms:'on'},{document:{...baseInvoice,kind:'quote'}},['admin_financial_documents'],'error'],
+ ['updateDraftCounterparty',{counterparty_id:other},{counterparty:{...baseContact,id:party}},['admin_financial_documents','admin_counterparties'],'error'],
+ ['updateDraftCounterparty',{counterparty_id:other},{counterparty:{...baseContact,kind:'supplier'}},['admin_financial_documents','admin_counterparties'],'error'],
+ ['updateDraftCounterparty',{counterparty_id:other},{document:{...baseInvoice,kind:'purchase_invoice'}},['admin_financial_documents','admin_counterparties'],'error'],
+ ['updateDraftCounterparty',{counterparty_id:other},{document:{...baseInvoice,id:other}},['admin_financial_documents'],'error'],
+ ['updateDraftCounterparty',{counterparty_id:other},{document:{...baseInvoice,status:'issued'}},['admin_financial_documents'],'error'],
+ ['updateInvoiceDates',{issue_date:'2028-02-28',use_payment_terms:'on'},{document:{...baseInvoice,kind:'quote'}},['admin_financial_documents'],'error'],
+ ['updateInvoiceDates',{issue_date:'2028-02-28',use_payment_terms:'on'},{document:{...baseInvoice,counterparty_id:null}},['admin_financial_documents'],'error'],
+ ['updateInvoiceDates',{issue_date:'2028-02-28',use_payment_terms:'on'},{counterparty:{...baseContact,id:party}},['admin_financial_documents','admin_counterparties'],'error'],
+ ['updateInvoiceDates',{issue_date:'2028-02-28',use_payment_terms:'on'},{counterparty:{...baseContact,kind:'supplier'}},['admin_financial_documents','admin_counterparties'],'error'],
+ ['updateInvoiceDates',{issue_date:'2028-02-28',use_payment_terms:'on'},{document:{...baseInvoice,kind:'purchase_invoice'}},['admin_financial_documents','admin_counterparties'],'error'],
+ ['updateInvoiceDates',{issue_date:'2028-02-28',use_payment_terms:'on'},{counterpartyError:{code:'57014'}},['admin_financial_documents','admin_counterparties'],'draftUnconfirmed'],
+])test('original finance validates exact '+action+' source inputs '+JSON.stringify(options),async t=>{
+ const f=draftEnvironment(t,options)
+ const fd=draftForm('admin',{document_id:party,...input})
+ await assert.rejects(handlers[action](fd),{location:admin+'?'+outcome+'=1'})
+ assert.deepEqual(f.reads.map(x=>x.table),readTables)
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.refresh,[])
+})
+
+for(const [label,action,input,options,expected,extraFilters,readTables]of [
+ ['explicitly clears notes','updateDraftNotes',{notes:'   '},{},{notes:null},[],[]],
+ ['keeps up to 2000 characters of notes','updateDraftNotes',{notes:' x'+'y'.repeat(1999)+' '},{},{notes:'x'+'y'.repeat(1999)},[],[]],
+ ['explicitly clears document number','updateDraftDocumentNumber',{document_number:'   '},{},{document_number:null},[],[]],
+ ['retains the complete valid document number','updateDraftDocumentNumber',{document_number:'  FICT-0002  '},{},{document_number:'FICT-0002'},[],[]],
+ ['explicitly unlinks the contact without touching previous dates','updateDraftCounterparty',{counterparty_id:''},{},{counterparty_id:null},[],['admin_financial_documents']],
+ ['chooses a supplier while preserving manually set terms','updateDraftCounterparty',{counterparty_id:other},{
+  document:{...baseInvoice,kind:'purchase_invoice'},counterparty:{...baseContact,kind:'both'},
+ },{counterparty_id:other},[],['admin_financial_documents','admin_counterparties']],
+ ['changes only the issue date and clears due date manually','updateInvoiceDates',{issue_date:'2028-02-29',due_date:''},{},
+  {issue_date:'2028-02-29',due_date:null},[],[]],
+ ['clears both dates','updateInvoiceDates',{issue_date:'',due_date:''},{},{issue_date:null,due_date:null},[],[]],
+ ['preserves a manually chosen equal business date','updateInvoiceDates',{issue_date:'2028-02-29',due_date:'2028-02-29'},{},
+  {issue_date:'2028-02-29',due_date:'2028-02-29'},[],[]],
+ ['calculates same-day supplier terms for a purchase invoice','updateInvoiceDates',{issue_date:'2028-02-29',use_payment_terms:'on'},
+  {document:{...baseInvoice,kind:'purchase_invoice'},counterparty:{...baseContact,kind:'supplier',payment_terms_days:0}},
+  {issue_date:'2028-02-29',due_date:'2028-02-29'},[['kind','purchase_invoice'],['counterparty_id',other]],['admin_financial_documents','admin_counterparties']],
+])test('original finance '+label+' only after exact confirmation',async t=>{
+ for(const [workspace,base]of [['admin',admin],['office',office]]){
+  const f=draftEnvironment(t,options)
+  const fd=draftForm(workspace,{document_id:party,...input})
+  await assert.rejects(handlers[action](fd),{location:base})
+  assert.deepEqual(f.reads.map(x=>x.table),readTables)
+  assert.deepEqual(f.writes,[{table:'admin_financial_documents',filters:[['id',party],['status','draft'],...extraFilters],selected:'id',patch:expected}])
+  assert.deepEqual(f.refresh,[office,admin])
+  for(const [key,value]of Object.entries(input))assert.equal(fd.get(key),value,'typed form remains intact')
+ }
+})
+
+const reminderDraftFields={recipient_email:'fixture@example.invalid',subject:'Fixture past-due notice',body:'Please check the fixture invoice.'}
+for(const [action,input,field,invalid]of [
+ ...[
+  ['document_id',undefined],['recipient_email',undefined],['recipient_email','customer address'],
+  ['subject',undefined],['subject','S'.repeat(201)],['body',undefined],['body','X'.repeat(10001)],
+ ].map(([field,invalid])=>['createPaymentReminder',{document_id:party,...reminderDraftFields},field,invalid]),
+ ...[
+  ['reminder_id',undefined],['expected_revision',undefined],['expected_revision','2.1'],
+  ['expected_revision','2147483648'],['recipient_email',undefined],['subject',undefined],['body',undefined],
+ ].map(([field,invalid])=>['editPaymentReminderDraft',{reminder_id:other,expected_revision:'2',...reminderDraftFields},field,invalid]),
+ ...[
+  ['reminder_id',undefined],['expected_revision',undefined],['expected_revision','-2'],['status',undefined],['status','sent'],
+ ].map(([field,invalid])=>['updatePaymentReminder',{reminder_id:other,expected_revision:'2',status:'cancelled'},field,invalid]),
+])test('original '+action+' rejects '+field+' ('+(invalid===undefined?'missing':'invalid')+') before reading the ledger',async t=>{
+ const f=draftEnvironment(t)
+ const fd=draftForm('admin',{...input,[field]:invalid})
+ await assert.rejects(handlers[action](fd),{location:admin+'?error=1'})
+ assert.deepEqual(f.reads,[])
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.refresh,[])
+})
+
+function reminderEnvironment(t,{invoice,invoiceError=null,settlement,paid=0,history=[],historyError=null,
+ result,renewedUser={id:party}}={}){
+ const open={id:party,kind:'sales_invoice',status:'issued',due_date:'2020-03-29',gross_amount:'20.00'}
+ const reads=[],writes=[],refresh=[]
+ globalThis.__additionalFinanceDraftFixture=refresh
+ globalThis.__financeContactFixture={
+  auth:{getUser:async()=>({data:{user:renewedUser},error:null})},
+  from(table){
+   let selected,patch,signal,retry,countExact
+   const filters=[]
+   const query={
+    select(fields,opts){selected=fields;countExact=opts?.count;return query},
+    eq(...args){filters.push(args);return query},in(){return query},order(){return query},
+    limit(){return query},retry(value){retry=value;return query},
+    abortSignal(value){signal=value;return query},
+    insert(value){patch=value;return query},update(value){patch=value;return query},
+    async maybeSingle(){
+     assert.equal(retry,false);assert.ok(signal instanceof AbortSignal)
+     reads.push([table,selected])
+     if(table==='admin_payment_reminders')return {data:{document_id:party},error:null}
+     assert.equal(table,'admin_financial_documents')
+     return selected.includes('due_date')
+      ?{data:invoice===undefined?open:invoice,error:invoiceError}
+      :{data:settlement===undefined?open:settlement,error:null}
+    },
+    then(resolve,reject){
+     assert.equal(retry,false);assert.ok(signal instanceof AbortSignal)
+     if(patch){
+      assert.equal(table,'admin_payment_reminders')
+      assert.equal(selected,'id')
+      writes.push({patch,filters})
+      return Promise.resolve(result??{data:[{id:patch.id??other}],error:null}).then(resolve,reject)
+     }
+     reads.push([table,selected])
+     if(table==='admin_payment_reminders')return Promise.resolve({data:history,error:historyError}).then(resolve,reject)
+     assert.equal(countExact,'exact')
+     const rows=table==='admin_financial_payments'&&paid!==0?[{amount:paid.toFixed(2)}]:[]
+     return Promise.resolve({data:rows,count:rows.length,error:null}).then(resolve,reject)
+    },
+   }
+   return query
+  }
+ }
+ t.after(()=>{delete globalThis.__additionalFinanceDraftFixture;delete globalThis.__financeContactFixture})
+ return {reads,writes,refresh}
+}
+
+for(const [label,options,expected,n]of [
+ ['the invoice read is temporarily unavailable',{invoiceError:{code:'57014'}},'?reminderUnconfirmed=1',1],
+ ['the selected invoice no longer exists',{invoice:null},'?error=1',1],
+ ['the signed ledger cannot confirm the selected invoice',{settlement:null},'?error=1',4],
+ ['the ledger already settled the exact amount',{paid:20},'?error=1',4],
+ ['the ledger is overpaid',{paid:25},'?error=1',4],
+ ['reminder history is unavailable',{historyError:{code:'57014'}},'?reminderUnconfirmed=1',5],
+ ['past reminders reached the ninth limit',{history:[{reminder_number:9}]},'?error=1',5],
+ ['no next sequence can be established',{history:[{reminder_number:1},{reminder_number:1}]},'?error=1',5],
+ ['confirmed history progresses to the next sequence',{history:[{reminder_number:3}]},'',5],
+])test('original reminder draft handles '+label+' without sending a message',async t=>{
+ const f=reminderEnvironment(t,options)
+ const fd=draftForm('office',{document_id:party,...reminderDraftFields,recipient_email:' '+reminderDraftFields.recipient_email+' '})
+ await assert.rejects(handlers.createPaymentReminder(fd),{location:office+expected})
+ assert.equal(f.reads.length,n)
+ if(expected){
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.refresh,[])
+ }else{
+  assert.equal(f.writes.length,1)
+  const {patch,filters}=f.writes[0]
+  assert.deepEqual(filters,[])
+  const {id,...payload}=patch
+  assert.match(id,/^[a-f0-9-]{36}$/)
+  assert.deepEqual(payload,{...reminderDraftFields,document_id:party,reminder_number:4,status:'draft'})
+  assert.deepEqual(f.refresh,[office,admin])
+ }
+})
+
+test('original reminders preserve a stale draft and require signed identity for canceling it',async t=>{
+ for(const [operation,fields]of [
+  ['editPaymentReminderDraft',{...reminderDraftFields}],
+  ['updatePaymentReminder',{status:'cancelled'}],
+ ]){
+  const f=reminderEnvironment(t,{result:{data:[],error:null}})
+  const fd=draftForm('admin',{reminder_id:other,expected_revision:'2',...fields})
+  await assert.rejects(handlers[operation](fd),{location:admin+'?conflict=1'})
+  assert.deepEqual(f.reads,[])
+  assert.equal(f.writes.length,1)
+  assert.deepEqual(f.writes[0].filters,[['id',other],['status','draft'],['revision',2]])
+  assert.deepEqual(f.refresh,[])
+  for(const [key,value]of Object.entries(fields))assert.equal(fd.get(key),value)
+ }
+ const expired=reminderEnvironment(t,{renewedUser:null})
+ await assert.rejects(handlers.updatePaymentReminder(draftForm('admin',{reminder_id:other,expected_revision:'2',status:'cancelled'})),{location:'/login'})
+ assert.deepEqual(expired.reads,[])
+ assert.deepEqual(expired.writes,[])
+})
+
+test('original unsent ledger form and status change require a complete document and proposal',async t=>{
+ const payment={document_id:party,payment_id:other,paid_on:'2030-03-01',amount:'7.50'}
+ for(const [operation,input,field]of [
+  ...['document_id','payment_id','paid_on','amount'].map(field=>['recordFinancialPayment',payment,field]),
+  ...['document_id','status'].map(field=>['updateFinancialStatus',{document_id:party,status:'review'},field]),
+ ]){
+  const f=draftEnvironment(t)
+  const fd=draftForm('office',{...input,[field]:undefined})
+  await assert.rejects(handlers[operation](fd),{location:office+'?error=1'})
+  assert.deepEqual(f.reads,[])
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.refresh,[])
+ }
+})
+
+test('original outage during a linked draft attempt preserves all form fields without making a write',async t=>{
+ const f=draftEnvironment(t,{counterpartyError:{code:'57014'}})
+ const fd=draftForm('admin',{kind:'sales_invoice',net_amount:'10',tax_amount:'0',counterparty_id:other,
+  finance_draft_attempt:party,notes:'Fixture text must remain',issue_date:'2028-02-29'})
+ const entries=[...fd]
+ assert.equal(await handlers.createDraft(fd),'unconfirmed')
+ assert.deepEqual([...fd],entries)
+ assert.deepEqual(f.reads.map(x=>x.table),['admin_counterparties'])
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.refresh,[])
 })

@@ -6,6 +6,10 @@ import {MAIN_ORIGIN,MAIN_QA_DATABASE} from "../src/api/runtime-scope.ts"
 import {administrationReportResponse} from "../src/api/native-administration-reports.ts"
 import {reportProviderTransactions} from "../../lib/administration/provider-transaction-report.ts"
 import {salesReconciliationCsv,salesReconciliationExceptionsCsv} from "../../lib/administration/sales-reconciliation-report.ts"
+// These deterministic shared fixtures exercise exact canonical statement
+// data and reconciliation boundaries that the Worker imports without a shim.
+import "../../tests/eventpay-cashless-reconciliation.test.mjs"
+import "../../tests/provider-transaction-overview.test.mjs"
 
 const origin="https://uptilldawn-modern-main.uptilldawn.workers.dev"
 const qa="https://npbjrtiolqperdgljnhi.supabase.co"
@@ -286,4 +290,43 @@ test('provider overview and exports refuse a newer row inserted in an older page
   assert.equal(response.headers.get("content-disposition"),null)
   assert.deepEqual(await response.json(),{error:"reconciliation_unavailable_or_too_large"})
  }
+})
+
+test('EventPay reports retain precise signed per-event freshness and never invent an import timestamp',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('snapshot reports do not request a live provider'))
+ const eid2='aaaabbbb-cccc-dddd-eeee-000000000022'
+ const record=(n,eventId,occurredAt,importedAt,patch={})=>({...payments[0],
+  id:'aaaabbbb-cccc-dddd-eeee-'+String(n).padStart(12,'0'),
+  event_id:eventId,provider:'eventpay',category:'bar',transaction_id:'fixture-entry-'+n,
+  occurred_at:occurredAt,imported_at:importedAt,...patch})
+ const rows=[
+  record(16,eid2,'2026-11-25T10:00:00Z','2026-11-26T14:00:00-03:00'),
+  record(15,event.toUpperCase(),'2026-11-24T11:00:00Z','2026-11-26T11:00:00Z'),
+  record(14,event,'2026-11-23T12:00:00Z',undefined),
+  record(13,eid2,'2026-11-22T13:00:00Z','2026-11-24T16:00:00Z'),
+ ]
+ const report=await administrationReportResponse(dbFixture({paymentsResult:rows}).db,'provider-transactions',origin)
+ assert.equal(report.status,200)
+ assert.equal(report.headers.get('cache-control'),'private, no-store')
+ const body=await report.json()
+ assert.equal(body.transactionCount,4)
+ assert.deepEqual(body.eventPayRecordedCoverage,[
+  {eventId:event,count:2,lastTransactionAt:'2026-11-24T11:00:00.000Z',lastRecordedAt:null},
+  {eventId:eid2,count:2,lastTransactionAt:'2026-11-25T10:00:00.000Z',lastRecordedAt:'2026-11-26T17:00:00.000Z'},
+ ])
+ for(const invalid of [
+  {...rows[1],amount_cents:0},
+  {...rows[1],amount_cents:'30.50'},
+  {...rows[1],sale_reference:''},
+  {...rows[1],transaction_id:''},
+  {...rows[1],transaction_id:rows[0].transaction_id},
+  {...rows[1],category:'tickets'},
+  {...rows[1],provider:'eventix',category:'topups'},
+ ]){
+  const check=await administrationReportResponse(dbFixture({paymentsResult:[rows[0],invalid]}).db,'provider-transactions',origin+'?export=net')
+  assert.equal(check.status,503)
+  assert.equal(check.headers.get('content-disposition'),null)
+  assert.deepEqual(await check.json(),{error:'invalid_reconciliation_data'})
+ }
+ assert.equal(network.mock.callCount(),0)
 })

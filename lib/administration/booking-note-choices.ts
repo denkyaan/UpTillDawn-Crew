@@ -8,6 +8,17 @@ export function normalizeBookingNoteId(value:unknown){
  return typeof value==='string'&&uuid.test(value)?value.toLowerCase():null
 }
 
+/** The selector sends one decimal page and one optional literal search term. */
+export function readBookingNoteSearch(params:URLSearchParams){
+ if(params.getAll('page').length>1||params.getAll('search').length>1)return null
+ const rawPage=params.get('page')??'0'
+ if(!/^\d{1,4}$/.test(rawPage))return null
+ const page=Number(rawPage),search=(params.get('search')??'').trim()
+ if(page>1000||search.length>80)return null
+ const term=search.replace(/[%,_*\\]/g,'').trim()
+ return search&&!term?null:{page,term}
+}
+
 /** Do not expose a partial or internally contradictory page in the booking selector. */
 export function readBookingNoteChoiceRows(value:unknown,limit:number):BookingNoteChoice[]|null{
  if(!Array.isArray(value)||value.length>limit)return null

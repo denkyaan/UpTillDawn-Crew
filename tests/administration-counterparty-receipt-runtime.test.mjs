@@ -9,7 +9,7 @@ const mocks={
  'server-only':'',
  'next/cache':'export const revalidatePath=path=>globalThis.counterpartyTest.refresh.push(path)',
  'next/navigation':"export const redirect=path=>{throw Error('REDIRECT:'+path)}",
- '@/lib/administration/page-access':'export const administrationPageAccess=async()=>({ok:true,...globalThis.counterpartyTest})',
+ '@/lib/administration/page-access':'export const administrationPageAccess=async()=>globalThis.counterpartyTest.access??({ok:true,...globalThis.counterpartyTest})',
 }
 const hook=registerHooks({resolve(id,context,next){
  if(context.parentURL===generated&&Object.hasOwn(mocks,id))
@@ -135,5 +135,109 @@ for(const runtime of ['Next','Main'])test(runtime+' returns an inline receipt wi
   assert.equal(f.calls.length,1)
   if(runtime==='Main'&&status!==200)
    assert.equal(json.code,status===409?'platform_operation_unknown':'platform_operation_rejected')
+ }
+})
+
+const adminDirectory='/admin/management/counterparties'
+const signedAdmin={id:actor,approved:true,account_blocked:false,isOwner:false,realIsAdmin:true,role:'admin'}
+const confirmContact=id=>({data:{id},error:null})
+const requiredFields={name:' Fictitious contact ',kind:'supplier'}
+function contactForm(fields={}){
+ const fd=new FormData()
+ for(const [name,value]of Object.entries(fields))if(value!==undefined)fd.set(name,value)
+ return fd
+}
+async function withCounterparty(f,operation,fd,testResult){
+ globalThis.counterpartyTest=f
+ try{await testResult(actions[operation](fd))}
+ finally{delete globalThis.counterpartyTest}
+}
+const expectContactRedirect=target=>result=>assert.rejects(result,{message:'REDIRECT:'+target})
+
+for(const [field,invalid]of [
+ ['name',undefined],['name','   '],['name','A'.repeat(201)],['kind',undefined],['kind','artist'],
+ ['email','bad mailing address'],['email','a'.repeat(250)+'@fixture.invalid'],
+ ['vat_number','BE'.repeat(21)],['enterprise_number','1'.repeat(41)],
+ ['street_address','x'.repeat(301)],['postal_code','0'.repeat(33)],['city','x'.repeat(121)],
+ ['country_code','BEL'],['street_address','First line\nSecond line'],
+])test('original counterparties rejects '+field+' ('+(invalid===undefined?'missing':'invalid')+') without a save or invalidation',async()=>{
+ for(const operation of ['addCounterparty','updateCounterparty'])for(const inline of [false,true]){
+  const f=fixture(confirmContact)
+  const fd=contactForm({...requiredFields,id:row,[field]:invalid,...(inline?{counterparty_save_mode:'inline'}:{})})
+  const entries=[...fd]
+  await withCounterparty(f,operation,fd,inline?async result=>assert.deepEqual(await result,{code:'platform_operation_rejected'}):
+   expectContactRedirect(directory+'?error=1'))
+  assert.deepEqual([...fd],entries)
+  assert.deepEqual(f.calls,[])
+  assert.deepEqual(f.transport,[])
+  assert.deepEqual(f.refresh,[])
+ }
+})
+
+test('original counterparties requires a selected contact before updating',async()=>{
+ const f=fixture(confirmContact)
+ await withCounterparty(f,'updateCounterparty',contactForm(requiredFields),expectContactRedirect(directory+'?error=1'))
+ assert.deepEqual(f.calls,[])
+ assert.deepEqual(f.transport,[])
+ assert.deepEqual(f.refresh,[])
+})
+
+for(const [path,workspace]of [[directory,'office'],[adminDirectory,'admin']]){
+ test('original '+workspace+' counterparties return to their own sign-in or show denied service access',async()=>{
+  for(const [status,expected]of [
+   [401,workspace==='admin'?'/login':'/login/administration'],
+   [403,workspace==='admin'?'/unauthorized':'/portals'],
+   [503,null],
+  ]){
+   const f={...fixture(confirmContact),access:{ok:false,status}}
+   const fd=contactForm({...requiredFields,id:row,admin_counterparty_workspace:workspace})
+   await withCounterparty(f,'updateCounterparty',fd,expected?expectContactRedirect(expected):
+    result=>assert.rejects(result,{message:'Administration access temporarily unavailable'}))
+   assert.deepEqual(f.calls,[])
+   assert.deepEqual(f.refresh,[])
+  }
+ })
+ test('original '+workspace+' contact edits clear optional fields and preserve valid filtered return state',async()=>{
+  const f=fixture(confirmContact)
+  f.user=signedAdmin
+  const fd=contactForm({...requiredFields,id:row.toUpperCase(),admin_counterparty_workspace:workspace,
+   vat_number:'  BE0143456701  ',enterprise_number:' 0134456789 ',postal_code:' 1000 ',
+   country_code:' ',city:'  ',return_q:'  Vendor and Crew  ',return_kind:'supplier',return_page:'2'})
+  const entries=[...fd]
+  await withCounterparty(f,'updateCounterparty',fd,expectContactRedirect(path+'?q=Vendor+and+Crew&kind=supplier&page=2'))
+  assert.deepEqual(f.calls,[['edit',{
+   name:'Fictitious contact',kind:'supplier',vat_number:'BE0143456701',enterprise_number:'0134456789',email:null,
+   street_address:null,postal_code:'1000',city:null,country_code:null,
+  }]])
+  assert.deepEqual(f.refresh,[directory,adminDirectory])
+  assert.deepEqual([...fd],entries)
+ })
+}
+
+for(const [label,user]of [
+ ['Administration staff',{...signedAdmin,role:'staff'}],
+ ['blocked admin',{...signedAdmin,account_blocked:true}],
+ ['pending admin',{...signedAdmin,approved:false}],
+ ['role without assigned authority',{...signedAdmin,realIsAdmin:false}],
+])test('original Admin counterparties does not accept a save from '+label,async()=>{
+ const f=fixture(confirmContact)
+ f.user=user
+ await withCounterparty(f,'addCounterparty',contactForm({...requiredFields,admin_counterparty_workspace:'admin'}),
+  expectContactRedirect('/unauthorized'))
+ assert.deepEqual(f.calls,[])
+ assert.deepEqual(f.refresh,[])
+})
+
+test('original contact edits keep a plain directory path when view filters were cleared',async()=>{
+ for(const [receipt,suffix]of [
+  [confirmContact,''],
+  [()=>({data:null,error:{code:'23514'}}),'?error=1'],
+  [()=>({data:null,error:null}),'?error=unconfirmed'],
+ ]){
+  const f=fixture(receipt)
+  const fd=contactForm({...requiredFields,id:row,return_q:'  ',return_kind:'invalid filter',return_page:'0'})
+  await withCounterparty(f,'updateCounterparty',fd,expectContactRedirect(directory+suffix))
+  assert.equal(f.calls.length,1)
+  assert.deepEqual(f.refresh,suffix?[]:[directory,adminDirectory])
  }
 })

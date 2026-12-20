@@ -4,6 +4,7 @@ import {registerHooks} from 'node:module'
 import {readFile} from 'node:fs/promises'
 import {nativeBriefingMediaExtract} from '../modern/src/api/native-briefing-media.ts'
 import {nativeOriginalBriefingAnalyze} from '../modern/src/api/native-original-briefing-analysis.ts'
+import {assertBriefingMediaBehavior} from './fixtures/briefing-media-behavior.mjs'
 
 const ocrRoute=new URL('../app/api/administration/ocr/route.ts',import.meta.url).href
 const mediaRoute=new URL('../app/api/briefing-extract-media/route.ts',import.meta.url).href
@@ -221,3 +222,9 @@ for(const [name,path,run,locale,retryCopy] of [
   }
  })
 }
+
+test('original briefing retains image order, cap and localized recovery for real Word and PowerPoint documents',async t=>{
+ const calls=fixture(t)
+ await assertBriefingMediaBehavior(media)
+ assert.deepEqual(calls,[])
+})

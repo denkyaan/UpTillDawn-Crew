@@ -514,7 +514,7 @@ for(const runtime of ['original','Main']){
 test('Original artist agreements keep approved Administration access, without treating unavailable assignments as revoked',async()=>{
  const operations=['saveTerms','snapshotAgreement','approveAgreement','prepareSignature','cancelSignaturePreparation','refreshSigning']
  for(const name of operations){
-  for(const mode of ['unavailable','revoked']){
+  for(const mode of ['unavailable','revoked','no-assignment-rows']){
    const f=fixture([])
    f.user.isAdmin=false
    f.user.realIsAdmin=name==='approveAgreement'
@@ -526,7 +526,7 @@ test('Original artist agreements keep approved Administration access, without tr
      retry(active){assert.equal(active,false);return query},
      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
      then(resolve,reject){
-      return Promise.resolve(mode==='unavailable'?response(null,{code:'FETCH_ERROR'}):response([
+      return Promise.resolve(mode==='unavailable'?response(null,{code:'FETCH_ERROR'}):mode==='no-assignment-rows'?response(null):response([
        {portal:'administration',role:'administrative_staff',approved:true,revoked_at:date},
       ])).then(resolve,reject)
      }
@@ -536,7 +536,7 @@ test('Original artist agreements keep approved Administration access, without tr
    globalThis.artistAgreementFixture=f
    try{
     await assert.rejects(actions[name](form({booking_id:booking,version:'2'})),
-     {message:mode==='unavailable'?'Administration access temporarily unavailable':'REDIRECT:/portals'})
+     {message:mode==='unavailable'||(mode==='no-assignment-rows'&&name==='saveTerms')?'Administration access temporarily unavailable':'REDIRECT:/portals'})
     assert.equal(lookups,1)
     assert.equal(f.queries(),0)
     assert.deepEqual(f.seen,[])
@@ -665,4 +665,144 @@ test('agreement terms treat an invalid signed Administration grant as unavailabl
   assert.equal(f.queries(),0)
   assert.deepEqual(f.seen,[])
  }
+})
+
+const availableAgency=row(counterparty,{id:agency,name:'Fixture agency',email:recipient})
+const scheduledEvent=row('events',{id:event,name:'Fixture event',start_at:date})
+const artifact={id:version,booking_id:booking,version_number:3}
+const preparation={id:request,agreement_version_id:version,recipient_email:recipient,status:'prepared'}
+const selectedVersion=row(versions,{id:version,created_by:creator,approved_at:null},[['id',version],['booking_id',booking]])
+const selectedPreparation=row(requests,{id:request,agreement_version_id:version,status:'prepared'},[['id',request]])
+const inEvent=row(bookingTable,bookingRow,[['id',booking],['event_id',event]])
+for(const [operation,steps,rpc,kind]of [
+ ['snapshotAgreement',[selection,inEvent,availableAgency,scheduledEvent,row(versions,{booking_id:booking,version_number:2}),row(versions,artifact)],null,'insert'],
+ ['approveAgreement',[selection,selectedVersion,row(versions,{id:version})],null,'update'],
+ ['prepareSignature',[selection,row(versions,approved),inEvent,availableAgency,row(requests,preparation)],null,'insert'],
+ ['cancelSignaturePreparation',[selection,selectedPreparation,row(versions,{id:version},[['id',version],['booking_id',booking]])],true,'cancel'],
+])test('original '+operation+' stays in the Admin event dossier after one confirmed action',async()=>{
+ const f=fixture(steps,rpc)
+ await execute('original',operation,f,form({admin_artist_event:event}),eventArtistWorkspacePath(event,{view:'agreement',bookingId:booking}))
+ assert.equal(f.seen.length,1)
+ assert.equal(typeof f.seen[0]==='string'?f.seen[0]:f.seen[0][0],kind)
+ assert.equal(f.queries(),steps.length)
+ assert.deepEqual(f.refresh,[redirect])
+ assert.deepEqual(f.fixtureErrors,[])
+})
+
+for(const operation of ['saveTerms','snapshotAgreement','approveAgreement','prepareSignature','cancelSignaturePreparation','refreshSigning']){
+ test('original '+operation+' keeps an expired or blocked form out of the contract ledger',async()=>{
+  for(const [identity,expected]of [[null,'/login'],[{approved:false},'/portals'],[{approved:true,account_blocked:true},'/portals']]){
+   const f=fixture([])
+   f.user=identity?{...f.user,...identity}:null
+   globalThis.artistAgreementFixture=f
+   try{
+    await assert.rejects(actions[operation](form({booking_id:booking,version:'2'})),{message:'REDIRECT:'+expected})
+    assert.equal(f.queries(),0)
+    assert.deepEqual(f.seen,[])
+    assert.deepEqual(f.refresh,[])
+   }finally{delete globalThis.artistAgreementFixture}
+  }
+ })
+}
+
+for(const [operation,keys]of [
+ ['approveAgreement',['id','version_id']],
+ ['prepareSignature',['id','version_id']],
+ ['cancelSignaturePreparation',['id','request_id']],
+ ['refreshSigning',['booking_id','version_id']],
+]){
+ test('original '+operation+' rejects a cleared selection before reading the agreement',async()=>{
+  for(const key of keys){
+   const f=fixture([])
+   const input=form({booking_id:booking,version:'2'})
+   input.delete(key)
+   globalThis.artistAgreementFixture=f
+   try{
+    await assert.rejects(actions[operation](input),{message:'NOT_FOUND'})
+    assert.equal(f.queries(),0)
+    assert.deepEqual(f.seen,[])
+    assert.deepEqual(f.refresh,[])
+   }finally{delete globalThis.artistAgreementFixture}
+  }
+ })
+}
+
+test('original snapshots never read parties or write a revision if the selected event changed or closed',async()=>{
+ for(const bad of [{...bookingRow,event_id:other},{...bookingRow,status:'cancelled'}]){
+  const f=fixture([selection,row(bookingTable,bad,[['id',booking],['event_id',event]])])
+  await execute('original','snapshotAgreement',f,form({admin_artist_event:event}))
+  assert.equal(f.queries(),2)
+  assert.deepEqual(f.seen,[])
+  assert.deepEqual(f.refresh,[])
+ }
+})
+
+test('original signature preparation refuses a revoked or unverifiable version without a write',async()=>{
+ const f=fixture([row(versions,approved)])
+ f.verify=()=>async expected=>{assert.equal(expected.documentId,version);return false}
+ globalThis.artistAgreementFixture=f
+ try{
+  await assert.rejects(actions.prepareSignature(form()),{message:'Approved agreement version verification failed'})
+  assert.equal(f.queries(),1)
+  assert.deepEqual(f.seen,[])
+ }finally{delete globalThis.artistAgreementFixture}
+})
+
+test('original signature preparation does not create a request if the agency contact lookup could not be confirmed',async()=>{
+ const f=fixture([row(versions,approved),row(bookingTable,bookingRow),{...availableAgency,error:{code:'57014'}}])
+ globalThis.artistAgreementFixture=f
+ try{
+  await assert.rejects(actions.prepareSignature(form()),{message:'Agency contact lookup failed'})
+  assert.equal(f.queries(),3)
+  assert.deepEqual(f.seen,[])
+  assert.deepEqual(f.refresh,[])
+ }finally{delete globalThis.artistAgreementFixture}
+})
+
+test('original signed Administration role can work on its dossier but cannot open the Admin event version',async()=>{
+ for(const [operation,steps,cancel]of [
+  ['snapshotAgreement',[row(bookingTable,bookingRow),availableAgency,scheduledEvent,row(versions,{booking_id:booking,version_number:2}),row(versions,artifact)],null],
+  ['prepareSignature',[row(versions,approved),row(bookingTable,bookingRow),availableAgency,row(requests,preparation)],null],
+  ['cancelSignaturePreparation',[selectedPreparation,row(versions,{id:version})],true],
+ ]){
+  const access=f=>{
+   f.user.isAdmin=false
+   f.user.realIsAdmin=false
+   const other=f.db.rpc
+   f.db.rpc=(name,args)=>{
+    if(name!=='upt_my_portal_assignments')return other(name,args)
+    return {retry(flag){
+     assert.equal(flag,false)
+     return {abortSignal(signal){
+      assert.ok(signal instanceof AbortSignal)
+      return Promise.resolve(response([{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}]))
+     }}
+    }}
+   }
+   return f
+  }
+  const inOffice=access(fixture(steps,cancel))
+  await execute('original',operation,inOffice,form(),redirect)
+  assert.equal(inOffice.seen.length,1)
+  assert.deepEqual(inOffice.refresh,[redirect])
+  const unassigned=access(fixture([]))
+  globalThis.artistAgreementFixture=unassigned
+  try{
+   await assert.rejects(actions[operation](form({admin_artist_event:event})),{message:'Admin event workspace required'})
+   assert.equal(unassigned.queries(),0)
+   assert.deepEqual(unassigned.seen,[])
+   assert.deepEqual(unassigned.refresh,[])
+  }finally{delete globalThis.artistAgreementFixture}
+ }
+})
+
+test('original contract scope check does not confuse a moved booking with an unavailable agreement',async()=>{
+ const f=fixture([row(bookingTable,{id:booking,event_id:other},[['id',booking],['event_id',event]])])
+ globalThis.artistAgreementFixture=f
+ try{
+  await assert.rejects(actions.snapshotAgreement(form({admin_artist_event:event})),{message:'Booking not found in this event'})
+  assert.equal(f.queries(),1)
+  assert.deepEqual(f.seen,[])
+  assert.deepEqual(f.refresh,[])
+ }finally{delete globalThis.artistAgreementFixture}
 })

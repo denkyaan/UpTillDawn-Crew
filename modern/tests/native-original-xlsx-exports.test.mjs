@@ -50,7 +50,13 @@ function fakeDb(overrides={}){
      assert.equal(column,"id");assert.deepEqual(ids,[eventId]);return exportQuery(Promise.resolve({data:[{id:eventId,full_name:"Team"}],error:null}))
     }}
    }}
-   return exportQuery((async()=>{if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
+   return exportQuery((async()=>{if(name==="upt_audit_export"){
+    if(overrides.auditError)return {error:{code:"42501"}}
+    if(Object.hasOwn(overrides,"auditReceipt")){
+     if(overrides.auditReceipt instanceof Error)throw overrides.auditReceipt
+     return overrides.auditReceipt
+    }
+   }
    if(name==="upt_own_register_admin_report"){
     assert.deepEqual(args,overrides.desk?{p_event:eventId,p_workplace:overrides.desk.id}:{p_event:eventId})
     return overrides.registerRpc??{data:{status:"not_active"},error:null}
@@ -407,5 +413,59 @@ test('workplace sales export confirms the event and keeps each sales read scoped
   assert.equal(noDownload.headers.get('content-disposition'),null)
   assert.deepEqual(unavailable.calls.filter(x=>x.startsWith('from:')),['from:workplaces'])
   assert.ok(!unavailable.calls.includes('upt_own_register_admin_report'))
+ }
+})
+
+test('hours XLSX uses the exact worksite, briefing revision, checklist state and check-in for each crew segment',async()=>{
+ const person='44444444-4444-4444-8444-444444444444'
+ const desk='55555555-5555-4555-8555-555555555555'
+ const otherDesk='66666666-6666-4666-8666-666666666666'
+ const hour=n=>'2026-11-20T'+String(n).padStart(2,'0')+':00:00Z'
+ const session={id:'fixture-session',event_id:eventId,user_id:person,shift_id:'fixture-shift',started_at:hour(18),ended_at:hour(19)}
+ const briefing={id:'briefing',event_id:eventId,workplace_id:desk,required:true,version:2}
+ const task={id:'confirmed-task',event_id:eventId,workplace_id:desk}
+ const dbFor=(version,complete)=>fakeDb({tables:{
+  events:[{id:eventId,name:'Fictional roster',timezone:'Europe/Brussels'}],
+  workplaces:[{id:desk,name:'Entrance'}],work_sessions:[session],
+  shifts:[{id:session.shift_id,event_id:eventId,user_id:person,workplace_id:desk,
+   status:'scheduled',role_name:'Entrance crew',scheduled_start:hour(18),scheduled_end:hour(19)}],
+  responsible_assignments:[{id:'desk-lead',user_id:'fixture-lead',event_id:eventId,workplace_id:desk}],
+  briefings:[briefing,{...briefing,id:'irrelevant',workplace_id:otherDesk}],
+  briefing_acknowledgements:[{id:'ack',briefing_id:briefing.id,user_id:person,version}],
+  tasks:[task,{...task,id:'other-task',workplace_id:otherDesk}],
+  task_assignments:[{id:'checked',task_id:task.id,user_id:person,status:complete?'COMPLETED':'PENDING'},
+   {id:'unrelated',task_id:'other-task',user_id:person,status:'PENDING'}],
+  check_ins:[{id:'active',event_id:eventId,user_id:person,status:complete?'approved':'pending'}],
+ }})
+ for(const [version,complete,expected] of [[2,true,['Ja','Ja','Goedgekeurd']],[1,false,['Nee','Nee','Niet goedgekeurd']]]){
+  const db=dbFor(version,complete)
+  const response=await nativeWorkSessionsXlsx(db,person)
+  assert.equal(response.status,200)
+  assert.equal(db.calls.at(-1),'upt_audit_export')
+  const sheet=parts(new Uint8Array(await response.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+  for(const [col,text] of [['D','Entrance'],['F','fixture-lead'],...['N','O','P'].map((col,i)=>[col,expected[i]])]){
+   assert.match(sheet,new RegExp('<c r="'+col+'2"[^>]*><is><t[^>]*>'+text+'</t>'))
+  }
+ }
+})
+
+test('incomplete hours, an obsolete timezone, and unreadable audit confirmation never release a report',async()=>{
+ const person='44444444-4444-4444-8444-444444444444'
+ const shift={id:'fixture-session',event_id:eventId,user_id:person,workplace_id:'fixture-workplace',
+  started_at:now,ended_at:'2026-11-20T21:00:00.000Z'}
+ const options=[
+  [{page(table){if(table==='work_sessions')return {data:[],count:1,error:null}}},503,false],
+  [{tables:{events:[{id:eventId,name:'Fictional roster',timezone:'Obsolete/Timezone'}],work_sessions:[shift]}},409,false],
+  [{auditReceipt:{data:null}},503,true],
+  [{auditReceipt:{data:true,error:null}},503,true],
+  [{auditReceipt:new Error('fixture audit unavailable')},503,true],
+ ]
+ for(const [option,status,audited] of options){
+  const db=fakeDb(option)
+  const response=await nativeWorkSessionsXlsx(db,person)
+  assert.equal(response.status,status)
+  assert.equal(response.headers.get('content-disposition'),null)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.equal(db.calls.includes('upt_audit_export'),audited)
  }
 })

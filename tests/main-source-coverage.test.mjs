@@ -109,6 +109,21 @@ test('reports separate source-branch verdicts with explicit misses and no silent
  ]}),/Invalid LCOV source branch/)
 })
 
+test('retains the branch count from JSX when Node omits the original source coordinate',()=>{
+ const branches=(...rows)=>'SF:app/inbox.tsx\n'+rows.map(row=>'BRDA:'+row).join('\n')+'\nend_of_record\n'
+ const [result]=summarizeSuiteBranches({
+  rootPath,files:['app/inbox.tsx'],inputs:[{name:'original',cwd:rootPath,
+   lcov:branches('9,0,0,1','undefined,0,0,0','undefined,1,0,-')+branches('undefined,0,0,3')}],
+ })
+ assert.deepEqual(result.branches,{covered:2,reported:3,percentage:66.67})
+ assert.equal(result.unmappedBranchRecords,2)
+ assert.equal(result.files[0].unmappedBranchRecords,2)
+ assert.deepEqual(result.files[0].missed,[[null,1,0]])
+ assert.throws(()=>summarizeSuiteBranches({rootPath,files:['app/inbox.tsx'],inputs:[{
+  name:'broken',cwd:rootPath,lcov:branches('NaN,0,0,1'),
+ }]}),/Invalid LCOV source branch/)
+})
+
 test('includes canonical runtime JavaScript and offline scripts without double-counting generated copies',()=>{
  const js='lib/administration/sepa-csv.mjs',sw='public/sw.js'
  const files=[js,sw,'modern/public/sw.js','modern/src/api/native-auth.generated.mjs','lib/ambient.d.ts','public/vendor/jsqr-1.4.0.js']

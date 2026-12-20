@@ -5,6 +5,7 @@ import {nativeBankStatementImport,nativeBankStatementReview,nativeProviderSettle
 const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [bank,doc,payment,event,sale,refund]=Array.from({length:6},(_,i)=>key(i+1))
 const origin='https://fixture.invalid'
+const confirmedSettlement={id:key(7),provider:'sumup',eventId:event,providerNetCents:1800,feeCents:125,payoutCents:1675,transactions:2}
 const csvHeader='transaction_id,booked_on,direction,amount,currency,payment_reference,description\n'
 const csv=csvHeader+'bank-1,2028-02-29,credit,16.75,EUR,Ref 1,Payout\nbank-2,2028-02-28,debit,2.50,EUR,Ref 2,Cost\n'
 const statement={id:bank,direction:'credit',currency:'EUR',amount_cents:'1675',posted_payment_id:null,ignored_at:null}
@@ -22,7 +23,7 @@ function csvReq(text){
  f.set('file',new File([text],'fixture-bank.csv',{type:'text/csv'}))
  return req(f)
 }
-function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:1},statementRow=statement,providerRows=entries,error=null,withoutReceipt,receiptStatus}={}){
+function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:1},statementRow=statement,providerRows=entries,error=null,withoutReceipt,receiptStatus,settlement=confirmedSettlement,transportStatus}={}){
  const calls=[],reads=[]
  const confirm=(stage,data,replyError)=>stage===withoutReceipt
   ?{data,...(receiptStatus===undefined?{}:{error:receiptStatus})}:{data,error:replyError}
@@ -38,9 +39,9 @@ function fixture({canApprove=true,roleError=null,importData={inserted:1,skipped:
     upt_admin_link_existing_bank_statement_payment:{linked:true,paymentId:payment,documentId:doc},
     upt_admin_ignore_bank_statement:{ignored:true,statementId:bank},
    }
-   const settlement={id:key(7),provider:'sumup',eventId:event,providerNetCents:1800,feeCents:125,payoutCents:1675,transactions:2}
-   return confirm('write',name==='upt_admin_import_bank_statement_transactions'?importData:
-    name==='upt_admin_settle_provider_bank_statement'?settlement:reviews[name],error)
+   return {...confirm('write',name==='upt_admin_import_bank_statement_transactions'?importData:
+    name==='upt_admin_settle_provider_bank_statement'?settlement:reviews[name],error),
+    ...(transportStatus===undefined?{}:{status:transportStatus})}
    }
   },
   from(table){
@@ -210,4 +211,49 @@ test('an incomplete settlement status must never be treated as an open bank stat
  const f=fixture()
  assert.equal((await nativeProviderSettlementApprove(f.db,req(valid))).status,200)
  assert.equal(f.calls.filter(([name])=>name==='upt_admin_settle_provider_bank_statement').length,1)
+})
+
+test('settlement receipt must identify the exact event, provider, count and cents; a later confirmation remains a separate decision',async()=>{
+ const input={statementId:bank,transactionIds:[sale,refund],feeCents:125,note:'Review fixture deposit'}
+ for(const patch of [
+  {eventId:key(20)},{provider:'eventix'},{providerNetCents:1799},{feeCents:124},{payoutCents:1676},{transactions:1},
+  {id:''},
+ ]){
+  const f=fixture({settlement:{...confirmedSettlement,...patch}})
+  const result=await nativeProviderSettlementApprove(f.db,req(input))
+  assert.equal(result.status,503,JSON.stringify(patch))
+  assert.deepEqual(await result.json(),{error:'unexpected_settlement_result'})
+  assert.equal(result.headers.get('cache-control'),'private, no-store')
+  assert.equal(f.calls.filter(([name])=>name==='upt_admin_settle_provider_bank_statement').length,1)
+  assert.equal(f.reads.length,2)
+ }
+ const onlyConfirmed=fixture()
+ const result=await nativeProviderSettlementApprove(onlyConfirmed.db,req(input))
+ assert.equal(result.status,200)
+ assert.deepEqual(await result.json(),{result:confirmedSettlement})
+ assert.equal(onlyConfirmed.calls.filter(([name])=>name==='upt_admin_settle_provider_bank_statement').length,1)
+})
+
+test('temporary bank write receipts, and known review/settlement rejections, stay distinct without retrying either operation',async()=>{
+ const input={statementId:bank,transactionIds:[sale,refund],feeCents:125,note:'Review fixture deposit'}
+ const importNote=()=>csvReq(csv)
+ const reviewNote=()=>req({statementId:bank,action:'post',documentId:doc})
+ for(const [operation,request,unknown,denied,rejected] of [
+  [nativeBankStatementImport,importNote,'unexpected_import_result','access_denied','import_rejected'],
+  [nativeBankStatementReview,reviewNote,'unexpected_review_result','admin_required','match_rejected'],
+  [nativeProviderSettlementApprove,()=>req(input),'unexpected_settlement_result','admin_required','settlement_rejected'],
+ ]){
+  for(const [options,status,error] of [
+   [{transportStatus:503,error:{code:'42501'}},503,unknown],
+   [{transportStatus:0},503,unknown],
+   [{error:{code:'42501'}},403,denied],
+   [{error:{code:'23514'}},422,rejected],
+  ]){
+   const f=fixture(options)
+   const result=await operation(f.db,request())
+   assert.equal(result.status,status)
+   assert.deepEqual(await result.json(),{error})
+   assert.equal(f.calls.filter(([name])=>name!=='upt_is_admin').length,1)
+  }
+ }
 })

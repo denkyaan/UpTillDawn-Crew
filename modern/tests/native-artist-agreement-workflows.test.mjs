@@ -17,7 +17,7 @@ const eventData={id:event,name:'Fixture event',start_at:'2028-07-14T18:00:00Z'}
 const agencyData={id:agency,name:'Fixture agency',email}
 const source='app/(app)/portals/administration/modules/artists/[id]/agreement/page.tsx#'
 const origin='https://fixture.invalid'
-function fixture({admin=false,reads=[],results=[]}={}){
+function fixture({admin=false,reads=[],results=[],cancelReply={data:true,error:null},assignmentReply={data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}}={}){
  const changes=[],rpcs=[],unexpected=[]
  const readQueue=reads.slice(),resultQueue=results.slice()
  const db={
@@ -28,8 +28,8 @@ function fixture({admin=false,reads=[],results=[]}={}){
     id:actor,approved:true,account_blocked:false,is_owner:false,role:admin?'admin':'staff',effective_role:admin?'admin':'staff'
    }],error:null}
    if(name==='upt_is_admin')return {data:admin,error:null}
-   if(name==='upt_my_portal_assignments')return {data:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}
-   if(name==='upt_cancel_artist_signature_preparation')return {data:true,error:null}
+   if(name==='upt_my_portal_assignments')return assignmentReply
+   if(name==='upt_cancel_artist_signature_preparation')return cancelReply
    unexpected.push(name);return {data:null,error:new Error('unexpected RPC')}
   },
   from(table){
@@ -54,7 +54,9 @@ function fixture({admin=false,reads=[],results=[]}={}){
    function result(){
     if(action!=='read'){
      changes.push({action,table,patch,filters})
-     return resultQueue.shift()??{data:{id:versionId},error:null}
+     const next=resultQueue.shift()
+     if(next instanceof Error)throw next
+     return next??{data:{id:versionId},error:null}
     }
     const next=readQueue.shift()
     if(next?.[0]!==table||next?.[1]!==columns){
@@ -351,4 +353,93 @@ test('signing refresh distinguishes real JSON envelopes from malformed provider 
   else assert.equal(result.code,'action_failed')
  })
  assert.equal(cancelled,1)
+})
+
+test('Worker saves negotiated terms only for the selected booking, revision and event and never repeats a lost write',async t=>{
+ const fields={id:booking,terms_revision:'2028-07-14T18:00:00.123Z',
+  agreement_payment_terms:' Net 30 ',agreement_cancellation_terms:'   ',
+  agreement_liability_terms:' Existing clause ',agreement_governing_law:' Belgium '}
+ const scope=['admin_artist_bookings','id,event_id',{id:booking,event_id:event},[['eq','id',booking],['eq','event_id',event]]]
+ const provider=t.mock.method(globalThis,'fetch',async()=>assert.fail('saving local terms cannot contact an external service'))
+ const stable=fixture({admin:true,reads:[scope],results:[{data:{id:booking},error:null}]})
+ assert.deepEqual(await run(stable,'saveTerms',{...fields,admin_artist_event:event}),{redirect:adminRedirect})
+ const write=stable.changes[0],{updated_at,...terms}=write.patch
+ assert.deepEqual(terms,{agreement_payment_terms:'Net 30',agreement_cancellation_terms:null,
+  agreement_liability_terms:'Existing clause',agreement_governing_law:'Belgium'})
+ assert.ok(Date.parse(updated_at)>Date.parse(fields.terms_revision))
+ assert.deepEqual(write.filters,[['eq','id',booking],['eq','updated_at',fields.terms_revision],
+  ['in','status',['enquiry','negotiating']],['eq','event_id',event]])
+ const stale=fixture({results:[{data:null,error:null}]})
+ assert.equal((await run(stale,'saveTerms',fields,422)).code,'action_failed')
+ assert.equal(stale.changes.length,1)
+ const interrupted=fixture({results:[new Error('fixture connection lost')]})
+ const uncertain=await run(interrupted,'saveTerms',fields,503)
+ assert.equal(uncertain.code,'agreement_terms_unavailable')
+ assert.equal(uncertain.redirect,undefined)
+ assert.equal(interrupted.changes.length,1)
+ for(const [options,edited,status,code] of [
+  [{},{...fields,terms_revision:'2028-02-31T18:00:00Z'},422,'action_failed'],
+  [{assignmentReply:{data:null,error:null}},fields,503,'agreement_terms_unavailable'],
+  [{assignmentReply:{data:null,error:{message:'fixture lost assignment read'}}},fields,503,'agreement_terms_unavailable'],
+ ]){
+  const f=fixture(options)
+  assert.equal((await run(f,'saveTerms',edited,status)).code,code)
+  assert.deepEqual(f.changes,[])
+ }
+ assert.equal(provider.mock.callCount(),0)
+})
+
+test('interrupted snapshot, approval and cancellation receipts do not redirect, reopen or replay the local action',async t=>{
+ const provider=t.mock.method(globalThis,'fetch',async()=>assert.fail('local agreement commands do not call a signing service'))
+ const snapshotReads=[['admin_artist_bookings',bookingColumns,agreement],
+  ['admin_counterparties','id,name,email',agencyData],['events','id,name,start_at',eventData],
+  ['admin_artist_agreement_versions','booking_id,version_number',null]]
+ const snapshot=fixture({reads:snapshotReads,results:[new Error('fixture connection interrupted')]})
+ const snap=await run(snapshot,'snapshotAgreement',{id:booking},503)
+ assert.equal(snap.code,'agreement_snapshot_unavailable')
+ assert.equal(snap.redirect,undefined)
+ assert.equal(snapshot.changes.length,1)
+ assert.equal(snapshot.changes[0].patch.version_number,1)
+ const approval=fixture({admin:true,reads:[
+  ['admin_artist_agreement_versions','id,created_by,approved_at',{id:versionId,created_by:author,approved_at:null}],
+ ],results:[{data:{id:versionId}}]})
+ const approved=await run(approval,'approveAgreement',{id:booking,version_id:versionId},503)
+ assert.equal(approved.code,'agreement_approval_unavailable')
+ assert.equal(approved.redirect,undefined)
+ assert.equal(approval.changes.length,1)
+ const cancelReads=[
+  ['admin_artist_agreement_signature_requests','id,agreement_version_id,status',{id:requestId,agreement_version_id:versionId,status:'prepared'}],
+  ['admin_artist_agreement_versions','id',{id:versionId}],
+ ]
+ for(const [cancelReply,status,code] of [
+  [{data:true},503,'signature_preparation_unavailable'],
+  [{data:false,error:null},422,'action_failed'],
+ ]){
+  const cancelled=fixture({reads:cancelReads,cancelReply})
+  const observed=await run(cancelled,'cancelSignaturePreparation',{id:booking,request_id:requestId},status)
+  assert.equal(observed.code,code)
+  assert.equal(observed.redirect,undefined)
+  assert.deepEqual(cancelled.rpcs.filter(([name])=>name.includes('signature')),
+   [['upt_cancel_artist_signature_preparation',{p_request_id:requestId}]])
+  assert.deepEqual(cancelled.changes,[])
+ }
+ assert.equal(provider.mock.callCount(),0)
+})
+
+test('a malformed revision or old local signing ledger never initiates provider sync',async t=>{
+ const provider=t.mock.method(globalThis,'fetch',async()=>assert.fail('cannot query an unverified envelope'))
+ const args={booking_id:booking,version_id:versionId,version:'3'}
+ const versionRead=['admin_artist_agreement_versions','id',{id:versionId}]
+ const ledger=(row)=>['administration_contract_signing_requests','document_id,document_version,envelope_id,status',row]
+ for(const [fields,reads] of [
+  [{...args,version:'2.5'},[]],
+  [{...args,version:''},[]],
+  [args,[versionRead,ledger({document_id:versionId,document_version:2,envelope_id:'old-fixture-version'})]],
+  [args,[versionRead,ledger({document_id:versionId,document_version:3,envelope_id:null})]],
+ ]){
+  const f=fixture({reads})
+  assert.equal((await run(f,'refreshSigning',fields,422)).code,'action_failed')
+  assert.deepEqual(f.changes,[])
+ }
+ assert.equal(provider.mock.callCount(),0)
 })

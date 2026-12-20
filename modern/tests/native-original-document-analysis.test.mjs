@@ -71,3 +71,75 @@ test("deployment diagnostic rejects anonymous browser requests before provider s
  const routed=await app.request(req("/api/diagnostics/cloudmersive-ocr"),{},{SUPABASE_URL:qa,SUPABASE_ANON_KEY:"sb_publishable_fixture"})
  assert.equal(routed.status,401)
 })
+const briefingPath='/api/briefing-analyze'
+const approvedBriefing={
+ rpc:async(name)=>{
+  assert.equal(name,'upt_current_session_context')
+  return {data:[{id:uid,effective_role:'responsible_lead',approved:true,account_blocked:false}],error:null}
+ },
+}
+const enabledBriefing={UPT_ENABLE_EXTERNAL_BRIEFING_AI:'true',OPENAI_API_KEY:'synthetic-local-fixture'}
+const localBriefing=()=>fileForm('notes.txt','Aankomst 16:00; briefing bij ingang A.','text/plain')
+
+test('optional briefing analysis leaves incomplete, empty, unsupported and overrunning local uploads untouched',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('preflight does not contact the provider'))
+ const textOnly=new FormData()
+ textOnly.set('file','Selecteer een bestand')
+ for(const [form,status,error] of [
+  [textOnly,400,'Geen bestand ontvangen.'],
+  [fileForm('empty.txt','','text/plain'),400,'Bestand is leeg of groter dan 20 MB.'],
+  [fileForm('agenda.rtf','Meeting 16h','application/rtf'),415,'Dit bestandstype wordt niet ondersteund.'],
+  [fileForm('large.txt',new Uint8Array(20*1024*1024+1),'text/plain'),400,'Bestand is leeg of groter dan 20 MB.'],
+ ]){
+  const response=await nativeOriginalBriefingAnalyze(req(briefingPath,form),approvedBriefing,uid,enabledBriefing)
+  assert.equal(response.status,status)
+  assert.deepEqual(await response.json(),{error})
+ }
+ const missingKey=await nativeOriginalBriefingAnalyze(req(briefingPath,localBriefing()),approvedBriefing,uid,
+  {UPT_ENABLE_EXTERNAL_BRIEFING_AI:'true'})
+ assert.equal(missingKey.status,503)
+ assert.deepEqual(await missingKey.json(),{error:'Documentanalyse is niet geconfigureerd.'})
+ assert.equal(network.mock.callCount(),0)
+})
+
+test('verified optional analysis keeps usable text, skips empty response items and always cleans up its own temporary file',async t=>{
+ const calls=[]
+ let reply
+ t.mock.method(globalThis,'fetch',async(url,settings)=>{
+  const endpoint=new URL(String(url))
+  assert.equal(endpoint.origin,'https://api.openai.com')
+  assert.equal(settings.headers.Authorization,'Bearer synthetic-local-fixture')
+  calls.push([settings.method,endpoint.pathname])
+  if(endpoint.pathname==='/v1/files'){
+   assert.equal(settings.body.get('purpose'),'user_data')
+   assert.equal(settings.body.get('file').name,'notes.txt')
+   return Response.json({id:'file-briefing-fixture'})
+  }
+  if(endpoint.pathname==='/v1/responses'){
+   const submitted=JSON.parse(settings.body)
+   assert.deepEqual(submitted.input[0].content[0],{type:'input_file',file_id:'file-briefing-fixture'})
+   if(reply instanceof Error)throw reply
+   return Response.json(reply)
+  }
+  assert.equal(endpoint.pathname,'/v1/files/file-briefing-fixture')
+  return new Response(null,{status:204})
+ })
+ for(const [payload,status,expected] of [
+  [{output:[{}, {content:[]},{content:[{type:'briefing_metadata',text:'not briefing text'},
+   {type:'output_text',text:'{"title":null,"instructions":" Aankomst om 16:00. "}' }]}]},200,
+   {title:'',instructions:'Aankomst om 16:00.'}],
+  [{output_text:'{"title":"  Ploegenbriefing  ","instructions":null}'},200,
+   {title:'Ploegenbriefing',instructions:''}],
+  [{},502,{error:'Geen analyse ontvangen.'}],
+  [new Error('fixture connection lost'),502,{error:'Documentanalyse kon niet worden verwerkt.'}],
+ ]){
+  reply=payload
+  calls.length=0
+  const result=await nativeOriginalBriefingAnalyze(req(briefingPath,localBriefing()),approvedBriefing,uid,enabledBriefing)
+  assert.equal(result.status,status)
+  assert.deepEqual(await result.json(),expected)
+  assert.deepEqual(calls,[
+   ['POST','/v1/files'],['POST','/v1/responses'],['DELETE','/v1/files/file-briefing-fixture'],
+  ])
+ }
+})

@@ -3,7 +3,7 @@
 // Caller verifies the original approved Admin/Responsible role and QA write gate.
 import {inflateRawSync} from "node:zlib"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
-import {briefingUploadInterrupted,readBriefingUpload} from '../../../lib/briefing-upload-form.ts'
+import {briefingMediaError,briefingUploadInterrupted,readBriefingUpload} from '../../../lib/briefing-upload-form.ts'
 import {rejectCrossSite} from "./native-push-translation.ts"
 const MAX_FILE_SIZE = 20 * 1024 * 1024
 const MAX_IMAGES = 5
@@ -59,17 +59,17 @@ export async function nativeBriefingMediaExtract(request:Request){
  catch(e){
   const interrupted=briefingUploadInterrupted(request,e)
   if(interrupted)return Response.json(interrupted,{status:408,headers:{'Cache-Control':'private, no-store'}})
-  return Response.json({error:"Ongeldig of te groot briefingbestand."},{
+  return Response.json(briefingMediaError(request,'form'),{
   status:e instanceof Error&&e.message==="too_large"?413:400
  })}
- const file=form.get("file");if(!(file instanceof File))return Response.json({error:'Geen bestand ontvangen.'},{status:400})
+ const file=form.get("file");if(!(file instanceof File))return Response.json(briefingMediaError(request,'missing'),{status:400})
  const prefix=OFFICE_TYPES.get(file.type);if(!prefix)return Response.json({images:[]})
- if(file.size<=0||file.size>MAX_FILE_SIZE)return Response.json({error:'Bestand is leeg of groter dan 20 MB.'},{status:400})
- try{await validateUploadSecurity(file)}catch{return Response.json({error:'Ongeldig of onveilig briefingbestand.'},{status:400})}
+ if(file.size<=0||file.size>MAX_FILE_SIZE)return Response.json(briefingMediaError(request,'size'),{status:400})
+ try{await validateUploadSecurity(file)}catch{return Response.json(briefingMediaError(request,'format'),{status:400})}
  try{
   const buffer=Buffer.from(await file.arrayBuffer()),entries=zipEntries(buffer).filter(entry=>entry.name.startsWith(prefix)&&!entry.name.endsWith('/')),images:Array<{name:string;mimeType:string;base64:string}>=[];let total=0
   for(const entry of entries){if(images.length>=MAX_IMAGES)break;const ext=entry.name.split('.').pop()?.toLowerCase()||'',mimeType=IMAGE_TYPES[ext];if(!mimeType||entry.uncompressedSize>MAX_IMAGE_BYTES||total+entry.uncompressedSize>MAX_TOTAL_IMAGE_BYTES)continue;const bytes=extract(buffer,entry);total+=bytes.length;images.push({name:safeName(entry.name,images.length),mimeType,base64:bytes.toString('base64')})}
   return Response.json({images})
- }catch{return Response.json({error:'Ingesloten afbeeldingen konden niet betrouwbaar worden uitgelezen.'},{status:422})}
+ }catch{return Response.json(briefingMediaError(request,'read'),{status:422})}
 }
 

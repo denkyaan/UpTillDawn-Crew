@@ -200,6 +200,27 @@ test('booking-note choices verify the full private page before exposing records 
  assert.deepEqual(body,{page:2,hasMore:true,bookings:rows.slice(0,25).map(({id,artist_name,status})=>({id,artist_name,status}))})
  assert.deepEqual(f.calls.slice(0,-1),[['select','id,artist_name,status'],['exclude','status','cancelled'],['search','artist_name','%Artist%'],['order','artist_name'],['order','id'],['range',50,75],['retry',false]])
 })
+for(const [runtime,handlers] of Object.entries(runtimes)){
+ test(runtime+' chooser rejects unreadable page values and allows correction without a stale search',async()=>{
+  for(const query of ['page=','page=%20','page=-1','page=0.5','page=1e2','page=0x2',
+   'page=1001','page=2&page=3','search=One&search=Two','search=%25%2A','search='+'x'.repeat(81)]){
+   const f=choicesFixture([])
+   const response=await handlers.GET(f.db,new Request(origin+path+'?'+query))
+   assert.equal(response.status,400,query)
+   assert.deepEqual(await response.json(),{error:'Invalid search'},query)
+   assert.deepEqual(f.calls,[],query)
+  }
+  for(const [query,page] of [['',0],['page=0100',100],['page=1000&search=%20Dee%20',1000]]){
+   const f=choicesFixture([])
+   const response=await handlers.GET(f.db,new Request(origin+path+(query?'?'+query:'')))
+   assert.equal(response.status,200)
+   assert.deepEqual(await response.json(),{bookings:[],hasMore:false,page})
+   assert.equal(f.calls.some(([op,start,end])=>op==='range'&&start===page*25&&end===(page+1)*25),true)
+   assert.equal(f.calls.some(([op])=>op==='search'),page===1000)
+  }
+ })
+}
+
 test('booking-note choice read rejects malformed rows, duplicated IDs and an oversized page without false empty success',async()=>{
  const valid={id:bookingId,artist_name:'Artist',status:'negotiating'}
  const upper={id:'71000000-0000-4000-8000-00000000000A',artist_name:'Artist',status:'negotiating'}

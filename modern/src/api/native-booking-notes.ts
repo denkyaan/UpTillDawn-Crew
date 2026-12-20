@@ -3,7 +3,7 @@ import {isBookingNotesStatus} from "../../../lib/administration/booking-notes-st
 // Source-exact Administration artist booking notes GET and checked POST.
 // Signed SSR session and upt_can_manage_administration are enforced in Worker;
 // financial/artist RLS remains authoritative. No Next runtime or proxy.
-import {bookingNoteChoicesPageSize,readBookingNoteChoiceRows} from "../../../lib/administration/booking-note-choices.ts"
+import {bookingNoteChoicesPageSize,readBookingNoteChoiceRows,readBookingNoteSearch} from "../../../lib/administration/booking-note-choices.ts"
 import {z} from "zod"
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import type {SupabaseClient} from "@supabase/supabase-js"
@@ -19,12 +19,9 @@ export async function nativeBookingNotesGet(db:SupabaseClient,request:Request){
  const bookingId=new URL(request.url).searchParams.get("bookingId")
  if(bookingId&&!z.string().uuid().safeParse(bookingId).success)return Response.json({error:"Invalid booking"},{status:400})
  if(!bookingId){
-  const params=new URL(request.url).searchParams
-  const search=(params.get("search")??"").trim()
-  const page=Number(params.get("page")??"0")
-  if(search.length>80||!Number.isSafeInteger(page)||page<0||page>1000)return Response.json({error:"Invalid search"},{status:400})
-  const term=search.replace(/[%,_*\\]/g,"").trim()
-  if(search&&!term)return Response.json({error:"Invalid search"},{status:400})
+  const selection=readBookingNoteSearch(new URL(request.url).searchParams)
+  if(!selection)return Response.json({error:"Invalid search"},{status:400})
+  const {page,term}=selection
   const pageSize=bookingNoteChoicesPageSize
   let query=db.from("admin_artist_bookings").select("id,artist_name,status").neq("status","cancelled")
   if(term)query=query.ilike("artist_name",`%${term}%`)

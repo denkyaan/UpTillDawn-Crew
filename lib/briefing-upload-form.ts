@@ -9,12 +9,26 @@ const interruptedCopy={
  de:'Der Upload wurde unterbrochen. Versuche, die Datei erneut hochzuladen.',
 }
 
+const mediaReplies={
+ nl:{form:'Ongeldig of te groot briefingbestand.',missing:'Geen bestand ontvangen.',size:'Bestand is leeg of groter dan 20 MB.',format:'Ongeldig of onveilig briefingbestand.',read:'Ingesloten afbeeldingen konden niet betrouwbaar worden uitgelezen.'},
+ en:{form:'The briefing file is invalid or too large.',missing:'No file received.',size:'The file is empty or larger than 20 MB.',format:'The briefing file is invalid or unsafe.',read:'Embedded images could not be read reliably.'},
+ fr:{form:'Le fichier de briefing est invalide ou trop volumineux.',missing:'Aucun fichier reçu.',size:'Le fichier est vide ou dépasse 20 Mo.',format:'Le fichier de briefing est invalide ou présente un risque.',read:'Impossible de lire les images intégrées de manière fiable.'},
+ de:{form:'Die Briefingdatei ist ungültig oder zu groß.',missing:'Keine Datei empfangen.',size:'Die Datei ist leer oder größer als 20 MB.',format:'Die Briefingdatei ist ungültig oder unsicher.',read:'Eingebettete Bilder konnten nicht zuverlässig gelesen werden.'},
+}
+
+function briefingLocale(request:Request){
+ return parseUiLocale(request.headers.get('cookie')?.match(/(?:^|;\s*)uptilldawn-language=([^;]+)/)?.[1])??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
+}
+
+export function briefingMediaError(request:Request,key:keyof typeof mediaReplies.nl){
+ return {error:mediaReplies[briefingLocale(request)][key]}
+}
+
 export function readBriefingUpload(request:Request,maxBytes:number){
  return withRequestDeadline(45_000,signal=>readBoundedFormData(request,maxBytes,false,signal),request.signal)
 }
 
 export function briefingUploadInterrupted(request:Request,error:unknown){
  if(!request.signal.aborted&&!(error instanceof Error&&error.name==='TimeoutError'))return null
- const locale=parseUiLocale(request.headers.get('cookie')?.match(/(?:^|;\s*)uptilldawn-language=([^;]+)/)?.[1])??parseAcceptLanguage(request.headers.get('accept-language'))??'nl'
- return {error:interruptedCopy[locale],code:'briefing_upload_interrupted'}
+ return {error:interruptedCopy[briefingLocale(request)],code:'briefing_upload_interrupted'}
 }
