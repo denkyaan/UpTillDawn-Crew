@@ -142,8 +142,8 @@ export async function userErrorReportReadResponse(db:ReadDb,request:Request):Pro
   const approved=await signedAccess(db,"upt_is_approved",request.signal)
   if(approved==="unavailable")return studioMessage(SIGNED_ACCESS_UNAVAILABLE,503)
   if(approved!=="active")return studioMessage("Aanmelden vereist.",401)
-  const id=new URL(request.url).searchParams.get("id")
-  if(!id||!z.string().uuid().safeParse(id).success)
+  const [id,...otherSelections]=new URL(request.url).searchParams.getAll("id")
+  if(!id||otherSelections.length||!z.string().uuid().safeParse(id).success)
    return Response.json({error:"Ongeldig foutrapport."},{status:400})
   const lookup=await confirmedErrorReportRead(signal=>{
    const query=db.from("user_error_reports")

@@ -348,3 +348,32 @@ test('Maker rules view publishes only confirmed settings for the currently selec
   }
  }
 })
+
+test('personal report tracking requires one current selection and preserves status without a new report',async()=>{
+ const tracked='/api/error-reports?id='+validId
+ const second='aaaabbbb-cccc-4ddd-8eee-000000000002'
+ const ambiguous=fixture()
+ const mixed=await userErrorReportReadResponse(ambiguous.db,get(tracked+'&id='+second))
+ assert.equal(mixed.status,400)
+ assert.deepEqual(await mixed.json(),{error:'Ongeldig foutrapport.'})
+ assert.ok(!ambiguous.calls.some(([kind])=>kind==='from'))
+ const current={...errors[0],updated_at:'2026-03-16T18:00:00.010002Z'}
+ for(const [row,status] of [
+  [{...current,status:'processing'},200],
+  [{...current,status:'needs_maker',maker_action_required:true},200],
+  [{...current,status:'failed',auto_action:'reload'},200],
+  [{...current,status:'dismissed'},200],
+  [{...current,status:'resolved',resolved_at:'2026-03-16T18:00:00.010003Z',maker_action_required:false},503],
+  [{...current,status:'resolved',resolved_at:'2026-03-16T18:00:00.010001Z',maker_action_required:true},503],
+  [{...current,status:'auto_resolved',resolved_at:'2026-03-16T18:00:00.010001Z',maker_action_required:false},200],
+ ]){
+  const f=fixture({report:[row]})
+  const response=await userErrorReportReadResponse(f.db,get(tracked))
+  assert.equal(response.status,status,JSON.stringify(row))
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  if(status===200)assert.deepEqual(await response.json(),{report:row})
+  else assert.match((await response.json()).error,/tijdelijk/)
+  assert.deepEqual(f.calls.filter(([kind])=>kind==='eq'),[['eq','id',validId]])
+  assert.equal(f.calls[0][0],'upt_is_approved')
+ }
+})

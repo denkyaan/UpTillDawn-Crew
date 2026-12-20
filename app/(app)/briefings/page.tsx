@@ -16,7 +16,7 @@ import { RoleGuideBriefing } from '@/components/crew/role-guide-briefing'
 import { withRequestDeadline } from '@/lib/request-deadline'
 import { signedWorkMediaWithExpiry } from '@/lib/crew/signed-work-media'
 import { requestUiLocale } from '@/lib/server-locale'
-import { briefingAttachmentListCopy, briefingScopeCopy } from '@/lib/events/briefing-scope-copy'
+import { briefingAttachmentListCopy, briefingListUnavailableCopy, briefingScopeCopy } from '@/lib/events/briefing-scope-copy'
 
 function PhotoGallery({rows,urls,locale,expiresAt}:{rows:Tables<'work_attachments'>[];urls:Map<string,string>;locale:Awaited<ReturnType<typeof requestUiLocale>>;expiresAt:number}){
  if(!rows.length)return null
@@ -57,14 +57,20 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const workplaceChoices=s.from('workplaces').select('id,name,event_id').eq('is_active',true).order('sort_order')
  if(eventScope){eventChoices.eq('id',eventScope);workplaceChoices.eq('event_id',eventScope)}
  if(workplaceScope)workplaceChoices.eq('id',workplaceScope)
- const [{data:briefs,error},{data:personal},{data:acks},{data:packs},{data:eventWindows},{data:ownMemberships},{data:activeEvents},{data:ownActiveShifts}]=await Promise.all([
+ const [{data:briefs,error:briefError},{data:personal,error:personalError},{data:acks},{data:packs},{data:eventWindows,error:windowError},{data:ownMemberships,error:membershipError},{data:activeEvents},{data:ownActiveShifts}]=await Promise.all([
   generalQuery,personalQuery,s.from('briefing_acknowledgements').select('*').eq('user_id',user.id),s.from('personal_instruction_acknowledgements').select('*').eq('user_id',user.id),eventWindowQuery,ownMembershipQuery,s.from('events').select('id').neq('status','archived').lte('start_at','now').gte('end_at','now').order('start_at'),s.from('shifts').select('event_id').eq('user_id',user.id).neq('status','cancelled').lte('scheduled_start','now').gte('scheduled_end','now').order('scheduled_start')])
- const readableEventIds=new Set((eventWindows||[]).map(event=>event.id)),assignedEventIds=new Set((ownMemberships||[]).map(row=>row.event_id))
+ const windowReady=windowError===null&&Array.isArray(eventWindows)
+ const membershipReady=membershipError===null&&Array.isArray(ownMemberships)
+ const generalReady=briefError===null&&Array.isArray(briefs)
+ const personalReady=personalError===null&&Array.isArray(personal)
+ const audienceUnavailable=!windowReady||(!isAdmin&&!membershipReady)
+ const listUnavailable=audienceUnavailable||!generalReady||!personalReady
+ const readableEventIds=new Set((windowReady?eventWindows:[]).map(event=>event.id)),assignedEventIds=new Set((membershipReady?ownMemberships:[]).map(row=>row.event_id))
  const hasOpenAssignedEvent=[...assignedEventIds].some(id=>readableEventIds.has(id))
  const staffCanReadBriefing=(b:Tables<'briefings'>)=>assignedEventIds.has(b.event_id)&&readableEventIds.has(b.event_id)
  const staffCanReadInstruction=(i:Tables<'personal_instructions'>)=>i.user_id===user.id&&assignedEventIds.has(i.event_id)&&readableEventIds.has(i.event_id)
- let visibleBriefs=isAdmin?(briefs||[]).filter(b=>readableEventIds.has(b.event_id)):isResponsible?(briefs||[]).filter(b=>assignedEventIds.has(b.event_id)&&readableEventIds.has(b.event_id)):(briefs||[]).filter(staffCanReadBriefing)
- let visiblePersonal=isAdmin?(personal||[]).filter(i=>readableEventIds.has(i.event_id)):isResponsible?(personal||[]).filter(i=>assignedEventIds.has(i.event_id)&&readableEventIds.has(i.event_id)):(personal||[]).filter(staffCanReadInstruction)
+ let visibleBriefs=!generalReady?[]:isAdmin?(briefs||[]).filter(b=>readableEventIds.has(b.event_id)):isResponsible?(briefs||[]).filter(b=>assignedEventIds.has(b.event_id)&&readableEventIds.has(b.event_id)):(briefs||[]).filter(staffCanReadBriefing)
+ let visiblePersonal=!personalReady?[]:isAdmin?(personal||[]).filter(i=>readableEventIds.has(i.event_id)):isResponsible?(personal||[]).filter(i=>assignedEventIds.has(i.event_id)&&readableEventIds.has(i.event_id)):(personal||[]).filter(staffCanReadInstruction)
  visibleBriefs=visibleBriefs.filter(b=>(!params.event||b.event_id===params.event)&&(!params.workplace||b.workplace_id===params.workplace))
  visiblePersonal=visiblePersonal.filter(i=>(!params.event||i.event_id===params.event)&&(!params.workplace||i.workplace_id===params.workplace)&&(!params.user||i.user_id===params.user))
  const hasStaffInstruction=visibleBriefs.length>0||visiblePersonal.length>0
@@ -122,7 +128,7 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   nl:'Operationele checklists laden…',fr:'Chargement des listes de contrôle opérationnelles…',
   en:'Loading operational checklists…',de:'Operative Checklisten werden geladen…',
  }[locale]
- return <main data-briefing-workspace="true" className="space-y-5 p-4 md:p-8"><div><h1 className="text-3xl font-black">Briefing & checklists</h1>{isResponsible&&<p className="text-sm text-muted-foreground">Je kunt instructies voorbereiden voor evenementen waaraan je als verantwoordelijke bent toegewezen.</p>}<StaffUnavailableMessage available={hasOpenAssignedEvent}><p className="mt-3 rounded-xl border p-4 text-muted-foreground">Instructies worden zichtbaar zodra je aan een evenement bent toegevoegd.</p></StaffUnavailableMessage></div>
+ return <main data-briefing-workspace="true" className="space-y-5 p-4 md:p-8"><div><h1 className="text-3xl font-black">Briefing & checklists</h1>{isResponsible&&<p className="text-sm text-muted-foreground">Je kunt instructies voorbereiden voor evenementen waaraan je als verantwoordelijke bent toegewezen.</p>}<StaffUnavailableMessage available={hasOpenAssignedEvent||audienceUnavailable}><p className="mt-3 rounded-xl border p-4 text-muted-foreground">Instructies worden zichtbaar zodra je aan een evenement bent toegevoegd.</p></StaffUnavailableMessage></div>
  <RoleGuideBriefing role={user.role}/>
  {isAdmin&&<PlatformAiAssistant eventId={defaultEventId||undefined} contextKey="briefing" contextLabel="Briefing & checklists"/>}
  {manager&&(isAdmin||events.length>0)&&<ManagerOnly><div className="grid gap-4 lg:grid-cols-2"><form action={createBriefing} className="grid gap-3 rounded-xl border p-4"><h2 className="font-bold">Nieuwe algemene instructie</h2><AssignmentScopeFields events={events} workplaces={workplaces} people={people} memberships={memberships} isAdmin={isAdmin} showEventSelect requirePerson={false} workplaceRequired={false} defaultEventId={defaultEventId} defaultWorkplaceId={params.workplace||''}/><BriefingAnalysisFields eventName={eventNames.get(defaultEventId)} eventContexts={eventContexts} workplaceContexts={workplaceContexts}/><BriefingMediaInput/><button data-briefing-create="true" className="rounded-xl bg-violet-600 p-3">Instructie aanmaken</button></form>
@@ -132,7 +138,10 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
    <OperationalChecklistPanel userId={user.id} canManage={manager} canClose={manager} workplaceOptions={checklistOptions} locale={locale} templatesExpanded scope={contextEventId?{eventId:contextEventId,workplaceId:scopeWorkplaceId||undefined}:undefined} kinds={['opening','closing','safety','custom']}/>
   </Suspense>
  </div>}
- {error&&<p>Instructies konden niet worden geladen.</p>}{!manager&&assignedEventIds.size>0&&!hasStaffInstruction&&<p className="rounded-xl border p-4 text-muted-foreground">Nog geen instructies voor jouw evenement.</p>}
+ {listUnavailable&&<p role="status" data-briefing-list-unavailable="true" data-no-translate className="rounded-xl border p-4">
+  {briefingListUnavailableCopy[locale]} <a href="" className="font-semibold underline">{briefingScopeCopy[locale].retry}</a>
+ </p>}
+ {!listUnavailable&&!manager&&assignedEventIds.size>0&&!hasStaffInstruction&&<p className="rounded-xl border p-4 text-muted-foreground">Nog geen instructies voor jouw evenement.</p>}
  {(!generalAttachments||!personalAttachments)&&<p role="status" data-briefing-attachment-list-unavailable data-no-translate className="rounded-xl border p-4">
   {briefingAttachmentListCopy[locale]} <a href="" className="font-semibold underline">{briefingScopeCopy[locale].retry}</a>
  </p>}

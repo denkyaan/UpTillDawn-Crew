@@ -11,3 +11,10 @@ export const briefingAttachmentListCopy={
  fr:'Certaines pièces jointes n’ont pas pu être chargées. Les instructions restent disponibles.',
  de:'Einige Anhänge konnten nicht geladen werden. Die Anweisungen bleiben verfügbar.',
 } as const
+
+export const briefingListUnavailableCopy={
+ nl:'Instructies konden niet volledig worden geladen. Opnieuw proberen verandert geen instructies.',
+ en:'Not all instructions could be loaded. Retrying does not change any instructions.',
+ fr:'Toutes les instructions n’ont pas pu être chargées. Réessayer ne modifie aucune instruction.',
+ de:'Nicht alle Anweisungen konnten geladen werden. Ein erneuter Versuch ändert keine Anweisungen.',
+} as const
