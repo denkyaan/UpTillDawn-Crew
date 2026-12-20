@@ -17,7 +17,8 @@ const safeText=(value:unknown,max=500)=>typeof value==='string'&&value.length<=m
 const present=(value:unknown)=>safeText(value)&&String(value).trim().length>0
 const isoDate=(value:unknown)=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value
 export function peppolDecimal(value:unknown,scale:number):bigint{
- const text=String(value??'').replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'')
+ if(typeof value!=='string'&&typeof value!=='number')throw Error('Invalid decimal')
+ const text=String(value).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'')
  if(!/^\d+(?:\.\d+)?$/.test(text)||text.length>35)throw Error('Invalid decimal')
  const [whole,fraction='']=text.split('.')
  if(fraction.length>scale)throw Error('Too many decimals')

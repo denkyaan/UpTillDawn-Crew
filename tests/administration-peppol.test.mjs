@@ -51,3 +51,24 @@ test('recorded payments reduce the payable amount and overpayments block export'
  assert.ok(xml.includes('<cbc:PayableAmount currencyID="EUR">23.90'))
  input.payments=['24.21'];assert.equal(preparePeppol(input).xml,null)
 })
+
+test('structured values must not silently become invoice amounts or recorded payments',()=>{
+ for(const value of [[1],[[1]],{toString(){return '1'}},true,1n])assert.throws(()=>peppolDecimal(value,2),/Invalid decimal/)
+ for(const [mutate,path] of [
+  [input=>{input.lines[0].quantity=[input.lines[0].quantity]},'lines.1.amount'],
+  [input=>{input.lines[0].unit_price=[input.lines[0].unit_price]},'lines.1.amount'],
+  [input=>{input.lines[0].vat_rate=[input.lines[0].vat_rate]},'lines.1.amount'],
+  [input=>{input.document.net_amount=[input.document.net_amount]},'document.totals'],
+  [input=>{input.document.tax_amount=[input.document.tax_amount]},'document.totals'],
+  [input=>{input.document.gross_amount=[input.document.gross_amount]},'document.totals'],
+  [input=>{input.payments=[['0.10']]},'document.totals'],
+ ]){
+  const input=peppolInput()
+  mutate(input)
+  const result=preparePeppol(input)
+  assert.equal(result.xml,null,path)
+  assert.ok(result.issues.some(issue=>issue.path===path&&issue.code==='invalid'),path)
+ }
+ assert.equal(peppolDecimal(1.25,2),125n)
+ assert.equal(peppolDecimal('1.2500',2),125n)
+})

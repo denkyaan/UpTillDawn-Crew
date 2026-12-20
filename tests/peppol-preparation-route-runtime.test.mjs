@@ -109,3 +109,29 @@ for(const runtime of ['Next','Main'])for(const stage of ['admin_financial_docume
   assert.equal(new Set(signals).size,1)
  })
 }
+
+for(const runtime of ['Next','Main']){
+ test(runtime+' refuses an invoice identifier that is not a string',async()=>{
+  for(const documentId of [[id],[[id]],{value:id},null,17]){
+   const {r,calls}=await invoke(runtime,{download:true,body:JSON.stringify({documentId})})
+   assert.equal(r.status,400,JSON.stringify(documentId))
+   assert.equal(r.headers.get('content-disposition'),null)
+   assert.deepEqual(await r.json(),{error:'invalid_document'})
+   assert.deepEqual(calls,[])
+  }
+ })
+ test(runtime+' does not download XML with an invalid stored amount or payment',async()=>{
+  for(const records of [
+   {admin_financial_documents:[{...seed.admin_financial_documents[0],gross_amount:[invoice.document.gross_amount]}]},
+   {admin_financial_lines:[{...invoice.lines[0],unit_price:[invoice.lines[0].unit_price]}]},
+   {admin_financial_payments:[{amount:['0.10']}]},
+  ])for(const download of [false,true]){
+   const {r}=await invoke(runtime,{records,download})
+   assert.equal(r.status,download?422:200)
+   assert.equal(r.headers.get('content-disposition'),null)
+   const result=await r.json()
+   assert.equal(result.ready,false)
+   assert.ok(result.issues.some(issue=>issue.code==='invalid'))
+  }
+ })
+}

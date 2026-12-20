@@ -16,8 +16,9 @@ async function prepare(request:Request,download:boolean){
    return Response.json({error:'invalid_document'},{status:400,headers})
   try{
    const body=await readStrictJson(request,8192)
-   id=String(body&&typeof body==='object'&&!Array.isArray(body)?
-    (body as {documentId?:unknown}).documentId??'':'')
+   const documentId=body&&typeof body==='object'&&!Array.isArray(body)?
+    (body as {documentId?:unknown}).documentId:null
+   id=typeof documentId==='string'?documentId:''
   }catch{return Response.json({error:'invalid_document'},{status:400,headers})}
  }
  if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))return Response.json({error:'invalid_document'},{status:400,headers})

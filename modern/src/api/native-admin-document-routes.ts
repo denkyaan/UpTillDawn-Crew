@@ -70,8 +70,9 @@ export async function nativePeppolPreparation(
   let body:unknown
   try{body=await readStrictJson(request,8192)}
   catch{return denied("invalid_document",400)}
-  id=String(body&&typeof body==="object"&&!Array.isArray(body)?
-   (body as {documentId?:unknown}).documentId??"":"")
+  const documentId=body&&typeof body==='object'&&!Array.isArray(body)?
+   (body as {documentId?:unknown}).documentId:null
+  id=typeof documentId==='string'?documentId:''
  }else id=new URL(request.url).searchParams.get("documentId")??""
  if(!uuid.test(id))return denied("invalid_document",400)
  try{
