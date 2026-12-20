@@ -27,7 +27,7 @@ export async function GET(request:Request){
     if(!requested.success)return studioResponse({error:"Ongeldige rol."},400)
     const rules=await withRequestDeadline(4500,async abortSignal=>{
       const {data,error}=await client.rpc("upt_god_role_rules",{p_token:token,p_role:requested.data}).retry(false).abortSignal(abortSignal)
-      return error?null:readGodRoleRules(data,requested.data)
+      return error===null?readGodRoleRules(data,requested.data):null
     },signal).catch(()=>null)
     if(!rules)return studioResponse({error:"Rolregels konden niet worden geladen."},503)
     return studioResponse({rules})

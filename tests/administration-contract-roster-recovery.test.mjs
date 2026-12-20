@@ -1,28 +1,39 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {createRequire} from 'node:module'
-import {runInNewContext} from 'node:vm'
+import {registerHooks} from 'node:module'
 import ts from 'typescript'
 import {renderToStaticMarkup} from 'react-dom/server'
 
-const require=createRequire(import.meta.url)
-const source=readFileSync(new URL('../components/administration/artist-contract-roster.tsx',import.meta.url),'utf8')
-const js=ts.transpileModule(source,{compilerOptions:{
- target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,esModuleInterop:true,
-}}).outputText
-const exports={}
-runInNewContext(js,{exports,require(name){
- if(name==='next/link')return ({href,className,children})=>require('react').createElement('a',{href,className},children)
- return require(name)
-}})
-const render=async ({locale='en',requestedEvent,event,cases,reads})=>renderToStaticMarkup(await exports.ArtistContractRoster({
+const source=new URL('../components/administration/artist-contract-roster.tsx',import.meta.url)
+const hook=registerHooks({
+ resolve(id,context,next){
+  if(context.parentURL!==source.href)return next(id,context)
+  if(id==='next/link')return {url:'data:text/javascript,'+
+   encodeURIComponent("export default function Link(props){return {$$typeof:Symbol.for('react.transitional.element'),type:'a',key:null,props:{href:props.href,className:props.className,children:props.children}}}"),shortCircuit:true}
+  if(id.startsWith('@/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,context)
+  return next(id,context)
+ },
+ load(url,context,next){
+  if(url!==source.href)return next(url,context)
+  return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(source,'utf8'),{compilerOptions:{
+   target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,inlineSourceMap:true,inlineSources:true,
+  }}).outputText}
+ },
+})
+const {ArtistContractRoster}=await import(source.href).finally(()=>hook.deregister())
+const render=async ({locale='en',requestedEvent,event,cases,reads,transport=()=>{},href=()=>null})=>renderToStaticMarkup(await ArtistContractRoster({
  locale,requestedEvent,clearHref:'/portals/administration/modules/contracts',
  createHref:id=>'/portals/administration/modules/artists/new?contract=1'+(id?'&event='+id:''),
- agreementHref:()=>null,
+ agreementHref:href,
  db:{from(table){
   reads.push(table)
-  const query={select:()=>query,eq:()=>query,order:()=>query,limit:async()=>cases,maybeSingle:async()=>event}
+  let received
+  const query={select:()=>query,eq:()=>query,order:()=>query,limit:()=>query,
+   retry(flag){assert.equal(flag,false);return query},abortSignal(signal){received=signal;transport(table,signal);return query},
+   async maybeSingle(){assert.ok(received instanceof AbortSignal);return event},
+   then(resolve,reject){assert.ok(received instanceof AbortSignal);return Promise.resolve(cases).then(resolve,reject)},
+  }
   return query
  }},
 }))
@@ -48,12 +59,12 @@ for(const [locale,action,retry] of [
 }
 test('a verified event keeps its exact scope during a list read error',async()=>{
  const reads=[]
- const html=await render({requestedEvent:eventId,event:{data:{id:eventId,name:'Fixture'}},cases:failure,reads})
+ const html=await render({requestedEvent:eventId,event:{data:{id:eventId,name:'Fixture'},error:null},cases:failure,reads})
  assert.deepEqual(reads,['events','admin_artist_bookings'])
  assert.ok(html.includes('contract=1&amp;event='+eventId))
 })
 test('unverified or missing events never show creation for a different scope',async()=>{
- for(const [event,state] of [[failure,'retry'],[{data:null},'missing']]){
+ for(const [event,state] of [[failure,'retry'],[{data:null,error:null},'missing']]){
   const reads=[]
   const html=await render({requestedEvent:eventId,event,reads})
   assert.deepEqual(reads,['events'])
@@ -62,8 +73,69 @@ test('unverified or missing events never show creation for a different scope',as
  }
 })
 test('an empty healthy roster still has its create action',async()=>{
- const html=await render({cases:{data:[]},reads:[]})
+ const html=await render({cases:{data:[],error:null},reads:[]})
  assert.match(html,/data-contract-roster-state="ready"/)
  assert.match(html,/Create contract/)
  assert.match(html,/No contract cases found/)
+})
+
+test('Original contract roster keeps unacknowledged and stale event results out of case navigation',async()=>{
+ const event={data:{id:eventId,name:'Fictitious booked event'},error:null}
+ const alternate='12345678-1234-1234-1234-123456789ab1'
+ const entry={id:alternate,event_id:eventId,artist_name:'Fictitious stage act',status:'confirmed'}
+ for(const row of [
+  {name:'explicit event response missing acknowledgement',selection:eventId,event:{data:event.data},tables:['events'],create:false},
+  {name:'known selected event, missing list acknowledgement',selection:eventId,event,cases:{data:[]},tables:['events','admin_artist_bookings'],create:true},
+  {name:'unscoped list missing envelope acknowledgement',cases:{data:[]},tables:['admin_artist_bookings'],create:true},
+  {name:'selected list is not a complete array',selection:eventId,event,cases:{data:null,error:null},tables:['events','admin_artist_bookings'],create:true},
+  {name:'old event row returned after changing selected event',selection:eventId,event,cases:{data:[{...entry,event_id:alternate}],error:null},tables:['events','admin_artist_bookings'],create:true},
+  {name:'query confirmed empty selected roster',selection:eventId,event,cases:{data:[],error:null},tables:['events','admin_artist_bookings'],create:true,state:'ready'},
+  {name:'fresh list restores exact selected dossier',selection:eventId,event,cases:{data:[entry],error:null},tables:['events','admin_artist_bookings'],create:true,state:'ready',visible:true},
+ ]){
+  const reads=[]
+  const html=await render({requestedEvent:row.selection,event:row.event,cases:row.cases,reads})
+  assert.deepEqual(reads,row.tables,row.name)
+  assert.ok(html.includes('data-contract-roster-state="'+(row.state??'retry')+'"'),row.name)
+  assert.equal(html.includes('Fictitious stage act'),Boolean(row.visible),row.name)
+  assert.equal(html.includes('Create contract'),row.create,row.name)
+  if(row.create&&row.selection)assert.ok(html.includes('contract=1&amp;event='+eventId),row.name)
+  if(!row.state)assert.match(html,/href=""[^>]*>Try again</,row.name)
+ }
+})
+
+test('Original contract roster bounds both ordinary reads and late replies cannot reopen the rendered event',async t=>{
+ const event={data:{id:eventId,name:'Fictitious current event'},error:null}
+ const booking='12345678-1234-1234-1234-123456789ab1'
+ const cases={data:[{id:booking,event_id:eventId,artist_name:'Fictitious current act',status:'negotiating'}],error:null}
+ for(const stage of ['events','admin_artist_bookings']){
+  const started=Promise.withResolvers(),release=Promise.withResolvers(),reads=[]
+  const links=[]
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const pending=render({locale:'fr',requestedEvent:eventId,reads,
+    event:stage==='events'?release.promise:event,cases:stage==='admin_artist_bookings'?release.promise:cases,
+    transport(table,signal){if(table===stage)started.resolve(signal)},
+    href(...args){links.push(args);return '/same-portal/confirmed-contract'},
+   })
+   const signal=await started.promise
+   t.mock.timers.tick(4500)
+   const result=await pending
+   assert.equal(signal.aborted,true)
+   assert.match(result,/data-contract-roster-state="retry"/)
+   assert.match(result,/<a href=""[^>]*>Réessayer</)
+   assert.equal(result.includes('Créer un contrat'),stage==='admin_artist_bookings')
+   assert.doesNotMatch(result,/Fictitious current act/)
+   release.resolve(stage==='events'?event:cases)
+   await new Promise(setImmediate)
+   assert.deepEqual(reads,stage==='events'?['events']:['events','admin_artist_bookings'])
+   assert.deepEqual(links,[])
+  }finally{release.resolve(stage==='events'?event:cases);t.mock.timers.reset()}
+  const recovery=await render({locale:'fr',requestedEvent:eventId,event,cases,reads:[],
+   href(...args){links.push(args);return '/same-portal/confirmed-contract'},
+  })
+  assert.match(recovery,/data-contract-roster-state="ready"/)
+  assert.match(recovery,/href="\/same-portal\/confirmed-contract"[^>]*>Fictitious current act</)
+  assert.match(recovery,/Négociation/)
+  assert.deepEqual(links,[[booking,eventId]])
+ }
 })

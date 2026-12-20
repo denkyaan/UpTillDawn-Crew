@@ -223,6 +223,35 @@ try{
    await template.getByRole("checkbox").check()
    const driverInput=driver.locator('input[name="address"]')
    const templateInput=template.getByRole("combobox",{name:addressLabel,exact:true})
+   // Read the menu in the same JavaScript turn as the locale change so the
+   // result cannot disappear merely because a new lookup finished.
+   const nextLang=lang==="en"?"nl":"en"
+   for(const [form,input,area] of [
+    [event,event.locator('[data-qa-control="event-place-venue"]'),"event"],
+    [profile,profile.locator('input[name="address"]'),"profile"],
+    [billing,billing.locator('input[name="address_lookup"]'),"billing"],
+    [driver,driverInput,"driver"],
+    [template,template.locator('[data-qa-control="event-place-address"]'),"template"],
+   ]){
+    const query="Language switch "+area+" "+lang+" "+mobile
+    await input.fill(query)
+    await form.locator('button[role="option"]').waitFor({timeout:10_000})
+    await input.press("ArrowDown")
+    assert.equal(await input.getAttribute("aria-expanded"),"true")
+    const optionsAfterSwitch=await form.evaluate((node,language)=>{
+     window.setFixtureLanguage(language)
+     return node.querySelectorAll('button[role="option"]').length
+    },nextLang)
+    assert.equal(optionsAfterSwitch,0,area+": previous-language results must disappear immediately")
+    assert.equal(await input.getAttribute("aria-activedescendant"),null)
+    assert.equal(await input.inputValue(),query)
+    assert.deepEqual(writes.filter(([q])=>q===query),[[query,lang]])
+    await form.locator('button[role="option"]').waitFor({timeout:10_000})
+    assert.deepEqual(writes.filter(([q])=>q===query),[[query,lang],[query,nextLang]])
+    assert.equal(await input.getAttribute("aria-activedescendant"),null,"a new response must not inherit the previous selection")
+    await input.press("Escape")
+    await page.evaluate(language=>window.setFixtureLanguage(language),lang)
+   }
    await page.clock.install({time:new Date("2026-12-01T12:00:00Z")})
    await page.clock.pauseAt(new Date("2026-12-01T12:00:05Z"))
    for(const [form,input,area] of [[event,place,"venue"],[profile,profileAddress,"profile"],[billing,billingAddress,"billing"],[driver,driverInput,"driver"],[template,templateInput,"template"]]){
@@ -271,37 +300,6 @@ try{
    await page.clock.runFor(350)
    await profile.getByRole("option").waitFor({timeout:2000})
    assert.equal(writes.filter(([q])=>q===stuck).length,2)
-   // Use a paused browser clock so a previous-language result cannot disappear
-   // just because the next network debounce happened during the assertion.
-   const nextLang=lang==="en"?"nl":"en"
-   for(const [form,input,area] of [
-    [event,event.locator('[data-qa-control="event-place-venue"]'),"event"],
-    [profile,profile.locator('input[name="address"]'),"profile"],
-    [billing,billing.locator('input[name="address_lookup"]'),"billing"],
-    [driver,driverInput,"driver"],
-    [template,template.locator('[data-qa-control="event-place-address"]'),"template"],
-   ]){
-    const query="Language switch "+area+" "+lang+" "+mobile
-    await input.fill(query)
-    await page.clock.runFor(350)
-    await form.locator('button[role="option"]').waitFor({timeout:2000})
-    await input.press("ArrowDown")
-    assert.equal(await input.getAttribute("aria-expanded"),"true")
-    await page.evaluate(language=>window.setFixtureLanguage(language),nextLang)
-    // Let React commit without allowing the new request or its debounce to run.
-    await page.clock.runFor(30)
-    assert.equal(await form.locator('button[role="option"]').count(),0,area+": previous-language results must disappear immediately")
-    assert.equal(await input.getAttribute("aria-activedescendant"),null)
-    assert.equal(await input.inputValue(),query)
-    assert.deepEqual(writes.filter(([q])=>q===query),[[query,lang]])
-    await page.clock.runFor(350)
-    await form.locator('button[role="option"]').waitFor({timeout:2000})
-    assert.deepEqual(writes.filter(([q])=>q===query),[[query,lang],[query,nextLang]])
-    assert.equal(await input.getAttribute("aria-activedescendant"),null,"a new response must not inherit the previous selection")
-    await input.press("Escape")
-    await page.evaluate(language=>window.setFixtureLanguage(language),lang)
-    await page.clock.runFor(30)
-   }
    await page.close()
    console.log("PASS location focus recovery, malformed response retry and bounded lookup",lang,mobile?"mobile":"desktop")
   }

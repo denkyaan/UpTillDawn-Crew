@@ -74,7 +74,7 @@ export async function makerReadResponse(db:ReadDb,request:Request,cookieHeader:s
     const call=db.rpc("upt_god_role_rules",{p_token:token,p_role:requested})
     const once=call.retry?.(false)??call
     const {data,error}=await (once.abortSignal?.(signal)??once)
-    return error?null:readGodRoleRules(data,requested)
+    return error===null?readGodRoleRules(data,requested):null
    },request.signal).catch(()=>null)
    if(!rules)return studioMessage("Rolregels konden niet worden geladen.",503)
    return studio({rules})

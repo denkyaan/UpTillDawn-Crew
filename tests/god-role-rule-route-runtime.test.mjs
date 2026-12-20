@@ -27,12 +27,12 @@ const req=(body,extra={})=>new Request(url,{method:'POST',...extra,
  body:typeof body==='string'||body instanceof ReadableStream?body:JSON.stringify(body),
 })
 const writeId='upt_god_save_role_rules',readId='upt_god_role_rules'
-function fixture(t,{rows=[expected],writeReply={data:null,error:null},readError=null,authorized=true}={}){
+function fixture(t,{rows=[expected],writeReply={data:null,error:null},readError=null,acknowledged=true,authorized=true}={}){
  const calls=[]
  const db={rpc(name,args){
   calls.push([name,args])
   if(name==='upt_god_session_valid'||name==='upt_current_is_owner')return Promise.resolve({data:authorized,error:null})
-  const reply=Promise.resolve(name===writeId?writeReply:{data:rows,error:readError})
+  const reply=Promise.resolve(name===writeId?writeReply:acknowledged?{data:rows,error:readError}:{data:rows})
   return {retry(value){assert.equal(value,false);return this},
    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return reply},
   }
@@ -106,6 +106,8 @@ for(const [name,post] of runtimes){
 for(const [description,role,options,code] of [
  ['matching records','staff',{},200],
  ['real empty list','staff',{rows:[]},200],
+ ['a plausible but unconfirmed read','staff',{acknowledged:false},503],
+ ['an unconfirmed empty list','staff',{acknowledged:false,rows:[]},503],
  ['malformed list','staff',{rows:[null]},503],
  ['wrong role in result','staff',{rows:[{...expected,role:'admin'}]},503],
  ['invalid filter','unknown',{},400],

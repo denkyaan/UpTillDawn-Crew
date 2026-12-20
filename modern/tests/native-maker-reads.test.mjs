@@ -160,7 +160,7 @@ test("stalled signed upload audit is cancelled and stays unknown, not an empty s
  assert.deepEqual(await result.json(),{error:"view_data_unavailable"})
 })
 for(const name of ["upt_god_session_valid","upt_god_upload_security_audit"]){
- test("cancelled legacy Maker read settles without a replay: "+name,async t=>{
+ test("cancelled legacy Maker read settles without a replay: "+name,async()=>{
   const f=fixture(),rpc=f.db.rpc,controller=new AbortController()
   let observed,finish,signal,retries=0
   const started=new Promise(resolve=>{observed=resolve})
@@ -320,5 +320,31 @@ test("God Data does not report empty or populated results after an incomplete re
    assert.deepEqual(await response.json(),{error:"Gegevens konden niet worden geladen."})
   }
   assert.equal(reads,2)
+ }
+})
+
+test('Maker rules view publishes only confirmed settings for the currently selected role',async()=>{
+ for(const role of ['staff','responsible_lead','admin']){
+  const chat={...roleRule(role),settings:{menu:'crew'}},stock={...roleRule(role),feature_key:'stock',
+   label:'Voorraad',condition_key:'assigned_workplace_role',sort_order:20,visible:true,enabled:false}
+  const known=[chat,stock]
+  for(const [reply,status] of [
+   [{data:known},503],
+   [{data:known,error:null},200],
+   [{data:[chat,{...stock,enabled:null}],error:null},503],
+   [{data:[chat,{...stock,condition_key:'pending'}],error:null},503],
+   [{data:[chat,{...stock,sort_order:20.5}],error:null},503],
+   [{data:[chat,{...stock,feature_key:''}],error:null},503],
+   [{data:[chat,{...stock,label:null}],error:null},503],
+   [{data:known,error:{code:'temporary_service'}},503],
+  ]){
+   const f=fixture({roleRules:()=>reply})
+   const response=await makerReadResponse(f.db,get('/api/god/rules?role='+role),cookie,'/api/god/rules')
+   assert.equal(response.status,status,role)
+   assert.equal(response.headers.get('cache-control'),'no-store')
+   assert.deepEqual(await response.json(),status===200?{rules:known}:{error:'Rolregels konden niet worden geladen.'})
+   assert.deepEqual(f.calls.at(-1),['upt_god_role_rules',{p_token:'maker-token',p_role:role}])
+   assert.equal(f.calls.length,2)
+  }
  }
 })
