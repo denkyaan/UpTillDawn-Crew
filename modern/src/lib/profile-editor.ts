@@ -53,7 +53,7 @@ export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:
    if(error)throw new Error("photo_upload_failed")
   }
   profileRpcStarted=true
-  const {error}=await db.rpc("upt_update_own_profile",{
+  const {error}=await withRequestDeadline(7000,signal=>db.rpc("upt_update_own_profile",{
    p_full_name:clean.fullName,
    p_phone_number:clean.phone,
    p_date_of_birth:clean.dateOfBirth,
@@ -62,13 +62,13 @@ export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:
    p_iban:input.isAdmin?undefined:clean.iban,
    // Passing NULL preserves the existing path in the audited server RPC.
    p_profile_photo_path:uploadedPath||undefined
-  })
+  }).retry(false).abortSignal(signal))
   if(error)throw new Error("profile_update_rejected")
   profileCommitted=true
   if(!input.isAdmin){
-   const {error:preferenceError}=await db.rpc("upt_set_own_workplace_preference",{
+   const {error:preferenceError}=await withRequestDeadline(5000,signal=>db.rpc("upt_set_own_workplace_preference",{
     p_workplace:clean.preferredWorkplace
-   })
+   }).retry(false).abortSignal(signal))
    if(preferenceError)throw new Error("profile_preference_rejected")
   }
   const {data:completion,error:completionError}=await withRequestDeadline(5000,signal=>
@@ -77,7 +77,8 @@ export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:
   if(completionError||!state||typeof state.required!=="boolean"||typeof state.completed!=="boolean"||(!state.required&&!state.completed))
    throw new Error("profile_completion_unavailable")
   if(state.required&&!state.completed){
-   const {data:ok,error:markError}=await db.rpc("upt_mark_own_profile_complete")
+   const {data:ok,error:markError}=await withRequestDeadline(5000,signal=>
+    db.rpc("upt_mark_own_profile_complete").retry(false).abortSignal(signal))
    if(markError||ok!==true)throw new Error("profile_completion_rejected")
   }
   // Never remove the previous photo in the migration candidate: other user

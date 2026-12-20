@@ -40,7 +40,7 @@ function setup(t){
    return typeof value==='function'?value(call.signal):value
   }
   const query={then:(resolve,reject)=>result().then(resolve,reject),
-   retry:enabled=>{assert.ok([completion,'upt_own_workplace_preference','upt_profile_workplace_options'].includes(name));assert.equal(enabled,false);return query},
+   retry:enabled=>{assert.ok([update,preference,completion,mark,'upt_own_workplace_preference','upt_profile_workplace_options'].includes(name));assert.equal(enabled,false);return query},
    abortSignal:signal=>{call.signal=signal;return result()}}
   return query
  }
@@ -168,6 +168,27 @@ test('profile save reports partial success when the completion check stalls, wit
   await new Promise(resolve=>setImmediate(resolve))
   assert.deepEqual(x.names(),['verify','upload',update,preference,completion])
  }finally{late.resolve();t.mock.timers.reset()}
+})
+
+for(const [stage,deadline,code,expected] of [
+ [update,7000,'profile_write_uncertain',['verify','upload',update]],
+ [preference,5000,'profile_partially_saved',['verify','upload',update,preference]],
+ [mark,5000,'profile_partially_saved',['verify','upload',update,preference,completion,mark]],
+])test('an interrupted profile write releases the form and does not repeat '+stage,async t=>{
+ const x=setup(t),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ x.state.replies[stage]=signal=>{started.resolve(signal);return reply.promise}
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=profile.saveOwnProfile(uid,staff,png,false)
+  const signal=await started.promise
+  assert.ok(signal instanceof AbortSignal)
+  t.mock.timers.tick(deadline)
+  await assert.rejects(result,{message:code})
+  assert.equal(signal.aborted,true)
+  reply.resolve({data:true,error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(x.names(),expected)
+ }finally{reply.resolve();t.mock.timers.reset()}
 })
 
 for(const mode of ['timeout','leaving']){

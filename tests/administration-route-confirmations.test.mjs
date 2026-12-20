@@ -414,6 +414,77 @@ test('original provider report never serializes a malformed transaction status w
  }
 })
 
+test('Main booking notes distinguish an unavailable selected record from an absent or closed booking',async t=>{
+ const target=get(bookingPath,'?bookingId='+bookingId)
+ for(const [options,status,message] of [
+  [{booking:null},404,'Not found'],
+  [{bookingError:{code:'57014'}},500,'Read failed'],
+  [{bookingRead:()=>Promise.reject(Error('Fixture connection lost'))},503,'Read unavailable'],
+ ]){
+  const f=fixture(t,options)
+  await error(await nativeBookingNotesGet(f.db,target),status,message)
+  await error(await nativeBookingNotesPost(f.db,noteRequest()),status,message)
+  assert.deepEqual(f.log.map(entry=>entry.table),['admin_artist_bookings','admin_artist_bookings'])
+  assert.deepEqual(mutations(f.log),[])
+ }
+ const invalid=fixture(t)
+ await error(await nativeBookingNotesGet(invalid.db,get(bookingPath,'?bookingId=undefined')),400,'Invalid booking')
+ assert.deepEqual(invalid.log,[])
+})
+
+test('Main booking-note edit preserves the recorded communication and respects closed or rejected work',async t=>{
+ for(const [options,patch,status,message,writes] of [
+  [{booking:{...booking,status:'cancelled'}},{},409,'Cancelled booking is locked',0],
+  [{},{notes:'a'.repeat(5000)},400,'Notes too long',0],
+  [{updatedError:{code:'23514'}},{},500,'Write failed',1],
+  [{updateRead:()=>Promise.reject(Error('Fixture lost acknowledgement'))},{},503,'Write not confirmed',1],
+ ]){
+  const f=fixture(t,options)
+  await error(await nativeBookingNotesPost(f.db,noteRequest(patch)),status,message)
+  assert.equal(mutations(f.log).length,writes)
+  if(writes)assert.equal(mutations(f.log)[0].steps[0][1].internal_notes,'New note\n'+auditLine)
+ }
+})
+
+test('Main booking-note draft creation, clearing and unchanged saves require the original null or text revision',async t=>{
+ for(const [previous,notes,expected,writes] of [
+  [null,'',null,0],
+  [null,' First note ','First note',1],
+  ['Prior note','',null,1],
+  ['Same note',' Same note ','Same note',0],
+ ]){
+  const f=fixture(t,{booking:{...booking,internal_notes:previous}})
+  const response=await nativeBookingNotesPost(f.db,noteRequest({expectedNotes:previous,notes}))
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),writes?{saved:true,bookingId}:{saved:false,unchanged:true,bookingId})
+  const pending=mutations(f.log)
+  assert.equal(pending.length,writes)
+  if(writes){
+   assert.equal(pending[0].steps[0][1].internal_notes,expected)
+   assert.ok(pending[0].steps.some(([method,key,value])=>method===(previous===null?'is':'eq')&&key==='internal_notes'&&value===previous))
+  }
+ }
+})
+
+test('Main booking-note timeout leaves an unconfirmed draft without applying a late receipt or replay',async t=>{
+ const submitted=Promise.withResolvers(),release=Promise.withResolvers()
+ const f=fixture(t,{updateRead(signal,value){submitted.resolve(signal);return release.promise.then(()=>value)}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ const pending=nativeBookingNotesPost(f.db,noteRequest())
+ try{
+  const signal=await submitted.promise
+  assert.equal(signal.aborted,false)
+  t.mock.timers.tick(6500)
+  await error(await pending,503,'Write not confirmed')
+  assert.equal(signal.aborted,true)
+ }finally{release.resolve();await pending;t.mock.timers.reset()}
+ assert.equal(mutations(f.log).length,1)
+ const refreshed=fixture(t,{booking:{...booking,internal_notes:'New note\n'+auditLine}})
+ const response=await nativeBookingNotesPost(refreshed.db,noteRequest({expectedNotes:'New note\n'+auditLine,notes:'New note'}))
+ assert.deepEqual(await response.json(),{saved:false,unchanged:true,bookingId})
+ assert.deepEqual(mutations(refreshed.log),[])
+})
+
 for(const [method,run] of [
  ['read',()=>nextBooking.GET(get(bookingPath,'?bookingId='+bookingId))],
  ['save',()=>nextBooking.POST(noteRequest())],

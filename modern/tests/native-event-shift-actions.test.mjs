@@ -315,3 +315,90 @@ for(const [stage,indices] of [
   })
  }
 }
+
+test('shift replacement shows actual accepted or declined state even after a lost write response',async()=>{
+ const key=id('uptilldawn.ts#respondShiftChange')
+ const mutation='upt_respond_shift_change'
+ for(const [response,status,receipt] of [
+  ['declined',200,{status:'rejected',replacement_response:'declined'}],
+  ['accepted',200,{status:'approved',replacement_response:'accepted'}],
+  ['accepted',200,{status:'pending',replacement_response:'accepted'}],
+  ['declined',409,{status:'pending',replacement_response:'declined'}],
+  ['accepted',409,{status:'approved',replacement_response:'declined'}],
+ ]){
+  const f=fixture({decisionReply:{data:[{id:request,replacement_user_id:user,...receipt}],error:null}})
+  const original=f.db.rpc
+  f.db.rpc=(name,args)=>{
+   const answer=original(name,args)
+   if(name!==mutation)return answer
+   return Promise.resolve(answer).then(()=>{throw Error('Synthetic connection lost after reply')})
+  }
+  const action=await nativeWaveThreeActionResponse(post(key,{request_id:request,response},{locale:'en'}),f.db,key)
+  assert.equal(action.status,status,JSON.stringify([response,receipt]))
+  const result=await action.json()
+  if(status===200)assert.equal(result.refresh,true)
+  else assert.deepEqual(result,{code:'shift_request_unconfirmed',error:'Request not confirmed. Check your shift requests before trying again.'})
+  assert.deepEqual(f.calls.filter(([name])=>[mutation,'upt_shift_change_requests'].includes(name)),[
+   [mutation,{p_request:request,p_response:response}],['upt_shift_change_requests',undefined],
+  ])
+ }
+})
+
+test('reassignment decisions preserve the reason and require the exact filtered confirmation',async()=>{
+ const key=id('uptilldawn.ts#decideShiftChange'),rpc='upt_decide_shift_change'
+ for(const outcome of ['confirmed','anything-else','minimal-client','not-readable','temporary-read-error']){
+  const reason='No second workplace cover'
+  const f=fixture({decisionReply:{data:[{id:request,status:'rejected',
+   decision_reason:outcome==='anything-else'?'Earlier reason':reason}],error:null}})
+  const base=f.db.rpc
+  if(!['confirmed','anything-else'].includes(outcome))f.db.rpc=(name,args)=>{
+   const original=base(name,args)
+   if(name!=='upt_shift_change_requests')return original
+   if(outcome==='not-readable')return Promise.resolve({data:null,error:null})
+   const q={eq:(column,value)=>{
+    assert.deepEqual([column,value],['id',request])
+    return Promise.resolve(outcome==='temporary-read-error'?{data:null,error:{message:'Offline'}}:
+     {data:[{id:request,status:'rejected',decision_reason:reason}],error:null})
+   }}
+   return q
+  }
+  const action=await nativeWaveThreeActionResponse(post(key,{request_id:request,decision:'rejected',reason:'  '+reason+'  '}),f.db,key)
+  const success=outcome==='confirmed'||outcome==='minimal-client'
+  assert.equal(action.status,success?200:409,outcome)
+  const result=await action.json()
+  if(success)assert.equal(result.refresh,true)
+  else assert.equal(result.code,'shift_request_unconfirmed')
+  assert.deepEqual(f.calls.filter(([name])=>[rpc,'upt_shift_change_requests'].includes(name)),[
+   [rpc,{p_request:request,p_decision:'rejected',p_reason:reason}],['upt_shift_change_requests',undefined],
+  ])
+ }
+})
+
+test('restore trims optional notes and incomplete shift forms never read or write a stale request',async()=>{
+ const restore=id('events.ts#restoreEvent')
+ for(const [reason,expected] of [[undefined,undefined],['  Awaiting venue confirmation  ','Awaiting venue confirmation']]){
+  const f=fixture()
+  const response=await nativeWaveThreeActionResponse(post(restore,{event_id:event,...(reason===undefined?{}:{reason})}),f.db,restore)
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).refresh,true)
+  assert.deepEqual(f.calls.at(-1),['upt_restore_event',{p_event:event,p_reason:expected}])
+ }
+ const key=id('uptilldawn.ts#respondShiftChange')
+ const headers={Origin:origin,'Sec-Fetch-Site':'same-origin'}
+ const build=(body,contentType)=>new Request(origin+'/api/migration/actions',{method:'POST',
+  headers:{...headers,...(contentType?{'Content-Type':contentType}:{})},body})
+ const lost=new FormData()
+ lost.set('_id',key)
+ for(const [req,status,code] of [
+  [build(),415,'invalid_content_type'],
+  [build('interrupted body','multipart/form-data; boundary=fixture'),413,'invalid_form'],
+  [post(key,{request_id:request,response:'x'.repeat(65_536)}),413,'invalid_form'],
+  [build(lost),413,'invalid_arguments'],
+ ]){
+  const f=fixture()
+  const response=await nativeWaveThreeActionResponse(req,f.db,key)
+  assert.equal(response.status,status)
+  assert.equal((await response.json()).code,code)
+  assert.deepEqual(f.calls,[])
+ }
+})
