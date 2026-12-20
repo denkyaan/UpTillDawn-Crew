@@ -1,4 +1,4 @@
-import {checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
+import {checklistFormCheckbox,checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
 
 import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from "../../../lib/request-deadline.ts"
 import {priceListDocumentTitle,eventDocumentDescriptionPreview} from '../../../lib/crew/price-list-document-title.ts'
@@ -9,7 +9,7 @@ import {parseDriverRouteEstimate,parseDriverRoutePoint} from "../../../lib/opera
 import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentCountUnavailable,workAttachmentCountUnavailableResponse,WorkAttachmentUnconfirmed,workAttachmentUnconfirmedResponse} from "../../../lib/crew/work-attachment-confirmation.ts"
 import {CREW_ATTACHMENT_BATCH_LIMIT,CREW_BRIEFING_BODY_LIMIT} from "../../../lib/crew-briefing-template.ts"
 import {parseBrusselsRosterTime} from "../../../lib/administration/roster-local-time.ts"
-import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed,uploadEventDocumentOnce} from "../../../lib/crew/event-document-write-confirmation.ts"
+import {confirmUploadedEventDocument,eventDocumentUnconfirmedResponse,EventDocumentUnconfirmed,eventDocumentUploadField,uploadEventDocumentOnce} from "../../../lib/crew/event-document-write-confirmation.ts"
 // Final native action bundle — original crew briefings, personal instructions,
 // assigned tasks, event documents and driver trips. The deployed Main QA Worker
 // still blocks all writes; every entrypoint additionally verifies signed identity.
@@ -247,33 +247,32 @@ async function task(fd:FormData,db:MegaDb,a:AuthContext,signal:AbortSignal){
 async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean,signal:AbortSignal){
  manager(a)
  if(priceList){
-  const name=title.parse(fd.get("workplace_name"))
+  const name=title.parse(checklistFormText(fd,"workplace_name"))
   fd.set("kind","technical")
   fd.set("audience","employee")
   fd.set("title",priceListDocumentTitle(name))
   fd.set("description","Actuele prijslijst voor "+name+".")
   fd.set("offline_critical","on")
  }
- const file=fd.get("document")
- if(!(file instanceof File)||file.size===0)throw Error("Document required")
+ const file=eventDocumentUploadField(fd)
  const validated=await validateUploadSecurity(file)
  const extension=fileExtension[validated.mime]
  if(!extension||validated.kind==="video")throw Error("Invalid document type")
- const event=uuid(fd.get("event_id"))
- const raw=String(fd.get("workplace_id")||"").trim()
+ const event=uuid(checklistFormText(fd,"event_id"))
+ const raw=String(checklistFormText(fd,"workplace_id")||"").trim()
  const workplace=raw?uuid(raw):null
  if(manager(a)==="responsible_lead"&&!workplace)throw Error("Assigned workplace required")
  // This RPC enforces the authoritative event, workplace and role scope.
  const path=a.id+"/document/"+crypto.randomUUID()+"."+extension
  const args={
    p_event:event,p_workplace:workplace as unknown as string,
-   p_kind:z.enum(["briefing","safety","map","procedure","permit","technical","crew"]).parse(fd.get("kind")),
-   p_audience:z.enum(["employee","responsible","admin"]).parse(fd.get("audience")),
-   p_title:title.parse(fd.get("title")),
-   p_description:eventDocumentDescriptionPreview(String(fd.get("description")||"").trim()),
+   p_kind:z.enum(["briefing","safety","map","procedure","permit","technical","crew"]).parse(checklistFormText(fd,"kind")),
+   p_audience:z.enum(["employee","responsible","admin"]).parse(checklistFormText(fd,"audience")),
+   p_title:title.parse(checklistFormText(fd,"title")),
+   p_description:eventDocumentDescriptionPreview(String(checklistFormText(fd,"description")||"").trim()),
    p_storage_path:path,p_file_name:safeUploadName(file.name),
    p_mime_type:file.type,p_file_size_bytes:file.size,
-   p_offline_critical:fd.get("offline_critical")==="on"
+   p_offline_critical:checklistFormCheckbox(fd,"offline_critical")
  }
  await uploadEventDocumentOnce(path,()=>db.storage.from("work-media").upload(path,file,{contentType:file.type,upsert:false}),signal)
  await confirmUploadedEventDocument(db,a.id,args,active=>platformRpcOnce(db,"upt_create_event_document",args,active),signal)

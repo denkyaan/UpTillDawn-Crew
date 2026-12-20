@@ -14,7 +14,7 @@ const fixtures={
  '@/lib/actions/auth':'export const getCurrentUser=async()=>'+state+'.actor',
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
  '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
- '@/components/responsible/shift-handover-panel':'export const ShiftHandoverPanel=()=>null',
+ '@/components/responsible/shift-handover-panel':'export const ShiftHandoverPanel=props=>{'+state+'.handover=props;return null}',
  './operations-client':'export default props=>{'+state+'.operational=props;return null}',
 }
 const hook=registerHooks({
@@ -41,24 +41,29 @@ const ops={events:[{id:event,name:'Event fixture'}],shifts:[{id:shift,event_id:e
  check_ins:[],check_outs:[],upt_driver_dashboard:[],upt_operational_alerts:[],upt_manager_live_sessions:[],
  upt_responsible_crew_directory:[],upt_shift_handovers:[],upt_shift_handover_inventory_snapshots:[],upt_handover_candidates:[],
 }
-async function render(overrides={},role='responsible_lead'){
- const ctx={actor:{id:actor,role},locale:'en',reads:[],operational:null}
+async function render(overrides={},role='responsible_lead',locale='en'){
+ const ctx={actor:{id:actor,role},locale,reads:[],operational:null,handover:null}
  const responses={...Object.fromEntries(Object.entries(ops).map(([name,value])=>[name,acknowledged(value)])),...overrides}
  ctx.db={from(table){
-  let fields,liveBreaks=false
+  let fields,liveBreaks=false,exactShift=false,exactTask=false,endedRide=false
   const settle=()=>{
-   const key=table==='responsible_assignments'?table+':'+fields:table==='break_sessions'&&liveBreaks?'live_breaks':table
+   const key=table==='responsible_assignments'?table+':'+fields:table==='break_sessions'&&liveBreaks?'live_breaks':
+    table==='shifts'&&exactShift?'shifts:exact':table==='task_assignments'&&exactTask?'task_assignments:exact':
+    table==='driver_sessions'&&endedRide?'driver_sessions:ended':table
    assert.ok(Object.hasOwn(responses,key),key)
    ctx.reads.push(key)
    return Promise.resolve(responses[key])
   }
-  const q={select(value){fields=value;return q},eq(){return q},neq(){return q},lte(){return q},gte(){return q},order(){return q},
+  const q={select(value){fields=value;return q},eq(column){if(column==='id')exactShift=true;if(column==='task_id')exactTask=true;return q},not(column){if(column==='ended_at')endedRide=true;return q},neq(){return q},lte(){return q},gte(){return q},order(){return q},
    is(){return q},in(column){if(column==='work_session_id')liveBreaks=true;return q},or(){return q},limit(){return q},retry(value){assert.equal(value,false);return q},
    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
    maybeSingle:settle,range:settle,then(resolve,reject){return settle().then(resolve,reject)},
   }
   return q
- },rpc(name){return this.from(name)}}
+ },rpc(name,args){
+  const scoped=Object.hasOwn(responses,name+':'+args?.p_workplace)?name+':'+args.p_workplace:name
+  return this.from(scoped)
+ }}
  globalThis[slot]=ctx
  try{
   ctx.html=renderToStaticMarkup(await OperationsWorkspace({searchParams:Promise.resolve({event,workplace})}))
@@ -149,4 +154,183 @@ test('Admin keeps verified live shifts while retrying their unconfirmed pause li
   upt_manager_live_sessions:acknowledged([live]),live_breaks:acknowledged([])},'admin')
  assert.doesNotMatch(fresh.html,/data-operations-read-retry=/)
  assert.deepEqual(fresh.operational.liveBreaks,[])
+})
+
+const handoverId=id(20),incoming=id(21),otherWorkplace=id(22)
+const mark='2030-01-04T20:01:00Z'
+const readyHandover={id:handoverId,event_id:event,workplace_id:workplace,outgoing_responsible_id:actor,
+ outgoing_name:'Van Dijk',incoming_responsible_id:incoming,incoming_name:'Van Oord',status:'ready',
+ open_task_ids:[id(23)],open_incident_ids:[],equipment_notes:null,notes:'Fixture shift notes',
+ created_at:mark,updated_at:mark,ready_at:mark,accepted_at:null}
+const materials={item_count:2,total_quantity:9,available_quantity:6,issued_quantity:2,damaged_quantity:1,missing_quantity:0,low_stock_count:0,captured_at:mark}
+const ticket={handover_id:handoverId,inventory_snapshot:materials}
+const eligible={user_id:incoming,full_name:'Van Oord'}
+const handoverTable='upt_shift_handovers',materialTable='upt_shift_handover_inventory_snapshots',candidateTable='upt_handover_candidates'
+const confirmedHandover={[handoverTable]:acknowledged([readyHandover]),[materialTable]:acknowledged([ticket]),[candidateTable]:acknowledged([eligible])}
+
+test('Original Operations keeps the work view available during incomplete handover, candidate or inventory snapshot reads',async()=>{
+ for(const [table,part,rows] of [
+  [handoverTable,'handover',[readyHandover]],
+  [materialTable,'handover-materials',[ticket]],
+  [candidateTable,'handover-candidates',[eligible]],
+ ])for(const error of [undefined,false,0,'']){
+  const f=await render({...confirmedHandover,[table]:{data:rows,error}})
+  assert.match(f.html,new RegExp('data-operations-read-retry="'+part+'"'),table)
+  assert.match(f.html,/href=""/,table)
+  assert.ok(f.operational,table)
+  if(table===handoverTable){assert.equal(f.handover,null);continue}
+  assert.equal(f.handover.handovers[0].notes,'Fixture shift notes')
+  assert.deepEqual(f.handover.handovers[0].inventorySnapshot,table===materialTable?null:materials)
+  assert.equal(f.handover.candidates.length,table===candidateTable?0:1)
+ }
+ const confirmed=await render(confirmedHandover)
+ assert.doesNotMatch(confirmed.html,/data-operations-read-retry=/)
+ assert.equal(confirmed.handover.candidates[0].userId,incoming)
+ assert.equal(confirmed.handover.handovers[0].status,'ready')
+ assert.deepEqual(confirmed.handover.handovers[0].inventorySnapshot,materials)
+ const draft={...readyHandover,status:'draft',ready_at:null,incoming_responsible_id:null,incoming_name:null}
+ const prior=await render({[handoverTable]:acknowledged([draft]),[materialTable]:acknowledged([{handover_id:handoverId,inventory_snapshot:{}}])})
+ assert.doesNotMatch(prior.html,/data-operations-read-retry=/)
+ assert.equal(prior.handover.handovers[0].status,'draft')
+})
+
+test('malformed handover details cannot crash Operations or become blank drafts, empty materials or fake candidates',async()=>{
+ const checks=[
+  [handoverTable,'handover',[[null],[readyHandover,readyHandover],[{...readyHandover,status:'unknown'}],
+   [{...readyHandover,open_task_ids:'missing'}],[{...readyHandover,ready_at:'not a date'}],
+   [{...readyHandover,ready_at:null}],[{...readyHandover,status:'accepted',accepted_at:null}],
+   [{...readyHandover,event_id:''}],[{...readyHandover,workplace_id:null}],[{...readyHandover,outgoing_responsible_id:' '}],
+   [{...readyHandover,incoming_responsible_id:[] }],[{...readyHandover,notes:{}}],
+   [{...readyHandover,open_task_ids:[null]}],[{...readyHandover,open_incident_ids:[5]}],
+   [{...readyHandover,created_at:'unknown'}],[{...readyHandover,updated_at:null}],[{...readyHandover,accepted_at:'not a date'}]]],
+  [materialTable,'handover-materials',[[null],[ticket,ticket],[{...ticket,inventory_snapshot:[]}],
+   [{...ticket,inventory_snapshot:{...materials,item_count:-1}}],[{...ticket,inventory_snapshot:{...materials,captured_at:'unknown'}}],
+   [{...ticket,inventory_snapshot:{...materials,issued_quantity:'2'}}],[{...ticket,inventory_snapshot:{...materials,issued_quantity:2.5}}],
+   [{...ticket,inventory_snapshot:null}]]],
+  [candidateTable,'handover-candidates',[[null],[eligible,eligible],[{user_id:'',full_name:'Unidentified'}],
+   [{user_id:actor,full_name:'Current lead'}],[{...eligible,full_name:{name:'Malformed'}}]]],
+ ]
+ for(const [table,part,variants] of checks)for(const rows of variants){
+  const f=await render({...confirmedHandover,[table]:acknowledged(rows)})
+  assert.match(f.html,new RegExp('data-operations-read-retry="'+part+'"'),table)
+  assert.ok(f.operational,table)
+ }
+})
+
+test('an uncertain candidate list disables only its workplace and verified candidate lists at the other workplace stay available',async()=>{
+ const f=await render({
+  ...confirmedHandover,
+  'responsible_assignments:event_id,workplace_id':acknowledged([...ops['responsible_assignments:event_id,workplace_id'],{event_id:event,workplace_id:otherWorkplace}]),
+  workplaces:acknowledged([...ops.workplaces,{id:otherWorkplace,event_id:event,name:'Tokens'}]),
+  [candidateTable+':'+workplace]:{data:[eligible]},
+  [candidateTable+':'+otherWorkplace]:acknowledged([{...eligible,full_name:null}]),
+ })
+ assert.match(f.html,/data-operations-read-retry="handover-candidates"/)
+ assert.equal(f.handover.scopes[0].candidatesUnavailable,true)
+ assert.notEqual(f.handover.scopes[1].candidatesUnavailable,true)
+ assert.deepEqual(f.handover.candidates,[{userId:incoming,eventId:event,workplaceId:otherWorkplace,fullName:'Verantwoordelijke'}])
+ assert.equal(f.handover.handovers[0].id,handoverId)
+})
+
+test('an accepted historical handover remains visible when its former recipient was removed',async()=>{
+ const accepted={...readyHandover,status:'accepted',incoming_responsible_id:null,incoming_name:null,accepted_at:mark}
+ const f=await render({...confirmedHandover,[handoverTable]:acknowledged([accepted])})
+ assert.doesNotMatch(f.html,/data-operations-read-retry=/)
+ assert.equal(f.handover.handovers[0].status,'accepted')
+ assert.equal(f.handover.handovers[0].incomingResponsibleId,null)
+ assert.deepEqual(f.handover.handovers[0].inventorySnapshot,materials)
+})
+
+const [driveId,taskId,sessionId]=[31,32,33].map(id)
+const driverSession={id:sessionId,event_id:event,user_id:actor,shift_id:shift,started_at:mark,ended_at:null}
+const rideRow={id:driveId,task_id:taskId,user_id:actor,event_id:event,work_session_id:sessionId,started_at:mark,ended_at:null}
+const taskRow={task_id:taskId,status:'returning',direction:'pickup',passenger_name:'Fixture rider',address:'Fixture street',scheduled_at:mark}
+const driverReads={
+ work_sessions:acknowledged(driverSession),workplaces:acknowledged([{id:workplace,event_id:event,name:'Driver'}]),
+ driver_sessions:acknowledged(rideRow),task_assignments:acknowledged([{task_id:taskId}]),
+ driver_task_details:acknowledged([taskRow]),upt_work_session_time_summary:acknowledged([]),upt_driver_time_summary:acknowledged([]),
+}
+
+test('Original Driver requires acknowledged active ride, assignment and trip details before offering confirmed controls',async()=>{
+ for(const error of [undefined,false,0,'']){
+  const ride=await render({...driverReads,driver_sessions:{data:rideRow,error}},'staff')
+  assert.match(ride.html,/data-operations-read-retry="driver-trip"/)
+  assert.equal(ride.operational.activeDriverSession,null)
+  assert.equal(ride.operational.driverLoadFailed,true)
+
+  const tasks=await render({...driverReads,driver_task_details:{data:[taskRow],error}},'staff')
+  assert.match(tasks.html,/data-operations-read-retry="driver-trip"/)
+  assert.deepEqual(tasks.operational.driverTasks,[])
+  assert.deepEqual(tasks.operational.activeDriverSession,rideRow)
+
+  const uncertain=await render({...driverReads,task_assignments:{data:[{task_id:taskId}],error},
+   'task_assignments:exact':{data:{task_id:taskId},error}},'staff')
+  assert.match(uncertain.html,/data-operations-read-retry="driver-trip"/)
+  assert.ok(uncertain.reads.includes('task_assignments:exact'))
+  assert.ok(!uncertain.reads.includes('driver_task_details'))
+  assert.equal(uncertain.operational.driverLoadFailed,true)
+
+  const recovered=await render({...driverReads,task_assignments:{data:null,error},
+   'task_assignments:exact':acknowledged({task_id:taskId})},'staff')
+  assert.match(recovered.html,/data-operations-read-retry="driver-trip"/)
+  assert.equal(recovered.operational.driverLoadFailed,false)
+  assert.deepEqual(recovered.operational.driverTasks,[taskRow])
+ }
+ const full=await render(driverReads,'staff')
+ assert.doesNotMatch(full.html,/data-operations-read-retry=/)
+ assert.equal(full.operational.driverLoadFailed,false)
+ assert.deepEqual(full.operational.activeDriverSession,rideRow)
+ assert.deepEqual(full.operational.driverTasks,[taskRow])
+})
+
+test('Original Driver recovery uses only valid, matching finished rides and no longer treats a missing selected shift as generic work',async()=>{
+ const ended={...rideRow,ended_at:'2030-01-04T20:01:01Z'}
+ const noOpen={...driverReads,driver_sessions:acknowledged(null)}
+ for(const result of [
+  {data:[ended]},acknowledged([null]),acknowledged([{...ended,user_id:id(90)}]),
+  acknowledged([{...ended,task_id:id(90)}]),acknowledged([{...ended,ended_at:null}]),
+  acknowledged([{...ended,ended_at:'2030-01-04T20:00:59Z'}]),acknowledged([ended,ended]),
+ ]){
+  const f=await render({...noOpen,'driver_sessions:ended':result},'staff')
+  assert.match(f.html,/data-operations-read-retry="driver-trip"/)
+  assert.deepEqual(f.operational.endedDriverRides,[])
+  assert.deepEqual(f.operational.driverTasks,[taskRow])
+ }
+ const known=await render({...noOpen,'driver_sessions:ended':acknowledged([ended])},'staff')
+ assert.doesNotMatch(known.html,/data-operations-read-retry=/)
+ assert.equal(known.operational.activeDriverSession,null)
+ assert.deepEqual(known.operational.endedDriverRides,[ended])
+ const lookup={...driverReads,shifts:acknowledged([])}
+ for(const receipt of [acknowledged(null),acknowledged({...ops.shifts[0],workplace_id:''}),{data:ops.shifts[0]}]){
+  const missing=await render({...lookup,'shifts:exact':receipt},'staff')
+  assert.match(missing.html,/data-operations-read-retry="driver-shift"/)
+  assert.equal(missing.operational,null)
+  assert.ok(!missing.reads.includes('driver_sessions'))
+ }
+ const resolved=await render({...lookup,'shifts:exact':acknowledged(ops.shifts[0])},'staff')
+ assert.deepEqual(resolved.operational.activeDriverSession,rideRow)
+})
+
+test('Original Driver does not pass contradictory trip rows into active controls, and an exact task selection can be recovered',async()=>{
+ for(const data of [
+  [null],[taskRow,taskRow],[{...taskRow,task_id:id(90)}],[{...taskRow,status:'unknown'}],
+ ]){
+  const corrupt=await render({...driverReads,driver_task_details:acknowledged(data)},'staff')
+  assert.match(corrupt.html,/data-operations-read-retry="driver-trip"/)
+  assert.deepEqual(corrupt.operational.activeDriverSession,rideRow)
+  assert.deepEqual(corrupt.operational.driverTasks,[])
+ }
+ for(const data of [[],{...rideRow,id:''},{...rideRow,task_id:null},{...rideRow,work_session_id:id(90)},
+   {...rideRow,event_id:id(90)},{...rideRow,started_at:'unknown'},{...rideRow,ended_at:mark}]){
+  const corrupt=await render({...driverReads,driver_sessions:acknowledged(data)},'staff')
+  assert.match(corrupt.html,/data-operations-read-retry="driver-trip"/)
+  assert.equal(corrupt.operational.activeDriverSession,null)
+ }
+ for(const data of [[null],[{task_id:''}],[{task_id:taskId},{task_id:taskId}]]){
+  const recovered=await render({...driverReads,task_assignments:acknowledged(data),
+   'task_assignments:exact':acknowledged({task_id:taskId})},'staff')
+  assert.match(recovered.html,/data-operations-read-retry="driver-trip"/)
+  assert.equal(recovered.operational.driverLoadFailed,false)
+  assert.deepEqual(recovered.operational.driverTasks,[taskRow])
+ }
 })

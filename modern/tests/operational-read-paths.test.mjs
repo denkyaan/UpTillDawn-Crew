@@ -77,27 +77,34 @@ for(const [name,path,args,params,error,row] of operationalCases)test(name+' keep
 
 test('profile uses only current-user read RPCs and keeps incomplete setup distinct from missing identity',async t=>{
  const details=[{id:uid,full_name:'Crew Fixture',app_profile_completed:true}]
- let data=details, completion=[{completed:false}], unavailable=''
+ let data=details, completion=[{required:true,completed:false}], unavailable=''
  const calls=fixture(t,({path})=>path===unavailable?reply({message:'offline'},500):reply(path.endsWith('_details')?data:completion))
  const requestSignal=signal()
  const read=()=>operational.ownProfile(uid,requestSignal)
  assert.deepEqual(await read(),{...details[0],app_profile_completed:false})
- completion=[{completed:true}]
+ completion=[{required:true,completed:true}]
  assert.equal((await read()).app_profile_completed,true)
  for(const unconfirmed of [null,[],[...details,...details],[{id:'wrong-fixture'}]]){
   data=unconfirmed
   await assert.rejects(read(),{message:'profile_identity_unavailable'})
  }
  data=details
- for(const unconfirmed of [null,[],[{completed:false},{completed:true}],[{completed:'true'}]]){
+ for(const unconfirmed of [
+  null,[],{},[null],[[]],[{required:true,completed:false},{required:true,completed:true}],
+  [{required:true,completed:'true'}],[{required:false,completed:false}],
+  [{completed:true}],[{required:'false',completed:true}],[{required:true}],[{required:null,completed:false}],
+ ]){
   completion=unconfirmed
   await assert.rejects(read(),{message:'profile_identity_unavailable'})
  }
- completion=[{completed:true}]
+ completion=[{required:false,completed:true}]
+ assert.equal((await read()).app_profile_completed,true)
  for(const rpc of ['rpc/upt_own_profile_details','rpc/upt_current_profile_completion']){
   unavailable=rpc
   await assert.rejects(read(),{message:'profile_unavailable'})
  }
+ unavailable=''
+ assert.equal((await read()).app_profile_completed,true)
  assert.deepEqual([...new Set(calls.map(x=>x.path))].sort(),['rpc/upt_current_profile_completion','rpc/upt_own_profile_details'])
  assert.ok(calls.every(x=>x.signal===requestSignal))
 })

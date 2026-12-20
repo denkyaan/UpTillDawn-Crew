@@ -1,3 +1,4 @@
+import {checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {parseEventUpdate} from "../shared/event-update-form.ts"
 import {eventConfigurationUnconfirmedResponse} from "../../../lib/events/event-configuration-receipt.ts"
@@ -107,7 +108,7 @@ export async function megaOperationsResponse(
     return done()
    }
    case "archiveEventDocument":{
-    const document=uuid(fd.get("document_id"))
+    const document=uuid(checklistFormText(fd,"document_id"))
     await archiveEventDocumentAndCleanup(()=>client.rpc("upt_archive_event_document",{p_document:document}),
      path=>client.storage.from("work-media").remove([path]),req.signal)
     return done()

@@ -239,3 +239,18 @@ test('original event duplication checks required labels and dates before writing
  assert.deepEqual(f.writes,[])
  assert.deepEqual(f.refresh,[])
 })
+
+test('Original bulk enrollment rejects conflicting events without dropping the selected crew',async t=>{
+ const f=fixture(t)
+ for(const value of [event,venue,'',new File(['event'],'selector.txt')]){
+  const selections=form({event_id:event,user_id:[first,second,first]})
+  selections.append('event_id',value)
+  await assert.rejects(api.addAvailableEventMembers(selections))
+  assert.deepEqual(f.reads,[])
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.refresh,[])
+ }
+ await api.addAvailableEventMembers(form({event_id:event,user_id:[first,second,first]}))
+ assert.equal(f.writes.length,1)
+ assert.deepEqual(f.writes[0][1].map(row=>row.user_id),[first,second])
+})

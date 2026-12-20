@@ -1,3 +1,4 @@
+import {checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
 
 import {priceListDocumentTitle,workplaceTextDocumentFileName,eventDocumentDescriptionPreview} from '../../../lib/crew/price-list-document-title.ts'
 import {uploadChecklistEvidence,confirmChecklistCompletion,ChecklistCompletionFailure,checklistCompletionFailure} from "../../../lib/crew/checklist-completion-result.ts"
@@ -23,9 +24,9 @@ const title=z.string().trim().min(1).max(200)
 const text=z.string().trim().min(1).max(12000)
 function check(result:{error?:unknown}){if(result.error)throw Error("Source operation denied")}
 async function writeTextDocument(fd:FormData,db:any,userId:string,priceList:boolean,signal:AbortSignal){
- const event=uuid(fd.get("event_id")),workplace=uuid(fd.get("workplace_id"))
- const name=priceList?title.parse(fd.get("workplace_name")):title.parse(fd.get("title"))
- const body=text.parse(fd.get(priceList?"price_list_text":"content"))
+ const event=uuid(checklistFormText(fd,"event_id")),workplace=uuid(checklistFormText(fd,"workplace_id"))
+ const name=priceList?title.parse(checklistFormText(fd,"workplace_name")):title.parse(checklistFormText(fd,"title"))
+ const body=text.parse(checklistFormText(fd,priceList?"price_list_text":"content"))
  if(!await confirmedDocumentWorkplace(event,active=>db.from("workplaces")
   .select("event_id,is_active").eq("id",workplace).retry(false).abortSignal(active).single(),signal))
   throw Error("Source workplace validation denied")

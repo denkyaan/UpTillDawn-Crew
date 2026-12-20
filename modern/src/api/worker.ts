@@ -1,5 +1,6 @@
 import {GOD_SESSION_UNAVAILABLE,SIGNED_ACCESS_UNAVAILABLE} from '../../../lib/god-session-check.ts'
 import {withRequestDeadline} from '../../../lib/request-deadline.ts'
+import {postgresJsonTimestamp} from '../../../lib/postgres-json-timestamp.ts'
 import {readStrictJson} from '../../../lib/strict-json-body.ts'
 import type {ManagedGodGitHubBindings} from '../../../lib/god-managed-github-read.ts'
 import {briefingAccessUnavailable,readBriefingAccess} from '../../../lib/briefing-session.ts'
@@ -12,7 +13,7 @@ import {createClient} from "@supabase/supabase-js"
 import {isActive,parseIdentity} from "../shared/identity.ts"
 import {sanitizedMakerRoute,sanitizedMakerName,sanitizedMakerSeverity} from "./god-redaction.ts"
 import {
- isOAuthProvider,oauthReady,oauthOrigin,oauthCallback,
+ isOAuthProvider,oauthReady,oauthOrigin,
  authorizationUrl,startOAuthState,verifyOAuthState,clearOAuthCookie,
  sealOAuthToken,exchangeOAuthCode,tokenConfiguration,type OAuthBindings
 } from "./provider-oauth.ts"
@@ -702,8 +703,7 @@ function exactIntegrationMetadata(value:unknown){
   if(!row||typeof row!=="object"||Array.isArray(row))return null
   const {provider,updated_at:updatedAt}=row
   if(typeof provider!=="string"||!integrationProviders.has(provider)||seen.has(provider)||
-   typeof updatedAt!=="string"||updatedAt.length>60||!/^\d{4}-\d{2}-\d{2}T/.test(updatedAt)||
-   !Number.isFinite(Date.parse(updatedAt)))return null
+   typeof updatedAt!=="string"||!postgresJsonTimestamp(updatedAt))return null
   seen.add(provider)
   // Explicit allowlist: never send credential fields or account identifiers.
   configured.push({provider,updatedAt})

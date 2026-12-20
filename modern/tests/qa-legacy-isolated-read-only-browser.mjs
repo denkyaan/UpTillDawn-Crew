@@ -33,7 +33,7 @@ const {outputFiles}=await build({absWorkingDir:root,outfile:'fixture.js',...plan
    const rpcs={
     upt_current_session_context:[identity],upt_my_portal_assignments:[],
     upt_own_profile_details:[{id,full_name:'Fixture profile',email:'qa@example.invalid'}],
-    upt_current_profile_completion:[{completed:true}],upt_work_session_time_summary:[],
+    upt_current_profile_completion:[{required:false,completed:true}],upt_work_session_time_summary:[],
    };
    function request(key,data){
     const chain=new Proxy({then(resolve,reject){

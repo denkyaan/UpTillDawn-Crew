@@ -189,17 +189,21 @@ export async function nativeCatalogActionResponse(
   if(adminIds.has(selected)){
    const {data:approved,error:approvedError}=await read("upt_is_approved")
    signal.throwIfAborted()
-   if(approvedError||approved!==true)return "denied" as const
+   if(approvedError!==null)return "unavailable" as const
+   if(approved!==true)return "denied" as const
    const {data:isAdmin,error:adminError}=await read("upt_is_admin",{uid:user.id})
-   if(adminError||isAdmin!==true)return "denied" as const
+   if(adminError!==null)return "unavailable" as const
+   if(isAdmin!==true)return "denied" as const
   }else{
    const {data:rows,error:profileError}=await read("upt_current_profile")
    signal.throwIfAborted()
    const profile=Array.isArray(rows)?rows[0]:null
-   if(profileError||profile?.approved!==true||profile?.account_blocked===true)
+   if(profileError!==null)return "unavailable" as const
+   if(profile?.approved!==true||profile?.account_blocked===true)
     return "denied" as const
    const {data:role,error:roleError}=await read("upt_current_effective_role")
-   if(roleError||!["admin","responsible_lead"].includes(
+   if(roleError!==null)return "unavailable" as const
+   if(!["admin","responsible_lead"].includes(
     typeof role==="string"&&role?role:String(profile.role||"")
    ))return "denied" as const
   }

@@ -7,7 +7,7 @@ import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {z} from "zod"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {readStrictJson} from "../../../lib/strict-json-body.ts"
-import {assistantExactCount,assistantSample,hasAssistantEvidence,readAssistantDatabaseQuery,readOperationalSource,operationalArtistSample,operationalInventoryEvidence,withoutAmbiguousOperationalIdentities} from "../../../lib/administration/assistant-evidence.ts"
+import {assistantExactCount,assistantSample,hasAssistantEvidence,readAssistantDatabaseQuery,readOperationalSource,operationalArtistSample,operationalEventEvidence,operationalInventoryEvidence,withoutAmbiguousOperationalIdentities} from "../../../lib/administration/assistant-evidence.ts"
 import {operationalSalesFields,operationalRegisterFields,operationalSalesLimit,operationalRegisterLimit,
   operationalSalesSample,operationalRegisterSample,operationalSalesClassification} from '../../../lib/sales/operational-ai-sample.ts'
 import type {NativeTranslationAI} from "./native-push-translation.ts"
@@ -182,10 +182,11 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
   const backstageEvidence=withoutAmbiguousOperationalIdentities(inEvent(confirmedRows(backstage,backstageError)),row=>typeof row.artist_received==='boolean'?row.guestlist_entry_id:null)
   const inventoryEvidence=operationalInventoryEvidence(inEvent(confirmedRows(inventory,inventoryError)))
   const artistPresence=operationalArtistSample(artistsError?null:artists,backstageEvidence.rows,eventId)
+  const eventEvidence=operationalEventEvidence(confirmedRows(events,eventsError),eventId)
   const context={
     activeEventId:eventId||null,
     activeSection:parsed.data.contextKey||null,
-    events:confirmedRows(events,eventsError).filter(row=>!eventId||row.id===eventId),
+    events:eventEvidence.rows,
     operationalAlerts:inEvent(confirmedRows(alerts as Array<{event_id?:string}>|null,alertsError)).slice(0,50),
     openIncidents:inEvent(confirmedRows(incidents,incidentsError)),
     inventoryExceptions:inventoryEvidence.exceptions,
@@ -196,7 +197,7 @@ export async function nativeOperationalAdminAssistant(db:SupabaseClient,request:
     sales:salesSample,
     cashRegisters:registerSample,
     recovery:recoveryError?null:recovery,
-    unavailableSources:[['events',eventsError],['operationalAlerts',alertsError],['incidents',incidentsError],['inventory',inventoryError||inventoryEvidence.incomplete],['recovery',recoveryError],['guestlist',guestlistError||guestEvidence.incomplete],['artistPresence',artistPresence.metadata===null],['backstage',backstageError||backstageEvidence.incomplete],['sales',salesSample===null],['registers',registerSample===null]].filter(([,error])=>Boolean(error)).map(([name])=>name),
+    unavailableSources:[['events',eventsError||eventEvidence.incomplete],['operationalAlerts',alertsError],['incidents',incidentsError],['inventory',inventoryError||inventoryEvidence.incomplete],['recovery',recoveryError],['guestlist',guestlistError||guestEvidence.incomplete],['artistPresence',artistPresence.metadata===null],['backstage',backstageError||backstageEvidence.incomplete],['sales',salesSample===null],['registers',registerSample===null]].filter(([,error])=>Boolean(error)).map(([name])=>name),
     salesClassification:operationalSalesClassification,
     dataLimitations:'Operational records and sales are capped samples, not exhaustive totals. Artist presence uses a separate artist-only sample. A missing artist or backstage status in a sample does not establish absence. Do not claim complete revenue, cash balance, inventory, guestlist or incident counts from these samples. Never infer success when a query is unavailable.',
   }

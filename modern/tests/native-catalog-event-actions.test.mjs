@@ -760,3 +760,33 @@ test('template capture, apply and event copy do not start a copy for ambiguous s
   assert.equal(f.calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event').length,name.endsWith('#applyEventTemplate')?1:0)
  }
 })
+
+test('transient catalog access failures offer a localized retry and do not apply the draft before rechecking',async()=>{
+ const variants=[
+  ['nl',/niets opgeslagen/],['fr',/Rien n’a été enregistré/],
+  ['en',/Nothing was saved/],['de',/nichts gespeichert/],
+ ]
+ for(const [stage,index] of [
+  ['upt_is_approved',0],['upt_is_admin',0],['upt_current_profile',9],['upt_current_effective_role',9],
+ ])for(const [locale,copy] of variants){
+  const [name,fields,rpc]=cases[index],key=id(name),f=fixture()
+  const original=f.db.rpc
+  let available=false
+  f.db.rpc=async(action,args)=>{
+   const receipt=await original(action,args)
+   if(action!==stage||available)return receipt
+   return {...receipt,error:{code:'PGRST000',message:'Fixture temporary read outage'}}
+  }
+  const denied=await nativeCatalogActionResponse(post(key,fields,{locale}),f.db,key)
+  assert.equal(denied.status,503,stage)
+  const detail=await denied.json()
+  assert.equal(detail.code,'catalog_access_unavailable')
+  assert.match(detail.error,copy)
+  assert.equal(f.calls.filter(([action])=>action===stage).length,1)
+  assert.ok(!f.calls.some(([action])=>action===rpc||action==='workplace-lookup'))
+  available=true
+  const corrected=await nativeCatalogActionResponse(post(key,fields,{locale}),f.db,key)
+  assert.equal(corrected.status,200,stage)
+  assert.equal(f.calls.filter(([action])=>action===rpc).length,1)
+ }
+})

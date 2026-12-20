@@ -48,7 +48,7 @@ import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest} from '@/lib/c
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import {parseEmergencyForm} from '@/lib/events/emergency-form-fields'
 import { safeUploadName, validateUploadSecurity } from '@/lib/upload-security'
-import {archiveEventDocumentAndCleanup,confirmedDocumentWorkplace,confirmUploadedEventDocument,uploadEventDocumentOnce,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
+import {archiveEventDocumentAndCleanup,confirmedDocumentWorkplace,confirmUploadedEventDocument,eventDocumentUploadField,uploadEventDocumentOnce,type DocumentDb} from '@/lib/crew/event-document-write-confirmation'
 import {confirmWorkAttachment,confirmWorkInstructionCreation,editWorkWithAttachments,requireWorkAttachmentCapacity,WorkAttachmentUnconfirmed,type WorkAttachmentDb} from '@/lib/crew/work-attachment-confirmation'
 const uuid=z.string().uuid()
 const text=z.string().trim().min(1).max(200)
@@ -310,8 +310,8 @@ export async function setEventAvailability(fd:FormData){
 }
 export async function addEventMember(fd:FormData){
  const {s}=await adminClient()
- const eventId=uuid.parse(fd.get('event_id'))
- const userId=uuid.parse(fd.get('user_id'))
+ const eventId=uuid.parse(checklistFormText(fd,'event_id'))
+ const userId=uuid.parse(checklistFormText(fd,'user_id'))
  const [{data:p,error:profileError},{data:availability,error:availabilityError}]=await crewPreflight(signal=>Promise.all([
   requestQueryOnce(s.rpc('upt_admin_profiles').select('approved,role').eq('id',userId).single(),signal),
   requestQueryOnce(s.from('event_availability').select('response').eq('event_id',eventId).eq('user_id',userId).maybeSingle(),signal),
@@ -326,7 +326,7 @@ export async function addEventMember(fd:FormData){
 }
 export async function addAvailableEventMembers(fd:FormData){
  const {s}=await adminClient()
- const eventId=uuid.parse(fd.get('event_id'))
+ const eventId=uuid.parse(checklistFormText(fd,'event_id'))
  const userIds=[...new Set(fd.getAll('user_id').map(value=>uuid.parse(value)))]
  if(!userIds.length)throw new Error('Selecteer minstens één persoon.')
  const [{data:available,error:availabilityError},{data:approved,error:profileError}]=await crewPreflight(signal=>Promise.all([
@@ -1117,28 +1117,27 @@ export async function duplicateEvent(fd:FormData){
 export async function createEventDocument(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
- const fileValue=fd.get('document')
- if(!(fileValue instanceof File)||fileValue.size<=0)throw new Error('Kies een document.')
+ const fileValue=eventDocumentUploadField(fd)
  const validated=await validateUploadSecurity(fileValue)
  const ext=eventDocumentTypes.get(validated.mime)
  if(!ext)throw new Error('Gebruik alleen PDF, DOCX, PPTX, XLSX, TXT, CSV, JPG, PNG of WEBP.')
- const eventId=uuid.parse(fd.get('event_id'))
- const workplaceRaw=String(fd.get('workplace_id')||'').trim()
+ const eventId=uuid.parse(checklistFormText(fd,'event_id'))
+ const workplaceRaw=String(checklistFormText(fd,'workplace_id')||'').trim()
  const workplaceId=workplaceRaw?uuid.parse(workplaceRaw):undefined
  if(profile.role==='responsible_lead'&&!workplaceId)throw new Error('Verantwoordelijke documenten moeten aan een toegewezen werkplek gekoppeld zijn.')
  const storagePath=`${user.id}/document/${crypto.randomUUID()}.${ext}`
  const args={
   p_event:eventId,
   p_workplace:(workplaceId??null) as unknown as string,
-  p_kind:z.enum(['briefing','safety','map','procedure','permit','technical','crew']).parse(fd.get('kind')),
-  p_audience:z.enum(['employee','responsible','admin']).parse(fd.get('audience')),
-  p_title:text.parse(fd.get('title')),
-  p_description:eventDocumentDescriptionPreview(String(fd.get('description')||'').trim()),
+  p_kind:z.enum(['briefing','safety','map','procedure','permit','technical','crew']).parse(checklistFormText(fd,'kind')),
+  p_audience:z.enum(['employee','responsible','admin']).parse(checklistFormText(fd,'audience')),
+  p_title:text.parse(checklistFormText(fd,'title')),
+  p_description:eventDocumentDescriptionPreview(String(checklistFormText(fd,'description')||'').trim()),
   p_storage_path:storagePath,
   p_file_name:safeUploadName(fileValue.name),
   p_mime_type:fileValue.type,
   p_file_size_bytes:fileValue.size,
-  p_offline_critical:fd.get('offline_critical')==='on',
+  p_offline_critical:checklistFormCheckbox(fd,'offline_critical'),
  }
  await uploadEventDocumentOnce(storagePath,()=>s.storage.from('work-media').upload(storagePath,fileValue,{contentType:fileValue.type,upsert:false}))
  await confirmUploadedEventDocument(s as unknown as DocumentDb,user.id,args,signal=>s.rpc('upt_create_event_document',args).retry(false).abortSignal(signal))
@@ -1146,10 +1145,10 @@ export async function createEventDocument(fd:FormData){
 }
 export async function createInventoryTextEntry(fd:FormData){
  const {s,user}=await adminClient()
- const eventId=uuid.parse(fd.get('event_id'))
- const workplaceId=uuid.parse(fd.get('workplace_id'))
- const title=text.parse(fd.get('title'))
- const content=z.string().trim().min(1).max(12000).parse(fd.get('content'))
+ const eventId=uuid.parse(checklistFormText(fd,'event_id'))
+ const workplaceId=uuid.parse(checklistFormText(fd,'workplace_id'))
+ const title=text.parse(checklistFormText(fd,'title'))
+ const content=z.string().trim().min(1).max(12000).parse(checklistFormText(fd,'content'))
  if(!await confirmedDocumentWorkplace(eventId,signal=>s.from('workplaces').select('event_id,is_active').eq('id',workplaceId)
   .retry(false).abortSignal(signal).single()))throw new Error('Werkplek niet gevonden.')
  const storagePath=`${user.id}/document/${crypto.randomUUID()}.txt`
@@ -1174,10 +1173,10 @@ export async function createInventoryTextEntry(fd:FormData){
 
 export async function createPriceListTextEntry(fd:FormData){
  const {s,user}=await adminClient()
- const eventId=uuid.parse(fd.get('event_id'))
- const workplaceId=uuid.parse(fd.get('workplace_id'))
- const workplaceName=z.string().trim().min(1).max(200).parse(fd.get('workplace_name'))
- const content=z.string().trim().min(1).max(12000).parse(fd.get('price_list_text'))
+ const eventId=uuid.parse(checklistFormText(fd,'event_id'))
+ const workplaceId=uuid.parse(checklistFormText(fd,'workplace_id'))
+ const workplaceName=z.string().trim().min(1).max(200).parse(checklistFormText(fd,'workplace_name'))
+ const content=z.string().trim().min(1).max(12000).parse(checklistFormText(fd,'price_list_text'))
  if(!await confirmedDocumentWorkplace(eventId,signal=>s.from('workplaces').select('event_id,is_active').eq('id',workplaceId)
   .retry(false).abortSignal(signal).single()))throw new Error('Werkplek niet gevonden.')
  const storagePath=`${user.id}/document/${crypto.randomUUID()}.txt`
@@ -1195,7 +1194,7 @@ export async function createPriceListTextEntry(fd:FormData){
 }
 
 export async function createPriceListDocument(fd:FormData){
- const workplaceName=z.string().trim().min(1).max(200).parse(fd.get('workplace_name'))
+ const workplaceName=z.string().trim().min(1).max(200).parse(checklistFormText(fd,'workplace_name'))
  fd.set('kind','technical')
  fd.set('audience','employee')
  fd.set('title',priceListDocumentTitle(workplaceName))
@@ -1207,7 +1206,7 @@ export async function createPriceListDocument(fd:FormData){
 export async function archiveEventDocument(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const document=uuid.parse(fd.get('document_id'))
+ const document=uuid.parse(checklistFormText(fd,'document_id'))
  await archiveEventDocumentAndCleanup(()=>s.rpc('upt_archive_event_document',{p_document:document}),
   path=>s.storage.from('work-media').remove([path]))
  await revalidatePath('/events');await revalidatePath('/inventory');await revalidatePath('/portals/administration/modules/documents')

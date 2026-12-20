@@ -42,6 +42,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
   }
   let modelAnswer='local fixture only',rejectModel=false,failedSource=null,failedWithRows=false,crowdedGuestlist=false,manyArtists=false,ignoreSourceScope=false,unconfirmedSource=null,extraArtist=null,extraBackstage=null,ignoreArtistScope=false
   const calls=[]
+  let eventsOverride
   let adminReceipt={data:true,error:null}
   let modelBinding=undefined
   const ai={run:async(_model,input)=>{posted=JSON.parse(input.messages[1].content);if(rejectModel)throw Error('local provider failure');return {response:modelAnswer}}}
@@ -56,7 +57,7 @@ test('Admin AI scopes operations and validates legacy financial samples before m
       const selling=table==='sales_transactions',register=table==='sales_registers'
       const error=failedSource===table||(failedSource==='artist-only'&&entryType==='artist')||(selling&&saleError)||(register&&registerError)
       const scopedSource=contextRows[table]
-      const fixture=manyArtists&&table==='event_guestlist_entries'?Array.from({length:101},(_,i)=>({...selectedArtist,id:'artist-'+i})):crowdedGuestlist&&table==='event_guestlist_entries'?[...Array.from({length:500},(_,i)=>({id:'guest-'+i,event_id:current,name:'Regular guest',entry_type:'guest',spots_total:1,spots_checked_in:0})),selectedArtist]:selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
+      const fixture=table==='events'&&eventsOverride?[...eventsOverride]:manyArtists&&table==='event_guestlist_entries'?Array.from({length:101},(_,i)=>({...selectedArtist,id:'artist-'+i})):crowdedGuestlist&&table==='event_guestlist_entries'?[...Array.from({length:500},(_,i)=>({id:'guest-'+i,event_id:current,name:'Regular guest',entry_type:'guest',spots_total:1,spots_checked_in:0})),selectedArtist]:selling?[...other,...sales]:register?[...otherRegisters,...rows]:scopedSource?
        [...Array.from({length:scopedSource[0]},(_,i)=>({
         id:table==='events'?newer+'-'+i:'unrelated-'+i,event_id:newer,
         ...(table==='artist_backstage_checklists'?{guestlist_entry_id:'unrelated-'+i,artist_received:false}:{}),
@@ -91,6 +92,22 @@ test('Admin AI scopes operations and validates legacy financial samples before m
    return posted.context
   }
   try{
+   const confirmedOther={id:newer,name:'Confirmed other event'}
+   for(const locale of ['nl','en','fr','de']){
+    eventsOverride=[selectedEvent,{...selectedEvent,name:'Obsolete event title'},confirmedOther]
+    const scopedReceipt=await read(locale)
+    assert.deepEqual(scopedReceipt.events,[])
+    assert.ok(scopedReceipt.unavailableSources.includes('events'))
+    assert.deepEqual(scopedReceipt.openIncidents,[selectedIncident])
+    const overview=await read(locale,false)
+    assert.deepEqual(overview.events,[confirmedOther])
+    assert.ok(overview.unavailableSources.includes('events'))
+    eventsOverride=[selectedEvent,confirmedOther]
+    const refreshed=await read(locale)
+    assert.deepEqual(refreshed.events,[selectedEvent])
+    assert.ok(!refreshed.unavailableSources.includes('events'))
+   }
+   eventsOverride=undefined
    if(runtime==='Next'){
     adminReceipt={data:'true',error:null}
     await read('nl',true,403)

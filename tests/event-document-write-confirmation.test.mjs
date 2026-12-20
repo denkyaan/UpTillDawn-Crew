@@ -471,3 +471,41 @@ test('Original and native briefing edits stop a seventh ordinary attachment befo
   assert.equal(f.uploads.size,0)
  }
 })
+
+test('both event-document runtimes require one explicit selection before uploading or archiving',async()=>{
+ const actions=await loadHandlers()
+ const replacement={
+  event_id:foreign,workplace_id:foreign,title:'Updated title',workplace_name:'Updated desk',
+  kind:'crew',audience:'admin',description:'Updated instructions',offline_critical:'off',
+  document:new File(['Second attachment'],'second.txt',{type:'text/plain'}),
+  content:'Other inventory line',price_list_text:'Other price list',document_id:foreign,
+ }
+ for(const [name,keys] of [
+  ['createEventDocument',['event_id','workplace_id','title','kind','audience','description','offline_critical','document']],
+  ['createPriceListDocument',['event_id','workplace_id','workplace_name','document']],
+  ['createInventoryTextEntry',['event_id','workplace_id','title','content']],
+  ['createPriceListTextEntry',['event_id','workplace_id','workplace_name','price_list_text']],
+  ['archiveEventDocument',['document_id']],
+ ])for(const key of keys){
+  const form=fields(name)
+  if(name==='archiveEventDocument')form.set('document_id',receipt)
+  if(key==='description')form.set(key,'Initial instructions')
+  if(key==='offline_critical')form.set(key,'on')
+  form.append(key,replacement[key])
+  const mode=name==='archiveEventDocument'?'archive-ok':'ok'
+  const native=fixture(mode)
+  const [req,id]=request(name,form)
+  const nativeHandler=name==='archiveEventDocument'?'nativeArchive':name.endsWith('Document')?'nativeFile':'nativeText'
+  assert.equal((await actions[nativeHandler](req,native.db,id)).status,422,name+' '+key)
+  assert.deepEqual(native.calls,[],name+' '+key)
+  assert.equal(native.uploads.size,0)
+
+  const original=fixture(mode)
+  globalThis.__documentFixtureClient=original.db
+  try{
+   await assert.rejects(actions[name](form),/Opslaan mislukt|Kies een document/,name+' '+key)
+   assert.deepEqual(original.calls,[],name+' '+key)
+   assert.equal(original.uploads.size,0)
+  }finally{delete globalThis.__documentFixtureClient}
+ }
+})

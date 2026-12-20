@@ -40,13 +40,24 @@ test('signed integration status refuses incomplete snapshots without showing fal
  r=await run()
  assert.deepEqual((await r.json()).configured,[])
  for(const invalid of [[rows[0],null],[rows[0],rows[0]],[rows[0],{...rows[1],updated_at:'unknown'}],
-  [{provider:'unexpected',updated_at:timestamp}],[{provider:'banking'}],null]){
+  [{provider:'unexpected',updated_at:timestamp}],[{provider:'banking'}],null,
+  [null], ['settings'], [[rows[0]]], [...rows,rows[0]],
+  [{...rows[0],updated_at:'2026-02-29T09:49:00.000Z'}],
+  [{...rows[0],updated_at:'2026-04-31T09:49:00+02:00'}],
+  [{...rows[0],updated_at:'2026-12-17T09:49:00'}],
+  [{...rows[0],updated_at:'2026-12-17T24:00:00Z'}],
+  [{...rows[0],updated_at:'2026-12-17T09:49:00.123456789Z'}],
+ ]){
   configuration=invalid
   r=await run()
   assert.equal(r.status,503)
   assert.deepEqual(await r.json(),{error:'integration_status_unavailable'})
   assert.equal(r.headers.get('cache-control'),'private, no-store')
  }
+ configuration=[{...rows[0],updated_at:'2028-02-29T09:49:00.123456+01:00'}]
+ r=await run()
+ assert.equal(r.status,200)
+ assert.deepEqual((await r.json()).configured,[{provider:'banking',updatedAt:'2028-02-29T09:49:00.123456+01:00'}])
  configuration=rows
  listFails=true
  r=await run()

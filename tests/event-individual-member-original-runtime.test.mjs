@@ -115,3 +115,21 @@ test('individual participation never refreshes after an empty, unrelated or ambi
   assert.deepEqual(f.effects,[])
  }
 })
+
+test('Original enrollment waits for exactly one event and one person before looking up availability',async t=>{
+ const f=fixture(t)
+ for(const [key,value] of [
+  ['event_id',actor],['event_id',event],['event_id',''],['event_id',new File(['event'],'selection.txt')],
+  ['user_id',actor],['user_id',member],['user_id',''],['user_id',new File(['person'],'selection.txt')],
+ ]){
+  f.fd.append(key,value)
+  await assert.rejects(addEventMember(f.fd))
+  assert.deepEqual(f.reads,[])
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.effects,[])
+  f.fd.set(key,key==='event_id'?event:member)
+ }
+ await addEventMember(f.fd)
+ assert.equal(f.writes.length,1)
+ assert.equal(f.writes[0][0].user_id,member)
+})

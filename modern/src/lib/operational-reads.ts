@@ -1,3 +1,4 @@
+import {confirmedProfileCompletion} from "../shared/profile-completion.ts"
 import {supabase} from "./supabase"
 
 // Data API requests carry the signed user's JWT. Supabase RLS determines row
@@ -55,11 +56,10 @@ export async function ownProfile(uid:string,signal:AbortSignal):Promise<Profile|
   db.rpc("upt_current_profile_completion").abortSignal(signal),
  ])
  if(detailsError||completionError)throw new Error("profile_unavailable")
- if(!Array.isArray(details)||details.length!==1||details[0]?.id!==uid||
-   !Array.isArray(completion)||completion.length!==1||
-   typeof completion[0]?.completed!=="boolean")
+ const state=confirmedProfileCompletion(completion)
+ if(!Array.isArray(details)||details.length!==1||details[0]?.id!==uid||!state)
   throw new Error("profile_identity_unavailable")
- return {...details[0],app_profile_completed:completion[0].completed} as Profile
+ return {...details[0],app_profile_completed:state.completed} as Profile
 }
 export async function ownNotifications(uid:string,signal:AbortSignal):Promise<Notification[]>{
  const {data,error}=await supabase().from("crew_notifications").select("id,title,body,kind,read_at,created_at,link")

@@ -68,8 +68,8 @@ function eventAvailability<T>(load:(signal:AbortSignal)=>PromiseLike<T>,parent:A
  return withRequestDeadline(3500,load,parent).catch(()=>{throw new EventAvailabilityUnavailable()})
 }
 async function addMember(fd:FormData,db:any,bulk:boolean,parent:AbortSignal){
- const event=uuid(fd.get("event_id"))
- const ids=[...new Set((bulk?fd.getAll("user_id"):[fd.get("user_id")]).map(uuid))]
+ const event=uuid(checklistFormText(fd,"event_id"))
+ const ids=[...new Set((bulk?fd.getAll("user_id"):[checklistFormText(fd,"user_id")]).map(uuid))]
  if(!ids.length)throw Error("No staff selected")
  if(!bulk){
   const target=ids[0]

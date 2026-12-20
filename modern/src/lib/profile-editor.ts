@@ -1,4 +1,5 @@
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {confirmedProfileCompletion} from "../shared/profile-completion.ts"
 import {supabase} from "./supabase"
 import {verifyOwnSession,MIGRATION_WRITES_ENABLED} from "./operational-writes"
 import {validateProfileInput,validPhotoSignature,type ProfileInput} from "../shared/profile-validation"
@@ -108,8 +109,8 @@ export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:
   }
   const {data:completion,error:completionError}=await withRequestDeadline(5000,signal=>
    db.rpc("upt_current_profile_completion").retry(false).abortSignal(signal))
-  const state=Array.isArray(completion)&&completion.length===1?completion[0]:null
-  if(completionError!==null||!state||typeof state.required!=="boolean"||typeof state.completed!=="boolean"||(!state.required&&!state.completed))
+  const state=confirmedProfileCompletion(completion)
+  if(completionError!==null||!state)
    throw new Error("profile_completion_unavailable")
   if(state.required&&!state.completed){
    const {data:ok,error:markError}=await withRequestDeadline(5000,signal=>

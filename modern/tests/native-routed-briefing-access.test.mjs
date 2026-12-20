@@ -87,3 +87,35 @@ test('Main briefing preview ignores an empty Office image placeholder without hi
  }
  assert.deepEqual(calls,Array(16).fill('admin'))
 })
+
+test('Worker extracts the same Office image types and applies the five-picture preview limit',async t=>{
+ const route='/api/briefing-extract-media'
+ const fixtures=new URL('./fixtures/',import.meta.url)
+ const variants=[
+  ['briefing-six-images.docx','wordprocessingml.document',[
+   ['image1.jpg','image/jpeg',632],['image2.png','image/png',79],['image3.jpg','image/jpeg',632],
+   ['image4.png','image/png',79],['image5.jpg','image/jpeg',633],
+  ]],
+  ['briefing-one-slide.pptx','presentationml.presentation',[['image1.jpg','image/jpeg',632]]],
+  ['briefing-ordinary-photo.xlsx','spreadsheetml.sheet',[['sc_ne.png','image/png',68]]],
+  ['briefing-ordinary-logo.xlsx','spreadsheetml.sheet',[]],
+ ]
+ const calls=fixture(t,Array(variants.length*2).fill('admin'))
+ for(const [name,type,expected] of variants){
+  const form=new FormData()
+  form.set('file',new File([await readFile(new URL(name,fixtures))],name,{
+   type:'application/vnd.openxmlformats-officedocument.'+type,
+  }))
+  const response=await app.request(new Request(MAIN_ORIGIN+route,{method:'POST',
+   headers:{Cookie:signed,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body:form}),{},env)
+  assert.equal(response.status,200,name)
+  const {images}=await response.json()
+  assert.deepEqual(images.map(image=>{
+   const imageBytes=Buffer.from(image.base64,'base64')
+   assert.equal(imageBytes.subarray(0,image.mimeType==='image/jpeg'?3:8).toString('hex'),
+    image.mimeType==='image/jpeg'?'ffd8ff':'89504e470d0a1a0a',name)
+   return [image.name,image.mimeType,imageBytes.length]
+  }),expected,name)
+ }
+ assert.deepEqual(calls,Array(variants.length*2).fill('admin'))
+})

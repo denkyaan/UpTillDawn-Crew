@@ -68,15 +68,8 @@ export async function readOperationalSource<T>(
  return valid?result:unavailableResult
 }
 
-/** A repeated event/row identity is not evidence that either observation is current. */
-export function withoutAmbiguousOperationalIdentities<T extends {event_id?:unknown}>(
- rows:readonly T[],identity:(row:T)=>unknown,
-){
- const keyOf=(row:T)=>{
-  const id=identity(row)
-  return typeof row.event_id==='string'&&row.event_id&&typeof id==='string'&&id
-   ?JSON.stringify([row.event_id,id]):null
- }
+/** A repeated identity is not evidence that either observation is current. */
+function withoutAmbiguousObservations<T>(rows:readonly T[],keyOf:(row:T)=>string|null){
  const seen=new Set<string>(),duplicates=new Set<string>()
  let missingIdentity=false
  for(const row of rows){
@@ -89,6 +82,20 @@ export function withoutAmbiguousOperationalIdentities<T extends {event_id?:unkno
  return {rows:incomplete?rows.filter(row=>{const key=keyOf(row);return key!==null&&!duplicates.has(key)}):rows,incomplete}
 }
 
+export function operationalEventEvidence<T extends {id?:unknown}>(rows:readonly T[],eventId?:string){
+ const inScope=eventId?rows.filter(row=>typeof row.id!=='string'||!row.id.trim()||row.id.toLowerCase()===eventId):rows
+ return withoutAmbiguousObservations(inScope,row=>typeof row.id==='string'&&row.id.trim()?row.id.toLowerCase():null)
+}
+
+export function withoutAmbiguousOperationalIdentities<T extends {event_id?:unknown}>(
+ rows:readonly T[],identity:(row:T)=>unknown,
+){
+ return withoutAmbiguousObservations(rows,row=>{
+  const id=identity(row)
+  return typeof row.event_id==='string'&&row.event_id&&typeof id==='string'&&id
+   ?JSON.stringify([row.event_id,id]):null
+ })
+}
 
 const artistSampleLimit=100
 type CandidateArtist={id?:unknown,event_id?:unknown,name?:unknown,entry_type?:unknown,spots_total?:unknown,spots_checked_in?:unknown}

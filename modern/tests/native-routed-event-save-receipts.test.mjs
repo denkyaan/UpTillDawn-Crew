@@ -1239,6 +1239,13 @@ test('Main manual Driver booking confirms the exact trip and keeps uncertain tra
   ['confirmed',200,{}],['confirmed lower boundary',200,{manual_travel_minutes:'1',manual_route_km:'0.01'}],
   ['confirmed upper boundary',200,{direction:'dropoff',guestlist_entry_id:other,manual_travel_minutes:'1440',manual_route_km:'2000'}],
   ['recovered exact',200,{}],['different route recovered',409,{}],['creation unconfirmed',409,{}],
+  ['creation rejected',422,{}],['details rejected exact removal',422,{}],['details rejected removal not found',409,{}],
+  ['details rejected other task removal',409,{}],['details rejected removal unavailable',409,{}],
+  ['recovered no row',409,{}],['recovered wrong time',409,{}],['recovered invalid response',409,{}],
+  ['recovered unavailable',409,{}],['confirmed winter',200,{scheduled_at:'2035-01-10T20:30'}],
+  ['invalid calendar spring clock gap',422,{scheduled_at:'2035-03-25T02:30'}],
+  ['invalid calendar autumn repeated hour',422,{scheduled_at:'2035-10-28T02:30'}],
+  ['invalid calendar empty',422,{scheduled_at:''}],['invalid calendar spaced',422,{scheduled_at:' 2035-09-10T20:30 '}],
   ['shift unavailable',503,{}],['missing shift',422,{}],['wrong shift',422,{}],['cancelled shift',422,{}],
   ['not a driver shift',422,{}],['missing event',422,{}],['online lacks event location',200,{use_online_route:'on'}],
   ['decimal time',422,{manual_travel_minutes:'40.5'}],['excess duration',422,{manual_travel_minutes:'1441'}],
@@ -1250,7 +1257,7 @@ test('Main manual Driver booking confirms the exact trip and keeps uncertain tra
  ]){
   const values={...fields,...patch},reads=[],writes=[]
   const minutes=Number(values.manual_travel_minutes),km=Number(values.manual_route_km)
-  const scheduled='2035-09-10T18:30:00.000Z'
+  const scheduled=mode==='confirmed winter'?'2035-01-10T19:30:00.000Z':'2035-09-10T18:30:00.000Z'
   const notify=new Date(Date.parse(scheduled)-(minutes+15)*60000).toISOString()
   globalThis.fetch=async (input,init)=>{
    const req=new Request(input,init),url=new URL(req.url)
@@ -1275,9 +1282,21 @@ test('Main manual Driver booking confirms the exact trip and keeps uncertain tra
     }
     assert.equal(name,'driver_task_details')
     assert.equal(url.searchParams.get('task_id'),'eq.'+trip)
+    if(mode==='recovered no row')return Response.json([])
+    if(mode==='recovered unavailable')return Response.json({code:'57014'},{status:400})
+    if(mode==='recovered invalid response')return Response.json([null])
     return Response.json([{task_id:trip,direction:values.direction,guestlist_entry_id:values.guestlist_entry_id??null,
-     scheduled_at:'2035-09-10T20:30:00+02:00',notify_at:notify,
+     scheduled_at:mode==='recovered wrong time'?'2035-09-10T20:31:00+02:00':'2035-09-10T20:30:00+02:00',notify_at:notify,
      estimated_drive_minutes:minutes,expected_km:String(mode==='different route recovered'?km+1:km)}])
+   }
+   if(req.method==='DELETE'){
+    writes.push(name)
+    assert.equal(name,'tasks')
+    assert.equal(url.searchParams.get('id'),'eq.'+trip)
+    assert.equal(url.searchParams.get('select'),'id')
+    if(mode==='details rejected removal unavailable')return Response.json({code:'57014'},{status:400})
+    if(mode==='details rejected removal not found')return Response.json(null)
+    return Response.json({id:mode==='details rejected other task removal'?other:trip})
    }
    assert.equal(req.method,'POST')
    const payload=await req.json()
@@ -1286,12 +1305,14 @@ test('Main manual Driver booking confirms the exact trip and keeps uncertain tra
     assert.deepEqual({...payload,p_description:undefined},{p_event:event,p_workplace:workplace,p_user:other,
      p_title:(values.direction==='pickup'?'Ophalen':'Afzetten')+' · Fixture artist',p_description:undefined})
     assert.match(payload.p_description,/^0000 · Fixture venue · /)
+    if(mode==='creation rejected')return Response.json({code:'23514'},{status:400})
     return Response.json(mode==='creation unconfirmed'?null:trip)
    }
    assert.equal(name,'upt_set_driver_task_details')
    assert.deepEqual(payload,{p_task:trip,p_direction:values.direction,p_passenger_name:'Fixture artist',p_passenger_phone:'0000',
     p_address:'Fixture venue',p_scheduled_at:scheduled,p_estimated_drive_minutes:minutes,p_notify_at:notify,
     p_expected_km:km,p_guestlist_entry:values.guestlist_entry_id??null})
+   if(mode.startsWith('details rejected'))return Response.json({code:'23514'},{status:400})
    return Response.json(mode.includes('recovered')?{unconfirmed:true}:null)
   }
   const fd=new FormData(),body=new FormData()
@@ -1308,8 +1329,9 @@ test('Main manual Driver booking confirms the exact trip and keeps uncertain tra
   assert.equal(response.status,status,label)
   assert.equal(result.redirect,undefined)
   assert.equal(result.refresh===true,status===200&&mode!=='online lacks event location',label)
-  assert.deepEqual(reads,mode==='invalid calendar'||ambiguousField?[]:['shifts',...(mode.includes('recovered')?['driver_task_details']:[])],label)
-  assert.deepEqual(writes,mode==='creation unconfirmed'?['upt_create_assigned_task']:
+  assert.deepEqual(reads,mode.startsWith('invalid calendar')||ambiguousField?[]:['shifts',...(mode.includes('recovered')?['driver_task_details']:[])],label)
+  assert.deepEqual(writes,mode.startsWith('creation ')?['upt_create_assigned_task']:
+   mode.startsWith('details rejected')?['upt_create_assigned_task','upt_set_driver_task_details','tasks']:
    mode.startsWith('confirmed')||mode.includes('recovered')?['upt_create_assigned_task','upt_set_driver_task_details']:[],label)
   if(mode==='online lacks event location')assert.deepEqual(decode(result.value,new FormData()),{code:'driver_route_unavailable'})
   if(status===409)assert.equal(result.code,'driver_trip_unconfirmed',label)
@@ -1593,6 +1615,170 @@ test('Main event Promotion task assignment, classification and removal keep the 
     remove?['task_assignments',...(mode==='scope moved'?[]:['tasks'])]:[]
    assert.deepEqual(reads.sort(),expectedReads.sort(),label)
    if(status===409)assert.equal(result.code,remove?'task_removal_unconfirmed':'task_save_unconfirmed',label)
+  }
+ }
+})
+
+test('Main artist communication preserves the saved note independently of reminder cleanup and keeps its workspace',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const action='app/(app)/portals/administration/modules/artists/[id]/page.tsx#recordCommunication'
+ const reminder='2037-01-02T18:45:00+01:00'
+ for(const scoped of [false,true]){
+  const fields={id:workplace,kind:'follow_up',details:' Fictieve afspraak voor opbouw ',...(scoped?{admin_artist_event:event}:{})}
+  for(const [mode,edits] of [
+   ['confirmed follow-up',{}],['confirmed follow-up',{bookingStatus:'negotiating'}],
+   ['no follow-up',{kind:'email_sent'}],['no follow-up',{kind:'reply_received'}],
+   ['no follow-up',{bookingStatus:'confirmed'}],['no follow-up',{noReminder:true}],
+   ['unconfirmed clear',{clear:'missing'}],['unconfirmed clear',{clear:'wrong'}],
+   ['unconfirmed clear',{clear:'still scheduled'}],['unconfirmed clear',{clear:'timeout'}],
+   ['unconfirmed insert',{write:'missing'}],['unconfirmed insert',{write:'wrong'}],
+   ['unconfirmed insert',{write:'timeout'}],['rejected insert',{write:'rejected'}],
+   ['invalid read',{read:'missing'}],['invalid read',{read:'wrong'}],['invalid read',{read:'timeout'}],
+   ...(scoped?[['invalid read',{read:'wrong event'}]]:[]),
+   ['invalid form',{kind:'telephone'}],['invalid form',{details:'aa'}],['invalid form',{details:'n'.repeat(1501)}],
+   ...Object.keys(fields).map(field=>['invalid form',{duplicate:field}]),
+  ]){
+   const label=mode+' '+JSON.stringify(edits)+' '+scoped, ops=[]
+   let noteId
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([{id:actor,role:'admin',effective_role:'admin',
+     approved:true,account_blocked:false,is_owner:false}])
+    if(name==='upt_is_admin')return Response.json(true)
+    ops.push(req.method+' '+name)
+    if(name==='admin_artist_bookings'){
+     assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+     assert.equal(url.searchParams.get('event_id'),scoped?'eq.'+event:null)
+     if(req.method==='GET'){
+      if(edits.read==='timeout')return Response.json({code:'57014'},{status:400})
+      return Response.json(edits.read==='missing'?[]:[{id:edits.read==='wrong'?other:workplace,
+       event_id:edits.read==='wrong event'?other:event,status:edits.bookingStatus??'enquiry',follow_up_at:edits.noReminder?null:reminder}])
+     }
+     assert.equal(req.method,'PATCH')
+     assert.equal(url.searchParams.get('follow_up_at'),'eq.'+reminder)
+     assert.equal(url.searchParams.get('status'),'in.(enquiry,negotiating)')
+     assert.equal(url.searchParams.get('select'),'id,follow_up_at')
+     const changes=await req.json()
+     assert.equal(changes.follow_up_at,null)
+     assert.ok(!Number.isNaN(Date.parse(changes.updated_at)))
+     if(edits.clear==='timeout')return Response.json({code:'57014'},{status:400})
+     return Response.json(edits.clear==='missing'?null:{id:edits.clear==='wrong'?other:workplace,
+      follow_up_at:edits.clear==='still scheduled'?reminder:null})
+    }
+    assert.equal(name,'admin_artist_booking_communications')
+    assert.equal(req.method,'POST')
+    assert.equal(url.searchParams.get('select'),'id')
+    const note=await req.json()
+    noteId=note.id
+    assert.match(noteId,/^[a-f0-9-]{36}$/)
+    assert.deepEqual(note,{id:noteId,booking_id:workplace,kind:edits.kind??fields.kind,details:fields.details.trim()})
+    if(edits.write==='timeout'||edits.write==='rejected')
+     return Response.json({code:edits.write==='timeout'?'57014':'23514'},{status:400})
+    return Response.json(edits.write==='missing'?null:{id:edits.write==='wrong'?other:noteId})
+   }
+   const fd=new FormData(),body=new FormData()
+   for(const [k,v] of Object.entries(fields))fd.set(k,edits[k]??v)
+   if(edits.duplicate)fd.append(edits.duplicate,other)
+   body.set('_id',action);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':action},body}),{},env)
+   const result=await res.json(),desc=label+' '+JSON.stringify(result)
+   const saved=!mode.startsWith('invalid')&&!edits.write
+   const cleared=saved&&mode!=='no follow-up'
+   const returnTo=scoped?'/events/'+event+'/command?artists=booking&booking='+workplace+'&':
+    '/portals/administration/modules/artists/'+workplace+'?'
+   assert.equal(res.status,saved?200:mode==='unconfirmed insert'?409:422,desc)
+   assert.equal(result.redirect,saved?returnTo+'communicationSaved='+noteId+(edits.clear?'&reminderUnconfirmed=1':''):undefined,desc)
+   assert.deepEqual(ops,[
+    ...(mode==='invalid form'?[]:['GET admin_artist_bookings']),
+    ...(mode.startsWith('invalid')?[]:['POST admin_artist_booking_communications']),
+    ...(cleared?['PATCH admin_artist_bookings']:[]),
+   ],desc)
+  }
+ }
+})
+
+test('Main event enrollment validates all selected crew before one exact membership write',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const bulk of [false,true]){
+  const action='lib/actions/uptilldawn.ts#'+(bulk?'addAvailableEventMembers':'addEventMember')
+  const people=bulk?[other,workplace]:[other]
+  const profiles=people.map((id,i)=>({id,approved:true,role:i===0?'staff':'responsible_lead'}))
+  const rows=people.map((user_id,i)=>({event_id:event,user_id,event_role:i===0?'employee':'responsible_lead'}))
+  for(const [mode,status] of [
+   ['exact',200],['changed event control',422],...(!bulk?[['changed employee control',422]]:[['same member twice',200]]),
+   ['wrong event receipt',409],['wrong role receipt',409],['missing row receipt',409],['duplicate row receipt',409],
+   ['write rejected',422],['write unavailable',409],['profile unavailable',503],['availability unavailable',503],
+   ['staff not approved',422],['staff withdrawn',422],['corrected availability',200],
+  ]){
+   const reads=[],writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([{id:actor,role:'admin',effective_role:'admin',
+     approved:true,account_blocked:false,is_owner:false}])
+    if(name==='upt_is_admin')return Response.json(true)
+    if(name==='upt_admin_profiles'){
+     reads.push(name)
+     assert.equal(req.method,'POST')
+     if(mode==='profile unavailable')return Response.json({code:'57014'},{status:400})
+     if(bulk){
+      assert.equal(url.searchParams.get('id'),'in.('+people.join(',')+')')
+      assert.equal(url.searchParams.get('approved'),'eq.true')
+      return Response.json(mode==='staff not approved'?profiles.slice(0,-1):profiles)
+     }
+     assert.equal(url.searchParams.get('id'),'eq.'+other)
+     return Response.json({...profiles[0],approved:mode!=='staff not approved'})
+    }
+    if(name==='event_availability'){
+     reads.push(name)
+     assert.equal(req.method,'GET')
+     assert.equal(url.searchParams.get('event_id'),'eq.'+event)
+     if(mode==='availability unavailable')return Response.json({code:'57014'},{status:400})
+     if(bulk){
+      assert.equal(url.searchParams.get('user_id'),'in.('+people.join(',')+')')
+      assert.equal(url.searchParams.get('response'),'eq.can')
+      return Response.json((mode==='staff withdrawn'?people.slice(0,-1):people).map(user_id=>({user_id})))
+     }
+     assert.equal(url.searchParams.get('user_id'),'eq.'+other)
+     return Response.json([{response:mode==='staff withdrawn'?'cannot':'can'}])
+    }
+    assert.equal(name,'event_members')
+    assert.equal(req.method,'POST')
+    assert.equal(url.searchParams.get('on_conflict'),'event_id,user_id')
+    assert.equal(url.searchParams.get('select'),'event_id,user_id,event_role')
+    writes.push(await req.json())
+    if(mode==='write unavailable'||mode==='write rejected')return Response.json({code:mode==='write unavailable'?'57014':'23514'},{status:400})
+    if(mode==='missing row receipt')return Response.json(rows.slice(0,-1))
+    if(mode==='duplicate row receipt')return Response.json([...rows,rows[0]])
+    if(mode==='wrong event receipt')return Response.json(rows.map(r=>({...r,event_id:key(33)})))
+    if(mode==='wrong role receipt')return Response.json(rows.map(r=>({...r,event_role:'admin'})))
+    return Response.json([...rows].reverse())
+   }
+   const fd=new FormData(),body=new FormData()
+   fd.set('event_id',event)
+   for(const person of people)fd.append('user_id',person)
+   if(mode==='changed event control')fd.append('event_id',key(33))
+   if(mode==='changed employee control')fd.append('user_id',key(34))
+   if(mode==='same member twice')fd.append('user_id',other)
+   body.set('_id',action);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':action},body}),{},env)
+   const result=await res.json(),label=mode+' bulk '+bulk+' '+JSON.stringify(result)
+   assert.equal(res.status,status,label)
+   assert.equal(result.redirect,undefined,label)
+   assert.equal(result.refresh===true,status===200,label)
+   assert.deepEqual(reads.sort(),mode.startsWith('changed')?[]:['event_availability','upt_admin_profiles'],label)
+   assert.deepEqual(writes,status===200||status===409||mode==='write rejected'?[bulk?rows:rows[0]]:[],label)
   }
  }
 })

@@ -6,6 +6,8 @@ import { redirect } from 'next/navigation'
 import OperationsClient from './operations-client'
 import {operationsDestination,type OperationsWorkspaceKind} from '@/lib/operations/workspace-navigation'
 import {pendingShiftReviewPair} from '@/lib/operations/pending-shift-review'
+import {observeHandoverCandidates,observeHandoverInventory,observeShiftHandovers} from '@/lib/operations/handover-observation'
+import {observeActiveDriverRide,observeDriverAssignments,observeDriverTasks,observeEndedDriverRides} from '@/lib/operations/driver-observation'
 import {confirmedEarlyStartReviews} from '@/lib/operations/early-start-review-list'
 import {findScheduledActiveShift,isExactActiveShift,isOpenWorkSessionReceipt} from '@/lib/operations/active-shift-receipt'
 import {withRequestDeadline} from '@/lib/request-deadline'
@@ -134,7 +136,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     return readRetry('scope',workReadFailure)
   const verifiedShift=verifiedSessionShift?.data
   if(!sessionShift&&expectedShift&&(!verifiedSessionShift||verifiedSessionShift.error!==null||
-    (verifiedShift!==null&&!isExactActiveShift(verifiedShift,expectedShift))))
+    !isExactActiveShift(verifiedShift,expectedShift)))
     return readRetry('driver-shift',workReadFailure)
   const activeShift=sessionShift??verifiedShift
 
@@ -203,12 +205,11 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       readDriver(signal=>s.from('task_assignments').select('task_id,tasks!inner(event_id)')
        .eq('user_id',current.id).eq('tasks.event_id',driverWork.event_id).abortSignal(signal)),
     ]):[{data:null,error:null},null,{data:[],error:null}] as const
-  const ride=driverSession?.data
-  const rideVerified=Boolean(driverSession&&!driverSession.error&&(ride===null||
-    (ride?.id&&ride.task_id&&ride.user_id===current.id&&ride.work_session_id===driverWork?.id&&
-      ride.event_id===driverWork?.event_id&&ride.ended_at===null)))
-  const activeRide=rideVerified?ride??null:null
-  const assignmentsUnavailable=Boolean(driverWork&&(driverAssignments?.error||!Array.isArray(driverAssignments?.data)))
+  const ride=driverWork?observeActiveDriverRide(driverSession,driverWork):{available:true,ride:null}
+  const rideVerified=ride.available
+  const activeRide=ride.ride
+  const confirmedAssignments=observeDriverAssignments(driverAssignments)
+  const assignmentsUnavailable=Boolean(driverWork&&confirmedAssignments===null)
   // An incomplete event-wide list doesn't disprove the one linked active trip.
   // Check its exact assignment through the same signed actor and event scope.
   const activeRideTaskId=activeRide?.task_id
@@ -217,25 +218,26 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       .eq('task_id',activeRideTaskId).eq('user_id',current.id).eq('tasks.event_id',driverWork.event_id)
       .abortSignal(signal).maybeSingle()).catch(()=>null)
     :null
-  const exactActiveTask=exactAssignment&&!exactAssignment.error&&exactAssignment.data?.task_id===activeRideTaskId
+  const exactActiveTask=exactAssignment?.error===null&&exactAssignment.data?.task_id===activeRideTaskId
     ?exactAssignment.data?.task_id:null
   const assignedDriverTaskIds=[...new Set(assignmentsUnavailable
     ?exactActiveTask?[exactActiveTask]:[]
-    :(driverAssignments?.data||[]).map(row=>row?.task_id).filter(id=>typeof id==='string'))]
+    :(confirmedAssignments??[]).map(row=>row.task_id))]
   const driverTasks=assignedDriverTaskIds.length
     ?await readDriver(signal=>s.from('driver_task_details').select('task_id,direction,passenger_name,passenger_phone,address,scheduled_at,estimated_drive_minutes,expected_km,status,eta_at,guestlist_entry_id')
       .in('task_id',assignedDriverTaskIds).order('scheduled_at').abortSignal(signal))
     :{data:[],error:null}
-  const scopedTasks=Array.isArray(driverTasks?.data)
-    ?driverTasks.data.filter(task=>task&&assignedDriverTaskIds.includes(task.task_id)):[]
+  const confirmedDriverTasks=observeDriverTasks(driverTasks,new Set(assignedDriverTaskIds))
+  const scopedTasks=confirmedDriverTasks??[]
   const possibleRecoveryIds=scopedTasks.filter(row=>row.status==='returning'||row.status==='arrived_event').map(row=>row.task_id)
   const endedDriverRides=driverWork&&rideVerified&&!activeRide&&possibleRecoveryIds.length
     ?await readDriver(signal=>s.from('driver_sessions').select(rideColumns).eq('work_session_id',driverWork.id)
       .eq('user_id',current.id).eq('event_id',driverWork.event_id).in('task_id',possibleRecoveryIds)
       .not('ended_at','is',null).order('ended_at',{ascending:false}).abortSignal(signal))
     :{data:[],error:null}
+  const confirmedEndedRides=driverWork?observeEndedDriverRides(endedDriverRides,driverWork,new Set(possibleRecoveryIds)):[]
   const driverLoadFailed=Boolean(driverWork&&(!rideVerified||(assignmentsUnavailable&&!exactActiveTask)||
-    driverTasks?.error||!Array.isArray(driverTasks?.data)||endedDriverRides?.error||!Array.isArray(endedDriverRides?.data)||
+    confirmedDriverTasks===null||confirmedEndedRides===null||
     (activeRide&&!scopedTasks.some(task=>task.task_id===activeRide.task_id))))
   const driverTripRetryNotice={
     nl:'Niet alle ritgegevens konden worden gecontroleerd. Probeer opnieuw voor de ontbrekende informatie.',
@@ -312,11 +314,13 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
       ))),
     ])
 
-    handoversUnavailable=Boolean(handoverResult?.error)||!Array.isArray(handoverResult?.data)
-    handoverMaterialsUnavailable=Boolean(snapshotResult?.error)||!Array.isArray(snapshotResult?.data)
-    if(!handoversUnavailable){
-      const inventorySnapshots=new Map((handoverMaterialsUnavailable?[]:snapshotResult?.data??[]).map(row=>[row.handover_id,row.inventory_snapshot]))
-      handovers=(handoverResult?.data||[])
+    const verifiedHandovers=observeShiftHandovers(handoverResult)
+    const verifiedSnapshots=observeHandoverInventory(snapshotResult)
+    handoversUnavailable=verifiedHandovers===null
+    handoverMaterialsUnavailable=verifiedSnapshots===null
+    if(verifiedHandovers){
+      const inventorySnapshots=new Map((verifiedSnapshots??[]).map(row=>[row.handover_id,row.inventory_snapshot]))
+      handovers=verifiedHandovers
         .filter(row=>operationalEventIds.includes(row.event_id))
         .map(row=>({
           id:row.id,
@@ -340,11 +344,12 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
 
       handoverCandidates=candidateResults.flatMap((result,index)=>{
         const scope=responsibleScope[index]
-        if(result?.error||!Array.isArray(result?.data)){
+        const candidates=observeHandoverCandidates(result,current.id)
+        if(candidates===null){
           handoverScopes[index].candidatesUnavailable=true
           return []
         }
-        return result.data.map(candidate=>({
+        return candidates.map(candidate=>({
           eventId:scope.event_id,
           workplaceId:scope.workplace_id,
           userId:candidate.user_id,
@@ -457,7 +462,7 @@ export async function OperationsWorkspace({searchParams,workspace='crew'}:{searc
     focusKind={params.focus||null}
     isDriverSession={isDriverSession}
     activeDriverSession={activeRide}
-    endedDriverRides={Array.isArray(endedDriverRides?.data)?endedDriverRides.data:[]}
+    endedDriverRides={confirmedEndedRides??[]}
     driverLoadFailed={driverLoadFailed}
     driverSummary={driverSummary?.error?null:driverSummary?.data?.[0]||null}
     driverTasks={scopedTasks}

@@ -138,3 +138,12 @@ export async function archiveEventDocumentAndCleanup(
   throw new EventDocumentArchiveUnconfirmed('cleanup')
  }
 }
+
+
+/** Empty pickers and multiple files are not a confirmed single selection. */
+export function eventDocumentUploadField(form:FormData):File{
+ const files=form.getAll('document')
+ const [file]=files
+ if(files.length!==1||!(file instanceof File)||file.size<=0)throw new Error('Kies een document.')
+ return file
+}
