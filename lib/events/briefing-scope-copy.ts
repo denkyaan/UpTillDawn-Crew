@@ -25,3 +25,10 @@ export const briefingDirectoryUnavailableCopy={
  fr:'Impossible de vérifier la liste du personnel. Les listes de contrôle et consignes confirmées restent disponibles.',
  de:'Die Personalliste konnte nicht geprüft werden. Bestätigte Checklisten und Anweisungen bleiben verfügbar.',
 } as const
+
+export const briefingAcknowledgementUnavailableCopy={
+ nl:'De leesbevestiging kon niet worden gecontroleerd.',
+ en:'The read confirmation could not be verified.',
+ fr:'Impossible de vérifier la confirmation de lecture.',
+ de:'Die Lesebestätigung konnte nicht geprüft werden.',
+} as const

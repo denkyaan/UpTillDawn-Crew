@@ -16,14 +16,18 @@ function parseJsonObject(value:string){return JSON.parse(value.trim().replace(/^
 export async function POST(request:Request){
  if(!authRequestOrigin(request,process.env.NEXT_PUBLIC_APP_URL))return NextResponse.json({error:'Geen toegang.'},{status:403})
  try{
-  const supabase=await createClient()
-  const {data:{user},error}=await supabase.auth.getUser()
+  const {supabase,account}=await withRequestDeadline(4500,async signal=>{
+   const supabase=await createClient()
+   signal.throwIfAborted()
+   return {supabase,account:await supabase.auth.getUser()}
+  },request.signal)
+  const {data:{user},error}=account
   if(error&&(error.status??0)>=500)throw error
   if(!user)return NextResponse.json({error:'Niet ingelogd.'},{status:401})
   const access=await readBriefingAccess(user.id,()=>supabase.rpc('upt_current_session_context'),request.signal)
-  if(access==='unavailable')return NextResponse.json({error:briefingAccessUnavailable},{status:503})
+  if(access==='unavailable')return NextResponse.json({error:briefingAccessUnavailable},{status:503,headers:{'Cache-Control':'private, no-store'}})
   if(access!=='allowed')return NextResponse.json({error:'Geen toegang.'},{status:403})
- }catch{return NextResponse.json({error:briefingAccessUnavailable},{status:503})}
+ }catch{return NextResponse.json({error:briefingAccessUnavailable},{status:503,headers:{'Cache-Control':'private, no-store'}})}
  let formData:FormData
  try{formData=await readBriefingUpload(request,MAX_FILE_SIZE+131072)}
  catch(error){

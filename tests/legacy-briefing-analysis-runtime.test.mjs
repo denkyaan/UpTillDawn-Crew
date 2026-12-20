@@ -1,19 +1,23 @@
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
+import {readFile} from 'node:fs/promises'
+import ExcelJS from 'exceljs'
 import test from 'node:test'
 
 const route=new URL('../app/api/briefing-analyze/route.ts',import.meta.url).href
+const extractRoute=new URL('../app/api/briefing-extract-media/route.ts',import.meta.url).href
+const briefingRoutes=new Set([route,extractRoute])
 const slot=Symbol.for('upt.legacy-briefing.fixture')
 const fake='data:text/javascript,'+encodeURIComponent(
  'export const createClient=()=>globalThis[Symbol.for("upt.legacy-briefing.fixture")]()',
 )
 const hook=registerHooks({resolve(id,ctx,next){
- if(ctx.parentURL===route&&id==='next/server')return next('next/server.js',ctx)
- if(ctx.parentURL===route&&id==='@/lib/supabase/crew-server')return {shortCircuit:true,url:fake}
- if(ctx.parentURL===route&&id.startsWith('@/lib/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
+ if(briefingRoutes.has(ctx.parentURL)&&id==='next/server')return next('next/server.js',ctx)
+ if(briefingRoutes.has(ctx.parentURL)&&id==='@/lib/supabase/crew-server')return {shortCircuit:true,url:fake}
+ if(briefingRoutes.has(ctx.parentURL)&&id.startsWith('@/lib/'))return next(new URL('../'+id.slice(2)+'.ts',import.meta.url).href,ctx)
  return next(id,ctx)
 }})
-const {POST}=await import(route).finally(()=>hook.deregister())
+const [{POST},{POST:extract}]=await Promise.all([import(route),import(extractRoute)]).finally(()=>hook.deregister())
 
 const origin='https://crew.fixture.invalid'
 const user={id:'11111111-1111-4111-8111-111111111111'}
@@ -144,4 +148,57 @@ test('legacy briefing cancels a stalled analysis body on disconnect, then releas
  assert.equal(cancelled,true)
  assert.equal(f.requests[2].signal.aborted,false)
  assert.deepEqual(f.requests.map(pathOf),['POST /v1/files','POST /v1/responses','DELETE /v1/files/'+fileId])
+})
+
+for(const [name,run] of [['analysis',POST],['media extraction',extract]])for(const stopping of ['deadline','dismissed']){
+ test('briefing '+name+' releases a pending account check when '+stopping,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const controller=new AbortController()
+  let release
+  const auth=new Promise(resolve=>{release=resolve})
+  const f=fixture(t,{auth})
+  const req=request(doc(),{signal:controller.signal})
+  const pending=run(req)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(f.callers,['create','auth'])
+  if(stopping==='deadline')t.mock.timers.tick(4500)
+  else controller.abort()
+  const outcome=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  release({data:{user},error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.ok(outcome,'the account lookup left briefing stuck')
+  assert.equal(outcome.status,503)
+  assert.equal(outcome.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(f.callers,['create','auth'])
+  assert.deepEqual(f.requests,[])
+ })
+}
+
+test('Office media fallback returns actual PowerPoint images without a provider',async t=>{
+ const f=fixture(t)
+ const pptx=await readFile(new URL('../modern/tests/fixtures/briefing-one-slide.pptx',import.meta.url))
+ const response=await extract(request(doc('application/vnd.openxmlformats-officedocument.presentationml.presentation','pictures.pptx',pptx)))
+ assert.equal(response.status,200)
+ const {images}=await response.json()
+ assert.ok(images.length>0&&images.length<=5)
+ assert.ok(images.every(image=>image.mimeType.startsWith('image/')&&Buffer.from(image.base64,'base64').length>0))
+ assert.deepEqual(f.requests,[])
+})
+
+test('Office media fallback extracts a maximum of five real workbook images',async t=>{
+ const f=fixture(t)
+ const workbook=new ExcelJS.Workbook()
+ const sheet=workbook.addWorksheet('Checklist')
+ const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRysAAAAASUVORK5CYII='
+ for(let row=1;row<=6;row++){
+  const image=workbook.addImage({base64:png,extension:'png'})
+  sheet.addImage(image,'A'+row+':B'+row)
+ }
+ const response=await extract(request(doc('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','checklist.xlsx',await workbook.xlsx.writeBuffer())))
+ assert.equal(response.status,200)
+ const {images}=await response.json()
+ assert.equal(images.length,5)
+ assert.equal(new Set(images.map(image=>image.name)).size,5)
+ assert.ok(images.every(image=>image.mimeType==='image/png'&&image.base64===png))
+ assert.deepEqual(f.requests,[])
 })

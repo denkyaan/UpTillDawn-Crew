@@ -182,3 +182,40 @@ test('Original briefing attachment outage is localized and does not erase the in
  assert.match(fixed.html,/<p>INSTRUCTIE GELEZEN<\/p>/)
  assert.match(fixed.html,/<p>Gelezen<\/p>/)
 })
+
+test('Original briefing does not ask crew to confirm again until the previous acknowledgement can be checked',async()=>{
+ const savedGeneral=ok([{briefing_id:general,version:2}])
+ const savedPersonal=ok([{instruction_id:personal,version:2}])
+ for(const [locale,copy,retry] of [
+  ['nl','De leesbevestiging kon niet worden gecontroleerd.','Opnieuw proberen'],
+  ['en','The read confirmation could not be verified.','Try again'],
+  ['fr','Impossible de vérifier la confirmation de lecture.','Réessayer'],
+  ['de','Die Lesebestätigung konnte nicht geprüft werden.','Erneut versuchen'],
+ ])for(const [table,otherRead,currentRead] of [
+  ['briefing_acknowledgements',{'personal_instruction_acknowledgements':savedPersonal},savedGeneral],
+  ['personal_instruction_acknowledgements',{'briefing_acknowledgements':savedGeneral},savedPersonal],
+ ])for(const failure of [
+  {data:null,error:{code:'timeout',message:'private detail'}},{data:[]},{data:null,error:null},{data:{},error:null},ok([null]),ok([{version:2}]),
+ ]){
+  const unknown=await render({...documents,...otherRead,[table]:failure},locale)
+  assert.match(unknown.html,/Fixture general briefing/)
+  assert.match(unknown.html,/Fixture personal instruction/)
+  assert.match(unknown.html,/data-briefing-acknowledgement-unavailable/)
+  assert.ok(unknown.html.includes(copy),locale)
+  assert.ok(unknown.html.includes(retry),locale)
+  assert.match(unknown.html,/href=""/)
+  assert.doesNotMatch(unknown.html,/<button[^>]*>(INSTRUCTIE GELEZEN|Gelezen bevestigen)<\/button>/)
+  assert.match(unknown.html,table==='briefing_acknowledgements'?/<p>Gelezen<\/p>/:/<p>INSTRUCTIE GELEZEN<\/p>/)
+  assert.doesNotMatch(unknown.html,/private detail/)
+  const fresh=await render({...documents,...otherRead,[table]:currentRead},locale)
+  assert.doesNotMatch(fresh.html,/data-briefing-acknowledgement-unavailable/)
+  assert.match(fresh.html,/<p>Gelezen<\/p>/)
+  assert.match(fresh.html,/<p>INSTRUCTIE GELEZEN<\/p>/)
+ }
+ const previousVersion=await render({...documents,
+  briefing_acknowledgements:ok([{briefing_id:general,version:1}]),personal_instruction_acknowledgements:ok([]),
+ })
+ assert.doesNotMatch(previousVersion.html,/data-briefing-acknowledgement-unavailable/)
+ assert.match(previousVersion.html,/<button[^>]*>INSTRUCTIE GELEZEN<\/button>/)
+ assert.match(previousVersion.html,/<button[^>]*>Gelezen bevestigen<\/button>/)
+})

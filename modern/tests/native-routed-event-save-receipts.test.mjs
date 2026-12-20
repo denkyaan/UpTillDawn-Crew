@@ -114,3 +114,73 @@ test('Main event template routing preserves a healthy action and a safe retry wh
   }
  }
 })
+
+test('Main routes regular crew and office submissions to their own signed receipts without switching portals',async t=>{
+ const seed=key(8)
+ const src='lib/actions/uptilldawn.ts#'
+ const cases=[
+  [src+'markNotificationRead',{notification_id:other},'upt_mark_notification_read',{p_notification:other},null,409,'crew_confirmation_unconfirmed'],
+  [src+'confirmShift',{shift_id:workplace},'upt_confirm_shift',{p_shift:workplace},null,409,'shift_plan_unconfirmed'],
+  [src+'restockInventoryItem',{item_id:other,quantity:'2',notes:'Fixture restock'},'upt_restock_inventory_item',
+   {p_item:other,p_quantity:2,p_notes:'Fixture restock'},null,409,'inventory_write_unconfirmed'],
+  [src+'setEventAvailability',{event_id:event,response:'can',setup_available:'yes',breakdown_available:'no',reason:'Fixture availability'},
+   'upt_set_event_availability_with_reason',{p_event:event,p_response:'can',p_setup:true,p_breakdown:false,p_reason:'Fixture availability'},null,200,null],
+  ['app/(app)/portals/administration/modules/[slug]/page.tsx#markAdministrationNotificationRead',{notification_id:other},
+   'upt_mark_notification_read',{p_notification:other},null,409,'crew_confirmation_unconfirmed'],
+  [src+'createTask',{event_id:event,user_id:other,title:'Fixture setup',description:'Prepare the entrance'},
+   'upt_create_assigned_task',{p_event:event,p_workplace:null,p_user:other,p_title:'Fixture setup',p_description:'Prepare the entrance'},seed,409,'task_save_unconfirmed'],
+  ['components/administration/operational-work-queue.tsx#saveCase',{kind:'logistics',title:'Fixture delivery',details:'Confirm crew',deadline:'2026-12-19'},
+   'admin_operational_obligations',null,seed,409,'platform_operation_unknown'],
+ ]
+ const originalFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=originalFetch})
+ for(const [id,fields,target,args,ack,unknownStatus,code] of cases){
+  for(const confirmed of [false,true]){
+   const writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init)
+    const url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    if(name==='upt_current_profile')return Response.json([{approved:true,account_blocked:false,role:'admin'}])
+    if(name==='upt_is_approved'||name==='upt_is_admin')return Response.json(true)
+    if(name==='upt_current_effective_role')return Response.json('admin')
+    if(name==='event_members'||name==='event_availability'){
+     assert.equal(req.method,'GET')
+     assert.equal(url.searchParams.get('event_id'),'eq.'+event)
+     return Response.json([{user_id:other}])
+    }
+    assert.equal(name,target)
+    assert.equal(req.method,'POST')
+    const payload=await req.json()
+    writes.push(payload)
+    if(args){
+     assert.deepEqual(payload,args)
+     return Response.json(confirmed?ack:{fixture:'incomplete response'})
+    }
+    const {id:created,created_by,...patch}=payload
+    assert.match(created,/^[a-f0-9-]{36}$/)
+    assert.equal(created_by,actor)
+    assert.deepEqual(patch,{kind:'logistics',title:'Fixture delivery',details:'Confirm crew',event_id:null,
+     due_at:'2026-12-19T22:59:59.000Z'})
+    return Response.json([{id:confirmed?created:other}])
+   }
+   const form=new FormData(),body=new FormData()
+   for(const [name,value] of Object.entries(fields))form.set(name,value)
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json()
+   assert.equal(res.status,confirmed?200:unknownStatus,id+' '+JSON.stringify(result))
+   assert.equal(result.refresh===true,confirmed,id)
+   assert.equal(result.redirect,undefined)
+   if(!confirmed&&code)assert.equal(result.code,code,id)
+   assert.equal(writes.length,1,id)
+  }
+ }
+})
