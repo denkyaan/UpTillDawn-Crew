@@ -116,7 +116,11 @@ try{
       assert.equal(writes,0)
       console.log('PASS stalled time-correction read preserves its independent panel',scenario,locale,mobile?'mobile':'desktop',base)
      }
-     if(deadlineOnly||beforeDeadline){if(beforeDeadline)break;continue}
+     if(deadlineOnly||beforeDeadline){
+      await evidence?.finish(p)
+      if(beforeDeadline)break
+      continue
+     }
     }
     await p.goto(url,{waitUntil:'domcontentloaded'})
     await records.locator('article').first().waitFor()
