@@ -133,11 +133,11 @@ export function originalInventoryCommand(id:NativeInventoryActionId,fd:FormData)
    }}
   case "lib/actions/uptilldawn.ts#closeOperationalChecklist":
    return {rpc:"upt_close_operational_checklist",args:{
-    p_checklist:uuid.parse(fd.get("checklist_id"))
+    p_checklist:uuid.parse(checklistFormText(fd,"checklist_id"))
    }}
   case "lib/actions/uptilldawn.ts#reopenOperationalChecklist":
    return {rpc:"upt_reopen_operational_checklist",args:{
-    p_checklist:uuid.parse(fd.get("checklist_id"))
+    p_checklist:uuid.parse(checklistFormText(fd,"checklist_id"))
    }}
  }
 }

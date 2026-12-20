@@ -23,7 +23,8 @@ export default function IncidentReport({onSubmitted}:{onSubmitted?:()=>void}){
  async function submit(e:FormEvent<HTMLFormElement>){
   e.preventDefault()
   if(!MIGRATION_WRITES_ENABLED||submitting.current||shifts.loading||shifts.error||!selectedEvent)return
-  const fields=new FormData(e.currentTarget)
+  const form=e.currentTarget
+  const fields=new FormData(form)
   const input={
    eventId:selectedEvent,workplaceId:selectedWorkplace||null,
    message:String(fields.get("message")||"").trim(),
@@ -43,14 +44,17 @@ export default function IncidentReport({onSubmitted}:{onSubmitted?:()=>void}){
    }
    submission.current=next
    await submitOwnIncident({...input,operationId:next.operationId,position:next.position})
-   submission.current=null
-   setNotice("Incident door de server bevestigd. De verantwoordelijke kan het nu behandelen.")
-   onSubmitted?.()
   }catch{
    setNotice(navigator.onLine
     ?"Geen serverbevestiging. Je melding blijft in het formulier; opnieuw proberen gebruikt dezelfde operatiecode."
     :"Offline: melding is nog NIET verzonden. De tekst blijft in dit formulier zolang het open is.")
+   return
   }finally{submitting.current=false;setBusy(false)}
+  submission.current=null
+  setNotice("Incident door de server bevestigd. De verantwoordelijke kan het nu behandelen.")
+  // This receipt is final even if clearing local inputs or refreshing fails.
+  try{form.reset()}catch{}
+  try{onSubmitted?.()}catch{}
  }
  if(!MIGRATION_WRITES_ENABLED)return <p className="notice">Urgente meldingen worden in de bestaande app verwerkt. Nieuwe incidenten zijn hier nog geblokkeerd.</p>
  return <section className="card" style={{borderColor:"#a74f4f"}}><h2>Urgent incident melden</h2>
@@ -74,6 +78,6 @@ export default function IncidentReport({onSubmitted}:{onSubmitted?:()=>void}){
    <button className="primary" disabled={busy||shifts.loading||Boolean(shifts.error)||!selectedEvent}>{busy?"Verzenden…":"Incident indienen"}</button>
   </form>
   {notice&&<p role="status">{notice}</p>}
-  <p className="muted">Onlineverificatie is vereist. Foto's, video en duurzame offline wachtrij worden pas ingeschakeld na de upload-/malwarescantests. Geen onbevestigde melding wordt als verwerkt gemarkeerd.</p>
+  <p className="muted">Onlineverificatie is vereist. Foto&apos;s, video en duurzame offline wachtrij worden pas ingeschakeld na de upload-/malwarescantests. Geen onbevestigde melding wordt als verwerkt gemarkeerd.</p>
  </section>
 }

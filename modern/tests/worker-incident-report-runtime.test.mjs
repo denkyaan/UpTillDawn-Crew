@@ -37,20 +37,24 @@ function findForm(node){
  else if(node.type==='form')return node
  else return findForm(node.props?.children)
 }
-function setup(t,{geolocation,readError=false}={}){
+function setup(t,{geolocation,readError=false,loading=false,online=true,resetError=false,refresherError=false}={}){
  const received=[],effects=[],picker=Promise.withResolvers()
- const storage={received,effects,picker,fail:true,confirmed:0,shifts:{data:[{event_id:'event-fixture',workplace_id:'bar'}],loading:false,error:readError}}
+ const storage={received,effects,picker,fail:true,confirmed:0,resets:0,shifts:{data:[{event_id:'event-fixture',workplace_id:'bar'}],loading,error:readError}}
  storage.submit=async input=>{received.push(input);if(storage.fail)throw Error('Local receipt unavailable')}
  globalThis[slot]=storage
  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator')
- Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:true,get geolocation(){return geolocation?.(picker)}}})
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:online,get geolocation(){return geolocation?.(picker)}}})
  const fields=new RealFormData()
  fields.set('message','Fixture incident')
  const mock=t.mock.method(globalThis,'FormData',function(){return fields})
- const form=findForm(IncidentReport({onSubmitted:()=>storage.confirmed++}))
+ const form=findForm(IncidentReport({onSubmitted:()=>{
+  storage.confirmed++
+  if(refresherError)throw Error('Local refresh failed')
+ }}))
+ const currentTarget={reset(){storage.resets++;if(resetError)throw Error('Local form reset failed')}}
  const original=form.props.onSubmit
  const submit=()=>{
-  const results=original({preventDefault(){},currentTarget:{}})
+  const results=original({preventDefault(){},currentTarget})
   return Promise.resolve(results)
  }
  const cleanup=()=>{mock.mock.restore();Object.defineProperty(globalThis,'navigator',descriptor);delete globalThis[slot]}
@@ -64,12 +68,14 @@ test('Worker incident report with blocked GPS keeps the first operation on an ex
   await new Promise(setImmediate)
   assert.equal(f.received.length,1)
   assert.equal(f.received[0].position,null)
+  assert.equal(f.storage.resets,0)
   assert.ok(f.effects.some(value=>typeof value==='string'&&value.includes('Geen serverbevestiging')))
   f.storage.fail=false
   await f.submit()
   await new Promise(setImmediate)
   assert.deepEqual(f.received[1],f.received[0])
   assert.equal(f.storage.confirmed,1)
+  assert.equal(f.storage.resets,1)
  }finally{f.cleanup()}
 })
 
@@ -96,5 +102,42 @@ test('Worker incident report does not write using a stale shift after availabili
   await new Promise(setImmediate)
   assert.deepEqual(f.received,[])
   assert.equal(f.storage.confirmed,0)
+ }finally{f.cleanup()}
+})
+
+test('Worker incident report records valid location and handles offline, missing and declined optional position',async t=>{
+ const valid={latitude:50.9,longitude:4.7,accuracy:11}
+ for(const [name,options,expected] of [
+  ['valid precise coordinates',{geolocation:()=>({getCurrentPosition(done){done({coords:valid})}})},valid],
+  ['missing provider',{},null],
+  ['declined position',{geolocation:()=>({getCurrentPosition(_done,fail){fail()}})},null],
+  ['failed provider read',{geolocation:()=>({getCurrentPosition(done){done({get coords(){throw Error('Browser coordinate interrupted')}})}})},null],
+  ['invalid coordinates',{geolocation:()=>({getCurrentPosition(done){done({coords:{...valid,latitude:181}})}})},null],
+  ['offline skips location',{online:false,geolocation(){assert.fail('Location was requested despite offline state')}},null],
+ ])await t.test(name,async sub=>{
+  const f=setup(sub,options)
+  try{
+   f.storage.fail=false
+   await f.submit()
+   await new Promise(setImmediate)
+   assert.equal(f.received.length,1)
+   assert.deepEqual(f.received[0].position,expected)
+   assert.equal(f.storage.confirmed,1)
+   assert.equal(f.storage.resets,1)
+  }finally{f.cleanup()}
+ })
+})
+
+test('Worker incident stays confirmed when refreshing the workspace fails after the receipt',async t=>{
+ const f=setup(t,{refresherError:true,resetError:true})
+ try{
+  f.storage.fail=false
+  await f.submit()
+  await new Promise(setImmediate)
+  assert.equal(f.received.length,1)
+  assert.equal(f.storage.confirmed,1)
+  assert.equal(f.storage.resets,1)
+  assert.equal(f.effects.filter(value=>typeof value==='string'&&value.includes('bevestigd.')).length,1)
+  assert.equal(f.effects.filter(value=>typeof value==='string'&&value.includes('Geen serverbevestiging')).length,0)
  }finally{f.cleanup()}
 })

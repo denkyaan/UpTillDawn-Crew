@@ -226,7 +226,7 @@ export async function updateDraftCounterparty(formData: FormData) {
     if (!uuid.test(id) || (counterpartyId && !uuid.test(counterpartyId)))
         redirect(location + '?error=1');
     const documentRead = await withRequestDeadline(6000, signal => supabase.from('admin_financial_documents').select('id,kind,status,issue_date').eq('id', id).retry(false).abortSignal(signal).maybeSingle()).catch(() => null);
-    if (!documentRead || documentRead.error)
+    if (documentRead?.error !== null)
         redirect(location + '?draftUnconfirmed=1');
     const { data: document } = documentRead;
     if (document?.id !== id || document.status !== 'draft')
@@ -238,7 +238,7 @@ export async function updateDraftCounterparty(formData: FormData) {
         redirect(location + '?error=1');
     if (counterpartyId) {
         const partyRead = await withRequestDeadline(6000, signal => (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id', counterpartyId).retry(false).abortSignal(signal).maybeSingle()).catch(() => null);
-        if (!partyRead || partyRead.error)
+        if (partyRead?.error !== null)
             redirect(location + '?draftUnconfirmed=1');
         const { data: party } = partyRead;
         if (party?.id !== counterpartyId || (document.kind === 'sales_invoice' && !['customer', 'both'].includes(party.kind)) || (document.kind === 'purchase_invoice' && !['supplier', 'both'].includes(party.kind)))
@@ -320,13 +320,13 @@ export async function updateInvoiceDates(formData: FormData) {
         if (!issueDate)
             redirect(location + '?error=1');
         const documentRead = await withRequestDeadline(6000, signal => supabase.from('admin_financial_documents').select('id,kind,counterparty_id').eq('id', id).eq('status', 'draft').retry(false).abortSignal(signal).maybeSingle()).catch(() => null);
-        if (!documentRead || documentRead.error)
+        if (documentRead?.error !== null)
             redirect(location + '?draftUnconfirmed=1');
         const { data: document } = documentRead;
         if (document?.id !== id || !['sales_invoice', 'purchase_invoice'].includes(document.kind) || !document.counterparty_id)
             redirect(location + '?error=1');
         const partyRead = await withRequestDeadline(6000, signal => (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id', document.counterparty_id).retry(false).abortSignal(signal).maybeSingle()).catch(() => null);
-        if (!partyRead || partyRead.error)
+        if (partyRead?.error !== null)
             redirect(location + '?draftUnconfirmed=1');
         const { data: party } = partyRead;
         if (party?.id !== document.counterparty_id || (document.kind === 'sales_invoice' && !['customer', 'both'].includes(party.kind)) || (document.kind === 'purchase_invoice' && !['supplier', 'both'].includes(party.kind)))

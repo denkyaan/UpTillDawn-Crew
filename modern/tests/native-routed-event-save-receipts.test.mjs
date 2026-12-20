@@ -577,3 +577,60 @@ test('Main ticketing settings keep independent local choice reads across an inco
   assert.deepEqual(reads.slice(2).sort(),['events','upt_integration_credentials'])
  }
 })
+
+test('Main routes checklist lifecycle and inventory settlement to exact receipts without confusing missing or rejected saves',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const src='lib/actions/uptilldawn.ts#'
+ const cases=[
+  ['closeOperationalChecklist','upt_close_operational_checklist',{checklist_id:workplace},{p_checklist:workplace},null,'checklist_lifecycle_unconfirmed','action_failed'],
+  ['reopenOperationalChecklist','upt_reopen_operational_checklist',{checklist_id:workplace},{p_checklist:workplace},null,'checklist_lifecycle_unconfirmed','action_failed'],
+  ['addOperationalChecklistItem','upt_add_operational_checklist_item',{checklist_id:workplace,label:' Fixture radio ',required:'on'},
+   {p_checklist:workplace,p_label:'Fixture radio',p_required:true,p_requires_photo:false},other,'checklist_creation_unconfirmed','action_failed'],
+  ['requestInventorySettlement','upt_request_inventory_settlement',{issue_id:workplace,condition:'missing',quantity:'2',notes:' Missing cables '},
+   {p_issue:workplace,p_condition:'missing',p_quantity:2,p_notes:'Missing cables'},other,'inventory_write_unconfirmed','action_failed'],
+  ['decideInventorySettlement','upt_decide_inventory_settlement',{request_id:other,decision:'rejected',note:' Stock returned '},
+   {p_request:other,p_decision:'rejected',p_note:'Stock returned'},null,'inventory_write_unconfirmed','inventory_decision_rejected'],
+  ['cancelInventorySettlement','upt_cancel_inventory_settlement',{request_id:other},
+   {p_request:other},null,'inventory_write_unconfirmed','action_failed'],
+ ]
+ for(const [action,target,fields,args,ack,unknown,rejected] of cases){
+  const lifecycle=target==='upt_close_operational_checklist'||target==='upt_reopen_operational_checklist'
+  for(const [mode,status] of [['saved',200],['unconfirmed',409],['rejected',422],
+   ...(lifecycle?[['duplicate selection',422],['file instead of selection',422]]:[])]){
+   const invalid=mode==='duplicate selection'||mode==='file instead of selection'
+   const writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    if(name==='upt_current_profile')return Response.json([{approved:true,account_blocked:false,role:'admin'}])
+    if(name==='upt_current_effective_role')return Response.json('admin')
+    assert.equal(name,target)
+    assert.equal(req.method,'POST')
+    writes.push(await req.json())
+    if(mode==='rejected')return Response.json({code:'23514'},{status:400})
+    return Response.json(mode==='unconfirmed'?{unconfirmed:true}:ack)
+   }
+   const form=new FormData(),body=new FormData(),id=src+action
+   for(const [key,value] of Object.entries(fields))form.set(key,value)
+   if(mode==='duplicate selection')form.append('checklist_id',other)
+   if(mode==='file instead of selection')form.set('checklist_id',new File(['fixture'],'draft.txt'))
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json(),label=action+': '+mode+' '+JSON.stringify(result)
+   assert.equal(res.status,status,label)
+   assert.equal(result.refresh===true,status===200,label)
+   assert.equal(result.redirect,undefined)
+   assert.deepEqual(writes,invalid?[]:[args],label)
+   if(mode==='unconfirmed')assert.equal(result.code,unknown,label)
+   if(status===422)assert.equal(result.code,rejected,label)
+  }
+ }
+})

@@ -1308,3 +1308,47 @@ test('Original manual payment refuses ambiguous controls and allows one correcte
   }finally{delete globalThis.__additionalFinanceDraftFixture;delete globalThis.__financeContactFixture}
  }
 })
+
+test('Original invoice dates and linked counterparties require confirmed source reads before copying payment terms',async()=>{
+ for(const [workspace,base] of [['admin',admin],['office',office]])
+ for(const operation of ['updateInvoiceDates','updateDraftCounterparty']){
+  for(const [blocked,reliability,expected] of [
+   ['admin_financial_documents','missing acknowledgement','?draftUnconfirmed=1'],
+   ['admin_financial_documents','false acknowledgement','?draftUnconfirmed=1'],
+   ['admin_counterparties','missing acknowledgement','?draftUnconfirmed=1'],
+   ['admin_counterparties','false acknowledgement','?draftUnconfirmed=1'],
+   ['admin_counterparties','confirmed absent','?error=1'],
+   [null,'fresh confirmation',''],
+  ]){
+   const reads=[],writes=[]
+   globalThis.__financeContactFixture={from(table){
+    let id,row
+    const data=()=>table==='admin_counterparties'?{id,kind:'both',payment_terms_days:30}:
+     {id,kind:'sales_invoice',status:'draft',issue_date:'2028-02-28',counterparty_id:other}
+    const q={select:()=>q,eq(key,value){if(key==='id')id=value;return q},
+     retry(flag){assert.equal(flag,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+     async maybeSingle(){
+      reads.push(table)
+      if(table!==blocked)return {data:data(),error:null}
+      if(reliability==='missing acknowledgement')return {data:data()}
+      if(reliability==='false acknowledgement')return {data:data(),error:false}
+      return {data:null,error:null}
+     },
+     update(value){row=value;writes.push(value);return q},
+     then(resolve,reject){assert.ok(row);return Promise.resolve({data:[{id}],error:null}).then(resolve,reject)},
+    }
+    return q
+   }}
+   const form=new FormData()
+   for(const [key,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,counterparty_id:other,issue_date:'2028-02-28',use_payment_terms:'on'}))form.set(key,value)
+   const draft=[...form]
+   try{
+    await assert.rejects(handlers[operation](form),{location:base+expected})
+    assert.deepEqual([...form],draft)
+    assert.deepEqual(reads,blocked==='admin_financial_documents'?['admin_financial_documents']:['admin_financial_documents','admin_counterparties'])
+    assert.equal(writes.length,expected?0:1)
+    if(!expected)assert.equal(writes[0].due_date,'2028-03-29')
+   }finally{delete globalThis.__financeContactFixture}
+  }
+ }
+})
