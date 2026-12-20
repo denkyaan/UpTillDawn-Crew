@@ -30,6 +30,14 @@ const lookupCopy={
  en:['Could not verify the selected event.','Try again'],
  de:['Das ausgewählte Event konnte nicht überprüft werden.','Erneut versuchen'],
 }
+const allAssignedCopy={
+ nl:['Medewerker toevoegen','Alle beschikbare medewerkers zijn al toegewezen.','Kies een medewerker'],
+ fr:['Ajouter un membre','Tous les membres disponibles sont déjà affectés.','Choisir un membre'],
+ en:['Add member','All available crew are already assigned.','Choose a crew member'],
+ de:['Mitarbeiter hinzufügen','Alle verfügbaren Mitarbeiter sind bereits zugewiesen.','Mitarbeiter wählen'],
+}
+const extraCrew='2d6d2fb0-a981-4bdb-b075-3ed33c1e5563'
+const taskId='f1d2bff0-087d-4c79-9a4e-6cc40f0fe700'
 const profile={id:actorId,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false,full_name:'Fictieve medewerker',email:actor.email,verified_email:actor.email}
 let browser
 try{
@@ -42,7 +50,7 @@ try{
     await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},
      {name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
     await ctx.routeWebSocket('**/*',ws=>ws.close())
-    let unavailable=false,taskReads=0,writes=0
+    let unavailable=false,taskReads=0,writes=0,allAssigned=true
     await ctx.route('**/*',async r=>{
      const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
      if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
@@ -65,9 +73,15 @@ try{
       taskReads++
       const scoped=loc.searchParams.getAll('event_id').includes('eq.'+oldEvent)
       const offset=Number(loc.searchParams.get('offset')||0)
-      const rows=Array.from({length:31},(_,i)=>({id:'fixture-task-'+i,title:scoped?'Fixture scoped task '+i:'Fixture unrelated task '+i,description:'Fixture only',event_id:oldEvent}))
+      const rows=Array.from({length:31},(_,i)=>({id:i===0?taskId:'fixture-task-'+i,title:scoped?'Fixture scoped task '+i:'Fixture unrelated task '+i,description:'Fixture only',event_id:oldEvent}))
       json=rows.slice(offset,offset+31)
      }
+     if(key==='event_members'||key==='event_availability')
+      json=(allAssigned?[actorId]:[actorId,extraCrew]).map(user_id=>({user_id}))
+     if(key==='upt_visible_operational_profiles')
+      json=(allAssigned?[actorId]:[actorId,extraCrew]).map(id=>({id,full_name:id===actorId?'Fixture assigned crew':'Fixture extra crew'}))
+     if(key==='task_assignments'&&loc.searchParams.get('select')?.includes('task_id,user_id'))
+      json=[{id:'00000000-0000-4000-8000-000000000033',task_id:taskId,user_id:actorId,status:'COMPLETED',confirmed_at:'2026-03-01T10:00:00Z'}]
      if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
      return r.fulfill({status:200,json,headers})
     })
@@ -77,9 +91,21 @@ try{
     for(const path of paths){
      const isOffice=path.includes('/portals/')
      const target=origin+path+'?event='+oldEvent+(isOffice?'&view=event-management':'')
+     allAssigned=true
      await evidence?.start(page)
      await page.goto(target,{waitUntil:'domcontentloaded'})
      await page.getByText('Fixture scoped task 0',{exact:true}).waitFor()
+     const [addMember,allAssignedHint,assigneeLabel]=allAssignedCopy[locale]
+     const task=page.getByText('Fixture scoped task 0',{exact:true}).locator('..')
+     assert.equal(await task.getByRole('button',{name:addMember,exact:true}).count(),0,'avoid offering an action with no possible choice')
+     await task.getByText(allAssignedHint,{exact:true}).waitFor()
+     assert.equal(await task.getByText('Fixture assigned crew',{exact:false}).count(),1)
+     allAssigned=false
+     await page.reload({waitUntil:'domcontentloaded'})
+     await task.getByRole('button',{name:addMember,exact:true}).waitFor()
+     const newAssignee=task.getByRole('combobox',{name:assigneeLabel,exact:true})
+     assert.deepEqual(await newAssignee.locator('option').evaluateAll(options=>options.map(option=>option.value)),['',extraCrew])
+     assert.equal(await task.getByText(allAssignedHint,{exact:true}).count(),0)
      const select=page.locator('select[name=event]')
      assert.equal(await select.inputValue(),oldEvent)
      assert.equal(await select.locator('option:checked').textContent(),'Selected legacy fixture')

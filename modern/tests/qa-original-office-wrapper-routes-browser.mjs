@@ -7,9 +7,9 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 
 const root=resolve(import.meta.dirname,'../..')
 const routes=[
- ...['automations','marketing','payroll','artists','banking','contracts','invoices','logistics','permits','ticketing'].map(key=>({
+ ...['automations','marketing','payroll','artists','banking','contracts','documents','inventory','invoices','logistics','permits','reports','sponsors','ticketing'].map(key=>({
   route:'/admin/management/'+key,slug:key==='payroll'?'staff':key,admin:true,
-  forwards:!['automations','marketing'].includes(key),
+  forwards:!['automations','marketing','reports'].includes(key),
  })),
  ...['artists','automations','banking','contacts','contracts','invoices','logistics','marketing','permits','staff'].map(key=>({
   route:'/portals/administration/modules/'+key,slug:key,admin:false,

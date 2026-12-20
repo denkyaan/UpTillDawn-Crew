@@ -47,7 +47,7 @@ const guestlistFields={
  hospitality_notes:['hospitality notes','hospitality_notes','backstage notes','backstage_notes',
   'backstage','notes coulisses','notes en coulisses','backstage-notizen'],
 } as const
-const guestlistHeaderAliases=new Map(
+const guestlistHeaderAliases=new Map<string,string>(
  Object.entries(guestlistFields).flatMap(([field,aliases])=>aliases.map(alias=>[alias,field] as const)),
 )
 const artistKinds=new Set([...guestlistFields.artist,'performer'])
