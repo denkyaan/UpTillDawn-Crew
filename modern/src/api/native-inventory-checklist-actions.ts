@@ -2,7 +2,7 @@ import {confirmChecklistLifecycle,ChecklistLifecycleUnconfirmed,checklistLifecyc
 // Fourth disabled native action wave: inventory tracking and checklist
 // lifecycle. Original action IDs, field names and audited RPCs only.
 import {ChecklistCreationUnconfirmed,checklistCreationUnconfirmedResponse,requireChecklistCreation} from "../../../lib/crew/checklist-creation-receipt.ts"
-import {confirmInventoryWrite,confirmInventoryCancellation,InventoryWriteUnconfirmed,inventoryWriteUnconfirmedResponse,requiresInventoryWriteReceipt} from "../../../lib/crew/inventory-write-receipt.ts"
+import {confirmInventoryWrite,confirmVoidInventoryWrite,InventoryWriteUnconfirmed,inventoryWriteUnconfirmedResponse,requiresInventoryWriteReceipt,requiresVoidInventoryReceipt} from "../../../lib/crew/inventory-write-receipt.ts"
 import {z} from "zod"
 import {boundedMigrationForm} from "../../../lib/migration/bounded-form.ts"
 import {decode,encode} from "../../../lib/migration/wire.ts"
@@ -189,9 +189,11 @@ export async function nativeInventoryActionResponse(
   }else if(command.rpc==="upt_close_operational_checklist"||command.rpc==="upt_reopen_operational_checklist"){
    const saved=await confirmChecklistLifecycle(write,{signal:request.signal})
    if(!saved)return failure(422,"action_failed")
-  }else if(command.rpc==="upt_cancel_inventory_settlement"||requiresInventoryWriteReceipt(command.rpc)){
-   const saved=await (command.rpc==="upt_cancel_inventory_settlement"
-    ?confirmInventoryCancellation:confirmInventoryWrite)(write,request.signal)
+  }else if(requiresVoidInventoryReceipt(command.rpc)){
+   const saved=await confirmVoidInventoryWrite(write,request.signal)
+   if(!saved)return failure(422,"action_failed")
+  }else if(requiresInventoryWriteReceipt(command.rpc)){
+   const saved=await confirmInventoryWrite(write,request.signal)
    if(!saved)return failure(422,"action_failed")
   }else{
    const {error}=await db.rpc(command.rpc,command.args)

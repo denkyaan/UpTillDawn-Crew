@@ -41,7 +41,7 @@ function requestPost(key,fields,options={}){
  body.set("_id",options.actualId??key)
  body.set("_args",options.payload??JSON.stringify(encode(options.args??[fd(fields)],body)))
  return new Request(origin+"/api/migration/actions",{
-  method:"POST",headers:{
+  method:"POST",signal:options.signal,headers:{
    Origin:options.origin??origin,"Sec-Fetch-Site":options.site??"same-origin",
    "X-UpTillDawn-Action-Hint":key,"Accept-Language":options.locale??"nl"
   },body
@@ -213,15 +213,56 @@ test('native checklist lifecycle localizes uncertain responses without refreshin
  }
 })
 
-test('inventory cancellation never refreshes on malformed or uncertain response',async()=>{
- const key=id('cancelInventorySettlement')
- for(const [cancelled,error,status] of [[[],null,409],[false,null,409],[item,null,409],[null,{code:'NETWORK_ERROR'},409],[null,{code:'P0001'},422],[null,null,200]]){
-  const f=fixture({role:'staff',cancelled,error})
-  const response=await nativeInventoryActionResponse(requestPost(key,{request_id:request},{locale:'en'}),f.db,key)
-  assert.equal(response.status,status)
-  const payload=await response.json()
-  assert.equal(payload.refresh,status===200?true:undefined)
-  if(status===409)assert.equal(payload.code,'inventory_write_unconfirmed')
-  assert.deepEqual(f.calls.filter(([name])=>name==='upt_cancel_inventory_settlement'),[['upt_cancel_inventory_settlement',{p_request:request}]])
+test('void inventory mutations require confirmation without retrying a movement',async()=>{
+ for(const [name,fields,rpc,args,manager] of [cases[2],cases[3],cases[6],cases[13]]){
+  const key=id(name)
+  for(const [cancelled,error,status] of [[[],null,409],[false,null,409],[item,null,409],[null,{code:'NETWORK_ERROR'},409],[null,{code:'P0001'},422],[null,null,200]]){
+   const f=fixture({role:manager?'responsible_lead':'staff',cancelled,error})
+   let dispatched=0
+   const db={...f.db,rpc(label,values){
+    if(label!==rpc)return f.db.rpc(label,values)
+    dispatched++
+    assert.deepEqual(values,args)
+    return {
+     retry(enabled){
+      assert.equal(enabled,false)
+      return {async abortSignal(signal){
+       assert.equal(signal.aborted,false)
+       return {data:cancelled,error}
+      }}
+     },
+     // Unprotected action adapters can silently confirm a malformed result.
+     then(resolve){return Promise.resolve({data:cancelled,error}).then(resolve)}
+    }
+   }}
+   const response=await nativeInventoryActionResponse(requestPost(key,fields,{locale:'en'}),db,key)
+   assert.equal(response.status,status,name)
+   const payload=await response.json()
+   assert.equal(payload.refresh,status===200?true:undefined)
+   if(status===409)assert.equal(payload.code,'inventory_write_unconfirmed')
+   assert.equal(dispatched,1)
+  }
  }
+})
+
+test('a disconnected stock correction aborts its write and never publishes a late success',async()=>{
+ const [name,fields,rpc]=cases[6], key=id(name), controller=new AbortController(), f=fixture()
+ let dispatches=0, release, writeSignal
+ const db={...f.db,rpc(label,args){
+  if(label!==rpc)return f.db.rpc(label,args)
+  dispatches++
+  return {retry:enabled=>({abortSignal:signal=>{
+   assert.equal(enabled,false)
+   writeSignal=signal
+   const late=new Promise(resolve=>{release=resolve})
+   queueMicrotask(()=>controller.abort())
+   return late
+  }})}
+ }}
+ const response=await nativeInventoryActionResponse(requestPost(key,fields,{signal:controller.signal}),db,key)
+ assert.equal(response.status,409)
+ assert.equal(writeSignal.aborted,true)
+ assert.equal(dispatches,1)
+ release({data:null,error:null})
+ assert.equal((await response.json()).refresh,undefined)
 })

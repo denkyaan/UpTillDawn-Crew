@@ -31,9 +31,14 @@ export async function confirmInventoryWrite(write:StockWrite,signal?:AbortSignal
  return receipt?.data??null
 }
 
-export async function confirmInventoryCancellation(write:StockWrite,signal?:AbortSignal){
+export async function confirmVoidInventoryWrite(write:StockWrite,signal?:AbortSignal){
  return Boolean(await confirmStockReceipt(write,(data):data is null=>data===null,signal))
 }
+
+// These PostgREST functions return void. Anything but a confirmed null
+// response is ambiguous; never repeat a movement after losing its response.
+export const requiresVoidInventoryReceipt=(rpc:string)=>rpc==='upt_cancel_inventory_settlement'||
+ rpc==='upt_report_workplace_inventory_condition'||rpc==='upt_restock_inventory_item'||rpc==='upt_restore_inventory_quantity'
 
 export const requiresInventoryWriteReceipt=(rpc:string)=>rpc==='upt_create_inventory_item'||
  rpc==='upt_issue_inventory'||rpc==='upt_request_inventory_settlement'

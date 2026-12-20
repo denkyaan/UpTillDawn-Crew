@@ -12,7 +12,7 @@ import {confirmEmergencySave} from '@/lib/events/emergency-save-confirmation'
 import {priceListDocumentTitle,workplaceTextDocumentFileName} from '@/lib/crew/price-list-document-title'
 import {mutateChecklistItem} from '@/lib/crew/checklist-item-mutation'
 
-import {confirmInventoryWrite,confirmInventoryCancellation} from '@/lib/crew/inventory-write-receipt'
+import {confirmInventoryWrite,confirmVoidInventoryWrite} from '@/lib/crew/inventory-write-receipt'
 import {confirmChecklistLifecycle} from '@/lib/crew/checklist-lifecycle-receipt'
 import {readChecklistWorkplaceEvent,requireChecklistCreation} from '@/lib/crew/checklist-creation-receipt'
 import {confirmEventConfiguration,confirmEventLifecycle} from '@/lib/events/event-configuration-receipt'
@@ -707,25 +707,25 @@ export async function updateInventoryAssetDetails(fd:FormData){
 export async function reportWorkplaceInventoryCondition(fd:FormData){
  const {s,profile}=await approvedClient()
  if(!['admin','responsible_lead'].includes(profile.role))throw new Error('Alleen admin of verantwoordelijke kan materiaal controleren.')
- const {error}=await s.rpc('upt_report_workplace_inventory_condition',{
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_report_workplace_inventory_condition',{
   p_item:uuid.parse(fd.get('item_id')),
   p_phase:z.enum(['opening','closing']).parse(fd.get('phase')),
   p_condition:z.enum(['damaged','missing']).parse(fd.get('condition')),
   p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
   p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/inventory');await revalidatePath('/workplaces');await revalidatePath('/notifications')
 }
 export async function restockInventoryItem(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const {error}=await s.rpc('upt_restock_inventory_item',{
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_restock_inventory_item',{
   p_item:uuid.parse(fd.get('item_id')),
   p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
   p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/inventory')
 }
 export async function issueInventoryItem(fd:FormData){
@@ -765,7 +765,7 @@ export async function requestInventorySettlement(fd:FormData){
 export async function cancelInventorySettlement(fd:FormData){
  const {s}=await approvedClient()
  const requestId=uuid.parse(fd.get('request_id'))
- const cancelled=await confirmInventoryCancellation(signal=>s.rpc('upt_cancel_inventory_settlement',{
+ const cancelled=await confirmVoidInventoryWrite(signal=>s.rpc('upt_cancel_inventory_settlement',{
   p_request:requestId,
  }).retry(false).abortSignal(signal))
  if(!cancelled)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
@@ -788,13 +788,13 @@ export async function decideInventorySettlement(fd:FormData){
 export async function restoreInventoryQuantity(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const {error}=await s.rpc('upt_restore_inventory_quantity',{
+ const receipt=await confirmVoidInventoryWrite(signal=>s.rpc('upt_restore_inventory_quantity',{
   p_item:uuid.parse(fd.get('item_id')),
   p_condition:z.enum(['damaged','missing']).parse(fd.get('condition')),
   p_quantity:z.coerce.number().int().min(1).max(100000).parse(fd.get('quantity')),
   p_notes:String(fd.get('notes')||'').trim().slice(0,1000)||undefined,
- })
- check(error)
+ }).retry(false).abortSignal(signal))
+ if(!receipt)check({code:'CREW_INVENTORY_WRITE_REJECTED'})
  await revalidatePath('/workplaces');await revalidatePath('/tasks');await revalidatePath('/operations');await revalidatePath('/inventory')
 }
 

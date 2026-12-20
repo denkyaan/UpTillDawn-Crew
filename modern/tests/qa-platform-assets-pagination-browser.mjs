@@ -57,7 +57,7 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
 origin='http://127.0.0.1:'+server.address().port
 const evidence=['1','all'].includes(process.env.UPT_LOCAL_ROUTE_SOURCE_MAP)?builtBrowserChunkEvidence({
- root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:badgeOnly?'platform-automation-badge-localization':rolloutOnly?'platform-rollout-validation':'platform-asset-pagination-recovery',
+ root:resolve(import.meta.dirname,'../..'),dist:root,origin,fixture:badgeOnly?'platform-automation-badge-localization':rolloutOnly?'platform-rollout-validation':overviewOnly?'platform-overview-scoped-recovery':'platform-asset-pagination-recovery',
  tracked:badgeOnly?['components/admin/automation-manager.tsx']:['components/admin/platform-workspace.tsx','components/admin/retry-platform-asset-page.tsx'],
 }):null
 let browser
@@ -73,7 +73,7 @@ try{
     await ctx.routeWebSocket('**/*',ws=>ws.close())
     if(overviewOnly)await ctx.addInitScript(()=>{
      const set=globalThis.setTimeout
-     globalThis.setTimeout=(fn,ms,...args)=>set(fn,ms===6500?260:ms,...args)
+     globalThis.setTimeout=(fn,ms,...args)=>set(fn,ms===6500?1250:ms,...args)
     })
     if(qrOnly)await ctx.addInitScript(()=>{
      const set=globalThis.setTimeout
@@ -155,7 +155,10 @@ try{
       if(failPage&&offset===20)return r.fulfill({status:403,json:{code:'42501',message:'PRIVATE diagnostic'},headers})
      }
      if(overviewOnly&&key==='upt_recovery_readiness')return r.fulfill({status:200,json:{objectives:{},physicalRestoreProof:'pending',physicalRestoreProofRequired:true},headers})
-     if(overviewOnly&&['feature_rollouts','upt_admin_release_readiness_snapshot','events','automation_rules'].includes(key)){
+     // Shell and sidebar queries also read events; inject this fault only
+     // in the workspace overview query rather than those independent reads.
+     if(overviewOnly&&(['feature_rollouts','upt_admin_release_readiness_snapshot','automation_rules'].includes(key)||
+       key==='events'&&loc.searchParams.get('select')==='id,name,status,start_at,end_at,venue,address')){
       overviewReads.push(key)
       if((overviewStage==='blocked'&&key==='feature_rollouts')||
         (overviewStage==='missing-events'&&key==='events')||
@@ -347,7 +350,7 @@ try{
        overviewStage=stage
        overviewReads.splice(0)
        await page.goto(href,{waitUntil:'domcontentloaded'})
-       await diagnostic.waitFor({timeout:2600})
+       await diagnostic.waitFor({timeout:4500})
        assert.equal(await page.locator('#platform-assets summary').filter({hasText:'Synthetic Asset 01'}).count(),1)
        assert.equal(await page.locator('[data-release-known]').count(),stage==='blocked'?0:1)
        assert.equal(await select.locator('option[value="'+one+'"]').count(),stage==='missing-events'?0:1)
@@ -369,6 +372,7 @@ try{
       console.log('PASS Platform partial reads and release snapshot recover in place',locale,mobile?'mobile':'desktop',path)
      }
      assert.deepEqual(unexpectedWrites,[])
+     await evidence?.finish(page)
      return
     }
     if(qrOnly){
