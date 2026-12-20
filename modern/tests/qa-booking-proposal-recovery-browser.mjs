@@ -81,14 +81,18 @@ try{
      if(verifyList&&!loc.searchParams.has('bookingId')){
       listReads++
       const row={id:bookingId,artist_name:booking.artist_name,status:booking.status}
-      if(listMode==='unknown-status'){
-       const q={select:()=>q,neq:()=>q,order:()=>q,range:()=>q,retry:()=>q,
-        abortSignal:async()=>({data:[{...row,status:'archived'}],error:null})}
+      if(listMode==='unknown-status'||listMode==='valid'){
+       const filters=[]
+       const q={select:()=>q,neq:()=>q,ilike:(field,value)=>{filters.push([field,value]);return q},
+        order:()=>q,range:()=>q,retry:()=>q,
+        abortSignal:async()=>({data:[{...row,status:listMode==='unknown-status'?'archived':row.status}],error:null})}
        const result=await nativeBookingNotesGet({from:()=>q},new Request(loc))
-       assert.equal(result.status,503)
+       assert.equal(result.status,listMode==='unknown-status'?503:200)
+       if(loc.searchParams.get('search'))assert.deepEqual(filters,[['artist_name','%Synthetic%']])
+       else assert.deepEqual(filters,[])
        return r.fulfill({status:result.status,body:await result.text(),contentType:'application/json'})
       }
-      const variants={valid:[row],malformed:[null],duplicate:[row,row]}
+      const variants={malformed:[null],duplicate:[row,row]}
       return r.fulfill({json:{bookings:variants[listMode],hasMore:false,page:0}})
      }
      const received=loc.searchParams.get('bookingId')
@@ -283,7 +287,11 @@ try{
     await p.getByRole('status').getByText(failed,{exact:true}).waitFor()
     assert.equal(await option.count(),1)
     listMode='valid'
+    const search=p.getByRole('textbox',{name:{nl:'Zoek artiest',fr:'Rechercher un artiste',en:'Search artist',de:'Künstler suchen'}[locale],exact:true})
+    await search.fill('  Synthetic  ')
+    const retry=p.waitForResponse(r=>new URL(r.url()).searchParams.get('search')==='Synthetic')
     await tap(submit)
+    assert.equal((await retry).status(),200)
     await p.getByRole('status').getByText(failed,{exact:true}).waitFor({state:'detached'})
     assert.equal(await area.inputValue(),draft)
     assert.equal(listReads,5)

@@ -343,3 +343,35 @@ test('promotion assignment abort during dependent member checks prevents any ass
  await new Promise(resolve=>setImmediate(resolve))
  assert.deepEqual(writes,[])
 })
+
+test('leaving the Worker promotion page cancels pending removal and never claims the late result',async()=>{
+ const {db,writes}=administrationFixture()
+ const rpc=db.rpc
+ const controller=new AbortController()
+ let ready,release,signal
+ const started=new Promise(resolve=>{ready=resolve})
+ db.rpc=(name,args)=>{
+  if(name!=='upt_remove_task_assignment')return rpc(name,args)
+  writes.push([name,args])
+  const result={
+   retry(enabled){assert.equal(enabled,false);return result},
+   abortSignal(current){signal=current;return result},
+   then(resolve){return new Promise(finish=>{release=()=>finish({data:null,error:null});ready()}).then(resolve)},
+  }
+  return result
+ }
+ const action=adminSource+'removePromotionAssignment'
+ const pending=finalOperationsActionResponse(request(action,{assignment_id:assignment},controller.signal),db,action)
+ await started
+ controller.abort()
+ try{
+  const result=await pending
+  assert.equal(signal.aborted,true)
+  assert.equal(result.status,409)
+  const body=await result.json()
+  assert.equal(body.code,'task_removal_unconfirmed')
+  assert.equal(body.refresh,undefined)
+ }finally{release()}
+ await new Promise(setImmediate)
+ assert.deepEqual(writes,[['upt_remove_task_assignment',{p_assignment:assignment}]])
+})

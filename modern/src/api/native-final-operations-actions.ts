@@ -229,7 +229,7 @@ export async function finalOperationsActionResponse(
      if(task.data.event_id===null&&!task.data.promotion_only)throw Error("General task not promotable")
     },req.signal)
     if(req.signal.aborted)return failure(503,"action_unavailable")
-    if(!await confirmTaskAssignmentRemoval(signal=>platformRpcOnce(client,"upt_remove_task_assignment",{p_assignment:assignment},signal)))throw Error("Task removal rejected")
+    if(!await confirmTaskAssignmentRemoval(signal=>platformRpcOnce(client,"upt_remove_task_assignment",{p_assignment:assignment},signal),8000,req.signal))throw Error("Task removal rejected")
     break
    }
    case "unblock":{
