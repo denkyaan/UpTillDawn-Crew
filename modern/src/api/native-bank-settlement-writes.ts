@@ -27,7 +27,8 @@ export async function importBankStatement(db:SupabaseClient,request:Request){
  const upload=await withRequestDeadline(6_000,async signal=>{
   const form=await readBoundedFormData(request,1_100_000,false,signal).catch(()=>null)
   signal.throwIfAborted()
-  const file=form?.get('file')
+  const files=form?.getAll('file')??[]
+  const file=files.length===1?files[0]:null
   if(!(file instanceof File)||!file.name.toLowerCase().endsWith('.csv')||file.size===0)
    return {response:response({error:'invalid_file_or_size'},422)}
   if(file.size>1_000_000)return {response:response({error:'file_too_large'},413)}
@@ -64,17 +65,19 @@ export async function reviewBankStatement(db:SupabaseClient,request:Request){
  let body:unknown
  try{body=await readStrictJson(request,4096,{signal:request.signal,timeoutMs:4_000})}catch{return response({error:'invalid_request'},400)}
  if(!body||typeof body!=='object'||Array.isArray(body))return response({error:'invalid_request'},422)
- const {action,statementId,documentId,paymentId,reason}=body as Record<string,unknown>
+ const fields=body as Record<string,unknown>
+ const {action,statementId,documentId,paymentId,reason}=fields
+ const has=(field:string)=>Object.hasOwn(fields,field)
  if(typeof statementId!=='string'||!uuid.test(statementId))return response({error:'invalid_statement'},422)
  let write
  let expected:BankReviewIntent
- if(action==='post'&&typeof documentId==='string'&&uuid.test(documentId)){
+ if(action==='post'&&!has('paymentId')&&!has('reason')&&typeof documentId==='string'&&uuid.test(documentId)){
   expected={action,documentId}
   write=()=>db.rpc('upt_admin_post_bank_statement_payment',{p_statement:statementId,p_document:documentId})
- }else if(action==='link'&&typeof paymentId==='string'&&uuid.test(paymentId)){
+ }else if(action==='link'&&!has('documentId')&&!has('reason')&&typeof paymentId==='string'&&uuid.test(paymentId)){
   expected={action,paymentId}
   write=()=>db.rpc('upt_admin_link_existing_bank_statement_payment',{p_statement:statementId,p_payment:paymentId})
- }else if(action==='ignore'&&typeof reason==='string'&&reason.trim().length>=5&&reason.trim().length<=500){
+ }else if(action==='ignore'&&!has('documentId')&&!has('paymentId')&&typeof reason==='string'&&reason.trim().length>=5&&reason.trim().length<=500){
   expected={action,statementId}
   const note=reason.trim()
   write=()=>db.rpc('upt_admin_ignore_bank_statement',{p_statement:statementId,p_reason:note})
@@ -131,7 +134,7 @@ export async function approveProviderSettlement(db:SupabaseClient,request:Reques
  const preview=previewProviderSettlement(entries,Number(feeCents))
  const bankAmount=parseCents(bank.data.amount_cents)
  if(!preview||preview.transactionCount!==transactionIds.length||bankAmount===null||bankAmount!==preview.payoutCents||
-   bank.data.direction!=='credit'||bank.data.currency!=='EUR'||bank.data.posted_payment_id||bank.data.ignored_at)
+   bank.data.direction!=='credit'||bank.data.currency!=='EUR'||bank.data.posted_payment_id!==null||bank.data.ignored_at!==null)
   return reply({error:'settlement_does_not_balance'},422)
  // Database rechecks every row and locks against concurrent posting/settlement.
  const result=await withRequestDeadline(8_000,signal=>db.rpc('upt_admin_settle_provider_bank_statement',{

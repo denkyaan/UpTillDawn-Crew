@@ -165,3 +165,49 @@ test('settlement rejects repeated transaction identities of different UUID casin
  assert.deepEqual(f.calls,[auth])
  assert.deepEqual(f.reads,[])
 })
+
+test('bank import never silently selects one of several files',async()=>{
+ const actual=new File([csv],'fixture.csv',{type:'text/csv'})
+ for(const uploads of [[actual,actual],[actual,'extra'],['extra',actual]]){
+  const f=fixture(),form=new FormData()
+  for(const entry of uploads)form.append('file',entry)
+  const result=await nativeBankStatementImport(f.db,req(form))
+  assert.equal(result.status,422)
+  assert.deepEqual(await result.json(),{error:'invalid_file_or_size'})
+  assert.deepEqual(f.calls,[])
+ }
+ const f=fixture()
+ assert.equal((await nativeBankStatementImport(f.db,csvReq(csv))).status,200)
+ assert.equal(f.calls.length,1)
+})
+
+test('bank review rejects submissions with fields from two different decisions',async()=>{
+ for(const intent of [
+  {action:'post',documentId:doc,paymentId:payment},
+  {action:'post',documentId:doc,reason:null},
+  {action:'link',paymentId:payment,documentId:doc},
+  {action:'link',paymentId:payment,reason:'Duplicate fixture'},
+  {action:'ignore',reason:'Duplicate fixture',paymentId:payment},
+  {action:'ignore',reason:'Duplicate fixture',documentId:doc},
+ ]){
+  const f=fixture()
+  const result=await nativeBankStatementReview(f.db,req({statementId:bank,...intent}))
+  assert.equal(result.status,422)
+  assert.deepEqual(await result.json(),{error:'invalid_action'})
+  assert.deepEqual(f.calls,[auth])
+ }
+})
+
+test('an incomplete settlement status must never be treated as an open bank statement',async()=>{
+ const valid={statementId:bank,transactionIds:[sale,refund],feeCents:125,note:'Fictieve afrekening'}
+ for(const changes of [{posted_payment_id:undefined},{ignored_at:undefined},{posted_payment_id:false},{ignored_at:''}]){
+  const f=fixture({statementRow:{...statement,...changes}})
+  const result=await nativeProviderSettlementApprove(f.db,req(valid))
+  assert.equal(result.status,422)
+  assert.deepEqual(await result.json(),{error:'settlement_does_not_balance'})
+  assert.deepEqual(f.calls,[auth])
+ }
+ const f=fixture()
+ assert.equal((await nativeProviderSettlementApprove(f.db,req(valid))).status,200)
+ assert.equal(f.calls.filter(([name])=>name==='upt_admin_settle_provider_bank_statement').length,1)
+})

@@ -36,8 +36,10 @@ async function request(runtime,{method='POST',data,error=null,body,role=true,acc
  globalThis.__bankStatementFixture={access:access?{ok:true,db,user:{id:'fixture-operator'}}:{ok:false,status:403}}
  const headers=new Headers({Origin:origin,'Sec-Fetch-Site':'same-origin'})
  if(method==='POST'){
-  body=new FormData()
-  body.set('file',new File([csv],'fixture.csv',{type:'text/csv'}))
+  if(!(body instanceof FormData)){
+   body=new FormData()
+   body.set('file',new File([csv],'fixture.csv',{type:'text/csv'}))
+  }
  }else{
   headers.set('Content-Type','application/json')
   body=JSON.stringify(body)
@@ -226,5 +228,28 @@ for(const runtime of ['Main','Next']){
    await notConfirmed(res,'approval_permission_unavailable')
    assert.deepEqual(calls,[['upt_is_admin',undefined]])
   }
+ })
+}
+
+for(const runtime of ['Main','Next']){
+ test(runtime+' rejects an incomplete, duplicate, or oversized bank file before import',async()=>{
+  for(const [mode,status,code] of [
+   ['absent',422,'invalid_file_or_size'],['empty',422,'invalid_file_or_size'],
+   ['duplicate',422,'invalid_file_or_size'],['oversized',413,'file_too_large'],
+  ]){
+   const form=new FormData(),contents=mode==='oversized'?'a'.repeat(1_000_001):mode==='empty'?'':csv
+   if(mode!=='absent')form.append('file',new File([contents],'statement.csv',{type:'text/csv'}))
+   if(mode==='duplicate')form.append('file',new File([csv],'second.csv',{type:'text/csv'}))
+   const {res,calls}=await request(runtime,{data:{inserted:2,skipped:0},body:form})
+   assert.equal(res.status,status,mode)
+   assert.deepEqual(await res.json(),{error:code})
+   assert.deepEqual(calls,[])
+  }
+ })
+ test(runtime+' does not match an invoice if the same submission specifies ignoring the bank entry',async()=>{
+  const {res,calls}=await request(runtime,{method:'PATCH',body:{statementId,action:'post',documentId,reason:'Conflicting draft choice'}})
+  assert.equal(res.status,422)
+  assert.deepEqual(await res.json(),{error:'invalid_action'})
+  assert.deepEqual(calls,[['upt_is_admin',undefined]])
  })
 }
