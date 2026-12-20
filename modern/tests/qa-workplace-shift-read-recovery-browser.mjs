@@ -3,6 +3,8 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {nativeRosterActionResponse} from '../src/api/native-roster-handover-actions.ts'
+import {shiftPlanCopy} from '../../lib/crew/shift-plan-copy.ts'
 import {nativeWaveThreeActionResponse} from '../src/api/native-event-shift-actions.ts'
 import {builtBrowserChunkEvidence} from '../tooling/chromium-source-evidence.mjs'
 
@@ -58,6 +60,7 @@ const siblingPost='635fed14-00f9-4add-ae55-000000000011'
 const siblingId='635fed14-00f9-4add-ae55-000000000012'
 const siblingWork={...work,id:siblingPost,name:'Confirmed sibling workplace',sort_order:2}
 const siblingShift={...shift,id:'635fed14-00f9-4add-ae55-000000000013',workplace_id:siblingPost,user_id:siblingId,role_name:'Confirmed sibling shift'}
+const editOnly=process.env.UPT_SHIFT_EDIT_ONLY==='1'
 const decisionOnly=process.env.UPT_SHIFT_DECISION_ONLY==='1'
 const profileOnly=process.env.UPT_WORKPLACE_PROFILE_MISSING_ONLY==='1'
 const scopeOnly=profileOnly||process.env.UPT_WORKPLACE_OWN_SCOPE_ONLY==='1'
@@ -88,7 +91,8 @@ try{
   await ctx.routeWebSocket('**/*',ws=>ws.close())
   const candidateReads=[]
   let dependentReads=0, contextReads=0
-  let stage='',isAdmin=decisionOnly,isResponsible=false,healthyResponsible=false,writes=0
+  let editAttempts=[],editReceipt
+  let stage='',isAdmin=decisionOnly||editOnly,isResponsible=false,healthyResponsible=false,writes=0
   let heldStaffing=0,releaseStaffing
   const staffingGate=new Promise(resolve=>{releaseStaffing=resolve})
   const memberReads=[]
@@ -100,6 +104,23 @@ try{
    const loc=new URL(r.request().url()), method=r.request().method(), key=loc.pathname.split('/').at(-1)
    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
    if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')))writes++
+   if(editOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
+    const selected='lib/actions/uptilldawn.ts#updateShift'
+    const request=new Request(loc.href,{method,headers:{...r.request().headers(),origin},body:r.request().postDataBuffer()})
+    const response=await nativeRosterActionResponse(request,{
+     auth:{getUser:async()=>({data:{user:actor},error:null})},
+     rpc(name,args){
+      if(name==='upt_is_approved'||name==='upt_is_admin')return Promise.resolve({data:true,error:null})
+      assert.equal(name,'upt_update_shift')
+      editAttempts.push(args)
+      return {retry(flag){assert.equal(flag,false);return this},abortSignal(signal){
+       assert.equal(signal.aborted,false)
+       return Promise.resolve({data:editReceipt,error:null})
+      }}
+     },
+    },selected)
+    return r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})
+   }
    if(decisionOnly&&loc.origin===origin&&loc.pathname==='/api/migration/actions'){
     const selected='lib/actions/uptilldawn.ts#decideShiftChange'
     const request=new Request(loc.href,{method,headers:{...r.request().headers(),origin},body:r.request().postDataBuffer()})
@@ -198,6 +219,48 @@ try{
    return new Set(rows.flatMap(text=>[...text.matchAll(/\b(\d{2}):00:00\b/g)].map(([,hour])=>hour)))
   }
 
+  if(editOnly){
+   const [label,saved]={
+    nl:['DIENST OPSLAAN','Dienst opgeslagen.'],
+    fr:['ENREGISTRER LE SERVICE','Service enregistré.'],
+    en:['SAVE SHIFT','Shift saved.'],
+    de:['SCHICHT SPEICHERN','Schicht gespeichert.'],
+   }[locale]
+   const messages=shiftPlanCopy(locale)
+   for(const destination of [url,origin+'/portals/administration/modules/workplaces'+new URL(url).search]){
+    editReceipt=undefined
+    const before=editAttempts.length
+    await page.goto(destination,{waitUntil:'domcontentloaded'})
+    const editor=page.locator('details').filter({has:page.locator('input[name="shift_id"][value="'+shiftId+'"]')})
+     .filter({has:page.getByRole('button',{name:label,exact:true,includeHidden:true})})
+    await editor.locator('summary').click()
+    const form=editor.locator('form').filter({has:page.getByRole('button',{name:label,exact:true,includeHidden:true})})
+    const submit=form.getByRole('button',{name:label,exact:true})
+    const name=form.locator('input[name="role_name"]')
+    await name.fill('Fixture adjusted position')
+    await submit.click()
+    await form.getByRole('alert').getByText(messages.unknown,{exact:true}).waitFor()
+    assert.equal(await submit.isDisabled(),true)
+    assert.equal(await name.inputValue(),'Fixture adjusted position')
+    assert.equal(page.url(),destination)
+    assert.equal(editAttempts.length,before+1)
+    assert.equal(editAttempts.at(-1).p_role_name,'Fixture adjusted position')
+    await Promise.all([page.waitForEvent('domcontentloaded'),form.getByRole('button',{name:messages.refresh,exact:true}).click()])
+    assert.equal(page.url(),destination)
+    assert.equal(editAttempts.length,before+1)
+    editReceipt=null
+    await editor.locator('summary').click()
+    await name.fill('Fixture confirmed position')
+    await submit.click()
+    await form.getByRole('status').getByText(saved,{exact:true}).waitFor()
+    assert.equal(editAttempts.length,before+2)
+    assert.equal(editAttempts.at(-1).p_shift,shiftId)
+    assert.equal(editAttempts.at(-1).p_role_name,'Fixture confirmed position')
+    assert.equal(page.url(),destination)
+    console.log('PASS shift edit receipt and local recovery',locale,mobile?'mobile':'desktop',new URL(destination).pathname)
+   }
+   continue
+  }
   if(staffingStallOnly){
    const staffing=page.locator('[data-workplace-staffing-load-failure]')
    const card=page.locator('#workplace-'+postId)

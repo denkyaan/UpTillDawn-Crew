@@ -146,3 +146,62 @@ test('oversized previews remain rejected even if stopping the stream never confi
  await assert.rejects(fetchFacebookEventInfo(url),/te groot/)
  assert.equal(cancelled,true)
 })
+
+test('structured event import preserves a confirmed address without inventing a venue or thumbnail',async t=>{
+ html(t,script(JSON.stringify({'@type':'Event',name:'Synthetic fixture',location:{
+  address:{streetAddress:'Teststraat 3',postalCode:3000,addressLocality:'Leuven',addressRegion:' ',addressCountry:'BE'},
+ },startDate:1797796800000,endDate:8_640_000_000_000_001,image:{caption:'not a URL'}})))
+ assert.deepEqual(await fetchFacebookEventInfo(url),{
+  sourceUrl:url,name:'Synthetic fixture',venue:null,address:'Teststraat 3, Leuven, BE',
+  startAt:'2026-12-20T20:00:00.000Z',endAt:null,imageUrl:null,
+ })
+})
+
+test('incomplete structured place information does not get replaced by an unrelated event',async t=>{
+ html(t,script(JSON.stringify([{'@type':'Organization'},{wrapper:{'@type':'Event',name:'Primary fixture',location:{name:' Main room ',address:' '},image:' https://example.invalid/main.jpg '}},{'@type':'Event',name:'Other fixture',location:{address:'Do not import'}}])))
+ const event=await fetchFacebookEventInfo(url)
+ assert.equal(event.name,'Primary fixture')
+ assert.equal(event.venue,'Main room')
+ assert.equal(event.address,null)
+ assert.equal(event.imageUrl,'https://example.invalid/main.jpg')
+})
+
+test('an unfinished provider redirect or unavailable HTML cannot be presented as a completed event preview',async t=>{
+ const mock=t.mock.method(globalThis,'fetch',async input=>{
+  assert.equal(input,url)
+  return response
+ })
+ let response=new Response(null,{status:302})
+ await assert.rejects(fetchFacebookEventInfo(url),/kon niet worden geopend/)
+ response=new Response(null,{status:503})
+ await assert.rejects(fetchFacebookEventInfo(url),/kon niet worden geopend/)
+ response=new Response('{}',{headers:{'content-type':'application/json'}})
+ await assert.rejects(fetchFacebookEventInfo(url),/geen geldige evenementpagina/)
+ assert.equal(mock.mock.callCount(),3)
+})
+
+test('a stale structured photo does not mask the valid event thumbnail in page metadata',async t=>{
+ html(t,script(JSON.stringify({'@type':'Event',name:'Main stage fixture',image:'/photos/unavailable.jpg'}))+
+  '<meta property="og:image" content="https://example.invalid/fixture-thumbnail.jpg">')
+ assert.deepEqual(await fetchFacebookEventInfo(url),{
+  sourceUrl:url+'#upt-image=https://example.invalid/fixture-thumbnail.jpg',name:'Main stage fixture',
+  venue:null,address:null,startAt:null,endAt:null,imageUrl:'https://example.invalid/fixture-thumbnail.jpg',
+ })
+})
+
+test('inconsistent provider end times never autofill an event ending before it starts',async t=>{
+ html(t,script(JSON.stringify({'@type':'Event',name:'After midnight fixture',startDate:'2026-12-20T23:00:00+01:00',
+  endDate:'2026-12-20T22:00:00+01:00'}))+'<script>const event={"event_end_timestamp":1797796800,"endTimestamp":1797818400}</script>')
+ const result=await fetchFacebookEventInfo(url)
+ assert.equal(result.startAt,'2026-12-20T22:00:00.000Z')
+ assert.equal(result.endAt,'2026-12-21T02:00:00.000Z')
+})
+
+test('an unconfirmed end time stays empty while the event name and start are preserved',async t=>{
+ html(t,script(JSON.stringify({'@type':'Event',name:'Start-only fixture',startDate:'2026-12-20T23:00:00+01:00',
+  endDate:'2026-12-20T23:00:00+01:00'}))+'<script>const event={"endTimestamp":1797796800}</script>')
+ const result=await fetchFacebookEventInfo(url)
+ assert.equal(result.startAt,'2026-12-20T22:00:00.000Z')
+ assert.equal(result.endAt,null)
+ assert.equal(result.name,'Start-only fixture')
+})

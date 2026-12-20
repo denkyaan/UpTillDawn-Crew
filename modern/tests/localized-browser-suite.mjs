@@ -145,6 +145,8 @@ const portGroups={
 const key=file=>file.split('/').at(-1)
 const notificationFixture='modern/tests/qa-notification-inbox-recovery-browser.mjs'
 const targeted=[
+ {id:'workplace-shift-edit-receipt',file:'modern/tests/qa-workplace-shift-read-recovery-browser.mjs',portGroup:null,
+  fixtureEnv:{UPT_SHIFT_EDIT_ONLY:'1'}},
  {id:'backstage-guestlist-live-field-recovery',file:'modern/tests/qa-backstage-independent-flags-browser.mjs',portGroup:'55467',
   fixtureEnv:{UPT_BACKSTAGE_UNEXPECTED_RECEIPT:'1'}},
  {id:'notification-single-read-staff-and-promotion',file:notificationFixture,portGroup:'55441',

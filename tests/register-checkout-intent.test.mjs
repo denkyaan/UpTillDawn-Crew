@@ -786,3 +786,62 @@ test('inconsistent register lines and token strips retain the waiting checkout r
   }
  }
 })
+
+test('incomplete till recovery preserves references and never asks to collect money again',async()=>{
+ const state=fake(),c=scope(),actor=id(9),key=registerPendingKey(actor,c),tender=key.replace('intent','tender'),calls=[]
+ const desk=handoff(state,c,{
+  checkout:async intent=>{calls.push(intent);return {status:'unavailable'}},
+  receipt:async reference=>{calls.push(reference);return {status:'absent'}},
+  closeUnbooked:async reference=>{calls.push(reference);return {status:'absent'}},
+ })
+ assert.deepEqual(await desk.closeUnbooked(true),{status:'empty'})
+ assert.equal(await desk.resolveInterruptedTender(true),true)
+ state.map.set(tender,'unreadable')
+ assert.deepEqual(await desk.recover(),{status:'unavailable'})
+ assert.equal(await desk.resolveInterruptedTender(true),false)
+ assert.equal(await desk.beginTender(new AbortController().signal),false)
+ assert.equal(state.map.get(tender),'unreadable')
+ assert.deepEqual(await desk.submit({...order.tokens,tiles:[]},true),{status:'bad_input'})
+ assert.equal(state.map.has(key),false)
+ assert.equal(calls.length,0)
+ const listing={active:null,eventIds:[c.eventId]}
+ const enumerated={get length(){return state.map.size},key:i=>[...state.map.keys()][i]??null,...state.storage}
+ for(const raw of ['{"v":2,"reference":null,"receiptId":null}','{"v":1,"reference":null,"receiptId":null}']){
+  state.map.set(key,raw)
+  assert.deepEqual(scanEarlierRegisterReceipts(actor,listing,enumerated),{attempts:[],incomplete:true})
+  assert.deepEqual(await desk.recover(),{status:'unavailable'})
+  assert.equal(await desk.dismiss(id(5)),false)
+  assert.equal(state.map.get(key),raw)
+ }
+ assert.deepEqual(earlierUnsubmittedTenders(actor,listing,enumerated),[])
+ assert.deepEqual(scanEarlierRegisterReceipts('no active account',listing,enumerated),{attempts:[],incomplete:false})
+ assert.deepEqual(earlierUnsubmittedTenders('no active account',listing,enumerated),[])
+ assert.equal(validRegisterReceipt(null,ref('tokens')),false)
+ assert.equal(calls.length,0)
+})
+
+test('duplicated product tiles at bar and merch never create a second line or reach transport',async()=>{
+ for(const station of ['bar','merch']){
+  const state=fake(),calls=[]
+  const desk=handoff(state,scope(station),{checkout:async value=>{calls.push(value);return {status:'absent'}},receipt:no})
+  const tile=order[station].tiles[0]
+  assert.deepEqual(await desk.submit({...order[station],tiles:[tile,{...tile,quantity:1}]},true),{status:'bad_input'})
+  assert.equal(await desk.dismiss('missing receipt'),false)
+  assert.equal(state.map.size,0)
+  assert.deepEqual(calls,[])
+ }
+})
+
+test('failed storage removal ends the live tender lock but keeps the physical handoff pending',async()=>{
+ const state=fake(),desk=handoff(state,scope(),{checkout:async()=>assert.fail('must not sell'),receipt:no})
+ assert.equal(await desk.beginTender(new AbortController().signal),true)
+ assert.equal(desk.markTender(),true)
+ const remove=state.storage.removeItem
+ state.storage.removeItem=()=>{throw new Error('device storage unavailable')}
+ assert.equal(desk.releaseLiveTender(),false)
+ assert.equal(desk.hasTender(),false)
+ assert.deepEqual(await desk.recover(),{status:'tender-recovery'})
+ state.storage.removeItem=remove
+ assert.equal(await desk.resolveInterruptedTender(true),true)
+ assert.deepEqual(await desk.recover(),{status:'empty'})
+})

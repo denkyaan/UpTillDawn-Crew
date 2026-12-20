@@ -39,12 +39,12 @@ function findEvent(node:unknown):Record<string,unknown>|null{if(!node)return nul
 function locationParts(value:unknown){if(!value||typeof value!=="object")return {venue:null as string|null,address:null as string|null};const location=value as Record<string,unknown>;const venue=typeof location.name==="string"?location.name.trim()||null:null;const raw=location.address;if(typeof raw==="string")return {venue,address:raw.trim()||null};if(raw&&typeof raw==="object"){const a=raw as Record<string,unknown>;const parts=[a.streetAddress,a.postalCode,a.addressLocality,a.addressRegion,a.addressCountry].filter((item):item is string=>typeof item==="string"&&Boolean(item.trim()));return {venue,address:parts.join(", ")||null}}return {venue,address:null}}
 function structuredImage(value:unknown){const raw=Array.isArray(value)?value[0]:value;if(typeof raw==="string")return raw.trim()||null;if(raw&&typeof raw==="object"){const url=(raw as Record<string,unknown>).url;return typeof url==="string"?url.trim()||null:null}return null}
 function safeImageUrl(value:string|null){if(!value)return null;try{const url=new URL(value);return url.protocol==='https:'?url.toString():null}catch{return null}}
-function timestampFromHtml(html:string,keys:string[]){
+function timestampFromHtml(html:string,keys:string[],after:string|null=null){
  for(const key of keys){
   const escaped=escapeRegex(key)
   const match=html.match(new RegExp(String.raw`["']${escaped}["']\s*:\s*(?:(["'])(\d{10,13})\1|(\d{10,13})(?![\d.eE]))`,'i'))
   const raw=match?.[2]??match?.[3]
-  if(raw){const parsed=iso(raw);if(parsed)return parsed}
+  if(raw){const parsed=iso(raw);if(parsed&&(!after||parsed>after))return parsed}
  }
  return null
 }
@@ -88,7 +88,11 @@ export async function fetchFacebookEventInfo(raw:string,signal?:AbortSignal):Pro
  const loc=locationParts(structured?.location)
  const cleanTitle=(value:string|null)=>value?.replace(/\s*\|\s*Facebook\s*$/i,"").trim()||null
  const name=cleanTitle(typeof structured?.name==="string"?structured.name:null)||cleanTitle(meta(html,"og:title"))
- const startAt=iso(structured?.startDate)||timestampFromHtml(html,["event_start_timestamp","start_timestamp","startTimestamp","start_time"]);const endAt=iso(structured?.endDate)||timestampFromHtml(html,["event_end_timestamp","end_timestamp","endTimestamp","end_time"]);const imageUrl=safeImageUrl(structuredImage(structured?.image)||meta(html,"og:image"))
+ const startAt=iso(structured?.startDate)||timestampFromHtml(html,["event_start_timestamp","start_timestamp","startTimestamp","start_time"])
+ const structuredEnd=iso(structured?.endDate)
+ const endAt=structuredEnd&&(!startAt||structuredEnd>startAt)?structuredEnd:
+  timestampFromHtml(html,["event_end_timestamp","end_timestamp","endTimestamp","end_time"],startAt)
+ const imageUrl=safeImageUrl(structuredImage(structured?.image))??safeImageUrl(meta(html,"og:image"))
  const canonical=response.url||url.toString();const sourceUrl=imageUrl?`${canonical}#upt-image=${imageUrl}`:canonical
  return {sourceUrl,name,venue:loc.venue,address:loc.address,startAt,endAt,imageUrl}
  },signal)
