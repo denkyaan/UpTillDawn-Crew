@@ -4,6 +4,11 @@ export type TicketImportResult = {rows:TicketSale[];errors:{line:number;message:
 
 type CsvDelimiter=','|';'|'\t'
 type CsvOptions={delimiter?:CsvDelimiter;maxRows?:number;maxColumns?:number;allowPadding?:boolean;onRecordLine?:(line:number)=>void}
+export class CsvSyntaxError extends Error {
+ readonly line:number
+ constructor(message:string,line:number){super(message);this.line=line}
+}
+
 export function parseCsv(input:string,{delimiter=',',maxRows=Infinity,maxColumns=Infinity,allowPadding=false,onRecordLine}:CsvOptions={}):string[][] {
  const rows:string[][]=[];let row:string[]=[];let cell="";let state:"start"|"plain"|"quoted"|"closed"="start"
  let physicalLine=1,recordStart=1
@@ -32,11 +37,11 @@ export function parseCsv(input:string,{delimiter=',',maxRows=Infinity,maxColumns
   }
   if(state==='closed'&&ch!==delimiter&&ch!=='\n'&&ch!=='\r'){
    if(allowPadding&&(ch===' '||ch==='\t'))continue
-   throw Error('Unexpected characters after closing quote')
+   throw new CsvSyntaxError('Unexpected characters after closing quote',physicalLine)
   }
   if(ch==='"'){
    if(state==="start"||(allowPadding&&state==="plain"&&!cell.trim())){cell="";state="quoted";continue}
-   throw Error('Unexpected quote')
+   throw new CsvSyntaxError('Unexpected quote',physicalLine)
   }
   if(ch===delimiter){
    endField();cell="";state="start";continue
@@ -50,7 +55,7 @@ export function parseCsv(input:string,{delimiter=',',maxRows=Infinity,maxColumns
   if(state==="start")state="plain"
   cell+=ch
  }
- if(state==="quoted")throw Error('Unterminated quoted field')
+ if(state==="quoted")throw new CsvSyntaxError('Unterminated quoted field',recordStart)
  endRow()
  return rows
 }
@@ -85,7 +90,7 @@ export function validateTicketSalesCsv(csv:string,expectedEventId:string,maxRows
  try{records=parseCsv(csv,{maxRows:maxRows+1,onRecordLine:line=>recordLines.push(line)})}
  catch(e){
   const message=(e as Error).message
-  return {...result,errors:[{line:1,message:message==='Too many rows'?'Import exceeds row limit':message}]}
+  return {...result,errors:[{line:e instanceof CsvSyntaxError?e.line:1,message:message==='Too many rows'?'Import exceeds row limit':message}]}
  }
  const header=['external_id',expectedExternalEventId===undefined?'event_id':'external_event_id','quantity','gross_amount','currency','sold_at']
  if(records[0]?.length!==header.length||!header.every((name,i)=>name===records[0][i].trim().toLowerCase()))

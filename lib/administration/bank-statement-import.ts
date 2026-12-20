@@ -1,4 +1,4 @@
-import {parseCsv} from './ticket-import.ts'
+import {CsvSyntaxError,parseCsv} from './ticket-import.ts'
 
 export type BankStatementImportRow={
  transactionId:string;bookedOn:string;direction:'credit'|'debit';
@@ -28,14 +28,17 @@ export function validateBankStatementCsv(csv:string,maxRows=500):BankStatementIm
  if(!Number.isSafeInteger(maxRows)||maxRows<1||maxRows>500)
   return {...result,errors:[{line:1,message:'Invalid row limit'}]}
  let records:string[][]
- try{records=parseCsv(csv)}catch{return {...result,errors:[{line:1,message:'Invalid CSV quoting'}]}}
- if(!records.length||records[0].map(s=>s.trim().toLowerCase()).join(',')!==header)
+ const lines:number[]=[]
+ try{records=parseCsv(csv,{onRecordLine:line=>lines.push(line)})}
+ catch(error){return {...result,errors:[{line:error instanceof CsvSyntaxError?error.line:1,message:'Invalid CSV quoting'}]}}
+ const expected=header.split(',')
+ if(records[0]?.length!==expected.length||!expected.every((column,i)=>records[0][i].trim().toLowerCase()===column))
   return {...result,errors:[{line:1,message:'Incorrect bank CSV columns'}]}
  if(records.length===1)return {...result,errors:[{line:1,message:'No bank transactions'}]}
  if(records.length-1>maxRows)return {...result,errors:[{line:1,message:'Too many bank transactions'}]}
  const seen=new Set<string>()
  for(let i=1;i<records.length;i++){
-  const line=i+1,values=records[i]
+  const line=lines[i],values=records[i]
   if(values.length!==7){result.errors.push({line,message:'Incorrect field count'});continue}
   const [transactionId,bookedOn,direction,rawAmount,currency,paymentReference,description]=values.map(v=>v.trim())
   if(!externalId.test(transactionId)||seen.has(transactionId)){

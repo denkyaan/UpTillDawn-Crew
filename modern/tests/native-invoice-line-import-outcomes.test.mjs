@@ -160,3 +160,20 @@ test('ticket import sends one cancellable write and rejects a row count without 
  settle({data:receipt,error:null})
  assert.equal(calls,2,'a disconnected write must not be replayed')
 })
+
+test('native invoice and ticket imports return physical syntax lines and do not write partial batches',async()=>{
+ const db={rpc:async()=>assert.fail('never dispatch malformed CSV')}
+ const invoice=await nativeInvoiceLinesImport(db,request(csv+'\n"wrong\nquote"x,2,20.00,21'))
+ assert.equal(invoice.status,422)
+ assert.deepEqual(await invoice.json(),{error:'invalid_invoice_lines',errors:[{line:5,message:'Malformed CSV'}]})
+ const form=new FormData()
+ form.set('eventId',documentId)
+ form.set('source','manual')
+ form.set('file',new File(['external_id,event_id,quantity,gross_amount,currency,sold_at\nTICKET-1,'+documentId+
+  ',1,12.00,EUR,2026-03-19T15:00:00Z\n\nTIC"KET-2,'+documentId+',1,12.00,EUR,2026-03-19T15:00:00Z'],'tickets.csv',{type:'text/csv'}))
+ const ticket=await nativeTicketSalesImport(db,new Request(MAIN_ORIGIN+'/api/administration/ticketing/import',{
+  method:'POST',headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body:form
+ }))
+ assert.equal(ticket.status,422)
+ assert.deepEqual(await ticket.json(),{error:'invalid_rows',errors:[{line:4,message:'Unexpected quote'}]})
+})

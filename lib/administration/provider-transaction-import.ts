@@ -1,7 +1,7 @@
 import {withRequestDeadline} from '../request-deadline.ts'
 import {readProviderMappingRows} from './provider-event-mapping.ts'
 import {readProviderCsvUpload} from './provider-upload-form.ts'
-import {normalizeSalesCsvTimestamp,parseCsv} from './ticket-import.ts'
+import {CsvSyntaxError,normalizeSalesCsvTimestamp,parseCsv} from './ticket-import.ts'
 import type {ExternalPayment} from './sales-channel-reconciliation.ts'
 
 export type ProviderTransaction=Omit<ExternalPayment,'provider'> & {occurredAt:string}
@@ -32,7 +32,7 @@ export function validateProviderTransactionCsv(
  try{records=parseCsv(csv,{maxRows:maxRows+1,maxColumns:32,onRecordLine:line=>recordLines.push(line)})}
  catch(error){
   const message=(error as Error).message
-  return {...result,errors:[{line:1,message:message==='Too many rows'?'Too many transactions':message}]}
+  return {...result,errors:[{line:error instanceof CsvSyntaxError?error.line:1,message:message==='Too many rows'?'Too many transactions':message}]}
  }
  const header=records[0]
  if(header?.length!==expectedHeader.length||expectedHeader.some((column,i)=>header[i].trim().toLowerCase()!==column))
