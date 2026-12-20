@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {peppolInput} from '../../tests/fixtures/peppol-input.mjs'
+import {peppolInput,peppolSamples} from '../../tests/fixtures/peppol-input.mjs'
 import app from '../src/api/worker.ts'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 
@@ -226,10 +226,10 @@ test('Preparing an attachment with an invalid storage response returns a recover
  assert.equal(calls.filter(x=>x.url.pathname.startsWith('/storage/')).length,1)
 })
 
-function downloadPeppol(){
+function downloadPeppol(documentId=invoice){
  return app.request(new Request(MAIN_ORIGIN+peppol,{method:'POST',
   headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','Content-Type':'application/json'},
-  body:JSON.stringify({documentId:invoice})}),{},env)
+  body:JSON.stringify({documentId})}),{},env)
 }
 const inspectPeppol=()=>read(peppol+'?documentId='+invoice)
 for(const [label,overrides,cap,missingCount] of [
@@ -276,6 +276,57 @@ for(const [label,overrides,payable] of [
   assert.match(response.headers.get('content-disposition'),/attachment; filename="peppol-TEST-2026-001.xml"/)
   const xml=await response.text()
   assert.ok(xml.includes('<cbc:PayableAmount currencyID="EUR">'+payable+'</cbc:PayableAmount>'))
+ })
+}
+test('The routed Worker requires a string invoice ID and does not read financial records otherwise',async t=>{
+ const calls=readFixture(t,{rows:peppolRows})
+ for(const value of [[invoice],{id:invoice},null,17]){
+  await assertFailure(await downloadPeppol(value),400,'invalid_document')
+ }
+ assert.ok(calls.length>0)
+ assert.ok(calls.every(call=>!call.object.startsWith('admin_financial_')))
+})
+for(const [label,overrides,field] of [
+ ['a structured invoice total',{admin_financial_documents:[{...peppolInvoice,gross_amount:['24.20']}]},'document.totals'],
+ ['a structured line quantity',{admin_financial_lines:[{...baseLine,quantity:['2.000']}]},'lines.1.amount'],
+ ['a structured recorded payment',{admin_financial_payments:[{amount:['0.10']}]},'document.totals'],
+ ['a negative quantity',{admin_financial_lines:[{...baseLine,quantity:'-1'}]},'lines.1.amount'],
+ ['a zero rate without a category',{admin_financial_lines:[{...baseLine,vat_rate:'0',vat_category:null}]},'lines.1.vat_category'],
+ ['an invalid posting date',{admin_financial_documents:[{...peppolInvoice,issue_date:'2027-02-29'}]},'document.issue_date'],
+ ['a payment above the invoice total',{admin_financial_payments:[{amount:'24.21'}]},'document.totals'],
+]){
+ test('Main Peppol flags '+label+' and returns no XML',async t=>{
+  readFixture(t,{rows:{...peppolRows,...overrides}})
+  for(const [response,status] of [[await inspectPeppol(),200],[await downloadPeppol(),422]]){
+   privateResponse(response)
+   assert.equal(response.status,status)
+   assert.equal(response.headers.get('content-disposition'),null)
+   const result=await response.json()
+   assert.equal(result.ready,false)
+   assert.ok(result.issues.some(issue=>issue.path===field))
+  }
+ })
+}
+for(const [sample,payable,category] of [
+ ['invoice-Z','20.00','Z'],['invoice-E','20.00','E'],['invoice-AE','20.00','AE'],['invoice-K','20.00','K'],
+ ['invoice-G','20.00','G'],['invoice-O','20.00','O'],['invoice-mixed-rates','34.80','S'],
+ ['invoice-fractional','0.81','S'],['invoice-group-rounding','0.07','S'],['invoice-paid','0.00','S'],
+]){
+ test('Main Peppol prepares the exact tax category and payable amount for '+sample,async t=>{
+  const sampleData=peppolSamples()[sample]
+  readFixture(t,{rows:{...peppolRows,
+   admin_financial_documents:[{...peppolInvoice,...sampleData.document,id:invoice,counterparty_id:key(11)}],
+   admin_financial_lines:sampleData.lines,
+   admin_financial_payments:(sampleData.payments??[]).map(amount=>({amount})),
+   admin_counterparties:[sampleData.buyer],
+  }})
+  const response=await downloadPeppol()
+  privateResponse(response)
+  assert.equal(response.status,200)
+  const xml=await response.text()
+  assert.ok(xml.includes('<cbc:PayableAmount currencyID="EUR">'+payable+'</cbc:PayableAmount>'))
+  assert.ok(xml.includes('<cac:ClassifiedTaxCategory><cbc:ID>'+category+'</cbc:ID>'))
+  if(category==='O')assert.ok(!xml.includes('<cbc:CompanyID>BE'))
  })
 }
 test('A complete invoice with no lines remains unready and does not return XML',async t=>{
