@@ -177,7 +177,7 @@ test('an incident retry uses the same local operation ID and never reports a mis
  x.online.onLine=true
  x.state.responses.upt_sync_operation=good({})
  await assert.rejects(ops.submitOwnIncident(input),{message:'incident_unconfirmed'})
- x.state.responses.upt_sync_operation=good({id:item})
+ x.state.responses.upt_sync_operation=good({id:item,server_timestamp:'2028-02-29T15:00:00.123456+00:00'})
  assert.equal(await ops.submitOwnIncident(input),item)
  const expected={name:'upt_sync_operation',args:{p_id:work,p_type:'incident',p_payload:{event_id:event,workplace_id:item,message:'Kapotte kraan',category:'equipment',urgency:'normal'}}}
  assert.deepEqual(x.calls,[{name:'verify'},expected,{name:'verify'},expected])
@@ -272,3 +272,47 @@ for(const [action,rpc,key,failureReason] of [
   assert.equal(x.calls.filter(({name})=>name===rpc).length,12)
  })
 }
+
+test('timesheet review and lock cannot appear successful without the confirmed void result',async t=>{
+ const x=setup(t)
+ for(const [rpc,run,args,error] of [
+  ['upt_review_timesheet',()=>ops.reviewAllowedTimesheet(item,true),{p_timesheet:item,p_approve:true,p_reason:undefined},'timesheet_review_rejected'],
+  ['upt_review_timesheet',()=>ops.reviewAllowedTimesheet(item,false,'Check duration'),{p_timesheet:item,p_approve:false,p_reason:'Check duration'},'timesheet_review_rejected'],
+  ['upt_lock_timesheet',()=>ops.lockApprovedTimesheet(item),{p_timesheet:item},'timesheet_lock_rejected'],
+ ]){
+  for(const [receipt,confirmed] of [[ok,true],[{data:null},false],[{data:undefined,error:null},false],[good(item),false],[failure,false]]){
+   x.state.responses[rpc]=receipt
+   x.calls.length=0
+   if(confirmed)await run()
+   else await assert.rejects(run(),{message:error})
+   assert.deepEqual(x.calls,[{name:'verify'},{name:rpc,args}])
+  }
+ }
+ x.state.responses.upt_submit_timesheet={data:item}
+ await assert.rejects(ops.submitOwnTimesheet(event),{message:'timesheet_submit_rejected'})
+ x.state.responses.upt_submit_timesheet=good(item)
+ assert.equal(await ops.submitOwnTimesheet(event),item)
+})
+
+test('urgent incident retry keeps its operation until both the real incident ID and server timestamp are confirmed',async t=>{
+ const x=setup(t),input={operationId:work,eventId:event,workplaceId:null,message:'Fixture missing equipment',category:'equipment',urgency:'urgent'}
+ const rpc='upt_sync_operation',stamp='2028-02-29T15:00:00.123456+00:00'
+ for(const [receipt,confirmed] of [
+  [good({id:item,server_timestamp:stamp}),true],
+  [{data:{id:item,server_timestamp:stamp}},false],
+  [good({id:'00000000-0000-0000-0000-000000000000',server_timestamp:stamp}),false],
+  [good({id:item}),false],
+  [good({id:item,server_timestamp:'2027-02-29T15:00:00Z'}),false],
+  [good({id:item,server_timestamp:null}),false],
+  [failure,false],
+  [good({id:item,server_timestamp:stamp}),true],
+ ]){
+  x.state.responses[rpc]=receipt
+  x.calls.length=0
+  if(confirmed)assert.equal(await ops.submitOwnIncident(input),item)
+  else await assert.rejects(ops.submitOwnIncident(input),{message:'incident_unconfirmed'})
+  assert.deepEqual(x.calls,[{name:'verify'},{name:rpc,args:{
+   p_id:work,p_type:'incident',p_payload:{event_id:event,message:input.message,category:'equipment',urgency:'urgent'},
+  }}])
+ }
+})

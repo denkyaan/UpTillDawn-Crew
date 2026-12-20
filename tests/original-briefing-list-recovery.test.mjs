@@ -382,3 +382,21 @@ test('Original briefing does not sign a partial list of malformed attachments or
   assert.deepEqual(result.signedPaths,[saved.storage_path])
  }
 })
+
+test('Original manager briefing shows a same-page retry instead of invalid assignment choices',async()=>{
+ for(const locale of ['nl','en','fr','de'])for(const [role,table,rows,marker] of [
+  ['admin','workplaces',[null],'data-briefing-scope-unavailable'],
+  ['responsible_lead','responsible_assignments',[{event_id:event,workplace_id:null}],'data-briefing-scope-unavailable'],
+  ['responsible_lead','upt_responsible_event_members',[{id:null,full_name:'Incomplete member'}],'data-briefing-manager-scope-unavailable'],
+  ['admin','upt_visible_operational_profiles',[{id:crew,full_name:{label:'Incomplete member'}}],'data-briefing-manager-scope-unavailable'],
+  ['admin','event_members',[{event_id:event,user_id:null}],'data-briefing-manager-scope-unavailable'],
+  ['admin','shifts',[{event_id:event,workplace_id:null,user_id:null}],'data-briefing-manager-scope-unavailable'],
+ ]){
+  const failed=await render({...managerTables,[table]:ok(rows)},locale,{role,params:{event,workplace}})
+  assert.ok(failed.html.includes(marker),role+' '+table+' '+locale)
+  assert.match(failed.html,/href=""/,role+' '+table)
+  assert.doesNotMatch(failed.html,/data-briefing-create=/,role+' '+table)
+  const recovered=await render(managerTables,locale,{role,params:{event,workplace}})
+  assert.match(recovered.html,/data-briefing-create="true"/,role+' '+table)
+ }
+})

@@ -1,3 +1,4 @@
+import {checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
 
 import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from "../../../lib/request-deadline.ts"
 import {priceListDocumentTitle,eventDocumentDescriptionPreview} from '../../../lib/crew/price-list-document-title.ts'
@@ -199,6 +200,10 @@ function observedTaskRecipients(reply:CrewRead<TaskRecipientList>){
  return new Set(reply.data.map(row=>row.user_id))
 }
 async function task(fd:FormData,db:MegaDb,a:AuthContext,signal:AbortSignal){
+ const name=title.parse(checklistFormText(fd,"title"))
+ const description=(checklistFormText(fd,"description")||"").slice(0,4000)
+ checklistFormText(fd,"event_id")
+ checklistFormText(fd,"workplace_id")
  const files=await attachments(fd)
  const {event,workplace,users}=await crewPreflight(signal,async active=>{
   const {event,workplace}=await workplaceEvent(fd,db,active,true)
@@ -228,8 +233,6 @@ async function task(fd:FormData,db:MegaDb,a:AuthContext,signal:AbortSignal){
  })
  signal.throwIfAborted()
  const [first,...others]=users
- const name=title.parse(fd.get("title"))
- const description=String(fd.get("description")||"").slice(0,4000)
  await saveTaskAssignments(others,{
   create:active=>platformRpcOnce(db,"upt_create_assigned_task",{p_event:event,p_workplace:workplace,p_user:first,p_title:name,p_description:description},active),
   assign:(task,recipient,active)=>platformRpcOnce(db,"upt_assign_task",{p_task:task,p_user:recipient},active),

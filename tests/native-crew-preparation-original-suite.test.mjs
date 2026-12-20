@@ -496,3 +496,22 @@ test('native planner refuses an unacknowledged roster snapshot or a partial row 
  assert.equal((await result.json()).refresh,true)
  assert.deepEqual(ready.writes.map(({table})=>table),['upt_create_assigned_task','upt_assign_task'])
 })
+
+test('native task rejects conflicting single-value controls before eligibility or writes, then accepts a fresh staff selection',async()=>{
+ for(const [name,value] of [
+  ['event_id',other],['workplace_id',other],['title','Updated task name'],['description','Second editor note'],
+  ['description',new File(['Fixture notes'],'task.txt',{type:'text/plain'})],
+ ]){
+  const f=fixture()
+  const form={...taskFields,[name]:typeof value==='string'?[taskFields[name],value]:value}
+  const response=await submit(f,'createTask',form)
+  assert.equal(response.status,422,name)
+  assert.deepEqual(f.reads,[],name)
+  assert.deepEqual(f.writes,[],name)
+ }
+ const f=fixture()
+ const result=await submit(f,'createTask',{...taskFields,description:'Updated task notes'})
+ assert.equal(result.status,200)
+ assert.equal(f.writes[0].data.p_description,'Updated task notes')
+ assert.equal(f.writes.length,2,'repeated staff selections retain one assignment per eligible person')
+})

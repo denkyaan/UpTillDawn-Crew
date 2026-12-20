@@ -107,7 +107,12 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
  const hasStaffInstruction=visibleBriefs.length>0||visiblePersonal.length>0
  let scopeReadError=false,directoryReadError=false
  let events:AssignmentEvent[]=[],workplaces:AssignmentWorkplace[]=[],people:AssignmentPerson[]=[],memberships:AssignmentMembership[]=[]
- const acknowledgedRows=(result:{data:unknown;error:unknown})=>result?.error===null&&Array.isArray(result.data)
+ const acknowledgedRows=<T,>(result:{data:T[]|null;error:unknown},valid:(row:T)=>boolean):result is {data:T[];error:null}=>
+  result?.error===null&&Array.isArray(result.data)&&result.data.every(row=>row!==null&&typeof row==='object'&&valid(row))
+ const eventReady=(row:AssignmentEvent)=>readNonemptyText(row.id)&&readNonemptyText(row.name)
+ const workplaceReady=(row:AssignmentWorkplace)=>eventReady(row)&&readNonemptyText(row.event_id)
+ const personReady=(row:AssignmentPerson)=>readNonemptyText(row.id)&&(row.full_name===null||typeof row.full_name==='string')
+ const memberReady=(row:Pick<AssignmentMembership,'event_id'|'user_id'>)=>readNonemptyText(row.event_id)&&readNonemptyText(row.user_id)
  if(isAdmin){
   const [eventResult,workplaceResult,personResult,membershipResult,shiftResult]=await Promise.all([
    readBriefingPage(eventChoices),readBriefingPage(workplaceChoices),
@@ -115,23 +120,28 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
    readBriefingPage(s.from('event_members').select('event_id,user_id')),
    readBriefingPage(s.from('shifts').select('event_id,workplace_id,user_id').neq('status','cancelled')),
   ])
-  scopeReadError=[eventResult,workplaceResult].some(result=>!acknowledgedRows(result))
-  directoryReadError=[personResult,membershipResult,shiftResult].some(result=>!acknowledgedRows(result))
-  if(acknowledgedRows(eventResult))events=eventResult.data??[]
-  if(acknowledgedRows(workplaceResult))workplaces=workplaceResult.data??[]
-  if(acknowledgedRows(personResult))people=personResult.data??[]
-  if(acknowledgedRows(membershipResult))memberships.push(...(membershipResult.data??[]).map(row=>({event_id:row.event_id,workplace_id:null,user_id:row.user_id})))
-  if(acknowledgedRows(shiftResult))memberships.push(...(shiftResult.data??[]).map(row=>({event_id:row.event_id,workplace_id:row.workplace_id,user_id:row.user_id})))
+  const knownEvents=acknowledgedRows(eventResult,eventReady),knownWorkplaces=acknowledgedRows(workplaceResult,workplaceReady)
+  const knownPeople=acknowledgedRows(personResult,personReady),knownMembers=acknowledgedRows(membershipResult,memberReady)
+  const knownShifts=acknowledgedRows(shiftResult,row=>memberReady(row)&&(row.workplace_id===null||readNonemptyText(row.workplace_id)))
+  scopeReadError=!knownEvents||!knownWorkplaces
+  directoryReadError=!knownPeople||!knownMembers||!knownShifts
+  if(knownEvents)events=eventResult.data
+  if(knownWorkplaces)workplaces=workplaceResult.data
+  if(knownPeople)people=personResult.data
+  if(knownMembers)memberships.push(...membershipResult.data.map(row=>({event_id:row.event_id,workplace_id:null,user_id:row.user_id})))
+  if(knownShifts)memberships.push(...shiftResult.data.map(row=>({event_id:row.event_id,workplace_id:row.workplace_id,user_id:row.user_id})))
  }else if(isResponsible){
   const result=await readBriefingPage(s.from('responsible_assignments').select('event_id,workplace_id').eq('user_id',user.id))
-  scopeReadError=!acknowledgedRows(result)
-  const responsibleRows=scopeReadError?[]:result.data??[]
+  const knownAssignments=acknowledgedRows(result,row=>readNonemptyText(row.event_id)&&readNonemptyText(row.workplace_id))
+  scopeReadError=!knownAssignments
+  const responsibleRows=knownAssignments?result.data:[]
   const eventIds=[...new Set(responsibleRows.map(row=>row.event_id))],workplaceIds=[...new Set(responsibleRows.map(row=>row.workplace_id))]
   if(eventIds.length&&workplaceIds.length){
    const [eventResult,workplaceResult]=await Promise.all([readBriefingPage(eventChoices.in('id',eventIds).gte('end_at','now')),readBriefingPage(workplaceChoices.in('id',workplaceIds))])
-   scopeReadError=!acknowledgedRows(eventResult)||!acknowledgedRows(workplaceResult)
-   if(acknowledgedRows(eventResult))events=eventResult.data??[]
-   if(acknowledgedRows(workplaceResult))workplaces=workplaceResult.data??[]
+   const knownEvents=acknowledgedRows(eventResult,eventReady),knownWorkplaces=acknowledgedRows(workplaceResult,workplaceReady)
+   scopeReadError=!knownEvents||!knownWorkplaces
+   if(knownEvents)events=eventResult.data
+   if(knownWorkplaces)workplaces=workplaceResult.data
    if(!scopeReadError){
     const directories=await Promise.all(responsibleRows.map(async row=>{
      const result=await readBriefingPage(s.rpc('upt_responsible_event_members',{p_event:row.event_id,p_workplace:row.workplace_id}))
@@ -139,8 +149,8 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
     }))
     const uniquePeople=new Map<string,AssignmentPerson>()
     for(const directory of directories){
-     if(!acknowledgedRows(directory.result)){directoryReadError=true;continue}
-     for(const person of directory.result.data??[]){
+     if(!acknowledgedRows(directory.result,personReady)){directoryReadError=true;continue}
+     for(const person of directory.result.data){
       uniquePeople.set(person.id,{id:person.id,full_name:person.full_name})
       memberships.push({event_id:directory.eventId,workplace_id:directory.workplaceId,user_id:person.id})
      }

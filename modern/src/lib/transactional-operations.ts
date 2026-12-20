@@ -1,3 +1,4 @@
+import {postgresJsonTimestamp} from "../../../lib/postgres-json-timestamp.ts"
 import {supabase} from "./supabase"
 import {verifyOwnSession,requireUuid} from "./operational-writes"
 import {parseQrResult,validIncident,normalizedReviewReason,type QrResult,type IncidentInput} from "../shared/workflow-contracts"
@@ -25,7 +26,7 @@ export async function submitOwnTimesheet(eventId:string):Promise<string>{
  requireUuid(eventId)
  await verifyOwnSession()
  const {data,error}=await supabase().rpc("upt_submit_timesheet",{p_event:eventId})
- if(error||typeof data!=="string")throw new Error("timesheet_submit_rejected")
+ if(error!==null||typeof data!=="string"||!/[1-9a-f]/i.test(data))throw new Error("timesheet_submit_rejected")
  return requireUuid(data)
 }
 export async function reviewAllowedTimesheet(timesheetId:string,approve:boolean,reason?:string):Promise<void>{
@@ -33,16 +34,16 @@ export async function reviewAllowedTimesheet(timesheetId:string,approve:boolean,
  if(typeof approve!=="boolean")throw new Error("invalid_decision")
  const clean=normalizedReviewReason(approve,reason)
  await verifyOwnSession()
- const {error}=await supabase().rpc("upt_review_timesheet",{
+ const {data,error}=await supabase().rpc("upt_review_timesheet",{
   p_timesheet:timesheetId,p_approve:approve,p_reason:approve?undefined:clean,
  })
- if(error)throw new Error("timesheet_review_rejected")
+ if(error!==null||data!==null)throw new Error("timesheet_review_rejected")
 }
 export async function lockApprovedTimesheet(timesheetId:string):Promise<void>{
  requireUuid(timesheetId)
  await verifyOwnSession()
- const {error}=await supabase().rpc("upt_lock_timesheet",{p_timesheet:timesheetId})
- if(error)throw new Error("timesheet_lock_rejected")
+ const {data,error}=await supabase().rpc("upt_lock_timesheet",{p_timesheet:timesheetId})
+ if(error!==null||data!==null)throw new Error("timesheet_lock_rejected")
 }
 
 export async function submitOwnIncident(input:IncidentInput):Promise<string>{
@@ -54,7 +55,8 @@ export async function submitOwnIncident(input:IncidentInput):Promise<string>{
  const {data,error}=await supabase().rpc("upt_sync_operation",{
   p_id:input.operationId,p_type:"incident",p_payload:payload,
  })
- if(error||!data||typeof data!=="object"||typeof (data as Record<string,unknown>).id!=="string")
+ const receipt=data as {id?:unknown;server_timestamp?:unknown}|null
+ if(error!==null||typeof receipt?.id!=="string"||!/[1-9a-f]/i.test(receipt.id)||!postgresJsonTimestamp(receipt.server_timestamp))
   throw new Error("incident_unconfirmed")
- return requireUuid((data as Record<string,string>).id)
+ try{return requireUuid(receipt.id)}catch{throw new Error("incident_unconfirmed")}
 }

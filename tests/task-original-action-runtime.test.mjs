@@ -517,3 +517,26 @@ test('original task planner never assigns from unacknowledged or incomplete crew
  assert.deepEqual(ready.calls.map(([rpc])=>rpc),['upt_feature_allowed','upt_create_assigned_task','upt_assign_task'])
  assert.deepEqual(ready.effects,['/tasks'])
 })
+
+test('Original task rejects stale duplicate single-value controls without altering the draft or assigning staff',async t=>{
+ for(const [name,value] of [
+  ['event_id',first],['workplace_id',first],['title','Updated task name'],['description','Second editor note'],
+  ['description',new File(['Fixture notes'],'task.txt',{type:'text/plain'})],
+ ]){
+  const f=fixture(t,{receipt:ok(assignment)})
+  const form=input(workplace)
+  if(typeof value==='string')form.set('description','First editor note')
+  form.append(name,value)
+  const original=[...form]
+  await assert.rejects(createTask(form),/Opslaan mislukt/,name)
+  assert.deepEqual([...form],original)
+  assert.deepEqual(f.calls,[],name)
+  assert.deepEqual(f.effects,[],name)
+ }
+ const f=fixture(t,{receipt:ok(assignment)})
+ const form=input(workplace)
+ form.set('description','Updated notes after reopening the task')
+ assert.deepEqual(await createTask(form),{saved:true})
+ assert.equal(f.calls[0][1].p_description,'Updated notes after reopening the task')
+ assert.deepEqual(f.effects,['/tasks'])
+})

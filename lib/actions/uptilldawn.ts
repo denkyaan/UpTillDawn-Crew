@@ -943,8 +943,11 @@ function confirmedRecipientIds(reply:{data:{user_id:string}[]|null;error:{code?:
 export async function createTask(fd:FormData){
  const {s,user,profile}=await approvedClient()
  requireManager(profile.role)
+ const selectedEventField=checklistFormText(fd,'event_id')
+ const title=text.parse(checklistFormText(fd,'title'))
+ const description=(checklistFormText(fd,'description')||'').slice(0,4000)
  const files=await workPhotoFiles(fd)
- const rawWorkplace=String(fd.get('workplace_id')||'').trim()
+ const rawWorkplace=String(checklistFormText(fd,'workplace_id')||'').trim()
  let eventId:string
  let workplaceId:string|null=null
  if(rawWorkplace){
@@ -953,10 +956,10 @@ export async function createTask(fd:FormData){
   const {data:w,error:wError}=await crewPreflight(signal=>requestQueryOnce(s.from('workplaces').select('id,event_id,is_active').eq('id',selectedWorkplace).single(),signal))
   check(wError);if(w?.id!==selectedWorkplace||w.is_active!==true)throw new Error('Werkplek niet gevonden.')
   eventId=uuid.parse(w.event_id)
-  const selectedEvent=String(fd.get('event_id')??'').trim()
+  const selectedEvent=String(selectedEventField??'').trim()
   if(selectedEvent&&uuid.parse(selectedEvent)!==eventId)throw new Error('De gekozen werkplek hoort niet meer bij dit evenement.')
  }else{
-  eventId=uuid.parse(fd.get('event_id'))
+  eventId=uuid.parse(selectedEventField)
  }
  if(profile.role==='responsible_lead'){
   if(!workplaceId)throw new Error('Kies je toegewezen werkplek.')
@@ -991,8 +994,6 @@ export async function createTask(fd:FormData){
   if(userIds.some(id=>!workplaceUserIds.has(id)))throw new Error('Selecteer alleen personeel dat aan jouw werkplek is toegewezen.')
  }
  const [first,...rest]=userIds
- const title=text.parse(fd.get('title'))
- const description=String(fd.get('description')||'').slice(0,4000)
  await saveTaskAssignments(rest,{
   create:()=>s.rpc('upt_create_assigned_task',{
    p_event:eventId,p_workplace:workplaceId as unknown as string,p_user:first,p_title:title,p_description:description,
