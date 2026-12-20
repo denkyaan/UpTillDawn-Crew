@@ -635,3 +635,57 @@ test('workplace sales workbook reports a correction queue without polling or sub
  assert.ok(!corrections.includes(recent[0].receiptId))
  assert.ok(!db.calls.includes('upt_own_register_admin_review_page'))
 })
+
+test('hours XLSX uses event-wide obligations and ignores completed items from another event or crew member',async()=>{
+ const person='44444444-4444-4444-8444-444444444444'
+ const other='33333333-3333-4333-8333-333333333333'
+ const desk='55555555-5555-4555-8555-555555555555'
+ const session={id:'fixture-ordinary-hours',event_id:eventId,user_id:person,workplace_id:desk,
+  started_at:now,ended_at:'2026-11-20T21:00:00.000Z'}
+ const briefing={id:'shared-brief',event_id:eventId,workplace_id:null,required:true,version:2}
+ const task={id:'shared-task',event_id:eventId,workplace_id:null}
+ const assignment={id:'current-task',task_id:task.id,user_id:person,status:'COMPLETED'}
+ const shared={
+  work_sessions:[session],
+  events:[{id:eventId,name:'Fictional event'}],
+  briefings:[briefing,{...briefing,id:'optional',required:false},{...briefing,id:'other',event_id:other}],
+  briefing_acknowledgements:[{id:'first',briefing_id:briefing.id,user_id:other,version:2},
+   {id:'second',briefing_id:'different',user_id:person,version:2}],
+  tasks:[task,{...task,id:'other-task',event_id:other}],
+  task_assignments:[{...assignment,id:'elsewhere',task_id:'other-task',status:'PENDING'},
+   {...assignment,id:'teammate',user_id:other,status:'COMPLETED'}],
+  check_ins:[{id:'wrong-event',user_id:person,event_id:other,status:'approved'},
+   {id:'wrong-person',user_id:other,event_id:eventId,status:'approved'}],
+ }
+ for(const [tables,expected] of [
+  [shared,['Nee','N.v.t.','Niet goedgekeurd']],
+  [{...shared,briefing_acknowledgements:[...shared.briefing_acknowledgements,
+   {id:'correct',briefing_id:briefing.id,user_id:person,version:2}],task_assignments:[...shared.task_assignments,assignment]},['Ja','Ja','Niet goedgekeurd']],
+ ]){
+  const db=fakeDb({tables})
+  const response=await nativeWorkSessionsXlsx(db,person)
+  assert.equal(response.status,200)
+  assert.equal(db.calls.at(-1),'upt_audit_export')
+  const sheet=parts(new Uint8Array(await response.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+  for(const [i,column] of ['N','O','P'].entries()){
+   const cell=sheet.match(new RegExp('<c r="'+column+'2"[^>]*><is><t[^>]*>([^<]+)</t>'))
+   assert.equal(cell?.[1],expected[i])
+  }
+ }
+})
+
+test('sales XLSX with invalid event dates exposes no download, and a valid retry uses distinct confirmed times',async()=>{
+ const input=()=>new Request(origin+'/api/uptilldawn/sales-export?event='+eventId)
+ const event={id:eventId,name:'Fictional event',start_at:'2026-11-20T19:00:00Z',end_at:'2026-11-21T02:00:00Z'}
+ for(const change of [{start_at:null},{end_at:'2026-11-20T18:59:59Z'},{end_at:'2026-11-31T12:00:00Z'}]){
+  const failed=await nativeSalesXlsx(fakeDb({tables:{events:[{...event,...change}]}}),input(),eventId)
+  assert.equal(failed.status,503)
+  assert.equal(failed.headers.get('content-disposition'),null)
+  assert.match(await failed.text(),/niet volledig/)
+ }
+ const response=await nativeSalesXlsx(fakeDb({tables:{events:[event]}}),input(),eventId)
+ assert.equal(response.status,200)
+ const sheet=parts(new Uint8Array(await response.arrayBuffer())).get('xl/worksheets/sheet2.xml').content
+ assert.match(sheet,/2026-11-20T19:00:00\.000Z/)
+ assert.match(sheet,/2026-11-21T02:00:00\.000Z/)
+})

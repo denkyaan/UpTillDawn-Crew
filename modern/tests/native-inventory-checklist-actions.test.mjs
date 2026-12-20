@@ -465,3 +465,83 @@ test('incomplete stock forms return an actionable response without performing th
  }
  assert.deepEqual(f.calls,[])
 })
+
+test('operational checklist setup saves each combination of optional, required and photo evidence independently',async()=>{
+ const apply=id('applyOperationalChecklistTemplate')
+ const add=id('addOperationalChecklistItem')
+ const f=fixture({role:'responsible_lead'})
+ const templateResponse=await nativeInventoryActionResponse(requestPost(apply,{
+  template_id:template,event_id:event,workplace_id:workplace,
+ }),f.db,apply)
+ assert.equal(templateResponse.status,200)
+ assert.equal((await templateResponse.json()).refresh,true)
+ const rows=[
+  ['  Optionele spullen klaarleggen  ',false,false],
+  [' Stopcontacten controleren ',true,false],
+  [' Foto na de opbouw ',false,true],
+  ['x'.repeat(300),true,true],
+ ]
+ for(const [label,required,photo] of rows){
+  const res=await nativeInventoryActionResponse(requestPost(add,{
+   checklist_id:checklist,label,...(required?{required:'on'}:{}),...(photo?{requires_photo:'on'}:{}),
+  }),f.db,add)
+  assert.equal(res.status,200,label)
+  assert.equal((await res.json()).refresh,true)
+ }
+ assert.deepEqual(f.calls.filter(([name])=>name.includes('checklist')),[
+  ['upt_apply_operational_checklist_template',{p_template:template,p_event:event,p_workplace:workplace}],
+  ...rows.map(([label,required,photo])=>['upt_add_operational_checklist_item',{
+   p_checklist:checklist,p_label:label.trim(),p_required:required,p_requires_photo:photo,
+  }]),
+ ])
+})
+
+test('incomplete or overlong checklist setup is never written and can be corrected explicitly',async()=>{
+ const add=id('addOperationalChecklistItem'),apply=id('applyOperationalChecklistTemplate')
+ const f=fixture()
+ for(const [action,values] of [
+  [add,{checklist_id:checklist,label:'   '}],
+  [add,{checklist_id:checklist,label:'x'.repeat(301)}],
+  [add,{label:'Klaarzetten'}],
+  [apply,{template_id:template,event_id:event}],
+  [apply,{template_id:template,workplace_id:workplace}],
+  [apply,{event_id:event,workplace_id:workplace}],
+ ]){
+  const response=await nativeInventoryActionResponse(requestPost(action,values),f.db,action)
+  assert.equal(response.status,422)
+  assert.equal((await response.json()).code,'action_failed')
+ }
+ assert.deepEqual(f.calls.filter(([name])=>name.includes('checklist')),[])
+ const ok=await nativeInventoryActionResponse(requestPost(add,{checklist_id:checklist,label:'Klaarzetten'}),f.db,add)
+ assert.equal(ok.status,200)
+ assert.deepEqual(f.calls.filter(([name])=>name.includes('checklist')),[
+  ['upt_add_operational_checklist_item',{p_checklist:checklist,p_label:'Klaarzetten',p_required:false,p_requires_photo:false}],
+ ])
+})
+
+test('unavailable checklist transitions report only the requested change as uncertain and permit a fresh submit',async()=>{
+ for(const [name,rpc] of [['closeOperationalChecklist','upt_close_operational_checklist'],
+  ['reopenOperationalChecklist','upt_reopen_operational_checklist']]){
+  const f=fixture()
+  let disconnected=true
+  const db={...f.db,rpc:async(method,args)=>{
+   if(method!==rpc)return f.db.rpc(method,args)
+   f.calls.push([method,args])
+   if(disconnected)throw new TypeError('Fixture connection lost')
+   return {data:null,error:null}
+  }}
+  const action=id(name)
+  const submit=()=>nativeInventoryActionResponse(requestPost(action,{checklist_id:checklist},{locale:'en'}),db,action)
+  const lost=await submit()
+  assert.equal(lost.status,409)
+  assert.equal((await lost.json()).code,'checklist_lifecycle_unconfirmed')
+  assert.equal(f.calls.filter(([method])=>method===rpc).length,1)
+  disconnected=false
+  const corrected=await submit()
+  assert.equal(corrected.status,200)
+  assert.equal((await corrected.json()).refresh,true)
+  assert.deepEqual(f.calls.filter(([method])=>method.includes('operational_checklist')),[
+   [rpc,{p_checklist:checklist}],[rpc,{p_checklist:checklist}],
+  ])
+ }
+})

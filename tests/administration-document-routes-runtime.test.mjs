@@ -226,6 +226,7 @@ for(const [name,path,run,locale,retryCopy] of [
 test('original briefing retains image order, cap and localized recovery for real Word and PowerPoint documents',async t=>{
  const calls=fixture(t)
  await assertBriefingMediaBehavior(media)
+ await assertBriefingMediaBehavior(nativeBriefingMediaExtract)
  assert.deepEqual(calls,[])
 })
 
@@ -274,4 +275,26 @@ test('both briefing analysis routes leave documents unopened for a signed worker
   assert.equal(upload.bodyUsed,false)
  }
  assert.deepEqual(calls,[])
+})
+
+test('both briefing media routes keep ordinary image-free inputs, oversized Office files and changed selections distinct',async t=>{
+ const calls=fixture(t)
+ const de={Cookie:'uptilldawn-language=de-BE','Accept-Language':'nl'}
+ for(const handler of [media,nativeBriefingMediaExtract]){
+  await expectJson(await handler(request(mediaPath,file('local.txt','Bring the stock manifest','text/plain'),de)),200,{images:[]})
+  await expectJson(await handler(request(mediaPath,file('door-map.png',png,'image/png'),de)),200,{images:[]})
+  await expectJson(await handler(request(mediaPath,file('unfinished.xlsx','',sheetType),de)),400,
+   {error:'Die Datei ist leer oder größer als 20 MB.'})
+  await expectJson(await handler(request(mediaPath,file('large.xlsx',Buffer.alloc(20*1024*1024+1,32),sheetType),de)),400,
+   {error:'Die Datei ist leer oder größer als 20 MB.'})
+  await expectJson(await handler(request(mediaPath,file('unfinished.xlsx','Incomplete spreadsheet attachment',sheetType),de)),400,
+   {error:'Die Briefingdatei ist ungültig oder unsicher.'})
+  await expectJson(await handler(request(mediaPath,'not a form',de)),400,
+   {error:'Die Briefingdatei ist ungültig oder zu groß.'})
+  await expectJson(await handler(request(mediaPath,'',{'Content-Type':'multipart/form-data; boundary=fixture-sheet',
+   'Content-Length':String(21*1024*1024),...de})),413,{error:'Die Briefingdatei ist ungültig oder zu groß.'})
+  await expectJson(await handler(sheet()),200,{images:[{name:'image1.png',mimeType:'image/png',base64:png.toString('base64')}]})
+ }
+ assert.deepEqual(calls,[])
+ assert.equal(globalThis.fetch.mock.callCount(),0)
 })

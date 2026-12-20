@@ -39,16 +39,18 @@ function fixture(opts={}){
   let fields,change,payload
   const filters=[]
   const exec=()=>{
-   if(change){trace(change,source,payload,filters);return opts.writeResult??ok(source==='events'?{id:event}:payload)}
+   if(change){trace(change,source,payload,filters);return opts.writeResult??ok(source==='events'?{id:event}:source==='workplaces'?{id:payload.id??desk}:payload)}
    trace('read',source,fields,filters)
    const many=filters.some(([method])=>method==='in')
    if(source==='upt_admin_profiles')return opts.profiles??ok(many?[{id:staff,role:'staff'},{id:lead,role:'responsible_lead'}]:{approved:true,role:'staff'})
+   if(source==='workplaces')return opts.workplaceRead??ok(fields==='sort_order'?{sort_order:20}:{event_id:event})
    if(source==='event_availability')return opts.availability??ok(many?[{user_id:staff},{user_id:lead}]:{response:'can'})
    assert.fail('Unexpected business read: '+source)
   }
   const q={
    select(value){fields=value;return q},
    upsert(value,settings){assert.deepEqual(settings,{onConflict:'event_id,user_id'});change='upsert';payload=value;return q},
+   update(value){change='update';payload=value;return q},
    insert(value){change='insert';payload=value;return q},
    retry(enabled){assert.equal(enabled,false);return q},
    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
@@ -67,7 +69,7 @@ function fixture(opts={}){
     trace('rpc',name,data)
     if(name==='upt_current_session_context')return ok([{...role,...opts.role}])
     if(name==='upt_is_admin')return maybeAdmin(opts)
-    if(name==='upt_assign_available_crew_shift')return ok(key(6))
+    if(name==='upt_assign_available_crew_shift')return opts.shiftReply??ok(key(6))
     if(name==='upt_sync_workplace_catalog_to_event')return ok({workplaces:2,items:3})
     assert.fail('Unexpected business command: '+name)
    }
@@ -76,7 +78,7 @@ function fixture(opts={}){
    return rpc
   },
  }
- return {db,calls,get writes(){return calls.filter(x=>['upsert','insert'].includes(x.type))}}
+ return {db,calls,get writes(){return calls.filter(x=>['upsert','insert','update'].includes(x.type))}}
 }
 
 test('crew membership requires both approved profile and current availability, and never saves only part of the selected list',async()=>{
@@ -150,5 +152,79 @@ test('event editor distinguishes rejected and uncertain creation, and skips auto
   }else assert.equal(body.code,code)
   assert.equal(f.writes.length,1)
   assert.ok(!f.calls.some(row=>row.table==='upt_sync_workplace_catalog_to_event'))
+ }
+})
+
+test('workplace creation reads only the confirmed event display order unless the organizer chooses an explicit position',async()=>{
+ const action='lib/actions/uptilldawn.ts#addWorkplace'
+ const fields={event_id:event,name:'  Welcome desk  ',default_shift_start:start,default_shift_end:end}
+ for(const [explicit,existing,order] of [[undefined,null,0],[undefined,{sort_order:23},33],
+  [undefined,{sort_order:9999},10000],['0',{sort_order:15},0],['9',null,9]]){
+  const f=fixture({workplaceRead:ok(existing)})
+  const response=await invoke(action,f,explicit===undefined?fields:{...fields,sort_order:explicit})
+  assert.equal(response.status,200)
+  const result=await response.json()
+  assert.equal(result.refresh,true)
+  assert.deepEqual(decode(result.value,new FormData()),{saved:true})
+  const reads=f.calls.filter(row=>row.type==='read')
+  assert.deepEqual(reads,explicit===undefined?[{type:'read',table:'workplaces',data:'sort_order',filters:[
+   ['eq','event_id',event],['order','sort_order',{ascending:false}],['limit',1],
+  ]}]:[])
+  assert.equal(f.writes.length,1)
+  const [write]=f.writes
+  assert.match(write.data.id,/^[a-f0-9-]{36}$/)
+  assert.deepEqual(write.data,{id:write.data.id,event_id:event,name:'Welcome desk',description:null,
+   default_shift_start:start,default_shift_end:end,sort_order:order,minimum_staff:0,target_staff:0,maximum_staff:null,is_active:true})
+ }
+})
+
+test('workplace edit preserves the verified event and distinguishes invalid, unavailable and unconfirmed changes',async()=>{
+ const action='lib/actions/uptilldawn.ts#updateWorkplace'
+ const fields={workplace_id:desk,name:'  Bar  ',default_shift_start:start,default_shift_end:end,minimum_staff:'2',target_staff:'3',maximum_staff:'4'}
+ for(const [changes,read,receipt,status,expected,writes] of [
+  [{default_shift_end:start},undefined,undefined,200,'workplace_edit_dates',0],
+  [{minimum_staff:'4'},undefined,undefined,200,'workplace_edit_capacity',0],
+  [{name:''},undefined,undefined,200,'workplace_edit_invalid',0],
+  [{},offline(),undefined,200,'workplace_edit_rejected',0],
+  [{},ok(null),undefined,200,'workplace_edit_rejected',0],
+  [{},ok({event_id:event}),{data:null,error:{code:'23514'}},200,'workplace_edit_rejected',1],
+  [{},ok({event_id:event}),ok({id:staff}),409,'platform_operation_unknown',1],
+  [{is_active:'on'},ok({event_id:event}),ok({id:desk}),200,null,1],
+ ]){
+  const f=fixture({workplaceRead:read,writeResult:receipt})
+  const response=await invoke(action,f,{...fields,...changes})
+  assert.equal(response.status,status,expected??'saved')
+  const result=await response.json()
+  if(status===409)assert.equal(result.code,expected)
+  else{
+   assert.equal(result.refresh,expected===null)
+   assert.deepEqual(decode(result.value,new FormData()),expected===null?{saved:true}:{code:expected})
+  }
+  assert.equal(f.writes.length,writes)
+  if(writes){
+   assert.deepEqual(f.writes[0].filters,[['eq','id',desk],['eq','event_id',event]])
+   assert.equal(f.writes[0].data.is_active,changes.is_active==='on')
+  }
+ }
+})
+
+test('overlapping setup shift reports a full workplace or uncertain booking without replaying the assignment',async()=>{
+ const fields={event_id:event,user_id:staff,workplace_id:desk,start,end,role_name:' Opbouw ',shift_kind:'setup',overlap_allowed:'on'}
+ for(const [reply,status,code] of [
+  [ok(key(6)),200,null],
+  [{data:null,error:{code:'P0001',message:'Maximumbezetting van deze werkplek wordt overschreden.'}},422,'workplace_capacity_exceeded'],
+  [{data:null,error:{code:'P0001',message:'Other planning constraint'}},422,'action_failed'],
+  [offline(),409,'shift_plan_unconfirmed'],
+  [ok(null),409,'shift_plan_unconfirmed'],
+ ]){
+  const f=fixture({shiftReply:reply})
+  const response=await invoke(shift,f,fields,'en')
+  assert.equal(response.status,status)
+  const payload=await response.json()
+  if(code)assert.equal(payload.code,code)
+  else assert.deepEqual(decode(payload.value,new FormData()),{saved:true})
+  assert.deepEqual(f.calls.filter(row=>row.table==='upt_assign_available_crew_shift').map(row=>row.data),[{
+   p_event:event,p_workplace:desk,p_user:staff,p_role_name:'Opbouw',p_start:start,p_end:end,p_overlap_allowed:true,p_shift_kind:'setup',
+  }])
  }
 })

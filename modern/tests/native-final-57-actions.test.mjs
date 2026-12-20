@@ -738,3 +738,89 @@ test('Worker roster review reports outage separately from missing or no-longer-s
   }]]:[])
  }
 })
+
+test('Driver estimates use the exact confirmed event coordinates or a separate event address lookup',async t=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith('#createDriverTransportTask'))
+ const fields={shift_id:subject,direction:'pickup',passenger_name:'Fixture Passenger',passenger_phone:'0000',
+  address:'Fictieve halte',scheduled_at:'2026-07-18T20:30',use_online_route:'on',guestlist_entry_id:subject}
+ let trace=[]
+ t.mock.method(globalThis,'fetch',async(raw,options)=>{
+  const url=new URL(raw)
+  assert.equal(url.origin,'https://api.geoapify.com')
+  assert.equal(options.cache,'no-store')
+  assert.equal(options.redirect,'manual')
+  const query=url.searchParams
+  if(url.pathname==='/v1/geocode/search'){
+   const address=query.get('text')
+   trace.push(address)
+   assert.ok(['Fictieve zaal','Fictieve halte'].includes(address))
+   return Response.json({results:[address==='Fictieve zaal'?{lat:50.8,lon:4.4}:{lat:50.9,lon:4.6}]})
+  }
+  assert.equal(url.pathname,'/v1/routing')
+  trace.push(query.get('waypoints'))
+  assert.equal(query.get('mode'),'drive')
+  return Response.json({features:[{properties:{time:61,distance:1267}}]})
+ })
+ for(const [events,expected] of [
+  [{latitude:'50.8',longitude:'4.4'},['Fictieve halte','50.8,4.4|50.9,4.6']],
+  [{address:' Fictieve zaal ',latitude:null,longitude:null},['Fictieve zaal','Fictieve halte','50.8,4.4|50.9,4.6']],
+ ]){
+  trace=[]
+  const f=fixture({driverShift:{id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',workplaces:{name:'Driver'},events}})
+  const response=await finalCrewActionResponse(post(id,fields),f.db,id,async()=>'local-test-only')
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).refresh,true)
+  assert.deepEqual(trace,expected)
+  const details=f.calls.filter(([,name])=>name==='upt_set_driver_task_details')
+  assert.equal(details.length,1)
+  assert.equal(details[0][2].p_estimated_drive_minutes,2)
+  assert.equal(details[0][2].p_expected_km,1.27)
+  assert.equal(details[0][2].p_notify_at,'2026-07-18T18:13:00.000Z')
+  assert.equal(details[0][2].p_guestlist_entry,subject)
+ }
+})
+
+test('incomplete online estimates do not silently book a Driver trip and allow an explicit manual correction',async t=>{
+ const id=finalCrewActionIds.find(x=>x.endsWith('#createDriverTransportTask'))
+ const fields={shift_id:subject,direction:'pickup',passenger_name:'Fixture Passenger',passenger_phone:'0000',
+  address:'Fictieve halte',scheduled_at:'2026-07-18T20:30',use_online_route:'on'}
+ const base={id:subject,event_id:event,workplace_id:subject,user_id:actorId,status:'scheduled',workplaces:{name:'Driver'}}
+ const point={latitude:50.8,longitude:4.4}
+ let reply,seen
+ t.mock.method(globalThis,'fetch',async(raw)=>{
+  const url=new URL(raw)
+  assert.equal(url.origin,'https://api.geoapify.com')
+  seen.push(url.pathname)
+  if(url.pathname.endsWith('/routing'))return Response.json({features:[{properties:reply}]})
+  assert.equal(url.pathname,'/v1/geocode/search')
+  if(reply==='offline')throw new Error('Fixture connection unavailable')
+  return Response.json({results:[reply==='missing-point'?{lat:50.9}:{lat:50.9,lon:4.6}]})
+ })
+ for(const [events,key,value,expectedCalls] of [
+  [{},'local-test-only',null,[]],
+  [point,'',null,[]],
+  [point,'local-test-only','offline',['/v1/geocode/search']],
+  [point,'local-test-only','missing-point',['/v1/geocode/search']],
+  [point,'local-test-only',{time:61},['/v1/geocode/search','/v1/routing']],
+ ]){
+  seen=[];reply=value
+  const f=fixture({driverShift:{...base,events}})
+  const response=await finalCrewActionResponse(post(id,fields),f.db,id,key)
+  assert.equal(response.status,200)
+  const body=await response.json()
+  assert.equal(body.refresh,false)
+  assert.deepEqual(decode(body.value,new FormData()),{code:'driver_route_unavailable'})
+  assert.deepEqual(seen,expectedCalls)
+  assert.ok(!f.calls.some(([,name])=>['upt_create_assigned_task','upt_set_driver_task_details'].includes(name)))
+ }
+ seen=[]
+ const f=fixture({driverShift:{...base,events:{}}})
+ const {use_online_route:omitted,...manual}=fields
+ assert.equal(omitted,'on')
+ const response=await finalCrewActionResponse(post(id,{...manual,manual_travel_minutes:'22',manual_route_km:'8.10'}),f.db,id)
+ assert.equal(response.status,200)
+ assert.equal((await response.json()).refresh,true)
+ assert.deepEqual(seen,[])
+ assert.equal(f.calls.filter(([,name])=>name==='upt_create_assigned_task').length,1)
+ assert.equal(f.calls.find(([,name])=>name==='upt_set_driver_task_details')?.[2].p_expected_km,8.1)
+})
