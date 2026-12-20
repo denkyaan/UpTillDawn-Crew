@@ -737,3 +737,54 @@ test('Worker never applies terms calculated from a draft dependency changed in a
   assert.equal(f.changes.length,1)
  }
 })
+
+test('Worker draft invoices distinguish selectable parties, automatic payment terms, and an explicit due date',async()=>{
+ const saved=({payload})=>({data:[{id:payload.id}],error:null})
+ const fields={event_id:event,counterparty_id:party,issue_date:'2028-02-28',net_amount:'19.99',tax_amount:'4.20'}
+ for(const kind of ['sales_invoice','purchase_invoice']){
+  for(const partyKind of ['customer','supplier','both']){
+   const eligible=partyKind==='both'||partyKind===(kind==='sales_invoice'?'customer':'supplier')
+   const f=fixture({partyKind,terms:0,writeResult:saved})
+   const result=await run(f,'createDraft',{...fields,kind})
+   assert.deepEqual(result,{redirect:base+(eligible?'':'?error=1')})
+   assert.deepEqual(f.reads,[['events',[['id',event]]],['admin_counterparties',[['id',party]]]])
+   assert.equal(f.changes.length,eligible?1:0)
+   if(eligible)assert.deepEqual(
+    [f.changes[0][2].event_id,f.changes[0][2].counterparty_id,f.changes[0][2].due_date],
+    [event,party,'2028-02-28'])
+  }
+ }
+ for(const [kind,terms,issueDate,explicit,expected] of [
+  ['sales_invoice',30,'2028-02-28','','2028-03-29'],
+  ['sales_invoice',1,'2028-02-28','','2028-02-29'],
+  ['sales_invoice',1,'2029-02-28','','2029-03-01'],
+  ['sales_invoice',365,'2028-02-28','','2029-02-27'],
+  ['sales_invoice',null,'2028-02-28','',null],
+  ['sales_invoice',30,'2028-02-28','2028-03-15','2028-03-15'],
+  ['sales_invoice',30,'2028-02-28','2028-02-28','2028-02-28'],
+  ['sales_invoice',30,'','',null],
+  ['purchase_invoice',1,'2028-02-28','','2028-02-29'],
+  ['purchase_invoice',0,'2028-02-28','2028-03-02','2028-03-02'],
+  ['purchase_invoice',null,'2028-02-28','',null],
+  ['quote',30,'2028-02-28','',null],
+  ['expense',30,'2028-02-28','',null],
+  ['quote',30,'2028-02-28','2028-03-05','2028-03-05'],
+ ]){
+  const f=fixture({terms,partyKind:'both',writeResult:saved})
+  assert.deepEqual(await run(f,'createDraft',{...fields,kind,issue_date:issueDate,due_date:explicit}),{redirect:base})
+  assert.equal(f.changes.length,1)
+  assert.deepEqual(f.changes[0][2],{id:f.changes[0][2].id,kind,document_number:null,net_amount:19.99,tax_amount:4.2,
+   event_id:event,notes:null,status:'draft',currency:'EUR',counterparty_id:party,issue_date:issueDate||null,
+   due_date:expected,original_invoice_id:null})
+ }
+ for(const fields of [
+  {kind:'sales_invoice',event_id:'',counterparty_id:''},
+  {kind:'purchase_invoice',event_id:'',counterparty_id:'',issue_date:'2028-02-29'},
+ ]){
+  const f=fixture({writeResult:saved})
+  assert.deepEqual(await run(f,'createDraft',{net_amount:'0',tax_amount:'0',...fields}),{redirect:base})
+  assert.deepEqual(f.reads,[])
+  assert.equal(f.changes.length,1)
+  assert.deepEqual([f.changes[0][2].event_id,f.changes[0][2].counterparty_id,f.changes[0][2].due_date],[null,null,null])
+ }
+})

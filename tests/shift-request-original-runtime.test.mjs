@@ -58,7 +58,7 @@ for(const [name,run,args] of cases){
   assert.deepEqual(f.effects,['/shifts','/notifications'])
  })
  test('original '+name+' does not send again or show success for a missing receipt',async t=>{
-  for(const reply of [{data:null,error:null},{data:'bad-id',error:null},{data:receipt},new Error('fixture unavailable')]){
+  for(const reply of [{data:null,error:null},{data:'bad-id',error:null},{data:'00000000-0000-0000-0000-000000000000',error:null},{data:receipt},new Error('fixture unavailable')]){
    const f=fixture(t,{reply})
    await assert.rejects(run(form()),/Aanvraag niet bevestigd/)
    assert.deepEqual(f.writes,[args])

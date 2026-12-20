@@ -9,6 +9,7 @@ const copy={
  de:'Anfrage nicht bestätigt. Prüfe deine Schichtanfragen, bevor du es erneut versuchst.',
 } as const
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+function issuedId(value:unknown){return typeof value==='string'&&uuid.test(value)&&value!=='00000000-0000-0000-0000-000000000000'}
 const rejectedCodes=new Set(['P0001','22023','23502','23503','23505','23514','42501'])
 type Reply={data:unknown;error:unknown}
 
@@ -21,7 +22,7 @@ export async function confirmShiftRequest(
 ):Promise<'confirmed'|'rejected'>{
  try{
   const result=await withRequestDeadline(budget,submit,signal)
-  if(result?.error===null&&typeof result.data==='string'&&uuid.test(result.data))return 'confirmed'
+  if(result?.error===null&&issuedId(result.data))return 'confirmed'
   const error=result?.error
   if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejectedCodes.has(error.code))return 'rejected'
  }catch{/* An interrupted response cannot distinguish success from rollback. */}
@@ -48,7 +49,7 @@ export async function confirmShiftPlan(
   },signal)
   const data=result?.data
   if(result?.error===null&&(receipt==='void'?data===null:
-    typeof data==='string'&&uuid.test(data)&&data!=='00000000-0000-0000-0000-000000000000'))
+    issuedId(data)))
    return {confirmed:true}
   const error=result?.error
   if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&rejectedCodes.has(error.code))
