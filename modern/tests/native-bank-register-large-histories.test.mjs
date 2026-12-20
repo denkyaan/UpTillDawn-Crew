@@ -249,3 +249,44 @@ test('read-only settlement register retains exact remaining transactions and nev
   assert.deepEqual(await faulty.json(),{error:'invalid_settlement_register'})
  }
 })
+
+for(const [kind,register,field,failure] of [
+ ['bank reconciliation',nativeBankStatementRegister,'statements','invalid_bank_reconciliation_data'],
+ ['settlement reconciliation',nativeProviderSettlementRegister,'bankStatements','invalid_settlement_register'],
+]){
+ test(kind+' distinguishes unknown deposit amounts from exact cent boundary values',async()=>{
+  for(const [amount,exact] of [
+   [1,1],['0001',null],['0',null],[-1,null],[' 1240 ',null],
+   ['99999999999',99_999_999_999],[99_999_999_999,99_999_999_999],
+   ['100000000000',null],[0.01,null],[null,null],[true,null],
+  ]){
+   const f=boundedReadFixture({admin_bank_statement_transactions:[{...bankFixture,amount_cents:amount}]})
+   const response=await register(f.db)
+   assert.equal(response.status,exact===null?503:200,JSON.stringify(amount))
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+   const body=await response.json()
+   if(exact===null)assert.deepEqual(body,{error:failure})
+   else assert.equal(body[field][0].amount_cents,exact)
+   assert.equal(f.reads.filter(x=>x.name==='admin_bank_statement_transactions').length,1)
+  }
+ })
+}
+
+test('reconciliation with two invoices does not use a duplicate balance as evidence for the missing invoice',async()=>{
+ const both=[invoiceFixture,{...invoiceFixture,id:reviewInvoice,document_number:'F-PURCHASE',kind:'purchase_invoice',status:'approved'}]
+ for(const [rows,status] of [
+  [[{document_id:registerInvoice,outstanding_amount:'20.50'},{document_id:registerInvoice,outstanding_amount:'22.00'}],503],
+  [[{document_id:registerInvoice,outstanding_amount:'20.50'},{document_id:reviewInvoice,outstanding_amount:'22.00'}],200],
+ ]){
+  const f=boundedReadFixture({admin_financial_documents:both,admin_financial_payment_balances:rows})
+  const response=await nativeBankStatementRegister(f.db)
+  assert.equal(response.status,status)
+  const body=await response.json()
+  if(status===503)assert.deepEqual(body,{error:'invalid_bank_reconciliation_data'})
+  else assert.deepEqual(body.invoices,[
+   {id:registerInvoice,number:registerInvoice,kind:'sales_invoice',outstandingCents:2050},
+   {id:reviewInvoice,number:'F-PURCHASE',kind:'purchase_invoice',outstandingCents:2200},
+  ])
+  assert.equal(f.reads.filter(x=>x.name==='admin_financial_payment_balances').length,1)
+ }
+})

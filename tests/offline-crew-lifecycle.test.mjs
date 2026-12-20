@@ -1364,3 +1364,32 @@ test('an Original offline photo records clear local failure feedback rather than
  assert.equal(x.calls.at(-1)[1].p_operation,id)
  assert.deepEqual(await queue.queuedUploads(a),[])
 })
+
+test('disconnecting before a local queue is ready keeps work untouched without calling session or replay services',async t=>{
+ for(const [name,store,stage] of [['task snapshot','operations','snapshot'],['photo snapshot','uploads','snapshot'],['task owner','operations','owner'],['photo owner','uploads','owner']])await t.test(name,async sub=>{
+  const x=setup(sub),owner=Promise.withResolvers(),entered=Promise.withResolvers()
+  await queue.enqueue(a,'task',{assignment_id:receipt,status:'COMPLETED'})
+  await queue.enqueueChatPhoto(a,'general','Crew update',new File(['fixture photo'],'plan.jpg',{type:'image/jpeg'}))
+  const sync=store==='operations'?queue.synchronize:queue.synchronizeUploads
+  const before=await Promise.all([queue.queued(a),queue.queuedUploads(a)])
+  const nativeGetUser=client.auth.getUser
+  let sessionReads=0
+  client.auth.getUser=async()=>{
+   sessionReads++
+   if(stage==='owner'&&sessionReads===2){entered.resolve();await owner.promise}
+   return nativeGetUser()
+  }
+  if(stage==='snapshot')x.db.heldQueueReads.set(store,{wait:entered})
+  x.net.onLine=true
+  const attempting=sync(a)
+  const release=await entered.promise
+  x.net.onLine=false
+  if(stage==='snapshot')release()
+  else owner.resolve()
+  await attempting
+  assert.equal(sessionReads,stage==='snapshot'?0:2)
+  assert.deepEqual(x.calls,[])
+  const after=await Promise.all([queue.queued(a),queue.queuedUploads(a)])
+  assert.deepEqual(after.map(section=>section.map(row=>[row.id,row.attempts,row.error])),before.map(section=>section.map(row=>[row.id,row.attempts,row.error])))
+ })
+})

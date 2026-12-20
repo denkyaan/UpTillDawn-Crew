@@ -199,3 +199,59 @@ test('Original Administration stock batches validate each selected invoice line 
   assert.equal(refresh,1)
  }finally{delete globalThis.__stock}
 })
+
+test('Original stock batch treats incomplete success envelopes as unknown, including an apparently empty check',async()=>{
+ const [request,document,actor,line,item]=[71,72,73,74,75].map(id)
+ const rows=[{line,item,quantity:4}]
+ const invoiceLines=[{id:line,document_id:document}]
+ const receiptRows=[{request_id:inventoryBatchRowRequest(request,line,item),line_id:line,item_id:item,quantity:4,received_by:actor}]
+ const form=(intent)=>{
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({request,document,rows:JSON.stringify(rows),...intent==='check'?{intent}:{confirm:'yes'}}))
+   fd.set(key,value)
+  return fd
+ }
+ for(const row of [
+  {name:'post count without error acknowledgement',intent:'post',write:{data:1},code:'unknown'},
+  {name:'post count with explicit error null',intent:'post',write:{data:1,error:null},code:null},
+  {name:'post contradictory empty error',intent:'post',write:{data:1,error:false},code:'unknown'},
+  {name:'post known inventory conflict',intent:'post',write:{data:1,error:{code:'23505'}},code:'rejected'},
+  {name:'unknown positive proof',intent:'check',proof:{data:receiptRows},code:'unknown'},
+  {name:'unknown empty proof cannot justify a repeat',intent:'check',proof:{data:[]},code:'unknown'},
+  {name:'unknown invoice proof',intent:'check',invoice:{data:invoiceLines},code:'unknown'},
+  {name:'unknown null acknowledgement',intent:'check',proof:{data:[],error:undefined},code:'unknown'},
+  {name:'authoritative empty proof',intent:'check',proof:{data:[],error:null},code:'not_found'},
+  {name:'authoritative exact proof',intent:'check',code:null},
+  {name:'failure reading invoice lines',intent:'check',invoice:{data:invoiceLines,error:{code:'unavailable'}},code:'unknown'},
+  {name:'failure reading movement proof',intent:'check',proof:{data:receiptRows,error:{code:'unavailable'}},code:'unknown'},
+ ]){
+  const calls=[]
+  let refresh=0
+  globalThis.__stock={
+   refreshPath:()=>refresh++,
+   access:{ok:true,user:{id:actor,realIsAdmin:true},db:{
+    rpc(name){calls.push(name);assert.equal(name,'upt_admin_receive_inventory_batch');return Promise.resolve(row.write)},
+    from(table){
+     calls.push(table)
+     const q={
+      select(){return q},
+      eq(){return q},
+      in(){return q},
+      retry(enabled){assert.equal(enabled,false);return q},
+      abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+      then(resolve,reject){
+       const answer=table==='admin_financial_lines'?row.invoice??{data:invoiceLines,error:null}:row.proof??{data:receiptRows,error:null}
+       return Promise.resolve(answer).then(resolve,reject)
+      },
+     }
+     return q
+    },
+   }},
+  }
+  try{
+   assert.deepEqual(await action({},form(row.intent)),{ok:row.code===null,count:row.code===null?1:0,code:row.code},row.name)
+   assert.deepEqual(calls,row.intent==='check'?['admin_financial_lines','admin_inventory_receipts']:['upt_admin_receive_inventory_batch'],row.name)
+   assert.equal(refresh,row.intent==='post'&&row.code===null?1:0,row.name)
+  }finally{delete globalThis.__stock}
+ }
+})

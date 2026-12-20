@@ -18,7 +18,7 @@ export function inventoryBatchRowRequest(request:string,line:string,item:string)
  return digest.replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5')
 }
 export function batchWriteOutcome(data:unknown,error:unknown,expected:number):BulkReceiptState{
- if(!error&&Number.isSafeInteger(data)&&data===expected&&expected>0&&expected<=50)return state(null,expected)
+ if(error===null&&Number.isSafeInteger(data)&&data===expected&&expected>0&&expected<=50)return state(null,expected)
  const code=error&&typeof error==='object'&&'code' in error?error.code:''
  if(code==='42501')return state('denied')
  // Recognized PostgreSQL validation/conflict errors did abort this transaction.
@@ -50,7 +50,7 @@ export async function inspectInventoryBatch(
   const [lines,receipts]=await withRequestDeadline(6000,connection=>Promise.all([
    readLines(ids,document,connection),readReceipts([...expected.keys()],actor,connection),
   ]),signal)
-  if(lines.error||receipts.error||!Array.isArray(lines.data)||!Array.isArray(receipts.data))return state('unknown')
+  if(lines.error!==null||receipts.error!==null||!Array.isArray(lines.data)||!Array.isArray(receipts.data))return state('unknown')
   const seen=new Set<string>()
   for(const row of lines.data){
    if(!row||row.document_id!==document.toLowerCase()||!ids.includes(row.id)||seen.has(row.id))return state('unknown')
