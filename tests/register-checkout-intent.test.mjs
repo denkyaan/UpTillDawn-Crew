@@ -845,3 +845,29 @@ test('failed storage removal ends the live tender lock but keeps the physical ha
  assert.equal(await desk.resolveInterruptedTender(true),true)
  assert.deepEqual(await desk.recover(),{status:'empty'})
 })
+
+test('all stations keep malformed and oversized baskets out of checkout transport and local pending storage',async()=>{
+ for(const station of ['tokens','bar','merch']){
+  const state=fake(),current=order[station]
+  const desk=handoff(state,scope(station),{
+   checkout:async()=>assert.fail('an invalid basket must not reach checkout'),
+   receipt:async()=>assert.fail('an invalid basket has no receipt reference'),
+  })
+  const tile=current.tiles[0],maxTiles=station==='tokens'?12:100
+  for(const tiles of [null,[],[null],[{...tile,quantity:0}],[{...tile,quantity:1001}],
+   [...Array(maxTiles+1).fill(tile)], Array(1)]){
+   assert.equal((await desk.submit({...current,tiles},true)).status,'bad_input',station)
+   assert.equal(state.map.size,0,station)
+  }
+  assert.equal((await desk.recover()).status,'empty')
+ }
+ for(const change of [{tariffRevision:0},{tariffRevision:2147483648},{receivedCents:5000001}]){
+  assert.equal(prepareRegisterCheckout(scope(),id(4),{...order.tokens,...change}),null)
+ }
+ for(const ecoCup of [null,{revision:0,returned:1},{revision:1,returned:1001},{revision:1,returned:0,rounded:true}]){
+  assert.equal(prepareRegisterCheckout(scope('bar'),id(4),{...order.bar,ecoCup}),null)
+ }
+ const supported={...order.bar,ecoCup:{revision:2147483647,returned:0}}
+ assert.deepEqual(registerSettlementItems(prepareRegisterCheckout(scope('bar'),id(4),supported)),
+  {items:order.bar.tiles,ecoCup:supported.ecoCup})
+})

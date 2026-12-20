@@ -45,3 +45,30 @@ test('a saved but non-payable Tokens tariff cannot activate a signed register ca
   assert.equal(readOperatorCatalogue(tokenScope,{...payload,tariff:variant}),null)
  }
 })
+
+test('cup discount, voucher tariffs and product readiness retain the exact workplace rules',()=>{
+ const cup={revision:12,unitHalfUnits:3}
+ const valid={...bar,tariff:{...bar.tariff,ecoCup:cup}}
+ assert.deepEqual(readOperatorCatalogue(scope,valid),valid,'one-and-a-half coupons when half coupons are enabled')
+ assert.ok(readOperatorCatalogue(scope,{...valid,tariff:{...valid.tariff,allowHalf:false,ecoCup:{...cup,unitHalfUnits:4}}}))
+ for(const tariff of [
+  {...valid.tariff,allowHalf:false},
+  {...valid.tariff,ecoCup:null},
+  {...valid.tariff,ecoCup:{...cup,unitHalfUnits:0}},
+  {...valid.tariff,ecoCup:{...cup,revision:0}},
+  {...valid.tariff,ecoCup:{...cup,unitHalfUnits:200001}},
+  {...valid.tariff,vouchersPerStrip:0},
+  {...valid.tariff,vouchersPerStrip:1001},
+  {...valid.tariff,operatorChoice:'manual'},
+ ])assert.equal(readOperatorCatalogue(scope,{...valid,tariff}),null,JSON.stringify(tariff))
+ const tokenScope={...scope,station:'tokens'}
+ const tariff={voucherCents:200,vouchersPerStrip:5,minimumCents:1000,amounts:[200,500,1000],revision:4}
+ for(const change of [{voucherCents:500001},{minimumCents:0},{vouchersPerStrip:1001},{revision:2147483648}]){
+  assert.equal(readOperatorCatalogue(tokenScope,{...tokenScope,tariff:{...tariff,...change},tiles:[]}),null)
+ }
+ for(const change of [{price:0},{price:10000},{available:2147483648},{color:'#fff'},{name:'T'.repeat(161)}]){
+  assert.equal(readOperatorCatalogue(scope,{...bar,tiles:[{...tile,...change}]}),null)
+ }
+ const max={...tile,color:null,price:9999,available:2147483647}
+ assert.deepEqual(readOperatorCatalogue(scope,{...bar,tiles:[max]})?.tiles,[max])
+})
