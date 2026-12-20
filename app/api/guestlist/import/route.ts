@@ -146,6 +146,17 @@ async function parseRichDocument(file:File,ai:AiBinding,signal:AbortSignal){
   }))
 }
 
+function guestlistCellText(value:unknown):string{
+  if(!value||typeof value!=='object')return value==null?'':String(value)
+  if(Array.isArray((value as {richText?:unknown}).richText))
+    return (value as {richText:{text:string}[]}).richText.map(part=>part.text).join('')
+  if('text' in value)return typeof value.text==='string'?value.text:''
+  if('result' in value)return guestlistCellText(value.result)
+  if(value instanceof Date)return Number.isFinite(value.getTime())?value.toISOString():''
+  // Excel error and uncached formula cells have no importable displayed value.
+  return ''
+}
+
 async function parseUpload(file:File,signal:AbortSignal){
   const name=file.name.toLowerCase()
   if(file.size>MAX_FILE)throw new Error('Bestand is groter dan 10 MB.')
@@ -160,11 +171,8 @@ async function parseUpload(file:File,signal:AbortSignal){
     const matrix:string[][]=[]
     ws.eachRow({includeEmpty:false},row=>{
       const values=Array.isArray(row.values)?row.values:[]
-      matrix.push(values.slice(1).map(value=>{
-        if(value&&typeof value==='object'&&'text' in value)return String((value as {text?:unknown}).text??'')
-        if(value&&typeof value==='object'&&'result' in value)return String((value as {result?:unknown}).result??'')
-        return String(value??'')
-      }))
+      const display=values.slice(1).map(guestlistCellText)
+      if(display.some(value=>value.trim()!==''))matrix.push(display)
     })
     return rowsFromMatrix(matrix)
   }

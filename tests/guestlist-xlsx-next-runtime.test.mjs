@@ -238,7 +238,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   const source='Fictieve artiest, 4 plaatsen. Geen echte gastgegevens.'
   const parsed={entries:[{name:'Fictieve artiest',type:'artist',spots:4,notes:null,drinks:null,hospitality_notes:null}]}
   for(const name of ['Next','Main']){
-   for(const scenario of ['good','plain-object','conversion-error','conversion-invalid','provider-down','model-down','invalid-model','aborted']){
+   for(const scenario of ['good','plain-object','conversion-error','conversion-invalid','provider-down','model-down','invalid-model','missing-spots','invalid-type','text-spots','empty-entry','aborted']){
     const effects=[]
     const controller=new AbortController()
     const ai={
@@ -257,6 +257,10 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
       assert.deepEqual(input.messages[1],{role:'user',content:source})
       if(scenario==='model-down')throw Error('private fixture model detail')
       if(scenario==='invalid-model')return {response:'not valid JSON'}
+      if(scenario==='missing-spots')return {entries:[{name:'Fictieve artiest',type:'artist'}]}
+      if(scenario==='invalid-type')return {entries:[{...parsed.entries[0],type:['artist']}]}
+      if(scenario==='text-spots')return {entries:[{...parsed.entries[0],spots:'4'}]}
+      if(scenario==='empty-entry')return {entries:[{...parsed.entries[0],name:'   '}]}
       return scenario==='plain-object'?parsed:{response:JSON.stringify(parsed)}
      },
     }
@@ -268,7 +272,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
     body.set('file',new File(['%PDF-fake-local-only'],expectedFileName,{type:expectedMime}))
     const req=new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body,signal:controller.signal})
     const result=name==='Next'?await POST(req):await nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req,ai)
-    const ok=['good','plain-object'].includes(scenario)
+    const ok=['good','plain-object','missing-spots'].includes(scenario)
     const temporary=['provider-down','model-down','aborted'].includes(scenario)
     assert.equal(result.status,ok?200:temporary?503:400,name+' '+scenario)
     assert.match(result.headers.get('cache-control'),/no-store/)
@@ -276,9 +280,31 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
     assert.deepEqual(effects,([ 'conversion-error','conversion-invalid','provider-down','aborted'].includes(scenario))?['convert']:['convert','model'])
     assert.equal(writes.length,before+(ok?1:0),name+' '+scenario)
     if(ok)assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,
-      p_entries:[{name:'Fictieve artiest',type:'artist',spots:'4',notes:'',drinks:'',hospitality_notes:''}]})
+      p_entries:[{name:'Fictieve artiest',type:'artist',spots:scenario==='missing-spots'?'1':'4',notes:'',drinks:'',hospitality_notes:''}]})
    }
   }
+  // Spreadsheet formatting should not turn actual names into "[object Object]".
+  const styled=new ExcelJS.Workbook()
+  const styledSheet=styled.addWorksheet('Guestlist')
+  styledSheet.addRow([{richText:[{text:'Na',font:{bold:true}},{text:'am'}]},'Plaatsen','Notitie'])
+  styledSheet.addRow([{richText:[{text:'Fictieve ',font:{italic:true}},{text:'Dupré & Co'}]},
+   {formula:'1+1',result:2},{richText:[{text:'Podium '},{text:'links',font:{bold:true}}]}])
+  styledSheet.addRow([{error:'#N/A'},1,'geen geldige naam'])
+  styledSheet.addRow([{formula:'A20',result:{error:'#REF!'}},1,'geen geldige naam'])
+  const styledBytes=await styled.xlsx.writeBuffer()
+  const previousFileName=expectedFileName,previousMime=expectedMime,previousReceipt=receipt
+  expectedFileName=fileName;expectedMime=mime
+  receipt={inserted:1,duplicates:0,supplemented:0}
+  for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
+   const before=writes.length
+   const response=await submit(request(styledBytes))
+   assert.equal(response.status,200,label)
+   assert.equal(writes.length,before+1,label)
+   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:fileName,p_entries:[{
+    name:'Fictieve Dupré & Co',type:'guest',spots:'2',notes:'Podium links',drinks:'',hospitality_notes:'',
+   }]},label)
+  }
+  expectedFileName=previousFileName;expectedMime=previousMime;receipt=previousReceipt
   const confirmedWrites=writes.length
   globalThis.__guestlistSpreadsheetAI=undefined
   globalThis.__guestlistSpreadsheetContextUnavailable=true

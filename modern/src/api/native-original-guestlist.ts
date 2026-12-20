@@ -148,7 +148,7 @@ export async function nativeGuestlistXlsx(file:File,signal?:AbortSignal):Promise
    if(col<0||col>=80)throw Error("Excelbestand bevat te veel kolommen.")
    const content=cell[2]??""
    const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(content)
-   const displayed=kind==="inlineStr"?textNodes(content):kind==="s"?
+   const displayed=kind==="e"?"":kind==="inlineStr"?textNodes(content):kind==="s"?
     shared[Number(value?.[1]??"-1")]??"":xmlText(value?.[1]??"")
    cols[col]=displayed.slice(0,5000)
   }
@@ -161,14 +161,15 @@ function checkedAIEntry(value:unknown):Entry|null{
  if(!value||typeof value!=="object"||Array.isArray(value))return null
  const x=value as Record<string,unknown>
  if(Object.keys(x).some(k=>!["name","type","spots","notes","drinks","hospitality_notes"].includes(k)))return null
+ const spots=x.spots===undefined?1:x.spots
  if(typeof x.name!=="string"||!x.name.trim()||x.name.trim().length>240||
-  !["artist","guest"].includes(String(x.type))||!Number.isInteger(x.spots)||
-  Number(x.spots)<1||Number(x.spots)>100)return null
+  (x.type!=="artist"&&x.type!=="guest")||typeof spots!=="number"||
+  !Number.isInteger(spots)||spots<1||spots>100)return null
  const fields=["notes","drinks","hospitality_notes"] as const
  const lengths=[2000,3000,3000]
  for(let i=0;i<fields.length;i++)if(x[fields[i]]!==null&&x[fields[i]]!==undefined&&
   (typeof x[fields[i]]!=="string"||(x[fields[i]] as string).trim().length>lengths[i]))return null
- return {name:x.name.trim(),type:x.type as Entry["type"],spots:String(x.spots),
+ return {name:x.name.trim(),type:x.type,spots:String(spots),
   notes:typeof x.notes==="string"?x.notes.trim():"",
   drinks:typeof x.drinks==="string"?x.drinks.trim():"",
   hospitality_notes:typeof x.hospitality_notes==="string"?x.hospitality_notes.trim():""}

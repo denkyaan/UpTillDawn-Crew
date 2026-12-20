@@ -1050,7 +1050,7 @@
 {"file":"app/api/god/sql/route.ts","line":31,"kind":"functie","label":"GET","handler":"GET"},
 {"file":"app/api/god/sql/route.ts","line":50,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/god/text-execution/route.ts","line":149,"kind":"functie","label":"POST","handler":"POST"},
-{"file":"app/api/guestlist/import/route.ts","line":186,"kind":"functie","label":"POST","handler":"POST"},
+{"file":"app/api/guestlist/import/route.ts","line":194,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/migration/actions/route.ts","line":19,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/migration/view-data/route.ts","line":17,"kind":"functie","label":"POST","handler":"POST"},
 {"file":"app/api/push/config/route.ts","line":8,"kind":"functie","label":"GET","handler":"GET"},

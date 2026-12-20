@@ -324,3 +324,27 @@ test('guest spreadsheet rejects invalid and oversized imports without submitting
   assert.deepEqual(f.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
  }
 })
+
+test('structured guestlist extraction defaults absent counts but does not coerce incorrect provider values',async()=>{
+ const artist={name:' Fictieve artiest ',type:'artist',notes:' Podium links '}
+ const file=new File(['%PDF-1.4\nfictional fixture'],'guests.pdf',{type:'application/pdf'})
+ for(const [entry,expected,spots] of [
+  [artist,200,'1'],[{...artist,type:'guest',spots:100},200,'100'],
+  [{...artist,type:['artist']},400,null],[{...artist,spots:'4'},400,null],
+  [{...artist,spots:null},400,null],[{...artist,spots:0},400,null],
+  [{...artist,spots:101},400,null],[{...artist,spots:1.5},400,null],
+  [{...artist,name:'  '},400,null],[{...artist,drinks:'w'.repeat(3001)},400,null],
+  [{...artist,notes:{location:'backstage'}},400,null],[{...artist,extra:'unknown'},400,null],
+ ]){
+  const f=db()
+  const response=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)),{
+   toMarkdown:async()=>({format:'text',data:'Fictional PDF; no guest data'}),
+   run:async()=>({response:JSON.stringify({entries:[entry]})}),
+  })
+  assert.equal(response.status,expected)
+  const writes=f.calls.filter(x=>x.name==='upt_guestlist_import')
+  assert.deepEqual(writes.flatMap(x=>x.args.p_entries),spots===null?[]:[
+   {name:'Fictieve artiest',type:entry.type,spots,notes:'Podium links',drinks:'',hospitality_notes:''},
+  ])
+ }
+})
