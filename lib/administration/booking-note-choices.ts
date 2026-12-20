@@ -1,3 +1,5 @@
+import {isBookingNotesStatus} from './booking-notes-status.ts'
+
 export const bookingNoteChoicesPageSize=25
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export type BookingNoteChoice={id:string;artist_name:string;status:string}
@@ -16,7 +18,7 @@ export function readBookingNoteChoiceRows(value:unknown,limit:number):BookingNot
   const {id,artist_name,status}=entry as Record<string,unknown>
   const key=normalizeBookingNoteId(id)
   if(!key||typeof artist_name!=='string'||!artist_name.trim()||
-   typeof status!=='string'||!status.trim()||status==='cancelled')return null
+   !isBookingNotesStatus(status)||status==='cancelled')return null
   if(ids.has(key))return null
   ids.add(key)
   rows.push({id:key,artist_name,status})

@@ -29,9 +29,11 @@ export async function GET(request:Request){
   const search=(params.get("search")??"").trim()
   const page=Number(params.get("page")??"0")
   if(search.length>80||!Number.isSafeInteger(page)||page<0||page>1000)return Response.json({error:"Invalid search"},{status:400})
+  const term=search.replace(/[%,_*\\]/g,"").trim()
+  if(search&&!term)return Response.json({error:"Invalid search"},{status:400})
   const pageSize=bookingNoteChoicesPageSize
   let query=db.from("admin_artist_bookings").select("id,artist_name,status").neq("status","cancelled")
-  if(search)query=query.ilike("artist_name",`%${search.replace(/[%,_\\]/g,"")}%`)
+  if(term)query=query.ilike("artist_name",`%${term}%`)
   const result=await withRequestDeadline(6000,signal=>query.order("artist_name",{ascending:true})
    .order("id",{ascending:true}).range(page*pageSize,(page+1)*pageSize).retry(false).abortSignal(signal),request.signal).catch(()=>null)
   const rows=result&&!result.error?readBookingNoteChoiceRows(result.data,pageSize+1):null

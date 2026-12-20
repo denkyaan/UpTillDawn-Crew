@@ -244,3 +244,33 @@ test('booking-note IDs normalize hexadecimal case without accepting a malformed 
  assert.equal(normalizeBookingNoteId(id.replace('-','')),null)
  assert.equal(normalizeBookingNoteId(undefined),null)
 })
+
+for(const [runtime,handlers] of Object.entries(runtimes)){
+ test(runtime+' does not offer a booking whose status makes the detail view unusable',async()=>{
+  const base={id:bookingId,artist_name:'Local artist'}
+  const unavailable=choicesFixture([{...base,status:'archived'}])
+  const response=await handlers.GET(unavailable.db,new Request(origin+path))
+  assert.equal(response.status,503)
+  assert.equal((await response.json()).bookings,undefined)
+  const rows=['enquiry','negotiating','confirmed'].map((status,i)=>({...base,status,id:key(30+i)}))
+  const restored=choicesFixture(rows)
+  const retry=await handlers.GET(restored.db,new Request(origin+path))
+  assert.equal(retry.status,200)
+  assert.deepEqual(await retry.json(),{bookings:rows,hasMore:false,page:0})
+ })
+}
+
+for(const [runtime,handlers] of Object.entries(runtimes)){
+ test(runtime+' rejects a search with no searchable text before querying the booking catalogue',async()=>{
+  for(const search of ['%', '_,_', '\\', '% _ ,', '*']){
+   const f=choicesFixture([])
+   const response=await handlers.GET(f.db,new Request(origin+path+'?search='+encodeURIComponent(search)))
+   assert.equal(response.status,400,search)
+   assert.deepEqual(f.calls,[],search)
+  }
+  const ordinary=choicesFixture([])
+  const res=await handlers.GET(ordinary.db,new Request(origin+path+'?search='+encodeURIComponent(' Artist label ')))
+  assert.equal(res.status,200)
+  assert.deepEqual(ordinary.calls.find(item=>item[0]==='search'),['search','artist_name','%Artist label%'])
+ })
+}

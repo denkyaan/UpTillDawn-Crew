@@ -3,6 +3,7 @@ import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {chromium} from 'playwright'
+import {nativeBookingNotesGet} from '../src/api/native-booking-notes.ts'
 
 const dbOrigin='http://127.0.0.1:54321'
 assert.equal(process.env.BOT_SUPABASE_URL,dbOrigin,'DISPOSABLE_CI_DATABASE_REQUIRED')
@@ -73,6 +74,13 @@ try{
      if(verifyList&&!loc.searchParams.has('bookingId')){
       listReads++
       const row={id:bookingId,artist_name:booking.artist_name,status:booking.status}
+      if(listMode==='unknown-status'){
+       const q={select:()=>q,neq:()=>q,order:()=>q,range:()=>q,retry:()=>q,
+        abortSignal:async()=>({data:[{...row,status:'archived'}],error:null})}
+       const result=await nativeBookingNotesGet({from:()=>q},new Request(loc))
+       assert.equal(result.status,503)
+       return r.fulfill({status:result.status,body:await result.text(),contentType:'application/json'})
+      }
       const variants={valid:[row],malformed:[null],duplicate:[row,row]}
       return r.fulfill({json:{bookings:variants[listMode],hasMore:false,page:0}})
      }
@@ -226,6 +234,13 @@ try{
     await p.getByRole('status').getByText(failed,{exact:true}).waitFor()
     await option.waitFor({state:'attached'})
     assert.equal(await area.inputValue(),draft)
+    listMode='unknown-status'
+    const invalidStatus=p.waitForResponse(r=>r.url().includes('/booking-notes?')||r.url().endsWith('/booking-notes'))
+    await tap(submit)
+    assert.equal((await invalidStatus).status(),503)
+    await p.getByRole('status').getByText(failed,{exact:true}).waitFor()
+    assert.equal(await option.count(),1)
+    assert.equal(await area.inputValue(),draft)
     listMode='duplicate'
     await tap(submit)
     await p.getByRole('status').getByText(failed,{exact:true}).waitFor()
@@ -234,7 +249,7 @@ try{
     await tap(submit)
     await p.getByRole('status').getByText(failed,{exact:true}).waitFor({state:'detached'})
     assert.equal(await area.inputValue(),draft)
-    assert.equal(listReads,4)
+    assert.equal(listReads,5)
     assert.equal(writes,0)
     assert.equal(p.url(),target)
     console.log('PASS booking catalogue rejects malformed and duplicate rows, preserves the draft and retries',locale,mobile?'mobile':'desktop')
