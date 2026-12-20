@@ -73,6 +73,8 @@ async function signInFromStaticShell(formData:FormData):Promise<{
       code:"login_request_rejected",
     }
     const result=await response.json()
+    if(result?.code==="auth_temporarily_unavailable"||result?.code==="login_temporarily_unavailable")
+      return temporaryLoginError(result.code)
     if(result?.success===true&&result.error==null&&typeof result.redirectTo==="string"&&
        safeAuthReturnPath(result.redirectTo,window.location.origin)===result.redirectTo)return result
     if((result?.success===undefined||result.success===false)&&typeof result?.error==="string"&&result.error.trim())

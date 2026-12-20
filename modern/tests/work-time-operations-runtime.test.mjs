@@ -98,7 +98,7 @@ test('break history stays scoped to the current session and preserves open break
 })
 test('work summary rejects invalid totals instead of showing invented or stale payable time',async t=>{
  const x=setup(t),signal=sig(),rpc='upt_work_session_time_summary'
- const total={work_session_id:work,gross_seconds:5400,break_seconds:900,break_allowance_seconds:3600,regular_break_seconds:900,excess_break_seconds:0,break_balance_seconds:2700,net_payable_seconds:4500,active_break:false}
+ const total={work_session_id:work,gross_seconds:5400,break_seconds:900,break_allowance_seconds:3600,regular_break_seconds:900,excess_break_seconds:0,break_balance_seconds:2700,net_payable_seconds:5400,active_break:false}
  x.state.responses[rpc]=good([total])
  assert.deepEqual(await pauses.ownSessionTimeSummary(work,signal),total)
  assert.deepEqual(x.calls[0],{name:rpc,args:{p_work_session:work},signal})
@@ -186,4 +186,35 @@ test('an expired normal session never submits subsequent work actions',async t=>
  for(const run of [()=>ops.requestOwnQr(),()=>ops.submitOwnTimesheet(event),()=>review.decideAllowedCheckin(item,true,''),()=>pauses.startOwnBreak(work)])
   await assert.rejects(run(),{message:'authentication_required'})
  assert.deepEqual(x.calls,Array.from({length:4},()=>({name:'verify'})))
+})
+
+test('break summary follows the signed paid allowance and cannot display a contradictory payable total',async t=>{
+ const x=setup(t),signal=sig(),rpc='upt_work_session_time_summary'
+ const active={work_session_id:work,gross_seconds:5400,break_seconds:900,break_allowance_seconds:3600,
+  regular_break_seconds:900,excess_break_seconds:0,break_balance_seconds:2700,net_payable_seconds:5400,active_break:true}
+ for(const exact of [
+  active,
+  {...active,break_balance_seconds:0,regular_break_seconds:0,excess_break_seconds:900,net_payable_seconds:4500},
+  {...active,break_balance_seconds:1000,active_break:false},
+  {...active,gross_seconds:0,break_seconds:0,regular_break_seconds:0,break_balance_seconds:3600,net_payable_seconds:0},
+  {...active,break_seconds:4200,regular_break_seconds:3600,excess_break_seconds:600,break_balance_seconds:0,net_payable_seconds:4800},
+ ]){
+  x.state.responses[rpc]=good([exact])
+  assert.deepEqual(await pauses.ownSessionTimeSummary(work,signal),exact)
+ }
+ for(const change of [
+  {net_payable_seconds:4500},
+  {net_payable_seconds:5401},
+  {break_seconds:905},
+  {regular_break_seconds:850},
+  {excess_break_seconds:10},
+  {break_balance_seconds:2701},
+  {break_allowance_seconds:899,break_balance_seconds:0},
+ ]){
+  x.state.responses[rpc]=good([{...active,...change}])
+  await assert.rejects(pauses.ownSessionTimeSummary(work,signal),{message:'invalid_time_summary'})
+ }
+ x.state.responses[rpc]=good([active])
+ assert.deepEqual(await pauses.ownSessionTimeSummary(work,signal),active)
+ assert.ok(x.calls.every(call=>call.name===rpc&&call.args.p_work_session===work))
 })

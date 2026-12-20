@@ -50,7 +50,11 @@ try{
      if(posts.length===1)return route.fulfill({json:{success:true}})
      if(posts.length===2)return route.fulfill({json:{success:true,redirectTo:'//unapproved.example.test'}})
      if(posts.length===3){delayedRoute=route;return}
-     if(posts.length===4)return route.fulfill({json:{success:true,redirectTo:'/pending-approval'}})
+     if(posts.length===4)return route.fulfill({json:{code:'auth_temporarily_unavailable',
+      error:'De aanmeldservice is tijdelijk niet bereikbaar. Probeer opnieuw zodra de verbinding hersteld is.'}})
+     if(posts.length===5)return route.fulfill({json:{code:'login_temporarily_unavailable',
+      error:'Aanmelden kon niet worden verwerkt.'}})
+     if(posts.length===6)return route.fulfill({json:{success:true,redirectTo:'/pending-approval'}})
      throw Error('Unexpected login replay')
     }
     if(loc.pathname.startsWith('/api')||route.request().method()!=='GET')return route.abort()
@@ -71,7 +75,7 @@ try{
    await password.fill('synthetic-password')
    const submit=form.locator('button[type=submit]')
    const activate=()=>mobile?submit.tap():submit.click()
-   for(let attempt=1;attempt<=3;attempt++){
+   for(let attempt=1;attempt<=5;attempt++){
     if(attempt===3)await page.evaluate(()=>{
      history.replaceState(null,'','/login/staff?next=%2Fpersonnel')
      window.loginStorageBlocked=true
@@ -83,7 +87,7 @@ try{
     await page.getByRole('alert').getByText(copy,{exact:true}).waitFor({timeout:4000})
     assert.equal(posts.length,attempt)
     assert.equal(await page.evaluate(()=>sessionStorage.getItem('uptilldawn-return-after-login')),null,'stale return target cleared when no next path was selected')
-    assert.equal(await page.evaluate(()=>window.loginDeadlinesFired),attempt===3?1:0)
+    assert.equal(await page.evaluate(()=>window.loginDeadlinesFired),attempt>=3?1:0)
     assert.equal(new URL(page.url()).pathname,'/login/staff')
     assert.equal(await email.inputValue(),'fixture@example.invalid')
     assert.equal(await password.inputValue(),'synthetic-password')
@@ -95,7 +99,7 @@ try{
    assert.equal(new URL(page.url()).pathname,'/login/staff','late response must be ignored')
    await activate()
    await page.waitForURL(origin+'/pending-approval')
-   assert.equal(posts.length,4)
+   assert.equal(posts.length,6)
    await evidence?.finish(page)
    console.log('PASS stalled, incomplete and conflicting login receipts',locale,mobile?'mobile':'desktop')
   }finally{await context.close()}
