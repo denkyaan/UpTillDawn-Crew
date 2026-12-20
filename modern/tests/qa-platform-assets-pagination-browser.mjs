@@ -391,7 +391,7 @@ try{
        en:['Create QR code','The workplace could not be verified.','QR code created.'],
        de:['QR-Code erstellen','Der Arbeitsplatz konnte nicht geprüft werden.','QR-Code erstellt.'],
       }[locale]
-      assert.equal(await form.getByRole('button',{name:submitLabel,exact:true}).count(),1)
+      await form.getByRole('button',{name:submitLabel,exact:true}).waitFor()
       for(const field of ['title','resource_type','event_id','workplace_id','route']){
        const description=await input(field).getAttribute('aria-describedby')
        assert.ok(description)
