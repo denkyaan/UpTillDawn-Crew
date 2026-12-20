@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
-import {nativeGuestlistImport,nativeGuestlistXlsx} from '../modern/src/api/native-original-guestlist.ts'
+import {guestlistDeclaredWorksheetRows,nativeGuestlistImport,nativeGuestlistXlsx} from '../modern/src/api/native-original-guestlist.ts'
 
 const requireFromExcel=createRequire(createRequire(import.meta.url).resolve('exceljs'))
 const Zip=requireFromExcel('jszip')
@@ -172,4 +172,24 @@ test('Original native guestlist handles ordinary Office column-width limits with
  assert.deepEqual(desk.writes,[{p_event:eventId,p_source_document:'gasten.xlsx',p_entries:[
   {...blankOptional,name:'Jean & Nély',spots:'2'},
  ]}])
+})
+
+test('Guestlist imports keep shared-string indices and exact names after empty Office runs',async()=>{
+ const cell=(column,index)=>'<c r="'+column+'2" t="s"><v>'+index+'</v></c>'
+ for(const compression of ['STORE','DEFLATE'])for(const [empty,emptyRun] of [
+  ['<si/>','<t/>'],['<si />','<t />'],['<si></si>','<t></t>'],
+  ['<si><t/></si>','<t xml:space="preserve"/>'],
+  ['<si><t xml:space="preserve" /></si>','<t xml:space="preserve" />'],
+ ]){
+  const shared='<sst xmlns="'+sheetNs+'">'+empty+
+   '<si><r>'+emptyRun+'</r><r><t>Zoë &amp; Nély</t></r></si>'+empty+
+   '<si><r><t>Breng cafébonnen</t></r><r>'+emptyRun+'</r><r><t> &amp; badges</t></r></si></sst>'
+  const file=await workbook({sheet:worksheet(header+'<row r="2">'+cell('A',1)+cell('D',3)+cell('E',2)+'</row>'),shared,compression})
+  const expected=[{...blankOptional,name:'Zoë & Nély',notes:'Breng cafébonnen & badges'}]
+  assert.deepEqual(await nativeGuestlistXlsx(file),expected)
+  assert.deepEqual(guestlistDeclaredWorksheetRows(await file.arrayBuffer()),expected)
+  const f=fixture()
+  assert.deepEqual(await submit(f,file),[200,{inserted:1,duplicates:0,supplemented:0}])
+  assert.deepEqual(f.writes,[{p_event:eventId,p_entries:expected,p_source_document:'gasten.xlsx'}])
+ }
 })

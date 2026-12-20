@@ -315,15 +315,18 @@ class DriverTripUnconfirmed extends Error{}
 class DriverShiftUnavailable extends Error{}
 async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|(()=>Promise<string>),signal:AbortSignal){
  if(!await withRequestDeadline(3500,()=>approvedAdmin(db,a),signal))throw Error("Admin privilege required")
- const shiftId=uuid(fd.get("shift_id"))
- const direction=z.enum(["pickup","dropoff"]).parse(fd.get("direction"))
- const passenger=title.parse(fd.get("passenger_name"))
- const phone=title.parse(fd.get("passenger_phone"))
- const address=z.string().trim().min(1).max(500).parse(fd.get("address"))
- const guest=String(fd.get("guestlist_entry_id")||"").trim()
+ const shiftId=uuid(checklistFormText(fd,"shift_id"))
+ const direction=z.enum(["pickup","dropoff"]).parse(checklistFormText(fd,"direction"))
+ const passenger=title.parse(checklistFormText(fd,"passenger_name"))
+ const phone=title.parse(checklistFormText(fd,"passenger_phone"))
+ const address=z.string().trim().min(1).max(500).parse(checklistFormText(fd,"address"))
+ const guest=String(checklistFormText(fd,"guestlist_entry_id")||"").trim()
  const guestId=guest?uuid(guest):null
- const localTime=String(fd.get("scheduled_at")||"")
+ const localTime=String(checklistFormText(fd,"scheduled_at")||"")
  const scheduled=parseBrusselsRosterTime(localTime)
+ const useOnline=checklistFormText(fd,"use_online_route")==="on"
+ const manualMinutes=(checklistFormText(fd,"manual_travel_minutes")??"").trim()
+ const manualKm=(checklistFormText(fd,"manual_route_km")??"").trim()
  const selectedShift=await withRequestDeadline(3500,deadline=>requestQueryOnce<DriverShiftReply>(db.from("shifts")
   .select("id,event_id,workplace_id,user_id,status,workplaces(name),events(address,latitude,longitude)")
   .eq("id",shiftId).maybeSingle(),deadline),signal).catch(()=>null)
@@ -332,7 +335,7 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
  if(!shift||!confirmedDriverTripShift(shift,shiftId)||shift.status==="cancelled"||!/driver/i.test(shift.workplaces?.name||"")||!shift.events)
   throw Error("Valid Driver shift required")
  let minutes:number,kilometers:number
- if(fd.get("use_online_route")==="on"){
+ if(useOnline){
   try{
    const ev=shift.events
    const eventAddress=String(ev.address||"").trim()
@@ -345,11 +348,9 @@ async function driver(fd:FormData,db:MegaDb,a:AuthContext,geoKeySource:string|((
    minutes=route.minutes;kilometers=route.kilometers
   }catch{return {code:"driver_route_unavailable" as const}}
  }else{
-  const m=String(fd.get("manual_travel_minutes")??"").trim()
-  const k=String(fd.get("manual_route_km")??"").trim()
-  if(!/^[1-9][0-9]{0,3}$/.test(m)||!/^(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,2})?$/.test(k))
+  if(!/^[1-9][0-9]{0,3}$/.test(manualMinutes)||!/^(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,2})?$/.test(manualKm))
    throw Error("Invalid manual route")
-  minutes=Number(m);kilometers=Number(k)
+  minutes=Number(manualMinutes);kilometers=Number(manualKm)
   if(minutes>1440||kilometers<=0||kilometers>2000)throw Error("Route outside source limits")
  }
  const notify=new Date(scheduled.getTime()-(minutes+15)*60000).toISOString()

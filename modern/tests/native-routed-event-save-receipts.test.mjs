@@ -1228,3 +1228,90 @@ test('Main organisation billing saves and approvals use the loaded revision and 
   }
  }
 })
+
+test('Main manual Driver booking confirms the exact trip and keeps uncertain transport reports recoverable',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const id='lib/actions/uptilldawn.ts#createDriverTransportTask',trip=key(41)
+ const fields={shift_id:workplace,direction:'pickup',passenger_name:' Fixture artist ',passenger_phone:' 0000 ',
+  address:' Fixture venue ',scheduled_at:'2035-09-10T20:30',manual_travel_minutes:'40',manual_route_km:'35.50'}
+ for(const [mode,status,patch,ambiguousField] of [
+  ['confirmed',200,{}],['confirmed lower boundary',200,{manual_travel_minutes:'1',manual_route_km:'0.01'}],
+  ['confirmed upper boundary',200,{direction:'dropoff',guestlist_entry_id:other,manual_travel_minutes:'1440',manual_route_km:'2000'}],
+  ['recovered exact',200,{}],['different route recovered',409,{}],['creation unconfirmed',409,{}],
+  ['shift unavailable',503,{}],['missing shift',422,{}],['wrong shift',422,{}],['cancelled shift',422,{}],
+  ['not a driver shift',422,{}],['missing event',422,{}],['online lacks event location',200,{use_online_route:'on'}],
+  ['decimal time',422,{manual_travel_minutes:'40.5'}],['excess duration',422,{manual_travel_minutes:'1441'}],
+  ['zero distance',422,{manual_route_km:'0'}],['excess distance',422,{manual_route_km:'2000.01'}],
+  ['invalid calendar',422,{scheduled_at:'2035-09-31T20:30'}],
+  ...[...Object.keys(fields),'use_online_route','guestlist_entry_id'].flatMap(field=>[
+   ['duplicate',422,{},field],['file',422,{},field],
+  ]),
+ ]){
+  const values={...fields,...patch},reads=[],writes=[]
+  const minutes=Number(values.manual_travel_minutes),km=Number(values.manual_route_km)
+  const scheduled='2035-09-10T18:30:00.000Z'
+  const notify=new Date(Date.parse(scheduled)-(minutes+15)*60000).toISOString()
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin,'Manual route and missing location never contact a service')
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   const name=url.pathname.split('/').at(-1)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(name==='upt_current_session_context')return Response.json([{id:actor,role:'admin',effective_role:'admin',
+    approved:true,account_blocked:false,is_owner:false}])
+   if(name==='upt_is_admin')return Response.json(true)
+   if(req.method==='GET'){
+    reads.push(name)
+    if(name==='shifts'){
+     assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+     assert.match(url.searchParams.get('select'),/workplaces\(name\),events\(address,latitude,longitude\)/)
+     if(mode==='shift unavailable')return Response.json({code:'57014'},{status:400})
+     if(mode==='missing shift')return Response.json([])
+     const shift={id:mode==='wrong shift'?other:workplace,event_id:event,workplace_id:workplace,user_id:other,
+      status:mode==='cancelled shift'?'cancelled':'scheduled',workplaces:{name:mode==='not a driver shift'?'Bar':'Driver'},
+      events:mode==='missing event'?null:{address:'',latitude:null,longitude:null}}
+     return Response.json([shift])
+    }
+    assert.equal(name,'driver_task_details')
+    assert.equal(url.searchParams.get('task_id'),'eq.'+trip)
+    return Response.json([{task_id:trip,direction:values.direction,guestlist_entry_id:values.guestlist_entry_id??null,
+     scheduled_at:'2035-09-10T20:30:00+02:00',notify_at:notify,
+     estimated_drive_minutes:minutes,expected_km:String(mode==='different route recovered'?km+1:km)}])
+   }
+   assert.equal(req.method,'POST')
+   const payload=await req.json()
+   writes.push(name)
+   if(name==='upt_create_assigned_task'){
+    assert.deepEqual({...payload,p_description:undefined},{p_event:event,p_workplace:workplace,p_user:other,
+     p_title:(values.direction==='pickup'?'Ophalen':'Afzetten')+' · Fixture artist',p_description:undefined})
+    assert.match(payload.p_description,/^0000 · Fixture venue · /)
+    return Response.json(mode==='creation unconfirmed'?null:trip)
+   }
+   assert.equal(name,'upt_set_driver_task_details')
+   assert.deepEqual(payload,{p_task:trip,p_direction:values.direction,p_passenger_name:'Fixture artist',p_passenger_phone:'0000',
+    p_address:'Fixture venue',p_scheduled_at:scheduled,p_estimated_drive_minutes:minutes,p_notify_at:notify,
+    p_expected_km:km,p_guestlist_entry:values.guestlist_entry_id??null})
+   return Response.json(mode.includes('recovered')?{unconfirmed:true}:null)
+  }
+  const fd=new FormData(),body=new FormData()
+  for(const [k,v] of Object.entries(values))fd.set(k,v)
+  if(mode==='file')fd.set(ambiguousField,new File(['fixture'],'draft.txt'))
+  if(mode==='duplicate'){
+   if(!fd.has(ambiguousField))fd.set(ambiguousField,ambiguousField==='use_online_route'?'off':other)
+   fd.append(ambiguousField,ambiguousField==='use_online_route'?'on':'Conflicting driver detail')
+  }
+  body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+  const response=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+  const result=await response.json(),label=mode+' '+(ambiguousField??'')+' '+JSON.stringify(result)
+  assert.equal(response.status,status,label)
+  assert.equal(result.redirect,undefined)
+  assert.equal(result.refresh===true,status===200&&mode!=='online lacks event location',label)
+  assert.deepEqual(reads,mode==='invalid calendar'||ambiguousField?[]:['shifts',...(mode.includes('recovered')?['driver_task_details']:[])],label)
+  assert.deepEqual(writes,mode==='creation unconfirmed'?['upt_create_assigned_task']:
+   mode.startsWith('confirmed')||mode.includes('recovered')?['upt_create_assigned_task','upt_set_driver_task_details']:[],label)
+  if(mode==='online lacks event location')assert.deepEqual(decode(result.value,new FormData()),{code:'driver_route_unavailable'})
+  if(status===409)assert.equal(result.code,'driver_trip_unconfirmed',label)
+ }
+})

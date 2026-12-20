@@ -74,7 +74,7 @@ function attr(s:string,key:string){
  return found?xmlText(found[1]):""
 }
 function textNodes(s:string){
- return [...s.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(v=>xmlText(v[1])).join("")
+ return [...s.matchAll(/<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g)].map(v=>xmlText(v[1]??"")).join("")
 }
 const spreadsheetNamespace="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 const workbookLinkNamespace="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -136,7 +136,9 @@ function guestlistWorkbookRows(bytes:Buffer,requireDeclared:boolean):Entry[]{
  const sheet=firstWorksheet(bytes,parts,requireDeclared)
  if(!sheet)throw Error("Excelbestand bevat geen werkblad.")
  const sharedXml=extract(bytes,parts.get("xl/sharedStrings.xml"))||""
- const shared=[...normalizeSpreadsheetElementNames(sharedXml).matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(x=>textNodes(x[1]))
+ // Empty shared values still occupy their original indices. Do not let a
+ // self-closing item or text run consume the following value.
+ const shared=[...normalizeSpreadsheetElementNames(sharedXml).matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g)].map(x=>textNodes(x[1]??""))
  if(shared.length>40000)throw Error("Excelbestand bevat te veel waarden.")
  const matrix:(string|null)[][]=[]
  // Empty Excel rows and cells use self-closing tags. Consume them

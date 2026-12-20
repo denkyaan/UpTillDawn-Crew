@@ -52,7 +52,7 @@ const state='globalThis[Symbol.for("upt.original.guestlist-reads")]'
 const slot=Symbol.for('upt.original.guestlist-reads')
 const alias={
  'next/navigation':'export const redirect=()=>{throw Error("unexpected redirect")}',
- '@/lib/actions/auth':'export const getCurrentUser=async()=>({id:"crew-fixture",isAdmin:true})',
+ '@/lib/actions/auth':'export const getCurrentUser=async()=>({id:"crew-fixture",isAdmin:'+state+'.isAdmin!==false})',
  '@/lib/actions/guestlist':'export const setBackstageWorkplace=async()=>{throw Error("read-only fixture")}',
  '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
  '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
@@ -158,4 +158,58 @@ test('Original Guestlist keeps entrance usable while recovering incomplete backs
    if(ready&&workplaceRows.length)assert.match(html,/Werkplekmodule: Fixture backstage/,name)
   }finally{delete globalThis[slot]}
  }
+})
+
+test('Original guestlist keeps staff on the requested event and never confuses membership with check-in authority',async t=>{
+ const active={...shift,scheduled_start:'2000-01-01T10:00:00Z',scheduled_end:'2099-01-01T11:00:00Z'}
+ const future={...shift,scheduled_start:'2098-01-01T10:00:00Z',scheduled_end:'2099-01-01T11:00:00Z'}
+ for(const locale of ['nl','en','fr','de'])for(const [name,shifts,responsible,members,catalog,requested,desired] of [
+  ['active shift',[active],[],[],[event],id,'check-in'],
+  ['past shift',[shift],[],[],[event],id,'see'],
+  ['future shift',[future],[],[],[event],id,'see'],
+  ['responsible assignment',[],[{event_id:id}],[],[event],id,'check-in'],
+  ['membership alone',[],[],[{event_id:id}],[event],id,'see'],
+  ['canceled shift is not membership',[{...active,status:'cancelled'}],[],[],[event],id,'empty'],
+  ['declined shift is not membership',[{...active,response_status:'declined'}],[],[],[event],undefined,'empty'],
+  ['incomplete membership',[],[{event_id:id}],null,[event],id,'retry'],
+  ['wrong event returned for staff',[active],[],[],[{...event,id:other}],id,'retry'],
+  ['requested another event',[active],[],[],[event],other,'chooser'],
+  ['malformed requested event',[active],[],[],[event],'unknown','chooser'],
+ ])await t.test(locale+' '+name,async()=>{
+  const answers={shifts:read(shifts),responsible_assignments:read(responsible),event_members:read(members),events:read(catalog),
+   event_guestlist_entries:read([]),artist_backstage_checklists:read([])}
+  const calls=[]
+  const context={entryViews:[],checklistViews:[],locale,isAdmin:false,db:{from(table){
+   assert.ok(Object.hasOwn(answers,table),'staff must not query an admin-only table')
+   calls.push(table)
+   const result=answers[table]
+   const q={select:()=>q,neq:()=>q,order:()=>q,
+    eq(field,value){if(['shifts','responsible_assignments','event_members'].includes(table))assert.deepEqual([field,value],['user_id','crew-fixture']);return q},
+    in(field,value){assert.equal(table,'events');assert.deepEqual([field,value],['id',[id]]);return q},
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    then(resolve,reject){return Promise.resolve(result).then(resolve,reject)},
+   }
+   return q
+  }}}
+  globalThis[slot]=context
+  try{
+   const html=renderToStaticMarkup(await GuestlistPage({searchParams:Promise.resolve({event:requested})}))
+   assert.deepEqual(calls.slice(0,3),['shifts','responsible_assignments','event_members'])
+   const selected=['check-in','see'].includes(desired)
+   assert.equal(context.entryViews.length,selected?1:0)
+   if(selected){
+    assert.equal(context.entryViews[0].eventId,id)
+    assert.equal(context.entryViews[0].canCheckIn,desired==='check-in')
+    assert.equal(context.entryViews[0].canManage,false)
+    assert.deepEqual(calls.slice(3),['events','event_guestlist_entries','artist_backstage_checklists'])
+   }else{
+    assert.match(html,/data-guestlist-event-unavailable/)
+    assert.equal(html.includes('href=""'),desired==='retry')
+    assert.equal(html.includes('method="get"'),desired==='chooser')
+    assert.ok(!calls.includes('event_guestlist_entries'))
+    if(desired==='empty'||name==='incomplete membership')assert.equal(calls.length,3)
+    if(desired==='chooser')assert.match(html,/Fixture event|Synthetic event/)
+   }
+  }finally{delete globalThis[slot]}
+ })
 })

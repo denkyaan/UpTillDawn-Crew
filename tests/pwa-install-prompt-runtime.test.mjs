@@ -154,7 +154,7 @@ test('install reminder recovers from malformed persisted dismissals and a restor
  const dismissed='upt-pwa-install-dismissed'
  const now=Date.now()
  state.set(pwa.PWA_INSTALL_PROMPT_PENDING_KEY,'1')
- for(const raw of ['Infinity','1e400','-1','1.5','9007199254740992',String(now+24*60*60*1000),'	 ']){
+ for(const raw of ['Infinity','1e400','-1','1.5','9007199254740992',String(now+24*60*60*1000),'41.0','+41','0041','4.1e1','0x29',' 41 ','	 ']){
   state.set(dismissed,raw)
   assert.deepEqual(pwa.readPwaInstallPrompt(),{pending:true,dismissedAt:0},raw)
  }
@@ -187,4 +187,20 @@ test('install detection uses the remaining browser signal when the other is unav
  assert.equal(isInstalledPwa(),false,'with no available signal, the optional install action remains usable')
  queuePwaInstallPrompt()
  assert.deepEqual(readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+})
+
+test('the real install prompt keeps push eligibility when iOS or display-mode detection degrades',async t=>{
+ const pwa=await import('../lib/pwa-install-prompt.ts')
+ const {events}=fixture(t)
+ const unavailable=()=>{throw new DOMException('Signal unavailable','NotSupportedError')}
+ window.matchMedia=unavailable
+ window.navigator={standalone:true}
+ assert.equal(pwa.isInstalledPwa(),true)
+ Object.defineProperty(window,'navigator',{configurable:true,get:unavailable})
+ assert.equal(pwa.isInstalledPwa(),false)
+ window.matchMedia=()=>undefined
+ assert.equal(pwa.isInstalledPwa(),false)
+ window.matchMedia=()=>({matches:true})
+ assert.equal(pwa.isInstalledPwa(),true)
+ assert.deepEqual(events,[],'detection must not request installation')
 })

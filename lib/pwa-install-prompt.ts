@@ -26,10 +26,11 @@ function storage(key:string,value?:string|null){
 
 export function readPwaInstallPrompt(){
   const pending=storage(PWA_INSTALL_PROMPT_PENDING_KEY)==='1'
-  const remembered=Number(storage(dismissedKey))
-  // Invalid values and dismissals from a previously fast device clock must
-  // not hide a pending invitation indefinitely.
-  const dismissedAt=Number.isSafeInteger(remembered)&&remembered>0&&remembered<=Date.now()?remembered:0
+  const raw=storage(dismissedKey)
+  const remembered=Number(raw)
+  // Only accept the exact decimal format written by the prompt. Alternative
+  // numeric encodings and future timestamps must not mask a pending invitation.
+  const dismissedAt=String(remembered)===raw&&Number.isSafeInteger(remembered)&&remembered>0&&remembered<=Date.now()?remembered:0
   return {pending,dismissedAt}
 }
 

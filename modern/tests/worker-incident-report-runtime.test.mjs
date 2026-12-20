@@ -13,7 +13,7 @@ const mocks={
  '../lib/use-private-query':'export const usePrivateQuery=()=>'+state+'.shifts',
  '../lib/operational-reads':'export const ownShifts=()=>{throw Error("unexpected network read")}',
  '../lib/transactional-operations':'export const submitOwnIncident=input=>'+state+'.submit(input)',
- '../lib/operational-writes':'export const MIGRATION_WRITES_ENABLED=true',
+ '../lib/operational-writes':'export let MIGRATION_WRITES_ENABLED=true;export const setIncidentWrites=value=>{MIGRATION_WRITES_ENABLED=value}',
 }
 const loader=registerHooks({
  resolve(id,context,next){
@@ -30,13 +30,15 @@ const loader=registerHooks({
  },
 })
 const {default:IncidentReport}=await import(source.href).finally(()=>loader.deregister())
+const {setIncidentWrites}=await import('data:text/javascript,'+encodeURIComponent(mocks['../lib/operational-writes']))
 const RealFormData=globalThis.FormData
-function findForm(node){
+function findNode(node,accept){
  if(!node||typeof node!=='object')return
- if(Array.isArray(node)){for(const child of node){const form=findForm(child);if(form)return form}}
- else if(node.type==='form')return node
- else return findForm(node.props?.children)
+ if(Array.isArray(node)){for(const child of node){const match=findNode(child,accept);if(match)return match}}
+ else if(accept(node))return node
+ else return findNode(node.props?.children,accept)
 }
+const findForm=node=>findNode(node,child=>child.type==='form')
 function setup(t,{geolocation,readError=false,loading=false,online=true,resetError=false,refresherError=false}={}){
  const received=[],effects=[],picker=Promise.withResolvers()
  const storage={received,effects,picker,fail:true,confirmed:0,resets:0,shifts:{data:[{event_id:'event-fixture',workplace_id:'bar'}],loading,error:readError}}
@@ -140,4 +142,27 @@ test('Worker incident stays confirmed when refreshing the workspace fails after 
   assert.equal(f.effects.filter(value=>typeof value==='string'&&value.includes('bevestigd.')).length,1)
   assert.equal(f.effects.filter(value=>typeof value==='string'&&value.includes('Geen serverbevestiging')).length,0)
  }finally{f.cleanup()}
+})
+
+test('Worker incident event changes clear the old workplace and a disabled release cannot show a submit control',async t=>{
+ const f=setup(t)
+ try{
+  f.storage.shifts.data.push({event_id:'other-event',workplace_id:'other-workplace'})
+  const view=IncidentReport({})
+  const event=findNode(view,node=>node.type==='select'&&node.props.required===true)
+  const workplace=findNode(view,node=>node.type==='select'&&node.props.value==='bar')
+  // An unselected workplace initially uses the blank option.
+  const unselected=workplace??findNode(view,node=>node.type==='select'&&!node.props.required&&node.props.value==='')
+  assert.ok(event)
+  assert.ok(unselected)
+  event.props.onChange({target:{value:'other-event'}})
+  unselected.props.onChange({target:{value:'other-workplace'}})
+  assert.deepEqual(f.effects,['other-event','','other-workplace'])
+  assert.deepEqual(f.received,[])
+  setIncidentWrites(false)
+  const guarded=IncidentReport({})
+  assert.equal(findForm(guarded),undefined)
+  assert.match(guarded.props.children,/geblokkeerd/)
+  assert.deepEqual(f.received,[])
+ }finally{setIncidentWrites(true);f.cleanup()}
 })

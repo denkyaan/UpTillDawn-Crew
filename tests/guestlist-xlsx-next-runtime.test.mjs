@@ -520,6 +520,21 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[
    {name:'Mina Example',type:'guest',spots:'4',notes:'Stage accueil',drinks:'',hospitality_notes:''},
   ]})
+  const emptyShared=await Zip.loadAsync(ordered)
+  const sheetNs='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+  emptyShared.file('xl/sharedStrings.xml',`<x:sst xmlns:x="${sheetNs}"><x:si/><x:si><x:r><x:t/></x:r><x:r><x:t>Zoë &amp; Nély</x:t></x:r></x:si><x:si><x:t>Artist</x:t></x:si></x:sst>`)
+  emptyShared.file('xl/worksheets/sheet2.xml',`<worksheet xmlns="${sheetNs}"><sheetData>
+   <row r="1"><c r="A1" t="inlineStr"><is><t>Naam</t></is></c><c r="B1" t="inlineStr"><is><t>Type</t></is></c></row>
+   <row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2" t="s"><v>2</v></c></row>
+  </sheetData></worksheet>`)
+  const emptySharedFixture=await emptyShared.generateAsync({type:'nodebuffer',compression:'DEFLATE'})
+  for(const submit of submitters){
+   const response=await submit(request(emptySharedFixture))
+   assert.equal(response.status,200,await response.text())
+   assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[
+    {name:'Zoë & Nély',type:'artist',spots:'1',notes:'',drinks:'',hospitality_notes:''},
+   ]})
+  }
   const prior=writes.length
   const withoutSheet=new ExcelJS.Workbook()
   expectedFileName='no-sheet.xlsx'
