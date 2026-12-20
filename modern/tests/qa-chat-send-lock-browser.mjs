@@ -15,7 +15,8 @@ const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:ex
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const before=process.env.UPT_CHAT_SEND_BEFORE==='1'
 const nilReceipt=process.env.UPT_CHAT_NIL_RECEIPT_ONLY==='1'
-const photoReceipt=process.env.UPT_CHAT_PHOTO_RECEIPT_ONLY==='1'
+const photoDeadline=process.env.UPT_CHAT_PHOTO_DEADLINE_ONLY==='1'
+const photoReceipt=photoDeadline||process.env.UPT_CHAT_PHOTO_RECEIPT_ONLY==='1'
 const onlineDelivery=nilReceipt||process.env.UPT_CHAT_ONLINE_DELIVERY_ONLY==='1'
 const overlap=process.env.UPT_CHAT_REPLAY_OVERLAP_ONLY==='1'
 const blockedUpgrade=process.env.UPT_CHAT_BLOCKED_UPGRADE_ONLY==='1'
@@ -58,6 +59,7 @@ try{
      if(photoReceipt&&loc.pathname.startsWith('/storage/v1/object/chat-attachments/')){
       const path=loc.pathname.split('/object/')[1]
       uploads.push(path)
+      if(photoDeadline&&uploads.length===1){entered.resolve();await release.promise;return respond(200,{Id:channel.id,Key:path})}
       return respond(200,acceptDelivery?{Id:channel.id,Key:path}:{Id:channel.id,Key:'chat-attachments/other.png'})
      }
      if(photoReceipt&&loc.pathname==='/storage/v1/object/list/chat-attachments')return respond(200,[])
@@ -113,6 +115,7 @@ try{
       request.onsuccess=()=>{window.fixtureOldQueueHandle=request.result;resolve(true)}
      })
     })
+    if(photoDeadline)await page.clock.install()
     await page.goto(target,{waitUntil:'domcontentloaded'})
     const compose=page.locator('section textarea[maxlength="4000"]')
     const message='Fixture queued harmless test message'
@@ -158,13 +161,32 @@ try{
      await page.locator('section input[type=file]').setInputFiles({name:'fixture.png',mimeType:'image/png',
       buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf5sAAAAASUVORK5CYII=','base64')})
      await send.click()
+     if(photoDeadline){
+      let watchdog
+      try{
+       await Promise.race([entered.promise,new Promise((_,reject)=>{watchdog=setTimeout(()=>reject(Error('Fixture upload did not start')),12000)})])
+       await page.clock.fastForward(13000)
+       let retained
+       for(let i=0;i<60&&!retained;i++){
+        retained=(await read('uploads')).find(row=>row.attempts===1)
+        if(!retained)await page.waitForTimeout(20)
+       }
+       assert.ok(retained,'timed-out upload must release the replay lock and remain queued')
+       assert.equal(deliveries.length,0)
+       const late=page.waitForResponse(response=>response.url().includes('/object/chat-attachments/'))
+       release.resolve()
+       await late
+       await page.clock.fastForward(200)
+       assert.equal(deliveries.length,0,'late storage success cannot send the message')
+      }finally{clearTimeout(watchdog);release.resolve()}
+     }
      await page.getByText(queueStatus[locale],{exact:true}).waitFor()
      const [pending]=await read('uploads')
      assert.ok(pending)
      assert.equal(await page.getByText(sentStatus[locale],{exact:true}).count(),0)
      assert.equal(deliveries.length,0)
      assert.deepEqual(uploads,['chat-attachments/'+pending.storagePath])
-     assert.deepEqual(photoChecks,[{p_bucket:'chat-attachments',p_path:pending.storagePath}])
+     assert.deepEqual(photoChecks,photoDeadline?[]:[{p_bucket:'chat-attachments',p_path:pending.storagePath}])
      acceptDelivery=true
      await page.evaluate(()=>window.dispatchEvent(new Event('online')))
      for(let i=0;i<120&&(await read('uploads')).length;i++)await page.waitForTimeout(25)
@@ -172,7 +194,7 @@ try{
      assert.deepEqual(uploads,Array(2).fill('chat-attachments/'+pending.storagePath))
      assert.deepEqual(deliveries.map(row=>[row.p_operation,row.p_channel,row.p_attachment_path]),[[pending.id,channel.id,pending.storagePath]])
      assert.deepEqual(writes,[])
-     console.log('PASS photo receipt retry reuses the saved upload and never sends an unconfirmed file',locale,width)
+     console.log(photoDeadline?'PASS timed-out photo preserves its operation and waits for explicit retry':'PASS photo receipt retry reuses the saved upload and never sends an unconfirmed file',locale,width)
      return
     }
     if(blockedUpgrade){

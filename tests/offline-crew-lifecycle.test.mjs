@@ -821,3 +821,126 @@ test('unreadable offline photos remain queued until the stored bytes are usable'
  assert.deepEqual(x.calls.map(([name,args])=>[name,args.p_operation]),[['upt_send_chat_photo_message_operation_v2',id]])
  assert.deepEqual(await queue.queuedUploads(a),[])
 })
+
+for(const [kind,authIndex] of [['task',1],['task',2],['photo',2],['photo',3]]){
+ test(`stalled session read ${authIndex} for queued ${kind} releases retry and cannot write later`,async t=>{
+  const x=setup(t)
+  const id=kind==='photo'
+   ?await queue.enqueueIncidentPhoto(a,{message:'Fixture'},new File(['fixture photo'],'offline.png',{type:'image/png'}))
+   :await queue.enqueue(a,'task',{id:'fixture'})
+  const read=()=>kind==='photo'?queue.queuedUploads(a):queue.queued(a)
+  const sync=()=>kind==='photo'?queue.synchronizeUploads(a):queue.synchronize(a)
+  const missed=Promise.withResolvers(),reply=Promise.withResolvers()
+  const original=client.auth.getUser
+  let authReads=0,uploaded=0
+  client.auth.getUser=()=>{
+   if(++authReads===authIndex){missed.resolve();return reply.promise}
+   return original()
+  }
+  client.storage.from=bucket=>({
+   upload:async path=>{++uploaded;return {...x.ok,data:{path,fullPath:bucket+'/'+path}}},
+   list:async()=>({...x.ok,data:[]}),
+  })
+  client.rpc=async(name,args)=>{x.calls.push([name,args]);return {...x.ok,data:name==='upt_attach_incident_photo'?receipt:{id:receipt}}}
+  x.net.onLine=true
+  t.mock.timers.enable({apis:['setTimeout']})
+  const first=sync()
+  const firstResult=first.then(()=>null,error=>error)
+  await missed.promise
+  t.mock.timers.tick(4500)
+  try{
+   const sentinel=(async()=>{for(let turn=0;turn<20;turn++)await new Promise(resolve=>setImmediate(resolve));return 'still-waiting'})()
+   assert.notEqual(await Promise.race([firstResult,sentinel]),'still-waiting')
+   const stored=await read()
+   assert.deepEqual(stored.map(row=>row.id),[id])
+   assert.equal(uploaded,0)
+   assert.equal(x.calls.length,kind==='photo'&&authIndex===3?1:0)
+  }finally{
+   reply.resolve(await original())
+   await firstResult
+  }
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(uploaded,0)
+  assert.deepEqual((await read()).map(row=>row.id),[id])
+  await sync()
+  assert.deepEqual(await read(),[])
+  assert.equal(uploaded,kind==='photo'?1:0)
+ })
+}
+
+test('a late chat photo acknowledgement leaves the same file queued and retries with the original operation',async t=>{
+ const x=setup(t)
+ const file=new File(['fixture photo'],'offline.png',{type:'image/png'})
+ const queued=await queue.enqueueChatPhoto(a,'general','Offline draft',file)
+ x.net.onLine=true
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ let abortSignal,disableRetries
+ client.rpc=(name,args)=>{
+  x.calls.push([name,args])
+  return {
+   retry(enabled){disableRetries=enabled;return this},
+   abortSignal(signal){abortSignal=signal;return this},
+   then(resolve,reject){entered.resolve();return reply.promise.then(resolve,reject)},
+  }
+ }
+ t.mock.timers.enable({apis:['setTimeout']})
+ const first=queue.synchronizeUploads(a)
+ const firstResult=first.then(()=>null,error=>error)
+ await entered.promise
+ t.mock.timers.tick(8500)
+ try{
+  const sentinel=(async()=>{for(let turn=0;turn<20;turn++)await new Promise(resolve=>setImmediate(resolve));return 'still-waiting'})()
+  const settled=await Promise.race([firstResult,sentinel])
+  assert.match(String(settled),/UPLOAD_SYNC_FAILED/)
+  assert.equal(abortSignal.aborted,true)
+  assert.equal(disableRetries,false)
+ }finally{
+  reply.resolve({...x.ok,data:receipt})
+  await firstResult
+ }
+ assert.deepEqual((await queue.queuedUploads(a)).map(row=>[row.id,row.attempts]),[[queued.id,1]])
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return {...x.ok,data:receipt}}
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(await queue.queuedUploads(a),[])
+ assert.deepEqual(x.calls.map(([name,args])=>[name,args.p_operation]),Array(2).fill(['upt_send_chat_photo_message_operation_v2',queued.id]))
+})
+
+test('a late storage upload cannot send a chat photo, and retry uses its original non-overwriting path',async t=>{
+ const x=setup(t)
+ const queued=await queue.enqueueChatPhoto(a,'general','Same pending photo',new File(['fixture photo'],'offline.png',{type:'image/png'}))
+ x.net.onLine=true
+ const entered=Promise.withResolvers(),reply=Promise.withResolvers()
+ const paths=[]
+ let existing=false
+ client.storage.from=bucket=>({
+  upload:async(path,_body,options)=>{
+   paths.push([path,options.upsert])
+   if(!existing){entered.resolve();return reply.promise}
+   return {data:null,error:{message:'already exists'}}
+  },
+  list:async(folder,{search})=>{
+   assert.equal(folder,a)
+   assert.equal(bucket,'chat-attachments')
+   return {data:existing?[{name:search}]:[],error:null}
+  },
+ })
+ client.rpc=async(name,args)=>{x.calls.push([name,args]);return {...x.ok,data:receipt}}
+ t.mock.timers.enable({apis:['setTimeout']})
+ const firstResult=queue.synchronizeUploads(a).then(()=>null,error=>error)
+ await entered.promise
+ t.mock.timers.tick(13000)
+ try{
+  const sentinel=(async()=>{for(let turn=0;turn<20;turn++)await new Promise(resolve=>setImmediate(resolve));return 'still-waiting'})()
+  assert.match(String(await Promise.race([firstResult,sentinel])),/UPLOAD_SYNC_FAILED/)
+ }finally{
+  existing=true
+  reply.resolve({...x.ok,data:{path:paths[0][0],fullPath:'chat-attachments/'+paths[0][0]}})
+  await firstResult
+ }
+ assert.deepEqual(x.calls,[])
+ assert.deepEqual((await queue.queuedUploads(a)).map(row=>[row.id,row.attempts]),[[queued.id,1]])
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(paths,Array(2).fill([a+'/'+queued.id+'.png',false]))
+ assert.deepEqual(x.calls.map(([name,args])=>[name,args.p_operation]),[['upt_send_chat_photo_message_operation_v2',queued.id]])
+ assert.deepEqual(await queue.queuedUploads(a),[])
+})
