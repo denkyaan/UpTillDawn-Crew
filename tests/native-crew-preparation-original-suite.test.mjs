@@ -20,7 +20,7 @@ function action(kind,fields){
   headers:{origin:MAIN_ORIGIN,'sec-fetch-site':'same-origin'},body})}
 }
 function fixture(opts={}){
- const reads=[],writes=[]
+ const reads=[],writes=[],storage=[],metadata=[]
  const role=opts.role??'responsible_lead'
  const people=[{user_id:recipient},{user_id:other}]
  const p=new PostgrestClient('http://127.0.0.1:18499/rest/v1',{retry:false,fetch:async(url,request)=>{
@@ -29,6 +29,34 @@ function fixture(opts={}){
   const table=uri.pathname.split('/').at(-1)
   const fields=uri.searchParams.get('select')
   const params=Object.fromEntries(uri.searchParams)
+  if(table==='work_attachments'){
+   if(request.method==='HEAD'){
+    reads.push({table,params})
+    assert.equal(params.task_id,'eq.'+task)
+    return new Response(null,opts.attachmentCount==='unavailable'?{status:503}:{headers:{'Content-Range':'*/'+(opts.attachmentCount??0)}})
+   }
+   if(request.method==='POST'){
+    const value=JSON.parse(request.body)
+    writes.push({table,method:'POST',data:value,params})
+    assert.ok(storage.some(entry=>entry.path===value.storage_path&&entry.method==='upload'))
+    metadata.push(value)
+    const result=opts.attachmentWrite?.[metadata.length-1]
+    if(result==='rejected')return Response.json({code:'23514',message:'Fixture item is no longer editable'},{status:400})
+    if(result==='lost')return Response.json({code:'fixture_connection_error'},{status:503})
+    return Response.json(null)
+   }
+   if(request.method==='DELETE'){
+    writes.push({table,method:'DELETE',params})
+    assert.ok(params.storage_path.includes(metadata[0].storage_path))
+    return opts.attachmentCleanup==='lost'?Response.json({message:'Local cleanup read lost'},{status:503})
+     :Response.json([{storage_path:metadata[0].storage_path},{storage_path:'unrelated/work-media/fixture.txt'}])
+   }
+   reads.push({table,params})
+   assert.equal(params.task_id,'eq.'+task)
+   assert.equal(params.uploaded_by,'eq.'+actor)
+   assert.equal(params.storage_path,'eq.'+metadata.at(-1).storage_path)
+   return Response.json(opts.attachmentLookup==='exact'?[{id:key(80),...metadata.at(-1)}]:[])
+  }
   if(request.method!=='GET'){
    const data=request.body?JSON.parse(request.body):undefined
    writes.push({table,method:request.method,data,params})
@@ -54,7 +82,7 @@ function fixture(opts={}){
   }
   assert.fail('Unexpected local relation '+table)
  }})
- return {reads,writes,db:{
+ return {reads,writes,storage,db:{
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
   rpc:async(name,data)=>{
    if(name==='upt_current_session_context')return {data:[{id:actor,approved:true,account_blocked:false,is_owner:false,role,effective_role:role}],error:null}
@@ -70,6 +98,21 @@ function fixture(opts={}){
    return {data:assignment,error:null}
   },
   from:p.from.bind(p),
+  storage:{from(bucket){
+   assert.equal(bucket,'work-media')
+   return {
+    async upload(path,file,options){
+     storage.push({method:'upload',path,name:file.name,options})
+     if(file.name===opts.failedUpload)return {error:{message:'Local storage rejected the file'}}
+     return {data:{path},error:null}
+    },
+    async remove(paths){
+     for(const path of paths)storage.push({method:'remove',path})
+     if(opts.throwOnRemoval)throw Error('Local fixture storage removal unavailable')
+     return {data:[],error:null}
+    },
+   }
+  }},
  }}
 }
 const taskFields={event_id:event,workplace_id:workplace,title:' Fixture stage setup ',description:'Manual checklist',user_id:[recipient,recipient,other]}
@@ -194,5 +237,65 @@ test('native event-wide admin task does not need a workplace roster but still ne
   assert.equal((await rejected.json()).code,'action_failed')
   assert.deepEqual(f.writes,[])
   assert.deepEqual(f.reads.map(r=>r.table).sort(),['event_availability','event_members'])
+ }
+})
+
+const attachments=()=>[
+ new File(['Local staffing notes'],'stage.txt',{type:'text/plain'}),
+ new File(['Local handover notes'],'handover.txt',{type:'text/plain'}),
+]
+test('native task photo/document scope attaches two original files once and recovers a lost link only after an exact matching read',async()=>{
+ for(const mode of ['direct','exact','unconfirmed']){
+  const f=fixture({attachmentWrite:mode==='direct'?[]:[null,'lost'],attachmentLookup:mode==='exact'?'exact':'none'})
+  const result=await submit(f,'createTask',{...taskFields,photos:attachments()})
+  assert.equal(result.status,mode==='unconfirmed'?409:200,mode)
+  const data=await result.json()
+  assert.equal(data.refresh,mode==='unconfirmed'?undefined:true)
+  if(mode==='unconfirmed')assert.equal(data.code,'work_attachment_unconfirmed')
+  assert.deepEqual(f.writes.map(w=>[w.table,w.method]),[
+   ['upt_create_assigned_task',undefined],['upt_assign_task',undefined],['work_attachments','POST'],['work_attachments','POST'],
+  ])
+  assert.equal(f.storage.length,2)
+  f.storage.forEach(({method,path,name,options},index)=>{
+   assert.equal(method,'upload')
+   assert.equal(name,['stage.txt','handover.txt'][index])
+   assert.ok(path.startsWith(actor+'/task/'+task+'/'))
+   assert.ok(path.endsWith('.txt'))
+   assert.deepEqual(options,{contentType:'text/plain',upsert:false})
+   assert.deepEqual(f.writes[index+2].data,{task_id:task,storage_path:path,mime_type:'text/plain',uploaded_by:actor})
+  })
+  assert.equal(f.reads.filter(r=>r.table==='work_attachments').length,mode==='direct'?1:2)
+ }
+})
+
+test('native task attachment rollback removes only observed objects on a definite failure, never an unrelated row',async()=>{
+ for(const [options,expectedRemovals] of [
+  [{attachmentWrite:[null,'rejected']},'both'],
+  [{attachmentWrite:[null,'rejected'],attachmentCleanup:'lost'},'unlinked'],
+  [{attachmentWrite:[null,'rejected'],throwOnRemoval:true},'both'],
+  [{failedUpload:'handover.txt'},'linked'],
+ ]){
+  const f=fixture(options)
+  const result=await submit(f,'createTask',{...taskFields,photos:attachments()})
+  assert.equal(result.status,422)
+  assert.equal((await result.json()).refresh,undefined)
+  const uploads=f.storage.filter(w=>w.method==='upload'),removed=f.storage.filter(w=>w.method==='remove').map(x=>x.path)
+  const [linked,unlinked]=uploads.map(o=>o.path)
+  assert.deepEqual(removed,expectedRemovals==='both'?[unlinked,linked]:expectedRemovals==='linked'?[linked]:[unlinked])
+  assert.deepEqual(f.writes.filter(w=>w.method==='DELETE').map(w=>w.table),['work_attachments','tasks'])
+  assert.equal(f.writes.at(-1).params.id,'eq.'+task)
+ }
+})
+
+test('native task never uploads when existing attachment capacity is full or cannot be read',async()=>{
+ for(const [capacity,expected] of [[9,422],['unavailable',503]]){
+  const f=fixture({attachmentCount:capacity})
+  const result=await submit(f,'createTask',{...taskFields,photos:attachments()})
+  assert.equal(result.status,expected)
+  const json=await result.json()
+  if(expected===503)assert.equal(json.code,'work_attachment_count_unavailable')
+  assert.equal(json.refresh,undefined)
+  assert.deepEqual(f.storage,[])
+  assert.deepEqual(f.writes.map(w=>w.table),['upt_create_assigned_task','upt_assign_task','tasks'])
  }
 })

@@ -20,7 +20,17 @@
   en:{"noEvents":"No saved events.","noWorkplaces":"No saved workplaces.","noShifts":"No saved shifts.","noEmergency":"No saved emergency information.","noInstructions":"No saved instructions.","noTasks":"No saved tasks.","noHelp":"No saved help requests.","noInventory":"No saved inventory status.","noDocuments":"No important documents saved offline.","noChecklists":"No saved operational checklists.","noGuestlist":"No saved guest list.","noSales":"No sales items available offline.","openFile":"OPEN OFFLINE FILE","firstAid":"First aid","security":"Security","assembly":"Assembly point","personal":"Personal","escalated":"ESCALATED","available":"available","issued":"issued","damaged":"damaged","missing":"missing","outstanding":"outstanding","checkedIn":"checked in"},
   de:{"noEvents":"Keine gespeicherten Veranstaltungen.","noWorkplaces":"Keine gespeicherten Arbeitsplätze.","noShifts":"Keine gespeicherten Schichten.","noEmergency":"Keine gespeicherten Notfallinformationen.","noInstructions":"Keine gespeicherten Anweisungen.","noTasks":"Keine gespeicherten Aufgaben.","noHelp":"Keine gespeicherten Hilfeanfragen.","noInventory":"Kein gespeicherter Materialstatus.","noDocuments":"Keine wichtigen Dokumente offline gespeichert.","noChecklists":"Keine gespeicherten Betriebschecklisten.","noGuestlist":"Keine gespeicherte Gästeliste.","noSales":"Keine Verkaufsartikel offline verfügbar.","openFile":"OFFLINE-DATEI ÖFFNEN","firstAid":"Erste Hilfe","security":"Sicherheitsdienst","assembly":"Sammelstelle","personal":"Persönlich","escalated":"ESKALIERT","available":"verfügbar","issued":"ausgegeben","damaged":"beschädigt","missing":"fehlend","outstanding":"ausstehend","checkedIn":"eingecheckt"}
  }[locale]
- function req(r){return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+ function req(r){return new Promise((resolve,reject)=>{
+  const finish=(settle,value)=>{
+   clearTimeout(timer)
+   r.onsuccess=null
+   r.onerror=null
+   settle(value)
+  }
+  const timer=setTimeout(()=>finish(reject,new Error('Offline cache read timed out')),3000)
+  r.onsuccess=()=>finish(resolve,r.result)
+  r.onerror=()=>finish(reject,r.error)
+ })}
  function txDone(tx){return new Promise((resolve,reject)=>{
   // Cancel the actual queued write. A timeout alone would let it commit after retry.
   const timer=setTimeout(()=>{try{tx.abort()}catch{/* Already committing: wait for its receipt. */}},3500)

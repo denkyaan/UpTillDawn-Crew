@@ -217,15 +217,15 @@ async function task(fd:FormData,db:MegaDb,a:AuthContext,signal:AbortSignal){
  const name=title.parse(fd.get("title"))
  const description=String(fd.get("description")||"").slice(0,4000)
  await saveTaskAssignments(others,{
-  create:()=>db.rpc("upt_create_assigned_task",{p_event:event,p_workplace:workplace,p_user:first,p_title:name,p_description:description}),
-  assign:(task,recipient)=>db.rpc("upt_assign_task",{p_task:task,p_user:recipient}),
+  create:active=>platformRpcOnce(db,"upt_create_assigned_task",{p_event:event,p_workplace:workplace,p_user:first,p_title:name,p_description:description},active),
+  assign:(task,recipient,active)=>platformRpcOnce(db,"upt_assign_task",{p_task:task,p_user:recipient},active),
   read:(task,recipient,signal)=>db.from("task_assignments").select("id,task_id,user_id")
    .eq("task_id",task).eq("user_id",recipient).retry(false).abortSignal(signal).maybeSingle(),
   attach:async task=>{await uploadWorkFiles(db,a.id,{type:"task",id:task},files)},
   remove:(task,signal)=>db.from("tasks").delete().eq("id",task).select("id")
    .retry(false).abortSignal(signal).maybeSingle(),
   retainOnAttachmentError:error=>error instanceof WorkAttachmentUnconfirmed,
- })
+ },undefined,undefined,signal)
 }
 async function document(fd:FormData,db:MegaDb,a:AuthContext,priceList:boolean,signal:AbortSignal){
  manager(a)

@@ -22,6 +22,10 @@ for(const file of [...sourceFiles(source),sharedProviderImport]){
  // literal RPC selectors. No dynamic/caller-provided SQL function strings.
  const selectors=[
   /\.rpc\s*\(\s*["'](upt_[a-z0-9_]+)["']/g,
+  // The crew and event task handlers send these same signed RPCs through
+  // the single-attempt, abort-aware transport instead of calling .rpc directly.
+  ...(["native-final-operations-actions.ts","native-final-crew-actions.ts"].some(name=>file.endsWith("/"+name))?
+   [/\bplatformRpcOnce\s*\(\s*[A-Za-z_$][\w$]*\s*,\s*["'](upt_[a-z0-9_]+)["']/g]:[]),
   ...(["native-admin-actions.ts","native-platform-actions.ts","native-event-shift-actions.ts","native-inventory-checklist-actions.ts","native-roster-handover-actions.ts","native-catalog-event-actions.ts","native-mega-people-actions.ts","native-mega-operations-actions.ts","native-mega-crew-event-actions.ts","native-mega-maker-actions.ts"].some(name=>file.endsWith(name))?
    [/\brpc\s*:\s*["'](upt_[a-z0-9_]+)["']/g]:[])
  ]

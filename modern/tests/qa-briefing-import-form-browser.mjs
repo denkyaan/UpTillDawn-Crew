@@ -67,6 +67,11 @@ worksheet.getCell('A2').value='Bring the radio'
 worksheet.getCell('B2').value=12
 const spreadsheet={name:'crew-planning.xlsx',mimeType:'application/octet-stream',
  buffer:Buffer.from(await workbook.xlsx.writeBuffer())}
+const sharedSpreadsheet={name:'crew-shared-text.xlsx',mimeType:'application/octet-stream',
+ buffer:makeZip([
+  ['xl/sharedStrings.xml','<sst><si/><si><t>Opening steps</t></si><si><t>Unlock staff entrance</t></si><si><t>Pick up the radios</t></si></sst>'],
+  ['xl/worksheets/sheet1.xml','<worksheet><sheetData><row r="1"/><row r="2"><c r="A2" t="s"><v>0</v></c><c r="B2" t="s"><v>1</v></c><c r="C2" t="s"><v>2</v></c></row><row r="3"><c r="A3" t="s"><v>3</v></c></row></sheetData></worksheet>'],
+ ])}
 const manual={name:'manual.png',mimeType:'image/png',buffer:png}
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39599',bundleUrl=origin+'/bundle.js'
@@ -306,6 +311,11 @@ try{
    assert.equal(await input.evaluate(control=>control.files[0]?.type),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
    await (mobile?saveWhileReading.tap():saveWhileReading.click())
    assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),['Opening checklist | Collect crew passes\nBring the radio | 12','crew-planning.xlsx',['manual.png']])
+   await input.setInputFiles(sharedSpreadsheet)
+   await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Opening steps | Unlock staff entrance')
+   assert.equal(await body.inputValue(),'Opening steps | Unlock staff entrance\nPick up the radios')
+   await (mobile?saveWhileReading.tap():saveWhileReading.click())
+   assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),['Opening steps | Unlock staff entrance\nPick up the radios','crew-shared-text.xlsx',['manual.png']])
    await input.setInputFiles(wordBlankRuns)
    await page.waitForFunction(()=>document.querySelector('[name=title]')?.value==='Instructions for the crew')
    assert.equal(await body.inputValue(),'Instructions for the crew\nBring the radio.')
@@ -313,7 +323,7 @@ try{
    assert.deepEqual(await page.evaluate(()=>window.submitted.at(-1)),['Instructions for the crew\nBring the radio.','crew-blank-runs.docx',['manual.png']])
    assert.deepEqual(unexpected,[])
    await evidence?.finish(page)
-   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,decoderAndEncoderTimeoutRetry:true,spreadsheetInstructionsVerified:true,wordTextRunsVerified:true,externalRequests:0}))
+   console.log(JSON.stringify({locale,mobile,retriedSameFile:true,oversizeBlocked:true,exactMaximumAccepted:true,attachmentBudgetVerified:true,retainedTextAndManualFile:true,decoderAndEncoderTimeoutRetry:true,spreadsheetInstructionsVerified:true,spreadsheetSharedTextVerified:true,wordTextRunsVerified:true,externalRequests:0}))
   }finally{await page.close()}
  }
  evidence?.write()

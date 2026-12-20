@@ -21,8 +21,8 @@ export function taskWriteUnconfirmed(request:Request,code='task_save_unconfirmed
  return Response.json({code,error:driverTripSaveCopy[locale]},{status:409,headers:{'Cache-Control':'private, no-store'}})
 }
 type TaskSave={
- create:()=>PromiseLike<Result>
- assign:(task:string,recipient:string)=>PromiseLike<Result>
+ create:(signal:AbortSignal)=>PromiseLike<Result>
+ assign:(task:string,recipient:string,signal:AbortSignal)=>PromiseLike<Result>
  read:(task:string,recipient:string,signal:AbortSignal)=>PromiseLike<Result>
  attach:(task:string)=>Promise<void>
  remove:(task:string,signal:AbortSignal)=>PromiseLike<Result>
@@ -38,12 +38,12 @@ async function receipt(write:(signal:AbortSignal)=>PromiseLike<Result>,timeout:n
 }
 
 /** The signed creation returns one task ID; do not retry an uncertain create. */
-export function confirmAssignedTaskCreation(write:TaskSave['create'],timeout=8000){
- return receipt(write,timeout)
+export function confirmAssignedTaskCreation(write:TaskSave['create'],timeout=8000,parent?:AbortSignal){
+ return receipt(write,timeout,parent)
 }
 
 export async function confirmAdditionalTaskAssignment(
- task:string,recipient:string,assign:(task:string,recipient:string,signal:AbortSignal)=>PromiseLike<Result>,
+ task:string,recipient:string,assign:TaskSave['assign'],
  read:TaskSave['read'],writeMs=8000,readMs=6000,parent?:AbortSignal,
 ){
  const assignment=await receipt(signal=>assign(task,recipient,signal),writeMs,parent)
@@ -104,9 +104,9 @@ export async function confirmEventTaskEdit(
  throw new TaskSaveUnconfirmed()
 }
 /** A DELETE response without the exact removed task does not prove cleanup. */
-export async function confirmedTaskCleanup(task:string,remove:(signal:AbortSignal)=>PromiseLike<Result>,timeout=6000){
+export async function confirmedTaskCleanup(task:string,remove:(signal:AbortSignal)=>PromiseLike<Result>,timeout=6000,parent?:AbortSignal){
  try{
-  const result=await withRequestDeadline(timeout,remove)
+  const result=await withRequestDeadline(timeout,remove,parent)
   const row=result?.data as {id?:unknown}|null
   return result?.error===null&&row?.id===task
  }catch{return false}
@@ -114,23 +114,26 @@ export async function confirmedTaskCleanup(task:string,remove:(signal:AbortSigna
 
 /** Do not compensate for an ambiguous write. The signed, exact read can
  * recover a lost assignment receipt; an empty or unreadable result cannot. */
-export async function saveTaskAssignments(others:readonly string[],io:TaskSave,writeMs=8000,readMs=6000){
- const task=await confirmAssignedTaskCreation(io.create,writeMs)
+export async function saveTaskAssignments(others:readonly string[],io:TaskSave,writeMs=8000,readMs=6000,parent?:AbortSignal){
+ const task=await confirmAssignedTaskCreation(io.create,writeMs,parent)
  if(task===null)throw new TaskSaveUnconfirmed()
  if(task===false)throw Error('Taak kon niet worden aangemaakt.')
  async function discard(task:string){
-  if(await confirmedTaskCleanup(task,signal=>io.remove(task,signal),readMs))return
+  if(await confirmedTaskCleanup(task,signal=>io.remove(task,signal),readMs,parent))return
   throw new TaskSaveUnconfirmed()
  }
  for(const recipient of others){
-  if(!await confirmAdditionalTaskAssignment(task,recipient,io.assign,io.read,writeMs,readMs)){
+  if(!await confirmAdditionalTaskAssignment(task,recipient,io.assign,io.read,writeMs,readMs,parent)){
    await discard(task)
    throw Error('Opslaan mislukt. Controleer je invoer en probeer opnieuw.')
   }
  }
+ if(parent?.aborted)throw new TaskSaveUnconfirmed()
  try{await io.attach(task)}
  catch(error){
+  if(parent?.aborted)throw new TaskSaveUnconfirmed()
   if(!io.retainOnAttachmentError(error))await discard(task)
   throw error
  }
+ if(parent?.aborted)throw new TaskSaveUnconfirmed()
 }

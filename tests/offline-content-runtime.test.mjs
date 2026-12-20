@@ -17,14 +17,16 @@ class Element {
  *walk(){yield this;for(const child of this.children)yield*child.walk()}
 }
 
-function offlineFixture({locale='nl-BE',navigatorLanguage,activeUser=actor,content,documents=[],failRead,failedBlob,queuePanel=true,mainExists=true}={}){
+function offlineFixture({locale='nl-BE',navigatorLanguage,activeUser=actor,content,documents=[],failRead,stallRead,failedBlob,queuePanel=true,mainExists=true}={}){
  const main=new Element('main'),queue=queuePanel?new Element('section'):null
  const status=new Element('p'),opened=[],closed=[],writes=[],events=[],documentBlobs=[],contentKeys=[]
  if(queue)main.append(queue)
  let rejectNextWrite=false,serial=0,heldOpen=null,holdNextOpen=false,heldWrite=null,holdNextWrite=false
  const timers=new Map()
+ let timerId=0,stalled
  const resultAsync=result=>{const request={result};queueMicrotask(()=>request.onsuccess());return request}
  const read=(store,value)=>{
+  if(store===stallRead){stalled={result:value};return stalled}
   if(store!==failRead)return resultAsync(value)
   const request={error:new Error('offline cache read interrupted')}
   queueMicrotask(()=>request.onerror());return request
@@ -85,7 +87,7 @@ function offlineFixture({locale='nl-BE',navigatorLanguage,activeUser=actor,conte
    if(!(blob instanceof Blob)||blob===failedBlob)throw new TypeError('object URL unavailable')
    documentBlobs.push(blob);return 'blob:http://127.0.0.1/fixture'
   }},
-  Event,setTimeout:(fn,delay)=>{timers.set(delay,fn);return delay},clearTimeout:id=>timers.delete(id),
+  Event,setTimeout:(fn,delay)=>{timers.set(++timerId,{fn,delay});return timerId},clearTimeout:id=>timers.delete(id),
   window:{dispatchEvent:event=>events.push(event.type)},
  }))
  const flush=()=>new Promise(resolve=>setImmediate(resolve))
@@ -93,7 +95,9 @@ function offlineFixture({locale='nl-BE',navigatorLanguage,activeUser=actor,conte
  const markup=()=>[...main.walk()].map(el=>el.innerHTML||el.textContent).join('\n')
  return {main,status,opened,closed,writes,events,documentBlobs,contentKeys,flush,action,markup,
   failNextWrite:()=>{rejectNextWrite=true},holdOpen:()=>{holdNextOpen=true},heldOpen:()=>heldOpen,
-  holdWrite:()=>{holdNextWrite=true},heldWrite:()=>heldWrite,expire:delay=>timers.get(delay)()}
+  holdWrite:()=>{holdNextWrite=true},heldWrite:()=>heldWrite,
+  expire:delay=>[...timers.values()].filter(timer=>timer.delay===delay).forEach(timer=>timer.fn()),
+  finishRead:()=>stalled?.onsuccess?.()}
 }
 
 test('standalone offline page never loads a personal snapshot without an active local user',async()=>{
@@ -381,3 +385,22 @@ test('offline snapshot and document failures do not suppress the other verified 
   assert.deepEqual(f.writes,[])
  }
 })
+
+for(const stallRead of ['content','documents']){
+ test(`a stalled offline ${stallRead} read releases the healthy cache without rendering its late result`,async()=>{
+  const f=offlineFixture({content:savedTask,documents:[ownDoc(new Blob(['briefing']))],stallRead})
+  await f.flush()
+  assert.doesNotMatch(f.markup(),/Cached own briefing|Cached operations task/)
+  f.expire(3000)
+  await f.flush()
+  const visible=stallRead==='content'?/Cached own briefing/:/Cached operations task/
+  const stale=stallRead==='content'?/Cached operations task/:/Cached own briefing/
+  assert.match(f.markup(),visible)
+  assert.doesNotMatch(f.markup(),stale)
+  f.finishRead()
+  await f.flush()
+  assert.doesNotMatch(f.markup(),stale)
+  assert.deepEqual(f.closed,f.opened)
+  assert.deepEqual(f.writes,[])
+ })
+}

@@ -19,7 +19,7 @@ test('offline shell script is syntactically valid and keeps ordered dependency r
 
 test('service worker caches the current offline shell version', async () => {
   const sw = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8')
-  assert.match(sw, /uptilldawn-public-v17/)
+  assert.match(sw, /uptilldawn-public-v18/)
   assert.match(sw, /\/offline\.html/)
   assert.match(sw, /\/offline-public\.html/)
   assert.match(sw, /event\.request\.mode==='navigate'/)
@@ -30,7 +30,7 @@ test('service worker caches the current offline shell version', async () => {
 
 
 test('the Original and Worker precache the same offline pause implementation', async () => {
-  for (const asset of ['offline.html', 'sw.js']) {
+  for (const asset of ['offline.html', 'sw.js', 'offline-content.js']) {
     const original = await readFile(new URL('../public/'+asset, import.meta.url))
     const worker = await readFile(new URL('../modern/public/'+asset, import.meta.url))
     assert.deepEqual(worker, original, asset)

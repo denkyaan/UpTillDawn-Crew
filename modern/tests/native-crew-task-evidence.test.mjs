@@ -6,12 +6,12 @@ import {finalCrewActionResponse} from '../src/api/native-final-crew-actions.ts'
 const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,workplace,first,second,task,briefing]=Array.from({length:7},(_,i)=>key(i+1))
 const origin='https://fixture.invalid'
-function request(action,fields){
+function request(action,fields,signal){
  const id='lib/actions/uptilldawn.ts#'+action
  const form=new FormData()
  for(const [name,value] of fields)form.append(name,value)
  const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
- return [new Request(origin+'/api/migration/actions',{method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),id]
+ return [new Request(origin+'/api/migration/actions',{method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body,signal}),id]
 }
 function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=false,assignmentRead=null,cleanupId=task,creation={data:task,error:null},updateFails=false,role='admin',leadAssignment=true,featureAllowed=true,leadMembers=true,shiftUsers=[first,second]}={}){
  const changes=[],reads=[]
@@ -76,8 +76,8 @@ function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=fals
 }
 const taskFields=[['event_id',event],['workplace_id',workplace],['title','  Tafel opbouwen  '],
  ['description','Materiaal klaarzetten'],['user_id',first],['user_id',first],['user_id',second]]
-async function call(f,action,fields){
- const [req,id]=request(action,fields)
+async function call(f,action,fields,signal){
+ const [req,id]=request(action,fields,signal)
  return finalCrewActionResponse(req,f.db,id)
 }
 test('crew task writes exactly one assignment per available attendee in the workplace',async()=>{
@@ -204,4 +204,37 @@ test('task creation distinguishes an uncertain first receipt from rejection and 
  const f=fixture()
  assert.equal((await call(f,'createTask',taskFields.filter(([name,value])=>name!=='user_id'||value===first))).status,200)
  assert.deepEqual(f.changes.map(([op,args])=>[op,args.p_user]),[['upt_create_assigned_task',first]])
+})
+
+for(const blocked of ['upt_create_assigned_task','upt_assign_task'])test('leaving a new multi-recipient task cancels '+blocked+' and ignores a late receipt',async()=>{
+ const active=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ const f=fixture(),original=f.db.rpc
+ f.db.rpc=(name,args)=>{
+  if(name!==blocked)return original(name,args)
+  f.changes.push([name,args])
+  let retry,signal
+  const q={
+   retry(value){retry=value;return q},
+   abortSignal(value){signal=value;return q},
+   then(resolve,reject){started.resolve([retry,signal]);return reply.promise.then(resolve,reject)},
+  }
+  return q
+ }
+ const waiting=call(f,'createTask',taskFields,active.signal)
+ const [retry,signal]=await started.promise
+ active.abort()
+ try{
+  const result=await Promise.race([waiting,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  assert.equal(result?.status,409)
+  assert.equal((await result.json()).code,'task_save_unconfirmed')
+  assert.equal(retry,false)
+  assert.ok(signal instanceof AbortSignal)
+  assert.equal(signal.aborted,true)
+ }finally{
+  reply.resolve({data:blocked==='upt_create_assigned_task'?task:briefing,error:null})
+  await waiting
+ }
+ assert.deepEqual(f.changes.map(([op])=>op),blocked==='upt_create_assigned_task'?
+  ['upt_create_assigned_task']:['upt_create_assigned_task','upt_assign_task'])
+ assert.equal(f.reads.some(([name])=>name==='task_assignments'),false)
 })
