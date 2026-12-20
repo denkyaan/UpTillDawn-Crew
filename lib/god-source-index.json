@@ -3455,7 +3455,7 @@
 {"file":"lib/emergency-mode.ts","line":25,"kind":"functie","label":"emergencyInformationIsUsable","handler":"emergencyInformationIsUsable"},
 {"file":"lib/emergency-mode.ts","line":29,"kind":"functie","label":"emergencyCacheKey","handler":"emergencyCacheKey"},
 {"file":"lib/error-ai-calibration.ts","line":37,"kind":"functie","label":"knownErrorAiCategory","handler":"knownErrorAiCategory"},
-{"file":"lib/error-ai-calibration.ts","line":45,"kind":"functie","label":"calibrateErrorDecision","handler":"calibrateErrorDecision"},
+{"file":"lib/error-ai-calibration.ts","line":47,"kind":"functie","label":"calibrateErrorDecision","handler":"calibrateErrorDecision"},
 {"file":"lib/error-ai-diagnostic-context.ts","line":2,"kind":"functie","label":"errorReportPath","handler":"errorReportPath"},
 {"file":"lib/error-ai-diagnostic-context.ts","line":16,"kind":"functie","label":"errorAiDiagnosticContext","handler":"errorAiDiagnosticContext"},
 {"file":"lib/error-ai-diagnostic-context.ts","line":44,"kind":"functie","label":"normalizeErrorAiPayload","handler":"normalizeErrorAiPayload"},

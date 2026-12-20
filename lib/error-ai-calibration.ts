@@ -35,10 +35,12 @@ const maxSeverity=(left:ErrorAiSeverity,right:ErrorAiSeverity):ErrorAiSeverity=>
   severityRank[left]>=severityRank[right]?left:right
 
 export function knownErrorAiCategory(text:string):'permission'|'client_state'|'network'|null{
-  const message=text.toLowerCase()
-  if(/permission denied|not authori[sz]ed|unauthorized|forbidden|geen toegang|access denied|row.level security|\brls\b/.test(message))return 'permission'
+  const message=text.normalize('NFC').toLowerCase()
+  // Recognize confirmed denials before any hydration or connectivity hint.
+  // Match the localized messages already emitted by the supported UI.
+  if(/permission denied|not authori[sz]ed|unauthorized|forbidden|(?:don[’']t|do not) have permission|geen toegang|access denied|accès refusé|pas accès (?:à|au)|zugriff verweigert|keinen zugriff|keine berechtigung|row.level security|\brls\b/.test(message))return 'permission'
   if(/react error #418|hydration mismatch|hydration failed|hydration error/.test(message))return 'client_state'
-  if(/network|fetch failed|failed to fetch/.test(message))return 'network'
+  if(/network|fetch failed|failed to fetch|je bent momenteel offline|you are offline|tu es hors ligne|du bist offline/.test(message))return 'network'
   return null
 }
 
