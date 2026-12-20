@@ -1,5 +1,6 @@
 "use client"
 
+import {materialFieldCopy} from '@/lib/workplace-material-field-copy'
 import {StaffStatusWriteForm} from './staff-material-write-form'
 import {ConfirmedWriteForm} from './task-create-form'
 import {readChecklistItemPages} from "@/lib/crew/checklist-item-pages"
@@ -242,6 +243,7 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
   return()=>controller.abort()
  },[db,active,loading,error,equipmentVerified,equipmentKey,equipmentRetry])
  const t=translations[locale]
+ const equipmentFields=materialFieldCopy[locale]
  const [equipmentNotice,retryEquipment]=equipmentCopy[locale]
  const [settlementLoading,settlementNotice,retrySettlement]=settlementCopy[locale]
  const [mediaLoading,mediaUnavailable,retryMedia]=mediaCopy[locale]
@@ -333,8 +335,14 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
      </div>:<StaffStatusWriteForm locale={locale} action={requestInventorySettlement} onSaved={recheckSettlement} onCheck={recheckSettlement} className="space-y-2">
       <input type="hidden" name="issue_id" value={issue.id}/>
       <div className="flex gap-2">
-       <label className="grid gap-1 text-sm"><span>{t.quantity}</span><input name="quantity" type="number" min="1" max={issue.outstanding_quantity} defaultValue={issue.outstanding_quantity} required className="w-28 rounded border bg-background p-2"/></label>
-       <label className="grid min-w-0 flex-1 gap-1 text-sm"><span>{t.note}</span><input name="notes" maxLength={1000} className="min-w-0 rounded border bg-background p-2"/></label>
+       <div className="grid min-w-0 content-start gap-1 text-sm">
+        <label className="grid gap-1"><span>{t.quantity}</span><input name="quantity" type="number" min="1" max={issue.outstanding_quantity} defaultValue={issue.outstanding_quantity} required aria-describedby={`equipment-${issue.id}-quantity`} className="w-28 rounded border bg-background p-2"/></label>
+        <span id={`equipment-${issue.id}-quantity`} data-no-translate className="max-w-32 text-xs text-muted-foreground">{equipmentFields.quantity[1]}</span>
+       </div>
+       <div className="grid min-w-0 flex-1 content-start gap-1 text-sm">
+        <label className="grid min-w-0 gap-1"><span>{t.note}</span><input name="notes" maxLength={1000} aria-describedby={`equipment-${issue.id}-note`} className="min-w-0 rounded border bg-background p-2"/></label>
+        <span id={`equipment-${issue.id}-note`} data-no-translate className="text-xs text-muted-foreground">{equipmentFields.note[1]}</span>
+       </div>
       </div>
       <div className="flex flex-wrap gap-2">
        <button name="condition" value="returned" className="rounded-lg border p-2">{t.returned}</button>

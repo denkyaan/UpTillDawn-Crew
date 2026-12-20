@@ -73,6 +73,13 @@ const settlementWriteCopy={
  en:['REPORT DAMAGE','CANCEL REPORT','Note (optional)','Check equipment status'],
  de:['SCHADEN MELDEN','MELDUNG STORNIEREN','Notiz (optional)','Materialstatus prüfen'],
 }
+const fieldHelpBefore=process.env.UPT_STAFF_EQUIPMENT_HELP_BEFORE==='1'
+const equipmentFieldHelp={
+ nl:['Vul het aantal stuks in.','Voeg uitleg toe over deze wijziging.'],
+ fr:['Indiquez le nombre de pièces.','Ajoutez des précisions sur cette modification.'],
+ en:['Enter the number of items.','Add context about this change.'],
+ de:['Gib die Stückzahl an.','Ergänze eine Erklärung zu dieser Änderung.'],
+}
 const checklistReopenOnly=process.env.UPT_STAFF_CHECKLIST_REOPEN_ONLY==='1'
 const checklistReopenBefore=process.env.UPT_STAFF_CHECKLIST_REOPEN_BEFORE==='1'
 const reopenCopy={
@@ -273,6 +280,18 @@ try{
      const recheck=panel.getByRole('button',{name:recheckLabel,exact:true})
      await page.getByText('Fixture notified task',{exact:true}).waitFor()
      await report.waitFor()
+     const description=field=>field.evaluate(element=>document.getElementById(element.getAttribute('aria-describedby'))?.textContent)
+     if(fieldHelpBefore){
+      assert.equal(await description(amount),undefined)
+      assert.equal(await description(noteInput),undefined)
+      console.log('Reproduced missing input instructions on staff equipment forms',locale,mobile?'mobile':'desktop')
+      return
+     }
+     assert.deepEqual(await Promise.all([description(amount),description(noteInput)]),equipmentFieldHelp[locale])
+     const limit=Number(await amount.getAttribute('max'))
+     await amount.fill(String(limit+1))
+     assert.equal(await amount.evaluate(element=>element.validity.rangeOverflow),true)
+     assert.deepEqual(actions,[])
      const initial=baselineReads()
      await amount.fill('2')
      await noteInput.fill('Fixture draft note')
