@@ -727,3 +727,40 @@ test('normal sign-in does not replace the selected portal on incomplete local in
  }
  assert.deepEqual(log,[])
 })
+
+test('sign-in keeps the current portal retryable after a profile or role check loses its response',async t=>{
+ let fail='profile'
+ const log=fixture(t,{loginAudit:true,
+  upt_current_profile:()=>{if(fail==='profile')throw new Error('fixture profile transport interrupted');return {data:[{approved:true,role:'admin'}],error:null}},
+  upt_set_admin_role_mode:()=>{throw new Error('fixture role transport interrupted')},
+ })
+ for(const [stage,code] of [['profile','auth_temporarily_unavailable'],['role','role_mode_error']]){
+  fail=stage
+  log.length=0
+  const result=await signIn(loginForm('administration'))
+  assert.equal(result.code,code)
+  assert.equal(result.redirectTo,undefined)
+  assert.equal(log.some(([step])=>step==='set'||step==='cookies'),false)
+  assert.equal(log.filter(([step])=>step==='signIn').length,1)
+  assert.deepEqual(log.filter(([step])=>step==='signOut'),[['signOut',{scope:'local'}]])
+  assert.equal(log.filter(([step])=>step==='upt_set_admin_role_mode').length,stage==='role'?1:0)
+ }
+})
+
+test('sign-in ignores a successful profile that arrives after its verification deadline',async t=>{
+ const reached=Promise.withResolvers(),release=Promise.withResolvers()
+ const log=fixture(t,{loginAudit:true,upt_current_profile:()=>{reached.resolve();return release.promise}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const checking=signIn(loginForm('administration'))
+  await reached.promise
+  t.mock.timers.tick(4500)
+  const result=await Promise.race([checking,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  assert.equal(result?.code,'auth_temporarily_unavailable')
+  release.resolve({data:[{approved:true,role:'admin'}],error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(log.filter(([step])=>step==='signIn').length,1)
+  assert.deepEqual(log.filter(([step])=>step==='signOut'),[['signOut',{scope:'local'}]])
+  assert.equal(log.some(([step])=>step==='set'||step==='upt_set_admin_role_mode'),false)
+ }finally{release.resolve({data:[],error:null});t.mock.timers.reset()}
+})

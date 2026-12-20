@@ -8,6 +8,7 @@ import {finalOperationsActionResponse} from '../modern/src/api/native-final-oper
 const key=n=>'d1000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,event,task,assignment,user,notice]=[1,2,3,4,5,6].map(key)
 const office='app/(app)/portals/administration/modules/[slug]/page.tsx#'
+const roster='app/(app)/portals/administration/rosters/page.tsx#'
 const promotion='app/(app)/portals/administration/promotion-tasks/page.tsx#'
 const tasks='app/(app)/admin/management/event-tasks/page.tsx#'
 const one=office+'markAdministrationNotificationRead',all=office+'markAllAdministrationNotificationsRead'
@@ -53,6 +54,8 @@ function fixture(opts={}){
    writes.push([name,data])
    const outcomes={upt_mark_notification_read:null,upt_manage_own_notification_inbox:0,upt_assign_task:assignment,
     upt_remove_task_assignment:null,upt_admin_update_event_task:task,
+    upt_admin_roster_create:task,upt_admin_roster_target:null,upt_admin_roster_plan_new:null,
+    upt_admin_roster_apply:null,upt_admin_roster_submit:null,upt_admin_roster_review:null,
     upt_admin_classify_event_task_assignment:assignment,upt_admin_assign_event_promotion_task:assignment}
    assert.ok(name in outcomes)
    const result=Object.hasOwn(opts,'write')?opts.write:ok(outcomes[name])
@@ -223,6 +226,59 @@ test('event promotion task changes require the selected member and action-specif
   if(row.status===200)assert.equal((await result.json()).refresh,true,row.name)
   if(row.status===409){
    assert.equal((await result.json()).code,row.op==='remove'?'task_removal_unconfirmed':'task_save_unconfirmed',row.name)
+   assert.equal(result.headers.get('cache-control'),'private, no-store',row.name)
+  }
+ }
+})
+
+test('roster proposal workflow confirms civil time, exact shift settings and independent review before each state transition',async()=>{
+ const source={id:task,created_by:user,status:'submitted'}
+ const proposal={event,title:' Friday bar ',details:'Arrange two supervisors',start:'2035-09-10T20:30',end:'2035-09-11T02:00'}
+ const plan={id:task,workplace:key(7),staff:user,role:' Crew lead '}
+ const status={id:task}
+ const winter={...proposal,start:'2035-02-01T22:00',end:'2035-02-02T03:30'}
+ for(const row of [
+  {name:'new summer roster',action:'createProposal',fields:proposal,status:200,write:['create',{p_event:event,p_title:'Friday bar',p_details:proposal.details,p_start:'2035-09-10T18:30:00.000Z',p_end:'2035-09-11T00:00:00.000Z'}]},
+  {name:'new winter roster',action:'createProposal',fields:winter,status:200,write:['create',{p_event:event,p_title:'Friday bar',p_details:proposal.details,p_start:'2035-02-01T21:00:00.000Z',p_end:'2035-02-02T02:30:00.000Z'}]},
+  {name:'missing title',action:'createProposal',fields:{...proposal,title:' '},status:422},
+  {name:'nonexistent local clock minute',action:'createProposal',fields:{...proposal,start:'2035-03-25T02:30',end:'2035-03-25T04:30'},status:422},
+  {name:'ambiguous local clock minute',action:'createProposal',fields:{...proposal,start:'2035-10-28T02:30',end:'2035-10-28T04:30'},status:422},
+  {name:'cannot plan a zero-length shift',action:'createProposal',fields:{...proposal,end:proposal.start},status:422},
+  {name:'invalid calendar date',action:'createProposal',fields:{...proposal,start:'2035-02-29T22:00'},status:422},
+  {name:'empty create receipt cannot refresh',action:'createProposal',fields:proposal,status:409,opts:{write:ok(null)},write:['create']},
+  {name:'target one existing shift',action:'shiftAction',fields:{id:task,action:'target',shift:key(8)},status:200,write:['target',{p_id:task,p_shift:key(8)}]},
+  {name:'explicitly apply proposal',action:'shiftAction',fields:{id:task,action:'apply'},status:200,write:['apply',{p_id:task}]},
+  {name:'reject outdated shift action',action:'shiftAction',fields:{id:task,action:'save'},status:422},
+  {name:'new shift defaults to event and no overlap',action:'planNewShift',fields:plan,status:200,write:['plan_new',{p_id:task,p_workplace:key(7),p_user:user,p_role_name:'Crew lead',p_shift_kind:'event',p_overlap_allowed:false}]},
+  {name:'setup with explicitly checked overlap',action:'planNewShift',fields:{...plan,kind:'setup',overlap:'on'},status:200,write:['plan_new',{p_id:task,p_workplace:key(7),p_user:user,p_role_name:'Crew lead',p_shift_kind:'setup',p_overlap_allowed:true}]},
+  {name:'breakdown keeps unchecked overlap false',action:'planNewShift',fields:{...plan,kind:'breakdown',overlap:'off'},status:200,write:['plan_new',{p_id:task,p_workplace:key(7),p_user:user,p_role_name:'Crew lead',p_shift_kind:'breakdown',p_overlap_allowed:false}]},
+  {name:'unknown category rejected before any write',action:'planNewShift',fields:{...plan,kind:'other'},status:422},
+  {name:'blank role rejected before any write',action:'planNewShift',fields:{...plan,role:' '},status:422},
+  {name:'submit for separate review',action:'changeStatus',fields:{...status,action:'submit'},status:200,write:['submit',{p_id:task}]},
+  {name:'approve another organizer’s proposal',action:'changeStatus',fields:{...status,action:'approve',note:'  Ready '},status:200,read:true,write:['review',{p_id:task,p_approve:true,p_note:'Ready'}]},
+  {name:'review can return the reason for rejection',action:'changeStatus',fields:{...status,action:'reject',note:'Duplicate shift'},status:200,read:true,write:['review',{p_id:task,p_approve:false,p_note:'Duplicate shift'}]},
+  {name:'reject requires an explanation',action:'changeStatus',fields:{...status,action:'reject',note:'  '},status:422},
+  {name:'not yet submitted for approval',action:'changeStatus',fields:{...status,action:'approve'},status:422,source:{...source,status:'draft'},read:true},
+  {name:'already approved proposal is stale',action:'changeStatus',fields:{...status,action:'approve'},status:422,source:{...source,status:'approved'},read:true},
+  {name:'same organizer cannot approve own draft',action:'changeStatus',fields:{...status,action:'approve'},status:422,source:{...source,created_by:actor},read:true},
+  {name:'unknown author cannot be reviewed',action:'changeStatus',fields:{...status,action:'approve'},status:422,source:{...source,created_by:null},read:true},
+  {name:'removed proposal cannot be reviewed',action:'changeStatus',fields:{...status,action:'approve'},status:422,source:null,read:true},
+  {name:'unavailable proposal shows recovery without any write',action:'changeStatus',fields:{...status,action:'approve'},status:503,source:'offline',read:true},
+  {name:'definite database refusal does not retry',action:'changeStatus',fields:{...status,action:'approve'},status:422,read:true,opts:{write:{data:null,error:{code:'P0001'}}},write:['review']},
+  {name:'unknown confirmation after review does not replay',action:'changeStatus',fields:{...status,action:'approve'},status:409,read:true,opts:{write:new Error('Local response lost')},write:['review']},
+  {name:'false success after apply must not refresh',action:'shiftAction',fields:{id:task,action:'apply'},status:409,opts:{write:ok(false)},write:['apply']},
+ ]){
+  const desk=fixture({...row.opts,reads:{admin_roster_proposals:Object.hasOwn(row,'source')?row.source:source}})
+  const result=await submit(desk,roster+row.action,row.fields,'de','uptilldawn-language=fr')
+  assert.equal(result.status,row.status,row.name)
+  assert.deepEqual(desk.reads,row.read?[['admin_roster_proposals',{select:'id,created_by,status',id:'eq.'+task}]]:[],row.name)
+  assert.deepEqual(desk.writes.map(([name])=>name),row.write?['upt_admin_roster_'+row.write[0]]:[],row.name)
+  if(row.write?.[1])assert.deepEqual(desk.writes[0][1],row.write[1],row.name)
+  if(result.ok)assert.equal((await result.json()).refresh,true,row.name)
+  else if(row.status===409||row.status===503){
+   const body=await result.json()
+   assert.equal(body.code,row.status===409?'roster_action_unconfirmed':'roster_review_unavailable',row.name)
+   assert.match(body.error,row.status===409?/Vérifiez la proposition/:/Rien n’a été modifié/,row.name)
    assert.equal(result.headers.get('cache-control'),'private, no-store',row.name)
   }
  }

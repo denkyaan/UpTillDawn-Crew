@@ -1435,3 +1435,44 @@ for(const [queueCase,data,next] of approvalQueueCases){
   }
  }
 }
+
+for(const [scopeLabel,eventField,workplaceField] of [
+ ["reusable across events",null,null],
+ ["event bulletin",event,null],
+ ["workplace briefing",event,workplace],
+]){
+ test(`Worker knowledge publishing confirms only the new article: ${scopeLabel}`,async()=>{
+  const name="platform.ts#createKnowledgeArticle"
+  const outcomes=[
+   [row=>({data:{id:row.id},error:null}),200,null],
+   [()=>({data:null,error:null}),409,"platform_operation_unknown"],
+   [()=>({data:{id:task},error:null}),409,"platform_operation_unknown"],
+   [row=>({data:{id:row.id}}),409,"platform_operation_unknown"],
+   [()=>({data:null,error:{code:"23514"}}),422,"platform_operation_rejected"],
+  ]
+  for(const [platformInsert,status,code] of outcomes){
+   const f=fixture({platformInsert,knowledgeWorkplace:{id:workplace,event_id:event}})
+   const params={
+    title:"  Staff entrance  ",body:"  Show your crew badge at the desk.  ",
+    ...(eventField?{event_id:eventField,category:"  Access  "}:{}),
+    ...(workplaceField?{workplace_id:workplaceField,offline_critical:"on"}:{})
+   }
+   const response=await megaOperationsResponse(request(name,params),f.db,id(name))
+   assert.equal(response.status,status)
+   const result=await response.json()
+   assert.equal(result.refresh,status===200?true:undefined)
+   assert.equal(result.code,code??undefined)
+   const rows=f.calls.filter(([kind,table])=>kind==="insert"&&table==="knowledge_articles")
+   assert.equal(rows.length,1)
+   const row=rows[0][2]
+   assert.match(row.id,/^[0-9a-f-]{36}$/)
+   assert.deepEqual(row,{
+    id:row.id,event_id:eventField,workplace_id:workplaceField,category:eventField?"Access":null,
+    title:"Staff entrance",body:"Show your crew badge at the desk.",offline_critical:Boolean(workplaceField),
+    is_published:true,created_by:user,
+   })
+   assert.equal(f.calls.filter(([kind,table])=>kind==="from"&&table==="workplaces").length,workplaceField?1:0)
+   assert.deepEqual(f.calls.filter(([kind])=>kind==="retry"),[["retry",false]])
+  }
+ })
+}

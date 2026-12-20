@@ -812,24 +812,30 @@ async function signIn(formData) {
       return { error: "Onjuist e-mailadres of wachtwoord.", code: "invalid_credentials" };
     return { error: "Aanmelden mislukt. Probeer opnieuw." };
   }
-  const [{ data: profileRows, error: profileError }, { data: isOwner, error: ownerError }] = await Promise.all([
-    supabase.rpc("upt_current_profile"),
-    supabase.rpc("upt_current_is_owner")
-  ]);
+  const clearUnconfirmedSession = () => withRequestDeadline(2500, () => supabase.auth.signOut({ scope: "local" })).catch(() => null);
+  const access = await withRequestDeadline(4500, (signal) => Promise.all([
+    requestQueryOnce(supabase.rpc("upt_current_profile"), signal),
+    requestQueryOnce(supabase.rpc("upt_current_is_owner"), signal)
+  ])).catch(() => null);
+  if (!access?.[0] || !access[1]) {
+    await clearUnconfirmedSession();
+    return unavailable;
+  }
+  const [{ data: profileRows, error: profileError }, { data: isOwner, error: ownerError }] = access;
   const profile = profileRows?.[0] ?? null;
   if (ownerError) {
     await notifySecurity("denied", "owner_lookup_error");
-    await supabase.auth.signOut();
+    await clearUnconfirmedSession();
     return { error: "Makerrechten konden niet worden gecontroleerd. Probeer opnieuw.", code: "owner_lookup_error" };
   }
   if (profileError || !profile) {
     await notifySecurity("denied", "profile_error");
-    await supabase.auth.signOut();
+    await clearUnconfirmedSession();
     return { error: "Je profiel kon niet worden geladen. Probeer opnieuw.", code: "profile_error" };
   }
   if (profile.account_blocked && isOwner !== true) {
     await notifySecurity("denied", "account_blocked");
-    await supabase.auth.signOut();
+    await clearUnconfirmedSession();
     return { error: "ACCOUNT GEBLOKKEERD", code: "account_blocked" };
   }
   if (!profile.approved && isOwner !== true) {
@@ -837,18 +843,18 @@ async function signIn(formData) {
     if (requestedPortal === "staff") {
       return { success: true, redirectTo: "/pending-approval", code: "account_not_approved" };
     }
-    await supabase.auth.signOut();
+    await clearUnconfirmedSession();
     return { error: "ACCOUNT NOG NIET GOEDGEKEURD", code: "account_not_approved" };
   }
   const role = profile.role;
   const hasPermanentAdminAccess = isOwner === true || profile.approved === true && role === "admin";
   let assignedPortalAccess = false;
   if ((requestedPortal === "promotion" || requestedPortal === "administration") && !hasPermanentAdminAccess) {
-    const lookup = await Promise.resolve().then(() => supabase.rpc("upt_my_portal_assignments")).catch(() => null);
+    const lookup = await withRequestDeadline(4e3, (signal) => requestQueryOnce(supabase.rpc("upt_my_portal_assignments"), signal)).catch(() => null);
     const assignments = lookup?.data;
     if (!lookup || lookup.error || !Array.isArray(assignments) || assignments.some((entry) => !entry || typeof entry !== "object" || typeof entry.portal !== "string" || typeof entry.role !== "string" || typeof entry.approved !== "boolean" || !(entry.revoked_at === null || typeof entry.revoked_at === "string"))) {
       await notifySecurity("denied", "portal_access_unavailable");
-      await supabase.auth.signOut();
+      await clearUnconfirmedSession();
       return { error: "Aanmelden mislukt. Probeer opnieuw.", code: "portal_access_unavailable" };
     }
     assignedPortalAccess = assignments.some((entry) => entry.portal === requestedPortal && entry.approved === true && entry.revoked_at === null && (requestedPortal === "promotion" ? ["promoter", "admin"].includes(entry.role) : ["administrative_staff", "admin"].includes(entry.role)));
@@ -856,15 +862,15 @@ async function signIn(formData) {
   const allowed = requestedPortal === "promotion" || requestedPortal === "administration" ? assignedPortalAccess || hasPermanentAdminAccess : requestedPortal === "admin" ? hasPermanentAdminAccess : requestedPortal === "responsible" ? role === "responsible_lead" || hasPermanentAdminAccess : role === "staff" || role === "responsible_lead" || hasPermanentAdminAccess;
   if (!allowed) {
     await notifySecurity("denied", "wrong_portal");
-    await supabase.auth.signOut();
+    await clearUnconfirmedSession();
     return { error: requestedPortal === "admin" || requestedPortal === "responsible" ? "Foute logingegevens of u heeft geen toegang tot deze rol." : "Dit account heeft geen toegang tot het gekozen portaal.", code: "wrong_portal" };
   }
   if (hasPermanentAdminAccess) {
     const requestedRoleMode = requestedPortal === "admin" || requestedPortal === "administration" ? "admin" : requestedPortal === "responsible" ? "responsible_lead" : "staff";
-    const { data: roleMode, error: roleModeError } = await supabase.rpc("upt_set_admin_role_mode", { p_role: requestedRoleMode });
-    if (roleModeError || roleMode !== requestedRoleMode) {
+    const roleMode = await withRequestDeadline(4500, (signal) => requestQueryOnce(supabase.rpc("upt_set_admin_role_mode", { p_role: requestedRoleMode }), signal)).catch(() => null);
+    if (!roleMode || roleMode.error || roleMode.data !== requestedRoleMode) {
       await notifySecurity("denied", "role_mode_error");
-      await supabase.auth.signOut();
+      await clearUnconfirmedSession();
       return { error: "De gekozen rolweergave kon niet worden geactiveerd.", code: "role_mode_error" };
     }
   }
