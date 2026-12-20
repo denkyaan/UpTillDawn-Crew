@@ -13,7 +13,7 @@ function request(action,fields){
  const body=new FormData();body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
  return [new Request(origin+'/api/migration/actions',{method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),id]
 }
-function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=false,updateFails=false,role='admin',leadAssignment=true,featureAllowed=true,leadMembers=true,shiftUsers=[first,second]}={}){
+function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=false,assignmentRead=null,cleanupId=task,creation={data:task,error:null},updateFails=false,role='admin',leadAssignment=true,featureAllowed=true,leadMembers=true,shiftUsers=[first,second]}={}){
  const changes=[],reads=[]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -21,7 +21,7 @@ function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=fals
    if(name==='upt_current_session_context')return {data:[{id:actor,approved:true,role,effective_role:role,is_owner:false,account_blocked:false}],error:null}
    if(name==='upt_is_admin')return {data:role==='admin',error:null}
    if(name==='upt_feature_allowed'){reads.push([name,args]);return {data:featureAllowed,error:null}}
-   if(name==='upt_create_assigned_task'){changes.push([name,args]);return {data:task,error:null}}
+   if(name==='upt_create_assigned_task'){changes.push([name,args]);return creation}
    if(name==='upt_assign_task'){changes.push([name,args]);return assignmentUnknown?{data:null,error:{code:'FETCH_ERROR'}}:assignmentFails?{data:null,error:{code:'P0001'}}:{data:briefing,error:null}}
    assert.fail('Unexpected RPC: '+name)
   },
@@ -37,7 +37,7 @@ function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=fals
     maybeSingle:async()=>{
      if(operation==='delete'){
       changes.push([operation,table,payload,filters]);assert.equal(table,'tasks')
-      return {data:{id:task},error:null}
+      return {data:cleanupId?{id:cleanupId}:null,error:null}
      }
      if(operation==='update'){
       changes.push([operation,table,payload,filters])
@@ -47,7 +47,7 @@ function fixture({unavailable=false,assignmentFails=false,assignmentUnknown=fals
      if(table==='event_members')return {data:leadMembers?{event_id:event}:null,error:null}
      if(table==='responsible_assignments')return {data:leadAssignment?{workplace_id:workplace}:null,error:null}
      assert.equal(table,'task_assignments')
-     return {data:null,error:null}
+     return {data:assignmentRead,error:null}
     },
     single:async()=>{
      if(operation==='insert'){
@@ -158,3 +158,50 @@ for(const [description,options,status] of [
   if(status===200)assert.equal(f.changes[0][2].event_id,event)
  })
 }
+
+test('a lost additional-assignment receipt is recovered only by the exact persisted task and crew member',async()=>{
+ for(const [row,status] of [
+  [{id:briefing,task_id:task,user_id:second},200],
+  [{id:briefing,task_id:task,user_id:first},409],
+  [{id:briefing,task_id:briefing,user_id:second},409],
+  [{id:null,task_id:task,user_id:second},409],
+ ]){
+  const f=fixture({assignmentUnknown:true,assignmentRead:row})
+  const response=await call(f,'createTask',taskFields)
+  assert.equal(response.status,status,JSON.stringify(row))
+  const result=await response.json()
+  if(status===200)assert.deepEqual(result,{value:encode({saved:true},new FormData()),refresh:true})
+  else assert.equal(result.code,'task_save_unconfirmed')
+  assert.deepEqual(f.changes.map(([op])=>op),['upt_create_assigned_task','upt_assign_task'])
+  assert.deepEqual(f.reads.at(-1),['task_assignments',[['task_id',task],['user_id',second]]])
+ }
+})
+
+test('incomplete task removal must return the removed task before the route permits correction and retry',async()=>{
+ for(const [cleanupId,status] of [[task,422],[briefing,409],[null,409]]){
+  const f=fixture({assignmentFails:true,cleanupId})
+  const response=await call(f,'createTask',taskFields)
+  assert.equal(response.status,status,String(cleanupId))
+  if(status===409)assert.equal((await response.json()).code,'task_save_unconfirmed')
+  assert.deepEqual(f.changes.map(([op])=>op),['upt_create_assigned_task','upt_assign_task','delete'])
+  assert.deepEqual(f.changes.at(-1),['delete','tasks',undefined,[['id',task]]])
+  assert.equal(f.reads.some(([table])=>table==='task_assignments'),false)
+ }
+})
+
+test('task creation distinguishes an uncertain first receipt from rejection and never assigns later crew in either case',async()=>{
+ for(const [creation,status] of [
+  [{data:null,error:{code:'23514'}},422],
+  [{data:null,error:{code:'FETCH_ERROR'}},409],
+  [{data:null,error:null},409],
+ ]){
+  const f=fixture({creation})
+  const response=await call(f,'createTask',taskFields)
+  assert.equal(response.status,status)
+  if(status===409)assert.equal((await response.json()).code,'task_save_unconfirmed')
+  assert.deepEqual(f.changes.map(([op])=>op),['upt_create_assigned_task'])
+ }
+ const f=fixture()
+ assert.equal((await call(f,'createTask',taskFields.filter(([name,value])=>name!=='user_id'||value===first))).status,200)
+ assert.deepEqual(f.changes.map(([op,args])=>[op,args.p_user]),[['upt_create_assigned_task',first]])
+})

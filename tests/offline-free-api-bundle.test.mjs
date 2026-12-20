@@ -285,3 +285,58 @@ test('normal presentation speaker notes and plain-text drafts preserve accented 
  assert.equal(restored.instructions,"Consignes\nArrivée : 18 h")
  assert.equal(restored.normalizedAttachment.type,"text/plain")
 })
+
+test('offline worksheet preview ignores a blank first sheet and keeps later valid shared and inline cells',async()=>{
+ const source=office('Volunteer roster.xlsx',types.xlsx,[
+  ['xl/worksheets/sheet1.xml','<worksheet><sheetData/></worksheet>'],
+  ['xl/worksheets/sheet2.xml','<worksheet><sheetData><row><c t="s"><v>0</v></c><c t="inlineStr"><is><t>Entrée &amp; vestiaire</t></is></c></row></sheetData></worksheet>'],
+  ['xl/sharedStrings.xml','<sst><si><t>Équipe soir</t></si></sst>'],
+ ])
+ assert.deepEqual(await importBriefingLocally(source,'fr'),{
+  title:'Équipe soir | Entrée & vestiaire',instructions:'Équipe soir | Entrée & vestiaire',images:[],
+ })
+ const blank=office('Blank template.xlsx',types.xlsx,[['xl/worksheets/sheet1.xml','<worksheet><sheetData/></worksheet>']])
+ await assert.rejects(importBriefingLocally(blank,'fr'),/No readable briefing text found/)
+})
+
+test('incomplete Office saves and accidental filename changes do not replace a usable offline draft',async()=>{
+ const document='<w:document><w:p><w:t>Stage handover</w:t></w:p><w:p><w:t>Radio on channel 2</w:t></w:p></w:document>'
+ const valid=makeZip([['word/document.xml',document]])
+ const incomplete=new File([valid.subarray(0,valid.length-22)],'Shift.docx',{type:types.docx})
+ await assert.rejects(importBriefingLocally(incomplete,'en'),/Invalid Office ZIP directory/)
+ const renamed=new File([valid],'Shift-copy.xlsx',{type:types.docx})
+ await assert.rejects(importBriefingLocally(renamed,'en'),/Unsupported Office file/)
+ assert.deepEqual(await importBriefingLocally(new File([valid],'Shift.docx',{type:types.docx}),'en'),{
+  title:'Stage handover',instructions:'Stage handover\nRadio on channel 2',images:[],
+ })
+})
+
+test('damaged optional Office map does not discard readable briefing text or the succeeding usable image',async()=>{
+ const source=office('Door briefing.docx',types.docx,[
+  ['word/document.xml','<w:document><w:p><w:t>Door briefing</w:t></w:p><w:p><w:t>Bring the visitor list</w:t></w:p></w:document>'],
+  ['word/media/incomplete-map.webp',Buffer.from([0xff,0xff])],
+  ['word/media/door-map.png',png],
+ ])
+ const result=await importBriefingLocally(source,'en')
+ assert.equal(result.title,'Door briefing')
+ assert.equal(result.instructions,'Door briefing\nBring the visitor list')
+ assert.deepEqual(result.images.map(image=>image.name),['door-map.png'])
+ assert.deepEqual(Buffer.from(await result.images[0].arrayBuffer()),png)
+})
+
+test('closing the offline document picker during a read cancels that selection; a fresh file can still be imported',async()=>{
+ const started=Promise.withResolvers(),pending=Promise.withResolvers()
+ const abort=new AbortController()
+ const source=office('Old draft.docx',types.docx,[['word/document.xml','<w:p><w:t>Old fixture briefing</w:t></w:p>']])
+ const originalRead=source.arrayBuffer.bind(source)
+ source.arrayBuffer=()=>{started.resolve();return pending.promise}
+ const cancelled=importBriefingLocally(source,'nl',abort.signal)
+ await started.promise
+ abort.abort()
+ await assert.rejects(cancelled,{name:'AbortError'})
+ pending.resolve(await originalRead())
+ const correct=new File(['Nieuwe briefing\nVerzamel om 19 uur.'],'staff.txt',{type:'text/plain'})
+ assert.deepEqual(await importBriefingLocally(correct,'nl'),{
+  title:'Nieuwe briefing',instructions:'Nieuwe briefing\nVerzamel om 19 uur.',images:[],
+ })
+})

@@ -121,8 +121,32 @@ try{
      if(station==='merch')assert.equal(await panel.locator('[data-staff-shift-before]').textContent(),localizedEuro('87'),'before-rounding amount retains exact cents too')
      assert.equal(await page.evaluate(()=>window.mutations),0)
     }
+    const completedReads=await page.evaluate(()=>window.shiftReads)
+    await page.evaluate(()=>{
+     const now=Date.now.bind(Date)
+     Date.now=()=>now()+15000
+     Object.defineProperty(navigator,'onLine',{configurable:true,value:false})
+     Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'})
+     window.dispatchEvent(new Event('focus'))
+    })
+    assert.equal(await page.evaluate(()=>window.shiftReads),completedReads,'Offline focus must not automatically request shift totals')
+    await page.evaluate(()=>{
+     Object.defineProperty(navigator,'onLine',{configurable:true,value:true})
+     Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'})
+     window.dispatchEvent(new Event('online'))
+    })
+    assert.equal(await page.evaluate(()=>window.shiftReads),completedReads,'Hidden register must wait to refresh after reconnect')
+    await page.evaluate(()=>{
+     Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'})
+     window.dispatchEvent(new Event('online'))
+     document.dispatchEvent(new Event('visibilitychange'))
+     window.dispatchEvent(new Event('focus'))
+    })
+    await page.waitForFunction(count=>window.shiftReads===count+1,completedReads)
+    await panel.waitFor()
+    assert.deepEqual(await page.evaluate(()=>[window.shiftReads,window.mutations]),[completedReads+1,0])
     await evidence?.finish(page)
-    console.log(JSON.stringify({locale,mobile,station,correctPaymentLabels:true,readOnlyRecovery:true,stableReloadControl:true,confirmedTotalsVisibleDuringRefresh:true,contradictoryTotalsRecover:true}))
+    console.log(JSON.stringify({locale,mobile,station,correctPaymentLabels:true,readOnlyRecovery:true,stableReloadControl:true,confirmedTotalsVisibleDuringRefresh:true,contradictoryTotalsRecover:true,autoRecheckAfterReconnect:true}))
    }finally{await context.close()}
   }
  evidence?.write()
