@@ -199,3 +199,21 @@ test('a stalled detailed roster read aborts after one attempt without discarding
  assert.equal(failed.data,null)
  assert.match(failed.error.message,/fixture outage/)
 })
+
+test('rosters reject impossible dates but preserve exact positive database intervals',async()=>{
+ const leap={...shift,scheduled_start:'2028-02-29T10:00:00.000001+01:00',scheduled_end:'2028-02-29T09:00:00.000002Z'}
+ const impossible={...leap,scheduled_start:'2026-02-29T10:00:00+01:00'}
+ const lead={event_id:shift.event_id,workplace_id:shift.workplace_id}
+ assert.equal(confirmedPlanningShifts([impossible],null),null)
+ assert.deepEqual(confirmedPlanningShifts([leap],null),[leap])
+ assert.equal(confirmedPlanningShifts([{...leap,confirmed_at:'2026-02-29T10:00:00Z'}],null),null)
+ assert.equal(await observeOwnWorkplaceAssignments(async()=>reply([impossible]),async()=>reply([lead])),null)
+ assert.deepEqual(await observeOwnWorkplaceAssignments(async()=>reply([leap]),async()=>reply([lead])),
+  {ownShifts:[leap],ownResponsible:[lead]})
+ const proposed={...swap,scheduled_start:leap.scheduled_start,scheduled_end:leap.scheduled_end}
+ assert.equal((await observeShiftCandidates(shiftCandidateId,shiftCandidateActor,async()=>reply([candidate]),async()=>reply([proposed]))).swapRows?.[0],proposed)
+ const brokenRequest={...knownShiftRequest,source_scheduled_start:impossible.scheduled_start,source_scheduled_end:leap.scheduled_end}
+ const confirmedClaim={...knownOpenShift,scheduled_start:leap.scheduled_start,scheduled_end:leap.scheduled_end}
+ const results=await observeShiftChangeLists(async()=>reply([brokenRequest]),async()=>reply([confirmedClaim]))
+ assert.deepEqual(results,{requestRows:null,claimRows:[confirmedClaim]})
+})

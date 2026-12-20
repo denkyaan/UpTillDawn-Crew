@@ -1,8 +1,8 @@
+import {orderedPostgresJsonPeriod,postgresJsonTimestamp} from '../postgres-json-timestamp.ts'
 import {requestQueryOnce,withRequestDeadline,type CancellableQuery} from '../request-deadline.ts'
 import {confirmedOwnWorkplaceRows} from './own-workplace-read-state.ts'
 
 const identifier=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0
-const instant=(value:unknown):value is string=>typeof value==='string'&&Number.isFinite(Date.parse(value))
 const rowRecord=(value:unknown):value is Record<string,unknown>=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value)
 
 function confirmedRows<T>(data:T[]|null,error:unknown,keyOf:(row:unknown)=>string|null):T[]|null{
@@ -22,10 +22,10 @@ export function confirmedPlanningShifts<T>(data:T[]|null,error:unknown,userId?:s
    !identifier(row.user_id)||(userId!==undefined&&row.user_id!==userId)||
    typeof row.role_name!=='string'||!identifier(row.status)||
    typeof row.response_status!=='string'||!['pending','accepted','declined'].includes(row.response_status)||
-   !instant(row.scheduled_start)||!instant(row.scheduled_end)||Date.parse(row.scheduled_end)<=Date.parse(row.scheduled_start)||
+   !orderedPostgresJsonPeriod(row.scheduled_start,row.scheduled_end)||
    (row.overlap_allowed!=null&&typeof row.overlap_allowed!=='boolean')||
    (row.response_reason!=null&&typeof row.response_reason!=='string')||
-   (row.confirmed_at!=null&&!instant(row.confirmed_at)))return null
+   (row.confirmed_at!=null&&!postgresJsonTimestamp(row.confirmed_at)))return null
   return row.id
  })
 }
@@ -82,7 +82,6 @@ export function observeResponsibleWorkplaceMembers<T>(
   (row.full_name===null||typeof row.full_name==='string')?row.id.toLowerCase():null,timeoutMs)
 }
 
-const orderedInstants=(start:unknown,end:unknown)=>instant(start)&&instant(end)&&Date.parse(start)<Date.parse(end)
 const nullableText=(value:unknown)=>value==null||typeof value==='string'
 const nullableUuid=(value:unknown)=>value==null||uuid(value)
 export async function observeShiftChangeLists<R,S>(
@@ -95,17 +94,17 @@ export async function observeShiftChangeLists<R,S>(
    (row.type==='replacement'||row.type==='swap'||row.type==='claim-open-shift')&&
    (row.status==='pending'||row.status==='approved'||row.status==='rejected'||row.status==='cancelled')&&
    (row.replacement_response==='pending'||row.replacement_response==='accepted'||row.replacement_response==='declined'||row.replacement_response==='not-required')&&
-   orderedInstants(row.source_scheduled_start,row.source_scheduled_end)&&
+   orderedPostgresJsonPeriod(row.source_scheduled_start,row.source_scheduled_end)&&
    typeof row.source_role_name==='string'&&typeof row.source_workplace_name==='string'&&
    typeof row.reason==='string'&&typeof row.is_stale==='boolean'&&nullableUuid(row.target_shift_id)&&nullableUuid(row.replacement_user_id)&&
    nullableText(row.requester_name)&&nullableText(row.replacement_name)&&nullableText(row.decision_reason)&&
    nullableText(row.target_role_name)&&nullableText(row.target_workplace_name)&&
-   (row.target_scheduled_start==null&&row.target_scheduled_end==null||orderedInstants(row.target_scheduled_start,row.target_scheduled_end))
+   (row.target_scheduled_start==null&&row.target_scheduled_end==null||orderedPostgresJsonPeriod(row.target_scheduled_start,row.target_scheduled_end))
     ?row.id.toLowerCase():null,timeoutMs),
   observePlanningRows(claims,row=>rowRecord(row)&&uuid(row.shift_id)&&identifier(row.event_name)&&
    identifier(row.workplace_name)&&typeof row.role_name==='string'&&
    (row.shift_kind==='setup'||row.shift_kind==='event'||row.shift_kind==='breakdown')&&
-   orderedInstants(row.scheduled_start,row.scheduled_end)?row.shift_id.toLowerCase():null,timeoutMs),
+   orderedPostgresJsonPeriod(row.scheduled_start,row.scheduled_end)?row.shift_id.toLowerCase():null,timeoutMs),
  ])
  return {requestRows,claimRows}
 }
@@ -123,8 +122,8 @@ export async function observeShiftCandidates<R,S>(sourceId:string,actor:string,
  const [replacementRows,swapRows]=await Promise.all([
   read(replacement,row=>byCandidate(row,actor)?row.user_id:null),
   read(swap,row=>byCandidate(row,actor)&&uuid(row.target_shift_id)&&row.target_shift_id!==sourceId&&
-   identifier(row.workplace_name)&&typeof row.role_name==='string'&&instant(row.scheduled_start)&&
-   instant(row.scheduled_end)&&Date.parse(row.scheduled_start)<Date.parse(row.scheduled_end)?row.target_shift_id:null),
+   identifier(row.workplace_name)&&typeof row.role_name==='string'&&
+   orderedPostgresJsonPeriod(row.scheduled_start,row.scheduled_end)?row.target_shift_id:null),
  ])
  return {replacementRows,swapRows}
 }

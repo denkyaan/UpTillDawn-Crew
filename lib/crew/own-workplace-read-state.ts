@@ -1,5 +1,6 @@
+import {orderedPostgresJsonPeriod} from '../postgres-json-timestamp.ts'
+
 const identifier=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0
-const instant=(value:unknown):value is string=>typeof value==='string'&&Number.isFinite(Date.parse(value))
 const rowRecord=(value:unknown):value is Record<string,unknown>=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value)
 
 type CandidateReply<T>={data:T[]|null;error:unknown}
@@ -7,8 +8,7 @@ const workplaceScopeRow=(row:unknown)=>rowRecord(row)&&identifier(row.event_id)&
 export function confirmedOwnWorkplaceRows<T>(reply:CandidateReply<T>,shifts:boolean):T[]|null{
  if(reply.error||!Array.isArray(reply.data))return null
  return reply.data.every(row=>workplaceScopeRow(row)&&(!shifts||
-  (rowRecord(row)&&instant(row.scheduled_start)&&instant(row.scheduled_end)&&
-   Date.parse(row.scheduled_end)>Date.parse(row.scheduled_start))))?reply.data:null
+  (rowRecord(row)&&orderedPostgresJsonPeriod(row.scheduled_start,row.scheduled_end))))?reply.data:null
 }
 export const ownWorkplaceRetryCopy={
  nl:['Je werkplektoewijzingen konden niet worden bevestigd.','Opnieuw proberen'],

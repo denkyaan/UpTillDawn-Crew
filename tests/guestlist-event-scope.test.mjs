@@ -33,3 +33,12 @@ test('partial membership or malformed and reversed shift data cannot establish g
  assert.equal(guestlistRequestedEvent(id.toUpperCase()),id)
  for(const bad of [null,undefined,[id],' '+id,'/guestlist'])assert.equal(guestlistRequestedEvent(bad),null)
 })
+
+test('guestlist data requires real calendar dates and orders shift endpoints at database precision',()=>{
+ const malformed='2026-02-29T10:00:00Z'
+ const first='2028-02-29T10:00:00.000001+01:00',last='2028-02-29T09:00:00.000002Z'
+ assert.equal(observeGuestlistEvents(read([{...event,start_at:malformed,end_at:end.replace('01-01','03-01')}])),null)
+ assert.equal(observeGuestlistShifts(read([{...shift,scheduled_start:last,scheduled_end:first}])),null)
+ assert.equal(observeGuestlistEvents(read([{...event,start_at:first,end_at:last}]))?.[0].start_at,first)
+ assert.equal(observeGuestlistShifts(read([{...shift,scheduled_start:first,scheduled_end:first}]))?.[0].scheduled_start,first)
+})

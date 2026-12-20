@@ -12,8 +12,19 @@ export function postgresJsonTimestamp(value:unknown){
  return {value,instant,subMillisecond:Number((parts[2]??'').padEnd(6,'0').slice(3))}
 }
 
+/** Order persisted instants without dropping PostgreSQL microseconds. */
+export function comparePostgresJsonTimestamps(left:unknown,right:unknown):number|null{
+ const a=postgresJsonTimestamp(left),b=postgresJsonTimestamp(right)
+ if(a===null||b===null)return null
+ return a.instant-b.instant||a.subMillisecond-b.subMillisecond
+}
+
 /** Match the exact persisted instant, including any PostgreSQL microseconds. */
 export function samePostgresJsonTimestamp(left:unknown,right:unknown):boolean{
- const a=postgresJsonTimestamp(left),b=postgresJsonTimestamp(right)
- return a!==null&&b!==null&&a.instant===b.instant&&a.subMillisecond===b.subMillisecond
+ return comparePostgresJsonTimestamps(left,right)===0
+}
+
+export function orderedPostgresJsonPeriod(start:unknown,end:unknown):boolean{
+ const order=comparePostgresJsonTimestamps(start,end)
+ return order!==null&&order<0
 }

@@ -1,7 +1,12 @@
+import {comparePostgresJsonTimestamps} from '../postgres-json-timestamp.ts'
+
 const eventId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const validId=(value:unknown):value is string=>typeof value==='string'&&eventId.test(value)
 const row=(value:unknown):value is Record<string,unknown>=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value)
-const timestamp=(value:unknown):value is string=>typeof value==='string'&&Number.isFinite(Date.parse(value))
+const nonReversedPeriod=(start:string,end:string)=>{
+ const order=comparePostgresJsonTimestamps(start,end)
+ return order!==null&&order<=0
+}
 type Result={data:unknown;error:unknown}|null
 type Assignment={event_id:string}
 type Shift=Assignment&{scheduled_start:string;scheduled_end:string;status:string;response_status:string}
@@ -28,8 +33,8 @@ export function observeGuestlistAssignments(result:Result):Assignment[]|null{
 
 export function observeGuestlistShifts(result:Result):Shift[]|null{
  return completeList(result,value=>{
-  if(!row(value)||!validId(value.event_id)||!timestamp(value.scheduled_start)||!timestamp(value.scheduled_end)||
-    Date.parse(value.scheduled_end)<Date.parse(value.scheduled_start)||typeof value.status!=='string'||!value.status||
+  if(!row(value)||!validId(value.event_id)||typeof value.scheduled_start!=='string'||typeof value.scheduled_end!=='string'||
+    !nonReversedPeriod(value.scheduled_start,value.scheduled_end)||typeof value.status!=='string'||!value.status||
     typeof value.response_status!=='string'||!value.response_status)return null
   return {event_id:value.event_id.toLowerCase(),scheduled_start:value.scheduled_start,scheduled_end:value.scheduled_end,
    status:value.status,response_status:value.response_status}
@@ -41,7 +46,7 @@ export function observeGuestlistEvents(result:Result,allowed?:ReadonlySet<string
  return completeList(result,value=>{
   if(!row(value)||!validId(value.id)||typeof value.name!=='string'||!value.name.trim()||
    typeof value.status!=='string'||!value.status.trim()||value.status==='archived'||
-   !timestamp(value.start_at)||!timestamp(value.end_at)||Date.parse(value.end_at)<Date.parse(value.start_at))return null
+   typeof value.start_at!=='string'||typeof value.end_at!=='string'||!nonReversedPeriod(value.start_at,value.end_at))return null
   const id=value.id.toLowerCase()
   if(seen.has(id)||(allowed&&!allowed.has(id)))return null
   seen.add(id)
