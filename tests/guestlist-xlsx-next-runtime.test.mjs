@@ -180,6 +180,23 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
    assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[
     {name:'DJ Mira',type:'artist',spots:'1',notes:'',drinks:'',hospitality_notes:''},
    ]},label)
+   for(const count of ['0','101','2.5','2,5','1e2','onbekend']){
+    const before=writes.length
+    const invalid=await submit(request('Naam;Plaatsen\nFictieve gast;1\nOnzeker aantal;'+count))
+    assert.equal(writes.length,before,'Do not import the valid first row of a rejected batch')
+    assert.equal(invalid.status,400,`${label}: ${count}`)
+    assert.equal((await invalid.json()).code,'guestlist_invalid_spots')
+   }
+   const beforePositional=writes.length
+   const positional=await submit(request('Fictieve gast;guest;onbekend\nTweede gast;guest;1'))
+   assert.equal(positional.status,400,label)
+   assert.equal((await positional.json()).code,'guestlist_invalid_spots')
+   assert.equal(writes.length,beforePositional,'Do not silently remove the invalid first guest')
+   receipt={inserted:3,duplicates:0,supplemented:0}
+   const valid=await submit(request('Naam;Plaatsen\nMinimum;1\nMaximum;100\nStandaard;'))
+   assert.equal(valid.status,200,label)
+   assert.deepEqual(writes.at(-1).p_entries.map(row=>row.spots),['1','100','1'])
+   receipt={inserted:1,duplicates:0,supplemented:0}
    for(const duplicate of ['event_id','file']){
     validated=false
     const before=writes.length
@@ -227,6 +244,9 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   const blankBook=new ExcelJS.Workbook()
   blankBook.addWorksheet('Guestlist').addRow(['Naam','Plaatsen'])
   const blankBytes=await blankBook.xlsx.writeBuffer()
+  const incorrectBook=new ExcelJS.Workbook()
+  incorrectBook.addWorksheet('Guestlist').addRows([['Naam','Plaatsen'],['Fictieve gast',2],['Andere gast',2.5]])
+  const incorrectBytes=await incorrectBook.xlsx.writeBuffer()
   for(const [label,submit] of [['Next',POST],['Main',req=>nativeGuestlistImport(globalThis.__guestlistSpreadsheetDb,event,req)]]){
    const before=writes.length
    for(const [name,type,data] of [
@@ -241,6 +261,11 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
     assert.equal(validated,true)
     assert.equal(writes.length,before)
    }
+   expectedFileName='incorrect.xlsx';expectedMime=mime;validated=false
+   const invalid=await submit(request(incorrectBytes))
+   assert.equal(invalid.status,400,label)
+   assert.equal((await invalid.json()).code,'guestlist_invalid_spots')
+   assert.equal(writes.length,before,label)
   }
   expectedFileName='fixture.pdf';expectedMime='application/pdf'
   const source='Fictieve artiest, 4 plaatsen. Geen echte gastgegevens.'

@@ -43,12 +43,24 @@ const defaultGuestlistKinds=new Set(['artist','artiest','performer','guest','gas
 
 /** A positional import can start with an ordinary artist/guest data row. Its
  * type looks like a column label, but a name, type and optional number of
- * spots are data. If there are no spots and both values are known labels,
- * retain the existing header interpretation (e.g. Name, Guest). */
+ * spots are data. Retain the header interpretation if the first or third
+ * field names a known column. Invalid data counts must still be validated. */
 export function hasGuestlistHeader(first:readonly string[]):boolean{
  const [name,kind,spots]=first
- if(name&&defaultGuestlistKinds.has(kind)&&(/^\d+$/.test(spots??'')||(!spots&&!guestlistHeaderNames.has(name))))return false
+ if(name&&defaultGuestlistKinds.has(kind)&&(/^\d+$/.test(spots??'')||
+  (!guestlistHeaderNames.has(name)&&!guestlistHeaderNames.has(spots??''))))return false
  return first.some(value=>guestlistHeaderNames.has(value))
+}
+
+export const invalidGuestlistSpots={
+ error:'Vul bij Plaatsen een geheel getal van 1 tot 100 in. Er is niets geïmporteerd.',
+ code:'guestlist_invalid_spots',
+} as const
+
+export function hasInvalidGuestlistSpots(rows:readonly {spots:string}[]):boolean{
+ // A missing value is already defaulted to one by the parser. Never let
+ // the database silently coerce a supplied invalid value to one or 100.
+ return rows.some(({spots})=>!/^\d+$/.test(spots)||Number(spots)<1||Number(spots)>100)
 }
 
 export class GuestlistDuplicateColumn extends Error{

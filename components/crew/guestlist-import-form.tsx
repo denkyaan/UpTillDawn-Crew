@@ -10,10 +10,10 @@ import {withRequestDeadline} from '@/lib/request-deadline'
 import type { SupportedUiLocale } from '@/lib/locale-preferences'
 
 const checkImportCopy={
- nl:{check:'Guestlist opnieuw laden',uncertain:'De import is niet bevestigd. Controleer de guestlist voordat je opnieuw importeert.'},
- fr:{check:'Recharger la liste des invités',uncertain:'L’importation n’est pas confirmée. Vérifiez la liste des invités avant de réimporter.'},
- en:{check:'Reload guest list',uncertain:'The import was not confirmed. Check the guest list before importing again.'},
- de:{check:'Gästeliste neu laden',uncertain:'Der Import wurde nicht bestätigt. Prüfe die Gästeliste vor einem erneuten Import.'},
+ nl:{submit:'DOCUMENT IMPORTEREN',busy:'IMPORTEREN…',check:'Guestlist opnieuw laden',uncertain:'De import is niet bevestigd. Controleer de guestlist voordat je opnieuw importeert.'},
+ fr:{submit:'IMPORTER LE DOCUMENT',busy:'IMPORTATION…',check:'Recharger la liste des invités',uncertain:'L’importation n’est pas confirmée. Vérifiez la liste des invités avant de réimporter.'},
+ en:{submit:'IMPORT DOCUMENT',busy:'IMPORTING…',check:'Reload guest list',uncertain:'The import was not confirmed. Check the guest list before importing again.'},
+ de:{submit:'DOKUMENT IMPORTIEREN',busy:'WIRD IMPORTIERT…',check:'Gästeliste neu laden',uncertain:'Der Import wurde nicht bestätigt. Prüfe die Gästeliste vor einem erneuten Import.'},
 } as const
 
 const accessUnavailable={
@@ -35,6 +35,13 @@ const duplicateColumn={
  fr:'Colonne en double : donnez un nom unique à chaque colonne.',
  en:'Duplicate column: give each column a unique name.',
  de:'Doppelte Spalte: Gib jeder Spalte einen eindeutigen Namen.',
+} as const
+
+const invalidSpots={
+ nl:'Vul bij Plaatsen een geheel getal van 1 tot 100 in. Er is niets geïmporteerd.',
+ fr:'Dans la colonne Places, saisissez un entier de 1 à 100. Rien n’a été importé.',
+ en:'Enter a whole number from 1 to 100 in the Spots column. Nothing was imported.',
+ de:'Gib in der Spalte Plätze eine ganze Zahl von 1 bis 100 ein. Es wurde nichts importiert.',
 } as const
 
 export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale?:SupportedUiLocale}){
@@ -75,6 +82,10 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
         setMessage(duplicateColumn[locale])
         return
       }
+      if(response.status===400&&payload?.code==='guestlist_invalid_spots'){
+        setMessage(invalidSpots[locale])
+        return
+      }
       const notStarted=response.status===503&&
         (payload?.error===GUESTLIST_DOCUMENT_UNAVAILABLE||payload?.error==='Geen toegang.')
       if(response.status>=500&&!notStarted){release=false;requireCheck();return}
@@ -109,7 +120,7 @@ export function GuestlistImportForm({eventId,locale='nl'}:{eventId:string;locale
       />
     </label>
     <p id={helpId} className="text-xs text-muted-foreground">{fields.fileHelp}</p>
-    <button disabled={busy||checkFirst} className="rounded-xl border px-4 py-3 font-bold">{busy?'IMPORTEREN…':'DOCUMENT IMPORTEREN'}</button>
+    <button data-no-translate disabled={busy||checkFirst} className="rounded-xl border px-4 py-3 font-bold">{busy?copy.busy:copy.submit}</button>
     {message&&<p data-no-translate role="status" className="rounded-lg border p-2 text-sm">{message}</p>}
     {checkFirst&&<button type="button" onClick={()=>window.location.reload()} className="rounded-xl border px-4 py-3 font-bold">{copy.check}</button>}
   </form>

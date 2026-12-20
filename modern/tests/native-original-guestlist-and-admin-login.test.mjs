@@ -362,3 +362,23 @@ test('guestlist rejects conflicting duplicated columns before importing any gues
   assert.deepEqual(f.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
  }
 })
+
+test('CSV and Excel imports refuse a whole batch if a named guest has an invalid number of spots',async()=>{
+ for(const [count,allowed] of [['',true],['001',true],['1',true],['100',true],['0',false],['101',false],['2.5',false],['onbekend',false]]){
+  const rows=[['Naam','Plaatsen'],['Fictieve gast','2'],['Tweede gast',count]]
+  for(const file of [
+   new File([rows.map(row=>row.join(';')).join('\n')],'guests.csv',{type:'text/csv'}),
+   new File([buildXlsx([{name:'Guestlist',rows}])],'guests.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),
+  ]){
+   const f=db()
+   const result=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+   assert.equal(result.status,allowed?200:400,`${file.name} ${count}`)
+   const attempted=f.calls.filter(call=>call.name==='upt_guestlist_import')
+   if(allowed)assert.deepEqual(attempted[0].args.p_entries.map(row=>row.spots),['2',count||'1'])
+   else{
+    assert.equal((await result.json()).code,'guestlist_invalid_spots')
+    assert.deepEqual(attempted,[])
+   }
+  }
+ }
+})

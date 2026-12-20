@@ -6,7 +6,7 @@ import {inflateRawSync} from "node:zlib"
 import type {SupabaseClient} from "@supabase/supabase-js"
 import {validateUploadSecurity} from "../../../lib/upload-security.ts"
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from "../../../lib/events/guestlist-document-read.ts"
-import {GuestlistDuplicateColumn,guestlistCellValues,hasGuestlistHeader,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
+import {GuestlistDuplicateColumn,guestlistCellValues,hasGuestlistHeader,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from "../../../lib/events/guestlist-delimited.ts"
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from "../../../lib/events/guestlist-import-receipt.ts"
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../lib/events/guestlist-import-access.ts'
 import {requestHasSameOrigin} from "../../../lib/request-origin.ts"
@@ -243,6 +243,7 @@ export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId
   const rows=await uploadRows(file,ai,request.signal)
   if(rows.length===0)return reply({error:"Geen bruikbare guestlistregels gevonden."},400)
   if(rows.length>1000)return reply({error:"Maximaal 1000 regels per import."},400)
+  if(hasInvalidGuestlistSpots(rows))return reply(invalidGuestlistSpots,400)
   const result=await confirmGuestlistImport(()=>db.rpc("upt_guestlist_import",{
    p_event:eventId,p_entries:rows,p_source_document:file.name.slice(0,255)
   }),rows.length,request.signal)

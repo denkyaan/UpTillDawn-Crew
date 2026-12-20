@@ -52,6 +52,10 @@ const recovery={
  en:["The import was not confirmed. Check the guest list before importing again.","Reload guest list"],
  de:["Der Import wurde nicht bestätigt. Prüfe die Gästeliste vor einem erneuten Import.","Gästeliste neu laden"],
 }
+const submitLabels={
+ nl:["DOCUMENT IMPORTEREN","IMPORTEREN…"],fr:["IMPORTER LE DOCUMENT","IMPORTATION…"],
+ en:["IMPORT DOCUMENT","IMPORTING…"],de:["DOKUMENT IMPORTIEREN","WIRD IMPORTIERT…"],
+}
 
 let browser
 try{
@@ -59,7 +63,7 @@ try{
  for(const [locale,feedback] of Object.entries(labels))for(const mobile of [false,true]){
   const context=await browser.newContext({locale,viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
   try{
-   let breakTransport=true,malformSuccess=false,fileUnavailable=false
+   let breakTransport=true,malformSuccess=false,fileUnavailable=null
    await context.route("**/*",route=>{
     const url=new URL(route.request().url())
     if(url.origin!==origin)return route.abort("blockedbyclient")
@@ -68,7 +72,7 @@ try{
      return route.abort("internetdisconnected")
     }
     if(fileUnavailable&&url.pathname==="/api/guestlist/import")
-     return route.fulfill({status:503,json:{code:"guestlist_file_unreadable"}})
+     return fileUnavailable.then(()=>route.fulfill({status:503,json:{code:"guestlist_file_unreadable"}}))
     if(malformSuccess&&url.pathname==="/api/guestlist/import")return route.fulfill({json:{inserted:1}})
     return route.continue()
    })
@@ -78,7 +82,8 @@ try{
    const view=origin+"/?lang="+locale
    await evidence?.start(page)
    await page.goto(view)
-   const file=page.locator('input[type="file"]'),button=page.getByRole("button",{name:"DOCUMENT IMPORTEREN",exact:true}),startWrites=writes.length
+   const [submitLabel,busyLabel]=submitLabels[locale]
+   const file=page.locator('input[type="file"]'),button=page.getByRole("button",{name:submitLabel,exact:true}),startWrites=writes.length
    let startSubmits=submits.length
    await file.setInputFiles({name:"guestlist.csv",mimeType:"text/csv",buffer:Buffer.from('name,spots\nGood,2\n"unclosed,1')})
    await button.click()
@@ -115,6 +120,21 @@ try{
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits+2)
    startSubmits++
+   const spotsFeedback={
+    nl:"Vul bij Plaatsen een geheel getal van 1 tot 100 in. Er is niets geïmporteerd.",
+    fr:"Dans la colonne Places, saisissez un entier de 1 à 100. Rien n’a été importé.",
+    en:"Enter a whole number from 1 to 100 in the Spots column. Nothing was imported.",
+    de:"Gib in der Spalte Plätze eine ganze Zahl von 1 bis 100 ein. Es wurde nichts importiert.",
+   }[locale]
+   await file.setInputFiles({name:"count.csv",mimeType:"text/csv",buffer:Buffer.from("naam;plaatsen\nEerste;2\nTweede;2.5")})
+   await button.click()
+   await page.getByText(spotsFeedback,{exact:true}).waitFor()
+   assert.equal(await button.isEnabled(),true)
+   assert.equal(await file.evaluate(input=>input.files[0]?.name),"count.csv")
+   assert.equal(page.url(),view)
+   assert.equal(writes.length,startWrites)
+   assert.equal(submits.length,startSubmits+2)
+   startSubmits++
    const emptyFeedback={
     nl:"Geen bruikbare guestlistregels gevonden.",fr:"Aucune ligne de guestlist exploitable trouvée.",
     en:"No usable guestlist rows found.",de:"Keine brauchbaren Gästelistenzeilen gefunden.",
@@ -134,9 +154,13 @@ try{
     en:"The import file could not be read. Select the file again.",
     de:"Die Importdatei konnte nicht gelesen werden. Wähle die Datei erneut aus.",
    }[locale]
-   fileUnavailable=true
+   const releaseUpload=Promise.withResolvers()
+   fileUnavailable=releaseUpload.promise
    await file.setInputFiles(validFile)
    await button.click()
+   assert.equal(await page.getByRole("button",{name:busyLabel,exact:true}).isDisabled(),true)
+   assert.equal(await file.isDisabled(),true)
+   releaseUpload.resolve()
    await page.getByRole("status").filter({hasText:fileFeedback}).waitFor()
    assert.equal(await file.isEnabled(),true)
    assert.equal(await button.isEnabled(),true)
@@ -144,7 +168,7 @@ try{
    assert.equal(page.url(),view)
    assert.equal(writes.length,startWrites)
    assert.equal(submits.length,startSubmits+2)
-   fileUnavailable=false
+   fileUnavailable=null
 
    const accessFeedback={
     nl:"De toegang kon tijdelijk niet worden gecontroleerd. Je bestand blijft geselecteerd. Probeer opnieuw.",

@@ -2,7 +2,7 @@ import {getCloudflareContext} from '@opennextjs/cloudflare'
 import ExcelJS from 'exceljs'
 import {z} from 'zod'
 import {createClient} from '@/lib/supabase/crew-server'
-import {GuestlistDuplicateColumn,guestlistCellValues,hasGuestlistHeader,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
+import {GuestlistDuplicateColumn,guestlistCellValues,hasGuestlistHeader,hasInvalidGuestlistSpots,invalidGuestlistSpots,parseGuestlistDelimited} from '../../../../lib/events/guestlist-delimited'
 import {confirmGuestlistImport,missingGuestlistImportReceipt} from '@/lib/events/guestlist-import-receipt'
 import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLocalReadUnavailable,readGuestlistLocal,readGuestlistUpload,readGuestlistDocumentText,requestGuestlistDocumentProvider,withGuestlistDocumentDeadline} from '@/lib/events/guestlist-document-read'
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
@@ -227,6 +227,7 @@ export async function POST(request:Request){
     const entries=await parseUpload(file,request.signal)
     if(!entries.length)return reply({error:'Geen bruikbare guestlistregels gevonden.'},400)
     if(entries.length>1000)return reply({error:'Maximaal 1000 regels per import.'},400)
+    if(hasInvalidGuestlistSpots(entries))return reply(invalidGuestlistSpots,400)
 
     const result=await confirmGuestlistImport(()=>s.rpc('upt_guestlist_import',{
       p_event:eventId.data,
