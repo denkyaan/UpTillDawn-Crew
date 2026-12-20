@@ -220,3 +220,88 @@ test('corrected supplier draft preserves zero prices and VAT and exact decimal q
   {description:'Fixture staging',quantity:'0.333',unitPrice:'0.0001',vatRate:'0'},
  ]}])
 })
+
+const ticketHeader='external_id,event_id,quantity,gross_amount,currency,sold_at'
+const ticketDate='2028-02-29T20:00:00+01:00'
+const ticketRow=(n,event=documentId,quantity='1',gross='12.40',currency='EUR',soldAt=ticketDate)=>
+ ['FIXTURE-'+n,event,quantity,gross,currency,soldAt].join(',')
+function ticketRequest(text,{file='tickets.csv',eventId=documentId,source='manual',...mapping}={}){
+ const form=new FormData()
+ for(const [key,value] of Object.entries({eventId,source,...mapping}))form.set(key,value)
+ if(file!==null)form.set('file',new File([text],file,{type:'text/csv'}))
+ return new Request(MAIN_ORIGIN+'/api/administration/ticketing/import',{
+  method:'POST',headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body:form,
+ })
+}
+
+test('ticket import reports target and upload corrections before looking up or recording any CSV sale',async()=>{
+ const good=ticketHeader+'\n'+ticketRow(1)+'\n'
+ for(const [text,options,status,error] of [
+  [good,{file:null},422,'invalid_file'],['',{},422,'invalid_file'],[good,{file:'tickets.tsv'},422,'invalid_file'],
+  ['x'.repeat(2_000_001),{},413,'file_too_large'],
+  [good,{eventId:'Not selected'},422,'invalid_target'],[good,{source:'Not selected'},422,'invalid_target'],
+  [good,{source:'eventix',mappingId:requestId},422,'invalid_mapping'],
+  [good,{source:'sumup',externalEventId:'event-summer'},422,'invalid_mapping'],
+  [good,{source:'manual',mappingId:requestId,externalEventId:'event-summer'},422,'invalid_mapping'],
+ ]){
+  const result=await nativeTicketSalesImport({rpc:()=>assert.fail('never record an incomplete ticket file'),
+   from:()=>assert.fail('no mapping lookup before submitting the required fields')},ticketRequest(text,options))
+  assert.equal(result.status,status,JSON.stringify(options))
+  assert.deepEqual(await result.json(),{error})
+ }
+})
+
+test('ticket import identifies ordinary bad rows after blank lines and still refuses the whole batch',async()=>{
+ const csv=[ticketHeader,ticketRow(1),'',ticketRow(1),ticketRow(2,requestId),ticketRow(3,documentId,'1.5'),
+  ticketRow(4,documentId,'1','12.345'),ticketRow(5,documentId,'1','10','USD'),
+  ticketRow(6,documentId,'1','10','EUR','2027-02-29T20:00:00+01:00'),ticketRow(7)+',note'].join('\r\n')
+ const noWrite={rpc:()=>assert.fail('do not record any row of an invalid batch')}
+ const refused=await nativeTicketSalesImport(noWrite,ticketRequest(csv))
+ assert.equal(refused.status,422)
+ assert.deepEqual(await refused.json(),{error:'invalid_rows',errors:[
+  {line:4,message:'Missing, oversized or duplicate external ID'},{line:5,message:'Event mismatch'},
+  {line:6,message:'Invalid quantity'},{line:7,message:'Invalid gross amount'},
+  {line:8,message:'Unsupported currency'},{line:9,message:'Invalid timestamp'},
+  {line:10,message:'Incorrect number of columns'},
+ ]})
+ for(const [rows,message] of [
+  ['', 'No ticket sales rows'],
+  [Array.from({length:10_001},(_,i)=>ticketRow(i)).join('\n'),'Import exceeds row limit'],
+ ]){
+  const result=await nativeTicketSalesImport(noWrite,ticketRequest(ticketHeader+'\n'+rows))
+  assert.equal(result.status,422)
+  assert.deepEqual(await result.json(),{error:'invalid_rows',errors:[{line:1,message}]})
+ }
+})
+
+test('normal ticket import repeats only on a fresh submission and requires a complete import receipt',async()=>{
+ const text='\ufeff'+ticketHeader+'\r\n'+ticketRow(1,documentId,'2','12.4')+'\r\n'+ticketRow(2,documentId,'1','0')+'\r\n'
+ let after
+ const writes=[]
+ const db={rpc:async(name,args)=>{
+  writes.push([name,args])
+  if(after instanceof Error)throw after
+  return after
+ }}
+ for(const [reply,status,error] of [
+  [new Error('Synthetic interrupted response'),503,'invalid_import_result'],
+  [{data:{id:requestId,inserted:1,skipped:0},error:null},503,'invalid_import_result'],
+  [{data:{id:'pending',inserted:1,skipped:1},error:null},503,'invalid_import_result'],
+  [{data:{id:requestId,inserted:'1',skipped:1},error:null},503,'invalid_import_result'],
+  [{data:{id:requestId,inserted:1,skipped:1},error:null},200,null],
+  [{data:{id:requestId,inserted:0,skipped:2,replayed:true},error:null},200,null],
+ ]){
+  after=reply
+  const previous=writes.length
+  const result=await nativeTicketSalesImport(db,ticketRequest(text,{file:'TICKETS.CSV',source:' manual '}))
+  assert.equal(result.status,status)
+  assert.deepEqual(await result.json(),error?{error}:{result:reply.data})
+  assert.equal(writes.length,previous+1)
+ }
+ assert.deepEqual(writes[0][1].p_rows,[
+  {externalId:'FIXTURE-1',eventId:documentId,quantity:2,grossCents:1240,currency:'EUR',soldAt:'2028-02-29T19:00:00.000Z'},
+  {externalId:'FIXTURE-2',eventId:documentId,quantity:1,grossCents:0,currency:'EUR',soldAt:'2028-02-29T19:00:00.000Z'},
+ ])
+ assert.ok(writes.every(([name,args])=>name==='upt_import_ticket_sales'&&args.p_source==='manual'&&
+  JSON.stringify(args)===JSON.stringify(writes[0][1])))
+})

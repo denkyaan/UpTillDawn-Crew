@@ -142,6 +142,21 @@ test('profile options preserve a confirmed preference and filter invalid rows in
  x.state.replies[pc]={data:null,error:{message:'failed'}}
  await assert.rejects(profile.ownWorkplacePreferences(sig),{message:'workplace_preference_unavailable'})
 })
+test('workplace options never show blank or duplicate choices or retain a workplace absent from the returned list',async t=>{
+ const x=setup(t),signal=new AbortController().signal
+ const pref='upt_own_workplace_preference',options='upt_profile_workplace_options'
+ const id='abcdef00-0000-4000-8000-000000000001'
+ x.state.replies[pref]={data:id.toUpperCase(),error:null}
+ x.state.replies[options]={data:[
+  {id:locationId,name:' '},{id:id.toUpperCase(),name:'  Inkom  '},
+  {id,name:'Duplicate'}, {id:fixtureId,name:'Bar'},
+ ],error:null}
+ const filtered=[{id,name:'Inkom'},{id:fixtureId,name:'Bar'}]
+ assert.deepEqual(await profile.ownWorkplacePreferences(signal),{preferred:id,options:filtered})
+ x.state.replies[pref]={data:locationId,error:null}
+ assert.deepEqual(await profile.ownWorkplacePreferences(signal),{preferred:null,options:filtered})
+})
+
 test('photo link is short-lived; a signing error or absent photo is not shown as a link',async t=>{
  const x=setup(t), path=uid+'/photo.png'
  assert.equal(await profile.signedOwnPhoto(''),null)

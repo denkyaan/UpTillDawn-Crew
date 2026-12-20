@@ -14,10 +14,16 @@ export async function ownWorkplacePreferences(signal:AbortSignal):Promise<{prefe
   db.rpc("upt_profile_workplace_options").retry(false).abortSignal(readSignal),
  ]),signal)
  if(prefError||optionError||!Array.isArray(options))throw new Error("workplace_preference_unavailable")
- const filtered=options.slice(0,200).filter((row:unknown):row is WorkplaceOption=>
-  Boolean(row)&&typeof row==="object"&&UUID.test(String((row as WorkplaceOption).id))
-  &&typeof (row as WorkplaceOption).name==="string")
- const preferred=typeof pref==="string"&&UUID.test(pref)?pref:null
+ const filtered:WorkplaceOption[]=[]
+ const seen=new Set<string>()
+ for(const row of options.slice(0,200)){
+  if(!row||typeof row!=="object"||typeof row.id!=="string"||!UUID.test(row.id)||typeof row.name!=="string")continue
+  const id=row.id.toLowerCase(),name=row.name.trim()
+  if(!name||seen.has(id))continue
+  seen.add(id)
+  filtered.push({id,name})
+ }
+ const preferred=typeof pref==="string"&&seen.has(pref.toLowerCase())?pref.toLowerCase():null
  return {preferred,options:filtered}
 }
 export async function signedOwnPhoto(path:string):Promise<string|null>{
