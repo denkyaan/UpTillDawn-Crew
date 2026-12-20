@@ -55,3 +55,26 @@ test('drawer changes confirm only the requested window and exact occurrence of t
  assert.equal(match(cancelled,replacement),false)
  assert.equal(match(corrected,null),false)
 })
+
+test('drawer periods reject impossible calendar dates and keep valid sub-millisecond intervals',()=>{
+ const micro={...window,startsAt:'2026-02-28T01:00:00.000001Z',endsAt:'2026-02-28T01:00:00.000002Z'}
+ assert.deepEqual(parseDrawerListing({...listed,windows:[micro]},scope)?.windows,[micro])
+ const invalid={...micro,startsAt:'2026-02-29T01:00:00Z',endsAt:'2026-03-02T01:00:00Z'}
+ assert.equal(parseDrawerListing({...listed,windows:[invalid]},scope),null)
+ const wrongOrder={...micro,startsAt:micro.endsAt,endsAt:micro.startsAt}
+ assert.equal(parseDrawerListing({...listed,windows:[wrongOrder]},scope),null)
+ assert.equal(parseDrawerResult({...saved,confirmedAt:'2026-02-29T01:00:00Z'},scope.eventId,window),null)
+})
+
+test('drawer plan and change receipts do not accept a different database microsecond',()=>{
+ const expected={...window,startsAt:'2026-10-25T02:05:00.000001+02:00'}
+ const scopeReply={...expected,eventId:scope.eventId,status:'planned'}
+ const right='2026-10-25T00:05:00.000001Z'
+ const wrong='2026-10-25T00:05:00.000002Z'
+ assert.equal(exactPlannedDrawer({...scopeReply,startsAt:right},scope.eventId,expected),true)
+ assert.equal(exactPlannedDrawer({...scopeReply,startsAt:wrong},scope.eventId,expected),false)
+ const requestId=id(20)
+ const correction={...scopeReply,status:'corrected',originalId:window.id,changeId:requestId}
+ assert.equal(exactDrawerChange({...correction,startsAt:right},scope.eventId,{original:window,requestId,replacement:expected}),true)
+ assert.equal(exactDrawerChange({...correction,startsAt:wrong},scope.eventId,{original:window,requestId,replacement:expected}),false)
+})

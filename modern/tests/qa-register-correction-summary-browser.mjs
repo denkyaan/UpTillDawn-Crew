@@ -82,8 +82,8 @@ try{
       workplaceId:filtered?workplace:null,workSessionId:null,...merch,outstandingHalfUnits:filtered?null:0,stations:{tokens:zero,bar:zero,merch}}}
      if(mode!=='unknown')json.correctionSummary={total:mode==='empty'?0:1,wrong_items:mode==='empty'?0:1,
       wrong_tender:0,duplicate_suspected:0,other_discrepancy:0}
-     if(mode==='positive'||mode==='foreign_detail')json.recentCorrections=[{caseId,receiptId:receipt,eventId:event,
-       workplaceId:mode==='positive'?workplace:foreign,station:'merch',requestedAt:'2026-12-06T16:30:12.123456+00:00',reason:'wrong_items'}]
+     if(mode==='positive'||mode==='foreign_detail'||mode==='invalid_calendar')json.recentCorrections=[{caseId,receiptId:receipt,eventId:event,
+       workplaceId:mode==='foreign_detail'?foreign:workplace,station:'merch',requestedAt:mode==='invalid_calendar'?'2026-02-29T16:30:12.123456+00:00':'2026-12-06T16:30:12.123456+00:00',reason:'wrong_items'}]
      if(mode==='misordered'||mode==='ordered'){
       const rows=pageRows()
       const bulk={...merch,receiptCount:22,originalCashSalesCents:1240}
@@ -137,6 +137,13 @@ try{
    assert.equal(await corrections.locator('[data-own-corrections-total]').textContent(),'1')
    assert.match(await report.textContent(),/12[.,]40/)
    assert.equal(new URL(page.url()).searchParams.get('workplace'),workplace)
+   mode='invalid_calendar'
+   await Promise.all([page.waitForEvent('framenavigated',{predicate:frame=>frame===page.mainFrame()}),
+    tap(report.getByRole('button',{name:retry,exact:true}))])
+   await corrections.getByText(caseError,{exact:true}).waitFor()
+   assert.equal(await caseRow.count(),0,'impossible dates never show a correction')
+   assert.equal(await corrections.locator('[data-own-corrections-total]').textContent(),'1')
+   assert.match(await report.textContent(),/12[.,]40/)
    mode='misordered'
    await tap(report.getByRole('button',{name:retry,exact:true}))
    await corrections.getByText(caseError,{exact:true}).waitFor()
@@ -170,13 +177,13 @@ try{
    mode='empty'
    await tap(openLink)
    await corrections.getByText(empty,{exact:true}).waitFor()
-   assert.deepEqual(reports,Array(6).fill({p_event:event,p_workplace:workplace}))
+   assert.deepEqual(reports,Array(7).fill({p_event:event,p_workplace:workplace}))
    await page.goto(scoped.replace(workplace,foreign)+'&registerReport=1',{waitUntil:'domcontentloaded'})
    await page.locator('[data-sales-report]').waitFor()
    assert.equal(await report.count(),0)
-   assert.equal(reports.length,6,'foreign worksite cannot read any report')
+   assert.equal(reports.length,7,'foreign worksite cannot read any report')
    assert.deepEqual(writes,[])
-   console.log(JSON.stringify({locale,mobile,portal:admin?'admin':'administration',unknown:true,positive:true,confirmedEmpty:true,orderedCursorRecovered:true,writes:0}))
+   console.log(JSON.stringify({locale,mobile,portal:admin?'admin':'administration',unknown:true,positive:true,invalidCalendarRejected:true,confirmedEmpty:true,orderedCursorRecovered:true,writes:0}))
   }finally{await context.close()}
  }
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
