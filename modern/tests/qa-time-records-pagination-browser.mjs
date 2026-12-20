@@ -41,40 +41,42 @@ const evidence=process.env.UPT_LOCAL_ROUTE_SOURCE_MAP==='1'?builtBrowserChunkEvi
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']})
+ const scopes=['/admin/management/timesheets','/portals/administration/timesheets','/admin/time-records']
  const verifyLocale=async ([locale,[recordLabel,auditLabel,next,previous,retry,warning]])=>Promise.all((beforeDeadline?[false]:[false,true]).map(async mobile=>{
-  const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
-  try{
-   await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
-   await ctx.routeWebSocket('**/*',ws=>ws.close())
-   let fault='',writes=0,held=null
-   const offsets=[]
-   await ctx.route('**/*',async r=>{
-    const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
-    if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
-    if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')))writes++
-    if(loc.origin!==database)return r.fulfill({status:404,json:{}})
-    const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
-    if(method==='OPTIONS')return r.fulfill({status:204,headers})
-    const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||1000)
-    const page=(rows,total=rows.length)=>{
-     const data=rows.slice(offset,offset+limit)
-     return r.fulfill({status:200,json:data,headers:{...headers,'content-range':(data.length?`${offset}-${offset+data.length-1}`:'*')+'/'+total}})
-    }
-    if(fault==='stall-'+key){held?.(key);return}
-    if(key===fault)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
-    if(key==='work_sessions'){offsets.push([key,offset]);return page(sessions)}
-    if(key==='time_corrections'){offsets.push([key,offset]);return page(corrections)}
-    if(key==='break_sessions')return loc.searchParams.get('work_session_id')?.includes(pause.work_session_id)?page([pause],fault==='partial'?2:1):page([])
-    let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
-     ['upt_is_admin','upt_can_manage_administration'].includes(key)?true:
-     ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
-     key==='events'?[{id:eventId,name:'Synthetic event'}]:key==='upt_visible_operational_profiles'?[profile]:[]
-    if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
-    return r.fulfill({status:200,json,headers})
-   })
-   const p=await ctx.newPage();p.setDefaultTimeout(13_000)
-   const tap=target=>mobile?target.tap():target.click()
-   for(const base of ['/admin/management/timesheets','/portals/administration/timesheets','/admin/time-records']){
+  // Each portal starts with its own signed session and no remembered role.
+  for(const base of beforeDeadline?scopes.slice(0,1):scopes){
+   const ctx=await browser.newContext({locale,serviceWorkers:'block',viewport:{width:mobile?390:1280,height:844},isMobile:mobile,hasTouch:mobile})
+   try{
+    await ctx.addCookies([{name:'sb-127-auth-token',value:'base64-'+encode(session),url:origin},{name:'uptilldawn-language',value:locale,url:origin},{name:'uptilldawn-language-source',value:'account',url:origin}])
+    await ctx.routeWebSocket('**/*',ws=>ws.close())
+    let fault='',writes=0,held=null
+    const offsets=[]
+    await ctx.route('**/*',async r=>{
+     const loc=new URL(r.request().url()),method=r.request().method(),key=loc.pathname.split('/').at(-1)
+     if(loc.origin===origin&&!loc.pathname.startsWith('/api'))return r.continue()
+     if(!['GET','HEAD','OPTIONS'].includes(method)&&(loc.origin===origin||!loc.pathname.includes('/rpc/')))writes++
+     if(loc.origin!==database)return r.fulfill({status:404,json:{}})
+     const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,HEAD,OPTIONS','access-control-expose-headers':'Content-Range, Retry-After','retry-after':'0'}
+     if(method==='OPTIONS')return r.fulfill({status:204,headers})
+     const offset=Number(loc.searchParams.get('offset')||0),limit=Number(loc.searchParams.get('limit')||1000)
+     const page=(rows,total=rows.length)=>{
+      const data=rows.slice(offset,offset+limit)
+      return r.fulfill({status:200,json:data,headers:{...headers,'content-range':(data.length?`${offset}-${offset+data.length-1}`:'*')+'/'+total}})
+     }
+     if(fault==='stall-'+key){held?.(key);return}
+     if(key===fault)return r.fulfill({status:503,json:{code:'PGRST000',message:'PRIVATE diagnostic'},headers})
+     if(key==='work_sessions'){offsets.push([key,offset]);return page(sessions)}
+     if(key==='time_corrections'){offsets.push([key,offset]);return page(corrections)}
+     if(key==='break_sessions')return loc.searchParams.get('work_session_id')?.includes(pause.work_session_id)?page([pause],fault==='partial'?2:1):page([])
+     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
+      ['upt_is_admin','upt_can_manage_administration'].includes(key)?true:
+      ['upt_chat_unread_total','upt_notification_badge_count'].includes(key)?0:
+      key==='events'?[{id:eventId,name:'Synthetic event'}]:key==='upt_visible_operational_profiles'?[profile]:[]
+     if((r.request().headers().accept||'').includes('application/vnd.pgrst.object')&&Array.isArray(json))json=json[0]??null
+     return r.fulfill({status:200,json,headers})
+    })
+    const p=await ctx.newPage();p.setDefaultTimeout(13_000)
+    const tap=target=>mobile?target.tap():target.click()
     const embedded=base!=='/admin/time-records'
     const url=origin+base+(embedded?'?mode=corrections':'')
     const separator=embedded?'&':'?'
@@ -92,7 +94,7 @@ try{
       let timer
       try{
        assert.equal(await Promise.race([original.promise,new Promise((_,reject)=>{
-        timer=setTimeout(()=>reject(Error('Expected signed time-correction read never started')),5000)
+        timer=setTimeout(()=>reject(Error('Expected signed time-correction read never started: '+[locale,mobile,base,scenario,p.url()].join(' / '))),5000)
        })]),scenario)
       }finally{clearTimeout(timer)}
       if(beforeDeadline)await p.clock.fastForward(4700)
@@ -118,7 +120,6 @@ try{
      }
      if(deadlineOnly||beforeDeadline){
       await evidence?.finish(p)
-      if(beforeDeadline)break
       continue
      }
     }
@@ -162,8 +163,8 @@ try{
     assert.equal(writes,0)
     await evidence?.finish(p)
     console.log('PASS older records, audit, and scoped recovery',locale,mobile?'mobile':'desktop',base)
-   }
-  }finally{await ctx.close()}
+   }finally{await ctx.close()}
+  }
  }))
  const locales=beforeDeadline?Object.entries(copy).slice(0,1):Object.entries(copy)
  const concurrency=deadlineOnly?2:1
