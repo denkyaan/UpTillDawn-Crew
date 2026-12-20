@@ -76,26 +76,44 @@ function attr(s:string,key:string){
 function textNodes(s:string){
  return [...s.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(v=>xmlText(v[1])).join("")
 }
+const spreadsheetNamespace="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+const workbookLinkNamespace="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+const packageLinkNamespace="http://schemas.openxmlformats.org/package/2006/relationships"
+function workbookTags(xml:string){
+ const body=xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/g,"")
+ return [...body.matchAll(/<([A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^"'>])*)>/g)]
+}
+function workbookNamespaces(attrs:string){
+ return new Map([...attrs.matchAll(/\sxmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*(["'])(.*?)\2/g)]
+  .map(([,prefix,,uri])=>[prefix??"",uri]))
+}
+function workbookTag(tag:string,attrs:string,localName:string,namespace:string,inherited:ReadonlyMap<string,string>){
+ const [prefix,local]=tag.includes(":")?tag.split(":"):["",tag]
+ if(local!==localName)return false
+ return (workbookNamespaces(attrs).get(prefix)??inherited.get(prefix))===namespace
+}
 function firstWorksheet(bytes:Buffer,parts:Map<string,Part>){
  const workbook=extract(bytes,parts.get("xl/workbook.xml"),256_000)
  const rels=extract(bytes,parts.get("xl/_rels/workbook.xml.rels"),256_000)
- let name="xl/worksheets/sheet1.xml"
- if(workbook&&rels){
-  const sheet=/<sheet\b([^>]*)\/?>/g.exec(workbook)
-  const id=sheet?attr(sheet[1],"r:id"):""
-  if(id){
-   const relation=[...rels.matchAll(/<Relationship\b([^>]*)\/?>/g)].find(x=>attr(x[1],"Id")===id)
-   if(relation){
-    const target=attr(relation[1],"Target")
-    // Relationship target is resolved from the workbook directory, with no
-    // external entities, URI schemes, parent traversal or other ZIP files.
-    const raw=target.startsWith("/")?target.slice(1):"xl/"+target.replace(/^\.\//,"")
-    if(!/^xl\/(?:worksheets\/)[A-Za-z0-9_.-]+\.xml$/.test(raw))throw Error("Ongeldig Excel-werkblad.")
-    name=raw
-   }
-  }
- }
- return extract(bytes,parts.get(name))??null
+ if(workbook===null&&rels===null)return extract(bytes,parts.get("xl/worksheets/sheet1.xml"))
+ if(!workbook||!rels)throw Error("Ongeldig Excel-werkblad.")
+ const [book,...bookTags]=workbookTags(workbook),[links,...linkTags]=workbookTags(rels)
+ const workbookNs=workbookNamespaces(book?.[2]??"")
+ const packageNs=workbookNamespaces(links?.[2]??"")
+ const sheet=bookTags.find(([,tag,attrs])=>workbookTag(tag,attrs,"sheet",spreadsheetNamespace,workbookNs))
+ const sheetNs=new Map([...workbookNs,...workbookNamespaces(sheet?.[2]??"")])
+ const id=sheet&&[...sheetNs].flatMap(([prefix,uri])=>
+  prefix&&uri===workbookLinkNamespace?[attr(sheet[2],prefix.replace(/[.]/g,"\\.")+":id")]:[]).find(Boolean)
+ const relations=id?linkTags.filter(([,tag,attrs])=>
+  workbookTag(tag,attrs,"Relationship",packageLinkNamespace,packageNs)&&attr(attrs,"Id")===id):[]
+ const relation=relations.length===1?relations[0]:null
+ if(!relation||attr(relation[2],"Type")!==workbookLinkNamespace+"/worksheet")throw Error("Ongeldig Excel-werkblad.")
+ const target=attr(relation[2],"Target")
+ // Never substitute sheet1 for unresolved advertised metadata or select a
+ // different guestlist just because the physical ZIP entry comes first.
+ const name=target.startsWith("/")?target.slice(1):"xl/"+target.replace(/^\.\//,"")
+ if(!/^xl\/worksheets\/[A-Za-z0-9_.-]+\.xml$/.test(name))throw Error("Ongeldig Excel-werkblad.")
+ return extract(bytes,parts.get(name))
 }
 class GuestlistWorksheetConflict extends Error{
  constructor(){super("Ongeldig Excel-werkblad. Exporteer het bestand opnieuw en probeer nog eens.")}

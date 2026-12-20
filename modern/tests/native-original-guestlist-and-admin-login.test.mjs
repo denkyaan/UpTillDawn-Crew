@@ -791,3 +791,18 @@ test('stalled local guestlist upload does not import part of a list and a fresh 
  assert.equal(f.calls.at(-1).args.p_entries[0].spots,'4')
  assert.equal(network.mock.callCount(),0)
 })
+
+test('Worker guestlist respects workbook sheet order when the first declared sheet is not sheet1',async()=>{
+ // A standard OOXML workbook (verified by OpenPyXL) with named workbook and
+ // relationship namespaces; the workbook lists sheet2 before sheet1.
+ const raw=readFileSync(new URL('./fixtures/guestlist-office-ordered-prefixed.base64',import.meta.url),'utf8')
+ const file=new File([Buffer.from(raw,'base64')],'fictieve gastlijst.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+ const f=db()
+ const response=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(file)))
+ assert.equal(response.status,200)
+ assert.deepEqual(f.calls.filter(call=>call.name==='upt_guestlist_import').map(call=>call.args),[{
+  p_event:event,p_source_document:file.name,p_entries:[
+   {name:'Mina Example',type:'guest',spots:'4',notes:'Stage accueil',drinks:'',hospitality_notes:''},
+  ],
+ }])
+})

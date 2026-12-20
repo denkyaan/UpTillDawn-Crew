@@ -321,3 +321,25 @@ test('Original local OCR receives the language for a PDF and never returns a lat
   await rejected
  }
 })
+
+test('Original local spreadsheet briefing keeps rich text, cached calculations and tab order in both ordinary storage formats',async t=>{
+ const {calls}=browserFixture(t)
+ for(const [useSharedStrings,compression] of [[true,'DEFLATE'],[false,'STORE']]){
+  const book=new ExcelJS.Workbook()
+  const plan=book.addWorksheet('Avondplanning')
+  plan.addRow([])
+  plan.addRow([{richText:[{text:'Draai & '},{text:'controleer 🎧',font:{bold:true}}]},'Voor 18 uur'])
+  plan.addRow(['Crew tellen',{formula:'6+4',result:10},0])
+  const staff=book.addWorksheet('Ploeg')
+  staff.addRow(['Ô entrée', 'Répéter'])
+  const bytes=await book.xlsx.writeBuffer({useSharedStrings,zip:{compression}})
+  const name='crew_avondplanning.xlsx'
+  const result=await importBriefingLocally(new File([bytes],name,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'nl')
+  assert.deepEqual(result,{
+   title:'Draai & controleer 🎧 | Voor 18 uur',
+   instructions:'Draai & controleer 🎧 | Voor 18 uur\nCrew tellen | 10 | 0\nÔ entrée | Répéter',
+   images:[],
+  })
+ }
+ assert.deepEqual(calls,[],'normal workbook import stays offline and needs no camera or OCR')
+})

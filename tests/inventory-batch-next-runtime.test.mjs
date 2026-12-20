@@ -4,18 +4,19 @@ import {registerHooks} from 'node:module'
 import {inventoryBatchRowRequest} from '../lib/administration/inventory-batch-outcome.ts'
 
 const id=n=>`11111111-1111-4111-8111-${String(n).padStart(12,'0')}`
+const actionUrl=new URL('../lib/actions/admin-inventory-batch.ts',import.meta.url)
+const lib=new URL('../lib/',import.meta.url)
+const bridge=source=>({url:'data:text/javascript,'+encodeURIComponent(source),shortCircuit:true})
+const hooks=registerHooks({resolve(id,context,next){
+ if(context.parentURL!==actionUrl.href)return next(id,context)
+ if(id==='next/cache')return bridge('export const revalidatePath=path=>globalThis.__stock.refreshPath(path)')
+ if(id==='@/lib/administration/access')return bridge('export const administrationAccess=async()=>globalThis.__stock.access')
+ if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',lib).href,context)
+ return next(id,context)
+}})
+const {receiveAdminInventoryBatch:action}=await import(actionUrl.href).finally(()=>hooks.deregister())
+
 test('Next inventory action inspects the exact prior batch instead of booking again',async t=>{
- const actionUrl=new URL('../lib/actions/admin-inventory-batch.ts',import.meta.url)
- const lib=new URL('../lib/',import.meta.url)
- const bridge=source=>({url:'data:text/javascript,'+encodeURIComponent(source),shortCircuit:true})
- const hooks=registerHooks({resolve(id,context,next){
-  if(context.parentURL!==actionUrl.href)return next(id,context)
-  if(id==='next/cache')return bridge('export const revalidatePath=path=>globalThis.__stock.refreshPath(path)')
-  if(id==='@/lib/administration/access')return bridge('export const administrationAccess=async()=>globalThis.__stock.access')
-  if(id.startsWith('@/lib/'))return next(new URL(id.slice(6)+'.ts',lib).href,context)
-  return next(id,context)
- }})
- const {receiveAdminInventoryBatch:action}=await import(actionUrl.href).finally(()=>hooks.deregister())
  const [request,document,actor,line,item]=[1,2,3,4,5].map(id)
  const row={line,item,quantity:7}
  const fields=(check=false)=>{
@@ -104,5 +105,97 @@ test('Next inventory action inspects the exact prior batch instead of booking ag
   await new Promise(setImmediate)
   assert.equal(attempts,1)
   assert.equal(globalThis.__stock.refresh,2)
+ }finally{delete globalThis.__stock}
+})
+
+test('Original Administration stock batches validate each selected invoice line and never conflate checking with booking',async()=>{
+ const [request,document,actor,line,item,otherLine,otherItem]=[61,62,63,64,65,66,67].map(id)
+ const rows=[{line,item,quantity:1},{line:otherLine,item:otherItem,quantity:100000}]
+ const expected=[...rows].reverse().map(({line,item,quantity})=>({
+  request_id:inventoryBatchRowRequest(request,line,item),line_id:line,item_id:item,quantity,received_by:actor,
+ }))
+ const invoiceLines=rows.map(({line})=>({id:line,document_id:document}))
+ const ok=data=>({data,error:null})
+ const retained=[]
+ let proof,selected,write,refresh=0
+ const db={
+  async rpc(name,args){
+   assert.equal(name,'upt_admin_receive_inventory_batch')
+   assert.deepEqual(args,{p_request:request,p_document:document,p_rows:rows})
+   retained.push(['write'])
+   return write
+  },
+  from(table){
+   assert.ok(['admin_financial_lines','admin_inventory_receipts'].includes(table))
+   const invoice=table==='admin_financial_lines'
+   const q={
+    select(){return q},
+    eq(field,value){assert.deepEqual([field,value],invoice?['document_id',document]:['received_by',actor]);return q},
+    in(field,value){
+     assert.deepEqual([field,value],invoice?['id',rows.map(row=>row.line)]:['request_id',expected.map(row=>row.request_id).reverse()])
+     return q
+    },
+    retry(flag){assert.equal(flag,false);return q},
+    abortSignal(signal){assert.equal(signal.aborted,false);return q},
+    then(resolve,reject){
+     retained.push([table])
+     return Promise.resolve(invoice?selected:proof).then(resolve,reject)
+    },
+   }
+   return q
+  },
+ }
+ const form=(change={})=>{
+  const result=new FormData()
+  for(const [key,value] of Object.entries({request,document,rows:JSON.stringify(rows),confirm:'yes',...change}))if(value!==undefined)result.set(key,value)
+  return result
+ }
+ const result=(code,count=0)=>({ok:code===null,count,code})
+ globalThis.__stock={access:{ok:true,user:{id:actor,realIsAdmin:true,isOwner:false},db},refreshPath(path){
+  assert.equal(path,'/portals/administration/modules/inventory');refresh++
+ }}
+ try{
+  for(const patch of [
+   {intent:'post'},{confirm:'0'},{document:'not selected'},{request:''},{rows:'[]'},{rows:'{}'},
+   {rows:JSON.stringify(Array.from({length:51},(_,index)=>({...rows[0],line:id(200+index)})))},
+   ...[null,[],{...rows[0],line:null},{...rows[0],item:'missing item'},
+    {...rows[0],quantity:'2'},{...rows[0],quantity:0},{...rows[0],quantity:1.75},{...rows[0],quantity:100001},
+   ].map(row=>({rows:JSON.stringify([row])})),
+   {rows:JSON.stringify([rows[0],{...rows[1],line:rows[0].line}])},
+  ]){
+   assert.deepEqual(await action({},form(patch)),result('invalid'))
+   assert.deepEqual(retained,[])
+  }
+
+  for(const [reply,want] of [
+   [ok(2),result(null,2)],[ok(1),result('unknown')],[ok('2'),result('unknown')],
+   [{data:null,error:{code:'23514'}},result('rejected')],[{data:null,error:{code:'PGRST000'}},result('unknown')],
+  ]){
+   write=reply
+   retained.length=0
+   assert.deepEqual(await action({},form()),want)
+   assert.deepEqual(retained,[['write']])
+  }
+  assert.equal(refresh,1)
+
+  for(const [invoice,receipts,want] of [
+   [ok(invoiceLines),ok(expected),result(null,2)],
+   [ok(invoiceLines),ok([]),result('not_found')],
+   [ok(invoiceLines),ok(expected.slice(0,1)),result('unknown')],
+   [ok(invoiceLines),ok([...expected,{...expected[0]}]),result('unknown')],
+   [ok(invoiceLines),ok([{...expected[0],item_id:item},expected[1]]),result('unknown')],
+   [ok([invoiceLines[0],{...invoiceLines[1],document_id:otherLine}]),ok(expected),result('unknown')],
+   [ok([invoiceLines[0],invoiceLines[0]]),ok(expected),result('unknown')],
+   [ok(null),ok(expected),result('unknown')],
+   [ok(invoiceLines),ok('pending'),result('unknown')],
+   [{data:null,error:{code:'PGRST000'}},ok(expected),result('unknown')],
+  ]){
+   selected=invoice
+   proof=receipts
+   retained.length=0
+   assert.deepEqual(await action({},form({intent:'check',confirm:undefined})),want)
+   assert.deepEqual(retained,[['admin_financial_lines'],['admin_inventory_receipts']])
+  }
+  assert.equal(refresh,1)
  }finally{delete globalThis.__stock}
 })
