@@ -10,13 +10,23 @@ import {getArtistSigningDispatchPreflight} from "@/lib/administration/contract-s
 export const dynamic="force-dynamic"
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const signingStates=new Set(["draft","sent","completed","rejected","cancelled"])
+const signingStates=["draft","sent","completed","rejected","cancelled"] as const
+type SigningState=(typeof signingStates)[number]
+const signingStatusLabels={
+ nl:{draft:"Concept",sent:"Verzonden",completed:"Voltooid",rejected:"Geweigerd",cancelled:"Geannuleerd"},
+ fr:{draft:"Brouillon",sent:"Envoyé",completed:"Terminé",rejected:"Refusé",cancelled:"Annulé"},
+ en:{draft:"Draft",sent:"Sent",completed:"Completed",rejected:"Rejected",cancelled:"Cancelled"},
+ de:{draft:"Entwurf",sent:"Gesendet",completed:"Abgeschlossen",rejected:"Abgelehnt",cancelled:"Storniert"},
+} satisfies Record<string,Record<SigningState,string>>
+function isSigningState(value:unknown):value is SigningState{
+ return signingStates.some(state=>state===value)
+}
 const signingReasons=new Set(["approval_missing","signing_request_missing","envelope_missing",
  "not_draft","dispatch_disabled","archive_verification_required"])
 function verifiedPreflight(value:unknown){
  if(!value||typeof value!=="object"||Array.isArray(value))return null
  const {ready,status,reasons}=value as Record<string,unknown>
- if(ready!==false||(status!==null&&(typeof status!=="string"||!signingStates.has(status)))||
+ if(ready!==false||(status!==null&&!isSigningState(status))||
   !Array.isArray(reasons)||reasons.length>signingReasons.size||!reasons.includes("archive_verification_required")||
   new Set(reasons).size!==reasons.length||reasons.some(reason=>!signingReasons.has(reason)))return null
  return {status,reasons:reasons as string[]}
@@ -49,8 +59,8 @@ export default async function SigningPreflightPage({params}:{
   en:{unavailable:"Could not check the signing status. Nothing was sent.",retry:"Try again",heading:"Pre-signing checks",back:"Back to agreement",blocked:"Sending is still blocked.",state:"Signing status",missing:"No status yet",reasons:"Outstanding checks",approval_missing:"Internal approval missing",signing_request_missing:"Signing request missing",envelope_missing:"Documenso document missing",not_draft:"Contract is no longer a draft",dispatch_disabled:"Sending is not enabled yet",archive_verification_required:"Approved PDF and archive evidence still need verification"},
   de:{unavailable:"Der Signaturstatus konnte nicht geprüft werden. Es wurde nichts gesendet.",retry:"Erneut versuchen",heading:"Prüfung vor Unterzeichnung",back:"Zurück zum Vertrag",blocked:"Der Versand bleibt gesperrt.",state:"Signaturstatus",missing:"Noch kein Status",reasons:"Offene Prüfungen",approval_missing:"Interne Genehmigung fehlt",signing_request_missing:"Signaturanfrage fehlt",envelope_missing:"Documenso-Dokument fehlt",not_draft:"Vertrag ist kein Entwurf mehr",dispatch_disabled:"Versand ist noch nicht aktiviert",archive_verification_required:"Genehmigte PDF und Archivnachweis müssen noch geprüft werden"}
  } as const)[locale]
- const result=scopeUnavailable?null:verifiedPreflight(await withRequestDeadline(12_000,()=>
-  getArtistSigningDispatchPreflight({bookingId:id,agreementVersionId:versionId})).catch(()=>null))
+ const result=scopeUnavailable?null:verifiedPreflight(await withRequestDeadline(12_000,signal=>
+  getArtistSigningDispatchPreflight({bookingId:id,agreementVersionId:versionId},signal)).catch(()=>null))
  const agreementPath="/portals/administration/modules/artists/"+id+"/agreement"
  const retryPath=adminEvent?eventArtistWorkspacePath(adminEvent,{view:"signing",bookingId:id,versionId}):
   agreementPath+"/signing-check/"+versionId
@@ -61,7 +71,7 @@ export default async function SigningPreflightPage({params}:{
    <p>{words.unavailable}</p><a href={retryPath} className="text-violet-400">{words.retry}</a>
   </div>:<>
   <p role="status" className="rounded-xl border p-4">{words.blocked}</p>
-  <p>{words.state}: {result.status??words.missing}</p>
+  <p>{words.state}: {result.status===null?words.missing:signingStatusLabels[locale][result.status]}</p>
   <section className="rounded-xl border p-4"><h2 className="font-semibold">{words.reasons}</h2>
    <ul className="mt-2 list-inside list-disc space-y-2">{result.reasons.map(reason=><li key={reason}>{words[reason as keyof typeof words]??reason}</li>)}</ul>
   </section></>}

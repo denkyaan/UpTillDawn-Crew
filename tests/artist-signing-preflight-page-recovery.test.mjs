@@ -37,7 +37,7 @@ function fixture({locale='en',scoped=true,user={approved:true,realIsAdmin:true},
     async maybeSingle(){return booking(signal)}}
    return q
   }})},
-  '@/lib/administration/contract-signing-operator-preflight':{getArtistSigningDispatchPreflight:async input=>{calls.push(input);return preflight(input)}}
+  '@/lib/administration/contract-signing-operator-preflight':{getArtistSigningDispatchPreflight:async (input,signal)=>{calls.push(input);return preflight(input,signal)}}
  }
  new Function('exports','require',js)(exports,name=>Object.hasOwn(stubs,name)?stubs[name]:require(name))
  return {
@@ -97,9 +97,11 @@ test('incomplete signing replies preserve the local retry instead of crashing or
 })
 
 test('a pending signing lookup finishes with the same-route retry',async()=>{
- const page=fixture({preflight:()=>new Promise(()=>{})})
+ let signal
+ const page=fixture({preflight:(_,activeSignal)=>{signal=activeSignal;return new Promise(()=>{})}})
  const html=await page.render()
  assert.match(html,/role="alert"/)
  assert.ok(html.includes('href="'+escaped(signing)+'"'))
+ assert.equal(signal.aborted,true)
  assert.deepEqual(page.calls.at(-1),{bookingId:id,agreementVersionId:versionId})
 })
