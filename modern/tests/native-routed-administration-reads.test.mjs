@@ -476,3 +476,31 @@ test('Main finance CSV does not query any financial rows without confirmed deleg
  assert.equal(r.headers.get('content-disposition'),null)
  assert.deepEqual(calls.map(x=>x.object),['upt_current_session_context','upt_my_portal_assignments'])
 })
+
+for(const [scenario,status] of [['correct',200],['different document',503],['missing original',422],['other buyer',422],['draft original',422]]){
+ test('Peppol credit note binds its exact source invoice: '+scenario,async t=>{
+  const original=key(65),buyer=key(11)
+  const creditNote={...peppolInvoice,kind:'credit_note',document_number:'FIX-CREDIT-01',
+   due_date:null,original_invoice_id:original,counterparty_id:buyer}
+  const source={...peppolInvoice,id:scenario==='different document'?key(66):original,
+   status:scenario==='draft original'?'draft':'issued',
+   document_number:'FIX-ORIGINAL-01',counterparty_id:scenario==='other buyer'?key(67):buyer}
+  const calls=readFixture(t,{rows:{...peppolRows,admin_financial_documents:[creditNote]},gate(object,_signal,url){
+   if(object==='admin_financial_documents'&&url.searchParams.get('id')==='eq.'+original){
+    assert.match(url.searchParams.get('select'),/^id,kind,status/)
+    return Response.json(scenario==='missing original'?[]:[source])
+   }
+  }})
+  const result=await downloadPeppol()
+  privateResponse(result)
+  assert.equal(result.status,status)
+  if(status===200){
+   const xml=await result.text()
+   assert.match(xml,/<CreditNote /)
+   assert.match(xml,/<cac:InvoiceDocumentReference><cbc:ID>FIX-ORIGINAL-01<\/cbc:ID>/)
+   assert.doesNotMatch(xml,/<cbc:DueDate>/)
+  }else if(status===503)await assertFailure(result,503,'unavailable')
+  else assert.ok((await result.json()).issues.some(issue=>issue.path==='document.original_invoice'))
+  assert.deepEqual(calls.filter(call=>call.object==='admin_financial_documents').map(call=>call.url.searchParams.get('id')),['eq.'+invoice,'eq.'+original])
+ })
+}

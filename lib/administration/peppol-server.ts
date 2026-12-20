@@ -17,12 +17,13 @@ export async function loadPeppolPreparation(db:SupabaseClient,id:string,signal:A
   db.from('admin_billing_profile').select('*').eq('singleton',true).retry(false).abortSignal(signal).maybeSingle(),
   doc.counterparty_id?db.from('admin_counterparties').select('*').eq('id',doc.counterparty_id).retry(false).abortSignal(signal).maybeSingle():Promise.resolve({data:null,error:null}),
   db.from('admin_financial_lines').select('id,description,quantity,unit_price,vat_rate,unit_code,vat_category,vat_exemption_reason',{count:'exact'}).eq('document_id',id).order('created_at').order('id').limit(peppolRowLimit).retry(false).abortSignal(signal),
-  doc.original_invoice_id?db.from('admin_financial_documents').select('kind,status,document_number,issue_date,currency,counterparty_id').eq('id',doc.original_invoice_id).retry(false).abortSignal(signal).maybeSingle():Promise.resolve({data:null,error:null}),
+  doc.original_invoice_id?db.from('admin_financial_documents').select('id,kind,status,document_number,issue_date,currency,counterparty_id').eq('id',doc.original_invoice_id).retry(false).abortSignal(signal).maybeSingle():Promise.resolve({data:null,error:null}),
   db.from('admin_financial_payments').select('amount',{count:'exact'}).eq('document_id',id).order('id').limit(peppolRowLimit).retry(false).abortSignal(signal),
  ])
  signal.throwIfAborted()
  if(profile.error||customer.error||original.error||!completePeppolRows(lineResult)||!completePeppolRows(payments)||
-  !confirmedPeppolPartyFields(profile.data,billingFields)||!confirmedPeppolPartyFields(customer.data,billingFields))return {error:'unavailable' as const}
+  !confirmedPeppolPartyFields(profile.data,billingFields)||!confirmedPeppolPartyFields(customer.data,billingFields)||
+  original.data!==null&&original.data?.id!==doc.original_invoice_id)return {error:'unavailable' as const}
  const prepared=preparePeppol({document:doc as PeppolDocument,seller:billingParty(profile.data),buyer:billingParty(customer.data),lines:lineResult.data as PeppolLine[],payments:payments.data.map(row=>row.amount),original:original.data,counterparty_id:doc.counterparty_id,profileApproved:Boolean(profile.data?.approved_by&&profile.data?.approved_at)})
  return {error:null,document:{id:doc.id,number:doc.document_number,kind:doc.kind,status:doc.status},...prepared}
 }

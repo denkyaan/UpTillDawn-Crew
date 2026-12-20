@@ -31,17 +31,17 @@ const seed={
  admin_financial_lines:invoice.lines,
  admin_financial_payments:[],
 }
-async function invoke(runtime,{download=false,records={},denied,requested=id,body,headers={},broken=false,controller,hold,loadStarted,signals=[]}={}){
+async function invoke(runtime,{download=false,records={},denied,requested=id,body,headers={},broken=false,controller,hold,loadStarted,signals=[],creditSource}={}){
  const calls=[]
  const db={from(table){
   calls.push(table)
   const data={...seed,...records}[table]
-  let signal
+  let signal,selectedId
   const pause=()=>{if(hold?.table===table){loadStarted?.resolve();return hold.late.promise}}
-  const query={select:()=>query,eq:()=>query,order:()=>query,limit:()=>query,
+  const query={select:()=>query,eq(name,value){if(name==='id')selectedId=value;return query},order:()=>query,limit:()=>query,
    retry(enabled){assert.equal(enabled,false);return query},
    abortSignal(value){signal=value;signals.push(value);return query},
-   async maybeSingle(){assert.ok(signal instanceof AbortSignal);if(broken)throw Error('private fixture error');await pause();return {data:data?.[0]??null,error:null}},
+   async maybeSingle(){assert.ok(signal instanceof AbortSignal);if(broken)throw Error('private fixture error');await pause();return {data:table==='admin_financial_documents'&&creditSource&&selectedId===creditSource.requested?creditSource.reply:data?.[0]??null,error:null}},
    then(resolve,reject){assert.ok(signal instanceof AbortSignal);return Promise.resolve(pause()).then(()=>({data,count:data.length,error:null})).then(resolve,reject)}}
   return query
  }}
@@ -149,6 +149,27 @@ test('both Peppol runtimes stop instead of turning malformed party fields into i
    assert.equal(r.headers.get('content-disposition'),null)
    assert.equal(r.headers.get('cache-control'),'private, no-store')
    assert.equal((await r.json()).error,'unavailable')
+  }
+ }
+})
+
+test('both runtimes require the referenced invoice before a credit note can yield XML',async()=>{
+ const linked='33333333-3333-4333-8333-333333333333'
+ const creditNote={...seed.admin_financial_documents[0],kind:'credit_note',
+  document_number:'FIX-CREDIT-02',due_date:null,original_invoice_id:linked}
+ const original={...seed.admin_financial_documents[0],id:linked,document_number:'FIX-INVOICE-02'}
+ for(const runtime of ['Next','Main'])for(const [reply,status] of [
+  [original,200],[{...original,id:other},503],[null,422],[{...original,counterparty_id:id},422],
+ ]){
+  const {r,calls}=await invoke(runtime,{download:true,records:{admin_financial_documents:[creditNote]},creditSource:{requested:linked,reply}})
+  assert.equal(r.status,status,runtime)
+  assert.equal(calls.filter(table=>table==='admin_financial_documents').length,2)
+  if(status===200)assert.match(await r.text(),/<cac:InvoiceDocumentReference><cbc:ID>FIX-INVOICE-02<\/cbc:ID>/)
+  else{
+   assert.equal(r.headers.get('content-disposition'),null)
+   const result=await r.json()
+   if(status===503)assert.equal(result.error,'unavailable')
+   else assert.ok(result.issues.some(issue=>issue.path==='document.original_invoice'))
   }
  }
 })
