@@ -1059,3 +1059,44 @@ test('terms rejection stays definitive for a stale revision or signed refusal an
   assert.equal(f.seen.length,1)
  }
 })
+
+test('native approval tells the reviewer when the version lookup was unavailable and safely accepts an explicit fresh retry',async()=>{
+ for(const lookup of [
+  ()=>response(null,{code:'PGRST000'}),
+  ()=>({data:{id:version,created_by:creator,approved_at:null}}),
+  ()=>{throw Error('Temporary agreement version read interruption')},
+ ]){
+  const unavailable=fixture([{...selectedVersion,resolve:lookup}])
+  await execute('Main','approveAgreement',unavailable,form(),null,true)
+  assert.equal(unavailable.queries(),1)
+  assert.deepEqual(unavailable.seen,[],'no version write starts without an acknowledged preflight')
+  const recovered=fixture([selectedVersion,row(versions,{id:version},[['id',version],['booking_id',booking]])])
+  await execute('Main','approveAgreement',recovered,form(),redirect)
+  assert.equal(recovered.queries(),2)
+  assert.equal(recovered.seen.length,1)
+  assert.deepEqual(recovered.seen[0].slice(0,2),['update',versions])
+  assert.equal(recovered.seen[0][2].approved_by,reviewer)
+  assert.ok(Number.isFinite(Date.parse(recovered.seen[0][2].approved_at)))
+ }
+})
+
+test('native approval keeps definitive version/author restrictions separate from a concurrent approval or lost write response',async()=>{
+ for(const value of [
+  null,{id:other,created_by:creator,approved_at:null},{id:version,created_by:null,approved_at:null},
+  {id:version,created_by:reviewer,approved_at:null},{id:version,created_by:creator,approved_at:date},
+ ]){
+  const blocked=fixture([row(versions,value,selectedVersion.filters)])
+  await execute('Main','approveAgreement',blocked)
+  assert.deepEqual(blocked.seen,[])
+  assert.equal(blocked.queries(),1)
+ }
+ for(const [reply,unavailable] of [
+  [response(null),false],[response(null,{code:'23514'}),false],
+  [response({id:other}),true],[{data:{id:version}},true],
+ ]){
+  const attempted=fixture([selectedVersion,{...row(versions,null,[['id',version],['booking_id',booking]]),resolve:()=>reply}])
+  await execute('Main','approveAgreement',attempted,form(),null,unavailable)
+  assert.equal(attempted.seen.length,1)
+  assert.equal(attempted.queries(),2)
+ }
+})

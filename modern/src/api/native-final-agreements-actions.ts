@@ -138,11 +138,13 @@ async function finalAgreementsAction(
    await administration(client,actor,true,signal)
    signal?.throwIfAborted()
    const booking=uuid(artistAgreementField(fd,"id")),version=uuid(artistAgreementField(fd,"version_id"))
-   const {data,error}=await client.from("admin_artist_agreement_versions")
+   const observed=await Promise.resolve().then(()=>client.from("admin_artist_agreement_versions")
     .select("id,created_by,approved_at").eq("id",version)
-    .eq("booking_id",booking).retry(false).abortSignal(signal).maybeSingle()
+    .eq("booking_id",booking).retry(false).abortSignal(signal).maybeSingle()).catch(()=>null)
    signal.throwIfAborted()
-   if(error||data?.id!==version||!data.created_by||data.approved_at||data.created_by===actor.id)
+   if(observed?.error!==null)return failure(503,"agreement_approval_unavailable")
+   const {data}=observed
+   if(data?.id!==version||!data.created_by||data.approved_at||data.created_by===actor.id)
     throw Error("Separate reviewer required")
    return async()=>{
     const r=await withRequestDeadline(7000,writeSignal=>client.from("admin_artist_agreement_versions")

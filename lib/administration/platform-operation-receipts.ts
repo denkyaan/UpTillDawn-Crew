@@ -49,6 +49,8 @@ export function platformOperationFailure(request:Request,error:PlatformOperation
   {status:error.kind==='unknown'?409:422,headers:{'Cache-Control':'private, no-store'}})
 }
 const identifier=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const confirmedIdentifier=(value:unknown):value is string=>
+ typeof value==='string'&&identifier.test(value)&&value!=='00000000-0000-0000-0000-000000000000'
 // A workplace belongs to one event. Use its confirmed event, never an
 // unscoped article if the event selector was intentionally left empty.
 export async function knowledgeArticleEvent(
@@ -61,8 +63,8 @@ export async function knowledgeArticleEvent(
  try{result=await withRequestDeadline(3500,deadline=>read(workplace,deadline),signal)}
  catch{throw new PlatformOperationFailure('rejected',true)}
  const row=result?.data as {id?:unknown;event_id?:unknown}|null
- if(result?.error!==null||typeof row?.id!=='string'||row.id.toLowerCase()!==workplace.toLowerCase()||
-  typeof row.event_id!=='string'||!identifier.test(row.event_id)||(event&&event.toLowerCase()!==row.event_id.toLowerCase()))
+ if(result?.error!==null||!confirmedIdentifier(row?.id)||row.id.toLowerCase()!==workplace.toLowerCase()||
+  !confirmedIdentifier(row.event_id)||(event&&event.toLowerCase()!==row.event_id.toLowerCase()))
   throw new PlatformOperationFailure('rejected',true)
  return row.event_id
 }
@@ -72,7 +74,7 @@ const nonNegativeSafeInteger=(value:unknown):value is number=>
  typeof value==='number'&&Number.isSafeInteger(value)&&value>=0
 
 function validReport(data:unknown,event:unknown){
- if(typeof event!=='string'||!identifier.test(event)||!data||typeof data!=='object'||Array.isArray(data))return false
+ if(!confirmedIdentifier(event)||!data||typeof data!=='object'||Array.isArray(data))return false
  const snapshot=data as Record<string,unknown>
  if(snapshot.eventId!==event||!postgresJsonTimestamp(snapshot.generatedAt)||snapshot.costEstimateOnly!==true||
   !reportCounts.every(key=>nonNegativeCount(snapshot[key])))return false
@@ -88,7 +90,7 @@ function valid(options:string,data:unknown,event:unknown){
   case 'upt_snapshot_platform_configuration':
   case 'upt_capture_event_template':
   case 'upt_apply_event_template':
-  case 'upt_apply_planning_recommendation':return typeof data==='string'&&identifier.test(data)
+  case 'upt_apply_planning_recommendation':return confirmedIdentifier(data)
   case 'upt_dismiss_planning_recommendation':
   case 'upt_set_feature_rollout':
   case 'upt_restore_platform_configuration':
@@ -137,6 +139,7 @@ export async function confirmPlatformInsert(
 export async function confirmPlatformRow(
  id:string,write:(id:string,signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,parent?:AbortSignal,
 ){
+ if(!confirmedIdentifier(id))throw new PlatformOperationFailure('rejected',true)
  let result:Result
  try{result=await withRequestDeadline(timeout,signal=>write(id,signal),parent)}
  catch{throw new PlatformOperationFailure('unknown')}

@@ -48,13 +48,13 @@ async function operationAccess(db:MegaDb,a:AuthContext,which:"promotion"|"admini
  if(hasAdminRole(a)){
   const {data,error}=await platformRpcOnce(db,"upt_is_admin",{uid:a.id},signal)
   signal.throwIfAborted()
-  if(error||typeof data!=="boolean")throw Error("Admin permission unavailable")
+  if(error!==null||typeof data!=="boolean")throw Error("Admin permission unavailable")
   if(data)return true
  }
  if(which==="admin")return false
  const {data,error}=await platformRpcOnce(db,"upt_my_portal_assignments",{},signal)
  signal.throwIfAborted()
- if(error||!Array.isArray(data)||(which==="promotion"&&!data.every(isPortalAssignment)))throw Error("Portal access unavailable")
+ if(error!==null||!Array.isArray(data)||!data.every(isPortalAssignment))throw Error("Portal access unavailable")
  const role=which==="promotion"?"promoter":"administrative_staff"
  return data.some(r=>r?.portal===which&&(r.role===role||r.role==="admin")&&r.approved===true&&r.revoked_at===null)
 }

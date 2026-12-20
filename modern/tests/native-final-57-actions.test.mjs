@@ -932,3 +932,38 @@ for(const pause of ["create","details","verification"])test("leaving a manual Dr
  assert.equal(f.calls.some(([kind])=>kind==="delete"||kind==="read"),false)
  if(pause==="create")assert.equal(f.calls.some(([,name])=>name==="upt_set_driver_task_details"),false)
 })
+
+test('office roster editing distinguishes a temporarily unreadable assignment list from a confirmed empty list',async()=>{
+ const selected='app/(app)/portals/administration/rosters/page.tsx#shiftAction'
+ const active={portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}
+ const expired={...active,revoked_at:'2026-12-19T10:00:00Z'}
+ for(const [role,adminReceipt,assignments,status] of [
+  ['staff',null,{data:[active]},503],
+  ['staff',null,{data:[active,null],error:null},503],
+  ['staff',null,{data:[{...active,approved:null}],error:null},503],
+  ['staff',null,{data:[active],error:{code:'503'}},503],
+  ['staff',null,{data:[],error:null},422],
+  ['staff',null,{data:[expired],error:null},422],
+  ['staff',null,{data:[active],error:null},200],
+  ['admin',{data:true},null,503],
+  ['admin',{data:'yes',error:null},null,503],
+  ['admin',{data:false,error:null},{data:[active],error:null},200],
+  ['admin',{data:true,error:null},null,200],
+ ]){
+  const f=fixture({role}),prior=f.db.rpc,checked=[]
+  const db={...f.db,rpc(name,args){
+   if(name==='upt_is_admin'||name==='upt_my_portal_assignments'){
+    checked.push(name)
+    return Promise.resolve(name==='upt_is_admin'?adminReceipt:assignments)
+   }
+   return prior(name,args)
+  }}
+  const response=await finalOperationsActionResponse(post(selected,{id:subject,shift:event,action:'target'}),db,selected)
+  assert.equal(response.status,status,JSON.stringify([role,adminReceipt,assignments]))
+  assert.equal((await response.json()).refresh,status===200?true:undefined)
+  assert.deepEqual(checked,role==='staff'?['upt_my_portal_assignments']:adminReceipt?.data===false?
+   ['upt_is_admin','upt_my_portal_assignments']:['upt_is_admin'])
+  assert.deepEqual(f.calls.filter(([,name])=>name==='upt_admin_roster_target'),
+   status===200?[['rpc','upt_admin_roster_target',{p_id:subject,p_shift:event}]]:[])
+ }
+})
