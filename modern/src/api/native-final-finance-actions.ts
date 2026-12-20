@@ -1,4 +1,4 @@
-import {readFinanceDraftLinks} from "../../../lib/administration/finance-draft-links.ts"
+import {financeDueDate,financePaymentTerms,isFinanceCalendarDate,readFinanceDraftLinks} from "../../../lib/administration/finance-draft-links.ts"
 import {confirmFinanceDraftAttempt,financeDraftAttemptField,validFinanceDraftAttempt} from '../../../lib/administration/finance-draft-attempt.ts'
 import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {financePaymentReceipt,confirmFinancePayment,financePaymentReceiptFields} from "../../../lib/administration/finance-payment-receipt.ts"
@@ -34,8 +34,7 @@ const str=(fd:FormData,key:string)=>String(fd.get(key)??"").trim()
 const chk=(r:{error?:unknown})=>{if(r.error)throw Error("Finance database rejected operation")}
 const decimal=/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/
 const email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const isDate=(value:string)=>!value||/^\d{4}-\d{2}-\d{2}$/.test(value)&&
- Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value
+const isDate=(value:string)=>!value||isFinanceCalendarDate(value)
 async function access(db:MegaDb,a:AuthContext,adminOnly=false){
  if((!a.approved||a.account_blocked)&&!a.is_owner)throw Error("Account disabled")
  if(a.is_owner)return
@@ -76,12 +75,6 @@ function todayBelgium(){
  return new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Brussels",
   year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date())
 }
-function datesWithTerms(issue:string,terms:number){
- if(!Number.isSafeInteger(terms)||terms<0||terms>365)throw Error("Invalid terms")
- const due=new Date(issue+"T12:00:00Z")
- due.setUTCDate(due.getUTCDate()+terms)
- return due.toISOString().slice(0,10)
-}
 function line(fd:FormData){
  const values=parseInvoiceLineForm(fd)
  if(!values)throw Error("Invalid invoice line")
@@ -107,8 +100,7 @@ function counterpartyFields(fd:FormData){
  const country=str(fd,"country_code").toUpperCase()
  const iban=str(fd,"iban").replace(/\s+/g,"").toUpperCase()
  const bic=str(fd,"bic").replace(/\s+/g,"").toUpperCase()
- const termValue=str(fd,"payment_terms_days")
- const terms=termValue===""?null:Number(termValue)
+ const terms=financePaymentTerms(fd)
  const vat=str(fd,"vat_number"),enterprise=str(fd,"enterprise_number"),peppol=str(fd,"peppol_endpoint")
  if(!name||name.length>200||!["customer","supplier","both"].includes(kind)||
   emailValue.length>320||emailValue&&!email.test(emailValue)||
@@ -116,7 +108,7 @@ function counterpartyFields(fd:FormData){
   country&&!/^[A-Z]{2}$/.test(country)||
   iban&&!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)||
   bic&&!/^[A-Z0-9]{8}(?:[A-Z0-9]{3})?$/.test(bic)||
-  terms!==null&&(!Number.isInteger(terms)||terms<0||terms>365)||
+  terms===undefined||
   vat.length>32||enterprise.length>32||peppol.length>200||
   /[\u0000-\u001f]/.test(peppol))throw Error("Invalid finance contact")
  return {
@@ -193,7 +185,8 @@ export async function finalFinanceResponse(
     if(links.status==="invalid")return invalid()
     if(links.status!=="ready")return attempt===null?redirect(location+"?draftUnconfirmed=1"):done("unconfirmed",false)
     const due=links.terms!==null&&!dueRaw&&issue&&["sales_invoice","purchase_invoice"].includes(kind)?
-     datesWithTerms(issue,links.terms):dueRaw
+     financeDueDate(issue,links.terms):dueRaw
+    if(due===null)return invalid()
     const id=attempt??crypto.randomUUID()
     const payload={
      id,kind,document_number:str(fd,"document_number").slice(0,100)||null,
@@ -242,10 +235,11 @@ export async function finalFinanceResponse(
     const useTerms=fd.get("use_payment_terms")==="on"
     if(useTerms&&(!partyId||!existing.issue_date||
       !["sales_invoice","purchase_invoice"].includes(existing.kind)))return error()
-    if(useTerms&&!isDate(existing.issue_date))return error()
+    if(useTerms&&!isFinanceCalendarDate(existing.issue_date))return error()
     const p=partyId?await party(client,uuid(partyId),existing.kind,req.signal):null
     if(useTerms&&!p)throw Error('Counterparty required for payment terms')
-    const due=useTerms?datesWithTerms(existing.issue_date,p!.payment_terms_days):undefined
+    const due=useTerms?financeDueDate(existing.issue_date,p!.payment_terms_days):undefined
+    if(due===null)return error()
     req.signal.throwIfAborted()
     return draftWriteResult(await confirmFinanceWrite(doc,()=>client.from("admin_financial_documents")
      .update({counterparty_id:partyId?uuid(partyId):null,...(useTerms?{due_date:due}:{} )})
@@ -261,7 +255,9 @@ export async function finalFinanceResponse(
      if(!["sales_invoice","purchase_invoice"].includes(existing.kind)||
        !existing.counterparty_id)return error()
      const p=await party(client,uuid(existing.counterparty_id),existing.kind,req.signal)
-     due=datesWithTerms(issue,p.payment_terms_days)
+     const calculated=financeDueDate(issue,p.payment_terms_days)
+     if(calculated===null)return error()
+     due=calculated
     }
     req.signal.throwIfAborted()
     return draftWriteResult(await confirmFinanceWrite(doc,()=>client.from("admin_financial_documents")

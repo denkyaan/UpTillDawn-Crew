@@ -1,3 +1,4 @@
+import {isFinanceCalendarDate} from '../lib/administration/finance-draft-links.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -30,9 +31,7 @@ test('payroll rejects pending, duplicate and inconsistent time records',()=>{
 })
 test('actual finance input regexes accept valid dates, spaced IBANs and agency emails',()=>{
  const finance=readFileSync('app/(app)/portals/administration/finance/page.tsx','utf8')
- const dateSource=finance.match(/const datePattern=(\/.*?\/)/)[1]
- const datePattern=Function('return '+dateSource)()
- assert.ok(datePattern.test('2026-10-30'));assert.ok(!datePattern.test('wrong'))
+ assert.ok(isFinanceCalendarDate('2026-10-30'));assert.ok(!isFinanceCalendarDate('wrong'))
  const emailSource=finance.match(/email&&!\/(.*?)\/\.test\(email\)/)[1]
  const emailPattern=new RegExp(emailSource)
  assert.ok(emailPattern.test('sales@artist.agency'));assert.ok(!emailPattern.test('wrong email'))

@@ -8,6 +8,30 @@ type LinkResult={status:'ready';terms:number|null}|{status:'invalid'|'unavailabl
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
+/** Empty terms leave the invoice due date unset; zero means payable today. */
+export function financePaymentTerms(form:FormData):number|null|undefined{
+ const fields=form.getAll('payment_terms_days')
+ if(fields.length===0)return null
+ if(fields.length!==1||typeof fields[0]!=='string')return undefined
+ const text=fields[0].trim()
+ if(!text)return null
+ return /^\d{1,3}$/.test(text)&&Number(text)<=365?Number(text):undefined
+}
+
+/** Dates must fit the invoice format and the database calendar. */
+export function isFinanceCalendarDate(value:unknown):value is string{
+ return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!value.startsWith('0000-')&&
+  Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value
+}
+
+/** Use UTC calendar days, and never write an expanded ISO year into an invoice. */
+export function financeDueDate(issue:unknown,terms:unknown):string|null{
+ if(!isFinanceCalendarDate(issue)||typeof terms!=='number'||!Number.isInteger(terms)||terms<0||terms>365)return null
+ const due=new Date(issue+'T12:00:00Z')
+ due.setUTCDate(due.getUTCDate()+terms)
+ return due.getUTCFullYear()>9999?null:due.toISOString().slice(0,10)
+}
+
 /** All selected links must be confirmed before a draft can be written. */
 export async function readFinanceDraftLinks(
  {kind,eventId,partyId,originalId}:Links,

@@ -11,5 +11,5 @@ test('invoice draft uses counterparty terms only when due date is empty',()=>{
  assert.match(action,/\['sales_invoice','purchase_invoice'\]\.includes\(kind\)/)
  assert.match(action,/readFinanceDraftLinks\(/)
  assert.match(links,/Number\.isInteger\(terms\)&&terms>=0&&terms<=365/)
- assert.match(action,/due\.setUTCDate\(due\.getUTCDate\(\)\+links\.terms\)/)
+ assert.match(action,/financeDueDate\(issueDate,links\.terms\)/)
 })

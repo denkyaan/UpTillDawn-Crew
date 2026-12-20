@@ -678,3 +678,54 @@ test('finance keeps invalid and unreadable attachments in their own workspace wi
   }finally{delete globalThis.__financeContactFixture}
  }
 })
+
+test('original Finance uses decimal-only integer payment terms and never writes an ambiguous value',async()=>{
+ for(const operation of ['createCounterparty','updateCounterparty'])for(const [raw,expected] of [
+  ['  ',null],['0',0],['30',30],['365',365],['366',undefined],
+  ['1e2',undefined],['0x10',undefined],['1.0',undefined],['+30',undefined],
+  ['-1',undefined], [new File(['30'],'term.txt'),undefined], [['30','60'],undefined],
+ ]){
+  const writes=[]
+  const q={insert(value){writes.push(value);return q},update(value){writes.push(value);return q},
+   eq(){return q},select(){return q},
+   then(resolve,reject){return Promise.resolve({data:[{id:writes[0].id??party}],error:null}).then(resolve,reject)},
+  }
+  globalThis.__financeContactFixture={from(table){assert.equal(table,'admin_counterparties');return q}}
+  try{
+   const fd=new FormData()
+   for(const [name,value] of Object.entries({admin_finance_workspace:'office',counterparty_id:party,name:'Fictieve leverancier',kind:'supplier'}))
+    fd.set(name,value)
+   for(const value of Array.isArray(raw)?raw:[raw])fd.append('payment_terms_days',value)
+   await assert.rejects(handlers[operation](fd),{location:office+(expected===undefined?'?error=1':'')})
+   assert.deepEqual(writes.map(row=>row.payment_terms_days),expected===undefined?[]:[expected])
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})
+
+test('original invoice actions do not write year zero or a due date outside the invoice calendar',async()=>{
+ for(const operation of ['createDraft','updateInvoiceDates','updateDraftCounterparty'])
+ for(const [issue,terms,due] of [
+  ['0000-01-01',0,null],['2029-02-29',10,null],['9999-12-31',1,null],
+  ['9999-12-31',0,'9999-12-31'],['2028-02-28',2,'2028-03-01'],
+ ]){
+  const writes=[]
+  globalThis.__financeContactFixture={from(table){
+   let payload
+   const q={eq:()=>q,select:()=>q,retry:()=>q,abortSignal:()=>q,
+    update(value){payload=value;return q},insert(value){payload=value;return q},
+    async maybeSingle(){return {data:table==='admin_counterparties'
+     ?{id:party,kind:'customer',payment_terms_days:terms}
+     :{id:other,status:'draft',kind:'sales_invoice',counterparty_id:party,issue_date:issue},error:null}},
+    then(ok,bad){writes.push(payload);return Promise.resolve({data:[{id:payload.id??other}],error:null}).then(ok,bad)},
+   }
+   return q
+  }}
+  const fd=new FormData()
+  for(const [key,value] of Object.entries({admin_finance_workspace:'admin',kind:'sales_invoice',
+   document_id:other,counterparty_id:party,net_amount:'10',tax_amount:'0',issue_date:issue,use_payment_terms:'on'}))fd.set(key,value)
+  try{
+   await assert.rejects(handlers[operation](fd),{location:admin+(due===null?'?error=1':'')})
+   assert.deepEqual(writes.map(item=>item.due_date),due===null?[]:[due],operation+' '+issue+' + '+terms)
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})

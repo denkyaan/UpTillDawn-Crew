@@ -9,7 +9,7 @@ test('changing counterparty can optionally recalculate due date',()=>{
  assert.match(action,/\.select\('id,kind,payment_terms_days'\)/)
  assert.match(action,/document\?\.id!==id/)
  assert.match(action,/party\?\.id!==counterpartyId/)
- assert.match(action,/due\.setUTCDate\(due\.getUTCDate\(\)\+party\.payment_terms_days\)/)
+ assert.match(action,/financeDueDate\(document\.issue_date,party\.payment_terms_days\)/)
  assert.match(action,/const patch=useTerms\?\{counterparty_id:counterpartyId\|\|null,due_date:calculatedDueDate\}/)
  assert.match(page,/nl:'Vervaldatum herberekenen'/)
 })

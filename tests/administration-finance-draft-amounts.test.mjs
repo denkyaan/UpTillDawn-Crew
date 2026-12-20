@@ -83,9 +83,9 @@ test('counterparty payment terms validate stored issue dates before arithmetic',
  const end=source.indexOf('async function updateDraftNotes(',start)
  assert.ok(start>=0&&end>start)
  const action=source.slice(start,end)
- assert.ok(action.includes('Number.isNaN(Date.parse(issueDate))'))
- assert.ok(action.includes('new Date(issueDate).toISOString().slice(0,10)!==issueDate'))
- assert.ok(action.indexOf('new Date(issueDate).toISOString().slice(0,10)!==issueDate')<action.indexOf('due.setUTCDate('))
+ assert.ok(action.includes('!isFinanceCalendarDate(document.issue_date)'))
+ assert.ok(action.indexOf('!isFinanceCalendarDate(document.issue_date)')<action.indexOf('financeDueDate(document.issue_date,party.payment_terms_days)'))
+ assert.ok(action.includes("if(calculatedDueDate===null)redirect(location+'?error=1')"))
 })
 
 test('payment reminders reuse exact-cent settlement and reject overpayment',()=>{

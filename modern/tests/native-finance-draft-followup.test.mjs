@@ -7,7 +7,7 @@ const key=n=>'71000000-0000-4000-8000-'+String(n).padStart(12,'0')
 const [actor,doc,party,event,line,payment]=Array.from({length:6},(_,i)=>key(i+1))
 const base='/admin/management/finance'
 const origin='https://fixture.invalid'
-function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowId=doc,settlementRowId=invoiceRowId,eventRowId=event,terms=30,partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,reminderHistory=[],readReminderHistory=null,admin=true,failEventRead=false}={}){
+function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowId=doc,settlementRowId=invoiceRowId,eventRowId=event,terms=30,issueDate='2028-02-28',partyKind='customer',paymentCount=1,credited='20.00',dueDate='2028-03-29',writeResult={data:[{id:doc}],error:null},paymentReads=[],payments=[{amount:'30.00'}],reminderDocument=doc,reminderHistory=[],readReminderHistory=null,admin=true,failEventRead=false}={}){
  const changes=[],reads=[],pendingPayments=[...paymentReads]
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -37,7 +37,7 @@ function fixture({kind='sales_invoice',status='draft',currency='EUR',invoiceRowI
      }
      if(table==='admin_payment_reminders')return {data:reminderDocument?{document_id:reminderDocument}:null,error:null}
      const data={
-      admin_financial_documents:{id:select.includes("gross_amount")&&!select.includes("due_date")?settlementRowId:invoiceRowId,kind,status,currency,issue_date:'2028-02-28',counterparty_id:party,gross_amount:'100.00',due_date:dueDate},
+      admin_financial_documents:{id:select.includes("gross_amount")&&!select.includes("due_date")?settlementRowId:invoiceRowId,kind,status,currency,issue_date:issueDate,counterparty_id:party,gross_amount:'100.00',due_date:dueDate},
       admin_counterparties:{id:party,kind:partyKind,payment_terms_days:terms},
       events:{id:eventRowId}
      }[table]
@@ -498,5 +498,18 @@ test('invoice notes and numbers cancel an unconfirmed write without hiding it or
   assert.equal(observedRetry,false)
   assert.deepEqual(await request,{redirect:location+'?draftUnconfirmed=1'})
   assert.deepEqual(fixtureData.changes,[['update','admin_financial_documents',{[field]:value},[['id',doc],['status','draft']]]])
+ }
+})
+
+test('Worker invoice create and edits calculate real due dates without writing invalid years',async()=>{
+ for(const operation of ['createDraft','updateInvoiceDates','updateDraftCounterparty'])
+ for(const [issueDate,terms,due] of [
+  ['0000-01-01',0,null],['2029-02-29',10,null],['9999-12-31',1,null],
+  ['9999-12-31',0,'9999-12-31'],['2028-02-28',2,'2028-03-01'],
+ ]){
+  const f=fixture({issueDate,terms,writeResult:({payload})=>({data:[{id:payload.id??doc}],error:null})})
+  assert.deepEqual(await run(f,operation,{kind:'sales_invoice',document_id:doc,counterparty_id:party,net_amount:'10',
+   tax_amount:'0',issue_date:issueDate,use_payment_terms:'on'}),{redirect:base+(due===null?'?error=1':'')})
+  assert.deepEqual(f.changes.map(([, ,payload])=>payload.due_date),due===null?[]:[due],operation+' '+issueDate+' + '+terms)
  }
 })

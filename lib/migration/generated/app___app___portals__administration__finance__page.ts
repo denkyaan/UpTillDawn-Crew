@@ -14,7 +14,7 @@ import { validateUploadSecurity, safeUploadName } from "@/lib/upload-security";
 import { financialAttachmentPayload } from "@/lib/administration/financial-attachment-integrity";
 import { creditNoteDraftCurrency } from "@/lib/administration/credit-note-source";
 import { withRequestDeadline } from "@/lib/request-deadline";
-import { readFinanceDraftLinks } from "@/lib/administration/finance-draft-links";
+import { financeDueDate, financePaymentTerms, isFinanceCalendarDate, readFinanceDraftLinks } from "@/lib/administration/finance-draft-links";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/actions/auth";
@@ -62,9 +62,8 @@ export async function createCounterparty(formData: FormData) {
     const countryCode = String(formData.get('country_code') ?? '').trim().toUpperCase();
     const iban = String(formData.get('iban') ?? '').replace(/\s+/g, '').toUpperCase();
     const bic = String(formData.get('bic') ?? '').replace(/\s+/g, '').toUpperCase();
-    const paymentTermsRaw = String(formData.get('payment_terms_days') ?? '').trim();
-    const paymentTermsDays = paymentTermsRaw === '' ? null : Number(paymentTermsRaw);
-    if (streetAddress.length > 300 || postalCode.length > 32 || city.length > 120 || (countryCode && !/^[A-Z]{2}$/.test(countryCode)) || (iban && !/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) || (bic && !/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic)) || (paymentTermsDays !== null && (!Number.isInteger(paymentTermsDays) || paymentTermsDays < 0 || paymentTermsDays > 365)))
+    const paymentTermsDays = financePaymentTerms(formData);
+    if (streetAddress.length > 300 || postalCode.length > 32 || city.length > 120 || (countryCode && !/^[A-Z]{2}$/.test(countryCode)) || (iban && !/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) || (bic && !/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic)) || paymentTermsDays === undefined)
         redirect(location + '?error=1');
     const billingDetails = { street_address: streetAddress || null, postal_code: postalCode || null, city: city || null, country_code: countryCode || null, iban: iban || null, bic: bic || null, payment_terms_days: paymentTermsDays };
     const vatNumber = String(formData.get('vat_number') ?? '').trim();
@@ -97,9 +96,8 @@ export async function updateCounterparty(formData: FormData) {
     const countryCode = String(formData.get('country_code') ?? '').trim().toUpperCase();
     const iban = String(formData.get('iban') ?? '').replace(/\s+/g, '').toUpperCase();
     const bic = String(formData.get('bic') ?? '').replace(/\s+/g, '').toUpperCase();
-    const paymentTermsRaw = String(formData.get('payment_terms_days') ?? '').trim();
-    const paymentTermsDays = paymentTermsRaw === '' ? null : Number(paymentTermsRaw);
-    if (streetAddress.length > 300 || postalCode.length > 32 || city.length > 120 || (countryCode && !/^[A-Z]{2}$/.test(countryCode)) || (iban && !/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) || (bic && !/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic)) || (paymentTermsDays !== null && (!Number.isInteger(paymentTermsDays) || paymentTermsDays < 0 || paymentTermsDays > 365)))
+    const paymentTermsDays = financePaymentTerms(formData);
+    if (streetAddress.length > 300 || postalCode.length > 32 || city.length > 120 || (countryCode && !/^[A-Z]{2}$/.test(countryCode)) || (iban && !/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) || (bic && !/^[A-Z0-9]{8}([A-Z0-9]{3})?$/.test(bic)) || paymentTermsDays === undefined)
         redirect(location + '?error=1');
     const billingDetails = { street_address: streetAddress || null, postal_code: postalCode || null, city: city || null, country_code: countryCode || null, iban: iban || null, bic: bic || null, payment_terms_days: paymentTermsDays };
     const vatNumber = String(formData.get('vat_number') ?? '').trim();
@@ -141,8 +139,7 @@ export async function createDraft(formData: FormData) {
     const documentNumber = String(formData.get('document_number') ?? '').trim().slice(0, 100);
     const issueDate = String(formData.get('issue_date') ?? '');
     let dueDate = String(formData.get('due_date') ?? '');
-    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-    const validDate = (value: string) => !value || (datePattern.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
+    const validDate = (value: string) => !value || isFinanceCalendarDate(value);
     if (!validDate(issueDate) || !validDate(dueDate) || (dueDate && (!issueDate || dueDate < issueDate)))
         return invalid();
     const notes = String(formData.get('notes') ?? '').trim().slice(0, 2000);
@@ -159,9 +156,10 @@ export async function createDraft(formData: FormData) {
     if (links.status !== 'ready')
         return attempt === null ? redirect(location + '?draftUnconfirmed=1') : 'unconfirmed' as const;
     if (links.terms !== null && !dueDate && issueDate && ['sales_invoice', 'purchase_invoice'].includes(kind)) {
-        const due = new Date(issueDate + 'T12:00:00Z');
-        due.setUTCDate(due.getUTCDate() + links.terms);
-        dueDate = due.toISOString().slice(0, 10);
+        const due = financeDueDate(issueDate, links.terms);
+        if (due === null)
+            return invalid();
+        dueDate = due;
     }
     const id = attempt ?? crypto.randomUUID();
     const payload = {
@@ -264,21 +262,16 @@ export async function updateDraftCounterparty(formData: FormData) {
     let calculatedDueDate: string | null = null;
     if (useTerms && (!counterpartyId || !document.issue_date || !['sales_invoice', 'purchase_invoice'].includes(document.kind)))
         redirect(location + '?error=1');
-    if (useTerms) {
-        const issueDate = document.issue_date as string;
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(issueDate) || Number.isNaN(Date.parse(issueDate)) || new Date(issueDate).toISOString().slice(0, 10) !== issueDate)
-            redirect(location + '?error=1');
-    }
+    if (useTerms && !isFinanceCalendarDate(document.issue_date))
+        redirect(location + '?error=1');
     if (counterpartyId) {
         const { data: party, error: partyError } = await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id', counterpartyId).maybeSingle();
         if (partyError || party?.id !== counterpartyId || (document.kind === 'sales_invoice' && !['customer', 'both'].includes(party.kind)) || (document.kind === 'purchase_invoice' && !['supplier', 'both'].includes(party.kind)))
             redirect(location + '?error=1');
         if (useTerms) {
-            if (!Number.isInteger(party.payment_terms_days) || party.payment_terms_days < 0 || party.payment_terms_days > 365)
+            calculatedDueDate = financeDueDate(document.issue_date, party.payment_terms_days);
+            if (calculatedDueDate === null)
                 redirect(location + '?error=1');
-            const due = new Date(document.issue_date + 'T12:00:00Z');
-            due.setUTCDate(due.getUTCDate() + party.payment_terms_days);
-            calculatedDueDate = due.toISOString().slice(0, 10);
         }
     }
     const patch = useTerms ? { counterparty_id: counterpartyId || null, due_date: calculatedDueDate } : { counterparty_id: counterpartyId || null };
@@ -331,8 +324,7 @@ export async function updateInvoiceDates(formData: FormData) {
     let dueDate = String(formData.get('due_date') ?? '');
     const useTerms = formData.get('use_payment_terms') === 'on';
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-    const validDate = (value: string) => !value || (datePattern.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
+    const validDate = (value: string) => !value || isFinanceCalendarDate(value);
     if (!uuid.test(id) || !validDate(issueDate) || !validDate(dueDate) || (dueDate && (!issueDate || dueDate < issueDate)))
         redirect(location + '?error=1');
     if (useTerms) {
@@ -342,11 +334,12 @@ export async function updateInvoiceDates(formData: FormData) {
         if (documentError || document?.id !== id || !['sales_invoice', 'purchase_invoice'].includes(document.kind) || !document.counterparty_id)
             redirect(location + '?error=1');
         const { data: party, error: partyError } = await (supabase as unknown as SupabaseClient).from('admin_counterparties').select('id,kind,payment_terms_days').eq('id', document.counterparty_id).maybeSingle();
-        if (partyError || party?.id !== document.counterparty_id || (document.kind === 'sales_invoice' && !['customer', 'both'].includes(party.kind)) || (document.kind === 'purchase_invoice' && !['supplier', 'both'].includes(party.kind)) || !Number.isInteger(party.payment_terms_days) || party.payment_terms_days < 0 || party.payment_terms_days > 365)
+        if (partyError || party?.id !== document.counterparty_id || (document.kind === 'sales_invoice' && !['customer', 'both'].includes(party.kind)) || (document.kind === 'purchase_invoice' && !['supplier', 'both'].includes(party.kind)))
             redirect(location + '?error=1');
-        const due = new Date(issueDate + 'T12:00:00Z');
-        due.setUTCDate(due.getUTCDate() + party.payment_terms_days);
-        dueDate = due.toISOString().slice(0, 10);
+        const calculated = financeDueDate(issueDate, party.payment_terms_days);
+        if (calculated === null)
+            redirect(location + '?error=1');
+        dueDate = calculated;
     }
     const result = await confirmFinanceWrite(id, () => supabase.from('admin_financial_documents').update({ issue_date: issueDate || null, due_date: dueDate || null }).eq('id', id).eq('status', 'draft').select('id'));
     if (result === 'rejected')

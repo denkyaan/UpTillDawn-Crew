@@ -242,9 +242,12 @@ test('finance contact updates stay in the selected workspace and never pretend a
    postal_code:null,city:null,country_code:'BE',iban:null,bic:null,payment_terms_days:30,vat_number:null,
    enterprise_number:null,peppol_endpoint:null},columns:'id',filters:[['id',id]]}])
   writes.length=0
-  assert.deepEqual(await (await finalFinanceResponse(request(action,{...fields,payment_terms_days:'366'}),db,action)).json(),
-   {redirect:(admin?'/admin/management/finance':'/portals/administration/finance')+'?error=1'})
-  assert.deepEqual(writes,[])
+  for(const payment_terms_days of ['366','1e2','0x10','1.0','+30','-1',new File(['30'],'term.txt')]){
+   assert.deepEqual(await (await finalFinanceResponse(request(action,{...fields,payment_terms_days}),db,action)).json(),
+    {redirect:(admin?'/admin/management/finance':'/portals/administration/finance')+'?error=1'})
+   assert.deepEqual(writes,[])
+  }
+
  }
 })
 
