@@ -294,6 +294,27 @@ for(const [label,overrides,field] of [
  ['a zero rate without a category',{admin_financial_lines:[{...baseLine,vat_rate:'0',vat_category:null}]},'lines.1.vat_category'],
  ['an invalid posting date',{admin_financial_documents:[{...peppolInvoice,issue_date:'2027-02-29'}]},'document.issue_date'],
  ['a payment above the invoice total',{admin_financial_payments:[{amount:'24.21'}]},'document.totals'],
+ ...[
+  ['a draft invoice',{status:'draft'},'document.status'],
+  ['an unsupported document type',{kind:'quote'},'document.kind'],
+  ['an empty invoice number',{document_number:' '},'document.document_number'],
+  ['a due date before issuance',{due_date:'2026-10-29'},'document.due_date'],
+  ['a non-currency identifier',{currency:'ZZZ'},'document.currency'],
+  ['missing invoice references',{buyer_reference:null,order_reference:null},'document.buyer_reference'],
+  ['a delivery date without a country',{delivery_date:'2026-10-30',delivery_country:null},'document.delivery_date'],
+  ['a delivery country without a date',{delivery_date:null,delivery_country:'BE'},'document.delivery_date'],
+  ['an invalid note control character',{notes:'Fixture\u0000text'},'document.notes'],
+ ].map(([label,document,field])=>[label,{admin_financial_documents:[{...peppolInvoice,...document}]},field]),
+ ...[
+  ['an empty description',{description:' '},'lines.1.description'],
+  ['a zero quantity',{quantity:'0'},'lines.1.amount'],
+  ['a VAT percentage above 100',{vat_rate:'100.01'},'lines.1.amount'],
+  ['an unknown tax category',{vat_rate:'0',vat_category:'X'},'lines.1.vat_category'],
+  ['a standard-tax line with a zero rate',{vat_rate:'0',vat_category:'S'},'lines.1.vat_category'],
+  ['an exempt line without its reason',{vat_rate:'0',vat_category:'E'},'lines.1.vat_exemption_reason'],
+  ['a standard-tax line with an exemption reason',{vat_exemption_reason:'Exempt fixture'},'lines.1.vat_exemption_reason'],
+  ['an invalid unit of measure',{unit_code:'not-a-unit'},'lines.1.unit_code'],
+ ].map(([label,line,field])=>[label,{admin_financial_lines:[{...baseLine,...line}]},field]),
 ]){
  test('Main Peppol flags '+label+' and returns no XML',async t=>{
   readFixture(t,{rows:{...peppolRows,...overrides}})

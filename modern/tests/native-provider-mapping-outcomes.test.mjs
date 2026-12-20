@@ -220,3 +220,95 @@ for(const runtime of ['original','Worker'])test(runtime+' needs explicit provide
   assert.equal(f.changes.length,writes)
  }
 })
+
+test('CSV import confirms the precise mapping, parsed rows and write counts before reporting success',async t=>{
+ const header='transaction_id,external_event_id,category,sale_reference,status,amount,currency,occurred_at\n'
+ const line='A,EARLIER-FEST,bar,R1,paid,8.35,EUR,2035-01-02T13:00:00Z\n'
+ const mappingRow={id:mapping,event_id:event,provider:'eventpay',external_event_id:'EARLIER-FEST',enabled:true}
+ const scenarios=[
+  ['wrong upload envelope',{plain:true},400,'invalid_file',0,0],
+  ['missing mapping',{mappingId:null},422,'invalid_import',0,0],
+  ['conflicting mapping fields',{duplicateMapping:true},422,'invalid_import',0,0],
+  ['two uploads',{duplicateFile:true},422,'invalid_import',0,0],
+  ['non-file input',{fileText:'text'},422,'invalid_import',0,0],
+  ['empty file',{text:''},422,'invalid_import',0,0],
+  ['wrong extension',{filename:'report.txt'},422,'invalid_import',0,0],
+  ['exceeds CSV cap',{text:'x'.repeat(1_000_001)},413,'file_too_large',0,0],
+  ['missing database envelope',{lookup:null},503,'mapping_unavailable',1,0],
+  ['missing lookup status',{lookup:{data:mappingRow}},503,'mapping_unavailable',1,0],
+  ['confirmed inactive mapping',{lookup:{data:null,error:null}},409,'mapping_inactive',1,0],
+  ['unexpected mapped id',{lookup:{data:{...mappingRow,id:key(4)},error:null}},503,'mapping_unavailable',1,0],
+  ['disabled returned mapping',{lookup:{data:{...mappingRow,enabled:false},error:null}},503,'mapping_unavailable',1,0],
+  ['database transport failure',{lookupThrows:true},503,'mapping_unavailable',1,0],
+  ['extra column',{text:header+line.trimEnd()+',extra\n'},422,'invalid_rows',1,0,'Incorrect column count'],
+  ['unrecognized header',{text:header.replace('currency','unit')+line},422,'invalid_rows',1,0,'Invalid transaction header'],
+  ['empty statement',{text:header},422,'invalid_rows',1,0,'No transactions'],
+  ['malformed CSV',{text:header+line.replace('A,','"broken,')},422,'invalid_rows',1,0],
+  ['duplicate transaction',{text:header+line+line},422,'invalid_rows',1,0,'Invalid or duplicate transaction identifier'],
+  ['wrong external event',{text:header+line.replace('EARLIER-FEST','OTHER-FEST')},422,'invalid_rows',1,0,'External event mismatch'],
+  ['wrong category',{text:header+line.replace(',bar,',',tickets,')},422,'invalid_rows',1,0,'Invalid category, status or currency'],
+  ['wrong currency',{text:header+line.replace(',EUR,',',USD,')},422,'invalid_rows',1,0,'Invalid category, status or currency'],
+  ['invalid amount string',{text:header+line.replace(',8.35,',',8.351,')},422,'invalid_rows',1,0,'Invalid EUR amount'],
+  ['zero amount',{text:header+line.replace(',8.35,',',0.00,')},422,'invalid_rows',1,0,'Invalid amount bounds'],
+  ['invalid date',{text:header+line.replace('2035-01-02','2035-02-29')},422,'invalid_rows',1,0,'Invalid timestamp'],
+  ['missing write status',{write:{data:{inserted:1,skipped:0}}},503,'unexpected_import_result',1,1],
+  ['negative write count',{write:{data:{inserted:-1,skipped:2},error:null}},503,'unexpected_import_result',1,1],
+  ['non-integer write count',{write:{data:{inserted:.5,skipped:.5},error:null}},503,'unexpected_import_result',1,1],
+  ['unknown write',{writeThrows:true},503,'unexpected_import_result',1,1],
+  ['separate paid, refund and pending totals',{
+    text:header+line+line.replace('A,','B,').replace(',R1,paid,8.35,',',,refunded,2.50,')+
+     line.replace('A,','C,').replace(',paid,',',pending,'),
+    write:{data:{inserted:2,skipped:1},error:null},
+   },200,{result:{inserted:2,skipped:1},preview:{paidCents:835,refundedCents:250,pendingCount:1}},1,1],
+ ]
+ for(const [label,o,status,body,readCount,writeCount,diagnostic] of scenarios)await t.test(label,async()=>{
+  const form=new FormData()
+  if(o.mappingId!==null)form.append('mappingId',mapping)
+  if(o.duplicateMapping)form.append('mappingId',key(4))
+  const file=new File([o.text??(header+line)],o.filename??'report.csv',{type:'text/csv'})
+  form.append('file',o.fileText??file)
+  if(o.duplicateFile)form.append('file',file)
+  const request=new Request(origin+'/api/administration/provider-transactions',{
+   method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body:o.plain?'not a form':form,
+  })
+  const reads=[],writes=[],signals=[],retry=[]
+  const q={
+   select(columns){assert.equal(columns,'id,event_id,external_event_id,provider,enabled');return q},
+   eq(k,v){reads.push([k,v]);return q},
+   retry(value){retry.push(value);return q},
+   abortSignal(signal){signals.push(signal);return q},
+   async maybeSingle(){
+    if(o.lookupThrows)throw new Error('fixture lookup interrupted')
+    return Object.hasOwn(o,'lookup')?o.lookup:{data:mappingRow,error:null}
+   },
+  }
+  const db={
+   from(table){assert.equal(table,'admin_provider_event_mappings');return q},
+   rpc(name,args){
+    writes.push({name,args})
+    const op={
+     retry(value){retry.push(value);return op},
+     abortSignal(signal){
+      signals.push(signal)
+      return o.writeThrows?Promise.reject(new Error('fixture write interrupted')):Promise.resolve(o.write)
+     },
+    }
+    return op
+   },
+  }
+  const response=await nativeProviderTransactionsImport(db,request)
+  assert.equal(response.status,status)
+  const receipt=await response.json()
+  if(diagnostic)assert.deepEqual(receipt.errors,[{line:['unrecognized header','empty statement'].includes(label)?1:label==='duplicate transaction'?3:2,message:diagnostic}])
+  if(body==='invalid_rows'){assert.equal(receipt.error,body);assert.equal(receipt.errors.length,1);assert.equal(receipt.result,undefined)}
+  else assert.deepEqual(receipt,typeof body==='string'?{error:body}:body)
+  assert.deepEqual(reads,readCount?[['id',mapping],['enabled',true]]:[])
+  assert.equal(writes.length,writeCount)
+  assert.deepEqual(retry,Array(readCount+writeCount).fill(false))
+  assert.equal(signals.length,readCount+writeCount)
+  if(status===200)assert.deepEqual(writes.map(x=>[x.name,x.args.p_mapping,x.args.p_rows.map(({transactionId,status,saleReference,amountCents})=>
+   [transactionId,status,saleReference,amountCents])]),[['upt_import_admin_provider_transactions',mapping,[
+    ['A','paid','R1',835],['B','refunded',null,250],['C','pending','R1',835],
+   ]]])
+ })
+})
