@@ -77,6 +77,8 @@ try{
      if(loc.searchParams.get('event_id')!=='eq.'+event)return r.fulfill({json:[],headers})
      if(phase==='held-list')return
      if(phase==='invalid-list')return r.fulfill({json:{},headers})
+     if(phase==='invalid-rows')return r.fulfill({json:[...docs,null],headers})
+     if(phase==='invalid-title')return r.fulfill({json:[{...docs[0],title:{unexpected:true}},docs[1]],headers})
     }
     const selected={id:event,name:'Controlled event'}
     let json=key==='upt_current_session_context'?[profile]:loc.pathname==='/auth/v1/user'?actor:
@@ -108,6 +110,14 @@ try{
    await click(listRetry)
    await listRetry.waitFor()
    assert.deepEqual(opened,[])
+   for(const malformed of ['invalid-rows','invalid-title']){
+    phase=malformed
+    const request=step('/event_documents')
+    await click(listRetry)
+    await request
+    await listRetry.waitFor()
+    assert.deepEqual(opened,[])
+   }
    phase='held-link'
    const sign=step('/held.pdf')
    const healthy=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/ready.pdf'))
