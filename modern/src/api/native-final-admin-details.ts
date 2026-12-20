@@ -1,3 +1,4 @@
+import {checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
 import {listPage} from '../../../lib/list-query.ts'
 import {artistAgreementField} from "../../../lib/administration/artist-agreement-snapshot.ts"
 import {inventoryPurchaseFields} from '../../../lib/administration/inventory-purchase-input.ts'
@@ -57,9 +58,10 @@ async function administrative(db:MegaDb,a:AuthContext,parent:AbortSignal,require
  },parent).catch(()=>{throw new AdministrationAccessUnavailable()})
  if(!allowed)throw Error("Administration assignment required")
 }
+const contactText=(fd:FormData,key:string)=>(checklistFormText(fd,key)??"").trim()
 function billingAddress(fd:FormData){
- const street_address=str(fd,"street_address"),postal_code=str(fd,"postal_code")
- const city=str(fd,"city"),country_code=str(fd,"country_code").toUpperCase()
+ const street_address=contactText(fd,"street_address"),postal_code=contactText(fd,"postal_code")
+ const city=contactText(fd,"city"),country_code=contactText(fd,"country_code").toUpperCase()
  if(street_address.length>300||postal_code.length>32||city.length>120||
   country_code&&!/^[A-Z]{2}$/.test(country_code)||
   /[\u0000-\u001f]/.test(street_address+postal_code+city))throw Error("Invalid address")
@@ -67,8 +69,8 @@ function billingAddress(fd:FormData){
   city:city||null,country_code:country_code||null}
 }
 function counterparty(fd:FormData){
- const name=str(fd,"name"),kind=str(fd,"kind"),vat=str(fd,"vat_number")
- const enterprise=str(fd,"enterprise_number"),email=str(fd,"email")
+ const name=contactText(fd,"name"),kind=contactText(fd,"kind"),vat=contactText(fd,"vat_number")
+ const enterprise=contactText(fd,"enterprise_number"),email=contactText(fd,"email")
  if(!name||name.length>200||vat.length>40||enterprise.length>40||
   !["customer","supplier","both"].includes(kind)||!emailValid(email))
   throw Error("Invalid counterparty")
@@ -122,7 +124,7 @@ export async function finalAdminDetailsResponse(
      await confirmPlatformInsert((rowId,signal)=>client.from("admin_counterparties").insert({...fields,id:rowId})
       .select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     }else{
-     await confirmPlatformRow(uuid(fd.get("id")).toLowerCase(),(rowId,signal)=>client.from("admin_counterparties").update(fields)
+     await confirmPlatformRow(uuid(checklistFormText(fd,"id")).toLowerCase(),(rowId,signal)=>client.from("admin_counterparties").update(fields)
       .eq("id",rowId).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     }
     if(wantsInlineCounterpartySave(fd))return done({saved:true})

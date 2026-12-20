@@ -305,3 +305,29 @@ test('verified rollout steps cannot finish ahead of their exact start or overlap
 
 import {releaseIncidentDecisionCases} from './support/release-incident-decision-cases.mjs'
 releaseIncidentDecisionCases()
+
+test('release evidence never closes an incident on repeated listings, incomplete job pages or an invalid readback',async()=>{
+ const production={...run(SHA_B,'production'),head_branch:'main'}
+ for(const [list,metadata,expectedPaths] of [
+  [[production,{...production,head_sha:SHA_A}],{},1],
+  [[production],{tag:{object:{sha:null}}},2],
+  [[production],{tag:{object:{sha:'ab'}}},2],
+  [[{...production,run_attempt:undefined}],{},2],
+  [[production],{jobs:{total_count:2,jobs:[prodJob()]}},3],
+  [[production],{jobs:{total_count:0,jobs:[prodJob()]}},3],
+  [[production],{jobs:{total_count:1,jobs:null}},3],
+ ]){
+  const paths=[]
+  await assert.rejects(readIncidentDeploymentEvidence('production',async path=>{
+   paths.push(path)
+   if(path.endsWith('/production-current'))return metadata.tag??{object:{sha:SHA_A}}
+   if(path===jobsPath)return metadata.jobs??{total_count:1,jobs:[prodJob()]}
+   return {workflow_runs:list}
+  }),/foutrapport blijft open/)
+  assert.equal(paths.length,expectedPaths)
+ }
+ const main={...run(),head_branch:'main'}
+ const result=await readIncidentDeploymentEvidence('main',async path=>path.includes('/workflows/')?
+  {workflow_runs:[main]}:{jobs:[{run_id:main.id,name:'Publiceer Main',status:'completed',conclusion:'success'}],total_count:1})
+ assert.deepEqual(check(result),{ok:true,runId:main.id,sha:SHA_A,environment:'main'})
+})

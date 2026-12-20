@@ -78,6 +78,7 @@ async function readDeployment(environment:ReleaseTarget,read:(path:string,signal
  const raw=listing?.workflow_runs
  if(!Array.isArray(raw)||raw.some(run=>!validDeployRun(run)))throw new IncidentReleaseReadError()
  const candidates=raw as DeployEvidence[]
+ if(new Set(candidates.map(run=>run.id)).size!==candidates.length)throw new IncidentReleaseReadError()
  if(environment==='production'){
   const attempts=candidates.filter(r=>r.head_branch==='main'&&r.event==='workflow_dispatch')
   const latest=attempts.sort((a,b)=>chronology(b.updated_at,a.updated_at)||b.id-a.id)[0]

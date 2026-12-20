@@ -8,7 +8,8 @@ const source=new URL('../src/screens/incident-report.tsx',import.meta.url)
 const state='globalThis[Symbol.for("upt.worker.incident.fixture")]'
 const slot=Symbol.for('upt.worker.incident.fixture')
 const mocks={
- react:'export const useRef=current=>({current});export const useState=value=>[value,next=>'+state+'.effects.push(next)]',
+ react:'export const useRef=current=>({current});export const useState=value=>{const state='+state+';const index=state.stateIndex++;return [state.inputState?.[index]??value,next=>state.effects.push(next)]}',
+ '../lib/use-locale':'export const useLocale=()=>({locale:'+state+'.locale??"nl"})',
  '../lib/session':'export const useSession=()=>({identity:{id:"fixture-user"}})',
  '../lib/use-private-query':'export const usePrivateQuery=()=>'+state+'.shifts',
  '../lib/operational-reads':'export const ownShifts=()=>{throw Error("unexpected network read")}',
@@ -41,7 +42,7 @@ function findNode(node,accept){
 const findForm=node=>findNode(node,child=>child.type==='form')
 function setup(t,{geolocation,readError=false,loading=false,online=true,resetError=false,refresherError=false}={}){
  const received=[],effects=[],picker=Promise.withResolvers()
- const storage={received,effects,picker,fail:true,confirmed:0,resets:0,shifts:{data:[{event_id:'event-fixture',workplace_id:'bar'}],loading,error:readError}}
+ const storage={received,effects,picker,stateIndex:0,fail:true,confirmed:0,resets:0,shifts:{data:[{event_id:'event-fixture',workplace_id:'bar'}],loading,error:readError}}
  storage.submit=async input=>{received.push(input);if(storage.fail)throw Error('Local receipt unavailable')}
  globalThis[slot]=storage
  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator')
@@ -149,6 +150,7 @@ test('Worker incident event changes clear the old workplace and a disabled relea
  try{
   f.storage.shifts.data.push({event_id:'other-event',workplace_id:'other-workplace'})
   const view=IncidentReport({})
+  findForm(view).props.onInput()
   const event=findNode(view,node=>node.type==='select'&&node.props.required===true)
   const workplace=findNode(view,node=>node.type==='select'&&node.props.value==='bar')
   // An unselected workplace initially uses the blank option.
@@ -157,7 +159,7 @@ test('Worker incident event changes clear the old workplace and a disabled relea
   assert.ok(unselected)
   event.props.onChange({target:{value:'other-event'}})
   unselected.props.onChange({target:{value:'other-workplace'}})
-  assert.deepEqual(f.effects,['other-event','','other-workplace'])
+  assert.deepEqual(f.effects,['event-fixture','other-event','','other-workplace'])
   assert.deepEqual(f.received,[])
   setIncidentWrites(false)
   const guarded=IncidentReport({})
@@ -165,4 +167,38 @@ test('Worker incident event changes clear the old workplace and a disabled relea
   assert.match(guarded.props.children,/geblokkeerd/)
   assert.deepEqual(f.received,[])
  }finally{setIncidentWrites(true);f.cleanup()}
+})
+
+test('Worker incident refuses to silently switch when an event or workplace disappears from the current shift',async t=>{
+ const f=setup(t)
+ try{
+  for(const [type,selected,shifts,validEvent] of [
+   ['event',['event-fixture','bar'],[{event_id:'other-event',workplace_id:'other-workplace'}],false],
+   ['workplace',['event-fixture','bar'],[{event_id:'event-fixture',workplace_id:'other-workplace'}],true],
+  ]){
+   f.storage.stateIndex=0
+   f.storage.inputState=selected
+   f.storage.shifts.data=shifts
+   const view=IncidentReport({})
+   const action=findNode(view,node=>node.type==='button')
+   assert.equal(action.props.disabled,true,type)
+   const event=findNode(view,node=>node.type==='select'&&node.props.required===true)
+   assert.equal(event.props.value,validEvent?'event-fixture':'',type)
+   const form=findForm(view)
+   form.props.onSubmit({preventDefault(){},currentTarget:{reset(){assert.fail('stale input must stay editable')}}})
+   await new Promise(setImmediate)
+   assert.deepEqual(f.received,[],type)
+   assert.ok(findNode(view,node=>node.type==='p'&&node.props.role==='status'),type)
+  }
+  f.storage.stateIndex=0
+  f.storage.inputState=['event-fixture','other-workplace']
+  const recovered=IncidentReport({})
+  assert.equal(findNode(recovered,node=>node.type==='button').props.disabled,false)
+  f.storage.fail=false
+  findForm(recovered).props.onSubmit({preventDefault(){},currentTarget:{reset(){}}})
+  await new Promise(setImmediate)
+  assert.equal(f.received.length,1)
+  assert.equal(f.received[0].eventId,'event-fixture')
+  assert.equal(f.received[0].workplaceId,'other-workplace')
+ }finally{f.cleanup()}
 })

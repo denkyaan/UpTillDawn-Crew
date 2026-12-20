@@ -1315,3 +1315,67 @@ test('Main manual Driver booking confirms the exact trip and keeps uncertain tra
   if(status===409)assert.equal(result.code,'driver_trip_unconfirmed',label)
  }
 })
+
+test('Main contact directory saves exact fields in its originating page or inline editor and refuses contradictory controls',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const prefix='app/(app)/portals/administration/counterparties/page.tsx#'
+ const fields={name:' Fixture supplier ',kind:'supplier',vat_number:' ',enterprise_number:' ',
+  email:' office@example.invalid ',street_address:' Fixture road 10 ',postal_code:' 1000 ',city:' Fixture city ',country_code:' be '}
+ const expected={name:'Fixture supplier',kind:'supplier',vat_number:null,enterprise_number:null,email:'office@example.invalid',
+  street_address:'Fixture road 10',postal_code:'1000',city:'Fixture city',country_code:'BE'}
+ for(const create of [false,true])for(const context of ['office','admin','inline']){
+  const id=prefix+(create?'addCounterparty':'updateCounterparty')
+  const controls=[...Object.keys(fields),...(create?[]:['id'])]
+  for(const [mode,status,control] of [
+   ['saved',200],['unconfirmed',409],['conflicting row',409],['rejected',422],['invalid address',422],
+   ...controls.flatMap(key=>[['duplicate',422,key],['file',422,key]]),
+  ]){
+   const invalid=mode==='invalid address'||Boolean(control),writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([{id:actor,role:'admin',effective_role:'admin',
+     approved:true,account_blocked:false,is_owner:false}])
+    if(name==='upt_is_admin')return Response.json(true)
+    assert.equal(name,'admin_counterparties')
+    assert.equal(req.method,create?'POST':'PATCH')
+    assert.equal(url.searchParams.get('id'),create?null:'eq.'+workplace)
+    assert.equal(url.searchParams.get('select'),'id')
+    const {id:created,...row}=await req.json()
+    if(create)assert.match(created,/^[a-f0-9-]{36}$/)
+    else assert.equal(created,undefined)
+    writes.push(row)
+    if(mode==='rejected')return Response.json({code:'23514'},{status:400})
+    if(mode==='unconfirmed')return Response.json(null)
+    return Response.json({id:mode==='conflicting row'?other:create?created:workplace})
+   }
+   const fd=new FormData(),body=new FormData()
+   for(const [key,value] of Object.entries(fields))fd.set(key,value)
+   if(mode==='invalid address')fd.set('country_code','BEL')
+   if(!create)fd.set('id',workplace)
+   if(context==='admin')fd.set('admin_counterparty_workspace','admin')
+   if(context==='inline')fd.set('counterparty_save_mode','inline')
+   fd.set('return_q',' Fixture supplier ');fd.set('return_page','3');fd.set('return_kind','supplier')
+   if(mode==='duplicate')fd.append(control,control==='id'?other:'Conflicting value')
+   if(mode==='file')fd.set(control,new File(['fixture'],'draft.txt'))
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json(),label=[id,context,mode,control,JSON.stringify(result)].join(' ')
+   assert.equal(res.status,status,label)
+   assert.deepEqual(writes,invalid?[]:[expected],label)
+   if(status!==200){assert.notEqual(result.refresh,true,label);assert.equal(result.redirect,undefined,label)}
+   else if(context==='inline'){
+    assert.equal(result.refresh,true,label)
+    assert.deepEqual(decode(result.value,new FormData()),{saved:true},label)
+   }
+   else assert.equal(result.redirect,(context==='admin'?'/admin/management/counterparties':'/portals/administration/counterparties')+
+    (create?'':'?q=Fixture+supplier&kind=supplier&page=3'),label)
+   if(status===409)assert.equal(result.code,'platform_operation_unknown',label)
+  }
+ }
+})

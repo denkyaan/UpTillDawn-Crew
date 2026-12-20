@@ -44,3 +44,28 @@ test('a malformed publication receipt is not a known status or proof of deployme
  assert.equal(result.latest.status,'in_progress')
  assert.deepEqual(result.successful,[])
 })
+
+test('Main does not present a partial job page or repeated run as a confirmed rollout',async()=>{
+ const extra={run_id:next.id,name:'Workflow validation',status:'completed',conclusion:'success'}
+ for(const page of [
+  {jobs:[job(next.id)],total_count:2},
+  {jobs:[job(next.id)],total_count:0},
+  {jobs:[job(next.id)],total_count:'1'},
+  {jobs:[job(next.id),...Array(30).fill(extra)],total_count:31},
+ ]){
+  const result=await inspectMainPublications([first,next],async path=>path.includes('/11/')?page:{jobs:[job(first.id)],total_count:1})
+  assert.equal(result.available,false)
+  assert.deepEqual(result.successful,[])
+ }
+ for(const runs of [[next,next],[next,{...first,id:next.id}],[first,next,{...next,status:'in_progress',conclusion:null}]]){
+  let lookups=0
+  const result=await inspectMainPublications(runs,async()=>{lookups++;return {jobs:[]}})
+  assert.equal(lookups,0,'duplicate run stops the job lookup')
+  assert.deepEqual(result,{latest:null,successful:[],available:false})
+ }
+ const complete=await inspectMainPublications([first,next],async path=>path.includes('/11/')?
+  {jobs:[job(next.id),extra],total_count:2}:{jobs:[job(first.id)],total_count:1})
+ assert.equal(complete.available,true)
+ assert.equal(complete.latest.id,next.id)
+ assert.deepEqual(complete.successful,[next,first])
+})
