@@ -47,7 +47,7 @@ function fakeDb(overrides={}){
    }
    if(name==="upt_admin_personnel_details_v2")return {select(columns){
     assert.equal(columns,"id,full_name");return {in(column,ids){
-     assert.equal(column,"id");assert.deepEqual(ids,[eventId]);return exportQuery(Promise.resolve({data:[{id:eventId,full_name:"Team"}],error:null}))
+     assert.equal(column,"id");assert.deepEqual(ids,[eventId]);return exportQuery(Promise.resolve(overrides.sellerNames??{data:[{id:eventId,full_name:"Team"}],error:null}))
     }}
    }}
    return exportQuery((async()=>{if(name==="upt_audit_export"){
@@ -467,5 +467,94 @@ test('incomplete hours, an obsolete timezone, and unreadable audit confirmation 
   assert.equal(response.headers.get('content-disposition'),null)
   assert.equal(response.headers.get('cache-control'),'private, no-store')
   assert.equal(db.calls.includes('upt_audit_export'),audited)
+ }
+})
+
+test('desk XLSX renders confirmed own till receipts and corrections separately from legacy sales and optional seller name',async()=>{
+ const desk={id:'22222222-2222-4222-8222-222222222222',event_id:eventId,name:'Fictional token crew'}
+ const correctionId='33333333-3333-4333-8333-333333333333'
+ const receiptId='44444444-4444-4444-8444-444444444444'
+ const row={id:'fixture-sale',event_id:eventId,created_at:now,workplace_id:desk.id,product_name:'Legacy paper token',
+  sale_category:'token',transaction_type:'sale',quantity:'2',unit_price_cents:'250',total_cents:'500',
+  payment_method:'cash',seller_id:eventId}
+ const tables={events:[{id:eventId,name:'Fictional crew event',start_at:now,end_at:now}],
+  sales_transactions:[row],sales_registers:[{event_id:eventId,workplace_id:desk.id,opening_cash_cents:0}]}
+ const zero={receiptCount:0,originalCashSalesCents:0,bookedCashCents:0,issuedHalfUnits:0,redeemedHalfUnits:0}
+ const tokens={receiptCount:1,originalCashSalesCents:503,bookedCashCents:505,issuedHalfUnits:4,redeemedHalfUnits:0}
+ const report={status:'confirmed',report:{source:'own-register-receipts',scope:'workplace',eventId,
+  workplaceId:desk.id,workSessionId:null,...tokens,outstandingHalfUnits:null,
+  stations:{tokens,bar:zero,merch:zero},cashRoundingDeltaCents:2},
+  correctionSummary:{total:1,wrong_items:1,wrong_tender:0,duplicate_suspected:0,other_discrepancy:0},
+  recentCorrections:[{eventId,caseId:correctionId,receiptId,workplaceId:desk.id,station:'tokens',reason:'wrong_items',requestedAt:now}],
+ }
+ const db=fakeDb({desk,tables,registerRpc:{data:report,error:null},sellerNames:{data:[{id:eventId,full_name:null}],error:null}})
+ const response=await nativeSalesXlsx(db,new Request(origin+'/api/uptilldawn/sales-export?event='+eventId+'&workplace='+desk.id),eventId)
+ assert.equal(response.status,200)
+ assert.match(response.headers.get('content-disposition'),/-workplace-/)
+ const workbook=parts(new Uint8Array(await response.arrayBuffer()))
+ const sheets=[1,2,3,4,5].map(i=>workbook.get('xl/worksheets/sheet'+i+'.xml').content)
+ const [legacy,summary,till,deskReport,corrections]=sheets
+ assert.match(legacy,/<c r="G2"><v>2<\/v>/)
+ assert.match(legacy,/<c r="H2" s="1"><v>2.5<\/v>/)
+ assert.match(legacy,/<c r="I2" s="1"><v>5<\/v>/)
+ assert.match(legacy,/<c r="K2"[^>]*><is><t[^>]*>Personeelslid<\/t>/)
+ assert.match(summary,/<c r="B5" s="1"><v>5<\/v>/,'the original ledger must exclude own till receipts')
+ assert.match(till,/<c r="D8" s="1"><v>5.05<\/v>/)
+ assert.match(deskReport,/<c r="A5"[^>]*><is><t[^>]*>Fictional token crew<\/t>/)
+ assert.match(deskReport,/<c r="E5" s="1"><v>5.03<\/v>/)
+ assert.match(deskReport,/<c r="F5" s="1"><v>5.05<\/v>/)
+ assert.match(deskReport,/<c r="G5" s="1"><v>0.02<\/v>/)
+ assert.match(corrections,/Verkeerde producten/)
+ assert.ok(corrections.includes(receiptId))
+ assert.ok(!corrections.includes(correctionId))
+ assert.equal(db.calls.filter(name=>name==='upt_admin_personnel_details_v2').length,1)
+})
+
+test('XLSX download is withheld for a missing event or an unsupported long sheet cell; corrected inputs are independently exportable',async()=>{
+ const input=()=>new Request(origin+'/api/uptilldawn/sales-export?event='+eventId)
+ const sale={id:'fixture-sale',event_id:eventId,created_at:now,workplace_id:'front desk',product_name:'Fixture item',
+  sale_category:'merch',transaction_type:'sale',quantity:1,unit_price_cents:500,total_cents:500,
+  payment_method:'cash',seller_id:null}
+ const base={events:[{id:eventId,name:'Fictional event',start_at:now,end_at:now}],sales_transactions:[sale]}
+ for(const [tables,status] of [
+  [{...base,events:[]},503],
+  [{...base,events:[{...base.events[0],id:'33333333-3333-4333-8333-333333333333'}]},503],
+  [{...base,sales_transactions:[{...sale,notes:'Fixture text '.repeat(2700)}]},413],
+  [base,200],
+ ]){
+  const db=fakeDb({tables})
+  const response=await nativeSalesXlsx(db,input(),eventId)
+  assert.equal(response.status,status)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.equal(Boolean(response.headers.get('content-disposition')),status===200)
+  if(status===413)assert.match(await response.text(),/Export is te groot/)
+  if(status===200)assert.match(parts(new Uint8Array(await response.arrayBuffer())).get('xl/worksheets/sheet1.xml').content,/Fixture item/)
+ }
+})
+
+test('cancelling an export while approvals load returns no workbook or export audit after a late response',async()=>{
+ for(const method of ['sales','hours']){
+  const parent=new AbortController(),started=Promise.withResolvers(),release=Promise.withResolvers()
+  const db=fakeDb(),original=db.rpc
+  db.rpc=(name,args)=>{
+   if(name!=='upt_is_approved')return original(name,args)
+   const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(signal){
+    started.resolve(signal)
+    return release.promise
+   }}
+   return query
+  }
+  const task=method==='sales'?nativeSalesXlsx(db,new Request(origin+'/api/uptilldawn/sales-export?event='+eventId,{signal:parent.signal}),eventId):
+   nativeWorkSessionsXlsx(db,eventId,parent.signal)
+  try{
+   const transport=await started.promise
+   parent.abort()
+   const response=await task
+   assert.equal(response.status,503)
+   assert.equal(response.headers.get('content-disposition'),null)
+   assert.equal(transport.aborted,true)
+  }finally{release.resolve({data:true,error:null})}
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.ok(!db.calls.some(name=>name.startsWith('from:')||name==='upt_audit_export'))
  }
 })

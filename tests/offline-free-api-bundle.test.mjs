@@ -178,3 +178,73 @@ test("unsupported, empty and unreadable briefings are rejected before creating a
   await assert.rejects(importBriefingLocally(file,"en"),message)
  }
 })
+
+test("an interrupted Office copy is rejected, and the complete copy imports on retry",async()=>{
+ const parts=[["word/document.xml","<w:p><w:t>Stage handover</w:t></w:p>"]]
+ const full=makeZip(parts)
+ const truncated=new File([full.subarray(0,-12)],"handover.docx",{type:types.docx})
+ await assert.rejects(importBriefingLocally(truncated,"en"),{message:"Invalid Office ZIP directory"})
+ const complete=new File([full],"handover.DOCX",{lastModified:123})
+ const draft=await importBriefingLocally(complete,"en")
+ assert.equal(draft.title,"Stage handover")
+ assert.equal(draft.instructions,"Stage handover")
+ assert.deepEqual(draft.images,[])
+ assert.equal(draft.normalizedAttachment.type,types.docx)
+ assert.equal(draft.normalizedAttachment.lastModified,123)
+ assert.deepEqual(Buffer.from(await draft.normalizedAttachment.arrayBuffer()),full)
+})
+
+test("a broken embedded preview does not suppress valid Word text or later healthy previews",async()=>{
+ const badWebp=Buffer.from([255,0,0,0,0,0,0,0,87,69,66,80])
+ const file=office("handover.docx",types.docx,[
+  ["word/document.xml","<w:p><w:t>Stage handover</w:t></w:p>"],
+  ["word/media/copy.webp",badWebp],
+  ["word/media/entrance.png",png],
+ ])
+ const result=await importBriefingLocally(file,"en")
+ assert.equal(result.instructions,"Stage handover")
+ assert.deepEqual(result.images.map(image=>image.name),["entrance.png"])
+})
+
+test("a Word draft with more previews than can be attached keeps the first five and the instructions",async()=>{
+ const file=office("route.docx",types.docx,[
+  ["word/document.xml","<w:p><w:t>Entrance procedure</w:t></w:p>"],
+  ...Array.from({length:6},(_,i)=>["word/media/map"+(i+1)+".png",png]),
+ ])
+ const result=await importBriefingLocally(file,"nl")
+ assert.equal(result.instructions,"Entrance procedure")
+ assert.deepEqual(result.images.map(image=>image.name),["map1.png","map2.png","map3.png","map4.png","map5.png"])
+})
+
+test("the workbook drops empty rows and can still recover inline text and literal values",async()=>{
+ const file=office("roster.xlsx",types.xlsx,[
+  ["xl/worksheets/sheet1.xml",'<worksheet><row><c t="s"></c><c><v></v></c></row><row><c t="inlineStr"><is><t>Stage crew</t></is></c><c><v>Room &amp; bar</v></c></row></worksheet>'],
+ ])
+ assert.deepEqual(await importBriefingLocally(file,"en"),{
+  title:"Stage crew | Room & bar",instructions:"Stage crew | Room & bar",images:[],
+ })
+})
+
+test("a long briefing remains editable without an unwieldy title",async()=>{
+ const lines=["A".repeat(26_000),"Last note outside the draft"]
+ const source=office("Shift_guide.docx",types.docx,[
+  ["word/document.xml","<w:p><w:t>"+lines[0]+"</w:t></w:p>"],
+  ["word/footer1.xml","<w:p><w:t>"+lines[1]+"</w:t></w:p>"],
+ ])
+ const result=await importBriefingLocally(source,"nl")
+ assert.equal(result.title,"Shift guide")
+ assert.equal(result.instructions,"A".repeat(25_000))
+ assert.deepEqual(result.images,[])
+})
+
+test("a cancelled plain-file selection never reads bytes; a new UTF-8 CSV still imports",async()=>{
+ const controller=new AbortController()
+ controller.abort()
+ const source=new File(["Old shift"],"previous.csv",{type:"text/csv"})
+ source.arrayBuffer=()=>assert.fail("cancelled selection must not be read")
+ await assert.rejects(importBriefingLocally(source,"en",controller.signal),{name:"AbortError"})
+ await assert.rejects(importBriefingLocally(new File([Uint8Array.of(0xff)],"older.csv",{type:"text/csv"}),"en"),{name:"TypeError"})
+ assert.deepEqual(await importBriefingLocally(new File(["Nieuwe ploeg\r\nInkom;19:00"],"rooster.csv",{type:"text/csv"}),"nl"),{
+  title:"Nieuwe ploeg",instructions:"Nieuwe ploeg\nInkom;19:00",images:[],
+ })
+})

@@ -40,7 +40,7 @@ function setup(t){
    return typeof value==='function'?value(call.signal):value
   }
   const query={then:(resolve,reject)=>result().then(resolve,reject),
-   retry:enabled=>{assert.equal(name,completion);assert.equal(enabled,false);return query},
+   retry:enabled=>{assert.ok([completion,'upt_own_workplace_preference','upt_profile_workplace_options'].includes(name));assert.equal(enabled,false);return query},
    abortSignal:signal=>{call.signal=signal;return result()}}
   return query
  }
@@ -51,7 +51,7 @@ function setup(t){
    return {
     upload:async(path,file,options)=>{calls.push({name:'upload',path,file,options});if(state.upload instanceof Error)throw state.upload;return state.upload},
     remove:async paths=>{calls.push({name:'remove',paths});if(state.remove instanceof Error)throw state.remove;return state.remove},
-    createSignedUrl:async(path,ttl)=>{calls.push({name:'sign',path,ttl});return state.photo},
+    createSignedUrl:async(path,ttl)=>{calls.push({name:'sign',path,ttl});return typeof state.photo==='function'?state.photo():state.photo},
    }
   }}}
  }
@@ -130,7 +130,7 @@ test('profile options preserve a confirmed preference and filter invalid rows in
  const option={id:locationId,name:'Bar'}
  x.state.replies[oc]={data:[null,2,{id:'wrong',name:'Bad'},{id:fixtureId,name:false},option],error:null}
  assert.deepEqual(await profile.ownWorkplacePreferences(sig),{preferred:locationId,options:[option]})
- assert.ok(x.calls.every(c=>c.signal===sig))
+ assert.ok(x.calls.every(c=>c.signal instanceof AbortSignal && !c.signal.aborted))
  x.state.replies[pc]={data:'not selected',error:null}
  x.state.replies[oc]={data:[...Array(200).fill(null),option],error:null}
  assert.deepEqual(await profile.ownWorkplacePreferences(sig),{preferred:null,options:[]})
@@ -168,4 +168,63 @@ test('profile save reports partial success when the completion check stalls, wit
   await new Promise(resolve=>setImmediate(resolve))
   assert.deepEqual(x.names(),['verify','upload',update,preference,completion])
  }finally{late.resolve();t.mock.timers.reset()}
+})
+
+for(const mode of ['timeout','leaving']){
+ test('workplace load stops on '+mode+' without applying incomplete preferences',async t=>{
+  const x=setup(t),started=Promise.withResolvers(),late=Promise.withResolvers()
+  const controller=new AbortController(),pc='upt_own_workplace_preference',oc='upt_profile_workplace_options'
+  const value={data:[{id:locationId,name:'Bar'}],error:null}
+  x.state.replies[oc]=signal=>{started.resolve(signal);return late.promise}
+  x.state.replies[pc]={data:locationId,error:null}
+  t.mock.timers.enable({apis:['setTimeout']})
+  try{
+   const first=assert.rejects(profile.ownWorkplacePreferences(controller.signal),{name:mode==='timeout'?'TimeoutError':'AbortError'})
+   const transport=await started.promise
+   if(mode==='timeout')t.mock.timers.tick(5000)
+   else controller.abort()
+   await first
+   assert.equal(transport.aborted,true)
+   assert.deepEqual(x.names(),[pc,oc])
+   late.resolve(value)
+   x.state.replies[oc]=value
+   assert.deepEqual(await profile.ownWorkplacePreferences(new AbortController().signal),{preferred:locationId,options:value.data})
+   assert.deepEqual(x.names(),[pc,oc,pc,oc])
+  }finally{late.resolve(value)}
+ })
+}
+test('a stalled profile attachment read never starts an update; an explicit retry can use the same file',async t=>{
+ const x=setup(t),started=Promise.withResolvers(),late=Promise.withResolvers()
+ const photo=new File([await png.arrayBuffer()],'fixture.png',{type:'image/png'})
+ const slice=photo.slice.bind(photo)
+ t.mock.method(photo,'slice',(...args)=>{started.resolve();return {arrayBuffer:()=>late.promise}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const first=assert.rejects(profile.saveOwnProfile(uid,staff,photo,false),{name:'TimeoutError'})
+  await started.promise
+  t.mock.timers.tick(4000)
+  await first
+  late.resolve(await slice(0,24).arrayBuffer())
+  await new Promise(setImmediate)
+  assert.deepEqual(x.calls,[])
+  photo.slice.mock.restore()
+  await profile.saveOwnProfile(uid,staff,photo,false)
+  assert.deepEqual(x.names(),['verify','upload',update,preference,completion,mark])
+ }finally{late.resolve()}
+})
+test('photo link falls back after a stalled signing request and can be requested again',async t=>{
+ const x=setup(t),started=Promise.withResolvers(),late=Promise.withResolvers()
+ const expected=x.state.photo
+ x.state.photo=()=>{started.resolve();return late.promise}
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const first=assert.rejects(profile.signedOwnPhoto(uid+'/fixture.png'),{name:'TimeoutError'})
+  await started.promise
+  t.mock.timers.tick(5000)
+  await first
+  late.resolve(expected)
+  x.state.photo=expected
+  assert.equal(await profile.signedOwnPhoto(uid+'/fixture.png'),expected.data.signedUrl)
+  assert.deepEqual(x.names(),['sign','sign'])
+ }finally{late.resolve(expected)}
 })

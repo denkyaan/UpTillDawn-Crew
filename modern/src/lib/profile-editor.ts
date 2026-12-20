@@ -9,10 +9,10 @@ export async function ownWorkplacePreferences(signal:AbortSignal):Promise<{prefe
  // Access to options and the existing choice is enforced by the server.
  // Only load after opening the profile editor (never on every navigation).
  const db=supabase()
- const [{data:pref,error:prefError},{data:options,error:optionError}]=await Promise.all([
-  db.rpc("upt_own_workplace_preference").abortSignal(signal),
-  db.rpc("upt_profile_workplace_options").abortSignal(signal),
- ])
+ const [{data:pref,error:prefError},{data:options,error:optionError}]=await withRequestDeadline(5000,readSignal=>Promise.all([
+  db.rpc("upt_own_workplace_preference").retry(false).abortSignal(readSignal),
+  db.rpc("upt_profile_workplace_options").retry(false).abortSignal(readSignal),
+ ]),signal)
  if(prefError||optionError||!Array.isArray(options))throw new Error("workplace_preference_unavailable")
  const filtered=options.slice(0,200).filter((row:unknown):row is WorkplaceOption=>
   Boolean(row)&&typeof row==="object"&&UUID.test(String((row as WorkplaceOption).id))
@@ -22,7 +22,7 @@ export async function ownWorkplacePreferences(signal:AbortSignal):Promise<{prefe
 }
 export async function signedOwnPhoto(path:string):Promise<string|null>{
  if(!path)return null
- const {data,error}=await supabase().storage.from("profile-photos").createSignedUrl(path,180)
+ const {data,error}=await withRequestDeadline(5000,()=>supabase().storage.from("profile-photos").createSignedUrl(path,180))
  return error?null:data?.signedUrl||null
 }
 export type SaveOwnProfileInput=Omit<ProfileInput,"hasPhoto">&{preferredOptions:readonly WorkplaceOption[]}
@@ -31,7 +31,7 @@ export async function saveOwnProfile(uid:string,input:SaveOwnProfileInput,photo:
  if(photo){
   if(photo.size===0||photo.size>5*1024*1024)throw new Error("photo_too_large")
   if(!["image/jpeg","image/png","image/webp"].includes(photo.type))throw new Error("invalid_photo_type")
-  const bytes=new Uint8Array(await photo.slice(0,24).arrayBuffer())
+  const bytes=new Uint8Array(await withRequestDeadline(4000,()=>photo.slice(0,24).arrayBuffer()))
   if(!validPhotoSignature(photo.type,bytes))throw new Error("invalid_photo_signature")
  }
  const clean=validateProfileInput({...input,hasPhoto:hasExistingPhoto||Boolean(photo)})

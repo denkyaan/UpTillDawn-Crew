@@ -3111,7 +3111,7 @@
 {"file":"lib/administration/financial-attachment-confirmation.ts","line":20,"kind":"functie","label":"inspectFinancialAttachmentDuplicate","handler":"inspectFinancialAttachmentDuplicate"},
 {"file":"lib/administration/financial-attachment-confirmation.ts","line":37,"kind":"functie","label":"confirmFinancialAttachment","handler":"confirmFinancialAttachment"},
 {"file":"lib/administration/financial-attachment-download.ts","line":3,"kind":"functie","label":"financialAttachmentSignedLink","handler":"financialAttachmentSignedLink"},
-{"file":"lib/administration/financial-attachment-integrity.ts","line":8,"kind":"functie","label":"financialAttachmentPayload","handler":"financialAttachmentPayload"},
+{"file":"lib/administration/financial-attachment-integrity.ts","line":11,"kind":"functie","label":"financialAttachmentPayload","handler":"financialAttachmentPayload"},
 {"file":"lib/administration/github-oidc-deploy-identity.ts","line":10,"kind":"functie","label":"matchesMainDeployClaims","handler":"matchesMainDeployClaims"},
 {"file":"lib/administration/github-oidc-deploy-identity.ts","line":30,"kind":"functie","label":"verifyMainDeployOIDC","handler":"verifyMainDeployOIDC"},
 {"file":"lib/administration/import-receipt.ts","line":6,"kind":"functie","label":"verifiedImportReceipt","handler":"verifiedImportReceipt"},

@@ -26,7 +26,7 @@ const id='10000000-0000-4000-8000-000000000003'
 const ok=data=>({data,error:null})
 const input=()=>{const f=new FormData();f.set('id',id);f.set('title',' Fixture title ');f.set('body',' Fixture body ');return f}
 const changes={title:'Fixture title',body:'Fixture body'}
-function fixture(t,receipt){
+function fixture(t,receipt,lookup=ok({event_id:event,workplace_id:null})){
  const effects=[],writes=[]
  globalThis.briefingEditFixture={effects,db:{
   auth:{getUser:async()=>ok({user:{id:actor}})},
@@ -40,7 +40,7 @@ function fixture(t,receipt){
    const q={
     select(value){fields=value;return q},
     eq(key,value){assert.deepEqual([key,value],['id',id]);return q},
-    single:async()=>{assert.equal(fields,'event_id,workplace_id');return ok({event_id:event,workplace_id:null})},
+    single:async()=>{assert.equal(fields,'event_id,workplace_id');return lookup},
     update(value){body=value;return q},
     retry(value){assert.equal(value,false);return q},
     abortSignal(value){assert.ok(value instanceof AbortSignal);return q},
@@ -103,6 +103,7 @@ function creationFixture(t,opts={}){
     eq(key,value){filters.push([key,value]);return q},
     in(key,value){filters.push([key,value]);return q},
     then(resolve,reject){
+     if(method==='delete'){assert.deepEqual(filters,[['id',parent]]);return Promise.resolve(ok(null)).then(resolve,reject)}
      assert.equal(table,'work_attachments')
      assert.equal(fields,'id')
      assert.equal(method,undefined)
@@ -123,14 +124,14 @@ function creationFixture(t,opts={}){
     },
     delete(){log.push(['delete',table]);method='delete';return q},
     async single(){
-     if(table==='workplaces'){assert.deepEqual(filters,[['id',workplace]]);return ok({event_id:event})}
+     if(table==='workplaces'){assert.deepEqual(filters,[['id',workplace]]);return opts.workplace??ok({event_id:event})}
      assert.equal(method,'insert');assert.equal(fields,'id');parent=body.id
      log.push(['parent',table,body])
      if(opts.parent instanceof Error)throw opts.parent
      return opts.parent??ok({id:parent})
     },
     async maybeSingle(){
-     if(table==='event_members'){log.push(['membership',filters]);return ok(opts.member===false?null:{event_id:event,user_id:recipient})}
+     if(table==='event_members'){log.push(['membership',filters]);return opts.membershipReceipt??ok(opts.member===false?null:{event_id:event,user_id:recipient})}
      assert.equal(table,'work_attachments')
      log.push(['verify-link',filters])
      return opts.confirmLink?ok({id,...metadata}):ok(null)
@@ -141,7 +142,7 @@ function creationFixture(t,opts={}){
   storage:{from(bucket){
    assert.equal(bucket,'work-media')
    return {
-    async upload(path,file,settings){assert.equal(file.name,'fixture.txt');assert.equal(settings.upsert,false);log.push(['upload',path]);return ok({path})},
+    async upload(path,file,settings){assert.equal(file.name,'fixture.txt');assert.equal(settings.upsert,false);log.push(['upload',path]);return opts.upload??ok({path})},
     async remove(paths){log.push(['storage-remove',paths]);return ok([])},
    }
   }},
@@ -324,3 +325,48 @@ for(const [action,role,route,blocked] of [
   assert.deepEqual(effects,[])
  })
 }
+
+
+for(const [create,update,table,notFound] of [
+ [createBriefing,updateBriefing,'briefings','Instructie niet gevonden.'],
+ [createPersonalInstruction,updatePersonalInstruction,'personal_instructions','Persoonlijke instructie niet gevonden.'],
+]){
+ test(create.name+' can use the selected workplace without an explicit event field',async t=>{
+  const f=creationFixture(t),form=newForm(true,false)
+  form.delete('event_id')
+  await create(form)
+  const writes=f.log.filter(([op])=>op==='parent')
+  assert.equal(writes.length,1)
+  assert.equal(writes[0][1],table)
+  assert.equal(writes[0][2].event_id,event)
+  assert.equal(writes[0][2].workplace_id,workplace)
+  assert.deepEqual(f.effects,['/briefings'])
+ })
+ test(create.name+' refuses an unavailable workplace before any save or attachment',async t=>{
+  for(const [result,message] of [[ok(null),'Werkplek niet gevonden.'],[{data:null,error:{code:'PGRST116'}},'Opslaan mislukt. Controleer je invoer en probeer opnieuw.']]){
+   const f=creationFixture(t,{workplace:result})
+   await assert.rejects(create(newForm(true)),{message})
+   assert.deepEqual(f.log,[])
+   assert.deepEqual(f.effects,[])
+  }
+ })
+ test(create.name+' removes a new parent when its first attachment was explicitly rejected',async t=>{
+  const f=creationFixture(t,{upload:{data:null,error:{message:'fixture storage rejected the file'}}})
+  await assert.rejects(create(newForm()),{message:'Media uploaden mislukt.'})
+  assert.deepEqual(f.log.filter(([op])=>op!=='membership').map(([op])=>op),['parent','upload','delete'])
+  assert.deepEqual(f.log.at(-1),['delete',table])
+  assert.deepEqual(f.effects,[])
+ })
+ test(update.name+' stops if the existing form record has been removed',async t=>{
+  const f=fixture(t,ok({id,...changes}),ok(null))
+  await assert.rejects(update(input()),{message:notFound})
+  assert.deepEqual(f.writes,[])
+  assert.deepEqual(f.effects,[])
+ })
+}
+test('original responsible lead sees a useful message when their event assignment was removed',async t=>{
+ const f=creationFixture(t,{role:'responsible_lead',member:false})
+ await assert.rejects(createBriefing(newForm(true,false)),{message:'Je bent niet als verantwoordelijke aan dit evenement toegewezen.'})
+ assert.deepEqual(f.log,[['membership',[['event_id',event],['user_id',actor],['event_role',['responsible_lead','admin']]]]])
+ assert.deepEqual(f.effects,[])
+})
