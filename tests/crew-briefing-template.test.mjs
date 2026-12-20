@@ -75,8 +75,8 @@ test('briefing event formatting falls back safely for unsupported timezones',()=
  assert.match(page,/Number\.isNaN\(date\.getTime\(\)\)/)
 })
 
-test('empty imported briefing text is rejected before replacing existing draft',()=>{
- const guard=editor.indexOf("if(!result.title?.trim()&&!result.instructions?.trim())throw new Error")
+test('briefings with neither text nor images are rejected before replacing the draft',()=>{
+ const guard=editor.indexOf("if(!result.title?.trim()&&!result.instructions?.trim()&&!result.images.length)throw new Error")
  const titleWrite=editor.indexOf('if(result.title?.trim())setTitle(result.title)')
  const bodyWrite=editor.indexOf('if(result.instructions?.trim())setBody(result.instructions)')
  assert.ok(guard>0&&titleWrite>guard&&bodyWrite>guard)

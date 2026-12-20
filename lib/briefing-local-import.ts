@@ -242,6 +242,6 @@ export async function importBriefingLocally(file:File,locale:"nl"|"fr"|"en"|"de"
  }else throw Error("Unsupported briefing document")
  signal?.throwIfAborted()
  const draft=briefingDraftFromText(text,file.name)
- if(!draft.instructions)throw Error("No readable briefing text found")
+ if(!draft.instructions&&!images.length)throw Error("No readable briefing text found")
  return {...draft,images,...(file===original?{}:{normalizedAttachment:file})}
 }

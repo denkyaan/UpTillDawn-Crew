@@ -17,6 +17,12 @@ const recoveryCopy={
  en:{cancel:'Cancel import',timeout:'Reading is taking too long. Retry or fill in the briefing manually.',remove:'Remove imported attachments (keep text)',retry:'Read this file again',tooLong:'Text too long. Shorten the instructions to {limit} characters or fewer to save. The text was not automatically shortened to that limit.'},
  de:{cancel:'Import abbrechen',timeout:'Das Lesen dauert zu lange. Versuche es erneut oder fülle das Briefing manuell aus.',remove:'Importierte Anhänge entfernen (Text behalten)',retry:'Diese Datei erneut lesen',tooLong:'Text zu lang. Kürze die Anweisungen zum Speichern auf höchstens {limit} Zeichen. Der Text wurde nicht automatisch auf diese Länge gekürzt.'},
 } as const
+const attachmentOnly={
+ nl:'Afbeeldingen toegevoegd als bijlage. Er is geen tekst geïmporteerd.',
+ fr:'Images ajoutées en pièces jointes. Aucun texte n’a été importé.',
+ en:'Images attached. No text was imported.',
+ de:'Bilder hinzugefügt. Es wurde kein Text importiert.',
+} as const
 const preservedEdit={
  nl:'Je wijzigingen zijn behouden. Lees het bestand opnieuw om de tekst te importeren.',
  fr:'Vos modifications ont été conservées. Relisez le fichier pour importer le texte.',
@@ -77,7 +83,7 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
     setMessage(preservedEdit[locale]);setImportFailed(true)
     return
    }
-   if(!result.title?.trim()&&!result.instructions?.trim())throw new Error(t.importEmpty)
+   if(!result.title?.trim()&&!result.instructions?.trim()&&!result.images.length)throw new Error(t.importEmpty)
    // Keep the original bytes and use the validated type for the attachment too.
    // The server still performs its normal upload checks.
    const input=fileRef.current
@@ -96,7 +102,7 @@ export function BriefingAnalysisFields({defaultTitle='',defaultBody='',bodyPlace
    if(result.title?.trim())setTitle(result.title)
    if(result.instructions?.trim())setBody(result.instructions)
    const importedParts=[result.title?.trim()?t.importTitle:null,result.instructions?.trim()?t.importBody:null].filter(Boolean).join(t.importJoin)
-   setMessage(extracted?importedParts+" "+t.importDone+" "+extracted+" "+t.importImages:importedParts+" "+t.importDone)
+   setMessage(!importedParts&&extracted?attachmentOnly[locale]:extracted?importedParts+" "+t.importDone+" "+extracted+" "+t.importImages:importedParts+" "+t.importDone)
   }catch(error){
    if(activeImport.current!==current)return
    const result={error:error instanceof Error?error.message:null}

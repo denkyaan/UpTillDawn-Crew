@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
+import {readFile} from 'node:fs/promises'
 import {deflateRawSync} from 'node:zlib'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
@@ -45,6 +46,14 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
 const docx={name:'images.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
  buffer:makeZip([['word/document.xml','<w:p><w:r><w:t>Office title</w:t></w:r></w:p>'],
   ...Array.from({length:5},(_,i)=>['word/media/embedded-'+i+'.png',png])])}
+const imageOnly={name:'slides.pptx',mimeType:'application/octet-stream',
+ buffer:await readFile(new URL('./fixtures/briefing-one-slide.pptx',import.meta.url))}
+const imageOnlyCopy={
+ nl:'Afbeeldingen toegevoegd als bijlage. Er is geen tekst geïmporteerd.',
+ fr:'Images ajoutées en pièces jointes. Aucun texte n’a été importé.',
+ en:'Images attached. No text was imported.',
+ de:'Bilder hinzugefügt. Es wurde kein Text importiert.',
+}
 const manual={name:'manual.png',mimeType:'image/png',buffer:png}
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39599',bundleUrl=origin+'/bundle.js'
@@ -172,6 +181,15 @@ try{
    assert.equal(await body.inputValue(),'Office title')
    await (mobile?save.tap():save.click())
    assert.deepEqual(await page.evaluate(()=>window.submitted[2]),['Office title','',['manual.png']])
+   await input.setInputFiles(imageOnly)
+   await page.getByRole('status').getByText(imageOnlyCopy[locale],{exact:true}).waitFor()
+   assert.equal(await page.getByRole('textbox',{name:titleLabel,exact:true}).inputValue(),'Office title')
+   assert.equal(await body.inputValue(),'Office title')
+   const hiddenMedia=page.locator('input[type=file][name=photos][aria-hidden]')
+   assert.deepEqual(await hiddenMedia.evaluate(field=>Array.from(field.files,f=>[f.name,f.type])),[['image1.jpg','image/jpeg']])
+   assert.equal(await input.evaluate(field=>field.files[0]?.type),'application/vnd.openxmlformats-officedocument.presentationml.presentation')
+   await (mobile?detach.tap():detach.click())
+   assert.equal(await hiddenMedia.evaluate(field=>field.files.length),0)
    await page.evaluate(()=>{
     const schedule=window.setTimeout.bind(window)
     window.setTimeout=(fn,ms,...args)=>schedule(fn,ms===15_000?50:ms,...args)

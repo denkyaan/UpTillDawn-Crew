@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
+import {readFile} from 'node:fs/promises'
 import {verifiedOcrFileType} from '../lib/administration/cloudmersive-ocr.ts'
 
 const marker='__uptBriefingFixtureRecognize'
@@ -208,4 +209,27 @@ test('cancelling an image import releases a late decoder result without starting
  pending.resolve(bitmap)
  await new Promise(resolve=>setImmediate(resolve))
  assert.deepEqual(calls,[['close']])
+})
+
+test('Office files locally preserve exact extracted briefing text and up to five embedded images',async()=>{
+ const prefix='application/vnd.openxmlformats-officedocument.'
+ const fixtures=new URL('../modern/tests/fixtures/',import.meta.url)
+ for(const [name,type,title,count] of [
+  ['briefing-with-pixel.xlsx',prefix+'spreadsheetml.sheet','Sound check at 16h.',1],
+  ['briefing-six-images.docx',prefix+'wordprocessingml.document','Synthetic test briefing: image order and item limit.',5],
+  ['briefing-one-slide.pptx',prefix+'presentationml.presentation','',1],
+ ]){
+  const bytes=await readFile(new URL(name,fixtures))
+  const original=new File([bytes],name,{type:'application/octet-stream',lastModified:46000})
+  const result=await importBriefingLocally(original,'en')
+  assert.equal(result.title,title)
+  assert.equal(result.instructions,title)
+  assert.equal(result.images.length,count)
+  assert.ok(result.images.every(image=>image.size>0))
+  assert.equal(result.normalizedAttachment.type,type)
+  assert.equal(result.normalizedAttachment.lastModified,46000)
+  assert.deepEqual(Buffer.from(await result.normalizedAttachment.arrayBuffer()),bytes)
+ }
+ const onlySpaces=new File(['  \n  '],'blank.txt',{type:'text/plain'})
+ await assert.rejects(importBriefingLocally(onlySpaces,'nl'),/No readable briefing text found/)
 })
