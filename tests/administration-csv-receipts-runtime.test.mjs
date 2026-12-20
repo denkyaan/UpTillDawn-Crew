@@ -33,11 +33,11 @@ const rows={
  invoice:[{description:'Mock hire',quantity:'0.125',unitPrice:'19.9925',vatRate:'21.00'}],
  ticket:[{externalId:'A',eventId,quantity:2,grossCents:1525,currency:'EUR',soldAt:'2026-03-17T19:00:00.000Z'}],
 }
-function request(kind,content=csv[kind],options={}){
+function request(kind,content=csv[kind],options={},filename=kind+'.csv'){
  const data=new FormData()
  const fields=kind==='invoice'?{documentId,requestId}:{eventId,source:'manual_csv'}
  for(const [k,v] of Object.entries({...fields,...options}))data.set(k,v)
- data.set('file',new File([content],kind+'.csv',{type:'text/csv'}))
+ data.set('file',new File([content],filename,{type:'text/csv'}))
  return new Request(origin+paths[kind],{method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},body:data})
 }
 function fixture(t,opts){
@@ -253,5 +253,52 @@ for(const [runtime,run] of [
    assert.deepEqual(await response.json(),{error})
    expect(f,'invoice')
   }
+ })
+}
+
+for(const [runtime,run] of [
+ ['Next',(_f,k,r)=>(k==='invoice'?invoice:ticket).POST(r)],
+ ['Main Worker',(f,k,r)=>(k==='invoice'?nativeInvoiceLinesImport:nativeTicketSalesImport)(f.db,r)],
+]){
+ test(runtime+' rejects unfinished or wrong-format ticket uploads before creating sales',async t=>{
+  const f=fixture(t,{})
+  for(const [input,status,error] of [
+   [request('ticket','',{},'export.csv'),422,'invalid_file'],
+   [request('ticket',csv.ticket,{},'export.xlsx'),422,'invalid_file'],
+   [request('ticket','0'.repeat(2_000_001)),413,'file_too_large'],
+   [request('ticket',csv.ticket,{eventId:''}),422,'invalid_target'],
+   [request('ticket',csv.ticket,{source:''}),422,'invalid_target'],
+  ]){
+   const response=await run(f,'ticket',input)
+   assert.equal(response.status,status)
+   assert.deepEqual(await response.json(),{error})
+  }
+  assert.deepEqual(f.writes,[])
+ })
+ test(runtime+' ticket import handles rejected and disconnected submissions without automatic replay',async t=>{
+  for(const [mode,status] of [['reject',422],['disconnect',503]]){
+   const f=fixture(t,{})
+   f.db.rpc=async(name,args)=>{
+    f.writes.push([name,args])
+    if(mode==='disconnect')throw Error('Synthetic connection dropped')
+    return {data:null,error:{code:'22023'}}
+   }
+   const response=await run(f,'ticket',request('ticket'))
+   assert.equal(response.status,status)
+   assert.deepEqual(await response.json(),{error:mode==='reject'?'import_rejected':'invalid_import_result'})
+   expect(f,'ticket')
+  }
+ })
+ test(runtime+' invoice import keeps a non-UTF-8 spreadsheet export out of the invoice ledger',async t=>{
+  const f=fixture(t,{})
+  // U+00E9 is encoded as the single byte E9 by Windows-1252 exports.
+  const legacy=Uint8Array.from((invoiceCsvHeader+'\nCafé,1,1.00,21.00\n'),char=>char.charCodeAt(0))
+  const refused=await run(f,'invoice',request('invoice',legacy))
+  assert.equal(refused.status,422)
+  assert.deepEqual(await refused.json(),{error:'invalid_file_encoding'})
+  const wrongDocument=await run(f,'invoice',request('invoice',csv.invoice,{documentId:''}))
+  assert.equal(wrongDocument.status,422)
+  assert.deepEqual(await wrongDocument.json(),{error:'invalid_import_request'})
+  assert.deepEqual(f.writes,[])
  })
 }

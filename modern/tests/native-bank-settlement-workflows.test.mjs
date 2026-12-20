@@ -339,3 +339,58 @@ test('a malformed review receipt retains the statement instead of reporting a co
  assert.deepEqual(await response.json(),{error:'unexpected_review_result'})
  assert.deepEqual(f.calls,[auth,['upt_admin_link_existing_bank_statement_payment',{p_statement:bank,p_payment:payment}]])
 })
+
+test('statement CSV identifies original bad physical rows and cannot book a partial import',async()=>{
+ const statement='fixture-batch,2028-02-29,credit,12.40,EUR,FEB-24,Fixture'
+ const text=[
+  csvHeader.trim(),statement,'',statement,
+  'bad-date,2027-02-29,debit,2.50,EUR,,Fixture',
+  'bad-direction,2028-02-29,incoming,2.50,EUR,,Fixture',
+  'wrong-currency,2028-02-29,credit,2.50,USD,,Fixture',
+  'wrong-scale,2028-02-29,credit,2.500,EUR,,Fixture',
+  'zero,2028-02-29,credit,0,EUR,,Fixture',
+  'wrong-fields,2028-02-29,credit,2.50,EUR,Fixture',
+  'reference,2028-02-29,credit,2.50,EUR,'+'r'.repeat(201)+',Fixture',
+ ].join('\r\n')
+ const noWrite={rpc:()=>assert.fail('malformed statement must not dispatch any import')}
+ const response=await nativeBankStatementImport(noWrite,csvReq(text))
+ assert.equal(response.status,422)
+ assert.deepEqual(await response.json(),{error:'invalid_bank_rows',errors:[
+  {line:4,message:'Invalid or repeated transaction ID'},
+  {line:5,message:'Invalid booking date'},{line:6,message:'Invalid direction'},
+  {line:7,message:'Invalid EUR amount'},{line:8,message:'Invalid EUR amount'},
+  {line:9,message:'Amount out of bounds'},{line:10,message:'Incorrect field count'},
+  {line:11,message:'Invalid reference or description'},
+ ]})
+ for(const [text,expected] of [
+  ['booked_on,amount\n2028-02-29,10.00\n',{line:1,message:'Incorrect bank CSV columns'}],
+  [csvHeader+statement+'\r\n'+'incomplete,2028-02-29,credit,12.40,EUR,,"Text',
+   {line:3,message:'Invalid CSV quoting'}],
+  [csvHeader,{line:1,message:'No bank transactions'}],
+  [csvHeader+Array.from({length:501},(_,i)=>'statement-'+i+',2028-02-29,credit,0.01,EUR,,Fixture').join('\r\n'),
+   {line:1,message:'Too many bank transactions'}],
+ ]){
+  const failed=await nativeBankStatementImport(noWrite,csvReq(text))
+  assert.equal(failed.status,422)
+  assert.deepEqual(await failed.json(),{error:'invalid_bank_rows',errors:[expected]})
+ }
+})
+
+test('corrected statement import preserves quoted references, independent cents and all 500 confirmed rows',async()=>{
+ const text='\ufeff'+csvHeader.replace('\n','\r\n')+Array.from({length:500},(_,i)=>
+  'statement-'+i+',2028-02-29,'+(i%2?'debit,0.01':'credit,12.4')+',EUR," Ref, '+i+' "," Fixture ""row"" "'
+ ).join('\r\n')
+ const f=fixture({importData:{inserted:499,skipped:1}})
+ const response=await nativeBankStatementImport(f.db,csvReq(text))
+ assert.equal(response.status,200)
+ assert.deepEqual(await response.json(),{result:{inserted:499,skipped:1},preview:{creditCents:310000,debitCents:250}})
+ assert.deepEqual(f.reads,[])
+ assert.equal(f.calls.length,1)
+ const [[rpc,args]]=f.calls
+ assert.equal(rpc,'upt_admin_import_bank_statement_transactions')
+ assert.equal(args.p_rows.length,500)
+ for(const i of [0,1,498,499]){
+  assert.deepEqual(args.p_rows[i],{transactionId:'statement-'+i,bookedOn:'2028-02-29',
+   direction:i%2?'debit':'credit',amountCents:i%2?1:1240,paymentReference:'Ref, '+i,description:'Fixture "row"'})
+ }
+})

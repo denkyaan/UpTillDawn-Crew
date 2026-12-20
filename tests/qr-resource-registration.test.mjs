@@ -132,3 +132,15 @@ test('QR registration reconciles equivalent UUID casing without widening the sel
  await assert.rejects(registerOperationalQr(fields,lookup,write),{kind:'rejected'})
  assert.equal(writes.length,1)
 })
+
+test('QR registration rejects files and duplicate form values before looking up or writing anything',async()=>{
+ for(const field of ['title','resource_type','route','event_id','workplace_id','resource_id']){
+  const upload=form({workplace_id:workplace})
+  upload.set(field,new Blob(['accidental upload'],{type:'text/plain'}),'description.txt')
+  const duplicate=form({event_id:event,workplace_id:workplace,resource_id:other})
+  duplicate.append(field,duplicate.get(field))
+  for(const payload of [upload,duplicate])await assert.rejects(registerOperationalQr(
+   payload,async()=>assert.fail('malformed form cannot start a lookup'),async()=>assert.fail('malformed form cannot create a code'),
+  ),{kind:'rejected'})
+ }
+})
