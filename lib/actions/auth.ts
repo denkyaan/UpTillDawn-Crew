@@ -11,7 +11,7 @@ import { cache } from 'react'
 import { cookies, headers } from 'next/headers'
 import { isChunkLike } from '@supabase/ssr'
 import { createClient, createLogoutClient } from '@/lib/supabase/crew-server'
-import { withRequestDeadline } from '@/lib/request-deadline'
+import { requestQueryOnce, withRequestDeadline } from '@/lib/request-deadline'
 import { passwordPolicyMessage } from '@/lib/password-policy'
 import { sendSecurityLoginEmail } from '@/lib/security-login-email'
 import { markSaveSuccess } from '@/lib/save-success'
@@ -477,21 +477,30 @@ export async function enterNormalAppFromMakerSession(formData: FormData) {
         ? requestedPortal
         : 'admin'
 
-    const supabase = await createClient()
-    const { data: { user }, error: sessionError } = await supabase.auth.getUser()
-    if (sessionError || !user) redirect(`/login/${portal}`)
-
-    const { data: isOwner, error: ownerError } = await supabase.rpc('upt_current_is_owner')
-    if (ownerError || isOwner !== true) redirect('/unauthorized')
-
     const assignedPortal=portal==='administration'||portal==='promotion'
     const roleMode = (portal === 'admin' || portal === 'administration') ? 'admin' : portal === 'responsible' ? 'responsible_lead' : 'staff'
-    const { data: activatedRole, error: roleModeError } = await supabase.rpc('upt_set_admin_role_mode', { p_role: roleMode })
-    if (roleModeError || activatedRole !== roleMode) {
-        redirect(`/maker-mode?portal=${portal}&error=role-mode`)
-    }
+    const transition = await withRequestDeadline(5000, async signal => {
+        const supabase = await createClient()
+        signal.throwIfAborted()
+        const session = await supabase.auth.getUser()
+        signal.throwIfAborted()
+        const user = session?.data?.user
+        if (session?.error || !user) return { status: 'login' } as const
 
-    ;(await cookies()).set('uptilldawn-last-workspace',user.id+':'+(assignedPortal?portal:portal==='admin'?'admin':'events'),
+        const owner = await requestQueryOnce(supabase.rpc('upt_current_is_owner'), signal)
+        signal.throwIfAborted()
+        if (owner?.error || owner?.data !== true) return { status: 'unauthorized' } as const
+
+        const receipt = await requestQueryOnce(supabase.rpc('upt_set_admin_role_mode', { p_role: roleMode }), signal)
+        signal.throwIfAborted()
+        if (receipt?.error || receipt?.data !== roleMode) return { status: 'unconfirmed' } as const
+        return { status: 'confirmed', userId: user.id } as const
+    }).catch(() => null)
+    if (transition?.status === 'login') redirect(`/login/${portal}`)
+    if (transition?.status === 'unauthorized') redirect('/unauthorized')
+    if (transition?.status !== 'confirmed') redirect(`/maker-mode?portal=${portal}&error=role-mode`)
+
+    ;(await cookies()).set('uptilldawn-last-workspace',transition.userId+':'+(assignedPortal?portal:portal==='admin'?'admin':'events'),
         {path:'/',sameSite:'lax',secure:process.env.NODE_ENV==='production',maxAge:60*60*24*90})
     redirect(assignedPortal ? '/portals/'+portal : portal === 'admin' ? '/admin' : '/')
 }

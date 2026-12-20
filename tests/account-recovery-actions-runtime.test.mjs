@@ -625,3 +625,43 @@ test('password update retains the existing session when the provider says the pa
  assert.match((await updatePassword(passwordForm())).error,/moet verschillen/)
  assert.deepEqual(log.map(([op])=>op),['create','getUser','update'])
 })
+
+test('Original Maker keeps the selected portal when role activation loses its response',async t=>{
+ const log=fixture(t,{upt_current_is_owner:{data:true,error:null},
+  upt_set_admin_role_mode:new TypeError('fixture role transport was interrupted')})
+ await assert.rejects(enterNormalAppFromMakerSession(loginForm('promotion')),
+  error=>error.digest?.includes(';/maker-mode?portal=promotion&error=role-mode;'))
+ assert.deepEqual(log.map(([step])=>step),['create','getUser','upt_current_is_owner','upt_set_admin_role_mode'])
+})
+
+test('Original Maker role activation has a deadline and a late reply never picks a workspace',async t=>{
+ const reached=Promise.withResolvers(),release=Promise.withResolvers()
+ const log=fixture(t,{upt_current_is_owner:{data:true,error:null},
+  upt_set_admin_role_mode:()=>{reached.resolve();return release.promise}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const transitioning=assert.rejects(enterNormalAppFromMakerSession(loginForm('responsible')),
+   error=>error.digest?.includes(';/maker-mode?portal=responsible&error=role-mode;'))
+  await reached.promise
+  t.mock.timers.tick(5000)
+  await Promise.resolve()
+  const check=await Promise.race([transitioning.then(()=>true),new Promise(resolve=>setImmediate(()=>resolve(false)))])
+  assert.equal(check,true,'a stalled RPC must not leave the Maker choice stuck')
+  release.resolve({data:'responsible_lead',error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(log.map(([step])=>step),['create','getUser','upt_current_is_owner','upt_set_admin_role_mode'])
+ }finally{release.resolve({data:'responsible_lead',error:null});t.mock.timers.reset()}
+})
+
+test('Original Maker lands in every confirmed normal workspace with the matching role and launch preference',async t=>{
+ const log=fixture(t,{upt_current_is_owner:{data:true,error:null}})
+ for(const [portal,mode,location,workspace] of [
+  ['staff','staff','/','events'],['responsible','responsible_lead','/','events'],['admin','admin','/admin','admin'],
+  ['promotion','staff','/portals/promotion','promotion'],['administration','admin','/portals/administration','administration'],
+  ['','admin','/admin','admin'],['unsupported','admin','/admin','admin'],
+ ]){
+  log.length=0
+  await assert.rejects(enterNormalAppFromMakerSession(loginForm(portal)),error=>error.digest?.includes(';'+location+';'))
+  assert.deepEqual(log.slice(3),[['upt_set_admin_role_mode',{p_role:mode}],['cookies'],['set','uptilldawn-last-workspace',user.id+':'+workspace]])
+ }
+})

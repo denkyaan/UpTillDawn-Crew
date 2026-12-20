@@ -43,7 +43,7 @@ function requestPost(key,fields,options={}){
  return new Request(origin+"/api/migration/actions",{
   method:"POST",signal:options.signal,headers:{
    Origin:options.origin??origin,"Sec-Fetch-Site":options.site??"same-origin",
-   "X-UpTillDawn-Action-Hint":key,"Accept-Language":options.locale??"nl"
+   "X-UpTillDawn-Action-Hint":key,"Accept-Language":options.locale??"nl",...(options.headers??{})
   },body
  })
 }
@@ -543,5 +543,68 @@ test('unavailable checklist transitions report only the requested change as unce
   assert.deepEqual(f.calls.filter(([method])=>method.includes('operational_checklist')),[
    [rpc,{p_checklist:checklist}],[rpc,{p_checklist:checklist}],
   ])
+ }
+})
+
+test('Worker distinguishes opening and closing stock reports from requests to return borrowed equipment',async()=>{
+ for(const phase of ['opening','closing']){
+  for(const condition of ['damaged','missing']){
+   for(const [quantity,notes] of [[' 1 ','   '],['100000','  Fictieve controle  ']]){
+    const fields={item_id:item,phase,condition,quantity,notes}
+    const command={p_item:item,p_phase:phase,p_condition:condition,p_quantity:Number(quantity),p_notes:notes.trim()||undefined}
+    const rpc='upt_report_workplace_inventory_condition',key=id('reportWorkplaceInventoryCondition')
+    const result=fixture({role:'responsible_lead'})
+    const response=await nativeInventoryActionResponse(requestPost(key,fields),result.db,key)
+    assert.equal(response.status,200)
+    assert.equal((await response.json()).refresh,true)
+    assert.deepEqual(result.calls.filter(([name])=>name===rpc),[[rpc,command]])
+    assert.ok(!result.calls.some(([name])=>name==='upt_request_inventory_settlement'))
+   }
+  }
+ }
+ for(const condition of ['returned','damaged','missing']){
+  for(const quantity of ['1','100000']){
+   const fields={issue_id:issue,condition,quantity,notes:'  Fictional item inspection  '}
+   const wire={p_issue:issue,p_condition:condition,p_quantity:Number(quantity),p_notes:'Fictional item inspection'}
+   for(const [name,rpc,isRequest] of [
+    ['settleInventoryIssue','upt_settle_inventory_issue',false],
+    ['requestInventorySettlement','upt_request_inventory_settlement',true],
+   ]){
+    const f=fixture({role:'staff',created:request})
+    const key=id(name)
+    const result=await nativeInventoryActionResponse(requestPost(key,fields),f.db,key)
+    assert.equal(result.status,200)
+    assert.equal((await result.json()).refresh,true)
+    assert.deepEqual(f.calls.filter(([method])=>method===rpc),[[rpc,wire]])
+    assert.ok(!f.calls.some(([method])=>method===(isRequest?'upt_settle_inventory_issue':'upt_request_inventory_settlement')))
+   }
+  }
+ }
+})
+
+test('inventory recovery prefers the current UI language and does not create another movement during an uncertain response',async()=>{
+ const expected={
+  fr:/Vérifiez l’inventaire/,
+  de:/Prüfe den Bestand/,
+  en:/Check the inventory/,
+  nl:/Controleer de inventaris/,
+ }
+ const key=id('requestInventorySettlement'),rpc='upt_request_inventory_settlement'
+ const fields={issue_id:issue,condition:'returned',quantity:'1'}
+ for(const [cookie,header,locale] of [
+  ['preferences=day; uptilldawn-language=fr','en','fr'],
+  ['uptilldawn-language=de','nl','de'],
+  ['uptilldawn-language=unknown','en','en'],
+  ['','sv','nl'],
+ ]){
+  const f=fixture({role:'staff',created:null})
+  const response=await nativeInventoryActionResponse(requestPost(key,fields,{locale:header,headers:cookie?{Cookie:cookie}:{}}),f.db,key)
+  assert.equal(response.status,409)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  const body=await response.json()
+  assert.equal(body.code,'inventory_write_unconfirmed')
+  assert.match(body.error,expected[locale])
+  assert.equal(body.refresh,undefined)
+  assert.deepEqual(f.calls.filter(([name])=>name===rpc),[[rpc,{p_issue:issue,p_condition:'returned',p_quantity:1,p_notes:undefined}]])
  }
 })
