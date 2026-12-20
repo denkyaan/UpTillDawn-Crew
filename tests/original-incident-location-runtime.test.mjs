@@ -14,6 +14,7 @@ const aliases={
 }
 const loader=registerHooks({
  resolve(id,context,next){
+  if(context.parentURL===source.href&&id==='@/lib/optional-incident-location')return next(new URL('../lib/optional-incident-location.ts',import.meta.url).href,context)
   if(context.parentURL!==source.href||!Object.hasOwn(aliases,id))return next(id,context)
   return {url:'data:text/javascript,'+encodeURIComponent(aliases[id]),shortCircuit:true}
  },
@@ -34,16 +35,18 @@ function setup(t,option){
  f.enqueue=async(...args)=>{f.calls.push(args);if(option.failQueue)throw new Error('Temporary local storage interruption')}
  globalThis[slot]=f
  const oldNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator')
- Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:!option.offline,
+ const device={onLine:!option.offline,
   ...(option.noGps?{}:{geolocation:{getCurrentPosition(done,fail,settings){
    f.gps++
    assert.deepEqual(settings,{timeout:2500,maximumAge:0,enableHighAccuracy:true})
    f.starts.resolve(done)
    if(option.throwGps)throw new Error('Permission not available')
    if(option.denied)fail()
-   else if(!option.wait)done({coords:option.coords??coords})
+   else if(!option.wait)done(option.missingCoords?{}:{coords:option.coords??coords})
   }}}),
- }})
+ }
+ if(option.blockedProperty)Object.defineProperty(device,'geolocation',{get(){throw Error('Permission not available')}})
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:device})
  const form=t.mock.method(globalThis,'FormData',function(current){
   assert.equal(current,f.current)
   return current.values
@@ -68,6 +71,9 @@ test('Original incident form never drops an urgent report because optional locat
   {name:'no geolocation support',noGps:true},
   {name:'permission denied still records report',denied:true},
   {name:'browser location call interrupted',throwGps:true},
+  {name:'privacy layer denies reading geolocation',blockedProperty:true},
+  {name:'browser callback supplies no coordinates',missingCoords:true},
+
   {name:'location missing accuracy',coords:{latitude:50.5,longitude:4.7}},
   {name:'unavailable browser accuracy',coords:{latitude:50.5,longitude:4.7,accuracy:NaN}},
   {name:'negative browser accuracy',coords:{latitude:50.5,longitude:4.7,accuracy:-1}},
@@ -78,7 +84,7 @@ test('Original incident form never drops an urgent report because optional locat
   try{
    await f.submit()
    assert.deepEqual(f.calls,[[user,'incident',{...payload,...row.position}]],row.name)
-   assert.equal(f.gps,row.noGps||row.offline?0:1,row.name)
+   assert.equal(f.gps,row.noGps||row.offline||row.blockedProperty?0:1,row.name)
    assert.equal(f.resets,1,row.name)
    assert.equal(f.refresh,1,row.name)
    assert.ok(f.effects.some(value=>typeof value==='string'&&value.includes('saved on this device')),row.name)

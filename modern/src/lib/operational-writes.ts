@@ -24,19 +24,22 @@ export async function verifyOwnSession(expectedUserId?:string):Promise<string>{
 // These are *existing* audited, self-scoped, SECURITY DEFINER RPCs; the
 // database re-checks auth.uid(), assignment ownership, shift/event access
 // and writes an audit log. No direct table UPDATE from the browser.
+function sameAssignment(receipt:unknown,expected:string){
+ return typeof receipt==="string"&&receipt.toLowerCase()===expected.toLowerCase()
+}
 export async function confirmOwnTask(assignmentId:string):Promise<void>{
  requireUuid(assignmentId)
  await verifyOwnSession()
- const {error}=await supabase().rpc("upt_confirm_task_assignment",{p_assignment:assignmentId})
- if(error)throw new Error("task_confirmation_rejected")
+ const {data,error}=await supabase().rpc("upt_confirm_task_assignment",{p_assignment:assignmentId})
+ if(error!==null||!sameAssignment(data,assignmentId))throw new Error("task_confirmation_rejected")
 }
 export type TaskStatus="NOT STARTED"|"IN PROGRESS"|"COMPLETED"
 export async function updateOwnTaskStatus(assignmentId:string,status:TaskStatus):Promise<void>{
  requireUuid(assignmentId)
  if(!["NOT STARTED","IN PROGRESS","COMPLETED"].includes(status))throw new Error("invalid_task_status")
  await verifyOwnSession()
- const {error}=await supabase().rpc("upt_update_task_status",{p_assignment:assignmentId,p_status:status})
- if(error)throw new Error("task_status_rejected")
+ const {data,error}=await supabase().rpc("upt_update_task_status",{p_assignment:assignmentId,p_status:status})
+ if(error!==null||!sameAssignment(data,assignmentId))throw new Error("task_status_rejected")
 }
 
 // Existing chat RPC is atomic and idempotent by the operation UUID.
@@ -53,12 +56,12 @@ export async function sendOwnChatMessage(input:{
   p_operation:input.operationId,p_channel:input.channelId,p_body:body,
   p_reply_to:input.replyTo||undefined,p_mention_ids:[],
  })
- if(error||typeof data!=="string"||!UUID.test(data)||!/[1-9a-f]/i.test(data))throw new Error("chat_send_rejected")
+ if(error!==null||typeof data!=="string"||!UUID.test(data)||!/[1-9a-f]/i.test(data))throw new Error("chat_send_rejected")
  return data
 }
 export async function markOwnChatRead(channelId:string):Promise<void>{
  requireUuid(channelId)
  await verifyOwnSession()
- const {error}=await supabase().rpc("upt_mark_chat_read",{p_channel:channelId})
- if(error)throw new Error("chat_read_rejected")
+ const {data,error}=await supabase().rpc("upt_mark_chat_read",{p_channel:channelId})
+ if(error!==null||data!==null)throw new Error("chat_read_rejected")
 }

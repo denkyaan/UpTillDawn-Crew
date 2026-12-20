@@ -7,7 +7,7 @@ import {browserEvidencePlan} from '../tooling/chromium-source-evidence.mjs'
 const root=resolve(import.meta.dirname,'../..')
 const origin='http://127.0.0.1:39597',bundleUrl=origin+'/bundle.js'
 const plan=browserEvidencePlan({root,fixture:'incident-location-recovery',
- tracked:['components/crew/incident-form.tsx'],bundleUrl})
+ tracked:['components/crew/incident-form.tsx','lib/optional-incident-location.ts'],bundleUrl})
 const {outputFiles}=await build({...plan.buildOptions,absWorkingDir:root,bundle:true,write:false,jsx:'automatic',
  stdin:{resolveDir:root,loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
@@ -118,6 +118,23 @@ try{
    assert.equal(await message.inputValue(),'  Fixture incident  ')
    assert.equal(await removeButton.count(),0)
    assert.equal((await queued()).length,6,'Removing a draft attachment must not submit the form')
+   await page.evaluate(()=>{
+    window.failQueue=false
+    window.offlineFixture=false
+    Object.defineProperty(navigator,'geolocation',{configurable:true,get(){throw Error('Location permission unavailable')}})
+   })
+   await send(7)
+   assert.equal('latitude' in (await queued())[6].payload,false)
+   const errors=[]
+   page.on('pageerror',error=>errors.push(error.message))
+   await page.evaluate(()=>{
+    Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition(ok){
+     window.setTimeout(()=>ok({}),0)
+    }}})
+   })
+   await send(8)
+   assert.equal('latitude' in (await queued())[7].payload,false)
+   assert.deepEqual(errors,[])
    await evidence?.finish(page)
    await page.goto(origin+'/incidents#no-event')
    await page.reload()
@@ -125,7 +142,7 @@ try{
    assert.equal(await button.isDisabled(),true)
    assert.ok(await page.locator('[role="status"]').textContent())
    assert.equal((await queued()).length,0)
-   console.log(JSON.stringify({locale,mobile,locationCases:5,queueFailureRetained:true,localOnly:true}))
+   console.log(JSON.stringify({locale,mobile,locationCases:7,queueFailureRetained:true,localOnly:true}))
   }finally{await page.close()}
  }
  evidence?.write()

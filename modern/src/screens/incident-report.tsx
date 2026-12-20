@@ -4,15 +4,9 @@ import {usePrivateQuery} from "../lib/use-private-query"
 import {ownShifts,type Shift} from "../lib/operational-reads"
 import {submitOwnIncident,type IncidentInput} from "../lib/transactional-operations"
 import {MIGRATION_WRITES_ENABLED} from "../lib/operational-writes"
+import {optionalIncidentLocation} from "../../../lib/optional-incident-location"
 
 type Pending={signature:string;operationId:string;position:IncidentInput["position"]}
-async function position():Promise<IncidentInput["position"]>{
- if(!navigator.geolocation||!navigator.onLine)return null
- return new Promise(resolve=>navigator.geolocation.getCurrentPosition(
-  ({coords})=>resolve({latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy}),
-  ()=>resolve(null),{timeout:6000,maximumAge:0,enableHighAccuracy:true}
- ))
-}
 export default function IncidentReport({onSubmitted}:{onSubmitted?:()=>void}){
  const uid=useSession().identity!.id
  const shifts=usePrivateQuery<Shift[]>(uid,"incident-assigned-shifts",signal=>ownShifts(uid,signal))
@@ -22,12 +16,13 @@ export default function IncidentReport({onSubmitted}:{onSubmitted?:()=>void}){
  const [busy,setBusy]=useState(false)
  const [notice,setNotice]=useState("")
  const submission=useRef<Pending|null>(null)
+ const submitting=useRef(false)
  const selectedEvent=events.includes(eventId)?eventId:events[0]||""
  const workplaces=[...new Set((shifts.data||[]).filter(x=>x.event_id===selectedEvent&&x.workplace_id).map(x=>x.workplace_id!))]
  const selectedWorkplace=workplaces.includes(workplace)?workplace:""
  async function submit(e:FormEvent<HTMLFormElement>){
   e.preventDefault()
-  if(!MIGRATION_WRITES_ENABLED||busy||!selectedEvent)return
+  if(!MIGRATION_WRITES_ENABLED||submitting.current||shifts.loading||shifts.error||!selectedEvent)return
   const fields=new FormData(e.currentTarget)
   const input={
    eventId:selectedEvent,workplaceId:selectedWorkplace||null,
@@ -37,13 +32,14 @@ export default function IncidentReport({onSubmitted}:{onSubmitted?:()=>void}){
    peopleInvolved:String(fields.get("people")||"").trim(),
   }
   const signature=JSON.stringify(input)
+  submitting.current=true
   setBusy(true);setNotice("")
   try{
    // Preserve operation UUID AND coordinates across retry on ambiguous network
    // failures. A new payload always gets a new operation UUID.
    const previous=submission.current
    const next:Pending=previous?.signature===signature?previous:{
-    signature,operationId:crypto.randomUUID(),position:await position()
+    signature,operationId:crypto.randomUUID(),position:await optionalIncidentLocation()
    }
    submission.current=next
    await submitOwnIncident({...input,operationId:next.operationId,position:next.position})
@@ -54,7 +50,7 @@ export default function IncidentReport({onSubmitted}:{onSubmitted?:()=>void}){
    setNotice(navigator.onLine
     ?"Geen serverbevestiging. Je melding blijft in het formulier; opnieuw proberen gebruikt dezelfde operatiecode."
     :"Offline: melding is nog NIET verzonden. De tekst blijft in dit formulier zolang het open is.")
-  }finally{setBusy(false)}
+  }finally{submitting.current=false;setBusy(false)}
  }
  if(!MIGRATION_WRITES_ENABLED)return <p className="notice">Urgente meldingen worden in de bestaande app verwerkt. Nieuwe incidenten zijn hier nog geblokkeerd.</p>
  return <section className="card" style={{borderColor:"#a74f4f"}}><h2>Urgent incident melden</h2>

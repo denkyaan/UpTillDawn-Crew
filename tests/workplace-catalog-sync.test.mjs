@@ -234,3 +234,48 @@ test('Original catalog retry does not execute competing future and selected-even
  ])
  assert.ok(f.paths.includes('/events'))
 })
+
+test('Original catalog preserves a stale editor draft instead of saving the first of repeated stock and capacity inputs',async t=>{
+ const testInput=values=>{
+  const form=blank()
+  for(const [key,value] of Object.entries(values))form.set(key,value)
+  return form
+ }
+ for(const [method,rpc,inputs,stale,expected,receipt] of [
+  ['createCatalogWorkplace','upt_create_workplace_catalog',
+   {name:'  Stage right  ',minimum_staff:'1',target_staff:'2',maximum_staff:'3',sort_order:'5'},
+   {name:'Old platform',target_staff:'1',maximum_staff:'2'},
+   {p_name:'Stage right',p_description:undefined,p_sort_order:5,p_minimum_staff:1,p_target_staff:2,p_maximum_staff:3},id(91)],
+  ['updateCatalogWorkplace','upt_update_workplace_catalog',
+   {workplace_id:id(90),name:'Stockroom',minimum_staff:'1',target_staff:'1',maximum_staff:'',is_active:'on'},
+   {workplace_id:id(91),is_active:'off',name:'Old room'},
+   {p_workplace:id(90),p_name:'Stockroom',p_description:undefined,p_sort_order:0,p_minimum_staff:1,p_target_staff:1,p_maximum_staff:undefined,p_is_active:true},null],
+  ['createCatalogItem','upt_create_workplace_catalog_item',
+   {workplace_id:id(90),name:' Spare radio ',category:' Equipment ',quantity:'4'},
+   {workplace_id:id(91),quantity:'0',category:'Previous group'},
+   {p_workplace:id(90),p_name:'Spare radio',p_category:'Equipment',p_quantity:4},id(91)],
+  ['updateCatalogItem','upt_update_workplace_catalog_item',
+   {item_id:id(91),name:'Cable',category:'',quantity:'0',is_active:'off'},
+   {item_id:id(90),quantity:'25',is_active:'on'},
+   {p_item:id(91),p_name:'Cable',p_category:undefined,p_quantity:0,p_is_active:false},null],
+ ]){
+  for(const [key,value] of Object.entries(stale)){
+   const desk=fixture(t,{receipt})
+   const draft=testInput(inputs)
+   draft.append(key,value)
+   const original=[...draft]
+   await assert.rejects(actions[method](draft),/Controleer je invoer/)
+   assert.deepEqual([...draft],original)
+   assert.ok(desk.calls.every(([name])=>name==='upt_is_approved'||name==='upt_is_admin'),method+' '+key)
+   assert.deepEqual(desk.paths,[])
+   assert.deepEqual(desk.notices,[])
+  }
+  const corrected=fixture(t,{receipt})
+  await actions[method](testInput(inputs))
+  assert.deepEqual(corrected.calls.slice(2),[
+   [rpc,expected],['upt_sync_workplace_catalog_to_event',{p_event:event}],['upt_sync_workplace_catalog_to_event',{p_event:other}],
+  ])
+  assert.equal(corrected.paths.length,4)
+  assert.deepEqual(corrected.notices,[])
+ }
+})

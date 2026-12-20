@@ -75,9 +75,11 @@ test('identity reads must confirm the active person before the requested operati
  }
 })
 test('task confirmation, task progress and marking a chat read call the exact operation once',async t=>{
- const {calls}=fixture(t)
+ const {calls,state}=fixture(t)
+ state.ack={data:assignment,error:null}
  await writes.confirmOwnTask(assignment)
  await writes.updateOwnTaskStatus(assignment,'COMPLETED')
+ state.ack={data:null,error:null}
  await writes.markOwnChatRead(channel)
  assert.deepEqual(calls.filter(([key])=>!['session','upt_current_session_context'].includes(key)),[
   ['upt_confirm_task_assignment',{p_assignment:assignment}],
@@ -174,4 +176,59 @@ test('the outbox retains the previous account draft if the browser session chang
  state.identity={data:[active],error:null}
  assert.equal(await chat.flushOwnText(person),1)
  assert.deepEqual(calls.filter(([name])=>name==='upt_send_chat_message_operation_v2').map(([,args])=>args.p_operation),[item.id])
+})
+
+test('task status and read markers reject incomplete receipts instead of assuming they were saved',async t=>{
+ const {state,calls}=fixture(t)
+ for(const [invoke,rpc,args,expected,fail] of [
+  [()=>writes.confirmOwnTask(assignment),'upt_confirm_task_assignment',{p_assignment:assignment},assignment,/task_confirmation_rejected/],
+  [()=>writes.updateOwnTaskStatus(assignment,'IN PROGRESS'),'upt_update_task_status',{p_assignment:assignment,p_status:'IN PROGRESS'},assignment,/task_status_rejected/],
+  [()=>writes.markOwnChatRead(channel),'upt_mark_chat_read',{p_channel:channel},null,/chat_read_rejected/],
+ ]){
+  for(const [ack,ok] of [
+   [{data:expected,error:null},true],
+   [{data:expected},false],
+   [{data:responseId,error:null},false],
+   [{data:undefined,error:null},false],
+   [{data:expected,error:{message:'Temporary inbox connection loss'}},false],
+  ]){
+   calls.length=0
+   state.ack=ack
+   if(ok)await invoke()
+   else await assert.rejects(invoke(),fail)
+   assert.deepEqual(calls,[
+    ['session'],['upt_current_session_context',undefined],[rpc,args],
+   ])
+  }
+ }
+})
+
+test('the offline outbox keeps the original operation when the chat receipt lacks a confirmed error channel',async t=>{
+ const {state,calls}=fixture(t)
+ for(const [key,value] of Object.entries({indexedDB:memoryDB(),navigator:{onLine:true}})){
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,key)
+  Object.defineProperty(globalThis,key,{configurable:true,value})
+  t.after(()=>descriptor?Object.defineProperty(globalThis,key,descriptor):delete globalThis[key])
+ }
+ const pending=await chat.enqueueText(person,channel,'Draft stays until the reply is complete')
+ state.ack={data:responseId}
+ assert.equal(await chat.flushOwnText(person),0)
+ assert.deepEqual((await chat.pendingText(person)).map(x=>[x.id,x.lastError]),[[pending.id,'retry_needed']])
+ assert.deepEqual(calls.filter(([name])=>name==='upt_send_chat_message_operation_v2').map(([,args])=>args.p_operation),[pending.id])
+ state.ack={data:responseId,error:null}
+ assert.equal(await chat.flushOwnText(person),1)
+ assert.deepEqual(await chat.pendingText(person),[])
+ assert.deepEqual(calls.filter(([name])=>name==='upt_send_chat_message_operation_v2').map(([,args])=>args.p_operation),[pending.id,pending.id])
+})
+
+test('task writes accept PostgreSQL canonical UUID case for the exact submitted assignment',async t=>{
+ const {state,calls}=fixture(t)
+ const exact='a0000000-0000-4000-8000-000000000abc'
+ state.ack={data:exact,error:null}
+ await writes.confirmOwnTask(exact.toUpperCase())
+ await writes.updateOwnTaskStatus(exact.toUpperCase(),'COMPLETED')
+ assert.deepEqual(calls.filter(([rpc])=>rpc.startsWith('upt_')&&rpc!=='upt_current_session_context'),[
+  ['upt_confirm_task_assignment',{p_assignment:exact.toUpperCase()}],
+  ['upt_update_task_status',{p_assignment:exact.toUpperCase(),p_status:'COMPLETED'}],
+ ])
 })

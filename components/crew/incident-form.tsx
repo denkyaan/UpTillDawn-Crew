@@ -4,30 +4,7 @@ import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { enqueue, enqueueIncidentPhoto } from '@/lib/crew-queue'
 
-type IncidentLocation = {latitude:number;longitude:number;accuracy:number}
-const LOCATION_BUDGET_MS=2500
-
-function optionalIncidentLocation():Promise<IncidentLocation|null>{
-  if(!navigator.onLine||!navigator.geolocation)return Promise.resolve(null)
-  return new Promise(resolve=>{
-    // The browser's own position timeout does not bound a permission dialog.
-    // Finish the urgent report even if the device never calls back.
-    const timer=setTimeout(()=>resolve(null),LOCATION_BUDGET_MS)
-    const finish=(location:IncidentLocation|null)=>{clearTimeout(timer);resolve(location)}
-    try{
-      navigator.geolocation.getCurrentPosition(
-        ({coords:{latitude,longitude,accuracy}})=>{
-          // Location is optional, so an incomplete fix must not block an urgent report.
-          const valid=Number.isFinite(latitude)&&latitude>=-90&&latitude<=90&&
-            Number.isFinite(longitude)&&longitude>=-180&&longitude<=180&&Number.isFinite(accuracy)&&accuracy>=0
-          finish(valid?{latitude,longitude,accuracy}:null)
-        },
-        ()=>finish(null),
-        {timeout:LOCATION_BUDGET_MS,maximumAge:0,enableHighAccuracy:true},
-      )
-    }catch{finish(null)}
-  })
-}
+import { optionalIncidentLocation } from '@/lib/optional-incident-location'
 
 type EventOption = { id: string; name: string }
 type WorkplaceContext = {
