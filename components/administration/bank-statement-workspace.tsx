@@ -100,6 +100,7 @@ export default function BankStatementWorkspace({locale}:{locale:SupportedUiLocal
   setFile(null);setCsv(null);setFeedback("")
   if(!chosen)return
   if(!chosen.name.toLowerCase().endsWith(".csv")||chosen.size===0||chosen.size>1_000_000){
+   if(fileInput.current)fileInput.current.value=""
    setFeedback(t.invalid);return
   }
   const controller=new AbortController()

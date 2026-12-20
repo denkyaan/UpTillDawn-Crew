@@ -45,7 +45,7 @@ export default function InvoiceLineCsvImport({locale,drafts}:{locale:SupportedUi
   setFile(null);setCsv(null);setMessage("");setRequestId("");setReading(false)
   if(!next)return
   if(next.size===0||next.size>100_000||!next.name.toLowerCase().endsWith(".csv")){
-   setMessage(t.invalid);return
+   input.value="";setMessage(t.invalid);return
   }
   const controller=new AbortController()
   read.current=controller;setReading(true)

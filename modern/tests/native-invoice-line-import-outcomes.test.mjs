@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {invoiceCsvHeader} from '../../lib/administration/invoice-line-csv.ts'
+import {invoiceCsvHeader,validateInvoiceLinesCsv} from '../../lib/administration/invoice-line-csv.ts'
 import {nativeInvoiceLinesImport,nativeTicketSalesImport} from '../src/api/native-final-imports.ts'
 import {MAIN_ORIGIN} from '../src/api/runtime-scope.ts'
 
@@ -176,4 +176,47 @@ test('native invoice and ticket imports return physical syntax lines and do not 
  }))
  assert.equal(ticket.status,422)
  assert.deepEqual(await ticket.json(),{error:'invalid_rows',errors:[{line:4,message:'Unexpected quote'}]})
+})
+
+test('draft invoice import rejects partial supplier sheets and identifies the original row',async()=>{
+ const p=(s)=>invoiceCsvHeader+'\n'+s
+ const invoiceLine='Fixture equipment,1,1.00,21\n'
+ const oversizedLine='Fixture bulk rental,10001,9999999,21\n'
+ const excessiveGross='Fixture bulk rental,10000,9999999,21\n'
+ const f={rpc:()=>assert.fail('never record a partial supplier sheet')}
+ for(const [text,expected] of [
+  [p(''),[{line:1,message:'Batch must contain 1 to 100 lines'}]],
+  [p(invoiceLine.repeat(101)),[{line:1,message:'Batch must contain 1 to 100 lines'}]],
+  [p(invoiceLine+'Fixture missing VAT,1,5.00\n'),[{line:3,message:'Invalid column count'}]],
+  [p(invoiceLine+'Fixture incompatible precision,0.0001,5.00,21\n'),[{line:3,message:'Invalid decimal precision'}]],
+  [p(invoiceLine+'"Fixture unclosed title,1,5.00,21'),[{line:3,message:'Malformed CSV'}]],
+  [p(oversizedLine),[{line:2,message:'Invoice total exceeds safe bounds'}]],
+  [p(excessiveGross),[{line:1,message:'Invoice total exceeds safe bounds'}]],
+ ]){
+  const res=await nativeInvoiceLinesImport(f,request(text))
+  assert.equal(res.status,422)
+  assert.deepEqual(await res.json(),{error:'invalid_invoice_lines',errors:expected})
+ }
+ const excessiveBytes=p('é'.repeat(50_010))
+ assert.deepEqual(validateInvoiceLinesCsv(excessiveBytes),{rows:[],errors:[{line:1,message:'File is too large'}],netCents:0,taxCents:0})
+ const tooLarge=await nativeInvoiceLinesImport(f,request(excessiveBytes))
+ assert.equal(tooLarge.status,422)
+ assert.deepEqual(await tooLarge.json(),{error:'invalid_import_request'})
+})
+
+test('corrected supplier draft preserves zero prices and VAT and exact decimal quantities',async()=>{
+ const text=' Description , Quantity , UNIT_PRICE , VAT_RATE \r\n"Fixture, rental",1.333,9.9999,21.00\r\nFixture free pickup,1,0,0\r\nFixture staging,0.333,0.0001,0\r\n'
+ const writes=[]
+ const db={rpc:async(name,args)=>{
+  writes.push({name,rows:args.p_rows})
+  return {data:{documentId,inserted:3,skipped:0},error:null}
+ }}
+ const res=await nativeInvoiceLinesImport(db,request(text,'DRAFT.CSV'))
+ assert.equal(res.status,200)
+ assert.deepEqual(await res.json(),{inserted:3,skipped:0,documentId,preview:{netCents:1333,taxCents:280}})
+ assert.deepEqual(writes,[{name:'upt_admin_import_invoice_lines_csv',rows:[
+  {description:'Fixture, rental',quantity:'1.333',unitPrice:'9.9999',vatRate:'21.00'},
+  {description:'Fixture free pickup',quantity:'1',unitPrice:'0',vatRate:'0'},
+  {description:'Fixture staging',quantity:'0.333',unitPrice:'0.0001',vatRate:'0'},
+ ]}])
 })

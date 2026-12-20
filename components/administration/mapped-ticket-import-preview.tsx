@@ -84,7 +84,7 @@ export default function MappedTicketImportPreview({events,locale}:{events:EventC
   const input=event.currentTarget,chosen=input.files?.[0],version=++revision.current
   setFile(null);setCsv(null);setFeedback("")
   if(!chosen)return
-  if(chosen.size===0||chosen.size>2_000_000||!chosen.name.toLowerCase().endsWith(".csv")){setFeedback(t.invalid);return}
+  if(chosen.size===0||chosen.size>2_000_000||!chosen.name.toLowerCase().endsWith(".csv")){input.value="";setFeedback(t.invalid);return}
   const controller=new AbortController()
   reading.current=controller
   try{

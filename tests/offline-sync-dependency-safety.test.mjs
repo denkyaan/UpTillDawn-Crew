@@ -21,3 +21,18 @@ test('offline planner detects missing, cyclic and duplicate mutation ids',()=>{
  assert.throws(()=>planOfflineMutations([op('a',{dependsOn:['b']}),op('b',{dependsOn:['a']})],new Set()),/Circular/)
  assert.throws(()=>planOfflineMutations([op('a'),op('a')],new Set()),/duplicate/)
 })
+
+test('same-time pending edits remain reproducible while already confirmed changes are never repeated',()=>{
+ const rows=[op('last'),op('first'),op('middle',{dependsOn:['already-legible']}),op('already-legible'),op('review',{status:'conflict'})]
+ assert.deepEqual(planOfflineMutations(rows,new Set(['already-legible'])).map(row=>row.id),['first','last','middle'])
+ assert.deepEqual(planOfflineMutations(rows,new Set(['already-legible','first','last','middle'])),[])
+})
+
+test('offline replay discards unfinished or ill-typed drafts rather than guessing operation and status',()=>{
+ for(const patch of [{entity:''},{entityId:' '},{operation:'pending'},{status:null},{createdAt:NaN}]){
+  const draft=op('fixture',patch)
+  assert.equal(offlineMutationIsValid(draft),false)
+  assert.equal(mutationCanSync(draft,new Set()),false)
+  assert.throws(()=>planOfflineMutations([draft],new Set()),/Invalid or duplicate offline mutation/)
+ }
+})

@@ -73,6 +73,9 @@ try{
     await page.getByText(readFailed,{exact:true}).waitFor()
     assert.equal(writes,0)
     await activate(reload)
+    await file.setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.alloc(0)})
+    assert.equal(await file.inputValue(),'')
+    assert.equal(await save.isDisabled(),true)
     const malformed=source+'\nTKT-002,LOCAL-SAMPLE,0,4.00,EUR,2026-10-30T20:00:00+01:00\n'
     await file.setInputFiles({name:'invalid.csv',mimeType:'text/csv',buffer:Buffer.from(malformed)})
     await page.getByRole('status').filter({hasText:/\(4\)$/}).waitFor()

@@ -38,7 +38,7 @@ export default function TicketImportPreview({events,locale}:{events:{id:string;n
   const input=e.currentTarget,chosen=input.files?.[0],version=++revision.current
   setCsv(null);setFile(null);setFeedback("")
   if(!chosen)return
-  if(chosen.size>2_000_000||chosen.size===0||!chosen.name.toLowerCase().endsWith('.csv')){setFeedback(t.error);return}
+  if(chosen.size>2_000_000||chosen.size===0||!chosen.name.toLowerCase().endsWith('.csv')){input.value="";setFeedback(t.error);return}
   const controller=new AbortController()
   reading.current=controller
   try{
