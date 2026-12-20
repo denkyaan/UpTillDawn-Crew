@@ -67,14 +67,14 @@ function request(name,fields={},opts={}){
    "Sec-Fetch-Site":opts.site??"same-origin","X-UpTillDawn-Action-Hint":action},body
  })
 }
-function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert,roleSignals,leadScope,knowledgeWorkplace}={}){
+function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,owner=false,auth=true,error=null,rpcResults={},removalError=null,assignment,checklistRow,eventReceipt={id:event},eventError=error,platformInsert,roleSignals,leadScope,knowledgeWorkplace,operationWrite}={}){
  const calls=[]
  const actor={id:user,role,approved,account_blocked:blocked,is_owner:owner,effective_role:effectiveRole}
  function query(table){
   let inserted
   const platform=["staff_pay_rates","knowledge_articles"].includes(table)
   const q={
-   select:()=>q,eq:(...args)=>{if(table==="events")calls.push(["event-eq",...args]);if(table==="responsible_assignments")calls.push(["lead-eq",...args]);return q},neq:()=>q,is:()=>q,lte:()=>q,retry:value=>{if(platform)calls.push(["retry",value]);if(table==="events")calls.push(["event-retry",value]);if(table==="responsible_assignments")calls.push(["lead-retry",value]);return q},abortSignal:signal=>{if(platform)calls.push(["signal",signal]);if(table==="events")calls.push(["event-signal",signal]);if(table==="responsible_assignments")calls.push(["lead-signal",signal]);return q},
+   select:()=>q,eq:(...args)=>{if(table==="events")calls.push(["event-eq",...args]);if(table==="responsible_assignments")calls.push(["lead-eq",...args]);return q},neq:()=>q,is:()=>q,lte:()=>q,retry:value=>{if(platform)calls.push(["retry",value]);if(table==="events")calls.push(["event-retry",value]);if(table==="responsible_assignments")calls.push(["lead-retry",value]);return q},abortSignal:signal=>{if(platform)calls.push(["signal",signal]);if(table==="events")calls.push(["event-signal",signal]);if(table==="responsible_assignments")calls.push(["lead-signal",signal]);operationWrite?.(table,signal);return q},
    in:()=>q,order:()=>q,limit:()=>q,
    insert:(data)=>{inserted=data;calls.push(["insert",table,data]);return q},
    update:(data)=>{calls.push(["update",table,data]);return q},
@@ -123,7 +123,7 @@ function fixture({role="admin",effectiveRole=role,approved=true,blocked=false,ow
    }
    if(name==="upt_update_inventory_asset_form"){
     const reply=Object.hasOwn(rpcResults,name)?rpcResults[name]:{data:null,error}
-    return Object.assign(Promise.resolve(reply),{retry(v){calls.push(["asset-retry",v]);return this},abortSignal(signal){calls.push(["asset-signal",signal]);return this}})
+    return Object.assign(Promise.resolve(reply),{retry(v){calls.push(["asset-retry",v]);return this},abortSignal(signal){calls.push(["asset-signal",signal]);operationWrite?.(name,signal);return this}})
    }
    if(name==="upt_admin_set_portal_role"){
     const result=Object.hasOwn(rpcResults,name)?rpcResults[name]:{data:receiptRequest,error}
@@ -1076,4 +1076,38 @@ test("personnel approval bounds both writes without replay and retains the exact
    }finally{release.resolve(success(null));t.mock.timers.reset()}
   }
  }
+})
+
+for(const [name,fields,target] of [operations[0],operations[1],operations[3],operations[9]]){
+ test(`Worker ${name} never confirms a write when the caller disconnects during it`,async()=>{
+  const controller=new AbortController()
+  let observed
+  const fixtureState=fixture({operationWrite:(resource,signal)=>{
+   if(resource!==target)return
+   observed=signal
+   controller.abort()
+  }})
+  const response=await megaOperationsResponse(request(name,fields,{signal:controller.signal}),fixtureState.db,id(name))
+  assert.equal(response.status,409)
+  assert.ok(observed?.aborted)
+  const writes=fixtureState.calls.filter(([kind,resource])=>["insert","update","rpc"].includes(kind)&&resource===target)
+  assert.equal(writes.length,1)
+  assert.ok(!(await response.json()).value)
+ })
+}
+
+test("Worker operations never start an asset write after the admin check is abandoned",async()=>{
+ const [name,fields,target]=operations[3]
+ const controller=new AbortController()
+ const state=fixture()
+ const prior=state.db.rpc
+ let accessSignal
+ state.db.rpc=(resource,args)=>resource==="upt_is_admin"?{
+  retry(enabled){assert.equal(enabled,false);return this},
+  abortSignal(signal){accessSignal=signal;controller.abort();return Promise.resolve({data:true,error:null})}
+ }:prior(resource,args)
+ const response=await megaOperationsResponse(request(name,fields,{signal:controller.signal}),state.db,id(name))
+ assert.notEqual(response.status,200)
+ assert.ok(accessSignal?.aborted)
+ assert.equal(state.calls.some(([kind,resource])=>kind==="rpc"&&resource===target),false)
 })

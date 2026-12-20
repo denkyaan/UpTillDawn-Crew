@@ -128,17 +128,17 @@ export const isPlatformOperation=(rpc:string)=>operations.has(rpc)
 
 /** Confirm the exact new row without enabling SDK retries on an uncertain insert. */
 export async function confirmPlatformInsert(
- write:(id:string,signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,
+ write:(id:string,signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,parent?:AbortSignal,
 ){
- return confirmPlatformRow(crypto.randomUUID(),write,timeout)
+ return confirmPlatformRow(crypto.randomUUID(),write,timeout,parent)
 }
 
 /** Verify the exact selected row before reporting a signed write as saved. */
 export async function confirmPlatformRow(
- id:string,write:(id:string,signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,
+ id:string,write:(id:string,signal:AbortSignal)=>PromiseLike<Result>,timeout=8000,parent?:AbortSignal,
 ){
  let result:Result
- try{result=await withRequestDeadline(timeout,signal=>write(id,signal))}
+ try{result=await withRequestDeadline(timeout,signal=>write(id,signal),parent)}
  catch{throw new PlatformOperationFailure('unknown')}
  const row=result?.data
  if(result?.error===null&&row&&typeof row==='object'&&!Array.isArray(row)&&'id' in row&&row.id===id)return id

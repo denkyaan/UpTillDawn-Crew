@@ -1,3 +1,4 @@
+import {withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {parseEventUpdate} from "../shared/event-update-form.ts"
 import {eventConfigurationUnconfirmedResponse} from "../../../lib/events/event-configuration-receipt.ts"
 import {confirmPlatformRow,confirmPlatformInsert,knowledgeArticleEvent,PlatformOperationFailure,platformOperationFailure,platformOperationReceipt} from '../../../lib/administration/platform-operation-receipts.ts'
@@ -13,7 +14,7 @@ import {confirmedNotificationInboxCount,notificationInboxIntent,NotificationInbo
 // Source UI and server-side flag stay unchanged; real Main-QA writes disabled.
 import {z} from "zod"
 import {platformRpcOnce,type NativeAdminActionDb} from "./native-admin-actions.ts"
-import {parseMegaRequest,approvedAdmin,uuid,option,done,failure} from "./native-mega-helpers.ts"
+import {parseMegaRequest,hasAdminRole,uuid,option,done,failure} from "./native-mega-helpers.ts"
 
 export const megaOperationsActionIds=[
  "lib/actions/platform.ts#savePayRate",
@@ -36,7 +37,7 @@ export async function megaOperationsResponse(
  req:Request,db:NativeAdminActionDb,selected:MegaOperationsActionId
 ):Promise<Response>{
  const isMarkAll=selected==="lib/actions/uptilldawn.ts#markAllNotificationsRead"
- const parsed=await parseMegaRequest(req,db,selected,isMarkAll?-2:0)
+ const parsed=await parseMegaRequest(req,db,selected,isMarkAll?-2:0,undefined,req.signal)
  if(!parsed.ok)return parsed.response
  const {fd,actor,db:client}=parsed
  const id=selected.split("#")[1]
@@ -45,8 +46,14 @@ export async function megaOperationsResponse(
   "savePayRate","createKnowledgeArticle","createQrResource",
   "updateAssetMetadata","updateEvent"
  ].includes(id)
- if(isAdminWorkflow&&!await approvedAdmin(client,actor))
-  return failure(422,"action_failed")
+ if(isAdminWorkflow){
+  if(!hasAdminRole(actor))return failure(422,"action_failed")
+  try{
+   const {data,error}=await withRequestDeadline(3500,
+    signal=>platformRpcOnce(client,"upt_is_admin",{uid:actor.id},signal),req.signal)
+   if(error||data!==true)return failure(422,"action_failed")
+  }catch{return failure(503,"action_unavailable")}
+ }
  if(["removeOperationalChecklistItem","removeTaskAssignment","archiveEventDocument"].includes(id)
   &&!manager(effectiveRole))return failure(422,"action_failed")
  try{
@@ -61,7 +68,7 @@ export async function megaOperationsResponse(
      employer_cost_multiplier_bps:Math.round(multiplier*10000),
      currency:"EUR",effective_from:effective,notes:option(fd,"notes",1000)||null,
      created_by:actor.id
-    }).select("id").retry(false).abortSignal(signal).maybeSingle())
+    }).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     return done({saved:true})
    }
    case "createKnowledgeArticle":{
@@ -72,7 +79,7 @@ export async function megaOperationsResponse(
      id,event_id:event,workplace_id:article.workplace,category:article.category,
      title:article.title,body:article.body,offline_critical:article.offline_critical,
      is_published:true,created_by:actor.id,
-    }).select("id").retry(false).abortSignal(signal).maybeSingle())
+    }).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     return done({saved:true})
    }
    case "createQrResource":{
@@ -102,7 +109,7 @@ export async function megaOperationsResponse(
      p_reorder_threshold:reorder,
      p_unit_cost_cents:unitCost,
      p_notes:option(fd,"asset_notes",4000)
-    }) as unknown as AssetRpcQuery).retry(false).abortSignal(signal))
+    }) as unknown as AssetRpcQuery).retry(false).abortSignal(signal),8000,req.signal)
     return done({saved:true})
    }
    case "removeOperationalChecklistItem":
@@ -157,7 +164,7 @@ export async function megaOperationsResponse(
     if("code" in input)return done({code:input.code},false)
     try{
      await confirmPlatformRow(input.id,(id,signal)=>client.from("events").update(input.values)
-      .eq("id",id).select("id").retry(false).abortSignal(signal).maybeSingle())
+      .eq("id",id).select("id").retry(false).abortSignal(signal).maybeSingle(),8000,req.signal)
     }catch(error){
      if(error instanceof PlatformOperationFailure&&error.kind==="rejected")return done({code:"event_edit_rejected"},false)
      return eventConfigurationUnconfirmedResponse(req)
