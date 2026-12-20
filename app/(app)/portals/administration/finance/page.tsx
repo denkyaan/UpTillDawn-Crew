@@ -281,7 +281,11 @@ async function updateDraftCounterparty(formData:FormData) {
   }
  }
  const patch=useTerms?{counterparty_id:counterpartyId||null,due_date:calculatedDueDate}:{counterparty_id:counterpartyId||null}
- const result=await confirmFinanceWrite(id,signal=>supabase.from('admin_financial_documents').update(patch).eq('id',id).eq('status','draft').select('id').retry(false).abortSignal(signal))
+ const result=await confirmFinanceWrite(id,signal=>{
+  const draft=supabase.from('admin_financial_documents').update(patch).eq('id',id).eq('status','draft')
+  // An amount of days calculated from a stale issue date is not a valid invoice due date.
+  return (useTerms?draft.eq('kind',document.kind).eq('issue_date',document.issue_date!):draft).select('id').retry(false).abortSignal(signal)
+ })
  if(result==='rejected')redirect(location+'?error=1')
  if(result!=='saved')redirect(location+'?draftUnconfirmed=1')
  revalidatePath(officeFinancePath)
@@ -329,6 +333,7 @@ async function updateInvoiceDates(formData:FormData) {
  const useTerms=formData.get('use_payment_terms')==='on'
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  const validDate=(value:string)=>!value||isFinanceCalendarDate(value)
+ let termsSource:{kind:'sales_invoice'|'purchase_invoice';counterparty:string}|null=null
  if(!uuid.test(id)||!validDate(issueDate)||!validDate(dueDate)||(dueDate&&(!issueDate||dueDate<issueDate)))redirect(location+'?error=1')
  if(useTerms){
   if(!issueDate)redirect(location+'?error=1')
@@ -343,8 +348,12 @@ async function updateInvoiceDates(formData:FormData) {
   const calculated=financeDueDate(issueDate,party.payment_terms_days)
   if(calculated===null)redirect(location+'?error=1')
   dueDate=calculated
+  termsSource={kind:document.kind as 'sales_invoice'|'purchase_invoice',counterparty:document.counterparty_id}
  }
- const result=await confirmFinanceWrite(id,signal=>supabase.from('admin_financial_documents').update({issue_date:issueDate||null,due_date:dueDate||null}).eq('id',id).eq('status','draft').select('id').retry(false).abortSignal(signal))
+ const result=await confirmFinanceWrite(id,signal=>{
+  const draft=supabase.from('admin_financial_documents').update({issue_date:issueDate||null,due_date:dueDate||null}).eq('id',id).eq('status','draft')
+  return (termsSource?draft.eq('kind',termsSource.kind).eq('counterparty_id',termsSource.counterparty):draft).select('id').retry(false).abortSignal(signal)
+ })
  if(result==='rejected')redirect(location+'?error=1')
  if(result!=='saved')redirect(location+'?draftUnconfirmed=1')
  revalidatePath(officeFinancePath)

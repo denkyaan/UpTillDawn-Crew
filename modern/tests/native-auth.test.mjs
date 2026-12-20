@@ -518,3 +518,111 @@ test('signup verifies that the provider acknowledged an account before opening t
   assert.equal(spy.mock.callCount(),1)
  })
 })
+
+test('native recovery reports a password change only on a matching user receipt',async t=>{
+ const password='Synthetic-Password-Only!42'
+ const member={id:uid,email:'fixture@example.invalid',app_metadata:{},user_metadata:{}}
+ const session={access_token:jwt,token_type:'bearer',refresh_token:'synthetic-refresh',
+  expires_at:Math.floor(Date.now()/1000)+3600,user:member}
+ for(const [label,payload,confirmed] of [
+  ['incomplete response',{},false],
+  ['mismatched account',{user:{...member,id:'00000000-0000-4000-8000-000000000002'}},false],
+  ['matching account',{user:member},true],
+ ])await t.test(label,async t=>{
+  const calls=[]
+  t.mock.method(globalThis,'fetch',async(input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,MAIN_QA_PROJECT)
+   calls.push([req.method,url.pathname])
+   if(url.pathname==='/auth/v1/user'&&req.method==='GET')return Response.json(member)
+   if(url.pathname==='/auth/v1/user'&&req.method==='PUT'){
+    assert.equal((await req.json()).password,password)
+    return Response.json(payload)
+   }
+   if(url.pathname==='/auth/v1/logout')return new Response(null,{status:204})
+   assert.fail('Unexpected recovery fixture call')
+  })
+  const req=request('/api/auth/account-action',{_action:'updatePassword',password,confirm_password:password})
+  req.headers.set('Cookie','sb-npbjrtiolqperdgljnhi-auth-token=base64-'+Buffer.from(JSON.stringify(session)).toString('base64url'))
+  const result=await nativeOriginalAuth(req,binding,key),body=await result.json()
+  assert.equal(result.status,200)
+  assert.equal(body.success,confirmed?true:undefined)
+  assert.equal(body.code,confirmed?undefined:'password_update_unconfirmed')
+  assert.deepEqual(calls,[
+   ['GET','/auth/v1/user'],['PUT','/auth/v1/user'],...(confirmed?[['POST','/auth/v1/logout']]:[]),
+  ])
+ })
+})
+
+test('signup validates each form field before creating an account',async t=>{
+ const email='new-fixture@example.invalid',password='Only-Fixture-Password!59'
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('an invalid signup must not call the auth service'))
+ for(const [fields,message] of [
+  [{email:''},'E-mail en wachtwoord zijn verplicht.'],
+  [{password:''},'E-mail en wachtwoord zijn verplicht.'],
+  [{full_name:'x'.repeat(201)},'Volledige naam moet tussen 1 en 200 tekens bevatten.'],
+  [{password:'Short!9Aa'},'minstens'],
+  [{password:'ONLY-UPPERCASE-FIXTURE-97!'},'een kleine letter'],
+  [{password:'only-lowercase-fixture-97!'},'een hoofdletter'],
+  [{password:'NoDigitsForThisFixture!'},'een cijfer'],
+  [{password:'NoSymbolForThisFixture59'},'een symbool'],
+  [{confirm_password:'Other-Fixture-Password!59'},'Wachtwoorden komen niet overeen.'],
+ ]){
+  const res=await nativeOriginalAuth(request('/api/auth/account-action',{_action:'signUp',email,password,...fields}),binding,key)
+  assert.equal(res.status,200)
+  const data=await res.json()
+  assert.ok(data.error.includes(message),message)
+  assert.equal(data.success,undefined)
+ }
+ assert.equal(network.mock.callCount(),0)
+})
+
+test('native verification and recovery retain the correct callback and do not replay delivery',async t=>{
+ const email='fixture@example.invalid'
+ for(const [action,path] of [['forgotPassword','recover'],['resendVerificationEmail','resend']]){
+  for(const [scenario,status,payload] of [
+   ['accepted',200,{}],
+   ['mail throttled',429,{code:'over_email_send_rate_limit',msg:'mail capacity'}],
+   ['mail gateway mentioned rate limit',422,{msg:'downstream rate limit'}],
+   ['unavailable',503,{code:'unexpected_failure',msg:'internal fixture failure'}],
+  ])await t.test(`${action} ${scenario}`,async t=>{
+   const network=t.mock.method(globalThis,'fetch',async(input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,MAIN_QA_PROJECT)
+    assert.equal(url.pathname,'/auth/v1/'+path)
+    assert.equal(req.method,'POST')
+    const sent=await req.json()
+    assert.equal(sent.email,email)
+    const expected=origin+'/auth/callback'+(path==='recover'?'?next=/auth/reset-password':'')
+    assert.equal(url.searchParams.get('redirect_to'),expected)
+    if(path==='resend')assert.equal(sent.type,'signup')
+    return Response.json(payload,{status,headers:{'x-supabase-api-version':'2024-01-01'}})
+   })
+   const result=await nativeOriginalAuth(request('/api/auth/account-action',{_action:action,email:' Fixture@Example.Invalid '}),binding,key)
+   const body=await result.json()
+   assert.equal(result.status,200)
+   if(scenario==='accepted')assert.equal(body.success,true)
+   else{
+    assert.equal(body.success,undefined)
+    assert.doesNotMatch(body.error,/internal fixture failure|downstream rate limit|mail capacity/)
+    if(path==='recover'&&scenario.includes('throttled'))assert.match(body.error,/meest recente herstelmail/)
+   }
+   assert.equal(network.mock.callCount(),1)
+  })
+ }
+})
+
+test('native signup with a confirmed session proceeds to pending approval',async t=>{
+ const email='fixture@example.invalid',password='Only-Fixture-Password!59'
+ const member={id:uid,email,app_metadata:{},user_metadata:{}}
+ const network=t.mock.method(globalThis,'fetch',async(input,init)=>{
+  const req=new Request(input,init),url=new URL(req.url)
+  assert.equal(url.origin,MAIN_QA_PROJECT)
+  assert.equal(url.pathname,'/auth/v1/signup')
+  assert.equal((await req.json()).email,email)
+  return Response.json({access_token:jwt,token_type:'bearer',refresh_token:'synthetic-refresh',expires_in:3600,user:member})
+ })
+ const response=await nativeOriginalAuth(request('/api/auth/account-action',{_action:'signUp',email,password}),binding,key)
+ assert.deepEqual(await response.json(),{success:true,redirectTo:'/pending-approval',userId:uid})
+ assert.equal(network.mock.callCount(),1)
+})

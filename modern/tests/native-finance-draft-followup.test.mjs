@@ -77,7 +77,7 @@ async function run(f,action,fields,status=200,signal){
 test('draft due date uses the linked counterparty terms across a leap day, in the same workspace',async()=>{
  const f=fixture()
  assert.deepEqual(await run(f,'updateInvoiceDates',{document_id:doc,issue_date:'2028-02-28',use_payment_terms:'on'}),{redirect:base})
- assert.deepEqual(f.changes,[['update','admin_financial_documents',{issue_date:'2028-02-28',due_date:'2028-03-29'},[['id',doc],['status','draft']]]])
+ assert.deepEqual(f.changes,[['update','admin_financial_documents',{issue_date:'2028-02-28',due_date:'2028-03-29'},[['id',doc],['status','draft'],['kind','sales_invoice'],['counterparty_id',party]]]])
  const invalid=fixture({terms:366})
  assert.deepEqual(await run(invalid,'updateInvoiceDates',{document_id:doc,issue_date:'2028-02-28',use_payment_terms:'on'}),{redirect:base+'?error=1'})
  assert.deepEqual(invalid.changes,[])
@@ -169,7 +169,7 @@ test('draft counterparty selection recomputes due date only when explicitly requ
   const f=fixture()
   assert.deepEqual(await run(f,'updateDraftCounterparty',{...fields,...(useTerms?{use_payment_terms:'on'}:{})}),{redirect:base})
   assert.deepEqual(f.changes,[['update','admin_financial_documents',
-   {counterparty_id:party,...(useTerms?{due_date:'2028-03-29'}:{})},[['id',doc],['status','draft']]]])
+   {counterparty_id:party,...(useTerms?{due_date:'2028-03-29'}:{})},[['id',doc],['status','draft'],...(useTerms?[['kind','sales_invoice'],['issue_date','2028-02-28']]:[])]]])
  }
  const supplier=fixture({partyKind:'supplier'})
  assert.deepEqual(await run(supplier,'updateDraftCounterparty',fields),{redirect:base+'?error=1'})
@@ -711,7 +711,29 @@ test('never updates an invoice from conflicting edit controls and accepts the co
   assert.deepEqual(f.changes,[],action)
   assert.deepEqual(await run(f,action,{...fields,[field]:valid}),{redirect:base},action)
   assert.equal(f.changes.length,1,action)
-  assert.deepEqual(f.changes[0][3],[['id',doc],['status','draft']],action)
+  assert.deepEqual(f.changes[0][3],[['id',doc],['status','draft'],...(field==='use_payment_terms'?[['kind','sales_invoice'],['counterparty_id',party]]:[])],action)
   if(field==='notes')assert.equal(f.changes[0][2].notes,null,'intentional clear is still possible')
+ }
+})
+
+test('Worker never applies terms calculated from a draft dependency changed in another tab',async()=>{
+ for(const [operation,fields,dependency,changedValue] of [
+  ['updateInvoiceDates',{issue_date:'2028-02-28'},'counterparty_id',event],
+  ['updateDraftCounterparty',{counterparty_id:party},'issue_date','2028-03-01'],
+ ])for(const workspace of ['office','admin'])for(const changed of ['before','after','no']){
+  const common={id:doc,status:'draft',kind:'sales_invoice',counterparty_id:party,issue_date:'2028-02-28'}
+  const record={...common,...(changed==='before'?{[dependency]:changedValue}:changed==='after'?{kind:'quote'}:{})}
+  let applied=0
+  const f=fixture({writeResult:({filters})=>{
+   assert.deepEqual(filters,[['id',doc],['status','draft'],['kind','sales_invoice'],[dependency,common[dependency]]])
+   if(!filters.every(([field,value])=>record[field]===value))return {data:[],error:null}
+   applied++
+   return {data:[{id:doc}],error:null}
+  }})
+  const base=workspace==='admin'?'/admin/management/finance':'/portals/administration/finance'
+  assert.deepEqual(await run(f,operation,{document_id:doc,...fields,use_payment_terms:'on',admin_finance_workspace:workspace}),
+   {redirect:base+(changed==='no'?'':'?draftUnconfirmed=1')})
+  assert.equal(applied,changed==='no'?1:0)
+  assert.equal(f.changes.length,1)
  }
 })

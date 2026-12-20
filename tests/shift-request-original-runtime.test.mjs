@@ -122,3 +122,35 @@ for(const [run,method,fields,exact] of [
   }
  })
 }
+
+for(const [name,run,args] of cases){
+ test('original '+name+' treats a definite refusal differently from an unverified receipt',async t=>{
+  const f=fixture(t,{reply:{data:null,error:{code:'23514'}}})
+  await assert.rejects(run(form()),/Opslaan mislukt/)
+  assert.deepEqual(f.writes,[args])
+  assert.deepEqual(f.effects,[])
+ })
+}
+
+test('original shift approval can be submitted without an optional note',async t=>{
+ const f=fixture(t)
+ const old=globalThis.shiftRequestOriginalFixture.db.rpc
+ globalThis.shiftRequestOriginalFixture.db.rpc=(name,args)=>{
+  if(name==='upt_is_approved'||name==='upt_is_admin')return Promise.resolve({data:true,error:null})
+  if(name==='upt_decide_shift_change')return {retry(enabled){assert.equal(enabled,false);return this},abortSignal(signal){
+   assert.ok(signal instanceof AbortSignal)
+   f.writes.push(args);return Promise.resolve({data:null,error:null})
+  }}
+  if(name==='upt_shift_change_requests')return {
+   select(){return this},eq(key,value){assert.deepEqual([key,value],['id',receipt]);return this},
+   retry(enabled){assert.equal(enabled,false);return this},
+   abortSignal(){return Promise.resolve({data:[{id:receipt,status:'approved'}],error:null})},
+  }
+  return old(name,args)
+ }
+ const request=form({request_id:receipt,decision:'approved'})
+ request.delete('reason')
+ await decideShiftChange(request)
+ assert.deepEqual(f.writes,[{p_request:receipt,p_decision:'approved'}])
+ assert.deepEqual(f.effects,['/shifts','/workplaces','/operations','/notifications'])
+})

@@ -20,16 +20,24 @@ const sessionNotice={
   de:["Dein Passwort wurde geändert. Die Abmeldung auf anderen Geräten konnte nicht bestätigt werden.","Dein Passwort wurde geändert. Die Abmeldung auf diesem Gerät konnte nicht bestätigt werden. Melde dich manuell ab."],
 } as const
 
+const unconfirmedCopy={
+  nl:"De wijziging kon niet worden bevestigd. Probeer eerst in te loggen met je nieuwe wachtwoord. Lukt dat niet, vraag dan een nieuwe herstel-link aan.",
+  fr:"La modification n’a pas pu être confirmée. Essaie d’abord de te connecter avec ton nouveau mot de passe. Si cela ne fonctionne pas, demande un nouveau lien de réinitialisation.",
+  en:"The change could not be confirmed. First try signing in with your new password. If that fails, request a new reset link.",
+  de:"Die Änderung konnte nicht bestätigt werden. Melde dich zuerst mit deinem neuen Passwort an. Falls das nicht klappt, fordere einen neuen Link zum Zurücksetzen an.",
+} as const
+
 export default function ResetPasswordPage(){
   const router=useRouter()
   const [show,setShow]=useState(false)
   const [error,setError]=useState<string|null>(null)
+  const [unconfirmed,setUnconfirmed]=useState(false)
   const [success,setSuccess]=useState<string|null>(null)
   const [pending,startTransition]=useTransition()
 
   function submit(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault()
-    if(pending||success)return
+    if(pending||success||unconfirmed)return
     setError(null);setSuccess(null)
     const formData=new FormData(event.currentTarget)
     const password=String(formData.get("password")||"")
@@ -38,7 +46,12 @@ export default function ResetPasswordPage(){
     if(passwordError){setError(passwordError);return}
     if(password!==confirm){setError("Wachtwoorden komen niet overeen.");return}
     startTransition(async()=>{
-      const result=await updatePassword(formData)
+      const result:{code?:string;error?:string;success?:boolean;sessionWarning?:"other_devices"|"this_device";message?:string}|null=await updatePassword(formData).catch(()=>null)
+      if(!result||result.code==="password_update_unconfirmed"||result.code==="auth_temporarily_unavailable"){
+        setUnconfirmed(true)
+        setError(unconfirmedCopy[initialUiLocale()])
+        return
+      }
       if(result?.error){setError(result.error);return}
       if(result?.success){
         if(result.sessionWarning){
@@ -73,7 +86,7 @@ export default function ResetPasswordPage(){
           <Label htmlFor="confirm_password">Bevestig wachtwoord</Label>
           <Input id="confirm_password" name="confirm_password" type="password" minLength={PASSWORD_MIN_LENGTH} required autoComplete="new-password" className="h-11 rounded-xl"/>
         </div>
-        <Button type="submit" disabled={pending||Boolean(success)} className="h-11 w-full rounded-xl">
+        <Button type="submit" disabled={pending||Boolean(success)||unconfirmed} className="h-11 w-full rounded-xl">
           {pending&&<Loader2 className="mr-2 h-4 w-4 animate-spin"/>}Wachtwoord opslaan
         </Button>
       </form>

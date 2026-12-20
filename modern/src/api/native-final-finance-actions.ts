@@ -229,14 +229,19 @@ export async function finalFinanceResponse(
     const due=useTerms?financeDueDate(existing.issue_date,p!.payment_terms_days):undefined
     if(due===null)return error()
     req.signal.throwIfAborted()
-    return draftWriteResult(await confirmFinanceWrite(doc,signal=>client.from("admin_financial_documents")
-     .update({counterparty_id:partyId?uuid(partyId):null,...(useTerms?{due_date:due}:{} )})
-     .eq("id",doc).eq("status","draft").select("id").retry(false).abortSignal(signal),undefined,req.signal))
+    return draftWriteResult(await confirmFinanceWrite(doc,signal=>{
+     const edit=client.from("admin_financial_documents")
+      .update({counterparty_id:partyId?uuid(partyId):null,...(useTerms?{due_date:due}:{} )})
+      .eq("id",doc).eq("status","draft")
+     return (useTerms?edit.eq("kind",existing.kind).eq("issue_date",existing.issue_date):edit)
+      .select("id").retry(false).abortSignal(signal)
+    },undefined,req.signal))
    }
    case "updateInvoiceDates":{
     if(!hasUnambiguousFinanceDraft(fd,['document_id','issue_date','due_date','use_payment_terms']))return error()
     const doc=uuid(fd.get("document_id")),issue=str(fd,"issue_date")
     let due=str(fd,"due_date")
+    let termsSource:{kind:string;counterparty:string}|null=null
     if(!isDate(issue)||!isDate(due)||due&&(!issue||due<issue))return error()
     if(fd.get("use_payment_terms")==="on"){
      if(!issue)return error()
@@ -247,11 +252,16 @@ export async function finalFinanceResponse(
      const calculated=financeDueDate(issue,p.payment_terms_days)
      if(calculated===null)return error()
      due=calculated
+     termsSource={kind:existing.kind,counterparty:existing.counterparty_id}
     }
     req.signal.throwIfAborted()
-    return draftWriteResult(await confirmFinanceWrite(doc,signal=>client.from("admin_financial_documents")
-     .update({issue_date:issue||null,due_date:due||null})
-     .eq("id",doc).eq("status","draft").select("id").retry(false).abortSignal(signal),undefined,req.signal))
+    return draftWriteResult(await confirmFinanceWrite(doc,signal=>{
+     const edit=client.from("admin_financial_documents")
+      .update({issue_date:issue||null,due_date:due||null})
+      .eq("id",doc).eq("status","draft")
+     return (termsSource?edit.eq("kind",termsSource.kind).eq("counterparty_id",termsSource.counterparty):edit)
+      .select("id").retry(false).abortSignal(signal)
+    },undefined,req.signal))
    }
    case "createPaymentReminder":{
     const doc=uuid(fd.get("document_id")),recipient=str(fd,"recipient_email")

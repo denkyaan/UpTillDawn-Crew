@@ -934,3 +934,38 @@ test('original invoice-line forms reject ambiguous identifiers or amounts before
   }finally{delete globalThis.__financeContactFixture}
  }
 })
+
+test('original recalculates terms only while the invoice still has the same date or counterparty',async()=>{
+ for(const [operation,fields,dependency,changedValue] of [
+  ['updateInvoiceDates',{issue_date:'2028-02-28'},'counterparty_id',other],
+  ['updateDraftCounterparty',{counterparty_id:other},'issue_date','2028-03-01'],
+ ])for(const [workspace,base] of [['admin',admin],['office',office]])for(const changed of ['dependency','kind','no']){
+  const expected={id:party,status:'draft',kind:'sales_invoice',counterparty_id:party,issue_date:'2028-02-28'}
+  const current={...expected,...(changed==='dependency'?{[dependency]:changedValue}:changed==='kind'?{kind:'quote'}:{})}
+  let attempted=0,applied=0
+  globalThis.__financeContactFixture={from(table){
+   let id,write=false
+   const filters=[]
+   const q={eq:(name,value)=>{filters.push([name,value]);if(name==='id')id=value;return q},
+    select:()=>q,retry:(enabled)=>{assert.equal(enabled,false);return q},abortSignal:()=>q,
+    update(values){assert.equal(values.due_date,'2028-03-29');write=true;return q},
+    async maybeSingle(){return {data:table==='admin_counterparties'?{id,kind:'customer',payment_terms_days:30}:expected,error:null}},
+    then(onValue,onError){return Promise.resolve().then(()=>{
+     assert.equal(write,true);attempted++
+     assert.deepEqual(filters,[['id',party],['status','draft'],['kind','sales_invoice'],[dependency,expected[dependency]]])
+     if(!filters.every(([field,value])=>current[field]===value))return {data:[],error:null}
+     applied++
+     return {data:[{id:party}],error:null}
+    }).then(onValue,onError)}
+   }
+   return q
+  }}
+  const fd=new FormData()
+  for(const [name,value] of Object.entries({admin_finance_workspace:workspace,document_id:party,...fields,use_payment_terms:'on'}))fd.set(name,value)
+  try{
+   await assert.rejects(handlers[operation](fd),{location:base+(changed==='no'?'':'?draftUnconfirmed=1')})
+   assert.equal(attempted,1)
+   assert.equal(applied,changed==='no'?1:0)
+  }finally{delete globalThis.__financeContactFixture}
+ }
+})

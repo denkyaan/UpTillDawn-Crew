@@ -6,19 +6,20 @@ import {MAIN_ORIGIN} from '../src/api/runtime-scope.ts'
 
 const person='02a29b08-f5b3-4f40-8ae4-c0d8c652a063'
 const inbox='app/(app)/portals/administration/modules/[slug]/page.tsx#markAllAdministrationNotificationsRead'
+const draft='app/(app)/portals/administration/modules/[slug]/page.tsx#saveAdministrationEventDraft'
 const planning='app/(app)/portals/administration/rosters/page.tsx#changeStatus'
 const accessOps=new Set(['upt_current_session_context','upt_is_admin','upt_my_portal_assignments'])
 const delegate={portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}
 const valid=role=>({id:person,role,effective_role:role,approved:true,account_blocked:false,is_owner:false})
-function request(action,signal,values={}){
+function request(action,signal,values={},headers={}){
  const form=new FormData()
  for(const [key,value] of Object.entries(values))form.set(key,value)
  const body=new FormData()
  body.set('_id',action);body.set('_args',JSON.stringify(encode([form],body)))
  return new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
-  headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body,signal})
+  headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin',...headers},body,signal})
 }
-function setup({role='staff',hold,assignment=delegate,records=[valid(role)],admin=role==='admin'}={}){
+function setup({role='staff',hold,assignment=delegate,records=[valid(role)],admin=role==='admin',write=()=>Promise.resolve({data:1,error:null})}={}){
  const entered=Promise.withResolvers(),response=Promise.withResolvers(),calls=[]
  const reply={
   user:{user:{id:person}},
@@ -35,7 +36,7 @@ function setup({role='staff',hold,assignment=delegate,records=[valid(role)],admi
   auth:{getUser:()=>{calls.push({name:'user'});return read('user')}},
   rpc(name,args){
    const log={name,args};calls.push(log)
-   if(!accessOps.has(name))return Promise.resolve(ok(1))
+   if(!accessOps.has(name))return write(name,args)
    const query={retry(enabled){log.retry=enabled;return query},
     abortSignal(signal){log.signal=signal;return query},
     then(resolve,reject){return read(name).then(resolve,reject)}}
@@ -113,4 +114,70 @@ test('delegated Administration can work an inbox but cannot approve or apply a r
  const f=setup({role:'admin',admin:false})
  assert.equal((await finalOperationsActionResponse(request(action,undefined,{action:'apply',id:person}),f.db,action)).status,422)
  assert.deepEqual(f.calls.map(x=>x.name),['user','upt_current_session_context','upt_is_admin'])
+})
+
+const draftId='54f0685e-598a-408f-9891-bd2b7994e16b'
+const draftFields={
+ event_id:draftId,name:' Fictional production meeting ',venue:' Community hall ',
+ start_at:'2028-07-26T19:00:00+02:00',end_at:'2028-07-26T22:30:00+02:00',
+}
+const draftRpcArgs={
+ p_event_id:draftId,p_name:'Fictional production meeting',p_venue:'Community hall',
+ p_start_at:'2028-07-26T17:00:00.000Z',p_end_at:'2028-07-26T20:30:00.000Z',
+}
+test('Worker Administration can save both an edited address and a draft from an older client without wiping its location',async()=>{
+ for(const [fields,name,argumentsExpected] of [
+  [{},'upt_administration_save_event_draft',draftRpcArgs],
+  [{address:' Fixture Avenue 9 ',latitude:'50.85',longitude:'+4.35'},
+   'upt_administration_save_located_event_draft',{...draftRpcArgs,p_address:'Fixture Avenue 9',p_latitude:50.85,p_longitude:4.35}],
+  [{address:'',latitude:'',longitude:''},'upt_administration_save_located_event_draft',
+   {...draftRpcArgs,p_address:null,p_latitude:null,p_longitude:null}],
+ ]){
+  const f=setup({write:()=>Promise.resolve({data:draftId,error:null})})
+  const response=await finalOperationsActionResponse(request(draft,undefined,{...draftFields,...fields}),f.db,draft)
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{redirect:'/portals/administration/modules/events?draft='+draftId})
+  assert.deepEqual(f.calls.filter(call=>!accessOps.has(call.name)&&call.name!=='user'),[{name,args:argumentsExpected}])
+ }
+})
+
+test('incomplete coordinates, invalid calendar dates, and a reversed schedule never save a draft',async()=>{
+ for(const revision of [
+  {address:'Fixture Avenue 9',latitude:'50.85'},
+  {address:'Fixture Avenue 9',latitude:'',longitude:'4.35'},
+  {address:'Fixture Avenue 9',latitude:'91.0',longitude:'4.35'},
+  {address:'a'.repeat(501),latitude:'',longitude:''},
+  {start_at:'2028-02-30T12:00:00Z'},
+  {end_at:'2028-07-26T10:00:00+02:00'},
+ ]){
+  const f=setup({write:()=>assert.fail('an invalid draft cannot be written')})
+  const response=await finalOperationsActionResponse(request(draft,undefined,{...draftFields,...revision}),f.db,draft)
+  assert.equal(response.status,422,JSON.stringify(revision))
+  assert.equal((await response.json()).code,'action_failed')
+ }
+})
+
+test('an uncertain event draft receipt keeps the recovery guidance in the employee locale without automatic retry',async()=>{
+ for(const [headers,expected,receipt] of [
+  [{Cookie:'theme=dark; uptilldawn-language=fr', 'Accept-Language':'nl'},/brouillons d’événement/,{data:null,error:null}],
+  [{'Accept-Language':'de-CH'},/Veranstaltungsentwürfe/,{data:'d8436586-d50d-4261-9608-9a2171816b4c',error:null}],
+  [{'Accept-Language':'en-US'},/event drafts/,{data:draftId}],
+  [{},/evenementconcepten/,{data:draftId,error:{code:'timeout'}}],
+ ]){
+  let retries,operationCount=0
+  const wrapper={retry(enabled){retries=enabled;return wrapper},abortSignal(signal){
+   assert.ok(signal instanceof AbortSignal)
+   return Promise.resolve(receipt)
+  }}
+  const f=setup({write:()=>{operationCount++;return wrapper}})
+  const response=await finalOperationsActionResponse(request(draft,undefined,draftFields,headers),f.db,draft)
+  assert.equal(response.status,409)
+  assert.equal(response.headers.get('Cache-Control'),'private, no-store')
+  const result=await response.json()
+  assert.equal(result.code,'event_draft_save_unconfirmed')
+  assert.match(result.error,expected)
+  assert.equal(result.redirect,undefined)
+  assert.equal(retries,false)
+  assert.equal(operationCount,1)
+ }
 })

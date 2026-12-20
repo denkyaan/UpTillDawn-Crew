@@ -379,18 +379,28 @@ export async function updatePassword(formData: FormData) {
     if (password !== confirmPassword) return { error: 'Wachtwoorden komen niet overeen.' }
     const passwordError = passwordPolicyMessage(password)
     if (passwordError) return { error: passwordError }
-    const supabase = await createClient(); const { data: { user }, error: userError } = await supabase.auth.getUser()
-    if (userError || !user) return { error: 'De herstel-link is ongeldig of verlopen. Vraag een nieuwe herstel-link aan.' }
-    const { error } = await supabase.auth.updateUser({ password })
-    if (error) {
-        if (error.code === 'same_password' || error.message.toLowerCase().includes('different from the old password')) {
-            return { error: 'Je nieuwe wachtwoord moet verschillen van je huidige wachtwoord.' }
-        }
-        if (error.code === 'weak_password') {
-            return { error: 'Dit wachtwoord wordt door de beveiligingsregels geweigerd. Kies een sterker en uniek wachtwoord.' }
-        }
-        return { error: 'Het wachtwoord kon niet worden gewijzigd. Probeer opnieuw.' }
+    const accessUnavailable = { error: 'De herstel-link kon niet worden gecontroleerd. Probeer opnieuw.' }
+    const preflight = await withRequestDeadline(2500, async () => {
+        const supabase = await createClient()
+        return { supabase, verification: await supabase.auth.getUser() }
+    }).catch(() => null)
+    if (!preflight) return accessUnavailable
+    const { supabase, verification } = preflight
+    const verificationError = verification?.error
+    if (verificationError !== null && verificationError?.status !== 401 && verificationError?.status !== 403) return accessUnavailable
+    const user = verification?.data?.user
+    if (verificationError !== null || typeof user?.id !== 'string' || !user.id.trim()) return { error: 'De herstel-link is ongeldig of verlopen. Vraag een nieuwe herstel-link aan.' }
+    const unconfirmed = { error: 'De wijziging van je wachtwoord kon niet worden bevestigd.', code: 'password_update_unconfirmed' } as const
+    // An interrupted response may arrive after the write. Never replay it here.
+    const updated = await withRequestDeadline(3500, () => supabase.auth.updateUser({ password })).catch(() => null)
+    const error = updated?.error
+    if (error && (error.code === 'same_password' || String(error.message??'').toLowerCase().includes('different from the old password'))) {
+        return { error: 'Je nieuwe wachtwoord moet verschillen van je huidige wachtwoord.' }
     }
+    if (error?.code === 'weak_password') {
+        return { error: 'Dit wachtwoord wordt door de beveiligingsregels geweigerd. Kies een sterker en uniek wachtwoord.' }
+    }
+    if (error !== null || updated?.data?.user?.id !== user.id) return unconfirmed
     // The password update is already confirmed. A failed sign-out must not
     // turn it into a generic failure that encourages resetting it again.
     const confirmSignOut=async(scope:'global'|'local')=>{

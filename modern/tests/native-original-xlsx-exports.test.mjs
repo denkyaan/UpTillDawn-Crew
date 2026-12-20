@@ -52,7 +52,7 @@ function fakeDb(overrides={}){
    }}
    return exportQuery((async()=>{if(name==="upt_audit_export"&&overrides.auditError)return {error:{code:"42501"}}
    if(name==="upt_own_register_admin_report"){
-    assert.deepEqual(args,{p_event:eventId})
+    assert.deepEqual(args,overrides.desk?{p_event:eventId,p_workplace:overrides.desk.id}:{p_event:eventId})
     return overrides.registerRpc??{data:{status:"not_active"},error:null}
    }
    if(name==="upt_is_approved"||name==="upt_is_admin"){
@@ -61,9 +61,10 @@ function fakeDb(overrides={}){
    }
    return {data:null,error:null}})())},
   from:(table)=>{calls.push("from:"+table)
-   const ordered=[]
-   const query={eq:()=>query,retry(value){assert.equal(value,false);return query},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},order:(column)=>{ordered.push(column);return query},range:(from,to)=>exportQuery(Promise.resolve(table==="sales_registers"&&ordered.join()!=="workplace_id"?{data:null,error:{code:"42703"},count:null}:overrides.page?.(table,from,to,result(table))??({data:result(table).slice(from,to+1),count:result(table).length,error:null}))),
-    single:async()=>({data:result(table)[0]??null,error:null})}
+   const ordered=[],filters=[]
+   const query={eq:(column,value)=>{filters.push([column,value]);return query},retry(value){assert.equal(value,false);return query},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},order:(column)=>{ordered.push(column);return query},range:(from,to)=>exportQuery(Promise.resolve(table==="sales_registers"&&ordered.join()!=="workplace_id"?{data:null,error:{code:"42703"},count:null}:overrides.page?.(table,from,to,result(table),filters)??({data:result(table).slice(from,to+1),count:result(table).length,error:null}))),
+    single:async()=>({data:result(table)[0]??null,error:null}),
+    maybeSingle:async()=>{assert.equal(table,"workplaces");assert.deepEqual(filters,[["event_id",eventId],["id",overrides.desk.id]]);return overrides.deskResult??{data:overrides.desk,error:null}}}
    return {select:()=>query}
   }
  }
@@ -371,5 +372,40 @@ for(const [mode,ended] of [['empty',''],['boolean',false],['missing',undefined]]
   assert.equal(res.status,409)
   assert.equal(res.headers.get('content-disposition'),null)
   assert.equal(db.calls.includes('upt_audit_export'),false)
+ }
+})
+
+test('workplace sales export confirms the event and keeps each sales read scoped to the selected desk',async()=>{
+ const desk={id:'22222222-2222-4222-8222-222222222222',event_id:eventId,name:'Fictional token desk'}
+ const tables={events:[{id:eventId,name:'Fixture event',start_at:now,end_at:now}],
+  sales_transactions:[{id:'one',event_id:eventId,created_at:now,workplace_id:desk.id,product_name:'Paper token',
+   sale_category:'token',transaction_type:'sale',quantity:1,unit_price_cents:500,total_cents:500,payment_method:'cash'}],
+  sales_registers:[{event_id:eventId,workplace_id:desk.id,opening_cash_cents:1000}]}
+ const request=()=>new Request(origin+'/api/uptilldawn/sales-export?event='+eventId+'&workplace='+desk.id)
+ const reads=[]
+ const scoped=fakeDb({desk,tables,page(table,from,to,rows,filters){
+  assert.deepEqual(filters,[['event_id',eventId],['workplace_id',desk.id]])
+  reads.push(table)
+  return {data:rows.slice(from,to+1),count:rows.length,error:null}
+ }})
+ const response=await nativeSalesXlsx(scoped,request(),eventId)
+ assert.equal(response.status,200)
+ assert.match(response.headers.get('content-disposition'),new RegExp('-workplace-'+desk.id+'\\.xlsx'))
+ const workbook=parts(new Uint8Array(await response.arrayBuffer()))
+ assert.match(workbook.get('xl/worksheets/sheet2.xml').content,/Bereik: alleen deze werkplek/)
+ assert.match(workbook.get('xl/worksheets/sheet1.xml').content,/Fictional token desk/)
+ assert.deepEqual(reads.sort(),['sales_registers','sales_transactions'])
+ assert.equal(scoped.calls.filter(x=>x==='from:workplaces').length,1)
+ for(const [deskResult,status] of [
+  [{data:null,error:null},404],
+  [{data:null,error:{code:'timeout'}},503],
+  [{data:{...desk,event_id:'33333333-3333-4333-8333-333333333333'},error:null},503],
+ ]){
+  const unavailable=fakeDb({desk,tables,deskResult})
+  const noDownload=await nativeSalesXlsx(unavailable,request(),eventId)
+  assert.equal(noDownload.status,status)
+  assert.equal(noDownload.headers.get('content-disposition'),null)
+  assert.deepEqual(unavailable.calls.filter(x=>x.startsWith('from:')),['from:workplaces'])
+  assert.ok(!unavailable.calls.includes('upt_own_register_admin_report'))
  }
 })

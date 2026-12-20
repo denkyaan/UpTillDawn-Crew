@@ -215,3 +215,34 @@ test('original trip rejects invalid time, route and workspace combinations witho
   assert.deepEqual(f.effects,[])
  }
 })
+
+test('original driver handoff keeps the dropoff direction, optional guest and summer time together',async t=>{
+ const guest=id(6)
+ const f=await fixture(t)
+ await createDriverTransportTask(input({direction:'dropoff',guestlist_entry_id:guest,
+  scheduled_at:'2034-06-02T19:45',manual_travel_minutes:'35',manual_route_km:'11.25'}))
+ const assignment=f.calls.find(([key])=>key==='upt_create_assigned_task')[1]
+ assert.equal(assignment.p_title,'Afzetten · Fixture artist')
+ const details=f.calls.find(([key])=>key==='upt_set_driver_task_details')[1]
+ assert.deepEqual([details.p_direction,details.p_guestlist_entry,details.p_scheduled_at,details.p_notify_at,details.p_expected_km],
+  ['dropoff',guest,'2034-06-02T17:45:00.000Z','2034-06-02T16:55:00.000Z',11.25])
+ assert.deepEqual(f.effects,['/workplaces','/tasks'])
+})
+
+test('original driver preflight does not create a trip with missing time or estimate',async t=>{
+ for(const field of ['scheduled_at','manual_travel_minutes','manual_route_km']){
+  const f=await fixture(t)
+  const data=input()
+  data.delete(field)
+  await assert.rejects(createDriverTransportTask(data))
+  assert.deepEqual(f.calls,field==='scheduled_at'?[]:[['shifts','id',shift]])
+  assert.deepEqual(f.effects,[])
+ }
+})
+
+test('original driver assignment acknowledges an explicit refusal without writing trip details',async t=>{
+ const f=await fixture(t,{created:null,createError:{code:'23514'}})
+ await assert.rejects(createDriverTransportTask(input()),/rit is geweigerd/)
+ assert.deepEqual(f.calls.map(([key])=>key),['shifts','upt_create_assigned_task'])
+ assert.deepEqual(f.effects,[])
+})

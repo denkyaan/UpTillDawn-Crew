@@ -474,3 +474,51 @@ test('conflicting artist and guest names in CSV or Excel require correction befo
    [['DJ One','artist','2'],['DJ Two','artist','2'],['Other Guest','guest','1']])
  }
 })
+
+test('empty templates and truncated spreadsheets cannot book any guest',async()=>{
+ const xlsxType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ const rows=[['Naam','Plaatsen'],['Fictional guest','2']]
+ const workbook=buildXlsx([{name:'Guestlist',rows}])
+ for(const [file,message] of [
+  [new File(['Naam,Plaatsen\n'],'template.csv',{type:'text/csv'}),/Geen bruikbare guestlistregels/],
+  [new File([buildXlsx([{name:'Guestlist',rows:[rows[0]]}])],'template.xlsx',{type:xlsxType}),/Geen bruikbare guestlistregels/],
+  [new File([workbook.slice(0,-12)],'unfinished.xlsx',{type:xlsxType}),/Ongeldig Excelbestand/],
+ ]){
+  const store=db()
+  const response=await nativeGuestlistImport(store,event,request('/api/guestlist/import',form(file)))
+  assert.equal(response.status,400,file.name)
+  assert.match((await response.json()).error,message)
+  assert.deepEqual(writeNames(store),['upt_is_approved','upt_is_admin'])
+ }
+})
+
+test('temporary document conversion failure never submits an empty guestlist or guesses names',async()=>{
+ for(const [provider,status] of [
+  [undefined,503],
+  [{run:async()=>assert.fail('no conversion is configured')},503],
+  [{toMarkdown:async()=>({format:'text',data:'  '}),run:async()=>assert.fail('no source text is available')},400],
+ ]){
+  const store=db()
+  const response=await nativeGuestlistImport(store,event,request('/api/guestlist/import',form(sampleRichDocument())),provider)
+  assert.equal(response.status,status)
+  assert.deepEqual(writeNames(store),['upt_is_approved','upt_is_admin'])
+ }
+ const store=db()
+ const filename='event-guestlist.pdf'
+ const file=new File(['%PDF-1.4\nSynthetic test document'],filename)
+ const provider={
+  toMarkdown:async(document)=>{
+   assert.equal(document.name,filename)
+   assert.equal(document.blob.type,'application/octet-stream')
+   return {format:'text',data:'Fixture person: Alice Example'}
+  },
+  run:async(_model,input)=>{
+   assert.match(input.messages[1].content,/Alice Example/)
+   return {response:{entries:[null]}}
+  }
+ }
+ const response=await nativeGuestlistImport(store,event,request('/api/guestlist/import',form(file)),provider)
+ assert.equal(response.status,400)
+ assert.match((await response.json()).error,/geen geldige guestlist/)
+ assert.deepEqual(writeNames(store),['upt_is_approved','upt_is_admin'])
+})

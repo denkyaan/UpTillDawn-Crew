@@ -10,7 +10,7 @@ const mocks={
  'server-only':'',
  'next/cache':'export const revalidatePath=value=>globalThis.rosterReceiptFixture.refresh.push(value)',
  'next/navigation':"export const redirect=path=>{throw Error('REDIRECT:'+path)}",
- '@/lib/administration/page-access':'export const administrationPageAccess=async()=>({ok:true,...globalThis.rosterReceiptFixture})',
+ '@/lib/administration/page-access':'export const administrationPageAccess=async()=>globalThis.rosterReceiptFixture.access??({ok:true,...globalThis.rosterReceiptFixture})',
 }
 const hook=registerHooks({resolve(id,context,next){
  if(context.parentURL===generated&&Object.hasOwn(mocks,id))
@@ -62,7 +62,7 @@ function fixture(result,options={}){
     }}
   },
  }
- return {db,user,calls,refresh,transport}
+ return {db,user,calls,refresh,transport,access:options.access}
 }
 async function execute(runtime,name,fields,f,{status=200,locale='en',match,signal}={}){
  const form=new FormData()
@@ -195,4 +195,83 @@ test('failed roster review lookup reports no change in every language and does n
   assert.deepEqual(f.calls,[])
   assert.deepEqual(f.refresh,[])
  }
+})
+
+const normalProposal={event,title:'Crew fixture',start:'2027-03-27T18:00',end:'2027-03-28T00:00'}
+const normalAssignment={id:proposal,workplace,staff,role:'Inkom'}
+function without(fields,key){
+ const copy={...fields}
+ delete copy[key]
+ return copy
+}
+for(const [action,variations] of [
+ ['createProposal',[
+  ...['event','title','start','end'].map(key=>[without(normalProposal,key),/Invalid roster proposal/,'missing '+key]),
+  [{...normalProposal,title:'x'.repeat(181)},/Invalid roster proposal/,'oversized title'],
+  [{...normalProposal,details:'x'.repeat(2001)},/Roster details too long/,'oversized details'],
+  [{...normalProposal,end:normalProposal.start},/Invalid roster time range/,'zero duration'],
+  [{...normalProposal,end:'2027-03-27T17:59'},/Invalid roster time range/,'end before start'],
+ ]],
+ ['shiftAction',[
+  [{action:'target',shift},/Invalid roster identifier/,'missing proposal'],
+  [{id:proposal},/Unknown roster action/,'missing action'],
+  [{id:proposal,action:'target'},/Invalid shift identifier/,'missing target shift'],
+ ]],
+ ['planNewShift',[
+  ...['id','workplace','staff','role'].map(key=>[without(normalAssignment,key),/Invalid roster assignment/,'missing '+key]),
+  [{...normalAssignment,role:'x'.repeat(201)},/Invalid roster assignment/,'oversized role'],
+  [{...normalAssignment,kind:'training'},/Invalid roster assignment/,'unrecognized type'],
+ ]],
+ ['changeStatus',[
+  [{action:'submit'},/Invalid roster identifier/,'missing proposal'],
+  [{id:proposal},/Unknown roster status action/,'missing action'],
+  [{id:proposal,action:'restore'},/Unknown roster status action/,'unrecognized transition'],
+  [{id:proposal,action:'reject',note:'x'.repeat(2001)},/Rejection requires a reason/,'oversized review explanation'],
+ ]],
+]){
+ for(const [fields,match,label] of variations)test('original roster '+action+' rejects '+label+' before any read or write',async()=>{
+  const f=fixture(ok(null))
+  await execute('original',action,fields,f,{status:422,match})
+  assert.deepEqual(f.calls,[])
+  assert.deepEqual(f.refresh,[])
+  assert.deepEqual(f.transport,[])
+ })
+}
+
+test('original roster permissions preserve Administration sign-in and do not write on temporary failure',async()=>{
+ for(const [status,match] of [
+  [401,/REDIRECT:\/login\/administration/],
+  [403,/REDIRECT:\/portals/],
+  [503,/Administration access temporarily unavailable/],
+ ]){
+  const f=fixture(ok(null),{access:{ok:false,status}})
+  await execute('original','createProposal',normalProposal,f,{status,match})
+  assert.deepEqual(f.calls,[])
+  assert.deepEqual(f.refresh,[])
+  assert.deepEqual(f.transport,[])
+ }
+})
+
+test('original assigned Administration colleague can submit but cannot perform an admin review',async()=>{
+ const input={id:proposal,action:'submit'}
+ const draft=fixture(ok(null),{admin:false})
+ await execute('original','changeStatus',input,draft)
+ assert.deepEqual(draft.calls,[['upt_admin_roster_submit',{p_id:proposal}]])
+ assert.deepEqual(draft.refresh,['/portals/administration/rosters','/admin/management/rosters'])
+ for(const action of ['approve','reject']){
+  const privileged=fixture(ok(null),{admin:false})
+  await execute('original','changeStatus',{...input,action,note:'Staffing changed'},privileged,{status:422,match:/Admin required for roster review/})
+  assert.deepEqual(privileged.calls,[])
+  assert.deepEqual(privileged.refresh,[])
+  assert.deepEqual(privileged.transport,[])
+ }
+})
+
+test('original roster assignment defaults to an event shift without overlapping',async()=>{
+ const f=fixture(ok(null))
+ await execute('original','planNewShift',normalAssignment,f)
+ assert.deepEqual(f.calls,[['upt_admin_roster_plan_new',{
+  p_id:proposal,p_workplace:workplace,p_user:staff,p_role_name:'Inkom',p_shift_kind:'event',p_overlap_allowed:false,
+ }]])
+ assert.deepEqual(f.refresh,['/portals/administration/rosters','/admin/management/rosters'])
 })

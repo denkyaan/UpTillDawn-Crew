@@ -58,7 +58,7 @@ function fixture(t,opts={}){
   resetPasswordForEmail:call('reset',{error:null}),
   resend:call('resend',{error:null}),
   getUser:call('getUser',{data:{user},error:null}),
-  updateUser:call('update',{error:null}),
+  updateUser:call('update',{data:{user},error:null}),
   signOut:call('signOut',{error:null}),
   signUp:call('signUp',{data:{session:null,user},error:null}),
  },rpc:async(name,args)=>call(name,{
@@ -154,11 +154,41 @@ test('password update leaves an expired recovery link unchanged',async t=>{
 for(const [code,expected] of [
  ['same_password','Je nieuwe wachtwoord moet verschillen van je huidige wachtwoord.'],
  ['weak_password','Dit wachtwoord wordt door de beveiligingsregels geweigerd. Kies een sterker en uniek wachtwoord.'],
- ['temporary','Het wachtwoord kon niet worden gewijzigd. Probeer opnieuw.'],
 ])test('password update preserves the existing session and draft on '+code,async t=>{
  const log=fixture(t,{update:{error:{code,message:'synthetic provider rejection'}}})
  assert.deepEqual(await updatePassword(passwordForm()),{error:expected})
  assert.deepEqual(log,[['create'],['getUser'],['update',{password}]])
+})
+const unknownPasswordUpdate={error:'De wijziging van je wachtwoord kon niet worden bevestigd.',code:'password_update_unconfirmed'}
+for(const [name,update] of [
+ ['a receipt without a user',{error:null}],
+ ['a receipt with another user',{data:{user:{id:'another-user'}},error:null}],
+ ['a receipt with missing result status',{data:{user}}],
+ ['an unavailable upstream',{error:{code:'temporary',message:'fixture unavailable'}}],
+ ['a lost response',new Error('fixture connection lost')],
+])test('password update reports uncertainty without a second write after '+name,async t=>{
+ const log=fixture(t,{update})
+ assert.deepEqual(await updatePassword(passwordForm()),unknownPasswordUpdate)
+ assert.deepEqual(log,[['create'],['getUser'],['update',{password}]])
+})
+test('unavailable account verification does not make the user repeat password recovery',async t=>{
+ const log=fixture(t,{getUser:{data:{user:null},error:{status:503}}})
+ assert.match((await updatePassword(passwordForm())).error,/kon niet worden gecontroleerd/)
+ assert.deepEqual(log,[['create'],['getUser']])
+})
+test('timed out password updates do not replay or sign out when the reply is late',async t=>{
+ const reached=Promise.withResolvers(),release=Promise.withResolvers()
+ const log=fixture(t,{update:()=>{reached.resolve();return release.promise}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=updatePassword(passwordForm())
+  await reached.promise
+  t.mock.timers.tick(3500)
+  assert.deepEqual(await result,unknownPasswordUpdate)
+  release.resolve({data:{user},error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(log,[['create'],['getUser'],['update',{password}]])
+ }finally{release.resolve();t.mock.timers.reset()}
 })
 test('confirmed password update keeps the existing global then local sign-out fallback',async t=>{
  const log=fixture(t,{signOut:({scope})=>({error:scope==='global'?{code:'unavailable'}:null})})
