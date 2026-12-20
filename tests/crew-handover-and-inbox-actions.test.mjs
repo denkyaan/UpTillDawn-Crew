@@ -30,7 +30,9 @@ const form=values=>{
 const base={event_id:uuid(1),workplace_id:uuid(2)}
 const routes=['/operations','/notifications']
 const inboxRoutes=['/notifications','/portals/administration/modules/notifications','/portals/promotion/notifications']
-const stockReceipts=new Set(['upt_create_inventory_item','upt_issue_inventory','upt_request_inventory_settlement','upt_cancel_inventory_settlement'])
+const voidStockReceipts=new Set(['upt_cancel_inventory_settlement','upt_report_workplace_inventory_condition',
+ 'upt_restock_inventory_item','upt_restore_inventory_quantity'])
+const stockReceipts=new Set(['upt_create_inventory_item','upt_issue_inventory','upt_request_inventory_settlement',...voidStockReceipts])
 function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead',effective=role,error=null,from,profiles,inboxCount=0,confirmationData,shiftReceipt=[]}={}){
  state.effects=[]
  const calls=[]
@@ -69,7 +71,8 @@ function setup({actor=uuid(3),approved=true,blocked=false,role='responsible_lead
     })
    }
    if(stockReceipts.has(name)||name==='upt_save_shift_handover'||name==='upt_accept_shift_handover'||name==='upt_request_shift_change'){
-    const pending=Promise.resolve({error,data:error||name==='upt_accept_shift_handover'||name==='upt_cancel_inventory_settlement'?null:uuid(70)})
+    const data=confirmationData===undefined?(error||name==='upt_accept_shift_handover'||voidStockReceipts.has(name)?null:uuid(70)):confirmationData
+    const pending=Promise.resolve({error,data})
     return Object.assign(pending,{retry(value){assert.equal(value,false);return this},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this}})
    }
    return {error,data:name==='upt_manage_own_notification_inbox'?inboxCount:undefined}
@@ -481,6 +484,18 @@ test('Next inventory write failures do not refresh, replay or disclose diagnosti
   const message=stockReceipts.has(rpc)?'Opslaan is niet bevestigd. Controleer de inventaris voordat je opnieuw opslaat.':'Opslaan mislukt. Controleer je invoer en probeer opnieuw.'
   await assert.rejects(actions[method](form(fields)),{message},method)
   assert.deepEqual(calls,[[rpc,args]],method)
+  assert.deepEqual(state.effects,[],method)
+ }
+})
+test('Next stock corrections never refresh without a confirmed receipt and distinguish a definitive rejection',async()=>{
+ for(const [method,rpc,role,fields,args] of inventoryCases.filter(([,name])=>voidStockReceipts.has(name))){
+  const ambiguous=setup({role,confirmationData:[]})
+  await assert.rejects(actions[method](form(fields)),{name:'InventoryWriteUnconfirmed'},method)
+  assert.deepEqual(ambiguous,[[rpc,args]],method)
+  assert.deepEqual(state.effects,[],method)
+  const rejected=setup({role,error:{code:'P0001',message:'Untrusted internal details'}})
+  await assert.rejects(actions[method](form(fields)),{message:'Opslaan mislukt. Controleer je invoer en probeer opnieuw.'},method)
+  assert.deepEqual(rejected,[[rpc,args]],method)
   assert.deepEqual(state.effects,[],method)
  }
 })
