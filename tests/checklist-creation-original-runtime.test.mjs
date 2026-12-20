@@ -94,3 +94,44 @@ test('original checklist stops a stalled signed workplace read before any write 
  assert.deepEqual(f.writes,[])
  assert.deepEqual(f.effects,[])
 })
+
+test('original checklist rejects malformed controls before scope or mutation and accepts corrected values',async t=>{
+ const [apply,create,add]=operations.map(([action])=>action)
+ const invalid=[
+  [apply,f=>f.append('template_id',template)],
+  [apply,f=>f.set('event_id',new File(['event'],'event.txt'))],
+  [create,f=>f.append('workplace_id',workplace)],
+  [create,f=>f.set('kind','typo')],
+  [create,f=>f.set('title',' ')],
+  [create,f=>f.set('description',new File(['note'],'note.txt'))],
+  [add,f=>f.append('label','other')],
+  [add,f=>f.set('requires_photo','yes')],
+  [add,f=>{f.append('required','on');f.append('required','off')}],
+ ]
+ let reads=0
+ const f=fixture(t,ok(created),()=>{reads++;return ok({id:workplace,event_id:event})})
+ for(const [operation,edit] of invalid){
+  const input=form();edit(input)
+  await assert.rejects(operation(input),error=>error instanceof Error&&error.name!=='ChecklistCreationUnconfirmed')
+ }
+ assert.equal(reads,0)
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.effects,[])
+ const corrected=form()
+ corrected.set('required','on')
+ await add(corrected)
+ assert.deepEqual(f.writes,[['upt_add_operational_checklist_item',{p_checklist:checklist,p_label:'Fixture item',p_required:true,p_requires_photo:false}]])
+})
+
+test('original checklist reports a definite rejection without refreshing, and a missing workplace never writes',async t=>{
+ for(const [operation] of operations){
+  const f=fixture(t,{data:null,error:{code:'P0001'}})
+  await assert.rejects(operation(form()),error=>error instanceof Error&&error.name!=='ChecklistCreationUnconfirmed')
+  assert.equal(f.writes.length,1)
+  assert.deepEqual(f.effects,[])
+ }
+ const f=fixture(t,ok(created),()=>ok(null))
+ await assert.rejects(createOperationalChecklist(form()),/Werkplek niet gevonden/)
+ assert.deepEqual(f.writes,[])
+ assert.deepEqual(f.effects,[])
+})

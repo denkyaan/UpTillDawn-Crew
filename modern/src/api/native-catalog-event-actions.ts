@@ -1,3 +1,4 @@
+import {checklistFormText} from '../../../lib/crew/checklist-form-fields.ts'
 import {EventCreateFormError,parseEventDuplicate} from '../shared/event-create-form.ts'
 // Sixth disabled Main-QA action wave: original catalog maintenance, event
 // templates, event duplication/archive aliases and checklist creation.
@@ -129,10 +130,10 @@ export function originalCatalogCommand(id:NativeCatalogActionId,fd:FormData):Com
     // The original action resolves p_event from the workplace; NEVER accept
     // an untrusted browser-supplied event_id for this foreign key.
     p_event:undefined,
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_kind:z.enum(["opening","closing","safety","custom"]).parse(fd.get("kind")),
-    p_title:title.parse(fd.get("title")),
-    p_description:String(fd.get("description")||"").trim().slice(0,2000)
+    p_workplace:uuid.parse(checklistFormText(fd,"workplace_id")),
+    p_kind:z.enum(["opening","closing","safety","custom"]).parse(checklistFormText(fd,"kind")),
+    p_title:title.parse(checklistFormText(fd,"title")),
+    p_description:String(checklistFormText(fd,"description")||"").trim().slice(0,2000)
    }}
  }
 }

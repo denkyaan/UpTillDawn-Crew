@@ -1,3 +1,4 @@
+import {checklistFormText,checklistFormCheckbox} from '../../../lib/crew/checklist-form-fields.ts'
 import {inventoryFormQuantity,inventoryFormText,inventoryFormValue} from "../../../lib/crew/inventory-form-fields.ts"
 import {confirmChecklistLifecycle,ChecklistLifecycleUnconfirmed,checklistLifecycleUnconfirmedResponse} from '../../../lib/crew/checklist-lifecycle-receipt.ts'
 // Fourth disabled native action wave: inventory tracking and checklist
@@ -119,16 +120,16 @@ export function originalInventoryCommand(id:NativeInventoryActionId,fd:FormData)
    }}
   case "lib/actions/uptilldawn.ts#applyOperationalChecklistTemplate":
    return {rpc:"upt_apply_operational_checklist_template",args:{
-    p_template:uuid.parse(fd.get("template_id")),
-    p_event:uuid.parse(fd.get("event_id")),
-    p_workplace:uuid.parse(fd.get("workplace_id"))
+    p_template:uuid.parse(checklistFormText(fd,"template_id")),
+    p_event:uuid.parse(checklistFormText(fd,"event_id")),
+    p_workplace:uuid.parse(checklistFormText(fd,"workplace_id"))
    }}
   case "lib/actions/uptilldawn.ts#addOperationalChecklistItem":
    return {rpc:"upt_add_operational_checklist_item",args:{
-    p_checklist:uuid.parse(fd.get("checklist_id")),
-    p_label:z.string().trim().min(1).max(300).parse(fd.get("label")),
-    p_required:fd.get("required")==="on",
-    p_requires_photo:fd.get("requires_photo")==="on"
+    p_checklist:uuid.parse(checklistFormText(fd,"checklist_id")),
+    p_label:z.string().trim().min(1).max(300).parse(checklistFormText(fd,"label")),
+    p_required:checklistFormCheckbox(fd,"required"),
+    p_requires_photo:checklistFormCheckbox(fd,"requires_photo")
    }}
   case "lib/actions/uptilldawn.ts#closeOperationalChecklist":
    return {rpc:"upt_close_operational_checklist",args:{

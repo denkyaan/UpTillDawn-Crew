@@ -397,3 +397,23 @@ test("Worker inventory rejects ambiguous controls and non-integer quantity notat
   assert.equal(f.calls.some(([called])=>called==="upt_restock_inventory_item"),false)
  }
 })
+
+test("template and item controls reject repeated values and non-checkbox selections before writing",async()=>{
+ for(const [name,edit] of [
+  ["applyOperationalChecklistTemplate",f=>f.append("template_id",template)],
+  ["applyOperationalChecklistTemplate",f=>f.set("event_id",new File(["event"],"event.txt"))],
+  ["addOperationalChecklistItem",f=>f.append("label","another label")],
+  ["addOperationalChecklistItem",f=>f.append("required","off")],
+  ["addOperationalChecklistItem",f=>f.set("requires_photo","yes")],
+ ]){
+  const [,fields,rpc,args]=cases.find(x=>x[0]===name),key=id(name)
+  const bad=fd(fields);edit(bad)
+  const f=fixture()
+  const rejected=await nativeInventoryActionResponse(requestPost(key,fields,{args:[bad]}),f.db,key)
+  assert.equal(rejected.status,422,name)
+  assert.ok(!f.calls.some(([method])=>method===rpc))
+  const corrected=await nativeInventoryActionResponse(requestPost(key,fields),f.db,key)
+  assert.equal(corrected.status,200,name)
+  assert.deepEqual(f.calls.filter(([method])=>method===rpc),[[rpc,args]])
+ }
+})

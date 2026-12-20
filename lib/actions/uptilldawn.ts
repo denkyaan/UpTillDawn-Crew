@@ -42,6 +42,7 @@ import { fetchFacebookEventInfo } from '@/lib/facebook-event'
 import {confirmResponsibleAssignment,ResponsibleAssignmentFailure} from '@/lib/crew/responsible-assignment-result'
 import { workplaceCapacityError } from '@/lib/workplace-capacity'
 import { declineRequiresReason } from '@/lib/crew-self-service'
+import {checklistFormCheckbox,checklistFormText} from '@/lib/crew/checklist-form-fields'
 import {confirmShiftDecision,confirmShiftPlan,confirmShiftRequest} from '@/lib/crew/shift-change-request-receipt'
 import {emergencyDialNumber} from '@/lib/emergency-mode'
 import {parseEmergencyForm} from '@/lib/events/emergency-form-fields'
@@ -821,27 +822,29 @@ export async function restoreInventoryQuantity(fd:FormData){
 export async function applyOperationalChecklistTemplate(fd:FormData){
  const {s,profile}=await approvedClient()
  if(!['admin','responsible_lead'].includes(profile.role))throw new Error('Geen toegang.')
- const saved=await requireChecklistCreation(signal=>s.rpc('upt_apply_operational_checklist_template',{
-  p_template:uuid.parse(fd.get('template_id')),
-  p_event:uuid.parse(fd.get('event_id')),
-  p_workplace:uuid.parse(fd.get('workplace_id')),
- }).retry(false).abortSignal(signal))
+ const fields={
+  p_template:uuid.parse(checklistFormText(fd,'template_id')),
+  p_event:uuid.parse(checklistFormText(fd,'event_id')),
+  p_workplace:uuid.parse(checklistFormText(fd,'workplace_id')),
+ }
+ const saved=await requireChecklistCreation(signal=>s.rpc('upt_apply_operational_checklist_template',fields).retry(false).abortSignal(signal))
  check(saved?null:{code:'CHECKLIST_CREATION_REJECTED'})
  await revalidatePath('/briefings');await revalidatePath('/tasks')
 }
 export async function createOperationalChecklist(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const workplaceId=uuid.parse(fd.get('workplace_id'))
+ const workplaceId=uuid.parse(checklistFormText(fd,'workplace_id'))
+ const details={
+  p_kind:z.enum(['opening','closing','safety','custom']).parse(checklistFormText(fd,'kind')),
+  p_title:text.parse(checklistFormText(fd,'title')),
+  p_description:(checklistFormText(fd,'description')??'').trim().slice(0,2000),
+ }
  const event=await readChecklistWorkplaceEvent(workplaceId,signal=>s.from('workplaces').select('id,event_id')
   .eq('id',workplaceId).retry(false).abortSignal(signal).maybeSingle())
  if(!event)throw new Error('Werkplek niet gevonden.')
  const saved=await requireChecklistCreation(signal=>s.rpc('upt_create_operational_checklist',{
-  p_event:event,
-  p_workplace:workplaceId,
-  p_kind:z.enum(['opening','closing','safety','custom']).parse(fd.get('kind')),
-  p_title:text.parse(fd.get('title')),
-  p_description:String(fd.get('description')||'').trim().slice(0,2000),
+  p_event:event,p_workplace:workplaceId,...details,
  }).retry(false).abortSignal(signal))
  check(saved?null:{code:'CHECKLIST_CREATION_REJECTED'})
  await revalidatePath('/tasks');await revalidatePath('/workplaces');await revalidatePath('/inventory')
@@ -849,12 +852,13 @@ export async function createOperationalChecklist(fd:FormData){
 export async function addOperationalChecklistItem(fd:FormData){
  const {s,profile}=await approvedClient()
  requireManager(profile.role)
- const saved=await requireChecklistCreation(signal=>s.rpc('upt_add_operational_checklist_item',{
-  p_checklist:uuid.parse(fd.get('checklist_id')),
-  p_label:z.string().trim().min(1).max(300).parse(fd.get('label')),
-  p_required:fd.get('required')==='on',
-  p_requires_photo:fd.get('requires_photo')==='on',
- }).retry(false).abortSignal(signal))
+ const fields={
+  p_checklist:uuid.parse(checklistFormText(fd,'checklist_id')),
+  p_label:z.string().trim().min(1).max(300).parse(checklistFormText(fd,'label')),
+  p_required:checklistFormCheckbox(fd,'required'),
+  p_requires_photo:checklistFormCheckbox(fd,'requires_photo'),
+ }
+ const saved=await requireChecklistCreation(signal=>s.rpc('upt_add_operational_checklist_item',fields).retry(false).abortSignal(signal))
  check(saved?null:{code:'CHECKLIST_CREATION_REJECTED'})
  await revalidatePath('/tasks');await revalidatePath('/workplaces');await revalidatePath('/inventory')
 }

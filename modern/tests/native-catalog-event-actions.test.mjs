@@ -574,3 +574,22 @@ test('leaving the catalog before an access check completes cancels any follow-up
  assert.deepEqual(f.calls,[['upt_is_approved',undefined]])
  assert.equal(f.calls.some(([name])=>name===rpc),false)
 })
+
+test("checklist form errors are definite and never look up the workplace or create a record",async()=>{
+ const [name,fields,rpc,args]=cases[9],key=id(name)
+ const f=fixture()
+ for(const edit of [
+  input=>input.append("workplace_id",workplace),
+  input=>input.append("title","other title"),
+  input=>input.set("kind","typo"),
+  input=>input.set("description",new File(["description"],"note.txt")),
+ ]){
+  const malformed=fd(fields);edit(malformed)
+  const response=await nativeCatalogActionResponse(post(key,fields,{args:[malformed]}),f.db,key)
+  assert.equal(response.status,422)
+ }
+ assert.ok(!f.calls.some(([method])=>method==="from"||method===rpc))
+ const corrected=await nativeCatalogActionResponse(post(key,fields),f.db,key)
+ assert.equal(corrected.status,200)
+ assert.deepEqual(f.calls.filter(([method])=>method===rpc),[[rpc,{...args,p_event:event}]])
+})
