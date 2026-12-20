@@ -17,7 +17,7 @@ export async function scanOwnWeeztixTicket(input:{
  if(!navigator.onLine)throw Error("ticket_scanning_requires_online")
  if(!uuid.test(input.eventId)||!uuid.test(input.workplaceId)||
    !validWeeztixBarcode(input.barcode))throw Error("invalid_ticket")
- const {data:{session},error}=await supabase().auth.getSession()
+ const {data:{session},error}=await withRequestDeadline(3500,()=>supabase().auth.getSession())
  if(error||!session?.access_token)throw Error("authentication_required")
  return withRequestDeadline(12000,async signal=>{
   const response=await fetch("/api/v1/tickets/weeztix/scan",{

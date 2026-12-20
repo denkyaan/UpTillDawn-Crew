@@ -117,6 +117,22 @@ test('every supported locale distinguishes unknown approval from an admitted tic
  }
 })
 
+test('stalled session lookup releases the scanner and cannot trigger a late admission request',async t=>{
+ const lookup=Promise.withResolvers(),started=Promise.withResolvers()
+ fixture(t,()=>assert.fail('provider request after a timed-out session lookup'))
+ globalThis[slot].db.auth.getSession=()=>{started.resolve();return lookup.promise}
+ t.mock.timers.enable({apis:['setTimeout']})
+ const attempt=scanOwnWeeztixTicket(input)
+ await started.promise
+ t.mock.timers.tick(3500)
+ const afterDeadline=Promise.withResolvers()
+ setImmediate(()=>{lookup.resolve({data:{session:{access_token:fixtureToken}},error:null});afterDeadline.resolve()})
+ await assert.rejects(attempt,{name:'TimeoutError'})
+ await afterDeadline.promise
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(fetch.mock.callCount(),0)
+})
+
 test('the scanner releases an incomplete receipt at 12 seconds without replay',async t=>{
  let begin,cancelled=false
  const started=new Promise(resolve=>{begin=resolve})
