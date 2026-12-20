@@ -278,3 +278,47 @@ test('cashier receipt dates cannot roll over to a different calendar day',async(
   assert.deepEqual(f.calls,[],'reading a receipt never starts another sale')
  }
 })
+
+test('bar and merch return the confirmed station-specific totals without changing tender type',async()=>{
+ const bar={...ref,station:'bar'}
+ const merch={...ref,station:'merch'}
+ for(const [desk,order,summary] of [
+  [bar,{receivedHalfUnits:10,receivedHalfPieces:0,tiles:[{tileId:id(7),quantity:2,unitVouchers:2}],ecoCup:{revision:1,returned:1}},
+   {redeemedHalfUnits:10,receivedHalfPieces:0,originalCents:0,cashCents:0,issuedVouchers:0,cupEligible:2,cupReturned:1,cupUnitHalfUnits:2,
+    lines:[{tileId:id(7),label:'Fixture drink',quantity:2,unitHalfUnits:4}]}],
+  [merch,{receivedCents:1100,tiles:[{tileId:id(8),quantity:1,unitCents:1099}]},
+   {originalCents:1099,cashCents:1100,redeemedHalfUnits:0,issuedVouchers:0,
+    lines:[{tileId:id(8),label:'Fixture shirt',quantity:1,unitCents:1099}]}],
+ ]){
+  const confirmed={...desk,receiptId:id(5),...summary}
+  const checkout={...desk,...order}
+  const f=fixture({override:{
+   checkout:async intent=>{assert.deepEqual(intent,checkout);return {status:'found',receipt:confirmed}},
+   receipt:async selected=>{assert.deepEqual(selected,desk);return {status:'found',receipt:confirmed}},
+  }})
+  for(const req of [request('/checkout',{body:checkout}),request('/receipt'+query(desk))]){
+   const response=await f.handler(req)
+   assert.equal(response.status,200,desk.station)
+   assert.deepEqual(await response.json(),{status:'found',receipt:confirmed})
+  }
+  const different={...confirmed,cashCents:desk.station==='bar'?500:1099}
+  const mismatch=fixture({override:{checkout:async()=>({status:'found',receipt:different})}})
+  const response=await mismatch.handler(request('/checkout',{body:checkout}))
+  assert.equal(response.status,503,desk.station)
+  assert.deepEqual(await response.json(),{status:'unavailable'})
+ }
+})
+
+test('old register sessions only expose resolution controls when the backend can confirm them',async()=>{
+ const notAvailable=fixture({override:{shiftSummary:undefined,closeUnbooked:undefined,photo:undefined}})
+ for(const req of [
+  request('/shift-summary'+query(scope)),
+  request('/tile-photo'+query({...scope,station:'merch',tileId:id(8)})),
+  request('/close-unbooked',{body:{ref,tenderClear:true}}),
+ ]){
+  const response=await notAvailable.handler(req)
+  assert.equal(response.status,404)
+  assert.deepEqual(await response.json(),{status:'unavailable'})
+ }
+ assert.deepEqual(notAvailable.calls,[])
+})

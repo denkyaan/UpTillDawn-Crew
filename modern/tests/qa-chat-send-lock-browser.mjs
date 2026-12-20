@@ -14,7 +14,8 @@ const encode=o=>Buffer.from(JSON.stringify(o)).toString('base64url'), expires_at
 const session={access_token:encode({alg:'HS256'})+'.'+encode({sub:actorId,exp:expires_at,role:'authenticated',aal:'aal1'})+'.fixture',
  token_type:'bearer',refresh_token:'fixture-refresh',expires_at,expires_in:3600,user:actor}
 const before=process.env.UPT_CHAT_SEND_BEFORE==='1'
-const onlineDelivery=process.env.UPT_CHAT_ONLINE_DELIVERY_ONLY==='1'
+const nilReceipt=process.env.UPT_CHAT_NIL_RECEIPT_ONLY==='1'
+const onlineDelivery=nilReceipt||process.env.UPT_CHAT_ONLINE_DELIVERY_ONLY==='1'
 const overlap=process.env.UPT_CHAT_REPLAY_OVERLAP_ONLY==='1'
 const blockedUpgrade=process.env.UPT_CHAT_BLOCKED_UPGRADE_ONLY==='1'
 const locales=['nl','fr','en','de']
@@ -59,7 +60,8 @@ try{
       assert.match(input.p_operation,/^[a-f0-9-]{36}$/)
       deliveries.push([input.p_operation,input.p_body])
       if(overlap&&deliveries.length===1){entered.resolve();await release.promise}
-      return acceptDelivery?respond(200,'98135eb5-4864-409f-90aa-1bb50c6c0451'):respond(503,{message:'fixture unavailable'})
+      return acceptDelivery?respond(200,'98135eb5-4864-409f-90aa-1bb50c6c0451'):
+       nilReceipt?respond(200,'00000000-0000-0000-0000-000000000000'):respond(503,{message:'fixture unavailable'})
      }
      if((method==='POST'&&!loc.pathname.includes('/rpc/'))||['PATCH','DELETE','PUT'].includes(method))writes.push(key)
      let json=key==='upt_current_session_context'?[profile]:
@@ -204,7 +206,8 @@ try{
      assert.ok(deliveries.filter(([,body])=>body===message).every(([id])=>id===pending.id))
      assert.ok(deliveries.some(([id,body])=>id!==pending.id&&body==='Fixture subsequent message'))
      assert.deepEqual(writes,[])
-     console.log('PASS online chat shows queued until confirmed, with stable operation ID',locale,width)
+     console.log(nilReceipt?'PASS HTTP 200 without a usable chat receipt stays queued':
+      'PASS online chat shows queued until confirmed, with stable operation ID',locale,width)
      return
     }
     await page.evaluate(()=>Object.defineProperty(navigator,'onLine',{configurable:true,value:false}))

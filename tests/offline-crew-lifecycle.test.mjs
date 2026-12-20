@@ -715,3 +715,51 @@ test('a synchronous local put failure never reports an incident stored',async t=
  assert.equal(f.abortCount(),1);assert.equal(f.row(),undefined);assert.equal(f.closed(),1)
  assert.deepEqual(x.calls,[]);assert.deepEqual(x.notifications,[])
 })
+
+test('offline messages and incidents are retained unless a receipt confirms a non-empty ID',async t=>{
+ const x=setup(t)
+ const chat=await queue.enqueue(a,'message',{channel_id:'general',body:'Offline fixture'})
+ const incident=await queue.enqueue(a,'incident',{message:'Offline fixture'})
+ const nil='00000000-0000-0000-0000-000000000000'
+ let mode='missing'
+ client.rpc=async(name,args)=>{
+  const id=args.p_operation??args.p_id
+  x.calls.push(id)
+  const value=mode==='nil'?nil:receipt
+  const data=id===chat?value:{id:value}
+  return mode==='missing'?{data}:{data,error:null}
+ }
+ x.net.onLine=true
+ await queue.synchronize(a)
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[chat,1],[incident,1]])
+ mode='nil'
+ await queue.synchronize(a)
+ assert.deepEqual((await queue.queued(a)).map(row=>[row.id,row.attempts]),[[chat,2],[incident,1]])
+ mode='valid'
+ await queue.synchronize(a)
+ assert.deepEqual(await queue.queued(a),[])
+ assert.deepEqual(x.calls,[chat,incident,chat,chat,incident])
+})
+
+test('queued photos and incident preparation need explicit success before being removed or attached',async t=>{
+ const x=setup(t)
+ const file=new File(['fixture image'],'photo.png',{type:'image/png'})
+ const chat=await queue.enqueueChatPhoto(a,'general','Foto',file)
+ const incident=await queue.enqueueIncidentPhoto(a,{message:'Offline fixture'},file)
+ const nil='00000000-0000-0000-0000-000000000000'
+ let valid=false
+ client.rpc=async(name,args)=>{
+  x.calls.push([name,args])
+  if(name==='upt_sync_operation')return valid?{data:{id:receipt},error:null}:{data:{id:receipt}}
+  return {data:valid?receipt:nil,error:null}
+ }
+ x.net.onLine=true
+ await assert.rejects(queue.synchronizeUploads(a),/UPLOAD_SYNC_FAILED/)
+ assert.deepEqual((await queue.queuedUploads(a)).map(row=>row.id),[chat.id,incident])
+ assert.deepEqual(x.calls.map(([name])=>name),['upt_send_chat_photo_message_operation_v2','upt_sync_operation'])
+ valid=true
+ await queue.synchronizeUploads(a)
+ assert.deepEqual(await queue.queuedUploads(a),[])
+ assert.deepEqual(x.calls.map(([name])=>name),['upt_send_chat_photo_message_operation_v2','upt_sync_operation',
+  'upt_send_chat_photo_message_operation_v2','upt_sync_operation','upt_attach_incident_photo'])
+})
