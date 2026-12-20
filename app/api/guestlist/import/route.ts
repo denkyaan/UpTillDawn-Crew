@@ -8,6 +8,7 @@ import {GUESTLIST_DOCUMENT_UNREADABLE,GuestlistDocumentUnavailable,GuestlistLoca
 import {guestlistImportAccess,GUESTLIST_ACCESS_UNAVAILABLE} from '../../../../lib/events/guestlist-import-access.ts'
 import { validateUploadSecurity } from '@/lib/upload-security'
 import {withRequestDeadline} from '@/lib/request-deadline'
+import {guestlistDeclaredWorksheetRows} from '../../../../modern/src/api/native-original-guestlist.ts'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -123,7 +124,15 @@ async function parseUpload(file:File,signal:AbortSignal){
   if(name.endsWith('.xlsx')){
     const wb=new ExcelJS.Workbook()
     const bytes=await readGuestlistLocal(()=>file.arrayBuffer(),signal)
-    await wb.xlsx.load(bytes)
+    try{await wb.xlsx.load(bytes)}
+    catch(error){
+      signal.throwIfAborted()
+      // ExcelJS 4.4.0 does not recognize a namespace-qualified workbook
+      // manifest. Recover only this known failure with the bounded reader;
+      // it requires an explicitly declared worksheet and never guesses sheet1.
+      if(!(error instanceof TypeError)||error.message!=="Cannot read properties of undefined (reading 'sheets')")throw error
+      return guestlistDeclaredWorksheetRows(bytes)
+    }
     signal.throwIfAborted()
     const ws=wb.worksheets[0]
     if(!ws)throw new Error('Excelbestand bevat geen werkblad.')

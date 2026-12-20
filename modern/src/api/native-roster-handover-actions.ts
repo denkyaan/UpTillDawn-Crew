@@ -1,3 +1,4 @@
+import {rosterControl} from '../../../lib/crew/roster-form-control.ts'
 import {confirmShiftPlan,ShiftPlanUnconfirmed,shiftPlanUnconfirmedResponse} from "../../../lib/crew/shift-change-request-receipt.ts"
 import {confirmHandoverWrite,handoverUnconfirmedResponse} from '../../../lib/operations/handover-save-receipt.ts'
 import {handoverSaveFields,handoverAcceptFields} from '../../../lib/operations/handover-form.ts'
@@ -48,11 +49,11 @@ const fail=(status:number,code:string)=>Response.json({
  error:"De actie kon niet worden uitgevoerd. Probeer opnieuw.",code
 },{status,headers:noStore})
 const optional=(fd:FormData,name:string,max:number)=>
- String(fd.get(name)||"").trim().slice(0,max)||undefined
+ String(rosterControl(fd,name)||"").trim().slice(0,max)||undefined
 type Command={rpc:string;args:Record<string,unknown>}
 function span(fd:FormData){
- const start=date.parse(fd.get("start"))
- const end=date.parse(fd.get("end"))
+ const start=date.parse(rosterControl(fd,"start"))
+ const end=date.parse(rosterControl(fd,"end"))
  if(Date.parse(end)<=Date.parse(start))throw Error("End before start")
  return [start,end] as const
 }
@@ -61,22 +62,22 @@ export function originalRosterCommand(id:NativeRosterActionId,fd:FormData):Comma
   case "lib/actions/uptilldawn.ts#createShift":{
    const [start,end]=span(fd)
    return {rpc:"upt_create_shift",args:{
-    p_workplace:uuid.parse(fd.get("workplace_id")),
-    p_user:uuid.parse(fd.get("user_id")),
-    p_role_name:text.parse(fd.get("role_name")||"Personeel"),
+    p_workplace:uuid.parse(rosterControl(fd,"workplace_id")),
+    p_user:uuid.parse(rosterControl(fd,"user_id")),
+    p_role_name:text.parse(rosterControl(fd,"role_name")||"Personeel"),
     p_start:start,p_end:end,
-    p_overlap_allowed:fd.get("overlap_allowed")==="on",
-    p_shift_kind:shiftKind.parse(fd.get("shift_kind")||"event"),
+    p_overlap_allowed:rosterControl(fd,"overlap_allowed")==="on",
+    p_shift_kind:shiftKind.parse(rosterControl(fd,"shift_kind")||"event"),
    }}
   }
   case "lib/actions/uptilldawn.ts#updateShift":{
    const [start,end]=span(fd)
    return {rpc:"upt_update_shift",args:{
-    p_shift:uuid.parse(fd.get("shift_id")),
-    p_role_name:text.parse(fd.get("role_name")||"Personeel"),
+    p_shift:uuid.parse(rosterControl(fd,"shift_id")),
+    p_role_name:text.parse(rosterControl(fd,"role_name")||"Personeel"),
     p_start:start,p_end:end,
-    p_overlap_allowed:fd.get("overlap_allowed")==="on",
-    p_shift_kind:shiftKind.parse(fd.get("shift_kind")||"event"),
+    p_overlap_allowed:rosterControl(fd,"overlap_allowed")==="on",
+    p_shift_kind:shiftKind.parse(rosterControl(fd,"shift_kind")||"event"),
    }}
   }
   case "lib/actions/uptilldawn.ts#updateEventEmergencyInformation":{
@@ -90,17 +91,17 @@ export function originalRosterCommand(id:NativeRosterActionId,fd:FormData):Comma
    return {rpc:"upt_accept_shift_handover",args:handoverAcceptFields(fd)}
   case "lib/actions/uptilldawn.ts#setEventAvailability":
    return {rpc:"upt_set_event_availability_with_reason",args:{
-    p_event:uuid.parse(fd.get("event_id")),
-    p_response:z.enum(["can","cannot"]).parse(fd.get("response")),
-    p_setup:z.enum(["yes","no"]).parse(fd.get("setup_available"))==="yes",
-    p_breakdown:z.enum(["yes","no"]).parse(fd.get("breakdown_available"))==="yes",
+    p_event:uuid.parse(rosterControl(fd,"event_id")),
+    p_response:z.enum(["can","cannot"]).parse(rosterControl(fd,"response")),
+    p_setup:z.enum(["yes","no"]).parse(rosterControl(fd,"setup_available"))==="yes",
+    p_breakdown:z.enum(["yes","no"]).parse(rosterControl(fd,"breakdown_available"))==="yes",
     p_reason:optional(fd,"reason",1000),
    }}
   case "lib/actions/uptilldawn.ts#declineShift":{
-   const reason=String(fd.get("reason")||"").trim().slice(0,500)
+   const reason=String(rosterControl(fd,"reason")||"").trim().slice(0,500)
    if(!reason)throw Error("Decline reason required")
    return {rpc:"upt_respond_shift",args:{
-    p_shift:uuid.parse(fd.get("shift_id")),
+    p_shift:uuid.parse(rosterControl(fd,"shift_id")),
     p_response:"declined",p_reason:reason
    }}
   }

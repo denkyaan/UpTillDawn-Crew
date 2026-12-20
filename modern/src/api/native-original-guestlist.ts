@@ -92,10 +92,10 @@ function workbookTag(tag:string,attrs:string,localName:string,namespace:string,i
  if(local!==localName)return false
  return (workbookNamespaces(attrs).get(prefix)??inherited.get(prefix))===namespace
 }
-function firstWorksheet(bytes:Buffer,parts:Map<string,Part>){
+function firstWorksheet(bytes:Buffer,parts:Map<string,Part>,requireDeclared:boolean){
  const workbook=extract(bytes,parts.get("xl/workbook.xml"),256_000)
  const rels=extract(bytes,parts.get("xl/_rels/workbook.xml.rels"),256_000)
- if(workbook===null&&rels===null)return extract(bytes,parts.get("xl/worksheets/sheet1.xml"))
+ if(!requireDeclared&&workbook===null&&rels===null)return extract(bytes,parts.get("xl/worksheets/sheet1.xml"))
  if(!workbook||!rels)throw Error("Ongeldig Excel-werkblad.")
  const [book,...bookTags]=workbookTags(workbook),[links,...linkTags]=workbookTags(rels)
  const workbookNs=workbookNamespaces(book?.[2]??"")
@@ -122,8 +122,18 @@ export async function nativeGuestlistXlsx(file:File,signal?:AbortSignal):Promise
  if(file.size>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
  const bytes=Buffer.from(await readGuestlistLocal(()=>file.arrayBuffer(),signal))
  signal?.throwIfAborted()
+ return guestlistWorkbookRows(bytes,false)
+}
+
+// The Original ExcelJS compatibility path only accepts an advertised sheet.
+export function guestlistDeclaredWorksheetRows(bytes:ArrayBuffer):Entry[]{
+ if(bytes.byteLength>MAX_FILE)throw Error("Bestand is groter dan 10 MB.")
+ return guestlistWorkbookRows(Buffer.from(bytes),true)
+}
+
+function guestlistWorkbookRows(bytes:Buffer,requireDeclared:boolean):Entry[]{
  const parts=zipFiles(bytes)
- const sheet=firstWorksheet(bytes,parts)
+ const sheet=firstWorksheet(bytes,parts,requireDeclared)
  if(!sheet)throw Error("Excelbestand bevat geen werkblad.")
  const sharedXml=extract(bytes,parts.get("xl/sharedStrings.xml"))||""
  const shared=[...normalizeSpreadsheetElementNames(sharedXml).matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(x=>textNodes(x[1]))

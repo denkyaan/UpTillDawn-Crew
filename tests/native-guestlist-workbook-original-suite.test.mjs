@@ -9,9 +9,12 @@ const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const cells=(...values)=>values.map((value,i)=>`<c r="${String.fromCharCode(65+i)}1" t="inlineStr"><is><t>${value}</t></is></c>`).join('')
 const header='<row r="1">'+cells('Naam','Type','Plaatsen','Notitie','Drank','Backstage')+'</row>'
 const worksheet=rows=>'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'+rows+'</sheetData></worksheet>'
-const workbookXml='<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Gasten" r:id="crewSheet"/></sheets></workbook>'
-const links=target=>`<Relationships><Relationship Id="printSheet" Target="worksheets/other.xml"/><Relationship Id="crewSheet" Target="${target}"/></Relationships>`
-async function workbook({sheet,shared,main=workbookXml,relations,custom=false,compression='DEFLATE'}={}){
+const sheetNs='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+const officeNs='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const packageNs='http://schemas.openxmlformats.org/package/2006/relationships'
+const workbookXml=`<workbook xmlns="${sheetNs}" xmlns:r="${officeNs}"><sheets><sheet name="Gasten" r:id="crewSheet"/></sheets></workbook>`
+const links=target=>`<Relationships xmlns="${packageNs}"><Relationship Id="printSheet" Type="${officeNs}/worksheet" Target="worksheets/other.xml"/><Relationship Id="crewSheet" Type="${officeNs}/worksheet" Target="${target}"/></Relationships>`
+async function workbook({sheet,shared,main=workbookXml,relations=main===null?undefined:links('worksheets/sheet1.xml'),custom=false,compression='DEFLATE'}={}){
  const zip=new Zip()
  if(main!==null)zip.file('xl/workbook.xml',main)
  if(relations!==undefined)zip.file('xl/_rels/workbook.xml.rels',relations)
@@ -38,14 +41,15 @@ test('Original native workbook follows the first worksheet relationship and pres
  }
 })
 
-test('Original native workbook accepts a regenerated default sheet without optional shared strings or linked-sheet metadata',async()=>{
+test('Original native workbook accepts missing optional shared strings but rejects contradictory advertised sheets',async()=>{
  const minimal=worksheet(header+'<row r="2"><c t="inlineStr"><is><t>Gast zonder notitie</t></is></c></row>')
+ assert.deepEqual(await nativeGuestlistXlsx(await workbook({main:null,sheet:minimal})),[blankOptional])
+ assert.deepEqual(await nativeGuestlistXlsx(await workbook({sheet:minimal})),[blankOptional])
  for(const [main,relations] of [
-  [null,undefined],
-  ['<workbook><sheets/></workbook>',links('worksheets/sheet1.xml')],
-  [workbookXml,'<Relationships/>'],
+  [`<workbook xmlns="${sheetNs}"><sheets/></workbook>`,links('worksheets/sheet1.xml')],
+  [workbookXml,`<Relationships xmlns="${packageNs}"/>`],
  ]){
-  assert.deepEqual(await nativeGuestlistXlsx(await workbook({main,relations,sheet:minimal})),[blankOptional])
+  await assert.rejects(nativeGuestlistXlsx(await workbook({main,relations,sheet:minimal})),/Ongeldig Excel-werkblad/)
  }
  assert.deepEqual(await nativeGuestlistXlsx(await workbook({sheet:worksheet(header)})),[])
  await assert.rejects(nativeGuestlistXlsx(await workbook()),/Excelbestand bevat geen werkblad/)

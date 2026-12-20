@@ -1,6 +1,7 @@
 'use server'
 
 import {EventCreateFormError,parseEventDuplicate} from '../../modern/src/shared/event-create-form.ts'
+import {rosterControl} from '@/lib/crew/roster-form-control'
 import {confirmCrewAction,CrewConfirmationUnconfirmed} from '@/lib/crew/crew-confirmation-receipt'
 import {confirmHandoverWrite,handoverSaveCopy} from '@/lib/operations/handover-save-receipt'
 import {handoverSaveFields,handoverAcceptFields} from '@/lib/operations/handover-form'
@@ -199,8 +200,8 @@ function shiftMutationCheck(error:{code?:string;message?:string}|null){
  if(notice)throw new Error(notice)
  check(error)
 }
-function dates(fd:FormData,start:string,end:string){
- const a=z.string().datetime({offset:true}).parse(fd.get(start)),b=z.string().datetime({offset:true}).parse(fd.get(end))
+function dates(fd:FormData,start:string,end:string,read=(data:FormData,name:string)=>data.get(name)){
+ const a=z.string().datetime({offset:true}).parse(read(fd,start)),b=z.string().datetime({offset:true}).parse(read(fd,end))
  if(Date.parse(b)<=Date.parse(a)) throw new Error('Einde moet na begin liggen.')
  return [a,b]
 }
@@ -283,11 +284,11 @@ export async function updateWorkplace(fd:FormData){
 }
 export async function setEventAvailability(fd:FormData){
  const {s}=await approvedClient()
- const eventId=uuid.parse(fd.get('event_id'))
- const response=z.enum(['can','cannot']).parse(fd.get('response'))
- const setup=z.enum(['yes','no']).parse(fd.get('setup_available'))==='yes'
- const breakdown=z.enum(['yes','no']).parse(fd.get('breakdown_available'))==='yes'
- const reason=String(fd.get('reason')||'').trim().slice(0,1000)||undefined
+ const eventId=uuid.parse(rosterControl(fd,'event_id'))
+ const response=z.enum(['can','cannot']).parse(rosterControl(fd,'response'))
+ const setup=z.enum(['yes','no']).parse(rosterControl(fd,'setup_available'))==='yes'
+ const breakdown=z.enum(['yes','no']).parse(rosterControl(fd,'breakdown_available'))==='yes'
+ const reason=String(rosterControl(fd,'reason')||'').trim().slice(0,1000)||undefined
  const saved=await confirmEventAvailability(signal=>requestQueryOnce(s.rpc('upt_set_event_availability_with_reason',{
   p_event:eventId,
   p_response:response,
@@ -384,15 +385,15 @@ export async function demoteResponsibleToStaff(fd:FormData){
 }
 export async function createShift(fd:FormData){
  const {s}=await adminClient()
- const [start,end]=dates(fd,'start','end')
+ const [start,end]=dates(fd,'start','end',rosterControl)
  const args={
-  p_workplace:uuid.parse(fd.get('workplace_id')),
-  p_user:uuid.parse(fd.get('user_id')),
-  p_role_name:text.parse(fd.get('role_name')||'Personeel'),
+  p_workplace:uuid.parse(rosterControl(fd,'workplace_id')),
+  p_user:uuid.parse(rosterControl(fd,'user_id')),
+  p_role_name:text.parse(rosterControl(fd,'role_name')||'Personeel'),
   p_start:start,
   p_end:end,
-  p_overlap_allowed:fd.get('overlap_allowed')==='on',
-  p_shift_kind:z.enum(['event','setup','breakdown']).parse(fd.get('shift_kind')||'event'),
+  p_overlap_allowed:rosterControl(fd,'overlap_allowed')==='on',
+  p_shift_kind:z.enum(['event','setup','breakdown']).parse(rosterControl(fd,'shift_kind')||'event'),
  }
  const result=await confirmShiftPlan(()=>s.rpc('upt_create_shift',args),'created')
  if(!result.confirmed)return {code:workplaceCapacityError(result.error)?'workplace_capacity_exceeded':'action_failed'}
@@ -401,14 +402,14 @@ export async function createShift(fd:FormData){
 }
 export async function updateShift(fd:FormData){
  const {s}=await adminClient()
- const [start,end]=dates(fd,'start','end')
+ const [start,end]=dates(fd,'start','end',rosterControl)
  const args={
-  p_shift:uuid.parse(fd.get('shift_id')),
-  p_role_name:text.parse(fd.get('role_name')||'Personeel'),
+  p_shift:uuid.parse(rosterControl(fd,'shift_id')),
+  p_role_name:text.parse(rosterControl(fd,'role_name')||'Personeel'),
   p_start:start,
   p_end:end,
-  p_overlap_allowed:fd.get('overlap_allowed')==='on',
-  p_shift_kind:z.enum(['event','setup','breakdown']).parse(fd.get('shift_kind')||'event'),
+  p_overlap_allowed:rosterControl(fd,'overlap_allowed')==='on',
+  p_shift_kind:z.enum(['event','setup','breakdown']).parse(rosterControl(fd,'shift_kind')||'event'),
  }
  const result=await confirmShiftPlan(()=>s.rpc('upt_update_shift',args),'void')
  if(!result.confirmed)return {code:workplaceCapacityError(result.error)?'workplace_capacity_exceeded':'action_failed'}
@@ -424,8 +425,8 @@ export async function confirmShift(fd:FormData){
 }
 export async function declineShift(fd:FormData){
  const {s,user}=await approvedClient()
- const shiftId=uuid.parse(fd.get('shift_id'))
- const reason=String(fd.get('reason')||'').trim().slice(0,500)
+ const shiftId=uuid.parse(rosterControl(fd,'shift_id'))
+ const reason=String(rosterControl(fd,'reason')||'').trim().slice(0,500)
  if(declineRequiresReason({
   shiftId,
   userId:user.id,

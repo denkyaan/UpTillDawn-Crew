@@ -217,3 +217,47 @@ test('Original responsible marks the correct incoming handover ready and keeps a
   if(status===409)assert.match(result.error,/transmission|passation/i)
  }
 })
+
+test('Original native availability and decline actions handle omitted, blank and bounded multilingual reasons',async()=>{
+ const values={event_id:event,response:'cannot',setup_available:'no',breakdown_available:'yes'}
+ for(const [fields,want,locale] of [
+  [{},undefined,'nl'],
+  [{reason:'   '},undefined,'fr'],
+  [{reason:'  '+ 'É'.repeat(1002)},'É'.repeat(1000),'fr'],
+  [{reason:'  Kein Anschluss '},'Kein Anschluss','de'],
+ ]){
+  const desk=fixture({role:'staff'})
+  const result=await submit(desk,'setEventAvailability',{...values,...fields},{locale})
+  assert.deepEqual([result.status,result.refresh,result.value],[200,true,{saved:true}])
+  assert.deepEqual(desk.sends,[['upt_set_event_availability_with_reason', {
+   p_event:event,p_response:'cannot',p_setup:false,p_breakdown:true,p_reason:want,
+  }]])
+ }
+ for(const fields of [{shift_id:shift},{shift_id:shift,reason:'   '}]){
+  const desk=fixture({role:'staff'})
+  assert.equal((await submit(desk,'declineShift',fields)).status,422)
+  assert.deepEqual(desk.sends,[])
+ }
+ const desk=fixture({role:'staff'})
+ assert.equal((await submit(desk,'declineShift',{shift_id:shift,reason:' '+ 'A'.repeat(530)})).status,200)
+ assert.deepEqual(desk.sends,[['upt_respond_shift',{p_shift:shift,p_response:'declined',p_reason:'A'.repeat(500)}]])
+})
+
+test('an Original roster transport returning a plain promise still saves a handover exactly once',async()=>{
+ const desk=fixture({role:'responsible_lead'})
+ const original=desk.db.rpc
+ let confirmations=0
+ desk.db.rpc=(name,args)=>{
+  if(name==='upt_save_shift_handover'){
+   confirmations++
+   assert.deepEqual(args,{p_event:event,p_workplace:workplace,p_incoming:undefined,p_mark_ready:false,
+    p_equipment_notes:undefined,p_notes:'Leave keys at front desk'})
+   return Promise.resolve(ok(handover))
+  }
+  return original(name,args)
+ }
+ const result=await submit(desk,'saveShiftHandover',{
+  event_id:event,workplace_id:workplace,notes:'Leave keys at front desk',
+ })
+ assert.deepEqual([result.status,result.refresh,confirmations],[200,true,1])
+})

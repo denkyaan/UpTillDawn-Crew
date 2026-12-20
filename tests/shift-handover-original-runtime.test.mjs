@@ -60,6 +60,8 @@ test('original shift handover cannot treat interrupted or malformed acknowledgem
  for(const [run,reply] of [
   [saveShiftHandover,ok(null)],[saveShiftHandover,ok('bad-id')],
   [saveShiftHandover,{data:handover}],[acceptShiftHandover,{data:null}],
+  [saveShiftHandover,ok('00000000-0000-0000-0000-000000000000')],
+  [acceptShiftHandover,{data:undefined,error:null}],
   [acceptShiftHandover,ok(handover)],[acceptShiftHandover,new Error('fixture connection lost')]
  ]){
   const f=setup(t,{reply})

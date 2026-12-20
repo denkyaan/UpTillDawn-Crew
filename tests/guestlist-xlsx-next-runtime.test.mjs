@@ -470,6 +470,31 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
   assert.equal(formatResult.status,200)
   assert.deepEqual(writes.at(-1).p_entries,[{name:'Gast van organisatie',type:'guest',spots:'1',
    notes:'2026-03-01T00:00:00.000Z',drinks:'',hospitality_notes:'false'}])
+  const ordered=Buffer.from(await readFile(new URL('../modern/tests/fixtures/guestlist-office-ordered-prefixed.base64',import.meta.url),'utf8'),'base64')
+  expectedFileName='guestlist-logical-order.xlsx';expectedMime=mime
+  const Zip=fromExcel('jszip')
+  const beforeWrongManifest=writes.length
+  for(const mode of ['unavailable relationship table','missing advertised worksheet']){
+   const copy=await Zip.loadAsync(ordered)
+   const relationshipFile='xl/_rels/workbook.xml.rels'
+   if(mode==='unavailable relationship table')copy.remove(relationshipFile)
+   else{
+    const rels=await copy.file(relationshipFile).async('string')
+    const missing=rels.replace('worksheets/sheet2.xml','worksheets/not-saved.xml')
+    assert.notEqual(missing,rels)
+    copy.file(relationshipFile,missing)
+   }
+   const response=await POST(request(await copy.generateAsync({type:'nodebuffer',compression:'DEFLATE'})))
+   assert.equal(response.status,400,mode)
+   assert.match((await response.json()).error,/Excel-werkblad|geen werkblad/i)
+   assert.equal(writes.length,beforeWrongManifest,'Never substitute the available physical sheet1')
+  }
+  const orderedResponse=await POST(request(ordered))
+  const orderedBody=await orderedResponse.json()
+  assert.equal(orderedResponse.status,200,JSON.stringify(orderedBody))
+  assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[
+   {name:'Mina Example',type:'guest',spots:'4',notes:'Stage accueil',drinks:'',hospitality_notes:''},
+  ]})
   const prior=writes.length
   const withoutSheet=new ExcelJS.Workbook()
   expectedFileName='no-sheet.xlsx'

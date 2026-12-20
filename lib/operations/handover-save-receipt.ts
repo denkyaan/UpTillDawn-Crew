@@ -18,8 +18,8 @@ export async function confirmHandoverWrite(
  try{
   const reply=await withRequestDeadline(budget,write,signal)
   if(reply?.error===null&&'data' in reply&&(mode==='save'
-   ?typeof reply.data==='string'&&uuid.test(reply.data)
-   :reply.data===null||reply.data===undefined))return 'confirmed'
+   ?typeof reply.data==='string'&&uuid.test(reply.data)&&reply.data!=='00000000-0000-0000-0000-000000000000'
+   :reply.data===null))return 'confirmed'
   const error=reply?.error
   if(error&&typeof error==='object'&&'code' in error&&typeof error.code==='string'&&sqlRejections.has(error.code))return 'rejected'
  }catch{/* A missing response cannot prove either the write or its rollback. */}

@@ -140,7 +140,7 @@ test("malformed payloads, forged action identifiers, invalid shifts and incomple
   [cases[5],{...cases[5][1],setup_available:"maybe"}],
   [cases[6],{...cases[6][1],reason:"  "}]
  ]
- for(const [[name,_,rpc],fields]of invalid){
+ for(const [[name,,rpc],fields]of invalid){
   const key=id(name),f=fixture()
   const response=await nativeRosterActionResponse(post(key,fields),f.db,key)
   assert.equal(response.status,422,name)
@@ -551,5 +551,56 @@ test('roster rejects a broken or oversized form before opening any business oper
   assert.equal(response.status,status)
   assert.equal((await response.json()).code,code)
   assert.deepEqual(f.calls,[])
+ }
+})
+
+test('Worker roster never writes an ambiguous shift or availability selection after a duplicate form control',async()=>{
+ for(const [name,fields,rpc,changes] of [
+  ['createShift',cases[0][1],'upt_create_shift',[
+   ['workplace_id',shift],['user_id',handover],['start',end],['end',start],
+   ['role_name','Coordinator'],['shift_kind','breakdown'],['overlap_allowed','off'],
+  ]],
+  ['updateShift',cases[1][1],'upt_update_shift',[
+   ['shift_id',handover],['start',end],['end',start],['role_name','Bar'],['shift_kind','setup'],['overlap_allowed','off'],
+  ]],
+  ['setEventAvailability',cases[5][1],'upt_set_event_availability_with_reason',[
+   ['event_id',shift],['response','cannot'],['setup_available','no'],
+   ['breakdown_available','yes'],['reason','Unavailable'],
+  ]],
+  ['declineShift',cases[6][1],'upt_respond_shift',[
+   ['shift_id',handover],['reason','Other duty'],
+  ]],
+ ]){
+  const key=id(name)
+  for(const [field,alternate] of changes){
+   const f=fixture(),ambiguous=fd(fields)
+   if(!ambiguous.has(field))ambiguous.set(field,field==='overlap_allowed'?'on':String(fields[field]))
+   ambiguous.append(field,alternate)
+   const result=await nativeRosterActionResponse(post(key,{},{args:[ambiguous]}),f.db,key)
+   assert.equal(result.status,422,name+': '+field)
+   assert.equal((await result.json()).refresh,undefined)
+   assert.ok(!f.calls.some(([operation])=>operation===rpc),name+': '+field)
+  }
+  const f=fixture()
+  const corrected=await nativeRosterActionResponse(post(key,fields),f.db,key)
+  assert.equal(corrected.status,200,name)
+  assert.equal((await corrected.json()).refresh,true)
+  const expected=cases.find(([candidate])=>candidate===name)[3]
+  assert.deepEqual(f.calls.filter(([operation])=>operation===rpc),[[rpc,expected]])
+ }
+})
+
+test('Worker roster rejects a mistaken attachment where text or a checkbox was expected',async()=>{
+ for(const [name,fields,rpc,field] of [
+  ['createShift',cases[0][1],'upt_create_shift','overlap_allowed'],
+  ['updateShift',cases[1][1],'upt_update_shift','overlap_allowed'],
+  ['setEventAvailability',cases[5][1],'upt_set_event_availability_with_reason','reason'],
+  ['declineShift',cases[6][1],'upt_respond_shift','reason'],
+ ]){
+  const f=fixture(), key=id(name),bad=fd(fields)
+  bad.set(field,new File(['Fictional contacts list'],'contacts.txt',{type:'text/plain'}))
+  const result=await nativeRosterActionResponse(post(key,{},{args:[bad]}),f.db,key)
+  assert.equal(result.status,422,name)
+  assert.ok(!f.calls.some(([operation])=>operation===rpc),name)
  }
 })

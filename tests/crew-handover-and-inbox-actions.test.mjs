@@ -685,3 +685,23 @@ test('Original workplace setup validates unfinished shifts, then saves a deliber
  })
  assert.deepEqual(state.effects,['/workplaces','/shifts'])
 })
+
+test('Next roster forms reject ambiguous ordinary inputs before saving any shift or availability',async()=>{
+ const availability={event_id:base.event_id,response:'can',setup_available:'yes',breakdown_available:'no',reason:'Transport'}
+ for(const [name,role,fields,key,extra] of [
+  ['createShift','admin',rosterForm,'workplace_id',uuid(24)],
+  ['createShift','admin',rosterForm,'start',end],
+  ['updateShift','admin',rosterForm,'overlap_allowed',new File(['Fixture'],'notes.txt')],
+  ['declineShift','staff',rosterForm,'reason','Different proposal'],
+  ['setEventAvailability','staff',availability,'response','cannot'],
+  ['setEventAvailability','staff',availability,'breakdown_available','yes'],
+ ]){
+  const payload=form(fields)
+  if(extra instanceof File)payload.set(key,extra)
+  else payload.append(key,extra)
+  const calls=setup({role})
+  await assert.rejects(actions[name](payload),/Controleer de ingevulde roostervelden/,name)
+  assert.deepEqual(calls,[],name)
+  assert.deepEqual(state.effects,[],name)
+ }
+})
