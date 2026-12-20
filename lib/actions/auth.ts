@@ -176,11 +176,20 @@ export async function signUp(formData: FormData) {
     if (confirmPassword && password !== confirmPassword) return { error: 'Wachtwoorden komen niet overeen.' }
     const origin = appOrigin(formData.get('_callback_origin'))
     if (!origin) return { error: 'De applicatieconfiguratie is onvolledig. Neem contact op met de beheerder.' }
-    const supabase = await createClient()
-    const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: `${origin}/auth/callback`, data: { full_name: fullName, pwa_install_prompt_pending: true } } })
+    const confirmationUnknown = {
+        error: 'Registratie kon niet worden bevestigd. Controleer eerst je inbox en spammap op de verificatiemail voordat je opnieuw probeert.',
+        code: 'signup_not_confirmed',
+    }
+    const result = await withRequestDeadline(10000, async signal => {
+        const supabase = await createClient()
+        signal.throwIfAborted()
+        return supabase.auth.signUp({ email, password, options: { emailRedirectTo: `${origin}/auth/callback`, data: { full_name: fullName, pwa_install_prompt_pending: true } } })
+    }).catch(() => null)
+    if (!result) return confirmationUnknown
+    const { data, error } = result
     if (error) return signUpError(error)
     const accountId = data?.user?.id
-    if (typeof accountId !== 'string' || !accountId.trim()) return signUpError({ code: 'unexpected_failure' })
+    if (typeof accountId !== 'string' || !accountId.trim()) return confirmationUnknown
     return {
         success: true,
         redirectTo: data.session ? '/pending-approval' : '/verify-email',

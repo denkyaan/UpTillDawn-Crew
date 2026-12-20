@@ -593,3 +593,80 @@ test("checklist form errors are definite and never look up the workplace or crea
  assert.equal(corrected.status,200)
  assert.deepEqual(f.calls.filter(([method])=>method===rpc),[[rpc,{...args,p_event:event}]])
 })
+
+test('workplace catalogue defaults blank staffing, but keeps an explicit zero maximum distinct',async()=>{
+ const type=id('workplace-catalog.ts#createCatalogWorkplace')
+ for(const [fields,expected,success] of [
+  [{name:'Backstage sign-in'},{p_minimum_staff:0,p_target_staff:0,p_maximum_staff:undefined},true],
+  [{name:'Inactive kiosk',minimum_staff:'0',target_staff:'0',maximum_staff:' 0 '},
+   {p_minimum_staff:0,p_target_staff:0,p_maximum_staff:0},true],
+  [{name:'Open desk',minimum_staff:'2',target_staff:'4',maximum_staff:'   '},
+   {p_minimum_staff:2,p_target_staff:4,p_maximum_staff:undefined},true],
+  [{name:'Unavailable kiosk',target_staff:'1',maximum_staff:'0'},null,false],
+  [{name:'Invalid staffing scale',minimum_staff:'10001'},null,false],
+  [{name:'Unfilled target',minimum_staff:'2'},null,false],
+ ]){
+  const f=fixture({events:[{id:event}]})
+  const response=await nativeCatalogActionResponse(post(type,fields),f.db,type)
+  assert.equal(response.status,success?200:422,fields.name)
+  const writes=f.calls.filter(([name])=>name==='upt_create_workplace_catalog')
+  if(!success){
+   assert.deepEqual(writes,[])
+   assert.ok(f.calls.every(([name])=>name!=='upt_sync_workplace_catalog_to_event'))
+   continue
+  }
+  assert.equal(writes.length,1)
+  assert.deepEqual(writes[0][1],{p_name:fields.name,p_description:undefined,p_sort_order:0,...expected})
+  assert.deepEqual(f.calls.filter(([name])=>name==='upt_sync_workplace_catalog_to_event'),[
+   ['upt_sync_workplace_catalog_to_event',{p_event:event}],
+  ])
+ }
+})
+
+test('incomplete catalogue submissions fail before any access read or synchronization',async()=>{
+ const type=id('workplace-catalog.ts#createCatalogWorkplace')
+ const headers={Origin:origin,'Sec-Fetch-Site':'same-origin'}
+ const build=(body,contentType)=>new Request(origin+'/api/migration/actions',{method:'POST',
+  headers:{...headers,...(contentType?{'Content-Type':contentType}:{})},body})
+ const lost=new FormData()
+ lost.set('_id',type)
+ for(const [req,status,code] of [
+  [build(),415,'invalid_content_type'],
+  [build('interrupted body','multipart/form-data; boundary=fixture'),413,'invalid_form'],
+  [post(type,{name:'Fixture',description:'x'.repeat(65_536)}),413,'invalid_form'],
+  [build(lost),413,'invalid_arguments'],
+ ]){
+  const f=fixture()
+  const response=await nativeCatalogActionResponse(req,f.db,type)
+  assert.equal(response.status,status)
+  assert.equal((await response.json()).code,code)
+  assert.deepEqual(f.calls,[])
+ }
+})
+
+test('a confirmed checklist uses a single ordinary workplace lookup even without optional transport extensions',async()=>{
+ const type=id('uptilldawn.ts#createOperationalChecklist')
+ const f=fixture()
+ const transport=[]
+ const db={...f.db,from(table){
+  assert.equal(table,'workplaces')
+  return {select(columns){
+   assert.equal(columns,'id,event_id')
+   return {eq(key,value){
+    assert.deepEqual([key,value],['id',workplace]);return {maybeSingle:async()=>{
+     transport.push('read');return {data:{id:workplace,event_id:event},error:null}
+    }}
+   }}
+  }}
+ }}
+ const response=await nativeCatalogActionResponse(post(type,{
+  workplace_id:workplace,kind:'closing',title:'  Return keys  ',
+ }),db,type)
+ assert.equal(response.status,200)
+ assert.equal((await response.json()).refresh,true)
+ assert.deepEqual(transport,['read'])
+ assert.deepEqual(f.calls.filter(([name])=>name==='upt_create_operational_checklist'),[
+  ['upt_create_operational_checklist',{p_event:event,p_workplace:workplace,p_kind:'closing',
+   p_title:'Return keys',p_description:''}],
+ ])
+})

@@ -48,7 +48,10 @@ function spreadsheetLines(xml:string,strings:string[]){
   for(const match of row.matchAll(cellPattern)){
    const type=/\bt="([^"]+)"/.exec(match[1])?.[1]
    const value=/<v\b[^>]*>([\s\S]*?)<\/v>/.exec(match[2])?.[1]
-   const text=type==="s"&&value!==undefined?strings[Number(value)]||"":type==="inlineStr"?textNodes(match[2]):value?decodedXml(value):""
+   const index=value?.trim()??""
+   const text=type==="s"
+    ?(/^[0-9]+$/.test(index)?strings[Number(index)]??"":"")
+    :type==="inlineStr"?textNodes(match[2]):value?decodedXml(value):""
    if(text.trim())cells.push(text.trim())
   }
   if(cells.length)output.push(cells.join(" | "))

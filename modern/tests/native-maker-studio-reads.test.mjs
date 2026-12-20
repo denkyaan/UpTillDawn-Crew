@@ -630,3 +630,25 @@ test('Maker proposal tree stays on its reviewed revision after Main advances',as
  assert.deepEqual(requests,[root+'/git/trees/'+pinned+'?recursive=1'])
  assert.deepEqual(selected.calls.map(call=>call[0]),['upt_god_session_valid','upt_god_repository_secret'])
 })
+
+test('an interrupted Maker tree read returns a recoverable generic result and a fresh read can succeed',async t=>{
+ const fixtureDb=fixture({repoSecret:'fixture-source-read'})
+ const visits=[]
+ t.mock.method(globalThis,'fetch',async input=>{
+  const {pathname}=new URL(String(input))
+  visits.push(pathname)
+  if(visits.length===1)throw new TypeError('Fixture connection closed before a response')
+  if(pathname.endsWith('/git/ref/heads/main'))return Response.json({object:{sha}})
+  if(pathname.endsWith('/git/trees/'+sha))return Response.json({truncated:false,tree:[]})
+  assert.fail('Unexpected provider request: '+pathname)
+ })
+ const failed=await call(fixtureDb,'/api/god/source?action=tree')
+ assert.equal(failed.status,500)
+ assert.equal(failed.headers.get('cache-control'),'no-store')
+ assert.deepEqual(await failed.json(),{error:'De actie kon niet worden voltooid. Vernieuw de status voordat je opnieuw opslaat.'})
+ assert.equal(visits.length,1)
+ const recovered=await call(fixtureDb,'/api/god/source?action=tree')
+ assert.equal(recovered.status,200)
+ assert.equal((await recovered.json()).head,sha)
+ assert.equal(visits.length,3)
+})

@@ -227,6 +227,33 @@ test('signup uses trusted callback and keeps ordinary email verification flow in
   emailRedirectTo:origin+'/auth/callback',data:{full_name:'Regular Member',pwa_install_prompt_pending:true},
  }}]])
 })
+const unknownSignup={
+ error:'Registratie kon niet worden bevestigd. Controleer eerst je inbox en spammap op de verificatiemail voordat je opnieuw probeert.',
+ code:'signup_not_confirmed',
+}
+for(const [name,opts,operations] of [
+ ['initialization failure',{create:new Error('fixture initialization unavailable')},['create']],
+ ['lost submission response',{signUp:new Error('fixture lost response')},['create','signUp']],
+ ['incomplete submission response',{signUp:{data:{user:{id:' '},session:null},error:null}},['create','signUp']],
+])test('signup reports uncertainty without replay after '+name,async t=>{
+ const log=fixture(t,opts)
+ assert.deepEqual(await signUp(emailForm({password,confirm_password:password})),unknownSignup)
+ assert.deepEqual(log.map(([op])=>op),operations)
+})
+for(const operation of ['create','signUp'])test('signup releases the form at the deadline during '+operation,async t=>{
+ const reached=Promise.withResolvers(),release=Promise.withResolvers()
+ const log=fixture(t,{[operation]:()=>{reached.resolve();return release.promise}})
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=signUp(emailForm({password,confirm_password:password}))
+  await reached.promise
+  t.mock.timers.tick(10000)
+  assert.deepEqual(await result,unknownSignup)
+  release.resolve({data:{session:null,user},error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(log.map(([op])=>op),operation==='create'?['create']:['create','signUp'])
+ }finally{release.resolve();t.mock.timers.reset()}
+})
 for(const [code,message,expected] of [
  ['user_already_exists','fixture','account_exists'],
  ['over_email_send_rate_limit','fixture','email_rate_limit'],

@@ -10,7 +10,7 @@ const origin='https://fixture.invalid'
 const action='app/(app)/portals/administration/finance/page.tsx#uploadFinancialAttachment'
 const payload='%PDF-1.7\nSynthetic invoice.\n%%EOF'
 const sha=createHash('sha256').update(payload).digest('hex')
-function fixture({commit=true,reply='lost',observed={},documentRow={id:document,status:'draft'},documentError=null,duplicateRow=null,duplicateError=null,throwOnLookup=false,abortLookup,storageReply}={}){
+function fixture({commit=true,reply='lost',observed={},documentRow={id:document,status:'draft'},documentError=null,duplicateRow=null,duplicateError=null,throwOnLookup=false,abortLookup,storageReply,removeReply}={}){
  const changes=[],reads=[],objects=new Set()
  let row=null
  const db={
@@ -56,15 +56,20 @@ function fixture({commit=true,reply='lost',observed={},documentRow={id:document,
    assert.equal(bucket,'admin-financial-attachments')
    return {async upload(path,bytes){
     assert.equal(Buffer.from(bytes).toString(),payload);objects.add(path);changes.push('upload');return storageReply?storageReply():{error:null}
-   },async remove(paths){for(const path of paths)objects.delete(path);changes.push('remove');return {error:null}}}
+   },async remove(paths){
+    changes.push('remove')
+    if(removeReply)return removeReply(paths)
+    for(const path of paths)objects.delete(path)
+    return {error:null}
+   }}
   }},
  }
  return {db,reads,changes,objects}
 }
-async function post(f,admin=false,signal){
+async function post(f,admin=false,signal,file=new File([payload],'invoice.pdf',{type:'application/pdf'})){
  const fd=new FormData()
  fd.set('document_id',document)
- fd.set('file',new File([payload],'invoice.pdf',{type:'application/pdf'}))
+ if(file!==null)fd.set('file',file)
  if(admin)fd.set('admin_finance_workspace','admin')
  const body=new FormData()
  body.set('_id',action);body.set('_args',JSON.stringify(encode([fd],body)))
@@ -174,4 +179,32 @@ test('finance attachment does not link, delete or retry an unconfirmed storage u
    assert.equal(f.objects.size,1)
   }finally{late.resolve();t.mock.timers.reset()}
  })
+})
+
+test('missing or ordinary unsupported invoice attachments never create a link or object',async()=>{
+ for(const file of [
+  null,'invoice.pdf',new File(['Fixture invoice'],'notes.txt',{type:'text/plain'}),
+  new File([], 'empty.pdf',{type:'application/pdf'}),
+ ]){
+  const f=fixture({documentRow:{id:document,status:'review'}})
+  assert.deepEqual(await post(f,false,undefined,file),{redirect:'/portals/administration/finance?error=1'})
+  assert.deepEqual(f.reads,[])
+  assert.deepEqual(f.changes,[])
+  assert.equal(f.objects.size,0)
+ }
+ const fixed=fixture({reply:'success',documentRow:{id:document,status:'review'}})
+ assert.deepEqual(await post(fixed),{redirect:'/portals/administration/finance'})
+ assert.deepEqual(fixed.changes,['upload','link'])
+})
+
+test('temporary cleanup failure still reports the confirmed concurrent duplicate without another attach attempt',async()=>{
+ let attempted
+ const f=fixture({commit:false,reply:'duplicate',removeReply(paths){
+  attempted=paths;throw Error('Temporary synthetic cleanup outage')
+ }})
+ assert.deepEqual(await post(f,true),{redirect:'/admin/management/finance?duplicate=1'})
+ assert.deepEqual(f.changes,['upload','link','remove'])
+ assert.equal(attempted.length,1)
+ assert.deepEqual(attempted,[...f.objects])
+ assert.equal(f.reads.length,1)
 })

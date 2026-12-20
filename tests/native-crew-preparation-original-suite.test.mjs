@@ -1,0 +1,149 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {PostgrestClient} from '@supabase/postgrest-js'
+import {encode} from '../lib/migration/wire.ts'
+import {finalCrewActionResponse} from '../modern/src/api/native-final-crew-actions.ts'
+import {MAIN_ORIGIN} from '../modern/src/api/runtime-scope.ts'
+
+const key=n=>'b1000000-0000-4000-8000-'+String(n).padStart(12,'0')
+const [actor,event,workplace,recipient,other,task,assignment,instruction]=[1,2,3,4,5,6,7,8].map(key)
+function action(kind,fields){
+ const id='lib/actions/uptilldawn.ts#'+kind
+ const form=new FormData()
+ for(const [name,value] of Object.entries(fields)){
+  for(const entry of Array.isArray(value)?value:[value])form.append(name,entry)
+ }
+ const body=new FormData()
+ body.set('_id',id)
+ body.set('_args',JSON.stringify(encode([form],body)))
+ return {id,request:new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+  headers:{origin:MAIN_ORIGIN,'sec-fetch-site':'same-origin'},body})}
+}
+function fixture(opts={}){
+ const reads=[],writes=[]
+ const role=opts.role??'responsible_lead'
+ const people=[{user_id:recipient},{user_id:other}]
+ const p=new PostgrestClient('http://127.0.0.1:18499/rest/v1',{retry:false,fetch:async(url,request)=>{
+  assert.equal(new URL(url).hostname,'127.0.0.1')
+  const uri=new URL(url)
+  const table=uri.pathname.split('/').at(-1)
+  const fields=uri.searchParams.get('select')
+  const params=Object.fromEntries(uri.searchParams)
+  if(request.method!=='GET'){
+   const data=request.body?JSON.parse(request.body):undefined
+   writes.push({table,method:request.method,data,params})
+   if(table==='tasks'&&request.method==='DELETE')return Response.json(opts.cleanup===false?[]:[{id:task}])
+   assert.ok(['personal_instructions','briefings'].includes(table))
+   if(request.method==='PATCH')return Response.json([{id:instruction,...data,...opts.edited}])
+   return Response.json({id:data.id})
+  }
+  reads.push({table,params})
+  if(table==='workplaces')return Response.json({event_id:event,is_active:opts.active??true})
+  if(table==='responsible_assignments')return Response.json(opts.responsible===false?[]:[{workplace_id:workplace}])
+  if(table==='event_availability')return Response.json(opts.availability===false?people.slice(0,1):people)
+  if(table==='shifts')return Response.json(opts.shifts===false?people.slice(0,1):people)
+  if(table==='event_members'){
+   if(fields==='event_id')return Response.json(opts.manager===false?[]:[{event_id:event}])
+   if(opts.member===false)return Response.json([])
+   return Response.json(params.user_id==='eq.'+recipient?[people[0]]:people)
+  }
+  if(table==='task_assignments')return Response.json(opts.assigned===false?[]:[{id:assignment,task_id:task,user_id:other}])
+  if(table==='personal_instructions'||table==='briefings'){
+   if(opts.current===false)return Response.json({message:'Not present'},{status:404})
+   return Response.json({event_id:event,workplace_id:opts.eventWide?null:workplace})
+  }
+  assert.fail('Unexpected local relation '+table)
+ }})
+ return {reads,writes,db:{
+  auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
+  rpc:async(name,data)=>{
+   if(name==='upt_current_session_context')return {data:[{id:actor,approved:true,account_blocked:false,is_owner:false,role,effective_role:role}],error:null}
+   if(name==='upt_feature_allowed'){
+    reads.push({table:'feature',params:data})
+    return {data:opts.feature??true,error:null}
+   }
+   writes.push({table:name,data})
+   if(name==='upt_create_assigned_task')return {data:opts.created===false?null:task,error:null}
+   assert.equal(name,'upt_assign_task')
+   if(opts.additional==='rejected')return {data:null,error:{code:'P0001'}}
+   if(opts.additional==='lost')throw TypeError('Fixture lost response')
+   return {data:assignment,error:null}
+  },
+  from:p.from.bind(p),
+ }}
+}
+const taskFields={event_id:event,workplace_id:workplace,title:' Fixture stage setup ',description:'Manual checklist',user_id:[recipient,recipient,other]}
+async function submit(desk,kind,fields){
+ const {id,request}=action(kind,fields)
+ return finalCrewActionResponse(request,desk.db,id)
+}
+test('native crew task form deduplicates selected staff and recovers a confirmed missing assignment reply without replay',async()=>{
+ for(const additional of ['direct','lost']){
+  const f=fixture({additional})
+  const response=await submit(f,'createTask',taskFields)
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{value:['object',[['saved',['value',true]]]],refresh:true})
+  assert.deepEqual(f.writes,[
+   {table:'upt_create_assigned_task',data:{p_event:event,p_workplace:workplace,p_user:recipient,p_title:'Fixture stage setup',p_description:'Manual checklist'}},
+   {table:'upt_assign_task',data:{p_task:task,p_user:other}},
+  ])
+  const roster=f.reads.find(x=>x.table==='shifts')
+  assert.deepEqual(roster.params,{select:'user_id',event_id:'eq.'+event,workplace_id:'eq.'+workplace,status:'neq.cancelled',user_id:'in.('+recipient+','+other+')'})
+  const recovery=f.reads.filter(r=>r.table==='task_assignments')
+  assert.equal(recovery.length,+ (additional==='lost'))
+  if(recovery.length)assert.equal(recovery[0].params.user_id,'eq.'+other)
+ }
+})
+test('native crew task does not start when workplace, staffing or availability has changed',async()=>{
+ for(const [options,fields,terminal] of [
+  [{},{...taskFields,workplace_id:''},undefined],
+  [{active:false},taskFields,'workplaces'],
+  [{responsible:false},taskFields,'responsible_assignments'],
+  [{feature:false},taskFields,'feature'],
+  [{availability:false},taskFields,'event_availability'],
+  [{shifts:false},taskFields,'shifts'],
+  [{},{...taskFields,user_id:[]},'feature'],
+ ]){
+  const f=fixture(options)
+  assert.equal((await submit(f,'createTask',fields)).status,422)
+  assert.deepEqual(f.writes,[])
+  assert.equal(f.reads.at(-1)?.table,terminal)
+ }
+})
+test('native crew task distinguishes a confirmed cleanup from an unknown assignment or cleanup result',async()=>{
+ for(const [options,status,methods] of [
+  [{created:false},409,['upt_create_assigned_task']],
+  [{additional:'lost',assigned:false},409,['upt_create_assigned_task','upt_assign_task']],
+  [{additional:'rejected',cleanup:true},422,['upt_create_assigned_task','upt_assign_task','tasks']],
+  [{additional:'rejected',cleanup:false},409,['upt_create_assigned_task','upt_assign_task','tasks']],
+ ]){
+  const f=fixture(options)
+  const response=await submit(f,'createTask',taskFields)
+  assert.equal(response.status,status)
+  if(status===409)assert.equal((await response.json()).code,'task_save_unconfirmed')
+  assert.deepEqual(f.writes.map(w=>w.table),methods)
+  if(methods.includes('tasks'))assert.equal(f.writes.at(-1).params.id,'eq.'+task)
+ }
+})
+test('native personal instruction creation and event-wide briefing editing confirm the current scoped text',async()=>{
+ const source={event_id:event,workplace_id:workplace,user_id:recipient,title:'  Entrance briefing  ',body:'  Call coordinator  '}
+ const f=fixture()
+ assert.equal((await submit(f,'createPersonalInstruction',source)).status,200)
+ const saved=f.writes[0]
+ assert.equal(saved.table,'personal_instructions')
+ assert.deepEqual(saved.data,{id:saved.data.id,event_id:event,workplace_id:workplace,title:'Entrance briefing',body:'Call coordinator',created_by:actor,user_id:recipient})
+ const admin=fixture({role:'admin',eventWide:true})
+ assert.equal((await submit(admin,'updateBriefing',{id:instruction,title:source.title,body:source.body})).status,200)
+ assert.deepEqual(admin.writes.map(w=>[w.table,w.method,w.data]),[['briefings','PATCH',{title:'Entrance briefing',body:'Call coordinator'}]])
+ for(const [kind,options,status] of [
+  ['createPersonalInstruction',{member:false},422],
+  ['updatePersonalInstruction',{current:false},422],
+  ['updateBriefing',{edited:{body:'Earlier copy'}},409],
+ ]){
+  const trouble=fixture(options)
+  const result=await submit(trouble,kind,{...source,id:instruction})
+  assert.equal(result.status,status)
+  assert.equal(trouble.writes.length,+(status===409))
+  if(status===409)assert.equal((await result.json()).code,'work_attachment_unconfirmed')
+ }
+})

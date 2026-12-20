@@ -74,6 +74,16 @@ test("PPTX slide text and XLSX shared strings remain readable without an API key
  assert.match(sheets.instructions,/Volunteers \| Entrance \| 20/)
 })
 
+test("XLSX briefing skips empty or non-integer shared cells without inventing roster entries",async()=>{
+ const xlsx=office("roster.xlsx",types.xlsx,[
+  ["xl/sharedStrings.xml",'<sst><si><t>Inkom</t></si><si><t>Backstage</t></si></sst>'],
+  ["xl/worksheets/sheet1.xml",'<worksheet><sheetData><row><c t="s"><v> 0 </v></c><c t="s"><v> </v></c><c t="s"/><c t="s"><v>0.0</v></c><c t="s"><v>9</v></c><c t="s"><v>1</v></c><c t="inlineStr"><is><t>19:00</t></is></c><c><v>0</v></c></row></sheetData></worksheet>']
+ ])
+ assert.deepEqual(await importBriefingLocally(xlsx,"nl"),{
+  title:"Inkom | Backstage | 19:00 | 0",instructions:"Inkom | Backstage | 19:00 | 0",images:[]
+ })
+})
+
 test("document import rejects incorrect Office signatures and keeps source text intact",async()=>{
  await assert.rejects(importBriefingLocally(new File(["not a zip"],"x.docx",{type:types.docx}),"nl"),/Invalid Office signature/)
  await assert.rejects(importBriefingLocally(new File(["hello"],"unsafe.exe",{type:"text/plain"}),"nl"),/Invalid text extension/)

@@ -503,3 +503,38 @@ test('Worker Peppol clears blank optional fields without inventing invoice metad
   assert.deepEqual(writes.map(([,row])=>row),[patch])
  }
 })
+
+test('billing profile saves only an authoritative first record or the exact loaded revision',async()=>{
+ const fields={name:'  Fixture organisation  ',city:' Gentle city ',country_code:' be ',
+  vat_number:' be 0123.456.789 ',street_address:' Fixture address 1 ',postal_code:' 9000 ',
+  peppol_endpoint:' 0208:0123456789 ',enterprise_number:' 0123.456.789 ',iban:' ',tax_registration:' '}
+ const expected={name:'Fixture organisation',city:'Gentle city',country_code:'BE',vat_number:'BE0123456789',
+  street_address:'Fixture address 1',postal_code:'9000',peppol_endpoint:'0208:0123456789',
+  enterprise_number:'0123456789',iban:'',tax_registration:''}
+ for(const [profile,version] of [[null,''],[billingRecord,revision]]){
+  const f=profileFixture({profile})
+  const response=await finalAdminDetailsResponse(request(billing,{...fields,version}),f.db,billing)
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).refresh,true)
+  assert.deepEqual(f.reads,[{columns:'singleton,updated_at',filters:[['singleton',true]]}])
+  assert.deepEqual(f.changes,[{columns:'singleton',filters:profile?[['singleton',true],['updated_at',revision]]:[],
+   changeset:profile?expected:{...expected,singleton:true}}])
+ }
+ for(const [officePatch,profile,version,outcome,stored] of [
+  [{city:'Old city\nOther city'},billingRecord,revision,'rejected',false],
+  [{street_address:'x'.repeat(301)},null,'','rejected',false],
+  [{},billingRecord,'','rejected',false],
+  [{},null,revision,'rejected',false],
+  [{},{singleton:true},'','uncertain',false],
+  [{},[],revision,'uncertain',false],
+  [{},billingRecord,revision,'rejected',true],
+ ]){
+  const f=profileFixture({profile,...(stored?{writeError:{code:'23514'}}:{})})
+  const response=await finalAdminDetailsResponse(request(billing,{...fields,...officePatch,version}),f.db,billing)
+  assert.equal(f.changes.length,stored?1:0)
+  assert.equal(response.status,outcome==='uncertain'?409:200)
+  const reply=await response.json()
+  if(outcome==='uncertain')assert.equal(reply.code,'platform_operation_unknown')
+  else assert.deepEqual(reply,{redirect:'/portals/administration/modules/settings?billing=error'})
+ }
+})

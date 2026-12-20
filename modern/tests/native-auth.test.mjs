@@ -512,8 +512,10 @@ test('signup verifies that the provider acknowledged an account before opening t
    {_action:'signUp',email,password,full_name:' Voorbeeld '}),binding,key)
   const data=await response.json()
   if(expected)assert.deepEqual(data,{success:true,redirectTo:'/verify-email',userId:uid})
-  else assert.deepEqual({code:data.code,success:data.success,redirectTo:data.redirectTo},
-   {code:'signup_auth_error',success:undefined,redirectTo:undefined})
+  else assert.deepEqual(data,{
+   code:'signup_not_confirmed',
+   error:'Registratie kon niet worden bevestigd. Controleer eerst je inbox en spammap op de verificatiemail voordat je opnieuw probeert.',
+  })
   assert.ok(!response.headers.getSetCookie().some(cookie=>/^sb-[a-z]+-auth-token(?:\.\d+)?=/.test(cookie)))
   assert.equal(spy.mock.callCount(),1)
  })

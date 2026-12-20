@@ -66,8 +66,8 @@ export default function SignupPage() {
         queuePwaInstallPrompt()
         router.push(result.redirectTo)
       } else {
-        setServerError('Registratie is mislukt door een technische fout bij de authenticatieservice. Probeer opnieuw; blijft dit gebeuren, meld foutcode signup_auth_error aan de beheerder.')
-        setServerErrorCode('signup_auth_error')
+        setServerError('Registratie kon niet worden bevestigd. Controleer eerst je inbox en spammap op de verificatiemail voordat je opnieuw probeert.')
+        setServerErrorCode('signup_not_confirmed')
       }
     })
   }
