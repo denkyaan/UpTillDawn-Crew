@@ -360,3 +360,47 @@ test('Worker platform logs do not return a successful empty snapshot for a malfo
  assert.equal(response.headers.get('cache-control'),'no-store')
  assert.equal((await response.json()).logs,undefined)
 })
+
+test('Main Maker logs keep a confirmed empty subsection separate from unavailable diagnostic rows and can refresh cleanly',async t=>{
+ const upstream=t.mock.method(globalThis,'fetch',async()=>assert.fail('Main logs must use signed local snapshot only'))
+ const seen=[]
+ const errorRow={id:'fixture error',error_name:null,error_message:'Fictional inventory lookup interrupted',
+  route:'/inventory',status:'failed',created_at:'2026-03-16T18:00:00.010001Z'}
+ const recoveryRow={id:'fixture check',check_type:'local',status:'checked',checked_at:'2026-03-16T18:00:01.010001Z'}
+ const auditRow={id:'fixture audit',action:'read',entity_type:'event',created_at:'2026-03-16T18:00:02.010001Z'}
+ let snapshot
+ const db={rpc(name,args){
+  seen.push([name,args])
+  const query={retry(enabled){assert.equal(enabled,false);return query},abortSignal(signal){
+   assert.equal(signal.aborted,false)
+   if(name==='upt_god_session_valid')return Promise.resolve({data:true,error:null})
+   assert.equal(name,'upt_god_maker_log_snapshot')
+   if(snapshot instanceof Error)throw snapshot
+   return Promise.resolve(snapshot)
+  }}
+  return query
+ }}
+ for(const [receipt,status,expected] of [
+  [{data:{errors:[errorRow],recovery:[],audit:null},error:null},200,{errors:[errorRow],recovery:[],audit:null}],
+  [{data:{errors:[{...errorRow,created_at:'2026-02-29T18:00:00Z'}],recovery:[recoveryRow],audit:[]},error:null},200,
+   {errors:null,recovery:[recoveryRow],audit:[]}],
+  [{data:{errors:[errorRow,errorRow],recovery:[],audit:[auditRow]},error:null},200,{errors:null,recovery:[],audit:[auditRow]}],
+  [{data:{errors:null,recovery:null,audit:null},error:null},503,null],
+  [{data:{errors:[],recovery:[],audit:[]},error:{message:'snapshot temporarily unavailable'}},503,null],
+  [new Error('Fixture offline'),503,null],
+  [{data:{errors:[errorRow],recovery:[recoveryRow],audit:[auditRow]},error:null},200,
+   {errors:[errorRow],recovery:[recoveryRow],audit:[auditRow]}],
+ ]){
+  snapshot=receipt
+  const response=await makerObservabilityResponse(db,request('/api/god/logs?limit=1'),cookie,env,'/api/god/logs')
+  assert.equal(response.status,status)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  const result=await response.json()
+  if(expected)assert.deepEqual(result,{logs:expected,environment:'main',source:'authenticated environment'})
+  else assert.equal(result.logs,undefined)
+ }
+ assert.deepEqual(seen,Array.from({length:7},()=>[
+  ['upt_god_session_valid',{p_token:'maker-qa-token'}],['upt_god_maker_log_snapshot',{p_token:'maker-qa-token',p_limit:1}],
+ ]).flat())
+ assert.equal(upstream.mock.callCount(),0)
+})

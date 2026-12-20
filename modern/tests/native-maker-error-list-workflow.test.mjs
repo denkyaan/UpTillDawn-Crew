@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {processErrorReport} from '../src/api/native-error-ai.ts'
 import assert from 'node:assert/strict'
 import {makerReadResponse} from '../src/api/native-maker-reads.ts'
 
@@ -88,4 +89,84 @@ test('A cancelled Worker error inbox read releases its transport and a new view 
  assert.equal(retried.status,200)
  assert.deepEqual(await retried.json(),{reports:[first]})
  assert.equal(reportReads,2)
+})
+
+test('Error AI acquires one confirmed claim and does not read or finish an unconfirmed attempt',async t=>{
+ const claim='upt_claim_error_report_ai'
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('error processing uses only local fixture replies'))
+ const observed=t.mock.method(console,'error',()=>{})
+ for(const [report,data,error,writes,log] of [
+  ['not-a-report',null,null,0,false],
+  [id,null,null,1,false],
+  [id,'00000000-0000-0000-0000-000000000000',null,1,false],
+  [id,second.id,{message:'fixture claim temporarily unavailable'},1,true],
+  [id,second.id,undefined,1,true],
+ ]){
+  const before=observed.mock.callCount(),calls=[]
+  const db={
+   rpc(name,args){
+    calls.push([name,args])
+    assert.equal(name,claim)
+    return {
+     retry(value){assert.equal(value,false);return this},
+     abortSignal(signal){assert.equal(signal.aborted,false);return Promise.resolve({data,error})},
+    }
+   },
+   from:()=>assert.fail('unconfirmed claim cannot read details'),
+  }
+  await processErrorReport(db,report,{run:async()=>assert.fail('unconfirmed claim cannot classify')})
+  assert.deepEqual(calls,writes?[[claim,{p_report:id}]]:[])
+  assert.equal(observed.mock.callCount()-before,log?1:0)
+ }
+ assert.equal(network.mock.callCount(),0)
+})
+
+test('incomplete error report evidence has one unresolved diagnostic receipt, without finalization replay',async t=>{
+ const log=t.mock.method(console,'error',()=>{})
+ const claim='upt_claim_error_report_ai', finish='upt_finish_error_report_ai_attempt'
+ for(const [lookup,ack,unconfirmed] of [
+  [null,{data:true,error:null},false],
+  [{...first,error_name:7},{data:false,error:null},false],
+  [{...first,source:'manual',reported_count:0},{data:true,error:{message:'unavailable'}},true],
+  [{...first,source:'manual',error_message:null},{data:undefined,error:null},true],
+  [{...first,source:'manual',reported_count:1},new Error('lost fixture receipt'),true],
+ ]){
+  const calls=[]
+  const op=(reply)=>({retry(flag){assert.equal(flag,false);return this},abortSignal(signal){
+   assert.equal(signal.aborted,false)
+   if(reply instanceof Error)throw reply
+   return Promise.resolve(reply)
+  }})
+  const db={
+   rpc(name,args){
+    calls.push([name,args])
+    if(name===claim)return op({data:second.id,error:null})
+    assert.equal(name,finish)
+    return op(ack)
+   },
+   from(table){
+    assert.equal(table,'user_error_reports')
+    const q={select:()=>q,eq:(key,value)=>{assert.deepEqual([key,value],['id',id]);return q},
+     retry:value=>{assert.equal(value,false);return q},
+     abortSignal:signal=>{assert.equal(signal.aborted,false);return q},
+     single:async()=>{
+      calls.push(['read'])
+      return lookup?.source==='manual'&&lookup?.error_message===first.error_message&&lookup?.reported_count===1?
+       {data:lookup,error:{message:'fixture read lost'}}:{data:lookup,error:null}
+     },
+    }
+    return q
+   },
+  }
+  const before=log.mock.callCount()
+  await processErrorReport(db,id,{run:async()=>assert.fail('incomplete read must not start Error AI')})
+  assert.deepEqual(calls.map(([name])=>name),[claim,'read',finish])
+  assert.deepEqual(calls[2][1],{
+   p_report:id,p_attempt:second.id,p_status:'failed',p_category:'unknown',p_severity:'medium',
+   p_summary:'De achtergrondanalyse kon dit foutrapport niet volledig lezen.',
+   p_user_message:'Je foutrapport is bewaard. Het is nog niet opgelost.',p_auto_action:'none',p_maker_action_required:false,
+   p_maker_action:undefined,p_god_prompt:undefined,
+  })
+  assert.equal(log.mock.callCount()-before,unconfirmed?2:1)
+ }
 })
