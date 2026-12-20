@@ -27,7 +27,7 @@ const invoice=peppolInput()
 const seed={
  admin_financial_documents:[{...invoice.document,id,counterparty_id:other}],
  admin_billing_profile:[{...invoice.seller,approved_by:other,approved_at:'2026-03-16'}],
- admin_counterparties:[invoice.buyer],
+ admin_counterparties:[{...invoice.buyer,id:other}],
  admin_financial_lines:invoice.lines,
  admin_financial_payments:[],
 }
@@ -142,8 +142,8 @@ for(const runtime of ['Next','Main']){
 test('both Peppol runtimes stop instead of turning malformed party fields into invoice XML',async()=>{
  for(const runtime of ['Next','Main'])for(const [table,sample] of [
   ['admin_billing_profile',{...seed.admin_billing_profile[0],name:{display:'Seller'}}],
-  ['admin_counterparties',{...invoice.buyer,street_address:['Wrong street']}],
-  ['admin_counterparties',{...invoice.buyer,postal_code:1000}],
+  ['admin_counterparties',{...seed.admin_counterparties[0],street_address:['Wrong street']}],
+  ['admin_counterparties',{...seed.admin_counterparties[0],postal_code:1000}],
   ['admin_counterparties',[]],
  ]){
   for(const download of [false,true]){
@@ -192,5 +192,22 @@ for(const runtime of ['Next','Main'])test(runtime+' needs explicit successful re
   assert.equal(r.headers.get('content-disposition'),null)
   assert.deepEqual(await r.json(),{error:'unavailable'})
   assert.equal(calls.length,target.table==='admin_financial_documents'&&!target.credit?1:6)
+ }
+})
+
+test('both Peppol routes refuse a complete but unrelated customer and keep a missing customer actionable',async()=>{
+ for(const runtime of ['Next','Main'])for(const [customer,code,previewCode] of [
+  [{...invoice.buyer,id},503,503],[invoice.buyer,503,503],
+  [{...invoice.buyer,id:42},503,503],[null,422,200],
+ ]){
+  const records={admin_counterparties:customer?[customer]:[]}
+  for(const download of [false,true]){
+   const {r}=await invoke(runtime,{download,records})
+   assert.equal(r.status,download?code:previewCode)
+   assert.equal(r.headers.get('content-disposition'),null)
+   const result=await r.json()
+   if(customer)assert.deepEqual(result,{error:'unavailable'})
+   else assert.ok(result.issues.some(issue=>issue.path==='buyer.name'))
+  }
  }
 })

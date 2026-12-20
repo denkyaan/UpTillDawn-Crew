@@ -17,7 +17,7 @@ const manyLines=Array.from({length:1000},(_,i)=>({...baseLine,id:'line-'+i,quant
 const largeInvoice={...peppolInvoice,net_amount:'1000.00',tax_amount:'210.00',gross_amount:'1210.00'}
 const peppolRows={admin_financial_documents:[peppolInvoice],admin_financial_lines:[baseLine],admin_financial_payments:[],
  admin_billing_profile:[{...peppolInput().seller,approved_by:actor,approved_at:'2028-01-01'}],
- admin_counterparties:[peppolInput().buyer]}
+ admin_counterparties:[{...peppolInput().buyer,id:key(11)}]}
 const storagePath=actor+'/fixture-invoice.pdf'
 const database=new URL(MAIN_QA_DATABASE)
 const env={SUPABASE_URL:database.origin,SUPABASE_ANON_KEY:'sb_publishable_route_fixture',
@@ -301,12 +301,12 @@ for(const [label,overrides,field] of [
  ['a seller without company registration',{admin_billing_profile:[{...peppolRows.admin_billing_profile[0],enterprise_number:''}]},'seller.enterprise_number'],
  ['a mismatch between the registered seller and VAT',{admin_billing_profile:[{...peppolRows.admin_billing_profile[0],vat_number:'BE0000000295'}]},'seller.vat_number'],
  ['a badly formed seller payment account',{admin_billing_profile:[{...peppolRows.admin_billing_profile[0],iban:'BE01INVALID'}]},'seller.iban'],
- ['a recipient endpoint without its scheme',{admin_counterparties:[{...peppolInput().buyer,peppol_endpoint:'0000000295'}]},'buyer.peppol_endpoint'],
+ ['a recipient endpoint without its scheme',{admin_counterparties:[{...peppolRows.admin_counterparties[0],peppol_endpoint:'0000000295'}]},'buyer.peppol_endpoint'],
  ...[
   ['a Belgian VAT identifier with the wrong company digits',{vat_number:'BE0000000196'},'buyer.vat_number'],
   ['an invalid EU VAT number',{country_code:'NL',vat_number:'NLinvalid'},'buyer.vat_number'],
   ['a missing recipient postcode',{postal_code:''},'buyer.postal_code'],
- ].map(([label,buyer,field])=>[label,{admin_counterparties:[{...peppolInput().buyer,...buyer}]},field]),
+ ].map(([label,buyer,field])=>[label,{admin_counterparties:[{...peppolRows.admin_counterparties[0],...buyer}]},field]),
 
  ...[
   ['a draft invoice',{status:'draft'},'document.status'],
@@ -356,7 +356,7 @@ for(const [sample,payable,category] of [
    admin_financial_documents:[{...peppolInvoice,...sampleData.document,id:invoice,counterparty_id:key(11)}],
    admin_financial_lines:sampleData.lines,
    admin_financial_payments:(sampleData.payments??[]).map(amount=>({amount})),
-   admin_counterparties:[sampleData.buyer],
+   admin_counterparties:[{...sampleData.buyer,id:key(11)}],
   }})
   const response=await downloadPeppol()
   privateResponse(response)

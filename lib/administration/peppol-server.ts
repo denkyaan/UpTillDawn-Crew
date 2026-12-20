@@ -1,6 +1,6 @@
 import 'server-only'
 import type {SupabaseClient} from '@supabase/supabase-js'
-import {completePeppolRows,confirmedPeppolPartyFields,peppolRowLimit,preparePeppol,type PeppolParty,type PeppolDocument,type PeppolLine} from './peppol'
+import {completePeppolRows,confirmedPeppolCustomer,confirmedPeppolPartyFields,peppolRowLimit,preparePeppol,type PeppolParty,type PeppolDocument,type PeppolLine} from './peppol'
 
 export const billingFields=['name','street_address','postal_code','city','country_code','enterprise_number','vat_number','tax_registration','peppol_endpoint','iban'] as const
 export function billingParty(row:Record<string,unknown>|null):PeppolParty{
@@ -23,6 +23,7 @@ export async function loadPeppolPreparation(db:SupabaseClient,id:string,signal:A
  signal.throwIfAborted()
  if(profile.error!==null||customer.error!==null||original.error!==null||!completePeppolRows(lineResult)||!completePeppolRows(payments)||
   !confirmedPeppolPartyFields(profile.data,billingFields)||!confirmedPeppolPartyFields(customer.data,billingFields)||
+  !confirmedPeppolCustomer(customer.data,doc.counterparty_id)||
   original.data!==null&&original.data?.id!==doc.original_invoice_id)return {error:'unavailable' as const}
  const prepared=preparePeppol({document:doc as PeppolDocument,seller:billingParty(profile.data),buyer:billingParty(customer.data),lines:lineResult.data as PeppolLine[],payments:payments.data.map(row=>row.amount),original:original.data,counterparty_id:doc.counterparty_id,profileApproved:Boolean(profile.data?.approved_by&&profile.data?.approved_at)})
  return {error:null,document:{id:doc.id,number:doc.document_number,kind:doc.kind,status:doc.status},...prepared}

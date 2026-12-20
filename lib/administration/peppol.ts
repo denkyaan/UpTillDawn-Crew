@@ -21,6 +21,14 @@ export function confirmedPeppolPartyFields(row:unknown,keys:readonly string[]):b
   return value===undefined||value===null||typeof value==='string'
  })
 }
+/** A confirmed missing customer is a preparation issue, but a different or
+ * unidentifiable customer must never contribute to a downloadable invoice. */
+export function confirmedPeppolCustomer(row:unknown,counterpartyId:unknown):boolean{
+ if(row===null)return true
+ if(!row||typeof row!=='object'||Array.isArray(row)||typeof counterpartyId!=='string')return false
+ const id=(row as Record<string,unknown>).id
+ return typeof id==='string'&&id.toLowerCase()===counterpartyId.toLowerCase()
+}
 export type PeppolIssue={path:string;code:'required'|'invalid'|'mismatch'|'unsupported'|'approval'|'rounding'|'mixed_outside'}
 export const peppolVatCategories=['S','Z','E','AE','K','G','O'] as const
 const safeText=(value:unknown,max=500)=>typeof value==='string'&&value.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(value)
