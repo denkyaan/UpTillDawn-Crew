@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {encode} from '../../lib/migration/wire.ts'
+import {decode,encode} from '../../lib/migration/wire.ts'
 import app from '../src/api/worker.ts'
 import {MAIN_ORIGIN,MAIN_QA_DATABASE} from '../src/api/runtime-scope.ts'
 
@@ -374,5 +374,108 @@ test('Main guestlist uploads validate local CSV and reconcile the signed atomic 
   if(status===200)assert.deepEqual(result,receipt)
   else if(status===502)assert.match(result.error,/niet bevestigd/i)
   else assert.ok(result.error,label)
+ }
+})
+
+test('Main routes stateful archive and restore controls and does not refresh on rejected or uncertain changes',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ for(const [command,rpc,reason,force] of [
+  ['archive','upt_archive_event',null,false],['archive','upt_force_archive_event','Venue closure',true],
+  ['restore','upt_restore_event','Replacement venue confirmed',false],['restore','upt_restore_event',null,false],
+ ])for(const [mode,receipt] of [['saved',null],['unconfirmed',{}],['rejected',{code:'23514'}]]){
+  const writes=[]
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin)
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+    {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+   ])
+   if(url.pathname.endsWith('/upt_is_admin'))return Response.json(true)
+   assert.equal(url.pathname,'/rest/v1/rpc/'+rpc)
+   assert.equal(req.method,'POST')
+   writes.push(await req.json())
+   return Response.json(receipt,{status:mode==='rejected'?400:200})
+  }
+  const id='lib/actions/events.ts#'+command+'EventWithState'
+  const fd=new FormData(),body=new FormData()
+  fd.set('event_id',event)
+  if(reason)fd.set('reason',' '+reason+' ')
+  if(force)fd.set('force','on')
+  body.set('_id',id);body.set('_args',JSON.stringify(encode([{error:null},fd],body)))
+  const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+  const result=await res.json(),value=decode(result.value,new FormData())
+  assert.equal(res.status,200,command+' '+JSON.stringify(result))
+  assert.equal(result.refresh,mode==='saved')
+  assert.equal(result.redirect,undefined)
+  assert.deepEqual(writes,[{p_event:event,...(reason?{p_reason:reason}:{})}])
+  if(mode==='saved')assert.deepEqual(value,{error:null})
+  else if(mode==='unconfirmed'){
+   assert.equal(value.unconfirmed,true)
+   assert.match(value.error,/event list/)
+  }else{
+   assert.equal(value.unconfirmed,undefined)
+   assert.match(value.error,/Evenement (archiveren|herstellen) mislukt/)
+  }
+ }
+})
+
+test('Main event task editing and assignment reconcile recovered writes only against the exact task',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const assignment=key(9)
+ for(const edit of [false,true])for(const [mode,status] of [
+  ['direct',200],['recovered',200],['different',409],['unavailable',409],['rejected',422],
+ ]){
+  const calls=[]
+  const id='app/(app)/admin/management/event-tasks/page.tsx#'+(edit?'editEventTask':'updateAssignment')
+  globalThis.fetch=async (input,init)=>{
+   const req=new Request(input,init),url=new URL(req.url)
+   assert.equal(url.origin,db.origin)
+   assert.equal(req.headers.get('authorization'),'Bearer '+token)
+   if(url.pathname==='/auth/v1/user')return Response.json(user)
+   if(url.pathname.endsWith('/upt_current_session_context'))return Response.json([
+    {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+   ])
+   if(url.pathname.endsWith('/upt_is_admin'))return Response.json(true)
+   const name=url.pathname.split('/').at(-1)
+   calls.push(name)
+   if(req.method==='POST'){
+    assert.equal(name,edit?'upt_admin_update_event_task':'upt_assign_task')
+    assert.deepEqual(await req.json(),edit?{p_task:workplace,p_title:'Prepare signs',p_description:'Stage entrance'}:{p_task:workplace,p_user:other})
+    if(mode==='direct')return Response.json(edit?workplace:assignment)
+    if(mode==='rejected')return Response.json({code:'23514'},{status:400})
+    return Response.json(null)
+   }
+   assert.equal(req.method,'GET')
+   if(name==='tasks'){
+    assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+    if(!edit)return Response.json([{id:workplace,event_id:event}])
+    return Response.json(mode==='unavailable'?[]:[{id:workplace,event_id:event,title:'Prepare signs',
+     description:mode==='different'?'Different station':'Stage entrance'}])
+   }
+   assert.equal(name,'task_assignments')
+   assert.equal(url.searchParams.get('task_id'),'eq.'+workplace)
+   assert.equal(url.searchParams.get('user_id'),'eq.'+other)
+   return Response.json(mode==='unavailable'?[]:[{id:assignment,task_id:workplace,user_id:mode==='different'?actor:other}])
+  }
+  const fd=new FormData(),body=new FormData()
+  for(const [k,v] of Object.entries(edit?{task_id:workplace,title:' Prepare signs ',description:'Stage entrance'}:
+   {task_id:workplace,user_id:other,operation:'add'}))fd.set(k,v)
+  body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+  const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+  const result=await res.json()
+  assert.equal(res.status,status,mode+' '+JSON.stringify(result))
+  assert.equal(result.redirect,undefined)
+  assert.equal(result.refresh===true,status===200)
+  if(status===409)assert.equal(result.code,'task_save_unconfirmed')
+  if(status===200)assert.deepEqual(decode(result.value,new FormData()),{saved:true})
+  const recovered=mode!=='direct'&&mode!=='rejected'
+  assert.deepEqual(calls,edit?['upt_admin_update_event_task',...(recovered?['tasks']:[])]:
+   ['tasks','upt_assign_task',...(recovered?['task_assignments']:[])])
  }
 })

@@ -919,7 +919,7 @@ test('native event agreement refuses changed scope and impossible approval evide
    {...availableAgency,error:{code:'Fixture contact unavailable'}}],{}],
  ]){
   const f=fixture(steps)
-  await execute('Main',operation,f,form(options))
+  await execute('Main',operation,f,form(options),null,steps.some(step=>step.error))
   assert.equal(f.queries(),steps.length,operation)
   assert.deepEqual(f.seen,[])
   assert.deepEqual(f.refresh,[])
@@ -990,7 +990,7 @@ test('native version preparation refuses expired approval information, unavailab
   [[...valid.slice(0,3),row(counterparty,{id:agency,email:'old-contact@agency.example.invalid'})],{}],
  ]){
   const f=fixture(steps)
-  await execute('Main','prepareSignature',f,form(patch))
+  await execute('Main','prepareSignature',f,form(patch),null,steps.some(step=>step.error))
   assert.equal(f.queries(),steps.length)
   assert.deepEqual(f.seen,[])
  }
@@ -1098,5 +1098,28 @@ test('native approval keeps definitive version/author restrictions separate from
   await execute('Main','approveAgreement',attempted,form(),null,unavailable)
   assert.equal(attempted.seen.length,1)
   assert.equal(attempted.queries(),2)
+ }
+})
+
+test('native signature preparation and cancellation require acknowledged local records at each read before writing',async()=>{
+ const plan=[
+  {operation:'prepareSignature',reads:[row(versions,approved),row(versions,approved),row(bookingTable,bookingRow),availableAgency],
+   save:[row(requests,preparation)],write:'insert'},
+  {operation:'cancelSignaturePreparation',reads:[selectedPreparation,row(versions,{id:version},[['id',version],['booking_id',booking]])],
+   save:[],rpc:true,write:'cancel'},
+ ]
+ for(const {operation,reads,save,rpc,write} of plan){
+  for(const [index,entry] of reads.entries()){
+   for(const unreliable of [{data:entry.data},{data:entry.data,error:false},{data:null,error:{code:'PGRST000'}}]){
+    const uncertain=fixture([...reads.slice(0,index),{...entry,resolve:()=>unreliable}])
+    await execute('Main',operation,uncertain,form(),null,true)
+    assert.equal(uncertain.queries(),index+1)
+    assert.deepEqual(uncertain.seen,[],'no draft changes follow an unacknowledged lookup')
+   }
+  }
+  const recovered=fixture([...reads,...save],rpc)
+  await execute('Main',operation,recovered,form(),redirect)
+  assert.equal(recovered.seen.length,1)
+  assert.equal(Array.isArray(recovered.seen[0])?recovered.seen[0][0]:recovered.seen[0],write)
  }
 })

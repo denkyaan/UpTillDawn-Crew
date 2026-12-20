@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {confirmShiftDecision,exactShiftDecision} from '../lib/crew/shift-change-request-receipt.ts'
+import {confirmShiftDecision,exactShiftDecision,shiftPlanUnconfirmedResponse,shiftRequestUnconfirmedResponse} from '../lib/crew/shift-change-request-receipt.ts'
 const id='aaaabbbb-cccc-4ddd-8eee-000000000001',actor='aaaabbbb-cccc-4ddd-8eee-000000000002',other='aaaabbbb-cccc-4ddd-8eee-000000000003'
 const receipt=(patch={})=>({id,requester_id:actor,replacement_user_id:actor,status:'pending',replacement_response:'accepted',...patch})
 const reply=(...rows)=>({data:rows,error:null})
@@ -37,4 +37,51 @@ test('confirmed SQL refusal retains its code and does not read or retry; timed o
 })
 test('converged accepted shift is still confirmed after immediate approval',()=>{
  assert.equal(exactShiftDecision(reply(receipt({status:'approved'})),id,accept),true)
+})
+
+test('interrupted scheduling shows actionable same-page feedback in the selected or device language',async()=>{
+ const fixtures={
+  nl:['Aanvraag niet bevestigd. Controleer je dienstaanvragen voordat je opnieuw probeert.','Wijziging niet bevestigd. Controleer de planning voordat je opnieuw probeert.'],
+  fr:['Demande non confirmée. Vérifiez vos demandes de service avant de réessayer.','Modification non confirmée. Vérifiez le planning avant de réessayer.'],
+  en:['Request not confirmed. Check your shift requests before trying again.','Change not confirmed. Check the schedule before trying again.'],
+  de:['Anfrage nicht bestätigt. Prüfe deine Schichtanfragen, bevor du es erneut versuchst.','Änderung nicht bestätigt. Prüfe den Dienstplan, bevor du es erneut versuchst.'],
+ }
+ for(const [cookie,language,locale] of [
+  ['old=one; uptilldawn-language=fr; other=two','en-US','fr'],
+  ['uptilldawn-language=de','fr-BE','de'],
+  ['uptilldawn-language=unknown','en-US,en;q=0.8','en'],
+  ['old=one','de-DE','de'],
+  [null,'fr-BE,fr;q=0.9','fr'],
+  [null,'it-IT','nl'],
+  [null,null,'nl'],
+ ]){
+  const headers=new Headers()
+  if(cookie)headers.set('cookie',cookie)
+  if(language)headers.set('accept-language',language)
+  const request=new Request('https://crew.fixture.invalid/shifts',{headers})
+  for(const [i,[handler,code]] of [[shiftRequestUnconfirmedResponse,'shift_request_unconfirmed'],[shiftPlanUnconfirmedResponse,'shift_plan_unconfirmed']].entries()){
+   const response=handler(request)
+   assert.equal(response.status,409)
+   assert.equal(response.headers.get('cache-control'),'private, no-store')
+   assert.equal(response.headers.get('location'),null)
+   assert.deepEqual(await response.json(),{code,error:fixtures[locale][i]})
+  }
+ }
+})
+
+test('a late successful shift decision cannot start a second read after leaving the form',async()=>{
+ const controller=new AbortController()
+ const started=Promise.withResolvers(),late=Promise.withResolvers()
+ let writes=0,reads=0,signal
+ const pending=confirmShiftDecision(id,approve,active=>{
+  signal=active;writes++;started.resolve()
+  return late.promise
+ },async()=>{reads++;return reply(receipt({status:'approved'}))},{signal:controller.signal})
+ await started.promise
+ controller.abort()
+ await assert.rejects(pending,/Aanvraag niet bevestigd/)
+ assert.equal(signal.aborted,true)
+ late.resolve({data:null,error:null})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual([writes,reads],[1,0])
 })

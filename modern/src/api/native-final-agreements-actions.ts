@@ -167,7 +167,8 @@ async function finalAgreementsAction(
     .select("id,version_number,approved_at").eq("id",version)
     .eq("booking_id",booking).retry(false).abortSignal(signal).maybeSingle()
    signal.throwIfAborted()
-   if(aError||approved?.id!==version||!approved.approved_at||
+   if(aError!==null)return failure(503,"signature_preparation_unavailable")
+   if(approved?.id!==version||!approved.approved_at||
       !Number.isSafeInteger(approved.version_number)||approved.version_number<1)
     throw Error("Approved agreement version required")
    const approvedWhen=postgresJsonTimestamp(approved.approved_at)
@@ -177,18 +178,21 @@ async function finalAgreementsAction(
     .select("id,version_number,approved_at").eq("id",version)
     .eq("version_number",approved.version_number).retry(false).abortSignal(signal).maybeSingle()
    signal.throwIfAborted()
-   if(tError||trusted?.id!==version||trusted.version_number!==approved.version_number||
+   if(tError!==null)return failure(503,"signature_preparation_unavailable")
+   if(trusted?.id!==version||trusted.version_number!==approved.version_number||
       trusted.approved_at!==approved.approved_at)
     throw Error("Agreement approval changed")
    const bookingQuery=client.from("admin_artist_bookings").select("id,event_id,agency_contact_id,status").eq("id",booking)
    const {data:target,error:bookingError}=await (adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).maybeSingle()
    signal.throwIfAborted()
-   if(bookingError||target?.id!==booking||(adminEvent&&target.event_id!==adminEvent)||!eventArtistId(target.agency_contact_id)||
+   if(bookingError!==null)return failure(503,"signature_preparation_unavailable")
+   if(target?.id!==booking||(adminEvent&&target.event_id!==adminEvent)||!eventArtistId(target.agency_contact_id)||
      !["enquiry","negotiating","confirmed"].includes(target.status))throw Error("Booking unavailable")
    const {data:agency,error:agencyError}=await client.from("admin_counterparties")
     .select("id,email").eq("id",target.agency_contact_id).retry(false).abortSignal(signal).maybeSingle()
    signal.throwIfAborted()
-   if(agencyError||agency?.id!==target.agency_contact_id||typeof agency.email!=="string"||agency.email.trim().toLowerCase()!==recipient)
+   if(agencyError!==null)return failure(503,"signature_preparation_unavailable")
+   if(agency?.id!==target.agency_contact_id||typeof agency.email!=="string"||agency.email.trim().toLowerCase()!==recipient)
     throw Error("Signer mismatch")
    return async()=>{
     const r=await withRequestDeadline(7000,writeSignal=>client.from("admin_artist_agreement_signature_requests")
@@ -209,13 +213,15 @@ async function finalAgreementsAction(
    const {data:signature,error:sError}=await client.from("admin_artist_agreement_signature_requests")
     .select("id,agreement_version_id,status").eq("id",request).retry(false).abortSignal(signal).maybeSingle()
    signal.throwIfAborted()
-   if(sError||signature?.id!==request||signature.status!=="prepared")
+   if(sError!==null)return failure(503,"signature_preparation_unavailable")
+   if(signature?.id!==request||signature.status!=="prepared")
     throw Error("Signature not in prepared state")
    const {data:version,error:vError}=await client.from("admin_artist_agreement_versions")
     .select("id").eq("id",signature.agreement_version_id)
     .eq("booking_id",booking).retry(false).abortSignal(signal).maybeSingle()
    signal.throwIfAborted()
-   if(vError||version?.id!==signature.agreement_version_id)throw Error("Signature belongs to a different booking")
+   if(vError!==null)return failure(503,"signature_preparation_unavailable")
+   if(version?.id!==signature.agreement_version_id)throw Error("Signature belongs to a different booking")
    return async()=>{
     const r=await withRequestDeadline(7000,writeSignal=>
      requestQueryOnce(client.rpc("upt_cancel_artist_signature_preparation",{p_request_id:request}),writeSignal),req.signal)
