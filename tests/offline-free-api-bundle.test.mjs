@@ -353,3 +353,20 @@ test('empty Word and PowerPoint text runs do not appear in imported briefing ins
   assert.equal(result.instructions,'Briefing information\nBring a radio & badge')
  }
 })
+
+test('Excel shared text keeps exact indices after empty entries and rows',async t=>{
+ const expected='Collect crew passes | Bring the radio\nLast note | 2'
+ for(const [name,empty] of [['short','<si/>'],['attributes','<si ><t/></si>'],['full','<si></si>']]){
+  await t.test(name,async()=>{
+   const sheet='<worksheet><sheetData><row r="1"/><row r="2"><c r="A2" t="s"><v>0</v></c>'+
+    '<c r="B2" t="s"><v>1</v></c><c r="C2" t="s"><v>2</v></c></row>'+
+    '<row r="3" /><row r="4"><c r="A4" t="s"><v>3</v></c><c r="B4"><v>2</v></c></row></sheetData></worksheet>'
+   const strings='<sst>'+empty+'<si><t>Collect crew passes</t></si><si><t>Bring the radio</t></si><si><t>Last note</t></si></sst>'
+   const draft=await importBriefingLocally(office('crew.xlsx',types.xlsx,[
+    ['xl/sharedStrings.xml',strings],['xl/worksheets/sheet1.xml',sheet],
+   ]),'en')
+   assert.equal(draft.title,'Collect crew passes | Bring the radio')
+   assert.equal(draft.instructions,expected)
+  })
+ }
+})

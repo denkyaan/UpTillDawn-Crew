@@ -28,9 +28,9 @@ type TaskSave={
  remove:(task:string,signal:AbortSignal)=>PromiseLike<Result>
  retainOnAttachmentError:(error:unknown)=>boolean
 }
-async function receipt(write:()=>PromiseLike<Result>,timeout:number){
+async function receipt(write:(signal:AbortSignal)=>PromiseLike<Result>,timeout:number,parent?:AbortSignal){
  try{
-  const result=await withRequestDeadline(timeout,write)
+  const result=await withRequestDeadline(timeout,write,parent)
   if(result?.error===null&&isId(result.data))return result.data
   if(rejected(result?.error))return false
  }catch{/* A lost response is not a rejection. */}
@@ -43,12 +43,13 @@ export function confirmAssignedTaskCreation(write:TaskSave['create'],timeout=800
 }
 
 export async function confirmAdditionalTaskAssignment(
- task:string,recipient:string,assign:TaskSave['assign'],read:TaskSave['read'],writeMs=8000,readMs=6000,
+ task:string,recipient:string,assign:(task:string,recipient:string,signal:AbortSignal)=>PromiseLike<Result>,
+ read:TaskSave['read'],writeMs=8000,readMs=6000,parent?:AbortSignal,
 ){
- const assignment=await receipt(()=>assign(task,recipient),writeMs)
+ const assignment=await receipt(signal=>assign(task,recipient,signal),writeMs,parent)
  if(assignment!==null)return assignment!==false
  try{
-  const result=await withRequestDeadline(readMs,signal=>read(task,recipient,signal))
+  const result=await withRequestDeadline(readMs,signal=>read(task,recipient,signal),parent)
   const row=result?.data as {id?:unknown;task_id?:unknown;user_id?:unknown}|null
   if(result?.error===null&&isId(row?.id)&&row?.task_id===task&&row.user_id===recipient)return true
  }catch{/* Stop without replaying the write. */}
@@ -88,13 +89,14 @@ export async function confirmTaskAssignmentRemoval(write:(signal:AbortSignal)=>P
 
 type TaskEdit={id:string;title:string;description:string}
 export async function confirmEventTaskEdit(
- target:TaskEdit,edit:()=>PromiseLike<Result>,read:(signal:AbortSignal)=>PromiseLike<Result>,writeMs=8000,readMs=6000,
+ target:TaskEdit,edit:(signal:AbortSignal)=>PromiseLike<Result>,read:(signal:AbortSignal)=>PromiseLike<Result>,
+ writeMs=8000,readMs=6000,parent?:AbortSignal,
 ){
- const result=await receipt(edit,writeMs)
+ const result=await receipt(edit,writeMs,parent)
  if(result===target.id)return true
  if(result===false)return false
  try{
-  const current=await withRequestDeadline(readMs,read)
+  const current=await withRequestDeadline(readMs,read,parent)
   const row=current?.data as Partial<TaskEdit>&{event_id?:unknown}|null
   if(current?.error===null&&row?.id===target.id&&isId(row.event_id)&&
    row.title===target.title&&row.description===target.description)return true

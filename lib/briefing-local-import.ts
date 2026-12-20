@@ -43,9 +43,10 @@ function documentLines(xml:string){
  return content.map(textNodes).filter(value=>value.trim()).join("\n")
 }
 function spreadsheetLines(xml:string,strings:string[]){
- const rows=xml.match(/<row\b[^>]*>[\s\S]*?<\/row>/g)||[]
+ const rows=xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)
  const output:string[]=[]
- for(const row of rows){
+ for(const [,row] of rows){
+  if(row===undefined)continue
   const cells:string[]=[]
   // Spreadsheet editors emit styled empty cells as <c .../>. Consume those
   // separately so their attributes cannot swallow the next populated cell.
@@ -154,7 +155,8 @@ async function officeTextAndImages(file:File,signal:AbortSignal):Promise<{text:s
   if(total>MAX_OFFICE_TOTAL)throw Error("Office text too large")
   xmls.set(entry.name,validUtf8(await unpack(bytes,entry,MAX_OFFICE_ENTRY,signal)))
  }
- const strings=Array.from((xmls.get("xl/sharedStrings.xml")||"").matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g),match=>textNodes(match[1]))
+ // Every shared-string entry occupies one index, even when it is empty.
+ const strings=Array.from((xmls.get("xl/sharedStrings.xml")||"").matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g),match=>textNodes(match[1]??""))
  let text=""
  for(const [name,xml] of xmls){
   if(name==="xl/sharedStrings.xml")continue

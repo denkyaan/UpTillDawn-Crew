@@ -377,3 +377,76 @@ for(const [workspace,action,fields] of [
  await new Promise(setImmediate)
  assert.deepEqual(writes,[['upt_remove_task_assignment',{p_assignment:assignment}]])
 })
+
+for(const [actionName,fields,rpc,lookup] of [
+ ['editEventTask',{task_id:task,title:'Crew arrival',description:'Revised arrival details'},'upt_admin_update_event_task',[]],
+ ['updateAssignment',{task_id:task,user_id:crew},'upt_assign_task',[{table:'tasks',columns:'id,event_id',filters:[['id',task]]}]],
+])test('closing event task '+actionName+' cancels its mutation transport and never starts a late recovery read',async t=>{
+ const action='app/(app)/admin/management/event-tasks/page.tsx#'+actionName
+ const f=administrationFixture(),controller=new AbortController(),start=Promise.withResolvers(),reply=Promise.withResolvers()
+ const initial=f.db.rpc
+ f.db.rpc=(name,args)=>{
+  if(name!==rpc)return initial(name,args)
+  f.writes.push([name,args])
+  let retry,signal
+  const q={
+   retry(value){retry=value;return q},
+   abortSignal(value){signal=value;return q},
+   then(resolve,reject){start.resolve([retry,signal]);return reply.promise.then(resolve,reject)},
+  }
+  return q
+ }
+ t.mock.timers.enable({apis:['setTimeout']})
+ try{
+  const result=finalOperationsActionResponse(request(action,fields,controller.signal),f.db,action)
+  const [retry,signal]=await start.promise
+  controller.abort()
+  const settled=await Promise.race([result,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  assert.equal(settled?.status,409)
+  assert.equal((await settled.json()).code,'task_save_unconfirmed')
+  assert.equal(retry,false)
+  assert.ok(signal instanceof AbortSignal)
+  assert.equal(signal.aborted,true)
+  reply.resolve({data:null,error:null})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.writes.length,1)
+  assert.deepEqual(f.reads,lookup)
+ }finally{
+  reply.resolve({data:null,error:null})
+  t.mock.timers.reset()
+ }
+})
+
+test('closing event tasks while checking an uncertain receipt stops the read without recommitting the edit',async()=>{
+ const action='app/(app)/admin/management/event-tasks/page.tsx#editEventTask'
+ const fields={task_id:task,title:'Crew arrival',description:'Revised arrival details'}
+ const rpc='upt_admin_update_event_task'
+ const f=administrationFixture({taskWrite:{[rpc]:{data:null,error:{code:'FETCH_ERROR'}}}})
+ const controller=new AbortController(),started=Promise.withResolvers(),reply=Promise.withResolvers()
+ let checkedSignal
+ f.db.from=table=>{
+  assert.equal(table,'tasks')
+  const predicates=[]
+  const q={
+   select(columns){assert.equal(columns,'id,event_id,title,description');return q},
+   eq(name,value){predicates.push([name,value]);return q},
+   retry(value){assert.equal(value,false);return q},
+   abortSignal(signal){checkedSignal=signal;return q},
+   maybeSingle(){assert.deepEqual(predicates,[['id',task]]);started.resolve();return reply.promise},
+  }
+  return q
+ }
+ const waiting=finalOperationsActionResponse(request(action,fields,controller.signal),f.db,action)
+ await started.promise
+ controller.abort()
+ try{
+  const result=await Promise.race([waiting,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+  assert.equal(result?.status,409)
+  assert.equal((await result.json()).code,'task_save_unconfirmed')
+  assert.equal(checkedSignal.aborted,true)
+ }finally{
+  reply.resolve({data:{id:task,event_id:event,title:fields.title,description:fields.description},error:null})
+ }
+ await waiting
+ assert.deepEqual(f.writes,[[rpc,{p_task:task,p_title:fields.title,p_description:fields.description}]])
+})

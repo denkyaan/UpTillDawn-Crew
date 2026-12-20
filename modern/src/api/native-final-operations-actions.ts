@@ -169,9 +169,10 @@ export async function finalOperationsActionResponse(
      if(req.signal.aborted)return failure(503,"action_unavailable")
      if(target.error!==null||target.data?.id!==task||!target.data.event_id)throw Error("Event task required")
      if(!await confirmAdditionalTaskAssignment(task,user,
-      (id,recipient)=>client.rpc("upt_assign_task",{p_task:id,p_user:recipient}),
+      (id,recipient,signal)=>platformRpcOnce(client,"upt_assign_task",{p_task:id,p_user:recipient},signal),
       (id,recipient,signal)=>client.from("task_assignments").select("id,task_id,user_id")
        .eq("task_id",id).eq("user_id",recipient).retry(false).abortSignal(signal).maybeSingle(),
+      undefined,undefined,req.signal,
      ))throw Error("Task assignment update failed")
     }
     return done({saved:true})
@@ -180,9 +181,10 @@ export async function finalOperationsActionResponse(
     const task=uuid(fd.get("task_id")),title=str(fd,"title"),description=String(fd.get("description")||"")
     if(!title||title.length>200||description.length>4000)throw Error("Invalid task")
     if(!await confirmEventTaskEdit({id:task,title,description},
-     ()=>client.rpc("upt_admin_update_event_task",{p_task:task,p_title:title,p_description:description}),
+     signal=>platformRpcOnce(client,"upt_admin_update_event_task",{p_task:task,p_title:title,p_description:description},signal),
      signal=>client.from("tasks").select("id,event_id,title,description").eq("id",task)
       .retry(false).abortSignal(signal).maybeSingle(),
+     undefined,undefined,req.signal,
     ))throw Error("Task update failed")
     return done({saved:true})
    }
