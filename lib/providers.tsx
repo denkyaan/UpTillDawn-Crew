@@ -162,6 +162,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     document.addEventListener("visibilitychange",visibility)
 
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event,currentSession)=>{
+      // The SDK also emits a null INITIAL_SESSION after a failed read.
+      // Only a confirmed getSession result or a later auth event can sign out.
+      if(event==="INITIAL_SESSION"&&(!currentSession||sawAuthEvent))return
       const firstEvent=!sawAuthEvent
       sawAuthEvent=true
       const previousId=userRef.current?.id

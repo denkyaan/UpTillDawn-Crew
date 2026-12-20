@@ -31,11 +31,12 @@ try{
    plugin.onResolve({filter:/^@\/lib\/(supabase\/crew-client|crew-offline-snapshot)$/},args=>({path:args.path,namespace:'fixture'}))
    plugin.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:path.endsWith('crew-offline-snapshot')?
     'export const clearOfflineIdentity=async()=>{}':`
-    let session={user:{id:'first'}},listener,finishInitial,sessionReads=0
+    let session=location.search==='?empty=1'?null:{user:{id:'first'}},listener,finishInitial,sessionReads=0
     const reads=[],replies=[],signals=[]
     window.profileFixture={reads,signals,sessionReads:()=>sessionReads,initialPending:()=>Boolean(finishInitial),
      resolveInitial:()=>finishInitial(),
      storedSession(id){session=id?{user:{id}}:null},
+     initialEvent(id){listener('INITIAL_SESSION',id?{user:{id}}:null)},
      change(id,event=id?'SIGNED_IN':'SIGNED_OUT'){
       session=id?{user:{id}}:null;listener(event,session)
      },
@@ -136,6 +137,9 @@ try{
  await coverage?.start(page)
  await page.goto(origin+'/?late=1')
  await page.waitForFunction(()=>window.profileFixture?.initialPending())
+ // The browser auth client also emits this inconclusive notification when
+ // its own startup read errors. It is not a confirmed sign-out.
+ await page.evaluate(()=>window.profileFixture.initialEvent(null))
  await page.clock.fastForward(8001)
  await page.waitForFunction(()=>document.querySelector('output')?.dataset.loading==='false',undefined,{timeout:1500})
  await expectState('signed-out:none:none:ordinary')
@@ -156,10 +160,21 @@ try{
  assert.equal(await page.evaluate(()=>window.profileFixture.sessionReads()),2)
  await page.evaluate(()=>{
   window.profileFixture.change(null)
+  window.profileFixture.initialEvent('recovered')
   window.dispatchEvent(new Event('online'))
  })
  await expectState('signed-out:none:none:ordinary')
  assert.equal(await page.evaluate(()=>window.profileFixture.sessionReads()),2)
+ assert.deepEqual(runtimeErrors,[])
+ await coverage?.finish(page)
+ await coverage?.start(page)
+ await page.goto(origin+'/?empty=1')
+ await page.waitForFunction(()=>document.querySelector('output')?.dataset.loading==='false',undefined,{timeout:1500})
+ await expectState('signed-out:none:none:ordinary')
+ assert.equal(await shown().getAttribute('data-unavailable'),'false')
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+ assert.equal(await page.evaluate(()=>window.profileFixture.sessionReads()),1)
+ assert.deepEqual(await page.evaluate(()=>window.profileFixture.reads),[])
  await coverage?.finish(page)
  coverage?.write()
  console.log('PASS profile transitions ignore earlier replies, even when the transport outlives the session')
