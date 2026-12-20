@@ -21,26 +21,21 @@ export async function ownWorkplacePreferences(signal:AbortSignal):Promise<{prefe
  ]),signal)
  if(prefError!==null||optionError!==null||!Array.isArray(options)||
     (pref!==null&&(typeof pref!=="string"||!UUID.test(pref))))throw new Error("workplace_preference_unavailable")
+ const preferredId=typeof pref==="string"?pref.toLowerCase():null
  const filtered:WorkplaceOption[]=[]
  const seen=new Set<string>()
- for(const row of options.slice(0,200)){
+ const maxOptions=200
+ for(const row of options){
+  if(filtered.length===maxOptions&&(!preferredId||seen.has(preferredId)))break
   const option=workplaceOption(row)
   if(!option||seen.has(option.id))continue
+  if(filtered.length===maxOptions){
+   // The preferred workplace keeps one slot even when it sorts after the cap.
+   if(option.id!==preferredId)continue
+   filtered.pop()
+  }
   seen.add(option.id)
   filtered.push(option)
- }
- const preferredId=typeof pref==="string"?pref.toLowerCase():null
- if(preferredId&&!seen.has(preferredId)){
-  // The options response is ordered for display, not by the user's current choice.
-  // Reserve one display slot for a confirmed saved choice beyond the first 200.
-  for(let i=200;i<options.length;i++){
-   const option=workplaceOption(options[i])
-   if(option?.id!==preferredId)continue
-   if(filtered.length===200)filtered.pop()
-   filtered.push(option)
-   seen.add(preferredId)
-   break
-  }
  }
  if(options.length>0&&filtered.length===0)throw new Error("workplace_preference_unavailable")
  const preferred=preferredId&&seen.has(preferredId)?preferredId:null

@@ -52,7 +52,10 @@ export function dismissPwaInstallPrompt(now=Date.now()){
 
 export function isInstalledPwa(){
   if(typeof window==="undefined")return false
-  const standalone=window.matchMedia?.("(display-mode: standalone)")?.matches===true
-  const iosStandalone=(window.navigator as Navigator&{standalone?:boolean}).standalone===true
-  return standalone||iosStandalone
+  try{
+    if(window.matchMedia?.("(display-mode: standalone)")?.matches===true)return true
+  }catch{/* An unavailable media query should not mask the iOS signal. */}
+  try{
+    return (window.navigator as (Navigator&{standalone?:boolean})|undefined)?.standalone===true
+  }catch{return false}
 }

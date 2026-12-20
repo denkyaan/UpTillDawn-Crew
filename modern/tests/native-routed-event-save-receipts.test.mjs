@@ -634,3 +634,203 @@ test('Main routes checklist lifecycle and inventory settlement to exact receipts
   }
  }
 })
+
+test('Main roster proposal controls require one clear selection and refresh only on confirmed transitions',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const src='app/(app)/portals/administration/rosters/page.tsx#'
+ const cases=[
+  ['createProposal','upt_admin_roster_create',{event,title:' Fixture staffing ',details:'Fixture handover',
+   start:'2026-12-19T20:00',end:'2026-12-19T21:00'},
+   {p_event:event,p_title:'Fixture staffing',p_details:'Fixture handover',p_start:'2026-12-19T19:00:00.000Z',p_end:'2026-12-19T20:00:00.000Z'},workplace],
+  ['shiftAction','upt_admin_roster_target',{id:workplace,action:'target',shift:other},{p_id:workplace,p_shift:other},null],
+  ['shiftAction','upt_admin_roster_apply',{id:workplace,action:'apply'},{p_id:workplace},null],
+  ['planNewShift','upt_admin_roster_plan_new',{id:workplace,workplace:event,staff:other,role:' Fixture setup ',kind:'setup',overlap:'on'},
+   {p_id:workplace,p_workplace:event,p_user:other,p_role_name:'Fixture setup',p_shift_kind:'setup',p_overlap_allowed:true},null],
+  ['planNewShift','upt_admin_roster_plan_new',{id:workplace,workplace:event,staff:other,role:' Fixture breakdown ',kind:'breakdown',overlap:'off'},
+   {p_id:workplace,p_workplace:event,p_user:other,p_role_name:'Fixture breakdown',p_shift_kind:'breakdown',p_overlap_allowed:false},null],
+  ['changeStatus','upt_admin_roster_submit',{id:workplace,action:'submit'},{p_id:workplace},null],
+  ['changeStatus','upt_admin_roster_review',{id:workplace,action:'reject',note:' Fixture overlap '},
+   {p_id:workplace,p_approve:false,p_note:'Fixture overlap'},null],
+ ]
+ for(const [command,target,fields,args,ack] of cases){
+  for(const [mode,status,ambiguousField] of [['saved',200],['unconfirmed',409],['rejected',422],
+   ...Object.keys(fields).flatMap(field=>[['duplicate',422,field],['file',422,field]]),
+   ...(target==='upt_admin_roster_review'?[['review unavailable',503],['already reviewed',422]]:[]),
+   ...(target==='upt_admin_roster_plan_new'?[['invalid overlap',422]]:[])]){
+   const invalid=mode==='duplicate'||mode==='file'||mode==='invalid overlap'
+   const writes=[],review=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    if(name==='upt_is_admin')return Response.json(true)
+    if(name==='admin_roster_proposals'){
+     assert.equal(req.method,'GET')
+     assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+     assert.equal(url.searchParams.get('select'),'id,created_by,status')
+     review.push(name)
+     if(mode==='review unavailable')return Response.json({code:'57014'},{status:400})
+     return Response.json([{id:workplace,created_by:other,status:mode==='already reviewed'?'approved':'submitted'}])
+    }
+    assert.equal(name,target)
+    assert.equal(req.method,'POST')
+    writes.push(await req.json())
+    if(mode==='rejected')return Response.json({code:'23514'},{status:400})
+    return Response.json(mode==='unconfirmed'?{unknown:true}:ack)
+   }
+   const form=new FormData(),body=new FormData(),id=src+command
+   for(const [key,value] of Object.entries(fields))form.set(key,value)
+   if(mode==='duplicate')form.append(ambiguousField,'Conflicting choice')
+   if(mode==='file')form.set(ambiguousField,new File(['fixture'],'draft.txt'))
+   if(mode==='invalid overlap')form.set('overlap','unexpected')
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie+'; uptilldawn-language=en',Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json(),label=target+' '+mode+' '+(ambiguousField??'')+' '+JSON.stringify(result)
+   assert.equal(res.status,status,label)
+   assert.equal(result.refresh===true,status===200,label)
+   assert.equal(result.redirect,undefined)
+   assert.deepEqual(writes,invalid||mode==='review unavailable'||mode==='already reviewed'?[]:[args],label)
+   assert.equal(review.length,target==='upt_admin_roster_review'&&!invalid?1:0,label)
+   if(status!==200)assert.equal(result.code,status===409?'roster_action_unconfirmed':status===503?'roster_review_unavailable':'action_failed',label)
+  }
+ }
+})
+
+test('Main finance draft payment terms use exact current document and contact, keeping same-portal recovery',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const contact=key(24),issue='2028-02-28',due='2028-02-29'
+ for(const adminView of [false,true])for(const updateDates of [false,true]){
+  const id='app/(app)/portals/administration/finance/page.tsx#'+(updateDates?'updateInvoiceDates':'updateDraftCounterparty')
+  for(const [mode,query] of [['saved',''],['unconfirmed','?draftUnconfirmed=1'],['rejected','?error=1'],
+   ['closed draft','?error=1'],['wrong contact','?error=1'],['missing terms','?error=1'],['manual','']]){
+   const reads=[],writes=[]
+   const automatic=mode!=='manual'
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([
+     {id:actor,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false},
+    ])
+    if(name==='upt_is_admin')return Response.json(true)
+    if(req.method==='GET'){
+     reads.push(name)
+     if(name==='admin_financial_documents'){
+      assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+      return Response.json([{id:workplace,status:mode==='closed draft'?'issued':'draft',
+       kind:'sales_invoice',counterparty_id:contact,issue_date:issue}])
+     }
+     assert.equal(name,'admin_counterparties')
+     assert.equal(url.searchParams.get('id'),'eq.'+contact)
+     return Response.json([{id:mode==='wrong contact'?other:contact,kind:'customer',
+      payment_terms_days:mode==='missing terms'?null:1}])
+    }
+    assert.equal(req.method,'PATCH')
+    assert.equal(name,'admin_financial_documents')
+    assert.equal(url.searchParams.get('id'),'eq.'+workplace)
+    assert.equal(url.searchParams.get('status'),'eq.draft')
+    assert.equal(url.searchParams.get('select'),'id')
+    assert.equal(url.searchParams.get('kind'),automatic?'eq.sales_invoice':null)
+    assert.equal(url.searchParams.get('issue_date'),automatic&&!updateDates?'eq.'+issue:null)
+    assert.equal(url.searchParams.get('counterparty_id'),automatic&&updateDates?'eq.'+contact:null)
+    writes.push(await req.json())
+    if(mode==='rejected')return Response.json({code:'23514'},{status:400})
+    return Response.json(mode==='unconfirmed'?[]:[{id:workplace}])
+   }
+   const fd=new FormData(),body=new FormData()
+   fd.set('document_id',workplace)
+   if(updateDates){fd.set('issue_date',issue);fd.set('due_date',automatic?'':'2028-03-02')}
+   else fd.set('counterparty_id',automatic?contact:'')
+   if(automatic)fd.set('use_payment_terms','on')
+   if(adminView)fd.set('admin_finance_workspace','admin')
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([fd],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json(),label=mode+' '+id+' '+JSON.stringify(result)
+   assert.equal(res.status,200,label)
+   assert.equal(result.redirect,(adminView?'/admin/management/finance':'/portals/administration/finance')+query,label)
+   assert.deepEqual(reads,mode==='manual'?(updateDates?[]:['admin_financial_documents']):
+    ['admin_financial_documents',...(mode==='closed draft'?[]:['admin_counterparties'])],label)
+   const expectedWrite=['saved','unconfirmed','rejected','manual'].includes(mode)
+   assert.deepEqual(writes,expectedWrite?[updateDates?{issue_date:issue,due_date:automatic?due:'2028-03-02'}:
+    automatic?{counterparty_id:contact,due_date:due}:{counterparty_id:null}]:[],label)
+  }
+ }
+})
+
+test('Main handover and emergency records keep actual roles, exact receipts and localized recovery',async t=>{
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ const src='lib/actions/uptilldawn.ts#'
+ const cases=[
+  ['saveShiftHandover','upt_save_shift_handover','responsible_lead',
+   {event_id:event,workplace_id:workplace,incoming_user_id:other,mark_ready:'true',equipment_notes:' Radio returned ',notes:' Check spare battery '},
+   {p_event:event,p_workplace:workplace,p_incoming:other,p_equipment_notes:'Radio returned',p_notes:'Check spare battery',p_mark_ready:true},
+   other,'handover_write_unconfirmed','action_failed','workplace_id'],
+  ['acceptShiftHandover','upt_accept_shift_handover','responsible_lead',
+   {handover_id:other},{p_handover:other},null,'handover_write_unconfirmed','action_failed','handover_id'],
+  ['updateEventEmergencyInformation','upt_upsert_event_emergency_information','admin',
+   {event_id:event,emergency_number:' 112 ',first_aid_contact:' Crew ',security_contact:' Security ',assembly_point:' Entrance ',procedure:' Follow staff directions '},
+   {p_event:event,p_emergency_number:'112',p_first_aid_contact:'Crew',p_security_contact:'Security',p_assembly_point:'Entrance',p_procedure:'Follow staff directions'},
+   null,'emergency_save_unconfirmed','emergency_save_rejected','event_id'],
+ ]
+ for(const [command,target,role,fields,args,ack,unknown,rejected,ambiguousField] of cases){
+  const copyByLocale={
+   en:command==='updateEventEmergencyInformation'?/emergency/i:/shift handover/i,
+   nl:command==='updateEventEmergencyInformation'?/noodinformatie/i:/shiftoverdracht/i,
+   fr:command==='updateEventEmergencyInformation'?/urgence/i:/passation de service/i,
+   de:command==='updateEventEmergencyInformation'?/notfall/i:/schichtübergabe/i,
+  }
+  for(const [mode,status,locale] of [
+   ['saved',200,'en'],['rejected',422,'en'],['duplicate selection',422,'en'],['incomplete input',422,'en'],
+   ...Object.keys(copyByLocale).flatMap(locale=>[['wrong receipt',409,locale],['transport interruption',409,locale]]),
+  ]){
+   const invalid=mode==='duplicate selection'||mode==='incomplete input'
+   const writes=[]
+   globalThis.fetch=async (input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url)
+    assert.equal(url.origin,db.origin)
+    assert.equal(req.headers.get('authorization'),'Bearer '+token)
+    const name=url.pathname.split('/').at(-1)
+    if(url.pathname==='/auth/v1/user')return Response.json(user)
+    if(name==='upt_current_session_context')return Response.json([
+     {id:actor,role,effective_role:role,approved:true,account_blocked:false,is_owner:false},
+    ])
+    if(name==='upt_is_approved'||name==='upt_is_admin')return Response.json(true)
+    if(name==='upt_current_profile')return Response.json([{approved:true,account_blocked:false,role}])
+    if(name==='upt_current_effective_role')return Response.json(role)
+    assert.equal(name,target)
+    assert.equal(req.method,'POST')
+    writes.push(await req.json())
+    if(mode==='transport interruption')throw new TypeError('Fixture lost the database reply')
+    if(mode==='rejected')return Response.json({code:'23514'},{status:400})
+    return Response.json(mode==='wrong receipt'?{unknown:true}:ack)
+   }
+   const form=new FormData(),body=new FormData(),id=src+command
+   for(const [key,value] of Object.entries(fields))form.set(key,value)
+   if(mode==='duplicate selection')form.append(ambiguousField,actor)
+   if(mode==='incomplete input')form.delete(ambiguousField)
+   body.set('_id',id);body.set('_args',JSON.stringify(encode([form],body)))
+   const res=await app.request(new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+    headers:{Cookie:cookie+'; uptilldawn-language='+locale,Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin','X-UpTillDawn-Action-Hint':id},body}),{},env)
+   const result=await res.json(),label=target+' '+mode+' '+locale+' '+JSON.stringify(result)
+   assert.equal(res.status,status,label)
+   assert.equal(result.refresh===true,status===200,label)
+   assert.equal(result.redirect,undefined)
+   assert.equal(res.headers.get('cache-control'),'private, no-store')
+   assert.deepEqual(writes,invalid?[]:[args],label)
+   if(status!==200)assert.equal(result.code,status===409?unknown:invalid?'action_failed':rejected,label)
+   if(status===409)assert.match(result.error,copyByLocale[locale],label)
+  }
+ }
+})

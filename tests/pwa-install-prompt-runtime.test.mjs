@@ -170,3 +170,21 @@ test('install reminder recovers from malformed persisted dismissals and a restor
  assert.deepEqual(events,[pwa.PWA_INSTALL_PROMPT_EVENT])
  pwa.clearQueuedPwaInstallPrompt(true)
 })
+
+test('install detection uses the remaining browser signal when the other is unavailable',async t=>{
+ const {isInstalledPwa,queuePwaInstallPrompt,readPwaInstallPrompt}=await load('signal-fallback')
+ fixture(t)
+ const restricted=()=>{throw new DOMException('Signal unavailable','NotSupportedError')}
+ window.matchMedia=restricted
+ window.navigator={standalone:true}
+ assert.equal(isInstalledPwa(),true,'an installed iOS app stays installed if media queries cannot run')
+ Object.defineProperty(window,'navigator',{configurable:true,get:restricted})
+ window.matchMedia=()=>({matches:true})
+ assert.equal(isInstalledPwa(),true,'an installed display mode does not need navigator')
+ window.matchMedia=()=>({matches:false})
+ assert.equal(isInstalledPwa(),false,'an ordinary tab does not become an installed app')
+ window.matchMedia=restricted
+ assert.equal(isInstalledPwa(),false,'with no available signal, the optional install action remains usable')
+ queuePwaInstallPrompt()
+ assert.deepEqual(readPwaInstallPrompt(),{pending:true,dismissedAt:0})
+})

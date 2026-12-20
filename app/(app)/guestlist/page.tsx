@@ -114,9 +114,9 @@ export default async function GuestlistPage({
     settingsReads,
   ])
 
-  const verifiedEntries=entriesResult?.error?null:guestlistEntryList(entriesResult?.data,selected.id)
+  const verifiedEntries=entriesResult?.error===null?guestlistEntryList(entriesResult.data,selected.id):null
   const guestlistLoadError=verifiedEntries===null
-  const backstageLoadError=!!checklistResult?.error||!Array.isArray(checklistResult?.data)||
+  const backstageLoadError=checklistResult?.error!==null||!Array.isArray(checklistResult?.data)||
     checklistResult.data.some(row=>!row||row.event_id!==selected.id)
   const entries=verifiedEntries??[]
   const checklist=(backstageLoadError?[]:checklistResult!.data) as ArtistChecklistRow[]
@@ -132,8 +132,9 @@ export default async function GuestlistPage({
   let settingsLoadError=false
   if(settings){
     const [workplaceResult,settingsResult]=settings
-    settingsLoadError=!!workplaceResult?.error||!Array.isArray(workplaceResult?.data)||!settingsResult||!!settingsResult.error
-    workplaces=Array.isArray(workplaceResult?.data)?workplaceResult.data:[]
+    const workplaceReady=workplaceResult?.error===null&&Array.isArray(workplaceResult.data)
+    settingsLoadError=!workplaceReady||settingsResult?.error!==null
+    workplaces=workplaceReady?workplaceResult.data:[]
     workplaceContextName=params.workplace?workplaces.find(workplace=>workplace.id===params.workplace)?.name||null:null
     backstageWorkplaceId=settingsLoadError?'':settingsResult?.data?.backstage_workplace_id||''
   }

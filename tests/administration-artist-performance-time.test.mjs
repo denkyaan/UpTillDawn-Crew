@@ -70,3 +70,20 @@ test('booking notes require single text values and cap each normalized note inde
  form.append('internal_notes','Another note')
  assert.equal(notes(form),null)
 })
+
+test('Original booking draft preserves database precision and refuses offset conversion outside the supported calendar',()=>{
+ for(const [value,current] of [
+  ['2030-07-12T21:30:01.123456+02:00','2030-07-12T19:30:01.123456Z'],
+  ['2030-07-12T21:30:01.0012+02:00','2030-07-12T19:30:01.0012Z'],
+  ['2030-07-12T21:30:01.12+02:00','2030-07-12T19:30:01.120Z'],
+ ]){
+  assert.equal(time(value),current)
+  const form=new FormData()
+  for(const [key,field] of Object.entries({agency_contact_id:'',performance_at:value,fee_amount:'0',booking_revision:'2026-03-01T10:00:00.123456Z'}))form.set(key,field)
+  assert.equal(draft(form)?.values.performance_at,current)
+  assert.deepEqual(followUp(current.slice(0,16),current,Date.parse('2030-01-01T00:00:00Z'),false),{})
+ }
+ for(const value of ['0000-01-01T13:00Z','0001-01-01T00:15+01:00','9999-12-31T23:45-01:00','2030-02-29T21:30Z']){
+  assert.equal(time(value),undefined,value)
+ }
+})

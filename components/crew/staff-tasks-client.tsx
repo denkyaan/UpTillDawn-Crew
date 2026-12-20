@@ -3,6 +3,7 @@
 import {materialFieldCopy} from '@/lib/workplace-material-field-copy'
 import {StaffStatusWriteForm} from './staff-material-write-form'
 import {ConfirmedWriteForm} from './task-create-form'
+import {staffTaskReadRows,staffTaskShiftScope} from '@/lib/crew/staff-task-observation'
 import {readChecklistItemPages} from "@/lib/crew/checklist-item-pages"
 import {validOperationalChecklistItems} from "@/lib/crew/checklist-read-shapes"
 import {checklistCompletionMessages} from '@/lib/crew/checklist-completion-result'
@@ -133,27 +134,25 @@ export function StaffTasksClient({userId,context}:{userId:string;context?:TaskCo
      db.from("event_members").select("event_id").eq("user_id",userId).abortSignal(signal),
      db.from("shifts").select("event_id,workplace_id,scheduled_start,scheduled_end").eq("user_id",userId).neq("status","cancelled").abortSignal(signal),
     ],2)
-    if(events.error||memberships.error||shifts.error)throw Error("Work shift authorization unavailable")
     const now=Date.now()
-    const ids=new Set((events.data??[]).filter(row=>Date.parse(row.end_at)>=now).map(row=>row.id))
-    const assignedOpen=new Set((memberships.data??[]).filter(row=>ids.has(row.event_id)).map(row=>row.event_id))
-    const open=assignedOpen.size>0
-    const current=(shifts.data??[]).filter(row=>assignedOpen.has(row.event_id)&&Date.parse(row.scheduled_start)<=now&&Date.parse(row.scheduled_end)>=now)
+    const scope=staffTaskShiftScope(events,memberships,shifts,now)
+    if(!scope)throw Error("Work shift authorization unavailable")
+    const {open,eventIds}=scope
     if(!alive)return
-    setHasOpenAssigned(open);setActive(current.length>0)
-    if(!open||!current.length){
+    setHasOpenAssigned(open);setActive(eventIds.size>0)
+    if(!open||!eventIds.size){
      setAssignments([]);setChecklists([]);setActiveTaskKey(null)
      setLoading(false);setError(false);return
     }
-    const eventIds=new Set(current.map(row=>row.event_id))
     const [tasks,checks]=await boundedQueries([
      db.from("task_assignments").select("id,user_id,portal_scope,status,confirmed_at,tasks(id,title,description,event_id,workplace_id)").eq("user_id",userId).or("portal_scope.is.null,portal_scope.eq.event_operations").order("created_at").abortSignal(signal),
      db.from("operational_checklists").select("id,event_id,workplace_id,title,description,kind,status").in("event_id",[...eventIds]).order("created_at",{ascending:false}).abortSignal(signal),
     ],2)
-    if(tasks.error||checks.error)throw Error("Staff task read unavailable")
-    const ownTasks=(tasks.data??[]).filter(row=>row.user_id===userId&&
+    const taskRows=staffTaskReadRows(tasks),checklistRows=staffTaskReadRows(checks)
+    if(!taskRows||!checklistRows)throw Error("Staff task read unavailable")
+    const ownTasks=taskRows.filter(row=>row.user_id===userId&&
      (row.portal_scope===null||row.portal_scope==="event_operations")&&row.tasks?.event_id&&eventIds.has(row.tasks.event_id)) as Task[]
-    const checkRows=(checks.data??[]).filter(row=>eventIds.has(row.event_id)) as Checklist[]
+    const checkRows=checklistRows.filter(row=>eventIds.has(row.event_id)) as Checklist[]
     if(!alive)return
     setAssignments(ownTasks);setChecklists(checkRows)
     setActiveTaskKey(taskKey)

@@ -2,11 +2,15 @@
 export function bookingPerformanceTime(raw:string):string|null|undefined{
  const value=raw.trim()
  if(!value)return null
- const match=/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value)
- if(!match)return undefined
+ const match=/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.(\d{1,6}))?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value)
+ if(!match||match[1].startsWith('0000-'))return undefined
  const calendar=new Date(match[1]+'T00:00:00Z'),instant=new Date(value)
  if(!Number.isFinite(calendar.getTime())||calendar.toISOString().slice(0,10)!==match[1]||!Number.isFinite(instant.getTime()))return undefined
- return instant.toISOString()
+ if(instant.getUTCFullYear()<1||instant.getUTCFullYear()>9999)return undefined
+ const iso=instant.toISOString()
+ // ISO conversion sets UTC and whole milliseconds. Keep any additional
+ // fractional digits from the exact booking value when an unchanged draft saves.
+ return match[2]?.length>3?iso.slice(0,-1)+match[2].slice(3)+'Z':iso
 }
 
 /** An optional fee must be a decimal amount in whole cents, not a number syntax. */

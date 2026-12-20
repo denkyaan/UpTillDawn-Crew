@@ -50,8 +50,9 @@ test("Main: staff Events preserves availability, cancellation reason, emergency,
 })
 
 test("Main: staff Tasks preserves shift gate, task confirms, checklist photos and equipment settlements",()=>{
- assert.match(staffTasks,/const current=\(shifts\.data\?\?\[\]\)\.filter/)
- assert.match(staffTasks,/setActive\(current\.length>0\)/)
+ assert.match(staffTasks,/const scope=staffTaskShiftScope\(events,memberships,shifts,now\)\s+if\(!scope\)throw/)
+ assert.match(staffTasks,/setActive\(eventIds\.size>0\)/)
+ assert.match(staffTasks,/if\(!open\|\|!eventIds\.size\)\{[^}]+return/)
  assert.match(staffTasks,/\.from\("task_assignments"\)/)
  assert.match(staffTasks,/\.eq\("user_id",userId\)/)
  assert.match(staffTasks,/TaskControls id=\{row\.id\} userId=\{userId\} confirmed=/)

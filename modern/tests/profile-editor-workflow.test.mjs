@@ -133,6 +133,8 @@ test('profile options preserve a confirmed preference and filter invalid rows in
  assert.ok(x.calls.every(c=>c.signal instanceof AbortSignal && !c.signal.aborted))
  x.state.replies[pc]={data:null,error:null}
  x.state.replies[oc]={data:[...Array(200).fill(null),option],error:null}
+ assert.deepEqual(await profile.ownWorkplacePreferences(sig),{preferred:null,options:[option]})
+ x.state.replies[oc]={data:Array(205).fill(null),error:null}
  await assert.rejects(profile.ownWorkplacePreferences(sig),{message:'workplace_preference_unavailable'})
  x.state.replies[oc]={data:[],error:null}
  assert.deepEqual(await profile.ownWorkplacePreferences(sig),{preferred:null,options:[]})
@@ -418,4 +420,26 @@ test('a saved active workplace remains selected even beyond the profile display 
  const choices=await loads()
  await profile.saveOwnProfile(uid,{...staff,preferredOptions:choices.options,preferredWorkplace:choices.preferred},null,true)
  assert.deepEqual(x.calls.find(call=>call.name===preference).args,{p_workplace:selected})
+})
+
+test('profile workplace limit counts selectable choices rather than duplicate, blank and invalid rows',async t=>{
+ const x=setup(t)
+ const signal=new AbortController().signal
+ const valid=Array.from({length:220},(_,i)=>({id:'cafe0000-0000-4000-8000-'+String(i+10).padStart(12,'0'),name:'Workplace '+i}))
+ const shadowed=valid.flatMap(option=>[null,{id:option.id,name:' '},option,{id:option.id.toUpperCase(),name:'duplicate'}])
+ const load=()=>profile.ownWorkplacePreferences(signal)
+ x.state.replies.upt_profile_workplace_options={data:shadowed,error:null}
+ for(const [preferred,expected] of [
+  [null,{preferred:null,options:valid.slice(0,200)}],
+  [valid[127].id,{preferred:valid[127].id,options:valid.slice(0,200)}],
+  [valid[219].id,{preferred:valid[219].id,options:[...valid.slice(0,199),valid[219]]}],
+  ['cafe0000-0000-4000-8000-000000000999',{preferred:null,options:valid.slice(0,200)}],
+ ]){
+  x.state.replies.upt_own_workplace_preference={data:preferred,error:null}
+  const actual=await load()
+  assert.equal(actual.preferred,expected.preferred)
+  assert.equal(actual.options.length,200)
+  assert.deepEqual(actual.options,expected.options)
+ }
+ assert.ok(x.calls.every(c=>c.signal instanceof AbortSignal))
 })

@@ -347,3 +347,38 @@ test('Original briefing keeps text and signed sibling media visible while a conf
   assert.ok(!fresh.html.includes(retry))
  })
 })
+
+test('Original briefing malformed list entries use the existing retry and cannot erase a healthy sibling',async()=>{
+ for(const [table,list,healthy,unknown] of [
+  ['briefings',[null],'Fixture personal instruction','Fixture general briefing'],
+  ['briefings',[{...documents.briefings.data[0],version:null}],'Fixture personal instruction','Fixture general briefing'],
+  ['briefings',[{...documents.briefings.data[0],body:{unavailable:true}}],'Fixture personal instruction','Fixture general briefing'],
+  ['personal_instructions',[[]],'Fixture general briefing','Fixture personal instruction'],
+  ['personal_instructions',[{...documents.personal_instructions.data[0],user_id:null}],'Fixture general briefing','Fixture personal instruction'],
+  ['personal_instructions',[{...documents.personal_instructions.data[0],title:null}],'Fixture general briefing','Fixture personal instruction'],
+ ]){
+  const result=await render({...documents,[table]:ok(list)},'en')
+  assert.match(result.html,/data-briefing-list-unavailable="true"/,table)
+  assert.ok(result.html.includes(healthy),table)
+  assert.ok(!result.html.includes(unknown),table)
+  assert.equal(result.reads.filter(([name])=>name==='work_attachments').length,1,table)
+ }
+ for(const [table,rows] of [['events',[null]],['event_members',[{event_id:''}]]]){
+  const result=await render({...documents,[table]:ok(rows)},'en')
+  assert.match(result.html,/data-briefing-list-unavailable="true"/,table)
+  assert.doesNotMatch(result.html,/Fixture general briefing|Fixture personal instruction/,table)
+  assert.equal(result.reads.filter(([name])=>name==='work_attachments').length,0,table)
+ }
+})
+
+test('Original briefing does not sign a partial list of malformed attachments or hide sibling media',async()=>{
+ const saved={id:'one-image',briefing_id:general,storage_path:'fixture/known.png',mime_type:'image/png'}
+ const bad={id:'bad-image',personal_instruction_id:personal,storage_path:null,mime_type:'image/png'}
+ for(const row of [null,bad,{...bad,storage_path:'fixture/path.png',mime_type:null}]){
+  const result=await render({...documents,work_attachments:(_columns,filters)=>
+   filters.some(([key])=>key==='briefing_id')?ok([saved]):ok([row])},'en')
+  assert.match(result.html,/data-briefing-attachment-list-unavailable/)
+  assert.match(result.html,/Fixture personal instruction/)
+  assert.deepEqual(result.signedPaths,[saved.storage_path])
+ }
+})

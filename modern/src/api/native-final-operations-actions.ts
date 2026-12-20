@@ -286,9 +286,9 @@ export async function finalOperationsActionResponse(
     break
    }
    case "createProposal":{
-    const event=uuid(fd.get("event")),title=str(fd,"title"),detail=String(fd.get("details")||"")
+    const event=uuid(checklistFormText(fd,"event")),title=(checklistFormText(fd,"title")??"").trim(),detail=checklistFormText(fd,"details")??""
     if(!title||title.length>180||detail.length>2000)throw Error("Invalid proposal")
-    const start=parseBrusselsRosterTime(str(fd,"start")),end=parseBrusselsRosterTime(str(fd,"end"))
+    const start=parseBrusselsRosterTime((checklistFormText(fd,"start")??"").trim()),end=parseBrusselsRosterTime((checklistFormText(fd,"end")??"").trim())
     if(end<=start)throw Error("Invalid shift time interval")
     await confirmRosterAction(()=>client.rpc("upt_admin_roster_create",{
      p_event:event,p_title:title,p_details:detail,p_start:start.toISOString(),p_end:end.toISOString()
@@ -296,10 +296,10 @@ export async function finalOperationsActionResponse(
     break
    }
    case "shiftAction":{
-    const id=uuid(fd.get("id")),action=str(fd,"action")
+    const id=uuid(checklistFormText(fd,"id")),action=(checklistFormText(fd,"action")??"").trim()
     if(!["target","apply"].includes(action))throw Error("Invalid shift change")
     if(action==="target"){
-     const shift=uuid(fd.get("shift"))
+     const shift=uuid(checklistFormText(fd,"shift"))
      await confirmRosterAction(()=>client.rpc("upt_admin_roster_target",{p_id:id,p_shift:shift}),"transition","Roster transition rejected",req.signal)
     }else{
      await confirmRosterAction(()=>client.rpc("upt_admin_roster_apply",{p_id:id}),"transition","Roster transition rejected",req.signal)
@@ -307,18 +307,21 @@ export async function finalOperationsActionResponse(
     break
    }
    case "planNewShift":{
-    const id=uuid(fd.get("id")),workplace=uuid(fd.get("workplace")),user=uuid(fd.get("staff"))
-    const role=str(fd,"role"),kind=str(fd,"kind")||"event"
+    const id=uuid(checklistFormText(fd,"id")),workplace=uuid(checklistFormText(fd,"workplace")),user=uuid(checklistFormText(fd,"staff"))
+    const role=(checklistFormText(fd,"role")??"").trim(),kind=(checklistFormText(fd,"kind")??"").trim()||"event"
     if(!role||role.length>200||!["event","setup","breakdown"].includes(kind))
      throw Error("Invalid shift")
+    const overlapValue=checklistFormText(fd,"overlap")
+    if(overlapValue!==null&&overlapValue!=="on"&&overlapValue!=="off")throw Error("Invalid overlap setting")
+    const overlap=overlapValue==="on"
     await confirmRosterAction(()=>client.rpc("upt_admin_roster_plan_new",{
      p_id:id,p_workplace:workplace,p_user:user,p_role_name:role,
-     p_shift_kind:kind,p_overlap_allowed:fd.get("overlap")==="on"
+     p_shift_kind:kind,p_overlap_allowed:overlap
     }),"transition","Roster preparation rejected",req.signal)
     break
    }
    case "changeStatus":{
-    const id=uuid(fd.get("id")),action=str(fd,"action"),note=str(fd,"note")
+    const id=uuid(checklistFormText(fd,"id")),action=(checklistFormText(fd,"action")??"").trim(),note=(checklistFormText(fd,"note")??"").trim()
     if(!["submit","approve","reject"].includes(action)||note.length>2000||
       action==="reject"&&!note)throw Error("Invalid roster status")
     if(action!=="submit"){

@@ -33,15 +33,22 @@ function readBriefingPage<T>(query:CancellableQuery<T>){
   .catch(()=>({data:null,error:{code:'briefing_read_unconfirmed'}}))
 }
 
+const readNonemptyText=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0
 function confirmedEventIds(result:{data:unknown;error:unknown},key:'event_id'|'id'):string[]|null{
  if(result.error!==null||!Array.isArray(result.data))return null
  const ids:string[]=[]
  for(const row of result.data){
   const id=row?.[key]
-  if(typeof id!=='string'||!id)return null
+  if(!readNonemptyText(id))return null
   ids.push(id)
  }
  return ids
+}
+
+function completeInstruction(row:Tables<'briefings'>|Tables<'personal_instructions'>){
+ return Boolean(row&&readNonemptyText(row.id)&&readNonemptyText(row.event_id)&&
+  typeof row.title==='string'&&typeof row.body==='string'&&Number.isSafeInteger(row.version)&&row.version>0&&
+  (row.workplace_id===null||readNonemptyText(row.workplace_id)))
 }
 
 export default async function Page({searchParams}:{searchParams?:Promise<{event?:string;workplace?:string;user?:string}>}){
@@ -81,15 +88,15 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   readBriefingPage(s.from('events').select('id').neq('status','archived').lte('start_at','now').gte('end_at','now').order('start_at')),
   readBriefingPage(s.from('shifts').select('event_id').eq('user_id',user.id).neq('status','cancelled').lte('scheduled_start','now').gte('scheduled_end','now').order('scheduled_start')),
  ])
- const windowReady=windowError===null&&Array.isArray(eventWindows)
- const membershipReady=membershipError===null&&Array.isArray(ownMemberships)
- const generalReady=briefError===null&&Array.isArray(briefs)
- const personalReady=personalError===null&&Array.isArray(personal)
+ const windowIds=confirmedEventIds({data:eventWindows,error:windowError},'id')
+ const membershipIds=confirmedEventIds({data:ownMemberships,error:membershipError},'event_id')
+ const generalReady=briefError===null&&Array.isArray(briefs)&&briefs.every(completeInstruction)
+ const personalReady=personalError===null&&Array.isArray(personal)&&personal.every(row=>completeInstruction(row)&&readNonemptyText(row.user_id))
  const generalAckReady=ackError===null&&Array.isArray(acks)&&acks.every(ack=>typeof ack?.briefing_id==='string'&&Number.isSafeInteger(ack.version))
  const personalAckReady=personalAckError===null&&Array.isArray(packs)&&packs.every(ack=>typeof ack?.instruction_id==='string'&&Number.isSafeInteger(ack.version))
- const audienceUnavailable=!windowReady||(!isAdmin&&!membershipReady)
+ const audienceUnavailable=windowIds===null||(!isAdmin&&membershipIds===null)
  const listUnavailable=audienceUnavailable||!generalReady||!personalReady
- const readableEventIds=new Set((windowReady?eventWindows:[]).map(event=>event.id)),assignedEventIds=new Set((membershipReady?ownMemberships:[]).map(row=>row.event_id))
+ const readableEventIds=new Set(windowIds??[]),assignedEventIds=new Set(membershipIds??[])
  const hasOpenAssignedEvent=[...assignedEventIds].some(id=>readableEventIds.has(id))
  const staffCanReadBriefing=(b:Tables<'briefings'>)=>assignedEventIds.has(b.event_id)&&readableEventIds.has(b.event_id)
  const staffCanReadInstruction=(i:Tables<'personal_instructions'>)=>i.user_id===user.id&&assignedEventIds.has(i.event_id)&&readableEventIds.has(i.event_id)
@@ -173,9 +180,11 @@ export default async function Page({searchParams}:{searchParams?:Promise<{event?
   try{
    const {data,error}=await withRequestDeadline(3200,signal=>s.from('work_attachments')
     .select('*').in(key,ids).order('created_at').abortSignal(signal))
-   if(error!==null||!Array.isArray(data))return null
+   if(error!==null||!Array.isArray(data)||data.some(row=>!row||!readNonemptyText(row[key])))return null
    const allowed=new Set(ids)
-   return data.filter(row=>allowed.has(row[key]??''))
+   const matching=data.filter(row=>allowed.has(row[key]??''))
+   if(matching.some(row=>!readNonemptyText(row.id)||!readNonemptyText(row.storage_path)||!readNonemptyText(row.mime_type)))return null
+   return matching
   }catch{return null}
  }
  const [generalAttachments,personalAttachments]=await Promise.all([

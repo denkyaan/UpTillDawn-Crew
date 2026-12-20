@@ -17,7 +17,7 @@ export function guestlistRequestedEvent(value:unknown){
 }
 
 function completeList<T>(result:Result,parse:(value:unknown)=>T|null):T[]|null{
- if(!result||result.error||!Array.isArray(result.data))return null
+ if(result?.error!==null||!Array.isArray(result.data))return null
  const items:T[]=[]
  for(const raw of result.data){
   const item=parse(raw)

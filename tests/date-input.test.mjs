@@ -75,3 +75,14 @@ test('server rendering is independent of the server time zone and retains the st
   assert.ok(output[0].includes('name="start" value="'+instant+'"'))
  }finally{if(original===undefined)delete process.env.TZ;else process.env.TZ=original}
 })
+
+test('Original shared event date entry never emits a year that the date field or stored calendar cannot represent',()=>{
+ for(const [iso,offset] of [
+  ['0000-04-03T10:00:00Z',0],['0001-01-01T00:15:00Z',60],
+  ['9999-12-31T23:45:00Z',-60],['+010000-01-01T02:00:00Z',0],
+ ])assert.equal(localDateInputValue(iso,offset),'',iso)
+ assert.equal(localDateInputValue('0001-01-01T01:15:00Z',60),'0001-01-01T00:15')
+ assert.equal(localDateInputValue('9999-12-31T22:45:00Z',-60),'9999-12-31T23:45')
+ assert.equal(enteredLocalDateIso('0000-04-03T10:00'),'')
+ assert.equal(repeatedLocalDateIso('2034-01-01T15:00','unavailable'), '')
+})

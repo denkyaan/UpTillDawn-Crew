@@ -1,5 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {registerHooks} from 'node:module'
+import ts from 'typescript'
+import {renderToStaticMarkup} from 'react-dom/server'
 import {guestlistRequestedEvent,observeGuestlistAssignments,observeGuestlistEvents,observeGuestlistShifts} from '../lib/events/guestlist-event-scope.ts'
 
 const id='41c1d478-d738-4648-8824-f9ccf21ca701', other='d4e22682-f91f-4d6e-85ea-677123ef9161'
@@ -41,4 +45,79 @@ test('guestlist data requires real calendar dates and orders shift endpoints at 
  assert.equal(observeGuestlistShifts(read([{...shift,scheduled_start:last,scheduled_end:first}])),null)
  assert.equal(observeGuestlistEvents(read([{...event,start_at:first,end_at:last}]))?.[0].start_at,first)
  assert.equal(observeGuestlistShifts(read([{...shift,scheduled_start:first,scheduled_end:first}]))?.[0].scheduled_start,first)
+})
+
+const pageFile=new URL('../app/(app)/guestlist/page.tsx',import.meta.url)
+const state='globalThis[Symbol.for("upt.original.guestlist-reads")]'
+const slot=Symbol.for('upt.original.guestlist-reads')
+const alias={
+ 'next/navigation':'export const redirect=()=>{throw Error("unexpected redirect")}',
+ '@/lib/actions/auth':'export const getCurrentUser=async()=>({id:"crew-fixture",isAdmin:true})',
+ '@/lib/actions/guestlist':'export const setBackstageWorkplace=async()=>{throw Error("read-only fixture")}',
+ '@/lib/supabase/crew-server':'export const createClient=async()=>'+state+'.db',
+ '@/lib/server-locale':'export const requestUiLocale=async()=>'+state+'.locale',
+ '@/components/admin/platform-ai-assistant':'export const PlatformAiAssistant=()=>null',
+ '@/components/crew/guestlist-create-form':'export const GuestlistCreateForm=({children})=>children',
+ '@/components/crew/guestlist-import-form':'export const GuestlistImportForm=()=>null',
+ '@/components/crew/guestlist-entrance-client':'export const GuestlistEntranceClient=props=>'+state+'.entryViews.push(props)&&null',
+ '@/components/crew/backstage-artist-checklist':'export const BackstageArtistChecklist=props=>'+state+'.checklistViews.push(props)&&null',
+}
+const hook=registerHooks({
+ resolve(specifier,context,next){
+  if(context.parentURL!==pageFile.href)return next(specifier,context)
+  if(Object.hasOwn(alias,specifier))return {url:'data:text/javascript,'+encodeURIComponent(alias[specifier]),shortCircuit:true}
+  if(specifier.startsWith('@/'))return next(new URL('../'+specifier.slice(2)+'.ts',import.meta.url).href,context)
+  return next(specifier,context)
+ },
+ load(url,context,next){
+  if(url!==pageFile.href)return next(url,context)
+  return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(pageFile,'utf8'),{compilerOptions:{
+   target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,inlineSourceMap:true,inlineSources:true,
+  }}).outputText}
+ },
+})
+const {default:GuestlistPage}=await import(pageFile.href).finally(()=>hook.deregister())
+
+test('Original guestlist verifies event, entries, backstage checklist and settings independently before rendering each tool',async()=>{
+ const workplace='d4e22682-f91f-4d6e-85ea-677123ef9162'
+ const good={
+  events:read([event]),
+  event_guestlist_entries:read([{id:other,event_id:id,name:'Fixture artist',entry_type:'artist',spots_total:2,spots_checked_in:1,
+   notes:null,source:'manual',source_document_name:null,last_checked_in_at:null,arrival_notified_at:null}]),
+  artist_backstage_checklists:read([{guestlist_entry_id:other,event_id:id,drinks:'Water',drinks_ready:false,artist_received:false}]),
+  workplaces:read([{id:workplace,name:'Fixture backstage'}]),event_guestlist_settings:read({backstage_workplace_id:workplace}),
+ }
+ for(const locale of ['nl','en','fr','de'])for(const [table,section] of [
+  ['events','event'],['event_guestlist_entries','entries'],['artist_backstage_checklists','backstage'],
+  ['workplaces','settings'],['event_guestlist_settings','settings'],
+ ])for(const falseError of [false,undefined]){
+  const context={entryViews:[],checklistViews:[],locale}
+  const examined=[]
+  context.db={from(name){
+   assert.ok(Object.hasOwn(good,name))
+   examined.push(name)
+   const result=name===table?{data:good[name].data,error:falseError}:good[name]
+   const q={select:()=>q,neq:()=>q,order:()=>q,eq:()=>q,
+    abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+    async maybeSingle(){return result},
+    then(resolve,reject){return Promise.resolve(result).then(resolve,reject)},
+   }
+   return q
+  }}
+  globalThis[slot]=context
+  try{
+   const html=renderToStaticMarkup(await GuestlistPage({searchParams:Promise.resolve({event:id,workplace})}))
+   if(section==='event'){
+    assert.match(html,/data-guestlist-event-unavailable/)
+    assert.deepEqual(examined,['events'])
+   }else{
+    assert.match(html,new RegExp('data-guestlist-read-retry="'+section+'"'))
+    assert.equal(context.entryViews.length,section==='entries'?0:1)
+    assert.equal(context.checklistViews.length,section==='entries'||section==='backstage'?0:1)
+    assert.equal(html.includes('BACKSTAGE INSTELLEN'),section!=='settings')
+    if(section==='settings'&&table==='workplaces')assert.doesNotMatch(html,/Werkplekmodule: Fixture backstage/)
+   }
+   assert.match(html,/href=""/)
+  }finally{delete globalThis[slot]}
+ }
 })
