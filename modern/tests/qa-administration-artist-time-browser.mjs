@@ -68,7 +68,7 @@ try {
     if(table==='admin_artist_bookings')return {
      select:()=>({eq:(name,id)=>{
       assert.equal(name,'id');assert.equal(id,booking)
-      const q={abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},maybeSingle:async()=>({data:bookingRow,error:null})}
+      const q={retry(value){assert.equal(value,false);return q},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},maybeSingle:async()=>({data:bookingRow,error:null})}
       return q
      }}),
      update:row=>{

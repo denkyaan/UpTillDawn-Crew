@@ -31,7 +31,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
  const [{POST},{nativeGuestlistImport}]=await Promise.all([import(next.href),import(worker.href)]).finally(()=>hooks.deregister())
  const fileName='guestlist-test.xlsx',writes=[]
  let validated=false,approved=true,expectedFileName=fileName,expectedMime=mime
- let receipt={inserted:1,duplicates:0,supplemented:0},dbFailure=null,accessFailure=false
+ let receipt={inserted:1,duplicates:0,supplemented:0},dbFailure=null,accessFailure=false,receiptError=null
  globalThis.__guestlistSpreadsheetScan=async file=>{assert.equal(file.name,expectedFileName);assert.equal(file.type,expectedMime);validated=true}
  globalThis.__guestlistSpreadsheetDb={
   auth:{getUser:async()=>({data:{user:{id:event}}})},
@@ -43,7 +43,7 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
    writes.push(input)
    if(dbFailure==='transport')throw Error('private fixture write error')
    if(dbFailure)return {data:null,error:{code:dbFailure,message:'private fixture database error'}}
-   return {data:receipt}
+   return {data:receipt,error:receiptError}
   },
  }
  const workbook=new ExcelJS.Workbook()
@@ -51,10 +51,12 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
  worksheet.addRow(['Naam','Type','Plaatsen','Notitie'])
  worksheet.addRow(['Fictieve gast','gast',2,'Geen echte gastgegevens'])
  const bytes=await workbook.xlsx.writeBuffer()
- const request=(content=bytes,signal)=>{
+ const request=(content=bytes,signal,duplicate)=>{
   const body=new FormData()
   body.set('event_id',event)
   body.set('file',new File([content],expectedFileName,{type:expectedMime}))
+  if(duplicate==='event_id')body.append('event_id','22222222-2222-4222-8222-222222222222')
+  if(duplicate==='file')body.append('file',body.get('file'))
   return new Request(origin+'/api/guestlist/import',{method:'POST',headers:{origin},body,signal})
  }
  try{
@@ -170,6 +172,23 @@ test('signed Guestlist import reads ordinary XLSX and quoted CSV without moving 
    assert.deepEqual(writes.at(-1),{p_event:event,p_source_document:expectedFileName,p_entries:[
     {name:'DJ Mira',type:'artist',spots:'1',notes:'',drinks:'',hospitality_notes:''},
    ]},label)
+   for(const duplicate of ['event_id','file']){
+    validated=false
+    const before=writes.length
+    const response=await submit(request('Naam;Plaatsen\nFictieve gast;2',undefined,duplicate))
+    assert.equal(response.status,400,label)
+    assert.equal(validated,false,label)
+    assert.equal(writes.length,before,label)
+   }
+   for(const invalidError of [undefined,false,0,'']){
+    receiptError=invalidError
+    const before=writes.length
+    const response=await submit(request('Naam;Plaatsen\nFictieve gast;2'))
+    assert.equal(response.status,502,label)
+    assert.match((await response.json()).error,/niet bevestigd/i)
+    assert.equal(writes.length,before+1,label)
+   }
+   receiptError=null
    for(const malformedReceipt of [null,{}, {inserted:1}, {inserted:'1',duplicates:0,supplemented:0},
     {inserted:0,duplicates:0,supplemented:0}, {inserted:1,duplicates:0,supplemented:1}]){
     receipt=malformedReceipt;validated=false

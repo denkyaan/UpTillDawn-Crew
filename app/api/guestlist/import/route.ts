@@ -214,7 +214,7 @@ export async function POST(request:Request){
   }
   const eventId=uuid.safeParse(form.get('event_id'))
   const file=form.get('file')
-  if(!eventId.success||!(file instanceof File)){
+  if(!eventId.success||!(file instanceof File)||form.getAll('event_id').length!==1||form.getAll('file').length!==1){
     return reply({error:'Evenement en bestand zijn verplicht.'},400)
   }
 

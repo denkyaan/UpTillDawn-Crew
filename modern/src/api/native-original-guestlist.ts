@@ -236,7 +236,7 @@ export async function nativeGuestlistImport(db:Pick<SupabaseClient,"rpc">,userId
    :reply({error:"Ongeldig importbestand."},400)
  }
  const eventId=form.get("event_id"),file=form.get("file")
- if(typeof eventId!=="string"||!uuid.test(eventId)||!(file instanceof File))
+ if(typeof eventId!=="string"||!uuid.test(eventId)||!(file instanceof File)||form.getAll("event_id").length!==1||form.getAll("file").length!==1)
   return reply({error:"Evenement en bestand zijn verplicht."},400)
  try{
   if(["image/jpeg","image/png","image/webp","application/pdf","text/plain","text/csv",

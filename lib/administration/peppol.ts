@@ -11,6 +11,16 @@ export const peppolRowLimit=1000
 export function completePeppolRows<T>(result:{data:T[]|null;count:number|null;error:unknown}):result is {data:T[];count:number;error:null}{
  return !result.error&&Array.isArray(result.data)&&result.count===result.data.length&&result.data.length<=peppolRowLimit
 }
+/** PostgREST text columns may be null, but a malformed response must not
+ * turn lists, numbers or objects into printable names or tax identifiers. */
+export function confirmedPeppolPartyFields(row:unknown,keys:readonly string[]):boolean{
+ if(row===null)return true
+ if(!row||typeof row!=='object'||Array.isArray(row))return false
+ return keys.every(key=>{
+  const value=(row as Record<string,unknown>)[key]
+  return value===undefined||value===null||typeof value==='string'
+ })
+}
 export type PeppolIssue={path:string;code:'required'|'invalid'|'mismatch'|'unsupported'|'approval'|'rounding'|'mixed_outside'}
 export const peppolVatCategories=['S','Z','E','AE','K','G','O'] as const
 const safeText=(value:unknown,max=500)=>typeof value==='string'&&value.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(value)

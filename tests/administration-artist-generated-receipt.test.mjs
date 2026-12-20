@@ -61,7 +61,9 @@ test('generated original confirms exact create before routing within Admin, Admi
    if(fields.performance_at)assert.deepEqual([saved.performance_at,saved.fee_amount],['2030-12-05T19:30:00.000Z',125.5])
    return error.message==='REDIRECT:'+target(saved.id)
   })
-  assert.equal(f.signals.length,1);assert.ok(f.signals[0] instanceof AbortSignal)
+  assert.equal(f.signals.length,fields.agency_contact_id?3:2)
+  assert.ok(f.signals.every(signal=>signal instanceof AbortSignal))
+  assert.equal(new Set(f.signals).size,f.signals.length,'each bounded attempt has its own signal')
   assert.equal(f.refresh.length,4)
  }
 })

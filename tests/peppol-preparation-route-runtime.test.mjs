@@ -135,3 +135,20 @@ for(const runtime of ['Next','Main']){
   }
  })
 }
+
+test('both Peppol runtimes stop instead of turning malformed party fields into invoice XML',async()=>{
+ for(const runtime of ['Next','Main'])for(const [table,sample] of [
+  ['admin_billing_profile',{...seed.admin_billing_profile[0],name:{display:'Seller'}}],
+  ['admin_counterparties',{...invoice.buyer,street_address:['Wrong street']}],
+  ['admin_counterparties',{...invoice.buyer,postal_code:1000}],
+  ['admin_counterparties',[]],
+ ]){
+  for(const download of [false,true]){
+   const {r}=await invoke(runtime,{download,records:{[table]:[sample]}})
+   assert.equal(r.status,503)
+   assert.equal(r.headers.get('content-disposition'),null)
+   assert.equal(r.headers.get('cache-control'),'private, no-store')
+   assert.equal((await r.json()).error,'unavailable')
+  }
+ }
+})

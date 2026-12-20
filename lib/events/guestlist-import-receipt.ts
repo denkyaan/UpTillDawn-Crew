@@ -31,9 +31,9 @@ export async function confirmGuestlistImport(write:()=>ImportRequest,count:numbe
    const once=request.retry?.(false)??request
    return once.abortSignal?.(deadline)??once
   },signal)
-  if(result?.error){
-   const error=result.error
-   if(typeof error==='object'&&'code' in error&&
+  if(result?.error!==null){
+   const error=result?.error
+   if(error&&typeof error==='object'&&!Array.isArray(error)&&'code' in error&&
     (error.code==='P0001'||error.code==='42501'||error.code==='23514'))return {kind:'rejected'} as const
    return {kind:'unknown'} as const
   }

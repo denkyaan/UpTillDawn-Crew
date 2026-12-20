@@ -1,5 +1,5 @@
 import {confirmInventoryPurchase,type InventoryPurchaseQuery} from "../../../lib/administration/inventory-purchase-receipt.ts"
-import {withRequestDeadline} from "../../../lib/request-deadline.ts"
+import {requestQueryOnce,withRequestDeadline} from "../../../lib/request-deadline.ts"
 import {confirmBillingProfile,readBillingRevision} from "../../../lib/administration/billing-profile-receipt.ts"
 import {confirmPlatformInsert,confirmPlatformRow,PlatformOperationFailure,platformOperationFailure} from "../../../lib/administration/platform-operation-receipts.ts"
 import {billingWorkspacePath,financeWorkspacePath,wantsAdminFinance} from "../../../lib/administration/finance-workspace.ts"
@@ -124,7 +124,7 @@ export async function finalAdminDetailsResponse(
     if(!["email_sent","reply_received","follow_up"].includes(kind)||details.length<3||details.length>1500)
      throw Error("Invalid communication")
     const bookingQuery=client.from("admin_artist_bookings").select("id,event_id,status,follow_up_at").eq("id",booking)
-    const {data,error}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).abortSignal(signal).maybeSingle())
+    const {data,error}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).maybeSingle(),req.signal)
     if(error||data?.id!==booking||adminEvent&&data.event_id!==adminEvent)throw Error("Booking not found")
     await confirmPlatformInsert((noteId,signal)=>client.from("admin_artist_booking_communications").insert({
      id:noteId,booking_id:booking,kind,details
@@ -155,11 +155,12 @@ export async function finalAdminDetailsResponse(
      (agencyInput!==null&&agencyInput!==""&&!agency)||
      (fee!==null&&(!Number.isFinite(fee)||fee<0||fee>999999999))||
      date===undefined)throw Error("Invalid booking")
-    const {data:exists,error:e}=await client.from("events").select("id").eq("id",event).maybeSingle()
+    const {data:exists,error:e}=await withRequestDeadline(3500,signal=>requestQueryOnce<{data:{id:string}|null;error:unknown}>(
+     client.from("events").select("id").eq("id",event).maybeSingle(),signal),req.signal)
     if(e||exists?.id!==event)throw Error("Event not found")
     if(agency){
-     const {data,error:agencyError}=await client.from("admin_counterparties").select("id,kind")
-      .eq("id",agency).maybeSingle()
+     const {data,error:agencyError}=await withRequestDeadline(3500,signal=>requestQueryOnce<{data:{id:string;kind:string}|null;error:unknown}>(
+      client.from("admin_counterparties").select("id,kind").eq("id",agency).maybeSingle(),signal),req.signal)
      if(agencyError||data?.id!==agency||!["supplier","both"].includes(data.kind))throw Error("Agency not found")
     }
     const booking=await confirmPlatformInsert((rowId,signal)=>client.from("admin_artist_bookings").insert({
@@ -182,7 +183,7 @@ export async function finalAdminDetailsResponse(
     if(edit===undefined)throw Error("Invalid booking details")
     const bookingQuery=client.from("admin_artist_bookings")
      .select("id,event_id,status,internal_notes,agency_contact_id,performance_at,fee_amount,updated_at,follow_up_at").eq("id",booking)
-    const {data:old,error}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).abortSignal(signal).maybeSingle())
+    const {data:old,error}=await withRequestDeadline(3500,signal=>(adminEvent?bookingQuery.eq("event_id",adminEvent):bookingQuery).retry(false).abortSignal(signal).maybeSingle(),req.signal)
     if(error||old?.id!==booking||adminEvent&&old.event_id!==adminEvent)throw Error("Booking not found")
     const transitions:Record<string,string[]>={enquiry:["enquiry","negotiating","cancelled"],
      negotiating:["negotiating","confirmed","cancelled"],confirmed:["confirmed","cancelled"],cancelled:["cancelled"]}
@@ -197,9 +198,9 @@ export async function finalAdminDetailsResponse(
     const confirming=status==="confirmed"&&old.status!=="confirmed"
     if(confirming&&(!details.agency_contact_id||!details.performance_at||details.fee_amount===null||!old.updated_at))throw Error("Incomplete booking")
     if(details.agency_contact_id&&(confirming||edit&&details.agency_contact_id!==old.agency_contact_id)){
-     const {data:agency,error:agencyError}=await client.from("admin_counterparties")
-      .select("id,email,kind").eq("id",details.agency_contact_id).maybeSingle()
-     if(agencyError||agency?.id!==details.agency_contact_id||
+     const {data:agency,error:agencyError}=await withRequestDeadline(3500,signal=>requestQueryOnce<{data:{id:string;email:string|null;kind:string}|null;error:unknown}>(
+      client.from("admin_counterparties").select("id,email,kind").eq("id",details.agency_contact_id).maybeSingle(),signal),req.signal)
+     if(agencyError||!agency||agency.id!==details.agency_contact_id||
       !["supplier","both"].includes(agency.kind)||
       confirming&&(!agency.email||!emailValid(agency.email)))throw Error("Valid agency required")
     }

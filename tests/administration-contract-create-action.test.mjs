@@ -6,6 +6,7 @@ import ts from 'typescript'
 import * as workspace from '../lib/events/event-artist-workspace.ts'
 import * as receipts from '../lib/administration/platform-operation-receipts.ts'
 import * as performance from '../lib/administration/booking-performance-time.ts'
+import * as deadlines from '../lib/request-deadline.ts'
 
 const source=readFileSync(new URL('../app/(app)/portals/administration/modules/artists/new/page.tsx',import.meta.url),'utf8')
 const js=ts.transpileModule(source+'\nexport {createBooking}\n',{compilerOptions:{
@@ -18,7 +19,7 @@ const BOOKING='4c234567-1234-4321-8123-123456789abc'
 const BASE='/portals/administration/modules/artists'
 class Navigation extends Error{constructor(path){super(path);this.path=path}}
 function fixture({user={},event,agency,booking}={}){
- const reads=[],writes=[],invalidations=[]
+ const reads=[],writes=[],invalidations=[],signals=[]
  const results={
   events:event??{data:{id:EVENT}},
   admin_counterparties:agency??{data:{id:AGENCY,kind:'supplier'}},
@@ -31,13 +32,14 @@ function fixture({user={},event,agency,booking}={}){
    eq(field,id){assert.equal(field,'id');reads.push([table,q.fields,id]);return q},
    async maybeSingle(){return table==='admin_artist_bookings'?booking??{data:{id:writes.at(-1)?.id},error:null}:results[table]},
    retry(enabled){assert.equal(enabled,false);return q},
-   abortSignal(signal){assert.ok(signal instanceof AbortSignal);return q},
+   abortSignal(signal){assert.ok(signal instanceof AbortSignal);signals.push([table,signal]);return q},
    insert(row){assert.equal(table,'admin_artist_bookings');writes.push(JSON.parse(JSON.stringify(row)));return q},
   }
   return q
  }}
  const exports={}
  runInNewContext(js,{exports,require(name){
+  if(name==='@/lib/request-deadline')return deadlines
   if(name==='@/lib/events/event-artist-workspace')return workspace
   if(name==='@/lib/administration/booking-performance-time')return performance
   if(name==='@/lib/administration/platform-operation-receipts')return receipts
@@ -53,7 +55,7 @@ function fixture({user={},event,agency,booking}={}){
   const form=new FormData()
   for(const [name,value] of Object.entries({artist_name:' Fixture DJ ',event_id:EVENT,contract_context:'1',...fields}))form.set(name,value)
   return exports.createBooking(form)
- },reads,writes,invalidations}
+ },reads,writes,invalidations,signals}
 }
 const failure={error:{message:'unavailable'}}
 test('contract draft saves once with optional fields absent and opens the agreement in Administration',async()=>{
@@ -122,3 +124,25 @@ for(const receipt of [{data:{id:BOOKING},error:null},{data:null,error:null},fail
   assert.equal(x.invalidations.length,0)
  })
 }
+
+for(const table of ['events','admin_counterparties'])test('original booking does not create an agreement after a stalled '+table+' read',async t=>{
+ const response=Promise.withResolvers()
+ const x=fixture(table==='events'?{event:response.promise}:{agency:response.promise})
+ t.mock.timers.enable({apis:['setTimeout']})
+ const result=assert.rejects(x.run({agency_contact_id:AGENCY}),error=>error.name==='TimeoutError')
+ try{
+  await new Promise(resolve=>setImmediate(resolve))
+  const [last,signal]=x.signals.at(-1)
+  assert.equal(last,table)
+  assert.equal(signal.aborted,false)
+  t.mock.timers.tick(3500)
+  await result
+  assert.equal(signal.aborted,true)
+ }finally{
+  response.resolve({data:table==='events'?{id:EVENT}:{id:AGENCY,kind:'supplier'},error:null})
+  await result
+  t.mock.timers.reset()
+ }
+ assert.deepEqual(x.writes,[])
+ assert.deepEqual(x.invalidations,[])
+})

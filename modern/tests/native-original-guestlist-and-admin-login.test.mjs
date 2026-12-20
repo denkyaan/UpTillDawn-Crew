@@ -274,3 +274,53 @@ test('Main cancels interrupted login and account forms without signing in or pub
  assert.equal(authRequests,0)
  assert.equal(configRequests,0)
 })
+
+test('guestlist import refuses ambiguous event or document selection before writing',async()=>{
+ for(const key of ['event_id','file']){
+  const file=new File(['Naam;Spots\nDJ Test;2\n'],'guests.csv',{type:'text/csv'})
+  const f=db(),body=form(file)
+  body.append(key,key==='file'?file:'22222222-2222-4222-8222-222222222222')
+  const response=await nativeGuestlistImport(f,event,request('/api/guestlist/import',body))
+  assert.equal(response.status,400)
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+ }
+})
+
+test('guestlist import does not tell staff to move on after malformed confirmation',async()=>{
+ for(const [error,expected] of [[null,200],[undefined,502],[false,502],['',502],[0,502],[{code:'42501'},400],[{code:'503'},502]]){
+  const f=db(),records=[]
+  const result=await nativeGuestlistImport({rpc(name,args){
+   if(name!=='upt_guestlist_import')return f.rpc(name,args)
+   records.push(args.p_event)
+   return Promise.resolve({error,data:{inserted:1,duplicates:0,supplemented:0}})
+  }},event,request('/api/guestlist/import',form(new File(['Naam;Spots\nDJ Test;2\n'],'guests.csv',{type:'text/csv'}))))
+  assert.equal(result.status,expected)
+  const reply=await result.json()
+  if(expected===502)assert.match(reply.error,/niet bevestigd/)
+  assert.deepEqual(records,[event])
+ }
+})
+
+test('guest spreadsheet imports only its first worksheet and keeps escaped display text',async()=>{
+ const workbook=buildXlsx([
+  {name:'Selected list',rows:[['Naam','Plaatsen','Notitie'],['Tom & Ana <Live>','3','Say "yes" & check']]},
+  {name:'Not selected',rows:[['Naam','Plaatsen'],['Unrelated guest','1']]},
+ ])
+ const rows=await nativeGuestlistXlsx(new File([workbook],'guests.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))
+ assert.deepEqual(rows,[{name:'Tom & Ana <Live>',type:'guest',spots:'3',notes:'Say "yes" & check',drinks:'',hospitality_notes:''}])
+})
+
+test('guest spreadsheet rejects invalid and oversized imports without submitting any partial batch',async()=>{
+ const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+ const records=Array.from({length:1001},(_,i)=>['Guest '+i,'1'])
+ for(const [contents,error] of [
+  ['not an Excel document',/bestandstype/],
+  [buildXlsx([{name:'Guestlist',rows:[['Naam','Plaatsen'],...records]}]),/Maximaal 1000/],
+ ]){
+  const f=db()
+  const response=await nativeGuestlistImport(f,event,request('/api/guestlist/import',form(new File([contents],'guests.xlsx',{type:mime}))))
+  assert.equal(response.status,400)
+  assert.match((await response.json()).error,error)
+  assert.deepEqual(f.calls.map(x=>x.name),['upt_is_approved','upt_is_admin'])
+ }
+})

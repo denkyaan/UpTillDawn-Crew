@@ -1,5 +1,6 @@
 // Generated from app/(app)/portals/administration/modules/artists/new/page.tsx by modern/scripts/generate-original-actions.mjs. Do not edit.
 import "server-only"
+import { withRequestDeadline } from "@/lib/request-deadline";
 import { administrationPageAccess } from "@/lib/administration/page-access";
 import { adminArtistRegisterPath, adminContractRegisterPath, eventArtistFormEvent, eventArtistId, eventArtistWorkspacePath, wantsAdminArtistRegister } from "@/lib/events/event-artist-workspace";
 import { confirmPlatformInsert, PlatformOperationFailure } from "@/lib/administration/platform-operation-receipts";
@@ -39,11 +40,11 @@ export async function createBooking(form: FormData) {
     const performanceDate = bookingPerformanceTime(performance);
     if (!artist_name || artist_name.length > 180 || rider_notes.length > 5000 || internal_notes.length > 5000 || (agencyInput !== null && agencyInput !== "" && !agency_contact_id) || fee_amount !== null && (!Number.isFinite(fee_amount) || fee_amount < 0 || fee_amount > 999999999) || performanceDate === undefined)
         throw new Error("Invalid booking details");
-    const { data: event, error: eventError } = await db.from("events").select("id").eq("id", event_id).maybeSingle();
+    const { data: event, error: eventError } = await withRequestDeadline(3500, signal => db.from("events").select("id").eq("id", event_id).retry(false).abortSignal(signal).maybeSingle());
     if (eventError || event?.id !== event_id)
         throw new Error("Event unavailable");
     if (agency_contact_id) {
-        const { data: agency, error: agencyError } = await db.from("admin_counterparties").select("id,kind").eq("id", agency_contact_id).maybeSingle();
+        const { data: agency, error: agencyError } = await withRequestDeadline(3500, signal => db.from("admin_counterparties").select("id,kind").eq("id", agency_contact_id).retry(false).abortSignal(signal).maybeSingle());
         if (agencyError || agency?.id !== agency_contact_id || !["supplier", "both"].includes(agency.kind))
             throw new Error("Agency unavailable");
     }

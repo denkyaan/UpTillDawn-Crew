@@ -73,3 +73,48 @@ for(const scenario of ['supplier','both','blank','customer','missing','read fail
   ])
  })
 }
+
+for(const table of ['events','admin_counterparties'])for(const cancel of [false,true]){
+ test('booking never writes after '+table+(cancel?' cancellation':' timeout'),async t=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers()
+  const controller=new AbortController(),methods=[]
+  let signal,result
+  const rest=new PostgrestClient('http://127.0.0.1:18499/rest/v1',{retry:false,fetch:async(url,request)=>{
+   const current=new URL(url).pathname.split('/').at(-1)
+   methods.push([current,request.method])
+   if(current===table){
+    signal=request.signal
+    entered.resolve()
+    await release.promise
+   }
+   assert.equal(request.method,'GET','leaving or timing out must not book the artist')
+   return Response.json([current==='events'?{id:event}:{id:agency,kind:'supplier'}])
+  }})
+  const db={
+   auth:{getUser:async()=>({data:{user:{id:user}},error:null})},
+   rpc:async name=>({data:name==='upt_current_session_context'?[{
+    id:user,role:'staff',approved:true,account_blocked:false,is_owner:false,effective_role:'staff',
+   }]:[{portal:'administration',role:'administrative_staff',approved:true,revoked_at:null}],error:null}),
+   from:rest.from.bind(rest),
+  }
+  const form=new FormData()
+  for(const [key,value] of Object.entries({artist_name:'Fixture DJ',event_id:event,agency_contact_id:agency}))form.set(key,value)
+  const body=new FormData()
+  body.set('_id',action);body.set('_args',JSON.stringify(encode([form],body)))
+  const req=new Request(MAIN_ORIGIN+'/api/migration/actions',{method:'POST',
+   headers:{Origin:MAIN_ORIGIN,'Sec-Fetch-Site':'same-origin'},body,signal:controller.signal})
+  t.mock.timers.enable({apis:['setTimeout']})
+  const pending=finalAdminDetailsResponse(req,db,action).then(value=>{result=value})
+  try{
+   await entered.promise
+   assert.equal(signal.aborted,false)
+   if(cancel)controller.abort()
+   else t.mock.timers.tick(3500)
+   await new Promise(resolve=>setImmediate(resolve))
+   assert.equal(result?.status,422)
+   assert.equal(signal.aborted,true)
+  }finally{release.resolve();await pending;t.mock.timers.reset()}
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(methods,table==='events'?[['events','GET']]:[['events','GET'],['admin_counterparties','GET']])
+ })
+}

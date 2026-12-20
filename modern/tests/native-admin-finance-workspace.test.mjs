@@ -259,3 +259,43 @@ test('Peppol save rejects a receipt for another record without replaying a write
   assert.equal(writes.length,1)
  }
 })
+
+test('operational review rejects an unsafe transition or empty explanation without mutating the case',async()=>{
+ const action='components/administration/operational-work-queue.tsx#saveCase'
+ for(const [operation,note,submitted,expected,willWrite] of [
+  ['rejected','',true,422,false],
+  ['rejected','  x ',true,422,false],
+  ['rejected','x'.repeat(2001),true,422,false],
+  ['rejected','Valid review reason',false,422,false],
+  ['rejected','Valid review reason',true,200,true],
+  ['approved','',true,200,true],
+  ['unsupported','Valid review reason',true,422,false],
+ ]){
+  const writes=[]
+  const actor={id,role:'admin',effective_role:'admin',approved:true,account_blocked:false,is_owner:false}
+  const db={
+   auth:{getUser:async()=>({data:{user:{id}},error:null})},
+   rpc:async name=>({data:name==='upt_current_session_context'?[actor]:true,error:null}),
+   from(table){
+    assert.equal(table,'admin_operational_obligations')
+    const where=[]
+    let patch
+    const q={eq:(...pair)=>{where.push(pair);return q},select:()=>q,update(fields){patch=fields;return q},
+     retry:()=>q,abortSignal:()=>q,async maybeSingle(){
+      if(!patch){
+       assert.deepEqual(where,[['id',id],['kind','permits'],['status','submitted']])
+       return {data:submitted?{created_by:id}:null,error:null}
+      }
+      writes.push({patch,where})
+      return {data:{id},error:null}
+     }}
+    return q
+   },
+  }
+  const timestamp='2036-03-01T12:13:14.000000Z'
+  const response=await finalAdminDetailsResponse(request(action,{id,kind:'permits',action:operation,status:'submitted',note,updated_at:timestamp}),db,action)
+  assert.equal(response.status,expected)
+  assert.deepEqual(writes,willWrite?[{patch:operation==='rejected'?{status:operation,review_note:note}:{status:operation},
+   where:[['id',id],['kind','permits'],['status','submitted'],['updated_at',timestamp]]}]:[])
+ }
+})
