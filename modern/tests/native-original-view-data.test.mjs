@@ -506,3 +506,31 @@ test('incomplete optional view filters never select unseen ticketing rows or sho
  }
  assert.equal(network.mock.callCount(),0)
 })
+
+test('Worker readiness stays in the corresponding administration workspace when only non-secret setup details are present',async t=>{
+ const network=t.mock.method(globalThis,'fetch',async()=>assert.fail('Readiness display must not contact a provider'))
+ const env={
+  DOCUMENSO_BASE_URL:'https://contracts.example.invalid',
+  WEEZTIX_SCANNING_ENABLED:'true',WEEZTIX_ACTIVE_EVENT_ID:other,
+  BILLIT_SANDBOX_PARTY_ID:'fictional billing workspace',
+  SUMUP_MERCHANT_CODE:'fictional merchant',PONTO_CLIENT_ID:'fictional application',
+ }
+ for(const [workspace,expected] of [
+  ['contracts',[['documenso','needs_configuration']]],
+  ['invoices',[['peppol','provider_required']]],
+  ['ticketing',[['weeztix','manual_available'],['eventix','manual_available']]],
+  ['banking',[['banking','manual_available'],['sumup','manual_available'],['eventpay','provider_required']]],
+  ['sales',[['sumup','manual_available'],['eventpay','provider_required']]],
+  ['documents',[['cloudmersive','needs_configuration']]],
+ ]){
+  const f=fixture()
+  const res=await nativeOriginalViewData(f.db,identity,request('external-services',[workspace]),'',env)
+  assert.equal(res.status,200)
+  const {value}=await res.json()
+  assert.deepEqual(value.map(({id,state})=>[id,state]),expected)
+  const serialized=JSON.stringify(value)
+  for(const maybePrivate of Object.values(env).filter(value=>value!=='true'))assert.ok(!serialized.includes(maybePrivate))
+  assert.deepEqual(f.calls.map(([name])=>name),['upt_my_portal_assignments'])
+ }
+ assert.equal(network.mock.callCount(),0)
+})

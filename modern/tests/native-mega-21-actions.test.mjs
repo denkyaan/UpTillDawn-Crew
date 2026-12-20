@@ -1028,7 +1028,7 @@ test('the legacy role action requires an exact void confirmation before updating
 })
 
 
-test('an interrupted legacy role save is reported once, without retry or refreshing the portal',{timeout:1500},async t=>{
+test('an interrupted legacy role save is reported once, without retry or refreshing the portal',{timeout:1500},async()=>{
  const name='personnel.ts#setPersonnelRole',mutation='upt_admin_set_account'
  const started=Promise.withResolvers(),release=Promise.withResolvers()
  const f=fixture({rpcResults:{[mutation]:signal=>{started.resolve(signal);return release.promise}}})
@@ -1325,5 +1325,74 @@ test('asset stock edits preserve zero reorder or cost and keep maintenance notes
   const response=await megaOperationsResponse(request(name,{item_id:task,...fields}),f.db,id(name))
   assert.equal(response.status,422)
   assert.ok(f.calls.every(([,resource])=>resource!==rpc))
+ }
+})
+
+test('native QR creation uses the signed workplace and stable resource once for each ordinary setup option',async()=>{
+ const action='platform.ts#createQrResource'
+ const variants=[
+  ['inventory','/inventory?view=stock',null,null,null,'Voorraad'],
+  ['workplace','/workplaces',event,workplace,null,'Werkplek'],
+  ['document','/documents',null,workplace,target,'Beknopte briefing'],
+  ['checklist','/operations?tab=checklists',event,null,target,'Checklist'],
+  ['task','/tasks',event,null,target,'Taken '.padEnd(200,'x')],
+  ['knowledge','/knowledge',null,null,target,'Kennisartikel'],
+ ]
+ for(const [type,route,selectedEvent,selectedWorkplace,resource,title] of variants){
+  const base=fixture()
+  const reads=[]
+  const db={...base.db,from(table){
+   if(table!=='workplaces')return base.db.from(table)
+   const query={
+    select(value){assert.equal(value,'id,event_id');return query},
+    eq(key,value){assert.deepEqual([key,value],['id',workplace]);return query},
+    retry(value){assert.equal(value,false);return query},
+    abortSignal(signal){assert.equal(signal.aborted,false);return query},
+    async maybeSingle(){reads.push(table);return {data:{id:workplace,event_id:event},error:null}},
+   }
+   return query
+  }}
+  const picked={resource_type:type,route,title:' '+title+' '}
+  if(selectedEvent)picked.event_id=selectedEvent.toUpperCase()
+  if(selectedWorkplace)picked.workplace_id=selectedWorkplace.toUpperCase()
+  if(resource)picked.resource_id=resource.toUpperCase()
+  const res=await megaOperationsResponse(request(action,picked),db,id(action))
+  assert.equal(res.status,200,type)
+  assert.equal((await res.json()).refresh,true)
+  assert.equal(res.headers.get('location'),null)
+  assert.deepEqual(reads,selectedWorkplace?['workplaces']:[])
+  assert.deepEqual(base.calls.filter(([,name])=>name==='upt_create_qr_resource'),[
+   ['rpc','upt_create_qr_resource',{
+    p_event:selectedWorkplace?event:selectedEvent,p_workplace:selectedWorkplace,p_resource_type:type,
+    p_resource_id:resource,p_title:title,p_route:route,
+   }],
+  ])
+ }
+})
+
+test('native QR setup distinguishes a rejected save from an incomplete result in four configured languages',async()=>{
+ const action='platform.ts#createQrResource'
+ const fields={resource_type:'document',resource_id:target,route:'/documents',title:'Klaar voor afdruk'}
+ for(const [lang,recheck,correction] of [
+  ['nl','QR-lijst','werkplek'],['fr','liste des codes QR','poste'],
+  ['en','QR list','workplace'],['de','QR-Liste','Arbeitsplatz'],
+ ]){
+  for(const [result,status,code,copy] of [
+   [{data:null,error:{code:'23503'}},422,'qr_registration_rejected',correction],
+   [{data:'short',error:null},409,'qr_registration_unknown',recheck],
+   [null,409,'qr_registration_unknown',recheck],
+  ]){
+   const base=fixture({rpcResults:{upt_create_qr_resource:result}})
+   const req=request(action,fields)
+   req.headers.set('cookie','uptilldawn-language='+lang)
+   const res=await megaOperationsResponse(req,base.db,id(action))
+   assert.equal(res.status,status,lang)
+   assert.equal(res.headers.get('location'),null)
+   const body=await res.json()
+   assert.equal(body.code,code)
+   assert.ok(body.error.includes(copy),body.error)
+   assert.equal(body.refresh,undefined)
+   assert.equal(base.calls.filter(([,name])=>name==='upt_create_qr_resource').length,1)
+  }
  }
 })

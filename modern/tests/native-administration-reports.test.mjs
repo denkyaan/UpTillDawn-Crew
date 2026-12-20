@@ -384,3 +384,43 @@ test('temporary transaction snapshot interruptions do not look like a zero-value
  assert.equal(body.transactionCount,0)
  assert.deepEqual(body.report.totals,{tickets:0,merch:0,tokens:0,bar:0,topups:0})
 })
+
+test('a known first integration mapping page cannot be shown as complete when the next page was interrupted',async()=>{
+ const rows=Array.from({length:201},(_,i)=>({...mappings[0],id:"aaaabbbb-cccc-dddd-eeee-"+String(201-i).padStart(12,"0"),
+  external_event_id:"CREW-FIXTURE-"+i,enabled:i===200}))
+ const controller=new AbortController()
+ const reached=Promise.withResolvers(),pending=Promise.withResolvers()
+ const ranges=[]
+ const f=dbFixture({mappingsResult:rows})
+ const original=f.db.from
+ f.db.from=table=>{
+  const q=original(table)
+  const range=q.range
+  q.range=(from,to)=>{
+   if(from===0)return range(from,to)
+   const operation={retry(value){assert.equal(value,false);return operation},abortSignal(signal){
+    ranges.push([from,to,signal])
+    reached.resolve()
+    return pending.promise
+   }}
+   return operation
+  }
+  return q
+ }
+ const result=administrationReportResponse(f.db,"provider-mappings",origin,controller.signal)
+ await reached.promise
+ controller.abort()
+ const unavailable=await result
+ assert.equal(unavailable.status,503)
+ assert.deepEqual(await unavailable.json(),{error:"mapping_read_failed"})
+ assert.equal(unavailable.headers.get('cache-control'),'private, no-store')
+ assert.equal(ranges.length,1)
+ assert.deepEqual(ranges[0].slice(0,2),[200,399])
+ assert.equal(ranges[0][2].aborted,true)
+ pending.resolve({data:[rows[200]],error:null,count:rows.length})
+ await new Promise(setImmediate)
+ assert.equal(ranges.length,1)
+ const refreshed=await administrationReportResponse(dbFixture({mappingsResult:rows}).db,"provider-mappings",origin)
+ assert.equal(refreshed.status,200)
+ assert.deepEqual(await refreshed.json(),{mappings:rows,canActivate:true})
+})
