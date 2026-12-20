@@ -44,7 +44,7 @@ function fakeDb(overrides={}){
   rpc:(name,args)=>{calls.push(name);
    if(name==="upt_visible_operational_profiles"){
     const query={select:()=>query,order:()=>query,retry(value){assert.equal(value,false);return query},abortSignal(signal){assert.ok(signal instanceof AbortSignal);return query},
-     range:()=>exportQuery(Promise.resolve({data:[],count:0,error:null}))}
+     range:(from,to)=>exportQuery(Promise.resolve({data:result("profiles").slice(from,to+1),count:result("profiles").length,error:null}))}
     return query
    }
    if(name==="upt_admin_personnel_details_v2")return {select(columns){
@@ -820,4 +820,49 @@ test('staff report never records an export audit for an oversized legacy field, 
  assert.match(sheet,/Inkom/)
  assert.match(sheet,/<c r="P2"[^>]*><is><t[^>]*>Goedgekeurd<\/t>/)
  assert.doesNotMatch(sheet,/Legacy event label/)
+})
+
+test('hours workbook displays known crew and responsible names without treating missing names or optional tasks as confirmed',async()=>{
+ const person='44444444-4444-4444-8444-444444444444'
+ const desk='55555555-5555-4555-8555-555555555555'
+ const otherDesk='66666666-6666-4666-8666-666666666666'
+ const session={id:'fixture-hours-roster',event_id:eventId,user_id:person,shift_id:'firm-shift',workplace_id:desk,
+  started_at:now,ended_at:'2026-11-20T21:00:00.000Z'}
+ const shared={
+  work_sessions:[session],
+  shifts:[{id:session.shift_id,event_id:eventId,user_id:person,workplace_id:desk,status:'scheduled',
+   role_name:'Entrance crew',scheduled_start:session.started_at,scheduled_end:session.ended_at}],
+  events:[{id:eventId,name:'Fictional doors'}],
+  workplaces:[{id:desk,name:'Entrance'}],
+  responsible_assignments:[
+   {id:'lead-a',event_id:eventId,workplace_id:desk,user_id:'known-lead'},
+   {id:'lead-b',event_id:eventId,workplace_id:desk,user_id:'unknown-lead'},
+   {id:'lead-c',event_id:eventId,workplace_id:otherDesk,user_id:'unrelated-lead'},
+  ],
+  briefings:[{id:'optional-note',event_id:eventId,workplace_id:desk,required:false,version:1}],
+  tasks:['first-task','second-task'].map(id=>({id,event_id:eventId,workplace_id:desk})),
+ }
+ for(const [profiles,following,crewName,leads,tasks] of [
+  [[{id:person,full_name:'Crew & Events'},{id:'known-lead',full_name:'First Lead'}],'PENDING',
+   'Crew &amp; Events','First Lead, unknown-lead','Nee'],
+  [[{id:person,full_name:'Crew & Events'},{id:'known-lead',full_name:'First Lead'}],'COMPLETED',
+   'Crew &amp; Events','First Lead, unknown-lead','Ja'],
+  [[],null,'','known-lead, unknown-lead','N.v.t.'],
+ ]){
+  const task_assignments=following===null?[]:[
+   {id:'task-a',task_id:'first-task',user_id:person,status:'COMPLETED'},
+   {id:'task-b',task_id:'second-task',user_id:person,status:following},
+  ]
+  const db=fakeDb({tables:{...shared,profiles,task_assignments}})
+  const response=await nativeWorkSessionsXlsx(db,person)
+  assert.equal(response.status,200)
+  assert.equal(db.calls.filter(name=>name==='upt_audit_export').length,1)
+  assert.equal(db.calls.at(-1),'upt_audit_export')
+  const sheet=parts(new Uint8Array(await response.arrayBuffer())).get('xl/worksheets/sheet1.xml').content
+  for(const [column,expected] of [['C',crewName],['D','Entrance'],['F',leads],['N','N.v.t.'],['O',tasks]]){
+   const cell=sheet.match(new RegExp('<c r="'+column+'2"[^>]*><is><t[^>]*>([^<]*)</t>'))
+   assert.equal(cell?.[1]??'',expected,column)
+  }
+  assert.doesNotMatch(sheet,/unrelated-lead/)
+ }
 })

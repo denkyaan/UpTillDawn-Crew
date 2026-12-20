@@ -8,6 +8,6 @@ export async function confirmedErrorReportRead<T>(
 ):Promise<{data:T}|null>{
  try{
   const result=await withRequestDeadline(3500,read,parent)
-  return result&&!result.error&&result.data!==undefined?{data:result.data}:null
+  return result?.error===null&&result.data!==undefined?{data:result.data}:null
  }catch{return null}
 }

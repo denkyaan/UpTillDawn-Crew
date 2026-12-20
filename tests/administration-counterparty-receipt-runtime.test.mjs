@@ -21,8 +21,8 @@ const actions=await import(generated).finally(()=>hook.deregister())
 const row='635fed14-00f9-4add-ae55-000000000201',other='635fed14-00f9-4add-ae55-000000000202',actor='635fed14-00f9-4add-ae55-000000000203'
 const origin='https://fixture.invalid', actionRoot='app/(app)/portals/administration/counterparties/page.tsx#'
 const directory='/portals/administration/counterparties'
-function fixture(receipt,admin=false){
- const calls=[],refresh=[],transport=[]
+function fixture(receipt,admin=false,bookingResult){
+ const calls=[],refresh=[],transport=[],bookings=[]
  const user={id:actor,approved:true,account_blocked:false,isOwner:false,realIsAdmin:admin,role:admin?'admin':'staff'}
  const db={
   auth:{getUser:async()=>({data:{user:{id:actor}},error:null})},
@@ -33,6 +33,15 @@ function fixture(receipt,admin=false){
    throw Error('Unexpected RPC: '+name)
   },
   from(name){
+   if(name==='admin_artist_bookings'){
+    const filters=[]
+    return {select(columns){assert.equal(columns,'id,event_id');return this},
+     eq(key,value){filters.push([key,value]);return this},
+     retry(value){assert.equal(value,false);return this},
+     abortSignal(signal){assert.ok(signal instanceof AbortSignal);return this},
+     maybeSingle(){bookings.push(filters);return Promise.resolve(bookingResult)}
+    }
+   }
    assert.equal(name,'admin_counterparties')
    let id
    return {
@@ -46,7 +55,7 @@ function fixture(receipt,admin=false){
    }
   },
  }
- return {db,user,calls,refresh,transport}
+ return {db,user,calls,refresh,transport,bookings}
 }
 async function exercise(runtime,fixture,edit,expected,locale='en',inline=false,fields={},path){
  const name=edit?'updateCounterparty':'addCounterparty'
@@ -268,5 +277,69 @@ test('native directory rejects outdated country formatting, a broken contact add
   assert.equal(json.code,'action_failed')
   assert.deepEqual(f.calls,[])
   assert.deepEqual(f.transport,[])
+ }
+})
+
+test('native booked-artist contact editor verifies the event before contact save and returns to the same dossier',async()=>{
+ const event='635fed14-00f9-4add-ae55-000000000209'
+ const booking='635fed14-00f9-4add-ae55-000000000210'
+ const scope={admin_artist_event:event,admin_artist_booking:booking}
+ const target='/events/'+event+'/command?artists=contacts&booking='+booking
+ const signed={data:{id:booking,event_id:event},error:null}
+ const uncertain=()=>({data:null,error:null})
+ const rejected=()=>({data:null,error:{code:'23514'}})
+ for(const row of [
+  {name:'new contact returns to its dossier',edit:false,status:200},
+  {name:'new contact returns to its dossier even with unrelated directory list fields',edit:false,fields:{return_q:'Artist + team',return_kind:'supplier',return_page:'7'},status:200},
+  {name:'existing contact keeps current directory parameters within the event',edit:true,fields:{return_q:'Artist + team',return_kind:'supplier',return_page:'7'},status:200,query:'&q=Artist+%2B+team&kind=supplier&page=7'},
+  {name:'existing contact with no view filters stays in the event dossier',edit:true,fields:{return_q:' ',return_kind:'invalid',return_page:'1'},status:200},
+  {name:'large page is clamped without altering event scope',edit:true,fields:{return_q:' ',return_kind:'',return_page:'990000'},status:200,query:'&page=100000'},
+  {name:'inline creation has no navigation',edit:false,inline:true,status:200},
+  {name:'inline edit has no navigation',edit:true,inline:true,status:200},
+  {name:'uncertain inline edit reports unconfirmed instead of success',edit:true,inline:true,receipt:uncertain,status:409},
+  {name:'uncertain inline creation has one write and no navigation',edit:false,inline:true,receipt:uncertain,status:409},
+  {name:'known rejection has one attempt and keeps inline editor open',edit:true,inline:true,receipt:rejected,status:422},
+  {name:'selected booking was removed',edit:true,bookingResult:{data:null,error:null},status:422,skipWrite:true},
+  {name:'booking read is temporarily unavailable',edit:false,bookingResult:{data:null,error:{code:'unavailable'}},status:422,skipWrite:true},
+  {name:'booking now belongs to another event',edit:true,bookingResult:{data:{id:booking,event_id:other},error:null},status:422,skipWrite:true},
+  {name:'event lookup returned a different booking',edit:true,bookingResult:{data:{id:other,event_id:event},error:null},status:422,skipWrite:true},
+  {name:'event context alone does not let a contact be saved',edit:false,fields:{admin_artist_booking:''},status:422,skipWrite:true,skipRead:true},
+  {name:'booking context alone does not default to the general directory',edit:true,fields:{admin_artist_event:''},status:422,skipWrite:true,skipRead:true},
+  {name:'invalid event is stopped before lookup',edit:true,fields:{admin_artist_event:'old event'},status:422,skipWrite:true,skipRead:true},
+ ]){
+  const desk=fixture(row.receipt??confirmContact,true,row.bookingResult??signed)
+  const json=await exercise('Main',desk,row.edit,row.status,'en',row.inline,
+   {...scope,return_q:'',return_kind:'',return_page:'',...row.fields},target+(row.query??''))
+  assert.deepEqual(desk.bookings,row.skipRead?[]:[[['id',booking],['event_id',event]]],row.name)
+  assert.equal(desk.calls.length,row.skipWrite?0:1,row.name)
+  if(row.status===409)assert.equal(json.code,'platform_operation_unknown',row.name)
+  if(row.status===422)assert.equal(json.code,row.inline?'platform_operation_rejected':'action_failed',row.name)
+ }
+})
+
+test('Original booked-artist contact editor preserves scoped filtering and keeps every uncertain save in place',async()=>{
+ const event='635fed14-00f9-4add-ae55-000000000209'
+ const booking='635fed14-00f9-4add-ae55-000000000210'
+ const target='/events/'+event+'/command?artists=contacts&booking='+booking
+ const signed={data:{id:booking,event_id:event},error:null}
+ for(const operation of ['addCounterparty','updateCounterparty'])for(const [state,result,expected] of [
+  ['saved',confirmContact,{saved:true}],
+  ['uncertain',()=>({data:null,error:null}),{code:'counterparty_unconfirmed'}],
+  ['rejected',()=>({data:null,error:{code:'23514'}}),{code:'platform_operation_rejected'}],
+  ['stale booking',null,{code:'counterparty_unconfirmed'}],
+ ]){
+  for(const inline of [false,true]){
+   const f=fixture(result,true,state==='stale booking'?{data:{...signed.data,event_id:other},error:null}:signed)
+   const fd=contactForm({...requiredFields,id:row,admin_artist_event:event,admin_artist_booking:booking,
+    return_q:'Event x',return_kind:'supplier',return_page:'2',...(inline?{counterparty_save_mode:'inline'}:{})})
+   const fields=[...fd]
+   const destination=operation==='updateCounterparty'?target+'&q=Event+x&kind=supplier&page=2':target
+   const suffix=state==='saved'?'':state==='uncertain'?'&error=unconfirmed':'&error=1'
+   await withCounterparty(f,operation,fd,inline?async outcome=>assert.deepEqual(await outcome,expected):expectContactRedirect(destination+suffix))
+   assert.deepEqual([...fd],fields)
+   assert.deepEqual(f.bookings,[[['id',booking],['event_id',event]]])
+   assert.equal(f.calls.length,state==='stale booking'?0:1)
+   assert.deepEqual(f.refresh,state==='saved'?[directory,adminDirectory]:[])
+  }
  }
 })
